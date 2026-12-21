@@ -9,9 +9,6 @@ from server.handler import ConnectionHandler, ServerContext
 from server.reconstruct import LiveSolver, _decimate_per_led
 from server.session import SessionManager
 
-# Traceability: PR(s) this suite verifies (see requirements/requirements.yaml).
-pytestmark = pytest.mark.requirements("PR-11", "PR-13")
-
 
 def _stub_map() -> OutputMap:
     return OutputMap(
@@ -53,6 +50,7 @@ def _dump(msg):
     return json.loads(msg.model_dump_json())
 
 
+@pytest.mark.requirements("PR-13")
 def test_hello_returns_welcome(tmp_path):
     handler, _ctx, _ = _make_handler(tmp_path)
     out = _run(handler, '{"type":"hello","client":"android-web","appVersion":"1.0"}')
@@ -63,6 +61,7 @@ def test_hello_returns_welcome(tmp_path):
     assert m["codeParams"]["ledCount"] == 512  # server default until start_mapping
 
 
+@pytest.mark.requirements("PR-13")
 def test_time_sync_pong_timestamps(tmp_path):
     handler, _ctx, _ = _make_handler(tmp_path, clock_value=2000.0)
     out = _run(handler, '{"type":"time_sync_ping","t0":123.5}', recv_ms=1500.0)
@@ -74,6 +73,7 @@ def test_time_sync_pong_timestamps(tmp_path):
     assert m["t1"] <= m["t2"]
 
 
+@pytest.mark.requirements("PR-11")
 def test_start_mapping_uses_requested_led_count(tmp_path):
     handler, ctx, _ = _make_handler(tmp_path)
     out = _run(handler, '{"type":"start_mapping","options":{"ledCount":64}}')
@@ -87,6 +87,7 @@ def test_start_mapping_uses_requested_led_count(tmp_path):
     assert ctx.sessions.active is not None
 
 
+@pytest.mark.requirements("PR-11")
 def test_detections_require_active_session(tmp_path):
     handler, _ctx, _ = _make_handler(tmp_path)
     det = {
@@ -115,6 +116,7 @@ def test_detections_require_active_session(tmp_path):
     assert status["lowParallax"] == 1  # one LED seen once
 
 
+@pytest.mark.requirements("PR-11")
 def test_get_pattern_idle_reports_inactive_with_default_codebook(tmp_path):
     handler, _ctx, _ = _make_handler(tmp_path)
     m = _dump(_run(handler, '{"type":"get_pattern"}')[0])
@@ -124,6 +126,7 @@ def test_get_pattern_idle_reports_inactive_with_default_codebook(tmp_path):
     assert m["codeParams"]["ledCount"] == 512  # server default
 
 
+@pytest.mark.requirements("PR-11")
 def test_get_pattern_active_reports_session_epoch_and_led_count(tmp_path):
     handler, _ctx, _ = _make_handler(tmp_path)
     started = _dump(_run(handler, '{"type":"start_mapping","options":{"ledCount":64}}')[0])
@@ -137,6 +140,7 @@ def test_get_pattern_active_reports_session_epoch_and_led_count(tmp_path):
     assert m["codeParams"] == started["codeParams"]
 
 
+@pytest.mark.requirements("PR-11")
 def test_get_pattern_after_stop_reports_inactive(tmp_path):
     handler, _ctx, _ = _make_handler(tmp_path)
     _run(handler, '{"type":"start_mapping","options":{"ledCount":4}}')
@@ -160,6 +164,7 @@ def _detections_raw(led_id=0):
     return json.dumps({"type": "detections", "batch": [det]})
 
 
+@pytest.mark.requirements("PR-11")
 def test_get_live_map_idle_reports_inactive(tmp_path):
     solve_calls = []
     solver = LiveSolver(
@@ -172,6 +177,7 @@ def test_get_live_map_idle_reports_inactive(tmp_path):
     assert solve_calls == []  # nothing to solve when idle
 
 
+@pytest.mark.requirements("PR-11")
 def test_get_live_map_solves_continuously_single_flight(tmp_path):
     solve_calls = []
 
@@ -211,6 +217,7 @@ def test_get_live_map_solves_continuously_single_flight(tmp_path):
     assert len(solve_calls) == 2 and solve_calls[1][0] == 2
 
 
+@pytest.mark.requirements("PR-11")
 def test_get_live_map_survives_solve_failure(tmp_path):
     calls = []
 
@@ -237,6 +244,7 @@ def test_get_live_map_survives_solve_failure(tmp_path):
     assert m["map"] is not None
 
 
+@pytest.mark.requirements("PR-11")
 def test_live_decimation_bounds_views_and_keeps_pose_spread():
     def rec(led_id, t):
         return DetectionRecord(
@@ -268,6 +276,7 @@ def test_live_decimation_bounds_views_and_keeps_pose_spread():
     assert max(gaps) - min(gaps) <= 2.0
 
 
+@pytest.mark.requirements("PR-11")
 def test_get_live_map_resets_after_stop(tmp_path):
     solver = LiveSolver(lambda d, n, s, prev_map=None, imu=(): _stub_map())
     handler, _ctx, _ = _make_handler(tmp_path, live_solver=solver)
@@ -281,6 +290,7 @@ def test_get_live_map_resets_after_stop(tmp_path):
     assert m["active"] is False and m["map"] is None
 
 
+@pytest.mark.requirements("PR-11")
 def test_stop_triggers_reconstruction_and_result_ready(tmp_path):
     handler, _ctx, recon_calls = _make_handler(tmp_path)
     _run(handler, '{"type":"start_mapping","options":{"ledCount":4}}')
@@ -291,6 +301,7 @@ def test_stop_triggers_reconstruction_and_result_ready(tmp_path):
     assert len(recon_calls) == 1  # reconstructor was invoked with the log path
 
 
+@pytest.mark.requirements("PR-11")
 def test_second_capture_on_one_connection_gets_its_own_log(tmp_path):
     # A page that isn't reloaded runs many captures over one socket; each
     # must persist to a distinct log (a shared id silently overwrote the
@@ -310,12 +321,14 @@ def test_second_capture_on_one_connection_gets_its_own_log(tmp_path):
     assert second["detections"][0]["ledId"] == 1
 
 
+@pytest.mark.requirements("PR-11")
 def test_stop_without_session_errors(tmp_path):
     handler, _ctx, _ = _make_handler(tmp_path)
     err = _dump(_run(handler, '{"type":"stop_mapping"}')[0])
     assert err["type"] == "error" and err["code"] == "no_session"
 
 
+@pytest.mark.requirements("PR-11")
 def test_malformed_message_returns_error(tmp_path):
     handler, _ctx, _ = _make_handler(tmp_path)
     err = _dump(_run(handler, '{"type":"nonsense"}')[0])
@@ -332,6 +345,7 @@ def test_malformed_message_returns_error(tmp_path):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.requirements("PR-11")
 def test_start_mapping_adopts_client_symbols_and_rate(tmp_path):
     handler, _ctx, _ = _make_handler(tmp_path)
     out = _run(
@@ -350,6 +364,7 @@ def test_start_mapping_adopts_client_symbols_and_rate(tmp_path):
     assert p["active"] is True and p["codeParams"] == m["codeParams"]
 
 
+@pytest.mark.requirements("PR-11")
 def test_start_mapping_without_options_uses_server_defaults(tmp_path):
     handler, _ctx, _ = _make_handler(tmp_path)
     m = _dump(_run(handler, '{"type":"start_mapping","options":{"ledCount":64}}')[0])
@@ -357,6 +372,7 @@ def test_start_mapping_without_options_uses_server_defaults(tmp_path):
     assert m["codeParams"]["bitPeriodMs"] == 100.0  # ctx default
 
 
+@pytest.mark.requirements("PR-11")
 def test_start_mapping_honours_a_requested_sync_pattern(tmp_path):
     """Hue code v2 phase 2: the phone asks for the staggered pilot; this backend
     runs it, configure keeps it, and followers (the wall) see it."""
@@ -372,6 +388,7 @@ def test_start_mapping_honours_a_requested_sync_pattern(tmp_path):
     assert p["codeParams"]["syncPattern"] == "stagger_pilot"
 
 
+@pytest.mark.requirements("PR-11")
 def test_configure_renegotiates_mid_capture(tmp_path):
     handler, ctx, _ = _make_handler(tmp_path)
     _run(handler, '{"type":"start_mapping","options":{"ledCount":4}}')
@@ -399,6 +416,7 @@ def test_configure_renegotiates_mid_capture(tmp_path):
     assert log["codeParams"]["bitPeriodMs"] == 200
 
 
+@pytest.mark.requirements("PR-11")
 def test_configure_without_session_errors(tmp_path):
     handler, _ctx, _ = _make_handler(tmp_path)
     err = _dump(_run(handler, '{"type":"configure","options":{"bitPeriodMs":200}}')[0])
@@ -422,6 +440,7 @@ def _exposure_raw(t=1.0, interval=33.3):
     )
 
 
+@pytest.mark.requirements("PR-11")
 def test_exposure_reports_logged_with_session(tmp_path):
     handler, ctx, _ = _make_handler(tmp_path)
     # Telemetry when idle is silently dropped (no error, no reply).
@@ -481,6 +500,7 @@ def _poseless_detections_raw(led_id=0, t=1.0):
     )
 
 
+@pytest.mark.requirements("PR-11")
 def test_imu_batches_and_poseless_records_persist_in_the_log(tmp_path):
     handler, ctx, _ = _make_handler(tmp_path)
     # IMU when idle is dropped silently (races stop like exposure telemetry).
@@ -498,6 +518,7 @@ def test_imu_batches_and_poseless_records_persist_in_the_log(tmp_path):
     assert log["detections"][0]["pose"] is None
 
 
+@pytest.mark.requirements("PR-11")
 def test_snapshot_carries_imu_for_the_live_solver(tmp_path):
     handler, ctx, _ = _make_handler(tmp_path)
     _run(handler, '{"type":"start_mapping","options":{"ledCount":4}}')
@@ -508,6 +529,7 @@ def test_snapshot_carries_imu_for_the_live_solver(tmp_path):
     assert len(imu) == 3
 
 
+@pytest.mark.requirements("PR-11")
 def test_get_solve_status_idle_and_running(tmp_path):
     handler, ctx, _ = _make_handler(tmp_path)
     m = _dump(_run(handler, '{"type":"get_solve_status"}')[0])
@@ -564,6 +586,7 @@ def _start_and_feed(handler):
     )
 
 
+@pytest.mark.requirements("PR-11")
 def test_welcome_carries_solver_bench_score(tmp_path):
     handler, ctx, _ = _make_handler(tmp_path)
     m = _dump(_run(handler, '{"type":"hello","client":"c","appVersion":"1"}')[0])
@@ -573,6 +596,7 @@ def test_welcome_carries_solver_bench_score(tmp_path):
     assert m["solverBenchMs"] == 123.4
 
 
+@pytest.mark.requirements("PR-11")
 def test_stop_without_host_solve_persists_but_skips_reconstruction(tmp_path):
     handler, _ctx, recon_calls = _make_handler(tmp_path)
     _start_and_feed(handler)
@@ -584,6 +608,7 @@ def test_stop_without_host_solve_persists_but_skips_reconstruction(tmp_path):
     assert recon_calls == []  # no host solve ran
 
 
+@pytest.mark.requirements("PR-11")
 def test_submit_map_persists_and_acks_result_ready(tmp_path):
     from server.session import MapStore
 
@@ -596,6 +621,7 @@ def test_submit_map_persists_and_acks_result_ready(tmp_path):
     assert ctx.map_store.exists("map-stub")
 
 
+@pytest.mark.requirements("PR-11")
 def test_submit_map_without_store_errors(tmp_path):
     handler, _ctx, _ = _make_handler(tmp_path)
     m = _dump(_run(handler, json.dumps({"type": "submit_map", "map": _stub_map().model_dump()}))[0])
@@ -606,6 +632,7 @@ def test_submit_map_without_store_errors(tmp_path):
 # -- player protocol (counting / topology / playback, §7.7–§7.9) ------------
 
 
+@pytest.mark.requirements("PR-11")
 def test_set_counting_pattern_latches_and_acks(tmp_path):
     handler, ctx, _ = _make_handler(tmp_path, clock_value=4321.0)
     raw = json.dumps(
@@ -623,6 +650,7 @@ def test_set_counting_pattern_latches_and_acks(tmp_path):
     assert blocks[0].count == 32
 
 
+@pytest.mark.requirements("PR-11")
 def test_set_counting_pattern_empty_blocks_clears(tmp_path):
     handler, ctx, _ = _make_handler(tmp_path)
     _run(handler, '{"type":"set_counting_pattern","blocks":[{"start":0,"count":1,"rgb":[0,1,0]}]}')
@@ -631,6 +659,7 @@ def test_set_counting_pattern_empty_blocks_clears(tmp_path):
     assert ctx.counting is None
 
 
+@pytest.mark.requirements("PR-11")
 def test_set_led_count_persists_and_defaults_channel_zero(tmp_path):
     handler, ctx, _ = _make_handler(tmp_path)
     m = _dump(_run(handler, '{"type":"set_led_count","ledCount":300}')[0])
@@ -663,6 +692,7 @@ def _stub_topology(map_id="map-stub"):
     }
 
 
+@pytest.mark.requirements("PR-11")
 def test_submit_topology_persists_next_to_its_map(tmp_path):
     from server.session import MapStore
 
@@ -676,6 +706,7 @@ def test_submit_topology_persists_next_to_its_map(tmp_path):
     assert saved["segments"][0]["length"] == 1.0
 
 
+@pytest.mark.requirements("PR-11")
 def test_submit_topology_for_unknown_map_errors(tmp_path):
     from server.session import MapStore
 

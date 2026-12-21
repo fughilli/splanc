@@ -380,6 +380,9 @@ extern "C" void lm_mesh_push(uint32_t conn, uint8_t *frame, uint32_t len) {
 
 // What this member broadcasts: the P4's player status from its HEARTBEAT (0s while the P4
 // is down: the gateway lists the fixture with fps 0).
+// Discovery (docs/design/mesh-discovery-invite.md §5.1): the beacon names this lamp a P4.
+extern "C" uint32_t lm_mesh_kind() { return 1; }
+
 extern "C" void lm_mesh_status_fill(uint32_t *fps, uint32_t *brightness, uint32_t *firmware) {
   if (!frontend_p4_status(fps, brightness, firmware)) *fps = *brightness = *firmware = 0;
 }

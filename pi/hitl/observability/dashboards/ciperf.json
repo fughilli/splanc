@@ -1,0 +1,1747 @@
+{
+  "uid": "ciperf",
+  "title": "CI & build critical path",
+  "tags": ["ci", "build", "splanc", "perf"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "editable": true,
+  "refresh": "",
+  "time": {
+    "from": "now-30d",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "repo",
+        "type": "constant",
+        "hide": 2,
+        "query": "__GITHUB_REPOSITORY__",
+        "current": {
+          "text": "__GITHUB_REPOSITORY__",
+          "value": "__GITHUB_REPOSITORY__"
+        }
+      }
+    ]
+  },
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      },
+      {
+        "datasource": {
+          "type": "yesoreyeram-infinity-datasource",
+          "uid": "grafanacloud-infinity"
+        },
+        "enable": true,
+        "iconColor": "orange",
+        "name": "optimization PRs merged",
+        "target": {
+          "refId": "Anno",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "https://github.com/${repo}/releases/download/ciperf-data/ciperf-annotations.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "( $r := $; $exists($r) ? $r : [] )",
+          "columns": [
+            {
+              "selector": "t",
+              "text": "time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "title",
+              "text": "title",
+              "type": "string"
+            },
+            {
+              "selector": "text",
+              "text": "text",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "links": [
+    {
+      "title": "REPORT.md + pipeline",
+      "type": "link",
+      "targetBlank": true,
+      "url": "https://github.com/${repo}/tree/main/pi/hitl/observability/ciperf"
+    }
+  ],
+  "panels": [
+    {
+      "type": "text",
+      "title": "",
+      "options": {
+        "mode": "markdown",
+        "content": "**Where CI and build time goes, over time** (owner ask 2026-12-21: treat the build as a critical-path problem).\nDurations are **wall time on the critical path** of each pipeline, daily p50 unless marked. Vertical markers\nare merges of optimization PRs (`pi/hitl/observability/ciperf/optimizations.json`, or the `ci-perf` label), so\neach panel shows before / after.\n\n* **Merge-train gate:** BUILT → max(Test gate, iOS build, **HITL job**) → verdict → MERGED. The HITL job is\n  setup (disk cleanup, Nix, Target Determinator test selection) → pre-build → **pool tests** (each test waits\n  for a DUT, then runs on it; the longest one sets the pool's end) → web-OTA lane → post.\n* **PR boarding gate:** the Test workflow (lint, `test`, `firmware` in parallel; `test` is critical on ~90%).\n* **Local builds:** every agent Bazel build that resgov governs (`/home/claude/resgov/profiles`), by class.\n\nData: `pi/hitl/observability/ciperf` (ingest_ciperf.py → analyze.py → publish.py, `.github/workflows/ciperf.yaml`\nevery 3 h; local builds from the agent container). The written analysis is REPORT.md next to it."
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 6
+      },
+      "id": 1
+    },
+    {
+      "type": "row",
+      "title": "Critical path per pipeline",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "x": 0,
+        "y": 6,
+        "w": 24,
+        "h": 1
+      },
+      "id": 2
+    },
+    {
+      "type": "timeseries",
+      "title": "Merge-train gate: BUILT → verdict → MERGED, and the HITL job (daily p50)",
+      "description": "Per merge train (draft PR `mergetrain <id>`): BUILT = PR opened; verdict = the last gating job of its runs; MERGED = the last member merged. The HITL job is that train's `hitl_tests` job wall time.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "https://github.com/${repo}/releases/download/ciperf-data/ciperf-daily.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "( $r := $[kind='pipeline' and (metric='Train BUILT→MERGED' or metric='Train BUILT→verdict' or metric='HITL job (train)')]; $exists($r) ? $r : [] )",
+          "columns": [
+            {
+              "selector": "t",
+              "text": "time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "metric",
+              "text": "metric",
+              "type": "string"
+            },
+            {
+              "selector": "p50",
+              "text": "p50",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "showPoints": "auto",
+            "pointSize": 5,
+            "lineWidth": 2,
+            "spanNulls": true,
+            "fillOpacity": 0
+          },
+          "unit": "m",
+          "min": 0,
+          "displayName": "${__field.labels.metric}"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": ["lastNotNull", "mean"]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": ["metric"],
+            "keepFields": false,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 7,
+        "w": 12,
+        "h": 9
+      },
+      "id": 3
+    },
+    {
+      "type": "timeseries",
+      "title": "PR boarding gate: Test workflow (daily p50)",
+      "description": "Run start → the last of lint / test / firmware. A PR boards a train once this is green on its head.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "https://github.com/${repo}/releases/download/ciperf-data/ciperf-daily.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "( $r := $[kind='pipeline' and $contains(metric, 'Test gate')]; $exists($r) ? $r : [] )",
+          "columns": [
+            {
+              "selector": "t",
+              "text": "time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "metric",
+              "text": "metric",
+              "type": "string"
+            },
+            {
+              "selector": "p50",
+              "text": "p50",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "showPoints": "auto",
+            "pointSize": 5,
+            "lineWidth": 2,
+            "spanNulls": true,
+            "fillOpacity": 0
+          },
+          "unit": "m",
+          "min": 0,
+          "displayName": "${__field.labels.metric}"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": ["lastNotNull", "mean"]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": ["metric"],
+            "keepFields": false,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "gridPos": {
+        "x": 12,
+        "y": 7,
+        "w": 12,
+        "h": 9
+      },
+      "id": 4
+    },
+    {
+      "type": "timeseries",
+      "title": "Each run: HITL job (train), Train BUILT→MERGED, Test gate (PR)",
+      "description": "One point per run, to see the spread behind the daily p50.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "https://github.com/${repo}/releases/download/ciperf-data/ciperf-pipelines.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "( $r := $[pipeline='HITL job (train)' or pipeline='Train BUILT→MERGED' or pipeline='Test gate (pr)']; $exists($r) ? $r : [] )",
+          "columns": [
+            {
+              "selector": "t",
+              "text": "time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "pipeline",
+              "text": "pipeline",
+              "type": "string"
+            },
+            {
+              "selector": "min",
+              "text": "min",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "points",
+            "showPoints": "always",
+            "pointSize": 5,
+            "lineWidth": 2,
+            "spanNulls": true,
+            "fillOpacity": 0
+          },
+          "unit": "m",
+          "min": 0,
+          "displayName": "${__field.labels.pipeline}"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": ["lastNotNull", "mean"]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": ["pipeline"],
+            "keepFields": false,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 24,
+        "h": 9
+      },
+      "id": 5
+    },
+    {
+      "type": "timeseries",
+      "title": "p90: merge-train gate and HITL job",
+      "description": "Daily p90 of the same series (the tail a PR author feels).",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "https://github.com/${repo}/releases/download/ciperf-data/ciperf-daily.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "( $r := $[kind='pipeline' and (metric='Train BUILT→MERGED' or metric='HITL job (train)' or metric='Test gate (pr)')]; $exists($r) ? $r : [] )",
+          "columns": [
+            {
+              "selector": "t",
+              "text": "time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "metric",
+              "text": "metric",
+              "type": "string"
+            },
+            {
+              "selector": "p90",
+              "text": "p90",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "showPoints": "auto",
+            "pointSize": 5,
+            "lineWidth": 2,
+            "spanNulls": true,
+            "fillOpacity": 0
+          },
+          "unit": "m",
+          "min": 0,
+          "displayName": "${__field.labels.metric}"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": ["lastNotNull", "mean"]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": ["metric"],
+            "keepFields": false,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 25,
+        "w": 12,
+        "h": 9
+      },
+      "id": 6
+    },
+    {
+      "type": "timeseries",
+      "title": "HITL job by kind (daily p50)",
+      "description": "train = merge-train gate; main = post-merge run on main; periodic = the 6-hourly scheduled full runs; pr = a PR labelled `hitl`. All compete for the same DUTs.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "https://github.com/${repo}/releases/download/ciperf-data/ciperf-daily.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "( $r := $[kind='pipeline' and $contains(metric, 'HITL job')]; $exists($r) ? $r : [] )",
+          "columns": [
+            {
+              "selector": "t",
+              "text": "time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "metric",
+              "text": "metric",
+              "type": "string"
+            },
+            {
+              "selector": "p50",
+              "text": "p50",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "showPoints": "auto",
+            "pointSize": 5,
+            "lineWidth": 2,
+            "spanNulls": true,
+            "fillOpacity": 0
+          },
+          "unit": "m",
+          "min": 0,
+          "displayName": "${__field.labels.metric}"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": ["lastNotNull", "mean"]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": ["metric"],
+            "keepFields": false,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "gridPos": {
+        "x": 12,
+        "y": 25,
+        "w": 12,
+        "h": 9
+      },
+      "id": 7
+    },
+    {
+      "type": "row",
+      "title": "Where the time goes: critical-path items",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "x": 0,
+        "y": 34,
+        "w": 24,
+        "h": 1
+      },
+      "id": 8
+    },
+    {
+      "type": "timeseries",
+      "title": "HITL job (trains): items on its critical path (daily p50)",
+      "description": "setup = everything before the suite starts (includes disk cleanup and TD selection); pre-build = the separate build before side lanes; pool tests = the pool's bazel test; longest test (wall) = its rig wait + time on the DUT; web-OTA lane = the report-only lane (after the pool until #1246).",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "https://github.com/${repo}/releases/download/ciperf-data/ciperf-items.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "( $r := $[$contains(item, 'HITL')]; $exists($r) ? $r : [] )",
+          "columns": [
+            {
+              "selector": "t",
+              "text": "time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "item",
+              "text": "item",
+              "type": "string"
+            },
+            {
+              "selector": "p50",
+              "text": "p50",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "showPoints": "auto",
+            "pointSize": 5,
+            "lineWidth": 2,
+            "spanNulls": true,
+            "fillOpacity": 0
+          },
+          "unit": "m",
+          "min": 0,
+          "displayName": "${__field.labels.item}"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": ["lastNotNull", "mean"]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": ["item"],
+            "keepFields": false,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 35,
+        "w": 12,
+        "h": 9
+      },
+      "id": 9
+    },
+    {
+      "type": "timeseries",
+      "title": "Test workflow: items on its critical path (daily p50)",
+      "description": "`bazel test //...` (the test job's Test step), the disk cleanup, and the firmware job (parallel, rarely critical).",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "https://github.com/${repo}/releases/download/ciperf-data/ciperf-items.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "( $r := $[$contains(item, 'Test ·')]; $exists($r) ? $r : [] )",
+          "columns": [
+            {
+              "selector": "t",
+              "text": "time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "item",
+              "text": "item",
+              "type": "string"
+            },
+            {
+              "selector": "p50",
+              "text": "p50",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "showPoints": "auto",
+            "pointSize": 5,
+            "lineWidth": 2,
+            "spanNulls": true,
+            "fillOpacity": 0
+          },
+          "unit": "m",
+          "min": 0,
+          "displayName": "${__field.labels.item}"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": ["lastNotNull", "mean"]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": ["item"],
+            "keepFields": false,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "gridPos": {
+        "x": 12,
+        "y": 35,
+        "w": 12,
+        "h": 9
+      },
+      "id": 10
+    },
+    {
+      "type": "row",
+      "title": "Queues and rig wait",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "x": 0,
+        "y": 44,
+        "w": 24,
+        "h": 1
+      },
+      "id": 11
+    },
+    {
+      "type": "timeseries",
+      "title": "Queueing: rig wait of the longest HITL test, runner queues (daily p50)",
+      "description": "Rig wait = the `waited=Ns` of the longest pool test's reservation (measured since 2026-12-18). Runner queue = job created → started (GitHub's concurrent-job limit).",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "https://github.com/${repo}/releases/download/ciperf-data/ciperf-daily.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "( $r := $[kind='queue']; $exists($r) ? $r : [] )",
+          "columns": [
+            {
+              "selector": "t",
+              "text": "time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "metric",
+              "text": "metric",
+              "type": "string"
+            },
+            {
+              "selector": "p50",
+              "text": "p50",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "showPoints": "auto",
+            "pointSize": 5,
+            "lineWidth": 2,
+            "spanNulls": true,
+            "fillOpacity": 0
+          },
+          "unit": "m",
+          "min": 0,
+          "displayName": "${__field.labels.metric}"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": ["lastNotNull", "mean"]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": ["metric"],
+            "keepFields": false,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 45,
+        "w": 12,
+        "h": 9
+      },
+      "id": 12
+    },
+    {
+      "type": "barchart",
+      "title": "HITL tests, last 7 days: time on a DUT vs waiting for one (p50, min)",
+      "description": "Per pool test over the trailing 7 days of HITL runs (all kinds). Sorted by DUT time per run (active × units). A gang test holds `units` DUTs at once.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "https://github.com/${repo}/releases/download/ciperf-data/ciperf-tests-window.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "( $r := $[[0..24]]; $exists($r) ? $r : [] )",
+          "columns": [
+            {
+              "selector": "test",
+              "text": "test",
+              "type": "string"
+            },
+            {
+              "selector": "active_p50",
+              "text": "on DUT",
+              "type": "number"
+            },
+            {
+              "selector": "wait_p50",
+              "text": "rig wait",
+              "type": "number"
+            },
+            {
+              "selector": "units",
+              "text": "units",
+              "type": "number"
+            },
+            {
+              "selector": "dut_h_per_run",
+              "text": "DUT-h / run",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "m",
+          "custom": {
+            "fillOpacity": 80
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "units"
+            },
+            "properties": [
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "viz": true,
+                  "legend": true,
+                  "tooltip": false
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "DUT-h / run"
+            },
+            "properties": [
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "viz": true,
+                  "legend": true,
+                  "tooltip": false
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "orientation": "horizontal",
+        "stacking": "normal",
+        "xField": "test",
+        "showValue": "never",
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 45,
+        "w": 12,
+        "h": 14
+      },
+      "id": 13
+    },
+    {
+      "type": "timeseries",
+      "title": "HITL tests: time on the DUT per test (daily p50, top 20)",
+      "description": "The top 20 by DUT time over the last 7 days. Rig wait is excluded (see the bar chart).",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "https://github.com/${repo}/releases/download/ciperf-data/ciperf-tests-daily.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "( $r := $[active_p50 != null]; $exists($r) ? $r : [] )",
+          "columns": [
+            {
+              "selector": "t",
+              "text": "time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "test",
+              "text": "test",
+              "type": "string"
+            },
+            {
+              "selector": "active_p50",
+              "text": "active",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "showPoints": "auto",
+            "pointSize": 5,
+            "lineWidth": 2,
+            "spanNulls": true,
+            "fillOpacity": 0
+          },
+          "unit": "m",
+          "min": 0,
+          "displayName": "${__field.labels.test}"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": ["lastNotNull", "mean"]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": ["test"],
+            "keepFields": false,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 59,
+        "w": 12,
+        "h": 14
+      },
+      "id": 14
+    },
+    {
+      "type": "row",
+      "title": "Caches",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "x": 0,
+        "y": 73,
+        "w": 24,
+        "h": 1
+      },
+      "id": 15
+    },
+    {
+      "type": "timeseries",
+      "title": "Cache hit rates (daily)",
+      "description": "actions/cache restores that found a cache (an older generation via restore-keys counts), per job and family; and the Bazel action hit rate (disk-cache hits / non-internal actions) per job.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "https://github.com/${repo}/releases/download/ciperf-data/ciperf-daily.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "( $r := $[kind='cache']; $exists($r) ? $r : [] )",
+          "columns": [
+            {
+              "selector": "t",
+              "text": "time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "metric",
+              "text": "metric",
+              "type": "string"
+            },
+            {
+              "selector": "value",
+              "text": "value",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "showPoints": "auto",
+            "pointSize": 5,
+            "lineWidth": 2,
+            "spanNulls": true,
+            "fillOpacity": 0
+          },
+          "unit": "percent",
+          "min": 0,
+          "displayName": "${__field.labels.metric}"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": ["lastNotNull", "mean"]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": ["metric"],
+            "keepFields": false,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 74,
+        "w": 24,
+        "h": 10
+      },
+      "id": 16
+    },
+    {
+      "type": "row",
+      "title": "Throughput and reliability",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "x": 0,
+        "y": 84,
+        "w": 24,
+        "h": 1
+      },
+      "id": 17
+    },
+    {
+      "type": "timeseries",
+      "title": "PRs merged and trains per day",
+      "description": "PRs merged (excluding the train PRs themselves) and trains by outcome on the day they were built.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "https://github.com/${repo}/releases/download/ciperf-data/ciperf-daily.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "( $r := $[kind='count' and (metric='PRs merged' or $contains(metric, 'trains'))]; $exists($r) ? $r : [] )",
+          "columns": [
+            {
+              "selector": "t",
+              "text": "time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "metric",
+              "text": "metric",
+              "type": "string"
+            },
+            {
+              "selector": "value",
+              "text": "value",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "showPoints": "auto",
+            "pointSize": 5,
+            "lineWidth": 2,
+            "spanNulls": true,
+            "fillOpacity": 60
+          },
+          "unit": "short",
+          "min": 0,
+          "displayName": "${__field.labels.metric}"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": ["lastNotNull", "mean"]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": ["metric"],
+            "keepFields": false,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 85,
+        "w": 12,
+        "h": 9
+      },
+      "id": 18
+    },
+    {
+      "type": "timeseries",
+      "title": "Retries, flakes, bisects, HITL re-runs per day",
+      "description": "HITL test retries and FLAKY tests in train runs; bisects = red trains with more than one member (split or bisected); HITL re-runs = extra HITL runs of one train (infra re-queues).",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "https://github.com/${repo}/releases/download/ciperf-data/ciperf-daily.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "( $r := $[kind='count' and (metric='HITL test retries (train runs)' or metric='HITL flaky tests (train runs)' or metric='bisects (red multi-PR trains)' or metric='HITL re-runs of a train')]; $exists($r) ? $r : [] )",
+          "columns": [
+            {
+              "selector": "t",
+              "text": "time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "metric",
+              "text": "metric",
+              "type": "string"
+            },
+            {
+              "selector": "value",
+              "text": "value",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "showPoints": "auto",
+            "pointSize": 5,
+            "lineWidth": 2,
+            "spanNulls": true,
+            "fillOpacity": 60
+          },
+          "unit": "short",
+          "min": 0,
+          "displayName": "${__field.labels.metric}"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": ["lastNotNull", "mean"]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": ["metric"],
+            "keepFields": false,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "gridPos": {
+        "x": 12,
+        "y": 85,
+        "w": 12,
+        "h": 9
+      },
+      "id": 19
+    },
+    {
+      "type": "timeseries",
+      "title": "DUT demand of train HITL runs (unit-hours per day)",
+      "description": "Σ over completed train runs of (time on the DUT × units). Measured since 2026-12-18.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "https://github.com/${repo}/releases/download/ciperf-data/ciperf-daily.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "( $r := $[kind='count' and metric='DUT-hours (train runs)']; $exists($r) ? $r : [] )",
+          "columns": [
+            {
+              "selector": "t",
+              "text": "time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "metric",
+              "text": "metric",
+              "type": "string"
+            },
+            {
+              "selector": "value",
+              "text": "value",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "showPoints": "auto",
+            "pointSize": 5,
+            "lineWidth": 2,
+            "spanNulls": true,
+            "fillOpacity": 60
+          },
+          "unit": "short",
+          "min": 0,
+          "displayName": "${__field.labels.metric}"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": ["lastNotNull", "mean"]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": ["metric"],
+            "keepFields": false,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 94,
+        "w": 24,
+        "h": 7
+      },
+      "id": 20
+    },
+    {
+      "type": "row",
+      "title": "Local (agent) Bazel builds",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "x": 0,
+        "y": 101,
+        "w": 24,
+        "h": 1
+      },
+      "id": 21
+    },
+    {
+      "type": "timeseries",
+      "title": "Local builds: wall time per build class",
+      "description": "Every resgov-governed agent build (`resgov run -- bazel ...`). One point per build.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "https://github.com/${repo}/releases/download/ciperf-data/ciperf-local.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "( $r := $[wall_s != null]; $exists($r) ? $r : [] )",
+          "columns": [
+            {
+              "selector": "t",
+              "text": "time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "class",
+              "text": "class",
+              "type": "string"
+            },
+            {
+              "selector": "wall_s",
+              "text": "wall",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "points",
+            "showPoints": "always",
+            "pointSize": 5,
+            "lineWidth": 2,
+            "spanNulls": true,
+            "fillOpacity": 0
+          },
+          "unit": "s",
+          "min": 0,
+          "displayName": "${__field.labels.class}"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": ["lastNotNull", "mean"]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": ["class"],
+            "keepFields": false,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 102,
+        "w": 12,
+        "h": 9
+      },
+      "id": 22
+    },
+    {
+      "type": "timeseries",
+      "title": "Local builds: critical path per build class",
+      "description": "Bazel's critical path of each build: the floor no amount of parallelism removes.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "https://github.com/${repo}/releases/download/ciperf-data/ciperf-local.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "( $r := $[critical_path_s != null]; $exists($r) ? $r : [] )",
+          "columns": [
+            {
+              "selector": "t",
+              "text": "time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "class",
+              "text": "class",
+              "type": "string"
+            },
+            {
+              "selector": "critical_path_s",
+              "text": "critical path",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "points",
+            "showPoints": "always",
+            "pointSize": 5,
+            "lineWidth": 2,
+            "spanNulls": true,
+            "fillOpacity": 0
+          },
+          "unit": "s",
+          "min": 0,
+          "displayName": "${__field.labels.class}"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": ["lastNotNull", "mean"]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": ["class"],
+            "keepFields": false,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "gridPos": {
+        "x": 12,
+        "y": 102,
+        "w": 12,
+        "h": 9
+      },
+      "id": 23
+    },
+    {
+      "type": "table",
+      "title": "Local builds: the longest critical-path items of each class's latest build",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "https://github.com/${repo}/releases/download/ciperf-data/ciperf-local-items.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "( $r := $; $exists($r) ? $r : [] )",
+          "columns": [
+            {
+              "selector": "class",
+              "text": "class",
+              "type": "string"
+            },
+            {
+              "selector": "item",
+              "text": "critical-path item",
+              "type": "string"
+            },
+            {
+              "selector": "s",
+              "text": "seconds",
+              "type": "number"
+            },
+            {
+              "selector": "profile",
+              "text": "profile",
+              "type": "string"
+            }
+          ]
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "seconds"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 111,
+        "w": 24,
+        "h": 9
+      },
+      "id": 24
+    }
+  ]
+}

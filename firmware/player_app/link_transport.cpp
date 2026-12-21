@@ -76,8 +76,20 @@ constexpr size_t kMsgCap = 64 * 1024;
 constexpr int64_t kHeartbeatUs = 100 * 1000;
 // Three missed host heartbeats and the link counts as down (§4.1).
 constexpr int64_t kLinkTimeoutUs = 350 * 1000;
-// Silent this long and the SDIO link is reopened (netstack_loop).
+// Silent this long and the SDIO link is reopened (netstack_loop), when the bus says the
+// front end went away (SDIO errors: the C6 restarted, its slave stopped answering).
 constexpr int64_t kLinkLostUs = 2 * 1000 * 1000;
+// Silent with no SDIO errors, the C6's slave still answers: the front end runs but says
+// nothing (its loop blocked). Reopening the link then would desynchronise it for good (the
+// host's ESSL counters restart at 0, the slave's don't), so the link is kept that long, then
+// the C6 is reset (when it is ours) and the link reopened from scratch on both sides.
+constexpr int64_t kWedgedUs = 10 * 1000 * 1000;
+// A lost link again this soon after the last reopen: that reopen didn't take (the slave had
+// kept running). The next one resets the C6 first.
+constexpr int64_t kFlapUs = 30 * 1000 * 1000;
+// Our own loop away this long (a long dispatch, Ethernet coming up): the front end's
+// silence is counted from when it was back, not from its last frame.
+constexpr int64_t kSelfStallUs = 500 * 1000;
 
 bool g_up = false;  // the SDIO link is open
 SemaphoreHandle_t g_tx_mux = nullptr;
@@ -103,6 +115,10 @@ int64_t g_upload_seen_us = 0;
 constexpr int64_t kUploadIdleUs = 3 * 1000 * 1000;
 int64_t g_host_seen_us = 0;
 int64_t g_hb_sent_us = 0;
+int64_t g_back_us = 0;          // our loop came back from a stall (kSelfStallUs)
+uint32_t g_err_at_seen = 0;     // g_stats.bus_err at the front end's last frame
+int64_t g_relinked_us = 0;      // the last time the link was torn down
+bool g_quiet_logged = false;    // "front end quiet" said for this silence
 
 // The front end's sessions as kiosk connections (kiosk_ffi.rs: unlock is per connection): wss
 // session 1, the BLE central, wss sessions 2 and 3. Any other id (the host bridge's) counts
@@ -154,6 +170,10 @@ void load_trampoline() { g_load_ret = g_load_fn(); }
 struct {
   uint32_t rx_frames, rx_noise, rx_bytes, tx_frames, tx_bytes, too_big, dispatched;
   uint32_t sdio_err, relinks;  // failed ESSL calls; links torn down + reopened (SDIO)
+  // Failed reads of the slave's registers (essl_get_rx_data_size): the card itself not
+  // answering. A send that finds the C6's receive buffers full is not one (a busy front end).
+  uint32_t bus_err;
+  uint32_t c6_resets;          // C6 resets the lost link took (kWedgedUs, kFlapUs)
   uint32_t staged, stage_late, stage_refused, tb_applied, time_pings;
   uint32_t torn;  // partial messages thrown away (the next one's fragments didn't continue it)
 } g_stats;
@@ -245,7 +265,10 @@ void sdio_rx() {
   xSemaphoreTake(g_tx_mux, portMAX_DELAY);
   const esp_err_t se = essl_get_rx_data_size(g_essl, &avail, 10);
   xSemaphoreGive(g_tx_mux);
-  if (se != ESP_OK) g_stats.sdio_err++;
+  if (se != ESP_OK) {
+    g_stats.sdio_err++;
+    g_stats.bus_err++;
+  }
   if (se != ESP_OK || avail == 0) return;
   for (;;) {
     size_t got = 0;
@@ -528,6 +551,8 @@ void poll_staged() {
 void on_frame(const lk_header &h, const uint8_t *p) {
   g_stats.rx_frames++;
   g_host_seen_us = esp_timer_get_time();
+  g_err_at_seen = g_stats.bus_err;
+  g_quiet_logged = false;
   switch (h.type) {
     case LK_PLAYER:
     case LK_MESH:
@@ -1044,7 +1069,11 @@ void netstack_loop(void) {
     return;
   }
   const int64_t now = esp_timer_get_time();
+  // Back from a stall of our own: what the front end queued meanwhile is read before its
+  // silence is judged, and the silence counts from now.
+  if (g_polled_us != 0 && now - g_polled_us > kSelfStallUs) g_back_us = now;
   g_polled_us = now;
+  sdio_rx();
   if (now - g_hb_sent_us >= kHeartbeatUs) {
     g_hb_sent_us = now;
     send_heartbeat();
@@ -1056,12 +1085,28 @@ void netstack_loop(void) {
   apply_timebase();
   poll_staged();
   heartbeat_if_unlock_changed();
-  // The front end heartbeats every 100 ms. Silent this long, the link is gone (the C6
-  // restarted, or its SDIO slave stopped answering: sdmmc timeouts): say so, tear it
-  // down and let sdio_retry bring it back, instead of polling a dead card forever.
-  if (g_host_seen_us != 0 && now - g_host_seen_us > kLinkLostUs) {
-    printf("[link] front end silent for %lld ms (%u SDIO errors): reopening the link\n",
-           (long long)((now - g_host_seen_us) / 1000), (unsigned)g_stats.sdio_err);
+  // The front end heartbeats every 100 ms. Silent this long, the link is gone: the C6
+  // restarted, or its SDIO slave stopped answering (sdmmc timeouts). Say so, tear it down
+  // and let sdio_retry bring it back, instead of polling a dead card forever. Silent while
+  // the bus still answers is a front end that runs but is blocked: kWedgedUs.
+  const int64_t heard = g_host_seen_us > g_back_us ? g_host_seen_us : g_back_us;
+  if (g_host_seen_us != 0 && now - heard > kLinkLostUs) {
+    const bool bus_errors = g_stats.bus_err != g_err_at_seen;
+    if (!bus_errors && now - heard < kWedgedUs) {
+      if (!g_quiet_logged) {
+        g_quiet_logged = true;
+        printf("[link] front end quiet for %lld ms, its SDIO slave still answers: keeping the link\n",
+               (long long)((now - heard) / 1000));
+      }
+      return;
+    }
+    // Reopening against a slave that kept running desynchronises the link (kWedgedUs): reset
+    // the C6 first when it never left the bus, or when the last reopen didn't take.
+    const bool flapping = g_relinked_us != 0 && now - g_relinked_us < kFlapUs;
+    const bool reset = c6_is_ours() && (!bus_errors || flapping);
+    printf("[link] front end silent for %lld ms (%u SDIO errors, %u bus): reopening the link%s\n",
+           (long long)((now - heard) / 1000), (unsigned)g_stats.sdio_err, (unsigned)(g_stats.bus_err - g_err_at_seen),
+           reset ? ", resetting the C6" : "");
     xSemaphoreTake(g_tx_mux, portMAX_DELAY);
     g_up = false;
     sdio_close();
@@ -1069,10 +1114,15 @@ void netstack_loop(void) {
     g_host_seen_us = 0;
     g_session = 0;
     g_stream_len = 0;
+    g_quiet_logged = false;
     g_stats.relinks++;
+    g_relinked_us = now;
+    if (reset) {
+      g_stats.c6_resets++;
+      c6_reset_normal(kWaveshareP4Wifi6);
+    }
     return;
   }
-  sdio_rx();
 }
 
 bool netstack_ws_send(uint8_t *data, size_t len) {
@@ -1135,12 +1185,12 @@ uint32_t netstack_rekey_count(void) { return 0; }
 int netstack_net_stats(char *buf, size_t cap) {
   return snprintf(buf, cap,
                   "link rx=%u/%uB noise=%u tx=%u/%uB msgs=%u big=%u host=%s session=%u open=%02x sdio_err=%u relinks=%u "
-                  "staged=%u late=%u refused=%u tb=%u/%u pings=%u torn=%u c6=%s",
+                  "c6resets=%u staged=%u late=%u refused=%u tb=%u/%u pings=%u torn=%u c6=%s",
                   (unsigned)g_stats.rx_frames, (unsigned)g_stats.rx_bytes, (unsigned)g_stats.rx_noise,
                   (unsigned)g_stats.tx_frames, (unsigned)g_stats.tx_bytes, (unsigned)g_stats.dispatched,
                   (unsigned)g_stats.too_big, host_alive(esp_timer_get_time()) ? "up" : "down",
                   (unsigned)g_session, (unsigned)g_open_srcs, (unsigned)g_stats.sdio_err, (unsigned)g_stats.relinks,
-                  (unsigned)g_stats.staged, (unsigned)g_stats.stage_late, (unsigned)g_stats.stage_refused,
+                  (unsigned)g_stats.c6_resets, (unsigned)g_stats.staged, (unsigned)g_stats.stage_late, (unsigned)g_stats.stage_refused,
                   (unsigned)g_stats.tb_applied, (unsigned)g_tb_applied.seq, (unsigned)g_stats.time_pings,
                   (unsigned)g_stats.torn,
                   // The front end's image vs the one this P4 carries (stale: the reflash is

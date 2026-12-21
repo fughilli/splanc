@@ -269,7 +269,7 @@ requirements:
       platforms and provide safe fallback behavior where support is limited.
     satisfies: [UN-5]
     modules: [web]
-    verified_by: ['//web:flashEnv_test', '//web:flashUsb_test']
+    verified_by: ['//web:flashEnv_test']
 
   - id: PR-17
     title: Effect runtime capability + calibrated performance-estimation inputs
@@ -346,9 +346,8 @@ requirements:
     satisfies: [UN-8]
     method: hitl
     modules: [pi/hitl, requirements]
-    # The model's own validation (was requirements_valid_test); the HITL runs
-    # supply the hitl-level evidence.
-    verified_by: ['//requirements:model_test']
+    # FUG-89 S4: //requirements:model_test belongs to PR-25 (the CI quality
+    # gate); PR-23's evidence is its own tagged HITL-harness cases.
 
   - id: PR-24
     title: Multi-DUT validation isolates test resources safely
@@ -418,7 +417,7 @@ requirements:
     satisfies: [UN-5]
     method: hitl
     modules: [firmware, pi/hitl, web]
-    verified_by: ['//web:improv_provision_test', '//web:clocksync_test']
+    verified_by: ['//web:improv_provision_test']
 
   - id: PR-30
     title: Isolate per-DUT USB/serial/debug by stable physical identity
@@ -451,7 +450,7 @@ requirements:
     category: risk-control
     satisfies: [UN-5]
     modules: [web]
-    verified_by: ['//web:flashEnv_test', '//web:flashUsb_test']
+    verified_by: ['//web:flashEnv_test']
 
   - id: PR-33
     title: Bound preview/thumbnail rendering cost and cache growth
@@ -568,7 +567,7 @@ requirements:
     satisfies: [UN-9, UN-6]
     method: hitl
     modules: [firmware, pi/hitl]
-    verified_by: ['//pi/hitl/tests:hitl_test']
+    verified_by: ['//pi/hitl/harness:mesh_join_admin']
 
   - id: PR-41
     title: Flash writes never stall the render task
@@ -585,9 +584,7 @@ requirements:
     satisfies: [UN-9, UN-6]
     method: hitl
     modules: [firmware, pi/hitl]
-    verified_by:
-      - '//pi/hitl/tests:hitl_test'
-      - '//pi/hitl/harness:flash_render_netstack'
+    verified_by: ['//pi/hitl/harness:flash_render_netstack']
 
   - id: PR-42
     title: Render leaves a reserved slice and lowers its rate to keep it
@@ -609,7 +606,6 @@ requirements:
     modules: [firmware, pi/hitl]
     verified_by:
       - '//firmware/fps:fps_test'
-      - '//pi/hitl/tests:hitl_test'
       - '//pi/hitl/harness:connect_render_netstack'
 
 # --------------------------------------------------------------------------- #

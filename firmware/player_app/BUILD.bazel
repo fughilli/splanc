@@ -801,6 +801,7 @@ rust_test(
     compile_data = [
         "//firmware/sensor:drivers/mpu6050.fx",
         "//firmware/sensor:drivers/mpu6050_fifo.fx",
+        "//firmware/sensor:drivers/ttp223_touch.fx",
     ],
     crate_root = "tests/driver_ab.rs",
     edition = "2021",
@@ -1331,6 +1332,9 @@ _MESH_FFI_SYMS = [
     "ns_mesh_scenes",
     "ns_mesh_take_dispatch",
     "ns_mesh_dispatch_done",
+    # Discovery (docs/design/mesh-discovery-invite.md, mesh_disc.rs).
+    "ns_mesh_discovery",
+    "ns_mesh_ble_beacon",
 ]
 
 # The mesh (docs/design/mesh.md M3): MeshStack over the 802.11 backhaul
@@ -1341,6 +1345,7 @@ rust_static_library(
     name = "mesh_ffi",
     srcs = [
         "mesh_blob.rs",
+        "mesh_disc.rs",
         "mesh_ffi.rs",
         "mesh_gw.rs",
     ],
@@ -1365,6 +1370,7 @@ rust_test(
     size = "small",
     srcs = [
         "mesh_blob.rs",
+        "mesh_disc.rs",
         "mesh_ffi.rs",
         "mesh_gw.rs",
     ],

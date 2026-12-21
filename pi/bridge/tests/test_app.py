@@ -182,6 +182,25 @@ def test_press_wakes_the_loop_and_slides(bridge, tmp_path, buttons, clock):
     assert app.ui.view().page == "qr" and app.ui.view().slide is not None
 
 
+def test_key_presses_are_logged(bridge, tmp_path, buttons, clock, capsys):
+    """Every key press and release goes to the journal (the on-hardware check that the
+    HAT's keys reach the service), the release with how long the key was held."""
+    bridge.set(fake_bridge.sample("paired", time.time()))
+    app = make_app(bridge, tmp_path, buttons, clock)
+    app.step()
+    capsys.readouterr()
+    buttons.by_pin[KEY_PINS["key3"]].press()
+    clock.advance(5.5)
+    buttons.by_pin[KEY_PINS["key3"]].release()
+    buttons.by_pin[KEY_PINS["left"]].release()  # a release whose press we never saw
+    err = capsys.readouterr().err.splitlines()
+    assert err == [
+        "splanc-display: key key3 pressed",
+        "splanc-display: key key3 released after 5.5 s",
+        "splanc-display: key left released",
+    ]
+
+
 def test_frame_interval_backs_off_on_a_slow_panel(bridge, tmp_path, clock):
     app = main.App(
         hdmi="off", oled="off", clock=clock, status_path=bridge.status_path, boot_frames=None
