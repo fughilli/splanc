@@ -62,6 +62,7 @@ use splanc_mesh::NodeId;
 use swarm_net::update::Flash;
 
 pub mod mesh_blob;
+pub mod mesh_disc;
 pub mod mesh_gw;
 
 /// The 802.11 mesh payload (§5.2).
@@ -149,6 +150,7 @@ impl Radio for Mac {
         let flags = if ack { P2P_ACK } else { 0 } | if retry { P2P_KEEP_SEQ } else { 0 };
         unsafe { ns_mac_send_p2p(frame.as_ptr(), frame.len() as u32, QUEUE, rate as u32, self.pwr as u32, flags) != 0 }
     }
+
     fn tx_done(&mut self) -> Option<TxResult> {
         let mut pmd = 0u32;
         if unsafe { ns_mac_tx_done(QUEUE, &mut pmd) } == 0 {
@@ -346,6 +348,9 @@ pub struct Mesh {
     /// The blob store (heap buffers only while a blob is in use) and the scene work.
     pub(crate) blobs: mesh_blob::Slots,
     pub(crate) bs: mesh_blob::BlobState,
+    // ---- discovery (mesh_disc.rs) ----
+    /// The BLE scan duty (per mille) this pass's duties asked for.
+    disc_scan: u16,
 }
 
 /// Bytes of the provisioner token (D-324).
@@ -475,6 +480,7 @@ pub unsafe extern "C" fn ns_mesh_create(block: *mut u8, len: u32, mac: *const u8
     put(f!((*p).owner_token), || None);
     put(f!((*p).blobs), mesh_blob::Slots::new);
     put(f!((*p).bs), mesh_blob::BlobState::new);
+    put(f!((*p).disc_scan), || 0);
     p
 }
 
@@ -1003,6 +1009,7 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
             m.paused_us += now_us - s;
         }
         m.stack.node.backhaul.set_channel(radio_ch);
+        m.stack.disco.channel = radio_ch;
         let heard = m.stack.heard_channel(now_us);
         match m.rule.decide((ap_ch != 0).then_some(ap_ch), radio_ch, heard) {
             ChannelAction::Stay => {}
@@ -1346,6 +1353,10 @@ pub unsafe extern "C" fn ns_mesh_set(m: *mut Mesh, what: u32, v: u32) -> u32 {
         13 => m.stack.node.backhaul.ip.enabled = v != 0,
         // 14: discovery (mesh.md §7.3a): while in no mesh, join the first open mesh heard.
         14 => m.stack.set_discover(v != 0),
+        // Discovery (mesh_disc.rs): the low 16 bits of this lamp's BLE address (its hellos
+        // name it, to pair them with its beacon), and its kind (0 C6, 1 P4 front end, 2 Pi).
+        15 => m.stack.disco.ble_suffix = v as u16,
+        16 if v <= 7 => m.stack.disco.kind = splanc_mesh::discovery::Kind::from_u8(v as u8),
         _ => return 0,
     }
     1
@@ -1494,8 +1505,9 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
                 st.rx, st.rx_taken, st.rx_off, st.rx_not_splanc, st.rx_other_mesh, st.rx_bad_src, st.rx_no_slot, st.rx_limited, st.rx_full, st.tx, st.tx_full, st.tx_err,
             )
         }
-        (0, i) if (6..6 + splanc_mesh::ip_leg::PEERS as u32).contains(&i) => {
-            let Some(q) = b.ip.peers.iter().flatten().nth((i - 6) as usize) else { return false };
+        (0, 6) => return mesh_disc::report(m, now, w),
+        (0, i) if (7..7 + splanc_mesh::ip_leg::PEERS as u32).contains(&i) => {
+            let Some(q) = b.ip.peers.iter().flatten().nth((i - 7) as usize) else { return false };
             let a = q.addr.ip;
             write!(
                 w,
