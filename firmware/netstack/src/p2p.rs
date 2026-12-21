@@ -22,6 +22,9 @@
 pub const SPLANC_CID: [u8; 3] = [0x0A, 0x5C, 0x4D];
 /// Frame kind: the mesh envelope, v1 (design §5.1).
 pub const KIND_MESH_V1: u8 = 0x01;
+/// Frame kind: the member-update tunnel (mesh-discovery-invite.md §19.2; splanc_ota::tunnel)
+/// between a mesh proxy and a member's loader.
+pub const KIND_OTA_TUNNEL: u8 = 0x02;
 /// Frame kind: the netstack link probe (M3a spike; test-only, never on a shipping image).
 /// Kinds 0xF0..0xFF are diagnostic (the field kit's vendor-stack node uses 0xF1).
 pub const KIND_LINK_PROBE: u8 = 0xF3;

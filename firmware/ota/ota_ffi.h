@@ -52,6 +52,17 @@ extern "C" {
 #define OTA_HANDOFF_STAY 2
 #define OTA_HANDOFF_CRASH_LOOP 3
 
+// The member-update tunnel (splanc_ota::tunnel; docs/design/mesh-discovery-invite.md §19).
+// The app writes the record (NVS "mesh_ho", OTA_MESH_HO_LEN bytes) with handoff UPDATE;
+// the loader reads it once: 'M','H', version 1, channel, the proxy's MAC (6), the session
+// tag (LE u32), the session key (16).
+#define OTA_MESH_HO_LEN 30
+void ota_tunnel_open(const uint8_t *key16, uint32_t tag);
+uint32_t ota_tunnel_rx(const uint8_t *frame, uint32_t n, const uint8_t **msg, uint32_t *len);
+uint32_t ota_tunnel_reply(const uint8_t *payload, uint32_t n, uint8_t *out, uint32_t cap);
+uint32_t ota_tunnel_resend(uint8_t *out, uint32_t cap);
+void ota_tunnel_stats(uint32_t out[4]);
+
 typedef struct {
   uint32_t version;
   uint32_t size;

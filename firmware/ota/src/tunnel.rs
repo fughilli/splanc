@@ -28,7 +28,7 @@ pub const MAX_MSG: usize = FRAG * MAX_FRAGS;
 /// The largest frame [`Sender::poll`] or [`Receiver::reply`] writes.
 pub const MAX_FRAME: usize = HEADER + FRAG + MIC;
 /// The cached reply's limit (an `ota_status` is a few dozen bytes).
-pub const MAX_REPLY: usize = 128;
+pub const MAX_REPLY: usize = 256;
 pub const RETRY_US: i64 = 250_000;
 pub const TRIES: u8 = 8;
 
@@ -347,5 +347,76 @@ impl Receiver {
             return 0;
         }
         build(&self.session, self.done, 0, 1, KIND_REPLY, &self.reply[..self.reply_len], out)
+    }
+}
+
+/// The loader's end over the C ABI (firmware/ota/ota_ffi.h): one tunnel session at a
+/// time on the loader's loop task, so it lives in a static here, like the OTA session.
+pub mod capi {
+    use super::*;
+
+    /// Reassembly room: an `ota_chunk` (4 KB of image + its envelope) is 3 fragments.
+    pub const RX_CAP: usize = FRAG * 4;
+
+    struct Loader {
+        rx: Receiver,
+        buf: [u8; RX_CAP],
+    }
+
+    static mut LOADER: Option<Loader> = None;
+
+    fn loader() -> &'static mut Option<Loader> {
+        // SAFETY: the loader's loop task is the only caller.
+        unsafe { &mut *core::ptr::addr_of_mut!(LOADER) }
+    }
+
+    /// Open the session the app's handoff record named (key K, tag).
+    #[no_mangle]
+    pub unsafe extern "C" fn ota_tunnel_open(key: *const u8, tag: u32) {
+        let mut k = [0u8; 16];
+        core::ptr::copy_nonoverlapping(key, k.as_mut_ptr(), 16);
+        *loader() = Some(Loader { rx: Receiver::new(Session { key: k, tag }), buf: [0; RX_CAP] });
+    }
+
+    /// A tunnel frame (the kind payload of a Splanc action frame from the proxy). Returns 1
+    /// with `*msg`/`*len` set when a whole OTA message is ready (run it, then
+    /// [`ota_tunnel_reply`]); 2 for a duplicate (send [`ota_tunnel_resend`]); 0 otherwise.
+    #[no_mangle]
+    pub unsafe extern "C" fn ota_tunnel_rx(frame: *const u8, n: u32, msg: *mut *const u8, len: *mut u32) -> u32 {
+        let Some(l) = loader().as_mut() else { return 0 };
+        let f = core::slice::from_raw_parts(frame, n as usize);
+        match l.rx.on_frame(f, &mut l.buf) {
+            RxEvent::Message(m) => {
+                *msg = l.buf.as_ptr();
+                *len = m as u32;
+                1
+            }
+            RxEvent::Duplicate => 2,
+            _ => 0,
+        }
+    }
+
+    /// The tunnel frame answering the last message with `payload` (the OTA reply); its
+    /// length, 0 if it does not fit.
+    #[no_mangle]
+    pub unsafe extern "C" fn ota_tunnel_reply(payload: *const u8, n: u32, out: *mut u8, cap: u32) -> u32 {
+        let Some(l) = loader().as_mut() else { return 0 };
+        l.rx.reply(core::slice::from_raw_parts(payload, n as usize), core::slice::from_raw_parts_mut(out, cap as usize)) as u32
+    }
+
+    /// The cached reply again (a duplicate message).
+    #[no_mangle]
+    pub unsafe extern "C" fn ota_tunnel_resend(out: *mut u8, cap: u32) -> u32 {
+        let Some(l) = loader().as_ref() else { return 0 };
+        l.rx.resend(core::slice::from_raw_parts_mut(out, cap as usize)) as u32
+    }
+
+    /// (messages, duplicates, replayed, rejected) for the loader's status line.
+    #[no_mangle]
+    pub unsafe extern "C" fn ota_tunnel_stats(out: *mut u32) {
+        let s = loader().as_ref().map(|l| l.rx.stats).unwrap_or_default();
+        for (i, v) in [s.messages, s.duplicates, s.replayed, s.rejected].into_iter().enumerate() {
+            *out.add(i) = v;
+        }
     }
 }
