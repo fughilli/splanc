@@ -10,16 +10,16 @@
     "user_needs_validated": 0,
     "requirements": 42,
     "requirements_verified": 6,
-    "requirements_under_verified": 2,
+    "requirements_under_verified": 3,
     "requirements_partial": 0,
     "requirements_failed": 0,
-    "requirements_unverified": 34,
+    "requirements_unverified": 33,
     "risks": 12,
     "risks_mitigated": 3,
     "mitigations": 12,
     "mitigations_verified": 3,
-    "test_cases": 65,
-    "gaps": 46
+    "test_cases": 59,
+    "gaps": 45
   },
   "levels": [
     {
@@ -975,10 +975,19 @@
     {
       "id": "PR-40",
       "title": "Crypto and membership work never delay a rendered frame",
-      "status": "UNVERIFIED",
+      "status": "UNDER-VERIFIED",
       "description": "Cryptographic operations on a player (ECDSA verifies of admin grants and rotation orders, ECDH for session and join keys, mesh joins and key rotations) shall never block or delay the render task: they run strictly below the render task's priority on every path (whatever priority the network loop holds) and never hold a lock the render task takes, so the render task preempts them the moment a frame is due. Verified on HITL: no late frame (a render-start interval over 1.5 frame periods) on any fixture while a mesh is formed, unlocked, administered, re-keyed and revoked (//pi/hitl/harness:mesh_join_admin). Product decision, desk D-323, 2026-11-21 (\"NO BLIPPING\").",
+      "evidence": [
+        {
+          "name": "//pi/hitl/harness:mesh_join_admin",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/harness:mesh_join_admin",
+          "kind": "target"
+        }
+      ],
       "demanded_level": "hitl",
-      "provided_level": null,
+      "provided_level": "simulation",
       "satisfies": [
         "UN-9",
         "UN-6"
@@ -1675,11 +1684,12 @@
       "demanded_level": "hitl"
     },
     {
-      "kind": "unverified",
+      "kind": "under-verified",
       "entity": "PR-40",
-      "message": "no test evidence",
+      "message": "demands hitl, best passing evidence is simulation",
       "route": "human-gate",
-      "demanded_level": "hitl"
+      "demanded_level": "hitl",
+      "provided_level": "simulation"
     },
     {
       "kind": "under-verified",
@@ -1696,12 +1706,6 @@
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "simulation"
-    },
-    {
-      "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:bridge_mesh_join",
-      "message": "//pi/hitl/harness:bridge_mesh_join pi/hitl/harness/bridge_mesh_join error and traces to no requirement",
-      "route": "autonomous"
     },
     {
       "kind": "high-risk-open",

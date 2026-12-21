@@ -272,11 +272,12 @@
       "demanded_level": "hitl"
     },
     {
-      "kind": "unverified",
+      "kind": "under-verified",
       "entity": "PR-40",
-      "message": "no test evidence",
+      "message": "demands hitl, best passing evidence is simulation",
       "route": "human-gate",
-      "demanded_level": "hitl"
+      "demanded_level": "hitl",
+      "provided_level": "simulation"
     },
     {
       "kind": "under-verified",
@@ -293,12 +294,6 @@
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "simulation"
-    },
-    {
-      "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:bridge_mesh_join",
-      "message": "//pi/hitl/harness:bridge_mesh_join pi/hitl/harness/bridge_mesh_join error and traces to no requirement",
-      "route": "autonomous"
     },
     {
       "kind": "high-risk-open",
