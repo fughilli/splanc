@@ -69,10 +69,10 @@ def test_a_panic_or_an_eth_error_fail():
     assert verdict(bad, CLEAN, True).status == "FAIL"
 
 
-def test_the_lan_probe_is_reported_not_gated():
-    # Containers reach the rig AP only, not the LAN: a silent probe is expected.
+def test_a_silent_lan_address_fails():
     v = verdict(_good_steps(), CLEAN, False)
-    assert v.status == "PASS" and "lan_probe=silent" in v.line()
+    assert v.status == "FAIL" and "lan_probe=silent" in v.line()
+    assert "did not answer" in " ".join(v.reasons)
     assert "lan_probe=answered" in verdict(_good_steps(), CLEAN, True).line()
 
 

@@ -107,13 +107,9 @@ class Verdict:
 def verdict(steps: list[Step], console: str, eth_reachable: bool | None = None) -> Verdict:
     """PASS only when every request on the held session was answered with an
     ethernet_state (never player_unavailable, an error or silence), Ethernet reached a link
-    and a DHCP address after the runtime enable (a lease is a two-way exchange with the
-    LAN's DHCP server, so it proves the wire works), and the P4 never reopened its link to
-    the C6 nor panicked.
-
-    `eth_reachable` (a TCP connect from the reservation container) is reported, not gated:
-    the rigs forward container traffic to their AP only, not to the LAN the board's
-    Ethernet is on, so from there the address is expected to be silent."""
+    and a DHCP address after the runtime enable, the P4 never reopened its link to the C6
+    nor panicked, and the address answered a TCP connect from the reservation container
+    (`eth_reachable`; None = not probed, as when there was no address to probe)."""
     v = Verdict("PASS")
     for s in steps:
         if s.kind != "ok":
@@ -133,6 +129,8 @@ def verdict(steps: list[Step], console: str, eth_reachable: bool | None = None) 
         v.reasons.append("a panic on the P4's console")
     v.bringup_ms = [int(m) for m in BRINGUP_RE.findall(console or "")]
     v.lan_probe = {True: "answered", False: "silent", None: "-"}[eth_reachable]
+    if eth_reachable is False:
+        v.reasons.append(f"the Ethernet address {v.eth_ip} did not answer from the rig container")
     if v.reasons:
         v.status = "FAIL"
     return v
