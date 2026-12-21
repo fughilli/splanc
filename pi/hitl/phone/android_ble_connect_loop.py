@@ -440,6 +440,14 @@ def orchestrate(a) -> int:
         sess = aj.session_for(res, facts)
         if sess.darwin:
             raise SystemExit("android_ble_connect_loop runs on a Linux android-phone unit")
+        if a.target_name:
+            # Diagnostic: loop against another C6 in the phone's BLE range (one the caller
+            # reserved and captures), leaving this unit's own C6 alone. No Wi-Fi, no owner
+            # session on the target: compare it with --dut-wifi offline on the unit's C6.
+            aj._ship(res, include_flash=False, sess=sess)
+            _log(f"[loop] target {a.target_name!r} (not this unit's C6; no owner session)")
+            result = _phone_loop(res, sess, a, a.target_name)
+            return _finish(res, result, a)
         aj._ship(res, include_flash=True, sess=sess)
         aj._flash(res, a.monitor_seconds, sess=sess)
         redirect = aj._provision(res, a.wifi_ssid, a.wifi_pass, a.prov_timeout, sess)
@@ -456,35 +464,66 @@ def orchestrate(a) -> int:
             else:
                 owner = OwnerSession(url, a.wss_period)
                 owner.start()
-            env = f"PYTHONPATH={sess.phone_dir} HITL_ANDROID_BROWSER={shlex.quote(aj.DEFAULT_BROWSER)} "
-            pin = os.environ.get("HITL_ANDROID_PIN", "") or aj._dotenv_value("HITL_ANDROID_PIN")
-            if pin:
-                env += f"HITL_ANDROID_PIN={shlex.quote(pin)} "
-            proc = res.ssh(
-                f"cd {sess.phone_dir} && {env}python3 android_ble_connect_loop.py --mode loop "
-                f"--fixture {shlex.quote(name)} --count {a.count} --hold {a.hold:g} --gap {a.gap:g} "
-                f"--phone-wifi {a.phone_wifi}",
-                capture=True,
-                timeout=a.count * (a.hold + a.gap + 40) + 600,
-            )
-            out = (proc.stdout or "") + (proc.stderr or "")
-            for ln in out.splitlines():
-                if ln.startswith("[bleloop]"):
-                    _log(ln[:600])
-            line = next((x for x in reversed(out.splitlines()) if x.startswith("LOOP_JSON ")), "")
-            result = (
-                json.loads(line[len("LOOP_JSON ") :])
-                if line
-                else {"ok": False, "error": out[-600:]}
-            )
+            result = _phone_loop(res, sess, a, name)
             if owner:
                 owner.stop.set()
                 owner.join(timeout=15)
     except SystemExit as e:
         result = {"ok": False, "error": str(e)}
     finally:
+        if not res_released(res):
+            res.release()
+    return _finish(res, result, a)
+
+
+def res_released(res) -> bool:
+    return getattr(res, "id", None) is None
+
+
+def _phone_loop(res, sess, a, name: str) -> dict:
+    """Run the in-env loop against the device advertising `name`; its LOOP_JSON result."""
+    import android_journeys as aj
+
+    env = f"PYTHONPATH={sess.phone_dir} HITL_ANDROID_BROWSER={shlex.quote(aj.DEFAULT_BROWSER)} "
+    pin = os.environ.get("HITL_ANDROID_PIN", "") or aj._dotenv_value("HITL_ANDROID_PIN")
+    if pin:
+        env += f"HITL_ANDROID_PIN={shlex.quote(pin)} "
+    proc = res.ssh(
+        f"cd {sess.phone_dir} && {env}python3 android_ble_connect_loop.py --mode loop "
+        f"--fixture {shlex.quote(name)} --count {a.count} --hold {a.hold:g} --gap {a.gap:g} "
+        f"--phone-wifi {a.phone_wifi}",
+        capture=True,
+        timeout=a.count * (a.hold + a.gap + 40) + 600,
+    )
+    out = (proc.stdout or "") + (proc.stderr or "")
+    for ln in out.splitlines():
+        if ln.startswith("[bleloop]"):
+            _log(ln[:600])
+    line = next((x for x in reversed(out.splitlines()) if x.startswith("LOOP_JSON ")), "")
+    return json.loads(line[len("LOOP_JSON ") :]) if line else {"ok": False, "error": out[-600:]}
+
+
+def target_serial_log(path: str) -> str:
+    """The target's serial capture (--target-serial-log): lines stamped `HH:MM:SS.mmmZ` on
+    the rig clock like the reservation's own capture; '' when missing (every link then
+    grades as `air`, which the RESULT line makes obvious)."""
+    try:
+        with open(path, errors="replace") as f:
+            return f.read()
+    except OSError as e:
+        _log(f"[loop] target serial log unreadable: {e}")
+        return ""
+
+
+def _finish(res, result: dict, a) -> int:
+    from hitl_client import _host_of
+
+    if not res_released(res):
         res.release()
-    log = "\n".join(res.serial_logs.values()) if res.serial_logs else ""
+    if a.target_name:
+        log = target_serial_log(a.target_serial_log) if a.target_serial_log else ""
+    else:
+        log = "\n".join(res.serial_logs.values()) if res.serial_logs else ""
     import ble_connect_core as core
 
     ceiling = core.air_ceiling_for(_host_of(res.server or ""), a.air_ceiling)
@@ -550,6 +589,18 @@ def main() -> int:
         "harness/ble_connect_core.AIR_CEILING_BY_RIG)",
     )
     ap.add_argument("--fixture", default="", help="(loop mode) the chooser row name")
+    ap.add_argument(
+        "--target-name",
+        default="",
+        help="diagnostic: loop against the C6 advertising this name (one you reserved, in "
+        "the phone's BLE range) instead of the unit's own C6, which is left alone",
+    )
+    ap.add_argument(
+        "--target-serial-log",
+        default="",
+        help="with --target-name: the target's serial capture, lines stamped HH:MM:SS.mmmZ "
+        "on the rig clock (grading needs its link lines)",
+    )
     ap.add_argument(
         "--phone-wifi",
         choices=("asis", "off"),
