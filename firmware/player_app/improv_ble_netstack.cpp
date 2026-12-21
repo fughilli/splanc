@@ -54,6 +54,12 @@ void ns_ble_report_delivered();
 void ns_ble_set_name(const uint8_t *name, uint32_t len);
 void ns_ble_set_kiosk(uint8_t flags);
 void ns_ble_set_addr(const uint8_t *mac);
+// Mesh discovery (docs/design/mesh-discovery-invite.md §5): the presence beacon in the
+// advert, controller-duty-cycled scanning, and the beacon of an advertising report.
+void ns_ble_set_beacon(const uint8_t *b);
+void ns_ble_scan(uint32_t permille);
+uint32_t ns_ble_scanning();
+uint32_t ns_ble_beacon_of_report(const uint8_t *params, uint32_t len, uint8_t *out);
 
 // Vendor controller low-level HCI transport (the NimBLE ble_hci_trans API). The
 // controller owns only the radio link. The exact symbol names differ per SoC:
@@ -173,6 +179,7 @@ void ring_commit(uint32_t at, uint32_t n) {
 // write lost here is a corrupt upload stream).
 volatile uint32_t g_ring_drops = 0;
 bool g_up = false;
+uint8_t g_ble_addr[6] = {0};  // the advertising address (LE order), for mesh discovery
 
 // Controller -> host EVENT: raw [code][len][params...]; prepend the H4 EVT type and
 // queue a copy, then hand the controller's buffer back.
@@ -220,7 +227,36 @@ void seed_pending_chan_map(uint16_t handle) {
 volatile uint16_t g_conn_handle = 0xFFFF;  // the live connection (for the map log)
 #endif
 
+// Mesh presence beacons heard while scanning (docs/design/mesh-discovery-invite.md §5):
+// {advertiser address 6, rssi 1, beacon 5}. Advertising reports never enter s_ring above:
+// a busy hall would otherwise crowd out the events and ACL the links and Improv need. Every
+// report is filtered here, in the controller callback; only Splanc beacons are kept, in
+// this separate 4-slot ring (single producer: the controller context; single consumer: the
+// mesh pass on loopTask). Full: the newest beacon is dropped (the next window repeats it).
+struct BeaconRec {
+  uint8_t b[12];
+};
+BeaconRec s_beacons[4];
+volatile uint8_t s_bhead = 0, s_btail = 0;
+volatile uint32_t g_reports = 0, g_beacons = 0, g_beacons_dropped = 0;
+
 int on_evt(uint8_t *evt, void *) {
+  if (evt[0] == 0x3e && evt[1] >= 1 && evt[2] == 0x02) {  // LE Advertising Report
+    g_reports++;
+    BeaconRec r;
+    if (ns_ble_beacon_of_report(evt + 2, evt[1], r.b) == sizeof r.b) {
+      uint8_t next = (s_bhead + 1) & 3;
+      if (next != s_btail) {
+        s_beacons[s_bhead] = r;
+        s_bhead = next;
+        g_beacons++;
+      } else {
+        g_beacons_dropped++;
+      }
+    }
+    r_ble_hci_trans_buf_free(evt);
+    return 0;
+  }
 #if !defined(LM_CHIP_ESP32C3)
   // LE Connection Complete (0x01) / Enhanced Connection Complete (0x0A / v2 0x29),
   // status 0: [0x3e][len][sub][status][handle lo][handle hi]...
@@ -333,6 +369,7 @@ void improv_ble_begin(const char *device_name, uint8_t /*initial_state*/) {
   uint8_t mac[6];
   ble_static_random_address(factory_mac, mac);
   ns_ble_set_addr(mac);
+  memcpy(g_ble_addr, mac, sizeof g_ble_addr);
 
   uint8_t buf[64];
   uint32_t n = ns_ble_poll_cmd(buf, sizeof buf);  // kick off: HCI Reset
@@ -670,3 +707,42 @@ void improv_ble_set_name(const char *device_name) {
   Log().printf("[ble] renamed advertisement to \"%s\"%s\n", device_name,
                improv_ble_central_connected() ? " (applies when the central disconnects)" : "");
 }
+
+// ---- Mesh discovery (docs/design/mesh-discovery-invite.md §5), for mesh_glue.h ----
+
+// The presence beacon (5 bytes) in the advert, or none (null). Sent live if advertising.
+extern "C" void lm_ble_mesh_beacon(const uint8_t *b) {
+  ns_ble_set_beacon(b);
+  if (!g_up) return;
+  uint8_t buf[64];
+  uint32_t n = ns_ble_poll_cmd(buf, sizeof buf);
+  if (n) hci_send(buf, n);
+}
+
+// Scan at `permille` of the time (0 = stop): the controller duty-cycles 30 ms windows.
+extern "C" void lm_ble_mesh_scan(uint32_t permille) {
+  ns_ble_scan(permille);
+  if (!g_up) return;
+  uint8_t buf[64];
+  uint32_t n = ns_ble_poll_cmd(buf, sizeof buf);
+  if (n) hci_send(buf, n);
+}
+
+extern "C" uint32_t lm_ble_mesh_scanning() { return g_up ? ns_ble_scanning() : 0; }
+
+// The next beacon heard {addr 6, rssi 1, beacon 5} into `out` (12 bytes): 12, or 0 if none.
+extern "C" uint32_t lm_ble_mesh_take_beacon(uint8_t *out) {
+  if (s_btail == s_bhead) return 0;
+  memcpy(out, s_beacons[s_btail].b, sizeof s_beacons[0].b);
+  s_btail = (s_btail + 1) & 3;
+  return sizeof s_beacons[0].b;
+}
+
+extern "C" void lm_ble_mesh_stats(uint32_t *reports, uint32_t *beacons, uint32_t *dropped) {
+  *reports = g_reports;
+  *beacons = g_beacons;
+  *dropped = g_beacons_dropped;
+}
+
+// This lamp's BLE advertising address (LE byte order; zeros before improv_ble_begin).
+extern "C" void lm_ble_mesh_addr(uint8_t *out) { memcpy(out, g_ble_addr, sizeof g_ble_addr); }
