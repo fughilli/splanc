@@ -166,7 +166,7 @@ pub(crate) fn report_ble(m: &Mesh, now: i64, w: &mut Buf<'_>) -> bool {
         "[ble] on={} air={} orphan={} link={:?} pending={} rx={} taken={} no_link={} not_splanc={} bad_src={} limited={} full={} tx={} tx_err={} dropped={} drops={}/{}/{} once={} connects={} timeouts={} up={} down={} closed={} link_beacons={}",
         b.enabled as u8,
         !m.radio.air_cut as u8,
-        b.orphan(now, m.stack.membership.state.is_some() && m.conns == 0) as u8,
+        b.orphan(now, m.stack.may_orphan(now, m.conns != 0)) as u8,
         link,
         b.tx_pending(),
         st.rx, st.rx_taken, st.rx_no_link, st.rx_not_splanc, st.rx_bad_src, st.rx_limited, st.rx_full,
