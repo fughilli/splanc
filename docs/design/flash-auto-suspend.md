@@ -49,10 +49,42 @@ The render task holds the player mutex for each frame, and a message handler hol
 `lm_player_handle` runs. The keypoint and effect-store hooks write their files from inside
 it, so the render task waited out the whole littlefs write: flash auto-suspend keeps code
 running during an erase, but not a task blocked on a lock. Now those writes and removals
-are queued (data copied to the heap, in order, reads of a queued path served from the queue)
-and done right after the mutex is released, before the reply goes out. The store's space
-check reads littlefs usage measured after the last write (below render), not a filesystem
-walk under the mutex.
+are queued (data copied to the heap, reads of a queued path served from the queue) and done
+by the littlefs writer task (below). The store's space check reads littlefs usage measured
+after the last write and the map's size read ahead with the record headers, never a
+filesystem access under the mutex.
+
+## Writes off loopTask (ctrldrop C13)
+
+Auto-suspend keeps other tasks running while the flash erases, but the task doing a littlefs
+write does nothing else until it ends, and that was loopTask: the task that services the
+netstack, the wss session and the mesh. A write takes 15-40 ms, 110-230 ms when littlefs
+compacts a metadata pair (most of it littlefs reading the flash back: ~2,000-2,900 reads),
+and loopTask then ran the usage walk (`esp_littlefs_info`, another littlefs read-back) on
+the next message. Measured with `//pi/hitl/harness:flash_loopgap_netstack` (a 60 Hz
+app-style drag with effect changes and commit bursts; the firmware's 5 s `[net]
+loop_gap_max` windows), every window with an fx.pb / fx_sel.pb write had a loop gap of
+21-230 ms, half of them over 60 ms; windows without one stayed under ~40 ms.
+
+Now the control link's writes (`fs_write_async` / `fs_persist_effect`: fx.pb on any deck-A
+effect change, the coalesced fx_sel.pb, the keypoint and effect-store files) go to a queue
+(`fs_write_queue.h`, host-tested) that a writer task does:
+
+- latest wins per path, and ops reach the flash in the order of their last update (a new
+  fx.pb, then the old selection's removal);
+- a read of a queued path (`fs_open`) is served from the queue, so a get after a set sees the
+  set; with no heap for the copy the read fails rather than return the older file;
+- a synchronous write or removal of a queued path supersedes the queued op;
+- a planned reboot (`esp_restart`: OTA hand-off, rename, reboot request) drains the queue in a
+  shutdown handler; the color-correction save drains it too, because its LUT scan reads the
+  whole partition through the cache;
+- the writer runs at priority 2 (below loopTask and everything serving the network) and
+  exists only while there is something to write (a 3 KiB heap stack; static bound 2,096 B,
+  `stack_bound.json` "fsw"), and does the usage walk after its writes;
+- static RAM: the old in-handler deferred queue (336 B) is gone: .bss -296 B.
+
+Other writers (the map, the TLS identity, mesh state and counters, kiosk, power, loops) stay
+synchronous: they are rare, or must be on the flash before they are used.
 
 ## Nothing read from flash under the lock
 
