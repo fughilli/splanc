@@ -112,6 +112,17 @@ user_needs:
       clients or saving settings. Security and housekeeping are invisible on the
       lights.
 
+  - id: UN-10
+    title: Secure, isolated, scalable infrastructure for building and running Splanc
+    description: >-
+      The people who build and run Splanc (developers and operators, not end
+      users) need development, validation and operations infrastructure that
+      is secure, isolated from their personal environments, and scales without
+      redesign. Stakeholder: operator/developer (the model has no stakeholder
+      field; see tags). Design principle: structural concision
+      (docs/requirements-driven-development.md#design-principles).
+    tags: [stakeholder-operator, stakeholder-developer]
+
 # --------------------------------------------------------------------------- #
 # Product requirements (FUG-88 PR-1..25, direct)                             #
 # --------------------------------------------------------------------------- #
@@ -608,6 +619,92 @@ requirements:
       - '//firmware/fps:fps_test'
       - '//pi/hitl/harness:connect_render_netstack'
 
+  # ------------------------------------------------------------------------- #
+  # Development / validation / operations infrastructure (UN-8, UN-10).       #
+  # Risk analysis and recommended order of work: docs/infra-risk-analysis.md. #
+  # No tests yet: these read UNVERIFIED until their checks exist.             #
+  # ------------------------------------------------------------------------- #
+  - id: PR-43
+    title: Validation runs on hosts dedicated to validation
+    description: >-
+      HITL hosts (rig daemons, phone benches) and the merge queue runner shall
+      run on machines dedicated to validation, isolated from agent build and
+      design workloads, so an agent's build cannot starve, fill or restart the
+      machine a validation run depends on. Implements MIT-15.
+    category: risk-control
+    satisfies: [UN-8]
+    method: inspection
+    modules: [pi/hitl]
+
+  - id: PR-44
+    title: Per-host capacity is measured and work is admitted from data
+    description: >-
+      Every host that runs builds or validation shall measure its real
+      per-workload peak use of disk, RAM and CPU, and admit new work only when
+      its predicted peak fits the free capacity above a reserve, queueing it
+      otherwise; finished work's disk is reclaimed automatically. No validation
+      run fails from resource exhaustion (ENOSPC, OOM kill, a host rebooted by
+      load). Implements MIT-15.
+    category: risk-control
+    satisfies: [UN-8]
+    method: analysis
+    modules: [pi/hitl]
+
+  - id: PR-45
+    title: Rig deploys never stop validation
+    description: >-
+      Deploying a new closure to a HITL host (deploy_live) shall not stop
+      validation: reservations running when the closure switches keep running
+      and the reservation daemon re-adopts them; queued reservations survive
+      the switch. A reservation that is lost to infrastructure anyway (a
+      deploy, a host reboot) is re-run automatically and is not counted as a
+      test failure; a rig that stays unavailable is still a CI failure.
+      Implements MIT-16.
+    category: risk-control
+    satisfies: [UN-8]
+    method: hitl
+    modules: [pi/hitl]
+
+  - id: PR-46
+    title: One workload class per host
+    description: >-
+      Each machine shall run exactly one workload class: agent build/design
+      work, HITL/validation, or an operator's personal stack. No two classes
+      share a host (a VM on a shared physical host does not count as
+      separate). Proxy, tracked over time: workload classes per host = 1 for
+      every host. Implements MIT-13.
+    category: risk-control
+    satisfies: [UN-10]
+    method: inspection
+    modules: [pi/hitl]
+
+  - id: PR-47
+    title: Least-privilege credentials scoped per role and host
+    description: >-
+      Every credential shall be issued to one role (agent, validation host,
+      CI, operator) and, where it grants host access, to one host, with the
+      least privilege that role needs: scoped repository tokens instead of an
+      operator's admin token, per-host rig keys instead of one key for every
+      rig, and no agent credential that logs into an operator's personal
+      account. A process can read only its own role's credentials. Implements
+      MIT-14 (which also mitigates RISK-13).
+    category: risk-control
+    satisfies: [UN-10]
+    method: inspection
+    modules: [pi/hitl, pi/provisioning]
+
+  - id: PR-48
+    title: Infrastructure capacity scales by adding hosts
+    description: >-
+      Build, agent and validation capacity shall grow by adding a host of an
+      existing role (declaring it in that role's configuration and joining it
+      to the network), without changing the reservation protocol, the merge
+      queue, the CI workflows or other hosts.
+    category: infrastructure
+    satisfies: [UN-10]
+    method: analysis
+    modules: [pi/hitl]
+
 # --------------------------------------------------------------------------- #
 # Risks (FUG-88 RISK-1..12)                                                   #
 # --------------------------------------------------------------------------- #
@@ -707,6 +804,65 @@ risks:
       Confuses users and blocks primary tasks, harming UN-1 and UN-2.
     severity: low
 
+  # Development / validation / operations infrastructure (UN-8, UN-10). Scores,
+  # evidence and the ranked mitigation plan: docs/infra-risk-analysis.md.
+  - id: RISK-13
+    title: An agent workload compromises or degrades an operator's personal environment
+    description: >-
+      Agent workloads share a physical machine, network reach and credentials
+      with an operator's personal environment. A misbehaving or compromised
+      agent can fill the host disk, starve personal apps, or read and change
+      personal data. Harms UN-10. Analysis:
+      docs/infra-risk-analysis.md#risk-13.
+    severity: high
+    likelihood: likely
+    residual: >-
+      Target after MIT-13 (separate hosts, no agent login to personal
+      accounts): high x rare. Until then the host's disk has already run low
+      from agent workloads.
+
+  - id: RISK-14
+    title: A credential leaks across roles
+    description: >-
+      Credentials are shared across roles and hosts instead of scoped to one
+      role and host, so one leaked or misused credential grants far more than
+      its role needs (admin-class and host-root access). Harms UN-10.
+      Analysis:
+      docs/infra-risk-analysis.md#risk-14.
+    severity: critical
+    likelihood: possible
+    residual: >-
+      Target after MIT-14 (per-role stores, scoped tokens, per-host keys):
+      high x rare.
+
+  - id: RISK-15
+    title: Resource exhaustion on a shared host fails or falsifies validation
+    description: >-
+      Agent builds and validation share disks, RAM and CPU. ENOSPC stops the
+      merge queue runner and builds, OOM kills Bazel servers, and builds on rig
+      hosts have rebooted them mid-run, dropping reservations. The result is
+      red CI that is not a product failure, or lost evidence. Harms UN-8.
+      Analysis: docs/infra-risk-analysis.md#risk-15.
+    severity: medium
+    likelihood: certain
+    residual: >-
+      Target after MIT-15 (dedicated validation hosts + measured admission)
+      and MIT-16 (infrastructure losses re-run): low x rare.
+
+  - id: RISK-16
+    title: An infrastructure deploy kills running validation
+    description: >-
+      Switching a rig to a new closure restarts the reservation daemon, whose
+      queue is in memory: every running and queued reservation is lost and the
+      CI attempts holding them fail. Idle-gating deploys to avoid this held
+      deploys for hours and is no longer allowed. Harms UN-8. Analysis:
+      docs/infra-risk-analysis.md#risk-16.
+    severity: medium
+    likelihood: likely
+    residual: >-
+      Target after MIT-16 (live deploys, durable queue, automatic re-run): low
+      x unlikely.
+
 # --------------------------------------------------------------------------- #
 # Mitigations — risk control measures (ISO 14971 §7), one per FUG-88 risk.    #
 # Each is implemented by a risk-control product requirement (PR-26..37).      #
@@ -783,3 +939,44 @@ mitigations:
     description: Risk control for RISK-12 (UI state inconsistency or obstruction blocks primary tasks); FUG-88 prose mitigation, specified as PR-37.
     mitigates: [RISK-12]
     implemented_by: [PR-37]
+
+  - id: MIT-13
+    title: One workload class per host, no agent access to personal accounts
+    description: >-
+      Risk control for RISK-13: agents, validation and an operator's personal
+      stack run on separate machines. Specified as PR-46; keeping agent
+      credentials out of personal accounts is MIT-14 (PR-47).
+    type: inherent
+    mitigates: [RISK-13]
+    implemented_by: [PR-46]
+
+  - id: MIT-14
+    title: Least-privilege credentials per role and host
+    description: >-
+      Risk control for RISK-14, and for RISK-13 (no agent credential logs
+      into a personal account): per-role credential stores, scoped tokens and
+      per-host keys, so a leak is contained to one role and host. Specified as
+      PR-47.
+    type: protective
+    mitigates: [RISK-14, RISK-13]
+    implemented_by: [PR-47]
+
+  - id: MIT-15
+    title: Dedicated validation hosts with measured admission control
+    description: >-
+      Risk control for RISK-15: validation does not share a host with agent
+      builds, and every host admits work from measured capacity. Specified as
+      PR-43 and PR-44.
+    type: protective
+    mitigates: [RISK-15]
+    implemented_by: [PR-43, PR-44]
+
+  - id: MIT-16
+    title: Live rig deploys with a durable queue and automatic re-run
+    description: >-
+      Risk control for RISK-16: running reservations survive a closure switch,
+      the queue is durable, and infrastructure losses are re-run instead of
+      failing. Specified as PR-45.
+    type: protective
+    mitigates: [RISK-16]
+    implemented_by: [PR-45]
