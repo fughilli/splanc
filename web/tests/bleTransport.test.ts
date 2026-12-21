@@ -249,6 +249,7 @@ test("BleSocket stays on the legacy path without the credit characteristic", asy
   await opened(sock);
   assert.equal(sock.flowControlled, false);
   assert.equal(sock.uploadWindow, undefined);
+});
 
 // The phone's controller sometimes fails to establish a link the device answered
 // correctly (HCI 0x3E; Chrome: "Connection attempt failed."). The app retries that
