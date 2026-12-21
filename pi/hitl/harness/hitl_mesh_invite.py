@@ -59,6 +59,7 @@ import json
 import os
 import re
 import secrets
+import struct
 import subprocess
 import sys
 import tempfile
@@ -67,7 +68,7 @@ import time
 from contextlib import ExitStack
 
 from hitl_mesh_apply_at_skew import TimeDut, _hello
-from hitl_mesh_gateway import Gw, mesh_send
+from hitl_mesh_gateway import Gw, _dec, _enc, mesh_send
 from hitl_mesh_smoke import _load_effect, _wait_lease
 from hitl_mesh_spike import _flash, _runfile
 from mesh_apply_at_skew_core import agreement, ap_pairs
@@ -92,6 +93,7 @@ from mesh_invite_core import (
     verdict,
     verdict_ble,
     verdict_camp,
+    verdict_member_ota,
 )
 from mesh_join_admin_core import admin_error, member_status, membership
 from mesh_smoke_core import is_reset, render
@@ -117,6 +119,11 @@ def _b64(h: str | bytes) -> str:
 
 def _unb64(s: str | None) -> bytes:
     return base64.b64decode(s) if s else b""
+
+
+def client_frame(arm: str, **body) -> bytes:
+    """An encoded ClientMessage for the member's loader (through the tunnel)."""
+    return _enc({"type": arm, **body})
 
 
 def admin_msg(op: str, **body) -> dict:
@@ -473,7 +480,10 @@ def run(args: argparse.Namespace) -> int:
             c.send("MESH DISCOVER on")
             if args.ble:
                 air_off(c)
-            c.cmd(f"MESH FORGE WINDOW {args.window_ms}", "ok", 5.0)
+            if (
+                not args.member_ota
+            ):  # the release-like image has no forge hooks (D-911: no window needed)
+                c.cmd(f"MESH FORGE WINDOW {args.window_ms}", "ok", 5.0)
             e = await wait_listed(p, args.listed_timeout, VIA_BLE if args.ble else None)
             p["listed"] = e is not None
             p["invitable"] = invitable(e) and bool(e and e["invitable"])
@@ -871,6 +881,161 @@ def run(args: argparse.Namespace) -> int:
             p["found_ch"] = camp_home(found) if found else None
             p["joins_after"] = [t for t in c.since(m0) if joined_ap(t)][:4]
 
+        # ---- a camped member's firmware update over the mesh (design §19) -----------------
+        async def tunnel_rpc(gw: Gw, node: int, frame: bytes, p: dict) -> dict:
+            """One OTA message to the member's loader through the gateway's proxy; the
+            loader's decoded ServerMessage."""
+            lk: asyncio.Lock = st["gw_lock"]
+            for attempt in range(4):
+                async with lk:
+                    _, rep = await gw.request(admin_msg("ota_tunnel", node=node, frame=_b64(frame)))
+                if admin_error(rep) != "MESH_ADMIN_OK":
+                    raise RuntimeError(f"ota_tunnel refused: {admin_error(rep)}")
+                end = time.monotonic() + 10.0
+                while time.monotonic() < end:
+                    await asyncio.sleep(0.02)
+                    async with lk:
+                        _, rep = await gw.request(admin_msg("ota_tunnel", node=node))
+                    a_ = rep.get("admin", {})
+                    v = int(a_.get("value", 0))
+                    if v == 2:
+                        return _dec(_unb64(a_.get("reply")))
+                    if v == 3:
+                        break
+                p["tunnel_resends"] = p.get("tunnel_resends", 0) + 1
+            raise TimeoutError("the member's loader never answered")
+
+        async def hold_control(stop: asyncio.Event, p: dict) -> None:
+            """The phone's link held at 60 Hz on the gateway (time_sync_ping, 1 s = a drop),
+            and a relayed brightness to b every 0.5 s (its result counted). The same link as
+            the update (the app drives both; the gateway takes one client): requests take
+            turns on it."""
+            g: Gw = st["gw"]
+            lk: asyncio.Lock = st["gw_lock"]
+            rtts, drops, busy, sent, ok = [], 0, 0, 0, 0
+            ops: list[int] = []
+            bid = st["ids"]["b"]
+            k = 0
+            try:
+                while not stop.is_set():
+                    t0 = time.monotonic()
+                    try:
+                        async with lk:
+                            t1 = time.monotonic()
+                            _, rep = await g.request(
+                                {"type": "time_sync_ping", "t0": time.time() * 1000.0}, 1.0
+                            )
+                        rtts.append((time.monotonic() - t1) * 1000.0)
+                        busy += "BUSY" in json.dumps(rep)
+                    except asyncio.TimeoutError:
+                        drops += 1
+                    k += 1
+                    if k % 30 == 0:
+                        op = 0x6000 + k
+                        async with lk:
+                            _, rep = await g.request(
+                                mesh_send(BRIGHT[k % 2], op, timeout_ms=3000), 1.0
+                            )
+                        busy += "BUSY" in json.dumps(rep)
+                        sent += 1
+                        ops.append(op)
+                    await asyncio.sleep(max(0.0, 1 / 60 - (time.monotonic() - t0)))
+                for op in ops:
+                    res = await g.result(op, 3.0)
+                    ok += member_status(res[1] if res else None).get(bid) == "MESH_MEMBER_OK"
+            except Exception as e:  # noqa: BLE001 — the link closed: every later tick is a drop
+                p["control_error"] = repr(e)
+                drops += 1
+            p["control"] = {
+                **rtt_summary(rtts, drops, busy),
+                "relayed_sent": sent,
+                "relayed_ok": ok,
+            }
+
+        async def member_ota(p: dict) -> None:
+            gw: Gw = st["gw"]
+            cid = st["ids"]["c"]
+            with open(_runfile(args.ota_pkg), "rb") as fh:
+                pkg = fh.read()
+            manifest, image = pkg[:108], pkg[108:]
+            version, size = struct.unpack_from("<II", manifest, 0)
+            p["version"], p["size"] = version, size
+            st["gw_lock"] = asyncio.Lock()
+            stop = asyncio.Event()
+            ctl = asyncio.create_task(hold_control(stop, p))
+            try:
+                await asyncio.sleep(3.0)
+                mc = c.mark()
+                t0 = time.monotonic()
+                async with st["gw_lock"]:
+                    _, rep = await gw.request(
+                        admin_msg("ota_handoff", node=cid, manifest=_b64(manifest))
+                    )
+                p["handoff_error"] = admin_error(rep)
+                if p["handoff_error"] != "MESH_ADMIN_OK":
+                    return
+                c.wait_raw(r"mesh handoff: tunnel from", 30.0, mc)
+                p["handoff_s"] = round(time.monotonic() - t0, 1)
+                t1 = time.monotonic()
+                stt = await tunnel_rpc(
+                    gw, cid, client_frame("ota_begin", manifest=_b64(manifest)), p
+                )
+                o = stt
+                if o.get("state") == "STATE_FAILED":
+                    p["begin_error"] = o.get("error")
+                    return
+                off, chunk = int(o.get("offset", 0)), min(
+                    int(o.get("maxChunk", 4096) or 4096), 4096
+                )
+                while off < size:
+                    end = min(off + chunk, size)
+                    stt = await tunnel_rpc(
+                        gw, cid, client_frame("ota_chunk", offset=off, data=_b64(image[off:end])), p
+                    )
+                    o = stt
+                    if o.get("state") == "STATE_FAILED" and o.get("error") != "out_of_order":
+                        p["chunk_error"] = o.get("error")
+                        return
+                    off = int(o.get("offset", off))
+                p["transfer_s"] = round(time.monotonic() - t1, 1)
+                stt = await tunnel_rpc(gw, cid, client_frame("ota_finish"), p)
+                p["finish"] = stt.get("state")
+                t2 = time.monotonic()
+                healthy = False
+                while time.monotonic() - t2 < 240:
+                    await asyncio.sleep(2.0)
+                    if any("[ota] healthy" in t for t in c.since(mc)):
+                        healthy = True
+                        break
+                p["healthy"] = healthy
+                p["boot_to_healthy_s"] = round(time.monotonic() - t2, 1)
+                mm, mi, _ = info(c)
+                p["back_member"] = mm.get("phase") == "member" and mi.get("mesh_id") == tool.mesh_id
+                p["camped_after"] = any("[mesh] camp: on ch" in t for t in c.since(mc))
+                p["joins_after"] = [t for t in c.since(mc) if joined_ap(t)][:4]
+                p["total_s"] = round(time.monotonic() - t0, 1)
+            finally:
+                stop.set()
+                await ctl
+
+        async def flow_member_ota() -> None:
+            try:
+                await phase("form", form)
+                await phase("nearby", nearby)
+                st["invite_mark"] = c.mark()
+                await phase("invite", invite)
+                await phase("camp", camp_on)
+                await phase("control", control)
+                await phase("member_ota", member_ota)
+                await phase("control_after", control)
+            finally:
+                gw = st.get("gw")
+                if gw is not None:
+                    try:
+                        await gw.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+
         async def flow_camp() -> None:
             try:
                 await phase("form", form)
@@ -894,6 +1059,8 @@ def run(args: argparse.Namespace) -> int:
         async def flow() -> None:
             if args.ble:
                 return await flow_ble()
+            if args.member_ota:
+                return await flow_member_ota()
             if args.camp:
                 return await flow_camp()
             try:
@@ -926,7 +1093,11 @@ def run(args: argparse.Namespace) -> int:
         resets = {d.label: [t for t in d.since(start[d.label]) if is_reset(t)] for d in duts}
         if args.camp:  # c's planned reboot (the reboot phase) is not a crash
             resets["c"] = resets["c"][st.get("planned_resets", 0) :]
-        judge = verdict_ble if args.ble else verdict_camp if args.camp else verdict
+        judge = (
+            verdict_ble
+            if args.ble
+            else verdict_member_ota if args.member_ota else verdict_camp if args.camp else verdict
+        )
         ok, why = judge(phases, resets, errors)
         record.update(
             {
@@ -1010,6 +1181,12 @@ def main() -> int:
         help="mesh-only members (design §18): c camps after its invite, reboots, sweeps",
     )
     ap.add_argument("--camp-quiet-s", type=float, default=20.0, help="watch for an AP join")
+    ap.add_argument(
+        "--member-ota",
+        action="store_true",
+        help="design §19: camped c updated over the mesh while a holds 60 Hz control",
+    )
+    ap.add_argument("--ota-pkg", default=os.environ.get("MESH_OTA_PKG_RUNFILE", ""))
     ap.add_argument("--sweep-timeout", type=float, default=40.0)
     ap.add_argument(
         "--touch", action="store_true", help="held: a simulated touch confirms, not MESH CONFIRM"
