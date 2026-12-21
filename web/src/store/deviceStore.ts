@@ -7,6 +7,8 @@
  * paths. Screens read/mutate through this module only.
  */
 
+import { currentSelection, saveSelection, type ActiveSelection } from "./activeSelection";
+
 export interface KnownDevice {
   id: string;
   /** Last-known LAN address as a wss URL (wss://host[:port]/ws). */
@@ -228,6 +230,17 @@ function moveDeviceData(from: string, to: string): void {
   }
 }
 
+/** The record for `wssUrl`: the one under its URL id, else the one most recently seen
+ * there (a record re-addressed to it by readdress keeps its MAC id; a record moved
+ * aside by displace keeps its old address too, but was seen there before). */
+function recordAt(list: KnownDevice[], wssUrl: string): KnownDevice | undefined {
+  const byId = list.find((d) => d.id === idForUrl(wssUrl));
+  if (byId) return byId;
+  let best: KnownDevice | undefined;
+  for (const d of list) if (d.wssUrl === wssUrl && (!best || d.lastSeen > best.lastSeen)) best = d;
+  return best;
+}
+
 /** The host[:port] of a device's LAN address (for the detail view). */
 export function deviceHost(dev: KnownDevice): string {
   try {
@@ -303,7 +316,7 @@ class DeviceStore {
     let list = read();
     const id = idForUrl(wssUrl);
     const now = new Date().toISOString();
-    let existing = list.find((d) => d.id === id);
+    let existing = recordAt(list, wssUrl);
     if (existing && expect) {
       const otherName =
         !!expect.name && existing.named && !existing.pendingName && existing.label !== expect.name;
@@ -414,6 +427,14 @@ class DeviceStore {
     write(dups.length ? list.filter((x) => !dups.includes(x)) : list);
     const active = this.activeId();
     if (active && dups.some((x) => x.id === active)) this.setActive(id);
+    else if (active === id && cur.bleMac) {
+      // The active lamp's MAC (or name) just became known or changed: the durable
+      // selection carries it, so it survives this record's id changing later.
+      const saved = currentSelection();
+      if (!saved || saved.id !== id || !saved.mac || !sameMac(saved.mac, cur.bleMac) || saved.label !== cur.label) {
+        this.saveSelection(id);
+      }
+    }
     this.emit();
   }
 
@@ -421,7 +442,7 @@ class DeviceStore {
    * this browser (see KnownDevice.wssOkAt). */
   markWssOk(wssUrl: string): void {
     if (isBleKey(wssUrl)) return;
-    this.mutate(idForUrl(wssUrl), (d) => {
+    this.mutate(this.idAt(wssUrl), (d) => {
       d.wssOkAt = new Date().toISOString();
     });
   }
@@ -436,9 +457,53 @@ class DeviceStore {
    * by the resulting wss URL. */
   setBleId(wssUrl: string, bleId: string): void {
     if (!bleId) return;
-    this.mutate(idForUrl(wssUrl), (d) => {
+    this.mutate(this.idAt(wssUrl), (d) => {
       d.bleId = bleId;
     });
+  }
+
+  /** The id of the record saved at `wssUrl`: its URL id, or the MAC id of a record
+   * re-addressed there (readdress). */
+  private idAt(wssUrl: string): string {
+    return recordAt(read(), wssUrl)?.id ?? idForUrl(wssUrl);
+  }
+
+  /**
+   * The device came back at another address (a new DHCP lease after a power cut, F3)
+   * and its welcome there carried this record's MAC (net/redial.ts verified it): point
+   * the record at `wssUrl`. The record moves to its MAC id, which no address can take
+   * later, with its per-id settings, and stays the active / last device. Any other
+   * record saved at `wssUrl` was a fixture that has left that address (the welcome
+   * there was this device's): it moves aside like in applyWelcome. `trusted`: the
+   * welcome came over a browser WebSocket, so this browser trusts the certificate at
+   * the new address (wssOkAt). Returns the record (null when unknown or MAC-less).
+   */
+  readdress(id: string, wssUrl: string, trusted: boolean): KnownDevice | null {
+    let list = read();
+    const d = list.find((x) => x.id === id);
+    if (!d || !d.bleMac || isBleKey(d.wssUrl) || isBleKey(wssUrl)) return null;
+    for (const other of list.filter((x) => x !== d && x.wssUrl === wssUrl)) {
+      list = other.bleMac && sameMac(other.bleMac, d.bleMac) ? list.filter((x) => x !== other) : displace(list, other);
+    }
+    const newId = idForMac(d.bleMac);
+    if (newId !== id) {
+      // A leftover record already under this MAC id is the same device: this one wins.
+      list = list.filter((x) => x === d || x.id !== newId);
+      moveDeviceData(id, newId);
+      d.id = newId;
+    }
+    const now = new Date().toISOString();
+    d.wssUrl = wssUrl;
+    d.lastSeen = now;
+    if (trusted) d.wssOkAt = now;
+    else delete d.wssOkAt;
+    write(list);
+    if (newId !== id) {
+      if (localStorage.getItem(ACTIVE_KEY) === id) localStorage.setItem(ACTIVE_KEY, newId);
+      if (localStorage.getItem(LAST_KEY) === id) localStorage.setItem(LAST_KEY, newId);
+    }
+    this.emit();
+    return d;
   }
 
   setActive(id: string | null): void {
@@ -447,7 +512,31 @@ class DeviceStore {
       localStorage.setItem(ACTIVE_KEY, id);
       localStorage.setItem(LAST_KEY, id);
     }
+    this.saveSelection(id);
     this.emit();
+  }
+
+  /** Persist the selection durably, by identity (store/activeSelection.ts, F5): the
+   * record id plus the lamp's MAC, so a restart finds the same lamp even if its record
+   * id changed since. Re-saved when the active lamp's MAC becomes known. */
+  private saveSelection(id: string | null): void {
+    const d = id ? this.get(id) : undefined;
+    void saveSelection({ id, mac: d?.bleMac ?? "", label: d?.label ?? "", url: d?.wssUrl ?? "" });
+  }
+
+  /** The saved record a selection points at: by its id, else (the id changed: a MAC
+   * merge, a record moved to its MAC id, or the device list lost a later write) the
+   * record with its MAC. Never any other lamp: undefined when neither matches. */
+  resolveSelection(sel: Pick<ActiveSelection, "id" | "mac">): { dev: KnownDevice; by: "id" | "mac" } | undefined {
+    const list = read();
+    const byId = sel.id ? list.find((d) => d.id === sel.id) : undefined;
+    // An id whose record now holds ANOTHER lamp (its address was taken over) is not it.
+    if (byId && (!sel.mac || !byId.bleMac || sameMac(byId.bleMac, sel.mac))) return { dev: byId, by: "id" };
+    if (!sel.mac) return undefined;
+    const byMac = list
+      .filter((d) => d.bleMac && sameMac(d.bleMac, sel.mac))
+      .sort((a, b) => b.lastSeen.localeCompare(a.lastSeen))[0];
+    return byMac ? { dev: byMac, by: "mac" } : undefined;
   }
 
   /** Set the display name. Shown immediately (optimistic) and queued as a
