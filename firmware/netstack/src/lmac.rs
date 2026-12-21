@@ -76,16 +76,18 @@ pub mod datapath {
     /// # Safety
     /// MMIO; call after [`mac_init`].
     pub unsafe fn txrx_init() {
-        // (addr, and-mask, or-value): reg = (reg & and) | or.
+        // (addr, and-mask, or-value): reg = (reg & and) | or. The 0x40F8..0x4114 words are
+        // one word higher on the C5 (`regs::mac::TXRX_CONF_SHIFT`); the rest is the same.
+        const C: usize = crate::regs::mac::TXRX_CONF_SHIFT;
         const SEQ: &[(usize, u32, u32)] = &[
             (0x600A_4C98, !0x8, 0x0),
-            (0x600A_4100, 0xffff, 0x0),
-            (0x600A_4104, 0xffff, 0x0),
-            (0x600A_40F8, 0xffff, 0x0500_0000),
-            (0x600A_40FC, 0xffff, 0x0500_0000),
+            (0x600A_4100 + C, 0xffff, 0x0),
+            (0x600A_4104 + C, 0xffff, 0x0),
+            (0x600A_40F8 + C, 0xffff, 0x0500_0000),
+            (0x600A_40FC + C, 0xffff, 0x0500_0000),
             (0x600A_4C8C, !0, 0x9080_B200),
-            (0x600A_4110, !0, 0x11),
-            (0x600A_4114, 0xf00f_ffff, 0x81B0_0000),
+            (0x600A_4110 + C, !0, 0x11),
+            (0x600A_4114 + C, 0xf00f_ffff, 0x81B0_0000),
             (0x600A_4C9C, !0, 0x3),
             // (HE timing: hal_he_set_mac_delay/ack_rate/bbrxhung — vendor PHY, skipped)
             (0x600A_4C1C, !0, 0xC000_0000),
@@ -132,14 +134,28 @@ pub mod datapath {
     /// # Safety
     /// MMIO; call after [`txrx_init`] and ring install (base written).
     pub unsafe fn enable_rx() {
-        // Request the reload and wait for the hardware ack (bit0 -> 0), bounded so
-        // a wedged engine can never hang the caller.
+        request_reload();
+        arm_rx();
+    }
+
+    /// `hal_mac_rx_set_dscr_reload` + the bounded wait for the hardware to clear the
+    /// request bit (bit0), so a wedged engine can never hang the caller.
+    ///
+    /// # Safety
+    /// MMIO.
+    pub unsafe fn request_reload() {
         mmio::write32(RX_CTRL, mmio::read32(RX_CTRL) | 1);
         let mut spins: u32 = 50_000;
         while mmio::read32(RX_CTRL) & 1 != 0 && spins > 0 {
             spins -= 1;
         }
-        // Reload policy (bit27) + arm RX DMA (bit31).
+    }
+
+    /// Reload policy (bit27) + arm RX DMA (bit31).
+    ///
+    /// # Safety
+    /// MMIO.
+    pub unsafe fn arm_rx() {
         mmio::write32(RX_CTRL, mmio::read32(RX_CTRL) | 0x8800_0000);
     }
 
@@ -162,10 +178,14 @@ pub mod datapath {
             mmio::test_reset();
             mmio::test_seed(RX_CTRL, 0x8000_0000); // RX enabled -> must be cleared
             unsafe { txrx_init() };
-            assert_eq!(mmio::test_get(0x600A_40F8).unwrap(), 0x0500_0000);
+            // C6 0x40F8/0x4110/0x4114; the C5 runs the same words one register higher.
+            let c = crate::regs::mac::TXRX_CONF_SHIFT;
+            assert_eq!(mmio::test_get(0x600A_40F8 + c).unwrap(), 0x0500_0000);
             assert_eq!(mmio::test_get(0x600A_4C8C).unwrap(), 0x9080_B200);
-            assert_eq!(mmio::test_get(0x600A_4110).unwrap(), 0x11);
-            assert_eq!(mmio::test_get(0x600A_4114).unwrap(), 0x81B0_0000);
+            assert_eq!(mmio::test_get(0x600A_4110 + c).unwrap(), 0x11);
+            assert_eq!(mmio::test_get(0x600A_4114 + c).unwrap(), 0x81B0_0000);
+            #[cfg(esp32c5)]
+            assert_eq!(mmio::test_get(0x600A_4118).unwrap(), 0x81B0_0000);
             assert_eq!(mmio::test_get(0x600A_4C20).unwrap(), 0xF0);
             assert_eq!(mmio::test_get(RX_CTRL).unwrap() & 0x8000_0000, 0);
         }

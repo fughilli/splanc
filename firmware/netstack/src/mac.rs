@@ -100,7 +100,14 @@ impl<const N: usize> RxRing<N> {
             self.descs[i].buf = buf_ptr;
             self.descs[i].next = next_ptr;
             self.descs[i].word0 = DESC_OWN | (MAX_FRAME as u32 & DESC_SIZE_MASK);
+            self.slots[i].ready = false;
+            self.slots[i].len = 0;
         }
+        // Every descriptor is the hardware's again and it starts at descriptor 0, so the
+        // driver must too. (A re-link with `head` left at k made the driver wait at slot k
+        // while the MAC filled 0..k-1 first: the C6 player installs twice, M1 on the C5
+        // up to four times.)
+        self.head = 0;
     }
 
     /// Link the ring, program its base into the MAC, and clear any pending RX
@@ -113,6 +120,53 @@ impl<const N: usize> RxRing<N> {
         self.link();
         mmio::write32(mac::RX_DSCR_BASE, self.descs.as_ptr() as u32);
         mmio::write32(mac::INT_CLEAR, 0xffff_ffff);
+    }
+
+    /// Hand the MAC's RX DMA to this ring and check that it took: stop RX, point
+    /// `RX_DSCR_BASE` here, re-arm RX, THEN request the descriptor reload, until
+    /// `RX_DSCR_NEXT` names one of our descriptors (at most `tries` reloads, `wait()`
+    /// between them). Returns the reload that took (1 = first), 0 if none did.
+    ///
+    /// Why this order (C5 silicon, M2 hand-over study, 30 trials per variant): the
+    /// reload loads `RX_DSCR_NEXT` from the base the engine latched when RX was last
+    /// armed, not from the register as written. [`install`](Self::install) followed by
+    /// `lmac::datapath::enable_rx` (reload while RX is stopped, then arm) therefore
+    /// re-loads the PREVIOUS ring: it took at once in 2-4 of 30 trials, and NEXT landed
+    /// on the old ring's first descriptor in the rest. A second install then works, which
+    /// is why the C6 player installs twice and M1 needed a second attempt. Arming first
+    /// and reloading after took at once in 27-28 of 30; a reload that lands while a frame
+    /// is being received is dropped (the engine walks on in the old ring), so the
+    /// reload is repeated until NEXT is ours. Back-to-back reloads all land inside the
+    /// same frame (8 in a row missed in 2 of 30 trials), so `wait` must space them by
+    /// a good part of a frame's airtime (the C5 shim waits 300 us; 40 tries cover a
+    /// 1500-byte frame at 1 Mb/s).
+    ///
+    /// # Safety
+    /// As [`install`](Self::install); the MAC is initialized.
+    pub unsafe fn install_verified(&mut self, tries: u32, mut wait: impl FnMut()) -> u32 {
+        use crate::lmac::datapath;
+        datapath::disable_rx();
+        self.install();
+        datapath::arm_rx();
+        for t in 1..=tries {
+            if t > 1 {
+                wait();
+            }
+            datapath::request_reload();
+            if self.owns_dscr(mmio::read32(mac::RX_DSCR_NEXT)) {
+                return t;
+            }
+        }
+        0
+    }
+
+    /// Whether a descriptor pointer register value names one of this ring's
+    /// descriptors. The C5 reads these registers back as an SRAM offset (low 20 bits,
+    /// flags above: M1), so compare offsets, modulo 1 MiB.
+    pub fn owns_dscr(&self, reg: u32) -> bool {
+        let lo = addr_of!(self.descs) as u32;
+        let span = core::mem::size_of::<[Lldesc; N]>() as u32;
+        (reg.wrapping_sub(lo) & 0xF_FFFF) < span
     }
 
     /// Address of descriptor `i` (what the MAC's descriptor pointer registers name).
@@ -602,6 +656,63 @@ mod tests {
         let (idx, f) = ring.next_frame().unwrap();
         assert_eq!(idx, 1);
         assert_eq!(f.len(), 250);
+    }
+
+    #[test]
+    fn relink_restarts_the_driver_at_descriptor_zero() {
+        // A second install re-hands every descriptor to the MAC, which starts again at
+        // descriptor 0; the driver must look there first, not where it left off.
+        let mut ring: RxRing<4> = RxRing::new();
+        unsafe { ring.link() };
+        for i in 0..2 {
+            ring.descs[i].word0 |= DESC_EOF | (100 << DESC_LEN_SHIFT);
+        }
+        unsafe { ring.reap() };
+        for _ in 0..2 {
+            let (i, _) = ring.next_frame().unwrap();
+            ring.recycle(i);
+        }
+        ring.descs[2].word0 |= DESC_EOF | (100 << DESC_LEN_SHIFT);
+        unsafe { ring.reap() }; // slot 2 ready, then the port re-installs the ring
+        unsafe { ring.link() };
+        assert_eq!(ring.ready_count(), 0); // nothing stale survives the relink
+        ring.descs[0].word0 |= DESC_EOF | (60 << DESC_LEN_SHIFT);
+        unsafe { ring.reap() };
+        let (i, f) = ring.next_frame().unwrap();
+        assert_eq!((i, f.len()), (0, 60));
+    }
+
+    #[test]
+    fn owns_dscr_matches_our_descriptors_by_sram_offset() {
+        let ring: RxRing<4> = RxRing::new();
+        let d0 = ring.desc_addr(0);
+        // The C5 reads NEXT back as the SRAM offset with flag bits above bit 19.
+        assert!(ring.owns_dscr(d0));
+        assert!(ring.owns_dscr(d0 & 0xF_FFFF));
+        assert!(ring.owns_dscr((ring.desc_addr(3) & 0xF_FFFF) | 0x0100_0000));
+        assert!(!ring.owns_dscr(d0.wrapping_sub(12)));
+        assert!(!ring.owns_dscr(d0.wrapping_add(4 * 12)));
+        assert!(!ring.owns_dscr(0));
+    }
+
+    #[test]
+    fn install_verified_arms_then_reloads_until_next_is_ours() {
+        use crate::regs::mmio;
+        let mut ring: RxRing<4> = RxRing::new();
+        // The host MMIO cannot move NEXT: seeded inside the ring, the first reload "took".
+        mmio::test_reset();
+        mmio::test_seed(mac::RX_DSCR_NEXT, ring.desc_addr(0) & 0xF_FFFF);
+        let mut waits = 0;
+        assert_eq!(unsafe { ring.install_verified(8, || waits += 1) }, 1);
+        assert_eq!(waits, 0); // no wait before the first reload
+        assert_eq!(mmio::test_get(mac::RX_DSCR_BASE).unwrap(), ring.desc_addr(0));
+        assert_eq!(mmio::test_get(0x600A_4080).unwrap() & 0x8800_0000, 0x8800_0000);
+        // NEXT left in another ring: every reload is tried, then 0 (never a hang).
+        mmio::test_reset();
+        mmio::test_seed(mac::RX_DSCR_NEXT, ring.desc_addr(0).wrapping_add(0x1000));
+        let mut waits = 0;
+        assert_eq!(unsafe { ring.install_verified(3, || waits += 1) }, 0);
+        assert_eq!(waits, 2); // spaced: one wait between consecutive reloads
     }
 
     #[test]

@@ -131,27 +131,61 @@ pub mod mac {
     pub const TXQ_STATE_A: usize = 0x600A_4CB0;
     pub const TXQ_STATE_B: usize = 0x600A_4CB8;
     pub const TXQ_CLR_STATE_B: usize = TXQ_ERR_STATE;
-    // Per-queue PMD / completion result, `0x600a54e8 - queue*0x74`: status nibble in bits
-    // 12-15 (0 = success, 5 = ACK timeout), error code in 8-11 (`p2p::tx_status`).
-    pub const TXQ_PMD_BASE: usize = 0x600A_54E8;
-    // Per-queue TX power/rate-duration word (`0x600a54ac - queue*0x74`): power bytes.
+    // ---- per-queue TX PHY/status block (stride `TXQ_STATUS_STRIDE`, down per queue) ----
+    // The C5 (MAC v3) re-lays this block out: one word is inserted after `TXQ_W3` (C5
+    // 0x600A_54BC, the HE HT-control word `hal_he_set_htc`), so `TXQ_PLCP1..TXQ_W3` move
+    // +0x28 and everything from `TXQ_PWR` on moves +0x2C; the stride is 0x78, not 0x74.
+    // Same function, same bit layout, per chip (both libpp, IDF v5.5.4: mac_tx_set_plcp1
+    // /plcp2/len/htsig, hal_mac_tx_set_ppdu, hal_set_tx_pti, hal_he_set_tx_protection,
+    // hal_mac_get_txq_pmd/complete, lmac_record_txtime; docs/design/netstack-c5-port.md).
+    //
+    // PLCP1: [11:0] PHY SIGNAL length (802.11 + FCS), [16:12] rate, [24:17], [26:25]
+    // format, [29] (`mac_tx_set_plcp1`).
+    #[cfg(not(esp32c5))]
+    pub const TXQ_PLCP1_BASE: usize = 0x600A_5488;
+    #[cfg(esp32c5)]
+    pub const TXQ_PLCP1_BASE: usize = 0x600A_54B0;
+    // Protection/RTS word (`hal_he_set_tx_protection`) and PTI word (`hal_set_tx_pti`).
+    pub const TXQ_W2_BASE: usize = TXQ_PLCP1_BASE + 0x4;
+    pub const TXQ_W3_BASE: usize = TXQ_PLCP1_BASE + 0x8;
+    // Per-queue TX power/rate-duration word: power bytes (`hal_mac_tx_set_ppdu`).
+    #[cfg(not(esp32c5))]
     pub const TXQ_PWR_BASE: usize = 0x600A_54AC;
-
-    // Per-queue completion/status block at `0x600a54e0 - queue*0x74`
-    // (state/error bits read from offsets +0x0/+0x8/+0x14).
-    pub const TXQ_STATUS_BASE: usize = 0x600A_54E0;
+    #[cfg(esp32c5)]
+    pub const TXQ_PWR_BASE: usize = 0x600A_54D8;
+    // HT-SIG word (`mac_tx_set_htsig`), the next word, TXLEN (`mac_tx_set_len`), and
+    // PLCP2 (`mac_tx_set_plcp2`: the response/duration word).
+    pub const TXQ_HTSIG_BASE: usize = TXQ_PWR_BASE + 0x4;
+    pub const TXQ_W6_BASE: usize = TXQ_PWR_BASE + 0x8;
+    pub const TXQ_TXLEN_BASE: usize = TXQ_PWR_BASE + 0xC;
+    pub const TXQ_PLCP2_BASE: usize = TXQ_PWR_BASE + 0x10;
+    // Per-queue completion/status block (state/error bits read from offsets
+    // +0x0/+0x8/+0x14).
+    pub const TXQ_STATUS_BASE: usize = TXQ_PWR_BASE + 0x34;
+    // Per-queue PMD / completion result: status nibble in bits 12-15 (0 = success,
+    // 5 = ACK timeout), error code in 8-11 (`p2p::tx_status`).
+    pub const TXQ_PMD_BASE: usize = TXQ_PWR_BASE + 0x3C;
+    // Per-queue FTM timestamp words (+0, +4, +8): the last ACKed frame's TX stamp (t1)
+    // and its ACK's RX stamp (t4), latched by the MAC with no enable (libpp
+    // `lmac_record_txtime`; decode in `ftm::TxFtm`).
+    pub const TXQ_FTM_BASE: usize = TXQ_PWR_BASE + 0x44;
+    #[cfg(not(esp32c5))]
     pub const TXQ_STATUS_STRIDE: usize = 0x74; // subtracted per queue index
-    // Per-queue FTM timestamp words at `0x600a54f0 - queue*0x74` (+0, +4, +8): the last
-    // ACKed frame's TX stamp (t1) and its ACK's RX stamp (t4), latched by the MAC with no
-    // enable (libpp `lmac_record_txtime`; decode in `ftm::TxFtm`).
-    pub const TXQ_FTM_BASE: usize = 0x600A_54F0;
+    #[cfg(esp32c5)]
+    pub const TXQ_STATUS_STRIDE: usize = 0x78;
 
-    // TX duration/rate config words and the global TXQ enable.
-    pub const TX_CONF0: usize = 0x600A_40F8; // &0xffff | 0x0500_0000
-    pub const TX_CONF1: usize = 0x600A_40FC; // &0xffff | 0x0500_0000
-    pub const TXQ_ENABLE: usize = 0x600A_4110; // |0x11
+    // TX duration/rate config words and the global TXQ enable. `mac_txrx_init`'s
+    // 0x40F8..0x4114 block sits one word higher on the C5 (0x40FC..0x4118).
+    #[cfg(not(esp32c5))]
+    pub const TXRX_CONF_SHIFT: usize = 0;
+    #[cfg(esp32c5)]
+    pub const TXRX_CONF_SHIFT: usize = 4;
+    pub const TX_CONF0: usize = 0x600A_40F8 + TXRX_CONF_SHIFT; // &0xffff | 0x0500_0000
+    pub const TX_CONF1: usize = 0x600A_40FC + TXRX_CONF_SHIFT; // &0xffff | 0x0500_0000
+    pub const TXQ_ENABLE: usize = 0x600A_4110 + TXRX_CONF_SHIFT; // |0x11
     // TX CCA override, bits[31:30] (`hal_mac_tx_set_cca`): 3 holds the TX engine off the
-    // air while a queue is invalidated (libpp `lmacDisableTransmit`), 0 releases it.
+    // air while a queue is invalidated (libpp `lmacDisableTransmit`), 0 releases it. Same
+    // address on the C5, as are the TXQ state/clear words above and PLCP0 (both libpp).
     pub const TX_CCA: usize = 0x600A_4C5C;
 
     /// Address of per-queue register `base - queue*stride` (TX blocks stride down).
