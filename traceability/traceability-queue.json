@@ -66,14 +66,6 @@
     },
     {
       "kind": "under-verified",
-      "entity": "PR-13",
-      "message": "demands hitl, best passing evidence is simulation",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "simulation"
-    },
-    {
-      "kind": "under-verified",
       "entity": "PR-14",
       "message": "demands hil, best passing evidence is simulation",
       "route": "human-gate",
@@ -120,20 +112,11 @@
       "provided_level": "simulation"
     },
     {
-      "kind": "stale",
+      "kind": "unverified",
       "entity": "PR-22",
-      "message": "only passing evidence is against an older build",
+      "message": "no test evidence",
       "route": "autonomous",
-      "demanded_level": "simulation",
-      "provided_level": "hitl"
-    },
-    {
-      "kind": "under-verified",
-      "entity": "PR-23",
-      "message": "demands hitl, best passing evidence is simulation",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "simulation"
+      "demanded_level": "simulation"
     },
     {
       "kind": "under-verified",
@@ -197,14 +180,6 @@
       "message": "no test evidence",
       "route": "autonomous",
       "demanded_level": "simulation"
-    },
-    {
-      "kind": "stale",
-      "entity": "PR-35",
-      "message": "only passing evidence is against an older build",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
     },
     {
       "kind": "pyramid",
