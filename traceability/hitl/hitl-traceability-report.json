@@ -18,8 +18,8 @@
     "risks_mitigated": 3,
     "mitigations": 12,
     "mitigations_verified": 3,
-    "test_cases": 61,
-    "gaps": 45
+    "test_cases": 64,
+    "gaps": 46
   },
   "levels": [
     {
@@ -1696,6 +1696,12 @@
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "simulation"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:bridge_mesh_join",
+      "message": "//pi/hitl/harness:bridge_mesh_join pi/hitl/harness/bridge_mesh_join error and traces to no requirement",
+      "route": "autonomous"
     },
     {
       "kind": "high-risk-open",
