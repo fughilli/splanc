@@ -52,7 +52,9 @@ if l["source"] == "admin":
     print("  (nix defaults: host %s, per class %s; --reset returns to them)" % (cap(d.get("max_concurrent", 0)), d.get("per_class")))
 '
 show() { # $1 = rig
-  curl -fsS -m 10 "http://$1:$PORT/limits" | python3 -c "$SHOW_PY" "$1"
+  local body
+  body=$(curl -fsS -m 10 "http://$1:$PORT/limits" 2>/dev/null) || return 1
+  printf '%s' "$body" | python3 -c "$SHOW_PY" "$1"
 }
 
 if [ "$HOST" = all ]; then
