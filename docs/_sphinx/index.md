@@ -156,6 +156,7 @@ led-mapper-design
 design/index
 docs/decisions
 Requirements-driven development <docs/requirements-driven-development>
+Infrastructure risk analysis <docs/infra-risk-analysis>
 ```
 
 ```{toctree}

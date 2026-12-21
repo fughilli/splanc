@@ -49,6 +49,27 @@ dangling reference, orphaned requirement, unsatisfied need or uncontrolled
 risk. It is also the evidence for PR-23 and PR-25 (the model and its coverage
 gate), which cite it in `verified_by`.
 
+## Design principles
+
+Principles are cross-cutting: no single requirement owns them. Requirements
+and reviews cite them, and each has measurable proxies tracked over time.
+
+- **Structural concision.** Prefer one mechanism per job, one role per host,
+  and the fewest distinct moving parts. A new mechanism for a job that
+  already has one has to replace the old one, not sit beside it. Proxies:
+
+  - **workload classes per host = 1** for every host (agents, validation and
+    an operator's personal stack never share a machine; PR-46);
+  - **distinct mechanisms per function** (for example, ways to land a PR,
+    deploy a rig or reclaim disk), counted per function. The count should only
+    go down.
+
+  The current baseline is in
+  [infra-risk-analysis.md](infra-risk-analysis.md#structural-concision-baseline).
+
+The infrastructure needs behind these (UN-10, RISK-13..16) are scored and
+ranked in [infra-risk-analysis.md](infra-risk-analysis.md).
+
 ## Annotating code and tests
 
 Each module's `BUILD.bazel` docstring names the PRs it implements with an
