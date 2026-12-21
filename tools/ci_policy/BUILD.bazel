@@ -1,0 +1,29 @@
+"""Static policy checks on the CI configuration (.github/workflows).
+
+workflow_secrets_test: which repository secrets reach which workflow jobs. A
+secret stays with the workflows of its role, never reaches a job that runs a
+pull request's code unless the job is guarded, and every workflow without a
+declared GITHUB_TOKEN scope is a known, listed exception (a ratchet): each
+credential stays scoped to its role.
+"""
+
+load("@pypi//:requirements.bzl", "requirement")
+load("@rules_python//python:defs.bzl", "py_test")
+
+py_test(
+    name = "workflow_secrets_test",
+    size = "small",
+    srcs = [
+        "pytest_main.py",
+        "test_workflow_secrets.py",
+    ],
+    data = ["//:github_workflows"],
+    env = {"GITHUB_WORKFLOWS": "$(rootpaths //:github_workflows)"},
+    legacy_create_init = False,
+    main = "pytest_main.py",
+    deps = [
+        "@rules_requirements//python",
+        requirement("pytest"),
+        requirement("pyyaml"),
+    ],
+)
