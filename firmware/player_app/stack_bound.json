@@ -34,6 +34,12 @@
       "reserved_from": ["firmware/player_app/sensor_bus.cpp", "kDrvTaskStack = (\\d+);", 1]
     },
     {
+      "name": "fsw",
+      "_doc": "The littlefs writer task (main.cpp fs_writer_task, ctrldrop C13): queued whole-file writes / removals (temp + fsync + rename) and the usage walk, off loopTask. Heap-allocated only while writes are queued.",
+      "symbol": "fs_writer_task(void*)",
+      "reserved_from": ["firmware/player_app/main.cpp", "kFsWriterStack = (\\d+);", 1]
+    },
+    {
       "name": "held_load",
       "_doc": "A direct upload held for its start (D-680, fx_hold): the render task loads it on the stack allocated in front of the held copy (main.cpp held_load_on_stack).",
       "symbol": "held_load_on_stack()",
