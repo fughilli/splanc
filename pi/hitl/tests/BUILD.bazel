@@ -49,6 +49,7 @@ py_test(
         "test_e2e_phases.py",
         "test_effect_store_core.py",
         "test_esptool_reset.py",
+        "test_fast_rejoin_core.py",
         "test_flake_issues_core.py",
         "test_flash_render_core.py",
         "test_fpga_ws281x_core.py",
