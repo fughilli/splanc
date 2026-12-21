@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import hashlib
 import os
 import re
@@ -50,7 +51,7 @@ import urllib.request
 import board_caps
 import device_cert_core
 import hitl_ws
-from e2e_phases import SetupError, phase, planned, setup_done, tracked
+from e2e_phases import SetupError, plan_for, planned
 from hitl_client import Reservation, ReserveError
 from provision import HarnessError as E2EFailure
 from provision import ble_advertising, dut_target, ensure_booted, provision_dut, wire_provision_dut
@@ -62,11 +63,21 @@ from sync import best_sample, is_sane, sync_sample
 BLE_MARKER = "[ble] advertising"  # Improv service is up
 
 
-# --- phases ----------------------------------------------------------------
+# --- steps and checks ------------------------------------------------------
 
 
-def flash(res: Reservation, bundle: str, monitor_seconds: float) -> str:
-    """scp the bundle, flash + monitor, return the serial log; assert boot + BLE."""
+def _check(plan, name: str):
+    """``plan.check(name)`` when the run records checks (e2e), else a no-op:
+    flash() and ws_checks() are also used by harnesses that keep their own report."""
+    return plan.check(name) if plan is not None else contextlib.nullcontext()
+
+
+def flash(res: Reservation, bundle: str, monitor_seconds: float, plan=None) -> str:
+    """scp the bundle, flash + monitor, return the serial log; assert boot + BLE.
+
+    With a CheckPlan, the BLE assertion is the ``ble_advertising`` check; a
+    failure of the flash itself (hitl-flash's exit, the app never booting) is a
+    device failure of the step."""
     remote = f"{res.tmp}/{os.path.basename(bundle)}"
     print(f"[flash] copying {os.path.basename(bundle)} -> {res.host}:{remote}", flush=True)
     res.scp_to([bundle])
@@ -87,14 +98,15 @@ def flash(res: Reservation, bundle: str, monitor_seconds: float) -> str:
     # post-flash reset / GPIO9-strap race); re-reset and re-read a few times
     # before calling it a boot failure. Returns the log of the successful boot.
     log = ensure_booted(res, log, monitor_seconds)
-    if not ble_advertising(log):
-        raise E2EFailure(f"BLE never came up (no {BLE_MARKER!r} in serial)")
+    with _check(plan, "ble_advertising"):
+        if not ble_advertising(log):
+            raise E2EFailure(f"BLE never came up (no {BLE_MARKER!r} in serial)")
     print("[flash] OK — booted the app and BLE is advertising", flush=True)
     return log
 
 
 async def _ws_checks(
-    ws_url: str, new_name: str, insecure: bool, expected_caps: dict | None
+    ws_url: str, new_name: str, insecure: bool, expected_caps: dict | None, plan=None
 ) -> dict:
     import websockets
     from server import proto_wire
@@ -123,21 +135,24 @@ async def _ws_checks(
     # rather than fail the whole run on that transient; 60s is pure slack.
     print(f"[ws] connecting {ws_url}", flush=True)
     deadline = time.monotonic() + hitl_ws.CONNECT_SETTLE
-    while True:
-        try:
-            sock = await websockets.connect(
-                ws_url, max_size=2**22, ssl=ssl_ctx, open_timeout=hitl_ws.OPEN_TIMEOUT
-            )
-            break
-        except (OSError, TimeoutError, websockets.exceptions.WebSocketException) as e:
-            if time.monotonic() >= deadline:
-                raise E2EFailure(f"ws never opened at {ws_url}: {type(e).__name__}: {e}")
-            print(f"[ws] not up yet ({type(e).__name__}); retrying…", flush=True)
-            await asyncio.sleep(1.5)
+    sock = None
     try:
-        welcome = await rpc(
-            sock, {"type": "hello", "client": "hitl-e2e", "appVersion": "0"}, "welcome"
-        )
+        # WS CONNECT — the TLS session opens and the device answers hello.
+        with _check(plan, "ws_connect"):
+            while True:
+                try:
+                    sock = await websockets.connect(
+                        ws_url, max_size=2**22, ssl=ssl_ctx, open_timeout=hitl_ws.OPEN_TIMEOUT
+                    )
+                    break
+                except (OSError, TimeoutError, websockets.exceptions.WebSocketException) as e:
+                    if time.monotonic() >= deadline:
+                        raise E2EFailure(f"ws never opened at {ws_url}: {type(e).__name__}: {e}")
+                    print(f"[ws] not up yet ({type(e).__name__}); retrying…", flush=True)
+                    await asyncio.sleep(1.5)
+            welcome = await rpc(
+                sock, {"type": "hello", "client": "hitl-e2e", "appVersion": "0"}, "welcome"
+            )
         print(f"[ws] welcome: device_name={welcome.get('deviceName')!r}", flush=True)
 
         # BUILD INFO (FUG-126) — the firmware must report the git commit it was
@@ -146,53 +161,57 @@ async def _ws_checks(
         # commit is a 40-char hex hash; assert the device echoes it (this catches a
         # firmware that silently drops the field, which is what a plain
         # welcome.get() on the app side would render as "unknown").
-        fw_commit = welcome.get("fwGitCommit")
-        fw_dirty = welcome.get("fwGitDirty")
-        if not isinstance(fw_commit, str) or not re.fullmatch(r"[0-9a-f]{40}", fw_commit):
-            raise E2EFailure(
-                f"welcome build info missing/malformed: fwGitCommit={fw_commit!r} "
-                "(expected the 40-char git hash the firmware was built from)"
+        with _check(plan, "build_info"):
+            fw_commit = welcome.get("fwGitCommit")
+            fw_dirty = welcome.get("fwGitDirty")
+            if not isinstance(fw_commit, str) or not re.fullmatch(r"[0-9a-f]{40}", fw_commit):
+                raise E2EFailure(
+                    f"welcome build info missing/malformed: fwGitCommit={fw_commit!r} "
+                    "(expected the 40-char git hash the firmware was built from)"
+                )
+            if not isinstance(fw_dirty, bool):
+                raise E2EFailure(f"welcome fwGitDirty not a bool: {fw_dirty!r}")
+            # …and the release version (nearest firmware-v* tag, "0.0.0-dev" on an
+            # untagged build). The app shows this on the device card as "Firmware
+            # version"; the firmware must always report a concrete, non-empty value
+            # (a blank one renders as "unknown"). Accept a semver-ish string with an
+            # optional -dev / -<n>-g<sha> suffix; reject empty/missing.
+            fw_version = welcome.get("fwVersion")
+            if not isinstance(fw_version, str) or not re.fullmatch(
+                r"\d+\.\d+\.\d+(-[0-9A-Za-z.\-]+)?", fw_version
+            ):
+                raise E2EFailure(
+                    f"welcome fwVersion missing/malformed: {fw_version!r} "
+                    "(expected a release version like '1.2.0' or '0.0.0-dev')"
+                )
+            print(
+                f"[ws] BUILD INFO OK — fwGitCommit={fw_commit[:8]} dirty={fw_dirty} version={fw_version}",
+                flush=True,
             )
-        if not isinstance(fw_dirty, bool):
-            raise E2EFailure(f"welcome fwGitDirty not a bool: {fw_dirty!r}")
-        # …and the release version (nearest firmware-v* tag, "0.0.0-dev" on an
-        # untagged build). The app shows this on the device card as "Firmware
-        # version"; the firmware must always report a concrete, non-empty value
-        # (a blank one renders as "unknown"). Accept a semver-ish string with an
-        # optional -dev / -<n>-g<sha> suffix; reject empty/missing.
-        fw_version = welcome.get("fwVersion")
-        if not isinstance(fw_version, str) or not re.fullmatch(
-            r"\d+\.\d+\.\d+(-[0-9A-Za-z.\-]+)?", fw_version
-        ):
-            raise E2EFailure(
-                f"welcome fwVersion missing/malformed: {fw_version!r} "
-                "(expected a release version like '1.2.0' or '0.0.0-dev')"
-            )
-        print(
-            f"[ws] BUILD INFO OK — fwGitCommit={fw_commit[:8]} dirty={fw_dirty} version={fw_version}",
-            flush=True,
-        )
 
         # TIME SYNC — three pings, keep the min-RTT sample, assert it's sane.
-        samples = []
-        for _ in range(3):
-            t0 = time.monotonic() * 1000.0
-            pong = await rpc(sock, {"type": "time_sync_ping", "t0": t0}, "time_sync_pong")
-            t3 = time.monotonic() * 1000.0
-            samples.append(sync_sample(t0, pong["t1"], pong["t2"], t3))
-        best = best_sample(samples)
-        if not is_sane(best):
-            raise E2EFailure(f"time sync produced an implausible sample: {best}")
-        print(
-            f"[ws] TIME SYNC OK — offset~{best.offset_ms:.1f}ms rtt={best.rtt_ms:.1f}ms", flush=True
-        )
+        with _check(plan, "time_sync"):
+            samples = []
+            for _ in range(3):
+                t0 = time.monotonic() * 1000.0
+                pong = await rpc(sock, {"type": "time_sync_ping", "t0": t0}, "time_sync_pong")
+                t3 = time.monotonic() * 1000.0
+                samples.append(sync_sample(t0, pong["t1"], pong["t2"], t3))
+            best = best_sample(samples)
+            if not is_sane(best):
+                raise E2EFailure(f"time sync produced an implausible sample: {best}")
+            print(
+                f"[ws] TIME SYNC OK — offset~{best.offset_ms:.1f}ms rtt={best.rtt_ms:.1f}ms",
+                flush=True,
+            )
 
         # RENAME — set_device_name replies with a welcome echoing the new name.
-        echo = await rpc(sock, {"type": "set_device_name", "name": new_name}, "welcome")
-        got = echo.get("deviceName")
-        if got != new_name:
-            raise E2EFailure(f"rename not echoed: asked {new_name!r}, welcome says {got!r}")
-        print(f"[ws] RENAME OK — device reports name={got!r}", flush=True)
+        with _check(plan, "rename"):
+            echo = await rpc(sock, {"type": "set_device_name", "name": new_name}, "welcome")
+            got = echo.get("deviceName")
+            if got != new_name:
+                raise E2EFailure(f"rename not echoed: asked {new_name!r}, welcome says {got!r}")
+            print(f"[ws] RENAME OK — device reports name={got!r}", flush=True)
 
         # BOARD CAPS (FUG-123) — the device reports the static GPIO/LED descriptor
         # embedded in its image. Assert it matches the checked-in
@@ -200,25 +219,29 @@ async def _ws_checks(
         # -> hardware_config_state round-trip on real hardware (the host build only
         # proves it compiles + links). Skipped only if the descriptor isn't in
         # runfiles (a bare local run); CI always has it.
-        if expected_caps is None:
-            print("[ws] BOARD CAPS skipped — no descriptor in runfiles", flush=True)
-        else:
-            hw = await rpc(sock, {"type": "get_hardware_config"}, "hardware_config_state")
-            diffs = board_caps.diff_board_caps(expected_caps, hw.get("board"))
-            if diffs:
-                raise E2EFailure("board capabilities mismatch:\n  " + "\n  ".join(diffs))
-            board = hw.get("board") or {}
-            print(
-                f"[ws] BOARD CAPS OK — device reports {board.get('board')!r} "
-                f"({len(board.get('gpioPins', []))} pins, "
-                f"{len(board.get('ledModes', []))} LED modes)",
-                flush=True,
-            )
+        with _check(plan, "board_caps"):
+            if expected_caps is None:
+                print("[ws] BOARD CAPS skipped — no descriptor in runfiles", flush=True)
+                if plan is not None:
+                    plan.skipped("board_caps", "no board_caps descriptor in runfiles")
+            else:
+                hw = await rpc(sock, {"type": "get_hardware_config"}, "hardware_config_state")
+                diffs = board_caps.diff_board_caps(expected_caps, hw.get("board"))
+                if diffs:
+                    raise E2EFailure("board capabilities mismatch:\n  " + "\n  ".join(diffs))
+                board = hw.get("board") or {}
+                print(
+                    f"[ws] BOARD CAPS OK — device reports {board.get('board')!r} "
+                    f"({len(board.get('gpioPins', []))} pins, "
+                    f"{len(board.get('ledModes', []))} LED modes)",
+                    flush=True,
+                )
         # The latest welcome (the rename echo: a full welcome carrying the new name),
         # for the manifest check to mirror.
         return echo
     finally:
-        await sock.close()
+        if sock is not None:
+            await sock.close()
 
 
 def _https_get(host: str, port: int, path: str) -> tuple[int, dict, bytes, bytes]:
@@ -385,14 +408,23 @@ def cert_page_check(ws_url: str, insecure: bool) -> None:
     )
 
 
-def ws_checks(ws_url: str, new_name: str, insecure: bool, expected_caps: dict | None) -> None:
-    welcome = asyncio.run(_ws_checks(ws_url, new_name, insecure, expected_caps))
+def ws_checks(
+    ws_url: str, new_name: str, insecure: bool, expected_caps: dict | None, plan=None
+) -> None:
+    welcome = asyncio.run(_ws_checks(ws_url, new_name, insecure, expected_caps, plan))
+    tls = ws_url.startswith("wss:")
     # After the WS session closes (slot freed), assert the cert-trust landing page —
     # the one-shot GET / the webapp's popup trust flow depends on (FUG: netstack
     # ERR_EMPTY_RESPONSE regression). Uses the same tunnel, root path instead of /ws.
-    cert_page_check(ws_url, insecure)
+    with _check(plan, "cert_page"):
+        cert_page_check(ws_url, insecure)
+        if not tls and plan is not None:
+            plan.skipped("cert_page", "plain-ws target has no TLS cert page")
     # The agent discovery manifest (MCP spec): same tunnel, /.well-known/splanc.json.
-    agent_manifest_check(ws_url, welcome)
+    with _check(plan, "agent_manifest"):
+        agent_manifest_check(ws_url, welcome)
+        if not tls and plan is not None:
+            plan.skipped("agent_manifest", "plain-ws target has no TLS")
 
 
 # --- driver ----------------------------------------------------------------
@@ -477,16 +509,18 @@ def run(args: argparse.Namespace) -> int:
         sku=args.sku or None,
         device=args.device or None,
     )
-    # Traceability: each phase is a JUnit testcase tagged with the PRs it verifies
-    # and the identity of the firmware it exercised, so the on-hardware HITL run
-    # feeds the same requirements report as the software suites — and stale results
-    # are detectable. A run that stops early is recorded too (e2e_phases: device
-    # failures fail the PRs of the phases that never ran; rig/setup trouble fails
+    # Traceability: each check is a JUnit testcase tagged with the ONE requirement
+    # it verifies and the identity of the firmware it exercised, so the on-hardware
+    # HITL run feeds the same requirements report as the software suites — and stale
+    # results are detectable. A run that stops early is recorded too (e2e_phases:
+    # a device failure fails the checks that never ran; rig/setup trouble fails
     # none). See docs/requirements-driven-development.md.
     report = JUnitWriter("hitl_e2e", default_level="hitl", artifact=_dut_identity(args))
-    phases = planned(args.skip_flash, args.skip_improv, args.wire_provision, args.skip_ws)
+    plan = plan_for(
+        report, planned(args.skip_flash, args.skip_improv, args.wire_provision, args.skip_ws)
+    )
     try:
-        with tracked(report, phases):
+        with plan.run():
             # Check the invocation before reserving a rig for it.
             if args.skip_improv and not args.wire_provision and not args.skip_ws:
                 if not (args.device_url or args.device_ws):
@@ -526,11 +560,11 @@ def run(args: argparse.Namespace) -> int:
                     raise SetupError("no flash-bundle in runfiles; pass --bundle or --skip-flash")
             # Setup is done: from here on a stop is the device's unless it is
             # identifiable rig trouble (e2e_phases).
-            setup_done(report)
+            plan.setup_done()
             if bundle:
                 # Boots the app and brings the Improv BLE service up (heap not starved).
-                with phase(report, "flash_boot"):
-                    flash(res, bundle, args.monitor_seconds)
+                with plan.step("flash_boot"):
+                    flash(res, bundle, args.monitor_seconds, plan)
 
             redirect = args.device_url
             # --wire-provision drives creds over the DUT's serial console (no BLE);
@@ -541,7 +575,7 @@ def run(args: argparse.Namespace) -> int:
                     res, args.wifi_ssid, args.wifi_pass, args.improv_timeout
                 )
             elif not args.skip_improv:
-                with phase(report, "improv_provision"):
+                with plan.step("improv_provision"), plan.check("provisioned"):
                     redirect = provision_dut(
                         res, args.wifi_ssid, args.wifi_pass, args.improv_timeout
                     )
@@ -551,8 +585,10 @@ def run(args: argparse.Namespace) -> int:
                 # WS connect (TLS heap) + time sync + rename over the §7 protobuf protocol.
                 if args.device_ws:
                     # Explicit override: connect straight to a reachable ws(s) URL.
-                    with phase(report, "websocket_checks"):
-                        ws_checks(args.device_ws, args.rename_to, not args.ws_verify, expected_caps)
+                    with plan.step("websocket_checks"):
+                        ws_checks(
+                            args.device_ws, args.rename_to, not args.ws_verify, expected_caps, plan
+                        )
                 else:
                     if not redirect:
                         raise E2EFailure(
@@ -565,8 +601,12 @@ def run(args: argparse.Namespace) -> int:
                     # unreachable DUT (DutUnreachable) is a device failure.
                     with res.forward(host, port) as local_port:
                         ws_url = f"{args.ws_scheme}://localhost:{local_port}/ws"
-                        with phase(report, "websocket_checks"):
-                            ws_checks(ws_url, args.rename_to, not args.ws_verify, expected_caps)
+                        with plan.step("websocket_checks"):
+                            ws_checks(
+                                ws_url, args.rename_to, not args.ws_verify, expected_caps, plan
+                            )
+            with plan.step("run"):
+                plan.passed("completed")
     except (E2EFailure, ReserveError, SetupError) as e:
         print(f"\nFAIL: {e}", file=sys.stderr)
         return 1
@@ -586,7 +626,7 @@ def run(args: argparse.Namespace) -> int:
 
 
 def _write_report(report: JUnitWriter, args: argparse.Namespace) -> None:
-    """Write the phase jUnit (with requirement tags) if a destination is set.
+    """Write the checks' JUnit (one requirement tag each) if a destination is set.
 
     Defaults to Bazel's ``$XML_OUTPUT_FILE`` so ``bazel run`` / ``bazel test``
     captures it; ``--junit-xml`` overrides.
@@ -598,7 +638,7 @@ def _write_report(report: JUnitWriter, args: argparse.Namespace) -> None:
         # Whole or not at all: the report step must never ingest a truncated file.
         report.write(path + ".tmp")
         os.replace(path + ".tmp", path)
-        print(f"[junit] wrote {len(report.cases)} phase result(s) -> {path}", flush=True)
+        print(f"[junit] wrote {len(report.cases)} check result(s) -> {path}", flush=True)
     except OSError as e:
         print(f"[junit] could not write {path}: {e}", file=sys.stderr)
 
@@ -670,7 +710,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument(
         "--junit-xml",
         default=None,
-        help="write per-phase jUnit (with requirement tags) here " "(default: $XML_OUTPUT_FILE)",
+        help="write the per-check jUnit (one requirement tag each) here (default: $XML_OUTPUT_FILE)",
     )
     return ap.parse_args(argv)
 
