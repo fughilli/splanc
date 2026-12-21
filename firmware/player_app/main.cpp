@@ -948,6 +948,25 @@ static bool fs_write_parts_(const char *path, const uint8_t *data, size_t len, c
   return true;
 }
 
+// [loop] slow: which step held loopTask (ctrldrop loopstall). loopTask services the netstack
+// RX ring, TCP, wss and the mesh; while one step runs, none of that is serviced, and the
+// status line's loop_gap_max= says only how long. A top-level step of loop() or a
+// post-message poller that runs over kLoopSlowUs names itself here (nested steps print
+// inner first). esp_timer_get_time is ~1 us, and nothing is printed under the budget.
+static constexpr int64_t kLoopSlowUs = 50000;
+static void loop_slow_note(const char *what, int64_t t0) {
+  const int64_t us = esp_timer_get_time() - t0;
+  if (us >= kLoopSlowUs) Log().printf("[loop] slow %s %lu ms\n", what, (unsigned long)(us / 1000));
+}
+#define LOOP_TIMED(name, ...)                      \
+  do {                                             \
+    const int64_t loop_t0_ = esp_timer_get_time(); \
+    __VA_ARGS__;                                   \
+    loop_slow_note(name, loop_t0_);                \
+  } while (0)
+
+// The write queue's op for the device name's NVS key (not a littlefs path: fs_wq_apply).
+static const char *const kNvsNameOp = "nvs:name";
 static void fs_remove(const char *path);
 static void fs_write_async(const char *path, const uint8_t *data, size_t len);
 static void fs_persist_effect(const uint8_t *frame, size_t len);
@@ -1187,10 +1206,10 @@ static const DeviceCertStore kTlsStore = {tls_store_read, tls_store_write};
 // -- color correction ---------------------------------------------------------
 // LEDs render washed out without gamma compensation. We build 3x256 per-channel
 // LUTs from the active profile (default WS2812B; reconfigurable via
-// set_color_correction), persist them to littlefs, and — to keep them OUT of the
-// heap the TLS handshake fights over — index them straight from a memory-mapped
-// view of the flash data partition on the render hot path. g_lut points into
-// that mmap; a small RAM fallback covers the case where mapping can't be set up.
+// set_color_correction), persist them to littlefs, and at boot index them straight
+// from a memory-mapped view of the flash data partition on the render hot path (g_lut
+// points into that mmap). A table built at runtime (a preview, a commit) is served from
+// the static RAM copy until the next boot; so is one whose mapping can't be set up.
 static const char *kLutPath = "/lfs/colorcorr.lut";
 static const uint32_t kLutMagic = 0x544C4343;  // "CCLT" little-endian
 static const uint32_t kLutVersion = 1;
@@ -1330,10 +1349,19 @@ static bool lut_point_at_flash() {
   return true;
 }
 
-// Build the LUT for `profile`, persist it to littlefs (unless the bytes already
-// match what's mapped — deterministic profiles reproduce identical bytes on
-// reboot, so this avoids needless flash wear), and repoint g_lut at the flash
-// copy. Falls back to the RAM copy if there's no filesystem / mapping.
+// Build the LUT for `profile`, serve it from RAM at once, and persist it to littlefs
+// (unless the bytes already match what's mapped — deterministic profiles reproduce
+// identical bytes on reboot, so this avoids needless flash wear) for the next boot's
+// lut_point_at_flash.
+//
+// The write goes to the littlefs writer task (fs_write_async), and the render path keeps
+// the RAM copy until the next boot. This runs on loopTask (a set_color_correction commit,
+// poll_color_correction), and its old shape held loopTask for ~400 ms (ctrldrop loopstall,
+// [loop] slow color_correction): a drain of the queued writes, a synchronous write, then
+// lut_point_at_flash's byte-by-byte scan of the whole data partition through the cache to
+// repoint g_lut at the new copy — nothing serviced the RX ring, TCP, wss or the mesh
+// meanwhile. Repointing at flash bought nothing: g_lut_ram is static either way, and the
+// old flash copy stops being read (g_lut moves to RAM) before its block can be freed.
 static void lut_generate_and_store(const cc::GammaProfile &profile) {
   cc::build_lut(profile, g_lut_ram);
 #if defined(LM_PDM)
@@ -1343,21 +1371,15 @@ static void lut_generate_and_store(const cc::GammaProfile &profile) {
       memcmp(g_lut, g_lut_ram, sizeof g_lut_ram) == 0) {
     return;  // flash already holds exactly this table
   }
-  if (fs_ok) {
-    // lut_point_at_flash reads the whole littlefs partition through the cache: never while
-    // the writer task erases or programs it (C13; undefined contents, and every miss of the
-    // scan would suspend the erase). The queued writes go first, here.
-    fs_wq_drain_here();
-    LutRecord rec;
-    rec.magic = kLutMagic;
-    rec.version = kLutVersion;
-    rec.seq = g_lut_seq + 1;
-    memcpy(rec.lut, g_lut_ram, sizeof rec.lut);
-    rec.crc = lut_crc(&rec);
-    fs_write_file(kLutPath, reinterpret_cast<const uint8_t *>(&rec), sizeof rec);
-    if (lut_point_at_flash()) return;  // now indexing straight from flash
-  }
-  g_lut = g_lut_ram;  // no filesystem / mapping failed — serve from RAM
+  g_lut = g_lut_ram;
+  if (!fs_ok) return;  // no filesystem: RAM only
+  LutRecord rec;
+  rec.magic = kLutMagic;
+  rec.version = kLutVersion;
+  rec.seq = ++g_lut_seq;  // newer than every copy the boot scan saw, and than those queued since
+  memcpy(rec.lut, g_lut_ram, sizeof rec.lut);
+  rec.crc = lut_crc(&rec);
+  fs_write_async(kLutPath, reinterpret_cast<const uint8_t *>(&rec), sizeof rec);
 }
 
 // Live preview: build the LUT into RAM and point the render path at it WITHOUT
@@ -2212,13 +2234,21 @@ static void poll_device_rename() {
   if (strncmp(buf, g_device_name, sizeof g_device_name) == 0) return;
   strncpy(g_device_name, buf, sizeof g_device_name - 1);
   g_device_name[sizeof g_device_name - 1] = 0;
-  prefs.putString("name", g_device_name);
-  improv_ble_set_name(g_device_name);
+  // The NVS write goes to the littlefs writer task (ctrldrop loopstall): an NVS write is a
+  // flash program, and an erase and page copy when its page is full, which loopTask (the
+  // netstack, wss, the mesh) would wait out. Measured under 50 ms on hitl-rig-5, but the
+  // erase case is not bounded by that. A reboot drains the queue first (fs_wq_on_restart),
+  // so the new name survives one.
+  if (!fs_wq_put(kNvsNameOp, reinterpret_cast<const uint8_t *>(g_device_name), strlen(g_device_name),
+                 nullptr, 0, false)) {
+    LOOP_TIMED("rename_nvs", prefs.putString("name", g_device_name));
+  }
+  LOOP_TIMED("rename_ble", improv_ble_set_name(g_device_name));
   Log().printf("[player] renamed to \"%s\"\n", g_device_name);
   // Track the new name across the AP SSID, the STA/AP + mDNS hostnames, and the
   // BLE advertisement. The soft-AP is reconfigured live only while it's still up
   // (it's torn down once a LAN is joined).
-  names_from_identity();
+  LOOP_TIMED("rename_names", names_from_identity());
 #if !defined(LM_NETSTACK)
   // Vendor-WiFi builds only. The netstack (and LM_LINK, which implies it) never inits
   // esp_netif and its own DHCP sends no hostname, so this call was a no-op there that
@@ -2290,14 +2320,14 @@ static void poll_kiosk_config() {
 static void poll_after_message() {
   // The usage walk reads all of littlefs's metadata back (tens of ms): the writer task does it
   // after its writes (C13), so loopTask does it only for its own (synchronous) writes.
-  if (!g_fs_writer_on) fs_usage_refresh();
-  poll_kiosk_config();
-  poll_device_rename();
-  poll_color_correction();
-  poll_brightness();
-  poll_hardware_config();
+  if (!g_fs_writer_on) LOOP_TIMED("fs_usage", fs_usage_refresh());
+  LOOP_TIMED("kiosk_config", poll_kiosk_config());
+  LOOP_TIMED("device_rename", poll_device_rename());
+  LOOP_TIMED("color_correction", poll_color_correction());
+  LOOP_TIMED("brightness", poll_brightness());
+  LOOP_TIMED("hardware_config", poll_hardware_config());
 #if defined(LM_SENSORS)
-  poll_capture_profile();
+  LOOP_TIMED("capture_profile", poll_capture_profile());
 #endif
 }
 
@@ -2412,6 +2442,7 @@ static int dispatch_plain(const uint8_t *msg, size_t len) {
     xSemaphoreGive(tex_mutex);
     if (n >= 0) return (int)n;
   }
+  const uint32_t tp = (uint32_t)micros();
   fs_prefetch(msg, len);  // keypoint / effect-store files, read before the lock
   uint32_t t0 = (uint32_t)micros();
   xSemaphoreTake(player_mutex, portMAX_DELAY);
@@ -2434,7 +2465,17 @@ static int dispatch_plain(const uint8_t *msg, size_t len) {
   }
 #endif
   if (n > 0) persist_if_upload(msg, len, tx, (size_t)n);
+  const uint32_t t3 = (uint32_t)micros();
   poll_after_message();
+  {
+    // [loop] slow: which message held loopTask, and in which part (ctrldrop loopstall).
+    const uint32_t t4 = (uint32_t)micros();
+    if (t4 - tp >= (uint32_t)kLoopSlowUs)
+      Log().printf("[loop] slow dispatch arm=%d %lu ms: prefetch %lu lock %lu handle %lu persist %lu poll %lu\n",
+                   (int)lm_envelope_arm(msg, len), (unsigned long)((t4 - tp) / 1000), (unsigned long)((t0 - tp) / 1000),
+                   (unsigned long)((t1 - t0) / 1000), (unsigned long)((t2 - t1) / 1000),
+                   (unsigned long)((t3 - t2) / 1000), (unsigned long)((t4 - t3) / 1000));
+  }
   g_reply_droppable = false;
   if (lm_last_was_live_control()) {
     fx_live_at = millis();
@@ -7082,7 +7123,7 @@ void loop() {
   // everything else waits for the frame to end, as before the try-locks, when the loop sat
   // on the mutex for the rest of the frame.
   if (g_render_in_frame) {
-    if (netstack_service_due()) netstack_loop();
+    if (netstack_service_due()) LOOP_TIMED("netstack_mid", netstack_loop());
     // Modules' poll() needs no mutex and keeps its own schedule (the tracker's poses
     // out, 30 Hz): a frame fills nearly all of a 60 fps period, so waiting for the gap
     // between frames starved it for seconds at a time.
@@ -7098,18 +7139,18 @@ void loop() {
       xSemaphoreGive(player_mutex);
     return;
   }
-  netstack_loop();  // RX drain + DHCP + BLE-Improv join + TLS/WS pump (dispatched shared)
-  modules_publish();
+  LOOP_TIMED("netstack", netstack_loop());  // RX drain + DHCP + BLE-Improv join + TLS/WS pump (dispatched shared)
+  LOOP_TIMED("modules_publish", modules_publish());
   for (int i = 0; i < g_n_modules; i++) {
     if (g_modules[i]->poll) g_modules[i]->poll();
   }
-  poll_wifi_policy();
+  LOOP_TIMED("wifi_policy", poll_wifi_policy());
   loop_priority_follow_data_plane();
-  mode_observe();
+  LOOP_TIMED("mode_observe", mode_observe());
   // A held direct load done (persist it, free its copy) or never started (D-680). On the
   // full pass only: a persist writes flash, which must not land inside a render frame.
   // Until its outcome is taken the next held load can't come due (staged_due).
-  poll_held_load();
+  LOOP_TIMED("held_load", poll_held_load());
 #if defined(LM_SENSORS)
   // Driver VM (FUG-107): its poll() runs on the driver task (sensor_bus.cpp); this only
   // publishes what it staged, for a lamp that isn't rendering (render publishes at each
@@ -7134,25 +7175,25 @@ void loop() {
     // network, so a fresh update's health is judged on rendering alone — it must never
     // roll back merely because the AP is gone (wifi-rejoin-policy.md "OTA").
     bool wants_net = netstack_wifi_wants_network();
-    ota_app_poll(render_alive, device_cert_ready() || !wants_net,
-                 netstack_leased() || !wants_net);
+    LOOP_TIMED("ota", ota_app_poll(render_alive, device_cert_ready() || !wants_net,
+                                   netstack_leased() || !wants_net));
 #else
     ota_app_poll(render_alive, true, WiFi.status() == WL_CONNECTED);
 #endif
   }
   if (fs_ok) {
-    flush_fx_sel_save();
+    LOOP_TIMED("fx_sel_save", flush_fx_sel_save());
   }
-  emit_perf_report_if_due();
+  LOOP_TIMED("perf_report", emit_perf_report_if_due());
   emit_fps_lag_if_changed();
-  poll_fx_debugger();
-  poll_kiosk();
+  LOOP_TIMED("fx_debugger", poll_fx_debugger());
+  LOOP_TIMED("kiosk", poll_kiosk());
 #if defined(LM_NETSTACK)
-  poll_mesh_sessions();
-  upload_ram_gc();
+  LOOP_TIMED("mesh_sessions", poll_mesh_sessions());
+  LOOP_TIMED("upload_ram_gc", upload_ram_gc());
 #endif
-  upload_file_gc();
-  poll_power();
+  LOOP_TIMED("upload_file_gc", upload_file_gc());
+  LOOP_TIMED("power", poll_power());
 #if defined(LM_SENSORS)
   // The hardware RTC: I2C without the mutex, before the clock tick that consumes its
   // reading and decides a write-back (the write happens on a later pass).
@@ -7165,12 +7206,12 @@ void loop() {
     if (p & LM_RTC_PERSIST_WB) prefs.putLong64("rtc_wb", rtc_wb);  // <= every 10 min, normally daily
   }
 #endif
-  poll_clock();
+  LOOP_TIMED("clock", poll_clock());
 #if defined(LM_P4_SNTP)
   poll_p4_sntp();
 #endif
-  poll_schedule();
-  poll_loop();
+  LOOP_TIMED("schedule", poll_schedule());
+  LOOP_TIMED("loop_poll", poll_loop());
 
   static uint32_t last_report = 0;
   if (millis() - last_report > 5000 && xSemaphoreTake(player_mutex, 0) == pdTRUE) {
@@ -7391,6 +7432,14 @@ static int fs_wq_open(const char *path, FILE **out) {
 
 // The writer's (and a drain's) side of the queue: one op onto the flash.
 static void fs_wq_apply(const fs_wq::Op &op) {
+  if (strcmp(op.path, kNvsNameOp) == 0) {  // a rename's NVS write (poll_device_rename)
+    char name[33];
+    const size_t n = op.len < sizeof name - 1 ? op.len : sizeof name - 1;
+    memcpy(name, op.data(), n);
+    name[n] = 0;
+    prefs.putString("name", name);
+    return;
+  }
   if (op.remove) {
     remove(op.path);
     g_fs_usage_stale = true;
