@@ -8,6 +8,10 @@
 //     region.
 // A request that doesn't fit falls back to the shared heap and is counted, so an
 // undersized region degrades to today's behaviour instead of failing.
+// An incoming record over ~6.5 KB (the device takes up to 16 KB, desk D-889) needs a
+// buffer bigger than a slot: it borrows the shared heap while that record is read, if
+// that leaves kBigReserve free (tls_region_policy.h); otherwise the read fails and the
+// connection closes.
 #pragma once
 
 #include <stddef.h>
@@ -23,6 +27,9 @@ struct TlsRegionStats {
   uint32_t largest_request; // largest single mbedtls_calloc seen
   uint32_t fallbacks;       // requests served by the shared heap (region full / oversize)
   uint32_t fallback_live;   // bytes currently held on the shared heap via fallback
+  uint32_t big_borrows;     // bigger-than-a-slot buffers (big records) served by the heap
+  uint32_t big_refused;     // ...refused: under the heap reserve, or no block that big
+  uint32_t big_low;         // lowest free internal heap right after a borrow (0: none yet)
 };
 
 // Route mbedTLS's allocator here. Call before ANY mbedtls allocation (tls_init's first

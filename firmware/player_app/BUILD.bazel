@@ -1044,6 +1044,18 @@ cc_test(
     deps = [":heap_census_core"],
 )
 
+# Where an mbedtls allocation goes (tls_region.cpp): record slots, the small region, or
+# a heap borrow for an incoming record over ~6.5 KB (desk D-889), host-tested.
+# Header-only; tls_region.cpp includes it.
+cc_test(
+    name = "tls_region_policy_test",
+    srcs = [
+        "tls_region_policy.h",
+        "tls_region_policy_test.cc",
+    ],
+    copts = ["-UNDEBUG"],
+)
+
 # Session takeover policy (#444): when a new client may take over the netstack player's
 # one wss session (an idle one), host-tested. Header-only; netstack_transport includes it.
 cc_test(
@@ -1717,6 +1729,7 @@ cc_library(
         "sta_mac.h",
         "tls_bio_rx.h",
         "tls_region.cpp",
+        "tls_region_policy.h",
         "wifi_creds.h",
         "wifi_scan.h",
     ],
