@@ -9,17 +9,17 @@
     "user_needs": 9,
     "user_needs_validated": 0,
     "requirements": 42,
-    "requirements_verified": 10,
+    "requirements_verified": 9,
     "requirements_under_verified": 21,
     "requirements_partial": 0,
     "requirements_failed": 0,
-    "requirements_unverified": 11,
+    "requirements_unverified": 12,
     "risks": 12,
     "risks_mitigated": 3,
     "mitigations": 12,
     "mitigations_verified": 3,
-    "test_cases": 4891,
-    "gaps": 41
+    "test_cases": 4893,
+    "gaps": 42
   },
   "levels": [
     {
@@ -682,36 +682,6 @@
       "description": "The system shall support TouchDesigner integration for texture and uniform-driven effect workflows.",
       "evidence": [
         {
-          "name": "pi.hitl.tests.test_video_bench::test_bars_effect_src_declares_texture_and_samples_it",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_video_bench::test_parse_result_error_line",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_video_bench::test_parse_result_extracts_and_coerces_fields",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_video_bench::test_parse_result_missing_returns_empty",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_video_bench::test_verdict_threshold",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
           "name": "pi.hitl.tests.test_video_latency::test_a_device_clock_step_back_fails_naming_the_step_not_fake_latencies",
           "status": "passed",
           "level": "simulation",
@@ -842,15 +812,6 @@
         }
       ],
       "verified_in": [
-        {
-          "ids": [
-            "PR-10",
-            "PR-17"
-          ],
-          "relation": "verifies",
-          "path": "pi/hitl/tests/test_video_bench.py",
-          "line": 12
-        },
         {
           "ids": [
             "PR-10"
@@ -1222,12 +1183,6 @@
           "target": "//pi/server:server_test"
         },
         {
-          "name": "pi.server.tests.test_handler::test_hello_returns_welcome",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
           "name": "pi.server.tests.test_handler::test_imu_batches_and_poseless_records_persist_in_the_log",
           "status": "passed",
           "level": "simulation",
@@ -1241,12 +1196,6 @@
         },
         {
           "name": "pi.server.tests.test_handler::test_malformed_message_returns_error",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_handler::test_playback_off_is_universal_other_effects_unsupported_until_phase_g",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/server:server_test"
@@ -1348,283 +1297,7 @@
           "target": "//pi/server:server_test"
         },
         {
-          "name": "pi.server.tests.test_handler::test_time_sync_pong_timestamps",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
           "name": "pi.server.tests.test_handler::test_welcome_carries_solver_bench_score",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_client_roundtrip[configure]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_client_roundtrip[detections]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_client_roundtrip[exposure_report]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_client_roundtrip[get_live_map]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_client_roundtrip[get_pattern]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_client_roundtrip[get_playback]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_client_roundtrip[get_solve_status]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_client_roundtrip[get_status]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_client_roundtrip[hello]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_client_roundtrip[imu_batch]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_client_roundtrip[set_counting_pattern0]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_client_roundtrip[set_counting_pattern1]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_client_roundtrip[set_led_count0]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_client_roundtrip[set_led_count1]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_client_roundtrip[set_playback0]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_client_roundtrip[set_playback1]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_client_roundtrip[start_mapping0]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_client_roundtrip[start_mapping1]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_client_roundtrip[stop_mapping0]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_client_roundtrip[stop_mapping1]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_client_roundtrip[submit_map]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_client_roundtrip[submit_topology]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_client_roundtrip[time_sync_ping]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_poseless_record_decodes_with_pose_absent_then_none",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_server_roundtrip[counting_stateFalse]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_server_roundtrip[counting_stateTrue]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_server_roundtrip[error]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_server_roundtrip[led_count_state]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_server_roundtrip[live_mapFalse]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_server_roundtrip[live_mapTrue]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_server_roundtrip[mapping_started]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_server_roundtrip[mapping_stopped]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_server_roundtrip[pattern_stateFalse]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_server_roundtrip[pattern_stateTrue]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_server_roundtrip[playback_stateFalse]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_server_roundtrip[playback_stateTrue]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_server_roundtrip[result_ready]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_server_roundtrip[solve_status0]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_server_roundtrip[solve_status1]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_server_roundtrip[status]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_server_roundtrip[time_sync_pong]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_server_roundtrip[welcome0]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_server_roundtrip[welcome1]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_trajectory_reshapes_between_nested_arrays_and_vec3",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_proto_wire::test_undecodable_frame_raises",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/server:server_test"
@@ -1878,21 +1551,19 @@
         },
         {
           "ids": [
-            "PR-11",
-            "PR-31"
+            "PR-11"
           ],
           "relation": "verifies",
           "path": "pi/reconstruction/tests/test_reconstruct.py",
-          "line": 16
+          "line": 15
         },
         {
           "ids": [
-            "PR-11",
-            "PR-34"
+            "PR-11"
           ],
           "relation": "verifies",
           "path": "pi/reconstruction/tests/test_rust_parity.py",
-          "line": 26
+          "line": 25
         },
         {
           "ids": [
@@ -1904,12 +1575,11 @@
         },
         {
           "ids": [
-            "PR-11",
-            "PR-13"
+            "PR-11"
           ],
           "relation": "verifies",
           "path": "pi/server/tests/test_app_integration.py",
-          "line": 35
+          "line": 34
         },
         {
           "ids": [
@@ -1921,30 +1591,299 @@
         },
         {
           "ids": [
-            "PR-11",
-            "PR-13"
+            "PR-11"
           ],
           "relation": "verifies",
           "path": "pi/server/tests/test_handler.py",
-          "line": 13
+          "line": 76,
+          "symbol": "def test_start_mapping_uses_requested_led_count"
         },
         {
           "ids": [
-            "PR-11",
-            "PR-34"
+            "PR-11"
           ],
           "relation": "verifies",
-          "path": "pi/server/tests/test_proto_wire.py",
-          "line": 18
+          "path": "pi/server/tests/test_handler.py",
+          "line": 90,
+          "symbol": "def test_detections_require_active_session"
         },
         {
           "ids": [
-            "PR-11",
-            "PR-22"
+            "PR-11"
+          ],
+          "relation": "verifies",
+          "path": "pi/server/tests/test_handler.py",
+          "line": 119,
+          "symbol": "def test_get_pattern_idle_reports_inactive_with_default_codebook"
+        },
+        {
+          "ids": [
+            "PR-11"
+          ],
+          "relation": "verifies",
+          "path": "pi/server/tests/test_handler.py",
+          "line": 129,
+          "symbol": "def test_get_pattern_active_reports_session_epoch_and_led_count"
+        },
+        {
+          "ids": [
+            "PR-11"
+          ],
+          "relation": "verifies",
+          "path": "pi/server/tests/test_handler.py",
+          "line": 143,
+          "symbol": "def test_get_pattern_after_stop_reports_inactive"
+        },
+        {
+          "ids": [
+            "PR-11"
+          ],
+          "relation": "verifies",
+          "path": "pi/server/tests/test_handler.py",
+          "line": 167,
+          "symbol": "def test_get_live_map_idle_reports_inactive"
+        },
+        {
+          "ids": [
+            "PR-11"
+          ],
+          "relation": "verifies",
+          "path": "pi/server/tests/test_handler.py",
+          "line": 180,
+          "symbol": "def test_get_live_map_solves_continuously_single_flight"
+        },
+        {
+          "ids": [
+            "PR-11"
+          ],
+          "relation": "verifies",
+          "path": "pi/server/tests/test_handler.py",
+          "line": 220,
+          "symbol": "def test_get_live_map_survives_solve_failure"
+        },
+        {
+          "ids": [
+            "PR-11"
+          ],
+          "relation": "verifies",
+          "path": "pi/server/tests/test_handler.py",
+          "line": 247,
+          "symbol": "def test_live_decimation_bounds_views_and_keeps_pose_spread"
+        },
+        {
+          "ids": [
+            "PR-11"
+          ],
+          "relation": "verifies",
+          "path": "pi/server/tests/test_handler.py",
+          "line": 279,
+          "symbol": "def test_get_live_map_resets_after_stop"
+        },
+        {
+          "ids": [
+            "PR-11"
+          ],
+          "relation": "verifies",
+          "path": "pi/server/tests/test_handler.py",
+          "line": 293,
+          "symbol": "def test_stop_triggers_reconstruction_and_result_ready"
+        },
+        {
+          "ids": [
+            "PR-11"
+          ],
+          "relation": "verifies",
+          "path": "pi/server/tests/test_handler.py",
+          "line": 304,
+          "symbol": "def test_second_capture_on_one_connection_gets_its_own_log"
+        },
+        {
+          "ids": [
+            "PR-11"
+          ],
+          "relation": "verifies",
+          "path": "pi/server/tests/test_handler.py",
+          "line": 324,
+          "symbol": "def test_stop_without_session_errors"
+        },
+        {
+          "ids": [
+            "PR-11"
+          ],
+          "relation": "verifies",
+          "path": "pi/server/tests/test_handler.py",
+          "line": 331,
+          "symbol": "def test_malformed_message_returns_error"
+        },
+        {
+          "ids": [
+            "PR-11"
+          ],
+          "relation": "verifies",
+          "path": "pi/server/tests/test_handler.py",
+          "line": 348,
+          "symbol": "def test_start_mapping_adopts_client_symbols_and_rate"
+        },
+        {
+          "ids": [
+            "PR-11"
+          ],
+          "relation": "verifies",
+          "path": "pi/server/tests/test_handler.py",
+          "line": 367,
+          "symbol": "def test_start_mapping_without_options_uses_server_defaults"
+        },
+        {
+          "ids": [
+            "PR-11"
+          ],
+          "relation": "verifies",
+          "path": "pi/server/tests/test_handler.py",
+          "line": 375,
+          "symbol": "def test_start_mapping_honours_a_requested_sync_pattern"
+        },
+        {
+          "ids": [
+            "PR-11"
+          ],
+          "relation": "verifies",
+          "path": "pi/server/tests/test_handler.py",
+          "line": 391,
+          "symbol": "def test_configure_renegotiates_mid_capture"
+        },
+        {
+          "ids": [
+            "PR-11"
+          ],
+          "relation": "verifies",
+          "path": "pi/server/tests/test_handler.py",
+          "line": 419,
+          "symbol": "def test_configure_without_session_errors"
+        },
+        {
+          "ids": [
+            "PR-11"
+          ],
+          "relation": "verifies",
+          "path": "pi/server/tests/test_handler.py",
+          "line": 443,
+          "symbol": "def test_exposure_reports_logged_with_session"
+        },
+        {
+          "ids": [
+            "PR-11"
+          ],
+          "relation": "verifies",
+          "path": "pi/server/tests/test_handler.py",
+          "line": 503,
+          "symbol": "def test_imu_batches_and_poseless_records_persist_in_the_log"
+        },
+        {
+          "ids": [
+            "PR-11"
+          ],
+          "relation": "verifies",
+          "path": "pi/server/tests/test_handler.py",
+          "line": 521,
+          "symbol": "def test_snapshot_carries_imu_for_the_live_solver"
+        },
+        {
+          "ids": [
+            "PR-11"
+          ],
+          "relation": "verifies",
+          "path": "pi/server/tests/test_handler.py",
+          "line": 532,
+          "symbol": "def test_get_solve_status_idle_and_running"
+        },
+        {
+          "ids": [
+            "PR-11"
+          ],
+          "relation": "verifies",
+          "path": "pi/server/tests/test_handler.py",
+          "line": 589,
+          "symbol": "def test_welcome_carries_solver_bench_score"
+        },
+        {
+          "ids": [
+            "PR-11"
+          ],
+          "relation": "verifies",
+          "path": "pi/server/tests/test_handler.py",
+          "line": 599,
+          "symbol": "def test_stop_without_host_solve_persists_but_skips_reconstruction"
+        },
+        {
+          "ids": [
+            "PR-11"
+          ],
+          "relation": "verifies",
+          "path": "pi/server/tests/test_handler.py",
+          "line": 611,
+          "symbol": "def test_submit_map_persists_and_acks_result_ready"
+        },
+        {
+          "ids": [
+            "PR-11"
+          ],
+          "relation": "verifies",
+          "path": "pi/server/tests/test_handler.py",
+          "line": 624,
+          "symbol": "def test_submit_map_without_store_errors"
+        },
+        {
+          "ids": [
+            "PR-11"
+          ],
+          "relation": "verifies",
+          "path": "pi/server/tests/test_handler.py",
+          "line": 635,
+          "symbol": "def test_set_counting_pattern_latches_and_acks"
+        },
+        {
+          "ids": [
+            "PR-11"
+          ],
+          "relation": "verifies",
+          "path": "pi/server/tests/test_handler.py",
+          "line": 653,
+          "symbol": "def test_set_counting_pattern_empty_blocks_clears"
+        },
+        {
+          "ids": [
+            "PR-11"
+          ],
+          "relation": "verifies",
+          "path": "pi/server/tests/test_handler.py",
+          "line": 662,
+          "symbol": "def test_set_led_count_persists_and_defaults_channel_zero"
+        },
+        {
+          "ids": [
+            "PR-11"
+          ],
+          "relation": "verifies",
+          "path": "pi/server/tests/test_handler.py",
+          "line": 695,
+          "symbol": "def test_submit_topology_persists_next_to_its_map"
+        },
+        {
+          "ids": [
+            "PR-11"
+          ],
+          "relation": "verifies",
+          "path": "pi/server/tests/test_handler.py",
+          "line": 709,
+          "symbol": "def test_submit_topology_for_unknown_map_errors"
+        },
+        {
+          "ids": [
+            "PR-11"
           ],
           "relation": "verifies",
           "path": "pi/server/tests/test_session.py",
-          "line": 17
+          "line": 16
         },
         {
           "ids": [
@@ -1962,126 +1901,6 @@
       "status": "UNDER-VERIFIED",
       "description": "The mapping workflow shall tolerate larger installations through batching, scale-aware upload behavior, and recovery-oriented handling of reconstruction interruptions.",
       "evidence": [
-        {
-          "name": "pi.hitl.tests.test_map_upload::test_bulk_verdict_flags_a_silent_device",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_map_upload::test_bulk_verdict_flags_every_reply_needing_a_retransmit",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_map_upload::test_bulk_verdict_flags_short_and_corrupt_readbacks",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_map_upload::test_bulk_verdict_passes_a_healthy_run",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_map_upload::test_needs_chunking_threshold",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_map_upload::test_synth_output_map_shape",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_map_upload::test_synth_topology_shape",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_map_upload::test_window_plan_empty_frame_is_no_windows",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_map_upload::test_window_plan_exact_multiple_has_no_empty_tail",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_map_upload::test_window_plan_reassembles_byte_identically",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_map_upload::test_window_plan_shards_a_large_frame",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_mapping_trigger::test_dropped_frames_alone_count_as_shown",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_mapping_trigger::test_frame_ticks_counts_ticks_plus_dropped",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_mapping_trigger::test_frame_ticks_missing_keys_read_as_zero",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_mapping_trigger::test_min_ticks_threshold_is_respected",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_mapping_trigger::test_not_triggered_at_baseline_no_capture",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_mapping_trigger::test_not_triggered_when_capture_latched_but_no_frames_shown",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_mapping_trigger::test_pattern_epoch_reads_camelcase",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_mapping_trigger::test_total_frame_ticks_sums_across_polls",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_mapping_trigger::test_triggered_when_epoch_and_enough_frames",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
         {
           "name": "pi.reconstruction.tests.test_reconstruct_scale::test_design_scale_installation_reconstructs_every_led",
           "status": "passed",
@@ -2208,24 +2027,6 @@
       "verified_in": [
         {
           "ids": [
-            "PR-12",
-            "PR-31"
-          ],
-          "relation": "verifies",
-          "path": "pi/hitl/tests/test_map_upload.py",
-          "line": 20
-        },
-        {
-          "ids": [
-            "PR-12",
-            "PR-31"
-          ],
-          "relation": "verifies",
-          "path": "pi/hitl/tests/test_mapping_trigger.py",
-          "line": 15
-        },
-        {
-          "ids": [
             "PR-12"
           ],
           "relation": "verifies",
@@ -2310,283 +2111,13 @@
           "kind": "target"
         },
         {
-          "name": "pi.hitl.tests.test_improv::test_build_wifi_rpc_layout_and_checksum",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_improv::test_build_wifi_rpc_open_network",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_improv::test_error_name",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_improv::test_parse_result_empty_and_short",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_improv::test_parse_result_single_url",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_improv::test_roundtrip_wifi_rpc_matches_firmware_parse",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_sync::test_best_sample_empty_raises",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_sync::test_best_sample_picks_min_rtt",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_sync::test_is_sane",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_sync::test_sync_sample_offset_and_rtt",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_sync::test_sync_sample_zero_offset",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.server.tests.test_app_integration::test_full_capture_flow",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_integration_test"
-        },
-        {
-          "name": "pi.server.tests.test_handler::test_configure_renegotiates_mid_capture",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_handler::test_configure_without_session_errors",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_handler::test_detections_require_active_session",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_handler::test_exposure_reports_logged_with_session",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_handler::test_get_live_map_idle_reports_inactive",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_handler::test_get_live_map_resets_after_stop",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_handler::test_get_live_map_solves_continuously_single_flight",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_handler::test_get_live_map_survives_solve_failure",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_handler::test_get_pattern_active_reports_session_epoch_and_led_count",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_handler::test_get_pattern_after_stop_reports_inactive",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_handler::test_get_pattern_idle_reports_inactive_with_default_codebook",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_handler::test_get_solve_status_idle_and_running",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
           "name": "pi.server.tests.test_handler::test_hello_returns_welcome",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/server:server_test"
         },
         {
-          "name": "pi.server.tests.test_handler::test_imu_batches_and_poseless_records_persist_in_the_log",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_handler::test_live_decimation_bounds_views_and_keeps_pose_spread",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_handler::test_malformed_message_returns_error",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_handler::test_playback_off_is_universal_other_effects_unsupported_until_phase_g",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_handler::test_second_capture_on_one_connection_gets_its_own_log",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_handler::test_set_counting_pattern_empty_blocks_clears",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_handler::test_set_counting_pattern_latches_and_acks",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_handler::test_set_led_count_persists_and_defaults_channel_zero",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_handler::test_snapshot_carries_imu_for_the_live_solver",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_handler::test_start_mapping_adopts_client_symbols_and_rate",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_handler::test_start_mapping_honours_a_requested_sync_pattern",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_handler::test_start_mapping_uses_requested_led_count",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_handler::test_start_mapping_without_options_uses_server_defaults",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_handler::test_stop_triggers_reconstruction_and_result_ready",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_handler::test_stop_without_host_solve_persists_but_skips_reconstruction",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_handler::test_stop_without_session_errors",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_handler::test_submit_map_persists_and_acks_result_ready",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_handler::test_submit_map_without_store_errors",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_handler::test_submit_topology_for_unknown_map_errors",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_handler::test_submit_topology_persists_next_to_its_map",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
           "name": "pi.server.tests.test_handler::test_time_sync_pong_timestamps",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_handler::test_welcome_carries_solver_bench_score",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/server:server_test"
@@ -2716,39 +2247,21 @@
       "verified_in": [
         {
           "ids": [
-            "PR-13",
-            "PR-29"
-          ],
-          "relation": "verifies",
-          "path": "pi/hitl/tests/test_improv.py",
-          "line": 7
-        },
-        {
-          "ids": [
-            "PR-13",
-            "PR-29"
-          ],
-          "relation": "verifies",
-          "path": "pi/hitl/tests/test_sync.py",
-          "line": 7
-        },
-        {
-          "ids": [
-            "PR-11",
-            "PR-13"
-          ],
-          "relation": "verifies",
-          "path": "pi/server/tests/test_app_integration.py",
-          "line": 35
-        },
-        {
-          "ids": [
-            "PR-11",
             "PR-13"
           ],
           "relation": "verifies",
           "path": "pi/server/tests/test_handler.py",
-          "line": 13
+          "line": 53,
+          "symbol": "def test_hello_returns_welcome"
+        },
+        {
+          "ids": [
+            "PR-13"
+          ],
+          "relation": "verifies",
+          "path": "pi/server/tests/test_handler.py",
+          "line": 64,
+          "symbol": "def test_time_sync_pong_timestamps"
         }
       ]
     },
@@ -2951,13 +2464,6 @@
           "level": "simulation",
           "target": "//web:flashEnv_test",
           "kind": "target"
-        },
-        {
-          "name": "//web:flashUsb_test",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//web:flashUsb_test",
-          "kind": "target"
         }
       ],
       "demanded_level": "simulation",
@@ -3038,258 +2544,6 @@
           "level": "simulation",
           "target": "//firmware/player_app:ffi_test",
           "kind": "target"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_assemble_bundle_omits_absent_optionals",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_assemble_bundle_schema",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_assemble_bundle_stamps_run_health",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_bundle_to_golden_roundtrips",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_committed_goldens_carry_the_floor[device-bench-esp32c6-jit.json]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_committed_goldens_carry_the_floor[device-bench-esp32c6.json]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_cpu_hz_default",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_floor_defaults_when_golden_has_none",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_floor_is_8000_cycles_50us_at_160mhz",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_frame_gate_rule_prefers_margin_then_floor",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_golden_default_margin_offender",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_golden_margin_override",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_golden_missing_label_fails",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_golden_per_label_margin_is_looser_for_empty",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_golden_within_margin_passes",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_intended_led_count_default_when_absent",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_intended_led_count_missing_file_is_default",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_intended_led_count_parses_header",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_pr382_sweep16_layout_shift_passes_by_floor[40623-interp]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_pr382_sweep16_layout_shift_passes_by_floor[40623-jit]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_pr382_sweep16_layout_shift_passes_by_floor[40800-interp]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_pr382_sweep16_layout_shift_passes_by_floor[40800-jit]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_pr382_sweep16_layout_shift_passes_by_floor[41041-interp]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_pr382_sweep16_layout_shift_passes_by_floor[41041-jit]",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_pr382_sweep16_would_fail_without_floor",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_real_regression_on_big_effect_still_fails",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_report_lines_name_the_rule_and_stay_ingest_parseable",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_run_health_failure_aborted_always_fails",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_run_health_failure_clean_run_passes",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_run_health_failure_recovered_reboot_only_fails_when_strict",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_sample_from_encodes_fxb_and_cycles",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_sample_from_none_when_no_window",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_stable_cycles_empty_report_is_none",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_stable_cycles_falls_back_to_last_tick",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_stable_cycles_frame_falls_back_to_mean_without_min",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_stable_cycles_prefers_frame_window_min",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_sweep16_beyond_floor_still_fails",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_video_bench::test_bars_effect_src_declares_texture_and_samples_it",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_video_bench::test_parse_result_error_line",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_video_bench::test_parse_result_extracts_and_coerces_fields",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_video_bench::test_parse_result_missing_returns_empty",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_video_bench::test_verdict_threshold",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
         },
         {
           "name": "//web:fxTopology_test",
@@ -3377,24 +2631,6 @@
           "path": "firmware/player_app/tests/embedded_types.rs",
           "line": 109,
           "symbol": "fn narrow_integer_buffers_keep_per_led_counters_across_frames"
-        },
-        {
-          "ids": [
-            "PR-17",
-            "PR-27"
-          ],
-          "relation": "verifies",
-          "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 26
-        },
-        {
-          "ids": [
-            "PR-10",
-            "PR-17"
-          ],
-          "relation": "verifies",
-          "path": "pi/hitl/tests/test_video_bench.py",
-          "line": 12
         }
       ]
     },
@@ -3787,60 +3023,10 @@
     {
       "id": "PR-22",
       "title": "Preserve user work across transient disconnects",
-      "status": "VERIFIED",
+      "status": "UNVERIFIED",
       "description": "The system shall preserve important user work products, such as captures or map data, across transient disconnects whenever practical.",
-      "evidence": [
-        {
-          "name": "pi.server.tests.test_session::test_add_or_stop_without_session_raises",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_session::test_exposure_without_session_is_dropped",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_session::test_map_store_save_json_and_csv",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_session::test_reconfigure_swaps_params_and_restamps_epoch",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_session::test_reconfigure_without_session_raises",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_session::test_start_persist_and_clear",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_session::test_status_proxies",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        },
-        {
-          "name": "pi.server.tests.test_session::test_status_without_session_is_zero",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/server:server_test"
-        }
-      ],
       "demanded_level": "simulation",
-      "provided_level": "simulation",
+      "provided_level": null,
       "satisfies": [
         "UN-4",
         "UN-7"
@@ -3901,17 +3087,7 @@
           "text": "implemented in this package (see requirements/requirements.yaml)"
         }
       ],
-      "verified_in": [
-        {
-          "ids": [
-            "PR-11",
-            "PR-22"
-          ],
-          "relation": "verifies",
-          "path": "pi/server/tests/test_session.py",
-          "line": 17
-        }
-      ]
+      "verified_in": []
     },
     {
       "id": "PR-23",
@@ -4176,13 +3352,6 @@
           "status": "passed",
           "level": "simulation",
           "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "//requirements:model_test",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//requirements:model_test",
-          "kind": "target"
         }
       ],
       "demanded_level": "hitl",
@@ -4624,12 +3793,6 @@
           "target": "//pi/hitl/tests:hitl_test"
         },
         {
-          "name": "pi.hitl.tests.test_fx_bench::test_assemble_bundle_stamps_run_health",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
           "name": "pi.hitl.tests.test_fx_bench::test_bundle_to_golden_roundtrips",
           "status": "passed",
           "level": "simulation",
@@ -4769,24 +3932,6 @@
         },
         {
           "name": "pi.hitl.tests.test_fx_bench::test_report_lines_name_the_rule_and_stay_ingest_parseable",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_run_health_failure_aborted_always_fails",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_run_health_failure_clean_run_passes",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_fx_bench::test_run_health_failure_recovered_reboot_only_fails_when_strict",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/hitl/tests:hitl_test"
@@ -4952,12 +4097,246 @@
         },
         {
           "ids": [
-            "PR-17",
             "PR-27"
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 26
+          "line": 33,
+          "symbol": "def test_intended_led_count_parses_header"
+        },
+        {
+          "ids": [
+            "PR-27"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_fx_bench.py",
+          "line": 46,
+          "symbol": "def test_intended_led_count_default_when_absent"
+        },
+        {
+          "ids": [
+            "PR-27"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_fx_bench.py",
+          "line": 56,
+          "symbol": "def test_intended_led_count_missing_file_is_default"
+        },
+        {
+          "ids": [
+            "PR-27"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_fx_bench.py",
+          "line": 61,
+          "symbol": "def test_stable_cycles_prefers_frame_window_min"
+        },
+        {
+          "ids": [
+            "PR-27"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_fx_bench.py",
+          "line": 74,
+          "symbol": "def test_stable_cycles_frame_falls_back_to_mean_without_min"
+        },
+        {
+          "ids": [
+            "PR-27"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_fx_bench.py",
+          "line": 85,
+          "symbol": "def test_stable_cycles_falls_back_to_last_tick"
+        },
+        {
+          "ids": [
+            "PR-27"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_fx_bench.py",
+          "line": 92,
+          "symbol": "def test_stable_cycles_empty_report_is_none"
+        },
+        {
+          "ids": [
+            "PR-27"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_fx_bench.py",
+          "line": 99,
+          "symbol": "def test_sample_from_encodes_fxb_and_cycles"
+        },
+        {
+          "ids": [
+            "PR-27"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_fx_bench.py",
+          "line": 115,
+          "symbol": "def test_sample_from_none_when_no_window"
+        },
+        {
+          "ids": [
+            "PR-27"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_fx_bench.py",
+          "line": 120,
+          "symbol": "def test_cpu_hz_default"
+        },
+        {
+          "ids": [
+            "PR-27"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_fx_bench.py",
+          "line": 126,
+          "symbol": "def test_assemble_bundle_schema"
+        },
+        {
+          "ids": [
+            "PR-27"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_fx_bench.py",
+          "line": 186,
+          "symbol": "def test_golden_within_margin_passes"
+        },
+        {
+          "ids": [
+            "PR-27"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_fx_bench.py",
+          "line": 194,
+          "symbol": "def test_golden_default_margin_offender"
+        },
+        {
+          "ids": [
+            "PR-27"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_fx_bench.py",
+          "line": 202,
+          "symbol": "def test_golden_per_label_margin_is_looser_for_empty"
+        },
+        {
+          "ids": [
+            "PR-27"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_fx_bench.py",
+          "line": 209,
+          "symbol": "def test_golden_missing_label_fails"
+        },
+        {
+          "ids": [
+            "PR-27"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_fx_bench.py",
+          "line": 216,
+          "symbol": "def test_golden_margin_override"
+        },
+        {
+          "ids": [
+            "PR-27"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_fx_bench.py",
+          "line": 240,
+          "symbol": "def test_floor_is_8000_cycles_50us_at_160mhz"
+        },
+        {
+          "ids": [
+            "PR-27"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_fx_bench.py",
+          "line": 246,
+          "symbol": "def test_frame_gate_rule_prefers_margin_then_floor"
+        },
+        {
+          "ids": [
+            "PR-27"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_fx_bench.py",
+          "line": 259,
+          "symbol": "def test_pr382_sweep16_layout_shift_passes_by_floor"
+        },
+        {
+          "ids": [
+            "PR-27"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_fx_bench.py",
+          "line": 274,
+          "symbol": "def test_pr382_sweep16_would_fail_without_floor"
+        },
+        {
+          "ids": [
+            "PR-27"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_fx_bench.py",
+          "line": 282,
+          "symbol": "def test_real_regression_on_big_effect_still_fails"
+        },
+        {
+          "ids": [
+            "PR-27"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_fx_bench.py",
+          "line": 294,
+          "symbol": "def test_sweep16_beyond_floor_still_fails"
+        },
+        {
+          "ids": [
+            "PR-27"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_fx_bench.py",
+          "line": 301,
+          "symbol": "def test_floor_defaults_when_golden_has_none"
+        },
+        {
+          "ids": [
+            "PR-27"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_fx_bench.py",
+          "line": 311,
+          "symbol": "def test_committed_goldens_carry_the_floor"
+        },
+        {
+          "ids": [
+            "PR-27"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_fx_bench.py",
+          "line": 330,
+          "symbol": "def test_report_lines_name_the_rule_and_stay_ingest_parseable"
+        },
+        {
+          "ids": [
+            "PR-27"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_fx_bench.py",
+          "line": 364,
+          "symbol": "def test_bundle_to_golden_roundtrips"
+        },
+        {
+          "ids": [
+            "PR-27"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_fx_bench.py",
+          "line": 385,
+          "symbol": "def test_assemble_bundle_omits_absent_optionals"
         }
       ]
     },
@@ -5091,79 +4470,6 @@
       "category": "risk-control",
       "evidence": [
         {
-          "name": "pi.hitl.tests.test_improv::test_build_wifi_rpc_layout_and_checksum",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_improv::test_build_wifi_rpc_open_network",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_improv::test_error_name",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_improv::test_parse_result_empty_and_short",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_improv::test_parse_result_single_url",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_improv::test_roundtrip_wifi_rpc_matches_firmware_parse",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_sync::test_best_sample_empty_raises",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_sync::test_best_sample_picks_min_rtt",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_sync::test_is_sane",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_sync::test_sync_sample_offset_and_rtt",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_sync::test_sync_sample_zero_offset",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "//web:clocksync_test",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//web:clocksync_test",
-          "kind": "target"
-        },
-        {
           "name": "//web:improv_provision_test",
           "status": "passed",
           "level": "simulation",
@@ -5258,26 +4564,7 @@
           "text": "implemented in this package (see requirements/requirements.yaml)"
         }
       ],
-      "verified_in": [
-        {
-          "ids": [
-            "PR-13",
-            "PR-29"
-          ],
-          "relation": "verifies",
-          "path": "pi/hitl/tests/test_improv.py",
-          "line": 7
-        },
-        {
-          "ids": [
-            "PR-13",
-            "PR-29"
-          ],
-          "relation": "verifies",
-          "path": "pi/hitl/tests/test_sync.py",
-          "line": 7
-        }
-      ]
+      "verified_in": []
     },
     {
       "id": "PR-30",
@@ -5366,168 +4653,6 @@
       "description": "Preserve capture data locally, decouple reconstruction from transient device presence, batch uploads, and scale-test the workflow so large or interrupted captures do not lose user work.",
       "category": "risk-control",
       "evidence": [
-        {
-          "name": "pi.hitl.tests.test_map_upload::test_bulk_verdict_flags_a_silent_device",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_map_upload::test_bulk_verdict_flags_every_reply_needing_a_retransmit",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_map_upload::test_bulk_verdict_flags_short_and_corrupt_readbacks",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_map_upload::test_bulk_verdict_passes_a_healthy_run",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_map_upload::test_needs_chunking_threshold",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_map_upload::test_synth_output_map_shape",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_map_upload::test_synth_topology_shape",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_map_upload::test_window_plan_empty_frame_is_no_windows",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_map_upload::test_window_plan_exact_multiple_has_no_empty_tail",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_map_upload::test_window_plan_reassembles_byte_identically",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_map_upload::test_window_plan_shards_a_large_frame",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_mapping_trigger::test_dropped_frames_alone_count_as_shown",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_mapping_trigger::test_frame_ticks_counts_ticks_plus_dropped",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_mapping_trigger::test_frame_ticks_missing_keys_read_as_zero",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_mapping_trigger::test_min_ticks_threshold_is_respected",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_mapping_trigger::test_not_triggered_at_baseline_no_capture",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_mapping_trigger::test_not_triggered_when_capture_latched_but_no_frames_shown",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_mapping_trigger::test_pattern_epoch_reads_camelcase",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_mapping_trigger::test_total_frame_ticks_sums_across_polls",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.hitl.tests.test_mapping_trigger::test_triggered_when_epoch_and_enough_frames",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test"
-        },
-        {
-          "name": "pi.reconstruction.tests.test_reconstruct::test_low_view_led_is_unmapped",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/reconstruction:reconstruct_test"
-        },
-        {
-          "name": "pi.reconstruction.tests.test_reconstruct::test_majority_contamination_recovered_by_consensus",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/reconstruction:reconstruct_test"
-        },
-        {
-          "name": "pi.reconstruction.tests.test_reconstruct::test_outlier_observation_is_rejected",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/reconstruction:reconstruct_test"
-        },
-        {
-          "name": "pi.reconstruction.tests.test_reconstruct::test_point_in_front_projects_inside_reasonable_range",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/reconstruction:reconstruct_test"
-        },
-        {
-          "name": "pi.reconstruction.tests.test_reconstruct::test_project_backproject_are_inverse",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/reconstruction:reconstruct_test"
-        },
-        {
-          "name": "pi.reconstruction.tests.test_reconstruct::test_reconstruct_recovers_known_points_zero_noise",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/reconstruction:reconstruct_test"
-        },
-        {
-          "name": "pi.reconstruction.tests.test_reconstruct::test_warm_start_matches_cold_solve",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/reconstruction:reconstruct_test"
-        },
         {
           "name": "pi.reconstruction.tests.test_interrupted_capture::test_brief_pauses_in_a_capture_lose_no_observations",
           "status": "passed",
@@ -5686,24 +4811,6 @@
       "verified_in": [
         {
           "ids": [
-            "PR-12",
-            "PR-31"
-          ],
-          "relation": "verifies",
-          "path": "pi/hitl/tests/test_map_upload.py",
-          "line": 20
-        },
-        {
-          "ids": [
-            "PR-12",
-            "PR-31"
-          ],
-          "relation": "verifies",
-          "path": "pi/hitl/tests/test_mapping_trigger.py",
-          "line": 15
-        },
-        {
-          "ids": [
             "PR-31"
           ],
           "relation": "verifies",
@@ -5746,15 +4853,6 @@
           "path": "pi/reconstruction/tests/test_interrupted_capture.py",
           "line": 145,
           "symbol": "def test_strided_capture_fuses_every_phase_across_decode_gaps"
-        },
-        {
-          "ids": [
-            "PR-11",
-            "PR-31"
-          ],
-          "relation": "verifies",
-          "path": "pi/reconstruction/tests/test_reconstruct.py",
-          "line": 16
         },
         {
           "ids": [
@@ -5805,13 +4903,6 @@
           "status": "passed",
           "level": "simulation",
           "target": "//web:flashEnv_test",
-          "kind": "target"
-        },
-        {
-          "name": "//web:flashUsb_test",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//web:flashUsb_test",
           "kind": "target"
         }
       ],
@@ -5930,24 +5021,6 @@
       "description": "Strengthen schema ownership and compatibility tests, validate payload dimensions/boundaries, and add cross-language conformance tests so binary schema/protocol drift cannot cause catastrophic allocations or corruption.",
       "category": "risk-control",
       "evidence": [
-        {
-          "name": "pi.reconstruction.tests.test_rust_parity::test_rust_benchmark_mode_reports_score",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/reconstruction:rust_parity_test"
-        },
-        {
-          "name": "pi.reconstruction.tests.test_rust_parity::test_rust_solver_fuses_a_strided_capture_like_python",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/reconstruction:rust_parity_test"
-        },
-        {
-          "name": "pi.reconstruction.tests.test_rust_parity::test_rust_solver_matches_python_reference",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/reconstruction:rust_parity_test"
-        },
         {
           "name": "pi.server.tests.test_proto_wire::test_client_roundtrip[configure]",
           "status": "passed",
@@ -6349,21 +5422,11 @@
       "verified_in": [
         {
           "ids": [
-            "PR-11",
-            "PR-34"
-          ],
-          "relation": "verifies",
-          "path": "pi/reconstruction/tests/test_rust_parity.py",
-          "line": 26
-        },
-        {
-          "ids": [
-            "PR-11",
             "PR-34"
           ],
           "relation": "verifies",
           "path": "pi/server/tests/test_proto_wire.py",
-          "line": 18
+          "line": 17
         }
       ]
     },
@@ -7024,13 +6087,6 @@
       "description": "Cryptographic operations on a player (ECDSA verifies of admin grants and rotation orders, ECDH for session and join keys, mesh joins and key rotations) shall never block or delay the render task: they run strictly below the render task's priority on every path (whatever priority the network loop holds) and never hold a lock the render task takes, so the render task preempts them the moment a frame is due. Verified on HITL: no late frame (a render-start interval over 1.5 frame periods) on any fixture while a mesh is formed, unlocked, administered, re-keyed and revoked (//pi/hitl/harness:mesh_join_admin). Product decision, desk D-323, 2026-11-21 (\"NO BLIPPING\").",
       "evidence": [
         {
-          "name": "//pi/hitl/tests:hitl_test",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test",
-          "kind": "target"
-        },
-        {
           "name": "pi.hitl.tests.test_mesh_join_admin_core.LateFramesTest::test_attribution",
           "status": "passed",
           "level": "simulation",
@@ -7075,13 +6131,6 @@
       "status": "UNDER-VERIFIED",
       "description": "Persisting state (membership, maps, effects and their uniforms, the effect store, keypoints, color correction, settings) shall not delay a rendered frame: on flash that supports it, erase and program operations are auto-suspended so code keeps running from flash while they proceed, and no message handler holds the lock the render task takes per frame while it writes the flash. Verified on HITL: no late frame (a render-start interval over 1.5 frame periods) while those writers run (//pi/hitl/harness:flash_render_netstack, mesh_join_admin). Desk D-459, 2026-11-22.",
       "evidence": [
-        {
-          "name": "//pi/hitl/tests:hitl_test",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test",
-          "kind": "target"
-        },
         {
           "name": "pi.hitl.tests.test_flash_render_core.FlashRenderTest::test_report",
           "status": "passed",
@@ -7132,13 +6181,6 @@
           "status": "passed",
           "level": "simulation",
           "target": "//firmware/fps:fps_test",
-          "kind": "target"
-        },
-        {
-          "name": "//pi/hitl/tests:hitl_test",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/tests:hitl_test",
           "kind": "target"
         },
         {
@@ -7685,6 +6727,13 @@
       "route": "human-gate",
       "demanded_level": "hil",
       "provided_level": "simulation"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-22",
+      "message": "no test evidence",
+      "route": "autonomous",
+      "demanded_level": "simulation"
     },
     {
       "kind": "under-verified",

@@ -120,6 +120,14 @@
       "provided_level": "simulation"
     },
     {
+      "kind": "stale",
+      "entity": "PR-22",
+      "message": "only passing evidence is against an older build",
+      "route": "autonomous",
+      "demanded_level": "simulation",
+      "provided_level": "hitl"
+    },
+    {
       "kind": "under-verified",
       "entity": "PR-23",
       "message": "demands hitl, best passing evidence is simulation",

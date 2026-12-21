@@ -120,6 +120,13 @@
       "provided_level": "simulation"
     },
     {
+      "kind": "unverified",
+      "entity": "PR-22",
+      "message": "no test evidence",
+      "route": "autonomous",
+      "demanded_level": "simulation"
+    },
+    {
       "kind": "under-verified",
       "entity": "PR-23",
       "message": "demands hitl, best passing evidence is simulation",
