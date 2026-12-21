@@ -21,7 +21,8 @@ indexes every defined symbol of every input (archive member = object) and matche
 symbol of the final ELF to it:
 
 - **region**: `iram`, `dram_data`, `dram_bss`, `rtc` (LP/RTC SRAM; heap on the C6 player),
-  `psram`, `flash_text`, `flash_rodata`, from the chip's memory map.
+  `psram`, `flash_text`, `flash_rodata`, from the chip's memory map (NOBITS sections in the
+  flash map, such as `.flash_rodata_dummy`, take no image bytes and count nowhere).
 - **component**: a Bazel target (`//firmware/player_app:netstack_transport`), a Rust crate
   (`rust:ledmapper_player_ffi`, from the mangled path, so crates bundled into one static
   library still separate), a vendor archive (`sdk:libpp.a`) or the toolchain
@@ -56,7 +57,10 @@ heap: the median). Mesh tests run the `_meshdev` image and are their own lane.
 1. `test.yaml` (firmware job, every push and PR): after each image is built, `snapshot.py`
    writes `<target>.json`; the job uploads them as the `ram-attribution` artifact. On a PR the
    step summary compares them with the newest main build on the dashboard
-   (`publish.py --compare`). Report-only: these steps never fail the job.
+   (`publish.py --compare`), and the flash side: each app image's size against main, the
+   room left under its size gate (the C6 app: `//firmware/loader:layout_test`, 64 KiB under
+   its OTA slot; "(low)" under 16 KiB) and the components whose image bytes moved.
+   Report-only: these steps never fail the job.
 2. `ram-dashboard.yaml` (when a Test or HITL run on main completes, every 6 h, on demand):
    `publish.py` ingests the new `ram-attribution` and `hitl-serial-logs` artifacts into the
    state kept on the `ram-data` release (`ram-state.json.gz`) and rewrites the assets the
