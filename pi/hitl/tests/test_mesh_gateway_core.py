@@ -5,8 +5,11 @@ from mesh_apply_at_skew_core import ApPair, Apply
 from mesh_gateway_core import (
     all_ok,
     cluster_rounds,
+    devlog_verdict,
+    get_device_log_frame,
     gw_results,
     member_results,
+    parse_device_log,
     refusals,
     skew_stats,
     verdict,
@@ -121,3 +124,34 @@ def test_member_results_and_verdict():
         "9/100 drag batches refused busy",
     ):
         assert needle in joined, needle
+
+
+def test_device_log_frames():
+    # get_device_log{max_bytes: 1024, node: 0x1002}: key 161 = 0x8a 0x0a.
+    assert get_device_log_frame(0x1002) == bytes(
+        [0x8A, 0x0A, 6, 0x18, 0x80, 0x08, 0x28, 0x82, 0x20]
+    )
+    assert get_device_log_frame(0x1002, part=1, offset=300)[3:7] == bytes([0x08, 1, 0x10, 0xAC])
+    # ServerMessage{device_log{data: "hi", next: 2, node: 0x1003 (appended by the gateway)}}.
+    raw = bytes([0xEA, 0x04, 9, 0x38, 2, 0x42, 2, ord("h"), ord("i"), 0x18, 0x83, 0x20])
+    assert parse_device_log(raw) == {"data": b"hi", "error": "", "next": 2, "node": 0x1003}
+    err = bytes([0xEA, 0x04, 6, 0x72, 4]) + b"busy"
+    assert parse_device_log(err)["error"] == "busy"
+    assert parse_device_log(bytes([0xBA, 0x03, 0])) is None
+    assert parse_device_log(raw[:-1]) is None
+
+
+def test_device_log_verdict():
+    ok = {
+        "node": 0x1002,
+        "quiet": {"bytes": 128, "node": 0x1002},
+        "after": {"bytes": 128, "node": 0x1002},
+        "sent_during_drag": 0,
+        "asked_during_drag": 40,
+        "busy_baseline": 2,
+        "busy_with_log": 4,
+    }
+    assert devlog_verdict("devlog", ok) == []
+    bad = dict(ok, sent_during_drag=1, busy_with_log=9, after={"bytes": 0})
+    why = devlog_verdict("devlog", bad)
+    assert len(why) == 3 and "went out during the drag" in why[1]
