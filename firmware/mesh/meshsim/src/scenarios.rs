@@ -2376,6 +2376,52 @@ fn invite_delivered_by_a_member_joins_a_fresh_lamp() {
     w.run_until(15_000, |w| w.nodes[2].synced(SESSION)).expect("c syncs");
 }
 
+/// An invited lamp that hears the mesh on Wi-Fi joins over Wi-Fi without scanning BLE for
+/// a parent meanwhile (HITL touch-r1: the joining lamp, holding no key yet so opening no
+/// frame, counted as an orphan and its parent scan took the radio and the BLE controller's
+/// heap from the join). It is in BLE range of a member all along.
+#[test]
+fn a_lamp_joining_over_wifi_does_not_scan_ble_for_a_parent() {
+    use splanc_mesh::ble_leg::Why;
+    let mut w = room(3, 29);
+    let c = creds(&w);
+    form(&mut w, &[0, 1], &c, 300, 15_000);
+    w.unlock_and_sync(GW, SESSION, &[1], 10_000).expect("b syncs");
+    w.ble.session = vec![true, false, false];
+    w.ble_range(1, 2, -60);
+    w.air.link(GW, 2, None);
+    w.nodes[2].stack.disco.hello = true;
+    w.power_on(2, None);
+    // Past the orphan age (no frame opened since boot) before the invite.
+    w.run_ms(splanc_mesh::ble_leg::ORPHAN_US / 1_000 + 1_000);
+    let t = w.local(2);
+    w.nodes[2].stack.invite_rx.window_until_us = t + splanc_mesh::invite::PAIRING_WINDOW_US;
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    w.run_until(12_000, |w| w.nodes[GW].stack.gw_nearby.get(id(2)).is_some_and(|l| l.e.has_key)).expect("listed");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(2)).unwrap();
+    let cmd = sign_invite(&w, &w.admin, id(2), l.e.key_hash, l.e.nonce);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    let mut scanned_ms = 0;
+    for _ in 0..200 {
+        w.run_ms(100);
+        if w.nodes[2].stack.membership.state.is_some() && !is_member(&w, 2) && w.ble.wants_parent[2] {
+            scanned_ms += 100;
+        }
+        if is_member(&w, 2) {
+            break;
+        }
+    }
+    assert!(is_member(&w, 2), "joined over Wi-Fi: phase {:?}", w.nodes[2].stack.membership.phase());
+    assert_eq!(scanned_ms, 0, "c asked for a BLE parent for {scanned_ms} ms while joining over Wi-Fi");
+    let leg = &w.nodes[2].stack.node.backhaul.ble;
+    assert!(leg.link.is_none_or(|l| l.why != Why::Parent), "no parent link: {:?}", leg.link);
+    // A member hearing the mesh on Wi-Fi is no orphan either.
+    w.run_ms(5_000);
+    assert!(!w.ble.wants_parent[2], "a member on Wi-Fi wants no parent");
+}
+
 /// A member that leaves comes back with fresh nonces (its mesh block restarts): the Nearby
 /// list must not offer the nonce it said hello with before it joined (HITL inv-r3: the
 /// held invite named that nonce, and the lamp dropped it as stale). Members and the

@@ -789,6 +789,13 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         }
     }
 
+    /// Whether this lamp may count as a BLE orphan (design §7.2): a member with no control
+    /// session, and not still joining over Wi-Fi (the parent scan waits until that join
+    /// failed, no mesh heard, or timed out, membership::WIFI_JOIN_US).
+    pub fn may_orphan(&self, now_us: i64, session: bool) -> bool {
+        self.membership.state.is_some() && !session && !self.membership.joining_over_wifi(now_us)
+    }
+
     /// Plan the BLE leg (design §7.2), once per discovery pass. `session`: an app holds a
     /// control session on this lamp (it is a gateway, or busy: it never links as central).
     /// Returns whether this member wants a BLE parent: its beacon says so, and it scans for
@@ -804,7 +811,8 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         // Its frames over the link make it a neighbour too: only the air (or IP) counts.
         let peer_elsewhere = peer.is_some_and(|p| peer_dev.is_some_and(|d| d.wifi_heard(now_us, ORPHAN_US)) || self.node.backhaul.reaches_directly(p, now_us));
         let discovered = peer_dev.is_some_and(|d| d.key_hash.is_some());
-        let am_orphan = self.node.backhaul.ble_leg().is_some_and(|b| b.orphan(now_us, member && !session));
+        let may_orphan = self.may_orphan(now_us, session);
+        let am_orphan = self.node.backhaul.ble_leg().is_some_and(|b| b.orphan(now_us, may_orphan));
         let parent = self.ble_parent.filter(|o| now_us - o.last_us < PARENT_HEARD_US);
         // Choose a link to ask for (only a member with no session and no link): the first
         // reason that applies, and its device.
@@ -865,7 +873,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                 }
             }
         }
-        b.orphan(now_us, member && !session)
+        b.orphan(now_us, may_orphan)
     }
 
     /// The RSSI a BLE address was last heard at (a nearby lamp's or a parent's beacon).

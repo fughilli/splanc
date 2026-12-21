@@ -1015,7 +1015,8 @@ pub struct BleSim {
     pending: Vec<(i64, usize, usize)>,
     inflight: Vec<(i64, usize, Vec<u8>)>,
     busy_until: Vec<i64>,
-    wants_parent: Vec<bool>,
+    /// Who asked for a BLE parent at the last plan (its beacon says so, and it scans).
+    pub wants_parent: Vec<bool>,
     next_beacon: i64,
     next_plan: i64,
     rng: u64,
