@@ -104,6 +104,8 @@ cases:
     "ws_codec::violations": PR-13
   //firmware/sysmode:reachability_test:
     "reachability_test::ble_and_wss_coexist": PR-38
+  //pi/hitl/harness:ble_rename:
+    "[target]": PR-38
   //pi/hitl/harness:connect_render_netstack:
     "[target]": PR-42
   //pi/hitl/harness:e2e_netstack:
@@ -117,10 +119,58 @@ cases:
     "hitl_e2e.websocket_checks::rename": PR-13
     "hitl_e2e.websocket_checks::time_sync": PR-13
     "hitl_e2e.websocket_checks::ws_connect": PR-13
+  //pi/hitl/harness:effect_store_netstack:
+    "[target]": PR-26
   //pi/hitl/harness:flash_render_netstack:
     "[target]": PR-41
+  //pi/hitl/harness:fx_bench_groups_netstack:
+    "[target]": PR-27
+  //pi/hitl/harness:fx_bench_jit_netstack:
+    "[target]": PR-27
+  //pi/hitl/harness:fx_bench_netstack:
+    "[target]": PR-27
+  //pi/hitl/harness:fx_debug_netstack:
+    "[target]": PR-17
+  //pi/hitl/harness:heavy_effect_reachability:
+    "[target]": PR-28
+  //pi/hitl/harness:improv_e2e_led-mapper-pi:
+    "[target]": PR-13
+  //pi/hitl/harness:improv_fresh_join:
+    "[target]": PR-29
+  //pi/hitl/harness:improv_wrong_password:
+    "[target]": PR-29
+  //pi/hitl/harness:led_capture_jit_netstack:
+    "[target]": PR-20
+  //pi/hitl/harness:led_capture_netstack:
+    "[target]": PR-20
+  //pi/hitl/harness:loaded_tls_netstack:
+    "[target]": PR-26
+  //pi/hitl/harness:map_upload_netstack:
+    "[target]": PR-12
+  //pi/hitl/harness:mdns_rename:
+    "[target]": PR-14
   //pi/hitl/harness:mesh_join_admin:
     "[target]": PR-40
+  //pi/hitl/harness:no_reboot_no_park:
+    "[target]": PR-19
+  //pi/hitl/harness:osc_deck_follow:
+    "[target]": PR-10
+  //pi/hitl/harness:ota_gate:
+    "[target]": PR-39
+  //pi/hitl/harness:preconnect_netstack:
+    "[target]": PR-21
+  //pi/hitl/harness:rejoin_loop:
+    "[target]": PR-29
+  //pi/hitl/harness:stable_identity:
+    "[target]": PR-14
+  //pi/hitl/harness:tls_badmac_netstack:
+    "[target]": PR-21
+  //pi/hitl/harness:tls_churn_netstack:
+    "[target]": PR-21
+  //pi/hitl/harness:upgrade_keeps_wifi:
+    "[target]": PR-29
+  //pi/hitl/harness:video_stream_netstack:
+    "[target]": PR-10
   //pi/hitl/tests:hitl_test:
     "pi.hitl.tests.test_catalog_multidut_isolation::test_caps_only_requests_still_reach_an_everyday_unit": PR-24
     "pi.hitl.tests.test_catalog_multidut_isolation::test_no_physical_device_is_shared_between_two_units_on_one_host": PR-24
@@ -518,6 +568,7 @@ cases:
     "addDeviceFlow::a board that cannot join the network says why; the network is saved but nothing is connected": PR-13
     "addDeviceFlow::adding a device by address connects to the typed address": PR-13
     "addDeviceFlow::adding a device over Bluetooth provisions it and connects to the address it reports": PR-13
+    "addDeviceFlow::closing the sheet mid-join stops waiting, drops the link, and keeps the draft": PR-22
     "addDeviceFlow::something that isn't an address is refused in the sheet without connecting": PR-13
     "addDeviceFlow::the native app provisions through the Capacitor Bluetooth plugin with the same Improv exchange": PR-13
   //web:aiReplyMarkdown_test:
@@ -545,6 +596,8 @@ cases:
     "appearance::normalize clamps out-of-range numbers and rejects junk": PR-37
     "appearance::thumbnail loops are on by default and can be disabled": PR-37
     "appearance::updateAppearance persists a partial patch and live renderSettings tracks it": PR-37
+  //web:autoPush_test:
+    "autoPush::a compile written while offline is pushed when the device connects (the 'not connected' set_script)": PR-22
   //web:bleDirectConnect_test:
     "bleDirectConnect::Connect over Bluetooth runs the player protocol over GATT with no Wi-Fi or certificate": PR-13
     "bleDirectConnect::a dropped Bluetooth link reconnects over a fresh GATT session": PR-13
@@ -844,6 +897,10 @@ cases:
     "improv::rpc result rejects bad checksum / wrong command / truncation": PR-13
     "improv::wifi settings packet: layout + checksum": PR-13
     "improv::wifi settings: open network (empty password) is allowed": PR-13
+  //web:imuCalWriteback_test:
+    "imuCalWriteback::disconnect after the device took it (reply lost): reconnect confirms without re-sending": PR-22
+    "imuCalWriteback::disconnect mid-write (before it reached the device): pending, pushed on reconnect": PR-22
+    "imuCalWriteback::pending store: per device, survives a reload, cleared only for the same solve": PR-22
   //web:inBrowserModels_test:
     "inBrowserModels::WebGPU inference runs in a Web Worker engine with the configured context window": PR-8
     "inBrowserModels::WebGPU weights can be downloaded without loading the model, and deleted again": PR-8
@@ -1043,6 +1100,14 @@ cases:
     "replyWatchdog::a slow lamp that answers pings but takes 8 s for a submit_effect is not recycled": PR-13
     "replyWatchdog::a socket that takes frames but never answers is recycled within the bound, with the reason": PR-13
     "replyWatchdog::long work suspends the watchdog: a lamp silent for an 8 s effect load (pings too) is kept": PR-13
+  //web:scheduleDisconnect_test:
+    "scheduleDisconnect::Save while the lamp is away runs once it is back, exactly once": PR-22
+    "scheduleDisconnect::a Save cut off in flight is retried once after the reconnect": PR-22
+    "scheduleDisconnect::a drop mid-flow keeps the step and the draft, and says it is reconnecting": PR-22
+    "scheduleDisconnect::a taken-over session is taken back at most once per gap, and only mid-flow": PR-22
+    "scheduleDisconnect::an open flow keeps the session busy only while the user is at it": PR-22
+    "scheduleDisconnect::connecting to a different lamp starts the screen over": PR-22
+    "scheduleDisconnect::offline (another client kept the lamp): Save reconnects, then saves": PR-22
   //web:screenSpace_test:
     "screenSpace::Map Detail expands controls between the preview and the tool row": PR-4
     "screenSpace::Map Detail overlays its 3D-view toggles on the viewport instead of adding a control row": PR-4
