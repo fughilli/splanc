@@ -410,6 +410,15 @@ reply’s persistence is decided (<code class="docutils literal notranslate"><sp
 or a legacy <code class="docutils literal notranslate"><span class="pre">set_uniforms</span></code>’ <code class="docutils literal notranslate"><span class="pre">playback_state</span></code>, which no client awaits) is dropped
 when the TCP send window can’t take it, like an unsolicited PerfReport, instead of
 blocking every frame behind it in <code class="docutils literal notranslate"><span class="pre">tls_write_all</span></code>.</p></li>
+<li><p><strong>Every reply to a live move is best-effort, on both mesh gateways</strong> (C6 player and
+P4 front end; <code class="docutils literal notranslate"><span class="pre">live_move.rs</span></code> <code class="docutils literal notranslate"><span class="pre">lm_live_move</span></code>). A live move is a seq’d <code class="docutils literal notranslate"><span class="pre">set_uniforms</span></code>
+with <code class="docutils literal notranslate"><span class="pre">commit:</span> <span class="pre">false</span></code> or a seq’d <code class="docutils literal notranslate"><span class="pre">set_crossfade</span></code>, sent directly or as the inner of a
+fire-and-forget <code class="docutils literal notranslate"><span class="pre">mesh_send</span></code> (<code class="docutils literal notranslate"><span class="pre">want_reply:</span> <span class="pre">false</span></code>, as the app wraps a whole-mesh
+drag). Its ControlAck, its error, and the gateway’s <code class="docutils literal notranslate"><span class="pre">MESH_SEND_BUSY</span></code> refusal may all
+be dropped: nobody waits on them, and a must-deliver write on a window the drag
+keeps full stalls the gateway’s loopTask (mesh RX overflow, more BUSY) and after 3 s
+without an ACK closes the phone’s control socket. Commits, effect loads and a
+<code class="docutils literal notranslate"><span class="pre">mesh_send</span></code> that wants its result stay must-deliver.</p></li>
 <li><p><strong>The live mailbox (feature <code class="docutils literal notranslate"><span class="pre">live_mailbox</span></code>).</strong> A seq’d, <code class="docutils literal notranslate"><span class="pre">commit:</span> <span class="pre">false</span></code>
 <code class="docutils literal notranslate"><span class="pre">set_uniforms</span></code> — a live move — is not handled under the player mutex: the network
 task stashes it (latest value per deck+slot, 16 keys, all-or-nothing; overflow falls
