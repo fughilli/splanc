@@ -255,14 +255,23 @@ queue next to them. Hardware evidence stamped with a different commit than the
 published one counts as STALE there, so right after a push (the Test run lands
 before that commit's HITL run) requirements that only hardware verifies read
 under-verified until the HITL run for the same commit finishes; the banner says
-when this is the case.
+when this is the case. The combined report is the authoritative verdict: it is
+the only one that sees both lanes of a verification set. The site build runs
+`rr check-report` on it and flags a failure as a workflow warning (the site
+publishes; the Test run's report is the gate).
 
 HITL tests only run where the rigs are reachable, so the HITL workflow
 ([`.github/workflows/hitl.yaml`](../.github/workflows/hitl.yaml)) publishes its
 own `hitl-traceability-report` from the on-hardware run: each e2e check is a
 case verifying one PR at level `hitl`, stamped with the firmware bundle and DUT
-commit (`GITHUB_SHA`), and only each test's final attempt counts (a
-`--flaky_test_attempts` retry that passed is what gated).
+commit (`GITHUB_SHA`). It reports as the `hitl` lane (`--lane hitl`), so
+members of software targets read "out of lane" there. Both workflows' evidence
+artifacts keep the earlier attempts of retried tests
+(`test_attempts/attempt_N.xml`) beside the final `test.xml`: rr merges them, so
+a case that failed and then passed on a `--flaky_test_attempts` retry reads
+_flaky_ (UNDER-VERIFIED by the default `flaky: under-verify` policy) instead of
+clean. Rig trouble is recorded as skipped, never failed, so infrastructure
+retries do not count as flakiness.
 Read the two reports together: the software report carries the
 simulation-level evidence and the HITL report the `hitl`-level evidence, so a
 PR that is UNDER-VERIFIED in one can be VERIFIED by the other. Under v0.3 a

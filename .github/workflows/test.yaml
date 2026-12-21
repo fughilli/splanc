@@ -541,7 +541,11 @@ jobs:
         if: always()
         run: |
           cd "$(readlink -f bazel-testlogs)"
-          find . -name test.xml -exec install -D -m 0644 {} "$GITHUB_WORKSPACE/traceability-evidence/{}" \;
+          # test.xml is each test's final attempt; test_attempts/attempt_N.xml are the
+          # earlier ones a --flaky_test_attempts retry kept (rr merges them, so a
+          # retry-recovered pass reads flaky rather than clean; FUG-89 S9).
+          find . \( -name test.xml -o -path '*/test_attempts/attempt_*.xml' \) \
+            -exec install -D -m 0644 {} "$GITHUB_WORKSPACE/traceability-evidence/{}" \;
 
       - name: Upload JUnit evidence
         if: always()
