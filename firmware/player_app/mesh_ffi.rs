@@ -1395,9 +1395,11 @@ pub unsafe extern "C" fn ns_mesh_dev_forge(m: *mut Mesh, kind: u32, data: *const
             }
             None => 0,
         },
-        // 3: the pairing window's remaining ms (LE u32; 0 closes it).
+        // 3: require a confirmation, and the pairing window's remaining ms (LE u32; 0 closes it).
         3 if d.len() == 4 => {
             let ms = u32::from_le_bytes(d.try_into().unwrap_or([0; 4])) as i64;
+            // A lamp under test that requires a confirmation (D-911's opt-in setting).
+            m.stack.invite_rx.require_confirm = true;
             m.stack.invite_rx.window_until_us = now_us + ms * 1000;
             1
         }
