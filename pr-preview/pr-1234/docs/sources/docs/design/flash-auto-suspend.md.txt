@@ -81,6 +81,14 @@ effect change, the coalesced fx_sel.pb, the keypoint and effect-store files) go 
 - the writer runs at priority 2 (below loopTask and everything serving the network) and
   exists only while there is something to write (a 3 KiB heap stack; static bound 2,096 B,
   `stack_bound.json` "fsw"), and does the usage walk after its writes;
+- while the writer exists, loopTask stays one below render even with a wss session up (it
+  otherwise round-robins with render, #371). The erase or program the writer started stays
+  pending in the flash while it waits, and every cache miss suspends it: loopTask passes
+  taking turns with a frame (and evicting its code) stretched ~1.5 ms frames to 15-18 ms, a
+  late frame in every littlefs compaction (`flash_render_netstack`, 3/3 runs; one such
+  frame: render 8.3 ms of CPU, loopTask 4.1 ms, xmit 1.5 ms). Below render, a due frame
+  takes the CPU at once and loopTask serves the network in render's sleeps: no late frame
+  through 330-510 ms compactions, loop gaps unchanged;
 - static RAM: the old in-handler deferred queue (336 B) is gone: .bss -296 B.
 
 Other writers (the map, the TLS identity, mesh state and counters, kiosk, power, loops) stay

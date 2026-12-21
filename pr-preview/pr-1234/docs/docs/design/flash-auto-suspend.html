@@ -276,6 +276,7 @@
 <li class="toctree-l2"><a class="reference internal" href="ios-support.html">iOS support</a></li>
 <li class="toctree-l2"><a class="reference internal" href="on-device-models.html">On-device models</a></li>
 <li class="toctree-l2"><a class="reference internal" href="effects-demo.html">Effects demo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
@@ -405,6 +406,14 @@ whole partition through the cache;</p></li>
 <li><p>the writer runs at priority 2 (below loopTask and everything serving the network) and
 exists only while there is something to write (a 3 KiB heap stack; static bound 2,096 B,
 <code class="docutils literal notranslate"><span class="pre">stack_bound.json</span></code> “fsw”), and does the usage walk after its writes;</p></li>
+<li><p>while the writer exists, loopTask stays one below render even with a wss session up (it
+otherwise round-robins with render, #371). The erase or program the writer started stays
+pending in the flash while it waits, and every cache miss suspends it: loopTask passes
+taking turns with a frame (and evicting its code) stretched ~1.5 ms frames to 15-18 ms, a
+late frame in every littlefs compaction (<code class="docutils literal notranslate"><span class="pre">flash_render_netstack</span></code>, 3/3 runs; one such
+frame: render 8.3 ms of CPU, loopTask 4.1 ms, xmit 1.5 ms). Below render, a due frame
+takes the CPU at once and loopTask serves the network in render’s sleeps: no late frame
+through 330-510 ms compactions, loop gaps unchanged;</p></li>
 <li><p>static RAM: the old in-handler deferred queue (336 B) is gone: .bss -296 B.</p></li>
 </ul>
 <p>Other writers (the map, the TLS identity, mesh state and counters, kiosk, power, loops) stay
