@@ -17,6 +17,7 @@ import { feedbackFile } from "../../feedback/feedbackClient";
 import { eventSummary, type DeviceSectionId } from "../../feedback/deviceReport";
 import { agoLabel, resetCause } from "../../net/lastReset";
 import { closeDetailParts, closeTitle, durationLabel } from "../../net/closeReason";
+import { uptimeLabel } from "../../net/deviceLogRecords";
 import type { LedMapperClient } from "../../net/client";
 import { deviceEvents, isAbnormal, type DeviceEvent } from "../../store/deviceEvents";
 import { Button, Sheet, Switch, toast } from "../kit";
@@ -88,6 +89,9 @@ export function eventTitle(e: DeviceEvent): string {
     }
     case "address":
       return "Found at a new address";
+    case "incident":
+      // "Lamp: reply write stalled 3 s (no ACK)" (the line's head; its detail is the meta).
+      return e.line.split(" · ")[0]!;
   }
 }
 
@@ -103,6 +107,11 @@ export function eventMeta(e: DeviceEvent, nowMs: number): string {
     if (e.background) parts.push("App was in the background");
   }
   if (e.kind === "address") parts.push(`Now at ${e.to} (was ${e.from})`, `Found via ${e.via}`);
+  if (e.kind === "incident") {
+    parts.push(...e.line.split(" · ").slice(1));
+    const i = e.incident;
+    parts.push(`Boot ${i.bootCount}, up ${uptimeLabel(i.uptimeMs)}${e.atFrom === "seen" ? " (time unknown: read now)" : ""}`);
+  }
   if (e.firmware?.version) parts.push(`Firmware ${e.firmware.version}${e.firmware.build ? ` (${e.firmware.build.slice(0, 7)})` : ""}`);
   return parts.join(" · ");
 }
@@ -157,7 +166,8 @@ export function openDeviceEventsSheet(deviceId: string, name: string, deps: Even
       p.className = "dev-events-empty";
       p.textContent =
         "Nothing yet. Restarts show up here, with the reason the lamp gives, each time this phone connects to it " +
-        "(lamps on older firmware don't report them), and so does every lost connection, with why.";
+        "(lamps on older firmware don't report them), and so does every lost connection, with why, and what " +
+        "the lamp itself recorded (its incidents).";
       root.append(p);
       return;
     }
