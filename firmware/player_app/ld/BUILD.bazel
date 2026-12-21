@@ -7,6 +7,9 @@ load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
 
 package(default_visibility = ["//visibility:public"])
 
+# The rules file itself: //firmware/player_app:frame_path_pinned_test reads its flash-first pins.
+exports_files(["esp32c6_iram_to_flash.txt"])
+
 py_library(
     name = "iram_to_flash_lib",
     srcs = ["iram_to_flash.py"],
