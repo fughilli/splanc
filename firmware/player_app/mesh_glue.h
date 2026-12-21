@@ -246,10 +246,17 @@ struct BelowRender {
 };
 
 // The tick's own stack, after the mesh in its heap block (zero RAM while off): its worst
-// path is 10.75 KB (swarm's settings-bundle HMAC under NetOf::poll), which on top of
-// netstack_loop's ~1.9 KB would overflow loopTask's 12 KB. x 1.3. MESH ON builds the mesh on
-// it too (ns_mesh_create, ~3.2 KB in place; it ran on a separate 26 KB task before).
+// path is 11.1 KB (swarm's settings-bundle HMAC under NetOf::poll), which on top of
+// netstack_loop's ~1.9 KB would overflow loopTask's 12 KB. MESH ON builds the mesh on it too
+// (ns_mesh_create, ~3.2 KB in place; it ran on a separate 26 KB task before). The front end
+// reserves x 1.3 (frontend_stack_bound_test); a player keeps 14 KB (painted high water
+// ~6.6 KB): its DMA-capable heap is what a BLE mesh link's controller buffers draw on, and
+// a member with a link has little more than 1 KB of it to spare.
+#ifdef LM_MESH_FRONTEND
+constexpr uint32_t kTickStack = 15 * 1024;  // the front end
+#else
 constexpr uint32_t kTickStack = 14 * 1024;
+#endif
 
 uint32_t block_len() { return (ns_mesh_size() + 15u) & ~15u; }
 // The block (mesh + tick stack) a MESH OFF kept, zeroed, for the next MESH ON. A freed block

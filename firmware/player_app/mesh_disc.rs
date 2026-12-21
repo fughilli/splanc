@@ -27,7 +27,7 @@ pub unsafe extern "C" fn ns_mesh_discovery(m: *mut Mesh, now_us: i64, beacon: *m
     let in_mesh = m.stack.membership.state.is_some();
     let session = m.conns != 0;
     let invitable = !in_mesh && now_us < PAIRING_WINDOW_US;
-    let d = duties(&Situation { in_mesh, gateway: in_mesh && session, session, linked: false, asked: false, invitable });
+    let d = duties(&Situation { in_mesh, gateway: in_mesh && session, session, linked: false, asked: m.stack.nearby_asked(now_us), invitable });
     let s = &mut m.stack;
     s.disco.hello = d.hello;
     s.disco.flags = (invitable as u8 * HELLO_INVITABLE) | (d.busy as u8 * HELLO_BUSY);
