@@ -1376,6 +1376,16 @@ static uint32_t link_recv(uint8_t *out, uint32_t cap) {
     return 0;
   }
 #endif
+  if (!g_mesh && lm_tunnel_frame) {
+    // The loader in mesh-handoff mode (§19): tunnel frames from the proxy go to it.
+    for (int i = 0; i < 16; i++) {
+      uint32_t n = ns_mac_recv(out, cap);
+      if (n == 0) return 0;
+      const bool tunnel = n > 30 && out[0] == 0xd0 && out[24] == 4 && out[25] == 9 && out[29] == 0x02;
+      if (!tunnel || !lm_tunnel_frame(out, n)) return rx_stamped(n, nullptr);
+    }
+    return 0;
+  }
   if (!g_mesh) {
     // While an NTP request is out, keep each frame's RX vector (the reply's arrival time).
     if (g_sntp_stamp) return rx_stamped(ns_mac_recv_rxv(out, cap, g_sntp_rxv), g_sntp_rxv);
