@@ -205,6 +205,54 @@ PRIORITY_CLASSES = ("merge-queue", "pr-ci", "dev")
 SURVEY_RETRIES = 3
 SURVEY_RETRY_S = 5.0
 
+# A redeploy restarts hitl-reserved: its API refuses connections for ~35-75 s, and an
+# older daemon then lists no discovered units for a few seconds more. Running
+# reservations survive that (the daemon re-adopts them), so a client must too: every
+# call to a daemon rides out a restarting one for this long (s, $HITL_RESTART_WINDOW)
+# before it fails. The window is counted in time slept, not wall time, so it is
+# bounded and deterministic under a fake sleep.
+RESTART_WINDOW_S = float(os.environ.get("HITL_RESTART_WINDOW") or 180)
+_RESTART_STEP_MAX_S = 30.0
+
+
+def daemon_restarting(e: BaseException) -> bool:
+    """Whether `e` looks like a daemon that is restarting (worth waiting out): refused
+    or reset connections and 5xx answers. A 4xx is a real answer and a timeout is a
+    daemon that is up but slow, so neither is retried here."""
+    if isinstance(e, urllib.error.HTTPError):
+        return e.code >= 500
+    if isinstance(e, ReserveError):  # _post's wrapped HTTPError: "<url>: <code> <detail>"
+        m = re.search(r": (\d{3}) ", str(e))
+        return bool(m and m.group(1).startswith("5"))
+    if isinstance(e, urllib.error.URLError):
+        return not isinstance(e.reason, (TimeoutError, socket.timeout))
+    return isinstance(e, (ConnectionError, FileNotFoundError)) or (
+        isinstance(e, OSError) and not isinstance(e, TimeoutError)
+    )
+
+
+def daemon_call(fn, what: str = "daemon call", window: float | None = None):
+    """fn() retried with backoff while the daemon looks like it is restarting
+    (daemon_restarting), for up to `window` s (RESTART_WINDOW_S) of waiting; then the
+    last error is raised. Use it for every request a test makes to hitl-reserved
+    mid-run (/status, /shared/... analyzer ops) so a redeploy is not a test failure."""
+    budget = RESTART_WINDOW_S if window is None else window
+    waited, step = 0.0, 2.0
+    while True:
+        try:
+            return fn()
+        except Exception as e:  # noqa: BLE001 (re-raised unless transient)
+            if not daemon_restarting(e) or waited + step > budget:
+                raise
+            print(
+                f"[hitl] {what}: {e}; daemon restarting? retrying in {step:.0f}s "
+                f"({waited:.0f}/{budget:.0f}s)",
+                flush=True,
+            )
+            time.sleep(step)
+            waited += step
+            step = min(step * 2, _RESTART_STEP_MAX_S)
+
 
 def _priority() -> str:
     """$HITL_PRIORITY normalized to a class name (default dev). Unknown values pass
@@ -654,7 +702,8 @@ class Reservation:
         if self.require_caps:
             body["require_caps"] = self.require_caps
         self._reserve_body = body
-        res = _post(base + "/reserve", body)
+        res = self._post_reserve(base, body)
+        base = self._reserve_base
         self.server = base
         self.id = res.get("id")
         if not self.id:
@@ -678,6 +727,26 @@ class Reservation:
         self._serial_start()
         self._esptool_setup()
 
+    def _post_reserve(self, base: str, body: dict) -> dict:
+        """POST /reserve, riding out a restarting daemon (daemon_call). A daemon that
+        predates the pre-serve discovery scan (hitl-reserve #34) briefly answers a
+        pinned unit with 400 "unknown unit" right after a restart: wait that out too,
+        re-picking the host, within the same RESTART_WINDOW_S. Sets _reserve_base."""
+        waited = 0.0
+        while True:
+            try:
+                res = daemon_call(lambda: _post(base + "/reserve", body), f"reserve on {base}")
+                self._reserve_base = base
+                return res
+            except ReserveError as e:
+                msg = str(e)
+                if not (": 400 " in msg and "unknown unit" in msg) or waited + 5 > RESTART_WINDOW_S:
+                    raise
+                print(f"[hitl] {msg}: daemon still discovering? retrying in 5s", flush=True)
+                time.sleep(5)
+                waited += 5
+                base = self._pick_server()
+
     def _pool(self) -> list[str]:
         return _pool(self.extra_servers, self.exclude_servers)
 
@@ -694,6 +763,11 @@ class Reservation:
                 errs.append(f"{base}: {e}")
                 continue
             units = st.get("units") or []
+            if not units:
+                # A daemon that lists no units at all has just (re)started and not yet
+                # discovered its boards (or lost every one): not an answer to route on.
+                errs.append(f"{base}: no units listed (daemon just restarted?)")
+                continue
             if self.needs_ap and not serves_ap(st):
                 # The netstack tests provision the DUT onto the rig's own AP. A rig
                 # with no AP (a phone bench's C6s) can only SKIP or fail them in
@@ -748,11 +822,19 @@ class Reservation:
                 "no hosts: set --server, $HITL_HOSTS/$HITL_SERVERS, or join a tailnet "
                 f"with rigs tagged {os.environ.get('HITL_TAG') or DEFAULT_TAG}"
             )
-        for attempt in range(retries + 1):
+        # At least `retries` re-surveys (a dropped /status); and while a host that
+        # could not answer may be a restarting daemon, keep surveying for up to
+        # RESTART_WINDOW_S of waiting (retries=0 = one look, for rebalancing).
+        waited, attempt = 0.0, 0
+        while True:
             slots, inventories, errs = self._survey(pool)
-            if slots or not errs or attempt == retries:
+            wait = min(SURVEY_RETRY_S * (attempt + 1), _RESTART_STEP_MAX_S)
+            if slots or not errs or not retries:
                 break
-            wait = SURVEY_RETRY_S * (attempt + 1)
+            if attempt >= retries and waited + wait > RESTART_WINDOW_S:
+                break
+            attempt += 1
+            waited += wait
             print(
                 f"[hitl] no matching unit among the hosts that answered; {'; '.join(errs)}: "
                 f"surveying again in {wait:.0f}s",

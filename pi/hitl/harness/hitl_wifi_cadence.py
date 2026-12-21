@@ -105,8 +105,14 @@ def _la(server: str, unit: str, duration_ms: int) -> dict:
         data=json.dumps(body).encode(),
         headers={"Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(req, timeout=120 + duration_ms / 1000.0) as r:
-        return json.loads(r.read())
+
+    def call() -> dict:
+        with urllib.request.urlopen(req, timeout=120 + duration_ms / 1000.0) as r:
+            return json.loads(r.read())
+
+    from hitl_client import daemon_call
+
+    return daemon_call(call, "analyzer timing")
 
 
 def _phase(res, unit: str | None, seconds: float, line: str | None) -> tuple[str, dict | None]:

@@ -64,7 +64,7 @@ from typing import Dict, List, Tuple
 
 import hitl_ws
 from hardware_config_pattern import expected_decoded_pixels
-from hitl_client import Reservation, ReserveError
+from hitl_client import Reservation, ReserveError, daemon_call
 from led_pattern import (
     best_structural_capture,
     counting_message,
@@ -278,6 +278,17 @@ def _verify_color_orders(res, host, port, dev, n, args) -> int:
     return 0
 
 
+def _daemon_json(open_):
+    """JSON from one daemon request (`open_()` -> response), riding out a restarting
+    daemon (hitl_client.daemon_call) so a redeploy mid-test is not a failure."""
+
+    def call():
+        with open_() as r:
+            return json.loads(r.read() or b"{}")
+
+    return daemon_call(call, "rig daemon request")
+
+
 def require_analyzer(server: str) -> None:
     """Fail early unless the daemon at `server` advertises a logic analyzer.
 
@@ -288,8 +299,9 @@ def require_analyzer(server: str) -> None:
     import urllib.request
 
     try:
-        with urllib.request.urlopen(server.rstrip("/") + "/status", timeout=10) as r:
-            st = json.loads(r.read())
+        st = _daemon_json(
+            lambda: urllib.request.urlopen(server.rstrip("/") + "/status", timeout=10)
+        )
     except Exception as e:
         raise SystemExit(f"[capture] can't read {server}/status: {e}")
     # The analyzer is a shared resource now: look for a present logic-analyzer entry
@@ -320,8 +332,7 @@ def capture_via_daemon(server: str, device: str, samples: int) -> List[Tuple[int
         data=body,
         headers={"Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(req, timeout=90) as r:
-        res_json = json.loads(r.read())
+    res_json = _daemon_json(lambda: urllib.request.urlopen(req, timeout=90))
     return [(p["r"], p["g"], p["b"]) for p in (res_json.get("pixels") or [])]
 
 
@@ -369,8 +380,7 @@ def _broker(server: str, body: dict) -> dict:
         headers={"Content-Type": "application/json"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=10) as r:
-        return json.loads(r.read() or b"{}")
+    return _daemon_json(lambda: urllib.request.urlopen(req, timeout=10))
 
 
 def _channel_map(server: str) -> dict:
@@ -387,8 +397,7 @@ def _reserved_device(server: str, res_id: str | None) -> str:
     the tap."""
     import urllib.request
 
-    with urllib.request.urlopen(server.rstrip("/") + "/status", timeout=10) as r:
-        st = json.loads(r.read())
+    st = _daemon_json(lambda: urllib.request.urlopen(server.rstrip("/") + "/status", timeout=10))
     for u in st.get("units") or []:
         act = u.get("active") or {}
         if res_id and act.get("id") == res_id:

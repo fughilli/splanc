@@ -779,3 +779,18 @@ def test_losing_the_rig_on_every_attempt_is_rig_down():
 def test_rig_lost_plus_a_real_failure_is_a_fail():
     run = _bep((E2E, [("FAILED", "/l/lost"), ("FAILED", "/l/margin")], "FAILED"))
     assert _v([run], requested=(E2E,))[E2E].verdict == vc.FAIL
+
+
+def test_mesh_gang_restart_give_up_is_a_rig_failure_not_a_test_fail():
+    # Train 1221-145: mesh_lone_gateway's gang pick hit hitl-rig-2 mid-redeploy. Graded
+    # plain FAIL, the merge train bisected a healthy batch; it is a rig failure (re-run).
+    log = (
+        "Traceback (most recent call last):\n"
+        '  File "mesh_gang.py", line 97, in _pick\n'
+        "hitl_client.ReserveError: no reachable rig holds all of ['c6-003f08', 'c6-fa0324']; "
+        "http://hitl-rig-1:8087: ['c6-107950']; "
+        "http://hitl-rig-2:8087: <urlopen error [Errno 111] Connection refused>\n"
+    )
+    kind, why = vc.classify_attempt(log)
+    assert kind == "rig"
+    assert why == "no_matching_unit on hitl-rig-2"

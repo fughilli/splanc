@@ -60,7 +60,12 @@ _RIG_DOWN = [
     ("released_before_activating", re.compile(r"reservation released before activating")),
     (
         "no_matching_unit",
-        re.compile(r"no reachable host with a matching unit|ReserveError: no hosts:"),
+        # hitl_client's pick, and mesh_gang's (a named-unit gang, or N DUTs on one
+        # rig), after riding out a restarting daemon for hitl_client.RESTART_WINDOW_S.
+        re.compile(
+            r"no reachable host with a matching unit|ReserveError: no hosts:"
+            r"|no reachable rig holds all of|no reachable rig can run \d+ "
+        ),
     ),
     (
         "rig_ssh",
