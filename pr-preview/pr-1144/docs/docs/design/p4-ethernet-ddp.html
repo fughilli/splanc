@@ -276,6 +276,7 @@
 <li class="toctree-l2"><a class="reference internal" href="ios-support.html">iOS support</a></li>
 <li class="toctree-l2"><a class="reference internal" href="on-device-models.html">On-device models</a></li>
 <li class="toctree-l2"><a class="reference internal" href="effects-demo.html">Effects demo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
@@ -435,7 +436,7 @@ front end forwards these arms untouched, because it forwards every arm it doesnâ
 </tr>
 <tr class="row-odd"><td><p>Ethernet bring-up</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">firmware/player_app/eth_p4.{h,cpp}</span></code></p></td>
-<td><p>IDF <code class="docutils literal notranslate"><span class="pre">esp_eth</span></code> (<code class="docutils literal notranslate"><span class="pre">esp_eth_mac_new_esp32</span></code> + <code class="docutils literal notranslate"><span class="pre">esp_eth_phy_new_*</span></code>), runtime pins via <code class="docutils literal notranslate"><span class="pre">eth_esp32_emac_config_t</span></code>, <code class="docutils literal notranslate"><span class="pre">esp_netif</span></code> with a DHCP client, a static address or a DHCP server. Started after boot from the persisted config. A config change takes Ethernet down and back up, with no reboot. The pinned SDK already has <code class="docutils literal notranslate"><span class="pre">CONFIG_ETH_USE_ESP32_EMAC</span></code>, RMII, lwIP and mDNS.</p></td>
+<td><p>IDF <code class="docutils literal notranslate"><span class="pre">esp_eth</span></code> (<code class="docutils literal notranslate"><span class="pre">esp_eth_mac_new_esp32</span></code> + <code class="docutils literal notranslate"><span class="pre">esp_eth_phy_new_*</span></code>), runtime pins via <code class="docutils literal notranslate"><span class="pre">eth_esp32_emac_config_t</span></code>, <code class="docutils literal notranslate"><span class="pre">esp_netif</span></code> with a DHCP client, a static address or a DHCP server. Started after boot from the persisted config. A config change takes Ethernet down and back up, with no reboot. The bring-up (PHY reset, driver install: seconds) runs on its own short-lived task, never the loop task, which keeps servicing the link to the C6 front end meanwhile; the setâ€™s reply is the state before it, and the app follows <code class="docutils literal notranslate"><span class="pre">get_ethernet_state</span></code> until there is a link and an address or an error. The pinned SDK already has <code class="docutils literal notranslate"><span class="pre">CONFIG_ETH_USE_ESP32_EMAC</span></code>, RMII, lwIP and mDNS.</p></td>
 </tr>
 <tr class="row-even"><td><p>Network output task</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">firmware/player_app/net_output.{h,cpp}</span></code></p></td>
