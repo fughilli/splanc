@@ -2849,6 +2849,29 @@ py_test(
     deps = ["@rules_python//python/runfiles"],
 )
 
+# Boot-heap budget: the player image must leave enough heap at boot for 1024+1024 LEDs
+# (led_store_begin: LED buffers + kRuntimeHeapReserve + kHeapFloor). Predicted from the
+# ELF's static RAM against a HITL-measured calibration (boot_heap_budget.json); fails
+# with the bytes over and the sections/symbols that grew.
+py_test(
+    name = "boot_heap_budget_test",
+    srcs = ["tests/test_boot_heap_budget.py"],
+    data = [
+        "boot_heap_budget.json",
+        "main.cpp",
+        ":esp32c6_netstack_elf",
+    ],
+    env = {
+        "ELF": "$(rlocationpath :esp32c6_netstack_elf)",
+        "MAIN_CPP": "$(rlocationpath main.cpp)",
+        "MANIFEST": "$(rlocationpath boot_heap_budget.json)",
+    },
+    main = "tests/test_boot_heap_budget.py",
+    # Builds the firmware image, like stack_bound_test (Linux CI).
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
 filegroup(
     name = "esp32c6_frontend_elf",
     srcs = [":esp32c6_frontend"],
