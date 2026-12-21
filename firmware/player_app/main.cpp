@@ -2431,9 +2431,16 @@ static int dispatch_plain(const uint8_t *msg, size_t len) {
 #if defined(LM_NETSTACK)
 static int dispatch_effect_frame(uint8_t *buf, size_t n);
 
+// The upload refused for outgrowing kRxCap (its id + 1; 0 = none): its later windows
+// (a flow-controlled client has several in flight) are dropped without a reply, since
+// the client already has its answer.
+static uint32_t upload_refused_id1 = 0;
+
 // An EFFECT upload window, reassembled in RAM (no flash write while it arrives).
 static int32_t process_effect_chunk_ram(const LmUploadChunk *ch, const uint8_t *payload) {
+  if (ch->seq != 0 && upload_refused_id1 == ch->upload_id + 1) return 0;
   if (ch->seq == 0) {
+    upload_refused_id1 = 0;
     Log().printf("[upload] kind %d id %u: first window %u B%s (ram)\n", (int)ch->kind, (unsigned)ch->upload_id,
                  (unsigned)ch->payload_len, ch->last ? " (the only one)" : "");
     upload_ram_free();
@@ -2456,10 +2463,13 @@ static int32_t process_effect_chunk_ram(const LmUploadChunk *ch, const uint8_t *
     return -1;
   }
   if (upload_total + ch->payload_len > kRxCap) {
-    Log().printf("[upload] kind %d over %u B: dropped\n", upload_kind, (unsigned)kRxCap);
+    // Bigger than this player holds: answer effect_too_large now (the client waits on
+    // this window's ack, and a silent drop left the app at "Uploading..." for good).
+    Log().printf("[upload] kind %d over %u B: refused (effect_too_large)\n", upload_kind, (unsigned)kRxCap);
     upload_active = false;
     upload_ram_free();
-    return -1;
+    upload_refused_id1 = ch->upload_id + 1;
+    return lm_encode_effect_too_large(tx, sizeof tx);
   }
   memcpy(upload_ram + upload_total, payload, ch->payload_len);
   upload_total += ch->payload_len;
@@ -2528,8 +2538,14 @@ static int32_t process_upload_chunk(const LmUploadChunk *ch, const uint8_t *payl
   g_upl_windows++;
   g_upl_bytes += ch->payload_len;
   if (ch->last || n < 0) {
+#if defined(LM_NETSTACK)
+    const bool refused = upload_refused_id1 == ch->upload_id + 1;
+#else
+    const bool refused = false;
+#endif
     Log().printf("[t=%lu] [upload] kind %d id %u %s: %lu windows %lu B in %lu ms (device %lu ms, last window %lu ms)\n",
-                 (unsigned long)millis(), (int)ch->kind, (unsigned)ch->upload_id, n < 0 ? "FAILED" : "done",
+                 (unsigned long)millis(), (int)ch->kind, (unsigned)ch->upload_id,
+                 n < 0 ? "FAILED" : refused ? "refused" : "done",
                  (unsigned long)g_upl_windows, (unsigned long)g_upl_bytes,
                  (unsigned long)(millis() - g_upl_t0_ms), (unsigned long)(g_upl_busy_us / 1000),
                  (unsigned long)(dt / 1000));
