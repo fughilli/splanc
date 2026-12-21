@@ -5,7 +5,8 @@ Holds two C6 DUTs of one rig, flashes the spike image on both, drives each DUT's
 console through a non-resetting bridge (mesh_serial_bridge.py; the full console of every
 DUT is saved under --out, so a failure always comes with its firmware log), and measures:
 
-  idle   radio up, NOT associated, both on --channel: broadcast both ways (with and
+  idle   radio up, NOT associated, both on the rig's least interfered channel (its
+         hitl-autochan estimate; --channel pins one): broadcast both ways (with and
          without BLE advertising), a PHY-rate
          sweep (the receiver's RX vector says what went on air), unicast with ACK and
          MAC retries both ways, unicast to a MAC nobody answers (retries proven by the
@@ -36,11 +37,14 @@ import subprocess
 import sys
 import threading
 import time
-from contextlib import ExitStack
+import urllib.parse
+import urllib.request
+from contextlib import ExitStack, nullcontext
 
 from hitl_client import Reservation
 from mesh_gang import acquire_gang, export_serial_log
 from mesh_spike_core import (
+    AUTOCHAN_PORT,
     DELIVERY_MIN,
     DISCOVERY_ANSWER,
     NEAR_PWR,
@@ -51,6 +55,7 @@ from mesh_spike_core import (
     full_power_short,
     lost_seqs,
     parse_line,
+    pick_idle_channel,
     retries_proven,
     timestamp_found,
     verdict,
@@ -320,6 +325,21 @@ class Bench:
                 self.rxv.append({"phase": label, **p[1]})
 
 
+def _autochan_state(server: str | None) -> dict | None:
+    """The rig's hitl-autochan GET /state (same host as its reservation daemon), or None.
+    CI already reaches every rig's agent on this port (hitl.yaml's link-health push)."""
+    host = urllib.parse.urlparse(server or "").hostname
+    if not host:
+        return None
+    url = f"http://{host}:{AUTOCHAN_PORT}/state"
+    try:
+        with urllib.request.urlopen(url, timeout=5) as r:
+            return json.load(r)
+    except Exception as e:  # noqa: BLE001 - best effort: pick_idle_channel falls back
+        _log(f"[mesh_spike] autochan state unavailable ({url}: {e})")
+        return None
+
+
 def _flash(res: Reservation, bundle: str, label: str) -> str:
     res.scp_to([bundle])
     p = res.ssh_serialized(
@@ -426,20 +446,34 @@ def run(args: argparse.Namespace) -> int:
         n, iv = args.frames, args.interval_us
 
         # ---- idle: radio up, not associated ----------------------------------------------
+        # On the rig's least interfered channel (pick_idle_channel), unless --channel pins
+        # one. On the rig AP's own channel the gated scenarios take the AP lock, as assoc's
+        # do, so a sibling DUT's stream can't share their airtime.
+        ac = _autochan_state(a.res.server)
+        if args.channel is not None:
+            idle_ch, why = args.channel, "--channel"
+        else:
+            idle_ch, why = pick_idle_channel(ac)
+        rig_ch = (ac or {}).get("channel")
+        results["idle_channel"] = {"channel": idle_ch, "why": why, "rig_ap_channel": rig_ch}
+        _log(f"[mesh_spike] idle channel {idle_ch}: {why}; rig AP on {rig_ch}")
         for d in duts:
             d.cmd("MESH IDLE")
-            d.cmd(f"MESH CH {args.channel}")
+            d.cmd(f"MESH CH {idle_ch}")
         time.sleep(2)
         results["idle_info"] = {d.label: d.info() for d in duts}
         bench.dump_rxv("idle", tuple(args.rates))
         bench.both_ways("idle.bcast_1M", n, iv, da="bc", rate=0)
-        # Root-causing broadcast loss: the same with BLE advertising stopped on both.
-        for d in duts:
-            d.cmd("MESH BLEADV 0")
-        bench.both_ways_gated("idle.bcast_1M_noadv", n, iv, da="bc", rate=0)
-        for d in duts:
-            d.cmd("MESH BLEADV 1")
-        bench.both_ways_gated("idle.ucast_ack", n, iv, da="peer", rate=0, ack=1, tries=args.tries)
+        with a.res.ap_lock("mesh_spike idle") if idle_ch == rig_ch else nullcontext():
+            # Root-causing broadcast loss: the same with BLE advertising stopped on both.
+            for d in duts:
+                d.cmd("MESH BLEADV 0")
+            bench.both_ways_gated("idle.bcast_1M_noadv", n, iv, da="bc", rate=0)
+            for d in duts:
+                d.cmd("MESH BLEADV 1")
+            bench.both_ways_gated(
+                "idle.ucast_ack", n, iv, da="peer", rate=0, ack=1, tries=args.tries
+            )
         bench.job("idle.ucast_noack.a_to_b", a, b, n, iv, da="peer", rate=0, ack=0)
         bench.job(
             "idle.ghost_retry", a, b, 30, 30000, da=GHOST, rate=0, ack=1, tries=args.tries, dbg=8
@@ -652,7 +686,13 @@ def main() -> int:
     ap.add_argument(
         "--out", default=os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR", "/tmp/mesh_spike")
     )
-    ap.add_argument("--channel", type=int, default=6, help="the idle (AP-less) mesh channel")
+    ap.add_argument(
+        "--channel",
+        type=int,
+        default=None,
+        help="the idle (AP-less) mesh channel (default: the rig's least interfered, from"
+        " hitl-autochan; 6 if that can't be read)",
+    )
     ap.add_argument("--frames", type=int, default=200)
     ap.add_argument("--interval-us", type=int, default=10000)
     ap.add_argument("--length", type=int, default=200, help="probe payload bytes")
