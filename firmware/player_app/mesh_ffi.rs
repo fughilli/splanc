@@ -1350,6 +1350,13 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
         m.log(format_args!("[mesh] ejected by the admin: left the mesh"));
     }
     if let Some(e) = joined {
+        // Invited (design §6): the membership is kept as an app-provisioned one is, or the
+        // lamp boots back into no mesh (camp-r1: an invited member came back on the saved
+        // AP after a restart). Joined: a member admitted it, the state now has its keys.
+        if invited_unsaved(m) {
+            m.persist = true;
+            m.provisioned_us.get_or_insert(now_us);
+        }
         m.log(format_args!("[mesh] joined epoch={e}"));
     }
     if let Some(e) = rekeyed {
@@ -1480,6 +1487,12 @@ pub unsafe extern "C" fn ns_mesh_dev_provision(m: *mut Mesh, mesh_id: u32, secre
     m.member_us = None;
     // Never persisted (desk #67): the dev key lives only until MESH OFF or a reboot.
     m.persist = false;
+}
+
+/// An invited membership not persisted yet (the forge/dev paths keep `persist` off on
+/// purpose; an invite is a real join and is kept).
+fn invited_unsaved(m: &Mesh) -> bool {
+    !m.persist && m.stack.membership.state.is_some_and(|s| s.source == ProvisionSource::Invited)
 }
 
 /// Leave the mesh from the console (`MESH LEAVE`, physical access: the recovery path when the
@@ -2308,6 +2321,24 @@ mod tests {
     /// Mesh-only (design §18) over the FFI: `ns_mesh_get(12)` is where the transport camps
     /// the radio (home, then a sweep when the mesh goes quiet); `ns_mesh_set(30)` turns it
     /// off and on, and each change is persisted.
+    #[test]
+    fn an_invited_membership_is_kept_and_a_dev_one_is_not() {
+        let mut block = vec![0u8; ns_mesh_size() as usize];
+        let mac = [0x8c, 0xfd, 0x49, 0x12, 0x31, 0x72];
+        let m = unsafe { ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 6, 0, 0) };
+        unsafe {
+            ns_mesh_dev_provision(m, 0x5350_4C34, [7u8; 32].as_ptr(), 6, 0);
+            assert!(!invited_unsaved(&*m), "the dev key is never persisted (desk #67)");
+            let c = Credentials { mesh_id: 0x5350_4C35, channel: 6, mode: Mode::Closed, admin_key: Some([3; 65]), ..Default::default() };
+            (*m).stack.leave();
+            (*m).stack.provision(0, &c, ProvisionSource::Invited);
+            assert!(invited_unsaved(&*m), "an invited join is a real one: kept at Joined");
+            (*m).persist = true;
+            assert!(!invited_unsaved(&*m));
+            ns_mesh_destroy(m);
+        }
+    }
+
     #[test]
     fn a_camped_member_tells_the_transport_its_channel() {
         let mut block = vec![0u8; ns_mesh_size() as usize];
