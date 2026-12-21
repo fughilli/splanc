@@ -16,8 +16,11 @@
 # amd-rig's value), so the same setting covers every daemon on a host.
 { config, lib, ... }:
 let
-  # Rollout (D-804 follow-up): rig-4 and rig-5 first, in shadow.
+  # Rollout (D-804 follow-up): rig-4 and rig-5 first, in shadow; rig-1 and rig-2
+  # joined shadow 2026-12-21 so the switch-to-on decision has fleet-wide data.
   plannerByHost = {
+    "hitl-rig-1" = "shadow";
+    "hitl-rig-2" = "shadow";
     "hitl-rig-4" = "shadow";
     "hitl-rig-5" = "shadow";
   };
