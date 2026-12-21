@@ -314,6 +314,11 @@ int32_t lm_parse_upload_chunk(const uint8_t *data, size_t len,
 int32_t lm_encode_chunk_ack(uint32_t upload_id, uint32_t seq, uint8_t *out,
                             size_t out_cap);
 
+// Encode ServerMessage{error{effect_too_large}} into out (cap bytes), returning its
+// length (-2 if it doesn't fit): the answer to an effect upload that outgrew the
+// player's buffer mid-way, so the client never waits on a dropped window.
+int32_t lm_encode_effect_too_large(uint8_t *out, size_t out_cap);
+
 // Refill callback for lm_decode_upload_stream: write up to `cap` bytes at `buf`
 // from the caller's source (a LittleFS read of the reassembled upload) and
 // return how many; 0 signals EOF. Not called again after returning 0 until a
