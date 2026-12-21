@@ -44,8 +44,9 @@
 #include "esp_system.h"     // esp_get_free_heap_size
 #include "esp_log.h"        // esp_log_level_set: silence the vendor "wifi" tag after the hijack
 #include "esp_mac.h"        // esp_read_mac: the factory STA MAC
+#include "esp_attr.h"       // RTC_NOINIT_ATTR: the sequence-number carry across a soft reset
 #include "sta_mac.h"        // stable (factory) vs opt-in random station MAC
-#include "join_guard.h"     // per-boot 802.11 sequence numbers + the unanswered-auth guard
+#include "join_guard.h"     // rejoin after a reset: seq carry/jumps, goodbye, MAC ladder, assoc retries
 #include "psk_reject.h"     // Improv: report a password the AP rejects (4-way M2 refused)
 #include "rate_ctl.h"       // adaptive data TX rate (Minstrel-like, legacy rates)
 #include "serial_log.h"     // Console(): the ordered, lossless log ring (identity lines)
@@ -87,6 +88,10 @@ uint32_t ns_mac_send_p2p(const uint8_t *frame, uint32_t len, uint32_t queue, uin
                          uint32_t pwr, uint32_t flags);
 uint32_t ns_mac_tx_done(uint32_t queue, uint32_t *pmd);
 uint32_t ns_p2p_tx_status(uint32_t pmd);
+// The radio's 802.11 sequence counter: every mgmt/data frame is stamped from it (a number
+// written into a header here never reaches the air). join_guard.h owns its position.
+uint32_t ns_mac_tx_seq(void);
+void ns_mac_set_tx_seq(uint32_t seq);
 uint32_t ns_tx_desc_word0(uint32_t idx); // read back TX descriptor word0 (secure-TX diagnostic)
 void ns_wpa_init(const uint8_t *ssid, uint32_t ssid_len, const uint8_t *pass, uint32_t pass_len,
                  const uint8_t *ap, const uint8_t *self_mac, const uint8_t *snonce);
@@ -205,15 +210,37 @@ constexpr uintptr_t WIFI_MAC_INTR_MAP = 0x60010000;
 uint8_t g_bssid[6] = {0xb8, 0x27, 0xeb, 0xbb, 0x8d, 0xf8};
 uint8_t g_chan = 6;
 uint8_t OUR_MAC[6];
-// 802.11 sequence numbers for every frame we build (seeded randomly each boot) and the
-// unanswered-Authentication guard: see join_guard.h for why both matter with a stable MAC.
-lm_join::SeqCounter g_seq;
+// Rejoin with a stable MAC after a reset (join_guard.h): the unanswered-auth and
+// association watches, the MAC ladder (factory -> alternate -> random) and the goodbye.
 lm_join::AuthWatch g_authw;
-bool g_mac_fallback = false;  // this boot gave up on the factory MAC (last resort)
+lm_join::AssocWatch g_assocw;
+lm_join::MacStep g_mac_step = lm_join::MacStep::kFactory;
+uint8_t g_factory_mac[6];
+bool g_goodbye_sent = false;  // this MAC's first disassoc + deauth of the boot went out
+uint32_t g_seq_jumps = 0;     // sequence-counter jumps while auth goes unanswered (this MAC)
+// The radio's next sequence number, carried across a soft reset (crash, watchdog, our own
+// restart) so the next boot continues past it (lm_join::carry_pack; garbage after a power
+// cut reads invalid). g_seq_cold: console WIFI COLD, the bench's power-cut stand-in.
+RTC_NOINIT_ATTR uint32_t s_seq_carry;
+bool g_seq_cold = false;
+// Console WIFI DEAF (HITL fast_rejoin's fault injection): the NEXT boot ignores the AP's
+// Authentication answers while on its factory MAC, as an AP still holding a stale station
+// for that MAC behaves (join_guard.h), so the MAC ladder can be timed on a bench AP that
+// lets go at once. One boot only (the record is cleared at bring-up).
+constexpr uint32_t kDeafMagic = 0xdeaf0c6u;
+RTC_NOINIT_ATTR uint32_t s_deaf_next_boot;
+bool g_deaf_factory = false;
+// A new AP to join (other credentials, another BSSID): its own unanswered-auth clock,
+// and its own goodbye first (it may hold a stale station for this MAC too).
+static void join_target_changed() {
+  g_authw.new_ap();
+  g_goodbye_sent = false;
+  g_seq_jumps = 0;
+}
+// The Sequence Control field: written as 0, the radio FFI stamps the real number.
 static inline void put_seq(uint8_t *hdr) {
-  uint16_t sc = g_seq.next();
-  hdr[22] = (uint8_t)(sc & 0xff);
-  hdr[23] = (uint8_t)(sc >> 8);
+  hdr[22] = 0;
+  hdr[23] = 0;
 }
 // Active WiFi credentials for the WPA2 PMK, committed at runtime from BLE Improv, the
 // wired serial "PROV" command, or — at boot — the NVS store (netstack_restore_credentials,
@@ -412,7 +439,7 @@ constexpr uint32_t kRejectReportHoldMs = 4000;
 uint32_t g_reject_report_ms = 0;
 bool g_force_sweep = false;   // console WIFI SCAN: one sweep now
 bool g_sweep_forced = false;  // the running sweep was forced (not scheduled)
-bool g_force_giveup = false;  // console WIFI GIVEUP: take the random-MAC fallback now
+bool g_force_giveup = false;  // console WIFI GIVEUP: take the next MAC-ladder step now
 uint32_t g_scan_blind = 0;    // console WIFI SCANMISS n: the next n sweeps hear nothing (HITL)
 
 // --- Rejoin policy (wifi_scan.h Policy; set by the app via netstack_set_wifi_policy) ----
@@ -462,7 +489,7 @@ bool autonomous(uint32_t now_ms) {
 void bgscan_tune(uint8_t ch) {
   esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE);
   uint8_t f[80];
-  size_t n = lm_wifi_scan::build_probe_req(f, sizeof f, OUR_MAC, g_ssid, g_seq.next());
+  size_t n = lm_wifi_scan::build_probe_req(f, sizeof f, OUR_MAC, g_ssid, 0);  // seq: the FFI's
   if (n) ns_mac_send(f, (uint32_t)n, 0);
 }
 
@@ -514,10 +541,11 @@ int build_auth(uint8_t *f) {
   f[n++] = 0x00; f[n++] = 0x00; f[n++] = 0x01; f[n++] = 0x00; f[n++] = 0x00; f[n++] = 0x00;
   return n;
 }
-// Deauthentication (reason 3: STA leaving). Sent once before the first auth of a boot:
-// with a stable (factory) MAC the AP may still hold the previous boot's association
-// for us; an explicit deauth clears it so the fresh auth/assoc/4-way starts clean (we
-// don't negotiate PMF, so the AP accepts this unprotected frame).
+// Deauthentication (reason 3: STA leaving). Sent before a planned restart, and before the
+// first auth of a boot: with a stable (factory) MAC the AP may still hold the previous
+// boot's association for us; an explicit deauth clears it so the fresh auth/assoc/4-way
+// starts clean (we never negotiate PMF, so the AP takes this unprotected frame; see
+// join_guard.h for when an AP still ignores it).
 int build_deauth(uint8_t *f) {
   int n = mgmt_hdr(f, 0xc0);
   f[n++] = 0x03; f[n++] = 0x00;
@@ -875,6 +903,40 @@ static void tx_send_acked(uint8_t *frame, uint32_t flen) {
   if (!acked) g_txr_failed++;
   const uint32_t took = (uint32_t)esp_timer_get_time() - start;
   if (took > g_txr_max_us) g_txr_max_us = took;
+}
+
+// A management frame to the AP with an ACK expected, at 1 Mb/s, up to `tries` attempts
+// (the same MPDU: Retry bit, sequence number kept). True once the AP ACKed it. The plain
+// ns_mac_send is fire-and-forget: one lost Association Request cost the join a second,
+// and nothing said whether a frame the AP never answered had even reached it. Busy-waits
+// at most tries * (airtime + 12 ms).
+static bool mgmt_send_acked(uint8_t *f, uint32_t n, int tries) {
+  const uint32_t wait = tx_airtime_1m_us(n) + 12000u;
+  uint32_t flags = 1u;  // expect the AP's ACK
+  for (int a = 1; a <= tries; a++) {
+    if (a > 1) {
+      f[1] |= 0x08;  // Retry bit
+      flags |= 2u;   // keep the sequence number: the same MPDU
+    }
+    const uint32_t t0 = (uint32_t)esp_timer_get_time();
+    if (!ns_mac_send_p2p(f, n, 0, 0x00 /* 1 Mb/s */, 0x14 /* set_rate's power */, flags)) return false;
+    uint32_t pmd = 0, done = 0;
+    while ((uint32_t)esp_timer_get_time() - t0 < wait && !(done = ns_mac_tx_done(0, &pmd))) {
+    }
+    if (done && ns_p2p_tx_status(pmd) == 0) return true;
+  }
+  return false;
+}
+
+// Goodbye to the AP for OUR_MAC's association: disassoc (reason 8) + deauth (reason 3),
+// each until ACKed (up to 3 attempts). Returns how many of the two the AP ACKed.
+static int send_goodbye() {
+  uint8_t f[32];
+  int n = build_disassoc(f);
+  int acked = mgmt_send_acked(f, (uint32_t)n, 3) ? 1 : 0;
+  n = build_deauth(f);
+  acked += mgmt_send_acked(f, (uint32_t)n, 3) ? 1 : 0;
+  return acked;
 }
 
 extern "C" uint32_t lm_prio_below_render() __attribute__((weak));
@@ -2460,22 +2522,23 @@ static int console_read() {
   return Serial.read();
 }
 
+// Leave the AP now (disassoc + deauth, each until ACKed): before a planned restart, going
+// offline, or a new network. `why` is for the log.
+static void leave_ap(const char *why) {
+  if (!g_ap_latched || !g_radio_up) return;
+  const int acked = send_goodbye();
+  Console().printf("[wifi] goodbye to the AP %s (disassoc+deauth, %d/2 ACKed)\n", why, acked);
+}
+
 void netstack_prepare_restart() {
-  // OTA-specific (docs/design/ota.md): before a PLANNED restart (the app <-> loader
-  // handoff, booting an installed app) say goodbye now — the same sequence-numbered
-  // disassoc + deauth the join guard (join_guard.h) sends after an unplanned reset — so
-  // the AP has already dropped us when the same MAC comes back, and the next boot's join
-  // doesn't wait on the guard.
-  if (g_ap_latched) {
-    uint8_t f[32];
-    for (int i = 0; i < 2; i++) {
-      int n = build_disassoc(f);
-      ns_mac_send(f, n, 0);
-      n = build_deauth(f);
-      ns_mac_send(f, n, 0);
-      delay(20);
-    }
-  }
+  // Before a PLANNED restart (the OTA app <-> loader handoff, booting an installed app, a
+  // resize or console restart) say goodbye while still associated, so the AP has dropped
+  // us when the same MAC comes back and the next boot's auth is answered at once
+  // (join_guard.h has the >30 s outage this prevents). And carry the sequence counter
+  // into the next boot past these frames.
+  leave_ap("before restart");
+  if (g_radio_up && !g_seq_cold) s_seq_carry = lm_join::carry_pack((uint16_t)ns_mac_tx_seq());
+  delay(30);  // let the log line drain before the reset
 }
 
 static void radio_bringup(bool at_boot);
@@ -2556,7 +2619,21 @@ static void radio_bringup(bool at_boot) {
   uint8_t rnd[4]; esp_fill_random(rnd, 4);
   bool factory = lm_sta_mac::choose(factory_mac, lm_sta_mac::random_mac_is_build_default(), rnd,
                                     OUR_MAC);
-  g_seq.seed((uint16_t)(rnd[3] | (rnd[0] << 8)));  // a new boot never reuses the last one's
+  memcpy(g_factory_mac, factory_mac, 6);
+  g_deaf_factory = s_deaf_next_boot == kDeafMagic;
+  s_deaf_next_boot = 0;
+  if (g_deaf_factory) Console().printf("[join] WIFI DEAF: ignoring auth answers to the factory MAC this boot\n");
+  // Sequence numbers (join_guard.h): past the previous boot's after a soft reset, so an AP
+  // still holding that boot's station takes our goodbye and auth as new frames; random
+  // after a power cut (the radio FFI used to start every boot at 0).
+  {
+    uint16_t carry = 0;
+    const bool carried = lm_join::carry_unpack(s_seq_carry, &carry);
+    const uint16_t start = lm_join::boot_seq(carried, carry, (uint16_t)(rnd[3] | (rnd[0] << 8)));
+    ns_mac_set_tx_seq(start);
+    Console().printf("[join] tx seq starts at %u (%s)\n", (unsigned)start,
+                     carried ? "carried from the previous boot" : "random");
+  }
   // Through the Log() ring, not a direct Serial.printf: this is the board's identity line
   // (the stable_identity HITL gate keys on it), and a direct write at the 0 ms TX timeout
   // set above is dropped whole whenever the boot log burst is still draining (tx lock
@@ -2859,7 +2936,7 @@ void netstack_set_wifi_policy(const NetstackWifiPolicy *p) {
     // Go silent now: say goodbye to the AP, drop the link, stop sweeping, release the
     // MAC to sleep. The radio is fully off from the next boot (offline is persisted);
     // the board never reboots for it.
-    netstack_prepare_restart();
+    leave_ap("(offline mode)");
     g_link_reset_pending = true;
     bgscan_cancel();
     g_silent = true;
@@ -3053,7 +3130,7 @@ static void fall_back_to_last_good(uint32_t now_ms) {
   drop_link_for_new_network();
   g_scan_sched.due(false, 0);
   g_force_sweep = true;
-  g_authw.reset();
+  join_target_changed();
   ns_pmk_begin((const uint8_t *)g_ssid, strlen(g_ssid), (const uint8_t *)g_pass, strlen(g_pass));
 }
 
@@ -3435,6 +3512,9 @@ void netstack_loop() {
     drop_link_for_new_network();
   }
   g_authenticating = st == AUTH;
+  // Where the next boot's sequence numbers start after a soft reset (join_guard.h): one
+  // RTC store per pass; frames sent since the last one are covered by kCarryMargin.
+  if (g_radio_up && !g_seq_cold) s_seq_carry = lm_join::carry_pack((uint16_t)ns_mac_tx_seq());
   // Start the high-frequency coex tick once (defined above; the vendor PM lever it calls is only
   // declared after netstack_setup, so arm it here on the first loop rather than in setup).
   static esp_timer_handle_t coex_timer = nullptr;
@@ -3527,7 +3607,9 @@ void netstack_loop() {
   bool a1_group = (rx[4] & 0x01) != 0;
   if (n >= 24 && (a1_us || a1_group) &&
       (memcmp(rx + 10, g_bssid, 6) == 0 || memcmp(rx + 16, g_bssid, 6) == 0)) {
-    if (rx[0] == 0xb0 && st == AUTH) { // auth resp
+    if (rx[0] == 0xb0 && st == AUTH && g_deaf_factory && g_mac_step == lm_join::MacStep::kFactory) {
+      // WIFI DEAF (fault injection): this answer "never arrived".
+    } else if (rx[0] == 0xb0 && st == AUTH) { // auth resp
       uint16_t status = rx[28] | (rx[29] << 8);
       g_authw.on_auth_response();
       g_improv_scan.on_ap_answered();  // it's on the air: no Improv not-found report
@@ -3541,7 +3623,11 @@ void netstack_loop() {
         mark_seen();
       }
       if (status == 0) {
-        int a = build_assoc(f); ns_mac_send(f, a, 0); st = ASSOC; t = millis();
+        int a = build_assoc(f);
+        mgmt_send_acked(f, (uint32_t)a, 3);
+        st = ASSOC;
+        t = millis();
+        g_assocw.start((uint32_t)t);
         Console().printf("[t=%lu] auth ok -> assoc\n", (unsigned long)millis());
       } else {
         static uint32_t arl = 0;
@@ -3763,7 +3849,11 @@ void netstack_loop() {
           // recovery path on demand to time the LED output across it):
           //   WIFI SCAN    run one background sweep now
           //   WIFI DHCP    drop the lease and re-DISCOVER (the DHCP retry path)
-          //   WIFI GIVEUP  re-join through the random-MAC fallback (stable-address loss)
+          //   WIFI GIVEUP  re-join on the next MAC of the ladder (alternate, then random)
+          //   WIFI DEAF    the next boot ignores auth answers on its factory MAC (an AP
+          //                holding a stale station): times the MAC ladder (fast_rejoin)
+          //   WIFI COLD    carry no sequence number into the next boot: with a chip reset,
+          //                the bench's stand-in for a power cut (HITL fast_rejoin)
           //   WIFI TXRATE <code>|auto  pin the data TX rate (wifi_phy_rate_t) / adapt (default)
           //   WIFI TXRC           print the rate controller's per-rate table
           //   WIFI TXTRIES <n>    data TX attempts per frame (1-15, default 7)
@@ -3811,13 +3901,22 @@ void netstack_loop() {
             g_scan_blind = (uint32_t)strtoul(arg + 9, nullptr, 10);
             Console().printf("[t=%lu] [wifi] console: the next %lu sweep(s) hear nothing\n",
                           (unsigned long)nowc, (unsigned long)g_scan_blind);
+          } else if (strcmp(arg, "DEAF") == 0) {
+            s_deaf_next_boot = kDeafMagic;
+            Console().printf("[t=%lu] [wifi] console: the next boot ignores auth answers to the "
+                             "factory MAC\n", (unsigned long)nowc);
+          } else if (strcmp(arg, "COLD") == 0) {
+            g_seq_cold = true;
+            s_seq_carry = 0;
+            Console().printf("[t=%lu] [wifi] console: no sequence carry into the next boot\n",
+                             (unsigned long)nowc);
           } else if (strcmp(arg, "GIVEUP") == 0) {
             st = AUTH;
             inited = false;
             t = 0;
             drop_link_for_new_network();
             g_force_giveup = true;
-            Console().printf("[t=%lu] [wifi] console: re-joining via the random-MAC fallback\n",
+            Console().printf("[t=%lu] [wifi] console: re-joining on the next MAC of the ladder\n",
                           (unsigned long)nowc);
           } else {
             netstack_console_hook(pbuf, plen);
@@ -3980,7 +4079,7 @@ void netstack_loop() {
         g_latch_known = true;
         mark_seen();
         mac_own_bssid();
-        if (moved) g_authw.reset();  // a new AP/channel: its own unanswered-auth clock
+        if (moved) join_target_changed();  // a new AP/channel: its own clock + goodbye
         Console().printf("[t=%lu] [wifi] background scan found \"%s\" bssid=%02x:%02x:%02x:%02x:%02x:%02x "
                       "ch=%u%s — joining\n", (unsigned long)now_ms, g_ssid, g_bssid[0], g_bssid[1],
                       g_bssid[2], g_bssid[3], g_bssid[4], g_bssid[5], g_chan,
@@ -4049,56 +4148,86 @@ void netstack_loop() {
                         !g_reject_report_ms;
   g_coex_wifi_idle = st == AUTH && !g_hop.active() && !may_auth;
   if (st == AUTH && may_auth && ns_pmk_ready() && !g_hop.active() && millis() - t > 200) {
-    static bool deauthed = false;  // once per boot, to this AP (see build_deauth)
     uint32_t now_ms = (uint32_t)millis();
-    bool stable = !lm_sta_mac::random_mac_is_build_default() && !g_mac_fallback;
-    bool resend = deauthed && g_authw.resend_due(now_ms);
-    if (stable && (!deauthed || resend)) {
-      // Goodbye for any association the AP still holds for our MAC (a reset never sends
-      // one): disassoc + deauth, each with a fresh sequence number (join_guard.h). On a
-      // re-send, first jump the sequence counter out of any "already seen" window.
-      if (resend) g_seq.jump();
-      int d = build_disassoc(f);
-      ns_mac_send(f, d, 0);
-      d = build_deauth(f);
-      ns_mac_send(f, d, 0);
-      if (!deauthed) {
-        Console().printf("[t=%lu] deauth sent to clear any stale association for our MAC\n",
-                      (unsigned long)now_ms);
+    // The MAC ladder (join_guard.h): factory, then the device's alternate, then random. A
+    // random MAC is new to every AP: nothing stale to say goodbye to or to fall back from.
+    const bool ladder = !lm_sta_mac::random_mac_is_build_default() &&
+                        g_mac_step != lm_join::MacStep::kRandom;
+    const bool resend = g_goodbye_sent && g_authw.resend_due(now_ms);
+    if (ladder && (!g_goodbye_sent || resend)) {
+      // Goodbye for any association the AP still holds for this MAC (a reset never sends
+      // one): disassoc + deauth. On a re-send, first jump the sequence counter (half the
+      // space, then quarters) past any number the AP considers already seen.
+      if (resend) ns_mac_set_tx_seq(lm_join::jumped((uint16_t)ns_mac_tx_seq(), g_seq_jumps++));
+      const unsigned seq = (unsigned)ns_mac_tx_seq();
+      const int acked = send_goodbye();
+      if (!g_goodbye_sent) {
+        Console().printf("[t=%lu] deauth sent to clear any stale association for our MAC "
+                         "(seq %u, %d/2 ACKed)\n", (unsigned long)now_ms, seq, acked);
       } else {
-        Console().printf("[t=%lu] [join] no auth response after %lu tries (%lu ms) — re-sending "
-                      "disassoc+deauth, seq -> %u\n", (unsigned long)now_ms,
-                      (unsigned long)g_authw.tries(), (unsigned long)g_authw.waited_ms(now_ms),
-                      (unsigned)((g_seq.peek() + 1024) & 0x0fff));
+        Console().printf("[t=%lu] [join] no auth response after %lu tries (%lu ms, %lu ACKed by "
+                         "the AP) — re-sending disassoc+deauth, seq -> %u (%d/2 ACKed)\n",
+                         (unsigned long)now_ms, (unsigned long)g_authw.tries(),
+                         (unsigned long)g_authw.waited_ms(now_ms), (unsigned long)g_authw.acked(),
+                         seq, acked);
       }
-      deauthed = true;
+      g_goodbye_sent = true;
     }
     // Only when a scan actually saw the AP: an absent AP (powered off, still booting) isn't
     // ignoring our MAC, so it must not cost the board its stable MAC/IP once it is back.
-    if (stable && g_scan_matched && (g_force_giveup || g_authw.give_up(now_ms, g_mac_fallback))) {
+    if (ladder && g_scan_matched && (g_force_giveup || g_authw.fall_back(now_ms))) {
       g_force_giveup = false;
-      // Last resort: this AP won't talk to the factory MAC (it is still holding a stale
-      // station for it). Join as a per-boot random MAC instead — a new lease/IP, but online.
-      uint8_t rnd[4];
-      esp_fill_random(rnd, 4);
-      lm_sta_mac::random_mac(rnd, OUR_MAC);
-      g_mac_fallback = true;
+      const uint32_t waited = g_authw.waited_ms(now_ms);
+      const uint32_t tries = g_authw.tries(), acked = g_authw.acked();
+      // This AP won't talk to this MAC (it is still holding a stale station for it): the
+      // next rung. The alternate MAC is stable, so the AP's DHCP gives it its own lease back.
+      g_mac_step = lm_join::next_step(g_mac_step);
+      if (g_mac_step == lm_join::MacStep::kAlternate) {
+        lm_join::alternate_mac(g_factory_mac, OUR_MAC);
+      } else {
+        uint8_t rnd[4];
+        esp_fill_random(rnd, 4);
+        lm_sta_mac::random_mac(rnd, OUR_MAC);
+      }
       mac_own_bssid();
-      g_authw.reset();
-      Console().printf("[t=%lu] [join] no auth response for %lu ms — falling back to random MAC "
-                    "%02x:%02x:%02x:%02x:%02x:%02x for this boot\n", (unsigned long)now_ms,
-                    (unsigned long)lm_join::kGiveUpMs, OUR_MAC[0], OUR_MAC[1], OUR_MAC[2],
-                    OUR_MAC[3], OUR_MAC[4], OUR_MAC[5]);
+      g_authw.new_mac();
+      g_goodbye_sent = false;  // the new MAC's own goodbye: a previous boot may have ended on it
+      g_seq_jumps = 0;
+      Console().printf("[t=%lu] [join] no auth response for %lu ms (%lu tries, %lu ACKed by the AP) "
+                       "— switching to %s MAC %02x:%02x:%02x:%02x:%02x:%02x for this boot\n",
+                       (unsigned long)now_ms, (unsigned long)waited, (unsigned long)tries,
+                       (unsigned long)acked, lm_join::step_name(g_mac_step), OUR_MAC[0],
+                       OUR_MAC[1], OUR_MAC[2], OUR_MAC[3], OUR_MAC[4], OUR_MAC[5]);
     }
-    g_authw.on_auth_sent(now_ms);
-    t = millis(); int a = build_auth(f); ns_mac_send(f, a, 0);
+    // ACK-expected, one attempt (re-sent every 200 ms anyway): the count says whether an
+    // unanswered auth reached the AP at all.
+    t = millis();
+    int a = build_auth(f);
+    const bool auth_acked = mgmt_send_acked(f, (uint32_t)a, 1);
+    g_authw.on_auth_sent(now_ms, auth_acked);
   }
 
-  // Join watchdog: auth is re-sent every 200ms above, but the Association Request and the
-  // 4-way go out ONCE. A single lost Association Request/Response (seen on the Mac Internet
-  // Sharing AP: "auth ok -> assoc" then silence) or a stalled 4-way used to park the join in
-  // ASSOC/FOURWAY forever. Re-drive it from AUTH (the PMK is cached, so it's quick).
-  if ((st == ASSOC && millis() - t > 1000) || (st == FOURWAY && millis() - t > 4000)) {
+  // Join watchdog: auth is re-sent every 200ms above. A lost Association Request/Response
+  // (seen on the Mac Internet Sharing AP: "auth ok -> assoc" then silence) or a stalled
+  // 4-way used to park the join in ASSOC/FOURWAY forever. The Association Request is
+  // re-sent each second, up to three (join_guard.h AssocWatch: restarting from auth after
+  // one second, with its disassoc + deauth, kept tearing down an association a slow AP was
+  // still building); then, as for a stalled 4-way, re-drive the join from AUTH (the PMK is
+  // cached, so it's quick).
+  bool assoc_stalled = false;
+  if (st == ASSOC) {
+    const lm_join::AssocWatch::Action aa = g_assocw.poll((uint32_t)millis());
+    assoc_stalled = aa == lm_join::AssocWatch::Action::kRestart;
+    if (aa == lm_join::AssocWatch::Action::kResend) {
+      int a = build_assoc(f);
+      const bool acked = mgmt_send_acked(f, (uint32_t)a, 3);
+      Console().printf("[t=%lu] [join] no association response in %lu ms — re-sending (%lu/%lu%s)\n",
+                       (unsigned long)millis(), (unsigned long)lm_join::kAssocResendMs,
+                       (unsigned long)g_assocw.tries(), (unsigned long)lm_join::kAssocTries,
+                       acked ? "" : ", not ACKed");
+    }
+  }
+  if (assoc_stalled || (st == FOURWAY && millis() - t > 4000)) {
     Console().printf("[t=%lu] join stalled in %s — re-joining from auth\n", (unsigned long)millis(),
                   st == ASSOC ? "assoc" : "4-way");
     if (st == FOURWAY) psk_reject_act(g_psk_watch.on_session_end(false, (uint32_t)millis()));
@@ -4158,7 +4287,7 @@ void netstack_loop() {
         // Tear down the association we hold (or are building): disassoc + deauth to the AP
         // we're latched to, so it drops us before the new auth (same AP or not).
         bool was_linked = st != AUTH;
-        if (g_ap_latched && was_linked) netstack_prepare_restart();
+        if (g_ap_latched && was_linked) leave_ap("(new credentials)");
         strncpy(g_ssid, s, sizeof g_ssid - 1);
         strncpy(g_pass, p, sizeof g_pass - 1);
         g_ssid[sizeof g_ssid - 1] = 0;
@@ -4185,7 +4314,7 @@ void netstack_loop() {
         g_force_sweep = true;
         g_improv_scan.on_fresh_join(now_ms);  // an SSID no sweep sees is reported (wifi_scan.h)
         g_psk_watch.on_fresh_join(now_ms);    // so is a password the AP rejects (psk_reject.h)
-        g_authw.reset();  // a fresh join gets a fresh unanswered-auth clock
+        join_target_changed();  // a fresh join: a fresh unanswered-auth clock + goodbye
         // Start deriving the PMK NOW (off the hot path), overlapped with auth/assoc, so it's
         // ready by the 4-way and we never freeze the loop (which would drop the BLE link
         // mid-join). Same creds as committed: the PMK (derived, or deriving) is already theirs.
