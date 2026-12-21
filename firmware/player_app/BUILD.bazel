@@ -1320,6 +1320,11 @@ _MESH_FFI_SYMS = [
     "ns_mesh_xfer",
     "ns_mesh_status_due",
     "ns_mesh_conns",
+    # Device-log reads through the gateway (docs/design/device-log.md L3).
+    "ns_mesh_take_devlog",
+    "ns_mesh_devlog_request",
+    "ns_mesh_devlog_answer",
+    "ns_mesh_note_arm",
     # Kiosk visitors play the group (D-720): the gateway relays the return to the show.
     "ns_mesh_visitor_return",
     # Membership and administration (mesh M7).

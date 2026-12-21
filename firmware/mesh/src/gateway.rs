@@ -68,6 +68,9 @@ pub mod arm {
     pub const SET_LOOP: u32 = 150;
     pub const DELETE_LOOP: u32 = 151;
     pub const LOOP_CONTROL: u32 = 153;
+    /// A device's retained log (docs/design/device-log.md): read-only, never relayed as a
+    /// control; a member answers it on the `DEVLOG` port ([`super::READ_ONLY`]).
+    pub const GET_DEVICE_LOG: u32 = crate::devlog::GET_DEVICE_LOG;
 }
 
 /// The arms a member dispatches from the mesh (module docs). Not `set_wall_clock`: wall time
@@ -90,6 +93,20 @@ pub const RELAYED: [u32; 15] = [
     arm::DELETE_LOOP,
     arm::LOOP_CONTROL,
 ];
+
+/// The read-only arms a member answers from the mesh, on the `DEVLOG` port only
+/// ([`crate::devlog`]): never on `CONTROL` or `VISITOR`, so no `mesh_send` carries them.
+pub const READ_ONLY: [u32; 1] = [arm::GET_DEVICE_LOG];
+
+/// The `DEVLOG` port's allow-list check (the member's, before its handler sees the request).
+pub fn read_arm(inner: &[u8]) -> Result<u32, Refuse> {
+    let (a, _) = client_arm(inner).ok_or(Refuse::Malformed)?;
+    if READ_ONLY.contains(&a) {
+        Ok(a)
+    } else {
+        Err(Refuse::NotAllowed(a))
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refuse {
@@ -729,6 +746,23 @@ mod tests {
         assert_eq!(relay_arm(&brightness()[..4]), Err(Refuse::Malformed));
         assert_eq!(relay_arm(&[]), Err(Refuse::Malformed));
         assert_eq!(Refuse::NotAllowed(27).code(), 27);
+    }
+
+    /// get_device_log (161: key 0x8a 0x0a) is read-only: the DEVLOG port's allow-list takes
+    /// it, the control and visitor lists never do (a mesh_send can't fan it out), and nothing
+    /// else passes the read-only list.
+    #[test]
+    fn device_log_is_read_only() {
+        let get = [0x8a, 0x0a, 2, 0x28, 2];
+        assert_eq!(read_arm(&get), Ok(arm::GET_DEVICE_LOG));
+        assert_eq!(relay_arm(&get), Err(Refuse::NotAllowed(arm::GET_DEVICE_LOG)));
+        assert_eq!(visitor_arm(&get), Err(Refuse::NotAllowed(arm::GET_DEVICE_LOG)));
+        assert_eq!(read_arm(&brightness()), Err(Refuse::NotAllowed(arm::SET_BRIGHTNESS)));
+        assert_eq!(read_arm(&[0xda, 0x01, 3, 0x0a, 1, b'x']), Err(Refuse::NotAllowed(27)));
+        assert_eq!(read_arm(&get[..3]), Err(Refuse::Malformed));
+        for a in RELAYED {
+            assert!(!READ_ONLY.contains(&a));
+        }
     }
 
     #[test]

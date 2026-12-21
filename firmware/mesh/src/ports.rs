@@ -61,6 +61,12 @@ pub enum Port {
     /// receiver checks it again against its OWN kiosk config (on, visitor mesh allowed) and
     /// the visitor arm list ([`crate::gateway::visitor_arm`]) before acting on it.
     Visitor = 26,
+    /// A device-log read (docs/design/device-log.md, [`crate::devlog`]): the gateway's
+    /// request to one member and that member's one-frame answer, unicast and never ACKed.
+    /// NOT admin-class (read-only; the gateway's own admission is the gate) and NOT in
+    /// [`Port::HIGH_PRIORITY`]: at or above `BULK` it is the lowest relay and outbox class,
+    /// so a control relayed or originated next to it always goes first.
+    DevLog = 27,
 }
 
 /// Ports reserved for Splanc (dropped until assigned; the assigned ones above match first).
@@ -79,6 +85,7 @@ impl Port {
             23 => Port::Bulk,
             25 => Port::Clock,
             26 => Port::Visitor,
+            27 => Port::DevLog,
             _ => return None,
         })
     }
@@ -503,7 +510,12 @@ mod tests {
         let c = ctx(5, &[]);
         assert_eq!(r.route(&c, &mut s, 1, 17, b"reply").unwrap(), Inbound { origin: 1, port: Port::Reply, body: b"reply", admin: false });
         assert!(r.route(&c, &mut s, 1, 22, b"fresh").is_ok());
-        assert_eq!(r.route(&c, &mut s, 1, 27, b"x"), Err(RouteReject::Reserved));
+        assert_eq!(r.route(&c, &mut s, 1, 28, b"x"), Err(RouteReject::Reserved));
+        // A device-log read (docs/design/device-log.md): a member's envelope, the lowest class.
+        assert_eq!(r.route(&c, &mut s, 1, 27, b"q").unwrap(), Inbound { origin: 1, port: Port::DevLog, body: b"q", admin: false });
+        assert!(!Port::DevLog.admin_class() && !Port::DevLog.guest_follows());
+        assert_eq!(Port::HIGH_PRIORITY & (1 << 27), 0);
+        assert!(Port::DevLog as u8 >= Port::Bulk as u8, "bulk relay/outbox class");
         assert_eq!(r.route(&c, &mut s, 1, 40, b"x"), Err(RouteReject::UnknownPort));
         // Kiosk visitor play (D-720): a member's envelope is enough (each receiver checks its
         // own kiosk); never for a guest.
