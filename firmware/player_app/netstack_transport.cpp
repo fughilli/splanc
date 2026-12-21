@@ -215,6 +215,11 @@ constexpr uintptr_t WIFI_MAC_INTR_MAP = 0x60010000;
 // known — these are just pre-scan placeholders (a Pi-OUI BSSID), overwritten before auth.
 uint8_t g_bssid[6] = {0xb8, 0x27, 0xeb, 0xbb, 0x8d, 0xf8};
 uint8_t g_chan = 6;
+// Mesh-only member (docs/design/mesh-discovery-invite.md §18): the mesh channel the radio
+// camps on, 0 when not camping. While set the board never scans for or joins an AP
+// (autonomous() is false) and g_chan is the mesh's. The mesh sets it (wifi_camp).
+uint8_t g_camp_ch = 0;
+void wifi_camp(uint8_t ch);
 uint8_t OUR_MAC[6];
 // Rejoin with a stable MAC after a reset (join_guard.h): the unanswered-auth and
 // association watches, the MAC ladder (factory -> alternate -> random) and the goodbye.
@@ -491,6 +496,7 @@ void mark_seen() {
 // Whether the board may scan / join on its own right now.
 bool autonomous(uint32_t now_ms) {
   if (!g_radio_up || g_silent) return false;
+  if (g_camp_ch) return false;  // a mesh-only member never joins an AP (§18)
 #if defined(LM_MESH_SPIKE)
   if (g_mspike_hold) return false;
 #endif
@@ -2782,6 +2788,31 @@ void netstack_mesh_leaving() {
 
 static void radio_bringup(bool at_boot);
 
+namespace {  // (declared with g_camp_ch)
+// Mesh-only member (§18): camp the radio on mesh channel `ch` (0: stop camping). Entering
+// says goodbye to the AP and drops the link (credentials kept, as offline mode does); a
+// channel change retunes at once. Leaving lets the join run again under the Wi-Fi policy.
+void wifi_camp(uint8_t ch) {
+  if (ch > 14) return;
+  if (ch && !g_camp_ch) {
+    const bool was_linked = g_ap_latched || g_leased;
+    if (was_linked) netstack_prepare_restart();
+    g_link_reset_pending = true;
+    bgscan_cancel();
+    Console().printf("[wifi] mesh-only: camping on ch %u%s (no AP; credentials kept)\n", ch,
+                     was_linked ? ", left the AP" : "");
+  } else if (!ch && g_camp_ch) {
+    g_scan_sched.kick((uint32_t)millis());
+    Console().printf("[wifi] mesh-only off: joining under the Wi-Fi policy\n");
+  }
+  if (ch && ch != g_chan) {
+    g_chan = ch;
+    esp_wifi_set_channel(g_chan, WIFI_SECOND_CHAN_NONE);
+  }
+  g_camp_ch = ch;
+}
+}  // namespace
+
 void netstack_setup() {
   // The device log's close store: what the last reset left (devlog_keep.h), this boot counted.
   if (const lm_devlog::CloseStore *c = closes())
@@ -3148,6 +3179,12 @@ static void drop_link_for_new_network() {
 // board brings its radio up and goes back to auto (the app persists the change); a
 // manual board opens a join window. Credentials themselves are never dropped by a mode.
 static void on_provisioned() {
+  // New credentials end mesh-only (§18): the user wants this lamp on that network.
+  if (g_camp_ch) {
+    if (g_mesh) ns_mesh_set(g_mesh, 30, 0);
+    g_camp_ch = 0;
+    Console().printf("[wifi] provisioned while mesh-only -> joining the network\n");
+  }
   if (g_policy.mode == lm_wifi_scan::kModeOffline) {
     g_policy.mode = lm_wifi_scan::kModeAuto;
     g_policy_changed = true;

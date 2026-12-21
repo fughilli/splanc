@@ -677,6 +677,10 @@ fn encode_state_page(m: &Mesh, conn: usize, now_us: i64, out: &mut [u8], topo: O
                 st.u(33, c.origin.into());
             }
             st.u(34, s.membership.discovering() as u64);
+            // Mesh-only (design §18): this fixture camps on the mesh channel, no AP.
+            if s.membership.state.is_some_and(|m| m.camp) {
+                st.u(37, 1);
+            }
             // Nearby (design §5.4), while the app watches, on the state page (not topology).
             if with_nearby && now_us < s.gw_nearby.watch_until_us {
                 for l in s.gw_nearby.iter(now_us).take(NEARBY_LISTED) {
