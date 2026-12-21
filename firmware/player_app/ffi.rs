@@ -3841,8 +3841,14 @@ pub const FEATURES: &[&str] = features!("mesh", "mesh_cue", "fx_hold", "mesh_sto
 /// Not "ota_pipeline" (several OTA chunks in flight): its front end is back on the
 /// players' 4 KB TCP receive window, where chunks in flight just queue.
 /// "ota_deflate": it inflates compressed chunks (ota_chunk.inflated_len; the ROM's tinfl).
+/// "tls_rx16k": it takes incoming TLS records up to 16 KB (desk D-889; a bigger record than
+/// 6 KB used to close the connection), so a client may let its socket coalesce queued
+/// messages, e.g. keep several OTA chunks in flight (web otaUpdate.ts). The TLS is its C6
+/// front end's (the P4 image carries that image), whose heap holds a 16 KB record's buffer.
+/// The C6 players take records up to 16 KB too, but only while their heap has a ~16.7 KB
+/// block, which today it doesn't (largest block ~14-15 KB, HITL loaded_tls): they don't say it.
 #[cfg(lm_ota_inapp)]
-pub const FEATURES: &[&str] = features!("ota_inapp", "fx_wide", "ota_deflate");
+pub const FEATURES: &[&str] = features!("ota_inapp", "fx_wide", "ota_deflate", "tls_rx16k");
 #[cfg(lm_ota_inapp)]
 const _: () = assert!(
     ledmapper_fx_vm::MAX_UNIFORM_SLOTS == 512 && ledmapper_fx_vm::MAX_STATE == 512 && FX_MAX_BYTES >= 16 * 1024,
