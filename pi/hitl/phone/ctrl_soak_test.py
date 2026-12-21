@@ -74,6 +74,41 @@ class PlanTest(unittest.TestCase):
             if i + 1 < len(x.events):
                 self.assertGreaterEqual(x.events[i + 1].t - x.events[i].t, plan.OTA_BUSY_S)
 
+    def test_new_kinds_are_opt_in_and_member_ota_targets_a_member(self):
+        default = plan.plan(5, LAMPS, ["p"], 8)
+        kinds = {e.kind for x in default for e in x.events}
+        self.assertFalse(kinds & {"share_effect", "ota_member"})
+        both = plan.plan(5, LAMPS, ["p"], 8, allowed=set(plan.EVENT_KINDS))
+        evs = [(x, e) for x in both for e in x.events]
+        self.assertTrue(any(e.kind == "share_effect" for _, e in evs))
+        om = [(x, e) for x, e in evs if e.kind == "ota_member"]
+        self.assertTrue(om)
+        for x, e in om:
+            self.assertIn(e.target, x.members)
+
+
+class MemberOtaTest(unittest.TestCase):
+    def test_request_line_round_trip(self):
+        import ctrl_soak_member_ota as mo
+
+        ln = "[ctrl-soak] 13:01:02 " + mo.request_line(3, 1, "b", "192.168.2.14")
+        self.assertEqual(
+            mo.parse_request(ln), {"n": 3, "scenario": 1, "target": "b", "ip": "192.168.2.14"}
+        )
+        self.assertIsNone(mo.parse_request("[ctrl-soak] event slider_flick"))
+
+
+class BigEffectTest(unittest.TestCase):
+    def test_source_is_deterministic_and_varies(self):
+        from ctrl_soak_journeys import big_effect_source
+
+        self.assertEqual(big_effect_source(1), big_effect_source(1))
+        self.assertNotEqual(big_effect_source(1), big_effect_source(2))
+        # 7 bands: ~5.5 KB of source -> ~3.8 KB of bytecode, 23: ~10.5 KB (the app's
+        # compiler; a C6 holds 4 KiB).
+        self.assertGreater(len(big_effect_source(0)), 5000)
+        self.assertGreater(len(big_effect_source(0, bands=23)), 16000)
+
 
 def inc(kind="drop", gw="a", serial=None, app=None, logcat=None, cause_event=""):
     return {
@@ -155,6 +190,61 @@ class TaxonomyTest(unittest.TestCase):
         self.assertEqual(s["rows"][0]["cause"], "gateway_crash")
         self.assertEqual(s["failures"], 2)
         self.assertIn("| 1 | no_recovery | gateway_crash | watchdog |", tax.render(s))
+
+
+class _FakeDut:
+    def __init__(self, echo: list[str]) -> None:
+        self.sent: list[str] = []
+        self.echo = echo
+
+    def mark(self) -> int:
+        return 0
+
+    def send(self, text: str, secret: bool = False) -> None:
+        self.sent.append(text)
+
+    def since(self, _mark: int):
+        return [(0.0, s) for s in self.echo]
+
+    def wait(self, pattern: str, timeout: float, since=None):
+        import re
+
+        return next((s for s in self.echo if re.search(pattern, s)), None)
+
+
+class _FakeCtx:
+    def __init__(self, dut) -> None:
+        self.duts = {"b": dut}
+        self.ips = {"b": "192.168.2.20"}
+        self.off_ap: set[str] = set()
+        self.ssid, self.psk = "bench", "pw"
+        self.events: list[tuple] = []
+
+    def ev(self, name: str, **kw) -> None:
+        self.events.append((name, kw))
+
+
+class OffApTest(unittest.TestCase):
+    def test_leave_then_rejoin(self):
+        import ctrl_soak_runner as runner
+
+        d = _FakeDut(
+            [
+                "[t=1] [wire] PROV received (ssid=ctrlsoak-no-ap) -> associating",
+                "[t=9] DHCP LEASE ACQUIRED: IP 192.168.2.21",
+            ]
+        )
+        ctx = _FakeCtx(d)
+        r = runner.member_leave_ap(ctx, "b")
+        self.assertTrue(r["prov_taken"])
+        self.assertEqual(
+            d.sent[:2], [f"PROV {runner.NOAP_SSID} {runner.NOAP_PSK}", "WIFI MODE manual"]
+        )
+        self.assertIn("b", ctx.off_ap)
+        self.assertTrue(runner.member_rejoin_ap(ctx, "b", timeout=1.0))
+        self.assertEqual(d.sent[2:], ["WIFI MODE auto", "PROV bench pw"])
+        self.assertEqual(ctx.ips["b"], "192.168.2.21")
+        self.assertNotIn("b", ctx.off_ap)
 
 
 if __name__ == "__main__":

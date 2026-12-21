@@ -162,6 +162,8 @@ SEVERITY = {  # how bad one occurrence is (owner: the control link must never dr
     "stall": 2,
     "journey_failed": 2,
     "ota_failed": 4,  # an update from the app that failed or never finished
+    "share_failed": 4,  # a written effect the app could not push to the mesh
+    "ota_member_failed": 3,  # a member update pushed while the phone drove the gateway
     "setup_failed": 1,
     "wrong_device": 3,
 }
@@ -211,9 +213,13 @@ def summarize(results: list[dict], dirs: list[str] | None = None) -> dict:
     scen_n = 0
     hammer_s = 0.0
     lat: list[float] = []
+    harness_errors: list[str] = []
     for ri, res in enumerate(results):
         for sc in res.get("scenarios", []):
             scen_n += 1
+            if sc.get("harness_error"):
+                # The scenario's own results are lost: never a pass.
+                harness_errors.append(f"#{sc.get('index')}: {sc['harness_error']}")
             hammer_s += sc.get("hammered_s", 0.0)
             lat.extend(sc.get("rtt_ms", []))
             for inc in sc.get("incidents", []):
@@ -260,8 +266,9 @@ def summarize(results: list[dict], dirs: list[str] | None = None) -> dict:
     lat.sort()
     # An expected disconnect that came back by itself in time is not a failure; every
     # other incident is (a no_recovery is one even when its cause was the harness's).
-    failures = sum(1 for x in incidents if x["kind"] != "expected")
+    failures = sum(1 for x in incidents if x["kind"] != "expected") + len(harness_errors)
     return {
+        "harness_errors": harness_errors,
         "scenarios": scen_n,
         "hammered_s": round(hammer_s),
         "incidents": len(incidents),
@@ -279,7 +286,13 @@ def summarize(results: list[dict], dirs: list[str] | None = None) -> dict:
 def render(s: dict) -> str:
     out = [
         f"Scenarios: {s['scenarios']}, hammered {s['hammered_s']} s, incidents {s['incidents']}, "
-        f"failures {s['failures']}.",
+        f"failures {s['failures']}"
+        + (
+            f" (harness errors: {'; '.join(s['harness_errors'])})"
+            if s.get("harness_errors")
+            else ""
+        )
+        + ".",
         f"Control RTT (slider frame sent -> next frame back from the gateway), ms: "
         f"n={s['rtt_ms']['n']} p50={s['rtt_ms']['p50']} p95={s['rtt_ms']['p95']} max={s['rtt_ms']['max']}",
         "",
