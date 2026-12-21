@@ -340,6 +340,17 @@ static bool command(const cfg_t *c) {
         send_wait(BCAST, &m, sizeof m);
         ok = wait_msg(T_ACK, m.id, NULL, 50);
     }
+    if (!ok && (g_cfg.ch != HOME_CH || g_cfg.rate != 0)) {
+        // B is unreachable on the current config (e.g. a rate it cannot decode): B falls back
+        // home after 6 s of silence, so rendezvous there at the base rate and retry for 10 s.
+        cfg_t home = {HOME_CH, 0, HOME_POWER_Q, 0, 0, 0};
+        apply_cfg(&home);
+        printf("A: cmd id=%u unanswered, rendezvous on home ch %u\n", m.id, HOME_CH);
+        for (int i = 0; i < 200 && !ok; i++) {
+            send_wait(BCAST, &m, sizeof m);
+            ok = wait_msg(T_ACK, m.id, NULL, 50);
+        }
+    }
     if (!ok) {
         printf("RES cmd_fail id=%u ch=%u\n", m.id, c->ch);
         return false;
