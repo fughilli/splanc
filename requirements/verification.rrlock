@@ -657,6 +657,17 @@ cases:
     "deviceIdentity::re-provisioning the same board onto a new IP refreshes its one record to that address": PR-35
     "deviceIdentity::the device list tells same-named devices apart by MAC suffix, never by name": PR-35
     "deviceIdentity::the liveness probe folds a device's changed name and firmware into its record": PR-35
+  //web:deviceRedial_test:
+    "deviceRedial::a different lamp answering at the probed address (MAC mismatch) is not adopted": PR-35
+    "deviceRedial::a lamp saved at .18 that now answers only at .12 is found, reconnected, and its record follows it (F3)": PR-35
+    "deviceRedial::an ordinary reboot at the same address reconnects there, without moving the record": PR-35
+    "deviceRedial::candidates: the saved address, then discovery by MAC, then the mDNS name; never another lamp's report": PR-35
+    "deviceRedial::findDevice dials one candidate at a time and stops at the first match": PR-35
+    "deviceRedial::in a browser with nothing to tell it the new address, the trust prompt points at the lamp's own name, and trusting it there reconnects": PR-35
+    "deviceRedial::pinning follows the device: a lamp answering with its MAC but another certificate is not adopted": PR-35
+    "deviceRedial::the bench's case: the old address refuses fast until \"trust needed\", and the lamp is found at .12 from there": PR-35
+    "deviceRedial::the search never opens two sockets at once, nor two to one host": PR-35
+    "deviceRedial::trust follows the device: the moved record keeps its settings, Events and Wi-Fi trust": PR-35
   //web:deviceRename_test:
     "deviceRename::Escape or dismissing the rename sheet cancels without sending a rename": PR-13
     "deviceRename::a blank name is refused and never sent to the device": PR-13
@@ -857,6 +868,11 @@ cases:
     "intrinsics::rejects garbage": PR-11
     "intrinsics::round-trips arbitrary (asymmetric) intrinsics": PR-11
     "intrinsics::symmetric frustum: principal point at image center": PR-11
+  //web:keepChosenLamp_test:
+    "keepChosenLamp::a chosen lamp that doesn't answer at startup stays chosen and is shown not answering; another lamp is never connected [F5]": PR-35
+    "keepChosenLamp::a lamp chosen right before Chrome is killed is the one the app reconnects to [F5]": PR-35
+    "keepChosenLamp::on restart, another lamp answering at the chosen lamp's address is not adopted [F5]": PR-35
+    "keepChosenLamp::the selection follows the lamp when its record id changes (a MAC merge) [F5]": PR-35
   //web:largeInstallation_test:
     "largeInstallation::a chunk_ack for the wrong window aborts the upload instead of streaming on": PR-12
     "largeInstallation::a design-scale map uploads as bounded MAP windows that reassemble to the exact submit_map frame": PR-12
@@ -1020,6 +1036,13 @@ cases:
     "proto::set_brightness round-trips + welcome carries the brightness echo": PR-34
     "proto::set_crossfade round-trips + welcome carries the crossfade echo (FUG-110)": PR-34
     "proto::set_fps / fps_state round-trip (FUG-82 autoscaler arms)": PR-34
+  //web:replyWatchdog_test:
+    "replyWatchdog::a dead socket under long work is still recycled once its allowance passes": PR-13
+    "replyWatchdog::a hidden page never triggers it (the foreground check covers the resume)": PR-13
+    "replyWatchdog::a lamp that drops control_acks but still sends something is not recycled": PR-13
+    "replyWatchdog::a slow lamp that answers pings but takes 8 s for a submit_effect is not recycled": PR-13
+    "replyWatchdog::a socket that takes frames but never answers is recycled within the bound, with the reason": PR-13
+    "replyWatchdog::long work suspends the watchdog: a lamp silent for an 8 s effect load (pings too) is kept": PR-13
   //web:screenSpace_test:
     "screenSpace::Map Detail expands controls between the preview and the tool row": PR-4
     "screenSpace::Map Detail overlays its 3D-view toggles on the viewport instead of adding a control row": PR-4
