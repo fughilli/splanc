@@ -8,6 +8,8 @@ produce against the two wss slots, then checks a fresh client still gets in quic
   big      one TLS record bigger than the device's 6 KB mbedTLS input buffer (what a
            pipelined OTA's four chunks coalesce into when the sender's socket backs up);
   burst    four ~4.2 KB ota_chunk-sized frames written in one go (one TLS write);
+  rx16k    one TLS record of exactly 16 KB, all WebSocket pings (desk D-889: the front end
+           takes records up to 16 KB): every ping must be ponged on the same session;
   abandon  a TLS handshake, then the client goes away without a word;
   hold     two sessions held while a third client dials (the takeover / refusal path);
   close    many connect + one RPC + close cycles.
@@ -33,6 +35,7 @@ import threading
 import time
 
 import hitl_ws
+from big_record_core import PING_RECORD_PINGS
 from hitl_client import Reservation, ReserveError
 from hitl_frontend_relay import _bundle, flash
 from provision import HarnessError, dut_target, provision_dut
@@ -120,6 +123,29 @@ async def burst(url: str, n: int, size: int) -> str:
             return f"{got}/{n} replies, then silence"
     finally:
         await sock.close()
+
+
+def rx16k(host: str, port: int) -> str:
+    """One TLS record of exactly 16384 B made of WebSocket pings (big_record_core.
+    ping_record), written with one SSL_write (raw_wss). Before D-889 the device closed
+    the session on any record over 6 KB; now every ping must be ponged."""
+    from big_record_core import ping_record
+    from raw_wss import RawWss
+
+    ws = RawWss(host, port, timeout=10.0)
+    try:
+        rec, pings = ping_record()
+        ws.send_record(rec)
+        got = 0
+        try:
+            while got < pings:
+                if ws.message().get("type") == "_pong":
+                    got += 1
+        except (ConnectionError, OSError) as e:
+            return f"{got}/{pings} pongs to a {len(rec)} B record, then {type(e).__name__}: {e}"
+        return f"{got}/{pings} pongs to a {len(rec)} B record"
+    finally:
+        ws.close()
 
 
 def _ws_frame(payload: bytes) -> bytes:
@@ -280,10 +306,10 @@ def link_phases(res: Reservation, host: str, ble_mac: str, seconds: float) -> di
     return out
 
 
-SCENARIOS = ["close", "big", "burst", "abandon", "preconnect", "hold"]
+SCENARIOS = ["close", "big", "burst", "rx16k", "abandon", "preconnect", "hold"]
 
 
-def run_scenarios(url: str, host: str, port: int, args) -> dict:
+def run_scenarios(url: str, host: str, port: int, args, rx16k_fail: list[str]) -> dict:
     out: dict = {}
     for rnd in range(args.rounds):
         for name in args.scenarios.split(","):
@@ -293,6 +319,10 @@ def run_scenarios(url: str, host: str, port: int, args) -> dict:
                     what = asyncio.run(big_record(url, args.big_bytes))
                 elif name == "burst":
                     what = asyncio.run(burst(url, 4, 4096))
+                elif name == "rx16k":
+                    what = rx16k(host, port)
+                    if not what.startswith(f"{PING_RECORD_PINGS}/{PING_RECORD_PINGS} "):
+                        rx16k_fail.append(f"r{rnd}: {what}")
                 elif name == "abandon":
                     what = abandon(host, port, 4)
                 elif name == "preconnect":
@@ -317,6 +347,7 @@ def run(args) -> int:
     result: dict = {}
     link: dict = {}
     errs: list[str] = []
+    rx16k_fail: list[str] = []
     try:
         bundle = _bundle(args)
         res.acquire()
@@ -333,7 +364,7 @@ def run(args) -> int:
             first = asyncio.run(recover(url, hitl_ws.CONNECT_SETTLE))
             print(f"[ws] first answer after {first} s", flush=True)
             if args.rounds > 0:
-                result = run_scenarios(url, "localhost", local_port, args)
+                result = run_scenarios(url, "localhost", local_port, args, rx16k_fail)
         if args.link_seconds > 0:
             link = link_phases(res, host, ble_mac, args.link_seconds)
         time.sleep(args.tail_seconds)
@@ -342,6 +373,7 @@ def run(args) -> int:
         errs.append(str(e))
     finally:
         res.release()
+    errs += [f"16 KB TLS record not taken: {w}" for w in rx16k_fail]
     for k, v in result.items():
         if v["recover_s"] is None:
             errs.append(f"{k}: no fresh client within {args.recover:g} s after: {v['what']}")

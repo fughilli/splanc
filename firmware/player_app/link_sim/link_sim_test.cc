@@ -7,7 +7,9 @@
 // fragment in front of it.
 #include <string.h>
 
+#include <algorithm>
 #include <random>
+#include <string>
 #include <vector>
 
 #include "frontend_link.h"
@@ -114,7 +116,7 @@ RR_CASE(full_send_queue_and_stalled_p4_never_splice) {
 }
 
 // A P4 that stays away past the forward's deadline: the message is refused whole (-2, the
-// relay drops the session and the client retries), and nothing of it reaches the P4.
+// relay answers it error{busy} and the client retries), and nothing of it reaches the P4.
 RR_CASE(stall_past_deadline_sends_nothing) {
   RR_CHECK(linksim::boot());
   linksim::p4_stall_ms(2000);
@@ -247,6 +249,155 @@ RR_CASE(late_reply_of_a_closed_session_is_dropped) {
   RR_CHECK(linksim::ws_sends().empty());
 }
 
+// -- C10 (ctrldrop): a forward that fails answers that request, never drops the session ----
+
+// relay_main.cpp's answer to a failed forward, with error{code, message} encoded as
+// "E:<code>" (the chip's encoder is ota_encode_error).
+std::string relay_answer(int fwd) {
+  uint8_t out[64];
+  const int n = frontend_unsent_reply(
+      fwd,
+      [](const char *code, const char *, uint8_t *o, size_t cap) {
+        return snprintf(reinterpret_cast<char *>(o), cap, "E:%s", code);
+      },
+      out, sizeof out);
+  RR_CHECK(n >= 0);  // never -1: the relay closes nothing
+  return std::string(reinterpret_cast<const char *>(out), n > 0 ? (size_t)n : 0);
+}
+
+// A slow P4 with the link's send queue full (slider traffic, OSC, its log): a control finds no
+// room within its 1 s. Nothing of it was sent, so nothing is owed, and the client gets
+// error{busy} for that one request. The relay used to turn it into "drop the session" (-1):
+// the phone lost its control link because the P4 was slow for a second.
+RR_CASE(full_link_queue_answers_busy_and_keeps_the_session) {
+  RR_CHECK(linksim::boot());
+  linksim::clear_ws_sends();
+  linksim::p4_busy_ms(1500);  // the P4 reads nothing, but still talks: it counts as up
+  osc(4);
+  RR_CHECK(linksim::c6_slots_busy() == 4);
+  const int n = forward(1, message(40, 30), 1000);
+  RR_CHECK(n == kFwdUnsent);
+  RR_CHECK(relay_answer(n) == "E:busy");
+  RR_CHECK(linksim::c6_stats().find("owed=0") != std::string::npos);  // nothing sent, nothing owed
+  linksim::run_ms(800);  // the P4 is back
+  const Bytes next = message(50, 31);
+  RR_CHECK(forward(1, next, 1000) > 0);  // its own answer
+  RR_CHECK(linksim::delivered().size() == 1);
+  RR_CHECK(linksim::delivered()[0].bytes == next);
+  RR_CHECK(linksim::ws_sends().empty());
+}
+
+// A message of more fragments than the send queue holds (> 4 x 4080 B) whose tail misses its
+// deadline: the P4 holds its first fragments. The front end tells it to drop them (a fragment
+// of another session tears a message, link_transport.cpp) before anything else goes, so the
+// session's next message is not decoded behind them; the client gets error{busy}.
+RR_CASE(mid_message_send_failure_answers_busy_and_drops_the_partial) {
+  RR_CHECK(linksim::boot());
+  linksim::clear_ws_sends();
+  linksim::p4_busy_ms(1500);
+  const Bytes big = message(4 * 4080 + 100, 32);  // five fragments: four go, the fifth can't
+  const int n = forward(1, big, 300);
+  RR_CHECK(n == kFwdUnsent);
+  RR_CHECK(relay_answer(n) == "E:busy");
+  linksim::run_ms(1500);  // the P4 reads the four fragments, then the abort
+  const Bytes next = message(60, 33);
+  RR_CHECK(forward(1, next, 1000) > 0);  // its own answer (forward() checks)
+  RR_CHECK(linksim::delivered().size() == 1);
+  RR_CHECK(linksim::delivered()[0].bytes == next);
+  RR_CHECK(linksim::p4_stats().find("torn=1") != std::string::npos);
+  RR_CHECK(forward(1, message(70, 34), 1000) > 0);  // and stays in step
+  RR_CHECK(linksim::delivered().size() == 2);
+  RR_CHECK(linksim::ws_sends().empty());
+}
+
+// The same failure with the P4 back before the next message is forwarded from ANOTHER
+// session, then this one: each gets its own answer.
+RR_CASE(partial_abort_then_other_sessions) {
+  RR_CHECK(linksim::boot());
+  linksim::p4_busy_ms(1500);
+  RR_CHECK(forward(2, message(4 * 4080 + 200, 35), 300) == kFwdUnsent);
+  linksim::p4_busy_ms(0);
+  const Bytes a = message(45, 36), b = message(55, 37);
+  RR_CHECK(forward(1, a, 2000) > 0);
+  RR_CHECK(forward(2, b, 1000) > 0);
+  RR_CHECK(linksim::delivered().size() == 2);
+  RR_CHECK(linksim::delivered()[0].bytes == a);
+  RR_CHECK(linksim::delivered()[1].bytes == b);
+}
+
+// The P4 refuses a message in place of a reply (LK_OP_RESET of its session: another session's
+// upload holds the player, a window out of order, too big). Only that request failed: the P4
+// keeps the session (its kiosk unlock, its pushes), so the client gets error{refused} and keeps
+// its socket. Dropping it would only make the client reconnect and resend.
+RR_CASE(p4_refusal_is_an_error_reply_not_a_drop) {
+  RR_CHECK(linksim::boot());
+  linksim::clear_ws_sends();
+  linksim::p4_refuse_len(77);
+  const int n = forward(1, message(77, 38), 1000);
+  RR_CHECK(n == kFwdRefused);
+  RR_CHECK(relay_answer(n) == "E:refused");
+  RR_CHECK(linksim::c6_stats().find("owed=0") != std::string::npos);
+  const Bytes next = message(40, 39);
+  RR_CHECK(forward(1, next, 1000) > 0);
+  RR_CHECK(linksim::delivered().size() == 2);
+  RR_CHECK(linksim::delivered()[1].bytes == next);
+  RR_CHECK(linksim::ws_sends().empty());
+}
+
+// A session reset still owed (its client left; the queue was full) holds that session's next
+// message back until it goes. A full queue past the deadline: error{busy}, nothing sent; once
+// the P4 reads again the reset goes first and the new client's message gets its own answer.
+RR_CASE(unflushable_reset_answers_busy) {
+  RR_CHECK(linksim::boot());
+  linksim::p4_busy_ms(1500);
+  osc(4);
+  frontend_link_session_closed(1);  // its LK_OP_RESET can't go out yet
+  const int n = forward(1, message(40, 40), 500);
+  RR_CHECK(n == kFwdUnsent);
+  RR_CHECK(relay_answer(n) == "E:busy");
+  RR_CHECK(linksim::delivered().empty());
+  linksim::run_ms(1200);
+  const Bytes next = message(41, 41);
+  RR_CHECK(forward(1, next, 1000) > 0);
+  RR_CHECK(linksim::delivered().size() == 1);
+  RR_CHECK(linksim::delivered()[0].bytes == next);
+}
+
+// Measurement (printed, ctrldrop C10): how long the relay's loopTask blocks in frontend_forward
+// per slider move at 30 Hz on the gateway's own P4, for a P4 that takes `ms` per message, and for
+// one stalled past the 1 s wait. The bus itself is instant here: these are the P4's share.
+RR_CASE(measure_slider_move_block_at_30hz) {
+  RR_CHECK(linksim::boot());
+  struct Run {
+    const char *what;
+    int dispatch_ms, busy_ms;
+  } runs[] = {{"P4 instant", 0, 0}, {"P4 5 ms/msg", 5, 0}, {"P4 30 ms/msg", 30, 0},
+              {"P4 60 ms/msg", 60, 0}, {"P4 busy 400 ms once", 0, 400}, {"P4 busy 3 s", 0, 3000}};
+  for (const Run &r : runs) {
+    linksim::p4_dispatch_ms(r.dispatch_ms);
+    if (r.busy_ms) linksim::p4_busy_ms(r.busy_ms);
+    std::vector<int64_t> block;
+    int64_t busy_total = 0;
+    const int64_t t_start = linksim::now_us();
+    for (int i = 0; i < 90; i++) {  // 3 s of moves
+      const int64_t t0 = linksim::now_us();
+      forward(1, message(48, (uint8_t)i), 1000);
+      const int64_t dt = linksim::now_us() - t0;
+      block.push_back(dt);
+      busy_total += dt;
+      const int64_t gap = 33333 - dt;
+      if (gap > 1000) linksim::run_ms((int)(gap / 1000));
+    }
+    std::sort(block.begin(), block.end());
+    const int64_t span = linksim::now_us() - t_start;
+    printf("C10 measure: %-20s per move p50 %5.1f ms p90 %6.1f ms max %6.1f ms; loopTask in forward %3d%% of %.1f s\n",
+           r.what, block[45] / 1000.0, block[81] / 1000.0, block.back() / 1000.0, (int)(100 * busy_total / span),
+           span / 1e6);
+    linksim::p4_dispatch_ms(0);
+    linksim::run_ms(1500);  // late answers in, the next run starts clean
+  }
+}
+
 // firmware-v1.19.0's field rollback: the C6 stays on another front end (the reflash fails).
 // The link still comes up to it (the 5 s retry), it speaks the link protocol, so a fresh
 // P4 image counts it as healthy and reports the C6 as stale, instead of rolling back.
@@ -268,6 +419,102 @@ RR_CASE(zz_stale_front_end_still_carries_the_link) {
   // Messages still cross.
   const Bytes m = message(300, 9);
   RR_CHECK(forward(1, m, 2000) > 0);
+}
+
+// An older front end (no LK_FE_DFU) on our layout, from before the flasher's command (rig-5
+// boards A and B on their bench images): the P4 gets the flasher with the SDIO D2 strap,
+// installs the front end it carries, and from then on knows the C6 as ours.
+RR_CASE(older_front_end_on_our_layout_is_updated_through_the_strap) {
+  linksim::set_c6_runs_other_image(true);
+  linksim::set_c6_board({.flasher_layout = true, .strap_hook = true});
+  RR_CHECK(linksim::boot());
+  RR_CHECK(linksim::c6_runs_carried_image());
+  RR_CHECK(linksim::c6_updates().flasher_installs == 1);
+  RR_CHECK(linksim::c6_updates().rom_tries == 0);  // the flasher was enough: no IO9 strap
+  RR_CHECK(link_c6_current());
+  RR_CHECK(linksim::p4_stats().find("c6=current") != std::string::npos);
+}
+
+// The field case: a bodged board on 1.18/1.19's layout (huge_app, no flasher). The P4 finds
+// no flasher, reaches the ROM through the IO9 wire, writes the front end it carries into
+// app0, and remembers the wire for the next releases.
+RR_CASE(older_front_end_on_a_bodged_huge_app_board_is_updated_through_the_rom) {
+  linksim::set_c6_runs_other_image(true);
+  linksim::set_c6_board({.io9_wire = true, .huge_app = true});
+  RR_CHECK(linksim::boot());
+  RR_CHECK(linksim::c6_runs_carried_image());
+  RR_CHECK(linksim::c6_updates().rom_writes == 1);
+  RR_CHECK(linksim::c6_updates().flasher_installs == 0);
+  uint32_t v = 0;
+  RR_CHECK(linksim::nvs_has("bodged", &v) && v == 1);
+  RR_CHECK(!linksim::nvs_has("ours"));  // no flasher on huge_app: the strap never applies
+  RR_CHECK(link_c6_current());
+}
+
+// A known bodged board (its NVS says so) goes straight to the ROM at every release, as
+// 1.18/1.19 did: no strap first, and no once-per-image limit.
+RR_CASE(a_known_bodged_board_goes_straight_to_the_rom) {
+  linksim::set_c6_runs_other_image(true);
+  linksim::set_c6_board({.io9_wire = true, .huge_app = true});
+  linksim::nvs_put("bodged", 1);
+  RR_CHECK(linksim::boot());
+  RR_CHECK(linksim::c6_updates().straps == 0);
+  RR_CHECK(linksim::c6_updates().rom_writes == 1);
+  RR_CHECK(link_c6_current());
+}
+
+// Power-loss: the cut comes in the middle of the ROM write. The wire was remembered before
+// the write began, the C6 answers nothing, and the P4's retry writes it again through the
+// ROM (not the flasher it doesn't have) until the front end is back.
+RR_CASE(a_rom_write_cut_by_a_power_loss_is_written_again) {
+  linksim::set_c6_runs_other_image(true);
+  linksim::set_c6_board({.io9_wire = true, .huge_app = true});
+  linksim::cut_power_in_next_rom_write();
+  RR_CHECK(!linksim::boot());  // nothing answers after the cut
+  uint32_t v = 0;
+  RR_CHECK(linksim::nvs_has("bodged", &v) && v == 1);
+  RR_CHECK(!linksim::c6_runs_carried_image());
+  linksim::run_ms(120 * 1000);  // the retry's backoff: every sixth miss goes to the ROM
+  RR_CHECK(linksim::c6_runs_carried_image());
+  RR_CHECK(linksim::c6_updates().rom_writes == 1);
+  RR_CHECK(frontend_p4_up());
+  RR_CHECK(link_c6_current());
+}
+
+// No way in (no flasher, no wire): the P4 tries once per image pair, marks it tried, and
+// runs with the front end it has, reported stale (the app says the front end is outdated).
+RR_CASE(older_front_end_with_no_way_in_is_tried_once_and_used_as_is) {
+  linksim::set_c6_runs_other_image(true);
+  RR_CHECK(linksim::boot());
+  RR_CHECK(!linksim::c6_runs_carried_image());
+  RR_CHECK(linksim::c6_updates().straps == 1);
+  RR_CHECK(linksim::c6_updates().rom_tries == 1);
+  RR_CHECK(linksim::nvs_has("older"));
+  RR_CHECK(!linksim::nvs_has("bodged"));
+  RR_CHECK(linksim::p4_stats().find("c6=stale") != std::string::npos);
+}
+
+// ...and at the next boot with the same pair it doesn't strap or reset the C6 again.
+RR_CASE(older_front_end_already_tried_is_left_alone) {
+  linksim::set_c6_runs_other_image(true);
+  // a5a5 (the other image) / 5a5a (the carried one): older_key in link_transport.cpp.
+  linksim::nvs_put("older", 0xa5a55a5au);
+  RR_CHECK(linksim::boot());
+  RR_CHECK(linksim::c6_updates().straps == 0);
+  RR_CHECK(linksim::c6_updates().rom_tries == 0);
+  RR_CHECK(linksim::p4_stats().find("c6=stale") != std::string::npos);
+}
+
+// A bodged board that c6migrate already moved onto our layout: the ROM refuses to write
+// (not huge_app) and the P4 falls back to the flasher.
+RR_CASE(a_bodged_board_on_our_layout_uses_its_flasher) {
+  linksim::set_c6_runs_other_image(true);
+  linksim::set_c6_board({.flasher_layout = true, .strap_hook = true, .io9_wire = true});
+  linksim::nvs_put("bodged", 1);
+  RR_CHECK(linksim::boot());
+  RR_CHECK(linksim::c6_updates().rom_writes == 0);
+  RR_CHECK(linksim::c6_updates().flasher_installs == 1);
+  RR_CHECK(link_c6_current());
 }
 
 int main(int argc, char **argv) { return rr::RunCases(argc, argv, "link_sim"); }

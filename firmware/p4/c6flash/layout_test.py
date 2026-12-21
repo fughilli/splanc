@@ -81,6 +81,21 @@ class LayoutTest(unittest.TestCase):
         for name in ("nvs", "otadata", "spiffs", "coredump"):
             self.assertEqual(ours[name], huge[name], name)
 
+    def test_huge_app_check_matches_the_table_bodged_boards_run(self):
+        # c6_flash_huge_app writes the front end into a bodged board's app0 only when the
+        # C6's table entries hash to kHugeAppEntriesMd5: the table firmware-v1.18/1.19 wrote.
+        with open(rf("HUGE_APP_BIN"), "rb") as f:
+            blob = f.read()
+        huge = table_entries(blob)
+        self.assertEqual(len(huge), 5)
+        self.assertEqual(huge["app0"][:3], (0, 0x10, 0x10000))
+        self.assertGreaterEqual(huge["app0"][3], 0x2A0000)  # our front end's slot fits in it
+        with open(rf("FLASHER_CPP")) as f:
+            src = f.read()
+        body = src.split("kHugeAppEntriesMd5[16] = {", 1)[1].split("}", 1)[0]
+        want = bytes(int(x, 16) for x in body.replace("\n", " ").split(",") if x.strip())
+        self.assertEqual(hashlib.md5(blob[:160]).digest(), want)
+
     def test_flasher_is_the_factory_app(self):
         _, typ, sub, _, _, _ = self.parts["flasher"]
         self.assertEqual((typ, sub), ("app", "factory"))

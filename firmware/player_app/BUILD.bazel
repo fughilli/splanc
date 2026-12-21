@@ -1044,6 +1044,18 @@ cc_test(
     deps = [":heap_census_core"],
 )
 
+# Where an mbedtls allocation goes (tls_region.cpp): record slots, the small region, or
+# a heap borrow for an incoming record over ~6.5 KB (desk D-889), host-tested.
+# Header-only; tls_region.cpp includes it.
+cc_test(
+    name = "tls_region_policy_test",
+    srcs = [
+        "tls_region_policy.h",
+        "tls_region_policy_test.cc",
+    ],
+    copts = ["-UNDEBUG"],
+)
+
 # Session takeover policy (#444): when a new client may take over the netstack player's
 # one wss session (an idle one), host-tested. Header-only; netstack_transport includes it.
 cc_test(
@@ -1740,6 +1752,7 @@ cc_library(
         "sta_mac.h",
         "tls_bio_rx.h",
         "tls_region.cpp",
+        "tls_region_policy.h",
         "wifi_creds.h",
         "wifi_scan.h",
     ],
@@ -2866,6 +2879,29 @@ py_test(
     data = [":esp32c6_netstack_elf"],
     env = {"ELF": "$(rlocationpath :esp32c6_netstack_elf)"},
     main = "tests/test_data_bss.py",
+    # Builds the firmware image, like stack_bound_test (Linux CI).
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
+# Boot-heap budget: the player image must leave enough heap at boot for 1024+1024 LEDs
+# (led_store_begin: LED buffers + kRuntimeHeapReserve + kHeapFloor). Predicted from the
+# ELF's static RAM against a HITL-measured calibration (boot_heap_budget.json); fails
+# with the bytes over and the sections/symbols that grew.
+py_test(
+    name = "boot_heap_budget_test",
+    srcs = ["tests/test_boot_heap_budget.py"],
+    data = [
+        "boot_heap_budget.json",
+        "main.cpp",
+        ":esp32c6_netstack_elf",
+    ],
+    env = {
+        "ELF": "$(rlocationpath :esp32c6_netstack_elf)",
+        "MAIN_CPP": "$(rlocationpath main.cpp)",
+        "MANIFEST": "$(rlocationpath boot_heap_budget.json)",
+    },
+    main = "tests/test_boot_heap_budget.py",
     # Builds the firmware image, like stack_bound_test (Linux CI).
     target_compatible_with = ["@platforms//os:linux"],
     deps = ["@rules_python//python/runfiles"],

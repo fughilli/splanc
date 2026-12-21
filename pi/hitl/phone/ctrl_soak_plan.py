@@ -44,6 +44,7 @@ JOURNEYS = (
     "mesh_control_toggle",  # "Control the whole mesh" off and on (mesh only)
     "device_sheet",  # open the device details sheet, read the mesh section, close
     "reload",  # the page reloads (a pull-to-refresh)
+    "ota_gateway",  # Devices > details > Firmware > "Update <lamp> over Wi-Fi" (opt-in: --ota)
 )
 PHONE_EVENTS = (
     "background",  # home button, N s away, back to Chrome
@@ -84,12 +85,22 @@ WEIGHTS = {
     "gateway_power_cut": 1,
     "member_remove": 1,
     "member_add": 2,
+    "ota_gateway": 4,
 }
+
+# Kinds a pass draws only when asked (they need extra artifacts, here a test-key OTA
+# loader on the lamps and a signed package staged with the app). Kept out of the
+# default set so an existing seed's walk is unchanged.
+OPT_IN = {"ota_gateway"}
+# How long an over-the-air update keeps the gateway busy (handoff into the loader,
+# 1.6 MB transfer, boot into the new image, health check): nothing else is drawn
+# against the gateway meanwhile.
+OTA_BUSY_S = 150.0
 
 # Events the phone or the harness causes that take the control link down on purpose.
 # The link is then allowed to drop, but must come back without user action, and the
 # time it takes is measured. Every other drop is a failure.
-LINK_TAKING = {"background", "screen_off", "chrome_restart", "wifi_toggle", "reload"}
+LINK_TAKING = {"background", "screen_off", "chrome_restart", "wifi_toggle", "reload", "ota_gateway"}
 GATEWAY_TAKING = {"gateway_reset", "gateway_power_cut"}
 
 # Events that need a mesh (at least one member, or a removed lamp to add back).
@@ -184,6 +195,8 @@ def walk(
                 continue
             if k == "member_power_cut" and any(v > t for v in dark_until.values()):
                 continue
+            if k == "ota_gateway" and any(v > t for v in dark_until.values()):
+                continue
             ok.append(k)
         if not ok:
             t += mean_gap_s
@@ -212,9 +225,13 @@ def walk(
             dark_until[ev.target] = t + ev.hold_s + 25.0  # dark + its cold boot
         elif kind in ("member_reset", "gateway_reset"):
             dark_until[ev.target] = t + 20.0
+        elif kind == "ota_gateway":
+            dark_until[gateway] = t + OTA_BUSY_S
         events.append(ev)
-        # The next event comes after this one's own hold, plus the gap.
-        t += ev.hold_s + rng.expovariate(1.0 / mean_gap_s)
+        # The next event comes after this one's own hold (an update: until it is through),
+        # plus the gap.
+        t += ev.hold_s + (OTA_BUSY_S if kind == "ota_gateway" else 0.0)
+        t += rng.expovariate(1.0 / mean_gap_s)
     return events
 
 
@@ -235,7 +252,7 @@ def plan(
         raise ValueError("a plan needs at least one lamp and one phone")
     rng = random.Random(seed)
     pool = lamps if not max_size else lamps[: max(1, max_size)]
-    allowed = set(EVENT_KINDS if allowed is None else allowed)
+    allowed = set(EVENT_KINDS) - OPT_IN if allowed is None else set(allowed)
     out = []
     for i, (gw, members) in enumerate(topologies(pool, rng, scenarios)):
         s_seed = rng.randrange(1 << 31)

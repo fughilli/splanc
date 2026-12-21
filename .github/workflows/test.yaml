@@ -132,8 +132,12 @@ jobs:
       # The heavy ESP toolchain lives only in this job.
       - name: Build firmware flash bundles (esp32c6 netstack)
         run: |
+          # Every file read below is a top-level target: Bazel 7 materializes only top-level
+          # outputs of disk-cache hits (build without the bytes), so an intermediate such as
+          # the .elf is missing whenever its action was a cache hit.
           bazel build -c opt --disk_cache="$HOME/.cache/bazel-disk" \
             //firmware/player_app:esp32c6_netstack \
+            //firmware/player_app:esp32c6_netstack_elf \
             //firmware/player_app:esp32c6_netstack_flashbundle
           # The mesh is in every C6 player (off by default), its dev-only site key never
           # (owner desk #67): the key's entry point exists only in the _meshdev HITL image.
@@ -143,6 +147,15 @@ jobs:
           # Its OTA slot (the loader layout's `app`, 0x240000): a bigger image is refused.
           python3 tools/image_slot_check.py \
             bazel-bin/firmware/player_app/esp32c6_netstack.bin firmware/loader/partitions_ota.csv app
+
+      # RAM attribution of this image (pi/hitl/observability/ram): its ELF and link inputs,
+      # attributed to components/objects/symbols, for the RAM dashboard (ram-dashboard.yaml).
+      # Report-only: a failure here never fails the job.
+      - name: RAM attribution (esp32c6_netstack)
+        continue-on-error: true
+        run: |
+          python3 pi/hitl/observability/ram/snapshot.py --target esp32c6_netstack --out "$RUNNER_TEMP/ram" -- \
+            -c opt --disk_cache="$HOME/.cache/bazel-disk"
 
       # The mesh HITL images (//pi/hitl/harness:mesh_*): _meshdev (dev-only site key, never
       # published: release.yaml refuses it) and the M3a spike. Build-only, so a PR can't break
@@ -158,10 +171,20 @@ jobs:
       - name: Build the P4 board's C6 front end (esp32c6, build-only)
         run: |
           bazel build -c opt --disk_cache="$HOME/.cache/bazel-disk" \
+            //firmware/player_app:esp32c6_frontend \
             //firmware/player_app:esp32c6_frontend_flashbundle
           # Its slot on a P4 board's C6 (the flasher layout's app0): the P4 installs it there.
           python3 tools/image_slot_check.py \
             bazel-bin/firmware/player_app/esp32c6_frontend.bin firmware/p4/c6flash/partitions_c6_frontend.csv app0
+
+      # RAM attribution of this image (pi/hitl/observability/ram): its ELF and link inputs,
+      # attributed to components/objects/symbols, for the RAM dashboard (ram-dashboard.yaml).
+      # Report-only: a failure here never fails the job.
+      - name: RAM attribution (esp32c6_frontend)
+        continue-on-error: true
+        run: |
+          python3 pi/hitl/observability/ram/snapshot.py --target esp32c6_frontend --out "$RUNNER_TEMP/ram" -- \
+            -c opt --disk_cache="$HOME/.cache/bazel-disk"
 
       # esp32c3 is a BUILD-ONLY target (see //MODULE.bazel + firmware/netstack
       # ccmp.rs): build-gate that the c3 flashbundle compiles + links on every PR
@@ -171,6 +194,15 @@ jobs:
         run: |
           bazel build -c opt --disk_cache="$HOME/.cache/bazel-disk" \
             //firmware/player_app:esp32c3_netstack_flashbundle
+
+      # RAM attribution of this image (pi/hitl/observability/ram): its ELF and link inputs,
+      # attributed to components/objects/symbols, for the RAM dashboard (ram-dashboard.yaml).
+      # Report-only: a failure here never fails the job.
+      - name: RAM attribution (esp32c3_netstack)
+        continue-on-error: true
+        run: |
+          python3 pi/hitl/observability/ram/snapshot.py --target esp32c3_netstack --out "$RUNNER_TEMP/ram" -- \
+            -c opt --disk_cache="$HOME/.cache/bazel-disk"
 
       # The mesh crates (docs/design/mesh.md M1: the ported swarm_net, its MbedTLS shim
       # and the Splanc layer) for both firmware targets. Build-only until an image links
@@ -215,6 +247,36 @@ jobs:
           python3 tools/image_slot_check.py --report-only \
             bazel-bin/firmware/player_app/esp32p4_player_c6.bin firmware/p4/partitions_p4_ota.csv app0,app1 \
             | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # RAM attribution of this image (pi/hitl/observability/ram): its ELF and link inputs,
+      # attributed to components/objects/symbols, for the RAM dashboard (ram-dashboard.yaml).
+      # Report-only: a failure here never fails the job.
+      - name: RAM attribution (esp32p4_player_c6)
+        continue-on-error: true
+        run: |
+          python3 pi/hitl/observability/ram/snapshot.py --target esp32p4_player_c6 --out "$RUNNER_TEMP/ram" -- \
+            -c opt --disk_cache="$HOME/.cache/bazel-disk" \
+            --//firmware/player_app:agent_bundle_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/firmware-v99.99.99/splanc-agent-99.99.99.tgz" \
+            --//firmware/player_app:agent_bundle_sha256="$(printf '0%.0s' $(seq 64))" \
+            --//firmware/p4:tracker
+
+      # The RAM dashboard reads these from main runs; on a PR, the summary shows what the PR
+      # changes against the newest main build on the dashboard.
+      - name: RAM attribution vs main (summary)
+        if: always()
+        continue-on-error: true
+        run: |
+          python3 pi/hitl/observability/ram/publish.py --repo "${GITHUB_REPOSITORY}" \
+            --compare "$RUNNER_TEMP/ram" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload RAM attribution
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ram-attribution
+          path: ${{ runner.temp }}/ram
+          retention-days: 14
+          if-no-files-found: ignore
 
   lint:
     if: github.event.action != 'closed'

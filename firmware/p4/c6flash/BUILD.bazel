@@ -107,6 +107,7 @@ py_test(
     name = "layout_test",
     srcs = ["layout_test.py"],
     data = [
+        "c6_flasher.cpp",
         "partitions_c6_frontend.csv",
         ":c6_bundle_frontend",
         ":c6_bundle_full",
@@ -121,6 +122,7 @@ py_test(
         "FLASHER_BINS": "$(rootpaths //firmware/c6dfu:esp32c6_flasher)",
         "FULL_BUNDLE": "$(rootpath :c6_bundle_full)",
         "CSV": "$(rootpath partitions_c6_frontend.csv)",
+        "FLASHER_CPP": "$(rootpath c6_flasher.cpp)",
         "HUGE_APP_BIN": "$(rootpath @embedded//libs/vendor:partitions_huge_app)",
         "PT_BIN": "$(rootpath :partitions_c6_frontend)",
     },

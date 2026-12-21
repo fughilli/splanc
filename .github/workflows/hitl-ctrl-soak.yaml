@@ -41,6 +41,11 @@ on:
         description: 'Bench daemon'
         required: false
         default: 'http://hitl-rig-mac-2:8087'
+      ota:
+        description: 'Also update the gateway over Wi-Fi from the app (test-key loader on the lamps)'
+        type: boolean
+        required: false
+        default: false
 
 concurrency:
   group: hitl-ctrl-soak
@@ -110,6 +115,7 @@ jobs:
           mkdir -p "$out"
           args=(--out "$out")
           if [ -n "$ONLY" ]; then args+=(--only "$ONLY"); fi
+          if [ "${{ github.event.inputs.ota }}" = "true" ]; then args+=(--ota); fi
           bazel run -c opt --disk_cache="$HOME/.cache/bazel-disk" \
             --experimental_worker_for_repo_fetching=off --loading_phase_threads=1 \
             //pi/hitl/phone:ctrl_soak -- "${args[@]}"

@@ -538,7 +538,7 @@ pub struct Player {
     features: &'static [&'static str],
     /// One feature set at run time after the static ones (the firmware's flash: its JEDEC id
     /// and whether erase auto-suspend is on, PR-41), empty for none.
-    extra_feature: micropb::heapless::String<32>,
+    extra_feature: micropb::heapless::String<64>,
     /// The .fxb format version the effects VM accepts (welcome.fxb_format).
     fxb_format: u32,
     /// Why the device last restarted (welcome.last_reset, proto LastReset), set at boot

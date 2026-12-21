@@ -6776,24 +6776,52 @@ extern "C" void lm_link_identity(const char *mac, const char *name) {
 // §8.2): the Welcome then says "mesh", so the app shows its mesh section (the front end
 // answers get_mesh / mesh_admin itself). The P4 has no other run-time feature (flash
 // auto-suspend's is the C6 players'). Loop task; applied when it changes.
-extern "C" void lm_link_frontend_features(uint32_t bits) {
-  static int32_t applied = -1;
-  const bool mesh = bits & 1;  // LK_FE_MESH
+// The Welcome's run-time features from the C6 front end (link_transport.cpp, at its HELLO):
+// "mesh" and "mesh_gw" from its LK_FE_* bits, "fe:<hex>" its image (the first 4 bytes of its
+// ELF SHA-256), and "fe_stale" when that isn't the front end this P4 carries (it couldn't be
+// updated: the app says so instead of failing quietly).
+static uint32_t g_fe_bits = 0;
+static uint8_t g_fe_sha4[4] = {};
+static bool g_fe_known = false, g_fe_current = true;
+
+static void frontend_features_apply() {
+  const bool mesh = g_fe_bits & 1;  // LK_FE_MESH
   // LK_FE_MESH_GW: the front end is the mesh gateway too (relay_main.cpp mesh_send), so the
   // app may route whole-mesh control through this fixture ("mesh_gw"; 1.19 front ends: no).
+  const bool gw = mesh && (g_fe_bits & 2);
+  // The extra features, comma-separated (Player::set_extra_feature).
+  char f[64];
+  int n = snprintf(f, sizeof f, "%s", gw ? "mesh,mesh_gw" : mesh ? "mesh" : "");
+  if (g_fe_known) {
+    n += snprintf(f + n, sizeof f - n, "%sfe:%02x%02x%02x%02x%s", n ? "," : "", g_fe_sha4[0], g_fe_sha4[1],
+                  g_fe_sha4[2], g_fe_sha4[3], g_fe_current ? "" : ",fe_stale");
+  }
+  xSemaphoreTake(player_mutex, portMAX_DELAY);
+  lm_player_set_extra_feature(reinterpret_cast<const uint8_t *>(f), strlen(f));
+  xSemaphoreGive(player_mutex);
+}
+
+extern "C" void lm_link_frontend_features(uint32_t bits) {
+  static int32_t applied = -1;
+  const bool mesh = bits & 1;
   const bool gw = mesh && (bits & 2);
   const int32_t now = (int32_t)mesh | ((int32_t)gw << 1);
+  g_fe_bits = bits;
   if (now == applied) return;
   applied = now;
-  // The extra features, comma-separated (Player::set_extra_feature).
-  static const char kMesh[] = "mesh";
-  static const char kMeshGw[] = "mesh,mesh_gw";
-  const char *f = gw ? kMeshGw : kMesh;
-  xSemaphoreTake(player_mutex, portMAX_DELAY);
-  lm_player_set_extra_feature(reinterpret_cast<const uint8_t *>(f), mesh ? strlen(f) : 0);
-  xSemaphoreGive(player_mutex);
+  frontend_features_apply();
   Log().printf("[player] front end features 0x%02x: mesh %s gateway %s\n", (unsigned)bits, mesh ? "on" : "off",
                gw ? "on" : "off");
+}
+
+extern "C" void lm_link_frontend_image(const uint8_t *sha4, int current) {
+  if (g_fe_known && memcmp(g_fe_sha4, sha4, 4) == 0 && g_fe_current == (current != 0)) return;
+  memcpy(g_fe_sha4, sha4, 4);
+  g_fe_known = true;
+  g_fe_current = current != 0;
+  frontend_features_apply();
+  Log().printf("[player] front end image %02x%02x%02x%02x: %s\n", sha4[0], sha4[1], sha4[2], sha4[3],
+               g_fe_current ? "the one this firmware carries" : "NOT the one this firmware carries (fe_stale)");
 }
 
 // One player message from front-end session `src` (link_transport.cpp maps the sessions onto
@@ -7014,15 +7042,19 @@ void loop() {
 #else
     // tls=<small-region peak>/<size> slots=<in use now>/<n> slots_peak=<most at once>
     // big=<largest request> fb=<fallbacks>: the TLS region's use and high-waters, to size it
-    // (tls_region.h).
+    // (tls_region.h). rx16=<borrows>/<refused> rx16_low=<free heap>: incoming records too
+    // big for a slot (up to 16 KB) that borrowed the heap / were refused, and the lowest
+    // free heap right after such a borrow (tls_region_policy.h).
     // mode=: the memory-mode tracker (state code, accepted / refused / unmodeled events).
     const TlsRegionStats &tls = tls_region_stats();
     Log().printf("[player-netstack] map=%lu leds heap=%u max=%u min=%u rekeys=%u "
-                 "tls=%u/%u slots=%u/%u slots_peak=%u big=%u fb=%u mode=0x%02x/%u/%u/%u\n",
+                 "tls=%u/%u slots=%u/%u slots_peak=%u big=%u fb=%u rx16=%u/%u rx16_low=%u "
+                 "mode=0x%02x/%u/%u/%u\n",
                  map_leds, (unsigned)esp_get_free_heap_size(), heap_largest(),
                  (unsigned)esp_get_minimum_free_heap_size(), (unsigned)netstack_rekey_count(),
                  (unsigned)tls.small_peak, (unsigned)tls.small_size, (unsigned)tls.slots_used,
                  (unsigned)tls.slots, (unsigned)tls.slots_peak, (unsigned)tls.largest_request, (unsigned)tls.fallbacks,
+                 (unsigned)tls.big_borrows, (unsigned)tls.big_refused, (unsigned)tls.big_low,
                  (unsigned)LM_MODE.state, (unsigned)LM_MODE.accepted, (unsigned)LM_MODE.refused,
                  (unsigned)LM_MODE.unmodeled);
     char net[256];  // the [net] fields run past 200 B (hdr_hold, ack= were cut off)

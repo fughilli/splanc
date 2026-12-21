@@ -93,7 +93,7 @@ bool g_late_this_wait = false;  // the forward being waited for saw a late answe
 
 struct {
   uint32_t rx, tx, bad, tx_full, pushes, forwarded, timeouts, fwd_down, fwd_unsent, log_dropped;
-  uint32_t late, late_dropped, owed_expired;
+  uint32_t late, late_dropped, owed_expired, aborts, refused;
 } g_stats;
 
 // The oldest answer owed on `session` (index into g_owed), -1 none. Expired ones go first.
@@ -161,6 +161,15 @@ uint32_t g_unlock_suppressed = 0;
 // anything else of theirs, so a new client on a reused id never rides the old one's unlock.
 uint16_t g_reset_pending[4];
 int g_n_reset_pending = 0;
+// A message cut off mid-way (a fragment's send failed past the deadline: only a message of
+// more fragments than kTxBufs can be) left the P4 holding its first fragments, which it would
+// prepend to the same session's next message. Before any other message goes, an empty MORE
+// fragment of no session (kAbortSession) tells it to drop them: a fragment of another session
+// starts a message over (link_transport.cpp on_frame, "torn"), and an empty MORE one leaves
+// nothing behind. An LK_OP_RESET would drop them too, but it also ends the session on the P4
+// (its kiosk unlock, its pushes) while its client stays connected here.
+bool g_abort_owed = false;
+constexpr uint16_t kAbortSession = 0;  // none of the front end's (wss 1.., BLE, mesh)
 
 // Mesh time (link_mesh.h): the C6 <-> P4 clock offset from LK_OP_TIME pings, and the time
 // base the mesh maps its show epoch onto, mirrored onto the P4 (LK_OP_TIMEBASE).
@@ -389,6 +398,16 @@ bool reset_pending(uint16_t session) {
   return false;
 }
 
+// The owed abort (g_abort_owed), if a send slot takes it: false while it still can't go out.
+bool flush_abort() {
+  static const uint8_t kNone[1] = {0};
+  if (g_abort_owed && send_frame(LK_PLAYER, LK_MORE, kAbortSession, kNone, 0)) {
+    g_abort_owed = false;
+    g_stats.aborts++;
+  }
+  return !g_abort_owed;
+}
+
 void pump(TickType_t wait);
 
 // One clock ping, and its answer waited for here (at most kPongWaitUs): the stamp of its
@@ -464,6 +483,7 @@ void frontend_link_poll() {
   reclaim();
   log_flush();
   flush_resets();
+  flush_abort();
   const int64_t now = esp_timer_get_time();
   // The P4 came up / went down: mesh time starts over (a restarted P4 lost its time base and
   // what it had staged; its first HEARTBEAT is adopted, link_mesh.h).
@@ -538,11 +558,6 @@ int forward(uint8_t type, uint16_t session, const uint8_t *msg, size_t len, uint
     }
     return -1;
   }
-  // A reset still owed goes first; this session's own, or the message would ride its old state.
-  if (!flush_resets() && reset_pending(session)) {
-    g_stats.fwd_unsent++;
-    return -2;
-  }
   // Whole or nothing: the P4 joins a message's MORE fragments with no sequence check, so a
   // message cut off after its first fragment had the P4 hold that fragment and prepend it
   // to the NEXT message (an OTA chunk is two fragments; with the send queue full of OSC
@@ -550,14 +565,23 @@ int forward(uint8_t type, uint16_t session, const uint8_t *msg, size_t len, uint
   // arrived spliced: "bad_message", or no reply at all). So wait (within the same deadline
   // as the reply) until the queue has room for every fragment, then send them back to
   // back: nothing else on this task sends in between, so they cannot miss.
+  // First, in the same wait: a reset still owed to this session (or the message would ride
+  // its old client's state), and an owed abort of a cut-off message.
   const int64_t end = esp_timer_get_time() + timeout_ms * 1000LL;
   const size_t frags = len == 0 ? 1 : (len + kSendPayloadMax - 1) / kSendPayloadMax;
   const int need = frags < (size_t)kTxBufs ? (int)frags : kTxBufs;
-  while (free_tx_slots() < need && esp_timer_get_time() < end) pump(pdMS_TO_TICKS(1));
-  if (free_tx_slots() < need) {
+  auto held = [&]() {
+    const bool reset = !flush_resets() && reset_pending(session);
+    return reset || !flush_abort() || free_tx_slots() < need;
+  };
+  while (held() && esp_timer_get_time() < end) pump(pdMS_TO_TICKS(1));
+  if (held()) {
+    // Nothing of it went: nothing owed, and the client gets error{busy} for it, not a closed
+    // session (relay_main.cpp, frontend_unsent_reply).
     g_stats.fwd_unsent++;
-    p4_log("[link] forward: %u B not sent (no room for its %u fragments)\n", (unsigned)len, (unsigned)frags);
-    return -2;
+    p4_log("[link] forward: %u B not sent (%s)\n", (unsigned)len,
+           reset_pending(session) ? "its session's reset can't go out" : "no room for its fragments");
+    return kFwdUnsent;
   }
   g_reply = out;
   g_reply_cap = cap;
@@ -576,17 +600,28 @@ int forward(uint8_t type, uint16_t session, const uint8_t *msg, size_t len, uint
            esp_timer_get_time() < end) {
       pump(pdMS_TO_TICKS(1));
     }
-    off += n;
+    if (sent) off += n;
   } while (sent && off < len);
   while (sent && !g_reply_done && !g_reply_reset && esp_timer_get_time() < end) pump(pdMS_TO_TICKS(1));
   g_waiting = false;
   g_stats.forwarded++;
   if (!sent) {
+    // The P4 holds the fragments that went: it drops them before anything else reaches it
+    // (g_abort_owed). The message never reaches its player, so nothing is owed.
     g_stats.fwd_unsent++;
-    p4_log("[link] forward: %u B not sent (send queue full)\n", (unsigned)len);
-    return -2;  // the P4 is there: answering here would split its state (an upload) in two
+    if (off > 0) {
+      g_abort_owed = true;
+      flush_abort();
+    }
+    p4_log("[link] forward: %u B not sent (send queue full after %u B)\n", (unsigned)len, (unsigned)off);
+    return kFwdUnsent;  // the P4 is there: answering as it would would split its state in two
   }
-  if (g_reply_reset) return -2;  // the P4 dropped the session (e.g. another's upload runs)
+  if (g_reply_reset) {
+    // The P4 refused this message (another session's upload holds the player, a window out of
+    // order, too big). Its answer, so nothing is owed; the P4 keeps the session.
+    g_stats.refused++;
+    return kFwdRefused;
+  }
   if (!g_reply_done) {
     g_stats.timeouts++;
     // Owed: its answer, when it comes, goes to the client, not to the next message. Not when
@@ -614,8 +649,17 @@ int frontend_forward_mesh(const uint8_t *msg, size_t len, uint32_t *code, int ti
   const int n = forward(LK_MESH, kMeshSession, msg, len, r, sizeof r, timeout_ms);
   uint8_t st = 1;
   if (n > 0 && lk_mesh_result_parse(r, (size_t)n, &st, code)) return st;
-  *code = n == -1 ? kMeshP4Down : n == -2 ? kMeshP4Unsent : kMeshP4Silent;
+  *code = n == kFwdDown ? kMeshP4Down : n < 0 ? kMeshP4Unsent : kMeshP4Silent;
   return 1;
+}
+
+int frontend_unsent_reply(int fwd, int (*error)(const char *code, const char *message, uint8_t *out, size_t cap),
+                          uint8_t *out, size_t cap) {
+  const int n = fwd == kFwdRefused
+                    ? error("refused", "the player refused that request (another client's upload is running?); try again",
+                            out, cap)
+                    : error("busy", "the player is busy; try again", out, cap);
+  return n > 0 ? n : 0;
 }
 
 void frontend_link_set_features(uint8_t bits) { g_features = bits; }
@@ -723,9 +767,12 @@ void frontend_link_log(const char *line) {
 }
 
 int frontend_link_stats(char *buf, size_t cap) {
-  return snprintf(buf, cap, "p4=%s v%u.%u rx=%u tx=%u bad=%u full=%u log_drop=%u fwd=%u to=%u push=%u late=%u/%u owed=%d",
+  return snprintf(buf, cap,
+                  "p4=%s v%u.%u rx=%u tx=%u bad=%u full=%u log_drop=%u fwd=%u to=%u push=%u late=%u/%u owed=%d "
+                  "ref=%u ab=%u",
                   frontend_p4_up() ? "up" : "down", g_p4_ver[0], g_p4_ver[1], (unsigned)g_stats.rx,
                   (unsigned)g_stats.tx, (unsigned)g_stats.bad, (unsigned)g_stats.tx_full,
                   (unsigned)g_stats.log_dropped, (unsigned)g_stats.forwarded, (unsigned)g_stats.timeouts,
-                  (unsigned)g_stats.pushes, (unsigned)g_stats.late, (unsigned)g_stats.late_dropped, g_n_owed);
+                  (unsigned)g_stats.pushes, (unsigned)g_stats.late, (unsigned)g_stats.late_dropped, g_n_owed,
+                  (unsigned)g_stats.refused, (unsigned)g_stats.aborts);
 }

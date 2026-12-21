@@ -27,6 +27,7 @@ py_test(
         "pytest_main.py",
         "test_agent_manifest_check.py",
         "test_ap_lock.py",
+        "test_big_record_core.py",
         "test_ble_lock_core.py",
         "test_ble_player.py",
         "test_ble_rename_core.py",
@@ -41,6 +42,7 @@ py_test(
         "test_clock_sntp_core.py",
         "test_connect_render_core.py",
         "test_ctrl_budget.py",
+        "test_darwin_session_env.py",
         "test_deploy_sync.py",
         "test_device_cert_core.py",
         "test_dut_park.py",
@@ -134,6 +136,7 @@ py_test(
         "//pi/hitl/ci:quarantine.toml",
         "//pi/hitl/ci:overrides.toml",
         "//pi/hitl:nix/container.nix",  # test_esptool_reset: toolbox/harness parity
+        "//pi/hitl:nix/hitl-darwin.nix",  # test_darwin_session_env: Mac session PATH
         "//pi/hitl/harness:py_sources",
         "//pi/hitl/phone:py_sources",
         "//pi/hitl/reserve:catalog.json",

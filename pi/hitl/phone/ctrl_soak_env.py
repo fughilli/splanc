@@ -169,7 +169,15 @@ class SoakPhone(AndroidBleProvisioner):
                 ["adb", "-s", self.serial, "exec-out", "screencap", "-p"], stdout=f, timeout=30
             )
 
+    def reverse(self, ports: list[int]) -> None:
+        """Lamps reached through a tunnel ending on this host's localhost:<port>."""
+        self.reversed = list(ports)
+        for port in ports:
+            self._adb("reverse", f"tcp:{port}", f"tcp:{port}")
+
     def close(self) -> None:
+        for port in getattr(self, "reversed", []):
+            self._adb("reverse", "--remove", f"tcp:{port}")
         if self.cdp:
             self.cdp.close()
         for p in (self.httpd, self.logcat):
@@ -295,6 +303,41 @@ class App:
             )
             or ""
         )
+
+
+class RemoteDut:
+    """A lamp whose console this host can't reach (tunnelled P4 board): no serial,
+    and harness actions on it are refused (plan those events out with --events)."""
+
+    def __init__(self, label: str) -> None:
+        self.label = label
+
+    def mark(self) -> float:
+        return time.time()
+
+    def since(self, _mark: float) -> list:
+        return []
+
+    def window(self, _t0: float, _t1: float) -> list:
+        return []
+
+    def wait(self, *_a, **_k):
+        return None
+
+    def send(self, *_a, **_k) -> None:
+        pass
+
+    def reset(self) -> None:
+        raise RuntimeError(f"{self.label}: remote lamp, no reset from here")
+
+    def hard_off(self, _s: float) -> None:
+        raise RuntimeError(f"{self.label}: remote lamp, no power cut from here")
+
+    def park(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
 
 
 # -- setup -----------------------------------------------------------------------------
@@ -426,6 +469,9 @@ def main(argv: list[str] | None = None) -> int:
         default="",
         help="label=unit@MAC,...: lamps held in download mode (off the AP) for the run",
     )
+    ap.add_argument(
+        "--reverse", default="", help="ports to adb-reverse for tunnelled lamps (comma list)"
+    )
     ap.add_argument("--phone-serial", default=os.environ.get("HITL_ANDROID_SERIAL", ""))
     ap.add_argument("--ssid", default=os.environ.get("HITL_ANDROID_WIFI_SSID", ""))
     ap.add_argument("--pass-env", default="HITL_ANDROID_WIFI_PASS")
@@ -460,7 +506,12 @@ def main(argv: list[str] | None = None) -> int:
         lamps[label] = {"unit": unit, "mac": mac, "kind": kind or "c6"}
     ev("start", args={k: v for k, v in vars(a).items()}, lamps=lamps)
 
-    duts = {k: DutConsole(k, v["mac"], a.out).start() for k, v in lamps.items()}
+    # A "remote" lamp (mac = remote) is reached through a tunnel (its --ips entry is
+    # localhost:<port>); its console is captured where the board is, not here.
+    duts = {
+        k: RemoteDut(k) if v["mac"] == "remote" else DutConsole(k, v["mac"], a.out).start()
+        for k, v in lamps.items()
+    }
     # Lamps that are not in the soak but sit on the same AP: a provisioned lamp rejoins
     # after its reservation ends, and the bench AP's station limit then turns one of
     # ours away. Park them (ROM download loop: radio off) and boot them again at the end.
@@ -512,6 +563,8 @@ def main(argv: list[str] | None = None) -> int:
                 )
         phone.fresh_chrome()
         phone.serve(a.web)
+        if a.reverse:
+            phone.reverse([int(x) for x in a.reverse.split(",")])
         first = next(iter(lamps))
         # Chrome's first-run walls cover everything after `pm clear`: get past them on
         # the first lamp's page, then trust every lamp's certificate, then open the app

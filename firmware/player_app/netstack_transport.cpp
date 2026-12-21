@@ -1737,6 +1737,14 @@ struct Session {
   // bridge's reconnect, the post-WS cert-trust GET, a HITL driver's next session) and must
   // never be RST-refused. Set where the close starts; cleared by the next WS upgrade.
   bool ws_closing = false;
+  // ws_pump returned false: the TLS read failed or the session is closing. Never read this
+  // session's mbedtls context again until session_clear: after a failed read the context
+  // is unusable (when Espressif's dynamic RX buffer can't be allocated, e.g. a 16 KB record
+  // on a tight heap, it is left pointing at a header on a dead stack frame, and every
+  // further read parsed that as a record length: allocations of garbage sizes and a log
+  // line each loop until the peer's FIN). The serve loop drains and drops the TCP bytes
+  // instead, so the FIN still lands.
+  bool pump_done = false;
   // True once ws_pump has begun writing a RESPONSE on this slot — the WS 101 upgrade
   // OR the one-shot cert-trust-page GET. Distinguishes an actively-serving connection (which
   // must NOT be killed by the pre-WS 4s wedge gate while it finishes serving + closing) from
@@ -1938,6 +1946,7 @@ static void session_clear() {
   g_s->tls_hs = false;
   g_s->ws_up = false;
   g_s->responding = false;
+  g_s->pump_done = false;
   g_s->ws_rxlen = 0;
 }
 
@@ -3391,8 +3400,22 @@ __attribute__((always_inline)) static inline void serve_slot() {
       }
     } else if (PLAYER_MODE && g_s->takeover.closing()) {
       // Taking over: the old session is closing; don't read or dispatch it any more.
+    } else if (PLAYER_MODE && g_s->pump_done) {
+      // Closing after ws_pump failed (pump_done): no more TLS reads, but drain and drop what
+      // TCP holds (the rest of the record that failed, anything after it), so the peer's
+      // FIN, queued behind those bytes, lands and the s==4/0 path re-listens. The bytes are
+      // dropped into this session's own ws_rx, which nothing reads again until
+      // session_clear: no static sink (every byte of .bss comes out of the boot heap that
+      // sizes the LED buffers, and 1024+1024 sits within ~350 B of its limit).
+      g_s->ws_rxlen = 0;
+      while (ns_tcp_recv(g_s->ws_rx, sizeof g_s->ws_rx) > 0) {
+      }
+      uint8_t wack[80];
+      uint32_t wn = ns_tcp_window_ack(wack, sizeof wack);
+      if (wn > 0) send_ip(wack, wn);
     } else if (PLAYER_MODE) {
       if (!ws_pump()) {
+        g_s->pump_done = true;
         if (g_s->ws_up) log_ws_close();
         // Peer torn/ungraceful, OR a one-shot GET / (the cert-trust page) that ws_pump
         // served and asked to close. Send close_notify and let the clean FIN drive the
