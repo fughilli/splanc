@@ -214,6 +214,32 @@ OFFLINE_SILENT = "offline mode: Wi-Fi silent now"
 OFFLINE_BOOT = "offline mode: radio off"
 VENDOR_SCAN = "[scan] err="
 LEASE = "DHCP LEASE ACQUIRED"
+# The console log is non-blocking: under load the firmware drops whole lines, so a
+# single banner can go missing while the event it reports happened. Two c6-003f08
+# flakes (#786, 2026-12-19) were exactly that: the board leased (the DHCP ACK and the
+# :443 listener are in the log) but "DHCP LEASE ACQUIRED" was dropped, and an offline
+# boot kept the radio off (no scan, no join) but "offline mode: radio off" was dropped.
+# Each check therefore also accepts the other lines that prove the same event.
+LEASE_EVIDENCE = ("DHCP reply: type=5", "TCP LISTEN on")
+# Printed at every boot by the restored policy (main.cpp), before the transport starts.
+OFFLINE_POLICY = "[wifi] policy offline"
+# Any of these in a boot means the radio ran: the vendor scan, the AP latch, the join.
+RADIO_ACTIVITY = (VENDOR_SCAN, "[scan] latched", "auth ok", "4-WAY COMPLETE", "DHCP DISCOVER sent")
+
+
+def leased(log: str) -> bool:
+    """The log shows a DHCP lease: the banner, or the ACK / listener when it was dropped."""
+    log = log or ""
+    return LEASE in log or any(e in log for e in LEASE_EVIDENCE)
+
+
+def offline_boot_radio_off(log: str) -> bool:
+    """An offline-mode boot kept its radio off: the banner, or (when that line was dropped)
+    the boot's offline policy line with no sign of the radio running."""
+    log = log or ""
+    if OFFLINE_BOOT in log:
+        return True
+    return OFFLINE_POLICY in log and not any(m in log for m in RADIO_ACTIVITY)
 
 
 def grade_policy(to_offline: str, offline_boot: str, back_to_auto: str) -> list[str]:
@@ -225,13 +251,13 @@ def grade_policy(to_offline: str, offline_boot: str, back_to_auto: str) -> list[
         problems.append("policy: WIFI MODE offline did not go silent")
     if not ft_samples(to_offline):
         problems.append("policy: the effect stopped rendering when going offline")
-    if OFFLINE_BOOT not in offline_boot:
+    if not offline_boot_radio_off(offline_boot):
         problems.append("policy: an offline-mode boot did not keep the radio off")
     if VENDOR_SCAN in offline_boot:
         problems.append("policy: an offline-mode boot ran the vendor scan (radio started)")
     if not ft_samples(offline_boot):
         problems.append("policy: no effect frames after the offline-mode boot")
-    if LEASE not in back_to_auto:
+    if not leased(back_to_auto):
         problems.append("policy: WIFI MODE auto after offline did not lease again")
     for name, log in (("to_offline", to_offline), ("back_to_auto", back_to_auto)):
         if resets_in(log):
