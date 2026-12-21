@@ -27,9 +27,15 @@ enum : int { kFwdDown = -1, kFwdUnsent = -2, kFwdRefused = -3 };
 // The answer to a message frontend_forward failed with kFwdUnsent or kFwdRefused: an error
 // for that one request (error{busy}, error{refused}), encoded by `error` into `out`. Never a
 // dropped session: the phone's control link must stay up through a slow P4 (ctrldrop C10).
-// Its length, or 0 (no reply) when it doesn't fit; never negative.
-int frontend_unsent_reply(int fwd, int (*error)(const char *code, const char *message, uint8_t *out, size_t cap),
-                          uint8_t *out, size_t cap);
+// `live`: the message is a live move (lm_live_move, live_move.rs: a seq'd uncommitted
+// set_uniforms / set_crossfade, alone or in a mesh_send without want_reply). An unsent live
+// move gets no reply at all: nobody awaits it (the app frees its live slot after 100 ms and
+// the next move supersedes it), and since #1126 the app ignores an unawaited error, so a busy
+// would only be noise (and a toast on older apps). A refused one still gets error{refused}.
+// Its length, or 0 (no reply) when there is none or it doesn't fit; never negative.
+int frontend_unsent_reply(int fwd, bool live,
+                          int (*error)(const char *code, const char *message, uint8_t *out, size_t cap), uint8_t *out,
+                          size_t cap);
 // The identity the front end advertises (BLE, mDNS): its MAC string and device name. The
 // P4 takes it over (LK_OP_NAME), so its Welcome names the device the app found.
 void frontend_link_set_identity(const char *mac, const char *name);

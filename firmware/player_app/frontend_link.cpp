@@ -653,8 +653,10 @@ int frontend_forward_mesh(const uint8_t *msg, size_t len, uint32_t *code, int ti
   return 1;
 }
 
-int frontend_unsent_reply(int fwd, int (*error)(const char *code, const char *message, uint8_t *out, size_t cap),
-                          uint8_t *out, size_t cap) {
+int frontend_unsent_reply(int fwd, bool live,
+                          int (*error)(const char *code, const char *message, uint8_t *out, size_t cap), uint8_t *out,
+                          size_t cap) {
+  if (live && fwd == kFwdUnsent) return 0;  // nobody awaits a live move; the next one supersedes it
   const int n = fwd == kFwdRefused
                     ? error("refused", "the player refused that request (another client's upload is running?); try again",
                             out, cap)
