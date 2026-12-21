@@ -234,6 +234,15 @@ pub enum Event<'a> {
     /// encoded [`crate::member_ota::OtaHandoff`]). The firmware checks the manifest as any
     /// offer, writes the loader's tunnel record and restarts into its loader.
     OtaHandoff { body: &'a [u8] },
+    /// Member (§19.7): the admin asks this device to relay a member update to a member near
+    /// it (`body`: an encoded [`crate::member_ota::OtaRelay`]; `origin`: the gateway). The
+    /// firmware arms its tunnel proxy if it hears the target and reports [`crate::ota_relay`]
+    /// READY either way.
+    OtaRelay { origin: NodeId, body: &'a [u8] },
+    /// A relayed member update's piece ([`crate::ota_relay`], `BULK` port): a gateway's
+    /// message for this relay (`T_SEG`), or a relay's report or reply for this gateway
+    /// (`T_BACK`).
+    OtaRelayData { origin: NodeId, body: &'a [u8] },
     /// The admin ejected this device (mesh M7, issue #571's seam): its mesh state is gone;
     /// the firmware forgets the persisted state and turns the mesh off.
     Ejected,
@@ -1924,6 +1933,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         self.gw_nearby.forget(origin);
         match port {
             Port::Freshness => return self.on_freshness(now_us, origin, body, on),
+            Port::Bulk if matches!(body.first(), Some(&crate::ota_relay::T_SEG) | Some(&crate::ota_relay::T_BACK)) => {
+                on(Event::OtaRelayData { origin, body });
+            }
             Port::Bulk => {
                 if let Some(d) = self.blobs.on_packet(now_us, origin, body, store) {
                     self.on_blob_done(d, on);
@@ -1941,6 +1953,15 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                         self.scenes_in += 1;
                         self.scene = Some(PendingScene { origin, msg });
                     }
+                }
+            }
+            Port::Membership if body.first() == Some(&crate::member_ota::T_OTA_RELAY) => {
+                // Admin-only, as the handoff it comes with.
+                let delegated = admin && admin::Command::parse(payload).is_none_or(|sc| self.sessions.get(sc.session).is_none_or(|s| s.by.is_some()));
+                match crate::member_ota::OtaRelay::decode(body) {
+                    Some(c) if c.node == self.me() && !delegated => on(Event::OtaRelay { origin, body }),
+                    Some(_) if delegated => self.mode_refused += 1,
+                    _ => {}
                 }
             }
             Port::Membership if body.first() == Some(&crate::member_ota::T_OTA_HANDOFF) => {
@@ -2311,7 +2332,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         if !self.membership.is_member() {
             return Err(SendError::NotMember);
         }
-        if port == Port::Membership && [crate::msg::T_SET_MODE, crate::invite::T_INVITE_CMD, crate::member_ota::T_OTA_HANDOFF].iter().any(|t| body.first() == Some(t)) {
+        if port == Port::Membership && [crate::msg::T_SET_MODE, crate::invite::T_INVITE_CMD, crate::member_ota::T_OTA_HANDOFF, crate::member_ota::T_OTA_RELAY].iter().any(|t| body.first() == Some(t)) {
             // Admin-only (§7.3a): the admin key's own session, never a delegate's (members
             // refuse one anyway). Envelope trust (a dev mesh, no admin key) has no delegates.
             if session != SESSION_ENVELOPE && self.gateway.as_ref().is_none_or(|g| g.grant.session != session || g.grant.by.is_some()) {
@@ -2892,6 +2913,38 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         let mut b = [0u8; crate::member_ota::LEN];
         let n = h.encode(&mut b).ok_or(SendError::TooBig)?;
         self.send_admin(now_us, conn, Port::Membership, &b[..n], Some(&[h.node]))
+    }
+
+    /// The admin's relay command (§19.7) to `c.node`, sealed like the handoff.
+    pub fn ota_relay(&mut self, now_us: i64, conn: usize, c: &crate::member_ota::OtaRelay) -> Result<usize, SendError> {
+        let mut b = [0u8; crate::member_ota::RELAY_LEN];
+        let n = c.encode(&mut b).ok_or(SendError::TooBig)?;
+        self.send_admin(now_us, conn, Port::Membership, &b[..n], Some(&[c.node]))
+    }
+
+    /// The member to relay a member update to `target` through (§19.7): a live member, not
+    /// the target, that reports `target` among its radio links with unicasts getting through,
+    /// the strongest such link first. None: no member says it hears the target.
+    pub fn ota_relay_for(&self, now_us: i64, target: NodeId) -> Option<NodeId> {
+        let me = self.me();
+        self.fanout
+            .live(now_us)
+            .filter(|m| m.node != target && m.node != me)
+            .filter_map(|m| m.topo.links().iter().find(|l| l.node == target && (l.tx_pct == crate::topo::TX_UNKNOWN || l.tx_pct >= 50)).map(|l| (m.node, l.rssi)))
+            .max_by_key(|&(_, rssi)| rssi)
+            .map(|(n, _)| n)
+    }
+
+    /// One unicast bulk packet to `dest` with the mesh's end-to-end ack (a relayed member
+    /// update's piece, §19.7), under the same gate as [`MeshStack::send_bulk`]: paced, room
+    /// in the outbox and on the link, control and time first.
+    pub fn send_bulk_to(&mut self, now_us: i64, dest: NodeId, body: &[u8]) -> Result<u16, SendError> {
+        if !self.bulk_clear_to_send(now_us) {
+            return Err(SendError::QueueFull);
+        }
+        let id = self.send(dest, Port::Bulk, body, true)?;
+        self.last_bulk_us = Some(now_us);
+        Ok(id)
     }
 
     /// Switch the whole mesh's mode (open / closed / locked; admin-only, §7.3a). The

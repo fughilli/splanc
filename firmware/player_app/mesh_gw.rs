@@ -1122,8 +1122,17 @@ pub(crate) fn new_proxy(node: NodeId, mac: [u8; 6], s: splanc_ota::tunnel::Sessi
     crate::mesh_proxy::Proxy::new(node, mac, s, now_us).and_then(crate::mesh_heap::HeapBox::new)
 }
 
-/// `MeshOtaHandoff{node 1, manifest 2}`: hand member `node` its update. v1 proxies only a
-/// member this gateway hears directly on Wi-Fi; one update at a time.
+/// A relayed update's gateway state (§19.7), on the heap until it ends (relay_out_pass:
+/// idle). None: no memory (the admin gets NO_MEMORY).
+pub(crate) fn new_relay_out(cmd: splanc_mesh::member_ota::OtaRelay, conn: usize, manifest: [u8; 108], channel: u8, now_us: i64) -> Option<crate::mesh_heap::HeapBox<crate::mesh_relay::RelayOut>> {
+    crate::mesh_relay::RelayOut::new(cmd, conn, manifest, channel, now_us).and_then(crate::mesh_heap::HeapBox::new)
+}
+
+/// `MeshOtaHandoff{node 1, manifest 2}`: hand member `node` its update; one update at a time.
+/// A member this gateway hears on Wi-Fi gets this gateway as its proxy (§19.1); any other
+/// one, a member that hears it (from the topology) as a relay (§19.7, D-921), whose ready
+/// report then sends the handoff ([`relay_action`]). No member hears it: UNSUPPORTED.
+#[inline(never)]
 fn ota_handoff(m: &mut Mesh, conn: usize, a: &Admin<'_>, now_us: i64) -> (u32, u32) {
     use splanc_mesh::crypto::Entropy;
     use splanc_mesh::member_ota::{OtaHandoff, MANIFEST_LEN};
@@ -1138,16 +1147,26 @@ fn ota_handoff(m: &mut Mesh, conn: usize, a: &Admin<'_>, now_us: i64) -> (u32, u
     if m.proxy.as_ref().is_some_and(|p| p.node != node || p.state() == crate::mesh_proxy::state::SENDING) {
         return (aerr::BUSY, 0);
     }
+    if m.relay_out.as_ref().is_some_and(|r| r.target() != node || r.out.state == splanc_mesh::ota_relay::OutState::Sending) {
+        return (aerr::BUSY, 0);
+    }
     let bh = &m.stack.node.backhaul;
-    let Some(mac) = bh.neighbour(node).filter(|_| bh.hears(node, now_us)).map(|n| n.mac) else {
-        return (aerr::UNSUPPORTED, 0); // v1: not heard directly (§19.4)
-    };
+    let direct = bh.neighbour(node).filter(|_| bh.hears(node, now_us)).map(|n| n.mac);
     let (own, channel) = (bh.cfg.mac, bh.channel());
     let mut key = [0u8; 16];
     m.stack.rng.fill(&mut key);
     let tag = m.stack.rng.u32();
+    let Some(mac) = direct else {
+        // Through a member that hears it (§19.7).
+        let Some(relay) = m.stack.ota_relay_for(now_us, node) else {
+            return (aerr::UNSUPPORTED, 0); // no member hears it on Wi-Fi (BLE-only: §19.4)
+        };
+        let cmd = splanc_mesh::member_ota::OtaRelay { node: relay, target: node, tag, key };
+        return relay_start(m, conn, cmd, manifest, channel, now_us);
+    };
     let h = OtaHandoff { node, manifest, proxy: own, channel, tag, key };
     m.proxy = None;
+    m.relay_out = None;
     let Some(p) = new_proxy(node, mac, splanc_ota::tunnel::Session { key, tag }, now_us) else {
         return (aerr::NO_MEMORY, 0);
     };
@@ -1164,12 +1183,26 @@ fn ota_handoff(m: &mut Mesh, conn: usize, a: &Admin<'_>, now_us: i64) -> (u32, u
 /// `MeshOtaTunnel{node 1, frame 2}`: one OTA message for the member's loader (answered at
 /// once: value = the proxy's state); without a frame, a poll: value = the state, and the
 /// loader's reply (field 5) once it came.
+#[inline(never)]
 fn ota_tunnel(m: &mut Mesh, conn: usize, a: &Admin<'_>, now_us: i64, out: &mut [u8]) -> i32 {
     use crate::mesh_proxy::state;
     let node = a.v[1] as NodeId;
     let enc = |out: &mut [u8], e: u32, v: u32, b: Option<&[u8]>| encode_admin_field(out, op::OTA_TUNNEL, e, v, b.map(|b| (5, b))) as i32;
     if !m.stack.signing_session(conn) {
         return enc(out, aerr::ADMIN_ONLY, 0, None);
+    }
+    if m.relay_out.as_ref().is_some_and(|r| r.target() == node) {
+        let size = splanc_mesh::ota_relay::piece_size(m.stack.node.max_payload());
+        let r = m.relay_out.as_mut().unwrap();
+        return match a.by[2] {
+            Some(f) if !f.is_empty() => {
+                if !r.send(f, size, now_us) {
+                    return enc(out, aerr::BUSY, r.out.value(), None);
+                }
+                enc(out, aerr::OK, r.out.value(), None)
+            }
+            _ => enc(out, aerr::OK, r.out.value(), r.out.reply()),
+        };
     }
     let Some(p) = m.proxy.as_mut().filter(|p| p.node == node) else {
         return enc(out, aerr::NO_MEMBERS, 0, None);
@@ -1192,6 +1225,74 @@ fn ota_tunnel(m: &mut Mesh, conn: usize, a: &Admin<'_>, now_us: i64, out: &mut [
                 Some((b, n)) => enc(out, aerr::OK, st, Some(&b[..n])),
                 None => enc(out, aerr::OK, st, None),
             }
+        }
+    }
+}
+
+/// Start a member update through `cmd.node` (§19.7): the relay command, and the state that
+/// waits for its report. Kept out of [`admin`]'s frame (loopTask's stack bound).
+#[inline(never)]
+fn relay_start(m: &mut Mesh, conn: usize, cmd: splanc_mesh::member_ota::OtaRelay, manifest: [u8; 108], channel: u8, now_us: i64) -> (u32, u32) {
+    m.proxy = None;
+    m.relay_out = None;
+    let Some(r) = new_relay_out(cmd, conn, manifest, channel, now_us) else {
+        return (aerr::NO_MEMORY, 0);
+    };
+    m.relay_out = Some(r);
+    match m.stack.ota_relay(now_us, conn, &cmd) {
+        Ok(n) => {
+            m.log(format_args!("[mesh] ota relay: {:04x} through {:04x} ch {channel}", cmd.target, cmd.node));
+            (aerr::OK, n as u32)
+        }
+        Err(e) => {
+            m.relay_out = None;
+            (admin_err(e), 0)
+        }
+    }
+}
+
+/// The relay's report (§19.7): ready, so the target gets its handoff naming the relay as
+/// its proxy; or the relay command again.
+pub(crate) fn relay_action(m: &mut Mesh, a: splanc_mesh::ota_relay::OutAction, now_us: i64) {
+    use splanc_mesh::ota_relay::OutAction;
+    let Some(r) = m.relay_out.as_ref() else { return };
+    let (conn, cmd) = (r.conn, r.cmd);
+    match a {
+        OutAction::Handoff(proxy) => {
+            let h = splanc_mesh::member_ota::OtaHandoff { node: cmd.target, manifest: r.manifest, proxy, channel: r.channel, tag: cmd.tag, key: cmd.key };
+            let sent = m.stack.ota_handoff(now_us, conn, &h);
+            m.log(format_args!("[mesh] ota relay: {:04x} ready; handoff to {:04x}: {}", cmd.node, cmd.target, if sent.is_ok() { "sent" } else { "refused" }));
+        }
+        OutAction::Rearm => {
+            let _ = m.stack.ota_relay(now_us, conn, &cmd);
+        }
+    }
+}
+
+/// The gateway's relayed update (§19.7), once a pass: its timers, its next piece to the
+/// relay (bulk-paced: control and time first), and its end when the app went quiet.
+pub(crate) fn relay_out_pass(m: &mut Mesh, now_us: i64, _size: usize) {
+    use splanc_mesh::ota_relay::OutState;
+    let Some(r) = m.relay_out.as_mut() else { return };
+    if now_us - r.out.last_us > crate::mesh_proxy::IDLE_US {
+        let (target, st) = (r.target(), r.out.stats);
+        m.relay_out = None;
+        m.log(format_args!("[mesh] ota relay: {target:04x} idle: closed (messages={} pieces={} resends={})", st.messages, st.pieces, st.resends));
+        return;
+    }
+    if let Some(a) = r.out.tick(now_us) {
+        relay_action(m, a, now_us);
+    }
+    let Some(r) = m.relay_out.as_mut() else { return };
+    if r.out.state != OutState::Sending {
+        return;
+    }
+    let mut b = [0u8; 256];
+    let Some(n) = r.piece(&mut b) else { return };
+    let relay = r.out.relay;
+    if m.stack.send_bulk_to(now_us, relay, &b[..n]).is_ok() {
+        if let Some(r) = m.relay_out.as_mut() {
+            r.out.sent(now_us);
         }
     }
 }

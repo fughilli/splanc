@@ -50,6 +50,8 @@
 //   MESH TSF 0|1|2  MESH TB <ms>  TSF read mode (floor / raw / latched) / time beacon period (0 off)
 //   MESH CLK                      probe the TSF counter against esp_timer
 //   MESH REG <addr> <n>           (dev image) MAC registers that advance like a µs counter
+//   MESH DEAF <node hex>|clear    drop that node's Wi-Fi frames, as if out of range (RAM only)
+//                                 (tests: a member the gateway can't hear, §19.7)
 //   MESH CTL <hex>                (dev image) relay one encoded ClientMessage to every member
 //                                 WITHOUT the gateway's allow-list check, collecting answers
 //                                 (the HITL's proof that members refuse what it leaves out)
@@ -106,6 +108,7 @@ uint32_t ns_mesh_test(void *m, uint16_t dst, uint8_t port, uint32_t n, uint32_t 
 void ns_mesh_test_reset(void *m) __attribute__((weak));
 uint32_t ns_mesh_time_step(void *m, int64_t now_us, int64_t delta_us) __attribute__((weak));
 uint32_t ns_mesh_replay(void *m, uint32_t n) __attribute__((weak));
+uint32_t ns_mesh_deaf(void *m, uint32_t node) __attribute__((weak));
 uint32_t ns_mesh_report(void *m, uint32_t what, uint32_t idx, uint8_t *out, uint32_t cap, int64_t now_us)
     __attribute__((weak));
 // The most lines a report group prints: mesh_ffi.rs REPORT_MAX_LINES (keep equal; the Rust side
@@ -1342,6 +1345,13 @@ bool console(const char *line) {
   } else if (!strncmp(a, "REPLAY ", 7)) {
     uint32_t k = ns_mesh_replay(g_mesh, strtoul(a + 7, nullptr, 0));
     Console().printf("[mesh] ok replay queued=%lu\n", (unsigned long)k);
+  } else if (!strncmp(a, "DEAF ", 5) && ns_mesh_deaf) {
+    // MESH DEAF <node hex>|clear: this radio drops that node's frames, as if out of range
+    // (tests). USB console only, RAM only: a restart clears it. In every image, like AIR
+    // and SCAN: the member-update test runs the release-like test-key image.
+    const char *v = a + 5;
+    uint32_t n = ns_mesh_deaf(g_mesh, strcmp(v, "clear") ? strtoul(v, nullptr, 16) : 0);
+    Console().printf("[mesh] ok deaf %s n=%lu\n", v, (unsigned long)n);
   } else {
     Console().printf("[mesh] ? %s\n", a);
   }

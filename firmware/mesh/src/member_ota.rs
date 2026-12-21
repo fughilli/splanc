@@ -51,9 +51,51 @@ impl OtaHandoff {
     }
 }
 
+/// The admin's command to a relay member (§19.7, D-921): run the tunnel to `target` (a
+/// member the gateway can't hear on Wi-Fi) with this session, and carry the gateway's
+/// messages to it ([`crate::ota_relay`]).
+pub const T_OTA_RELAY: u8 = 0x18;
+pub const RELAY_LEN: usize = 1 + 2 + 2 + 4 + 16;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OtaRelay {
+    /// The relay.
+    pub node: NodeId,
+    pub target: NodeId,
+    pub tag: u32,
+    pub key: [u8; 16],
+}
+
+impl OtaRelay {
+    pub fn encode(&self, out: &mut [u8]) -> Option<usize> {
+        W::new(out).u8(T_OTA_RELAY).u16(self.node).u16(self.target).u32(self.tag).put(&self.key).done()
+    }
+
+    pub fn decode(b: &[u8]) -> Option<OtaRelay> {
+        let mut r = R::new(b);
+        (r.u8()? == T_OTA_RELAY).then_some(())?;
+        let c = OtaRelay { node: r.u16()?, target: r.u16()?, tag: r.u32()?, key: r.arr()? };
+        r.end()?;
+        (c.node != c.target).then_some(c)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relay_command_round_trips() {
+        let c = OtaRelay { node: 0x1130, target: 0x3170, tag: 0xA1B2C3D4, key: [7; 16] };
+        let mut b = [0u8; RELAY_LEN];
+        assert_eq!(c.encode(&mut b), Some(RELAY_LEN));
+        assert_eq!(OtaRelay::decode(&b), Some(c));
+        assert_eq!(OtaRelay::decode(&b[..RELAY_LEN - 1]), None);
+        let mut own = c;
+        own.target = own.node;
+        own.encode(&mut b).unwrap();
+        assert_eq!(OtaRelay::decode(&b), None, "a member does not relay to itself");
+    }
 
     #[test]
     fn round_trip_and_record() {

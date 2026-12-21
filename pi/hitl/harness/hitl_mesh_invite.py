@@ -94,6 +94,7 @@ from mesh_invite_core import (
     verdict_ble,
     verdict_camp,
     verdict_member_ota,
+    verdict_member_ota_multihop,
 )
 from mesh_join_admin_core import admin_error, member_status, membership
 from mesh_smoke_core import is_reset, render
@@ -886,12 +887,19 @@ def run(args: argparse.Namespace) -> int:
             """One OTA message to the member's loader through the gateway's proxy; the
             loader's decoded ServerMessage."""
             lk: asyncio.Lock = st["gw_lock"]
+            # Through a relay (§19.7) the gateway resends on its own (5 tries, 6 s apart):
+            # wait those out, and out-wait a BUSY (an earlier message still going).
+            wait_s = 40.0 if args.multihop else 10.0
             for attempt in range(4):
                 async with lk:
                     _, rep = await gw.request(admin_msg("ota_tunnel", node=node, frame=_b64(frame)))
+                if admin_error(rep) == "MESH_ADMIN_BUSY" and args.multihop:
+                    p["tunnel_busy"] = p.get("tunnel_busy", 0) + 1
+                    await asyncio.sleep(1.0)
+                    continue
                 if admin_error(rep) != "MESH_ADMIN_OK":
                     raise RuntimeError(f"ota_tunnel refused: {admin_error(rep)}")
-                end = time.monotonic() + 10.0
+                end = time.monotonic() + wait_s
                 while time.monotonic() < end:
                     await asyncio.sleep(0.02)
                     async with lk:
@@ -902,6 +910,8 @@ def run(args: argparse.Namespace) -> int:
                         return _dec(_unb64(a_.get("reply")))
                     if v == 3:
                         break
+                    if v == 4:
+                        raise RuntimeError("the relay lost the member (tunnel unreachable)")
                 p["tunnel_resends"] = p.get("tunnel_resends", 0) + 1
             raise TimeoutError("the member's loader never answered")
 
@@ -952,9 +962,20 @@ def run(args: argparse.Namespace) -> int:
                 "relayed_ok": ok,
             }
 
+        async def deaf(p: dict) -> None:
+            """a and c drop each other's Wi-Fi frames (`MESH DEAF`): a reaches c only through
+            b (§19.7). Then the gateway's neighbour entry for c lapses (LIVE 5 s) and b's
+            topology, which lists c, reaches a."""
+            ids = st["ids"]
+            p["a"] = a.cmd(f"MESH DEAF {ids['c']:04x}", "ok", 5.0)
+            p["c"] = c.cmd(f"MESH DEAF {ids['a']:04x}", "ok", 5.0)
+            await asyncio.sleep(12.0)
+            p["deaf"] = True
+
         async def member_ota(p: dict) -> None:
             gw: Gw = st["gw"]
             cid = st["ids"]["c"]
+            ma = a.mark()
             with open(_runfile(args.ota_pkg), "rb") as fh:
                 pkg = fh.read()
             manifest, image = pkg[:108], pkg[108:]
@@ -965,7 +986,7 @@ def run(args: argparse.Namespace) -> int:
             ctl = asyncio.create_task(hold_control(stop, p))
             try:
                 await asyncio.sleep(3.0)
-                mc = c.mark()
+                mc, mb = c.mark(), b.mark()
                 t0 = time.monotonic()
                 async with st["gw_lock"]:
                     _, rep = await gw.request(
@@ -974,7 +995,21 @@ def run(args: argparse.Namespace) -> int:
                 p["handoff_error"] = admin_error(rep)
                 if p["handoff_error"] != "MESH_ADMIN_OK":
                     return
-                c.wait_raw(r"mesh handoff: tunnel from", 30.0, mc)
+                if args.multihop:
+                    # The gateway picked a relay, and the relay armed (its report sent the
+                    # handoff); not a direct proxy.
+                    try:
+                        b.wait_raw(r"\[mesh\] ota relay: for .*: ready", 20.0, mb)
+                        p["relay_ready"] = True
+                    except TimeoutError:
+                        p["relay_ready"] = False
+                        return
+                    finally:
+                        p["relay_line"] = next(
+                            (t for t in a.since(ma) if "[mesh] ota relay:" in t and "through" in t),
+                            None,
+                        )
+                c.wait_raw(r"mesh handoff: tunnel from", 45.0 if args.multihop else 30.0, mc)
                 p["handoff_s"] = round(time.monotonic() - t0, 1)
                 t1 = time.monotonic()
                 stt = await tunnel_rpc(
@@ -1009,6 +1044,10 @@ def run(args: argparse.Namespace) -> int:
                         break
                 p["healthy"] = healthy
                 p["boot_to_healthy_s"] = round(time.monotonic() - t2, 1)
+                if args.multihop:
+                    # c restarted (RAM list gone): deaf to a again, so control_after reaches
+                    # c through b too.
+                    c.cmd(f"MESH DEAF {st['ids']['a']:04x}", "ok", 5.0)
                 mm, mi, _ = info(c)
                 p["back_member"] = mm.get("phase") == "member" and mi.get("mesh_id") == tool.mesh_id
                 p["camped_after"] = any("[mesh] camp: on ch" in t for t in c.since(mc))
@@ -1026,6 +1065,8 @@ def run(args: argparse.Namespace) -> int:
                 await phase("invite", invite)
                 await phase("camp", camp_on)
                 await phase("control", control)
+                if args.multihop:
+                    await phase("deaf", deaf)
                 await phase("member_ota", member_ota)
                 await phase("control_after", control)
             finally:
@@ -1084,6 +1125,7 @@ def run(args: argparse.Namespace) -> int:
         finally:
             for d in duts:
                 try:
+                    d.cmd("MESH DEAF clear", "ok", 5.0)
                     d.cmd("MESH SCAN auto", "ok", 5.0)
                     d.cmd("MESH AIR on", "ok", 5.0)
                     d.cmd("MESH LEAVE", "ok", 6.0)
@@ -1096,7 +1138,15 @@ def run(args: argparse.Namespace) -> int:
         judge = (
             verdict_ble
             if args.ble
-            else verdict_member_ota if args.member_ota else verdict_camp if args.camp else verdict
+            else (
+                verdict_member_ota_multihop
+                if args.multihop
+                else (
+                    verdict_member_ota
+                    if args.member_ota
+                    else verdict_camp if args.camp else verdict
+                )
+            )
         )
         ok, why = judge(phases, resets, errors)
         record.update(
@@ -1110,7 +1160,11 @@ def run(args: argparse.Namespace) -> int:
         with open(os.path.join(args.out, "results.json"), "w") as f:
             json.dump(record, f, indent=1, default=str)
         lines = [
-            "# mesh_invite" + (" --ble" if args.ble else "") + (" --camp" if args.camp else ""),
+            "# mesh_invite"
+            + (" --ble" if args.ble else "")
+            + (" --camp" if args.camp else "")
+            + (" --member-ota" if args.member_ota else "")
+            + (" --multihop" if args.multihop else ""),
             "",
             f"**{'PASS' if ok else 'FAIL'}** {why}",
             "",
@@ -1185,6 +1239,11 @@ def main() -> int:
         "--member-ota",
         action="store_true",
         help="design §19: camped c updated over the mesh while a holds 60 Hz control",
+    )
+    ap.add_argument(
+        "--multihop",
+        action="store_true",
+        help="with --member-ota: a and c can't hear each other (MESH DEAF); b relays (§19.7)",
     )
     ap.add_argument("--ota-pkg", default=os.environ.get("MESH_OTA_PKG_RUNFILE", ""))
     ap.add_argument("--sweep-timeout", type=float, default=40.0)
