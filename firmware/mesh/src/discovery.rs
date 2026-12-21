@@ -32,10 +32,12 @@ pub const HELLO_EVERY_US: i64 = 5_000_000;
 /// A lamp's beacon/hello nonce rotates this often; the last [`NONCES`] are honoured.
 pub const NONCE_EVERY_US: i64 = 60_000_000;
 pub const NONCES: usize = 4;
-/// The scan duty (per mille of time; the BLE controller runs a 30 ms window per interval):
-/// the default, and boosted while the gateway's Nearby ask is in force.
+/// The scan duty (per mille of time; the BLE controller runs a 30 ms window per interval).
+/// A lamp in no mesh scans at it all the time; a member only while the gateway's Nearby ask
+/// is in force. Measured (T7 on rig-2, 2026-12-20): a member pair both scanning at 3 % ACKed
+/// 82-86 % of mesh unicast attempts at every TX power, against 95-96 % with scanning off.
+/// A scan window blinds the radio for 30 ms, and a frame that lands in it loses every retry.
 pub const SCAN_DUTY_DEFAULT: u16 = 30;
-pub const SCAN_DUTY_BOOST: u16 = 100;
 
 /// The BLE AD that carries the beacon: manufacturer specific (0xFF), the reserved test
 /// company id 0xFFFF (as the kiosk marker, hci.rs `KIOSK_AD`), then `'P'` and the 5 bytes.
@@ -261,8 +263,8 @@ pub struct Duties {
 pub fn duties(s: &Situation) -> Duties {
     let scan = if s.gateway || s.session {
         0
-    } else if s.in_mesh && s.asked {
-        SCAN_DUTY_BOOST
+    } else if s.in_mesh && !s.asked {
+        0
     } else {
         SCAN_DUTY_DEFAULT
     };
@@ -433,9 +435,10 @@ mod tests {
         assert!(g(true, false, true, false).beacon, "an idle gateway still says its mesh is here");
         assert_eq!(g(false, true, true, true).scan_permille, 0, "a controlled member never scans");
         assert_eq!(g(false, true, false, false).scan_permille, 0, "nor a lamp being onboarded");
-        // Members: default and boosted; a lamp in no mesh scans at the default and says hello.
-        assert_eq!(g(false, false, true, false).scan_permille, SCAN_DUTY_DEFAULT);
-        assert_eq!(g(false, false, true, true).scan_permille, SCAN_DUTY_BOOST);
+        // Members scan only while asked (a scan window costs mesh frames); a lamp in no mesh
+        // scans at the default and says hello.
+        assert_eq!(g(false, false, true, false).scan_permille, 0);
+        assert_eq!(g(false, false, true, true).scan_permille, SCAN_DUTY_DEFAULT);
         assert_eq!(g(false, false, false, false), Duties { beacon: true, busy: false, hello: true, scan_permille: SCAN_DUTY_DEFAULT });
     }
 
