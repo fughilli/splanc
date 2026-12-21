@@ -402,6 +402,9 @@ requirements:
     method: hitl
     modules: [firmware, pi/server, pi/hitl, web]
     verified_by:
+      # Added on main after the worksheet (FUG-89 S7 follow-up): the LAN control
+      # session recycles a socket that stops answering, and keeps a slow one.
+      - { target: //web:replyWatchdog_test, cases: ['*'] }
       - target: //pi/hitl/harness:e2e_netstack # the HITL e2e checks (CheckPlan, FUG-89 S5)
         cases:
           - hitl_e2e.flash_boot::ble_advertising
@@ -868,6 +871,10 @@ requirements:
     method: hitl
     modules: [firmware, web]
     verified_by:
+      # Added on main after the worksheet (FUG-89 S7 follow-up): reconnecting to
+      # the same lamp keyed on its MAC/certificate, never another lamp at its address.
+      - { target: //web:deviceRedial_test, cases: ['*'] }
+      - { target: //web:keepChosenLamp_test, cases: ['*'] }
       - target: //pi/hitl/harness:e2e_netstack # the HITL e2e run (CheckPlan, FUG-89 S5)
         cases:
           - hitl_e2e.websocket_checks::build_info

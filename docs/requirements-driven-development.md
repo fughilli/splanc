@@ -180,7 +180,12 @@ bazel run @rules_requirements//python:rr -- sets lock \
   --model requirements --evidence "$(readlink -f bazel-testlogs)" --write   # updates the lock
 ```
 
-Review the lock diff like a golden file. HITL cases can only be re-locked from
+Review the lock diff like a golden file. Lock drift never turns `main` red
+(that would pause the merge queue for every PR): on `main` the Test run's
+traceability-report job reports it as a warning and in its job summary, and on a
+pull request it fails that job, which is not a required check. Until 2026-12-28
+(`RR_LOCK_GRACE_UNTIL` in test.yaml) it only warns everywhere, so PRs written
+before the lock existed are not flagged. HITL cases can only be re-locked from
 a HITL run's `hitl-traceability-evidence` (pass both evidence directories);
 never pass `--allow-removals` with one lane's evidence only. The history of
 the migration (the per-case ownership worksheet,
