@@ -164,6 +164,10 @@ export interface SocketLike {
   /** Bytes queued but not yet handed to the network (WebSocket.bufferedAmount);
    * absent when the transport can't tell. Paces the live-control channel. */
   readonly bufferedAmount?: number;
+  /** Set by a transport whose own flow control keeps the device's receive buffer from
+   * overrunning (BLE writes without response, bleTransport.ts): sharded uploads use
+   * `bytes` windows and keep `depth` of them in flight instead of awaiting each ack. */
+  readonly uploadWindow?: { bytes: number; depth: number } | undefined;
 }
 
 export type SocketFactory = (url: string) => SocketLike;
@@ -181,6 +185,10 @@ export const AWAITED_RECONNECT_MAX_MS = 2000;
 // record buffer per window on its fragmented heap, instead of one ~15 KB block
 // that OOMs the C6's handshake. A whole frame <= this is sent as one window.
 const CHUNK_BYTES = 4096;
+
+/** How long a pipelined upload window may wait for its chunk_ack (a map window's flash
+ * append is tens of ms; past this the link or the device has lost it). */
+const CHUNK_ACK_TIMEOUT_MS = 20_000;
 
 /** Default deadline (ms) for a short request/reply RPC that opts into a timeout
  * (get/set hardware config). A firmware too old to know a request type, or one
@@ -460,6 +468,9 @@ export class LedMapperClient {
   private otaFifo: { resolve: (m: ServerMessage) => void; reject: (e: Error) => void }[] = [];
   /** otaChunk may be called again before the last one is answered (see otaFifo). */
   readonly otaPipelined = true;
+  /** Upload windows in flight (SocketLike.uploadWindow depth > 1), oldest first: the device
+   * handles windows in order and acks each, so chunk_acks match first-in first-out. */
+  private ackFifo: { uploadId: number; seq: number; resolve: () => void; reject: (e: Error) => void }[] = [];
   // One-shot listeners for the next handshake's welcome (waitForWelcome).
   private welcomeListeners = new Set<(w: WelcomeMessage) => void>();
   /** Messages received on the current socket (checkAlive: any answer proves the link). */
@@ -2570,6 +2581,16 @@ export class LedMapperClient {
       const st = flatPowerState(msg as unknown as PowerStateMessage);
       for (const fn of this.powerSubs) fn(st);
     }
+    if ((msg.type as string) === "chunk_ack" && this.ackFifo.length > 0) {
+      const a = msg as unknown as ChunkAckMessage;
+      const head = this.ackFifo.shift()!;
+      if (a.uploadId !== head.uploadId || a.seq !== head.seq) {
+        head.reject(new Error(`chunk_ack mismatch: got ${a.uploadId}/${a.seq}, want ${head.uploadId}/${head.seq}`));
+      } else {
+        head.resolve();
+      }
+      return;
+    }
     const w = this.waiters.get(msg.type);
     if (w) {
       this.waiters.delete(msg.type);
@@ -2577,6 +2598,11 @@ export class LedMapperClient {
       return;
     }
     if (msg.type === "error" && msg.code === "unsupported" && this.meshAll_ && this.unsupportedMeshSend()) return;
+    if (msg.type === "error" && this.ackFifo.length > 0) {
+      // The device refused an upload window (the oldest one in flight).
+      this.ackFifo.shift()!.reject(new ServerErrorReply(msg.code, msg.message));
+      return;
+    }
     if (msg.type === "error") {
       // An error can be the failure-reply to any single pending request
       // (e.g. stop_mapping -> reconstruction_failed). Fail the oldest waiter.
@@ -2696,36 +2722,78 @@ export class LedMapperClient {
     // player stream the upload to flash instead of holding a whole frame in RAM.
     // A frame that already fits one window takes the ordinary single-frame path.
     const frame = encodeClient(msg);
-    if (frame.length <= this.chunkBytes) {
+    // A flow-controlled transport (BLE writes without response) takes bigger windows and
+    // keeps several in flight: the next window is already arriving while the device
+    // writes the last one to flash, instead of the link idling for every ack's round trip.
+    const win = this.sock?.uploadWindow;
+    const chunkBytes = win ? Math.max(win.bytes, 1) : this.chunkBytes;
+    const depth = win ? Math.max(1, win.depth) : 1;
+    if (frame.length <= chunkBytes) {
       return (await this.request(msg, "result_ready")) as ResultReadyMessage;
     }
     const uploadId = (this.uploadSeq = (this.uploadSeq + 1) >>> 0);
+    const inFlight: Promise<void>[] = [];
     let seq = 0;
-    for (let off = 0; off < frame.length; off += this.chunkBytes) {
-      const end = Math.min(off + this.chunkBytes, frame.length);
-      const last = end >= frame.length;
-      // Copy the slice: encodeClient's bytes-field path base64s the payload, and
-      // a subarray view would keep the whole frame's backing buffer alive.
-      const payload = frame.slice(off, end);
-      const chunk = {
-        type: "upload_chunk",
-        uploadId,
-        seq,
-        last,
-        kind,
-        payload,
-      } as unknown as ClientMessage;
-      if (last) {
-        return (await this.request(chunk, "result_ready")) as ResultReadyMessage;
+    try {
+      for (let off = 0; off < frame.length; off += chunkBytes) {
+        const end = Math.min(off + chunkBytes, frame.length);
+        const last = end >= frame.length;
+        const chunk = {
+          type: "upload_chunk",
+          uploadId,
+          seq,
+          last,
+          kind,
+          // A copy: encodeClient's bytes-field path base64s the payload, and a subarray
+          // view would keep the whole frame's backing buffer alive.
+          payload: frame.slice(off, end),
+        } as unknown as ClientMessage;
+        if (depth > 1) {
+          if (last) {
+            await Promise.all(inFlight.splice(0)); // every window acked: the upload is whole
+            return (await this.request(chunk, "result_ready")) as ResultReadyMessage;
+          }
+          const p = this.sendWindow(chunk, uploadId, seq);
+          p.catch(() => undefined); // awaited below; never an unhandled rejection meanwhile
+          inFlight.push(p);
+          while (inFlight.length >= depth) await inFlight.shift();
+          seq++;
+          continue;
+        }
+        if (last) {
+          return (await this.request(chunk, "result_ready")) as ResultReadyMessage;
+        }
+        const ack = (await this.request(chunk, "chunk_ack")) as unknown as ChunkAckMessage;
+        if (ack.uploadId !== uploadId || ack.seq !== seq) {
+          throw new Error(`chunk_ack mismatch: got ${ack.uploadId}/${ack.seq}, want ${uploadId}/${seq}`);
+        }
+        seq++;
       }
-      const ack = (await this.request(chunk, "chunk_ack")) as unknown as ChunkAckMessage;
-      if (ack.uploadId !== uploadId || ack.seq !== seq) {
-        throw new Error(`chunk_ack mismatch: got ${ack.uploadId}/${ack.seq}, want ${uploadId}/${seq}`);
-      }
-      seq++;
+    } catch (e) {
+      // Windows of this upload still in flight are moot now.
+      this.ackFifo = this.ackFifo.filter((w) => w.uploadId !== uploadId);
+      throw e;
     }
     // Unreachable: the loop always sends a `last` window and returns from it.
     throw new Error("chunked upload produced no final frame");
+  }
+
+  /** Send one non-final upload window; resolves on its chunk_ack (FIFO, see ackFifo). */
+  private sendWindow(chunk: ClientMessage, uploadId: number, seq: number): Promise<void> {
+    return new Promise((resolve, reject) => {
+      if (!this.send(chunk)) {
+        reject(new Error("not connected"));
+        return;
+      }
+      const w = { uploadId, seq, resolve, reject };
+      this.ackFifo.push(w);
+      this.schedule(() => {
+        const i = this.ackFifo.indexOf(w);
+        if (i < 0) return;
+        this.ackFifo.splice(i, 1);
+        reject(new RequestTimeoutError("chunk_ack", CHUNK_ACK_TIMEOUT_MS));
+      }, CHUNK_ACK_TIMEOUT_MS);
+    });
   }
 
   /** Single-flight request keyed by the reply message type. `timeoutMs > 0` opts
@@ -2781,6 +2849,7 @@ export class LedMapperClient {
     for (const w of this.waiters.values()) w.reject(err);
     this.waiters.clear();
     for (const w of this.otaFifo.splice(0)) w.reject(err);
+    for (const w of this.ackFifo.splice(0)) w.reject(err);
     for (const w of this.pingWaiters.values()) w.reject(err);
     this.pingWaiters.clear();
   }
