@@ -96,6 +96,25 @@ impl Proxy {
         self.sender.begin(m.len(), now_us)
     }
 
+    /// The message buffer, for a relay (§19.7) to put the gateway's pieces together in
+    /// place; [`Proxy::send_in_place`] then sends it. Never while [`state::SENDING`].
+    pub fn msg_buf(&mut self) -> &mut [u8] {
+        self.msg()
+    }
+
+    /// Send the `len` bytes [`Proxy::msg_buf`] holds (a relay's reassembled message).
+    pub fn send_in_place(&mut self, len: usize, now_us: i64) -> bool {
+        if len > MSG_CAP || self.state() == state::SENDING {
+            return false;
+        }
+        self.msg_len = len;
+        self.reply_len = 0;
+        self.frame_len = 0;
+        self.last_us = now_us;
+        self.stats.messages += 1;
+        self.sender.begin(len, now_us)
+    }
+
     /// The loader's reply to the last message, once it came.
     pub fn reply(&self) -> Option<&[u8]> {
         (self.state() == state::DONE).then(|| &self.reply[..self.reply_len])

@@ -62,6 +62,7 @@ pub mod live;
 #[cfg(any(test, feature = "loopback", feature = "host"))]
 pub mod loopback;
 pub mod member_ota;
+pub mod ota_relay;
 pub mod membership;
 pub mod meshtime;
 pub mod msg;

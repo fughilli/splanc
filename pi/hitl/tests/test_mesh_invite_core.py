@@ -23,6 +23,7 @@ from mesh_invite_core import (
     verdict_ble,
     verdict_camp,
     verdict_member_ota,
+    verdict_member_ota_multihop,
 )
 
 INV = (
@@ -322,3 +323,20 @@ def test_verdict_member_ota():
     assert not ok and "drops" in why[0]
     ok, why = verdict_member_ota(_ota_phases(member_ota={"finish": "STATE_FAILED"}), {}, {})
     assert not ok and "install" in why[0]
+
+
+def test_verdict_member_ota_multihop():
+    relayed = {"relay_line": "[mesh] ota relay: 1f48 through 1130 ch 1", "relay_ready": True}
+    p = _ota_phases(member_ota=relayed)
+    p["deaf"] = {"deaf": True}
+    ok, why = verdict_member_ota_multihop(p, {"c": ["boot"]}, {})
+    assert ok, why
+    # A direct proxy (a still heard c) is not the multi-hop path.
+    p = _ota_phases(member_ota={"relay_line": None, "relay_ready": False})
+    p["deaf"] = {"deaf": True}
+    ok, why = verdict_member_ota_multihop(p, {}, {})
+    assert not ok and any("relay" in w for w in why)
+    # The single-hop gates still hold.
+    p = _ota_phases(member_ota={**relayed, "finish": "STATE_FAILED"})
+    ok, why = verdict_member_ota_multihop(p, {}, {})
+    assert not ok and "install" in why[0] and any("deaf" in w for w in why)

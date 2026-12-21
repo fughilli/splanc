@@ -32,6 +32,8 @@ class FakeGateway implements MeshGatewayLink {
   refuseHandoff: string | null = null;
   /** Tunnel messages to lose (the proxy reports "failed"; the app resends). */
   loseNext = 0;
+  /** The relay loses the member (tunnel state 4, design §19.7). */
+  unreachableNext = false;
   /** The member after the install: "healthy" | "rollback". */
   outcome: "healthy" | "rollback" = "healthy";
   received = new Uint8Array(0);
@@ -65,7 +67,9 @@ class FakeGateway implements MeshGatewayLink {
         return { op: 12, error: "MESH_ADMIN_OK", value: 1 };
       }
       if (this.state === 1 && ++this.polls >= 2) {
-        if (this.loseNext > 0) {
+        if (this.unreachableNext) {
+          this.state = 4;
+        } else if (this.loseNext > 0) {
           this.loseNext--;
           this.state = 3;
         } else {
@@ -179,12 +183,12 @@ test("a member that restarts again after coming back is reported rolled back", a
   });
 });
 
-test("a member the gateway can't reach directly is refused up front, nothing sent", async () => {
+test("a member no fixture can reach is refused up front, nothing sent", async () => {
   const gw = new FakeGateway();
   gw.refuseHandoff = "MESH_ADMIN_UNSUPPORTED";
   await assert.rejects(updateMeshMember(gw, NODE, pkg(new Uint8Array(100), 7), fast), (e: unknown) => {
     assert.ok(e instanceof OtaError);
-    assert.match(e.message, /can't reach it directly/);
+    assert.match(e.message, /No fixture on the mesh can reach it/);
     return true;
   });
   assert.equal(gw.messages.length, 0);
@@ -199,6 +203,17 @@ test("a member whose loader predates mesh updates is refused up front, nothing s
     return true;
   });
   assert.equal(gw.messages.length, 0);
+});
+
+test("a relay that loses the member ends the update with its own error, not a timeout", async () => {
+  const gw = new FakeGateway();
+  gw.unreachableNext = true;
+  await assert.rejects(updateMeshMember(gw, NODE, pkg(new Uint8Array(100), 9), fast), (e: unknown) => {
+    assert.ok(e instanceof OtaError);
+    assert.equal(e.code, "mesh_unreachable");
+    assert.match(e.message, /stopped answering/);
+    return true;
+  });
 });
 
 test("a fixture not on the mesh is refused", async () => {
