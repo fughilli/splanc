@@ -30,7 +30,7 @@ Standing rules that bind this design:
 | --- | --- |
 | How does a lamp say "I'm here"? | A 5-byte **presence beacon** in the BLE advert every lamp already sends (Improv, every 200 ms). On its current Wi-Fi channel, a lamp in no mesh also sends a plain **presence hello** frame every 5 s. |
 | How do lamps on other channels, or with no Wi-Fi, find each other? | **Over BLE.** BLE advertising channels are the same for every lamp whatever its Wi-Fi channel, so BLE is the cross-channel rendezvous. No lamp ever leaves its Wi-Fi channel for discovery. |
-| Who listens? | Members with no control session and no gateway role scan BLE at a 3 % duty cycle (10 % for 60 s while someone has the app's Nearby list open). Every member hears the on-channel Wi-Fi hellos for free. **The gateway never scans and never goes off-channel.** A lamp with a control session suspends its scanning. |
+| Who listens? | Lamps in no mesh scan BLE at a 3 % duty cycle. Members with no control session and no gateway role scan at 3 % only while someone has the app's Nearby list open (a scan window costs mesh frames: measured, §5.3). Every member hears the on-channel Wi-Fi hellos for free. **The gateway never scans and never goes off-channel.** A lamp with a control session suspends its scanning. |
 | How does the app see nearby lamps? | Members keep a bounded **nearby table** and report changes to the gateway on the mesh `STATUS` port. The gateway merges the reports, and `get_mesh` returns them in `MeshState.nearby`. |
 | How is a lamp invited? | The phone asks the gateway: `mesh_admin.invite{node, nonce, signed invite}`. The gateway sends it as an admin-session `Invite` command. The member that hears the lamp best (the gateway itself if it hears it on-channel) hands the signed invite to the lamp over Wi-Fi or over a BLE link. The lamp then joins through M7's existing `JoinRequest`/`JoinAccept` exchange: an ECDH-wrapped mesh key, the epoch, the mode, the admin public key and the channel. The phone never talks to the lamp. |
 | Why can't a neighbour adopt my lamps? | A lamp in a mesh accepts invites signed only by **its own** mesh's admin key. A lamp in no mesh accepts its first invite only during its **pairing window**: the first 10 minutes after power-on, or on a touch or button press. Every invite also names the lamp by node id, by device-key hash, and by a nonce from the lamp's own recent beacon. Desk decision D-A has the alternatives. |
@@ -127,8 +127,8 @@ it carries an `err_us` of about ±1.5 ms. `apply_at` budgets already allow 5 ms 
 §6.1). HITL measures the skew (§13, T5).
 
 **Adaptive TX power per link (owner decision D-906: "It should do this dynamically").**
-Some C6 radios lose 11–16 % of mesh frames at the old fixed power code 0x14 and almost
-none at 0x12 and below. So the air leg no longer sends at one fixed power. Each Wi-Fi
+Some C6 radios were reported to lose 11–16 % of mesh frames at the old fixed power code
+0x14 and almost none at 0x12 and below. So the air leg no longer sends at one fixed power. Each Wi-Fi
 neighbour has its own small control loop (`splanc_mesh::txpower`, kept in the neighbour
 slot, 32 B):
 
@@ -137,17 +137,25 @@ slot, 32 B):
 - It decides once per window of 16 attempts, and moves at most one level per decision
   (or jumps to a level already known to hold the target). It always stays inside
   `[min, max]` (default 0x08..0x14) and starts at 0x12.
-- It keeps a delivery estimate per level. A link that holds 95 % with RSSI room
+- It keeps a delivery estimate per level. A link that holds 90 % of attempts (a frame loss
+  of 1e-4 with 4 tries; healthy links measure 95–96 % per attempt at every level) with RSSI room
   (≥ −65 dBm) steps down one level. A link below target moves to the lowest level known to
   hold it. With none known, it probes the next level up, or the next level down when there
-  is evidence that more power hurts (at the top, or the level above did worse). A losing
-  weak link never walks itself out of range.
+  is evidence that more power hurts (at the top, or the level above did worse), or on a
+  strong link while its level is within 8 points of the best one known. A losing weak link
+  never walks itself out of range.
 - Estimates expire after 32 windows, so a changed link is re-learned. No traffic means no
   decisions.
 - Broadcasts go at the highest level any live neighbour uses.
 - `MESH SET 17 0` turns it off (every frame at `max`). `MESH SET 4 <code>` sets the
   ceiling and `MESH SET 18 <code>` the floor. MESH INFO's `nb` lines show each link's
   `pwr`, its estimate, and its window and change counts.
+
+**What T7 found on the reported board (rig-2 c6-71226c, 2026-12-20).** Its loss on this
+day did not depend on power: 82–86 % of attempts ACKed at 0x0C, 0x10, 0x12 and 0x14 alike.
+It was discovery's BLE scan (§5.3): with scanning capped to 0, every level ACKed 95–96 %. The
+loop still matters for density and for boards whose loss does depend on power, so it stays;
+T7 gates that it leaves the top, settles low and does not cost delivery.
 
 Delivery is not monotonic in power, so a plain "step up while losing" loop would pin the
 lossy boards at their worst level. Lower power also cuts interference where lamps are
@@ -214,7 +222,7 @@ as an amplifier.
 | --- | --- | --- | --- | --- |
 | In no mesh, no control session | yes, invitable during its pairing window | 3 %: 30 ms per second (it learns which meshes are near) | every 5 s | never |
 | In no mesh, phone connected (onboarding) | yes, busy | **no** | every 5 s (the phone's AP, so the phone is unaffected) | never |
-| Member, no control session | yes | 3 %; 10 % for 60 s when the gateway asks (Nearby list open) | no (its mesh adverts already say it) | never |
+| Member, no control session | yes | none; 3 % for 60 s when the gateway asks (Nearby list open) | no (its mesh adverts already say it) | never |
 | Member with a control session | yes, busy | **no** | no | never |
 | **Gateway** | only while no control session is open | **never** | no | **never** |
 
@@ -223,6 +231,13 @@ blinds the 802.11 receiver. It runs only on lamps nobody is controlling directly
 that loses a broadcast during a window is covered by the flood's redundancy, and a unicast
 by the sender's MAC retries. A lamp with a BLE link (§7) scans only between its connection
 events (the controller schedules that).
+
+**Measured (T7, rig-2, 2026-12-20).** Two members both scanning at 3 % ACKed 82–86 % of mesh
+unicast attempts at every TX power from 0x0C to 0x14. With scanning capped to 0 they ACKed
+95–96 % at every level. A frame that lands in a 30 ms scan window loses every retry, so the
+cost is about four times the duty. That is why members do not scan unless the owner has a
+Nearby list open; lamps in no mesh have no mesh traffic to lose. The same data showed this
+board's loss was the scan, not its TX power (§4, adaptive TX power).
 
 ### 5.4 Tables
 
@@ -244,7 +259,7 @@ different channels, or have no AP.
 
 | Option | Cost | Verdict |
 | --- | --- | --- |
-| **BLE as the discovery side channel** | BLE's three advertising channels are common to every lamp. The adverts exist already, and the beacon adds 80 µs per channel per advert. Listening costs the scanner 3 % of its Wi-Fi time, and only on lamps nobody is controlling. | **Chosen.** Needs no off-channel Wi-Fi at all, so the gateway's link is untouched by construction. It also gives the invite a way in (§7). |
+| **BLE as the discovery side channel** | BLE's three advertising channels are common to every lamp. The adverts exist already, and the beacon adds 80 µs per channel per advert. Listening costs the scanner 3 % of its Wi-Fi time, only on lamps in no mesh, and on members only while the owner looks. | **Chosen.** Needs no off-channel Wi-Fi at all, so the gateway's link is untouched by construction. It also gives the invite a way in (§7). |
 | Mesh rendezvous / home channel | Lamps on other APs would have to leave their AP's channel to visit it. That means leaving the AP (beacon loss, power-save buffering), plus TX on a channel the AP's clients don't expect. | No: it costs every AP-anchored lamp off-channel time forever. |
 | Scheduled off-channel listen windows on non-gateway members | ~120 ms per channel visited, so a full sweep of 13 channels is ~1.6 s. Each visit takes a member off its AP and off the mesh. It finds only meshes whose members transmit during the visit. | No: costly and slow. BLE does the same job better. Kept only as a fallback for a Pi/bridge without BLE (it has a second radio anyway). |
 
@@ -455,7 +470,7 @@ never fill the shared 8 × 268 B event/ACL ring: about 200 B static.
   and jittered. `Invite` commands are single admin-session floods. Neither enters the gateway's
   control queue (they are not `mesh_send`), so neither can make a `mesh_send` BUSY.
 - **Measured, not assumed.** HITL T3 runs the phone's control RTT on the gateway with
-  discovery off, then with every member scanning at the boosted 10 % and a Nearby list open
+  discovery off, then with every member scanning (Nearby list open)
   (`NearbyAsk` in force) and an invite in flight. It gates on p50/p99 and on no drop (§13).
 
 ## 9. Scale
@@ -472,9 +487,10 @@ never fill the shared 8 × 268 B event/ACL ring: about 200 B static.
     few unjoined lamps remain findable with a few retries.
 - **Wi-Fi hellos** come only from lamps in no mesh, every 5 s: ~0.8 ms of air each at 1 Mb/s.
   Fifty unjoined lamps in range cost 0.8 % of one channel.
-- **Scan duty:** 3 % on eligible members, 10 % for 60 s while a Nearby list is open.
-  Discovery latency at 3 % is a mean of ~7 s (one 30 ms window per second, against adverts
-  every 200 ms on one of three channels). At 10 % it is ~2 s.
+- **Scan duty:** 3 % on lamps in no mesh; on members only for 60 s while a Nearby list is
+  open. Discovery latency at 3 % is a mean of ~7 s (one 30 ms window per second, against
+  adverts every 200 ms on one of three channels). A higher duty was dropped after T7
+  measured what 3 % already costs (§5.3).
 - **Reports** scale with unjoined devices, not members (§5.6). They are capped by the
   gateway's 32-entry table and the suppression.
 - **Tables** are fixed-size: 16 devices + 8 meshes per lamp, 32 at the gateway. Many meshes in
@@ -509,7 +525,7 @@ never fill the shared 8 × 268 B event/ACL ring: about 200 B static.
 | RAM, mesh off | +~200 B static (scan-report ring) | No other new statics. Tables live in the mesh block. |
 | RAM, mesh on | mesh block +~1.4 KB | Tables 0.6 KB, BLE leg queue 0.8 KB. Gateway merge table +0.8 KB. |
 | RAM, BLE link up | ~5.3 KB heap, only while linked | The player transport's buffers. |
-| Airtime, member | beacon +0.24 ms per advert event; scan 3 % RX-blind | 10 % only on demand. |
+| Airtime, member | beacon +0.24 ms per advert event; no scan | 3 % RX-blind only while a Nearby list is open. |
 | Airtime, gateway | **0** while a control session is open | |
 | Airtime, lamp in no mesh | hello 0.8 ms / 5 s; scan 3 % | |
 | Crypto | invite verify ~45 ms once per invite (member) and once on X | On the M7 crypto job, below render priority. |
@@ -549,10 +565,10 @@ every failure):
 | T1 invite from the gateway, lamp with no Wi-Fi | a = gateway (wss), b = member; c factory-fresh (mesh state erased, no Wi-Fi creds: reachable only over BLE/console) | c appears in a's `nearby` (via b, leg ble); `invite` → c joined via a BLE link from b; c renders the mesh scene; c reachable by `mesh_send` |
 | T1b invite from the gateway, on-channel | c on the rig AP, no mesh | c in `nearby` via a (wifi); invite delivered by a; joined |
 | T2 foreign mesh can't adopt | a second admin key forms mesh F on b′ (a 4th DUT, or b after leaving); c is a member of mesh A | F's invite to c (signed by F's admin, valid nonce) → refused (`[inv] refused foreign`), c stays in A; a fresh c outside its window → held for confirm, refused at timeout |
-| T3 control link unaffected | a gateway with a wss client | control RTT (500 × `get_status`, 20 Hz) with discovery off vs. members scanning at 10 % + `NearbyAsk` + an invite in flight: p50 Δ ≤ 2 ms, p99 Δ ≤ 10 ms, 0 drops, 0 BUSY |
+| T3 control link unaffected | a gateway with a wss client | control RTT (500 × `get_status`, 20 Hz) with discovery off vs. members scanning + `NearbyAsk` + an invite in flight: p50 Δ ≤ 2 ms, p99 Δ ≤ 10 ms, 0 drops, 0 BUSY |
 | T4 mixed Wi-Fi + BLE mesh | b on Wi-Fi, c BLE-only via b | `mesh_send{set_brightness}` to all: b and c OK in 8/8; topology shows c's leg as ble |
 | T5 BLE member's time | as T4 | `apply_at` skew c vs. a over the BLE leg: report; gate ≤ 5 ms |
-| T7 adaptive TX power (D-906) | rig-2: c6-71226c (the board that loses frames at 0x14) and a peer, mesh formed, unicast `MESH TEST` traffic | from 0x14 with adaptive off: loss measured (baseline); adaptive on: `nb pwr` leaves 0x14 within 10 windows, settles ≤ 0x12, delivery ≥ 95 % over 500 unicasts; the AP link's RSSI and the control RTT unchanged |
+| T7 adaptive TX power (D-906, `//pi/hitl/harness:mesh_txpower`) | rig-2: c6-71226c (the board that loses frames at 0x14) and a peer, mesh formed, effect running, 500 ACKed unicasts a → b per phase | fixed 0x14 baseline measured; adaptive from 0x14: leaves the top, settles ≤ 0x12, per-attempt ACK rate ≥ 90 % and no worse than the baseline − 2 points, ≤ 4 level changes while held, no resets, render fps not down > 10 % |
 | T6 member-delivered invite | the gateway cannot hear c (c off-channel), b can over BLE | delivered by b, `heard_by = b` (this is T1's path, asserted explicitly) |
 
 ## 14. PR plan (stacked)

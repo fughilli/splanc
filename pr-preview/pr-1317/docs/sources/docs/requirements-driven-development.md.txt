@@ -75,21 +75,23 @@ Each package's `tests/pytest_main.py` delegates to
 `@rules_requirements//python` to the `py_test`'s `deps`.
 
 The on-hardware harness ([`pi/hitl/harness/hitl_e2e.py`](../pi/hitl/harness/hitl_e2e.py))
-records each phase with `rules_requirements.hooks.junit_writer.JUnitWriter`
-(level `hitl`; the phases and the PRs each verifies are in
-[`e2e_phases.py`](../pi/hitl/harness/e2e_phases.py)), stamping the firmware
-bundle (name and content hash) / DUT git SHA / board so stale evidence is
-detectable. A PR reads VERIFIED from a HITL run only if every phase of that run
-that verifies it passed. A device failure (a phase's check, no device URL after
-provisioning, the DUT unreachable from the rig) fails the PRs of the failing
-phase, or, when the run stops between phases, of every planned phase that never
-ran (`incomplete_run`); a timeout, or ssh dropping during a phase's command on
-the rig, counts too, since it cannot be told apart from a hung or failing DUT.
-Rig or setup trouble fails no PR: anything during setup (reserving the rig,
-WiFi credentials, checking the invocation and the bundle) and, afterwards,
-reservation and tunnel errors, scp's exit 255, the reachability probe failing
-to reach the rig, or an interrupt. It is recorded untagged, so it shows up as
-an untraced failure.
+runs as a `CheckPlan` (from `rules_requirements`): ordered _steps_ (flash, provision, the
+WebSocket session), which verify nothing by themselves, and _checks_, each one
+JUnit case `hitl_e2e.<step>::<check>` that verifies exactly one PR (level
+`hitl`; the steps, checks and their PRs are in
+[`e2e_phases.py`](../pi/hitl/harness/e2e_phases.py)). Each case is stamped with
+the firmware bundle (name and content hash) / DUT git SHA / board so stale
+evidence is detectable. A device failure (a check failing, no device URL after
+provisioning, the DUT unreachable from the rig) fails the check that raised and
+every planned check that never ran ("not reached"), each against its own PR; a
+timeout, or ssh dropping during a step's command on the rig, counts too, since
+it cannot be told apart from a hung or failing DUT. Rig or setup trouble fails
+no PR: anything during setup (reserving the rig, WiFi credentials, checking the
+invocation and the bundle) and, afterwards, reservation and tunnel errors,
+scp's exit 255, the reachability probe failing to reach the rig, or an
+interrupt. It is recorded as one untagged `hitl_e2e::rig` case (an untraced
+failure), and the checks that never ran are skipped, so their PRs read neither
+VERIFIED nor FAILED from that run.
 
 `bazel run //requirements:check_annotations` scans the tree and fails on any
 annotation naming an id that does not exist.

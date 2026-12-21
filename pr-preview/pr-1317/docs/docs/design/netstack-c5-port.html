@@ -207,6 +207,7 @@
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../quickstart.html">Quickstart</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../manifesto.html">The manifesto</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../whats-new.html">What's new</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../architecture.html">Architecture</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../../subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -522,12 +523,12 @@ same, and the RX side is unchanged:</p>
 </tr>
 <tr class="row-odd"><td><p><strong><code class="docutils literal notranslate"><span class="pre">mac_txrx_init</span></code> sequence</strong> (<code class="docutils literal notranslate"><span class="pre">lmac.rs</span></code> <code class="docutils literal notranslate"><span class="pre">SEQ</span></code>, 16 entries)</p></td>
 <td><p>as reversed</p></td>
-<td><p>14 addresses unchanged, <strong>2 moved</strong>: 0x40F8 → 0x4108, 0x4110 → 0x4118</p></td>
-<td><p>C5 <code class="docutils literal notranslate"><span class="pre">mac_txrx_init</span></code> (14 common addresses)</p></td>
+<td><p>the 0x40F8..0x4114 words (6 of 16) sit <strong>one register higher</strong>, 0x40FC..0x4118; the rest is unchanged</p></td>
+<td><p>full diff of C5 vs C6 <code class="docutils literal notranslate"><span class="pre">mac_txrx_init</span></code>: only those <code class="docutils literal notranslate"><span class="pre">addi</span></code> offsets differ (+4). An earlier set-based diff read this as 0x40F8 → 0x4108; corrected in M2, and on silicon the moved words hold <code class="docutils literal notranslate"><span class="pre">mac_txrx_init</span></code>’s values</p></td>
 </tr>
 <tr class="row-even"><td><p><strong>Per-queue TX PHY block</strong> (rate, PLCP1/2, length)</p></td>
 <td><p>base ≈0x600A_5488, stride 0x74</p></td>
-<td><p><strong>re-laid out, stride 0x78</strong></p></td>
+<td><p><strong>re-laid out, stride 0x78</strong>: one word inserted at 0x54BC (HE HT-control, <code class="docutils literal notranslate"><span class="pre">hal_he_set_htc</span></code>); PLCP1/W2/W3 +0x28 (0x5488 → 0x54B0), PWR and everything after +0x2C (PWR 0x54D8, PLCP2 0x54E8, status 0x550C, PMD 0x5514, FTM 0x551C). Bit layouts identical. M2: the vendor’s own probe-request words read back at these addresses</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">mac_tx_set_plcp2</span></code>: 0x54BC → 0x54E8, stride <code class="docutils literal notranslate"><span class="pre">li</span> <span class="pre">-116</span></code> → <code class="docutils literal notranslate"><span class="pre">li</span> <span class="pre">-120</span></code>; <code class="docutils literal notranslate"><span class="pre">dbg_read_tx_sig</span></code>: 0x5488 → 0x54B0, 0x54A0 → 0x54CC, 0x54A4 → 0x54D0; <code class="docutils literal notranslate"><span class="pre">hal_mac_get_txq_complete</span></code>: 0x54D0/54E0/54F4 → 0x54FC/550C/5520</p></td>
 </tr>
 <tr class="row-odd"><td><p><strong>TSF timer</strong></p></td>
@@ -562,7 +563,7 @@ same, and the RX side is unchanged:</p>
 M1 runs the C6’s <code class="docutils literal notranslate"><span class="pre">RxRing</span></code> and <code class="docutils literal notranslate"><span class="pre">lmac::datapath</span></code> code byte for byte. <strong>The hand-over doesn’t
 always take on the first install.</strong> In 10 boots the first install moved <code class="docutils literal notranslate"><span class="pre">RX_DSCR_NEXT</span></code> into our
 ring 5 times, and the second install always did. M1 verifies it and retries (bounded). The C6
-player installs twice anyway. M2 root-causes it. TX needs work. The PLCP0 arm is unchanged, but the per-queue rate and
+player installs twice anyway. <strong>M2 root-caused it:</strong> the reload loads the base latched at the previous <em>arm</em>, so the C6 order (stop, BASE, reload, arm) re-loads the old ring (took at once 2–4/30 per unit). Arming first and then reloading (repeated 300 µs apart, because a reload during a frame is dropped) took 30/30 on all three units: <code class="docutils literal notranslate"><span class="pre">RxRing::install_verified</span></code> (#1325). TX needs work. The PLCP0 arm is unchanged, but the per-queue rate and
 length words that <code class="docutils literal notranslate"><span class="pre">tx.rs</span></code> <code class="docutils literal notranslate"><span class="pre">set_rate</span></code> writes (0x5488…0x54BC, stride 0x74) have moved and been
 re-laid out. Two of the <code class="docutils literal notranslate"><span class="pre">mac_txrx_init</span></code> words have also moved. That is M2.</p>
 </section>
@@ -702,12 +703,12 @@ result. M1–M4 are on 2.4 GHz against the rig’s own AP; M5–M6 add 5 GHz.</p
 <tbody>
 <tr class="row-even"><td><p><strong>M1</strong> RX sniff, 2.4 GHz</p></td>
 <td><p>C5 build of the unchanged <code class="docutils literal notranslate"><span class="pre">RxRing</span></code> + <code class="docutils literal notranslate"><span class="pre">lmac::datapath</span></code>; vendor PHY; ISR detach on CLIC</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">netstack_c5_rx_sniff</span></code>: (a) <code class="docutils literal notranslate"><span class="pre">RX_DSCR_BASE</span></code> points into our ring; (b) ≥10 beacons land in it; (c) one stable RX-vector offset (measures the 92 → 64 prediction); (d) the 802.11 FCS of each frame checks (the DMA delivered whole, unaltered MPDUs); (e) the BSSIDs match a vendor promiscuous reference on the same channel; (f) the vendor sees zero frames after the hijack</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">netstack_c5_rx_sniff</span></code>: (a) <code class="docutils literal notranslate"><span class="pre">RX_DSCR_NEXT</span></code> moves into our ring; (b) ≥10 beacons land in it; (c) one stable RX-vector offset, and it is 64 B; (d) ≥90 % of good beacons (rx_state 0) arrive whole, with their IEs tiling exactly to the MPDU end (the MAC strips the FCS, so it can’t be checked); (e) the BSSIDs match a vendor promiscuous reference on the same channel; (f) the vendor sees zero frames after the hijack. <strong>Done: 6/6 PASS (#1319)</strong></p></td>
 <td><p>#1242</p></td>
 </tr>
 <tr class="row-odd"><td><p><strong>M2</strong> TX + ACK</p></td>
 <td><p>Re-derive the C5 TX PHY block: per-field diff of <code class="docutils literal notranslate"><span class="pre">mac_tx_set_*</span></code> plus a vendor-TX register capture, as the C6’s M1a did. Per-chip <code class="docutils literal notranslate"><span class="pre">mac_txrx_init</span></code>. Own-MAC auto-ACK</p></td>
-<td><p>Probe requests from our descriptors get probe responses addressed to our MAC. A unicast data frame to the rig AP is delivered with 0 AP-side retries (<code class="docutils literal notranslate"><span class="pre">wifi_station</span></code> stats). A frame from the AP to us is not retried (our HW ACK)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">netstack_c5_txrx</span></code>: probe requests from our TX ring get probe responses addressed to our MAC; frames to a non-existent station end in ACK timeout 20/20 (so the completion status is real); the RX hand-over fix takes 30/30. The AP ACK rate is measured, not gated (rig-4’s C5s have a weak 2.4 GHz path: best AP -62 to -78 dBm, a second C5 a metre away at -101 dBm). <strong>Done: 3/3 PASS (#1325)</strong>: AP ACKed 18/20 at -62 dBm (1 Mb/s 10/10), 5–7/20 at -70 to -78 dBm</p></td>
 <td><p>M1</p></td>
 </tr>
 <tr class="row-even"><td><p><strong>M3</strong> Association + WPA2</p></td>
@@ -722,7 +723,7 @@ result. M1–M4 are on 2.4 GHz against the rig’s own AP; M5–M6 add 5 GHz.</p
 </tr>
 <tr class="row-even"><td><p><strong>M5</strong> 5 GHz</p></td>
 <td><p>Band mode, 5 GHz channel list (UNII-1/3 active, DFS passive), OFDM rates for 5 GHz TX, country code, coex re-measure</p></td>
-<td><p>Join a 5 GHz AP and run <code class="docutils literal notranslate"><span class="pre">e2e_netstack</span></code> over it. The AP is a <strong>second C5 unit running a vendor softAP</strong> (a DUT, so this needs no rig-host change). A real 5 GHz rig AP is a host change and goes to the owner</p></td>
+<td><p>Join a 5 GHz AP and run <code class="docutils literal notranslate"><span class="pre">e2e_netstack</span></code> over it. The AP is a <strong>second C5 unit running a vendor softAP</strong> (a DUT, so this needs no rig-host change; their 5 GHz link was fine in #1242, but at 2.4 GHz they hear each other at -101 dBm, M2). A real 5 GHz rig AP is a host change and goes to the owner</p></td>
 <td><p>M4</p></td>
 </tr>
 <tr class="row-odd"><td><p><strong>M6</strong> Mesh on 5 GHz</p></td>
@@ -740,6 +741,67 @@ result. M1–M4 are on 2.4 GHz against the rig’s own AP; M5–M6 add 5 GHz.</p
 </div>
 <p>M1 is tractable now and is in its own PR. M2 is the first milestone with real reverse
 engineering in it (the TX block). M4 is the first one a user would see.</p>
+</section>
+<section id="a-early-ram-fit-estimate-for-the-c5-player-before-m4">
+<h2>5a. Early RAM-fit estimate for the C5 player (before M4)<a class="headerlink" href="#a-early-ram-fit-estimate-for-the-c5-player-before-m4" title="Link to this heading">¶</a></h2>
+<p>A link-only build of the player for the C5 needs the Arduino core wired for the C5, which is
+M4 work. So this estimate is arithmetic from measured pieces, accurate to about ±10 KB:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Term</p></th>
+<th class="head text-right"><p>Bytes</p></th>
+<th class="head"><p>Source</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>C6 player boot heap (free before the LED buffers)</p></td>
+<td class="text-right"><p>152,416</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">boot_heap_budget.json</span></code> calibration (#1108 image, HITL rig-4)</p></td>
+</tr>
+<tr class="row-odd"><td><p>− SRAM the C5 lacks (<code class="docutils literal notranslate"><span class="pre">sram_seg</span></code> 0x6E610 − 0x4E5A0)</p></td>
+<td class="text-right"><p>−131,184</p></td>
+<td><p>both SDKs’ <code class="docutils literal notranslate"><span class="pre">ld/memory.ld</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p>± ROM/bootloader region above <code class="docutils literal notranslate"><span class="pre">sram_seg</span></code> (C6 72,176, C5 72,288)</p></td>
+<td class="text-right"><p>+112</p></td>
+<td><p>same</p></td>
+</tr>
+<tr class="row-odd"><td><p>− vendor static growth on the C5</p></td>
+<td class="text-right"><p>≈ −5,700</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">.iram*</span></code>/<code class="docutils literal notranslate"><span class="pre">.data</span></code>/<code class="docutils literal notranslate"><span class="pre">.bss</span></code> archive totals of the wireless libraries: libphy +6,754, libnet80211 +3,251, libpp +687, libble_app −5,147, others ±0.3 K</p></td>
+</tr>
+<tr class="row-even"><td><p><strong>C5 boot heap, same app</strong></p></td>
+<td class="text-right"><p><strong>≈ 15,600</strong></p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-odd"><td><p>Needed for 1024+1024 LEDs</p></td>
+<td class="text-right"><p>151,864</p></td>
+<td><p>63,800 LED buffers + 63,488 <code class="docutils literal notranslate"><span class="pre">kRuntimeHeapReserve</span></code> + 24,576 <code class="docutils literal notranslate"><span class="pre">kHeapFloor</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p>Needed for 0 LEDs</p></td>
+<td class="text-right"><p>88,064</p></td>
+<td><p>reserve + floor</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>Verdict: the C6 player as it is does not fit on a C5 at any LED count.</strong> It is about 72 KB short
+of booting with no LEDs at all, and about 136 KB short of 1024+1024. A lower LED cap alone
+does not fix it. Every 1,024 LEDs costs about 31.9 KB (63,800 B per 2,048), so even a
+256-LED cap needs about 80 KB cut from the static footprint first.</p>
+<p>Where 136 KB could come from (C6 <code class="docutils literal notranslate"><span class="pre">reference</span></code> symbols, all bytes):</p>
+<ul class="simple">
+<li><p>RAM arenas sized for the C6, each a parameter: the netstack RX ring 27,524 (16 × 1,700 B
+slots), <code class="docutils literal notranslate"><span class="pre">FX_ARENA</span></code> 24,576, <code class="docutils literal notranslate"><span class="pre">g_slot_mem</span></code> 13,824, <code class="docutils literal notranslate"><span class="pre">ARENA_MEM</span></code> 12,288, <code class="docutils literal notranslate"><span class="pre">DECK_A</span></code> and <code class="docutils literal notranslate"><span class="pre">FX_AUX</span></code>
+11,676 each, <code class="docutils literal notranslate"><span class="pre">g_small_mem</span></code> 10,240, the log ring 8,544.</p></li>
+<li><p>101 KB of IRAM code, some of which could run from flash on the C5.</p></li>
+<li><p>The runtime reserve. <code class="docutils literal notranslate"><span class="pre">kRuntimeHeapReserve</span></code> was re-measured at 61.5–61.9 KB of real use,
+mostly the TLS session.</p></li>
+</ul>
+<p>Choosing the cuts (fewer slots, smaller FX arena, a lower LED cap) is a product trade-off. It
+goes to the owner as its own decision with this table. M4’s link build replaces the estimate
+with a measured number, and the C5 calibration of <code class="docutils literal notranslate"><span class="pre">boot_heap_budget_test</span></code> gates it from then on.</p>
 </section>
 <section id="pushing-the-vendor-out-further-m7-for-later">
 <h2>5. Pushing the vendor out further (M7, for later)<a class="headerlink" href="#pushing-the-vendor-out-further-m7-for-later" title="Link to this heading">¶</a></h2>
@@ -767,8 +829,8 @@ registers are already identified in §2.2.</p></li>
 </thead>
 <tbody>
 <tr class="row-even"><td><p>R1</p></td>
-<td><p><strong>128 KB less SRAM</strong> (313 vs 441 KB usable). The C6 player needs 151,864 B of boot heap for 1024+1024 LEDs</p></td>
-<td><p>M4 measures it. The boot-heap gate gets a C5 calibration. The C5 SKU may ship a lower <code class="docutils literal notranslate"><span class="pre">max_leds</span></code>. That is a product call and would come to the owner with numbers</p></td>
+<td><p><strong>128 KB less SRAM</strong> (313 vs 441 KB usable). The C6 player needs 151,864 B of boot heap for 1024+1024 LEDs. §5a estimates about 15.6 KB of boot heap on a C5 for the same app, which does not even boot</p></td>
+<td><p>Cut static RAM about 136 KB (§5a lists candidates) before M4. M4 measures it. The boot-heap gate gets a C5 calibration. The C5 SKU may ship a lower <code class="docutils literal notranslate"><span class="pre">max_leds</span></code>. That is a product call and would come to the owner with numbers</p></td>
 </tr>
 <tr class="row-odd"><td><p>R2</p></td>
 <td><p>TX PHY block re-layout: a wrong rate word transmits silently at the wrong rate, or not at all</p></td>
@@ -863,6 +925,7 @@ registers are already identified in §2.2.</p></li>
 </li>
 <li><a class="reference internal" href="#code-structure">3. Code structure</a></li>
 <li><a class="reference internal" href="#milestones">4. Milestones</a></li>
+<li><a class="reference internal" href="#a-early-ram-fit-estimate-for-the-c5-player-before-m4">5a. Early RAM-fit estimate for the C5 player (before M4)</a></li>
 <li><a class="reference internal" href="#pushing-the-vendor-out-further-m7-for-later">5. Pushing the vendor out further (M7, for later)</a></li>
 <li><a class="reference internal" href="#risks">6. Risks</a></li>
 </ul>
