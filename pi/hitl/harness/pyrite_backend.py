@@ -5,7 +5,8 @@ res.forward / res.wifi, and this class answers those calls from the simulator in
 See pi/hitl/sim/README.md for what is served and what raises NotImplementedError.
 
 Env: PYRITE_SIM (sim binary), PYRITE_PEERS (a github.com/simantic-dev/examples checkout: the BLE central + WS2812 peers; the C6 ROM is built into sim), PYRITE_WS2812 (override the decoder peer path), HITL_PYRITE_ESPTOOL (esptool command),
-HITL_PYRITE_IMAGE (boot this merged flash image at acquire, for --skip-flash runs), HITL_PYRITE_LOGDIR (dump the last boot's full serial there).
+HITL_PYRITE_IMAGE (boot this merged flash image at acquire, for --skip-flash runs), HITL_PYRITE_LOGDIR (dump the last boot's full serial there),
+HITL_PYRITE_RFC2217=1 (`hitl-monitor --reset` resets the chip in place over RFC 2217; needs a sim with `bridge: rfc2217:`, newer than 0.11.9).
 Rig-side `python3 <script>` commands run locally against the bleak shim (sim/shims/python/bleak) over the sim's host-driven BLE central.
 """
 
@@ -40,6 +41,14 @@ _MAX_WALL_S = float(os.environ.get("HITL_PYRITE_MAX_WALL", "3600"))
 # The sim runs slower than real time on a loaded host, so "seconds of serial" cannot be wall seconds: a
 # monitor returns once its marker shows, or after this many times the requested window.
 _PATIENCE = 8.0
+# The simulated chip's factory base MAC (eFuse; set by the scenario's `mac:`). The rig daemon names a board
+# c6-<last three bytes of its USB serial>, which on a C6 is this MAC.
+_MAC = "24:0a:c4:ef:ea:5e"
+_UNIT = "c6-" + _MAC.replace(":", "")[-6:]
+
+
+def _rfc2217() -> bool:
+    return os.environ.get("HITL_PYRITE_RFC2217") == "1"
 
 _USJ_HEX = re.compile(r"^\[([\d.]+)s\] \(usj\) ((?:[0-9A-Fa-f]{2} ?)+)$")  # hex, not --ascii: that turns every non-ASCII byte into "."
 _FRAME = re.compile(r"^\[(strip1?)\] WS2812 frame (\d+): (\d+) px grb=(.*?) bad=(\d+)")
@@ -139,6 +148,7 @@ class PyriteReservation(Reservation):
         self._t0 = 0.0
         self._epoch = 0.0
         self._vt = 0.0  # virtual seconds of the newest serial line
+        self._boot_vt = 0.0  # _vt at the last in-place reset (0 after a sim start)
         self._ubuf = b""  # USJ bytes of an unfinished line
         self._ports: dict[int, int] = {}
         self._ble_port = self._mdns_port = self._usj_port = 0
@@ -151,7 +161,7 @@ class PyriteReservation(Reservation):
         _dilate_timeouts()
         _CURRENT = self
         self._dir = tempfile.mkdtemp(prefix="hitl-pyrite-")
-        self.id, self.host, self._unit = "pyrite", "127.0.0.1", "pyrite-c6"
+        self.id, self.host, self._unit = "pyrite", "127.0.0.1", _UNIT
         self.server = self._serve_status()
         self._ports = {p: _free_local_port() for p in (443, 80, 81)}
         self._osc_port = _free_local_port()  # the gateway's UDP forward to the DUT's OSC port 9000
@@ -185,7 +195,7 @@ class PyriteReservation(Reservation):
             def do_GET(self):
                 self._send(200, {"host": "pyrite-sim", "provisioning": {"ssid": SSID, "psk": PSK},
                                  "shared": [{"kind": "logic-analyzer", "present": True}],
-                                 "units": [{"name": me._unit, "active": {"id": me.id, "unit": me._unit}}]})
+                                 "units": [{"name": me._unit, "type": "esp32c6", "capabilities": ["chip:esp32c6"], "active": {"id": me.id, "unit": me._unit}}]})
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
@@ -215,7 +225,7 @@ class PyriteReservation(Reservation):
                 f.write(text + "\n----- peers (sim stderr) -----\n" + "".join(f"{ln}\n" for ln in self._peer))
         if text:
             self.serial_logs["usj"] = text
-            hitl_client._SERIAL_LOGS.append(["pyrite-c6 usj (sim)", text, False])
+            hitl_client._SERIAL_LOGS.append([f"{_UNIT} usj (sim)", text, False])
         if failing:
             hitl_client._dump_serial_logs()
         self.id = None
@@ -252,13 +262,13 @@ class PyriteReservation(Reservation):
         board = self._render("dev.board", phone=phone, ws2812=ws2812)
         scenario = self._render(
             "scenario.yaml", flash=boot, board=board, ssid=SSID, psk=PSK,
-            p443=self._ports[443], p80=self._ports[80], p81=self._ports[81], mdns=self._mdns_port, osc=self._osc_port, usj=self._usj_port, timeout=int(_MAX_WALL_S * 2),
+            p443=self._ports[443], p80=self._ports[80], p81=self._ports[81], mdns=self._mdns_port, osc=self._osc_port, usj=self._usj_port, usj_bridge="rfc2217" if _rfc2217() else "tcp", mac=_MAC, timeout=int(_MAX_WALL_S * 2),
         )
         sim = os.environ.get("PYRITE_SIM", "sim")
         with self._lock:
             self._history += self._serial  # the rig's serial capture runs across resets: the gates grade every boot
             self._serial, self._peer = [], []
-            self._vt, self._ubuf = 0.0, b""
+            self._vt, self._boot_vt, self._ubuf = 0.0, 0.0, b""
         self._t0 = time.monotonic()
         self._epoch = time.time()  # serial stamps are epoch + sim seconds
         self._proc = subprocess.Popen(
@@ -270,6 +280,31 @@ class PyriteReservation(Reservation):
         self._wall = threading.Timer(_MAX_WALL_S, self._stop)  # bound every sim run
         self._wall.daemon = True
         self._wall.start()
+
+    def _reset_chip(self) -> None:
+        """A host's hard reset over RFC 2217 (DTR off, RTS on, RTS off): the chip reboots, while the sim's clock, AP
+        and BLE peers run on. Returns once the ROM banner of the new boot is in the serial log."""
+        with self._lock:
+            mark = len(self._serial)
+        end = time.monotonic() + 30 * _PATIENCE
+        with socket.create_connection(("127.0.0.1", self._usj_port), timeout=30) as s:
+            # IAC SB COM-PORT SET-CONTROL <DTR off | RTS on | RTS off> IAC SE
+            s.sendall(b"".join(bytes([255, 250, 44, 5, v, 255, 240]) for v in (9, 11, 12)))
+            s.settimeout(0.2)
+            while time.monotonic() < end and self._proc and self._proc.poll() is None:
+                try:
+                    if not s.recv(65536):
+                        time.sleep(0.2)
+                except OSError:
+                    pass
+                with self._lock:
+                    for i in range(mark, len(self._serial)):
+                        if self._serial[i].startswith("ESP-ROM:"):
+                            self._history += self._serial[:i]
+                            del self._serial[:i]  # in place: the pump thread holds this list
+                            self._boot_vt = self._vt
+                            return
+        raise ReserveError("no ROM banner after the RFC 2217 reset")
 
     def _pump(self, stream, sink: list) -> None:
         for line in stream:
@@ -426,7 +461,11 @@ class PyriteReservation(Reservation):
         if "--reset" in args:
             if not self._image:
                 raise ReserveError("hitl-monitor --reset before any flash: no firmware image")
-            self._start(keep_flash=True)  # a chip reset: stored credentials, the device cert and the filesystem survive
+            # a chip reset: stored credentials, the device cert and the filesystem survive
+            if _rfc2217() and self._proc:
+                self._reset_chip()
+            else:
+                self._start(keep_flash=True)
         self._watch(secs)
         return self._log()
 
@@ -435,7 +474,7 @@ class PyriteReservation(Reservation):
         in the text the test parses), and the BLE marker; bounded by _PATIENCE wall seconds per window second."""
         end = time.monotonic() + secs * _PATIENCE
         self._wait(self._serial, lambda t: "[ble] advertising" in t, secs * _PATIENCE)
-        while self._vt < secs and time.monotonic() < end and self._proc and self._proc.poll() is None:
+        while self._vt < self._boot_vt + secs and time.monotonic() < end and self._proc and self._proc.poll() is None:
             time.sleep(0.5)
 
     def _merge(self, bundle: str) -> str:
@@ -488,7 +527,7 @@ class PyriteReservation(Reservation):
         sock = socket.create_connection(("127.0.0.1", self._usj_port), timeout=30)  # the bridge hands TX to a connected client: drain it
         sock.settimeout(0.2)
         try:
-            sock.sendall(data)
+            sock.sendall(data.replace(b"\xff", b"\xff\xff") if _rfc2217() else data)  # telnet IAC
             lease_vt = None
             while time.monotonic() < end_at and self._proc and self._proc.poll() is None:
                 try:

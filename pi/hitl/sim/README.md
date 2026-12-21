@@ -9,7 +9,7 @@ ESP32-C6. The on-hardware tests are not edited: `hitl_client.Reservation` become
 | `acquire()` | temp dir + free localhost ports; the sim starts at the first flash (or at once if `HITL_PYRITE_IMAGE` is set) |
 | `scp_to` | copy into the temp dir (`/tmp/x` on the rig is `<temp dir>/x` here) |
 | `hitl-flash <bundle> [--monitor ...]` | `esptool merge_bin` of the bundle's `flash.json` into a 4 MB image, then a **sim restart** with it (`--erase-fs`: a fresh flash; without it the images are written over the flash the sim left, like an esptool update) |
-| `hitl-monitor [--reset] --seconds N` | `--reset` restarts the sim **from the flash the previous run left** (the sim dumps it at SIGTERM), so stored Wi-Fi credentials, the device cert and the filesystem survive like a chip reset; returns the USB-Serial-JTAG text of N sim seconds |
+| `hitl-monitor [--reset] --seconds N` | `--reset` with `HITL_PYRITE_RFC2217=1` resets the chip in place (DTR/RTS over the scenario's `bridge: rfc2217:`), and the AP, BLE peers and sim clock run on. Without it, it restarts the sim **from the flash the previous run left** (the sim dumps it at SIGTERM). Either way stored Wi-Fi credentials, the device cert and the filesystem survive; returns the USB-Serial-JTAG text of N sim seconds |
 | `python3 <shipped script>` (`hitl_improv.py provision`, `hitl_ble_player.py exchange`, `ble_name_watch.py`, `ble_identify.py`) | run locally; their `bleak` is `shims/python/bleak`, a bleak-compatible subset over the host-driven BLE central in simantic-dev/examples (`peers/ble/host_central.py`). Improv with any credentials works, so the wrong-password and fresh-join gates run |
 | `python3 -c <probe>` to the DUT's LAN address (`stable_identity`) | run locally with `shims/python/sitecustomize.py` mapping `<dut ip>:443/80/81` to the gateway forwards and `:5353/udp` to the gateway's mDNS responder (`mdns:`) |
 | `printf ... > /dev/ttyACM0`, `timeout N cat /dev/ttyACM0` (wired `PROV`, console commands) | the scenario's `uart` bridge on `splanc.usj` (RX), and the USB-Serial-JTAG capture (TX) |
@@ -58,9 +58,9 @@ rustc --edition 2021 -O fx_compiler/bin/compile_main.rs --extern ledmapper_fx_co
 
 ## Differences from the rig, on purpose
 
-* **hitl-flash restarts the sim** with the merged image instead of running esptool over RFC 2217: `--uart-tcp usj:<port>,rfc2217`
-  (pyrite #6006) is single-machine only, and this scenario needs media (BLE, Wi-Fi AP). Every flash or `--reset` is a cold boot with
-  an erased filesystem.
+* **hitl-flash restarts the sim** with the merged image instead of running esptool over RFC 2217. A flash is a cold boot
+  (an erased filesystem with `--erase-fs`), and so is `--reset` without `HITL_PYRITE_RFC2217=1` (for `sim` 0.11.9 and older, whose
+  scenarios have no `bridge: rfc2217:`), with the flash kept.
 * **Time dilation**: the sim is 3-10x slower than silicon on a loaded host, so `HITL_PYRITE_TIME_SCALE=N` stretches the wall timeouts the tests
   pass to `urlopen`, `socket.create_connection`, `websockets.connect` (open + ping) and, inside the rig-side scripts, `asyncio.wait_for`/`wait`.
   A `sleep(s)` of a second or more in a test waits s seconds of the **sim's** clock (the newest serial timestamp), so "wait for the

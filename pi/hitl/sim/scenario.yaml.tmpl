@@ -3,6 +3,7 @@
 machines:
   splanc:
     mcu: ESP32-C6
+    mac: "$mac"
     flash: $flash
     overlay: $board
 media:
@@ -15,5 +16,5 @@ media:
     gateway: { mdns: $mdns, mdns_rewrite: false, forward: [{ host: $p443, device: 443 }, { host: $p80, device: 80 }, { host: $p81, device: 81 }, { host: $osc, device: 9000, proto: udp }] }
   - type: uart
     connect: [splanc.usj]
-    bridge: tcp:$usj
+    bridge: $usj_bridge:$usj
 timeout: $timeout
