@@ -13,6 +13,7 @@
 
 #include "firmware/player_app/improv_ble.h"
 #include "firmware/player_app/ble_address.h"
+#include "firmware/player_app/ble_retire.h"
 
 #include <Arduino.h>
 
@@ -348,6 +349,8 @@ void improv_ble_begin(const char *device_name, uint8_t /*initial_state*/) {
 
 // The Improv notifications in flight (improv_ble.h improv_ble_notify_hold).
 volatile bool g_ntf_pending = false;
+// Ends the link provisioning left behind if its central vanished (ble_retire.h).
+ble_retire::Retire g_retire;
 volatile uint32_t g_ntf_t0 = 0;
 uint32_t g_ntf_mark = 0, g_ntf_ack_ms = 0;
 bool g_ntf_ack_ready = false;
@@ -485,6 +488,12 @@ void improv_ble_poll() {
     g_ntf_ack_ms = millis() - g_ntf_t0;
     g_ntf_ack_ready = true;
     ns_ble_report_delivered();  // a failed join's report, if any, has been heard
+  }
+  if (g_retire.poll(millis(), improv_ble_central_connected(), improv_ble_player_used(), g_ntf_pending)) {
+    Log().printf("[t=%lu] [ble] provisioned central still connected but idle: ending the link "
+                 "(frees its heap before the lamp's Wi-Fi work)\n",
+                 (unsigned long)millis());
+    improv_ble_request_disconnect();
   }
 }
 
@@ -634,6 +643,7 @@ void improv_ble_set_join_error(uint8_t reason) { ns_ble_provision_fail(reason); 
 // Report success + the redirect URL the provisioner reads to reach the joined board.
 void improv_ble_send_redirect(const char *url) {
   ns_ble_provision_result(1, reinterpret_cast<const uint8_t *>(url), url ? strlen(url) : 0);
+  g_retire.on_provisioned(millis());
 }
 
 // Live rename (after set_device_name): update the scan-response name and the GAP Device
