@@ -211,6 +211,38 @@ result. M1–M4 are on 2.4 GHz against the rig's own AP; M5–M6 add 5 GHz.
 M1 is tractable now and is in its own PR. M2 is the first milestone with real reverse
 engineering in it (the TX block). M4 is the first one a user would see.
 
+## 5a. Early RAM-fit estimate for the C5 player (before M4)
+
+A link-only build of the player for the C5 needs the Arduino core wired for the C5, which is
+M4 work. So this estimate is arithmetic from measured pieces, accurate to about ±10 KB:
+
+| Term | Bytes | Source |
+| --- | ---: | --- |
+| C6 player boot heap (free before the LED buffers) | 152,416 | `boot_heap_budget.json` calibration (#1108 image, HITL rig-4) |
+| − SRAM the C5 lacks (`sram_seg` 0x6E610 − 0x4E5A0) | −131,184 | both SDKs' `ld/memory.ld` |
+| ± ROM/bootloader region above `sram_seg` (C6 72,176, C5 72,288) | +112 | same |
+| − vendor static growth on the C5 | ≈ −5,700 | `.iram*`/`.data`/`.bss` archive totals of the wireless libraries: libphy +6,754, libnet80211 +3,251, libpp +687, libble_app −5,147, others ±0.3 K |
+| **C5 boot heap, same app** | **≈ 15,600** | |
+| Needed for 1024+1024 LEDs | 151,864 | 63,800 LED buffers + 63,488 `kRuntimeHeapReserve` + 24,576 `kHeapFloor` |
+| Needed for 0 LEDs | 88,064 | reserve + floor |
+
+**Verdict: the C6 player as it is does not fit on a C5 at any LED count.** It is about 72 KB short
+of booting with no LEDs at all, and about 136 KB short of 1024+1024. A lower LED cap alone
+does not fix it. Every 1,024 LEDs costs about 31.9 KB (63,800 B per 2,048), so even a
+256-LED cap needs about 80 KB cut from the static footprint first.
+
+Where 136 KB could come from (C6 `reference` symbols, all bytes):
+- RAM arenas sized for the C6, each a parameter: the netstack RX ring 27,524 (16 × 1,700 B
+  slots), `FX_ARENA` 24,576, `g_slot_mem` 13,824, `ARENA_MEM` 12,288, `DECK_A` and `FX_AUX`
+  11,676 each, `g_small_mem` 10,240, the log ring 8,544.
+- 101 KB of IRAM code, some of which could run from flash on the C5.
+- The runtime reserve. `kRuntimeHeapReserve` was re-measured at 61.5–61.9 KB of real use,
+  mostly the TLS session.
+
+Choosing the cuts (fewer slots, smaller FX arena, a lower LED cap) is a product trade-off. It
+goes to the owner as its own decision with this table. M4's link build replaces the estimate
+with a measured number, and the C5 calibration of `boot_heap_budget_test` gates it from then on.
+
 ## 5. Pushing the vendor out further (M7, for later)
 
 Once M4 runs, the remaining vendor footprint can be measured instead of guessed. M1 measured
@@ -228,7 +260,7 @@ the heap cost of `esp_wifi_init` with the player's minimal config on the C5: **3
 
 | # | Risk | Mitigation / when it's known |
 | --- | --- | --- |
-| R1 | **128 KB less SRAM** (313 vs 441 KB usable). The C6 player needs 151,864 B of boot heap for 1024+1024 LEDs | M4 measures it. The boot-heap gate gets a C5 calibration. The C5 SKU may ship a lower `max_leds`. That is a product call and would come to the owner with numbers |
+| R1 | **128 KB less SRAM** (313 vs 441 KB usable). The C6 player needs 151,864 B of boot heap for 1024+1024 LEDs. §5a estimates about 15.6 KB of boot heap on a C5 for the same app, which does not even boot | Cut static RAM about 136 KB (§5a lists candidates) before M4. M4 measures it. The boot-heap gate gets a C5 calibration. The C5 SKU may ship a lower `max_leds`. That is a product call and would come to the owner with numbers |
 | R2 | TX PHY block re-layout: a wrong rate word transmits silently at the wrong rate, or not at all | M2 derives it field by field from the blob and checks it over the air (probe responses, AP retry counters) |
 | R3 | Vendor functions now in ROM (`ppTxPkt`, `esf_buf_alloc`, `wDev_AppendRxBlocks`) can't be patched | The production path doesn't call them. Only the dormant HW-encrypt bridge does |
 | R4 | `hw_aes` compiles for the C5 with the C6's PCR offsets (§2.5) | Chip cfg lands in M3, before any C5 code calls CCMP |
