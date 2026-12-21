@@ -231,6 +231,9 @@ pub struct P2pStats {
     pub no_completion: u32,
     /// The MAC refused an arm.
     pub arm_refused: u32,
+    /// Aux frames (the member-update tunnel) armed, and those not acked.
+    pub aux_frames: u32,
+    pub aux_lost: u32,
     /// Fan-out frames (one per data frame under `GroupPolicy::Unicast`) and the unicasts
     /// they became; fan-outs with nobody to send to went as a broadcast.
     pub fanouts: u32,
@@ -517,6 +520,10 @@ pub struct WifiP2p {
     tx_head: usize,
     tx_len: usize,
     cur: Option<Current>,
+    /// The aux frame in flight (the member-update tunnel, §19.2): its completion deadline.
+    aux: Option<i64>,
+    /// Its outcome, until the owner takes it ([`WifiP2p::aux_take`]).
+    aux_done: Option<bool>,
     rxq: [RxSlot; RXQ],
     rx_head: usize,
     rx_len: usize,
@@ -552,6 +559,8 @@ impl WifiP2p {
             tx_head: 0,
             tx_len: 0,
             cur: None,
+            aux: None,
+            aux_done: None,
             rxq: [RxSlot { meta: RxMeta { len: 0, rssi_dbm: 0, rx_us: 0, src_mac: [0; 6], backhaul: BackhaulId(0) }, buf: [0; MTU] }; RXQ],
             rx_head: 0,
             rx_len: 0,
@@ -754,10 +763,62 @@ impl WifiP2p {
         self.neighbours.iter().position(|n| n.is_some_and(|n| &n.mac == mac))
     }
 
+    /// Arm one large frame outside the mesh queue (the member-update tunnel, design
+    /// §19.2; up to a full 802.11 MPDU, the caller's buffer): only when no mesh frame is
+    /// queued or in flight, so control and time always go first; one at a time. `frame` is
+    /// a whole Splanc action frame; it goes unicast (MAC-acked, no MAC retries: the tunnel
+    /// retries) at the unicast rate and the peer's power. False: not now.
+    pub fn aux_arm(&mut self, now_us: i64, radio: &mut dyn Radio, frame: &mut [u8]) -> bool {
+        if self.aux.is_some() || self.aux_done.is_some() || self.cur.is_some() || self.tx_len > 0 || frame.len() < p2p::OVERHEAD || !radio.tx_idle(now_us) {
+            return false;
+        }
+        let mut mac = [0u8; 6];
+        mac.copy_from_slice(&frame[4..10]);
+        let pc = self.cfg.power;
+        let n = self.nb_index(&mac).and_then(|i| self.neighbours[i]);
+        let power = n.map_or(crate::txpower::broadcast_level(&pc, core::iter::empty()), |n| n.power.level(&pc));
+        let rate = self.cfg.rate_ucast;
+        radio.set_power(power);
+        frame[1] &= !p2p::FC1_RETRY;
+        if !radio.arm(frame, rate, true, false) {
+            self.stats.arm_refused += 1;
+            return false;
+        }
+        let air = airtime_us(rate, frame.len()) + ack_exchange_us(rate);
+        radio.hold(now_us, air + 100);
+        self.aux = Some(now_us + air as i64 + COMPLETION_SLACK_US);
+        self.stats.aux_frames += 1;
+        true
+    }
+
+    /// The aux frame's outcome (true: acked), once [`WifiP2p::pump`] collected it.
+    pub fn aux_take(&mut self) -> Option<bool> {
+        self.aux_done.take()
+    }
+
+    /// Collect the aux frame's completion; true while it is still in flight.
+    fn aux_settle(&mut self, now_us: i64, radio: &mut dyn Radio) -> bool {
+        let Some(deadline) = self.aux else { return false };
+        let r = match radio.tx_done() {
+            Some(r) => r == TxResult::Ok,
+            None if now_us >= deadline => false,
+            None => return true,
+        };
+        self.aux = None;
+        self.aux_done = Some(r);
+        if !r {
+            self.stats.aux_lost += 1;
+        }
+        false
+    }
+
     /// Drive TX: collect the in-flight frame's outcome, retry or move on, arm the next.
     /// Call every loop pass; never blocks.
     pub fn pump(&mut self, now_us: i64, radio: &mut dyn Radio) {
         self.now_us = self.now_us.max(now_us);
+        if self.aux_settle(now_us, radio) {
+            return; // the aux frame owns the MAC's completion while it is in flight
+        }
         // Ranging's phase force, between frames (nothing of ours in flight).
         if self.ranging.force_pending && self.cur.is_none() && radio.tx_idle(now_us) && radio.force_phase() {
             self.ranging.on_forced();
@@ -824,6 +885,9 @@ impl WifiP2p {
     /// arming anything: what another TX path calls before it needs the queue. True while
     /// the frame is still in flight.
     pub fn settle(&mut self, now_us: i64, radio: &mut dyn Radio) -> bool {
+        if self.aux_settle(now_us, radio) {
+            return true;
+        }
         let Some(c) = self.cur.filter(|c| c.inflight) else { return false };
         // Read the clock BEFORE the MAC: if it says done, the completion is between the last
         // poll that saw it in flight and this reading (the two-step stamp's bracket).
@@ -1223,6 +1287,44 @@ mod tests {
             self.busy_until = now_us + us as i64;
             self.holds.push((now_us, us));
         }
+    }
+
+    /// The member-update tunnel's aux frame (§19.2): only with the mesh queue empty and
+    /// nothing in flight; the mesh waits while it is on air; its outcome is kept for the owner.
+    #[test]
+    fn an_aux_frame_goes_only_between_mesh_frames() {
+        let mut w = WifiP2p::new(P2pConfig::new(A), 6);
+        let mut r = Fake::default();
+        let mut aux = vec![0u8; 1400];
+        let n = p2p::encode(&B, &A, 0, p2p::KIND_OTA_TUNNEL, &[5u8; 1300], &mut aux).unwrap();
+        aux.truncate(n);
+        // A mesh frame queued: the aux waits.
+        w.queue(0, b"control", None, TxClass::Data).unwrap();
+        assert!(!w.aux_arm(0, &mut r, &mut aux));
+        w.pump(0, &mut r);
+        assert!(!w.aux_arm(0, &mut r, &mut aux), "the mesh frame is in flight");
+        let mut t = 0;
+        while w.tx_pending() > 0 || w.inflight() {
+            t += 1_000;
+            w.pump(t, &mut r);
+        }
+        t += 10_000;
+        r.defer = true;
+        assert!(w.aux_arm(t, &mut r, &mut aux));
+        assert_eq!(r.armed.last().unwrap().2, true, "acked unicast");
+        // While it is on air the mesh arms nothing; a control queued meanwhile waits.
+        w.queue(t, b"control2", None, TxClass::Data).unwrap();
+        let arms = r.armed.len();
+        w.pump(t + 1, &mut r);
+        assert!(w.settle(t + 1, &mut r), "in flight");
+        assert_eq!((r.armed.len(), w.aux_take()), (arms, None));
+        // Past its deadline: lost, and the control goes at once.
+        w.pump(t + 100_000, &mut r);
+        assert_eq!(w.aux_take(), Some(false));
+        assert_eq!(r.armed.len(), arms + 1);
+        assert_eq!(&r.armed.last().unwrap().0[30..], b"control2");
+        assert_eq!(w.stats.aux_frames, 1);
+        assert_eq!(w.stats.aux_lost, 1);
     }
 
     fn envelope(mesh_id: u32, src: NodeId) -> Vec<u8> {
