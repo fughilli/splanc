@@ -103,3 +103,61 @@ paths = [
   "web/src/net/capacitorImprov.ts",
 ]
 lanes = ["ios"]
+
+# The long single-DUT soak tests (owner decision 2026-12-17; ~22% of the suite's board
+# time and its critical path). On a PR / merge train each runs only if the diff touches
+# the DUT image it flashes or the soak's own files. Otherwise it is dropped, with this
+# reason in the step summary. The workflow passes the image's main-repo sources from
+# `bazel query` (deps of the soaks' //firmware/... data). `image` below is the reviewed
+# superset for what the query can't see (MODULE.bazel, patches/, the embedded/ module,
+# deleted files), and the static list the merge-train runner uses to put firmware and
+# non-firmware PRs in separate trains. push and workflow_dispatch always run them.
+[soak]
+why = "long soak, gates only changes to the DUT image (firmware/ and what Bazel builds into it); periodic main runs keep it"
+image = [
+  "firmware/**",
+  "shared/protocol/**",
+  "patches/**",
+  "embedded/**",
+  "MODULE.bazel",
+  "MODULE.bazel.lock",
+  ".bazelrc",
+  ".bazelversion",
+  "tools/BUILD.bazel",
+  "tools/flash_bundle.bzl",
+  "tools/mk_flashbundle.py",
+  "tools/ram_chart.bzl",
+  "tools/build_info/**",
+  "tools/html/**",
+  "tools/jinja/**",
+  "tools/toolchains/**",
+  "tools/transitions/**",
+]
+
+[soak.tests]
+"//pi/hitl/harness:rejoin_loop" = [
+  "pi/hitl/harness/hitl_rejoin_loop.py",
+  "pi/hitl/harness/rejoin_loop_core.py",
+]
+"//pi/hitl/harness:schedule_fire_netstack" = [
+  "pi/hitl/harness/hitl_schedule.py",
+  "pi/hitl/harness/hitl_clock_app.py",
+  "pi/hitl/harness/hitl_effect_store.py",
+  "pi/hitl/harness/hitl_led_capture.py",
+  "fx_compiler/**",
+]
+"//pi/hitl/harness:fx_bench_groups_netstack" = [
+  "pi/hitl/harness/fx_bench.py",
+  "pi/hitl/harness/benchmarks_groups/**",
+  "web/tests/testdata/device-bench-esp32c6.json",
+  "fx_compiler/**",
+]
+"//pi/hitl/harness:ble_player_e2e_netstack" = [
+  "pi/hitl/harness/hitl_ble_player.py",
+  "pi/hitl/harness/hitl_ble_player_e2e.py",
+  "pi/hitl/harness/hitl_e2e.py",
+]
+"//pi/hitl/harness:ota_gate" = [
+  "pi/hitl/harness/hitl_ota.py",
+  "pi/hitl/harness/ota_core.py",
+]

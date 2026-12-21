@@ -55,6 +55,14 @@ def run(a) -> select_core.Selection:
         rules = select_core.load_rules(open(a.rules).read())
     except (OSError, select_core.RulesError) as e:
         rules_error = str(e)
+    stages = list(select_core.STAGES)
+    try:
+        soak = select_core.load_soak(open(a.rules).read())
+    except (OSError, select_core.RulesError):
+        soak = None  # rules_error already fails safe if the map is broken
+    if soak is not None:
+        # No image list (query not run / failed) => the stage keeps the soaks.
+        stages.append(select_core.soak_stage(soak, _maybe_lines(a.image_files)))
     return select_core.select(
         pool,
         changed,
@@ -63,7 +71,7 @@ def run(a) -> select_core.Selection:
         impact_error=impact_error[-300:],
         rules=rules,
         rules_error=rules_error,
-        stages=select_core.STAGES,
+        stages=stages,
         force_all=a.force_all,
         base=a.base,
         head=a.head,
@@ -72,7 +80,7 @@ def run(a) -> select_core.Selection:
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("--pool", required=True, help="every hitl-tagged pool test, one per line")
+    p.add_argument("--pool", help="every hitl-tagged pool test, one per line")
     p.add_argument("--changed-files", help="paths changed by the PR / merge group")
     p.add_argument("--impacted", help="target-determinator's impacted targets")
     p.add_argument("--impact-error", help="file holding target-determinator's error, if any")
@@ -90,7 +98,22 @@ def main(argv=None) -> int:
     p.add_argument("--out-pool", help="selected pool tests, one per line")
     p.add_argument("--github-output", help="append step outputs here ($GITHUB_OUTPUT)")
     p.add_argument("--summary", help="append a markdown summary here ($GITHUB_STEP_SUMMARY)")
+    p.add_argument(
+        "--image-files",
+        help="main-repo files built into the DUT image the soak tests flash (bazel query)",
+    )
+    p.add_argument(
+        "--print-soak-tests",
+        action="store_true",
+        help="print the soak tests' labels from the override map and exit",
+    )
     a = p.parse_args(argv)
+    if a.print_soak_tests:
+        soak = select_core.load_soak(open(a.rules).read())
+        print("\n".join(soak.tests) if soak else "")
+        return 0
+    if not a.pool:
+        p.error("--pool is required")
 
     try:
         sel = run(a)
