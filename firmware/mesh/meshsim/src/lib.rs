@@ -1138,7 +1138,7 @@ impl World {
                 let local = self.local(k);
                 let s = &self.nodes[k].stack;
                 let in_mesh = s.membership.state.is_some();
-                let invitable = if in_mesh { self.ble.wants_parent[k] } else { local < s.invite_rx.window_until_us };
+                let invitable = if in_mesh { self.ble.wants_parent[k] } else { s.invite_rx.invitable(local) };
                 let linkable = s.node.backhaul.ble.linkable();
                 let beacon = s.beacon(in_mesh && self.ble.session[k], invitable, self.ble.session[k], linkable);
                 for j in (0..n).filter(|&j| j != k && online[j]) {

@@ -14,8 +14,8 @@ use splanc_mesh::discovery::{duties, Beacon, Situation, HELLO_BUSY, HELLO_INVITA
 
 use crate::{Buf, Mesh};
 
-/// A lamp in no mesh accepts an invite in the first 10 minutes after power-on (desk D-911,
-/// design §6.4), or after a confirmation (the stack's `invite_rx.window_until_us`).
+/// A lamp in no mesh accepts its first invite at any time (desk D-911, design §6.4); one set
+/// to require a confirmation only in this window after power-on or a confirmation.
 pub const PAIRING_WINDOW_US: i64 = splanc_mesh::invite::PAIRING_WINDOW_US;
 
 /// This pass's discovery duties. Writes the 5-byte beacon into `beacon` and returns
