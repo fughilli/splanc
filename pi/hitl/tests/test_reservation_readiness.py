@@ -170,10 +170,14 @@ def test_pick_queues_on_a_matching_busy_host_over_a_blind_fallback(monkeypatch):
 def test_pick_errors_when_no_host_is_reachable(monkeypatch):
     _set_pool(monkeypatch, "h1 h2")
     monkeypatch.setattr(hitl_client, "_get", _pool_get({}))  # every /status raises
+    sleeps = []
+    monkeypatch.setattr(hitl_client.time, "sleep", sleeps.append)
     r = Reservation(require_caps=CAPS)
     with pytest.raises(ReserveError) as e:
         r._pick_server()
     assert "no reachable host" in str(e.value)
+    # ...after riding out a possible restart for the bounded window, not at once.
+    assert 0 < sum(sleeps) <= hitl_client.RESTART_WINDOW_S
 
 
 def test_pick_rejects_c6_analyzer_request_when_only_pi_has_tap(monkeypatch):

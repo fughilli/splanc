@@ -43,7 +43,7 @@ import urllib.request
 from typing import Any, List, Tuple
 
 import fpga_ws281x_core
-from hitl_client import Reservation
+from hitl_client import Reservation, daemon_call
 from led_driver import fpga_spi
 
 RGB = Tuple[int, int, int]
@@ -62,8 +62,11 @@ _PALETTE: List[RGB] = [
 
 
 def _get(server: str, path: str) -> dict:
-    with urllib.request.urlopen(server.rstrip("/") + path, timeout=10) as r:
-        return json.loads(r.read())
+    def call() -> dict:
+        with urllib.request.urlopen(server.rstrip("/") + path, timeout=10) as r:
+            return json.loads(r.read())
+
+    return daemon_call(call, f"GET {path}")
 
 
 def require_analyzer(server: str) -> None:
@@ -101,8 +104,12 @@ def _broker(server: str, body: dict) -> dict:
         headers={"Content-Type": "application/json"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=10) as r:
-        return json.loads(r.read() or b"{}")
+
+    def call() -> dict:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return json.loads(r.read() or b"{}")
+
+    return daemon_call(call, f"analyzer {body.get('op')}")
 
 
 def _channel_map(server: str) -> dict:
@@ -126,8 +133,12 @@ def _capture(server: str, device: str, protocol: str, samples: int) -> dict:
         data=body,
         headers={"Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(req, timeout=90) as r:
-        return json.loads(r.read())
+
+    def call() -> dict:
+        with urllib.request.urlopen(req, timeout=90) as r:
+            return json.loads(r.read())
+
+    return daemon_call(call, "analyzer capture")
 
 
 def _timing_capture(
@@ -156,8 +167,12 @@ def _timing_capture(
         data=json.dumps(body).encode(),
         headers={"Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(req, timeout=90) as r:
-        return json.loads(r.read())
+
+    def call() -> dict:
+        with urllib.request.urlopen(req, timeout=90) as r:
+            return json.loads(r.read())
+
+    return daemon_call(call, "analyzer timing")
 
 
 def _dump_timing(res: dict, channels: List[str]) -> None:

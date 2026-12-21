@@ -60,7 +60,12 @@ _RIG_DOWN = [
     ("released_before_activating", re.compile(r"reservation released before activating")),
     (
         "no_matching_unit",
-        re.compile(r"no reachable host with a matching unit|ReserveError: no hosts:"),
+        # hitl_client's pick, and mesh_gang's (a named-unit gang, or N DUTs on one
+        # rig), after riding out a restarting daemon for hitl_client.RESTART_WINDOW_S.
+        re.compile(
+            r"no reachable host with a matching unit|ReserveError: no hosts:"
+            r"|no reachable rig holds all of|no reachable rig can run \d+ "
+        ),
     ),
     (
         "rig_ssh",
@@ -82,6 +87,12 @@ _RIG_DOWN = [
     # the rig's avahi is down.
     ("rig_mdns", re.compile(r"\brig could not resolve DUT name\b")),
 ]
+# The rig went away UNDER a running test (hitl_client.RigLost: the holder's container
+# or reservation vanished mid-test — a daemon restart that could not re-adopt it, a
+# rig reboot). Owner rule 2026-12-21: such a job is re-run, and the loss does not
+# count against the test: a later passing attempt makes it a plain PASS. Only when
+# EVERY attempt lost the rig is it RIG_DOWN (it still gates, like any outage).
+_RIG_LOST = re.compile(r"\brig-lost: ")
 _TEST_FAILURE = re.compile(
     r"AssertionError|verdict=FAIL|^(?:\[[\w-]+\] )?FAIL\b|^PROBLEM:|off-margin", re.M
 )
@@ -144,6 +155,10 @@ def classify_attempt(log: str) -> tuple[str, str]:
         (i for i, ln in enumerate(lines) if any(rx.search(ln) for _, rx in _RIG_DOWN)), len(lines)
     )
     rest = "\n".join(lines[:first_rig])
+    lost = next((i for i, ln in enumerate(lines) if _RIG_LOST.search(ln)), None)
+    if lost is not None and not _TEST_FAILURE.search("\n".join(lines[: min(lost, first_rig)])):
+        rig = rig_of(own)
+        return "lost", f"rig_lost on {rig}" if rig else "rig_lost"
     if _TEST_FAILURE.search(rest):
         return "test", "test failure marker"
     name = next((n for n, rx in _RIG_DOWN if rx.search(own)), None)
@@ -306,9 +321,14 @@ def judge(
         failed = [r for r in rows if r.get("kind") == "test"]
         if failed:
             return FLAKY, _flaky_why(failed), rows
+        # Attempts that only lost the rig (kind "lost") were re-run and passed: PASS.
         return PASS, "passed", rows
     if not rows:
         return FAIL, f"no attempt recorded (bazel status {o.overall})", rows
+    failing = [r for r in rows if r.get("kind")]
+    if failing and all(r["kind"] == "lost" for r in failing):
+        whys = ", ".join(sorted({r["why"] for r in failing}))
+        return RIG_DOWN, f"rig lost under every attempt: {whys}", rows
     return FAIL, f"bazel {o.overall}", rows
 
 
