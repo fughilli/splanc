@@ -67,6 +67,16 @@ static void lease_options_survive_bad_lengths() {
   std::memcpy(p.data() + 240, zero, sizeof(zero));
   assert(!dhcp_reply_options(p.data(), p.size()).has_router);
 }
+static void request_flags_alternate_broadcast_then_unicast() {
+  // The first try asks for a broadcast reply (what every server can send), the next for
+  // a unicast one (ACKed + retried by the AP), and so on: a lost group frame costs at
+  // most one retry before a unicast reply is on its way.
+  assert(dhcp_request_flags(0) == 0x8000);
+  assert(dhcp_request_flags(1) == 0);
+  for (uint32_t a = 0; a < 40; ++a) assert(dhcp_request_flags(a) == ((a % 2) ? 0 : 0x8000));
+  // Every pair of consecutive tries has one of each, even after the counter wraps.
+  assert(dhcp_request_flags(0xffffffffu) == 0 && dhcp_request_flags(0xfffffffeu) == 0x8000);
+}
 int main(int argc, char **argv) {
   return rr::RunCases(argc, argv, "dhcp_reply", {
     {"accepts_own_ack_with_padding", accepts_own_ack_with_padding},
@@ -74,5 +84,7 @@ int main(int argc, char **argv) {
     {"rejects_truncated_or_malformed_packets", rejects_truncated_or_malformed_packets},
     {"reads_mask_router_dns_and_ntp", reads_mask_router_dns_and_ntp},
     {"lease_options_survive_bad_lengths", lease_options_survive_bad_lengths},
+    {"request_flags_alternate_broadcast_then_unicast",
+     request_flags_alternate_broadcast_then_unicast},
   });
 }
