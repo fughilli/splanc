@@ -55,6 +55,7 @@ use splanc_mesh::ports::{ControlHeader, Port};
 use splanc_mesh::meshtime::{ShowEpoch, SyncReport, SyncState};
 use splanc_mesh::stack::{EpochSource, Event, MeshStack, StackConfig};
 use splanc_mesh::timesync::Adjust;
+use splanc_mesh::ble_leg::{BleLeg, WithBle};
 use splanc_mesh::ip_leg::{IpAddr, IpLeg, IpLink, WithIp};
 use splanc_mesh::wallclock::{LocalWall, Zone};
 use splanc_mesh::wifi_p2p::{self, ChannelAction, ChannelRule, GroupPolicy, P2pConfig, Radio, RxVerdict, TxResult, WifiP2p};
@@ -71,8 +72,9 @@ pub mod member_record;
 
 /// The 802.11 mesh payload (§5.2).
 const P: usize = 200;
-/// The air backhaul with the IP leg beside it (host members, `splanc_mesh::ip_leg`).
-type Stack = MeshStack<WithIp, P, DevKey, EspRng, 16>;
+/// The air backhaul with the IP leg beside it (host members, `splanc_mesh::ip_leg`) and the
+/// BLE leg around both (one GATT link to another lamp, `splanc_mesh::ble_leg`).
+type Stack = MeshStack<WithBle<WithIp>, P, DevKey, EspRng, 16>;
 /// `MeshStack::tick` scratch (it needs `scratch_len()`, ~0.7 KB; checked at create).
 const SCRATCH: usize = 1024;
 /// Test traffic: senders tracked per receiver, seqs per sender (bitmap).
@@ -144,6 +146,10 @@ const P2P_KEEP_SEQ: u32 = 2;
 
 struct Mac {
     pwr: u8,
+    /// `MESH AIR off` (tests): the mesh neither hears nor sends on the air, so a bench lamp
+    /// is BLE-only (mesh-discovery-invite.md T4/T5). Sends complete at once, unheard.
+    air_cut: bool,
+    cut_done: Option<TxResult>,
 }
 
 impl Radio for Mac {
@@ -151,6 +157,10 @@ impl Radio for Mac {
         unsafe { lm_mesh_tx_idle() != 0 }
     }
     fn arm(&mut self, frame: &mut [u8], rate: u8, ack: bool, retry: bool) -> bool {
+        if self.air_cut {
+            self.cut_done = Some(if ack { TxResult::AckTimeout } else { TxResult::Ok });
+            return true;
+        }
         let flags = if ack { P2P_ACK } else { 0 } | if retry { P2P_KEEP_SEQ } else { 0 };
         unsafe { ns_mac_send_p2p(frame.as_ptr(), frame.len() as u32, QUEUE, rate as u32, self.pwr as u32, flags) != 0 }
     }
@@ -158,6 +168,9 @@ impl Radio for Mac {
         self.pwr = code;
     }
     fn tx_done(&mut self) -> Option<TxResult> {
+        if let Some(r) = self.cut_done.take() {
+            return Some(r);
+        }
         let mut pmd = 0u32;
         if unsafe { ns_mac_tx_done(QUEUE, &mut pmd) } == 0 {
             return None;
@@ -475,7 +488,7 @@ pub unsafe extern "C" fn ns_mesh_create(block: *mut u8, len: u32, mac: *const u8
         (*p).stack.disco.nonces = n;
     }
     use core::ptr::addr_of_mut as f;
-    put(f!((*p).radio), || Mac { pwr: 0x14 });
+    put(f!((*p).radio), || Mac { pwr: 0x14, air_cut: false, cut_done: None });
     put(f!((*p).rule), ChannelRule::default);
     f!((*p).scratch).write_bytes(0, 1);
     f!((*p).rxv).write_bytes(0, 1);
@@ -558,10 +571,12 @@ unsafe fn put<T>(dst: *mut T, f: impl FnOnce() -> T) {
 }
 
 #[inline(never)]
-unsafe fn put_backhaul(p: *mut WithIp, mac: [u8; 6], channel: u8) {
-    // Each half in its own frame (no by-value WithIp on the stack).
-    put(core::ptr::addr_of_mut!((*p).air), || WifiP2p::new(P2pConfig::new(mac), channel));
-    put(core::ptr::addr_of_mut!((*p).ip), IpLeg::new);
+unsafe fn put_backhaul(p: *mut WithBle<WithIp>, mac: [u8; 6], channel: u8) {
+    // Each part in its own frame (no by-value backhaul on the stack).
+    let ip = core::ptr::addr_of_mut!((*p).inner);
+    put(core::ptr::addr_of_mut!((*ip).air), || WifiP2p::new(P2pConfig::new(mac), channel));
+    put(core::ptr::addr_of_mut!((*ip).ip), IpLeg::new);
+    put(core::ptr::addr_of_mut!((*p).ble), BleLeg::new);
 }
 
 /// The netstack's UDP send, for the IP leg's flush.
@@ -787,6 +802,9 @@ pub unsafe extern "C" fn ns_mesh_rx(m: *mut Mesh, frame: *const u8, len: u32, ha
     let m = &mut *m;
     let f = core::slice::from_raw_parts(frame, len as usize);
     let rxv = if have_rxv != 0 { Some(&m.rxv[..]) } else { None };
+    if m.radio.air_cut && ledmapper_netstack::p2p::parse(f).is_some_and(|p| p.kind == ledmapper_netstack::p2p::KIND_MESH_V1) {
+        return 1; // `MESH AIR off`: unheard
+    }
     match m.stack.node.backhaul.on_frame(reap_us, f, rxv) {
         RxVerdict::NotSplanc => {
             if have_rxv != 0 {
@@ -1530,6 +1548,19 @@ pub unsafe extern "C" fn ns_mesh_set(m: *mut Mesh, what: u32, v: u32) -> u32 {
         20 => m.disc_scan_cap = if v >= 1000 { u16::MAX } else { v as u16 },
         // 21: a touch sensor is bound (a touch confirms a held invite).
         21 => m.touch = v != 0,
+        // 23: the air cut (`MESH AIR off|on`, tests: a BLE-only lamp on a shared bench).
+        23 => {
+            m.radio.air_cut = v != 0;
+            m.radio.cut_done = None;
+        }
+        // 22: the BLE leg on or off (`MESH BLE on|off`; off closes the link).
+        22 => {
+            let b = &mut m.stack.node.backhaul.ble;
+            b.enabled = v != 0;
+            if !b.enabled {
+                b.close();
+            }
+        }
         // Topics (mesh_topic.rs), keys 40..: 40 the publication rate (Hz, 0 = never send,
         // capped at MAX_HZ), 41 synthetic IMU values on/off (the HITL's injection), 42 reset
         // the RX counters.
@@ -1649,7 +1680,8 @@ const INFO_DEVLOG: u32 = 5;
 const INFO_IP: u32 = 6;
 const INFO_DISC: u32 = 7;
 const INFO_INVITE: u32 = 8;
-const INFO_IP_PEER0: u32 = 9;
+const INFO_BLE: u32 = 9;
+const INFO_IP_PEER0: u32 = 10;
 /// The most lines any group prints (mesh_glue.h `report`, relay_main.cpp's MESH INFO copy).
 pub const REPORT_MAX_LINES: u32 = 16;
 const _: () = assert!(INFO_IP_PEER0 + splanc_mesh::ip_leg::PEERS as u32 <= REPORT_MAX_LINES);
@@ -1715,6 +1747,7 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
         }
         (0, INFO_DISC) => return mesh_disc::report(m, now, w),
         (0, INFO_INVITE) => return mesh_disc::report_invite(m, now, w),
+        (0, INFO_BLE) => return mesh_disc::report_ble(m, now, w),
         (0, i) if (INFO_IP_PEER0..INFO_IP_PEER0 + splanc_mesh::ip_leg::PEERS as u32).contains(&i) => {
             let Some(q) = b.ip.peers.iter().flatten().nth((i - INFO_IP_PEER0) as usize) else { return false };
             let a = q.addr.ip;

@@ -1626,6 +1626,9 @@ message MeshNeighbour {
   uint32 range_phase_peer = 7;
   // range_m was calibrated against a known distance for these phase states.
   bool range_calibrated = 8;
+  // The link is a Bluetooth mesh link (docs/design/mesh-discovery-invite.md §7), not Wi-Fi:
+  // tx_ok_pct is then its frames' delivery.
+  bool ble = 9;
 }
 
 enum MeshMemberStatus {

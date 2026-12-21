@@ -25,7 +25,23 @@ Three C6s on one rig (`:esp32c6_netstack_meshdev`; the dev console's `MESH FORGE
              by itself, then answers mesh_send
   foreign    (T2) a second admin's mesh F invites c (now in A): refused as foreign, c stays
   held       (T2) c leaves; with its pairing window closed, A's invite is held, not taken;
-             MESH CONFIRM (the touch) lets it in
+             MESH CONFIRM (the touch) lets it in. With --touch, a simulated touch on c's
+             bound touch sensor (the TTP223 driver, GPIO pull flipped as in lamp_power)
+             confirms it instead, and the lamp's power does not toggle
+
+With --ble, c is a Bluetooth-only lamp (`MESH AIR off` from boot, `MESH IP off`: it hears
+and sends nothing on Wi-Fi, though it stays on the AP for its console's effect load), and the
+run checks the BLE leg instead (design §13):
+
+  nearby     (T1) c is listed with its key hash via Bluetooth, read over b's discovery link
+  invite     (T1, T6) the invite reaches c over a link from b (the gateway cannot hear c); c
+             joins over it
+  control    (T4) mesh_send set_brightness from the gateway: c answers 8/8 over the link
+  topology   (T4) the gateway's MeshState shows c's Bluetooth link
+  effect     mesh_send{submit_effect meshStorm} through the gateway with control every
+             300 ms meanwhile: c applies it within 2 s of the share, every control reaches
+             c, and neither b nor c drops a time or control frame on the link
+  time       (T5) c's mesh time against a's at the rig AP's beacons: p95 <= 5 ms
 
 The effect keeps running throughout; every DUT's serial log is under --out. Writes
 results.json + results.md; exit 0 iff mesh_invite_core.verdict passes.
@@ -45,6 +61,7 @@ import re
 import secrets
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from contextlib import ExitStack
@@ -53,8 +70,12 @@ from hitl_mesh_apply_at_skew import TimeDut, _hello
 from hitl_mesh_gateway import Gw, mesh_send
 from hitl_mesh_smoke import _load_effect, _wait_lease
 from hitl_mesh_spike import _flash, _runfile
+from mesh_apply_at_skew_core import agreement, ap_pairs
 from mesh_gang import acquire_gang
 from mesh_invite_core import (
+    VIA_BLE,
+    ble_links,
+    drops_delta,
     forge_parts,
     inv_stats,
     invitable,
@@ -65,6 +86,7 @@ from mesh_invite_core import (
     stat_delta,
     t3_summary,
     verdict,
+    verdict_ble,
 )
 from mesh_join_admin_core import admin_error, member_status, membership
 from mesh_smoke_core import is_reset, render
@@ -73,6 +95,7 @@ from rig_relay import RigRelay
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 LABELS = "abc"
+TOUCH_GPIO = 2  # as lamp_power: a free pin whose pull the firmware flips (sim_gpio)
 BRIGHT = (
     {"type": "set_brightness", "brightness": 0.55},
     {"type": "set_brightness", "brightness": 0.45},
@@ -135,6 +158,25 @@ class Tool:
         )
 
 
+def compile_src(fx_compile: str, src: str) -> bytes:
+    with tempfile.TemporaryDirectory() as d:
+        sp, op = os.path.join(d, "e.fx"), os.path.join(d, "e.fxb")
+        with open(sp, "w") as f:
+            f.write(src)
+        subprocess.run([fx_compile, sp, op], check=True)
+        with open(op, "rb") as f:
+            return f.read()
+
+
+def touch_driver_src(path: str, gpio: int) -> str:
+    """The canonical TTP223 driver (GPIO 3) retargeted to `gpio` (as hitl_lamp_power)."""
+    with open(path) as f:
+        src = f.read()
+    return src.replace("gpio_mode(3,", f"gpio_mode({gpio},").replace(
+        "gpio_read(3)", f"gpio_read({gpio})"
+    )
+
+
 def forge_invite(d, frame_hex: str) -> None:
     for line in forge_parts(frame_hex):
         d.cmd(line, "ok", 5.0)
@@ -156,6 +198,8 @@ def run(args: argparse.Namespace) -> int:
     tool = Tool(tool_path)
     with open(_runfile(args.fxb), "rb") as fh:
         fxb = fh.read()
+    with open(_runfile(args.storm), "rb") as fh:
+        storm = fh.read()
     shipped = [os.path.join(_HERE, n) for n in ("mesh_serial_bridge.py", "rig_record_relay.py")]
     record: dict = {"args": dict(vars(args)), "units": {}, "mesh_id": tool.new["mesh_id"]}
     phases: dict[str, dict] = {}
@@ -199,6 +243,19 @@ def run(args: argparse.Namespace) -> int:
             stack.callback(d.close)
             duts.append(d)
         a, b, c = duts
+
+        def air_off(d: TimeDut) -> None:
+            """c as a Bluetooth-only lamp (re-applied: a new mesh block starts with the air on).
+            The air goes off before discovery starts: a hello heard on Wi-Fi first would
+            give the members c's key hash (and an air path) the BLE leg should provide."""
+            try:
+                d.cmd("MESH AIR off", "ok", 5.0)
+                d.cmd("MESH IP off", "ok", 5.0)
+            except TimeoutError as e:  # the mesh not up yet: applied again later
+                _log(f"{d.label}: MESH AIR off not taken yet ({e!r})")
+            d.send("MESH DISCOVER on")
+            time.sleep(1.0)
+
         wifi = a.res.wifi()
         if not wifi:
             raise SystemExit("[mesh_invite] the rig serves no AP")
@@ -228,6 +285,8 @@ def run(args: argparse.Namespace) -> int:
             d.res.scp_to(shipped)
             d.proc = None
             d.start(args.bridge_seconds)
+            if args.ble and d is c:
+                air_off(d)
 
         fwd: dict[str, ExitStack] = {}
         relay: dict[str, RigRelay] = {}
@@ -257,6 +316,8 @@ def run(args: argparse.Namespace) -> int:
             m = d.mark()
             d.send(f"PROV {ssid} {psk}", secret=True)
             lease(d, m)
+            if args.ble and d is c:
+                air_off(d)
         for d in duts:
             asyncio.run(_load_effect(d.url, fxb, args.leds))
             if not d.alive():  # resized its LED buffers: a reboot before any mesh state
@@ -265,13 +326,16 @@ def run(args: argparse.Namespace) -> int:
                 d.start(args.bridge_seconds)
                 d.send(f"PROV {ssid} {psk}", secret=True)
                 lease(d, m0)
+                if args.ble and d is c:
+                    air_off(d)
         time.sleep(args.settle)
         record["units"] = {d.label: {"unit": d.res._unit, "ip": d.ip} for d in duts}
         start = {d.label: d.mark() for d in duts}
         st: dict = {"session": secrets.randbits(31) | 1}
 
-        async def get_state(gw: Gw) -> dict:
-            _, msg = await gw.request({"type": "get_mesh"})
+        async def get_state(gw: Gw, topology: bool = False) -> dict:
+            req = {"type": "get_mesh", "topology": True} if topology else {"type": "get_mesh"}
+            _, msg = await gw.request(req)
             return msg.get("state") or {}
 
         def node_of(d: TimeDut) -> int:
@@ -382,7 +446,7 @@ def run(args: argparse.Namespace) -> int:
             }
 
         # ---- Nearby: c (no mesh, window open) listed by the gateway -----------------------
-        async def wait_listed(p: dict, timeout: float) -> dict | None:
+        async def wait_listed(p: dict, timeout: float, via: int | None = None) -> dict | None:
             gw: Gw = st["gw"]
             _, rep = await gw.request(admin_msg("nearby", on=True))
             p["watch_error"] = admin_error(rep)
@@ -390,7 +454,7 @@ def run(args: argparse.Namespace) -> int:
             while time.monotonic() - t0 < timeout:
                 s = await get_state(gw)
                 e = nearby_entry(s, st["ids"]["c"])
-                if invitable(e):
+                if invitable(e) and (via is None or e["via"] == via):
                     p["listed_s"] = round(time.monotonic() - t0, 1)
                     p["nearby_meshes"] = s.get("nearbyMeshes", [])
                     break
@@ -402,8 +466,10 @@ def run(args: argparse.Namespace) -> int:
             for d in duts:
                 d.cmd("MESH SCAN auto", "ok", 5.0)
             c.send("MESH DISCOVER on")
+            if args.ble:
+                air_off(c)
             c.cmd(f"MESH FORGE WINDOW {args.window_ms}", "ok", 5.0)
-            e = await wait_listed(p, args.listed_timeout)
+            e = await wait_listed(p, args.listed_timeout, VIA_BLE if args.ble else None)
             p["listed"] = e is not None
             p["invitable"] = invitable(e) and bool(e and e["invitable"])
             st["c_entry"] = e
@@ -492,6 +558,8 @@ def run(args: argparse.Namespace) -> int:
             p["delivered"] = sum(stat_delta(before[x], after[x][2], "delivered") for x in "ab")
             p["delivered_by"] = {x: stat_delta(before[x], after[x][2], "delivered") for x in "ab"}
             p["heard_by"] = f"{e['heard_by']:04x}"
+            p["b_id"] = f"{st['ids']['b']:04x}"
+            p["a_id"] = f"{st['ids']['a']:04x}"
             p["via"] = e["via"]
 
         async def control(p: dict) -> None:
@@ -499,6 +567,15 @@ def run(args: argparse.Namespace) -> int:
             await asyncio.sleep(args.settle)
             sent, ok = 0, 0
             cid = st["ids"]["c"]
+            # The gateway asks for results from the members on its roster: c is on it once
+            # its first status arrives (a control sent before that reaches c, unawaited).
+            t0, on = time.monotonic(), False
+            while not on and time.monotonic() - t0 < args.join_timeout:
+                members = (await get_state(gw)).get("members", []) or []
+                on = any(int(m.get("node", 0)) == cid for m in members)
+                if not on:
+                    await asyncio.sleep(1.0)
+            p["roster_s"] = round(time.monotonic() - t0, 1)
             for r in range(args.rounds):
                 op = 500 + r
                 t0 = time.monotonic()
@@ -524,7 +601,43 @@ def run(args: argparse.Namespace) -> int:
             p["stayed"] = mm.get("phase") == "member" and mi.get("mesh_id") == tool.mesh_id
             p["c_mesh_id"] = mi.get("mesh_id")
 
+        async def bind_touch(p: dict) -> Gw:
+            """c gets the touch driver and binds it as the power toggle (sim pull: released)."""
+            g = Gw(await _hello(c.url))
+            drv = compile_src(
+                _runfile(args.fx_compile), touch_driver_src(_runfile(args.touch_driver), TOUCH_GPIO)
+            )
+            _, r = await g.request(
+                {
+                    "type": "submit_driver",
+                    "fxb": base64.b64encode(drv).decode(),
+                    "poll_interval_ms": 10,
+                }
+            )
+            p["driver"] = r.get("type")
+            _, r = await g.request(
+                {
+                    "type": "set_power_config",
+                    "toggle_trigger": "touch_tap",
+                    "sim_gpio": TOUCH_GPIO,
+                    "sim_pull": 2,
+                }
+            )
+            p["bound"] = r.get("toggleTrigger") == "touch_tap"
+            await asyncio.sleep(2.0)  # the driver's power-up calibration
+            return g
+
+        async def touch(g: Gw) -> dict:
+            """A 300 ms touch; returns the power state after it."""
+            await g.request({"type": "set_power_config", "sim_gpio": TOUCH_GPIO, "sim_pull": 1})
+            await asyncio.sleep(0.3)
+            await g.request({"type": "set_power_config", "sim_gpio": TOUCH_GPIO, "sim_pull": 2})
+            await asyncio.sleep(1.0)
+            _, r = await g.request({"type": "get_power"})
+            return r
+
         async def held(p: dict) -> None:
+            tg = await bind_touch(p) if args.touch else None
             c.cmd("MESH LEAVE", "ok", 6.0)
             await asyncio.sleep(3.0)
             c.send("MESH DISCOVER on")
@@ -548,7 +661,16 @@ def run(args: argparse.Namespace) -> int:
             mm, mi, inv = info(c)
             p["held"] = stat_delta(before, inv, "held")
             p["joined_unconfirmed"] = mm.get("phase") == "member"
-            c.cmd("MESH CONFIRM", "ok", 5.0)
+            if tg is not None:
+                _, before_pw = await tg.request({"type": "get_power"})
+                after_pw = await touch(tg)
+                p["touch_toggled"] = bool(before_pw.get("on")) != bool(after_pw.get("on"))
+                p["touch_count"] = int(after_pw.get("triggerCount", 0)) - int(
+                    before_pw.get("triggerCount", 0)
+                )
+                await tg.close()
+            else:
+                c.cmd("MESH CONFIRM", "ok", 5.0)
             t0 = time.monotonic()
             joined = False
             while time.monotonic() - t0 < args.join_timeout:
@@ -560,7 +682,107 @@ def run(args: argparse.Namespace) -> int:
             p["joined_confirmed"] = joined
             p["confirm_join_s"] = round(time.monotonic() - t0, 1)
 
+        # ---- T4/T5: the Bluetooth-only member ----------------------------------------------
+        def ble_line(d: TimeDut) -> str:
+            m = d.mark()
+            d.send("MESH INFO")
+            try:
+                d.wait_raw(r"\[mesh\] infoend", 8.0, m)
+            except TimeoutError:
+                return ""
+            return next((t for t in d.since(m) if "[ble] " in t), "")
+
+        async def topology(p: dict) -> None:
+            gw: Gw = st["gw"]
+            t0, links = time.monotonic(), []
+            while time.monotonic() - t0 < args.listed_timeout:
+                links = ble_links(await get_state(gw, topology=True), st["ids"]["c"])
+                if links:
+                    break
+                await asyncio.sleep(2.0)
+            p["c_ble_links"] = [f"{x:04x}" for x in links]
+            p["ble"] = {d.label: ble_line(d) for d in duts}
+
+        # ---- an effect over the BLE leg, with control meanwhile (owner: effect sends are
+        # fast, control never loses to mesh traffic) ------------------------------------
+        async def effect_ble(p: dict) -> None:
+            gw: Gw = st["gw"]
+            await asyncio.sleep(args.settle)
+            before = {"b": ble_line(b), "c": ble_line(c)}
+            cid = st["ids"]["c"]
+            op = 0x7A02
+            inner = {
+                "type": "submit_effect",
+                "effect_id": "blestorm",
+                "fxb": base64.b64encode(storm).decode(),
+                "activate": True,
+                "deck": 0,
+            }
+            mark = c.mark()
+            t0 = time.monotonic()
+            _, rep = await gw.request(mesh_send(inner, op, timeout_ms=12000), 10.0)
+            p["share_reply"] = rep.get("type")
+            # Control every 300 ms while the effect streams to c over the link.
+            ctl, sent, ok, worst = [], 0, 0, 0.0
+            while time.monotonic() - t0 < args.effect_ctl_s:
+                k = sent
+                t1 = time.monotonic()
+                await gw.request(mesh_send(BRIGHT[k % 2], 0x7A10 + k, timeout_ms=3000))
+                sent += 1
+                ctl.append((0x7A10 + k, t1))
+                await asyncio.sleep(max(0.0, 0.3 - (time.monotonic() - t1)))
+            for o, t1 in ctl:
+                res = await gw.result(o, 6.0)
+                good = member_status(res[1] if res else None).get(cid) == "MESH_MEMBER_OK"
+                ok += good
+                if good and res:
+                    worst = max(worst, res[0] - t1)
+            res = await gw.result(op, 20.0)
+            p["share_result"] = member_status(res[1] if res else None)
+            try:
+                c.wait_raw(r"\[mesh\] fx applied", 15.0, mark)
+            except TimeoutError:
+                pass
+            ts = [t for t, line in c.lines[mark:] if "[mesh] fx applied" in line]
+            p["c_applied_s"] = round(ts[0] - t0, 2) if ts else None
+            p["ctl_sent"], p["ctl_ok"], p["ctl_result_worst_s"] = sent, ok, round(worst, 2)
+            after = {"b": ble_line(b), "c": ble_line(c)}
+            p["drops"] = {x: drops_delta(before[x], after[x]) for x in "bc"}
+            # The gateway's MESH INFO too (its serial log: sends, outbox, air queue), for a
+            # control that never left it.
+            after["a"] = ble_line(a)
+            p["ble"] = after
+
+        async def time_ble(p: dict) -> None:
+            await asyncio.sleep(args.settle)
+            t0 = time.monotonic()
+            await asyncio.sleep(args.time_seconds)
+            ag = agreement({"a": ap_pairs(a.window(t0)), "c": ap_pairs(c.window(t0))})
+            p["agree"] = ag.summary()
+            p["c_time"] = c.time_report()
+
+        async def flow_ble() -> None:
+            try:
+                await phase("form", form)
+                await phase("nearby", nearby)
+                await phase("invite", invite)
+                if args.ble:
+                    air_off(c)  # the join may have restarted the mesh block
+                await phase("control", control)
+                await phase("topology", topology)
+                await phase("effect", effect_ble)
+                await phase("time", time_ble)
+            finally:
+                gw = st.get("gw")
+                if gw is not None:
+                    try:
+                        await gw.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+
         async def flow() -> None:
+            if args.ble:
+                return await flow_ble()
             try:
                 await phase("form", form)
                 await phase("nearby", nearby)
@@ -583,12 +805,13 @@ def run(args: argparse.Namespace) -> int:
             for d in duts:
                 try:
                     d.cmd("MESH SCAN auto", "ok", 5.0)
+                    d.cmd("MESH AIR on", "ok", 5.0)
                     d.cmd("MESH LEAVE", "ok", 6.0)
                 except Exception as e:  # noqa: BLE001
                     _log(f"{d.label}: cleanup {e!r}")
 
         resets = {d.label: [t for t in d.since(start[d.label]) if is_reset(t)] for d in duts}
-        ok, why = verdict(phases, resets, errors)
+        ok, why = (verdict_ble if args.ble else verdict)(phases, resets, errors)
         record.update(
             {
                 "phases": phases,
@@ -599,7 +822,12 @@ def run(args: argparse.Namespace) -> int:
         )
         with open(os.path.join(args.out, "results.json"), "w") as f:
             json.dump(record, f, indent=1, default=str)
-        lines = ["# mesh_invite", "", f"**{'PASS' if ok else 'FAIL'}** {why}", ""]
+        lines = [
+            "# mesh_invite" + (" --ble" if args.ble else ""),
+            "",
+            f"**{'PASS' if ok else 'FAIL'}** {why}",
+            "",
+        ]
         for name, p in phases.items():
             q = {k: v for k, v in p.items() if k not in ("render", "nearby_meshes", "blocks")}
             lines.append(f"- **{name}**: `{json.dumps(q, default=str)}`")
@@ -631,6 +859,12 @@ def main() -> int:
     ap.add_argument(
         "--fxb", default=os.environ.get("MESH_FXB_RUNFILE", "_main/pi/hitl/harness/meshTint.fxb")
     )
+    ap.add_argument(
+        "--storm",
+        default=os.environ.get("MESH_STORM_RUNFILE", "_main/pi/hitl/harness/meshStorm.fxb"),
+        help="the effect the BLE run shares (2-4 KB)",
+    )
+    ap.add_argument("--effect-ctl-s", type=float, default=2.4, help="control during the share")
     ap.add_argument("--leds", type=int, default=60)
     ap.add_argument("--form-timeout", type=float, default=40.0)
     ap.add_argument("--listed-timeout", type=float, default=60.0)
@@ -650,6 +884,22 @@ def main() -> int:
     ap.add_argument("--lease-timeout", type=float, default=90.0)
     ap.add_argument("--settle", type=float, default=4.0)
     ap.add_argument("--bridge-seconds", type=float, default=3000.0)
+    ap.add_argument(
+        "--ble", action="store_true", help="c Bluetooth-only: T1/T4/T5/T6 over the BLE leg"
+    )
+    ap.add_argument("--time-seconds", type=float, default=60.0, help="T5's measuring span")
+    ap.add_argument(
+        "--touch", action="store_true", help="held: a simulated touch confirms, not MESH CONFIRM"
+    )
+    ap.add_argument(
+        "--fx-compile", default=os.environ.get("FX_COMPILE_RUNFILE", "_main/fx_compiler/fx_compile")
+    )
+    ap.add_argument(
+        "--touch-driver",
+        default=os.environ.get(
+            "TOUCH_DRIVER_RUNFILE", "_main/firmware/sensor/drivers/ttp223_touch.fx"
+        ),
+    )
     ap.add_argument(
         "--out", default=os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR", "/tmp/mesh_invite")
     )

@@ -3338,6 +3338,8 @@ py_test(
         ":mesh_gateway_fxbs",
         "//firmware/mesh:mesh_admin_tool",
         "//firmware/player_app:esp32c6_netstack_meshdev_flashbundle",
+        "//firmware/sensor:drivers/ttp223_touch.fx",
+        "//fx_compiler:fx_compile",
     ],
     env = {
         "HITL_CHUNK_BYTES": "1024",
@@ -3345,6 +3347,9 @@ py_test(
         "MESH_ADMIN_TOOL_RUNFILE": "_main/firmware/mesh/mesh_admin_tool",
         "MESH_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_meshdev_flashbundle.tar",
         "MESH_FXB_RUNFILE": "_main/pi/hitl/harness/meshTint.fxb",
+        "MESH_STORM_RUNFILE": "_main/pi/hitl/harness/meshStorm.fxb",
+        "FX_COMPILE_RUNFILE": "_main/fx_compiler/fx_compile",
+        "TOUCH_DRIVER_RUNFILE": "_main/firmware/sensor/drivers/ttp223_touch.fx",
     },
     imports = ["."],
     main = "hitl_mesh_invite.py",
