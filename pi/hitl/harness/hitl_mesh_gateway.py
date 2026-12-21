@@ -28,6 +28,10 @@ Then, with the mesh formed and synced:
             MeshResult per round (every member OK), end-to-end latency
   live      a fader drag: seq'd set_uniforms (commit=false) at 20 Hz through a, on arrival;
             every member dispatches them
+  devlog    (--devlog-seconds) a member's device log through a (docs/design/device-log.md L3):
+            TEXT pages on a quiet mesh; the drag without reads, then the same drag with
+            get_device_log{node} every 250 ms (each must be refused busy: no read goes out
+            while controls flow, `[mesh] devlog sent=` on a); TEXT again after the drag
   refused   disallowed arms relayed raw from a's console (`MESH CTL`, dev image: no gateway
             check): rename, OTA, Wi-Fi policy, time base, kiosk unlock; every member refuses
             each one, and a refuses a mesh_send carrying one
@@ -67,9 +71,11 @@ from mesh_gang import acquire_gang
 from mesh_gateway_core import (
     all_ok,
     cluster_rounds,
+    get_device_log_frame,
     gw_results,
     latency_summary,
     member_results,
+    parse_device_log,
     refusals,
     skew_stats,
     verdict,
@@ -128,6 +134,8 @@ class Gw:
         self.sock = sock
         self.results: dict[int, tuple[float, dict]] = {}
         self.replies: list[tuple[float, dict]] = []
+        # Device-log replies (decoded by hand: mesh_gateway_core.parse_device_log).
+        self.logs: list[tuple[float, dict]] = []
         self.cv = asyncio.Condition()
         self.task = asyncio.create_task(self._read())
 
@@ -135,6 +143,12 @@ class Gw:
         try:
             async for raw in self.sock:
                 t = time.monotonic()
+                dl = parse_device_log(raw)
+                if dl is not None:
+                    async with self.cv:
+                        self.logs.append((t, dl))
+                        self.cv.notify_all()
+                    continue
                 msg = _dec(raw)
                 async with self.cv:
                     r = msg.get("result") if msg.get("type") == "mesh" else None
@@ -166,6 +180,20 @@ class Gw:
             except asyncio.TimeoutError:
                 return None
             return self.results[op]
+
+    async def device_log(self, node: int, offset: int = 0, timeout: float = 3.0) -> dict | None:
+        """One TEXT page of member `node`'s log through this gateway: its device_log (a refusal
+        comes at once, an answer is pushed when the member's frame is in), or None."""
+        n = len(self.logs)
+        t0 = time.monotonic()
+        await self.sock.send(get_device_log_frame(node, offset=offset))
+        async with self.cv:
+            try:
+                await asyncio.wait_for(self.cv.wait_for(lambda: len(self.logs) > n), timeout)
+            except asyncio.TimeoutError:
+                return None
+            t, dl = self.logs[n]
+            return dict(dl, ms=round((t - t0) * 1000, 1))
 
     async def close(self) -> None:
         self.task.cancel()
@@ -676,6 +704,116 @@ def run(args: argparse.Namespace) -> int:
                     "rtt_ms_max": round(rtt[-1], 1) if rtt else None,
                 }
 
+            def devlog_counters(d: TimeDut) -> dict:
+                m = d.mark()
+                d.send("MESH INFO")
+                try:
+                    return {k: int(v) for k, v in d.mesh("devlog", m, 6.0).items() if v.isdigit()}
+                except TimeoutError:
+                    return {}
+
+            async def devlog_phase(p: dict, seconds: float, hz: float) -> None:
+                """A member's device log through the gateway (docs/design/device-log.md L3): TEXT
+                pages on a quiet mesh; the drag without reads (baseline), then the same drag with
+                the app asking for the log every 250 ms (each read refused busy while controls
+                flow: none may go out); TEXT again once the drag is over."""
+                gw: Gw = loop_state["gw"]
+                st = loop_state.get("state") or {}
+                nodes = sorted(
+                    int(m.get("node", 0)) for m in st.get("members", []) if m.get("firmware")
+                )
+                node = nodes[0]
+                dl: dict = {"node": node}
+                p["devlog"] = dl
+
+                async def read_text() -> dict:
+                    got: dict = {"bytes": 0, "pages": 0, "errors": {}}
+                    off = 0
+                    for _ in range(12):
+                        r = await gw.device_log(node, off)
+                        if r is None or r["error"]:
+                            e = "no_answer" if r is None else r["error"]
+                            got["errors"][e] = got["errors"].get(e, 0) + 1
+                            if e in ("busy", "no_answer", "timeout"):
+                                await asyncio.sleep(1.0)
+                                continue
+                            break
+                        got["pages"] += 1
+                        got["bytes"] += len(r["data"])
+                        got["node"] = r.get("node")
+                        got.setdefault("ms", []).append(r["ms"])
+                        got.setdefault("first", r["data"][:120].decode("utf-8", "replace"))
+                        off = r.get("next", off)
+                        if got["pages"] >= 4 or off >= r.get("end", 0):
+                            break
+                        await asyncio.sleep(0.3)
+                    return got
+
+                await asyncio.sleep(1.0)
+                dl["quiet"] = await read_text()
+                pb: dict = {}
+                await drag_phase(pb, seconds, hz)
+                dl["drag_baseline"] = pb.get("drag")
+                dl["busy_baseline"] = (
+                    (pb.get("drag") or {}).get("refusals", {}).get("MESH_SEND_BUSY", 0)
+                )
+                await asyncio.sleep(1.0)
+                c0 = devlog_counters(a)
+                m0 = devlog_counters(duts[1])
+                asked: dict = {"n": 0, "answers": {}}
+                stop = asyncio.Event()
+
+                async def reader() -> None:
+                    await asyncio.sleep(0.2)  # the drag's first control is out
+                    while not stop.is_set():
+                        r = await gw.device_log(node, 0, timeout=2.5)
+                        k = "no_answer" if r is None else (r["error"] or "data")
+                        asked["answers"][k] = asked["answers"].get(k, 0) + 1
+                        asked["n"] += 1
+                        if r is not None:
+                            asked.setdefault("ms", []).append(r["ms"])
+                        await asyncio.sleep(0.25)
+
+                async def stopper() -> None:
+                    await asyncio.sleep(max(0.5, seconds - 0.2))
+                    stop.set()
+
+                pl: dict = {}
+                rt = asyncio.create_task(reader())
+                stt = asyncio.create_task(stopper())
+                await drag_phase(pl, seconds, hz)
+                await stt
+                await rt
+                c1 = devlog_counters(a)
+                m1 = devlog_counters(duts[1])
+                dl["drag_with_log"] = pl.get("drag")
+                dl["busy_with_log"] = (
+                    (pl.get("drag") or {}).get("refusals", {}).get("MESH_SEND_BUSY", 0)
+                )
+                dl["asked_during_drag"] = asked["n"]
+                dl["answers_during_drag"] = asked["answers"]
+                ms = sorted(asked.get("ms", []))
+                dl["refusal_ms"] = {"p50": ms[len(ms) // 2], "max": ms[-1]} if ms else None
+                dl["gw_devlog"] = {"before": c0, "after": c1}
+                dl["member_devlog"] = {"before": m0, "after": m1}
+                dl["sent_during_drag"] = (
+                    c1.get("sent", 0) - c0.get("sent", 0) if c0 and c1 else None
+                )
+                # The same drag again without reads: two baselines bracket the drag with reads,
+                # so a mesh that got noisier in between (the rig's shared air) is not blamed
+                # on the reads.
+                await asyncio.sleep(1.0)
+                pb2: dict = {}
+                await drag_phase(pb2, seconds, hz)
+                dl["drag_baseline2"] = pb2.get("drag")
+                dl["busy_baseline2"] = (
+                    (pb2.get("drag") or {}).get("refusals", {}).get("MESH_SEND_BUSY", 0)
+                )
+                g = devlog_counters(a)
+                dl["gw_devlog"]["after_baseline2"] = g
+                await asyncio.sleep(1.0)
+                dl["after"] = await read_text()
+
             async def refused_phase(p: dict) -> None:
                 gw: Gw = loop_state["gw"]
                 _, rep = await gw.request(mesh_send(DISALLOWED[27], 950))
@@ -727,6 +865,11 @@ def run(args: argparse.Namespace) -> int:
                             raise RuntimeError(
                                 "the control socket to the gateway closed during the drag"
                             )
+                if args.devlog_seconds > 0:
+                    with phase("devlog") as p:
+                        await devlog_phase(p, args.devlog_seconds, args.drag_hz)
+                        if gw_closed():
+                            raise RuntimeError("the control socket to the gateway closed")
                 with phase("refused") as p:
                     await refused_phase(p)
                     before = {d.label: gw_counters(d) for d in duts[1:]}
@@ -959,6 +1102,13 @@ def main() -> int:
         help="an app-rate whole-mesh slider drag through the gateway for this long (0: off)",
     )
     ap.add_argument("--drag-hz", type=float, default=60.0)
+    ap.add_argument(
+        "--devlog-seconds",
+        type=float,
+        default=0.0,
+        help="read a member's device log through the gateway around two drags this long "
+        "(without and with reads asked; 0: off; needs device-log firmware, L1 + L3)",
+    )
     ap.add_argument("--after-load-s", type=float, default=9.0)
     ap.add_argument("--gain-slot", type=int, default=0, help="meshTint's `gain` uniform slot")
     ap.add_argument("--round-gap", type=float, default=1.5)
