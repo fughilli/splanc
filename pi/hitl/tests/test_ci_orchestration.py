@@ -175,6 +175,8 @@ def test_ci_reserves_with_a_priority_class_from_the_event():
     assert "'pr-ci'" in expr, expr
     # Merge-train PRs gate merges: they reserve as merge-queue, not pr-ci.
     assert "startsWith(github.head_ref, 'mergetrain/')" in expr, expr
+    # ... except a speculative follower (D-933): it yields to the chain head.
+    assert "!contains(github.event.pull_request.labels.*.name, 'hitl-speculative')" in expr, expr
     assert "--test_env=HITL_PRIORITY" in _gating_command(), "HITL_PRIORITY not forwarded to tests"
     assert re.search(r"(?m)^\s*merge_group:\s*$", _text()), "no merge_group trigger"
 
