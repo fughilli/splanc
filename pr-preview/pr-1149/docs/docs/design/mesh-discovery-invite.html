@@ -379,7 +379,7 @@ session.</p></li>
 <td><p>The phone asks the gateway: <code class="docutils literal notranslate"><span class="pre">mesh_admin.invite{node,</span> <span class="pre">nonce,</span> <span class="pre">signed</span> <span class="pre">invite}</span></code>. The gateway sends it as an admin-session <code class="docutils literal notranslate"><span class="pre">Invite</span></code> command. The member that hears the lamp best (the gateway itself if it hears it on-channel) hands the signed invite to the lamp over Wi-Fi or over a BLE link. The lamp then joins through M7’s existing <code class="docutils literal notranslate"><span class="pre">JoinRequest</span></code>/<code class="docutils literal notranslate"><span class="pre">JoinAccept</span></code> exchange: an ECDH-wrapped mesh key, the epoch, the mode, the admin public key and the channel. The phone never talks to the lamp.</p></td>
 </tr>
 <tr class="row-odd"><td><p>Why can’t a neighbour adopt my lamps?</p></td>
-<td><p>A lamp in a mesh accepts invites signed only by <strong>its own</strong> mesh’s admin key. A lamp in no mesh accepts its first invite only during its <strong>pairing window</strong>: the first 10 minutes after power-on, or on a touch or button press. Every invite also names the lamp by node id, by device-key hash, and by a nonce from the lamp’s own recent beacon. Desk decision D-A has the alternatives.</p></td>
+<td><p>A lamp in a mesh accepts invites signed only by <strong>its own</strong> mesh’s admin key. A lamp in no mesh accepts its first signed invite at any time (owner decision D-911), but every invite names the lamp by node id, by device-key hash, and by a nonce from the lamp’s own recent beacon, so it must be the lamp your app listed. A lamp can be set to require a touch or button confirmation instead (§6.4).</p></td>
 </tr>
 <tr class="row-even"><td><p>How do Wi-Fi and BLE look identical?</p></td>
 <td><p>Both carry <strong>the same Splanc mesh frame bytes</strong>: the 802.11 Public Action frame of mesh.md §4.1, which the IP leg already carries over UDP. A BLE link is one more <em>leg</em> under the one <code class="docutils literal notranslate"><span class="pre">Backhaul</span></code> the stack sees, next to the air and the IP leg. Flooding, membership, envelope, signing, sessions, time beacons, effect sharing and log fetch run unchanged over any mix of legs.</p></td>
@@ -813,12 +813,16 @@ wrap to the device key X itself announced.</p>
 <td><p>Nobody until the owner re-invites: members refuse revoked keys (M7). Re-inviting removes the key from the revocation list in the next rotation.</p></td>
 </tr>
 <tr class="row-odd"><td><p>Factory-fresh</p></td>
-<td><p>The first valid invite <strong>during its pairing window</strong>. That is the first 10 minutes after power-on, extended to 10 minutes after a confirmation. Outside the window: on a physical confirmation (touch sensor, or the board’s button) within 60 s of the invite, while the lamp blinks. The first implementation’s confirmation is the console’s <code class="docutils literal notranslate"><span class="pre">MESH</span> <span class="pre">CONFIRM</span></code>; touch and button wiring (and the blink) are a follow-up.</p></td>
+<td><p><strong>The first valid invite, at any time</strong> (owner decision D-911, TOFU). A lamp set to <em>require a confirmation</em> (<code class="docutils literal notranslate"><span class="pre">InviteRx::require_confirm</span></code>, opt-in) takes it only during its pairing window (the first 10 minutes after power-on, extended to 10 minutes after a confirmation); outside the window it holds the invite for a physical confirmation (touch sensor, the board’s button, or the console’s <code class="docutils literal notranslate"><span class="pre">MESH</span> <span class="pre">CONFIRM</span></code>) within 60 s.</p></td>
 </tr>
 </tbody>
 </table>
 </div>
-<p><strong>Why the pairing window.</strong> Physical access is the only trust anchor a factory-fresh lamp
+<p><strong>Decided (D-911): TOFU at any time.</strong> The owner chose the simplest rule: a factory-fresh
+lamp takes the first signed invite that names it, by node id, device-key hash and a nonce
+from its own recent beacon, whenever it comes. The pairing window and the confirmation
+remain as an opt-in per-lamp setting. The analysis below is kept for that setting.</p>
+<p><strong>Why a pairing window (the opt-in setting).</strong> Physical access is the only trust anchor a factory-fresh lamp
 has. Powering it on is a physical act every lamp supports, including lamps without a touch
 sensor or a reachable button. A neighbour’s mesh can adopt your new lamp only by inviting it
 within 10 minutes of you powering it on, and before you do. They would have to see it in
@@ -838,11 +842,11 @@ console). That erases the mesh state and reopens the window.</p></li>
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p><strong>Pairing window (10 min after power-on) + touch/button confirm</strong> <em>(recommended)</em></p></td>
+<tr class="row-even"><td><p>Pairing window (10 min after power-on) + touch/button confirm (was recommended; now the opt-in setting)</p></td>
 <td><p>Works on every lamp. Zero taps for the normal case (unbox, power, Join). Bounded exposure.</p></td>
 <td><p>A 10-minute race in shared buildings.</p></td>
 </tr>
-<tr class="row-odd"><td><p>TOFU: the first signed invite wins, any time</p></td>
+<tr class="row-odd"><td><p><strong>TOFU: the first signed invite wins, any time</strong> <em>(owner’s choice, D-911)</em></p></td>
 <td><p>Simplest. Installers never think about it.</p></td>
 <td><p>A neighbour can adopt any fresh lamp at any time.</p></td>
 </tr>
@@ -1155,7 +1159,8 @@ and light.</p></li>
 <ul class="simple">
 <li><p><strong>D-A (desk D-911): physical confirmation for a lamp’s first adoption.</strong> Options: (a) pairing window
 plus touch/button confirmation <em>(recommended)</em>, (b) TOFU at any time, (c) a touch/button
-press always. Implementation proceeds with (a).</p></li>
+press always. <strong>Owner chose (b)</strong>: a fresh lamp takes its first invite at any time; (a)
+stays as the opt-in <code class="docutils literal notranslate"><span class="pre">require_confirm</span></code> setting.</p></li>
 <li><p><strong>D-B (desk D-912): the app offers to move an invited lamp onto the mesh’s Wi-Fi.</strong> Options: (a) offer
 it after the join, default on, through <code class="docutils literal notranslate"><span class="pre">mesh_send</span></code> <em>(recommended)</em>, (b) never: BLE-only
 members stay on BLE, (c) only on request. Implementation proceeds with (a).</p></li>
