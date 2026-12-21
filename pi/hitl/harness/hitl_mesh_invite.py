@@ -584,7 +584,17 @@ def run(args: argparse.Namespace) -> int:
             for r in range(args.rounds):
                 op = 500 + r
                 t0 = time.monotonic()
-                await gw.request(mesh_send(BRIGHT[r % 2], op, timeout_ms=3000))
+                try:
+                    await gw.request(mesh_send(BRIGHT[r % 2], op, timeout_ms=3000))
+                except asyncio.TimeoutError:
+                    # camp-r2: the gateway's TX stopped completing mid-phase (RX still fine).
+                    # Its radio and mesh state now, before anything else moves.
+                    p["timeout_op"] = op
+                    for d in (a, b, c):
+                        d.send("MESH INFO")
+                        d.send("MESH STATS")
+                    await asyncio.sleep(3.0)
+                    raise
                 res = await gw.result(op, 6.0)
                 sent += 1
                 ok += member_status(res[1] if res else None).get(cid) == "MESH_MEMBER_OK"
@@ -836,7 +846,10 @@ def run(args: argparse.Namespace) -> int:
             p["rebooted"] = any(is_reset(t) for t in c.since(m0))
             p["camp_lines"] = camp_lines(m0)[:4]
             p["joins_after"] = [t for t in c.since(m0) if joined_ap(t)][:4]
-            st["planned_resets"] = st.get("planned_resets", 0) + 1
+            # One boot prints several banner lines (ESP-ROM:, rst:0x): all of them are planned.
+            st["planned_resets"] = st.get("planned_resets", 0) + sum(
+                is_reset(t) for t in c.since(m0)
+            )
 
         async def camp_sweep(p: dict) -> None:
             """c's home moved to a channel the mesh is not on: it sweeps and finds it again."""
