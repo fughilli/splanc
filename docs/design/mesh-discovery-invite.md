@@ -894,3 +894,137 @@ goes first, in its own PR.
    the chosen channel when `channel = 0`).
 3. **`ChannelMove`, scouting and straggler recovery** (crate + meshsim + firmware retune; HITL
    `mesh_channel`).
+
+## 18. Mesh-only members ("camp" mode)
+
+Owner rule: a mesh member never needs the router. The backhaul is raw 802.11 frames on one channel (§4), so a member only needs its radio on the mesh's channel. ctrlsoak proved it on main: two members held off the AP took 112 relayed controls, 7,360 slider moves and two effect shares with 0 drops (`.claude/ctrlsoak/FINDINGS.md`, "Members off the bench AP"). That run kept the members off the AP with a console trick, though. The firmware had no such mode: a member came back onto its stored network after a reboot, and could not follow the mesh to another channel.
+
+### 18.1 The rule
+
+- **What camping means.** A member with `MeshState.camp` set never associates with an AP. Its radio sits on the mesh channel. It has no IP address and is reached only through a gateway: controls, shares, and its firmware updates (§19).
+- **Who camps:**
+  - A lamp that joins by **invite** camps by default. The invite carries the mesh channel (§6), so no Wi-Fi credentials ever cross the mesh. This settles D-912: there is nothing to offer.
+  - Lamps provisioned by the app (the ones that formed the mesh, usually including the gateway) do not camp.
+- **Turning camp off.**
+  - The admin can toggle camp per member with `mesh_admin set_camp{node, on}`, a sealed admin command, for example to make a member a second Wi-Fi gateway.
+  - New Wi-Fi credentials on the lamp (PROV or Improv) are the user's intent to join a network, so they turn camp off.
+  - Leaving the mesh clears it, because the state is erased.
+- **A camped lamp can still be a gateway**: for a phone on BLE, its control link does not use Wi-Fi.
+- **Effects keep running throughout.** Rendering never waits on the radio.
+
+### 18.2 The channel
+
+- **Where a camped member sits:** `MeshState.channel`. It is persisted (`/lfs/mesh.bin`, flags bit 4 = camp), so a reboot comes back camped on it with no join attempt.
+- **Following the mesh.** When our mesh's adverts announce another channel (`ChannelRule`'s `Camp{to}`, which until now was only reported), the member retunes and persists the new channel.
+- **Lost.** If no frame of our mesh is heard for `CAMP_LOST_US` = 8 s (an advert, or a sealed frame that opens), the member sweeps for it:
+  - order 1, 6, 11, then 2–5, 7–10, 12–13, dwelling 1.1 s on each (adverts are 1 s);
+  - it stops at the first advert of its mesh, adopts that channel and persists it;
+  - this is the straggler recovery of §17.3, so `ChannelMove` and the BLE-link shortcut, once built, only make it faster.
+- **AP-anchored meshes.** When the router changes channel, the gateway follows it (`Followed`) and its adverts announce the new channel. Members that heard the announcement retune at once; the others find it by sweeping (worst case about 8 + 13 × 1.1 ≈ 23 s).
+
+### 18.3 Firmware
+
+- **Transport gate** (`netstack_transport.cpp`), polled each loop pass through `ns_mesh_camp(m)`, which returns the camp channel or 0:
+  - While camping, `autonomous()` is false: no background scans, no joins.
+  - An association that exists when camp turns on is dropped. The credentials are kept.
+  - The radio is tuned to the camp channel, and `g_chan` follows it so a cancelled sweep comes back there.
+- **The sweep** reuses the background-scan hop (`bgscan_tune`), but listens for our mesh's adverts instead of an SSID.
+- **Reporting and control:**
+  - `get_mesh` reports `camp` and the channel.
+  - The console has `MESH CAMP on|off`.
+  - `[wifi]` status says `mesh-only (camped on ch N)`.
+
+### 18.4 Tests
+
+- **meshsim** gains per-node radio channels: a frame reaches only stations on its channel.
+  - An invited member camps on the mesh channel.
+  - A reboot comes back camped.
+  - The gateway's AP moves 1 → 11: every member follows within 25 s, controls resume, and effects never stop.
+  - A member held on a wrong channel finds the mesh by sweeping.
+  - `set_camp` off and back on.
+- **HITL `mesh_camp`** (3 DUTs):
+  - The invited member never associates: no lease and no association lines, and a ping from the AP host fails.
+  - Relayed controls are 100 %, and an effect share applies.
+  - After a reboot it is back as a member with no association.
+  - In an AP-less mesh, the gateway is moved to another channel (`MESH CH`) and the member follows.
+
+## 19. Member firmware updates over the mesh
+
+**The constraint.** The C6 has no staging partition: the loader writes the app slot in place, and recovery is the loader (`docs/design/ota.md`, flash layout). A member therefore takes its update the way any lamp does, in the loader. The only difference is the transport: a one-hop 802.11 tunnel from a proxy member, instead of wss from the phone. The member's own render stops while its loader runs, as in every OTA. Every other lamp keeps rendering.
+
+### 19.1 Flow
+
+1. **App → gateway.** `mesh_ota_begin{node, manifest}` is a new gateway-only arm, never in `RELAYED`. It is the 108-byte signed manifest. The gateway refuses with BUSY if:
+   - another member update is running (one at a time per mesh);
+   - the target is not heard directly on Wi-Fi (v1; see §19.4);
+   - the target is the gateway itself (that is the normal OTA).
+2. **Gateway → member.** The gateway sends a sealed admin command, `OtaHandoff{manifest, proxy MAC, channel, session key K (16 random bytes), deadline}`. It goes over the mesh as ACKed Data, like any control.
+   - The member's app checks the offer, as `ota_check_offer` does today: shape, board, size and version order.
+   - It writes the handoff record to NVS: `handoff = MESH`, peer MAC, channel, K, mesh tag.
+   - It replies OK and restarts into the loader 400 ms later.
+3. **Loader in mesh-handoff mode.** The radio comes up unassociated on `channel`; there is no wss. The unchanged OTA wire dispatch runs over the tunnel: `on_begin` / `on_chunk` / `on_finish`, the same manifest signature, key epoch, security floor, resume record, SHA-256 read-back and `esp_image_verify`.
+4. **Streaming.** The phone sends `ota_chunk{node}` to the gateway. The gateway forwards each one through the tunnel and returns the loader's `ota_status`.
+   - The window is 1 end to end, so the gateway holds a single 4 KB chunk. That buffer is allocated only while a member update runs.
+5. **Finish.** The loader reports INSTALLED and boots the app.
+   - The member comes back camped and rejoins the mesh.
+   - Its health check counts "mesh joined" where a wss lamp counts TLS. It then marks the image valid, or rolls back as today.
+   - The gateway sees the member's STATUS with the new version and reports `mesh_ota_status{DONE, version}` to the phone.
+
+### 19.2 The tunnel
+
+- **Frames.** 802.11 unicast data frames between the proxy and the loader, with the splanc OUI/ethertype.
+  - Header: `{magic, session tag (4 B), seq u16, frag i/n, kind}`, payload ≤ 1,400 B.
+  - Tag: HMAC-SHA256 truncated to 8 B, keyed by K over the header and payload (the C6's SHA accelerator). A frame with a bad tag or an old seq is dropped, so nobody else can inject or replay into the session.
+  - The image's authenticity stays with the manifest's ECDSA signature, checked by the loader. K never leaves the mesh's sealed envelope.
+- **Reliability.** Each OTA message (a 4 KB chunk is 3 frames) is sent stop-and-wait. The MAC ACKs each frame; the tunnel acks with the loader's `ota_status`. Retries: every 250 ms, up to 8 times.
+- **The control link comes first.** The gateway keeps its own app session, and member traffic is unaffected:
+  - The tunnel uses none of the fan-out op slots: it has its own one-slot proxy state, so a member OTA can't cause BUSY for controls (the ctrldrop findings).
+  - Its frames go after the mesh outbox (control and time first), with at most one in flight.
+  - The gateway's loop never blocks on it.
+- **Failure handling:**
+  - If no tunnel frame arrives for 120 s before `on_begin`, the loader returns to the untouched app (the `OTA_HANDOFF_STAY` path).
+  - Mid-write, it stays in loader recovery and keeps listening on the channel; the gateway can resume from the persisted offset.
+  - Its beacon in recovery says so, and the app lists it as "needs update".
+
+### 19.3 Estimate
+
+The app image is about 2.16 MB: 540 chunks of 4 KB.
+
+| Hop | Cost |
+| --- | --- |
+| Phone → gateway (wss, window 1) | about the 35 s it takes today |
+| Tunnel | 3 frames × about 2 ms per chunk |
+| Loader | flash erase/write, as today |
+
+End to end: about 1–2 minutes. The HITL test measures it.
+
+### 19.4 Not in v1 (desk decision)
+
+- **Members two or more hops away.** A member that hears the target directly becomes the proxy. The gateway streams it 4 KB pages over the mesh as bulk (§9 budgets) and the proxy runs the tunnel.
+- **BLE-only members.** The loader has no BLE host; adding the #1156 host to the loader is its own project. Until then, a BLE-only member is updated by first bringing it into 802.11 range.
+
+### 19.5 Tests
+
+- **Crate `ota_tunnel`** (no_std; shared by the gateway proxy and the loader): sender and receiver state machines.
+  - Host tests with loss, duplication, reordering, replay, a bad tag and a wrong session.
+  - Resume from an offset.
+- **meshsim:**
+  - The handoff command reaches the member.
+  - The member goes dark (its "loader" is a tunnel receiver in the sim) and the tunnel completes.
+  - Meanwhile 60 Hz controls to the gateway and the other members: 0 drops, 0 BUSY.
+  - The member rejoins camped with the new version.
+- **HITL `mesh_member_ota`** (3 DUTs, test-key signed image):
+  - Member c is camped off the AP and updated through gateway a.
+  - The harness holds 60 Hz control on a's wss the whole time: 0 drops, 0 BUSY, RTT p99 logged.
+  - c comes back camped with the new version, and relayed controls to c are 100 %.
+  - Bad-signature and tunnel-cut cases: c ends on its old app, or in recovery with resume.
+
+### 19.6 PR plan (stacked on this stack)
+
+1. This design.
+2. **Camp:** crate (`MeshState.camp`, the camp/sweep state machine) and meshsim channels and scenarios.
+3. **Camp:** firmware (transport gate, `ns_mesh_camp`, console, `get_mesh`) and HITL `mesh_camp`.
+4. **`ota_tunnel`:** crate and host tests.
+5. **Loader mesh-handoff mode:** the tunnel receiver.
+6. **Gateway proxy, `OtaHandoff`, proto arms**, meshsim scenario, HITL `mesh_member_ota`.
+7. **App:** "Update" on a member in the mesh screen.
