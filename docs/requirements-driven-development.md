@@ -274,7 +274,7 @@ clean. Rig trouble is recorded as skipped, never failed, so infrastructure
 retries do not count as flakiness.
 Read the two reports together: the software report carries the
 simulation-level evidence and the HITL report the `hitl`-level evidence, so a
-PR that is UNDER-VERIFIED in one can be VERIFIED by the other. Under v0.3 a
+PR that is UNDER-VERIFIED in one can be VERIFIED by the other. A
 requirement's verification set spans both lanes, so in either lane's own report
 it can read INCOMPLETE ("out of lane"); the combined report is the full
 verdict. HITL harness targets nobody claims (fx_bench, led_capture,
