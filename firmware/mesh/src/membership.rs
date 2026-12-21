@@ -300,6 +300,9 @@ pub struct MeshState {
     /// The mesh owner's public key (§7.4, M7b: learned at join, trust on first use).
     pub owner_key: Option<PublicKey>,
     pub source: ProvisionSource,
+    /// Mesh-only ("camp", design §18): never associate with an AP; the radio sits on
+    /// `channel`. Set for an invited lamp; persisted (flags bit 4).
+    pub camp: bool,
 }
 
 /// Bytes of [`MeshState::encode`].
@@ -336,7 +339,8 @@ impl MeshState {
         let flags = (self.site_secret.is_some() as u8)
             | ((self.admin_key.is_some() as u8) << 1)
             | ((self.pairwise.is_some() as u8) << 2)
-            | ((self.owner_key.is_some() as u8) << 3);
+            | ((self.owner_key.is_some() as u8) << 3)
+            | ((self.camp as u8) << 4);
         let (pw_peer, pw_key) = self.pairwise.unwrap_or((0, [0; 16]));
         let mut w = msg::W::new(b);
         w.u8(STATE_VERSION).u32(self.mesh_id).u8(self.channel).u8(self.mode as u8).u32(self.generation).u8(self.epoch);
@@ -397,6 +401,7 @@ impl MeshState {
             allow,
             owner_key: (flags & 8 != 0).then_some(owner),
             source,
+            camp: flags & 16 != 0,
         })
     }
 }
@@ -635,6 +640,8 @@ impl Membership {
             allow: AllowList::default(),
             owner_key: None,
             source,
+            // An invited lamp never needs the router (§18): it camps on the mesh channel.
+            camp: source == ProvisionSource::Invited,
         });
         self.best = None;
         self.request = None;
@@ -648,6 +655,18 @@ impl Membership {
         };
         self.join_since_us = Some(now_us);
         Note::KeysChanged
+    }
+
+    /// Turn mesh-only mode on or off (design §18: the admin's `set_camp`, or new Wi-Fi
+    /// credentials on the lamp). Returns whether it changed (the caller persists).
+    pub fn set_camp(&mut self, on: bool) -> bool {
+        match self.state.as_mut() {
+            Some(s) if s.camp != on => {
+                s.camp = on;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Leave the mesh (the app's `mesh_admin.leave`, or the admin's `Eject`, mesh M7): forget
@@ -867,6 +886,7 @@ impl Membership {
             allow: AllowList::default(),
             owner_key: None,
             source: ProvisionSource::Discovered,
+            camp: false,
         });
         self.best = Some(HeardAdvert { from: h.src, advert: a });
         self.request = None;
@@ -1242,6 +1262,8 @@ mod tests {
         let mut s = d.m.state.unwrap();
         s.allow.add([7; 8]);
         s.pairwise = Some((9, [3; 16]));
+        assert!(!s.camp, "an app-provisioned lamp does not camp");
+        s.camp = true;
         let b = s.encode();
         assert_eq!(MeshState::decode(&b), Some(s));
         let mut bad = b;
