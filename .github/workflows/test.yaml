@@ -381,6 +381,16 @@ jobs:
           bazel test //... --disk_cache="$HOME/.cache/bazel-disk" \
             --test_output=errors || true
 
+      # The targets this (software) lane runs: a verification-set member in a
+      # HITL target reads "out of lane" in this report instead of missing.
+      - name: List the software lane's targets
+        run: |
+          bazel query 'tests(//...)' > "$RUNNER_TEMP/targets.txt"
+          bazel query 'tests(//...) except attr(tags, "\bmanual\b", tests(//...))' \
+            > "$RUNNER_TEMP/lane.txt"
+
+      # Exits 3 (after writing the reports) if any test case is quarantined: one
+      # case naming two requirements, or selected by two claims (FUG-89).
       - name: Aggregate JUnit XML into the traceability report
         run: |
           bazel run @rules_requirements//python:rr \
@@ -388,6 +398,7 @@ jobs:
             --model "$GITHUB_WORKSPACE/requirements" \
             --evidence "$(readlink -f bazel-testlogs)" \
             --current-build dut_git_sha="$GITHUB_SHA" \
+            --lane software --lane-targets "$RUNNER_TEMP/lane.txt" \
             --scan --root "$GITHUB_WORKSPACE" \
             --queue-out "$GITHUB_WORKSPACE/traceability-queue.json" \
             --json "$GITHUB_WORKSPACE/traceability-report.json" \
@@ -396,6 +407,7 @@ jobs:
           cat "$GITHUB_WORKSPACE/traceability-report.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload traceability report
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: traceability-report
@@ -410,17 +422,30 @@ jobs:
       # the published combined report (software + the HITL run's hardware
       # evidence) from it.
       - name: Collect JUnit evidence
+        if: always()
         run: |
           cd "$(readlink -f bazel-testlogs)"
           find . -name test.xml -exec install -D -m 0644 {} "$GITHUB_WORKSPACE/traceability-evidence/{}" \;
 
       - name: Upload JUnit evidence
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: traceability-evidence
           path: traceability-evidence
           retention-days: 14
           if-no-files-found: error
+
+      # One test case, one requirement (FUG-89): every claim names a real target,
+      # the verification sets match the lock (requirements/verification.rrlock),
+      # and the published JSON re-proves that no case has two owners.
+      - name: Attribution checks (one test case, one requirement)
+        run: |
+          rr() { bazel run @rules_requirements//python:rr --disk_cache="$HOME/.cache/bazel-disk" -- "$@"; }
+          rr validate "$GITHUB_WORKSPACE/requirements" --known-targets "$RUNNER_TEMP/targets.txt"
+          rr sets check --model "$GITHUB_WORKSPACE/requirements" \
+            --evidence "$(readlink -f bazel-testlogs)"
+          rr check-report "$GITHUB_WORKSPACE/traceability-report.json"
 
   # ---------------------------------------------------------------------------
   # Deploy the PWA to GitHub Pages (FUG-26).
