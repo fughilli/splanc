@@ -2244,7 +2244,7 @@ mod tests {
 
     #[test]
     fn encodes_a_result_a_microproto_decoder_reads() {
-        let mut r = OpResult::<4> { op_id: 9, conn: 0, arm: 31, started_us: 0, deadline_us: 0, n: 2, nodes: [0x11, 0x22, 0, 0], status: [Status::Ok, Status::Refused, Status::Missing, Status::Missing], code: [0, 27, 0, 0], latency_ms: [12, 300, 0, 0], complete: true };
+        let mut r = OpResult::<4> { op_id: 9, conn: 0, arm: 31, started_us: 0, deadline_us: 0, n: 2, nodes: [0x11, 0x22, 0, 0], status: [Status::Ok, Status::Refused, Status::Missing, Status::Missing], code: [0, 27, 0, 0], latency_ms: [12, 300, 0, 0], complete: true, group: false };
         r.complete = true;
         let mut out = [0u8; 128];
         let n = encode_result(&mut out, 9, err::OK, Some(&r), Some(1234), 0);
