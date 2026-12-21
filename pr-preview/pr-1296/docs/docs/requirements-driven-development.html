@@ -207,6 +207,7 @@
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="quickstart.html">Quickstart</a></li>
 <li class="toctree-l1"><a class="reference internal" href="manifesto.html">The manifesto</a></li>
+<li class="toctree-l1"><a class="reference internal" href="CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="whats-new.html">What's new</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../architecture.html">Architecture</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -276,6 +277,7 @@
 <li class="toctree-l2"><a class="reference internal" href="design/ios-support.html">iOS support</a></li>
 <li class="toctree-l2"><a class="reference internal" href="design/on-device-models.html">On-device models</a></li>
 <li class="toctree-l2"><a class="reference internal" href="design/effects-demo.html">Effects demo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="design/fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="decisions.html">Decision log</a></li>
@@ -419,21 +421,23 @@ Each package’s <code class="docutils literal notranslate"><span class="pre">te
 <code class="docutils literal notranslate"><span class="pre">$XML_OUTPUT_FILE</span></code> with one <code class="docutils literal notranslate"><span class="pre">&lt;property</span> <span class="pre">name=&quot;requirement&quot;&gt;</span></code> per id; add
 <code class="docutils literal notranslate"><span class="pre">&#64;rules_requirements//python</span></code> to the <code class="docutils literal notranslate"><span class="pre">py_test</span></code>’s <code class="docutils literal notranslate"><span class="pre">deps</span></code>.</p>
 <p>The on-hardware harness (<a class="reference internal" href="#../pi/hitl/harness/hitl_e2e.py"><span class="xref myst"><code class="docutils literal notranslate"><span class="pre">pi/hitl/harness/hitl_e2e.py</span></code></span></a>)
-records each phase with <code class="docutils literal notranslate"><span class="pre">rules_requirements.hooks.junit_writer.JUnitWriter</span></code>
-(level <code class="docutils literal notranslate"><span class="pre">hitl</span></code>; the phases and the PRs each verifies are in
-<a class="reference internal" href="#../pi/hitl/harness/e2e_phases.py"><span class="xref myst"><code class="docutils literal notranslate"><span class="pre">e2e_phases.py</span></code></span></a>), stamping the firmware
-bundle (name and content hash) / DUT git SHA / board so stale evidence is
-detectable. A PR reads VERIFIED from a HITL run only if every phase of that run
-that verifies it passed. A device failure (a phase’s check, no device URL after
-provisioning, the DUT unreachable from the rig) fails the PRs of the failing
-phase, or, when the run stops between phases, of every planned phase that never
-ran (<code class="docutils literal notranslate"><span class="pre">incomplete_run</span></code>); a timeout, or ssh dropping during a phase’s command on
-the rig, counts too, since it cannot be told apart from a hung or failing DUT.
-Rig or setup trouble fails no PR: anything during setup (reserving the rig,
-WiFi credentials, checking the invocation and the bundle) and, afterwards,
-reservation and tunnel errors, scp’s exit 255, the reachability probe failing
-to reach the rig, or an interrupt. It is recorded untagged, so it shows up as
-an untraced failure.</p>
+runs as a <code class="docutils literal notranslate"><span class="pre">CheckPlan</span></code> (from <code class="docutils literal notranslate"><span class="pre">rules_requirements</span></code>): ordered <em>steps</em> (flash, provision, the
+WebSocket session), which verify nothing by themselves, and <em>checks</em>, each one
+JUnit case <code class="docutils literal notranslate"><span class="pre">hitl_e2e.&lt;step&gt;::&lt;check&gt;</span></code> that verifies exactly one PR (level
+<code class="docutils literal notranslate"><span class="pre">hitl</span></code>; the steps, checks and their PRs are in
+<a class="reference internal" href="#../pi/hitl/harness/e2e_phases.py"><span class="xref myst"><code class="docutils literal notranslate"><span class="pre">e2e_phases.py</span></code></span></a>). Each case is stamped with
+the firmware bundle (name and content hash) / DUT git SHA / board so stale
+evidence is detectable. A device failure (a check failing, no device URL after
+provisioning, the DUT unreachable from the rig) fails the check that raised and
+every planned check that never ran (“not reached”), each against its own PR; a
+timeout, or ssh dropping during a step’s command on the rig, counts too, since
+it cannot be told apart from a hung or failing DUT. Rig or setup trouble fails
+no PR: anything during setup (reserving the rig, WiFi credentials, checking the
+invocation and the bundle) and, afterwards, reservation and tunnel errors,
+scp’s exit 255, the reachability probe failing to reach the rig, or an
+interrupt. It is recorded as one untagged <code class="docutils literal notranslate"><span class="pre">hitl_e2e::rig</span></code> case (an untraced
+failure), and the checks that never ran are skipped, so their PRs read neither
+VERIFIED nor FAILED from that run.</p>
 <p><code class="docutils literal notranslate"><span class="pre">bazel</span> <span class="pre">run</span> <span class="pre">//requirements:check_annotations</span></code> scans the tree and fails on any
 annotation naming an id that does not exist.</p>
 </section>
