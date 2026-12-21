@@ -276,6 +276,7 @@
 <li class="toctree-l2"><a class="reference internal" href="ios-support.html">iOS support</a></li>
 <li class="toctree-l2"><a class="reference internal" href="on-device-models.html">On-device models</a></li>
 <li class="toctree-l2"><a class="reference internal" href="effects-demo.html">Effects demo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
@@ -1002,6 +1003,46 @@ record ends a page, and the next page skips it.</p>
 each. <code class="docutils literal notranslate"><span class="pre">INCIDENT</span> <span class="pre">TEST</span></code> takes a test record. <code class="docutils literal notranslate"><span class="pre">INCIDENT</span> <span class="pre">PANIC</span></code> aborts, which checks the
 panic hook on the bench.</p>
 </section>
+<section id="placement-inside-what-the-ota-loader-keeps">
+<h3>Placement: inside what the OTA loader keeps<a class="headerlink" href="#placement-inside-what-the-ota-loader-keeps" title="Link to this heading">¶</a></h3>
+<p>The OTA loader keeps only the first 2048 B of the app’s RTC no-init block out of its heap
+(<code class="docutils literal notranslate"><span class="pre">boot_mark.h</span></code> <code class="docutils literal notranslate"><span class="pre">kKeepBytes</span></code>). Anything past that is overwritten on every loader boot: an
+update, a crash-loop recovery, a rollback. The records that must survive one are therefore
+pinned at the start of <code class="docutils literal notranslate"><span class="pre">.rtc_noinit</span></code>, in this order, by an <code class="docutils literal notranslate"><span class="pre">.rtc_noinit.lm_kept.N</span></code> section
+and the <code class="docutils literal notranslate"><span class="pre">rtc-first:</span></code> rule in <code class="docutils literal notranslate"><span class="pre">firmware/player_app/ld/esp32c6_iram_to_flash.txt</span></code>:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Offset (C6 player)</p></th>
+<th class="head"><p>Object</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>0</p></td>
+<td><p>boot mark (24 B)</p></td>
+</tr>
+<tr class="row-odd"><td><p>24</p></td>
+<td><p>incident ring (976 B)</p></td>
+</tr>
+<tr class="row-even"><td><p>1000</p></td>
+<td><p>crash counter (8 B)</p></td>
+</tr>
+<tr class="row-odd"><td><p>1008</p></td>
+<td><p>clock carry (28 B)</p></td>
+</tr>
+<tr class="row-even"><td><p>1036</p></td>
+<td><p>close store (176 B)</p></td>
+</tr>
+<tr class="row-odd"><td><p>1216 .. 4312</p></td>
+<td><p>retained device log (3096 B): not kept across a loader stay</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The retained device log is too big for the kept prefix, so it comes back cold after a
+loader stay (its CRC rejects it). <code class="docutils literal notranslate"><span class="pre">//firmware/player_app:rtc_keep_test</span></code> reads the player
+and loader ELFs and fails if any other RTC no-init object ends past the prefix.</p>
+</section>
 <section id="id1">
 <h3>Cost<a class="headerlink" href="#id1" title="Link to this heading">¶</a></h3>
 <p>Measured on the <code class="docutils literal notranslate"><span class="pre">-c</span> <span class="pre">opt</span></code> ELFs, on top of L1:</p>
@@ -1093,6 +1134,7 @@ own, so its records carry the heap, the loop, the task and the clock.</p>
 <li><a class="reference internal" href="#triggers">Triggers</a></li>
 <li><a class="reference internal" href="#record-layout-v1-80-b-little-endian">Record layout v1 (80 B, little-endian)</a></li>
 <li><a class="reference internal" href="#reading-it">Reading it</a></li>
+<li><a class="reference internal" href="#placement-inside-what-the-ota-loader-keeps">Placement: inside what the OTA loader keeps</a></li>
 <li><a class="reference internal" href="#id1">Cost</a></li>
 </ul>
 </li>
