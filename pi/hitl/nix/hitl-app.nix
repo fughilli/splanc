@@ -280,7 +280,7 @@ let
     # take the AP-exclusive flock (/run/hitl-ap-lock, #228) and BLE provisioning the
     # per-rig adapter lock (/run/hitl-provision), whatever the cap. So on the Pi 5 rigs
     # the host ceiling is the sum of the class caps (rig-1: 4 C6 + 2 Pi = 6; rig-2: 5;
-    # rig-4/rig-5: 4)
+    # rig-4: 4 C6 + 2 P4 = 6; rig-5: 4)
     # and the per-class caps do the shaping. If #170's symptoms ("ws never came up",
     # USB resets) come back at 4 concurrent C6s, drop esp32c6 to 3. Every other host
     # (the Pi 3 rig-3 with its single USB bus, one-off boxes) keeps the original host-wide 2 and no class caps.
@@ -289,7 +289,11 @@ let
       default =
         if config.networking.hostName == "hitl-rig-1" then 6
         else if config.networking.hostName == "hitl-rig-2" then 5
-        else if lib.elem config.networking.hostName [ "hitl-rig-4" "hitl-rig-5" ] then 4
+        # rig-4: its 4 C6s plus the 2 seeded P4 + C6 boards (esp32p4-c6, on their own
+        # CH343 ports). At 4, a busy C6 queue held every slot and a P4 reservation
+        # waited behind it with both P4 boards free.
+        else if config.networking.hostName == "hitl-rig-4" then 6
+        else if config.networking.hostName == "hitl-rig-5" then 4
         else 2;
       description = "Host-wide cap on concurrently-active reservations (0 = unlimited).";
     };
@@ -318,6 +322,9 @@ let
           # the two separate USB2 ports (buses 5-8). So no bus carries more than
           # rig-1's 4-behind-one-hub, and each rig has one C6 per AP-lock contender.
           esp32c6 = 4;
+        } // lib.optionalAttrs (config.networking.hostName == "hitl-rig-4") {
+          # The two P4 + C6 boards (seeded units, pi/hitl/reserve/README.md).
+          "esp32p4-c6" = 2;
         } else { };
       example = { esp32c6 = 2; "led-mapper-pi" = 2; };
       description = ''
