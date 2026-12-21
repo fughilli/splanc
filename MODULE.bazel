@@ -592,6 +592,11 @@ archive_override(
         # deviation from the esp-idf fix above), and give Espressif's connection-reset RX
         # buffer the record header only instead of a full 16.7 KB. Upstream next.
         "//patches:embedded-mbedtls-rx16k.patch",
+        # esp32c5 (desk: 5 GHz mesh backhaul, phase 1): the esp32c5 platform + board
+        # constraint, its cc toolchain (rv32imac, as the C6), firmware_binary board,
+        # 0x2000 bootloader .bin, and @esp32c5_sdk: the C5 prebuilt IDF v5.5.4 SDK from
+        # the same libs zip, IDF-only (no Arduino core). Upstream next.
+        "//patches:embedded-esp32c5.patch",
     ],
     strip_prefix = "embedded-ef9ba302d1c2def669eed62e42664945e7514cf2",
     urls = ["https://github.com/fughilli/embedded/archive/ef9ba302d1c2def669eed62e42664945e7514cf2.tar.gz"],
