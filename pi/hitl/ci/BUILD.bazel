@@ -34,9 +34,17 @@ py_library(
 )
 
 py_library(
+    name = "infra_incidents",
+    srcs = ["infra_incidents.py"],
+    data = ["infra_incidents.toml"],
+    imports = ["."],
+)
+
+py_library(
     name = "verdict_core",
     srcs = ["verdict_core.py"],
     imports = ["."],
+    deps = [":infra_incidents"],
 )
 
 py_binary(
@@ -87,6 +95,7 @@ py_binary(
 )
 
 exports_files([
+    "infra_incidents.toml",
     "overrides.toml",
     "quarantine.toml",
 ])
