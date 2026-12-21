@@ -40,6 +40,24 @@ std::deque<void *> g_finished;
 int g_send_queue_size = 0;  // the C6's sdio_slave_config_t.send_queue_size
 bool g_c6_started = false;
 
+// The counters behind the bus, as the hardware keeps them. The slave's are cumulative from
+// its sdio_slave_start (bytes it queued; receive buffers it loaded); the host's ESSL ones
+// (bytes read; buffers sent) start at 0 with each essl_sdio_init_dev, and the host works
+// out what is pending from the difference. A host that reopens against a slave that kept
+// running believes the bytes an earlier handle already read are still pending (it reads
+// zeros for them: rx noise) and that the buffers it already filled are free again (what it
+// sends into them is lost). The slave's restart (a C6 reset) puts both back at 0.
+uint32_t g_slave_gen = 1;     // bumped by each C6 restart: the card must be opened again
+uint32_t g_handle_gen = 0;    // the slave generation the host's handle was opened against
+uint64_t g_slave_cum = 0;     // bytes the slave queued since its start
+uint64_t g_host_got = 0;      // bytes the host's handle has read
+uint64_t g_slave_tokens = 0;  // receive buffers the slave loaded since its start
+uint64_t g_host_sent = 0;     // buffers the host's handle has sent into
+uint32_t g_lost_to_c6 = 0;    // P4 -> C6 packets sent into buffers that weren't there
+int64_t g_c6_off_until = 0;   // a restarting C6: off the bus, its loop not running
+int64_t g_c6_stall_until = 0;  // a C6 whose loop is blocked: the bus still answers
+int g_c6_resets = 0;          // c6_reset_normal calls (the P4 resetting its C6)
+
 // P4 -> C6: whole packets (essl_send_packet), handed to the C6 in receive-buffer-sized
 // pieces (sdio_slave_recv_packet: ESP_ERR_NOT_FINISHED until a packet's last piece). The
 // C6's loaded receive buffers bound what can be queued.
@@ -88,7 +106,11 @@ bool g_cut_next_rom_write = false;
 std::map<std::string, uint32_t> g_nvs;
 
 void run_c6_once() {
-  if (g_in_c6 || g_c6_torn) return;
+  if (!g_c6_started && g_c6_off_until != 0 && g_now >= g_c6_off_until) {
+    g_c6_off_until = 0;
+    g_c6_started = true;  // its SDIO slave up again, counters from 0
+  }
+  if (g_in_c6 || g_c6_torn || g_c6_off_until != 0 || g_now < g_c6_stall_until) return;
   g_in_c6 = true;
   frontend_link_poll();
   g_in_c6 = false;
@@ -157,6 +179,7 @@ esp_err_t sdio_slave_start(void) {
 sdio_slave_buf_handle_t sdio_slave_recv_register_buf(uint8_t *start) {
   g_rx_bufs.push_back(start);
   g_rx_bufs_total++;
+  g_slave_tokens++;
   return start;
 }
 
@@ -174,6 +197,7 @@ esp_err_t sdio_slave_recv_packet(sdio_slave_buf_handle_t *h, TickType_t wait) {
   uint8_t *buf = g_rx_bufs[g_rx_next];
   g_rx_next = (g_rx_next + 1) % g_rx_bufs.size();
   memcpy(buf, p.data() + g_to_c6_read, n);
+  g_slave_tokens++;  // the buffer is reloaded (sdio_slave_recv_load_buf) once read
   g_rx_piece_len = n;
   g_to_c6_read += n;
   *h = buf;
@@ -191,6 +215,7 @@ uint8_t *sdio_slave_recv_get_buf(sdio_slave_buf_handle_t h, size_t *len) {
 esp_err_t sdio_slave_send_queue(uint8_t *addr, size_t len, void *arg, TickType_t) {
   if (!g_c6_started || c6_slots_queued() >= g_send_queue_size) return ESP_ERR_TIMEOUT;
   g_to_p4.push_back(ToP4{std::vector<uint8_t>(addr, addr + len), 0, arg, true});
+  g_slave_cum += len;
   return ESP_OK;
 }
 
@@ -221,17 +246,27 @@ struct essl_dev_t {
 static essl_dev_t g_essl_dev;
 esp_err_t essl_sdio_init_dev(essl_handle_t *out, const essl_sdio_config_t *) {
   *out = &g_essl_dev;
+  g_handle_gen = g_slave_gen;
+  g_host_got = 0;
+  g_host_sent = 0;
   return ESP_OK;
 }
 esp_err_t essl_sdio_deinit_dev(essl_handle_t) { return ESP_OK; }
 esp_err_t essl_init(essl_handle_t, uint32_t) { return g_c6_started ? ESP_OK : ESP_ERR_TIMEOUT; }
 
+// A handle opened before the slave restarted talks to a card that must be opened again.
+static bool bus_ok() { return g_c6_started && g_handle_gen == g_slave_gen; }
+
 esp_err_t essl_get_rx_data_size(essl_handle_t, uint32_t *out, uint32_t) {
-  *out = (uint32_t)to_p4_unread();
+  if (!bus_ok()) return ESP_ERR_TIMEOUT;
+  *out = (uint32_t)(g_slave_cum - g_host_got);
   return ESP_OK;
 }
 
 esp_err_t essl_get_packet(essl_handle_t, void *out, size_t size, size_t *got, uint32_t) {
+  if (!bus_ok()) return ESP_ERR_TIMEOUT;
+  const uint64_t pending = g_slave_cum - g_host_got;  // what the host believes is there
+  if (size > pending) size = (size_t)pending;
   uint8_t *o = static_cast<uint8_t *>(out);
   size_t n = 0;
   while (n < size && !g_to_p4.empty()) {
@@ -245,16 +280,47 @@ esp_err_t essl_get_packet(essl_handle_t, void *out, size_t size, size_t *got, ui
       g_to_p4.pop_front();
     }
   }
+  // Bytes an earlier handle already read: nothing behind them.
+  if (n < size) {
+    memset(o + n, 0, size - n);
+    n = size;
+  }
+  g_host_got += n;
   *got = n;
   if (n == 0) return ESP_ERR_TIMEOUT;
-  return g_to_p4.empty() ? ESP_OK : ESP_ERR_NOT_FINISHED;
+  return g_slave_cum == g_host_got ? ESP_OK : ESP_ERR_NOT_FINISHED;
 }
 
 esp_err_t essl_send_packet(essl_handle_t, const void *start, size_t len, uint32_t) {
-  if (to_c6_bufs_queued() + bufs_for(len) > g_rx_bufs_total) return ESP_ERR_TIMEOUT;
+  if (!bus_ok()) return ESP_ERR_TIMEOUT;
+  const int need = bufs_for(len);
+  if (to_c6_bufs_queued() + need > g_rx_bufs_total) {
+    // The host waits for buffers only when its counters say none are free.
+    if (g_slave_tokens - g_host_sent < (uint64_t)need) return ESP_ERR_TIMEOUT;
+    g_host_sent += need;
+    g_lost_to_c6++;
+    return ESP_OK;
+  }
+  g_host_sent += need;
   const uint8_t *s = static_cast<const uint8_t *>(start);
   g_to_c6.emplace_back(s, s + len);
   return ESP_OK;
+}
+
+// The C6 restarts: off the bus for `off_ms`, what was on it gone (its send slots come back
+// to the front end, which in the simulation keeps its state), its counters back at 0.
+static void restart_c6(int off_ms) {
+  for (const ToP4 &p : g_to_p4) {
+    if (p.slot) g_finished.push_back(p.arg);
+  }
+  g_to_p4.clear();
+  g_to_c6.clear();
+  g_to_c6_read = 0;
+  g_slave_gen++;
+  g_slave_cum = 0;
+  g_slave_tokens = (uint64_t)g_rx_bufs_total;
+  g_c6_started = false;
+  g_c6_off_until = g_now + off_ms * 1000LL;
 }
 
 // -- c6_flasher.h / the bundle: the simulated C6 runs the image the P4 carries, unless a
@@ -284,7 +350,11 @@ int c6_flash_huge_app(const C6Pins &pins, const C6Bundle &, int (*)(const char *
   g_c6_torn = false;
   return 0;
 }
-void c6_reset_normal(const C6Pins &) { g_in_flasher = false; }
+void c6_reset_normal(const C6Pins &) {
+  g_in_flasher = false;
+  g_c6_resets++;
+  restart_c6(300);
+}
 bool c6_card_answers(const C6Pins &) { return true; }
 // c6dfu_client.h: the flasher answers after the strap on our layout with a strap hook.
 void c6dfu_strap_reset(const C6Pins &) {
@@ -449,7 +519,13 @@ void inject_to_p4(const lk_header &h, const uint8_t *payload) {
   lk_header_pack(&h, payload, f.data());
   if (h.len) memcpy(f.data() + LK_HEADER, payload, h.len);
   g_to_p4.push_back(ToP4{f, 0, nullptr, false});
+  g_slave_cum += f.size();
 }
+
+void c6_stall_ms(int ms) { g_c6_stall_until = g_now + ms * 1000LL; }
+void c6_restart_ms(int ms) { restart_c6(ms); }
+int c6_resets() { return g_c6_resets; }
+uint32_t lost_to_c6() { return g_lost_to_c6; }
 
 int c6_slots_busy() { return c6_slots_queued(); }
 

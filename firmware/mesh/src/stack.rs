@@ -38,6 +38,7 @@ use crate::membership::{Credentials, Groups, MeshState, Membership, Mode, Note, 
 use crate::meshtime::{MeshTime, ShowEpoch, TimeBeacon, BEACON_MAX};
 #[cfg(feature = "open_mode")]
 use crate::msg::GuestHello;
+use crate::discovery::{mesh_tag, Beacon, Disco, Hello, Kind, Role as LampRole, T_HELLO};
 use crate::msg::{Advert, Capacity, Class, Command as MemberCommand, PendingJoin, T_ADVERT, T_PENDING_JOIN, T_PROBE};
 use crate::node::{MtuTooSmall, Node, NodeConfig, Rx};
 use crate::ports::{ControlHeader, Inbound, Port, Role, RouteCtx, RouteReject, Router, Targets, SESSION_ENVELOPE};
@@ -412,6 +413,8 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     pub devlog_member: MemberLimit,
     /// Member: requests refused by the read-only list.
     pub devlog_refused: u32,
+    /// Discovery (docs/design/mesh-discovery-invite.md §5): presence hellos and what was heard.
+    pub disco: Disco,
 }
 
 impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> MeshStack<B, P, K, E, R> {
@@ -544,6 +547,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(devlog, devlog::Gate::new());
         w!(devlog_member, MemberLimit::new());
         w!(devlog_refused, 0);
+        w!(disco, Disco::new());
         Ok(())
     }
 
@@ -656,6 +660,46 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
 
     fn may_transmit(&self) -> bool {
         self.node.guard.domain() == Domain::Member && matches!(self.membership.phase(), Phase::Member | Phase::Joining)
+    }
+
+    /// This device's presence hello (design §5.2), now. Whether it went out.
+    pub fn send_hello(&mut self, now_us: i64) -> bool {
+        let fresh = self.rng.u32();
+        let h = Hello {
+            node: self.me(),
+            mac: self.membership.mac,
+            kind: self.disco.kind,
+            firmware: self.membership.firmware,
+            key_hash: self.key_hash(),
+            nonce: self.disco.nonces.current(now_us, &mut || fresh),
+            channel: self.disco.channel,
+            flags: self.disco.flags,
+            ble_suffix: self.disco.ble_suffix,
+        };
+        let mut b = [0u8; Hello::LEN];
+        let ok = h.encode(&mut b).is_some() && self.node.send_plain(&b, &mut self.plain_sealed);
+        if ok {
+            self.disco.stats.hellos_sent += 1;
+        }
+        ok
+    }
+
+    /// A presence beacon a BLE scan heard (design §5.1), from the firmware.
+    pub fn hear_beacon(&mut self, now_us: i64, addr: [u8; 6], rssi: i8, b: &Beacon) {
+        let _ = addr;
+        self.disco.on_beacon(now_us, rssi, b);
+    }
+
+    /// This device's presence beacon now (design §5.1): its role, the mesh tag, its node id.
+    pub fn beacon(&self, gateway: bool, invitable: bool, busy: bool, linkable: bool) -> Beacon {
+        let mesh = self.membership.state.map(|s| s.mesh_id);
+        let role = match mesh {
+            None => LampRole::None,
+            Some(_) if gateway => LampRole::Gateway,
+            Some(_) if self.disco.kind == Kind::Pi => LampRole::Host,
+            Some(_) => LampRole::Member,
+        };
+        Beacon { role, invitable, busy, linkable, kind: self.disco.kind, mesh_tag: mesh.map(mesh_tag).unwrap_or(0), node: self.me() }
     }
 
     fn send_plain_buf(&mut self, n: usize) {
@@ -783,7 +827,15 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                         self.membership.note_rx(false);
                     }
                 }
-                Rx::Plain { header, body, .. } => {
+                Rx::Plain { meta, header, body } => {
+                    if body.first() == Some(&T_HELLO) {
+                        // Presence (design §5.2): never answered, never membership's.
+                        match Hello::decode(body) {
+                            Some(h) => self.disco.on_hello(now_us, meta.rssi_dbm, &h),
+                            None => self.disco.stats.bad += 1,
+                        }
+                        continue;
+                    }
                     let mut buf = [0u8; PLAIN_MAX];
                     let n = body.len().min(PLAIN_MAX);
                     buf[..n].copy_from_slice(&body[..n]);
@@ -820,6 +872,16 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                     let body = self.plain_tx;
                     self.node.net.send(BROADCAST, port as u8, &body[..len], false);
                 }
+            }
+        }
+        // 2b. Presence hellos while in no mesh (discovery, design §5.2).
+        if self.membership.state.is_some() || !self.disco.hello {
+            self.disco.disarm(); // the first hello comes at once after a leave
+        } else if self.disco.hello_ready(now_us) {
+            let jitter = (self.rng.u32() % 2_000_001) as i64 - 1_000_000;
+            if self.disco.hello_due(now_us, jitter) && !self.send_hello(now_us) {
+                // Not sent (no counter reserved yet, a full queue): try again shortly.
+                self.disco.retry(now_us + 500_000);
             }
         }
         // 3. Adverts while a member, with this node's capacity.

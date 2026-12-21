@@ -26,6 +26,9 @@
 //!   states and the show epoch; [`interp`]: members interpolate live updates on their own
 //!   render clock.
 //! - [`topo`]: each member's room pose and radio neighbours, gossiped for the app's mesh map.
+//! - [`discovery`] (docs/design/mesh-discovery-invite.md): the BLE presence beacon and the
+//!   Wi-Fi presence hello every lamp sends, who scans and who never does (the control-link
+//!   rule), the scan schedule and the rotating nonces invites must name.
 //! - [`stack`]: one device's mesh, all of the above around a [`Node`], with capacity classes
 //!   and the custodian store hook.
 //!
@@ -39,6 +42,7 @@ pub mod blob;
 pub mod codec;
 pub mod crypto;
 pub mod devlog;
+pub mod discovery;
 pub mod envelope;
 pub mod gateway;
 pub mod groups;

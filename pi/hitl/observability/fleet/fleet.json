@@ -29,9 +29,9 @@
     {
       "host": "hitl-rig-4",
       "board": "Radxa ROCK Pi 4A+",
-      "role": "Pi rig (4 auto-discovered ESP32-C6 DUTs)",
+      "role": "Pi rig (auto-discovered ESP32-C6 DUTs + 3 ESP32-C5 dev boards)",
       "catalogs": ["catalog.json"],
-      "discovery_chips": ["esp32c6"]
+      "discovery_chips": ["esp32c6", "esp32c5"]
     },
     {
       "host": "hitl-rig-5",

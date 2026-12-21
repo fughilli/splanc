@@ -125,6 +125,15 @@ void ns_mesh_leave(void *m) __attribute__((weak));
 uint32_t ns_mesh_dev_forge(void *m, uint32_t kind, const uint8_t *data, uint32_t len, int64_t now_us)
     __attribute__((weak));
 // main.cpp: the persisted membership (/lfs/mesh.bin); store(nullptr, 0) erases it.
+// Discovery (docs/design/mesh-discovery-invite.md §5; mesh_disc.rs, improv_ble_netstack.cpp).
+uint32_t ns_mesh_discovery(void *m, int64_t now_us, uint8_t *beacon) __attribute__((weak));
+void ns_mesh_ble_beacon(void *m, const uint8_t *rec, int64_t now_us) __attribute__((weak));
+void lm_ble_mesh_beacon(const uint8_t *b) __attribute__((weak));
+void lm_ble_mesh_scan(uint32_t permille) __attribute__((weak));
+uint32_t lm_ble_mesh_take_beacon(uint8_t *out) __attribute__((weak));
+void lm_ble_mesh_addr(uint8_t *out) __attribute__((weak));
+// This lamp's kind for its beacon (0 C6 player; the P4's front end says 1).
+uint32_t lm_mesh_kind() __attribute__((weak));
 uint32_t lm_mesh_state_load(uint8_t *buf, uint32_t cap) __attribute__((weak));
 uint32_t lm_mesh_state_store(const uint8_t *buf, uint32_t len) __attribute__((weak));
 // main.cpp: drop the calling task (loopTask) strictly below the render task for a span of
@@ -224,6 +233,8 @@ namespace lm_mesh {
 constexpr int64_t kListenPassUs = 250 * 1000;
 volatile bool g_listen_only = false;
 int64_t g_listen_next_us = 0;
+// The scan duty last given to the BLE controller (discovery_pass); unknown after off().
+uint32_t g_disc_scan = 0xFFFFFFFF;
 
 // Mesh work (the tick, session crypto, joins, the app's mesh arms: grant and rotation-order
 // verifies) runs below the render task, whatever loopTask's priority is (PR-40).
@@ -394,6 +405,12 @@ bool on() {
   ns_mesh_aux(g_mesh)[0] = reinterpret_cast<uintptr_t>(lock);
   memset(tick_stack(), 0xA5, kTickStack);  // painted: MESH INFO reports its high water
   ns_mesh_set(g_mesh, 5, probe_tsf(true));
+  if (lm_ble_mesh_addr) {  // discovery: hellos name the BLE address's low 16 bits
+    uint8_t a[6] = {0};
+    lm_ble_mesh_addr(a);
+    ns_mesh_set(g_mesh, 15, (uint32_t)a[0] | (uint32_t)a[1] << 8);
+  }
+  ns_mesh_set(g_mesh, 16, lm_mesh_kind ? lm_mesh_kind() : 0);
   // The persisted membership (M7): this fixture rejoins its mesh.
   if (lm_mesh_state_load && ns_mesh_restore && ns_mesh_state_len) {
     uint32_t cap = ns_mesh_state_len();
@@ -424,6 +441,10 @@ bool on() {
 void off() {
   g_listen_only = false;
   g_listen_next_us = 0;
+  // Discovery stops with the mesh: no beacon in the advert, no scanning.
+  if (lm_ble_mesh_beacon) lm_ble_mesh_beacon(nullptr);
+  if (lm_ble_mesh_scan) lm_ble_mesh_scan(0);
+  g_disc_scan = 0xFFFFFFFF;
   if (!g_mesh) {
     Console().printf("[mesh] ok off (already)\n");
     return;
@@ -524,10 +545,32 @@ __attribute__((noinline, cold)) void serve_devlog(uint8_t *x, uint32_t xcap) {
   ns_mesh_devlog_answer(g_mesh, x + kReq, n > 0 ? (uint32_t)n : 0);
 }
 
+// Discovery (docs/design/mesh-discovery-invite.md §5), once per pass: the beacons the BLE
+// scan heard go to the stack; the stack's duties set the advert's beacon and the scan duty
+// (the controller duty-cycles it). Never on a gateway's or a controlled lamp's radio time:
+// mesh_disc.rs `duties` returns no scan for them (§8).
+void discovery_pass() {
+  if (!ns_mesh_discovery || !lm_ble_mesh_beacon || !lm_ble_mesh_scan) return;
+  const int64_t now = esp_timer_get_time();
+  uint8_t rec[12];
+  for (int i = 0; i < 8 && lm_ble_mesh_take_beacon && lm_ble_mesh_take_beacon(rec); i++)
+    ns_mesh_ble_beacon(g_mesh, rec, now);
+  uint8_t b[5] = {0};
+  const uint32_t d = ns_mesh_discovery(g_mesh, now, b);
+  lm_ble_mesh_beacon((d & 1) ? b : nullptr);  // unchanged data: no HCI traffic
+  const uint32_t scan = d >> 16;
+  if (scan != g_disc_scan) {
+    g_disc_scan = scan;
+    lm_ble_mesh_scan(scan);
+    Console().printf("[disc] scan %lu permille\n", (unsigned long)scan);
+  }
+}
+
 // One loop pass while the mesh is on. `assoc`: associated to the AP (the join is DONE).
 void service(bool assoc) {
   g_listen_only = ns_mesh_get(g_mesh, 10) != 0;
   if (g_listen_only && listen_wait()) return;
+  discovery_pass();
   BelowRender below;  // the whole pass: tick (joins, rotation orders), crypto job, persist
   // The TSF next to esp_timer (mesh time's RX-stamp mapping; a wide bracket is skipped).
   if (uint32_t mode = ns_mesh_get(g_mesh, 5)) {

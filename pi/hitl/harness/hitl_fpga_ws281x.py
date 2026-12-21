@@ -8,7 +8,8 @@ as the phone would — and uses the rig's FX2 logic analyzer to validate BOTH en
 the chain:
 
   * the FPGA's WS2812 strip outputs decode (per port) to exactly the pixels the
-    Pi sent, and
+    Pi sent, in every frame one multi-channel timing capture saw whole
+    (fpga_ws281x_core.py: frames the capture window cut are never judged), and
   * the raw SPI wire carries the expected `spi_ws281x` STREAM framing.
 
 The Pi is a *network DUT* (`runner.Device.Kind == "network"`): the reservation is a
@@ -41,6 +42,7 @@ import time
 import urllib.request
 from typing import Any, List, Tuple
 
+import fpga_ws281x_core
 from hitl_client import Reservation
 from led_driver import fpga_spi
 
@@ -128,9 +130,56 @@ def _capture(server: str, device: str, protocol: str, samples: int) -> dict:
         return json.loads(r.read())
 
 
-def _capture_pixels(server: str, device: str, samples: int) -> List[RGB]:
-    res = _capture(server, device, "ws2812", samples)
-    return [(p["r"], p["g"], p["b"]) for p in (res.get("pixels") or [])]
+def _timing_capture(
+    server: str, device: str, channels: List[str], window_ms: int, samplerate: str = "24m"
+) -> dict:
+    """One untriggered multi-channel ws2812 timing capture with per-frame pixels.
+
+    All channels share one acquisition (one sample clock). The window spans
+    several frame periods, so whole frames lie between the two the window cuts.
+    24 MHz, not the broker's 12 MHz default: on rig-1's FX2, multi-channel
+    captures at 12 MHz come back spliced in ~1 of 6 runs (every channel shows
+    the same ~28 us hole mid-frame while the Pi's kernel SPI trace shows one
+    contiguous transfer); 0 of 60 at 24 MHz (fpga_ws281x_core.py)."""
+    body = {
+        "op": "timing",
+        "unit": device,
+        "channels": channels,
+        "samplerate": samplerate,
+        "duration_ms": window_ms,
+        "include_frames": True,
+        "include_pixels": True,
+        "max_pixel_frames": 64,
+    }
+    req = urllib.request.Request(
+        server.rstrip("/") + "/shared/logic-analyzer",
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=90) as r:
+        return json.loads(r.read())
+
+
+def _dump_timing(res: dict, channels: List[str]) -> None:
+    """Per-frame evidence for a failing verdict (the log is the artifact)."""
+    blocks = fpga_ws281x_core.channel_blocks(res)
+    for ch in channels:
+        b = blocks.get(ch) or {}
+        cap = b.get("capture") or {}
+        print(
+            f"[fpga] {ch}: rate={cap.get('sample_rate')} samples={cap.get('samples')} "
+            f"drop_suspected={cap.get('drop_suspected')} notes={cap.get('notes')}",
+            file=sys.stderr,
+        )
+        for f in b.get("frames") or []:
+            px = [(p["r"], p["g"], p["b"]) for p in (f.get("pixels") or [])]
+            print(
+                f"[fpga]   frame {f.get('index')}: start_us={f.get('start_us')} "
+                f"gap_before_us={f.get('gap_before_us')} bits={f.get('bits')} "
+                f"truncated={f.get('truncated', False)} bad_bits={f.get('bad_bits', 0)} "
+                f"complete={fpga_ws281x_core.is_complete(f)} px={px[:10]}",
+                file=sys.stderr,
+            )
 
 
 def _capture_spi_bytes(server: str, device: str, samples: int) -> bytes:
@@ -302,9 +351,8 @@ def run(args: argparse.Namespace) -> int:
 
     port_frames = _expected_frame(args.num_ports, args.leds_per_port)
 
-    # Auto-size the capture to span one full frame + reset at 24 MHz (leds*24 bits
-    # * 1.25us/bit), with margin, unless overridden. The FX2 arms on the data
-    # line's first rising edge, so a single frame's worth (+ margin) suffices.
+    # The raw-SPI cross-check (--check-spi-stream) is still one triggered capture:
+    # one full frame + reset at 24 MHz (leds*24 bits * 1.25us/bit), with margin.
     samples = args.samples or int(args.leds_per_port * 24 * 1.25e-6 * 24e6 * 1.6) + 100_000
 
     res = Reservation(
@@ -334,15 +382,18 @@ def run(args: argparse.Namespace) -> int:
         saved = _channel_map(res.server)
         errors: List[str] = []
         try:
-            # 1) Each WS output decodes to that port's pixels.
-            for p in range(args.num_ports):
-                _set_channel_map(
-                    res.server, {device: {"channels": [ws_channels[p]], "protocol": "ws2812"}}
-                )
-                got = _capture_pixels(res.server, device, samples)
-                want = port_frames[p]
-                if got[: len(want)] != want:
-                    errors.append(f"port {p} ws2812: got {got[:len(want)]} want {want}")
+            # 1) Each WS output decodes to that port's pixels, in every frame the
+            # window saw whole. ONE untriggered multi-channel "timing" capture of all
+            # ports, segmented into frames by the analyzer; a frame the window cut
+            # (the capture opened inside it, or ended inside it) is never judged.
+            # The old per-port triggered snapshot judged whatever frame the trigger
+            # landed in, and ~1.4 % of captures opened mid-frame and decoded as
+            # bit-shifted pixels (fpga_ws281x_core.py has the analysis).
+            port_chs = ws_channels[: args.num_ports]
+            timing = _timing_capture(res.server, device, port_chs, args.window_ms, args.samplerate)
+            errors += fpga_ws281x_core.check_ports(timing, port_chs, port_frames, args.min_frames)
+            if errors:
+                _dump_timing(timing, port_chs)
 
             # 2) The raw SPI wire carries the expected STREAM framing. OFF BY
             # DEFAULT (--check-spi-stream to enable): the FX2/fx2lafw analyzer
@@ -389,9 +440,23 @@ def main(argv=None) -> int:
     ap.add_argument("--num-ports", type=int, default=4)
     ap.add_argument("--leds-per-port", type=int, default=8)
     ap.add_argument("--serve-port", type=int, default=8443, help="player WSS port on the DUT")
-    # One WS frame = leds*24 bits * 1.25us; size samples to span it + reset. At
-    # 24 MHz, 550 LEDs (~16.5ms) needs ~400k; default scales with leds below.
-    ap.add_argument("--samples", type=int, default=0, help="0 = auto from leds-per-port")
+    # The raw-SPI cross-check's triggered capture: one WS frame = leds*24 bits *
+    # 1.25us; size samples to span it + reset (default scales with leds).
+    ap.add_argument(
+        "--samples", type=int, default=0, help="spi-raw capture; 0 = auto from leds-per-port"
+    )
+    ap.add_argument(
+        "--window-ms",
+        type=int,
+        default=fpga_ws281x_core.window_ms(),
+        help="ws2812 timing window: >= 2 whole frames at >= 20 fps (frames the window cuts are skipped)",
+    )
+    ap.add_argument("--min-frames", type=int, default=2, help="complete frames each port must show")
+    ap.add_argument(
+        "--samplerate",
+        default="24m",
+        help="ws2812 timing capture rate (12m splices multi-channel on rig-1)",
+    )
     # rig-1 wiring (pins 70..73 -> D0,D2,D4,D6; SPI clk=D3,mosi=D1,cs=D5).
     ap.add_argument("--ws-channels", default="D0,D2,D4,D6", help="one channel per WS output")
     ap.add_argument("--spi-channels", default="D3,D1,D5", help="clk,mosi,cs")

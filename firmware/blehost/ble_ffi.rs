@@ -314,10 +314,7 @@ pub extern "C" fn ns_ble_setup() {
     unsafe {
         // Primary ADV: Flags (LE General Discoverable, BR/EDR not supported) +
         // Complete List of 128-bit Service UUIDs (0x07) = the Improv service.
-        let mut adv: Buf<31> = Buf::new();
-        let _ = adv.extend(&[0x02, 0x01, 0x06]);
-        let _ = adv.extend(&[0x11, 0x07]);
-        let _ = adv.extend(&IMPROV_SVC_UUID);
+        let adv = adv_data(None);
         HOST.set_adv(adv.as_slice());
         // Scan response: the complete local name (NO Flags AD). A distinct name
         // ("heapless-ble") so a scanner doesn't confuse us with older DUTs still
@@ -834,6 +831,77 @@ pub extern "C" fn ns_ble_set_kiosk(flags: u8) {
         let n = hci::scan_rsp(DEVICE_NAME.as_slice(), flags, &mut sr);
         HOST.set_scan_rsp(&sr[..n]);
     }
+}
+
+/// The advert data: Flags + the Improv service UUID, then the mesh presence beacon AD
+/// (docs/design/mesh-discovery-invite.md §5.1) when `beacon` is given: 21 or 31 bytes.
+fn adv_data(beacon: Option<&[u8; 5]>) -> Buf<31> {
+    let mut adv: Buf<31> = Buf::new();
+    let _ = adv.extend(&[0x02, 0x01, 0x06]);
+    let _ = adv.extend(&[0x11, 0x07]);
+    let _ = adv.extend(&IMPROV_SVC_UUID);
+    if let Some(b) = beacon {
+        let _ = adv.extend(&[0x09, 0xFF, 0xFF, 0xFF, b'P']);
+        let _ = adv.extend(b);
+    }
+    adv
+}
+
+/// Put the mesh presence beacon (5 bytes) in the advert, or take it out (`b` null). Sent
+/// live (LE Set Advertising Data with advertising on) by `ns_ble_poll_cmd`; unchanged data
+/// costs no HCI traffic.
+#[no_mangle]
+pub extern "C" fn ns_ble_set_beacon(b: *const u8) {
+    let beacon = (!b.is_null()).then(|| {
+        let mut a = [0u8; 5];
+        a.copy_from_slice(unsafe { core::slice::from_raw_parts(b, 5) });
+        a
+    });
+    let adv = adv_data(beacon.as_ref());
+    unsafe { HOST.set_adv(adv.as_slice()) };
+}
+
+/// Scan for adverts at `permille` of the time (the controller runs a 30 ms window per
+/// interval), or stop (0). Applied by `ns_ble_poll_cmd`.
+#[no_mangle]
+pub extern "C" fn ns_ble_scan(permille: u32) {
+    unsafe { HOST.set_scan(permille.min(1000) as u16) };
+}
+
+/// Whether the controller is scanning (as last commanded).
+#[no_mangle]
+pub extern "C" fn ns_ble_scanning() -> u32 {
+    unsafe { HOST.scanning() as u32 }
+}
+
+/// A mesh presence beacon in one LE Advertising Report's parameters (`[sub][num]...`, the
+/// LE Meta event without code and length): its advertiser's address, RSSI and the 5 beacon
+/// bytes into `out` (6 + 1 + 5 = 12), or 0 if the report carries none. The firmware calls
+/// it on every report in the controller callback, so reports never reach the shared HCI ring.
+#[no_mangle]
+pub extern "C" fn ns_ble_beacon_of_report(params: *const u8, len: u32, out: *mut u8) -> u32 {
+    if params.is_null() || out.is_null() {
+        return 0;
+    }
+    let p = unsafe { core::slice::from_raw_parts(params, len as usize) };
+    let Some(r) = hci::parse_adv_report(p) else { return 0 };
+    let mut i = 0;
+    while i < r.data.len() {
+        let l = r.data[i] as usize;
+        if l == 0 || i + 1 + l > r.data.len() {
+            return 0;
+        }
+        let ad = &r.data[i..i + 1 + l];
+        if l == 9 && ad[1..5] == [0xFF, 0xFF, 0xFF, b'P'] {
+            let o = unsafe { core::slice::from_raw_parts_mut(out, 12) };
+            o[..6].copy_from_slice(&r.addr);
+            o[6] = r.rssi as u8;
+            o[7..].copy_from_slice(&ad[5..10]);
+            return 12;
+        }
+        i += 1 + l;
+    }
+    0
 }
 
 /// Override the advertised (static random) BLE address before advertising starts.

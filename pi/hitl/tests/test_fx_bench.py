@@ -22,9 +22,6 @@ from fx_bench_core import (
     stable_cycles,
 )
 
-# Traceability: PR(s) this suite verifies (see requirements/requirements.yaml).
-pytestmark = pytest.mark.requirements("PR-17", "PR-27")
-
 
 def _write(text: str) -> str:
     fd, path = tempfile.mkstemp(suffix=".fx")
@@ -33,6 +30,7 @@ def _write(text: str) -> str:
     return path
 
 
+@pytest.mark.requirements("PR-27")
 def test_intended_led_count_parses_header():
     path = _write(
         "// FUG-11 calibration micro-program: Add x32 (isolates Add).\n"
@@ -45,6 +43,7 @@ def test_intended_led_count_parses_header():
         os.unlink(path)
 
 
+@pytest.mark.requirements("PR-27")
 def test_intended_led_count_default_when_absent():
     path = _write("vec3 shade(Led led) { return vec3(0.0); }\n")
     try:
@@ -54,10 +53,12 @@ def test_intended_led_count_default_when_absent():
         os.unlink(path)
 
 
+@pytest.mark.requirements("PR-27")
 def test_intended_led_count_missing_file_is_default():
     assert intended_led_count("/no/such/bench.fx", default=64) == 64
 
 
+@pytest.mark.requirements("PR-27")
 def test_stable_cycles_prefers_frame_window_min():
     # Frame uses the window MIN (interrupt-free frame); show uses the mean.
     report = {
@@ -70,6 +71,7 @@ def test_stable_cycles_prefers_frame_window_min():
     assert s == {"frame": 4700, "show": 2000, "led": 128}
 
 
+@pytest.mark.requirements("PR-27")
 def test_stable_cycles_frame_falls_back_to_mean_without_min():
     report = {
         "frame_cycles_mean": 5000,
@@ -80,18 +82,21 @@ def test_stable_cycles_frame_falls_back_to_mean_without_min():
     assert s == {"frame": 5000, "show": 2000, "led": 128}
 
 
+@pytest.mark.requirements("PR-27")
 def test_stable_cycles_falls_back_to_last_tick():
     report = {"ticks": [{"led_count": 64, "frame_cycles": 4200, "show_cycles": 1500}]}
     s = stable_cycles(report)
     assert s == {"frame": 4200, "show": 1500, "led": 64}
 
 
+@pytest.mark.requirements("PR-27")
 def test_stable_cycles_empty_report_is_none():
     assert stable_cycles({}) is None
     assert stable_cycles({"ticks": []}) is None
     assert stable_cycles({"ticks": [{"led_count": 64}]}) is None  # no frame cycles
 
 
+@pytest.mark.requirements("PR-27")
 def test_sample_from_encodes_fxb_and_cycles():
     fxb = bytes([0x46, 0x58, 0x42, 0x31, 1, 2, 3])
     report = {
@@ -107,15 +112,18 @@ def test_sample_from_encodes_fxb_and_cycles():
     assert base64.b64decode(s["fxbBase64"]) == fxb
 
 
+@pytest.mark.requirements("PR-27")
 def test_sample_from_none_when_no_window():
     assert sample_from("x", b"\x00", 128, {"ticks": []}) is None
 
 
+@pytest.mark.requirements("PR-27")
 def test_cpu_hz_default():
     assert cpu_hz_of({"cpu_hz": 240_000_000}) == 240_000_000
     assert cpu_hz_of({}) == 160_000_000
 
 
+@pytest.mark.requirements("PR-27")
 def test_assemble_bundle_schema():
     fit = [sample_from("a", b"\x01", 0, {"frame_cycles_mean": 10, "ticks": [{"led_count": 32}]})]
     held = [sample_from("h", b"\x02", 0, {"frame_cycles_mean": 20, "ticks": [{"led_count": 32}]})]
@@ -175,6 +183,7 @@ _GOLDEN = {
 }
 
 
+@pytest.mark.requirements("PR-27")
 def test_golden_within_margin_passes():
     # empty +8% (< its 0.10), big +4% (< default 0.05) -> ok.
     res = compare_to_golden(_bundle([("empty", 540_000, 1e6), ("big", 10_400_000, 1e6)]), _GOLDEN)
@@ -182,6 +191,7 @@ def test_golden_within_margin_passes():
     assert res["checked"] == 2
 
 
+@pytest.mark.requirements("PR-27")
 def test_golden_default_margin_offender():
     # big +7% exceeds the 0.05 default margin -> off.
     res = compare_to_golden(_bundle([("empty", 500_000, 1e6), ("big", 10_700_000, 1e6)]), _GOLDEN)
@@ -189,18 +199,21 @@ def test_golden_default_margin_offender():
     assert [o["label"] for o in res["offenders"]] == ["big"]
 
 
+@pytest.mark.requirements("PR-27")
 def test_golden_per_label_margin_is_looser_for_empty():
     # empty +8% would fail the 0.05 default but passes its own 0.10 margin.
     res = compare_to_golden(_bundle([("empty", 540_000, 1e6), ("big", 10_000_000, 1e6)]), _GOLDEN)
     assert res["ok"]
 
 
+@pytest.mark.requirements("PR-27")
 def test_golden_missing_label_fails():
     res = compare_to_golden(_bundle([("empty", 500_000, 1e6)]), _GOLDEN)
     assert not res["ok"]
     assert res["missing"] == ["big"]
 
 
+@pytest.mark.requirements("PR-27")
 def test_golden_margin_override():
     # A generous --margin override lets a +7% big through (per-label margins still
     # apply, but big has none so it uses the override).
@@ -224,11 +237,13 @@ def _sweep16_golden(build: str, extra=()):
     }
 
 
+@pytest.mark.requirements("PR-27")
 def test_floor_is_8000_cycles_50us_at_160mhz():
     assert DEFAULT_FLOOR_CYCLES == 8000
     assert DEFAULT_FLOOR_CYCLES / 160e6 == pytest.approx(50e-6)
 
 
+@pytest.mark.requirements("PR-27")
 def test_frame_gate_rule_prefers_margin_then_floor():
     assert frame_gate_rule(1_050, 1_000, 0.10, 8000) == "margin"
     assert frame_gate_rule(1_099, 1_000, 0.10, 0) == "margin"
@@ -241,6 +256,7 @@ def test_frame_gate_rule_prefers_margin_then_floor():
     assert frame_gate_rule(5, 0, 0.15, 8000) is None
 
 
+@pytest.mark.requirements("PR-27")
 @pytest.mark.parametrize("build", ["interp", "jit"])
 @pytest.mark.parametrize("measured", [40_623, 40_800, 41_041])
 def test_pr382_sweep16_layout_shift_passes_by_floor(build, measured):
@@ -255,6 +271,7 @@ def test_pr382_sweep16_layout_shift_passes_by_floor(build, measured):
     assert abs(measured - _SWEEP16_GOLDEN[build]) <= 8000
 
 
+@pytest.mark.requirements("PR-27")
 def test_pr382_sweep16_would_fail_without_floor():
     res = compare_to_golden(
         _bundle([("sweep16", 41_041, 0)]), _sweep16_golden("interp"), floor_cycles=0
@@ -262,6 +279,7 @@ def test_pr382_sweep16_would_fail_without_floor():
     assert not res["ok"] and [o["label"] for o in res["offenders"]] == ["sweep16"]
 
 
+@pytest.mark.requirements("PR-27")
 def test_real_regression_on_big_effect_still_fails():
     # A +20% regression on a 500-LED effect (~6 M cycles) is +1.2 M cycles:
     # 150x the floor, so the floor never rescues it.
@@ -273,12 +291,14 @@ def test_real_regression_on_big_effect_still_fails():
     assert res["byRule"] == {"margin": 1, "floor": 0}
 
 
+@pytest.mark.requirements("PR-27")
 def test_sweep16_beyond_floor_still_fails():
     # sweep16 +9 K cycles (+26%): more than the layout band -> a real regression.
     res = compare_to_golden(_bundle([("sweep16", 43_500, 0)]), _sweep16_golden("interp"))
     assert not res["ok"]
 
 
+@pytest.mark.requirements("PR-27")
 def test_floor_defaults_when_golden_has_none():
     # Older goldens without floorCycles get the default floor; the arg overrides.
     golden = _sweep16_golden("interp")
@@ -288,6 +308,7 @@ def test_floor_defaults_when_golden_has_none():
     assert not res["ok"] and res["floorCycles"] == 5000
 
 
+@pytest.mark.requirements("PR-27")
 @pytest.mark.parametrize("name", ["device-bench-esp32c6.json", "device-bench-esp32c6-jit.json"])
 def test_committed_goldens_carry_the_floor(name):
     # The ACTIVE gate is the golden's fxBenchMargins: it carries the floor, and the
@@ -306,6 +327,7 @@ def test_committed_goldens_carry_the_floor(name):
     }
 
 
+@pytest.mark.requirements("PR-27")
 def test_report_lines_name_the_rule_and_stay_ingest_parseable():
     import re
 
@@ -339,6 +361,7 @@ def test_report_lines_name_the_rule_and_stay_ingest_parseable():
     )
 
 
+@pytest.mark.requirements("PR-27")
 def test_bundle_to_golden_roundtrips():
     bundle = assemble_bundle(
         soc="esp32c6",
@@ -359,6 +382,7 @@ def test_bundle_to_golden_roundtrips():
     assert compare_to_golden(bundle, golden)["ok"]
 
 
+@pytest.mark.requirements("PR-27")
 def test_assemble_bundle_omits_absent_optionals():
     bundle = assemble_bundle(soc="esp32c6", cpu_hz=160_000_000, fit=[], heldout=[])
     assert "deviceKey" not in bundle
