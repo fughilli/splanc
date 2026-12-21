@@ -377,6 +377,12 @@ pub const SILENT_MISSES: u8 = 2;
 /// What a member still had on its way when it said it was leaving (RX ring, relays) does not
 /// count as hearing it back for this long (a reboot takes several seconds).
 pub const LEAVING_GUARD_US: i64 = 2_000_000;
+/// An away member is still an operation's target (reported missing: it missed that command)
+/// for this long after it was last heard, past [`MEMBER_STALE_US`]: an update (the loader,
+/// the new image's first boot) takes a minute or more, and a commit must not read as
+/// complete while a fixture that missed it is just restarting. Later it is no target at all,
+/// as any stale member.
+pub const AWAY_LISTED_US: i64 = 300_000_000;
 
 /// Why the gateway counts a member away (ctrldrop C11). Away members stay listed (the app
 /// sees them) and are still sent everything; operations just do not wait for them, and
@@ -654,9 +660,16 @@ impl<const N: usize> Fanout<N> {
         self.settle_all();
     }
 
-    /// Finish every pending operation that now waits only for away members.
+    /// Finish the pending operations that now wait only for away members, as many as the
+    /// results queue has room for: one member counted away can settle every pending
+    /// operation at once, more than [`DONE`] holds, and an overflow would lose the oldest
+    /// result (the app's commit never answered). The rest stay pending, waiting for nobody,
+    /// and [`Self::poll`] settles them once the device has taken the earlier results.
     fn settle_all(&mut self) {
         for i in 0..OPS {
+            if !self.done.iter().any(|d| d.is_none()) {
+                return;
+            }
             if let Some(o) = self.ops[i] {
                 if self.waiting(&o) == 0 {
                     self.ops[i] = None;
@@ -749,7 +762,14 @@ impl<const N: usize> Fanout<N> {
         match targets {
             Targets::Nodes { ids, n } => ids[..*n as usize].iter().for_each(|&id| add(&mut r, id)),
             _ => {
-                let live: [Option<NodeId>; N] = core::array::from_fn(|i| self.members[i].filter(|m| now_us - m.seen_us < MEMBER_STALE_US).map(|m| m.node));
+                let live: [Option<NodeId>; N] = core::array::from_fn(|i| {
+                    self.members[i]
+                        .filter(|m| {
+                            let quiet = now_us - m.seen_us;
+                            quiet < MEMBER_STALE_US || (m.away != Away::Here && quiet < AWAY_LISTED_US)
+                        })
+                        .map(|m| m.node)
+                });
                 live.iter().flatten().for_each(|&id| add(&mut r, id));
             }
         }
@@ -761,9 +781,10 @@ impl<const N: usize> Fanout<N> {
             return 0;
         }
         // Away members are listed (reported missing: the truth for a commit) but not waited
-        // for: an operation that waits for nobody finishes now and holds no slot.
+        // for: an operation that waits for nobody finishes now and holds no slot (if the
+        // results queue is full, it takes a slot and the next poll settles it).
         let n = self.waiting(&r);
-        if n == 0 {
+        if n == 0 && self.done.iter().any(|d| d.is_none()) {
             self.stats.settled_away += 1;
             self.finish(r);
             return 0;
@@ -821,7 +842,6 @@ impl<const N: usize> Fanout<N> {
 
     /// Time out what is due.
     pub fn poll(&mut self, now_us: i64) {
-        let mut newly_away = false;
         for i in 0..OPS {
             if self.ops[i].is_some_and(|o| now_us >= o.deadline_us) {
                 let o = self.ops[i].take().expect("due");
@@ -839,7 +859,6 @@ impl<const N: usize> Fanout<N> {
                                 m.away = Away::Silent;
                                 m.away_us = now_us;
                                 self.stats.silent += 1;
-                                newly_away = true;
                             }
                         }
                     }
@@ -847,9 +866,8 @@ impl<const N: usize> Fanout<N> {
                 self.finish(o);
             }
         }
-        if newly_away {
-            self.settle_all();
-        }
+        // Newly away members, and settlements a full results queue held back.
+        self.settle_all();
     }
 
     fn finish(&mut self, o: OpResult<N>) {
@@ -1136,6 +1154,67 @@ mod tests {
         ok(&mut f, 1_700 + LEAVING_GUARD_US, 3, 5);
         assert!(f.take_done().unwrap().complete);
         assert_eq!((f.stats.leaving, f.away().count()), (2, 1));
+    }
+
+    /// ctrldrop C11 on hardware: an update keeps a member off the air for a minute, past
+    /// MEMBER_STALE_US. A commit sent then must still say it missed it (main dropped it from
+    /// the targets after 30 s and reported such commits complete); a member that was not
+    /// away just goes stale as before, and an away one after AWAY_LISTED_US.
+    #[test]
+    fn an_away_member_stays_a_missing_target_past_the_stale_window() {
+        let mut f = Fanout::<4>::new();
+        f.touch(0, 2);
+        f.touch(0, 3);
+        f.touch(0, 4);
+        f.leaving(100, 3);
+        let t = MEMBER_STALE_US + 1_000;
+        f.touch(t - 1, 2);
+        assert_eq!(f.begin(t, 0, 1, 23, &Targets::All, 2_000_000, 1), 1, "waits for 2 only");
+        ok(&mut f, t + 10, 2, 1);
+        let r = f.take_done().unwrap();
+        assert_eq!((r.complete, r.n, &r.nodes[..2], &r.status[..2]), (false, 2, &[2, 3][..], &[Status::Ok, Status::Missing][..]));
+        // Long gone: no target any more (the app no longer lists it either).
+        let t = AWAY_LISTED_US + 1_000;
+        f.touch(t - 1, 2);
+        assert_eq!(f.begin(t, 0, 2, 23, &Targets::All, 2_000_000, 1), 1);
+        ok(&mut f, t + 10, 2, 2);
+        let r = f.take_done().unwrap();
+        assert_eq!((r.complete, r.n), (true, 1));
+    }
+
+    /// ctrldrop C11 on hardware: the timeout that counts a member silent settled the two
+    /// commits behind it in the same poll, three results for a queue of DONE (2): the oldest
+    /// was lost and the app never heard back about it. Settling waits for room instead.
+    #[test]
+    fn settling_never_loses_a_result_to_a_full_results_queue() {
+        let mut f = Fanout::<4>::new();
+        f.touch(0, 2);
+        f.touch(0, 3);
+        let mut got = Vec::new();
+        let drain = |f: &mut Fanout<4>| core::iter::from_fn(|| f.take_done()).map(|r| r.op_id).collect::<Vec<_>>();
+        // 3 loses power. One commit a second, each waits 3 s: three pending when the second
+        // miss counts it away.
+        for op in 0..6u32 {
+            let t = i64::from(op) * 1_000_000;
+            f.poll(t);
+            got.extend(drain(&mut f));
+            f.begin(t, 0, op, 23, &Targets::All, 3_000_000, 1);
+            ok(&mut f, t + 50_000, 2, op);
+            if f.is_away(3) {
+                break;
+            }
+        }
+        // The device takes one result per poll here (the worst case), never all at once.
+        for k in 0..10 {
+            f.poll(6_000_000 + k);
+            got.extend(f.take_done().map(|r| r.op_id));
+        }
+        got.extend(drain(&mut f));
+        got.sort_unstable();
+        let sent: Vec<u32> = (0..f.stats.ops).map(|o| o as u32).collect();
+        assert!(f.is_away(3));
+        assert_eq!(got, sent, "every commit answered once");
+        assert_eq!(f.pending(), 0);
     }
 
     const LEADING: i64 = 500_000;
