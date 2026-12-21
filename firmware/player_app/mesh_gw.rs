@@ -790,6 +790,9 @@ pub unsafe extern "C" fn ns_mesh_app(m: *mut Mesh, conn: u32, frame: *const u8, 
             let Some(a) = parse_admin(frame) else {
                 return encode_admin(out, 0, aerr::BAD_REQUEST, 0, None) as i32;
             };
+            if a.op == op::OTA_TUNNEL {
+                return ota_tunnel(m, conn, &a, now_us, out);
+            }
             // Below render (PR-40): unlock verifies the admin's grant, revoke the rotation order.
             let (e, v) = crate::below_render(|| admin(m, conn, &a, now_us));
             // A provision answers with the provisioner token (D-324), to that connection only.
@@ -963,6 +966,11 @@ pub mod op {
     pub const INVITE: u32 = 9;
     /// MeshNearbyWatch: the app's Nearby list open or closed (§5.6).
     pub const NEARBY: u32 = 10;
+    /// MeshOtaHandoff: hand a member its firmware update (design §19.1; admin only).
+    pub const OTA_HANDOFF: u32 = 11;
+    /// MeshOtaTunnel: one OTA message for that member's loader, or (no frame) a poll for
+    /// its reply (§19.1 step 4).
+    pub const OTA_TUNNEL: u32 = 12;
 }
 
 /// `MeshAdminError` values.
@@ -1048,7 +1056,7 @@ pub fn parse_admin(frame: &[u8]) -> Option<Admin<'_>> {
     while o < b.len() {
         let key = varint(b, &mut o)?;
         let (f, w) = ((key >> 3) as u32, key & 7);
-        if w == 2 && (op::PROVISION..=op::NEARBY).contains(&f) {
+        if w == 2 && (op::PROVISION..=op::OTA_TUNNEL).contains(&f) {
             let n = varint(b, &mut o)? as usize;
             let end = o.checked_add(n).filter(|&e| e <= b.len())?;
             // A oneof: the last op wins.
@@ -1064,14 +1072,20 @@ pub fn parse_admin(frame: &[u8]) -> Option<Admin<'_>> {
 
 /// `ServerMessage{mesh{admin{op, error, value, provisioner_token}}}` into `out`.
 pub fn encode_admin(out: &mut [u8], op: u32, error: u32, value: u32, token: Option<&[u8]>) -> usize {
+    encode_admin_field(out, op, error, value, token.map(|t| (4, t)))
+}
+
+/// As [`encode_admin`], with one bytes field (4: the provisioner token, 5: the loader's
+/// reply through the member-update tunnel).
+pub fn encode_admin_field(out: &mut [u8], op: u32, error: u32, value: u32, bytes: Option<(u32, &[u8])>) -> usize {
     let mut w = Pb::new(out);
     w.msg(SMSG_MESH, |i| {
         i.msg(3, |r| {
             r.u(1, op.into());
             r.u(2, error.into());
             r.u(3, value.into());
-            if let Some(t) = token {
-                r.bytes(4, t);
+            if let Some((f, t)) = bytes {
+                r.bytes(f, t);
             }
         })
     });
@@ -1079,6 +1093,79 @@ pub fn encode_admin(out: &mut [u8], op: u32, error: u32, value: u32, token: Opti
         w.n
     } else {
         0
+    }
+}
+
+// ---- member firmware updates over the mesh (design §19) ----
+
+/// `MeshOtaHandoff{node 1, manifest 2}`: hand member `node` its update. v1 proxies only a
+/// member this gateway hears directly on Wi-Fi; one update at a time.
+fn ota_handoff(m: &mut Mesh, conn: usize, a: &Admin<'_>, now_us: i64) -> (u32, u32) {
+    use splanc_mesh::crypto::Entropy;
+    use splanc_mesh::member_ota::{OtaHandoff, MANIFEST_LEN};
+    let node = a.v[1] as NodeId;
+    let Some(manifest) = a.by[2].and_then(|b| <[u8; MANIFEST_LEN]>::try_from(b).ok()) else { return (aerr::BAD_REQUEST, 0) };
+    if !m.stack.signing_session(conn) {
+        return (aerr::ADMIN_ONLY, 0);
+    }
+    if m.proxy.as_ref().is_some_and(|p| p.node != node || p.state() == crate::mesh_proxy::state::SENDING) {
+        return (aerr::BUSY, 0);
+    }
+    let bh = &m.stack.node.backhaul;
+    let Some(mac) = bh.neighbour(node).filter(|_| bh.hears(node, now_us)).map(|n| n.mac) else {
+        return (aerr::UNSUPPORTED, 0); // v1: not heard directly (§19.4)
+    };
+    let (own, channel) = (bh.cfg.mac, bh.channel());
+    let mut key = [0u8; 16];
+    m.stack.rng.fill(&mut key);
+    let tag = m.stack.rng.u32();
+    let h = OtaHandoff { node, manifest, proxy: own, channel, tag, key };
+    m.proxy = None;
+    let Some(p) = crate::mesh_proxy::Proxy::new(node, mac, splanc_ota::tunnel::Session { key, tag }, now_us) else {
+        return (aerr::NO_MEMORY, 0);
+    };
+    match m.stack.ota_handoff(now_us, conn, &h) {
+        Ok(n) => {
+            m.proxy = Some(p);
+            m.log(format_args!("[mesh] ota proxy: handoff to {node:04x} ch {channel}"));
+            (aerr::OK, n as u32)
+        }
+        Err(e) => (admin_err(e), 0),
+    }
+}
+
+/// `MeshOtaTunnel{node 1, frame 2}`: one OTA message for the member's loader (answered at
+/// once: value = the proxy's state); without a frame, a poll: value = the state, and the
+/// loader's reply (field 5) once it came.
+fn ota_tunnel(m: &mut Mesh, conn: usize, a: &Admin<'_>, now_us: i64, out: &mut [u8]) -> i32 {
+    use crate::mesh_proxy::state;
+    let node = a.v[1] as NodeId;
+    let enc = |out: &mut [u8], e: u32, v: u32, b: Option<&[u8]>| encode_admin_field(out, op::OTA_TUNNEL, e, v, b.map(|b| (5, b))) as i32;
+    if !m.stack.signing_session(conn) {
+        return enc(out, aerr::ADMIN_ONLY, 0, None);
+    }
+    let Some(p) = m.proxy.as_mut().filter(|p| p.node == node) else {
+        return enc(out, aerr::NO_MEMBERS, 0, None);
+    };
+    match a.by[2] {
+        Some(f) if !f.is_empty() => {
+            if !p.send(f, now_us) {
+                return enc(out, aerr::BUSY, p.state(), None);
+            }
+            enc(out, aerr::OK, state::SENDING, None)
+        }
+        _ => {
+            let st = p.state();
+            let r = p.reply().map(|r| {
+                let mut b = [0u8; splanc_ota::tunnel::MAX_REPLY];
+                b[..r.len()].copy_from_slice(r);
+                (b, r.len())
+            });
+            match r {
+                Some((b, n)) => enc(out, aerr::OK, st, Some(&b[..n])),
+                None => enc(out, aerr::OK, st, None),
+            }
+        }
     }
 }
 
@@ -1245,6 +1332,7 @@ fn admin(m: &mut Mesh, conn: usize, a: &Admin<'_>, now_us: i64) -> (u32, u32) {
                     Some(key_hash) => m.stack.eject(now_us, conn, node, key_hash),
                     None => return (aerr::BAD_REQUEST, 0),
                 },
+                op::OTA_HANDOFF => return ota_handoff(m, conn, &a, now_us),
                 op::INVITE => {
                     let sig: Option<[u8; 64]> = a.by[5].and_then(|b| b.try_into().ok());
                     let (Some(key_hash), Some(sig)) = (key8(a.by[2]), sig) else { return (aerr::BAD_REQUEST, 0) };

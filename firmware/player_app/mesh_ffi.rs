@@ -67,6 +67,7 @@ use swarm_net::update::Flash;
 pub mod mesh_blob;
 pub mod mesh_disc;
 pub mod mesh_gw;
+pub mod mesh_proxy;
 pub mod mesh_topic;
 
 /// The 802.11 mesh payload (§5.2).
@@ -312,6 +313,10 @@ pub struct Mesh {
     /// Mesh-only (design §18): the channel the camped radio belongs on (0: not camping);
     /// the transport tunes there and never associates while it is set.
     camp_ch: u8,
+    /// The admin's update handoff for this member (design §19.1), until the transport takes it.
+    ota_handoff: Option<splanc_mesh::member_ota::OtaHandoff>,
+    /// Gateway: the member update it proxies (design §19), while one runs.
+    pub(crate) proxy: Option<mesh_proxy::Proxy>,
     log: [u8; LOG],
     log_len: usize,
     /// The transport's own words (the tick stack's mutex), and the staged tick arguments
@@ -533,6 +538,8 @@ pub unsafe extern "C" fn ns_mesh_create(block: *mut u8, len: u32, mac: *const u8
     put(f!((*p).counter_fail), || 0);
     put(f!((*p).camp_reported), || 0);
     put(f!((*p).camp_ch), || 0);
+    put(f!((*p).ota_handoff), || None);
+    put(f!((*p).proxy), || None);
     f!((*p).log).write_bytes(0, 1);
     put(f!((*p).log_len), || 0);
     put(f!((*p).aux), || [0; 2]);
@@ -867,6 +874,13 @@ pub unsafe extern "C" fn ns_mesh_rx(m: *mut Mesh, frame: *const u8, len: u32, ha
             0
         }
         RxVerdict::Taken => 1,
+        RxVerdict::OtherKind(ledmapper_netstack::p2p::KIND_OTA_TUNNEL) => {
+            // A member loader's tunnel frame for the update this gateway proxies (§19).
+            if let (Some(p), Some(f)) = (m.proxy.as_mut(), ledmapper_netstack::p2p::parse(f)) {
+                p.on_frame(&f.sa, f.payload, reap_us);
+            }
+            2
+        }
         RxVerdict::OtherKind(_) => 2,
     }
 }
@@ -927,6 +941,18 @@ fn camp_pass(m: &mut Mesh, now_us: i64) {
     } else if was == 0 {
         m.log(format_args!("[mesh] camp: on ch {} (mesh-only: no AP)", step.channel));
     }
+}
+
+/// The admin's update handoff for this member (design §19.1), once: the OTA manifest
+/// (108 B) and the loader's tunnel record (30 B). 1 if there was one.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_take_ota_handoff(m: *mut Mesh, manifest: *mut u8, record: *mut u8) -> u32 {
+    let m = &mut *m;
+    let Some(h) = m.ota_handoff.take() else { return 0 };
+    core::ptr::copy_nonoverlapping(h.manifest.as_ptr(), manifest, h.manifest.len());
+    let r = h.loader_record();
+    core::ptr::copy_nonoverlapping(r.as_ptr(), record, r.len());
+    1
 }
 
 /// Read a setting: 5 = the TSF read mode, 6 = mesh time synced (1/0), 7 = the mesh wants
@@ -1200,8 +1226,26 @@ pub unsafe extern "C" fn ns_mesh_pump(m: *mut Mesh, now_us: i64) -> u32 {
     let m = &mut *m;
     if m.pause_since.is_none() {
         m.stack.node.backhaul.pump(now_us, &mut m.radio);
+        proxy_pass(m, now_us);
     }
     m.stack.node.backhaul.inflight() as u32
+}
+
+/// The member-update proxy (§19): its next tunnel frame as the backhaul's aux frame
+/// (only between mesh frames), and its end when the update has gone quiet.
+fn proxy_pass(m: &mut Mesh, now_us: i64) {
+    let Some(p) = m.proxy.as_mut() else { return };
+    if now_us - p.last_us > mesh_proxy::IDLE_US {
+        let (node, st) = (p.node, p.stats);
+        m.proxy = None;
+        m.log(format_args!("[mesh] ota proxy: node {node:04x} idle: closed (messages={} frames={})", st.messages, st.frames));
+        return;
+    }
+    let bh = &mut m.stack.node.backhaul;
+    let _ = bh.aux_take();
+    let own = bh.cfg.mac;
+    let radio = &mut m.radio;
+    p.pass(now_us, &own, &mut |f| bh.aux_arm(now_us, radio, f));
 }
 
 /// Relayed control copied out of the tick (M5): (origin, op, flags, len, body).
@@ -1281,6 +1325,7 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
     // Membership (M7): what changed, logged and persisted after the tick.
     let mut changed = false;
     let mut ejected = false;
+    let mut handoff = None;
     let mut joined: Option<u8> = None;
     let mut rekeyed: Option<u8> = None;
     let mut pending: Option<splanc_mesh::msg::PendingJoin> = None;
@@ -1332,6 +1377,7 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
             }
             Event::StateChanged => changed = true,
             Event::Ejected => ejected = true,
+            Event::OtaHandoff { body } => handoff = splanc_mesh::member_ota::OtaHandoff::decode(body),
             Event::Pending(p) => pending = Some(p),
             Event::SessionSynced { session, gateway } => synced = Some((session, gateway)),
             Event::GrantRenewalDue { session, not_after } => renew = Some((session, not_after)),
@@ -1364,6 +1410,11 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
         m.log(format_args!("[mesh] discovery: heard open mesh {id:08x}; asking to join"));
     }
     m.dirty |= changed || ejected;
+    if let Some(h) = handoff {
+        // Acted on after the tick, on loopTask (ns_mesh_take_ota_handoff: NVS, restart).
+        m.ota_handoff = Some(h);
+        m.log(format_args!("[mesh] ota handoff: proxy {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} ch {}", h.proxy[0], h.proxy[1], h.proxy[2], h.proxy[3], h.proxy[4], h.proxy[5], h.channel));
+    }
     if ejected {
         m.want_off = true;
         m.log(format_args!("[mesh] ejected by the admin: left the mesh"));
