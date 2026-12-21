@@ -4,6 +4,8 @@
 
 #include "incident_devlog.h"
 
+#include "firmware/player_app/boot_mark.h"
+
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -329,6 +331,94 @@ void test_encode_incidents() {
   CHECK(encode_incidents(ring, q, lm_devlog::kMaxBytesWss, out, 100) == -1);
 }
 
+// boot_mark.h's "previous boot died" record (main.cpp boot_mark_report -> lm_incident_capture):
+// kind 10 round-trips through capture, the ring, the device-log page and the decoder.
+static_assert(kBootDied == lm_bootmark::kIncidentKind, "boot mark kind == ring kBootDied");
+
+void test_boot_died_round_trip() {
+  Store s;
+  memset(&s, 0, sizeof s);
+  Ring ring(&s);
+  RateLimit rate;
+  ring.boot();
+  char tag[12];
+  snprintf(tag, sizeof tag, "boot@%s", lm_bootmark::step_name(lm_bootmark::kTls));
+  CHECK(capture(ring, rate, lm_bootmark::kIncidentKind, tag, (int32_t)0x42001234, 8 /*TASK_WDT*/, 50, false,
+                [](Record &r) { r.heap_free = 1234; }));
+  CHECK(ring.stored() == 1);
+  // Through the device log's INCIDENTS page, as the app gets it.
+  lm_devlog::Request q;
+  q.part = lm_devlog::kPartIncidents;
+  q.offset = 0;
+  uint8_t out[512];
+  const int n = encode_incidents(ring, q, lm_devlog::kMaxBytesWss, out, sizeof out);
+  CHECK(n > 0);
+  const Decoded d = decode(out, (size_t)n);
+  CHECK(d.ok && d.data_len == kRecordSize);
+  Record r;
+  memset(&r, 0, sizeof r);
+  if (d.data_len == kRecordSize) memcpy(&r, d.data, kRecordSize);
+  CHECK(record_valid(r));
+  CHECK(r.kind == kBootDied && r.arg == 0x42001234 && r.code == 8 && r.heap_free == 1234);
+  CHECK(memcmp(r.tag, "boot@tls", 8) == 0);
+  char line[64];
+  describe(r, line, sizeof line);
+  CHECK(strcmp(line, "Boot died at tls") == 0);
+  CHECK(strcmp(kind_name(kBootDied), "Boot died") == 0);
+  // The 11-char tag keeps 6 chars of a step name (main.cpp's snprintf): the full name comes
+  // back from boot_mark.h. Every step's cut is unambiguous.
+  for (uint16_t i = 1; i < lm_bootmark::kSteps; i++) {
+    char cut[12], want[48];
+    snprintf(cut, sizeof cut, "boot@%s", lm_bootmark::step_name(i));
+    Record t = make(kBootDied, cut, 0);
+    describe(t, line, sizeof line);
+    snprintf(want, sizeof want, "Boot died at %s", lm_bootmark::step_name(i));
+    CHECK(strcmp(line, want) == 0);
+  }
+  // Other kinds keep their tag.
+  Record c = make(kSessionClose, "close:8", 0);
+  describe(c, line, sizeof line);
+  CHECK(strcmp(line, "Session closed (close:8)") == 0);
+}
+
+// The panic wrap (incident.cpp __wrap_esp_panic_handler): the boot mark's hook runs, then the
+// ring's record, once per boot, and neither with the flash cache off.
+void test_panic_dispatch() {
+  // The real boot-mark hook on a live mark, as main.cpp's lm_bootmark_on_panic runs it.
+  lm_bootmark::Mark live, prev;
+  memset(&live, 0, sizeof live);
+  lm_bootmark::begin(&live, &prev, 0xabcd);
+  lm_bootmark::step(&live, lm_bootmark::kNetwork);
+  Store s;
+  memset(&s, 0, sizeof s);
+  Ring ring(&s);
+  RateLimit rate;
+  ring.boot();
+  int order = 0, mark_at = 0, ring_at = 0;
+  const uint32_t pc = 0x40801234u;
+  const uint16_t exc = 3;
+  auto mark = [&] {
+    mark_at = ++order;
+    lm_bootmark::panic_pc(&live, pc, exc);
+  };
+  auto rec = [&] {
+    ring_at = ++order;
+    capture(ring, rate, kPanic, "panic", (int32_t)pc, (uint8_t)exc, 9, true, [](Record &) {});
+  };
+  volatile bool once = false;
+  // Cache off: nothing runs (both hooks live in flash), and a later panic still may.
+  CHECK(!panic_dispatch(once, false, mark, rec));
+  CHECK(order == 0 && !once);
+  CHECK(panic_dispatch(once, true, mark, rec));
+  CHECK(mark_at == 1 && ring_at == 2 && once);
+  CHECK(!panic_dispatch(once, true, mark, rec));  // a fault inside: straight to the real handler
+  CHECK(order == 2);
+  // The mark now says where the boot died, for the next boot's report.
+  CHECK(lm_bootmark::valid(live) && (live.flags & lm_bootmark::kFlagPanicPc) && live.pc == pc && live.exc == exc);
+  CHECK(lm_bootmark::died(live) && live.step == lm_bootmark::kNetwork);
+  CHECK(ring.stored() == 1 && ring.at(0) && ring.at(0)->kind == kPanic && ring.at(0)->arg == (int32_t)pc);
+}
+
 }  // namespace
 
 int main() {
@@ -342,6 +432,8 @@ int main() {
   test_storm();
   test_read_paging();
   test_encode_incidents();
+  test_boot_died_round_trip();
+  test_panic_dispatch();
   if (g_fail) {
     std::fprintf(stderr, "%d check(s) failed\n", g_fail);
     return 1;

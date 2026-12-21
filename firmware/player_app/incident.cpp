@@ -114,12 +114,21 @@ extern "C" {
 
 void __real_esp_panic_handler(panic_info_t *info);
 
-// -Wl,--wrap=esp_panic_handler (BUILD.bazel :incident). In IRAM: the cache may be off.
+// boot_mark.h's panic hook (main.cpp, the C6 / P4 player): the faulting PC for the next boot's
+// "died at" report. Weak: the front end has no boot mark.
+void lm_bootmark_on_panic(uint32_t pc, uint16_t exception) __attribute__((weak));
+
+// -Wl,--wrap=esp_panic_handler (BUILD.bazel :incident). In IRAM: the cache may be off, so both
+// hooks (flash) run only with it on; once per boot (lm_incident::panic_dispatch).
 IRAM_ATTR void __wrap_esp_panic_handler(panic_info_t *info) {
-  if (!g_in_panic && g_ready && spi_flash_cache_enabled()) {
-    g_in_panic = true;  // once: a fault in here goes straight to the real handler
-    on_panic(info);
-  }
+  panic_dispatch(
+      g_in_panic, spi_flash_cache_enabled(),
+      [info] {
+        if (lm_bootmark_on_panic) lm_bootmark_on_panic((uint32_t)(uintptr_t)info->addr, (uint16_t)info->exception);
+      },
+      [info] {
+        if (g_ready) on_panic(info);
+      });
   __real_esp_panic_handler(info);
 }
 

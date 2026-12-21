@@ -1103,7 +1103,10 @@ cc_library(
         "incident_ring.h",
     ],
     includes = ["."],
-    deps = [":devlog_wire"],
+    deps = [
+        ":boot_mark",
+        ":devlog_wire",
+    ],
 )
 
 cc_test(

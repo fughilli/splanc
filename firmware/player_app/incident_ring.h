@@ -42,6 +42,8 @@
 
 #include <atomic>
 
+#include "firmware/player_app/boot_mark.h"  // kBootDied's step names
+
 namespace lm_incident {
 
 constexpr uint32_t kMagic = 0x31434e49u;  // "INC1"
@@ -63,9 +65,13 @@ enum Kind : uint8_t {
   kGatewayBusy = 7,   // more than kBusyStorm BUSY refusals within kBusyWindowMs (arg = count)
   kWifiLost = 8,      // the AP dropped us while joined (code = 802.11 reason)
   kLoopStall = 9,     // one loopTask pass took longer than kLoopStallMs (arg = ms)
+  kBootDied = 10,     // the previous boot died mid-boot (boot_mark.h: tag "boot@<step>",
+                      // arg = PC, code = esp_reset_reason_t)
   kTest = 15,         // the console's INCIDENT TEST (bench / HITL)
   kKinds = 16,        // the rate limiter's table size (room to grow)
 };
+
+static_assert(kBootDied == lm_bootmark::kIncidentKind, "boot_mark.h's incident kind is the ring's kBootDied");
 
 // Record.flags.
 enum Flag : uint8_t {
@@ -398,6 +404,58 @@ bool capture(Ring &ring, RateLimit &rate, uint8_t kind, const char *tag, int32_t
   r.kind = kind;  // whatever the sources did
   ring.commit(r);
   return true;
+}
+
+// The panic wrap's order (incident.cpp __wrap_esp_panic_handler; host-tested): once per boot,
+// and only with the flash cache on (both hooks run from flash): first the boot mark's hook
+// (boot_mark.h: the faulting PC for the next boot's report; it needs no ring), then the
+// ring's record. Forced inline: the wrapper is in IRAM and the cache may be off.
+template <typename MarkHook, typename RingHook>
+__attribute__((always_inline)) inline bool panic_dispatch(volatile bool &once, bool cache_on, MarkHook &&mark,
+                                                          RingHook &&ring) {
+  if (once || !cache_on) return false;
+  once = true;  // a fault in here goes straight to the real handler
+  mark();
+  ring();
+  return true;
+}
+
+// A record's one-line, human-readable summary ("Boot died at tls"); the app's Events line
+// names the same kinds.
+inline const char *kind_name(uint8_t kind) {
+  switch (kind) {
+    case kSessionClose: return "Session closed";
+    case kPanic: return "Panic";
+    case kWatchdog: return "Watchdog";
+    case kRestart: return "Restart";
+    case kAllocFail: return "Allocation failed";
+    case kP4LinkLost: return "P4 link lost";
+    case kGatewayBusy: return "Gateway busy storm";
+    case kWifiLost: return "Wi-Fi lost";
+    case kLoopStall: return "Loop stall";
+    case kBootDied: return "Boot died";
+    case kTest: return "Test";
+    default: return "Incident";
+  }
+}
+
+inline int describe(const Record &r, char *buf, size_t cap) {
+  char tag[12];
+  memcpy(tag, r.tag, 11);
+  tag[11] = 0;
+  if (r.kind == kBootDied) {
+    // The tag keeps 6 chars of the step name ("boot@networ"): the full name from boot_mark.h.
+    const char *step = strncmp(tag, "boot@", 5) == 0 ? tag + 5 : tag;
+    const size_t n = strlen(step);
+    for (uint16_t i = 0; n != 0 && i < lm_bootmark::kSteps; i++) {
+      if (strncmp(lm_bootmark::step_name(i), step, n) == 0) {
+        step = lm_bootmark::step_name(i);
+        break;
+      }
+    }
+    return snprintf(buf, cap, "Boot died at %s", step[0] ? step : "?");
+  }
+  return snprintf(buf, cap, "%s (%s)", kind_name(r.kind), tag);
 }
 
 // One record as a console line (INCIDENT LIST; the HITL reads these back).
