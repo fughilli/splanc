@@ -21,15 +21,15 @@
 
   "components": [
     {
-      "comment": "The real-phone unit's C6 DUT: the bench's spare board (USB-JTAG serial 8C:FD:49:11:32:18). Pinned to /dev/ttyACM0 in the env so the toolbox (hitl-flash/monitor) works unchanged. Every C6 on amd-rig belongs to exactly one unit: …FC:B0 and …FC:D8 are the SDR bench's two tee'd DUTs (catalog-sdr.json c6-0/c6-1), …F9:83:C8 is c6-b. Until 2026-10-03 this unit named …FC:D8 (read off the live rig 2026-09-20), which #174 then wired to the SDR bench, so both daemons could hand out one board. Flashed with the player firmware its default name is \"Led Widget CE0824\" (FNV-1a of its BT MAC 8C:FD:49:11:32:1A = base + 2, main.cpp); HITL_DUT_BLE_NAME carries that name so the real-BLE UI provisioner (phone_target.py → android_ble_provision.py) picks this board, not another Led Widget, out of the crowded lab airspace in the OS Bluetooth chooser.",
+      "comment": "The real-phone unit's C6 DUT (USB-JTAG serial 7C:0C:5F:CB:7D:9C, host port 8-1 = pci-0000:76:00.4-usb-0:1, hanging below the mini PC). Replaced 2026-12-21: the previous board 8C:FD:49:11:32:18 lost 18-22.5% of the phone's CONNECT_INDs vs 8-10% on two other C6s (crystal and firmware state ruled out). Pinned to /dev/ttyACM0 in the env so the toolbox (hitl-flash/monitor) works unchanged. Every C6 on amd-rig belongs to exactly one unit: …FC:B0 and …FC:D8 are the SDR bench's two tee'd DUTs (catalog-sdr.json c6-0/c6-1), …F9:83:C8 is c6-b. Flashed with the player firmware its default name is \"Led Widget F34CD8\" (FNV-1a of its BT MAC 7C:0C:5F:CB:7D:9E = base + 2, main.cpp); HITL_DUT_BLE_NAME carries that name so the real-BLE UI provisioner (phone_target.py → android_ble_provision.py) picks this board, not another Led Widget, out of the crowded lab airspace in the OS Bluetooth chooser.",
       "name": "c6-a",
       "type": "esp32c6",
       "devices": [
-        "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_8C:FD:49:11:32:18-if00:/dev/ttyACM0"
+        "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_7C:0C:5F:CB:7D:9C-if00:/dev/ttyACM0"
       ],
       "env": {
-        "HITL_ADAPTER_SERIAL": "8C:FD:49:11:32:18",
-        "HITL_DUT_BLE_NAME": "Led Widget CE0824"
+        "HITL_ADAPTER_SERIAL": "7C:0C:5F:CB:7D:9C",
+        "HITL_DUT_BLE_NAME": "Led Widget F34CD8"
       }
     },
     {

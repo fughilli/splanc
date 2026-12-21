@@ -163,7 +163,7 @@
     "type": "esp32c6",
     "kind": "usb",
     "capabilities": "flash, monitor, jtag, gdb, improv, wss-app, led-strip",
-    "identifier": "8C:FD:49:11:32:18",
+    "identifier": "7C:0C:5F:CB:7D:9C",
     "discovered": false,
     "pin_only": false,
     "source": "catalog-phone.json"
