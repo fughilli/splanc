@@ -204,6 +204,13 @@ jobs:
           python3 pi/hitl/observability/ram/snapshot.py --target esp32c3_netstack --out "$RUNNER_TEMP/ram" -- \
             -c opt --disk_cache="$HOME/.cache/bazel-disk"
 
+      # ESP32-C5 (docs/design/mesh-5ghz.md, 5G-1): the IDF-only c5 target + the raw
+      # 802.11 5 GHz link test, build-gated so the 5 GHz mesh work stays green.
+      - name: Build the ESP32-C5 raw 5 GHz link test (esp32c5, build-only)
+        run: |
+          bazel build -c opt --disk_cache="$HOME/.cache/bazel-disk" \
+            //firmware/c5mesh:c5raw_flashbundle
+
       # The mesh crates (docs/design/mesh.md M1: the ported swarm_net, its MbedTLS shim
       # and the Splanc layer) for both firmware targets. Build-only until an image links
       # them (M3); the host tests run in `bazel test //...`.
