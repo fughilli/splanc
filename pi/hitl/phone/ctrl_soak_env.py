@@ -431,6 +431,9 @@ def run_plan(a, ev, phone, app, duts, ips, lamps, links) -> int:
         scen = [s for s in scen if s.index in keep]
     plan_lamps = {k: plan_mod.Lamp(k, v["unit"], v["kind"]) for k, v in lamps.items()}
     ctx = Ctx(a.out, ev, phone, app, duts, ips, plan_lamps)
+    ctx.members_off_ap = a.members_off_ap
+    ctx.off_ap = set()
+    ctx.ssid, ctx.psk = a.ssid, os.environ.get(a.pass_env, "")
     results = {"seed": a.seed, "lamps": lamps, "ips": ips, "scenarios": []}
     path = os.path.join(a.out, "results.json")
     for sc in scen:
@@ -485,6 +488,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--ips", default="", help="label=ip,... with --no-prov")
     ap.add_argument("--seed", type=int, default=0, help="the pass seed (recorded)")
     ap.add_argument("--deadline", type=float, default=0.0, help="epoch: stop (cleanly) past it")
+    ap.add_argument(
+        "--members-off-ap",
+        action="store_true",
+        help="members leave the AP once in the mesh (only the gateway + phone hold AP slots)",
+    )
     a = ap.parse_args(argv)
     # SIGTERM (the orchestrator stopping us) unwinds like an exception: the finally
     # blocks stop logcat, the http server and the adb forwards, and close the consoles.

@@ -104,8 +104,10 @@ class BigEffectTest(unittest.TestCase):
 
         self.assertEqual(big_effect_source(1), big_effect_source(1))
         self.assertNotEqual(big_effect_source(1), big_effect_source(2))
-        # ~18 KB of source -> ~10.5 KB of bytecode (checked with the app's compiler).
-        self.assertGreater(len(big_effect_source(0)), 16000)
+        # 7 bands: ~5.5 KB of source -> ~3.8 KB of bytecode, 23: ~10.5 KB (the app's
+        # compiler; a C6 holds 4 KiB).
+        self.assertGreater(len(big_effect_source(0)), 5000)
+        self.assertGreater(len(big_effect_source(0, bands=23)), 16000)
 
 
 def inc(kind="drop", gw="a", serial=None, app=None, logcat=None, cause_event=""):
@@ -188,6 +190,61 @@ class TaxonomyTest(unittest.TestCase):
         self.assertEqual(s["rows"][0]["cause"], "gateway_crash")
         self.assertEqual(s["failures"], 2)
         self.assertIn("| 1 | no_recovery | gateway_crash | watchdog |", tax.render(s))
+
+
+class _FakeDut:
+    def __init__(self, echo: list[str]) -> None:
+        self.sent: list[str] = []
+        self.echo = echo
+
+    def mark(self) -> int:
+        return 0
+
+    def send(self, text: str, secret: bool = False) -> None:
+        self.sent.append(text)
+
+    def since(self, _mark: int):
+        return [(0.0, s) for s in self.echo]
+
+    def wait(self, pattern: str, timeout: float, since=None):
+        import re
+
+        return next((s for s in self.echo if re.search(pattern, s)), None)
+
+
+class _FakeCtx:
+    def __init__(self, dut) -> None:
+        self.duts = {"b": dut}
+        self.ips = {"b": "192.168.2.20"}
+        self.off_ap: set[str] = set()
+        self.ssid, self.psk = "bench", "pw"
+        self.events: list[tuple] = []
+
+    def ev(self, name: str, **kw) -> None:
+        self.events.append((name, kw))
+
+
+class OffApTest(unittest.TestCase):
+    def test_leave_then_rejoin(self):
+        import ctrl_soak_runner as runner
+
+        d = _FakeDut(
+            [
+                "[t=1] [wire] PROV received (ssid=ctrlsoak-no-ap) -> associating",
+                "[t=9] DHCP LEASE ACQUIRED: IP 192.168.2.21",
+            ]
+        )
+        ctx = _FakeCtx(d)
+        r = runner.member_leave_ap(ctx, "b")
+        self.assertTrue(r["prov_taken"])
+        self.assertEqual(
+            d.sent[:2], [f"PROV {runner.NOAP_SSID} {runner.NOAP_PSK}", "WIFI MODE manual"]
+        )
+        self.assertIn("b", ctx.off_ap)
+        self.assertTrue(runner.member_rejoin_ap(ctx, "b", timeout=1.0))
+        self.assertEqual(d.sent[2:], ["WIFI MODE auto", "PROV bench pw"])
+        self.assertEqual(ctx.ips["b"], "192.168.2.21")
+        self.assertNotIn("b", ctx.off_ap)
 
 
 if __name__ == "__main__":

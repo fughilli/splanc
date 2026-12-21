@@ -17,7 +17,9 @@ import re
 import time
 
 UNIFORM_SLIDERS = ".k-sheet .upanel-ctrl input[type=range]"
-EFFECT_CARDS = "button.library-card.map-row"
+# The built-in effects only: a shared user effect lands at the top of "Your effects" and
+# would shift every index (and a share the lamp refused has no sliders to tune).
+EFFECT_CARDS = "button.library-card.map-row.fxhome-row--builtin"
 OUTPUT_LEVEL = ".k-slider input[type=range]"
 POWER_SWITCH = ".k-sheet button.k-switch[aria-label='Lamp power']"
 MESH_SWITCH = ".mesh-section [role=switch]"
@@ -37,9 +39,17 @@ _FIND_TEXT_JS = """((sel, text, exact) => { const k = text.trim().toLowerCase();
           x1: r.left, x2: r.right, y1: r.top, y2: r.bottom, covered}; })"""
 
 
-def big_effect_source(variant: int = 0, bands: int = 23) -> str:
-    """A user-style effect that compiles to ~10.5 KB of bytecode (the size of the owner's
-    shared effect): drifting coloured bands over a dark base. The work is in update()
+# The biggest effect a lamp holds (firmware LM_FX_MAX_BYTES, led_caps.bzl): 4 KiB on a
+# C6, 16 KiB on a P4. 7 bands compile to ~3.8 KB (a C6's near-full effect, one wss
+# frame); 23 bands to ~10.5 KB (the owner's P4-sized effect: upload_chunk windows, the
+# chunked path). Every lamp a share reaches must hold it, so 23 only for an all-P4 mesh.
+SHARE_BANDS_C6 = 7
+SHARE_BANDS_P4 = 23
+
+
+def big_effect_source(variant: int = 0, bands: int = SHARE_BANDS_C6) -> str:
+    """A user-style effect (~3.8 KB of bytecode at 7 bands, ~10.5 KB at 23): drifting
+    coloured bands over a dark base. The work is in update()
     (once a frame), so shade() stays cheap on a C6. `variant` changes the colours' phases,
     so every share sends new bytes (a member never already holds it)."""
     v = 0.013 * variant
@@ -341,14 +351,16 @@ class Journeys:
         choices = [k for k in range(min(6, n or 6)) if k != self.effect_index]
         self.open_tune(self.rng.choice(choices))
 
-    def share_effect(self, variant: int, deadline_s: float = 120.0) -> dict:
+    def share_effect(
+        self, variant: int, deadline_s: float = 120.0, bands: int = SHARE_BANDS_C6
+    ) -> dict:
         """Write a new effect and push it, the way a user does: Effects > New effect, the
         source into the editor, then Push (or auto-push on compile). With "Control the
-        whole mesh" on, the app shares it with every member through the gateway; at
-        ~10.5 KB it is too big for one wss window, so it goes as upload_chunk windows the
-        gateway reassembles. Returns the editor's status trail; a failed push, a compile
-        error or no answer by the deadline is a JourneyError."""
-        src = big_effect_source(variant)
+        whole mesh" on, the app shares it with every member through the gateway; over
+        4 KiB (P4 meshes) it goes as upload_chunk windows the gateway reassembles.
+        Returns the editor's status trail; a failed push, a compile error or no answer
+        by the deadline is a JourneyError."""
+        src = big_effect_source(variant, bands)
         self.close_sheets()
         self.app.go("#/effects")
         self.tap_text("button", "New effect", timeout=15)

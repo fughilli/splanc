@@ -25,7 +25,7 @@ import time
 import ctrl_soak_member_ota as member_ota
 import ctrl_soak_plan as plan_mod
 from ctrl_soak_cdp import CdpClosed, CdpError
-from ctrl_soak_journeys import JourneyError, Journeys
+from ctrl_soak_journeys import SHARE_BANDS_C6, SHARE_BANDS_P4, JourneyError, Journeys
 
 POLL_S = 0.5
 STALL_S = 3.0
@@ -390,6 +390,78 @@ def mesh_leave_all(ctx) -> None:
     time.sleep(2.0)
 
 
+# -- members off the AP (owner: only the gateway and the phone hold bench-AP slots) --------
+# A member joins the mesh over Wi-Fi (the app provisions it through its own socket), then
+# leaves the AP: wired PROV to a network that is not there drops the association and the
+# join waits for a scan match that never comes, and WIFI MODE manual stops the background
+# rescans, so the radio stays on the AP's channel (the mesh's), up and unassociated. The
+# stored credentials are untouched (a network is stored only once it leases).
+NOAP_SSID = "ctrlsoak-no-ap"
+NOAP_PSK = "ctrlsoak-no-ap-psk"
+OFF_AP_RE = r"PROV received \(ssid=ctrlsoak-no-ap\)"
+
+
+def member_leave_ap(ctx, label: str, timeout: float = 15.0) -> dict:
+    d = ctx.duts[label]
+    mk = d.mark()
+    d.send(f"PROV {NOAP_SSID} {NOAP_PSK}")
+    d.send("WIFI MODE manual")
+    ok = d.wait(OFF_AP_RE, timeout, since=mk) is not None
+    ctx.off_ap.add(label)
+    ctx.ev("member_off_ap", lamp=label, ok=ok)
+    log(f"{label}: off the AP ({'PROV taken' if ok else 'no PROV echo'})")
+    return {"lamp": label, "prov_taken": ok}
+
+
+def member_rejoin_ap(ctx, label: str, timeout: float = 90.0) -> bool:
+    """Back onto the bench AP (to be provisioned into a mesh again): auto mode + the real
+    network; True once it leases (its IP is refreshed in ctx.ips)."""
+    from ctrl_soak_env import LEASE_RE
+
+    d = ctx.duts[label]
+    mk = d.mark()
+    d.send("WIFI MODE auto")
+    d.send(f"PROV {ctx.ssid} {ctx.psk}", secret=True)
+    end = time.time() + timeout
+    while time.time() < end:
+        for _t, s in d.since(mk):
+            m = LEASE_RE.search(s)
+            if m:
+                ctx.ips[label] = m.group(1)
+                ctx.off_ap.discard(label)
+                ctx.ev("member_on_ap", lamp=label, ip=m.group(1))
+                log(f"{label}: back on the AP at {m.group(1)}")
+                return True
+        time.sleep(0.5)
+    ctx.ev("member_on_ap", lamp=label, ok=False)
+    log(f"{label}: NOT back on the AP within {timeout:.0f}s")
+    return False
+
+
+def off_ap_report(ctx, labels, t0: float, t1: float) -> dict:
+    """Per off-AP member: did it stay off (no lease, no AP association) and what its mesh
+    said about the channel."""
+    out = {}
+    for k in labels:
+        lines = [s for _t, s in ctx.duts[k].window(t0, t1)]
+        out[k] = {
+            "leased": sum(1 for s in lines if "DHCP LEASE ACQUIRED" in s),
+            "assoc": sum(1 for s in lines if "auth ok -> assoc" in s or "assoc status=0" in s),
+            "camp": [s.strip()[:160] for s in lines if "[mesh] channel:" in s][:5],
+        }
+    return out
+
+
+def _reoff_after_boot(ctx, label: str, delay: float) -> None:
+    """After a member reboot: once its console is back, send it off the AP again (it boots
+    onto its stored network; manual mode persists, the join window does not)."""
+    time.sleep(delay + 3.0)
+    d = ctx.duts[label]
+    mk = d.mark()
+    d.wait(r"\[mesh\]|TCP LISTEN|DHCP LEASE", 60.0, since=mk)
+    member_leave_ap(ctx, label)
+
+
 def run_scenario(ctx, scen) -> dict:
     """Build the topology, hammer, run the events, collect the incidents."""
     out_dir = os.path.join(ctx.out, f"s{scen.index:02d}")
@@ -420,6 +492,10 @@ def run_scenario(ctx, scen) -> dict:
 
     # -- topology ---------------------------------------------------------------------
     t_setup = time.time()
+    for k in sorted(getattr(ctx, "off_ap", set())):
+        member_rejoin_ap(ctx, k)
+    gw_url = f"wss://{ctx.ips[scen.gateway]}/ws"
+    mon.gw_url = gw_url
     mesh_leave_all(ctx)
     try:
         j.dismiss_banners()
@@ -440,6 +516,8 @@ def run_scenario(ctx, scen) -> dict:
             res["setup"]["mesh_ready_s"] = round(ready, 1)
             j.mesh_control_on(labels[scen.gateway])
             res["setup"]["mesh"] = True
+            if getattr(ctx, "members_off_ap", False):
+                res["setup"]["off_ap"] = [member_leave_ap(ctx, m) for m in members]
         except Exception as e:  # noqa: BLE001
             res["setup"]["mesh"] = False
             setup_inc.append({"kind": "setup_failed", "what": "create_mesh", "error": str(e)[:400]})
@@ -548,6 +626,8 @@ def run_scenario(ctx, scen) -> dict:
         cut_evidence(ctx, inc)
     res["incidents"] = setup_inc + mon.incidents
     res["mesh_lines"] = mesh_summary(ctx, t_start, t_end)
+    if getattr(ctx, "members_off_ap", False):
+        res["off_ap"] = off_ap_report(ctx, [m for m in scen.members], t_start, t_end)
     fails = [i for i in res["incidents"] if i["kind"] != "expected"]
     log(
         f"=== scenario #{scen.index} done: {res['hammered_s']}s, moves={moves[0]}, "
@@ -717,12 +797,20 @@ def run_event(ctx, j: Journeys, mon: Monitor, e, labels: dict, scen, on_move) ->
             mon.cause_ended()
         elif e.kind in ("member_reset", "gateway_reset"):
             ctx.duts[e.target].reset()
+            if e.target in getattr(ctx, "off_ap", set()):
+                threading.Thread(
+                    target=_reoff_after_boot, args=(ctx, e.target, 0.0), daemon=True
+                ).start()
             if e.kind == "gateway_reset":
                 time.sleep(1.0)
                 mon.cause_ended()  # the lamp is booting: its own boot counts as recovery time
         elif e.kind in ("member_power_cut", "gateway_power_cut"):
             th = threading.Thread(target=ctx.duts[e.target].hard_off, args=(e.hold_s,), daemon=True)
             th.start()
+            if e.target in getattr(ctx, "off_ap", set()):
+                threading.Thread(
+                    target=_reoff_after_boot, args=(ctx, e.target, e.hold_s), daemon=True
+                ).start()
             if e.kind == "gateway_power_cut":
                 th.join(timeout=e.hold_s + 10)
                 mon.cause_ended()
@@ -738,9 +826,20 @@ def run_event(ctx, j: Journeys, mon: Monitor, e, labels: dict, scen, on_move) ->
             j.open_tune()
         elif e.kind == "share_effect":
             ctx.shares = getattr(ctx, "shares", 0) + 1
-            rec["share"] = j.share_effect(ctx.shares)
+            kinds = {ctx.plan_lamps[k].kind for k in [scen.gateway, *scen.members]}
+            bands = SHARE_BANDS_P4 if all(k.startswith("p4") for k in kinds) else SHARE_BANDS_C6
+            rec["share"] = j.share_effect(ctx.shares, bands=bands)
             log(f"share: {rec['share']['outcome']} in {rec['share']['s']}s")
             j.open_tune()
+        elif e.kind == "ota_member" and e.target in getattr(ctx, "off_ap", set()):
+            # Firmware never crosses the mesh on main (the gateway's relay allow-list,
+            # firmware/mesh/src/gateway.rs RELAYED, has no OTA arm) and the member has
+            # no IP off the AP: nothing can update it. A gap, recorded as a failure.
+            rec["ota_member"] = {
+                "outcome": "no_path",
+                "why": "member off the AP: no IP, " "and no firmware arm on the mesh relay",
+            }
+            raise RuntimeError(f"{e.target}: " + rec["ota_member"]["why"])
         elif e.kind == "ota_member":
             # The orchestrator pushes it (it has the proto): ask, and keep hammering.
             ctx.ota_members = getattr(ctx, "ota_members", 0) + 1
@@ -750,7 +849,12 @@ def run_event(ctx, j: Journeys, mon: Monitor, e, labels: dict, scen, on_move) ->
             j.member_remove(gw, labels[e.target])
             j.open_tune()
         elif e.kind == "member_add":
+            off = e.target in getattr(ctx, "off_ap", set())
+            if off and not member_rejoin_ap(ctx, e.target):
+                raise RuntimeError(f"{e.target} did not rejoin the AP to be added")
             j.member_add(gw, labels[e.target])
+            if off:
+                member_leave_ap(ctx, e.target)
             j.open_tune()
         rec["ok"] = True
     except Exception as ex:  # noqa: BLE001
@@ -758,9 +862,11 @@ def run_event(ctx, j: Journeys, mon: Monitor, e, labels: dict, scen, on_move) ->
         rec["ok"] = False
         rec["error"] = f"{type(ex).__name__}: {str(ex)[:300]}"
         log(f"event {e.kind} FAILED: {rec['error']}")
-        kind = {"ota_gateway": "ota_failed", "share_effect": "share_failed"}.get(
-            e.kind, "journey_failed"
-        )
+        kind = {
+            "ota_gateway": "ota_failed",
+            "share_effect": "share_failed",
+            "ota_member": "ota_member_failed",
+        }.get(e.kind, "journey_failed")
         inc = {
             "kind": kind,
             "t": time.time(),

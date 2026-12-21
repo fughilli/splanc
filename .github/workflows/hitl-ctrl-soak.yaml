@@ -47,7 +47,12 @@ on:
         required: false
         default: false
       share:
-        description: 'Also write a ~10 KB effect in the editor and share it with the mesh (chunked upload)'
+        description: 'Also write an effect in the editor and share it with the mesh (as big as every lamp holds: ~3.8 KB on a C6, ~10.5 KB chunked on an all-P4 mesh)'
+        type: boolean
+        required: false
+        default: false
+      members_off_ap:
+        description: 'Members leave the bench AP once in the mesh (only the gateway and the phone hold AP slots)'
         type: boolean
         required: false
         default: false
@@ -122,6 +127,7 @@ jobs:
           if [ -n "$ONLY" ]; then args+=(--only "$ONLY"); fi
           if [ "${{ github.event.inputs.ota }}" = "true" ]; then args+=(--ota); fi
           if [ "${{ github.event.inputs.share }}" = "true" ]; then args+=(--share); fi
+          if [ "${{ github.event.inputs.members_off_ap }}" = "true" ]; then args+=(--members-off-ap); fi
           bazel run -c opt --disk_cache="$HOME/.cache/bazel-disk" \
             --experimental_worker_for_repo_fetching=off --loading_phase_threads=1 \
             //pi/hitl/phone:ctrl_soak -- "${args[@]}"
