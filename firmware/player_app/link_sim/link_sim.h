@@ -79,6 +79,14 @@ void p4_stall_ms(int ms);
 // still counts it as up (frontend_p4_up) and forwards to it: a slow dispatch.
 void p4_busy_ms(int ms);
 
+// The stand-in player takes `ms` of the P4's loop for every message it dispatches (its loop
+// blocks: nothing else of the P4 runs meanwhile). 0, the default: instant.
+void p4_dispatch_ms(int ms);
+// The stand-in player refuses messages of exactly `len` bytes the way the real one refuses an
+// upload window it can't take: lm_link_dispatch < 0, and link_transport answers the session
+// with LK_OP_RESET in place of a REPLY. 0, the default: refuses none.
+void p4_refuse_len(size_t len);
+
 // The current virtual time, in microseconds.
 int64_t now_us();
 
