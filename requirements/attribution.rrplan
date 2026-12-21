@@ -37,11 +37,6 @@ targets:
   shared: true
   cases: 1064
   per_case_output: true
-- target: //requirements:model_test
-  claimed_by: [PR-23, PR-25]
-  shared: true
-  cases: 1
-  per_case_output: false
 - target: //web:clocksync_test
   claimed_by: [PR-13, PR-29]
   shared: true
@@ -73,25 +68,6 @@ targets:
   cases: 3
   per_case_output: true
 groups:
-- target: //pi/hitl/harness:e2e_netstack
-  group: hitl_e2e
-  counts_toward: [PR-13, PR-21, PR-22, PR-26, PR-29, PR-35]
-  tags: [PR-13, PR-21, PR-22, PR-26, PR-29, PR-35]
-  owner: PR-13
-  cases:
-  - path: hitl_e2e::flash_boot
-    status: passed
-    counts_toward: [PR-13, PR-21, PR-26]
-    file: pi/hitl/harness/hitl_e2e.py
-  - path: hitl_e2e::improv_provision
-    status: passed
-    counts_toward: [PR-13, PR-29]
-    file: pi/hitl/harness/hitl_e2e.py
-  - path: hitl_e2e::websocket_checks
-    status: passed
-    counts_toward: [PR-13, PR-22, PR-35]
-    file: pi/hitl/harness/hitl_e2e.py
-  reason: each phase asserts PR-13 flows (BLE discovery, Improv provisioning, LAN ws connect, rename); no phase has an assertion of its own for PR-21/PR-26 (heap), PR-29 (readiness/retry), PR-22 (disconnect) or PR-35 (identity reconcile), so those read UNVERIFIED at hitl until S5 adds real checks
 - target: //pi/hitl/tests:hitl_test
   group: pi.hitl.tests.test_agent_manifest_check
   counts_toward: [PR-40, PR-41, PR-42]
@@ -3280,15 +3256,6 @@ groups:
   - path: pi.server.tests.test_session::test_status_without_session_is_zero
     status: passed
   reason: 'SessionManager start/stop/persist, status, reconfigure and MapStore JSON/CSV save: PR-11 ''capture ... import/export''; Part C''s ''reconnect/resume'' cases do not exist and no case involves a disconnect, so PR-22 is left with no software evidence (an honest gap)'
-- target: //requirements:model_test
-  group: ''
-  counts_toward: [PR-23, PR-25]
-  target_claims: [PR-23, PR-25]
-  owner: PR-25
-  cases:
-  - path: '[target]'
-    status: passed
-  reason: 'validates the requirements model and the coverage gate in CI: PR-25 ''CI shall enforce quality gates''; it validates no HITL/CI operational flow (PR-23)'
 - target: //web:clocksync_test
   group: clocksync
   counts_toward: [PR-13, PR-29]
