@@ -1,0 +1,234 @@
+# netstack on the ESP32-C5: port plan
+
+Status: proposed, 2026-12-21. Milestone M1 (RX into our ring on C5 silicon) is in its own PR,
+stacked on the C5 build target (#1242). Nothing else here is built yet.
+
+Owner decision on desk D-929 (2026-12-21): *"We don't want the vendor wifi radio path in the
+product. Their memory management is abysmal. We should start with porting netstack to C5."*
+
+**Needs.** UN-7 (stable under memory pressure: the vendor Wi-Fi driver's buffers are the
+heap-hungry part of the radio path), UN-6 (predictable performance on constrained hardware) and
+UN-9 (lights stay smooth while the network works). The 5 GHz mesh backhaul
+(`docs/design/mesh-5ghz.md`, #1242) is the reason for the C5. It measured 100 % delivery on
+UNII-3 where 2.4 GHz is crowded, but it measured that on the vendor raw path. This plan puts it
+on ours.
+
+## 1. What "netstack" replaces today, and what it doesn't
+
+On the C6 player (`//firmware/player_app:esp32c6_netstack`) the data path is ours. That covers
+the RX descriptor ring, TX descriptors, MLME (auth/assoc), the WPA2 4-way and group rekey,
+CCMP, DHCP, TCP, TLS and WebSocket, all heapless and sized at compile time
+(`firmware/netstack/DESIGN.md`).
+
+The vendor blobs still do a few jobs, all of them at bring-up and none of them per frame:
+
+| Vendor job | Call site (`netstack_transport.cpp`) | Per-frame? |
+| --- | --- | --- |
+| PHY/RF init and calibration (libphy) | `esp_wifi_init`/`esp_wifi_start` in `radio_bringup` | no |
+| Channel programming | `esp_wifi_set_channel` (join, background sweeps) | no |
+| First AP scan cache | `wifi_scan_cache()` before the hijack | no |
+| STA vif + force-awake | `ieee80211_ioctl` → `wifi_hw_start`, `ic_set_vif`, `pm_go_to_wake` | no |
+| HW key slot (HW decrypt) | `wDev_Insert_KeyEntry` | at join |
+| BLE controller + coex lever | `esp_bt_controller_*`, `pm_go_to_sleep/wake` (4 ms coex tick) | no |
+
+The vendor buffer pools are cut to the minimum the driver accepts:
+`static_rx_buf_num=2`, `dynamic_rx_buf_num=6`, `static_tx_buf_num=2`, AMPDU off, no NVS, and
+the event loop is deleted after the scan. Its RX ISR is detached (`WIFI_MAC_INTR_MAP = 0`),
+so no vendor buffer is touched per frame.
+
+**The port keeps this boundary.** M1–M6 move the C6 architecture onto the C5 unchanged:
+vendor PHY at bring-up, our data path. M7 (§5) covers how far the vendor can be pushed out
+after that, with numbers. Writing our own PHY is not on the table for the C5. §2.6 has the
+evidence.
+
+## 2. C6 → C5 hardware deltas (evidence)
+
+Method: both chips come from the same ESP-IDF build (v5.5.4 735507283d, esp32-arduino-libs
+`43a8f6d`). That means the blob deltas are chip deltas and not version noise. Sources:
+
+- the SoC headers (`soc/reg_base.h`, `soc_caps.h`, `soc.h`, `interrupt_matrix_reg.h`,
+  `pcr_reg.h`, `modem/reg_base.h`);
+- the ROM linker scripts (`esp32c{6,5}.rom.*.ld`);
+- `libpp.a`/`libnet80211.a`/`libphy.a`, compared per function on the MMIO addresses each one
+  uses.
+
+The comparison tool, `tools/blobdiff/mmio_by_function.py` (this PR), lifts
+`lui`+`addi`/`lw`/`sw` pairs out of `objdump -d` and diffs the address sets per function.
+Across the `hal_`/`mac_`/`wDev_`/`ic_`/`pm_`/`tsf` functions of `libpp.a` it found 102 with
+identical register sets and 154 that differ. The rows below are the ones netstack touches.
+To reproduce one row: `mmio_by_function.py --objdump riscv32-esp-elf-objdump
+<c6>/lib/libpp.a <c5>/lib/libpp.a --addr 0x600a4084`.
+
+### 2.1 Core, memory, interrupts
+
+| | ESP32-C6 | ESP32-C5 | Evidence | Impact |
+| --- | --- | --- | --- | --- |
+| ISA | rv32imac | rv32imac | SDK `flags/c_flags`: `-march=rv32imac_zicsr_zifencei` on both | Same Rust target. **`target_feature="a"` no longer tells the chips apart** (§2.5) |
+| HP SRAM | 512 KB, 0x4080_0000–0x4088_0000 | 384 KB, 0x4080_0000–0x4086_0000 | `soc.h` `SOC_DRAM_HIGH` | **−128 KB** (risk R1) |
+| App-usable SRAM | 0x6E610 = 441.5 KB | 0x4E5A0 = 313.4 KB | `ld/memory.ld` `sram_seg` | The boot-heap budget has to be re-proved |
+| SRAM base for TX PLCP0 encoding | 0x4080_0000 | 0x4080_0000 | `SOC_DIRAM_DRAM_LOW` | `tx.rs` `SRAM_BASE` unchanged |
+| Interrupt controller | PLIC | CLIC | `soc_caps.h` `SOC_INT_PLIC_SUPPORTED` / `SOC_INT_CLIC_SUPPORTED` | Map register is the same, see next row |
+| WiFi MAC interrupt map | `0x6001_0000` (source 0) | `0x6001_0000` (source 0) | `interrupt_matrix_reg.h`; `interrupts.h` `ETS_WIFI_MAC_INTR_SOURCE = 0` | Writing 0 still detaches it: `ETS_INVALID_INUM = 0` on the C5 (`soc.h:230`). Checked on silicon in M1 |
+
+### 2.2 WiFi MAC (`0x600A_4000` block)
+
+The C5's MAC is version 3 (`SOC_WIFI_MAC_VERSION_NUM` 2 → 3). The register block base is the
+same, and the RX side is unchanged:
+
+| Register (netstack name) | C6 | C5 | Evidence (C5 `libpp` users) |
+| --- | --- | --- | --- |
+| `RX_CTRL` (enable bit31, reload bit0) | 0x600A_4080 | same | `hal_mac_rx_enable`, `hal_mac_rx_set_dscr_reload` (byte-identical code) |
+| `RX_DSCR_BASE/NEXT/LAST` | 0x600A_4084/88/8C | same | `hal_mac_rx_set_base`, `hal_mac_rx_read_rxdscrnext`, `hal_mac_rx_get_last_dscr` |
+| `INT_STATUS/INT_CLEAR` | 0x600A_4C48/4C | same | `hal_mac_interrupt_get_event/clr_event` |
+| Own MAC slot 0 (auto-ACK) | 0x600A_405C/60 | same | `hal_mac_set_addr` |
+| BSSID slot 0 | 0x600A_4000/04 | same | `hal_mac_set_bssid` |
+| MAC retention (`hal_mac_init`) | 0x600A_4CA8 | same | `hal_mac_init` (byte-identical) |
+| Crypto engine ctrl, key slots | 0x600A_4800/04/10/14, 0x600A_5800+40·n | same | `hal_crypto_init/enable`, `hal_crypto_clr_key_entry` |
+| TXQ PLCP0 (`desc − SRAM_BASE \| 0xC000_0000`) | 0x600A_4D6C − 0x10·q | same | `hal_mac_txq_enable`, `hal_mac_set_txq_invalid` |
+| TXQ state / clear | 0x600A_4CB0 / 4CAC | same | `hal_mac_get_txq_state`, `hal_mac_clr_txq_state` |
+| **`mac_txrx_init` sequence** (`lmac.rs` `SEQ`, 16 entries) | as reversed | 14 addresses unchanged, **2 moved**: 0x40F8 → 0x4108, 0x4110 → 0x4118 | C5 `mac_txrx_init` (14 common addresses) |
+| **Per-queue TX PHY block** (rate, PLCP1/2, length) | base ≈0x600A_5488, stride 0x74 | **re-laid out, stride 0x78** | `mac_tx_set_plcp2`: 0x54BC → 0x54E8, stride `li -116` → `li -120`; `dbg_read_tx_sig`: 0x5488 → 0x54B0, 0x54A0 → 0x54CC, 0x54A4 → 0x54D0; `hal_mac_get_txq_complete`: 0x54D0/54E0/54F4 → 0x54FC/550C/5520 |
+| **TSF timer** | 0x600A_D000 block (`D014` latch, `D020` count) | **0x600A_D800** block (`D814`, `D820`) | `hal_mac_tsf_get_time`, `tsf_hal_get_counter_value` and every other TSF accessor (69 functions): +0x800, some fields +0x808 |
+| RX vector header before the frame | 92 B (`RX_VECTOR_HDR`, measured on C6) | **64 B predicted** | `sizeof(esp_wifi_rxctrl_t)` built under `CONFIG_SOC_WIFI_MAC_VERSION_NUM` 2 → 0x5C, 3 → 0x40 (same header file, two layouts). **M1 measures it** |
+| Modem syscon | 0x600A_9800 | 0x600A_9C00 | `modem/reg_base.h` | Not used by netstack today |
+
+**Conclusion for the MAC.** RX ports as is: M1 runs the C6's `RxRing` and `lmac::datapath`
+code byte for byte. TX needs work. The PLCP0 arm is unchanged, but the per-queue rate and
+length words that `tx.rs` `set_rate` writes (0x5488…0x54BC, stride 0x74) have moved and been
+re-laid out. Two of the `mac_txrx_init` words have also moved. That is M2.
+
+### 2.3 Vendor entry points the transport calls
+
+All of them exist on the C5 with the same names. Some moved from flash into mask ROM, where
+they can't be patched or relinked:
+
+| Symbol | C6 | C5 |
+| --- | --- | --- |
+| `wifi_hw_start/stop`, `ieee80211_ioctl` | libnet80211 | libnet80211 |
+| `ic_set_vif`, `pm_disconnected_stop`, `pm_go_to_wake/sleep`, `ic_set_rx_policy`, `ic_rx_enable_bssid_check`, `wDev_Insert_KeyEntry`, `hal_crypto_enable` | libpp | libpp |
+| `ic_get_trc` | ROM 0x40000c04 | ROM 0x40000c74 |
+| `ppTxPkt`, `esf_buf_alloc`, `wDev_AppendRxBlocks` | libpp | **ROM** (0x40000ea8, 0x40000bf4, 0x40000fb0) |
+| ROM symbol counts: pp / net80211 / coexist / phy | 353 / 37 / 23 / **224** | 400 / 60 / 24 / **6** |
+
+The vendor TX control block layout changed too: `mac_tx_set_plcp1/2/htsig` read the
+descriptor's PHY info at +56 on the C5, against +52 on the C6. The HW-encrypt `ppTxPkt` bridge
+(`hw-crypto-tx-seam.md`, not used in production; software CCMP is) would have to be reverse
+engineered again. Nothing on the production path depends on it.
+
+The `ioctl` command number (23, `sta_rx_start_handler`) and the `ic_set_vif` arguments are
+reversed C6 ABI. They are re-checked at M3, the first milestone that needs the STA vif.
+
+### 2.4 BLE and coexistence
+
+- **HCI ABI: same as the C6.** `r_ble_hci_trans_cfg_hs/hs_cmd_tx/hs_acl_tx/buf_alloc` are in
+  `libble_app.a` on both chips, so `hci.rs` and the player's Improv path need no shim. This
+  is unlike the C3 port (#216), where the names had no `r_` prefix.
+- **Coex.** `SOC_COEX_HW_PTI` is on both chips, and the PM lever (`pm_go_to_sleep/wake`) the
+  4 ms coex tick uses exists on the C5. The C5 has **one RF chain for both bands**. #1242
+  measured a 0.9 ms switch within a band and 1.3 ms across bands. So 5 GHz Wi-Fi and 2.4 GHz
+  BLE still time-share one radio, and the phase-aware BLE yield has to be re-measured on the
+  C5 (M5).
+
+### 2.5 Crypto (HW AES for CCMP)
+
+The AES block is at the same base with the same register offsets (`aes_reg.h`, 0x6008_8000).
+**The PCR clock/reset words moved**: `PCR_AES_CONF` 0xC8 → 0xCC and `PCR_DS_CONF` 0xE0 → 0xE4
+(`pcr_reg.h`). On the C6, 0xCC is the SHA clock.
+
+`ccmp.rs` `hw_aes` is selected by `target_feature = "a"`, which is true on the C5 too. It
+already **compiles for the C5 with the C6's PCR offsets**. `//firmware/c5mesh` links the crate
+but never calls CCMP, so nothing breaks today. Before M3 the chip has to be an explicit cfg
+(see §4), not an ISA feature.
+
+### 2.6 PHY: stays vendor
+
+The C5's libphy is a different generation:
+
+- The C6 has 224 PHY routines in mask ROM. The C5 has 6 (`set_chan_reg`,
+  `set_channel_rfpll_freq`, `chip_v7_set_chan_ana`, …), so the rest of the C5 PHY is in
+  `libphy.a`, in flash and RAM.
+- The PBUS force-mode registers `regs::pbus` names (0x600A_08C8/08CC/0904/090C) are not used
+  by any C5 libphy function.
+- `chip_v7_set_chan` and `ram_pbus_force_mode` don't exist on the C5.
+
+`regs::pbus`, `regs::i2c_rf` and `phy.rs` were C6 reverse-engineering stubs and are not on the
+product path. They don't port, and nothing here asks them to.
+
+### 2.7 5 GHz
+
+- `SOC_WIFI_SUPPORT_5G`. Channels are set with `esp_wifi_set_channel` after
+  `esp_wifi_set_band_mode`. Regulatory comes from `esp_wifi_set_country_code`.
+- **No DSSS/CCK on 5 GHz.** `tx.rs` writes a fixed rate word (`0x1414_0014`) captured on the
+  C6 at 2.4 GHz. M5 has to program an OFDM rate for 5 GHz frames. #1242 found that the vendor
+  rejects 11a/HT/HE rates while tuned to 2.4 GHz; the reverse also needs checking.
+- The join scan hop list (`wifi_scan.h`) is 2.4 GHz only.
+- DFS channels (52–144) are passive-scan only. A STA may follow an AP there, but the mesh
+  backhaul stays on non-DFS UNII-1 (36–48) and UNII-3 (149–165), as in `mesh-5ghz.md`. On the
+  bench, UNII-1 delivered 3–93 % (neighbour interference) and UNII-3 delivered 100 % (#1242).
+
+## 3. Code structure
+
+- **Chip cfg, not ISA cfg.** The netstack crate gets a `--cfg esp32c5` from a
+  `select(@embedded//platforms:is_esp32c5)` in `rustc_flags`. `regs.rs` grows a `chip`
+  module with the per-chip constants from §2.2 and §2.5:
+  - `mac_txrx_init` words;
+  - the TX PHY block base and stride;
+  - TSF base;
+  - `RX_VECTOR_HDR`;
+  - `PCR_AES_CONF`/`PCR_DS_CONF`.
+
+  Nothing chip-specific stays hard-coded in `tx.rs`, `lmac.rs`, `mac.rs` or `ccmp.rs`. Host
+  tests run the register-sequence checks for both chips.
+- **The transport.** `netstack_transport.cpp` has one `LM_CHIP_ESP32C3` guard today. The C5
+  gets no guard: it takes the same path, with the chip constants supplied from Rust.
+- **The player build.** The in-tree C5 target is IDF-only (#1242), but arduino-esp32 3.3.10
+  (the core already in the nix store) ships an `esp32c5` variant. M4 wires the Arduino core
+  for the C5 in `patches/embedded-esp32c5.patch`, the way the C6 is wired, so `main.cpp` and
+  the transport build unchanged.
+
+## 4. Milestones
+
+Each milestone ends with a HITL test on a rig-4 C5 unit (`sku=esp32c5`, units `c5-f930d0`,
+`c5-f92f80`, `c5-f9317c`) that asserts on the DUT's serial log. The log is attached to the
+result. M1–M4 are on 2.4 GHz against the rig's own AP; M5–M6 add 5 GHz.
+
+| M | Scope | What the HITL test proves | Depends on |
+| --- | --- | --- | --- |
+| **M1** RX sniff, 2.4 GHz | C5 build of the unchanged `RxRing` + `lmac::datapath`; vendor PHY; ISR detach on CLIC | `netstack_c5_rx_sniff`: (a) `RX_DSCR_BASE` points into our ring; (b) ≥10 beacons land in it; (c) one stable RX-vector offset (measures the 92 → 64 prediction); (d) the 802.11 FCS of each frame checks (the DMA delivered whole, unaltered MPDUs); (e) the BSSIDs match a vendor promiscuous reference on the same channel; (f) the vendor sees zero frames after the hijack | #1242 |
+| **M2** TX + ACK | Re-derive the C5 TX PHY block: per-field diff of `mac_tx_set_*` plus a vendor-TX register capture, as the C6's M1a did. Per-chip `mac_txrx_init`. Own-MAC auto-ACK | Probe requests from our descriptors get probe responses addressed to our MAC. A unicast data frame to the rig AP is delivered with 0 AP-side retries (`wifi_station` stats). A frame from the AP to us is not retried (our HW ACK) | M1 |
+| **M3** Association + WPA2 | Chip cfg (§3), PCR offsets for HW AES, ioctl/STA vif path, the transport on the C5 (still in a test app) | Auth, assoc, then the 4-way to DONE on the rig AP. A group rekey is serviced (`rekeys=` counter). CCMP round trip (ping). HW AES self-test passes on the C5 | M2 |
+| **M4** DHCP, TCP, TLS: the player | Arduino core wiring for the C5; `esp32c5_netstack` player image; boot-heap budget gate for the C5 (`boot_heap_budget_test` calibration) | `e2e_netstack` and `loaded_tls` with `sku=esp32c5`: BLE Improv provisioning, DHCP, wss :443, a session. Boot heap measured against the C6's 151,864 B for 1024+1024 LEDs | M3 |
+| **M5** 5 GHz | Band mode, 5 GHz channel list (UNII-1/3 active, DFS passive), OFDM rates for 5 GHz TX, country code, coex re-measure | Join a 5 GHz AP and run `e2e_netstack` over it. The AP is a **second C5 unit running a vendor softAP** (a DUT, so this needs no rig-host change). A real 5 GHz rig AP is a host change and goes to the owner | M4 |
+| **M6** Mesh on 5 GHz | Netstack raw p2p frames (`p2p.rs`) on the C5 backhaul in place of `c5raw`'s `esp_wifi_80211_tx` | Re-run the #1242 suite on our TX/RX path. Delivery, RTT (vendor 0.47 ms at 24M) and clock-offset SD (vendor 0.7–3 µs) no worse than the vendor numbers. Then `mesh_*` HITL on C5 units | M2, M5 |
+| **M7** (owner decision) Less vendor | Measured RAM of what is left (§5) | Heap delta per option | M4 |
+
+M1 is tractable now and is in its own PR. M2 is the first milestone with real reverse
+engineering in it (the TX block). M4 is the first one a user would see.
+
+## 5. Pushing the vendor out further (M7, for later)
+
+Once M4 runs, the remaining vendor footprint can be measured instead of guessed. M1 already
+prints the heap cost of `esp_wifi_init` with the player's minimal config. Options, cheapest
+first:
+
+1. **Keep as is.** Vendor at bring-up only, nothing per frame (the C6 today).
+2. **Drop `esp_wifi_*`, keep `esp_phy_enable` and the PHY channel calls.** No net80211/pp
+   state or buffers are allocated at all. This needs the STA-vif and force-awake effects of
+   `wifi_hw_start`/`ic_set_vif`/`pm_*` reproduced in our own register writes. Most of those
+   registers are already identified in §2.2.
+3. **Own PHY.** Not tractable on the C5 (§2.6). Not proposed.
+
+## 6. Risks
+
+| # | Risk | Mitigation / when it's known |
+| --- | --- | --- |
+| R1 | **128 KB less SRAM** (313 vs 441 KB usable). The C6 player needs 151,864 B of boot heap for 1024+1024 LEDs | M4 measures it. The boot-heap gate gets a C5 calibration. The C5 SKU may ship a lower `max_leds`. That is a product call and would come to the owner with numbers |
+| R2 | TX PHY block re-layout: a wrong rate word transmits silently at the wrong rate, or not at all | M2 derives it field by field from the blob and checks it over the air (probe responses, AP retry counters) |
+| R3 | Vendor functions now in ROM (`ppTxPkt`, `esf_buf_alloc`, `wDev_AppendRxBlocks`) can't be patched | The production path doesn't call them. Only the dormant HW-encrypt bridge does |
+| R4 | `hw_aes` compiles for the C5 with the C6's PCR offsets (§2.5) | Chip cfg lands in M3, before any C5 code calls CCMP |
+| R5 | Reversed C6 ABI (ioctl 23, `ic_set_vif` args) may differ on the C5 | M3 checks it. Fallback: promiscuous all-frames RX (already the C6 production mode) plus our own-MAC registers |
+| R6 | One RF chain: 5 GHz Wi-Fi and BLE provisioning time-share it | M5 re-measures the coex yield. Provisioning can complete on 2.4 GHz before the move to 5 GHz |
+| R7 | No 5 GHz AP on the rigs | A second C5 DUT as the AP (M5). A rig AP is a host change and goes to the owner |
+| R8 | Only 3 C5 units, all on rig-4 | C5 tests reserve by `sku=esp32c5`. A down unit is a CI failure, never a skip |
+| R9 | ISR detach on a CLIC chip | `ETS_INVALID_INUM = 0`. M1 shows the vendor receives nothing after the detach |
+| R10 | Regulatory: transmitting on DFS channels without radar detection | Mesh and active scan stay on non-DFS UNII-1/3. Country code is set explicitly |
