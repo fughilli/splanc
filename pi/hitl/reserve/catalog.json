@@ -1,5 +1,5 @@
 {
-  "comment": "splanc HITL fleet catalog (fleet-identical; baked into every rig image, read by hitl-reserved --catalog). USB ESP32-C6 boards are auto-discovered; network DUTs (a Pi player) are runtime-seeded via scripts/seed-network-dut.sh into the seeded_file below (no redeploy). The FX2 logic analyzer is a shared resource, dormant unless an FX2 is attached. Per-rig values (the provisioning-AP SSID/PSK = hostname) are passed as flags by nix/hitl-app.nix, not baked here. Ports 2222-2233 match the firewall range opened in hitl-app.nix. lease_seconds is the dead-client timeout (no heartbeat for that long = the holder is gone, the unit is reclaimed); clients heartbeat every 20 s, so 300 s rides out a 5-min tailnet blip while a killed CI job (cancel-in-progress, runner teardown) frees its DUT in <=5 min instead of 30 (2026-11-23: 352 dead holds cost 100 unit-hours in one week).",
+  "comment": "splanc HITL fleet catalog (fleet-identical; baked into every rig image, read by hitl-reserved --catalog). USB ESP32-C6 boards are auto-discovered; network DUTs (a Pi player) are runtime-seeded via scripts/seed-network-dut.sh into the seeded_file below (no redeploy). The FX2 logic analyzer is a shared resource, dormant unless an FX2 is attached. Per-rig values (the provisioning-AP SSID/PSK = hostname) are passed as flags by nix/hitl-app.nix, not baked here. Ports 2222-2233 match the firewall range opened in hitl-app.nix. lease_seconds is the dead-client timeout (no heartbeat for that long = the holder is gone, the unit is reclaimed); clients heartbeat every 20 s, so 300 s rides out a 5-min tailnet blip while a killed CI job (cancel-in-progress, runner teardown) frees its DUT in <=5 min instead of 30 (2026-11-23: 352 dead holds cost 100 unit-hours in one week). esp32p4-c6 is an ESP32-P4 + C6 board (the P4 player with its C6 front end) behind a CH343 USB bridge, cabled to the rig LAN for its Ethernet: discovery cannot see it (not the Espressif USB-JTAG glob), so a rig that has one seeds it (scripts/seed-network-dut.sh --usb-dev, name p4-*); seeded units are pin-only, so only `--type esp32p4-c6` or `--unit p4-…` lands on one. No unit of this type exists until a rig seeds it.",
   "workspace": "splanc",
   "lease_seconds": 300,
 
@@ -19,6 +19,19 @@
     "led-mapper-pi": {
       "kind": "network",
       "capabilities": ["improv", "wss-app", "led-strip", "spi-fpga"]
+    },
+    "esp32p4-c6": {
+      "kind": "usb",
+      "capabilities": [
+        "flash",
+        "monitor",
+        "improv",
+        "wss-app",
+        "chip:esp32p4",
+        "p4",
+        "c6-coproc",
+        "ethernet"
+      ]
     }
   },
 
