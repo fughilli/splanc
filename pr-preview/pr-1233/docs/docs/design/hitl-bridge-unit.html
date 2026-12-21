@@ -207,6 +207,7 @@
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../quickstart.html">Quickstart</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../manifesto.html">The manifesto</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../whats-new.html">What's new</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../architecture.html">Architecture</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../../subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -276,6 +277,7 @@
 <li class="toctree-l2"><a class="reference internal" href="ios-support.html">iOS support</a></li>
 <li class="toctree-l2"><a class="reference internal" href="on-device-models.html">On-device models</a></li>
 <li class="toctree-l2"><a class="reference internal" href="effects-demo.html">Effects demo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
@@ -465,8 +467,14 @@ line, streams the known-good image from rig-1 over HTTP onto the card, checks it
 sha256 and reboots. It never mounts a root. The card then boots by itself, as <code class="docutils literal notranslate"><span class="pre">pi-bridge-1</span></code>.</p></li>
 <li><p><strong>Known-good image:</strong> the <code class="docutils literal notranslate"><span class="pre">image-pi3-hitl</span></code> CI artifact, served by a small HTTP server on rig-1’s
 <code class="docutils literal notranslate"><span class="pre">end0</span></code>. Both are seeded as data, not baked into rig-1’s system
-(<code class="docutils literal notranslate"><span class="pre">pi/hitl/scripts/seed-bridge-recovery.sh</span></code>), so moving to a newer golden image needs no rig
-redeploy.</p></li>
+(<code class="docutils literal notranslate"><span class="pre">pi/hitl/scripts/seed-bridge-recovery.sh</span></code>, <code class="docutils literal notranslate"><span class="pre">SSH_KEY</span></code> = the rig’s deploy key), so moving to
+a newer golden image needs no rig redeploy. The seed records the image’s commit in
+<code class="docutils literal notranslate"><span class="pre">golden.meta.json</span></code>.</p></li>
+<li><p><strong>Kept current:</strong> nothing moves the golden image by itself, while the bridge moves with
+every OTA. <code class="docutils literal notranslate"><span class="pre">//pi/hitl/harness:bridge_recovery_freshness</span></code> flags recovery that is unseeded, down,
+unrecorded, or more than 7 days older (by commit date) than what the bridge runs. The desk
+watchdog runs it, so a stale recovery shows up as a <code class="docutils literal notranslate"><span class="pre">RECOVERY-*</span></code> line. Re-seed from main when
+it fires.</p></li>
 <li><p><strong>Limit:</strong> the ROM only falls back when it can’t read <code class="docutils literal notranslate"><span class="pre">bootcode.bin</span></code>. If <code class="docutils literal notranslate"><span class="pre">bootcode.bin</span></code> is
 readable but corrupt, or a later file is bad (<code class="docutils literal notranslate"><span class="pre">start.elf</span></code>, <code class="docutils literal notranslate"><span class="pre">config.txt</span></code>, the kernel, the
 initrd), the Pi hangs. A PoE cycle (§2.5) gives it another boot, which helps a transient hang
@@ -1026,7 +1034,7 @@ hosts, so it doesn’t apply to rig-3 any more: broken systems, trial boots and 
 what this DUT is for.</p>
 <p>On rig-1 the changes are the seeded-unit entry, the catalog’s new resource type and caps, and
 the recovery netboot module. The owner approved the netboot as a host change. It goes in through
-<code class="docutils literal notranslate"><span class="pre">pi/hitl</span></code> and the idle-gated deploy, never by hand. It’s inert on every other rig
+<code class="docutils literal notranslate"><span class="pre">pi/hitl</span></code> and the normal deploy (no idle gate needed since hitl-reserve #31), never by hand. It’s inert on every other rig
 (<code class="docutils literal notranslate"><span class="pre">hostName</span> <span class="pre">==</span> <span class="pre">&quot;hitl-rig-1&quot;</span></code>) and until it’s seeded. It touches neither <code class="docutils literal notranslate"><span class="pre">hitl-reserved</span></code> nor the
 provisioning AP. No hitl-reserve change is needed: seeded units, default domains, shapes and the
 planner all exist.</p>
@@ -1070,7 +1078,7 @@ planner all exist.</p>
 <td><p>The tests record peak memory and compare it with 512 MB</p></td>
 </tr>
 <tr class="row-odd"><td><p>A rig-1 redeploy drops queued reservations</p></td>
-<td><p>Idle-gated switch (hitl-idle-gated-deploy)</p></td>
+<td><p>Fixed by hitl-reserve #31: queue.json keeps the queue and active leases, and running containers survive the switch and are re-adopted. No idle gate.</p></td>
 </tr>
 <tr class="row-even"><td><p>rig-1 down = bridge tests and netboot down</p></td>
 <td><p>They fail as RIG_DOWN (owner rule)</p></td>

@@ -207,7 +207,10 @@ To protect the OLED from burn-in, it behaves as follows:
 
 - the image moves by one pixel every minute;
 - the screen dims after 2 minutes without a button press or a change;
-- the screen turns off after 30 minutes, but only while no pairing code is showing.
+- after 30 minutes, but only while no pairing code is showing, a dim screensaver takes over:
+  small Game of Life gliders crossing the screen, one for each fixture that is online. With
+  no fixture online, it shows "Splanc bridge / press any key" in small letters, drifting
+  slowly around the screen, so the screen never looks switched off.
 
 Any key wakes it. That first press only wakes the screen and does nothing else.
 
