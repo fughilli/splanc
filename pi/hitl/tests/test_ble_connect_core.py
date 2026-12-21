@@ -94,3 +94,31 @@ def test_air_ceiling_per_bench():
     assert core.air_ceiling_for("amd-rig.local") == 0.2
     assert core.air_ceiling_for("rig-1") == core.AIR_CEILING_DEFAULT
     assert core.air_ceiling_for("amd-rig", 0.05) == 0.05
+
+
+def test_classify_phone_nosync_vs_dropped():
+    # The DUT logged the link at 16:00:10.4 in every case; what the central saw differs.
+    nosync = "Connection Error: Connection attempt failed."
+    atts = [
+        dict(attempt(1, at(16, 0, 10.0), at(16, 0, 11.0), False, nosync), connected=False),
+        # connect() resolved, then the link died in discovery: a real drop.
+        dict(
+            attempt(2, at(16, 0, 10.0), at(16, 0, 11.0), False, "GATT Server is disconnected."),
+            connected=True,
+        ),
+        # connect() rejected for another reason: still dropped.
+        dict(attempt(3, at(16, 0, 10.0), at(16, 0, 11.0), False, "Unknown error"), connected=False),
+        # connect() state not recorded (an older loop page): conservative, dropped.
+        attempt(4, at(16, 0, 10.0), at(16, 0, 11.0), False, nosync),
+    ]
+    got = [a["cls"] for a in core.classify(atts, LOG)]
+    assert got == ["phone_nosync", "dropped", "dropped", "dropped"]
+
+
+def test_grade_phone_nosync_counted_apart_under_its_ceiling():
+    one = core.grade([{"cls": "ok"}] * 199 + [{"cls": "phone_nosync"}])
+    assert one["verdict"] == "PASS"
+    assert one["phone_nosync"] == 1 and one["dropped"] == 0
+    many = core.grade([{"cls": "ok"}] * 95 + [{"cls": "phone_nosync"}] * 5)
+    assert many["verdict"] == "FAIL"
+    assert any("failed to establish" in p for p in many["problems"])

@@ -8,7 +8,10 @@ import {
   BLE_FAST_UPLOAD_BYTES,
   BLE_FAST_UPLOAD_DEPTH,
   BleSocket,
+  CONNECT_ESTABLISH_ATTEMPTS,
   bleDeviceUrl,
+  connectGatt,
+  isEstablishFailure,
   parseCredit,
 } from "../src/net/bleTransport";
 import { FrameReassembler, frameWithLength } from "../src/net/bleFrame";
@@ -246,4 +249,74 @@ test("BleSocket stays on the legacy path without the credit characteristic", asy
   await opened(sock);
   assert.equal(sock.flowControlled, false);
   assert.equal(sock.uploadWindow, undefined);
+
+// The phone's controller sometimes fails to establish a link the device answered
+// correctly (HCI 0x3E; Chrome: "Connection attempt failed."). The app retries that
+// connect silently: the socket opens, and nothing is reported closed.
+const establishFailure = (): Error =>
+  Object.assign(new Error("Connection attempt failed."), { name: "NetworkError" });
+
+test("isEstablishFailure matches Chrome's 0x3E rejection only", () => {
+  assert.ok(isEstablishFailure(establishFailure()));
+  assert.ok(isEstablishFailure("NetworkError: Connection attempt failed."));
+  assert.ok(!isEstablishFailure(new Error("GATT Server is disconnected. Cannot retrieve services.")));
+  assert.ok(!isEstablishFailure(new Error("User cancelled the requestDevice() chooser.")));
+});
+
+test("connectGatt retries an establish failure and returns the link", async () => {
+  let calls = 0;
+  const server = await connectGatt({
+    connect: async () => {
+      calls++;
+      if (calls === 1) throw establishFailure();
+      return "server";
+    },
+  });
+  assert.equal(server, "server");
+  assert.equal(calls, 2);
+});
+
+test("connectGatt does not retry other errors, and gives up after its attempts", async () => {
+  let calls = 0;
+  await assert.rejects(
+    connectGatt({
+      connect: async () => {
+        calls++;
+        throw new Error("Bluetooth adapter not available.");
+      },
+    }),
+    /adapter not available/,
+  );
+  assert.equal(calls, 1);
+  calls = 0;
+  await assert.rejects(
+    connectGatt({
+      connect: async () => {
+        calls++;
+        throw establishFailure();
+      },
+    }),
+    /Connection attempt failed/,
+  );
+  assert.equal(calls, CONNECT_ESTABLISH_ATTEMPTS);
+});
+
+test("BleSocket rides through a failed establishment: opens, never reports a close", async () => {
+  const dev = new FakeDevice();
+  const realConnect = dev.gatt.connect;
+  let calls = 0;
+  dev.gatt.connect = async () => {
+    calls++;
+    if (calls === 1) throw establishFailure();
+    return realConnect();
+  };
+  const sock = new BleSocket(dev as never);
+  let closed = false;
+  sock.onclose = () => {
+    closed = true;
+  };
+  await opened(sock);
+  assert.equal(calls, 2);
+  assert.equal(sock.readyState, 1);
+  assert.equal(closed, false);
 });

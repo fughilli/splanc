@@ -186,6 +186,41 @@ export async function requestBleDevice(filter?: BleNameFilter): Promise<BleDevic
 }
 
 /**
+ * Chrome's rejection when the phone's controller gave up establishing the link
+ * (HCI 0x3E, "Connection Failed to be Established"): the device got the connect
+ * request and answered on time, but the phone never received a reply in the
+ * link's first six events. An SDR proved the device's replies valid, on time and
+ * louder than the phone (ble-connfix, 2026-12-20); a Linux central against the
+ * same device never hits it. A phone-controller miss (~0.5% of connects), so it is
+ * retried silently instead of surfacing as a failed connect.
+ */
+export function isEstablishFailure(e: unknown): boolean {
+  const msg = e instanceof Error ? e.message : String(e);
+  return /connection attempt failed/i.test(msg);
+}
+
+/** Connects attempted per `gatt.connect()` when the phone fails to establish. */
+export const CONNECT_ESTABLISH_ATTEMPTS = 3;
+
+/**
+ * `gatt.connect()`, retried immediately on an establish failure (0x3E, above). Any
+ * other error is thrown as is. The device holds the dead link until its supervision
+ * timeout and then advertises again; the retry's connect simply waits for that.
+ */
+export async function connectGatt<S>(
+  gatt: { connect(): Promise<S> },
+  attempts: number = CONNECT_ESTABLISH_ATTEMPTS,
+): Promise<S> {
+  for (let i = 1; ; i++) {
+    try {
+      return await gatt.connect();
+    } catch (e) {
+      if (i >= attempts || !isEstablishFailure(e)) throw e;
+    }
+  }
+}
+
+/**
  * A `SocketLike` backed by the device's player GATT service. Connecting is
  * async (GATT discovery + subscribe) but the constructor returns immediately in
  * CONNECTING and fires `onopen`/`onclose` once settled — same contract as
@@ -237,13 +272,15 @@ export class BleSocket implements SocketLike {
     try {
       const gatt = this.device.gatt;
       if (!gatt) throw new Error("device has no GATT server");
+      // A link the phone failed to establish is retried here, silently (see
+      // isEstablishFailure); the disconnect listener goes on once a link is up.
+      const server = await connectGatt(gatt);
       // The device drops the link when the user leaves range / powers off; the
       // client's backoff makes a fresh BleSocket, so just report the close.
       this.device.addEventListener("gattserverdisconnected", () => {
         this.lastError ??= "gattserverdisconnected";
         this.fail();
       });
-      const server = await gatt.connect();
       // Some stacks resolve connect() before the link is usable (see improv.ts).
       await sleep(200);
       const svc = await server.getPrimaryService(PLAYER_SERVICE_UUID);

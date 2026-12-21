@@ -16,7 +16,7 @@ disconnect, `--count` times. Every attempt is one connectGatt = one CONNECT_IND.
   orchestrator (default): reserve an android-phone unit, flash + wire-provision its C6
     onto the rig AP, upload a map + effect over wss and keep an owner session polling
     (Wi-Fi busy, like a kiosk), run the loop in-env, then grade the attempts against the
-    DUT serial capture (harness/ble_connect_core: air / rejected / dropped) and the phone's
+    DUT serial capture (harness/ble_connect_core: air / rejected / phone_nosync / dropped) and the phone's
     logcat (HCI reasons 0x3e / 0x28 / 0x08 on the phone, connection-update statuses).
   --mode loop (in-env): serve the loop page (adb-reversed localhost: a secure context),
     tap "Pick device", pick the DUT in the chooser, wait for the loop, print LOOP_JSON.
@@ -26,6 +26,9 @@ disconnect, `--count` times. Every attempt is one connectGatt = one CONNECT_IND.
 Exit 0 when no attempt was rejected by the firmware, no link dropped (DUT or phone side),
 and over-the-air losses (`air`) stay under the bench's ceiling (--air-ceiling, default
 per bench: ble_connect_core.AIR_CEILING_BY_RIG; the app's connect retry covers them).
+Links the phone failed to establish although the DUT answered (`phone_nosync`, HCI 0x3E
+with the DUT's link logged: a phone-controller miss the app retries silently) are counted
+on their own, under ble_connect_core.NOSYNC_CEILING.
 """
 
 from __future__ import annotations
@@ -74,7 +77,7 @@ document.getElementById('pick').onclick = async () => {
       svc = s ? 'ok' : 'none';
     } catch (e) { err = String((e && e.message) || e); }
     const t2 = Date.now();
-    const a = {i, t0, t1: t1 || t2, t2, ok: !err, error: err, svc};
+    const a = {i, t0, t1: t1 || t2, t2, conn: t1 > 0, ok: !err, error: err, svc};
     if (!err) { await sleep(HOLD); a.alive = dev.gatt.connected; }
     window.__loop.attempts.push(a);
     out(i + '/' + N + ' ' + (err || 'ok'));
@@ -348,6 +351,7 @@ def grade(result: dict, serial_log: str, air_ceiling: float = 0.0) -> dict:
             "t0": x["t0"] / 1000.0 + off,
             "t1": x["t2"] / 1000.0 + off,
             "ok": bool(x.get("ok")),
+            "connected": x.get("conn"),
             "error": x.get("error"),
         }
         for x in loop.get("attempts") or []
@@ -479,7 +483,8 @@ def orchestrate(a) -> int:
     _log(
         f"RESULT unit={res._unit} attempts={g['attempts']} ok={g['ok']} air={g['air']} "
         f"(ceiling {g['air_ceiling']:.0%}) "
-        f"rejected={g['rejected']} dropped={g['dropped']} phone_drops={g['phone_drops']} "
+        f"rejected={g['rejected']} phone_nosync={g['phone_nosync']} dropped={g['dropped']} "
+        f"phone_drops={g['phone_drops']} "
         f"discovery_max_s={g['discovery_max_s']} updates={g['phone']['conn_updates']} "
         f"verdict={g['verdict']}"
     )
