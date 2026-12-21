@@ -6135,6 +6135,7 @@ void netstack_console_hook(const char *line, size_t len) {
       xSemaphoreGive(player_mutex);
       Serial.printf("[clock] restarting (soft reset)\n");
       Serial.flush();
+      netstack_prepare_restart();  // a planned restart: leave the AP first (join_guard.h)
       esp_restart();
     }
     char cl[240];
@@ -6875,6 +6876,7 @@ void loop() {
   }
   if (g_reboot_at_ms && (int32_t)(millis() - g_reboot_at_ms) >= 0) {
     Log().printf("[led] restarting to resize the LED buffers\n");
+    netstack_prepare_restart();  // a planned restart: leave the AP first (join_guard.h)
     delay(50);  // let the log drain
     esp_restart();
   }
