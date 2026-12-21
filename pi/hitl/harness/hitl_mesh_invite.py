@@ -812,7 +812,9 @@ def run(args: argparse.Namespace) -> int:
             p["camp_ch"], p["mesh_ch"] = ch, int(st["state"].get("channel", 0))
             await asyncio.sleep(args.camp_quiet_s)
             p["joins_after"] = [t for t in c.since(m0) if joined_ap(t)][:4]
-            s = await get_state(Gw(await _hello(a.url)))  # the gateway's view still lists c
+            # The gateway's view still lists c. One client per lamp: a second hello to a
+            # would take over st["gw"] (camp-r1: "taken over by another client").
+            s = await get_state(st["gw"])
             p["c_member"] = st["ids"]["c"] in {int(x.get("node", 0)) for x in s.get("members", [])}
 
         async def camp_reboot(p: dict) -> None:
