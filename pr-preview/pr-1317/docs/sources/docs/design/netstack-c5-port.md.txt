@@ -1,7 +1,8 @@
 # netstack on the ESP32-C5: port plan
 
-Status: proposed, 2026-12-21. Milestone M1 (RX into our ring on C5 silicon) is in its own PR,
-stacked on the C5 build target (#1242). Nothing else here is built yet.
+Status: proposed, 2026-12-21. **M1 works on silicon** (#1319, stacked on the C5 build target
+#1242). The C6's RX ring code, unchanged, received 205–903 beacons per 10 s run on all three rig-4
+C5 units, 6 of 6 runs. Nothing past M1 is built yet.
 
 Owner decision on desk D-929 (2026-12-21): *"We don't want the vendor wifi radio path in the
 product. Their memory management is abysmal. We should start with porting netstack to C5."*
@@ -89,11 +90,16 @@ same, and the RX side is unchanged:
 | **`mac_txrx_init` sequence** (`lmac.rs` `SEQ`, 16 entries) | as reversed | 14 addresses unchanged, **2 moved**: 0x40F8 → 0x4108, 0x4110 → 0x4118 | C5 `mac_txrx_init` (14 common addresses) |
 | **Per-queue TX PHY block** (rate, PLCP1/2, length) | base ≈0x600A_5488, stride 0x74 | **re-laid out, stride 0x78** | `mac_tx_set_plcp2`: 0x54BC → 0x54E8, stride `li -116` → `li -120`; `dbg_read_tx_sig`: 0x5488 → 0x54B0, 0x54A0 → 0x54CC, 0x54A4 → 0x54D0; `hal_mac_get_txq_complete`: 0x54D0/54E0/54F4 → 0x54FC/550C/5520 |
 | **TSF timer** | 0x600A_D000 block (`D014` latch, `D020` count) | **0x600A_D800** block (`D814`, `D820`) | `hal_mac_tsf_get_time`, `tsf_hal_get_counter_value` and every other TSF accessor (69 functions): +0x800, some fields +0x808 |
-| RX vector header before the frame | 92 B (`RX_VECTOR_HDR`, measured on C6) | **64 B predicted** | `sizeof(esp_wifi_rxctrl_t)` built under `CONFIG_SOC_WIFI_MAC_VERSION_NUM` 2 → 0x5C, 3 → 0x40 (same header file, two layouts). **M1 measures it** |
+| RX vector header before the frame | 92 B (`RX_VECTOR_HDR`, measured on C6) | **64 B, measured** (M1: every beacon, 6 runs) | `sizeof(esp_wifi_rxctrl_t)` built under `CONFIG_SOC_WIFI_MAC_VERSION_NUM` 2 → 0x5C, 3 → 0x40 (same header file, two layouts). On silicon, byte 0 RSSI matches the vendor's within 1–2 dB |
+| **Frame length** | descriptor length | **from the RX vector**: `sig_len` (@56) − 4 | M1: the MAC strips the FCS and doesn't DMA it. The descriptor length is `roundup4(sig_len − 4)` (282/282). Every good beacon's IEs tile exactly to `sig_len − 4`. `mac.rs` `reap` has to take the length from the vector on the C5 |
+| Descriptor pointer readback | address | **SRAM offset** (`BASE` reads 0x0081F764 for 0x4081F764) | M1 register dump. Writes take full addresses, as on the C6 |
 | Modem syscon | 0x600A_9800 | 0x600A_9C00 | `modem/reg_base.h` | Not used by netstack today |
 
-**Conclusion for the MAC.** RX ports as is: M1 runs the C6's `RxRing` and `lmac::datapath`
-code byte for byte. TX needs work. The PLCP0 arm is unchanged, but the per-queue rate and
+**Conclusion for the MAC.** RX ports with two changes: the vector size and the frame length.
+M1 runs the C6's `RxRing` and `lmac::datapath` code byte for byte. **The hand-over doesn't
+always take on the first install.** In 10 boots the first install moved `RX_DSCR_NEXT` into our
+ring 5 times, and the second install always did. M1 verifies it and retries (bounded). The C6
+player installs twice anyway. M2 root-causes it. TX needs work. The PLCP0 arm is unchanged, but the per-queue rate and
 length words that `tx.rs` `set_rate` writes (0x5488…0x54BC, stride 0x74) have moved and been
 re-laid out. Two of the `mac_txrx_init` words have also moved. That is M2.
 
@@ -194,7 +200,7 @@ result. M1–M4 are on 2.4 GHz against the rig's own AP; M5–M6 add 5 GHz.
 
 | M | Scope | What the HITL test proves | Depends on |
 | --- | --- | --- | --- |
-| **M1** RX sniff, 2.4 GHz | C5 build of the unchanged `RxRing` + `lmac::datapath`; vendor PHY; ISR detach on CLIC | `netstack_c5_rx_sniff`: (a) `RX_DSCR_BASE` points into our ring; (b) ≥10 beacons land in it; (c) one stable RX-vector offset (measures the 92 → 64 prediction); (d) the 802.11 FCS of each frame checks (the DMA delivered whole, unaltered MPDUs); (e) the BSSIDs match a vendor promiscuous reference on the same channel; (f) the vendor sees zero frames after the hijack | #1242 |
+| **M1** RX sniff, 2.4 GHz | C5 build of the unchanged `RxRing` + `lmac::datapath`; vendor PHY; ISR detach on CLIC | `netstack_c5_rx_sniff`: (a) `RX_DSCR_NEXT` moves into our ring; (b) ≥10 beacons land in it; (c) one stable RX-vector offset, and it is 64 B; (d) ≥90 % of good beacons (rx_state 0) arrive whole, with their IEs tiling exactly to the MPDU end (the MAC strips the FCS, so it can't be checked); (e) the BSSIDs match a vendor promiscuous reference on the same channel; (f) the vendor sees zero frames after the hijack. **Done: 6/6 PASS (#1319)** | #1242 |
 | **M2** TX + ACK | Re-derive the C5 TX PHY block: per-field diff of `mac_tx_set_*` plus a vendor-TX register capture, as the C6's M1a did. Per-chip `mac_txrx_init`. Own-MAC auto-ACK | Probe requests from our descriptors get probe responses addressed to our MAC. A unicast data frame to the rig AP is delivered with 0 AP-side retries (`wifi_station` stats). A frame from the AP to us is not retried (our HW ACK) | M1 |
 | **M3** Association + WPA2 | Chip cfg (§3), PCR offsets for HW AES, ioctl/STA vif path, the transport on the C5 (still in a test app) | Auth, assoc, then the 4-way to DONE on the rig AP. A group rekey is serviced (`rekeys=` counter). CCMP round trip (ping). HW AES self-test passes on the C5 | M2 |
 | **M4** DHCP, TCP, TLS: the player | Arduino core wiring for the C5; `esp32c5_netstack` player image; boot-heap budget gate for the C5 (`boot_heap_budget_test` calibration) | `e2e_netstack` and `loaded_tls` with `sku=esp32c5`: BLE Improv provisioning, DHCP, wss :443, a session. Boot heap measured against the C6's 151,864 B for 1024+1024 LEDs | M3 |
@@ -205,11 +211,43 @@ result. M1–M4 are on 2.4 GHz against the rig's own AP; M5–M6 add 5 GHz.
 M1 is tractable now and is in its own PR. M2 is the first milestone with real reverse
 engineering in it (the TX block). M4 is the first one a user would see.
 
+## 5a. Early RAM-fit estimate for the C5 player (before M4)
+
+A link-only build of the player for the C5 needs the Arduino core wired for the C5, which is
+M4 work. So this estimate is arithmetic from measured pieces, accurate to about ±10 KB:
+
+| Term | Bytes | Source |
+| --- | ---: | --- |
+| C6 player boot heap (free before the LED buffers) | 152,416 | `boot_heap_budget.json` calibration (#1108 image, HITL rig-4) |
+| − SRAM the C5 lacks (`sram_seg` 0x6E610 − 0x4E5A0) | −131,184 | both SDKs' `ld/memory.ld` |
+| ± ROM/bootloader region above `sram_seg` (C6 72,176, C5 72,288) | +112 | same |
+| − vendor static growth on the C5 | ≈ −5,700 | `.iram*`/`.data`/`.bss` archive totals of the wireless libraries: libphy +6,754, libnet80211 +3,251, libpp +687, libble_app −5,147, others ±0.3 K |
+| **C5 boot heap, same app** | **≈ 15,600** | |
+| Needed for 1024+1024 LEDs | 151,864 | 63,800 LED buffers + 63,488 `kRuntimeHeapReserve` + 24,576 `kHeapFloor` |
+| Needed for 0 LEDs | 88,064 | reserve + floor |
+
+**Verdict: the C6 player as it is does not fit on a C5 at any LED count.** It is about 72 KB short
+of booting with no LEDs at all, and about 136 KB short of 1024+1024. A lower LED cap alone
+does not fix it. Every 1,024 LEDs costs about 31.9 KB (63,800 B per 2,048), so even a
+256-LED cap needs about 80 KB cut from the static footprint first.
+
+Where 136 KB could come from (C6 `reference` symbols, all bytes):
+- RAM arenas sized for the C6, each a parameter: the netstack RX ring 27,524 (16 × 1,700 B
+  slots), `FX_ARENA` 24,576, `g_slot_mem` 13,824, `ARENA_MEM` 12,288, `DECK_A` and `FX_AUX`
+  11,676 each, `g_small_mem` 10,240, the log ring 8,544.
+- 101 KB of IRAM code, some of which could run from flash on the C5.
+- The runtime reserve. `kRuntimeHeapReserve` was re-measured at 61.5–61.9 KB of real use,
+  mostly the TLS session.
+
+Choosing the cuts (fewer slots, smaller FX arena, a lower LED cap) is a product trade-off. It
+goes to the owner as its own decision with this table. M4's link build replaces the estimate
+with a measured number, and the C5 calibration of `boot_heap_budget_test` gates it from then on.
+
 ## 5. Pushing the vendor out further (M7, for later)
 
-Once M4 runs, the remaining vendor footprint can be measured instead of guessed. M1 already
-prints the heap cost of `esp_wifi_init` with the player's minimal config. Options, cheapest
-first:
+Once M4 runs, the remaining vendor footprint can be measured instead of guessed. M1 measured
+the heap cost of `esp_wifi_init` with the player's minimal config on the C5: **32,796 B**
+(221,624 → 188,828 B free). Options, cheapest first:
 
 1. **Keep as is.** Vendor at bring-up only, nothing per frame (the C6 today).
 2. **Drop `esp_wifi_*`, keep `esp_phy_enable` and the PHY channel calls.** No net80211/pp
@@ -222,7 +260,7 @@ first:
 
 | # | Risk | Mitigation / when it's known |
 | --- | --- | --- |
-| R1 | **128 KB less SRAM** (313 vs 441 KB usable). The C6 player needs 151,864 B of boot heap for 1024+1024 LEDs | M4 measures it. The boot-heap gate gets a C5 calibration. The C5 SKU may ship a lower `max_leds`. That is a product call and would come to the owner with numbers |
+| R1 | **128 KB less SRAM** (313 vs 441 KB usable). The C6 player needs 151,864 B of boot heap for 1024+1024 LEDs. §5a estimates about 15.6 KB of boot heap on a C5 for the same app, which does not even boot | Cut static RAM about 136 KB (§5a lists candidates) before M4. M4 measures it. The boot-heap gate gets a C5 calibration. The C5 SKU may ship a lower `max_leds`. That is a product call and would come to the owner with numbers |
 | R2 | TX PHY block re-layout: a wrong rate word transmits silently at the wrong rate, or not at all | M2 derives it field by field from the blob and checks it over the air (probe responses, AP retry counters) |
 | R3 | Vendor functions now in ROM (`ppTxPkt`, `esf_buf_alloc`, `wDev_AppendRxBlocks`) can't be patched | The production path doesn't call them. Only the dormant HW-encrypt bridge does |
 | R4 | `hw_aes` compiles for the C5 with the C6's PCR offsets (§2.5) | Chip cfg lands in M3, before any C5 code calls CCMP |
@@ -230,5 +268,5 @@ first:
 | R6 | One RF chain: 5 GHz Wi-Fi and BLE provisioning time-share it | M5 re-measures the coex yield. Provisioning can complete on 2.4 GHz before the move to 5 GHz |
 | R7 | No 5 GHz AP on the rigs | A second C5 DUT as the AP (M5). A rig AP is a host change and goes to the owner |
 | R8 | Only 3 C5 units, all on rig-4 | C5 tests reserve by `sku=esp32c5`. A down unit is a CI failure, never a skip |
-| R9 | ISR detach on a CLIC chip | `ETS_INVALID_INUM = 0`. M1 shows the vendor receives nothing after the detach |
+| R9 | ISR detach on a CLIC chip | Retired by M1: map 17 → 0, and the vendor receives 0 frames afterwards |
 | R10 | Regulatory: transmitting on DFS channels without radar detection | Mesh and active scan stay on non-DFS UNII-1/3. Country code is set explicitly |
