@@ -86,7 +86,7 @@ def load_rules(text: str) -> list[Rule]:
         doc = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
         raise RulesError(f"overrides: {e}") from e
-    unknown_top = set(doc) - {"rule"}
+    unknown_top = set(doc) - {"rule", "soak"}
     if unknown_top:
         raise RulesError(f"overrides: unknown top-level keys {sorted(unknown_top)}")
     rules, seen = [], set()
@@ -151,6 +151,73 @@ class Stage:
 # Registered narrowing stages, run in order on the Bazel-impacted set. Empty today;
 # phase 2 (requirements traceability, coverage) plugs in here.
 STAGES: list[Stage] = []
+
+
+# ---------------------------------------------------------------------------
+# Soak gating (owner decision 2026-12-17): the long single-DUT soak tests are ~22% of
+# the suite's board time and its critical path. On a PR / merge train they gate only
+# a diff that touches the DUT image they flash (firmware/ and everything Bazel builds
+# into it) or the soak's own files. push and workflow_dispatch run the full suite
+# (force_all skips every stage), so periodic main runs keep them.
+
+
+@dataclasses.dataclass(frozen=True)
+class Soak:
+    why: str
+    image: tuple[str, ...]  # globs: the DUT image's inputs (reviewed superset)
+    tests: Mapping[str, tuple[str, ...]]  # soak label -> its own files (globs)
+
+
+def load_soak(text: str) -> Soak | None:
+    """The [soak] table of overrides.toml (None when absent)."""
+    try:
+        doc = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        raise RulesError(f"overrides: {e}") from e
+    t = doc.get("soak")
+    if t is None:
+        return None
+    extra = set(t) - {"why", "image", "tests"}
+    if extra:
+        raise RulesError(f"overrides [soak]: unknown keys {sorted(extra)}")
+    why, image, tests = t.get("why"), t.get("image"), t.get("tests")
+    if not why or not image or not tests:
+        raise RulesError("overrides [soak]: why, image and tests are required")
+    if any(not k.startswith("//") for k in tests):
+        raise RulesError("overrides [soak]: tests must be absolute labels")
+    return Soak(why, tuple(image), {k: tuple(v) for k, v in tests.items()})
+
+
+def soak_stage(soak: Soak, image_files: Iterable[str] | None) -> Stage:
+    """Drop the soak tests unless the diff touches the DUT image or the soak itself.
+
+    image_files: the main-repo source/BUILD files Bazel builds into the image(s) the
+    soaks flash, at the head revision (None = the query failed => keep them all).
+    soak.image globs are added to it, so a deleted image file, MODULE.bazel and
+    patches still count.
+    """
+    img = frozenset(image_files) if image_files is not None else None
+    img_rx = [glob_to_regex(p) for p in soak.image]
+
+    def narrow(cands: frozenset, ctx: Context):
+        soaks = [t for t in soak.tests if t in cands]
+        if not soaks:
+            return Drop({})
+        if img is None:
+            return Unknown("the DUT image's source list is unavailable: soaks kept")
+        files = list(ctx.changed_files)
+        hits = [f for f in files if f in img or any(r.match(f) for r in img_rx)]
+        if hits:
+            return Unknown(f"the diff touches the DUT image ({', '.join(hits[:3])}): soaks kept")
+        drop = {}
+        for t in soaks:
+            own = [glob_to_regex(p) for p in soak.tests[t]]
+            if any(r.match(f) for f in files for r in own):
+                continue  # the soak's own code changed: it runs
+            drop[t] = f"{soak.why}; this diff touches neither the DUT image nor the test"
+        return Drop(drop)
+
+    return Stage("soak", narrow)
 
 
 # ---------------------------------------------------------------------------
