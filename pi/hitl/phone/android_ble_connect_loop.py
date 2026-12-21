@@ -26,9 +26,10 @@ disconnect, `--count` times. Every attempt is one connectGatt = one CONNECT_IND.
 Exit 0 when no attempt was rejected by the firmware, no link dropped (DUT or phone side),
 and over-the-air losses (`air`) stay under the bench's ceiling (--air-ceiling, default
 per bench: ble_connect_core.AIR_CEILING_BY_RIG; the app's connect retry covers them).
-Links the phone failed to establish although the DUT answered (`phone_nosync`, HCI 0x3E
-with the DUT's link logged: a phone-controller miss the app retries silently) are counted
-on their own, under ble_connect_core.NOSYNC_CEILING.
+Links the phone failed to establish although the DUT answered, or lost before setup
+(service discovery) finished (`phone_nosync`: HCI 0x3E, or 0x28 / 0x08 in discovery, with
+the DUT's link logged; a phone-controller miss the app retries silently) are counted on
+their own, under ble_connect_core.NOSYNC_CEILING, and not as phone-side link drops.
 """
 
 from __future__ import annotations
@@ -69,7 +70,7 @@ document.getElementById('pick').onclick = async () => {
   let drops = 0;
   dev.addEventListener('gattserverdisconnected', () => { drops++; });
   for (let i = 1; i <= N; i++) {
-    const t0 = Date.now(); let err = null, svc = null, t1 = 0;
+    const t0 = Date.now(); let err = null, svc = null, t1 = 0; const d0 = drops;
     try {
       const server = await dev.gatt.connect(); t1 = Date.now();
       await sleep(200);
@@ -77,7 +78,10 @@ document.getElementById('pick').onclick = async () => {
       svc = s ? 'ok' : 'none';
     } catch (e) { err = String((e && e.message) || e); }
     const t2 = Date.now();
-    const a = {i, t0, t1: t1 || t2, t2, conn: t1 > 0, ok: !err, error: err, svc};
+    // lost: the link went down after connect() resolved and before setup (discovery)
+    // finished -- the app retries that silently, like a failed establishment.
+    const lost = t1 > 0 && !!err && (drops > d0 || /disconnected/i.test(err));
+    const a = {i, t0, t1: t1 || t2, t2, conn: t1 > 0, lost, ok: !err, error: err, svc};
     if (!err) { await sleep(HOLD); a.alive = dev.gatt.connected; }
     window.__loop.attempts.push(a);
     out(i + '/' + N + ' ' + (err || 'ok'));
@@ -340,6 +344,16 @@ async def _dut_offline(url: str) -> None:
     await asyncio.sleep(3)
 
 
+def _discount(counts: dict, n: int, keys: tuple) -> dict:
+    """`counts` less up to `n` occurrences taken from `keys`, in order; zeros dropped."""
+    out = dict(counts)
+    for k in keys:
+        take = min(n, out.get(k, 0))
+        out[k] = out.get(k, 0) - take
+        n -= take
+    return {k: v for k, v in out.items() if v}
+
+
 def grade(result: dict, serial_log: str, air_ceiling: float = 0.0) -> dict:
     import ble_connect_core as core
 
@@ -352,6 +366,7 @@ def grade(result: dict, serial_log: str, air_ceiling: float = 0.0) -> dict:
             "t1": x["t2"] / 1000.0 + off,
             "ok": bool(x.get("ok")),
             "connected": x.get("conn"),
+            "setup_lost": x.get("lost"),
             "error": x.get("error"),
         }
         for x in loop.get("attempts") or []
@@ -366,8 +381,15 @@ def grade(result: dict, serial_log: str, air_ceiling: float = 0.0) -> dict:
     drops = {
         r: n for r, n in lc["disc_reasons"].items() if r not in ("0x16", "0x13", "0x3e", "0xff")
     }
-    g["phone_drops"] = drops
     bad_updates = {k: n for k, n in lc["conn_updates"].items() if not k.endswith("status=0")}
+    # Links lost during setup are graded per attempt (phone_nosync): the phone logs each as
+    # one lost link (0x28 instant passed: it never saw the DUT ack its 7.5 ms update; or
+    # 0x08), and may log that update as failed. Take one of each per setup loss.
+    setup_lost = sum(1 for a in attempts if a.get("setup_lost") is True)
+    g["phone_setup_losses"] = setup_lost
+    drops = _discount(drops, setup_lost, ("0x28", "0x08", "0x22"))
+    bad_updates = _discount(bad_updates, setup_lost, ("interval=6 status=40",))
+    g["phone_drops"] = drops
     g["bad_updates"] = bad_updates
     if drops:
         g["problems"].append(

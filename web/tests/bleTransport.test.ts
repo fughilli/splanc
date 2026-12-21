@@ -8,11 +8,12 @@ import {
   BLE_FAST_UPLOAD_BYTES,
   BLE_FAST_UPLOAD_DEPTH,
   BleSocket,
-  CONNECT_ESTABLISH_ATTEMPTS,
   bleDeviceUrl,
-  connectGatt,
+  SETUP_ATTEMPTS,
   isEstablishFailure,
+  isSetupLoss,
   parseCredit,
+  retrySetup,
 } from "../src/net/bleTransport";
 import { FrameReassembler, frameWithLength } from "../src/net/bleFrame";
 
@@ -265,42 +266,134 @@ test("isEstablishFailure matches Chrome's 0x3E rejection only", () => {
   assert.ok(!isEstablishFailure(new Error("User cancelled the requestDevice() chooser.")));
 });
 
-test("connectGatt retries an establish failure and returns the link", async () => {
-  let calls = 0;
-  const server = await connectGatt({
-    connect: async () => {
-      calls++;
-      if (calls === 1) throw establishFailure();
-      return "server";
-    },
+const setupLoss = (): Error =>
+  Object.assign(new Error("GATT Server is disconnected. Cannot retrieve services."), {
+    name: "NetworkError",
   });
-  assert.equal(server, "server");
-  assert.equal(calls, 2);
+
+test("isSetupLoss matches a link lost during setup only", () => {
+  assert.ok(isSetupLoss(setupLoss()));
+  assert.ok(isSetupLoss("gattserverdisconnected during setup"));
+  assert.ok(!isSetupLoss(establishFailure()));
+  assert.ok(!isSetupLoss(new Error("No Services matching UUID found in Device.")));
 });
 
-test("connectGatt does not retry other errors, and gives up after its attempts", async () => {
+test("retrySetup retries establish failures and setup losses, and returns the link", async () => {
+  let calls = 0;
+  const server = await retrySetup(async (n) => {
+    calls++;
+    assert.equal(n, calls);
+    if (calls === 1) throw establishFailure();
+    if (calls === 2) throw setupLoss();
+    return "server";
+  });
+  assert.equal(server, "server");
+  assert.equal(calls, 3);
+});
+
+test("retrySetup does not retry other errors, and gives up after its attempts", async () => {
   let calls = 0;
   await assert.rejects(
-    connectGatt({
-      connect: async () => {
-        calls++;
-        throw new Error("Bluetooth adapter not available.");
-      },
+    retrySetup(async () => {
+      calls++;
+      throw new Error("Bluetooth adapter not available.");
     }),
     /adapter not available/,
   );
   assert.equal(calls, 1);
   calls = 0;
   await assert.rejects(
-    connectGatt({
-      connect: async () => {
-        calls++;
-        throw establishFailure();
-      },
+    retrySetup(async () => {
+      calls++;
+      throw setupLoss();
     }),
-    /Connection attempt failed/,
+    /GATT Server is disconnected/,
   );
-  assert.equal(calls, CONNECT_ESTABLISH_ATTEMPTS);
+  assert.equal(calls, SETUP_ATTEMPTS);
+});
+
+/** A FakeDevice that delivers gattserverdisconnected and can break a connect's setup. */
+class LossyDevice extends FakeDevice {
+  connects = 0;
+  private dl: (() => void)[] = [];
+  override addEventListener(type: string, cb: () => void): void {
+    if (type === "gattserverdisconnected") this.dl.push(cb);
+  }
+  disconnected(): void {
+    for (const cb of this.dl) cb();
+  }
+  /** `plan(n)` for connect n: "ok", "reject" (discovery rejects, link lost) or "hang"
+   * (discovery never settles; the link-loss event ends it). */
+  constructor(plan: (n: number) => "ok" | "reject" | "hang") {
+    super();
+    const ok = this.gatt.connect;
+    this.gatt.connect = async () => {
+      const n = ++this.connects;
+      // A reconnect takes a while (the device re-advertises after its supervision
+      // timeout): a late event from the previous link lands before this one is up.
+      await new Promise((r) => setTimeout(r, 5));
+      const server = await ok();
+      const how = plan(n);
+      if (how === "ok") return server;
+      return {
+        getPrimaryService: (_uuid: string) => {
+          if (how === "hang") {
+            setTimeout(() => this.disconnected(), 0);
+            return new Promise<never>(() => {});
+          }
+          // Chrome rejects the pending call and fires the event; the event may come
+          // late, while the retry is already connecting: it must not end that attempt.
+          setTimeout(() => this.disconnected(), 0);
+          return Promise.reject(setupLoss());
+        },
+      } as typeof server;
+    };
+  }
+}
+
+test("BleSocket rides through a link lost during setup (rejected or hung discovery)", async () => {
+  for (const how of ["reject", "hang"] as const) {
+    const dev = new LossyDevice((n) => (n === 1 ? how : "ok"));
+    const sock = new BleSocket(dev as never);
+    let closed = false;
+    sock.onclose = () => {
+      closed = true;
+    };
+    await opened(sock);
+    assert.equal(dev.connects, 2, how);
+    assert.equal(sock.readyState, 1);
+    assert.equal(closed, false);
+    // Notifications arrive once, not once per attempt.
+    const got: Uint8Array[] = [];
+    sock.onmessage = (ev) => got.push(ev.data as Uint8Array);
+    dev.tx.fire(frameWithLength(Uint8Array.of(7)));
+    assert.equal(got.length, 1);
+  }
+});
+
+test("BleSocket gives up after its setup attempts and reports the close", async () => {
+  const dev = new LossyDevice(() => "reject");
+  const sock = new BleSocket(dev as never);
+  await new Promise<void>((resolve) => {
+    sock.onclose = () => resolve();
+  });
+  assert.equal(dev.connects, SETUP_ATTEMPTS);
+  assert.match(sock.lastError ?? "", /GATT Server is disconnected/);
+});
+
+test("BleSocket reports a link lost after it opened as a close, without reconnecting", async () => {
+  const dev = new LossyDevice(() => "ok");
+  const sock = new BleSocket(dev as never);
+  await opened(sock);
+  let closed = false;
+  sock.onclose = () => {
+    closed = true;
+  };
+  dev.disconnected();
+  assert.equal(closed, true);
+  assert.equal(sock.lastError, "gattserverdisconnected");
+  await tick();
+  assert.equal(dev.connects, 1);
 });
 
 test("BleSocket rides through a failed establishment: opens, never reports a close", async () => {

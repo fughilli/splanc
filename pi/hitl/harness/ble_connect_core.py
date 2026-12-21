@@ -15,10 +15,15 @@ A failed attempt is one of:
             the phone): the phone's controller never received the DUT's replies. An SDR
             showed those replies valid, on time (T_IFS 150.9 us) and louder than the
             phone; a Linux (BlueZ) central hit it 0 times in ~270 links to the same DUT
-            against the phone's 0.5-1% (ble-connfix, 2026-12-21): a phone-controller miss. The app retries it silently
-            (web bleTransport connectGatt); graded under its own ceiling (3%);
-  dropped   the DUT logged the link and lost it after the central had it (connect()
-            resolved), or before with any other error: firmware-side until shown not;
+            against the phone's 0.5-1% (ble-connfix, 2026-12-21): a phone-controller miss.
+            Also a link lost after connect() resolved but before setup (service
+            discovery) finished: on air the same miss, the phone not hearing the DUT's
+            acks, here of its own 7.5 ms connection update, so it keeps the old interval
+            while the DUT applies the update at its instant (SDR, ble-connfix s9). The app
+            retries both silently (web bleTransport retrySetup); graded under their own
+            ceiling (3%);
+  dropped   the DUT logged the link and lost it after setup finished (the app had the
+            link), or before with any other error: firmware-side until shown not;
   other     anything else (scan miss, central-side error).
 Firmware without the CONNECT_IND accounting logs no `connect_ind` lines; there `air`
 means only "the DUT never logged the link".
@@ -74,8 +79,9 @@ def _in(window: tuple[float, float], s: float) -> bool:
 
 def classify(attempts: list[dict], log: str, slack: float = 1.5) -> list[dict]:
     """Each attempt plus `cls`: ok | air | rejected | phone_nosync | dropped | other.
-    An attempt's `connected` says whether the central's connect() resolved (None: not
-    recorded, so a DUT-logged loss stays `dropped`)."""
+    An attempt's `connected` says whether the central's connect() resolved and
+    `setup_lost` whether the link then went down before setup (service discovery)
+    finished (None: not recorded, so a DUT-logged loss stays `dropped`)."""
     ev = link_events(log)
     cis = connect_inds(log)
     out = []
@@ -88,8 +94,9 @@ def classify(attempts: list[dict], log: str, slack: float = 1.5) -> list[dict]:
         else:
             w = (tod(a["t0"] - 0.5), tod(a["t1"] + slack))
             if any(st == 7 and _in(w, s) for s, st in ev):
-                nosync = a.get("connected") is False and ESTABLISH_FAILED.search(
-                    str(a.get("error") or "")
+                nosync = a.get("setup_lost") is True or (
+                    a.get("connected") is False
+                    and ESTABLISH_FAILED.search(str(a.get("error") or ""))
                 )
                 c["cls"] = "phone_nosync" if nosync else "dropped"
             elif any(not started and _in(w, s) for s, started in cis):

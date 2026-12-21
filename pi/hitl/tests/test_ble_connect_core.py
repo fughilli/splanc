@@ -101,10 +101,17 @@ def test_classify_phone_nosync_vs_dropped():
     nosync = "Connection Error: Connection attempt failed."
     atts = [
         dict(attempt(1, at(16, 0, 10.0), at(16, 0, 11.0), False, nosync), connected=False),
-        # connect() resolved, then the link died in discovery: a real drop.
+        # connect() resolved, then the link died in discovery: the same phone miss, nosync.
         dict(
             attempt(2, at(16, 0, 10.0), at(16, 0, 11.0), False, "GATT Server is disconnected."),
             connected=True,
+            setup_lost=True,
+        ),
+        # Lost with setup finished (or not known to be in setup): a real drop.
+        dict(
+            attempt(5, at(16, 0, 10.0), at(16, 0, 11.0), False, "GATT Server is disconnected."),
+            connected=True,
+            setup_lost=False,
         ),
         # connect() rejected for another reason: still dropped.
         dict(attempt(3, at(16, 0, 10.0), at(16, 0, 11.0), False, "Unknown error"), connected=False),
@@ -112,7 +119,7 @@ def test_classify_phone_nosync_vs_dropped():
         attempt(4, at(16, 0, 10.0), at(16, 0, 11.0), False, nosync),
     ]
     got = [a["cls"] for a in core.classify(atts, LOG)]
-    assert got == ["phone_nosync", "dropped", "dropped", "dropped"]
+    assert got == ["phone_nosync", "phone_nosync", "dropped", "dropped", "dropped"]
 
 
 def test_grade_phone_nosync_counted_apart_under_its_ceiling():
