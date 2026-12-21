@@ -233,9 +233,12 @@
 <li class="toctree-l1"><a class="reference internal" href="../pi-bridge.html">Raspberry Pi bridge</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../host-player.html">Host player: WLED / DDP / Art-Net</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/cloud-agent.html">Use Splanc from a cloud agent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/home-assistant.html">Use Splanc lamps in Home Assistant</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/matter.html">Splanc lamps in Apple Home and other Matter apps</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/relay-tailscale.html">Run your own relay with Tailscale</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../runbook.html">Runbook</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../release-clips.html">Feature-preview clips</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html">APP</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#firmware">FIRMWARE</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#effects-compiler">EFFECTS COMPILER</a></li>
@@ -255,6 +258,7 @@
 <li class="toctree-l2"><a class="reference internal" href="perf-monitoring.html">Performance monitoring</a></li>
 <li class="toctree-l2"><a class="reference internal" href="uniform-keypoints.html">FX decks, crossfade &amp; uniform keypoints</a></li>
 <li class="toctree-l2"><a class="reference internal" href="fx-debugger.html">FX debugger: pause, inspect, replay</a></li>
+<li class="toctree-l2"><a class="reference internal" href="effect-store.html">On-device effect store</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../vio-exploration.html">VIO solver exploration</a></li>
 <li class="toctree-l2"><a class="reference internal" href="strided-capture.html">Strided (diffuse) capture</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../blob-detection-playbook.html">Blob-detection playbook</a></li>
@@ -406,6 +410,15 @@ reply’s persistence is decided (<code class="docutils literal notranslate"><sp
 or a legacy <code class="docutils literal notranslate"><span class="pre">set_uniforms</span></code>’ <code class="docutils literal notranslate"><span class="pre">playback_state</span></code>, which no client awaits) is dropped
 when the TCP send window can’t take it, like an unsolicited PerfReport, instead of
 blocking every frame behind it in <code class="docutils literal notranslate"><span class="pre">tls_write_all</span></code>.</p></li>
+<li><p><strong>Every reply to a live move is best-effort, on both mesh gateways</strong> (C6 player and
+P4 front end; <code class="docutils literal notranslate"><span class="pre">live_move.rs</span></code> <code class="docutils literal notranslate"><span class="pre">lm_live_move</span></code>). A live move is a seq’d <code class="docutils literal notranslate"><span class="pre">set_uniforms</span></code>
+with <code class="docutils literal notranslate"><span class="pre">commit:</span> <span class="pre">false</span></code> or a seq’d <code class="docutils literal notranslate"><span class="pre">set_crossfade</span></code>, sent directly or as the inner of a
+fire-and-forget <code class="docutils literal notranslate"><span class="pre">mesh_send</span></code> (<code class="docutils literal notranslate"><span class="pre">want_reply:</span> <span class="pre">false</span></code>, as the app wraps a whole-mesh
+drag). Its ControlAck, its error, and the gateway’s <code class="docutils literal notranslate"><span class="pre">MESH_SEND_BUSY</span></code> refusal may all
+be dropped: nobody waits on them, and a must-deliver write on a window the drag
+keeps full stalls the gateway’s loopTask (mesh RX overflow, more BUSY) and after 3 s
+without an ACK closes the phone’s control socket. Commits, effect loads and a
+<code class="docutils literal notranslate"><span class="pre">mesh_send</span></code> that wants its result stay must-deliver.</p></li>
 <li><p><strong>The live mailbox (feature <code class="docutils literal notranslate"><span class="pre">live_mailbox</span></code>).</strong> A seq’d, <code class="docutils literal notranslate"><span class="pre">commit:</span> <span class="pre">false</span></code>
 <code class="docutils literal notranslate"><span class="pre">set_uniforms</span></code> — a live move — is not handled under the player mutex: the network
 task stashes it (latest value per deck+slot, 16 keys, all-or-nothing; overflow falls
@@ -434,6 +447,44 @@ via <code class="docutils literal notranslate"><span class="pre">:netstack_trans
 <li><p><strong>Persist off the gesture.</strong> The coalesced effect-selection save waits until the
 live controls (committed or not) have also been quiet for 1.5 s, so a littlefs
 write never lands mid-turn.</p></li>
+</ul>
+</section>
+<section id="whole-mesh-the-gateway-coalesces-live-moves-ctrldrop-c9">
+<h3>Whole mesh: the gateway coalesces live moves (ctrldrop C9)<a class="headerlink" href="#whole-mesh-the-gateway-coalesces-live-moves-ctrldrop-c9" title="Link to this heading">¶</a></h3>
+<p>With “Control the whole mesh” on, each batch is a fire-and-forget
+<code class="docutils literal notranslate"><span class="pre">mesh_send{set_uniforms{commit:</span> <span class="pre">false,</span> <span class="pre">seq}}</span></code> to the gateway, which relays it as a mesh
+control. The mesh outbox drains at radio pace (4 slots on a C6). Relayed one packet per
+batch, a 60 Hz drag overran it, and the gateway refused the overflow <code class="docutils literal notranslate"><span class="pre">MESH_SEND_BUSY</span></code>.
+Each refusal cost the app about 0.5 s (a soak counted 166 in one drag).</p>
+<p>The gateway now coalesces live moves latest-wins (<code class="docutils literal notranslate"><span class="pre">firmware/mesh/src/live.rs</span></code>,
+<code class="docutils literal notranslate"><span class="pre">MeshStack::relay_control</span></code>):</p>
+<ul class="simple">
+<li><p><strong>What is a live move:</strong> the <code class="docutils literal notranslate"><span class="pre">set_uniforms</span></code> arm with <code class="docutils literal notranslate"><span class="pre">commit</span></code> present and false, a
+non-zero <code class="docutils literal notranslate"><span class="pre">seq</span></code>, and no <code class="docutils literal notranslate"><span class="pre">apply_at_ms</span></code>. Committed, awaited (<code class="docutils literal notranslate"><span class="pre">want_reply</span></code>), scheduled or
+legacy sets are relayed as before. They are never merged or dropped.</p></li>
+<li><p><strong>Staged, not queued.</strong> A live move waits in a small table (2 entries), one per
+(connection, targets, deck, effect). It is not put in the outbox as a packet. A newer move
+of the same stream merges into the waiting one: the newer value of every slot wins, and
+slots only the older move carried are kept, so two sliders dragged at once lose neither.
+The merge happens before sealing. A packet already in the outbox (counter and MACs taken,
+maybe on the air) is never touched.</p></li>
+<li><p><strong>Room for everything else.</strong> A waiting move goes into the outbox only while that leaves
+2 slots free (<code class="docutils literal notranslate"><span class="pre">LIVE_RESERVE</span></code>). A commit, an ack or a reply that arrives mid-drag finds
+room.</p></li>
+<li><p><strong>Order.</strong> A non-live control first removes what it supersedes: a <code class="docutils literal notranslate"><span class="pre">set_uniforms</span></code> removes
+the slots it carries from the waiting moves of its deck, and an effect change (or an
+effect share) drops them all. A move sent later can then never undo it. The outbox sends
+the oldest packet first, not the lowest slot: members refuse an admin command whose
+sequence is not above the last one they accepted.</p></li>
+<li><p><strong>The answer.</strong> A staged move is not refused for room. The gateway applies the move
+itself as before, and the app gets the gateway’s own answer (its <code class="docutils literal notranslate"><span class="pre">ControlAck</span></code>).</p></li>
+<li><p><strong>Dropped moves.</strong> A third stream with no outbox room pushes the oldest waiting move out,
+and that move is counted as dropped. Its values come back with the app’s commit.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">MESH</span> <span class="pre">INFO</span></code>’s <code class="docutils literal notranslate"><span class="pre">[mesh]</span> <span class="pre">gw</span></code> line reports <code class="docutils literal notranslate"><span class="pre">live_sent</span></code>, <code class="docutils literal notranslate"><span class="pre">live_coalesced</span></code> and <code class="docutils literal notranslate"><span class="pre">live_dropped</span></code>.</p></li>
+<li><p>meshsim <code class="docutils literal notranslate"><span class="pre">a_60hz_drag_through_a_slow_radio_is_never_refused</span></code>: 2 sliders at 60 Hz for 6 s
+through a gateway radio limited to 30 frames/s. Main’s path gives 186 BUSY of 360 batches
+(both commits refused). Coalesced: 0 BUSY, the members end on the final values of both
+sliders, and every commit arrives.</p></li>
 </ul>
 </section>
 <section id="agent-and-bridge">
@@ -546,8 +597,8 @@ the rig AP (<code class="docutils literal notranslate"><span class="pre">ctrl_bu
 oldest unapplied value had waited. Gates p50 &lt;= 1 frame + 50 ms, p99 &lt;= 3 frames +
 120 ms (frame = the effect’s measured period; measured 71–75 / 150 ms at a 60 ms
 frame on rig-1/rig-2, ~151 / 320 ms on #354 firmware), no growth between the first
-and last minute, no probe timeout, no dropped session; too few samples with nothing
-over budget is SKIP. <code class="docutils literal notranslate"><span class="pre">--path</span> <span class="pre">tunnel</span></code> keeps the original harness-host path and its
+and last minute, no probe timeout, no dropped session; too few samples to judge FAILS
+too (D-648: never a SKIP). <code class="docutils literal notranslate"><span class="pre">--path</span> <span class="pre">tunnel</span></code> keeps the original harness-host path and its
 RTT-relative budgets; <code class="docutils literal notranslate"><span class="pre">--sender</span> <span class="pre">naive</span></code> replays the pre-fix app.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">//pi/hitl/harness:ctrl_budget_netstack</span></code> (manual): the per-stage budget above.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">pi/hitl/tests/test_ctrl_budget.py</span></code>: the bench’s attribution on a synthetic trace.</p></li>
@@ -597,6 +648,7 @@ RTT-relative budgets; <code class="docutils literal notranslate"><span class="pr
 <li><a class="reference internal" href="#the-design">The design</a><ul>
 <li><a class="reference internal" href="#protocol-seq-and-controlack-feature-control-ack">Protocol: <code class="docutils literal notranslate"><span class="pre">seq</span></code> and <code class="docutils literal notranslate"><span class="pre">ControlAck</span></code> (feature <code class="docutils literal notranslate"><span class="pre">control_ack</span></code>)</a></li>
 <li><a class="reference internal" href="#firmware">Firmware</a></li>
+<li><a class="reference internal" href="#whole-mesh-the-gateway-coalesces-live-moves-ctrldrop-c9">Whole mesh: the gateway coalesces live moves (ctrldrop C9)</a></li>
 <li><a class="reference internal" href="#agent-and-bridge">Agent and bridge</a></li>
 </ul>
 </li>

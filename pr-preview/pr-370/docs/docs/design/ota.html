@@ -233,9 +233,12 @@
 <li class="toctree-l1"><a class="reference internal" href="../pi-bridge.html">Raspberry Pi bridge</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../host-player.html">Host player: WLED / DDP / Art-Net</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/cloud-agent.html">Use Splanc from a cloud agent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/home-assistant.html">Use Splanc lamps in Home Assistant</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/matter.html">Splanc lamps in Apple Home and other Matter apps</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/relay-tailscale.html">Run your own relay with Tailscale</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../runbook.html">Runbook</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../release-clips.html">Feature-preview clips</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html">APP</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#firmware">FIRMWARE</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#effects-compiler">EFFECTS COMPILER</a></li>
@@ -255,6 +258,7 @@
 <li class="toctree-l2"><a class="reference internal" href="perf-monitoring.html">Performance monitoring</a></li>
 <li class="toctree-l2"><a class="reference internal" href="uniform-keypoints.html">FX decks, crossfade &amp; uniform keypoints</a></li>
 <li class="toctree-l2"><a class="reference internal" href="fx-debugger.html">FX debugger: pause, inspect, replay</a></li>
+<li class="toctree-l2"><a class="reference internal" href="effect-store.html">On-device effect store</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../vio-exploration.html">VIO solver exploration</a></li>
 <li class="toctree-l2"><a class="reference internal" href="strided-capture.html">Strided (diffuse) capture</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../blob-detection-playbook.html">Blob-detection playbook</a></li>
@@ -354,12 +358,12 @@ boot (<code class="docutils literal notranslate"><span class="pre">esp_flash_get
 </thead>
 <tbody>
 <tr class="row-even"><td><p>app (<code class="docutils literal notranslate"><span class="pre">esp32c6_netstack.bin</span></code>)</p></td>
-<td><p>2,157,392</p></td>
-<td><p>the player at main + #311 + the sensor core + OTA (2026-10-22)</p></td>
+<td><p>2,120,240</p></td>
+<td><p>the player after the D-729 flash shrink (2026-12-13; 2,276,496 before it)</p></td>
 </tr>
 <tr class="row-odd"><td><p>loader (<code class="docutils literal notranslate"><span class="pre">esp32c6_loader.bin</span></code>)</p></td>
-<td><p>1,278,896</p></td>
-<td><p>netstack + TLS 1.2 + littlefs + OTA, <strong>no BLE</strong></p></td>
+<td><p>1,020,496</p></td>
+<td><p>netstack + TLS 1.2 + littlefs + OTA, <strong>no BLE</strong> (1,278,896 at 2026-10-22)</p></td>
 </tr>
 </tbody>
 </table>
@@ -381,7 +385,7 @@ still has Wi-Fi:</p>
 the app is broken, <strong>and</strong> the stored Wi-Fi network is gone.</p>
 <p><strong>Two OTA slots don’t fit:</strong> 2 × 2.08 MB is more than the 3 MB the legacy table
 gives apps. <strong>A Wi-Fi loader plus one app slot doesn’t fit in that 3 MB either</strong>
-(1.28 + 2.16 = 3.44 MB, and 1.55 + 2.16 with BLE). The only partition that can give room is littlefs, which
+(1.28 + 2.16 = 3.44 MB when the layout was chosen, and 1.55 + 2.16 with BLE; still 3.14 MB today). The only partition that can give room is littlefs, which
 the legacy table sizes at 896 KB and which holds well under 100 KB in practice: a
 512-LED map is about 20 KB, plus the topology, the effect (≤ 4 KB), the TLS
 identity (1 KB), the colour LUT (1 KB) and keypoints. The 64 KB coredump partition
@@ -428,7 +432,7 @@ is unused on the C6.</p>
 <td><p>app/factory</p></td>
 <td><p>—</p></td>
 <td><p>0x10000, <strong>1344K</strong></p></td>
-<td><p>1,278,896 B image: 95 KB spare</p></td>
+<td><p>1,020,496 B image: 355,760 B (347 KiB) spare</p></td>
 </tr>
 <tr class="row-odd"><td><p>spiffs (littlefs)</p></td>
 <td><p>data/spiffs</p></td>
@@ -440,7 +444,7 @@ is unused on the C6.</p>
 <td><p>app/ota_0</p></td>
 <td><p>0x10000, 3072K</p></td>
 <td><p><strong>0x1C0000, 2304K</strong></p></td>
-<td><p>2,157,392 B image: 197 KB spare (8.5 %)</p></td>
+<td><p>2,120,240 B image: 239,056 B (233 KiB) spare (10.1 %); 173,520 B under the layout_test cap</p></td>
 </tr>
 <tr class="row-odd"><td><p>coredump</p></td>
 <td><p>data/coredump</p></td>
@@ -913,12 +917,12 @@ openssl<span class="w"> </span>ec<span class="w"> </span>-in<span class="w"> </s
 updating the loader over the air isn’t safe in this layout:</p>
 <ul class="simple">
 <li><p><strong>Only the app can write it.</strong> The loader can’t overwrite the factory slot
-while running from it, so the app would erase and rewrite the 1.5 MB factory
+while running from it, so the app would erase and rewrite the 1.3 MB factory
 partition (≈10–15 s of erase + program).</p></li>
 <li><p><strong>A power cut in that window leaves no valid loader.</strong> The app still boots
 (otadata selects it), but any later crash or rollback lands on an invalid
 factory image and the device needs USB. There is no second loader copy to fall
-back to: flash is full, with 95 KB spare in the loader slot.</p></li>
+back to: an A/B pair doesn’t fit (the loader slot has ≈347 KiB spare, not a second 1 MB copy).</p></li>
 <li><p><strong>A bad loader has the same effect,</strong> even when correctly signed.</p></li>
 <li><p><strong>What a safe version would take:</strong> an A/B loader pair. That doesn’t fit in
 4 MB next to a 2.2 MB app slot. An alternative is a tiny immutable first stage

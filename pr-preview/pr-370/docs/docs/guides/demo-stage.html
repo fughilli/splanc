@@ -233,9 +233,12 @@
 <li class="toctree-l1"><a class="reference internal" href="../pi-bridge.html">Raspberry Pi bridge</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../host-player.html">Host player: WLED / DDP / Art-Net</a></li>
 <li class="toctree-l1"><a class="reference internal" href="cloud-agent.html">Use Splanc from a cloud agent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="home-assistant.html">Use Splanc lamps in Home Assistant</a></li>
+<li class="toctree-l1"><a class="reference internal" href="matter.html">Splanc lamps in Apple Home and other Matter apps</a></li>
 <li class="toctree-l1"><a class="reference internal" href="relay-tailscale.html">Run your own relay with Tailscale</a></li>
 <li class="toctree-l1"><a class="reference internal" href="vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../runbook.html">Runbook</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../release-clips.html">Feature-preview clips</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html">APP</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#firmware">FIRMWARE</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#effects-compiler">EFFECTS COMPILER</a></li>
@@ -255,6 +258,7 @@
 <li class="toctree-l2"><a class="reference internal" href="../design/perf-monitoring.html">Performance monitoring</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../design/uniform-keypoints.html">FX decks, crossfade &amp; uniform keypoints</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../design/fx-debugger.html">FX debugger: pause, inspect, replay</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../design/effect-store.html">On-device effect store</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../vio-exploration.html">VIO solver exploration</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../design/strided-capture.html">Strided (diffuse) capture</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../blob-detection-playbook.html">Blob-detection playbook</a></li>
@@ -360,7 +364,7 @@ npx<span class="w"> </span>-y<span class="w"> </span>https://splanc.io/agent/spl
 </pre></div>
 </div>
 <p>It finds the fixtures the same way the MCP server does, then opens the stage page
-(<code class="docutils literal notranslate"><span class="pre">http://localhost:7420/</span></code>). Drag that window to the TV and make it full screen (Chrome:
+(<code class="docutils literal notranslate"><span class="pre">http://127.0.0.1:7420/</span></code>). Drag that window to the TV and make it full screen (Chrome:
 Ctrl+Cmd+F). Each fixture with a stored map appears in the live-preview strip right away,
 dimmed, until an effect runs on it.</p>
 <p>Options: <code class="docutils literal notranslate"><span class="pre">--port</span> <span class="pre">7420</span></code>; <code class="docutils literal notranslate"><span class="pre">--effort</span> <span class="pre">low</span></code> for quicker, simpler replies (default <code class="docutils literal notranslate"><span class="pre">medium</span></code>);
@@ -378,7 +382,7 @@ itself to frame it). Start it on the phone; the phone and the laptop must be on 
 (<code class="docutils literal notranslate"><span class="pre">https://&lt;phone&gt;:8081/</span></code>; for stock ScreenStream tap the <code class="docutils literal notranslate"><span class="pre">http://…:8080/</span></code> link). Tap
 <strong>Show on the TV</strong>. The phone’s screen appears in the slot.</p></li>
 <li><p>There’s no certificate warning to accept: the stage connects to the phone itself and shows its
-page from <code class="docutils literal notranslate"><span class="pre">localhost</span></code>. It pins the certificate the phone presents when paired (<strong>Phone</strong> shows
+page from <code class="docutils literal notranslate"><span class="pre">127.0.0.1</span></code>. It pins the certificate the phone presents when paired (<strong>Phone</strong> shows
 its SHA-256; ScreenStream shows the same one), and refuses a different one until you pair again.</p></li>
 <li><p>Press <strong>F</strong> to show the phone large across the stage (the header stays in view); <strong>F</strong> or
 <strong>Esc</strong> puts it back in its slot.</p></li>

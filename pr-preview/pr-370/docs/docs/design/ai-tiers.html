@@ -233,9 +233,12 @@
 <li class="toctree-l1"><a class="reference internal" href="../pi-bridge.html">Raspberry Pi bridge</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../host-player.html">Host player: WLED / DDP / Art-Net</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/cloud-agent.html">Use Splanc from a cloud agent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/home-assistant.html">Use Splanc lamps in Home Assistant</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/matter.html">Splanc lamps in Apple Home and other Matter apps</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/relay-tailscale.html">Run your own relay with Tailscale</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../runbook.html">Runbook</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../release-clips.html">Feature-preview clips</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html">APP</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#firmware">FIRMWARE</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#effects-compiler">EFFECTS COMPILER</a></li>
@@ -255,6 +258,7 @@
 <li class="toctree-l2"><a class="reference internal" href="perf-monitoring.html">Performance monitoring</a></li>
 <li class="toctree-l2"><a class="reference internal" href="uniform-keypoints.html">FX decks, crossfade &amp; uniform keypoints</a></li>
 <li class="toctree-l2"><a class="reference internal" href="fx-debugger.html">FX debugger: pause, inspect, replay</a></li>
+<li class="toctree-l2"><a class="reference internal" href="effect-store.html">On-device effect store</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../vio-exploration.html">VIO solver exploration</a></li>
 <li class="toctree-l2"><a class="reference internal" href="strided-capture.html">Strided (diffuse) capture</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../blob-detection-playbook.html">Blob-detection playbook</a></li>
@@ -333,11 +337,11 @@ mock only), and the iOS one-tap sign-in in a real app build (needs the App
 Store build below; the Swift can’t be compiled in the container).</p>
 <section id="what-the-user-sees">
 <h2>What the user sees<a class="headerlink" href="#what-the-user-sees" title="Link to this heading">¶</a></h2>
-<p>The first time someone sends an AI prompt with nothing set up (in the effect
-editor, or via “Set up AI” in the effects library), a <strong>Set up AI</strong> sheet
-opens. It holds on to the prompt and sends it once setup is done. The same
-sheet opens from <strong>Settings ▸ AI ▸ Model setup…</strong> at any time. Users who
-already have a key, endpoint or on-device model configured never see it.</p>
+<p>The <strong>Set up AI</strong> shortcut opens a page from the Effects drawer on phones
+and from the sidebar on wider screens. The shortcut is shown while the active
+provider needs setup. <strong>Settings ▸ AI ▸ Model setup…</strong> opens the page at any
+time. If someone sends a prompt in the effect editor before configuring AI,
+the editor opens a sheet that keeps the prompt and sends it once setup is done.</p>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
@@ -376,7 +380,7 @@ OpenRouter’s OAuth PKCE flow, which gives the user their own key. Fallback:
 “I have an OpenRouter key” (paste a key; it is checked with <code class="docutils literal notranslate"><span class="pre">GET</span> <span class="pre">/api/v1/key</span></code>).</p></li>
 <li><p><strong>Paid:</strong> the card shows “Coming soon” until both conditions below hold, then
 selects the credits provider (see the seam section).</p></li>
-<li><p><strong>Bring your own:</strong> paste an Anthropic key directly in the sheet, or go to
+<li><p><strong>Bring your own:</strong> paste an Anthropic key directly in the setup picker, or go to
 Settings ▸ AI for an OpenAI-compatible endpoint, an on-device model (CPU or
 WebGPU) or another cloud vendor. These options already existed; nothing new
 was added there. The OpenAI-compatible endpoint covers paid OpenRouter,
@@ -403,7 +407,7 @@ starts, <code class="docutils literal notranslate"><span class="pre">finishOpenR
 URL and restores the route. When the editor mounts, it takes the pending prompt
 for that route and sends it.</p>
 <p>localStorage is used rather than sessionStorage because an installed Android
-PWA can come back in a browser tab. If the sheet is open in another tab, a
+PWA can come back in a browser tab. If setup is open in another tab, a
 <code class="docutils literal notranslate"><span class="pre">storage</span></code> event lets it pick up the new config.</p>
 <p><strong>iOS app (one tap).</strong> The Capacitor WKWebView opens off-origin pages in
 Safari, and nothing brings a redirect back into the app by itself. So the app
@@ -615,7 +619,9 @@ account. Splanc never sees it.</p>
 <p>This PR does not import the credits provider. It assumes only these four
 things, matching <code class="docutils literal notranslate"><span class="pre">providers/credits.ts</span></code> on agent/ai-billing:</p>
 <ul class="simple">
-<li><p>The flag is <code class="docutils literal notranslate"><span class="pre">localStorage[&quot;splanc.flags.aiCredits&quot;]</span> <span class="pre">===</span> <span class="pre">&quot;1&quot;</span></code>.</p></li>
+<li><p>The tier is on when <code class="docutils literal notranslate"><span class="pre">aiCreditsEnabled()</span></code> (<code class="docutils literal notranslate"><span class="pre">creditsAvailability.ts</span></code>) says
+so: the relay sells credits in production on this platform, or the
+<code class="docutils literal notranslate"><span class="pre">localStorage[&quot;splanc.flags.aiCredits&quot;]</span></code> override is <code class="docutils literal notranslate"><span class="pre">&quot;1&quot;</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;0&quot;</span></code> = off).</p></li>
 <li><p>Selecting the tier means <code class="docutils literal notranslate"><span class="pre">updateAiConfig({kind:</span> <span class="pre">&quot;credits&quot;})</span></code>.</p></li>
 <li><p>Before the billing PR merges, <code class="docutils literal notranslate"><span class="pre">normalizeConfig</span></code> drops the unknown kind. The
 card checks this with the pure function <code class="docutils literal notranslate"><span class="pre">paidTierSupported()</span></code> and stays

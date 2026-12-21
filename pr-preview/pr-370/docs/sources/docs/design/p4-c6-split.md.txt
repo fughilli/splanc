@@ -7,7 +7,9 @@ Progress (2026-10-29, Waveshare ESP32-P4-WIFI6, die v3.2): `//firmware/p4:esp32p
 `//firmware/player_app:esp32p4_player` (main.cpp with `LM_LINK`) speaks the §4.1 link frames
 (`//firmware/p4/link`) over UART0 at 2 Mbaud, and `tools/p4_link_bridge.py` serves `ws://`
 for it: `player_probe` passes and `fx_bench` runs end to end through the bridge, with the JIT
-off. The PARLIO driver initialises on GPIO20/21; it has not been checked on a logic analyzer
+off. (2026-11-25: that UART build and the bridge are gone, D-540. `:esp32p4_player_c6`, the
+link on SDIO to the board's C6, is the only P4 player; `//firmware/p4/link` and
+`tools/p4_link_test` stay. The Phase A steps below that name them are history.) The PARLIO driver initialises on GPIO20/21; it has not been checked on a logic analyzer
 yet. A Vive tracker on the HS OTG port feeds the uniform pool (`tracker_pos`, `tracker_quat`,
 `tracker_ok`).
 
@@ -102,6 +104,7 @@ running") true by construction.
 | Live mailbox (`set_uniforms` `commit:false`), `ControlAck` | forwards | **owns** |
 | OSC udp/9000 | receives and forwards datagrams | parses into the mailbox, applies at frame boundaries |
 | Time sync (`time_sync_ping`), effect time base | forwards (answers from its own clock only while the P4 is down) | **owns** (the renderer's clock) |
+| Wall clock (`set_wall_clock` / `get_clock`, the zone, the soft-reset carry-over; `wall-clock.md`) | forwards; later a time source (SNTP, forwarded as `pushed_by = FRONTEND`) | **owns** |
 | IMU / sensor drivers | none (the C6 IMU pins are SDIO pins, §4.4) | **owns** |
 
 ### 2.2 Where the split falls in the code
@@ -516,7 +519,7 @@ with its safe pins. **Level shifting** to 5 V (for example 2 × 74HCT245) is a b
 | off | size | field | |
 | --- | --- | --- | --- |
 | 0 | 1 | `ver` | link protocol version (major) |
-| 1 | 1 | `type` | `PLAYER` (ClientMessage bytes), `REPLY` / `PUSH` (ServerMessage bytes), `LINK` (link control), `BULK` (chunked stream), `LOG` (P4 console lines) |
+| 1 | 1 | `type` | `PLAYER` (ClientMessage bytes), `REPLY` / `PUSH` (ServerMessage bytes), `LINK` (link control), `BULK` (chunked stream), `LOG` (P4 console lines), `OSC`, `MESH` (a ClientMessage the mesh relayed to this fixture, §4.3.2), `MESH_REQ` (the front end's mesh asking the P4: stage a shared effect, forget it, its persisted effect frame) |
 | 2 | 1 | `lane` | 0 = live, 1 = bulk |
 | 3 | 1 | `flags` | `MORE` (fragment follows), `ACK_REQ` |
 | 4 | 2 | `session` | which C6 client session (wss socket or GATT); replies are routed by it |
@@ -574,7 +577,13 @@ buffer bugs. It costs about 1 µs per KB on either core [E].
   MTU, the buffer counts, the build ids, and the P4's player descriptor (features, `board`,
   `fxb_format`). That way the C6 can answer `hello` from cache for a few hundred ms during a P4
   restart.
-- `HEARTBEAT`.
+- `HEARTBEAT`. The P4's carries the player status a mesh member broadcasts (fps, brightness,
+  firmware hash), its kiosk flag and which sessions its owner has unlocked, its time base with
+  the `TIMEBASE` it last applied, and a counter of `/lfs/fx.pb` writes (36 B, `lk_status`; 16 B
+  from step-2 images, empty from older ones).
+- `TIME` (C6 to P4 and back: a clock ping, answered at once) and `TIMEBASE` (C6 to P4: the
+  mesh's time base in the P4's clock), for mesh time (§4.3.2). `STAGED` (P4 to C6): a staged
+  shared effect was loaded or refused.
 - `RESET` (resync).
 - `NAME` (device name push, C6 to P4).
 - `STATS` (counts and errors for the status line).
@@ -665,8 +674,14 @@ the same laser crossing on the P4's clock.
 
 ### 4.3 C6 firmware: the front-end build
 
-**What changes.** A new `esp32c6_frontend` target. It is `player_app_netstack` with the player core
-compiled out under `LM_FRONTEND`. In its place go the link driver and the router of §2.2.
+**What changes.** A new `esp32c6_frontend` target: a pure relay (`relay_main.cpp` +
+`relay_ffi.rs`), its own small program on the player's netstack transport, like the OTA loader.
+It links no player core and no effects engine; in their place go the link driver and the router
+of §2.2. It answers `get_tls_info` and `set/get_wifi_policy` itself, applies a rename (BLE and
+mDNS advertise the name) before forwarding it, forwards everything else, and answers
+`error{player_unavailable}` while the P4 is down. (The first cut was `player_app_netstack` with
+`LM_FRONTEND`: it still linked the player core and effects engine, about 62 KB of RAM, only to
+answer while the P4 was down. **Measured** below.)
 
 **What stays exactly as it is.**
 
@@ -711,6 +726,145 @@ until BLE fits in the loader again. That would restore BLE provisioning in recov
 nearly full. The netstack's own buffers, the HW-AES bounce and the 6.5 KB WS upgrade all compete for it
 (`c6-ram-audit` notes). Bring up the SDIO slave with the player already removed, never next to
 it.
+
+### 4.3.1 Several wss sessions on the front end
+
+**Decision.** The number of concurrent wss sessions is a build parameter, `LM_WSS_SESSIONS`.
+Plain C6 players keep **1**, because their RAM is tight. The C6 front end in the P4 + C6 build
+gets **2** (D-119). With 1, the logic is the single-session transport as it was.
+
+**Build.** `//firmware/netstack:wifi_sta_ffi` has one TCP server slot;
+`:wifi_sta_ffi_sessions2` is the same source with the `sessions2` crate feature.
+`//firmware/player_app:netstack_transport_sessions2` defines `LM_WSS_SESSIONS=2` and links it;
+`:player_app_frontend` uses that. The players and the loader link the one-slot pair.
+
+**TCP slot table** (`firmware/netstack/src/tcp_slots.rs`, `TcpSlots<N>`). N `TcpConn`s on the
+one listening port; at the bind every slot listens (distinct ISNs). `ns_tcp_select(i)` picks
+the slot the other `ns_tcp_*` calls act on, except `ns_tcp_on_ip`, which demuxes each
+datagram itself by the peer's address and port:
+
+1. A slot already bound to that peer (any state but `Listen`) takes it.
+2. Otherwise the first `Listen` slot: a SYN latches it, anything else gets its RST.
+3. Otherwise every slot is busy. A slot that isn't a live, serving session takes it, so a new
+   SYN is dropped and retried in ~1 s, by when a closing slot has re-listened. Only when every
+   slot is Established and serving does slot 0 take it, and slot 0's own rules apply: the
+   RST|ACK refusal, or the idle-session takeover (#444, `session_takeover.h`).
+
+With N = 1 every datagram goes to slot 0 (`single_slot_keeps_the_busy_slot_rules`).
+
+**Per-session state** (`netstack_transport.cpp`, `struct Session`, `g_sess[kSessions]`). Each
+session has its own TLS context (`g_ssl[kSessions]`, one context at N = 1, so
+`tls_abi_test` reads the same symbol size), its flags (`tls_hs`, `ws_up`, `ws_closing`,
+`responding`), its takeover policy, the 6 KB WS reassembly buffer, the BIO progress counters,
+and every reclaim gate's clock and mark (`serve_slot`). The config, the device cert and the key
+stay shared. Each `netstack_loop` pass serves the sessions in turn; send windows and RTOs are
+pumped for every slot (`tcp_pump_all`, `tcp_tick_all`), including inside a TLS write spin. The
+"a client is connected" gates (DHCP renewal, gratuitous ARP and mDNS group replies, the
+data-plane priority) ask about any session; link-wide resets clear every session.
+
+**Sessions over the link.** A session's id is its slot + 1 (1..N); the BLE central is `0x100`.
+The front end sends each forwarded message with its session's id, the P4 replies to that id,
+and a PUSH goes to the session it names (`netstack_ws_send_to`; dropped when that session is
+gone or its window is full). When a session that had a client ends, the front end sends
+`LINK RESET(session)`, so the P4 stops pushing there and frees its upload. When the P4 sends
+`RESET(session)` in place of a REPLY (another session's sharded upload is running:
+`link_transport.cpp` gives the upload to the session that sent window 0 until its last window,
+its session ends or 3 s of quiet), the front end drops that session and its client retries.
+Forwarding is still synchronous, one message at a time.
+
+**TLS region** (`tls_region.cpp`): N + 1 record slots of 6,912 B and 4 KB more small region
+per extra session. A miss falls back to the heap (`fb=`).
+
+**The model** (`//firmware/sysmode`, `Profile::FrontEnd`, `cost::frontend`). `SysMode.wss` is a
+session count, 0..=the profile's cap (1 on the player, whose states and pinned figures are
+unchanged). The front-end profile runs no LED activity and boots idle. On top of the measured
+idle heap its components are the vendor scan transient, a BLE central's link, TLS record
+buffers past the region's N + 1 slots (every open session assumed mid-handshake) and
+small-region overflow. `reachability_test` proves every reachable front-end state keeps the
+24 KB floor at the shipped N, and reports the largest N that would.
+
+**Measured** (the relay alone on a HITL C6, //pi/hitl/harness:frontend_relay; the `[relay]`
+status line, which also reaches the P4's console), 2026-11-21, hitl-rig-2:
+
+| front-end image | static internal RAM (to the heap start) | idle free (joined) | all-time min |
+| --- | ---: | ---: | ---: |
+| old (player core, 1 session) | 329,024 B | 70,400 B | 61,992 B |
+| relay, 1 session (#607) | 243,792 B | 167,340 B | 153,576 B |
+| relay, 2 sessions | 267,936 B | 143,172 B (2 sessions open: 143,172 B) | 134,600 B |
+
+A session past the first costs 24,104 B of statics: its TCP slot (6,320 B), its `Session`
+(6,224 B), its TLS context (552 B), one more record slot (6,912 B) and 4 KB of small region.
+Sessions draw no heap of their own; the TLS region absorbs the handshakes.
+
+**Link failures are surfaced and recovered.** The P4 counts failed ESSL calls (`sdio_err=` on
+its `[net]` line). When the front end's 100 ms heartbeat has been silent for 2 s, the P4 tears
+the SDIO link down and reopens it (`relinks=`); every third failed attempt resets the C6 first.
+
+**Still to do:** async forwarding (a reply table keyed by session and request id, so a slow
+P4 reply doesn't hold up the other session), and pub/sub pushes (every subscribed session
+instead of the one that spoke last). Every client is one source to the player, for the kiosk
+unlock too (decided 2026-11-08): the P4 gates each front-end session as a connection of its own
+(wss session 1, the BLE central, wss sessions 2 and 3: `kiosk_ffi` `SRC_*`), opened by its first
+message and ended by the front end's `RESET` for it, which drops its unlock at once.
+
+### 4.3.2 The front end as a mesh member
+
+The C6 front end runs the mesh layer (`mesh_ffi`, docs/design/mesh.md §8.2): the C6 is the mesh
+node, the P4 the endpoint. It is off until the fixture joins a mesh, and off costs no RAM, as
+on the players.
+
+- **On the C6** (`relay_main.cpp`): the membership (`/lfs/mesh.bin`) and the frame counter's
+  mark (`/lfs/mesh_ctr.bin`) are kept on its littlefs with the player's power-loss-safe writer;
+  `get_mesh` and `mesh_admin` are answered there (provisioning, unlock, admit, leave); flash
+  auto-suspend is on, so a littlefs erase never stalls the SDIO slave. The mesh's own lines
+  (its log, `MESH INFO` every 10 s) go to the P4's console as `[c6] [mesh] ...`, the C6's
+  console not being wired on these boards. While the P4's kiosk is on (its `HEARTBEAT` flag) the
+  front end refuses `get_mesh` / `mesh_admin` on a session the owner has not unlocked, as a C6
+  player's kiosk gate does; an unlocked session administers the mesh as on a C6 player (D-505).
+  The P4 says which sessions are unlocked (`LK_ST_UNLOCKED_*`), and sends a `HEARTBEAT` before
+  the reply to anything that changed it, so a client's `get_mesh` right after its
+  `kiosk_unlock` passes. A session that ends here counts as locked at once: its `RESET` goes
+  out before anything else of that session's, and its bit is ignored until the P4 reports it
+  clear. While the P4 is down a kiosk stays locked. With several wss sessions, the one that
+  last used a mesh arm owns the mesh's wss connection; another taking it over ends the owner's
+  unlock.
+- **Control relayed to this fixture** goes to the P4 as a `MESH` frame, and the P4 answers a
+  5-byte result (`lk_mesh_result`: status, code) on the same session. The P4 dispatches it as a
+  C6 player dispatches a member's relayed control (`lm_mesh_member_dispatch`: no kiosk gate, no
+  push target, no sharded upload). P4 down or silent: the control fails with `0xfff0` (down),
+  `0xfff1` (not sent) or `0xfff2` (no answer), and the gateway lists it.
+- **Status.** The P4's `HEARTBEAT` carries fps, brightness and its firmware hash; the front end
+  broadcasts them for the fixture (0s while the P4 is down).
+- **Welcome.** The front end's `HELLO` ends with a feature byte (`LK_FE_MESH`); the P4 then adds
+  `mesh` to its Welcome, so the app shows the mesh section.
+- **Mesh time on the P4's clock** (`firmware/p4/link/link_mesh.h`, host-tested). The front end
+  pings the P4 (`TIME`) every 500 ms and keeps the C6↔P4 offset of the fastest of the last 8
+  round trips (the error is at most half that round trip; `[c6] [link] mt off_us= rtt_us=`).
+  The mesh maps its show epoch onto a time base as on a C6 player (`lm_mesh_tb`), but here into
+  a mirror, in the C6's clock, that its tick reads and writes without touching the link. The
+  front end sends it to the P4 as `TIMEBASE` (the P4's clock: the whole state with a running
+  shift total, so a lost or repeated one is harmless), again when the offset moves past
+  0.75 ms, and again when it is not echoed in 300 ms. The P4 applies it once per seq under its
+  player mutex (time base, the queued `apply_at` changes' shift, frame alignment). A time base
+  the app sets on the P4 comes back in its `HEARTBEAT` and is a change to the mesh, as on a C6
+  player. Until the P4's state is in (after each time it comes up) the mesh is told "busy".
+- **Effect sharing (M6).** The mesh keeps its blobs on the C6. A shared effect is staged on the
+  P4 (`MESH_REQ` stage: id, `apply_at`, the frame), which keeps its own copy in PSRAM, so its
+  render task loads it on the same grid frame as every member, on a 16 KB load stack (its own
+  5 KB is too shallow; the C6 players use the mesh's tick stack). The P4 reports the load or
+  refusal (`STAGED`), and the mesh's slot is a held blob again. A P4 that restarts loses what it
+  staged: those count as refused. The P4's persisted effect frame (`/lfs/fx.pb`) is copied to the
+  C6 while the mesh is on, fetched again whenever the P4's write counter moves, so a member that
+  already shows a shared effect does not fetch it and a catch-up does not reload it.
+- **RAM.** The mesh's heap block (the stack and its 14 KB tick stack) comes out of the front end's
+  heap, ~134.6 KB at its all-time minimum with 2 sessions; turning it on also takes a 26 KB
+  create-task stack for a moment. With the mesh on, the copy of the P4's effect frame adds its
+  size (at most 4.5 KB), and fetching it 10 KB for a moment.
+
+Not yet (the next step): the gateway role, the app's `mesh_send` through this fixture (the P4
+still answers it with `error{unsupported}`): routing it to the mesh, sharded `mesh_send` uploads
+reassembled on the P4 and handed to the C6's mesh, a catch-up's scene and deck B from the P4,
+and `set_time_base` noted for desk #79.
 
 ### 4.4 Pin map and conflicts
 
@@ -851,10 +1005,24 @@ whenever the C6's ELF SHA-256 differs. So the update is a P4 update, and the C6 
    Its link bring-up flashes its C6 images onto the C6. It counts as healthy once the
    `ota_health` deadlines (boot.rs) are met with all of these true:
    - frames render;
-   - the link is up;
-   - the C6 runs the front end this P4 carries (`link_c6_current`).
+   - the link is up, and the front end is heard from;
+   - the front end speaks this link protocol (its HELLO carries `LK_VERSION`).
 
-   That last check proves the pair it ships with is in place and can take the next update.
+   It does **not** require the C6 to run the front end this P4 carries
+   (`link_c6_current`). firmware-v1.19.0 did, and its P4 updates rolled back in the field
+   when the C6 stayed on the previous front end. A front end of another build still
+   carries the lamp, so the image is marked valid; the C6 reflash is retried at every
+   boot, logged, and reported as `ota_status.loader_reason = "c6_stale"` (and `c6=stale`
+   on the `[net]` line) until it takes. The inputs are `p4_health.h` (host test
+   `//firmware/player_app:p4_health_test`, and the stale case in `link_sim_test`).
+
+   **Why a rollback happened** is kept: the failing image stores its unmet check in NVS
+   (`rbwhy`) before it rolls itself back, and the image the bootloader brings back reports
+   it, or else the reset that ended the pending boot (panic, task_wdt, int_wdt, watchdog,
+   brownout, reset), in `ota_status.loader_reason` while `last_result` is `rolled_back`.
+   The app's update dialog shows it (`rollbackMessage`, `web/src/net/otaUpdate.ts`). Only
+   images from 1.19.1 on report it: a rollback to an older image reads nothing.
+
    A crash, a hang or a missed deadline and the IDF bootloader
    (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` is set in the P4 SDK) boots the other slot. The
    old P4 then finds a C6 it doesn't carry and puts its own C6 image back. It reports
