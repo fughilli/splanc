@@ -1,28 +1,24 @@
-"""The on-hardware e2e run's traceability: what a run that stops early reports.
+"""The on-hardware e2e run's traceability: one requirement per check, and what a
+run that stops early reports.
 
-The rule (e2e_phases): a requirement reads VERIFIED from a run only if every
-phase of that run that verifies it passed. Device failures fail the PRs of the
-phases that never completed; rig or setup trouble fails none (it shows as an
-untraced failure). Checked on e2e_phases directly and by driving hitl_e2e.run()
-with a fake rig, through rules_requirements' own ingestion and verdicts, as the
-HITL workflow uses them.
+The rule (e2e_phases, FUG-89): every check is one JUnit case that verifies at
+most one requirement. A device failure fails the check that raised and every
+planned check that never ran ("not reached"), each through its own case; rig or
+setup trouble fails nothing (an untagged ``rig`` case plus skipped checks), so
+the requirements those checks verify read neither VERIFIED nor FAILED. Checked
+on e2e_phases directly and by driving hitl_e2e.run() with a fake rig, through
+rules_requirements' own ingestion and verdicts, as the HITL workflow uses them.
+The verdict assertions hold under rules_requirements 0.2 and 0.3.
 """
 
 import os
 import subprocess
+import xml.etree.ElementTree as ET
 from contextlib import contextmanager
 
 import hitl_e2e
 import pytest
-from e2e_phases import (
-    PHASES,
-    SetupError,
-    is_infrastructure,
-    phase,
-    planned,
-    record_incomplete,
-    tracked,
-)
+from e2e_phases import STEPS, TAGS, SetupError, is_infrastructure, plan_for, planned
 from hitl_client import DutUnreachable, ReserveError
 from provision import HarnessError
 from rules_requirements.hooks.junit_writer import JUnitWriter
@@ -32,8 +28,9 @@ from rules_requirements.trace import build_matrix
 
 pytestmark = pytest.mark.requirements("PR-23")
 
-ALL = ["flash_boot", "improv_provision", "websocket_checks"]
-PRS = sorted({pr for reqs in PHASES.values() for pr in reqs})
+ALL = ["flash_boot", "improv_provision", "websocket_checks", "run"]
+PRS = sorted(set(TAGS.values()))
+NEITHER = {"VERIFIED", "FAILED"}  # rig trouble: a requirement reads neither
 
 
 def verdicts(xml_path):
@@ -58,21 +55,58 @@ def verdicts(xml_path):
     return {pr: matrix.status(pr) for pr in PRS}, len(untraced)
 
 
+def cases_of(xml_path):
+    """[(classname::name, status, [requirement ids])] in file order."""
+    out = []
+    for tc in ET.parse(xml_path).getroot().iter("testcase"):
+        status = "passed"
+        for tag in ("failure", "error", "skipped"):
+            if tc.find(tag) is not None:
+                status = {"failure": "failed"}.get(tag, tag)
+        ids = [
+            v
+            for prop in tc.iter("property")
+            if prop.get("name") in ("requirement", "requirements")
+            for v in (prop.get("value") or "").replace(",", " ").split()
+        ]
+        out.append((f"{tc.get('classname')}::{tc.get('name')}", status, ids))
+    return out
+
+
 def written(report, tmp_path):
     path = os.path.join(tmp_path, "test.xml")
     report.write(path)
     return verdicts(path)
 
 
+def run_steps(plan, upto, fail=None):
+    """Drive ``plan`` through steps, passing every check, until ``upto`` (exclusive)."""
+    plan.setup_done()
+    for step in ALL:
+        if step == upto:
+            if fail:
+                raise fail
+            return
+        with plan.step(step):
+            for check in STEPS[step]:
+                plan.passed(check)
+
+
 # --------------------------------------------------------------------------- unit
 
 
-def test_planned_phases_follow_the_options():
+def test_every_check_verifies_exactly_one_requirement():
+    planned_keys = {f"{s}.{c}" for s, cs in STEPS.items() for c in cs}
+    assert set(TAGS) == planned_keys
+    assert all(isinstance(v, str) and v.startswith("PR-") for v in TAGS.values())
+
+
+def test_planned_steps_follow_the_options():
     assert planned(False, False, False, False) == ALL
-    assert planned(True, True, False, False) == ["websocket_checks"]
-    # Wired serial provisioning replaces the BLE Improv phase and verifies nothing itself.
-    assert planned(False, False, True, False) == ["flash_boot", "websocket_checks"]
-    assert planned(False, False, False, True) == ["flash_boot", "improv_provision"]
+    assert planned(True, True, False, False) == ["websocket_checks", "run"]
+    # Wired serial provisioning replaces the BLE Improv step and verifies nothing itself.
+    assert planned(False, False, True, False) == ["flash_boot", "websocket_checks", "run"]
+    assert planned(False, False, False, True) == ["flash_boot", "improv_provision", "run"]
 
 
 @pytest.mark.parametrize(
@@ -95,69 +129,62 @@ def test_what_counts_as_rig_trouble(exc, infrastructure):
     assert is_infrastructure(exc) is infrastructure
 
 
-def test_phases_record_device_failures_but_not_rig_trouble():
+def test_a_full_run_verifies_every_requirement(tmp_path):
     report = JUnitWriter("hitl_e2e", default_level="hitl")
-    with phase(report, "flash_boot"):
-        pass
-    with pytest.raises(HarnessError):
-        with phase(report, "improv_provision"):
-            raise HarnessError("join timed out")
-    with pytest.raises(ReserveError):
-        with phase(report, "websocket_checks"):
-            raise ReserveError("tunnel did not come up")
-    assert [(c.name, c.status, c.requirements) for c in report.cases] == [
-        ("flash_boot", "passed", PHASES["flash_boot"]),
-        ("improv_provision", "failed", PHASES["improv_provision"]),
-    ]
-
-
-def test_a_device_stop_between_phases_fails_the_phases_that_never_ran(tmp_path):
-    report = JUnitWriter("hitl_e2e", default_level="hitl")
-    with pytest.raises(HarnessError):
-        with tracked(report, ALL):
-            with phase(report, "flash_boot"):
-                pass
-            with phase(report, "improv_provision"):
-                pass
-            raise HarnessError("no device URL")
+    plan = plan_for(report, ALL)
+    with plan.run():
+        run_steps(plan, None)
     status, untraced = written(report, tmp_path)
-    assert status == {"PR-13": "FAILED", "PR-21": "VERIFIED", "PR-22": "FAILED", "PR-26": "VERIFIED",
-                      "PR-29": "VERIFIED", "PR-35": "FAILED"}  # fmt: skip
-    assert untraced == 0 and report.cases[-1].name == "incomplete_run"
+    assert set(status.values()) == {"VERIFIED"} and untraced == 0
+    assert all(len(c.requirements) == 1 for c in report.cases)
+    assert len(report.cases) == len(TAGS)
 
 
-def test_rig_trouble_fails_nothing_and_verifies_only_completed_requirements(tmp_path):
+def test_a_device_stop_between_steps_fails_the_checks_that_never_ran(tmp_path):
     report = JUnitWriter("hitl_e2e", default_level="hitl")
-    with pytest.raises(ReserveError):
-        with tracked(report, ALL):
-            with phase(report, "flash_boot"):
-                pass
-            raise ReserveError("tunnel did not come up")
-    status, untraced = written(report, tmp_path)
-    # PR-13 also needs the phases that never ran: not verified by flash_boot alone.
-    assert status == {"PR-13": "UNVERIFIED", "PR-21": "VERIFIED", "PR-22": "UNVERIFIED", "PR-26": "VERIFIED",
-                      "PR-29": "UNVERIFIED", "PR-35": "UNVERIFIED"}  # fmt: skip
-    assert untraced == 1  # listed, not lost
-
-
-def test_a_failed_phase_is_not_recorded_twice(tmp_path):
-    report = JUnitWriter("hitl_e2e", default_level="hitl")
+    plan = plan_for(report, ALL)
     with pytest.raises(HarnessError):
-        with tracked(report, ALL):
-            with phase(report, "flash_boot"):
+        with plan.run():
+            run_steps(plan, "websocket_checks", HarnessError("no device URL"))
+    path = os.path.join(tmp_path, "test.xml")
+    report.write(path)
+    cases = cases_of(path)
+    assert ("hitl_e2e.improv_provision::provisioned", "passed", ["PR-13"]) in cases
+    assert ("hitl_e2e.websocket_checks::build_info", "failed", ["PR-35"]) in cases
+    assert ("hitl_e2e.run::completed", "failed", ["PR-23"]) in cases
+    assert all(len(ids) <= 1 for _, _, ids in cases)
+    status, untraced = verdicts(path)
+    assert status == {"PR-13": "FAILED", "PR-23": "FAILED", "PR-35": "FAILED"} and untraced == 0
+
+
+def test_rig_trouble_fails_nothing_and_verifies_nothing_incomplete(tmp_path):
+    report = JUnitWriter("hitl_e2e", default_level="hitl")
+    plan = plan_for(report, ALL)
+    with pytest.raises(ReserveError):
+        with plan.run():
+            run_steps(plan, "improv_provision", ReserveError("tunnel did not come up"))
+    path = os.path.join(tmp_path, "test.xml")
+    report.write(path)
+    cases = cases_of(path)
+    assert ("hitl_e2e::rig", "error", []) in cases  # listed, untagged
+    assert {s for _, s, _ in cases} == {"passed", "skipped", "error"}
+    status, untraced = verdicts(path)
+    # PR-13 also needs the checks that never ran: flash_boot alone verifies nothing.
+    assert not NEITHER & set(status.values()) and untraced == 1
+
+
+def test_a_failed_check_is_not_recorded_twice(tmp_path):
+    report = JUnitWriter("hitl_e2e", default_level="hitl")
+    plan = plan_for(report, ALL)
+    with pytest.raises(HarnessError):
+        with plan.run():
+            plan.setup_done()
+            with plan.step("flash_boot"), plan.check("ble_advertising"):
                 raise HarnessError("BLE never came up")
-    assert [c.name for c in report.cases] == ["flash_boot"]
+    names = [c.name for c in report.cases]
+    assert names.count("ble_advertising") == 1 and len(names) == len(TAGS)
     status, _ = written(report, tmp_path)
-    assert status["PR-21"] == "FAILED" and status["PR-22"] == "UNVERIFIED"
-
-
-def test_record_incomplete_before_any_phase(tmp_path):
-    report = JUnitWriter("hitl_e2e", default_level="hitl")
-    record_incomplete(report, ["flash_boot", "websocket_checks"], "HarnessError: no device URL")
-    status, _ = written(report, tmp_path)
-    failed = sorted(pr for pr, s in status.items() if s == "FAILED")
-    assert failed == sorted(set(PHASES["flash_boot"]) | set(PHASES["websocket_checks"]))
-    assert status["PR-29"] == "UNVERIFIED"  # Improv provisioning was not planned
+    assert status["PR-13"] == "FAILED"
 
 
 # --------------------------------------------------------------------------- run()
@@ -204,6 +231,18 @@ class FakeRig:
             raise self.release_error
 
 
+def passing_flash(res, bundle, monitor_seconds, plan):
+    """A flash whose boot log shows BLE advertising (records its check)."""
+    plan.passed("ble_advertising")
+    return "booted"
+
+
+def passing_ws_checks(ws_url, new_name, insecure, expected_caps, plan):
+    """A WebSocket session whose every check passes."""
+    for check in STEPS["websocket_checks"]:
+        plan.passed(check)
+
+
 @pytest.fixture
 def drive(tmp_path, monkeypatch):
     """run() with a fake rig; returns (exit code or exception, verdicts, untraced, cases, rig)."""
@@ -218,9 +257,9 @@ def drive(tmp_path, monkeypatch):
     def go(argv=(), flash=None, provision=None, ws=None, wire=None, **rig_kwargs):
         rig = FakeRig(xml, **rig_kwargs)
         monkeypatch.setattr(hitl_e2e, "Reservation", lambda **_: rig)
-        monkeypatch.setattr(hitl_e2e, "flash", flash or (lambda *a: "booted"))
+        monkeypatch.setattr(hitl_e2e, "flash", flash or passing_flash)
         monkeypatch.setattr(hitl_e2e, "provision_dut", provision or (lambda *a: "http://10.0.0.5"))
-        monkeypatch.setattr(hitl_e2e, "ws_checks", ws or (lambda *a: None))
+        monkeypatch.setattr(hitl_e2e, "ws_checks", ws or passing_ws_checks)
         monkeypatch.setattr(hitl_e2e, "wire_provision_dut", wire or (lambda *a: "http://10.0.0.5"))
         try:
             outcome = hitl_e2e.run(hitl_e2e.parse_args(list(argv)))
@@ -250,36 +289,79 @@ def test_run_success(drive):
     assert "esp32c6_netstack_flashbundle.tar@sha256:" in cases  # the firmware's content identity
 
 
-def test_run_dut_unreachable_after_provisioning_is_a_device_failure(drive):
-    outcome, status, _, cases, _ = drive(
-        forward_error=DutUnreachable("DUT 10.0.0.5 is unreachable")
-    )
-    assert outcome == 1 and 'name="incomplete_run"' in cases
-    assert {pr for pr, s in status.items() if s == "FAILED"} == {"PR-13", "PR-22", "PR-35"}
-    assert status["PR-21"] == status["PR-29"] == "VERIFIED"
+def test_run_records_each_check_with_one_requirement(drive, tmp_path):
+    outcome, _, _, _, _ = drive()
+    assert outcome == 0
+    cases = cases_of(str(tmp_path / "test.xml"))
+    assert [(name, ids) for name, _, ids in cases] == [
+        (f"hitl_e2e.{s}::{c}", [TAGS[f"{s}.{c}"]]) for s in ALL for c in STEPS[s]
+    ]
+
+
+def test_run_ws_checks_record_their_own_cases(drive, tmp_path, monkeypatch):
+    """The real ws_checks() records each WebSocket assertion as its own check."""
+
+    async def fake(ws_url, new_name, insecure, expected_caps, plan=None):
+        for check in ("ws_connect", "build_info", "time_sync", "rename"):
+            plan.passed(check)
+        with plan.check("board_caps"):
+            raise HarnessError("board capabilities mismatch")
+
+    monkeypatch.setattr(hitl_e2e, "_ws_checks", fake)
+    outcome, status, _, _, _ = drive(ws=hitl_e2e.ws_checks)
+    assert outcome == 1
+    cases = {name: (st, ids) for name, st, ids in cases_of(str(tmp_path / "test.xml"))}
+    assert cases["hitl_e2e.websocket_checks::rename"] == ("passed", ["PR-13"])
+    assert cases["hitl_e2e.websocket_checks::board_caps"] == ("failed", ["PR-35"])
+    assert cases["hitl_e2e.websocket_checks::cert_page"][0] == "failed"  # not reached
+    assert status["PR-35"] == "FAILED"
+
+
+def test_run_plain_ws_skips_the_tls_checks(drive, tmp_path, monkeypatch):
+    async def fake(ws_url, new_name, insecure, expected_caps, plan=None):
+        for check in ("ws_connect", "build_info", "time_sync", "rename", "board_caps"):
+            plan.passed(check)
+        return {}
+
+    monkeypatch.setattr(hitl_e2e, "_ws_checks", fake)
+    outcome, _, _, _, _ = drive(["--ws-scheme", "ws"], ws=hitl_e2e.ws_checks)
+    assert outcome == 0
+    cases = {name: st for name, st, _ in cases_of(str(tmp_path / "test.xml"))}
+    assert cases["hitl_e2e.websocket_checks::cert_page"] == "skipped"
+    assert cases["hitl_e2e.websocket_checks::agent_manifest"] == "skipped"
+
+
+def test_run_dut_unreachable_after_provisioning_is_a_device_failure(drive, tmp_path):
+    outcome, status, _, _, _ = drive(forward_error=DutUnreachable("DUT 10.0.0.5 is unreachable"))
+    assert outcome == 1
+    cases = {name: st for name, st, _ in cases_of(str(tmp_path / "test.xml"))}
+    assert cases["hitl_e2e.improv_provision::provisioned"] == "passed"
+    assert cases["hitl_e2e.websocket_checks::ws_connect"] == "failed"
+    assert status == {"PR-13": "FAILED", "PR-23": "FAILED", "PR-35": "FAILED"}
 
 
 def test_run_tunnel_trouble_fails_nothing(drive):
     outcome, status, untraced, _, _ = drive(forward_error=ReserveError("tunnel did not come up"))
-    assert outcome == 1 and "FAILED" not in status.values() and untraced == 1
-    assert status["PR-13"] == "UNVERIFIED" and status["PR-21"] == status["PR-29"] == "VERIFIED"
+    assert outcome == 1 and not NEITHER & set(status.values()) and untraced == 1
 
 
 def test_run_without_wifi_credentials_stops_before_flashing(drive):
     flashed = []
     outcome, status, untraced, _, _ = drive(wifi=None, flash=lambda *a: flashed.append(a))
     assert outcome == 1 and not flashed
-    assert set(status.values()) == {"UNVERIFIED"} and untraced == 1
+    assert not NEITHER & set(status.values()) and untraced == 1
 
 
-def test_run_device_failure_in_a_phase(drive):
+def test_run_device_failure_in_a_step(drive, tmp_path):
     outcome, status, _, _, _ = drive(provision=raises(HarnessError("join timed out")))
     assert outcome == 1
-    assert status["PR-13"] == status["PR-29"] == "FAILED" and status["PR-21"] == "VERIFIED"
-    assert status["PR-22"] == "UNVERIFIED"  # never ran, and nothing about it failed
+    cases = {name: (st, msg) for name, st, msg in cases_of(str(tmp_path / "test.xml"))}
+    assert cases["hitl_e2e.flash_boot::ble_advertising"][0] == "passed"
+    assert cases["hitl_e2e.improv_provision::provisioned"][0] == "failed"
+    assert status["PR-13"] == status["PR-35"] == "FAILED"
 
 
-def test_run_rig_transport_error_inside_a_phase(drive):
+def test_run_rig_transport_error_inside_a_step(drive):
     outcome, status, untraced, _, _ = drive(
         flash=raises(subprocess.CalledProcessError(255, ["scp", "b", "rig:"]))
     )
@@ -290,7 +372,7 @@ def test_run_rig_transport_error_inside_a_phase(drive):
 def test_run_interrupted_still_writes_its_report(drive):
     outcome, status, untraced, _, _ = drive(ws=raises(KeyboardInterrupt()))
     assert isinstance(outcome, KeyboardInterrupt)
-    assert "FAILED" not in status.values() and untraced == 1 and status["PR-21"] == "VERIFIED"
+    assert not NEITHER & set(status.values()) and untraced == 1
 
 
 def test_run_report_survives_a_failing_release(drive):
@@ -306,13 +388,13 @@ def test_run_rig_outage_while_reserving_fails_nothing(drive):
         acquire_error=urllib.error.URLError("connection refused")
     )
     assert isinstance(outcome, urllib.error.URLError)
-    assert set(status.values()) == {"UNVERIFIED"} and untraced == 1
+    assert not NEITHER & set(status.values()) and untraced == 1
 
 
 def test_run_skip_improv_without_a_url_is_a_setup_mistake(drive):
     outcome, status, untraced, _, rig = drive(["--skip-improv"])
     assert outcome == 1 and not rig.acquired  # caught before reserving a rig
-    assert set(status.values()) == {"UNVERIFIED"} and untraced == 1
+    assert not NEITHER & set(status.values()) and untraced == 1
 
 
 def test_run_wired_provisioning_with_a_space_in_the_ssid_stops_before_flashing(drive):
@@ -327,13 +409,15 @@ def test_run_device_hang_counts_against_the_device(drive):
     hang = subprocess.TimeoutExpired(["ssh", "rig", "hitl-flash"], 180)
     outcome, status, _, _, _ = drive(flash=raises(hang))
     assert isinstance(outcome, subprocess.TimeoutExpired)
-    assert status["PR-21"] == status["PR-26"] == "FAILED"
+    assert status["PR-13"] == status["PR-35"] == status["PR-23"] == "FAILED"
 
 
-def test_run_harness_error_after_every_phase_passed(drive):
-    outcome, status, untraced, cases, _ = drive(forward_exit_error=RuntimeError("tunnel cleanup"))
+def test_run_error_after_every_check_fails_only_the_completed_check(drive, tmp_path):
+    outcome, status, untraced, _, _ = drive(forward_exit_error=RuntimeError("tunnel cleanup"))
     assert isinstance(outcome, RuntimeError)
-    assert set(status.values()) == {"VERIFIED"} and untraced == 1 and 'name="after_phases"' in cases
+    cases = {name: st for name, st, _ in cases_of(str(tmp_path / "test.xml"))}
+    assert cases["hitl_e2e.run::completed"] == "failed"
+    assert status == {"PR-13": "VERIFIED", "PR-23": "FAILED", "PR-35": "VERIFIED"}
 
 
 def test_run_releases_the_rig_even_if_writing_the_report_fails(drive, monkeypatch):
@@ -352,13 +436,21 @@ def test_run_skip_flash_evidence_is_never_current(drive, monkeypatch):
     assert "firmware_build_id" not in cases
 
 
-def test_an_unknown_phase_fails_before_its_work_blaming_no_one():
+def test_an_unknown_step_is_a_harness_bug_blaming_no_one(tmp_path):
     report = JUnitWriter("hitl_e2e", default_level="hitl")
+    plan = plan_for(report, ALL)
     ran = []
-    with pytest.raises(SetupError):
-        with phase(report, "websocket_check"):
-            ran.append(True)
-    assert not ran and not report.cases and is_infrastructure(SetupError("x"))
+    with pytest.raises(ValueError):
+        with plan.run():
+            plan.setup_done()
+            with plan.step("websocket_check"):
+                ran.append(True)
+    assert not ran
+    path = os.path.join(tmp_path, "test.xml")
+    report.write(path)
+    cases = cases_of(path)
+    assert ("hitl_e2e::harness", "error", []) in cases
+    assert "failed" not in {s for _, s, _ in cases}
 
 
 def test_the_reachability_probe_tells_the_rig_from_the_dut():
@@ -383,7 +475,7 @@ def test_the_reachability_probe_tells_the_rig_from_the_dut():
 @pytest.mark.parametrize(
     "argv, failure",
     [
-        # Without the flash phase, the device work starts with wired provisioning...
+        # Without the flash step, the device work starts with wired provisioning...
         (
             ["--skip-flash", "--wire-provision"],
             dict(wire=raises(HarnessError("DUT never acked PROV"))),
@@ -395,10 +487,12 @@ def test_the_reachability_probe_tells_the_rig_from_the_dut():
         ),
     ],
 )
-def test_run_skip_flash_device_failures_still_fail(drive, argv, failure):
-    outcome, status, _, cases, _ = drive(argv, **failure)
-    assert outcome == 1 and 'name="incomplete_run"' in cases
-    assert {pr for pr, s in status.items() if s == "FAILED"} == {"PR-13", "PR-22", "PR-35"}
+def test_run_skip_flash_device_failures_still_fail(drive, argv, failure, tmp_path):
+    outcome, status, _, _, _ = drive(argv, **failure)
+    assert outcome == 1
+    cases = {name: st for name, st, _ in cases_of(str(tmp_path / "test.xml"))}
+    assert cases["hitl_e2e.websocket_checks::ws_connect"] == "failed"
+    assert status == {"PR-13": "FAILED", "PR-23": "FAILED", "PR-35": "FAILED"}
 
 
 def test_run_explicit_ssid_with_a_space_is_refused_before_reserving(drive):
@@ -409,7 +503,7 @@ def test_run_explicit_ssid_with_a_space_is_refused_before_reserving(drive):
 def test_run_missing_bundle_file_is_refused_before_reserving(drive, tmp_path):
     outcome, status, untraced, _, rig = drive(["--bundle", str(tmp_path / "nope.tar")])
     assert outcome == 1 and not rig.acquired
-    assert set(status.values()) == {"UNVERIFIED"} and untraced == 1
+    assert not NEITHER & set(status.values()) and untraced == 1
 
 
 def test_run_leaves_no_partial_report(drive, tmp_path):
