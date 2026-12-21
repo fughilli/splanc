@@ -88,6 +88,9 @@ void ns_mesh_test_reset(void *m) __attribute__((weak));
 uint32_t ns_mesh_replay(void *m, uint32_t n) __attribute__((weak));
 uint32_t ns_mesh_report(void *m, uint32_t what, uint32_t idx, uint8_t *out, uint32_t cap, int64_t now_us)
     __attribute__((weak));
+// The most lines a report group prints: mesh_ffi.rs REPORT_MAX_LINES (keep equal; the Rust side
+// asserts every group fits). A console loop reads a group until its first empty line.
+constexpr uint32_t kMeshReportMaxLines = 16;
 uint8_t *ns_mesh_block(void *m) __attribute__((weak));
 void ns_mesh_clock(void *m, int64_t esp_before, uint32_t tsf, int64_t esp_after) __attribute__((weak));
 void ns_mesh_set_ap(void *m, const uint8_t *bssid) __attribute__((weak));
@@ -495,7 +498,8 @@ uint32_t tick_stack_used() {
 void report(uint32_t what) {
   char line[640];
   int64_t now = esp_timer_get_time();
-  for (uint32_t i = 0; i < 16; i++) {
+  // Until the group's first empty line (mesh_ffi.rs REPORT_MAX_LINES bounds every group).
+  for (uint32_t i = 0; i < kMeshReportMaxLines; i++) {
     if (!ns_mesh_report(g_mesh, what, i, reinterpret_cast<uint8_t *>(line), sizeof line, now)) break;
     Console().printf("%s\n", line);
     tee(line);
@@ -673,6 +677,8 @@ extern "C" uint32_t lm_mesh_on_tick_stack(uint32_t (*fn)(void)) {
 // One MESH INFO / NB / STATS line (`what` 0 / 1 / 2, line `idx`) into `out`: its length,
 // 0 when the mesh is off or there is no such line. The front end (relay_main.cpp) sends its
 // MESH INFO to the P4's console, its own console being unwired on the P4 boards.
+// (lm_mesh_report_max_lines: how many to ask for at most; the group ends at its first 0.)
+extern "C" uint32_t lm_mesh_report_max_lines() { return kMeshReportMaxLines; }
 extern "C" uint32_t lm_mesh_report_line(uint32_t what, uint32_t idx, char *out, uint32_t cap) {
   if (!g_mesh || cap == 0) return 0;
   return ns_mesh_report(g_mesh, what, idx, reinterpret_cast<uint8_t *>(out), cap, esp_timer_get_time());

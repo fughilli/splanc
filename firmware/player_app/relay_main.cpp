@@ -81,6 +81,7 @@ extern "C" int32_t lm_mesh_app(uint32_t conn, const uint8_t *in, size_t len, uin
                                const uint8_t **inner, uint32_t *inner_len);
 extern "C" void lm_mesh_sessions(uint32_t ws, uint32_t ble);
 extern "C" uint32_t lm_mesh_report_line(uint32_t what, uint32_t idx, char *out, uint32_t cap);
+extern "C" uint32_t lm_mesh_report_max_lines();
 extern "C" uint32_t lm_mesh_on_now();
 extern "C" void lm_mesh_app_done(uint32_t status);
 extern "C" void lm_mesh_note_arm(uint32_t arm);
@@ -958,7 +959,10 @@ void log_status() {
   static uint32_t passes = 0;
   if (passes++ % 2 == 0) {
     char info[640];
-    for (uint32_t i = 0; i < 8 && lm_mesh_report_line(0, i, info, sizeof info - 1); i++) {
+    // Every line until the group's first empty one: a fixed count here cut the ip peer lines
+    // once MESH INFO grew (consumers key on each line's tag, never its index).
+    const uint32_t nmax = lm_mesh_report_max_lines();
+    for (uint32_t i = 0; i < nmax && lm_mesh_report_line(0, i, info, sizeof info - 1); i++) {
       strcat(info, "\n");
       Log().print(info);
       frontend_link_log(info);
