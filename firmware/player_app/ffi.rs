@@ -3947,8 +3947,10 @@ pub const FEATURES: &[&str] = features!();
 /// member answers a refusal with its store code; older gateways load it on a deck instead.
 /// "mesh_invite": a gateway takes `mesh_admin.nearby` / `.invite` and lists
 /// `MeshState.nearby` (docs/design/mesh-discovery-invite.md).
+/// "mesh_member_ota": a gateway takes `mesh_admin.ota_handoff` / `.ota_tunnel` and proxies a
+/// member's firmware update over the mesh (same design, §19).
 #[cfg(all(lm_mesh, not(lm_ota_inapp)))]
-pub const FEATURES: &[&str] = features!("mesh", "mesh_cue", "fx_hold", "mesh_store", "mesh_invite");
+pub const FEATURES: &[&str] = features!("mesh", "mesh_cue", "fx_hold", "mesh_store", "mesh_invite", "mesh_member_ota");
 /// The ESP32-P4 player (docs/design/p4-c6-split.md §5.1) takes its update in the app
 /// itself, through the C6 front end: no restart into a loader before the transfer.
 ///
