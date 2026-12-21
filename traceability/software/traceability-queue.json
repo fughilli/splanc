@@ -277,6 +277,84 @@
       "route": "autonomous"
     },
     {
+      "kind": "unverified",
+      "entity": "PR-43",
+      "message": "no test evidence",
+      "route": "human-gate",
+      "demanded_level": "inspection"
+    },
+    {
+      "kind": "no-implementation",
+      "entity": "PR-43",
+      "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-44",
+      "message": "no test evidence",
+      "route": "autonomous",
+      "demanded_level": "analysis"
+    },
+    {
+      "kind": "no-implementation",
+      "entity": "PR-44",
+      "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-45",
+      "message": "no test evidence",
+      "route": "human-gate",
+      "demanded_level": "hitl"
+    },
+    {
+      "kind": "no-implementation",
+      "entity": "PR-45",
+      "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-46",
+      "message": "no test evidence",
+      "route": "human-gate",
+      "demanded_level": "inspection"
+    },
+    {
+      "kind": "no-implementation",
+      "entity": "PR-46",
+      "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-47",
+      "message": "no test evidence",
+      "route": "human-gate",
+      "demanded_level": "inspection"
+    },
+    {
+      "kind": "no-implementation",
+      "entity": "PR-47",
+      "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-48",
+      "message": "no test evidence",
+      "route": "autonomous",
+      "demanded_level": "analysis"
+    },
+    {
+      "kind": "no-implementation",
+      "entity": "PR-48",
+      "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
       "kind": "high-risk-open",
       "entity": "RISK-1",
       "message": "high risk; mitigation is PARTIAL",
@@ -304,6 +382,18 @@
       "kind": "high-risk-open",
       "entity": "RISK-5",
       "message": "high risk; mitigation is PARTIAL",
+      "route": "human-gate"
+    },
+    {
+      "kind": "high-risk-open",
+      "entity": "RISK-13",
+      "message": "high risk; mitigation is OPEN",
+      "route": "human-gate"
+    },
+    {
+      "kind": "high-risk-open",
+      "entity": "RISK-14",
+      "message": "critical risk; mitigation is OPEN",
       "route": "human-gate"
     }
   ]
