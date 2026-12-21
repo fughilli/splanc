@@ -191,6 +191,10 @@ pub enum Event<'a> {
     /// Gateway: this session's grant expires at `not_after` (mesh seconds); the app should
     /// sign a renewal (same session, later expiry) and present it with `unlock`.
     GrantRenewalDue { session: u32, not_after: u32 },
+    /// Member (design §19.1): the admin's update handoff for this device (`body`: an
+    /// encoded [`crate::member_ota::OtaHandoff`]). The firmware checks the manifest as any
+    /// offer, writes the loader's tunnel record and restarts into its loader.
+    OtaHandoff { body: &'a [u8] },
     /// The admin ejected this device (mesh M7, issue #571's seam): its mesh state is gone;
     /// the firmware forgets the persisted state and turns the mesh off.
     Ejected,
@@ -1880,6 +1884,16 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                     }
                 }
             }
+            Port::Membership if body.first() == Some(&crate::member_ota::T_OTA_HANDOFF) => {
+                // Admin-only, like a mode change: the admin key's own session (envelope
+                // trust on a dev mesh has no delegates).
+                let delegated = admin && admin::Command::parse(payload).is_none_or(|sc| self.sessions.get(sc.session).is_none_or(|s| s.by.is_some()));
+                match crate::member_ota::OtaHandoff::decode(body) {
+                    Some(h) if h.node == self.me() && !delegated => on(Event::OtaHandoff { body }),
+                    Some(_) if delegated => self.mode_refused += 1,
+                    _ => {}
+                }
+            }
             Port::Membership => {
                 if let Some(c) = MemberCommand::decode(body) {
                     if let MemberCommand::SetMode { .. } | MemberCommand::Invite(_) = c {
@@ -2238,7 +2252,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         if !self.membership.is_member() {
             return Err(SendError::NotMember);
         }
-        if port == Port::Membership && (body.first() == Some(&crate::msg::T_SET_MODE) || body.first() == Some(&crate::invite::T_INVITE_CMD)) {
+        if port == Port::Membership && [crate::msg::T_SET_MODE, crate::invite::T_INVITE_CMD, crate::member_ota::T_OTA_HANDOFF].iter().any(|t| body.first() == Some(t)) {
             // Admin-only (§7.3a): the admin key's own session, never a delegate's (members
             // refuse one anyway). Envelope trust (a dev mesh, no admin key) has no delegates.
             if session != SESSION_ENVELOPE && self.gateway.as_ref().is_none_or(|g| g.grant.session != session || g.grant.by.is_some()) {
@@ -2673,6 +2687,14 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             gs.remove(node);
         }
         Ok(n)
+    }
+
+    /// Hand member `h.node` its firmware update (design §19.1; admin-only): the sealed
+    /// command goes to the roster (only the named member acts on it).
+    pub fn ota_handoff(&mut self, now_us: i64, conn: usize, h: &crate::member_ota::OtaHandoff) -> Result<usize, SendError> {
+        let mut b = [0u8; crate::member_ota::LEN];
+        let n = h.encode(&mut b).ok_or(SendError::TooBig)?;
+        self.send_admin(now_us, conn, Port::Membership, &b[..n], Some(&[h.node]))
     }
 
     /// Switch the whole mesh's mode (open / closed / locked; admin-only, §7.3a). The
