@@ -170,7 +170,7 @@ async function main(): Promise<void> {
     const { initDriver } = await import("../../driver/harness");
     await initDriver(driverParam, router);
   } else if (!startedInPlay) {
-    appState.restoreActive(urlOverride);
+    void appState.restoreActive(urlOverride);
     // A visit that ended without "Exit" (closed tab, crash) left its fixture record.
     forgetVisitorDevices();
   }

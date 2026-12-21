@@ -26,6 +26,7 @@ import { deviceHasLoops } from "../../net/loop";
 import { LoopCard } from "./loopCard";
 import { appState } from "../app/state";
 import { deviceProber } from "../../net/deviceProber";
+import { deviceHostKey } from "../../net/connectionRegistry";
 import {
   deviceStore,
   deviceHost,
@@ -309,7 +310,7 @@ function appendConnectionNotices(wrap: HTMLElement): void {
     card.style.marginBottom = "var(--sp-3)";
     const p = document.createElement("div");
     p.className = "device-trust-text";
-    p.textContent = trustText(status.trustKind ?? "first", deviceStore.active()?.label);
+    p.textContent = trustText(status.trustKind ?? "first", deviceStore.active()?.label, status.certUrl);
     p.style.marginBottom = "var(--sp-2)";
     const again = status.trustKind === "again";
     const btn = Button({
@@ -1021,8 +1022,17 @@ function deviceFact(label: string, value: string, fw?: FirmwareCardFields): HTML
  * certificate from a device refusing a second client — the netstack player serves
  * ONE Wi-Fi session and refuses others while it is live — so the card names both
  * causes and what to do about each, leading with the likelier one. */
-export function trustText(kind: "first" | "again", name?: string): string {
+export function trustText(kind: "first" | "again" | "moved", name?: string, certUrl?: string): string {
   const who = name || "This device";
+  if (kind === "moved") {
+    const host = certUrl ? new URL(certUrl).host : "its own name";
+    return (
+      `${who} isn't answering at its saved address: it may have a new one (after a power cut ` +
+      `or a router restart). Trust it once under its own name, ${host}, and it stays reachable ` +
+      "when its address changes. If another client (the Splanc agent, another phone or browser " +
+      "tab) is using it, close that and this reconnects by itself."
+    );
+  }
   if (kind === "again") {
     return (
       `Couldn't connect to ${who} over Wi-Fi. It serves one Wi-Fi connection at a time: if the ` +
@@ -1047,6 +1057,9 @@ export function trustText(kind: "first" | "again", name?: string): string {
 function trustCert(certUrl: string): void {
   const deviceOrigin = new URL(certUrl).origin;
   const wssUrl = appState.client?.url ?? deviceStore.active()?.wssUrl ?? `wss://${new URL(certUrl).host}/ws`;
+  // The "moved" prompt trusts the lamp under its mDNS name, not at the saved address it
+  // stopped answering at: afterwards, look for it (by its MAC) rather than redial that.
+  const movedId = new URL(certUrl).host !== deviceHostKey(wssUrl) ? deviceStore.activeId() : null;
   appState.disconnect(); // stop competing for the device's scarce TLS slots
   let popup: Window | null = null;
   let done = false;
@@ -1084,7 +1097,10 @@ function trustCert(certUrl: string): void {
     // the delay the first attempt lands mid-linger and bounces the user back to
     // "trust needed"; without the backoff it wouldn't retry after that.
     window.setTimeout(
-      () => appState.connect(wssUrl, undefined, { coldRetryLimit: 6, ...(confirmed ? { trustedBefore: true } : {}) }),
+      () =>
+        movedId
+          ? appState.redialDevice(movedId)
+          : appState.connect(wssUrl, undefined, { coldRetryLimit: 6, ...(confirmed ? { trustedBefore: true } : {}) }),
       800,
     );
     toast("Certificate trusted — connecting…");

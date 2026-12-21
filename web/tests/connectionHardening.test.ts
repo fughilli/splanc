@@ -175,7 +175,7 @@ test("on reload a remembered device is retried over the backoff, not dropped aft
   deviceStore.setActive(remember("10.0.0.84", 0x84, "Hall"));
   player.mode = "silent"; // the board is still booting when the page reloads
 
-  appState.restoreActive();
+  await appState.restoreActive();
   const client = appState.client!;
   const attempts: number[] = [];
   const shown = client.events.onConnecting;
@@ -197,7 +197,7 @@ test("a reload opens one connection to the remembered device, not a probe beside
   deviceStore.setActive(remember("10.0.0.85", 0x85, "Porch"));
   dom.document.hidden = false;
 
-  appState.restoreActive();
+  await appState.restoreActive();
   await advance(3000);
 
   assert.ok(appState.client?.isConnected, "connected on the first attempt");
@@ -215,7 +215,7 @@ test("a remembered device saved under another record id is not probed beside its
   deviceStore.setActive("dev-old-shed");
   dom.document.hidden = false;
 
-  appState.restoreActive();
+  await appState.restoreActive();
   await advance(3000);
 
   assert.ok(appState.client?.isConnected);
