@@ -1592,6 +1592,11 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             }
             Err(_) => return None,
         };
+        // Sealed by a member: it is not "nearby, can join" any more, and what was heard of it
+        // before it joined (its hello's nonce) dies with that life: a lamp that leaves
+        // restarts its discovery with fresh nonces, and an invite naming an old one is stale.
+        self.nearby.forget(origin);
+        self.gw_nearby.forget(origin);
         match port {
             Port::Freshness => return self.on_freshness(now_us, origin, body, on),
             Port::Bulk => {
@@ -1680,6 +1685,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                 if let Some(st) = StatusMsg::decode(body) {
                     self.fanout.on_status(now_us, origin, st);
                     self.fanout.note_hops(origin, self.rx_hops.saturating_add(1));
+
                 }
             }
             Port::Status if body.first() == Some(&T_CLOCK_STATUS) => {

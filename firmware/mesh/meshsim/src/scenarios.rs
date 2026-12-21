@@ -2152,6 +2152,47 @@ fn invite_delivered_by_a_member_joins_a_fresh_lamp() {
     w.run_until(15_000, |w| w.nodes[2].synced(SESSION)).expect("c syncs");
 }
 
+/// A member that leaves comes back with fresh nonces (its mesh block restarts): the Nearby
+/// list must not offer the nonce it said hello with before it joined (HITL inv-r3: the
+/// held invite named that nonce, and the lamp dropped it as stale). Members and the
+/// gateway forget a lamp once it is heard as a member (its status), so the list shows it
+/// again only from a hello of its new life.
+#[test]
+fn a_lamp_that_left_is_listed_with_a_nonce_it_honours() {
+    let mut w = room(3, 31);
+    let c = creds(&w);
+    form(&mut w, &[0, 1], &c, 300, 15_000);
+    w.unlock_and_sync(GW, SESSION, &[1], 10_000).expect("b syncs");
+    w.nodes[2].stack.disco.hello = true;
+    w.power_on(2, None);
+    let t = w.local(2);
+    w.nodes[2].stack.invite_rx.window_until_us = t + splanc_mesh::invite::PAIRING_WINDOW_US;
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    w.run_until(12_000, |w| w.nodes[GW].stack.gw_nearby.get(id(2)).is_some_and(|l| l.e.has_key)).expect("listed");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(2)).unwrap();
+    let cmd = sign_invite(&w, &w.admin, id(2), l.e.key_hash, l.e.nonce);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_until(20_000, |w| is_member(w, 2)).expect("joined");
+    w.run_until(15_000, |w| w.nodes[2].synced(SESSION)).expect("c syncs");
+    w.run_ms(5_000);
+    // c leaves: its state is erased and its mesh block restarts (new nonces).
+    w.nodes[2].stack.leave();
+    w.reboot(2);
+    w.nodes[2].stack.disco.hello = true;
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    for _ in 0..40 {
+        w.run_ms(250);
+        if let Some(l) = w.nodes[GW].stack.gw_nearby.get(id(2)).filter(|l| l.e.has_key) {
+            let honours = w.nodes[2].stack.disco.nonces.honours(l.e.nonce);
+            assert!(honours, "listed with nonce {} c does not honour (heard by {})", l.e.nonce, l.heard_by);
+        }
+    }
+    w.run_until(12_000, |w| w.nodes[GW].stack.gw_nearby.get(id(2)).is_some_and(|l| l.e.has_key)).expect("listed again");
+}
+
 /// Outside its pairing window a fresh lamp holds an invite for a confirmation; a lamp in a
 /// mesh never takes another mesh's invite; a forged or altered invite is refused (§6.4).
 #[test]
