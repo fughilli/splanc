@@ -48,6 +48,7 @@ pub mod host_keys;
 pub mod interp;
 pub mod ip_leg;
 pub mod link;
+pub mod live;
 #[cfg(any(test, feature = "loopback", feature = "host"))]
 pub mod loopback;
 pub mod membership;

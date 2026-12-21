@@ -1621,3 +1621,216 @@ fn a_device_in_a_mesh_does_not_discover() {
     let asked: u32 = (0..2).map(|i| w.nodes[i].stack.membership.stats.join_requests_heard).sum();
     assert_eq!(asked, 0, "it never asked the open mesh");
 }
+
+// ---- ctrldrop C9: a whole-mesh slider drag through a slow gateway radio ----
+
+/// `ClientMessage{set_uniforms{values: [{slot, [v]}], commit, seq}}` as protobuf-es writes it.
+fn set_uniforms_msg(values: &[(u32, f32)], commit: bool, seq: u32) -> Vec<u8> {
+    fn varint(mut v: u64, b: &mut Vec<u8>) {
+        loop {
+            let x = (v & 0x7f) as u8;
+            v >>= 7;
+            b.push(if v == 0 { x } else { x | 0x80 });
+            if v == 0 {
+                return;
+            }
+        }
+    }
+    let mut body = vec![];
+    for &(slot, v) in values {
+        let mut uv = vec![0x08];
+        varint(slot.into(), &mut uv);
+        uv.extend_from_slice(&[0x12, 4]);
+        uv.extend_from_slice(&v.to_le_bytes());
+        body.push(0x0a);
+        varint(uv.len() as u64, &mut body);
+        body.extend_from_slice(&uv);
+    }
+    body.extend_from_slice(&[0x10, commit as u8]);
+    if seq != 0 {
+        body.push(0x20);
+        varint(seq.into(), &mut body);
+    }
+    let mut m = vec![0xba, 0x01];
+    varint(body.len() as u64, &mut m);
+    m.extend_from_slice(&body);
+    m
+}
+
+/// The (slot, value) pairs and commit flag of a `set_uniforms` inner.
+fn set_uniforms_values(inner: &[u8]) -> (Vec<(u32, f32)>, bool) {
+    fn varint(b: &[u8], o: &mut usize) -> u64 {
+        let mut v = 0u64;
+        for s in (0..64).step_by(7) {
+            let x = b[*o];
+            *o += 1;
+            v |= u64::from(x & 0x7f) << s;
+            if x & 0x80 == 0 {
+                break;
+            }
+        }
+        v
+    }
+    let (arm, r) = splanc_mesh::gateway::client_arm(inner).expect("a ClientMessage");
+    assert_eq!(arm, 23, "set_uniforms");
+    let b = &inner[r];
+    let (mut o, mut out, mut commit) = (0, vec![], true);
+    while o < b.len() {
+        let key = varint(b, &mut o);
+        match (key >> 3, key & 7) {
+            (1, 2) => {
+                let n = varint(b, &mut o) as usize;
+                let uv = &b[o..o + n];
+                o += n;
+                let (mut p, mut slot, mut val) = (0, 0u32, f32::NAN);
+                while p < uv.len() {
+                    let k = varint(uv, &mut p);
+                    match (k >> 3, k & 7) {
+                        (1, 0) => slot = varint(uv, &mut p) as u32,
+                        (2, 2) => {
+                            let l = varint(uv, &mut p) as usize;
+                            val = f32::from_le_bytes(uv[p..p + 4].try_into().unwrap());
+                            p += l;
+                        }
+                        _ => panic!("unexpected UniformValue field {k}"),
+                    }
+                }
+                out.push((slot, val));
+            }
+            (2, 0) => commit = varint(b, &mut o) != 0,
+            (_, 0) => {
+                varint(b, &mut o);
+            }
+            (_, 2) => {
+                let n = varint(b, &mut o) as usize;
+                o += n;
+            }
+            k => panic!("unexpected field {k:?}"),
+        }
+    }
+    (out, commit)
+}
+
+struct Drag {
+    batches: u32,
+    busy: u32,
+    commits: Vec<u32>,
+    /// The last value the app sent per slot.
+    last: [f32; 2],
+}
+
+/// Drag two whole-mesh sliders (slots 1 and 2, alternating batches, as the app's live channel
+/// sends a batch per changed slot set) at `hz` for `secs` from gateway 0's connection, with
+/// the app's commit (`commit: true`, awaited) every 2 s. `coalesce`: the gateway's relay path
+/// (`relay_control`); else main's (`send_control` per batch).
+fn drag(w: &mut World, hz: u32, secs: u32, coalesce: bool) -> Drag {
+    let mut d = Drag { batches: 0, busy: 0, commits: vec![], last: [0.0; 2] };
+    let period_us = 1_000_000 / hz as i64;
+    let n = hz * secs;
+    let mut next = w.now();
+    for i in 0..n {
+        let slot = 1 + (i % 2);
+        let v = (i as f32) / (n as f32) + slot as f32;
+        d.last[(slot - 1) as usize] = v;
+        let inner = set_uniforms_msg(&[(slot, v)], false, i + 1);
+        let op = 5_000 + i;
+        let t = w.local(GW);
+        let r = if coalesce {
+            w.nodes[GW].stack.relay_control(t, CONN, op, Targets::All, &inner).map(|_| ())
+        } else {
+            w.nodes[GW].stack.send_control(t, CONN, op, Targets::All, &inner).map(|_| ())
+        };
+        d.batches += 1;
+        match r {
+            Ok(()) => {}
+            Err(SendError::QueueFull | SendError::Counter) => d.busy += 1,
+            Err(e) => panic!("batch {i}: {e:?}"),
+        }
+        if i > 0 && i % (2 * hz) == 0 {
+            // The commit: every slot touched, its latest value, awaited.
+            let op = 9_000 + i;
+            let c = set_uniforms_msg(&[(1, d.last[0]), (2, d.last[1])], true, 0);
+            let t = w.local(GW);
+            match w.nodes[GW].stack.send_control_collect(t, CONN, op, Targets::All, &c, 23, 2_000_000) {
+                Ok(_) => d.commits.push(op),
+                Err(SendError::QueueFull | SendError::Counter) => d.busy += 1,
+                Err(e) => panic!("commit {i}: {e:?}"),
+            }
+        }
+        next += period_us;
+        let wait = (next - w.now()) / 1_000;
+        w.run_ms(wait.max(1));
+    }
+    // Let the radio drain.
+    w.run_ms(2_000);
+    d
+}
+
+/// Member `i`'s uniform state after applying every set_uniforms it got, in arrival order.
+fn member_values(w: &World, i: usize) -> [f32; 2] {
+    let mut s = [f32::NAN; 2];
+    for (_, _, _, inner) in w.nodes[i].controls() {
+        for (slot, v) in set_uniforms_values(&inner).0 {
+            if (1..=2).contains(&slot) {
+                s[slot as usize - 1] = v;
+            }
+        }
+    }
+    s
+}
+
+/// A gateway whose radio sends at most 30 frames/s (a C6 sharing its airtime with the AP)
+/// and queues 2, and two members.
+fn slow_gateway_mesh(seed: u64) -> World {
+    let model = RadioModel { queue: 2, ..RadioModel::default() };
+    let mut w = World::new(model, seed);
+    for i in 0..3 {
+        let mut p = Placement::at(i as f64 * 3.0, 0.0);
+        if i == GW {
+            p.max_fps = 30;
+        }
+        w.add(id(i), p);
+    }
+    let all: Vec<usize> = (0..3).collect();
+    let c = creds(&w);
+    form(&mut w, &all, &c, 300, 15_000);
+    w.unlock_and_sync(GW, SESSION, &all, 10_000).expect("synced");
+    w
+}
+
+/// ctrldrop C9: a 60 Hz drag of two sliders for 6 s through a gateway whose radio sends
+/// 30 frames/s. Main relayed each batch as its own control into the 4-slot outbox and refused
+/// the overflow BUSY (each refusal a ~0.5 s app stall). With latest-wins coalescing: no BUSY,
+/// every member ends on both sliders' final values, and every commit reaches every member.
+#[test]
+fn a_60hz_drag_through_a_slow_radio_is_never_refused() {
+    // Main's path: the same drag is refused.
+    let mut w = slow_gateway_mesh(41);
+    let before = drag(&mut w, 60, 6, false);
+    let refused: u32 = (1..3).map(|m| w.nodes[m].stack.router.stats.refused).sum();
+    eprintln!("drag via send_control (main): {} batches, {} BUSY, {refused} refused by members (out of order)", before.batches, before.busy);
+    assert!(before.busy > 0, "the scenario must overrun the outbox on main's path");
+
+    let mut w = slow_gateway_mesh(41);
+    let d = drag(&mut w, 60, 6, true);
+    let s = &w.nodes[GW].stack;
+    eprintln!(
+        "drag via relay_control: {} batches, {} BUSY, {} sent, {} coalesced, {} dropped, {} commits",
+        d.batches, d.busy, s.live_sent, s.live_coalesced, s.live_dropped(), d.commits.len()
+    );
+    assert_eq!(d.busy, 0, "no batch or commit refused");
+    assert_eq!(s.live_pending(), 0, "everything pending went out");
+    assert!(s.live_coalesced > 0 && s.live_sent > 0);
+    for m in 1..3 {
+        assert_eq!(member_values(&w, m), d.last, "member {m} ends on the final values");
+        let got: Vec<u32> = w.nodes[m].controls().iter().map(|c| c.2).collect();
+        for op in &d.commits {
+            assert!(got.contains(op), "member {m} missed commit {op}");
+        }
+        // Commits arrive as sent (committed, untouched).
+        for (_, _, op, inner) in w.nodes[m].controls() {
+            let (_, commit) = set_uniforms_values(&inner);
+            assert_eq!(commit, d.commits.contains(&op), "op {op}");
+        }
+    }
+}

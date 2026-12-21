@@ -62,8 +62,12 @@ pub const RENEW_AHEAD_S: u32 = 600;
 pub const CRYPTO_ACKS: usize = 2;
 /// A gateway sends under a rotation's new key once every member acked, or after this long.
 pub const SWITCH_AFTER_US: i64 = 20_000_000;
-/// The largest live update body (a compact batch of uniforms, §5.4 / Q13).
-pub const LIVE_MAX: usize = 48;
+/// The largest live update body (a compact batch of uniforms, §5.4 / Q13; the app's mesh
+/// inner cap).
+pub const LIVE_MAX: usize = crate::live::LIVE_MAX;
+/// Outbox slots a live update leaves free when it is queued (a C6's outbox holds 4): a
+/// committed or awaited control, an ack or a reply that arrives mid-drag finds room.
+pub const LIVE_RESERVE: usize = 2;
 /// The largest hop limit (the MeshPacket field's bound).
 pub const MAX_HOPS: u8 = 15;
 /// How often a node floods its diameter probe, and how long an observation counts.
@@ -329,9 +333,11 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     /// The (mesh id, epoch, key) installed in the envelope.
     installed: Option<(u32, u8, [u8; 16])>,
     held: Option<Held<P>>,
-    /// The pending live update (coalesced: a newer one replaces it before it is sent).
-    live: Option<(usize, u32, Targets, usize, [u8; LIVE_MAX])>,
-    /// Live updates replaced before they could be sent (the airtime-bound rate).
+    /// The pending live updates ([`crate::live`]: latest-wins, merged before they are
+    /// sealed, queued only while the outbox keeps [`LIVE_RESERVE`] slots free).
+    live: crate::live::Table,
+    /// Live updates merged into (or replacing) a pending one before it could be sent (the
+    /// airtime-bound rate).
     pub live_coalesced: u32,
     /// Live updates sent, and the op id of the last one (for measurement).
     pub live_sent: u32,
@@ -481,7 +487,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(last_bulk_us, None);
         w!(installed, None);
         w!(held, None);
-        w!(live, None);
+        w!(live, crate::live::Table::new());
         w!(live_coalesced, 0);
         w!(live_sent, 0);
         w!(live_last_op, 0);
@@ -574,7 +580,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         self.rekey_member = RekeyMember::default();
         self.gate = AdminGate::new();
         self.held = None;
-        self.live = None;
+        self.live.clear();
         self.pending_grant = None;
         self.pending_deleg = None;
         self.pending_acks = [None; CRYPTO_ACKS];
@@ -881,15 +887,8 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                 }
             }
         }
-        // 5. (cont.) The pending live update goes out as soon as the mesh can queue it.
-        if self.live.is_some() && self.node.net.mesh.can_send() {
-            if let Some((conn, op, targets, n, buf)) = self.live.take() {
-                if self.send_control(now_us, conn, op, targets, &buf[..n]).is_ok() {
-                    self.live_sent += 1;
-                    self.live_last_op = op;
-                }
-            }
-        }
+        // 5. (cont.) The pending live updates go out as soon as the mesh can queue them.
+        self.flush_live(now_us);
         // 5a. The adaptive hop limit, and its probe flood (the first within 10 s of joining).
         if self.membership.is_member() {
             self.node.net.mesh.cfg.hop_limit = self.hop_limit(now_us);
@@ -1059,6 +1058,10 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         };
         let only_slice = only.as_ref().map(|(ids, n)| &ids[..*n]);
         let sent = self.send_admin(now_us, conn, Port::Scene, &b[..n], only_slice)?;
+        if arm != gateway::arm::SUBMIT_MODULE as u8 {
+            // An effect change: pending live moves were for the effect it replaces.
+            self.live.drop_all();
+        }
         if msg.want_reply() {
             let me = self.me();
             self.fanout.begin(now_us, conn, msg.op_id, arm, &msg.targets, timeout_us, me);
@@ -1807,6 +1810,8 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         // catches up a member that reboots or rejoins, and re-announces its show epoch,
         // while no app is connected. Nothing else can use that slot; a new unlock
         // replaces the gateway session, and the old one then signs nothing.
+        // Its pending live moves: its session can't sign them now.
+        self.live.drop_conn(conn);
         if conn != admin::DETACHED && self.signing_session(conn) {
             self.gate.detach(conn);
         } else {
@@ -1844,6 +1849,12 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     }
 
     fn send_control_with(&mut self, now_us: i64, conn: usize, h: ControlHeader, inner: &[u8]) -> Result<usize, SendError> {
+        if crate::live::classify(inner).is_none() {
+            // Not a live move: what it supersedes among the pending ones goes (a committed
+            // set's slots, everything on an effect change), so a pending move sent after it
+            // never undoes it.
+            self.live.supersede(inner);
+        }
         let targets = h.targets;
         let mut b = [0u8; 256];
         let n = h.encode(inner, &mut b).ok_or(SendError::TooBig)?;
@@ -1855,11 +1866,12 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         self.send_admin(now_us, conn, Port::Control, &b[..n], only_slice)
     }
 
-    /// A live update (a fader drag: uncommitted uniforms, §5.4). Coalesced: it replaces any
-    /// live update not yet sent, so the mesh always carries the newest value at whatever
-    /// rate its airtime allows, and live traffic never queues behind itself. Members
-    /// interpolate between the updates they get on their own render clock
-    /// ([`crate::interp`]). `inner` is a compact batch of uniforms (≤ [`LIVE_MAX`] bytes).
+    /// A live update (a fader drag: uncommitted uniforms, §5.4). Coalesced: it merges into
+    /// the pending live update of its stream (or replaces it, an opaque body), so the mesh
+    /// always carries the newest value at whatever rate its airtime allows, and live traffic
+    /// never queues behind itself. Members interpolate between the updates they get on their
+    /// own render clock ([`crate::interp`]). `inner` is a compact batch of uniforms (≤
+    /// [`LIVE_MAX`] bytes).
     pub fn send_live(&mut self, now_us: i64, conn: usize, op_id: u32, targets: Targets, inner: &[u8]) -> Result<(), SendError> {
         if !self.gate.is_unlocked(conn) {
             return Err(SendError::Locked);
@@ -1867,19 +1879,122 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         if inner.len() > LIVE_MAX {
             return Err(SendError::TooBig);
         }
-        let mut buf = [0u8; LIVE_MAX];
-        buf[..inner.len()].copy_from_slice(inner);
-        if self.live.replace((conn, op_id, targets, inner.len(), buf)).is_some() {
-            self.live_coalesced += 1;
+        // An opaque body (not a set_uniforms live move) is one stream of its own.
+        let key = crate::live::classify(inner).unwrap_or(crate::live::Key { deck: u32::MAX, effect: 0 });
+        self.stage_live(now_us, conn, op_id, targets, key, inner);
+        self.flush_live(now_us);
+        Ok(())
+    }
+
+    /// Gateway: relay `inner` to `targets` with no answers collected (the app's
+    /// fire-and-forget `mesh_send`). A live move ([`crate::live::classify`]: an uncommitted,
+    /// seq'd, unscheduled `set_uniforms`) is never refused for a full outbox: it merges into
+    /// the pending move of its stream and goes out as soon as the outbox has room, so a 60 Hz
+    /// drag is relayed latest-wins at the airtime's pace. Anything else is sent as
+    /// [`MeshStack::send_control`]. Ok(None): sent as a control; Ok(Some(s)): a live move,
+    /// staged (it may also have gone out at once). The refusals are a send's (locked, not a
+    /// member, no recipients, too big), never `QueueFull`.
+    pub fn relay_control(&mut self, now_us: i64, conn: usize, op_id: u32, targets: Targets, inner: &[u8]) -> Result<Option<crate::live::Staged>, SendError> {
+        let Some(key) = crate::live::classify(inner) else {
+            return self.send_control(now_us, conn, op_id, targets, inner).map(|_| None);
+        };
+        // What a send would refuse, it refuses now (the caller handles "no recipients").
+        let need = self.control_packets(conn, &targets, inner.len())?;
+        if need > self.node.net.mesh.outbox_cap() {
+            return Err(SendError::TooBig);
         }
-        if self.node.net.mesh.can_send() {
-            if let Some((conn, op, targets, n, buf)) = self.live.take() {
-                self.send_control(now_us, conn, op, targets, &buf[..n])?;
-                self.live_sent += 1;
-                self.live_last_op = op;
+        let staged = self.stage_live(now_us, conn, op_id, targets, key, inner);
+        self.flush_live(now_us);
+        Ok(Some(staged))
+    }
+
+    /// Pending live updates (not yet queued), and those dropped unsent (superseded, or pushed
+    /// out by a third stream with no outbox room).
+    pub fn live_pending(&self) -> usize {
+        self.live.len()
+    }
+
+    pub fn live_dropped(&self) -> u32 {
+        self.live.dropped
+    }
+
+    fn stage_live(&mut self, now_us: i64, conn: usize, op_id: u32, targets: Targets, key: crate::live::Key, inner: &[u8]) -> crate::live::Staged {
+        loop {
+            match self.live.stage(conn, op_id, targets, key, inner) {
+                Some(s) => {
+                    if s != crate::live::Staged::New {
+                        self.live_coalesced += 1;
+                    }
+                    return s;
+                }
+                // Every slot holds another stream: the oldest goes now if it can, else it is
+                // dropped (its values come back with the app's commit).
+                None => {
+                    let n = self.live.len();
+                    self.flush_live(now_us);
+                    if self.live.len() == n {
+                        self.live.take_oldest();
+                        self.live.dropped += 1;
+                    }
+                }
             }
         }
-        Ok(())
+    }
+
+    /// Queue pending live updates, oldest first, while the outbox keeps [`LIVE_RESERVE`]
+    /// slots free after them (a lone C6's 4: at most two live packets wait in it).
+    fn flush_live(&mut self, now_us: i64) {
+        while let Some((conn, targets, len)) = self.live.oldest().map(|e| (e.conn, e.targets, e.len)) {
+            let need = match self.control_packets(conn, &targets, len) {
+                Ok(n) => n,
+                Err(_) => {
+                    // Its session or recipients are gone: nobody to send it to.
+                    self.live.take_oldest();
+                    self.live.dropped += 1;
+                    continue;
+                }
+            };
+            let cap = self.node.net.mesh.outbox_cap();
+            let reserve = LIVE_RESERVE.min(cap.saturating_sub(need));
+            if self.node.net.mesh.outbox_free() < need + reserve {
+                return;
+            }
+            let Some(e) = self.live.take_oldest() else { return };
+            if self.send_control(now_us, e.conn, e.op_id, e.targets, e.inner()).is_ok() {
+                self.live_sent += 1;
+                self.live_last_op = e.op_id;
+            } else {
+                self.live.dropped += 1;
+            }
+        }
+    }
+
+    /// The packets a relayed control of `inner_len` bytes to `targets` takes under `conn`'s
+    /// session (as [`MeshStack::send_admin`] splits it), or what a send would refuse.
+    fn control_packets(&self, conn: usize, targets: &Targets, inner_len: usize) -> Result<usize, SendError> {
+        let session = self.gate.session(conn).ok_or(SendError::Locked)?;
+        if !self.membership.is_member() {
+            return Err(SendError::NotMember);
+        }
+        let mut hb = [0u8; 32];
+        let body = ControlHeader::new(0, *targets).encode(&[], &mut hb).ok_or(SendError::TooBig)? + inner_len;
+        if session == SESSION_ENVELOPE {
+            return if self.envelope_trust() { Ok(1) } else { Err(SendError::Locked) };
+        }
+        let gs = self.gateway.as_ref().filter(|g| g.grant.session == session).ok_or(SendError::Locked)?;
+        let only = match targets {
+            Targets::Nodes { ids, n } => Some(&ids[..*n as usize]),
+            _ => None,
+        };
+        let n = gs.roster().filter(|e| only.is_none_or(|o| o.contains(&e.node))).count();
+        if n == 0 {
+            return Err(SendError::NoRecipients);
+        }
+        let per = admin::recipients_per_packet(self.node.max_payload(), body);
+        if per == 0 {
+            return Err(SendError::TooBig);
+        }
+        Ok(n.div_ceil(per))
     }
 
     pub fn command(&mut self, now_us: i64, conn: usize, c: &MemberCommand) -> Result<usize, SendError> {

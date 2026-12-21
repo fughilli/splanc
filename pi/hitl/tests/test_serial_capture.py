@@ -155,6 +155,46 @@ class AdapterSerialTests(unittest.TestCase):
             self.assertEqual(ns["ports"](), [(0, "/dev/cu.x")])
 
 
+class OrphanReapTests(unittest.TestCase):
+    """A Mac rig shares one /tmp across reservations: a logger left behind by a
+    reservation that never fetched (cancelled CI) must not keep the next one's port."""
+
+    def _ns(self):
+        ns: dict = {}
+        exec(compile(sc.REMOTE_LOGGER, "logger.py", "exec"), ns)
+        return ns
+
+    def test_reaps_a_logger_on_our_port_only(self) -> None:
+        ns = self._ns()
+        with tempfile.TemporaryDirectory() as root:
+            mine = os.path.join(root, "hitl-serial-new")
+            same = os.path.join(root, "hitl-serial-old")
+            other = os.path.join(root, "hitl-serial-busy")
+            procs = []
+            for d, port in ((same, "/dev/cu.a"), (other, "/dev/cu.b")):
+                os.makedirs(d)
+                p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+                procs.append(p)
+                with open(os.path.join(d, "pid"), "w") as f:
+                    f.write(str(p.pid))
+                with open(os.path.join(d, "ports"), "w") as f:
+                    f.write(port + "\n")
+                with open(os.path.join(d, "dut0.log"), "w") as f:
+                    f.write("")
+            os.makedirs(mine)
+            try:
+                reaped = ns["reap_orphans"](mine, {"/dev/cu.a"})
+                self.assertEqual(reaped, [same])
+                self.assertIsNotNone(procs[0].wait(timeout=5))
+                self.assertIsNone(procs[1].poll())  # another unit's port: left alone
+                with open(os.path.join(same, "dut0.log")) as f:
+                    self.assertIn("reaped", f.read())
+            finally:
+                for p in procs:
+                    p.kill()
+                    p.wait()
+
+
 class HelperTests(unittest.TestCase):
     def test_log_filename(self) -> None:
         self.assertEqual(

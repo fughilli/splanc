@@ -309,10 +309,48 @@ def read_pid(d):
         return 0
 
 
+def held_ports(d):
+    try:
+        return set(l.strip() for l in open(os.path.join(d, "ports")) if l.strip())
+    except Exception:
+        return set()
+
+
+def reap_orphans(d, mine):
+    """Stop another reservation's logger still holding one of our ports. A Mac rig runs
+    every reservation on the host's one /tmp with no container to tear down, so a client
+    that never fetched (a cancelled CI run, a killed test) leaves its logger reading the
+    C6 forever: every later esptool on that port then fails with "multiple access on
+    port" (main red 2026-12-20, both mac-2 android units). Units are exclusive, so a
+    logger on our port belongs to a reservation that is over."""
+    parent = os.path.dirname(d.rstrip("/")) or "/"
+    base = os.path.basename(d.rstrip("/"))
+    prefix = "hitl-serial"  # REMOTE_DIR's name: remote_dir() appends -<reservation id>
+    reaped = []
+    try:
+        names = os.listdir(parent)
+    except OSError:
+        return reaped
+    for name in names:
+        other = os.path.join(parent, name)
+        if name == base or not name.startswith(prefix) or not os.path.isdir(other):
+            continue
+        pid = read_pid(other)
+        if pid and alive(pid) and held_ports(other) & mine:
+            stop(other, "reaped: its port was taken by reservation dir %s" % d)
+            reaped.append(other)
+    return reaped
+
+
 def start(d):
     pid = read_pid(d)
     if pid and alive(pid):
         return
+    mine = set(p for _, p in ports())
+    if mine:
+        reap_orphans(d, mine)
+        with open(os.path.join(d, "ports"), "w") as f:
+            f.write("\n".join(sorted(mine)) + "\n")
     if os.fork():
         for _ in range(50):  # parent: wait for the daemon to write its pid
             if read_pid(d) and alive(read_pid(d)):

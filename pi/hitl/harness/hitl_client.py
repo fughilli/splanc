@@ -41,6 +41,7 @@ import urllib.request
 from contextlib import contextmanager
 from typing import NamedTuple
 
+import dut_park
 import esptool_reset
 import hitl_metrics
 import phase_timer
@@ -600,6 +601,8 @@ class Reservation:
         # esptool --before for DUT 0, from the unit's catalog identity (see
         # esptool_reset); set at acquire(). Tests that run esptool themselves use it.
         self.esptool_before = esptool_reset.DEFAULT_RESET
+        # The unit's HITL_* env (from the acquire-time probe); dut_park reads it.
+        self._unit_env: dict[str, str] | None = None
         # Route only to rigs that serve a provisioning AP (see needs_rig_ap). A caller
         # that brings its own network (the phone benches: the phone and its C6 share
         # the bench's own Wi-Fi, not a rig AP in /status) passes needs_ap=False.
@@ -1092,6 +1095,7 @@ class Reservation:
             self._hold_timer.cancel()
             self._hold_timer = None
         self._serial_fetch()
+        self._park_duts()
         self._tmp_cleanup()
         if failing:
             _dump_serial_logs()
@@ -1141,6 +1145,35 @@ class Reservation:
         except Exception as e:  # noqa: BLE001 — capture must never fail the test
             print(f"[serial] capture unavailable: {e}", flush=True)
 
+    # --- release-time DUT park (dut_park) ----------------------------------
+    def _park_duts(self) -> None:
+        """Leave this reservation's native-USB C6/C3 DUTs in the ROM download loop so
+        they drop off the bench AP until the next flash or reset (see dut_park). Runs
+        after the serial capture has released the port. Never fails the test."""
+        if not self.user or not self.id or self._unit_env is None:
+            return
+        if not dut_park.enabled(os.environ):
+            print(f"[park] skipped ({dut_park.ENV_OPT_OUT}=0)", flush=True)
+            return
+        if dut_park.is_fixture(self._unit_env, self._unit or ""):
+            print(f"[park] skipped: {self._unit} is a fixture (left running)", flush=True)
+            return
+        indexes = dut_park.park_indexes(self._unit_env, self._unit or "")
+        if not indexes:
+            return
+        try:
+            p = self.ssh(
+                dut_park.park_cmd(indexes),
+                capture=True,
+                timeout=dut_park.REMOTE_TIMEOUT,
+                _raw=True,
+            )
+            lines = dut_park.parse(p.stdout or "") or [f"park: rc={p.returncode}"]
+        except Exception as e:  # noqa: BLE001 — the park is hygiene, never the verdict
+            lines = [f"park: unavailable: {e}"]
+        for line in lines:
+            print(f"[{line.split(':', 1)[0]}]{line.split(':', 1)[1]}", flush=True)
+
     # --- esptool reset selection (esptool_reset) ---------------------------
     def _esptool_setup(self) -> None:
         """Resolve DUT 0's esptool --before from the unit's identity env and, in a
@@ -1153,6 +1186,7 @@ class Reservation:
         try:
             p = self.ssh(esptool_reset.PROBE_CMD, capture=True, timeout=30, _raw=True)
             system, env = esptool_reset.parse_probe(p.stdout or "")
+            self._unit_env = env
             self.esptool_before = esptool_reset.before_mode(env)
             if not esptool_reset.should_seed(env, system):
                 print(f"[esptool] --before {self.esptool_before} (no config seeded)", flush=True)
