@@ -232,6 +232,12 @@ def run(args) -> int:
                 _log(f"[{name}/{ph}] {lines[ph] or '(no command)'} for {secs[ph]:g}s")
                 with phase(f"{name}/{ph}"):
                     log, la = _phase(res, unit, secs[ph], lines[ph])
+                short = core.capture_short(la)
+                if short:
+                    # An analyzer overrun, not the DUT: measure the phase once more.
+                    _log(f"  [{name}/{ph}] analyzer capture stopped early ({short}); once more")
+                    with phase(f"{name}/{ph}-again"):
+                        log, la = _phase(res, unit, secs[ph], lines[ph])
                 raw[ph] = (log, la)
                 with open(os.path.join(args.out, f"{name}_{ph}.log"), "w") as f:
                     f.write(log)
@@ -240,9 +246,12 @@ def run(args) -> int:
                         json.dump(la, f)
             steady_log, steady_la = raw.get("steady", ("", None))
             steady_frames = (steady_la or {}).get("frames") or []
-            base = (
-                core.baseline(core.wire_periods(steady_frames)) if len(steady_frames) > 2 else None
-            )
+            base = core.baseline(core.wire_periods(steady_frames))
+            if steady_la and base is None:
+                # No wire periods to grade against: an analyzer fault fails the gate with
+                # its reason (pi/hitl/ci/README.md: a broken rig is a failure, not a skip).
+                why = core.capture_short(steady_la) or f"{len(steady_frames)} frame(s)"
+                policy_problems.append(f"{name}/steady: no wire baseline from the analyzer ({why})")
             steady_dev = core.device_view(steady_log)
             results[name] = {"baseline": base}
             for ph, (log, la) in raw.items():
