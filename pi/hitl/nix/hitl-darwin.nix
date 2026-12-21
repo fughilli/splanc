@@ -124,7 +124,26 @@ let
   # `websockets`, and serial_discovery needs `pyserial` to enumerate the C6's port for
   # flashing (connect/config journeys). Everything else the iOS lane uses is stdlib.
   # (Real BLE runs on the phone via the Capacitor plugin, so no bleak is needed here.)
-  pyEnv = pkgs.python3.withPackages (ps: with ps; [ websockets pyserial ]);
+  # esptool is in it too, as a module: the release-time DUT park (harness/dut_park.py)
+  # falls back to `python3 -m esptool` with the python that imports pyserial, which is
+  # this one; without it every park failed "No module named esptool" (mac-mini,
+  # 2026-12-21). nixpkgs has esptool only as an application, hence toPythonModule. It
+  # also puts esptool.py/espefuse.py/espsecure.py on the system PATH (so the separate
+  # pkgs.esptool is no longer in systemPackages: the same bin names would collide).
+  pyEnv = pkgs.python3.withPackages (ps: with ps; [
+    websockets
+    pyserial
+    (ps.toPythonModule pkgs.esptool)
+  ]);
+
+  # PATH of every reservation session. A reservation is an ssh login as daemonUser,
+  # and macOS sshd gives a login only its compiled-in /usr/bin:/bin:/usr/sbin:/sbin:
+  # no nix toolbox, so `python3` was Apple's CLT python (no pyserial) and
+  # `mac_dut.py flash` failed "pyserial is required" (mac-mini, 2026-12-21). sshd
+  # reads ~/.ssh/environment (PermitUserEnvironment, below) before the runner's
+  # per-key environment= options, so the activation script pins this PATH there.
+  # Same value hitl-rig-mac-2 carried in that file by hand.
+  sessionPath = "/run/current-system/sw/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 
   # The iOS build/install/launch server (tools/ios_build_server.py) runs as a launchd
   # SERVICE, not a hand-started process — the reserved session drives it over
@@ -691,6 +710,19 @@ in
       /usr/bin/dscl . -passwd /Users/${daemonUser} "$(/usr/bin/head -c 32 /dev/urandom | /usr/bin/base64)" || true
     fi
     /bin/mkdir -p /Users/${daemonUser}/.ssh
+    # The session PATH (see sessionPath): replace any PATH= line in the session env
+    # file, keep every other line (the Wi-Fi + signing creds the operator or the
+    # bench-AP keeper put there). Rewritten only when it changes.
+    hitl_env=/Users/${daemonUser}/.ssh/environment
+    hitl_want=$(/usr/bin/mktemp)
+    { echo "PATH=${sessionPath}"
+      [ -f "$hitl_env" ] && /usr/bin/grep -v '^PATH=' "$hitl_env"
+      true; } >"$hitl_want"
+    if ! /usr/bin/cmp -s "$hitl_want" "$hitl_env"; then
+      echo "[hitl-darwin] setting the reservation session PATH in $hitl_env" >&2
+      /usr/bin/install -m 600 "$hitl_want" "$hitl_env" || true
+    fi
+    /bin/rm -f "$hitl_want"
     /usr/sbin/chown -R ${daemonUser}:staff /Users/${daemonUser} 2>/dev/null || true
     /bin/chmod 700 /Users/${daemonUser} /Users/${daemonUser}/.ssh 2>/dev/null || true
     # macOS Remote Login (sshd) is gated by the `com.apple.access_ssh` SACL group,
@@ -707,8 +739,8 @@ in
   # here we provide the cross-cutting tools the harness + ios_build_server need.
   environment.systemPackages = with pkgs; [
     hitl # the `hitl` CLI, for local debugging on the Mac
-    esptool # flash/monitor each C6 host-native
-    pyEnv # python3 (+ websockets) for the reserved session's phone_e2e harness
+    pyEnv # python3 (+ websockets, pyserial, esptool) for the reserved session's
+    #       harness; also esptool.py to flash/monitor each C6 host-native
     nodejs
     pnpm # build the web bundle the app wraps (Capacitor)
     cocoapods # iOS pod install for the Capacitor app
