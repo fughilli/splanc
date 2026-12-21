@@ -1834,3 +1834,34 @@ fn a_60hz_drag_through_a_slow_radio_is_never_refused() {
         }
     }
 }
+
+/// Discovery (docs/design/mesh-discovery-invite.md §5.2): a lamp in no mesh says hello on its
+/// channel every ~5 s; members hear it without sending anything; a lamp in a mesh never
+/// says hello, even with hellos on.
+#[test]
+fn presence_hellos_are_heard_on_channel() {
+    use splanc_mesh::discovery::Kind;
+    let mut w = room(3, 21);
+    let c = creds(&w);
+    form(&mut w, &[0, 1], &c, 300, 15_000);
+    for i in 0..3 {
+        w.nodes[i].stack.disco.hello = true;
+        w.nodes[i].stack.disco.channel = 6;
+    }
+    w.nodes[2].stack.disco.kind = Kind::P4;
+    w.power_on(2, None);
+    w.run_ms(16_000);
+    let fresh = &w.nodes[2].stack.disco.stats;
+    assert!((3..=5).contains(&fresh.hellos_sent), "every 5 s ±20 %: {} {:?}", fresh.hellos_sent, w.nodes[2].stack.node.stats);
+    for i in 0..2 {
+        let s = &w.nodes[i].stack.disco;
+        assert_eq!(s.stats.hellos_sent, 0, "member {i} says no hello");
+        assert!(s.stats.hellos_heard >= 3, "member {i} hears them: {:?}", s.stats);
+        assert_eq!(s.last_hello.map(|h| h.0), Some(id(2)));
+    }
+    // The beacon a member advertises names its mesh by tag; the fresh lamp's names none.
+    let m = w.nodes[1].stack.beacon(false, false, false, true);
+    assert_eq!((m.mesh_tag, m.node), (splanc_mesh::discovery::mesh_tag(w.mesh_id), id(1)));
+    let f = w.nodes[2].stack.beacon(false, true, false, true);
+    assert_eq!((f.role, f.mesh_tag, f.kind), (splanc_mesh::discovery::Role::None, 0, Kind::P4));
+}
