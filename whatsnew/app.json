@@ -3,10 +3,1997 @@
  "product": "app",
  "releases": [
   {
+   "version": "1.22.0",
+   "tag": "app-v1.22.0",
+   "name": "app-v1.22.0",
+   "date": "2026-12-21T05:19:31Z",
+   "url": "https://github.com/fughilli/splanc/releases/tag/app-v1.22.0",
+   "prerelease": false,
+   "body": [
+    {
+     "t": "h2",
+     "c": [
+      "What's Changed"
+     ]
+    },
+    {
+     "t": "ul",
+     "c": [
+      {
+       "t": "li",
+       "c": [
+        "hitl: every C6 a reservable pool unit + fleet inventory (rig-4/5 at 4, amd-rig, Macs) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/934"
+         },
+         "c": [
+          "#934"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "FX editor: read replies aloud (Kokoro) + push-to-talk in chat (D-541 PR 8) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/683"
+         },
+         "c": [
+          "#683"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "capture: rolling start at the camera rate, one rung up, decoder keeps its latency lock (D-815) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/904"
+         },
+         "c": [
+          "#904"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "HITL Android lane: keep waiting while the FIFO queue moves (no fixed 2400 s cap) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1059"
+         },
+         "c": [
+          "#1059"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "C6: WIFI TXATTEN lowers DUT TX power; per-rig setting applied by hitl-flash by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/855"
+         },
+         "c": [
+          "#855"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "firmware: log the offline-mode radio lines through Console() by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/954"
+         },
+         "c": [
+          "#954"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "fx: ",
+        {
+         "t": "code",
+         "c": [
+          "else if"
+         ]
+        },
+        " chains and the ",
+        {
+         "t": "code",
+         "c": [
+          "cond ? a : b"
+         ]
+        },
+        " ternary by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/972"
+         },
+         "c": [
+          "#972"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "firmware/p4: the sensor bus and driver VM on the P4 dev kit, with I2C hot-plug recovery by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/974"
+         },
+         "c": [
+          "#974"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "firmware: keep the sensor driver across a reboot by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/975"
+         },
+         "c": [
+          "#975"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "hitl: PoE power-cycle of the bridge DUT, last step of its recovery ladder by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/944"
+         },
+         "c": [
+          "#944"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "AI parity: one fixture context for Acid Mode, the editor agent and MCP by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/966"
+         },
+         "c": [
+          "#966"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "agent: send backpressure on player sockets (no TLS record over 4 KB) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1027"
+         },
+         "c": [
+          "#1027"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "HITL: stop console captures once the board has joined, not at the fixed bound by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/876"
+         },
+         "c": [
+          "#876"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "hitl: the COIL lamp's C6 joins the pool; +coil journeys restore the fixture first by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/940"
+         },
+         "c": [
+          "#940"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "C6 reflash over SDIO without the IO9 bodge (our flasher app) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/859"
+         },
+         "c": [
+          "#859"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "fx_vm lanes (P4): per-LED state writes + masked divergence (owner effects x1.0 -> ~x4) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/922"
+         },
+         "c": [
+          "#922"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "P4: experimental PPA crossfade (opt-in, not bit-exact) + PPA off-by-one root cause by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/927"
+         },
+         "c": [
+          "#927"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "deps: pin embedded master with no local patches; provisioning sbc-deploy off a branch by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/956"
+         },
+         "c": [
+          "#956"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "mesh: MESH RANGE gets its own report group so MESH TIME prints [mt] time / wall again by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/999"
+         },
+         "c": [
+          "#999"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "Log FX compile failures after agent edits to the feedback ingest by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/952"
+         },
+         "c": [
+          "#952"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "Details panel returns to the column after a resize with a sheet stacked on it; un-quarantine mesh_app_e2e by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1045"
+         },
+         "c": [
+          "#1045"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "Driver VM: poll on its own task with a bus lock, publish under the mutex by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/929"
+         },
+         "c": [
+          "#929"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "HITL: merge-train PRs reserve as merge-queue, not pr-ci by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1090"
+         },
+         "c": [
+          "#1090"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "hitl: bridge_mesh_join (bridge DUT joins a C6 mesh) with the bridge precheck by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/951"
+         },
+         "c": [
+          "#951"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "mesh_apply_at_skew: gate on the rebooted device's mesh time being synced; drop dead state() by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1000"
+         },
+         "c": [
+          "#1000"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "app OTA: pipeline chunks only to a lamp that takes 16 KB TLS records by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1037"
+         },
+         "c": [
+          "#1037"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "HITL bridge precheck: fail fast on a missing deploy key, no recovery by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1074"
+         },
+         "c": [
+          "#1074"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "hitl: hitl-autochan, automatic fleet-coordinated AP channel selection by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1075"
+         },
+         "c": [
+          "#1075"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "HITL kiosk journey: start from a clean Chrome, hold the owner link across the visit by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1082"
+         },
+         "c": [
+          "#1082"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "app: whole-mesh control through a lamp that can't be the gateway plays on it alone by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1084"
+         },
+         "c": [
+          "#1084"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "firmware/p4: GPIO4 is a free header pin once the C6 updates over SDIO by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/981"
+         },
+         "c": [
+          "#981"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "player_app mesh: clear clippy findings in mesh_ffi.rs and mesh_gw.rs by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1002"
+         },
+         "c": [
+          "#1002"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "hitl video_latency: one frame per TLS record; log why the device closes a stream by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1021"
+         },
+         "c": [
+          "#1021"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "netstack: delayed TCP ACKs; fold duplicate re-ACKs into one per pass by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1022"
+         },
+         "c": [
+          "#1022"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "firmware: TLS status shows slots in use (not just the peak); relay_churn harness by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1041"
+         },
+         "c": [
+          "#1041"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "firmware: netstack logs through the Log() ring, not straight to Serial by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1065"
+         },
+         "c": [
+          "#1065"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "kiosk BLE: keep visitors connected while Wi-Fi is busy, finish retried connects by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1089"
+         },
+         "c": [
+          "#1089"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "hitl mesh_spike: re-measure a gated direction lost to receiver overload by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1036"
+         },
+         "c": [
+          "#1036"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "Live Effects previews and thumbnail performance (adopts ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/724"
+         },
+         "c": [
+          "#724"
+         ]
+        },
+        ") by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/879"
+         },
+         "c": [
+          "#879"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "ci: firmware image-size gate (P4 report-only) + zopfli C6 bundle from 1.19.3 by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1096"
+         },
+         "c": [
+          "#1096"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "firmware/p4: cold crates at -Os, lane scratch in .bss (-69 KB P4 image) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1097"
+         },
+         "c": [
+          "#1097"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "fx_vm lanes: long math opcodes through out-of-line row functions (-38.5 KB P4, no slowdown) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1098"
+         },
+         "c": [
+          "#1098"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "P4 player: real-render digest check, 540/540 frames == host (LM_FXDG test image) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/931"
+         },
+         "c": [
+          "#931"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "Driver VM: fused-poll FIFO drivers as an author choice; MPU-6050 FIFO example (D-869) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/957"
+         },
+         "c": [
+          "#957"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "build: ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/Embedded"
+         },
+         "c": [
+          "@Embedded"
+         ]
+        },
+        " master @ef9ba30 (ATtiny1616, esptool baud, P4 -Os), no local patches by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/973"
+         },
+         "c": [
+          "#973"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "firmware: a straight-line default layout for a strip with no map by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/976"
+         },
+         "c": [
+          "#976"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "mesh_smoke: bench TX power under full; replay check clear of the dup background by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1094"
+         },
+         "c": [
+          "#1094"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "firmware: P4+C6 front end is the mesh gateway (whole-mesh control through a P4 lamp) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1083"
+         },
+         "c": [
+          "#1083"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "p4: WLED discovery uses a plain socket GET, not esp_http_client (-176 KB P4 image: TLS stack gone) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1099"
+         },
+         "c": [
+          "#1099"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "fx_vm lanes: pie_selftest through one shared kernel-pair match (-4 KB P4) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1100"
+         },
+         "c": [
+          "#1100"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "player: gm_seed parses module names with strtoul, not sscanf (-17 KB P4) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1101"
+         },
+         "c": [
+          "#1101"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "C6 BLE: apply the central's channel-map updates (controller rejected every one) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1107"
+         },
+         "c": [
+          "#1107"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "pi/hitl: amd-rig phone daemon on current hitl-reserve, lease 300 s (D-897) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1109"
+         },
+         "c": [
+          "#1109"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "hitl-autochan: reach peers over the LAN (.local), open :8089 by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1110"
+         },
+         "c": [
+          "#1110"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "hitl: quarantine rig-4's c6-c9f54c (stuck BOOT strap) out of the C6 pool by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1119"
+         },
+         "c": [
+          "#1119"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "fx_vm lanes: more fixed-point and colour opcodes through row functions (-14 KB P4; on ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1098"
+         },
+         "c": [
+          "#1098"
+         ]
+        },
+        ") by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1102"
+         },
+         "c": [
+          "#1102"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "firmware/p4: extend the low-end dynamic range with temporal dithering (PDM) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/977"
+         },
+         "c": [
+          "#977"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "driver VM: UART, blob and presence intrinsics; UPDI and I2C-DFU flasher drivers by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/978"
+         },
+         "c": [
+          "#978"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "pi/hitl: run the Android journeys on hitl-rig-mac-2's phones (D-896) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1112"
+         },
+         "c": [
+          "#1112"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "firmware: fix the pre-handshake TLS RX overflow (esp-idf dynamic buffers) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1125"
+         },
+         "c": [
+          "#1125"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "peripherals: a peripheral registry, with splanc.touch as its first entry by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/979"
+         },
+         "c": [
+          "#979"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "agent: peripheral tools (find, deploy, flash over UPDI, update over I2C, set address) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/980"
+         },
+         "c": [
+          "#980"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "app: a lamp's unawaited error never drops control of it by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1126"
+         },
+         "c": [
+          "#1126"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "pi/hitl: app-rate slider drag through the mesh gateway (mesh_gateway --drag-seconds) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1127"
+         },
+         "c": [
+          "#1127"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "mesh ranging: the burst after a phase force does not vote (mesh_range flake) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1135"
+         },
+         "c": [
+          "#1135"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "firmware: a P4's late answer is never the next message's (front end) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1128"
+         },
+         "c": [
+          "#1128"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "hitl-autochan: resolve .local peers in a fresh getent process (nss-mdns EBUSY) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1133"
+         },
+         "c": [
+          "#1133"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "pi/hitl/phone: save the phone's logcat with every Android journey run by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1146"
+         },
+         "c": [
+          "#1146"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "firmware: boot-progress mark (where the last boot died) + ota_gate collects it by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1162"
+         },
+         "c": [
+          "#1162"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "BLE uploads 11-15x faster: flow-controlled writes, fast link, pipelined windows by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1156"
+         },
+         "c": [
+          "#1156"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "BLE: end the provisioning link when its central goes silent by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1154"
+         },
+         "c": [
+          "#1154"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "player_app: replies to live moves are droppable on both mesh gateways (C8) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1167"
+         },
+         "c": [
+          "#1167"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "pi/hitl/phone: control-link soak on real phones (ctrl_soak) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1143"
+         },
+         "c": [
+          "#1143"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "pi/hitl: park released C6s off the bench AP (release-time DUT park) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1157"
+         },
+         "c": [
+          "#1157"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "mesh: gateway coalesces live moves latest-wins, no BUSY on a 60 Hz drag (ctrldrop C9) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1171"
+         },
+         "c": [
+          "#1171"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "pi/hitl: serial capture reaps an orphaned logger holding its port (main red on mac-2) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1188"
+         },
+         "c": [
+          "#1188"
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "t": "p",
+     "c": [
+      {
+       "t": "strong",
+       "c": [
+        "Full Changelog"
+       ]
+      },
+      ": ",
+      {
+       "t": "a",
+       "a": {
+        "href": "https://github.com/fughilli/splanc/compare/app-v1.21.1...app-v1.22.0"
+       },
+       "c": [
+        "app-v1.21.1...app-v1.22.0"
+       ]
+      }
+     ]
+    }
+   ],
+   "media": []
+  },
+  {
    "version": "1.21.1",
    "tag": "app-v1.21.1",
    "name": "app-v1.21.1",
-   "date": "2026-12-19T13:05:45Z",
+   "date": "2026-12-19T18:17:59Z",
    "url": "https://github.com/fughilli/splanc/releases/tag/app-v1.21.1",
    "prerelease": false,
    "body": [
