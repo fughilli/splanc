@@ -74,6 +74,9 @@ rustc --edition 2021 -O fx_compiler/bin/compile_main.rs --extern ledmapper_fx_co
   * The clock starts at the host's UTC, is monotonic, is never ahead of the sim and at most 1 virtual ms behind it (the BLE
     peer writes the sim's time to a shared file every virtual ms). It falls behind UTC by as much as the sim lags. While
     no sim runs it advances with the host. The sim's gateway still exchanges frames every 10 ms of virtual time.
+  * NTP is answered at once, so the device usually has SNTP time before `clock_app`, `clock_rtc_absent` and `schedule_fire`
+    push theirs: the firmware refuses the push (`NOT_BETTER`, which the gates accept) and those runs grade the SNTP clock and
+    the carry-over, not the pushed value.
   * `HITL_PYRITE_WALL_STAMPS` is ignored: serial stamps and the test's clock are already one clock.
 * **Time dilation**: the sim is 3-10x slower than silicon on a loaded host, so `HITL_PYRITE_TIME_SCALE=N` stretches the wall timeouts the tests
   pass to `urlopen`, `socket.create_connection`, `websockets.connect` (open + ping) and, inside the rig-side scripts, `asyncio.wait_for`/`wait`.
