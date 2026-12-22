@@ -36,3 +36,35 @@ export function fxbSizeProblem(fxb: Uint8Array, features: Iterable<string>): str
     `make it smaller (fewer uniforms, state or code)`
   );
 }
+
+/** A mesh member as the gateway lists it (net/mesh.ts MeshMemberInfo): its node and the
+ * biggest effect it holds ("fx_max"; absent from older firmware or not yet heard). */
+export interface MemberFxMax {
+  node: number;
+  fxMax?: number;
+}
+
+/** Why a whole-mesh share of this effect would be refused by a member it goes to, or null:
+ * the smallest "fx_max" among the members it targets (`nodes`, else every member) that
+ * say one. A group share can't be told here (the members decide), nor can members that
+ * don't say. */
+export function meshMemberSizeProblem(
+  fxb: Uint8Array,
+  members: readonly MemberFxMax[],
+  target: { nodes?: readonly number[]; group?: number } = {},
+): string | null {
+  if (target.group) return null;
+  const only = target.nodes && target.nodes.length > 0 ? new Set(target.nodes) : null;
+  let smallest: MemberFxMax | null = null;
+  for (const m of members) {
+    if (only && !only.has(m.node)) continue;
+    if (!m.fxMax || m.fxMax <= 0) continue;
+    if (smallest === null || m.fxMax < (smallest.fxMax ?? 0)) smallest = m;
+  }
+  if (smallest === null || fxb.length <= (smallest.fxMax ?? 0)) return null;
+  const hex = smallest.node.toString(16).padStart(4, "0");
+  return (
+    `this effect is ${fxb.length} bytes, more than the ${smallest.fxMax} bytes lamp ${hex} in this mesh holds: ` +
+    `make it smaller (fewer uniforms, state or code)`
+  );
+}

@@ -87,6 +87,8 @@ export interface MeshMemberInfo {
   timeErrUs?: number;
   lastError?: number;
   lastErrorOp?: number;
+  /** The biggest effect (.fxb bytes) it holds (absent: older firmware, or not yet heard). */
+  fxMax?: number;
   // The topology (get_mesh{topology}; empty from older firmware).
   /** Mesh hops its status took to reach the connected fixture (1 = a direct neighbour). */
   hops?: number;
