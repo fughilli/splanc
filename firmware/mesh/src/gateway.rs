@@ -367,7 +367,7 @@ const GONE: usize = 4;
 /// `STATUS` port tag of a member's "leaving" note (ctrldrop C11): it is about to go off the
 /// air (an update hands it to the loader, a planned restart), so the gateway stops waiting
 /// for its answers at once. Body: the tag and an [`Away`] reason byte.
-pub const T_LEAVING: u8 = 0x26;
+pub const T_LEAVING: u8 = 0x29;
 pub const LEAVING_LEN: usize = 2;
 /// Awaited operations in a row a member let time out without being heard at all (no
 /// answer, no status, nothing) before the gateway counts it away (unannounced: a power cut,
@@ -908,6 +908,26 @@ impl<const N: usize> Fanout<N> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The `STATUS` port's message tags are distinct: a reused tag sends one feature's
+    /// messages to the other's handler (the leaving note shared 0x26 with nearby reports
+    /// once both had landed, and the gateway never heard a member leave).
+    #[test]
+    fn status_port_tags_are_distinct() {
+        let tags = [
+            crate::msg::T_PENDING_JOIN,
+            crate::msg::T_PROBE,
+            T_STATUS,
+            crate::topo::T_TOPO,
+            crate::wallclock::T_CLOCK_STATUS,
+            crate::nearby::T_NEARBY,
+            crate::nearby::T_NEARBY_ASK,
+            T_LEAVING,
+        ];
+        for (i, a) in tags.iter().enumerate() {
+            assert!(!tags[i + 1..].contains(a), "STATUS tag {a:#04x} used twice");
+        }
+    }
 
     /// set_brightness{brightness: 0.5} as the app encodes it (field 31, LEN; float field 1).
     fn brightness() -> Vec<u8> {
