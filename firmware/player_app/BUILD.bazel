@@ -118,6 +118,8 @@ rust_static_library(
     name = "player_ffi",
     srcs = [
         "audio_ffi.rs",
+        "beat_ffi.rs",
+        "heap_spare.rs",
         "board_power_ffi.rs",
         "clock_ffi.rs",
         "driver_ffi.rs",
@@ -178,6 +180,7 @@ rust_static_library(
     deps = [
         "//firmware/arena",
         "//firmware/audio",
+        "//firmware/beat_mesh",
         "//firmware/bss",
         "//firmware/clock",
         "//firmware/fps",
@@ -209,6 +212,8 @@ rust_library(
     name = "player_ffi_host",
     srcs = [
         "audio_ffi.rs",
+        "beat_ffi.rs",
+        "heap_spare.rs",
         "board_power_ffi.rs",
         "clock_ffi.rs",
         "driver_ffi.rs",
@@ -241,6 +246,7 @@ rust_library(
     deps = [
         "//firmware/arena",
         "//firmware/audio",
+        "//firmware/beat_mesh",
         "//firmware/bss",
         "//firmware/clock",
         "//firmware/fps",
@@ -272,6 +278,8 @@ rust_library(
     name = "player_ffi_host_fwpb",
     srcs = [
         "audio_ffi.rs",
+        "beat_ffi.rs",
+        "heap_spare.rs",
         "board_power_ffi.rs",
         "clock_ffi.rs",
         "driver_ffi.rs",
@@ -304,6 +312,7 @@ rust_library(
     deps = [
         "//firmware/arena",
         "//firmware/audio",
+        "//firmware/beat_mesh",
         "//firmware/bss",
         "//firmware/clock",
         "//firmware/fps",
@@ -338,6 +347,8 @@ rust_library(
     name = "player_ffi_host_player",
     srcs = [
         "audio_ffi.rs",
+        "beat_ffi.rs",
+        "heap_spare.rs",
         "board_power_ffi.rs",
         "clock_ffi.rs",
         "driver_ffi.rs",
@@ -368,6 +379,7 @@ rust_library(
     deps = [
         "//firmware/arena",
         "//firmware/audio",
+        "//firmware/beat_mesh",
         "//firmware/bss",
         "//firmware/clock",
         "//firmware/fps",
@@ -977,6 +989,35 @@ rust_test(
     deps = [
         ":player_ffi_host",
         "//firmware/sensor",
+        "//fx_compiler",
+    ],
+)
+
+# The beat's effect uniforms (uniform_pool.rs BEAT_ENTRIES, beat_ffi.rs,
+# docs/design/beat-mesh.md): feed_onset in, audio_beat* out, the mesh side, a clock step.
+rust_test(
+    name = "beat_pool_test",
+    srcs = ["tests/beat_pool.rs"],
+    crate_root = "tests/beat_pool.rs",
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//firmware/beat_mesh",
+        "//fx_compiler",
+    ],
+)
+
+# The beat's RAM on a fixture with no microphone: one block, only while it is used.
+rust_test(
+    name = "beat_ram_test",
+    size = "small",
+    srcs = ["tests/beat_ram.rs"],
+    crate_root = "tests/beat_ram.rs",
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
         "//fx_compiler",
     ],
 )
@@ -2010,6 +2051,7 @@ cc_library(
         "player_ffi.h",
         "sensor_bus.cpp",
         "mini_board.cpp",
+        "mesh_disc_pause.h",
         "mini_board.h",
         "audio_i2s.cpp",
         "audio_i2s.h",
@@ -2714,6 +2756,7 @@ P4_PLAYER_MODULES = select({
         "link_transport.cpp",
         "main.cpp",
         "mini_board.cpp",
+        "mesh_disc_pause.h",
         "mini_board.h",
         "mini_power.h",
         "net_output.cpp",
@@ -3982,6 +4025,7 @@ py_test(
         "fx_sel_tag.h",
         "main.cpp",
         "mini_board.cpp",
+        "mesh_disc_pause.h",
         "mini_board.h",
         "mini_power.h",
         "pdm.h",

@@ -15,6 +15,20 @@ static void test_pauses_listening_mesh_once() {
   assert(step(true, true, true, true) == Act::kNone);   // never twice
 }
 
+// An optional block: the headroom and one piece for the largest message stay free after it.
+static void test_spare_for_leaves_the_headroom() {
+  using lm_mesh_disc_pause::kHeadroom;
+  using lm_mesh_disc_pause::kSpareLargest;
+  using lm_mesh_disc_pause::spare_for;
+  assert(spare_for(kHeadroom + 2000, kSpareLargest + 2000, 2000));
+  assert(!spare_for(kHeadroom + 1999, 60000, 2000));
+  assert(!spare_for(90000, kSpareLargest + 1999, 2000));
+  assert(!spare_for(0, 0, 2000));  // no wrap-around
+  // With the app's session already open, only its share is no longer kept.
+  assert(spare_for(kHeadroom - lm_mesh_disc_pause::kAfterOn + 2000, 60000, 2000, true));
+  assert(!spare_for(kHeadroom - lm_mesh_disc_pause::kAfterOn + 1999, 60000, 2000, true));
+}
+
 // A member (on, not just listening) or a mesh that is off is never paused.
 static void test_never_pauses_member_or_off() {
   assert(step(true, true, false, false) == Act::kNone);
@@ -178,6 +192,7 @@ int main(int argc, char **argv) {
                           {"tls_client_with_silent_central_pauses", test_tls_client_with_silent_central_pauses},
                           {"replay_1225_415_peer_link", test_replay_1225_415_peer_link},
                           {"headroom_keeps_floor", test_headroom_keeps_floor},
+                          {"spare_for_leaves_the_headroom", test_spare_for_leaves_the_headroom},
                           {"retry_backoff_bounded_never_gives_up", test_retry_backoff_bounded_never_gives_up},
                           {"stored_member_with_many_leds_rejoins", test_stored_member_with_many_leds_rejoins},
                       });

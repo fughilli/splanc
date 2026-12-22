@@ -41,6 +41,18 @@ constexpr uint32_t kAfterOn = 6 * 1024;
 constexpr uint32_t kHeadroom = kHeapFloor + kBleConnect + kAfterOn;
 static_assert(kHeadroom == 40 * 1024, "discovery headroom (mesh_glue.h kDiscoverHeadroom)");
 
+// An optional allocation of `n` bytes (the beat's follower, beat_ffi.rs) on a lamp that may
+// still have to take a phone, an app and the mesh's own growth: only if the headroom above
+// stays free after it, and one piece that takes the app's largest message (4 KB, plus the
+// 1 KB steps the allocator hands out in). `free_now`: internal RAM; `largest`: its biggest
+// free block without the low-power RAM; `app_open`: an app's session asks for it, so what a
+// listening mesh and that session add (kAfterOn) is already taken.
+constexpr uint32_t kSpareLargest = 4096 + 1024;
+constexpr bool spare_for(uint32_t free_now, uint32_t largest, uint32_t n, bool app_open = false) {
+  const uint32_t keep = app_open ? kHeadroom - kAfterOn : kHeadroom;
+  return free_now >= keep && free_now - keep >= n && largest >= kSpareLargest && largest - kSpareLargest >= n;
+}
+
 // A discovery that found no room (the block's one piece, or the headroom) is tried again
 // on later loop passes, never given up on: the heap comes back (a TLS session's buffers
 // move, an upload ends). Measured (#1650, a phone on wss after a BLE provisioning): every
