@@ -20,9 +20,9 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5145,
-    "test_cases_owned": 956,
-    "test_cases_unowned": 4189,
+    "test_cases": 5150,
+    "test_cases_owned": 960,
+    "test_cases_unowned": 4190,
     "test_cases_quarantined": 0,
     "gaps": 81
   },
@@ -2888,8 +2888,8 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1185,
-        "owned": 159,
+        "cases": 1190,
+        "owned": 163,
         "quarantined": 0,
         "owners": [
           "PR-10",
@@ -6133,7 +6133,7 @@
       "owned_by_literal": 31,
       "owned_by_pattern": 0,
       "owned_by_whole": 356,
-      "owned_by_tag": 569,
+      "owned_by_tag": 573,
       "coarse_claims": 32
     }
   },
@@ -23550,6 +23550,19 @@
       "file": "pi/hitl/tests/test_hitl_verdict.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_cli_writes_the_lane_junit",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_verdict::test_cli_writes_the_lane_junit",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_hitl_verdict.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_flake_report_splits_a_job_log_into_attempts",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_hitl_verdict::test_flake_report_splits_a_job_log_into_attempts",
@@ -23557,6 +23570,45 @@
       "via": null,
       "status": "passed",
       "declared": [],
+      "file": "pi/hitl/tests/test_hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_lane_junit_applies_quarantine_but_never_hides_a_down_rig",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_verdict::test_lane_junit_applies_quarantine_but_never_hides_a_down_rig",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_lane_junit_is_read_by_rules_requirements",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_verdict::test_lane_junit_is_read_by_rules_requirements",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_lane_junit_one_case_per_requested_test_rig_down_fails_flake_classified",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_verdict::test_lane_junit_one_case_per_requested_test_rig_down_fails_flake_classified",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
       "file": "pi/hitl/tests/test_hitl_verdict.py"
     },
     {
@@ -23793,6 +23845,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_the_summary_after_a_rig_error_is_still_rig_down[RESULT wide_uniforms verdict=FAIL fw=None no-run\\n[wide] reasons: [\"no run\"]\\n]",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_hitl_verdict::test_the_summary_after_a_rig_error_is_still_rig_down[RESULT wide_uniforms verdict=FAIL fw=None no-run\\n[wide] reasons: [\"no run\"]\\n]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_workflow_publishes_the_lane_junit_as_hitl_evidence",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_verdict::test_workflow_publishes_the_lane_junit_as_hitl_evidence",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -75872,8 +75934,8 @@
       "basis": "own",
       "set": {
         "complete": true,
-        "members": 52,
-        "passed": 52,
+        "members": 56,
+        "passed": 56,
         "failed": 0,
         "error": 0,
         "skipped": 0,
@@ -75957,6 +76019,42 @@
         },
         {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_suite_runs_with_flaky_attempts_so_a_transient_wedge_recovers",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_cli_writes_the_lane_junit",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_lane_junit_applies_quarantine_but_never_hides_a_down_rig",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_lane_junit_is_read_by_rules_requirements",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_lane_junit_one_case_per_requested_test_rig_down_fails_flake_classified",
           "target": "//pi/hitl/tests:hitl_test",
           "selector": "tag",
           "via": "tag",
@@ -76408,6 +76506,30 @@
           "target": "//pi/hitl/tests:hitl_test"
         },
         {
+          "name": "pi.hitl.tests.test_hitl_verdict::test_cli_writes_the_lane_junit",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_hitl_verdict::test_lane_junit_applies_quarantine_but_never_hides_a_down_rig",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_hitl_verdict::test_lane_junit_is_read_by_rules_requirements",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_hitl_verdict::test_lane_junit_one_case_per_requested_test_rig_down_fails_flake_classified",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
           "name": "pi.hitl.tests.test_reservation_queue_priority::test_await_active_outlasts_the_old_2400s_timeout",
           "status": "passed",
           "level": "simulation",
@@ -76706,6 +76828,42 @@
           "relation": "verifies",
           "path": "pi/hitl/tests/test_ci_orchestration.py",
           "line": 29
+        },
+        {
+          "ids": [
+            "PR-36"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_hitl_verdict.py",
+          "line": 575,
+          "symbol": "def test_lane_junit_one_case_per_requested_test_rig_down_fails_flake_classified"
+        },
+        {
+          "ids": [
+            "PR-36"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_hitl_verdict.py",
+          "line": 608,
+          "symbol": "def test_lane_junit_applies_quarantine_but_never_hides_a_down_rig"
+        },
+        {
+          "ids": [
+            "PR-36"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_hitl_verdict.py",
+          "line": 625,
+          "symbol": "def test_lane_junit_is_read_by_rules_requirements"
+        },
+        {
+          "ids": [
+            "PR-36"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_hitl_verdict.py",
+          "line": 645,
+          "symbol": "def test_cli_writes_the_lane_junit"
         },
         {
           "ids": [
