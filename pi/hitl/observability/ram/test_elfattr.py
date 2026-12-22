@@ -88,6 +88,8 @@ class ElfAttrTest(unittest.TestCase):
             (".rtc_noinit", 8, ALLOC | WRITE, 0x50000000, 0x10),
             (".flash.text", 1, ALLOC | EXEC, 0x42000000, 0x1000),
             (".flash.rodata", 1, ALLOC, 0x42800000, 0x800),
+            # NOBITS in the flash map (the rodata window's MMU reservation): no image bytes.
+            (".flash_rodata_dummy", 8, ALLOC | WRITE, 0x42000000, 0x8000),
         ]
         symbols = [
             ("isr_fn", 0x40800000, 0x80, FUNC, GLOBAL, 1),
