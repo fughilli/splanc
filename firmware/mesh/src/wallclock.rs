@@ -18,7 +18,9 @@
 //! against the mesh's, or a new sample; at most every [`MIN_GAP_US`]), when its source or
 //! zone changes, and every [`REFRESH_US`] for members that joined or rebooted since.
 //!
-//! **Members** keep the newest signed record ([`WallMesh::take`]); the firmware offers it to
+//! **Members** keep the newest signed record of one origin ([`WallMesh::take`]: two gateways
+//! can originate at once, and a member then keeps the better-ranked one instead of
+//! alternating between them); the firmware offers it to
 //! its software RTC as source `Mesh` (a member with a better source of its own, SNTP say,
 //! keeps that for its display clock) and converts schedule instants through it, so every
 //! member, the gateway included, fires a rule at the same mesh instant.
@@ -307,6 +309,18 @@ impl WallMesh {
             self.stats.ignored += 1;
             return false;
         }
+        // Two gateways can originate at once (one kept its grant after the app moved on,
+        // D-534): a member keeps one origin's records instead of taking each in turn. A
+        // different origin's record replaces the one in force only when it ranks better
+        // (smaller error, then the lower node id: every member picks the same one) or the
+        // held origin went quiet (no refresh for `OWN_HOLD_US`: its gateway is gone).
+        if let Some(h) = self.rec.filter(|_| !self.own) {
+            let quiet = now_us - self.rec_us >= OWN_HOLD_US;
+            if h.origin != r.origin && !quiet && (h.err_us, h.origin) <= (r.err_us, r.origin) {
+                self.stats.ignored += 1;
+                return false;
+            }
+        }
         self.rec = Some(r);
         self.rec_us = now_us;
         self.own = false;
@@ -461,5 +475,27 @@ mod tests {
         assert!(g.take(OWN_HOLD_US, 0x3003, rec()), "stopped originating long ago");
         g.clear();
         assert!(g.rec.is_none() && g.stats.taken == 1);
+    }
+
+    #[test]
+    fn a_member_keeps_one_origin_when_two_gateways_send() {
+        // HITL mesh_sync_fight run 2: the old gateway (err 50 ms) and the new one (err 21 ms)
+        // both sent every 30 s; members took each in turn, gen 23, 25, 24, 26.
+        let a = |gen, at_err| WallRecord { gen, origin: 0x1a1a, err_us: at_err, ..rec() };
+        let b = |gen, at_err| WallRecord { gen, origin: 0x2b2b, err_us: at_err, wall_minus_mesh_us: rec().wall_minus_mesh_us + 3_500, ..rec() };
+        let mut m = WallMesh::new();
+        assert!(m.take(0, 0x2002, a(25, 50_693)));
+        assert!(m.take(1_000, 0x2002, b(23, 21_278)), "a better record replaces the one in force");
+        assert!(!m.take(30_000_000, 0x2002, a(26, 51_893)), "the worse origin no longer flips it");
+        assert!(m.take(31_000_000, 0x2002, b(24, 22_478)), "its own origin's refresh");
+        assert_eq!(m.rec.map(|r| r.origin), Some(0x2b2b));
+        // The same pair the other way round ends on the same origin.
+        let mut n = WallMesh::new();
+        assert!(n.take(0, 0x2003, b(23, 21_278)));
+        assert!(!n.take(1_000, 0x2003, a(25, 50_693)));
+        assert_eq!(n.rec.map(|r| r.origin), Some(0x2b2b));
+        // The better origin goes quiet (its gateway left): the other takes over.
+        assert!(n.take(1_000 + OWN_HOLD_US, 0x2003, a(27, 52_000)));
+        assert_eq!(n.rec.map(|r| r.origin), Some(0x1a1a));
     }
 }
