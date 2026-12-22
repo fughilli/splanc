@@ -8,11 +8,15 @@ a STABLE physical identity — the board's USB-JTAG serial, surfaced as a
 — and NOT a boot-order ``/dev/ttyACM<n>`` slot (which the C6 renumbers on every
 reset). So a multi-DUT run never flashes / resets / inspects the wrong board:
 
-  * every ESP32 DUT that mounts a container serial device addresses it by the
-    stable by-id symlink, never a bare ``/dev/ttyACM*`` / ``/dev/ttyUSB*``;
+  * every ESP32 DUT that mounts a container serial device addresses it by a
+    stable link, never a bare ``/dev/ttyACM*`` / ``/dev/ttyUSB*``: its USB PORT
+    (``/dev/serial/by-path/...``, the owner's rule since 2026-12-21: a board swapped
+    on the port needs no catalog change) or its by-id serial symlink;
   * the adapter-serial the daemon injects for ``hitl-jtag``/``hitl-gdb`` to select
-    the board's USB-JTAG equals the serial embedded in that same by-id symlink —
-    so JTAG and the serial tty address the SAME physical board;
+    the board's USB-JTAG names the SAME physical board as the serial tty: for a
+    by-id DUT the serial in that symlink; for a port-keyed DUT ``{usb_serial}``,
+    which hitl-reserve fills from the board attached at that port (or an explicit
+    ``match_serial`` pin);
   * in a multi-C6 unit (the amd-rig SDR bench), the per-DUT env keys follow the
     ``--dut N`` suffix convention (``HITL_ADAPTER_SERIAL`` / ``_1`` / …) and map to
     distinct ttys, so ``--dut 1`` can never resolve DUT 0's board (the FUG-174
@@ -73,6 +77,11 @@ _ADAPTER_KEY_RE = re.compile(r"^HITL_ADAPTER_SERIAL(_\d+)?$")
 _TTY_KEY_RE = re.compile(r"^HITL_TTY(_\d+)?$")
 _MAC_RE = re.compile(r"^(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
 _BOOT_ORDER_DEV_RE = re.compile(r"^/dev/tty(ACM|USB)\d+$")
+# Owner rule 2026-12-21: identify boards by USB PORT (/dev/serial/by-path/...), keeping
+# serial identity for an explicit match_serial pin. The daemon fills {usb_serial} in env
+# from the board attached at the port, so JTAG and the tty still name one board.
+_BYPATH = "/dev/serial/by-path/"
+_FILLED = "{usb_serial}"
 
 
 def _load_catalogs():
@@ -128,16 +137,23 @@ def _adapter_serial(component):
 
 
 def _board_serials(component):
-    """Every normalized USB-JTAG serial a component is bound to: its by-id serial
-    symlinks plus every HITL_ADAPTER_SERIAL[_k] it injects."""
+    """Every physical identity a component is bound to: its by-id serial symlinks,
+    every literal HITL_ADAPTER_SERIAL[_k] it injects, a match_serial pin, and the USB
+    port of a by-path device ({usb_serial} env names no board in the catalog)."""
     ids = {
         _norm_serial(m.group(1))
         for dev in component.get("devices") or []
         if (m := _BYID_RE.search(_host_side(dev)))
     }
     for k, v in (component.get("env") or {}).items():
-        if _ADAPTER_KEY_RE.match(k):
+        if _ADAPTER_KEY_RE.match(k) and v != _FILLED:
             ids.add(_norm_serial(v))
+    if component.get("match_serial"):
+        ids.add(_norm_serial(component["match_serial"]))
+    for dev in component.get("devices") or []:
+        host = _host_side(dev)
+        if host.startswith(_BYPATH):
+            ids.add("port:" + host)
     return ids
 
 
@@ -153,9 +169,10 @@ def _esp_components_with_devices():
 
 
 @_PR30
-def test_esp_duts_address_boards_by_stable_byid_symlink():
-    """Each ESP32 DUT's container serial device is a /dev/serial/by-id/ symlink
-    (stable across the C6's per-reset re-enumeration), never a boot-order ttyACMn."""
+def test_esp_duts_address_boards_by_stable_identity():
+    """Each ESP32 DUT's container serial device is a stable link: a /dev/serial/by-path/
+    USB port or a /dev/serial/by-id/ board serial (both survive the C6's per-reset
+    re-enumeration), never a boot-order ttyACMn."""
     items = _esp_components_with_devices()
     if not items:
         pytest.skip("no catalog with explicit ESP32 device mounts available")
@@ -163,8 +180,10 @@ def test_esp_duts_address_boards_by_stable_byid_symlink():
         for dev in comp["devices"]:
             host = _host_side(dev)
             assert host.startswith(
-                "/dev/serial/by-id/"
-            ), f"{cat_name}:{comp['name']} binds {host!r} — not a stable by-id symlink"
+                ("/dev/serial/by-id/", _BYPATH)
+            ), f"{cat_name}:{comp['name']} binds {host!r} — not a stable by-path/by-id link"
+            if host.startswith(_BYPATH):
+                continue
             assert not _BOOT_ORDER_DEV_RE.match(
                 host
             ), f"{cat_name}:{comp['name']} keys on boot-order {host!r} (renumbers on reset)"
@@ -182,17 +201,27 @@ def test_jtag_adapter_serial_matches_the_serial_ttys_board():
     if not items:
         pytest.skip("no catalog with explicit ESP32 device mounts available")
     for cat_name, comp in items:
+        adapter = _adapter_serial(comp)
+        assert adapter is not None, (
+            f"{cat_name}:{comp['name']} mounts a board but declares no HITL_ADAPTER_SERIAL — "
+            "hitl-jtag/gdb cannot select it among identical boards"
+        )
+        if all(_host_side(d).startswith(_BYPATH) for d in comp["devices"]):
+            # Port-keyed: the daemon reads the serial of the board at that port.
+            assert adapter == _FILLED or (
+                comp.get("match_serial")
+                and _norm_serial(adapter) == _norm_serial(comp["match_serial"])
+            ), (
+                f"{cat_name}:{comp['name']} is keyed by USB port but hard-codes adapter serial "
+                f"{adapter!r} — use {_FILLED!r} so JTAG follows the board actually attached"
+            )
+            continue
         byid_serials = {
             _norm_serial(m.group(1))
             for dev in comp["devices"]
             if (m := _BYID_RE.search(_host_side(dev)))
         }
         assert byid_serials, f"{cat_name}:{comp['name']} has no by-id serial to key on"
-        adapter = _adapter_serial(comp)
-        assert adapter is not None, (
-            f"{cat_name}:{comp['name']} mounts a board but declares no HITL_ADAPTER_SERIAL — "
-            "hitl-jtag/gdb cannot select it among identical boards"
-        )
         assert _norm_serial(adapter) in byid_serials, (
             f"{cat_name}:{comp['name']} adapter serial {adapter!r} does not match its "
             f"serial-tty board {sorted(byid_serials)} — JTAG would target a different board"
@@ -226,7 +255,12 @@ def test_multi_dut_env_keys_follow_the_per_dut_suffix_convention():
                     f"has {[k2 for k2 in env if _ADAPTER_KEY_RE.match(k2)]} — `--dut {k}` "
                     "would resolve the wrong board"
                 )
-                adapter_serials.append(_norm_serial(env[want]))
+                # A daemon-filled serial is the board at this DUT's port: identify it by port.
+                adapter_serials.append(
+                    _norm_serial(env[want])
+                    if env[want] != _FILLED
+                    else "port:" + ",".join(_host_side(d) for d in comp.get("devices") or [])
+                )
                 for key, val in env.items():
                     if _TTY_KEY_RE.match(key):
                         host_ttys.append(val)
