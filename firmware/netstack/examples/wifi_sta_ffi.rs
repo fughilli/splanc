@@ -16,7 +16,14 @@ use ledmapper_netstack::sta::{Out, Sta};
 use ledmapper_netstack::tx::TxRing;
 use ledmapper_netstack::wpa::PmkDeriv;
 
+// `vendor_l2` (the ESP32-C3 player): the vendor driver owns the link and the transport
+// never installs these rings (player_app/vendor_l2.h), so they shrink to a token size
+// instead of costing ~38 KB of the C3's scarce DRAM. They still link: the transport's C6
+// paths reference them.
+#[cfg(not(feature = "vendor_l2"))]
 const RX_SLOTS: usize = 16;
+#[cfg(feature = "vendor_l2")]
+const RX_SLOTS: usize = 2;
 static mut RX: RxRing<RX_SLOTS> = RxRing::new();
 /// Set while loopTask is inside an RX-ring operation (recv / pending / install). The only
 /// other user of the ring is `ns_mac_rx_shed`, called from the higher-priority esp_timer
@@ -28,7 +35,10 @@ static mut RX_SHED: u32 = 0;
 /// Kept frames moved off the ring's head while loopTask was stalled (`ns_mac_rx_shed`), so
 /// the ring keeps draining behind them in arrival order; always served before the ring.
 /// Whole reaped buffers (RX vector included): ~3 full-size frames or dozens of small ones.
+#[cfg(not(feature = "vendor_l2"))]
 static mut RX_SIDE: SideQueue<6144> = SideQueue::new();
+#[cfg(feature = "vendor_l2")]
+static mut RX_SIDE: SideQueue<64> = SideQueue::new();
 /// Frames moved into `RX_SIDE` / kept frames that found it full (read + reset with the
 /// shed count).
 static mut RX_SIDE_MOVED: u32 = 0;
@@ -59,7 +69,11 @@ impl Drop for RxGuard {
         RX_BUSY.store(false, core::sync::atomic::Ordering::SeqCst);
     }
 }
-static mut TX: TxRing<4> = TxRing::new();
+#[cfg(not(feature = "vendor_l2"))]
+const TX_SLOTS: usize = 4;
+#[cfg(feature = "vendor_l2")]
+const TX_SLOTS: usize = 1;
+static mut TX: TxRing<TX_SLOTS> = TxRing::new();
 
 /// Per-STA 802.11 transmit sequence number (12-bit, mod 4096). IEEE 802.11 §9.2.4.4
 /// requires it to increment once per transmitted MSDU; a receiver's duplicate cache
@@ -773,7 +787,7 @@ unsafe fn submit(frame: *const u8, len: u32, queue: u32, secure: bool) -> u32 {
     match TX.load_frame_next(f, q) {
         Ok(idx) => {
             let mut polls = 0u32;
-            while TxRing::<4>::arm_pending(q) && polls < ARM_WAIT_POLLS {
+            while TxRing::<TX_SLOTS>::arm_pending(q) && polls < ARM_WAIT_POLLS {
                 polls += 1;
             }
             if secure {
@@ -860,7 +874,7 @@ pub extern "C" fn ns_mac_send_p2p(frame: *const u8, len: u32, queue: u32, rate: 
         match TX.load_frame_next(f, q) {
             Ok(idx) => {
                 let mut polls = 0u32;
-                while TxRing::<4>::arm_pending(q) && polls < ARM_WAIT_POLLS {
+                while TxRing::<TX_SLOTS>::arm_pending(q) && polls < ARM_WAIT_POLLS {
                     polls += 1;
                 }
                 TX.set_rate_ex(idx, rate as u8, pwr as u8);

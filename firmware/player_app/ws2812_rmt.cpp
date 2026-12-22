@@ -4,6 +4,8 @@
 #include <driver/rmt_tx.h>
 #include <stdlib.h>
 
+#include "firmware/player_app/led_config.h"  // LM_LED_POWER_LIMIT_SUM (a board's power cap)
+
 namespace {
 
 // 0.1 us / tick. WS2812B bit cells discriminate 0 vs 1 by HIGH time; the low
@@ -141,6 +143,20 @@ void ws2812_stage(const uint8_t *rgb, uint32_t count0, uint32_t count1,
     g_grb[3 * i + 1] = in[ord[1]];
     g_grb[3 * i + 2] = in[ord[2]];
   }
+#if defined(LM_LED_POWER_LIMIT_SUM)
+  // A board with no current limit on its LEDs (led_config.h): hold the frame's
+  // channel-byte sum, which tracks its current draw, under the cap by scaling every byte
+  // down together. Here, on the wire bytes, so no output path (effects, calibration
+  // patterns, identify blink, test frames) can get past it.
+  {
+    uint32_t sum = 0;
+    for (uint32_t i = 0; i < 3 * total; i++) sum += g_grb[i];
+    if (sum > LM_LED_POWER_LIMIT_SUM) {
+      const uint32_t scale = (uint32_t)(((uint64_t)LM_LED_POWER_LIMIT_SUM << 16) / sum);  // < 1.0 in 16.16
+      for (uint32_t i = 0; i < 3 * total; i++) g_grb[i] = (uint8_t)((g_grb[i] * scale) >> 16);
+    }
+  }
+#endif
   g_staged0 = count0;
   g_staged1 = count1;
 }

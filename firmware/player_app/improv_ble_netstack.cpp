@@ -318,9 +318,20 @@ int on_acl(void *om, void *) {
   return 0;
 }
 
+// LM_NO_BLE (the ESP32-C3 badge for now): the controller is never brought up — its init
+// faults on the C3 build (esp_bt_controller_init -> btdm_osi_funcs_register; the vendor
+// BLE library is the C6-headers build), and its heap is better spent on the vendor Wi-Fi
+// driver there. Onboarding is the wired console's PROV line. Every entry point below is
+// then a no-op, so the transport's improv_ble.h seam needs no other change.
+#if defined(LM_NO_BLE)
+constexpr bool kBleOff = true;
+#else
+constexpr bool kBleOff = false;
+#endif
+
 // Send a netstack HCI packet ([H4 type][payload]) to the controller.
 void hci_send(const uint8_t *pkt, uint32_t n) {
-  if (n < 2) return;
+  if (kBleOff || n < 2) return;
   if (pkt[0] == 0x01) {  // command
     uint8_t *buf = r_ble_hci_trans_buf_alloc(BLE_HCI_TRANS_BUF_CMD);
     if (!buf) return;
@@ -342,6 +353,10 @@ void hci_send(const uint8_t *pkt, uint32_t n) {
 }  // namespace
 
 void improv_ble_begin(const char *device_name, uint8_t /*initial_state*/) {
+  if (kBleOff) {
+    Log().printf("[ble] off in this build (LM_NO_BLE): provision over the console (PROV)\n");
+    return;
+  }
   // Bring up the vendor BLE *controller* (radio link only) and bind our receive
   // callbacks to its host-side transport, exactly as NimBLE would, then drive it.
   esp_bt_controller_mem_release(ESP_BT_MODE_CLASSIC_BT);
@@ -440,6 +455,7 @@ static void player_link_tune() {
 bool improv_ble_rx_pending() { return g_up && s_head != s_tail; }
 
 void improv_ble_poll() {
+  if (kBleOff) return;
   if (!g_up) return;
 #if !defined(LM_CHIP_ESP32C3)
   {  // The link's data-channel map as the controller hops it: logged on change, so a

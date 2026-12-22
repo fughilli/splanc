@@ -302,6 +302,11 @@ flash_bundle(
 rust_static_library(
     name = "wifi_sta_ffi",
     srcs = ["examples/wifi_sta_ffi.rs"],
+    # The C3 player keeps the vendor link layer (player_app/vendor_l2.h): token-sized MAC rings.
+    crate_features = select({
+        "@embedded//platforms:is_esp32c3": ["vendor_l2"],
+        "//conditions:default": [],
+    }),
     crate_name = "wifi_sta_ffi",
     edition = "2021",
     target_compatible_with = _C6,

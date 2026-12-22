@@ -1,0 +1,36 @@
+"""LED-badge bring-up probe (ESP32-C3): scan for I2C parts on every pair of the badge's
+free GPIOs, read the LSM6DS3 WHO_AM_I, and light the matrix's corners dimly to show the
+chain order. Prints over USB serial; no Wi-Fi or BLE."""
+
+load("@embedded//rules:firmware.bzl", "firmware_binary")
+load("@embedded//rules:flash.bzl", "esptool_flash")
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+
+cc_binary(
+    name = "badge_probe",
+    srcs = ["badge_probe.cpp"],
+    target_compatible_with = select({
+        "@embedded//platforms:is_esp32c3": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = [
+        "@embedded//libs/board:arduino_core",
+        "@embedded//libs/vendor:fastled",
+    ],
+)
+
+firmware_binary(
+    name = "esp32c3",
+    binary = ":badge_probe",
+    board = "esp32c3",
+    opt_mode = "opt",
+    tags = ["manual"],
+)
+
+esptool_flash(
+    name = "flash_esp32c3",
+    app = ":esp32c3",
+    bootloader = "@embedded//libs/board:esp32c3_bootloader_bin",
+    chip = "esp32c3",
+    tags = ["manual"],
+)

@@ -1022,6 +1022,10 @@ static inline uint32_t rx_stamped(uint32_t n, const uint8_t *v) {
 }
 
 static uint32_t link_recv(uint8_t *out, uint32_t cap) {
+#if defined(LM_VENDOR_L2)
+  // The C3: the vendor driver's 802.3 frames, shaped as plaintext data MPDUs (vendor_l2.h).
+  return rx_stamped(vl2::recv_as_mpdu(out, cap, OUR_MAC, g_bssid), nullptr);
+#endif
 #if defined(LM_MESH_SPIKE)
   if (!g_mesh) {
     // The M3a spike image's own path (mesh_spike_impl.h).

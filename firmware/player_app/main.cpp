@@ -144,7 +144,14 @@
 // into it (no separate scratch buffer, no copy) — the whole JIT static footprint
 // on the firmware is just this 2 KB.
 namespace {
+#if defined(LM_CHIP_ESP32C3)
+// The C3 runs the interpreter: its SRAM is reached at different addresses on the data and
+// instruction buses (0x3FC8_0000 vs 0x4038_0000) and IDF's PMP layout there is not the
+// C6's, so the region below would never execute. No region, no 2 KB of DRAM.
+constexpr uint32_t kJitRegionSize = 4;
+#else
 constexpr uint32_t kJitRegionSize = 2048;  // 512 RV32 words; any multiple of 4
+#endif
 alignas(4) uint8_t g_jit_region[kJitRegionSize];
 bool g_jit_armed = false;
 
@@ -171,9 +178,10 @@ extern "C" {
 // The Rust side plans + compiles the effect's hot blocks straight into this
 // region (as a `&mut [u32]`), then calls lm_jit_arm once + lm_jit_sync_icache.
 uint32_t *lm_jit_region_ptr(void) { return reinterpret_cast<uint32_t *>(g_jit_region); }
-#if defined(LM_LINK)
+#if defined(LM_LINK) || defined(LM_CHIP_ESP32C3)
 // The P4 runs the interpreter until the scalar digests match the host (p4-c6-split.md
-// §3.4); its PMP layout isn't the C6's, so the region is never armed there.
+// §3.4); its PMP layout isn't the C6's, so the region is never armed there. Nor on the
+// C3 (kJitRegionSize above).
 size_t lm_jit_region_words(void) { return 0; }
 #else
 size_t lm_jit_region_words(void) { return kJitRegionSize / 4; }
@@ -332,7 +340,7 @@ static void on_heap_alloc_failed(size_t size, uint32_t caps, const char *fn) {
 // the player reboots into the new size (lm_set_led_limits / reboot_required).
 static const uint32_t kMaxLeds = LM_MAX_LEDS;
 // Sized for when no count is persisted (fresh / never configured): the old cap.
-static const uint32_t kDefaultLedCapacity = 512;
+static const uint32_t kDefaultLedCapacity = kMaxLeds < 512 ? kMaxLeds : 512;
 // Heap the running board takes AFTER the boot-time LED buffers and before its
 // low-water mark: the radios, the BLE controller, the netstack, a TLS session
 // and an effect (HITL: heap at boot before the LED buffers, minus the buffers,
@@ -1532,7 +1540,7 @@ static void hardware_config_begin() {
   int g1 = prefs.getInt("hw_gpio1", LED_DATA_PIN_2);
   String o0 = prefs.getString("hw_ord0", "GRB");
   String o1 = prefs.getString("hw_ord1", "GRB");
-  int n0 = prefs.getInt("hw_len0", 0);
+  int n0 = prefs.getInt("hw_len0", LM_DEFAULT_LED_COUNT);
   int n1 = prefs.getInt("hw_len1", 0);
   // Seed the core so the first welcome echoes the real per-channel config.
   lm_hw_seed(0, g0, reinterpret_cast<const uint8_t *>(o0.c_str()), o0.length());
@@ -6019,7 +6027,7 @@ static uint32_t led_buffer_bytes(uint32_t leds_n, uint32_t dma_n) {
 static void led_store_begin() {
   Preferences boot;
   boot.begin("ledmapper", true);  // read-only peek at the persisted counts
-  int n0 = boot.getInt("hw_len0", 0), n1 = boot.getInt("hw_len1", 0);
+  int n0 = boot.getInt("hw_len0", LM_DEFAULT_LED_COUNT), n1 = boot.getInt("hw_len1", 0);
   // Network LED channels (P4 Ethernet): sized with the strips' LEDs, but not
   // bound by the WS2812 per-channel cap and not in the transmit buffer.
   uint32_t cnet = 0;

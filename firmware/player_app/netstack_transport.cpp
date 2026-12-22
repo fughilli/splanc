@@ -51,6 +51,7 @@
 #include "rate_ctl.h"       // adaptive data TX rate (Minstrel-like, legacy rates)
 #include "serial_log.h"     // Console(): the ordered, lossless log ring (identity lines)
 #include "devlog_keep.h"    // the device log's session-close records (docs/design/device-log.md)
+#include "vendor_l2.h"      // the ESP32-C3's link layer: the vendor driver's 802.3 seam (LM_VENDOR_L2)
 
 // Network time (sntp_ffi.rs in the player, D-561). Weak: the OTA loader and the P4's front
 // end (relay_main.cpp) link no SNTP client, and then none of this runs.
@@ -167,6 +168,11 @@ void pm_disconnected_stop();
 void pm_go_to_wake();
 int ieee80211_ioctl(void *req);
 }
+#if defined(LM_VENDOR_L2)
+constexpr bool kVendorL2 = true;
+#else
+constexpr bool kVendorL2 = false;
+#endif
 // NB: the on-device effects JIT trampoline (lm_jit_region_ptr/words/arm/sync_icache) is
 // provided by main.cpp — building this transport INTO the player gives us the REAL JIT
 // (no stub), so fx_bench_jit / jit_soak / led_capture_jit exercise it for real.
@@ -320,6 +326,7 @@ inline void dump_txstat(const char *tag) {
 // Own-address slot 0 (0x600a405c/60, valid 0x10000) enables hardware auto-ACK for
 // our MAC; g_bssid slot 0 (0x600a4000/04, valid 0x80000000) marks our BSS.
 void mac_own_bssid() {
+  if (kVendorL2) return;  // the vendor driver owns the MAC's address registers
   uint32_t lo = OUR_MAC[0] | (OUR_MAC[1] << 8) | (OUR_MAC[2] << 16) | ((uint32_t)OUR_MAC[3] << 24);
   wreg(0x600A405C, lo);
   wreg(0x600A4060, (uint32_t)(OUR_MAC[4] | (OUR_MAC[5] << 8)) | 0x10000);
@@ -942,6 +949,10 @@ static bool mgmt_send_acked(uint8_t *f, uint32_t n, int tries) {
 // Goodbye to the AP for OUR_MAC's association: disassoc (reason 8) + deauth (reason 3),
 // each until ACKed (up to 3 attempts). Returns how many of the two the AP ACKed.
 static int send_goodbye() {
+#if defined(LM_VENDOR_L2)
+  esp_wifi_disconnect();  // the driver sends its own deauth
+  return 2;
+#endif
   uint8_t f[32];
   int n = build_disassoc(f);
   int acked = mgmt_send_acked(f, (uint32_t)n, 3) ? 1 : 0;
@@ -971,6 +982,14 @@ static uint32_t tx_l2_(const uint8_t *hdr, const uint8_t *payload, int plen, con
   if (plen < 0 || plen > (int)(sizeof g_txf - kTxL2)) return 0;
   if (payload != g_txf + kTxL2) memmove(g_txf + kTxL2, payload, plen);
   payload = g_txf + kTxL2;
+#if defined(LM_VENDOR_L2)
+  {
+    // The driver encrypts and frames it: [a3 = DA][our MAC][ethertype][L3].
+    const uint32_t n = vl2::tx(hdr, payload, plen, OUR_MAC);
+    if (label) Console().printf("%s (vendor L2 %d B, ok=%d)\n", label, plen, n > 0);
+    return n;
+  }
+#endif
   if (g_hwkey) {
     // Bare protected QoS data MPDU: [26B QoS 802.11 hdr, FC 0x88 0x41 = QoS + ToDS +
     // Protected][LLC/SNAP + L3 CLEARTEXT]. No CCMP header — the vendor ppTxPkt path + MAC
@@ -2218,6 +2237,9 @@ static void pump_link_once() {
     for (uint32_t trim = 0; trim <= 4 && pl == 0; trim++)
       if (n > trim + 32) pl = ns_sta_decrypt(g_rxf, n - trim, g_rx_pt, sizeof(g_rx_pt));
     if (pl) { note_rx_sa(g_rxf); handle_l3(g_rx_pt, pl); }
+  } else if (kVendorL2 && n > 32 && (g_rxf[0] & 0x0c) == 0x08) {  // vendor L2: already plaintext
+    note_rx_sa(g_rxf);
+    handle_l3(g_rxf + 24, n - 24);
   }
   // ALWAYS try to stream the send window out — whether or not a frame arrived. During a
   // TLS write-stall (snd_buf full) the only way it drains is ACKs freeing space + the RTO's
@@ -2694,6 +2716,26 @@ void netstack_setup() {
 // loop task when the radio comes up at runtime).
 static void radio_bringup(bool at_boot) {
   if (g_radio_up) return;
+#if defined(LM_VENDOR_L2)
+  {
+    // The C3: the vendor driver keeps the link (vendor_l2.h). The station MAC is the
+    // factory one the driver uses; netstack_loop points the driver at the committed
+    // credentials and follows its connect / disconnect events.
+    const esp_err_t verr = vl2::start();
+    esp_read_mac(OUR_MAC, ESP_MAC_WIFI_STA);
+    memcpy(g_factory_mac, OUR_MAC, 6);
+    g_our_mac_ptr = OUR_MAC;
+    Console().printf("[netstack] vendor L2 (esp32c3): esp_wifi start=%d free=%u dma=%u\n", (int)verr,
+                     (unsigned)esp_get_free_heap_size(),
+                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA));
+    Console().printf("MAC %02x:%02x:%02x:%02x:%02x:%02x (factory)\n", OUR_MAC[0], OUR_MAC[1],
+                     OUR_MAC[2], OUR_MAC[3], OUR_MAC[4], OUR_MAC[5]);
+    g_radio_up = true;
+    tls_init();
+    if (!at_boot) Console().printf("[wifi] radio up (left offline mode)\n");
+    return;
+  }
+#endif
   // The BT controller is already up (the app's improv_ble_begin ran first); hijack the MAC
   // last so our heapless RX/g_bssid/force-awake setup wins the shared radio config.
   //
@@ -2775,22 +2817,6 @@ static void radio_bringup(bool at_boot) {
   esp_wifi_set_ps(WIFI_PS_NONE);
   esp_wifi_set_channel(g_chan, WIFI_SECOND_CHAN_NONE);
   delay(150);
-#if defined(LM_CHIP_ESP32C3)
-  // ESP32-C3 bring-up milestone: everything ABOVE is the chip-agnostic vendor WiFi
-  // controller init (esp_wifi_init/start/scan), which comes up fine on the
-  // C3. Everything BELOW is the heapless-MAC HIJACK — it pokes the ESP32-C6 WiFi MAC
-  // register map directly (firmware/netstack lmac.rs / regs.rs at 0x600A_xxxx) and
-  // drives reversed C6 libpp externs. The C3's WiFi MAC lives at a DIFFERENT base, so
-  // running the hijack here would write to the wrong (or unmapped) peripherals and
-  // fault at boot. That register port is the remaining, deliberately-out-of-scope c3
-  // netstack work (see the PR); until it lands, stop after the controller is up so the
-  // image boots cleanly on real c3 silicon. The BLE/Improv path and the render loop
-  // still run; only the WiFi DATA path is disabled on the C3.
-  Console().printf("[netstack] esp32c3: heapless MAC hijack not yet ported (C6 WiFi MAC "
-                "register map @0x600A_xxxx); WiFi data path disabled on c3, controller "
-                "up, skipping hijack+TLS.\n");
-  return;
-#endif
   wreg(WIFI_MAC_INTR_MAP, 0); // detach vendor ISR
   ns_mac_rx_install();
   uint32_t *req = static_cast<uint32_t *>(malloc(24));
@@ -3030,7 +3056,7 @@ static void on_provisioned() {
   }
   if (g_silent) {
     g_silent = false;
-    pm_go_to_wake();
+    if (!kVendorL2) pm_go_to_wake();  // (vendor L2: netstack_loop reconnects)
   }
   if (!g_radio_up) radio_bringup(false);
   if (g_policy.mode == lm_wifi_scan::kModeManual)
@@ -3057,13 +3083,14 @@ void netstack_set_wifi_policy(const NetstackWifiPolicy *p) {
     g_link_reset_pending = true;
     bgscan_cancel();
     g_silent = true;
-    pm_go_to_sleep();
+    if (kVendorL2) vl2::set_wanted(false);
+    else pm_go_to_sleep();
     // Console() ring (the policy gate keys on this line too; see netstack_setup).
     Console().printf("[wifi] offline mode: Wi-Fi silent now (no scans, no TX), radio off from the "
                      "next boot; credentials kept\n");
   } else if (from_offline && g_radio_up && g_silent) {
     g_silent = false;
-    pm_go_to_wake();
+    if (!kVendorL2) pm_go_to_wake();  // (vendor L2: netstack_loop reconnects)
     Console().printf("[wifi] leaving offline mode: rejoining\n");
   } else if (from_offline && !g_radio_up) {
     // Booted offline (radio never started): bring it up in place now.
@@ -3641,7 +3668,9 @@ void netstack_loop() {
   // Start the high-frequency coex tick once (defined above; the vendor PM lever it calls is only
   // declared after netstack_setup, so arm it here on the first loop rather than in setup).
   static esp_timer_handle_t coex_timer = nullptr;
-  if (!coex_timer && g_radio_up) {
+  // (Not on the vendor link: the driver's own coex arbitrates, and the tick's levers are the
+  // C6 MAC's.)
+  if (!kVendorL2 && !coex_timer && g_radio_up) {
     esp_timer_create_args_t a = {};
     a.callback = &coex_timer_cb;
     a.dispatch_method = ESP_TIMER_TASK;
@@ -3656,6 +3685,58 @@ void netstack_loop() {
   // (offline configuration). Must follow improv_ble_poll, which pumps the HCI
   // packets that feed the RX reassembler.
   player_ble_poll();
+#if defined(LM_VENDOR_L2)
+  // The vendor link (vendor_l2.h): point the driver at the committed credentials, keep it
+  // connecting while a link is wanted, and map its association onto the join state: up =
+  // DONE (DHCP and the rest run as after the C6's 4-way), down = back to AUTH with the lease
+  // and sessions dropped, as on a deauth.
+  {
+    static char cfg_ssid[33] = "", cfg_pass[65] = "";
+    static bool configured = false;
+    const bool want = g_radio_up && !g_silent && g_creds_ready && autonomous((uint32_t)millis());
+    if (want && (!configured || strcmp(cfg_ssid, g_ssid) != 0 || strcmp(cfg_pass, g_pass) != 0)) {
+      strncpy(cfg_ssid, g_ssid, sizeof cfg_ssid - 1);
+      strncpy(cfg_pass, g_pass, sizeof cfg_pass - 1);
+      configured = true;
+      vl2::configure(g_ssid, g_pass);
+      g_ap_latched = true;  // (leave_ap's guard: there is a network to leave)
+      Console().printf("[t=%lu] [wifi] vendor L2: joining \"%s\"\n", (unsigned long)millis(), g_ssid);
+    } else if (configured && want != vl2::g_want_link) {
+      vl2::set_wanted(want);
+    }
+    if (g_radio_up) vl2::service((uint32_t)millis());
+    static uint32_t seen_disc = 0;
+    if (vl2::g_disconnect_gen != seen_disc) {
+      seen_disc = vl2::g_disconnect_gen;
+      static uint32_t dl = 0;
+      if (st == DONE || dl++ < 20)
+        Console().printf("[t=%lu] [wifi] vendor L2: disconnected (reason=%u)%s\n", (unsigned long)millis(),
+                         (unsigned)vl2::g_disc_reason, st == DONE ? " — link down" : "");
+    }
+    if (st == DONE && !vl2::g_connected) {
+      st = AUTH;
+      inited = false;
+      t = 0;
+      g_leased = false;
+      g_hwkey = false;
+      g_tcp_started = false;
+      if (TLS_SERVER) sessions_clear_all(lm_devlog::kCloseLinkLost, (int32_t)vl2::g_disc_reason);
+    } else if (st != DONE && vl2::g_connected && configured && strcmp(cfg_ssid, g_ssid) == 0) {
+      memcpy(g_bssid, vl2::g_ap_bssid, 6);
+      g_chan = vl2::g_ap_chan;
+      st = DONE;
+      t = 0;
+      g_hwkey = true;
+      g_scan_matched = true;
+      g_latch_known = true;
+      mark_seen();
+      g_authw.on_joined();
+      Console().printf("[t=%lu] *** vendor L2: associated bssid=%02x:%02x:%02x:%02x:%02x:%02x ch=%u — LINK UP ***\n",
+                       (unsigned long)millis(), g_bssid[0], g_bssid[1], g_bssid[2], g_bssid[3],
+                       g_bssid[4], g_bssid[5], (unsigned)g_chan);
+    }
+  }
+#endif
   // NB: WiFi/BT coex arbitration runs on its own high-frequency esp_timer (coex_timer_cb), not here
   // — the ~22ms loop period was too coarse to time the BLE-yield slices. See coex_timer_cb.
   // Advance the incremental PMK derivation a small chunk per loop (once creds arrive). 64 HMAC-
@@ -4103,7 +4184,7 @@ void netstack_loop() {
   // As soon as the SSID is committed, latch the AP's real BSSID + channel from the scan
   // cache (once) BEFORE the first auth — so auth/assoc go out on the right channel to the
   // right BSS on ANY rig, not just the baked rig-3 default.
-  if (g_creds_ready && !g_ap_latched && g_radio_up) {
+  if (!kVendorL2 && g_creds_ready && !g_ap_latched && g_radio_up) {
     bgscan_cancel();  // new credentials: a sweep for the old SSID is moot
     scan_latch_ap();
     g_ap_latched = true;
@@ -4128,7 +4209,7 @@ void netstack_loop() {
   // keeps rendering, BLE Improv + the wired PROV console stay up the whole time, and a
   // match re-latches the AP and restarts the join, so the board rejoins on its own as soon
   // as the AP is back (wifi_scan.h). Also in the OTA loader (same transport).
-  if (g_ap_latched) {
+  if (!kVendorL2 && g_ap_latched) {  // (the vendor link scans for itself)
     uint32_t now_ms = (uint32_t)millis();
     // (A lease only counts once past AUTH: re-authenticating means we hold no link.)
     // While an Improv fresh join's report is armed, its own retries (kImprovRescanGapMs
@@ -4274,7 +4355,7 @@ void netstack_loop() {
   const bool may_auth = g_creds_ready && auth_target && autonomous((uint32_t)millis()) &&
                         !g_reject_report_ms;
   g_coex_wifi_idle = st == AUTH && !g_hop.active() && !may_auth;
-  if (st == AUTH && may_auth && ns_pmk_ready() && !g_hop.active() && millis() - t > 200) {
+  if (!kVendorL2 && st == AUTH && may_auth && ns_pmk_ready() && !g_hop.active() && millis() - t > 200) {
     uint32_t now_ms = (uint32_t)millis();
     // The MAC ladder (join_guard.h): factory, then the device's alternate, then random. A
     // random MAC is new to every AP: nothing stale to say goodbye to or to fall back from.

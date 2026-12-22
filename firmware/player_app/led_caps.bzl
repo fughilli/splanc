@@ -30,9 +30,10 @@ LED_CHANNELS = 2
 MAX_LEDS_PER_CHANNEL = 1024
 MAX_LEDS = LED_CHANNELS * MAX_LEDS_PER_CHANNEL
 
-# The ESP32-C3 (build-only; 400 KB SRAM, RMT backend) keeps the old 512-LED
-# budget: the C6's 2048-LED caches overflow its DRAM by ~23 KB.
-C3_MAX_LEDS_PER_CHANNEL = 256
+# The ESP32-C3 (the LED badge, 400 KB SRAM shared with ~88 KB of IRAM, RMT backend):
+# 256 LEDs. Its image also carries the vendor Wi-Fi driver's heap (vendor_l2.h), and
+# every LED of capacity is ~42 B of static RAM; the badge has 100.
+C3_MAX_LEDS_PER_CHANNEL = 128
 C3_MAX_LEDS = LED_CHANNELS * C3_MAX_LEDS_PER_CHANNEL
 
 # The largest effect (.fxb) a player holds per deck: ffi.rs FX_MAX_BYTES (each of the
