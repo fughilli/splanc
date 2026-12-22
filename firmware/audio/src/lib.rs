@@ -69,6 +69,16 @@ impl Pipeline {
         }
     }
 
+    /// Re-target a fresh pipeline (one built by the `const` [`Pipeline::new`] in
+    /// place) to another capture rate and mic delay, before any samples.
+    pub fn configure(&mut self, capture_hz: u32, mic_delay_us: i64) {
+        let decimate = capture_hz == 2 * FS;
+        self.fe = Frontend::new(decimate);
+        self.clock = CaptureClock::new(capture_hz);
+        self.ratio = if decimate { 2 } else { 1 };
+        self.mic_delay_us = mic_delay_us;
+    }
+
     /// One DMA buffer of raw slots, read at local µs `t_read_us` (None: unknown);
     /// `on_hop` gets each hop it completes.
     pub fn feed(&mut self, slots: &[i32], t_read_us: Option<i64>, mut on_hop: impl FnMut(&Hop)) {
