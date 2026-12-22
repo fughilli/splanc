@@ -133,7 +133,7 @@ def run(args: argparse.Namespace) -> int:
             # Rig trouble (reservation, or the /status GET failing / returning junk),
             # not a verdict on the advertised identities.
             print(f"\nrig trouble: {type(e).__name__}: {e}", file=sys.stderr)
-            report.add("reserve", [], "error", f"{type(e).__name__}: {e}")
+            report.add("reserve", None, "error", f"{type(e).__name__}: {e}")
             return 1
         rig = _host_of(res.server)
         names = sorted(str(u.get("name", "?")) for u in units)
@@ -141,16 +141,16 @@ def run(args: argparse.Namespace) -> int:
         status, msg = core.verdict(units)
         if status == "PASS":
             print(f"{rig}: {msg}", flush=True)
-            report.add(_CASE, [], "passed", "")
+            report.add(_CASE, None, "passed", "")
         else:
             ok = False
             print(f"FAIL: {rig}: {msg}", flush=True)
-            report.add(_CASE, [], "failed", f"{rig}: {msg}")
+            report.add(_CASE, None, "failed", f"{rig}: {msg}")
         try:
             ok = _judge_board(res, units, catalog, rig, report) and ok
         except ReserveError as e:  # the rig / reservation went away: rig trouble
             print(f"\nrig trouble: {type(e).__name__}: {e}", file=sys.stderr)
-            report.add("rig", [], "error", f"{type(e).__name__}: {e}")
+            report.add("rig", None, "error", f"{type(e).__name__}: {e}")
             ok = False
         except Exception as e:  # noqa: BLE001 - e.g. read_mac hung: can't tell from the DUT
             ok = False

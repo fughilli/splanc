@@ -14,6 +14,8 @@ must reach no other board. The hardware run of the same checks is
 //pi/hitl/harness:rig_isolation's PR-30 cases at level hitl.
 """
 
+import re
+
 import pytest
 import rig_isolation_core as core
 from rig_isolation_core import board_identities, check_distinct_board_identities
@@ -255,13 +257,13 @@ def _byid(mac):
 @_PR30
 def test_a_container_that_reaches_only_its_own_board_passes():
     out = (
-        "== ttys\n/dev/ttyACM0\n"
+        "== ttys\n/dev/ttyACM0 166:3\n/dev/ttyACM3 166:3\n"
         f"== by-id\n{_byid(MAC_A)}\n"
         "== usb\n/dev/bus/usb/001/004 303a 1001\n/dev/bus/usb/001/001 1d6b 0002\n"
         "== end\n"
     )
     ttys, by_id, usb = core.parse_reach(out)
-    assert ttys == ["/dev/ttyACM0"] and by_id == [_byid(MAC_A)]
+    assert ttys == ["/dev/ttyACM0 166:3", "/dev/ttyACM3 166:3"] and by_id == [_byid(MAC_A)]
     assert usb == [("/dev/bus/usb/001/004", 0x303A, 0x1001), ("/dev/bus/usb/001/001", 0x1D6B, 2)]
     assert (
         core.check_container_reach(core.norm_mac(MAC_A), "c6-000aa1", UNITS, ttys, by_id, usb) == []
@@ -270,12 +272,13 @@ def test_a_container_that_reaches_only_its_own_board_passes():
 
 @_PR30
 def test_a_container_that_reaches_another_reservations_board_fails():
-    ttys = ["/dev/ttyACM0", "/dev/ttyACM1"]
+    ttys = ["/dev/ttyACM0 166:0", "/dev/ttyACM1 166:1"]
     by_id = [_byid(MAC_A), _byid(MAC_B)]
     usb = [("/dev/bus/usb/001/004", 0x303A, 0x1001), ("/dev/bus/usb/001/005", 0x303A, 0x1001)]
     bad = core.check_container_reach(core.norm_mac(MAC_A), "c6-000aa1", UNITS, ttys, by_id, usb)
     assert bad == [
-        "the container sees 2 serial ttys ['/dev/ttyACM0', '/dev/ttyACM1'], not one",
+        "the container sees 2 serial tty devices (166:0: ['/dev/ttyACM0']; "
+        "166:1: ['/dev/ttyACM1']), not one",
         f"the container sees another board's serial link {_byid(MAC_B)} (unit c6-000bb2)",
         "the container can open 2 Espressif USB devices "
         "['/dev/bus/usb/001/004', '/dev/bus/usb/001/005']",
@@ -285,7 +288,38 @@ def test_a_container_that_reaches_another_reservations_board_fails():
 @_PR30
 def test_a_container_with_no_serial_tty_fails():
     bad = core.check_container_reach(core.norm_mac(MAC_A), "c6-000aa1", UNITS, [], [], [])
-    assert bad == ["the container sees 0 serial ttys [], not one"]
+    assert bad == ["the container sees 0 serial tty devices (none), not one"]
+
+
+@_PR30
+def test_the_catalog_name_linked_to_the_host_kernel_tty_is_one_device():
+    # Train 1222-277 (three rigs, every attempt): the runner maps the board's tty in
+    # under its host kernel name and links /dev/ttyACM0 to it. Two names, one
+    # device: not a second board. Counting names failed a correctly isolated rig.
+    ttys = ["/dev/ttyACM0 166:3", "/dev/ttyACM3 166:3"]
+    assert core.check_container_reach(core.norm_mac(MAC_A), "c6-000aa1", UNITS, ttys, [], []) == []
+    # Two names AND a second device still fails, naming both.
+    bad = core.check_container_reach(
+        core.norm_mac(MAC_A), "c6-000aa1", UNITS, ttys + ["/dev/ttyACM8 166:8"], [], []
+    )
+    assert bad == [
+        "the container sees 2 serial tty devices (166:3: ['/dev/ttyACM0', '/dev/ttyACM3']; "
+        "166:8: ['/dev/ttyACM8']), not one"
+    ]
+
+
+def test_the_tty_scan_reports_each_nodes_device(tmp_path, monkeypatch):
+    # TTY_SCAN_PY follows symlinks to the device it opens; on a host without ttys
+    # it prints nothing. (Exercised on whatever /dev the test host has.)
+    import contextlib
+    import io
+
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        exec(core.TTY_SCAN_PY, {})
+    for line in buf.getvalue().splitlines():
+        path, dev = line.split(" ")
+        assert path.startswith("/dev/tty") and re.match(r"^\d+:\d+$", dev), line
 
 
 def test_the_container_commands_touch_only_the_reserved_port():

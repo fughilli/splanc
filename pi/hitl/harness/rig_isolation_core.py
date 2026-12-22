@@ -254,11 +254,22 @@ def check_container_reach(
     usb: list[tuple[str, int, int]],
 ) -> list[str]:
     """Problems with what the reservation container can reach ([] = only its own
-    board). `ttys`: its /dev/ttyACM*|ttyUSB* nodes; `by_id`: its /dev/serial/by-id
+    board). `ttys`: its /dev/ttyACM*|ttyUSB* nodes as "<path> <major:minor>" (a bare
+    path counts as its own device); `by_id`: its /dev/serial/by-id
     names; `usb`: the (path, vid, pid) of each device in its /dev/bus/usb."""
     bad = []
-    if len(ttys) != 1:
-        bad.append(f"the container sees {len(ttys)} serial ttys {sorted(ttys)}, not one")
+    # The runner maps the board's tty in under its host kernel name (/dev/ttyACM3)
+    # and links the catalog name /dev/ttyACM0 to it: two names, one device. Count
+    # devices (major:minor, else the path), not names.
+    devs: dict[str, list[str]] = {}
+    for entry in ttys:
+        path, _, dev = entry.partition(" ")
+        devs.setdefault(dev.strip() or path, []).append(path)
+    if len(devs) != 1:
+        names = "; ".join(f"{d}: {sorted(ps)}" for d, ps in sorted(devs.items()))
+        bad.append(
+            f"the container sees {len(devs)} serial tty devices ({names or 'none'}), not one"
+        )
     others = {}
     for u in units:
         name = str(u.get("name", ""))
@@ -295,10 +306,23 @@ for p in sorted(glob.glob('/dev/bus/usb/*/*')):
 """
 
 
+# Every serial tty node in the container with the device it opens (st_rdev of the
+# node, symlinks followed), so two names for one device count once.
+TTY_SCAN_PY = r"""
+import glob, os
+for p in sorted(glob.glob('/dev/ttyACM*') + glob.glob('/dev/ttyUSB*')):
+    try:
+        st = os.stat(p)
+        print(p, '%d:%d' % (os.major(st.st_rdev), os.minor(st.st_rdev)))
+    except OSError:
+        pass
+"""
+
+
 def reach_cmd() -> str:
     """One shell round trip listing what the container can reach, in sections."""
     return (
-        'echo \'== ttys\'; for t in /dev/ttyACM* /dev/ttyUSB*; do [ -e "$t" ] && echo "$t"; done; '
+        "echo '== ttys'; python3 -c " + _sh_quote(TTY_SCAN_PY) + "; "
         "echo '== by-id'; ls -1 /dev/serial/by-id 2>/dev/null; "
         "echo '== usb'; python3 -c " + _sh_quote(USB_SCAN_PY) + " 2>/dev/null; "
         "echo '== end'"
