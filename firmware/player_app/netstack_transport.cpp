@@ -4048,6 +4048,9 @@ void netstack_loop() {
 #endif
         } else if (plen >= 8 && strncasecmp(pbuf, "INCIDENT", 8) == 0 && lm_incident_console) {
           lm_incident_console(pbuf + 8);  // the incident ring (incident.h): LIST | TEST | PANIC
+        } else if (plen >= 4 && strncasecmp(pbuf, "MINI", 4) == 0) {
+          // The splanc.mini board driver (mini_board.cpp): MINI STATUS / RAIL / PORT / PD ...
+          netstack_console_hook(pbuf, plen);
         } else if (plen >= 5 && strncasecmp(pbuf, "kiosk", 5) == 0) {
           // Kiosk mode (kiosk_ffi.rs): "kiosk off" (the recovery path) / "kiosk status".
           netstack_console_hook(pbuf, plen);

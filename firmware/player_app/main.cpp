@@ -100,6 +100,7 @@
 #include "firmware/player_app/fs_write_queue.h"  // littlefs writes off loopTask (C13)
 #if defined(LM_SENSORS)
 #include "firmware/player_app/sensor_bus.h"  // sensor core: I2C IMU probe + task
+#include "firmware/player_app/mini_board.h"  // splanc.mini power path (LM_BOARD_SPLANC_MINI)
 #endif
 #include "firmware/player_app/unmapped_layout.h"  // a strip with no map yet: a straight line
 #if defined(LM_PDM)
@@ -3823,11 +3824,15 @@ static uint32_t render_once() {
   uint16_t power_q8 = 256;
   const bool power_render = (lm_power_frame(millis(), &power_q8) & 1) != 0;
   if (power_render) g_power_dark = false;
+  // The board's current limiter (splanc.mini: the input's power budget; 256 elsewhere).
+  const uint16_t board_q8 = mini_board::limit_q8();
+  if (board_q8 < 256) power_q8 = (uint16_t)(((uint32_t)power_q8 * board_q8) >> 8);
   g_frame_scale = power_q8 >= 256 ? g_brightness
                                   : (uint8_t)(((uint32_t)g_brightness * power_q8) >> 8);
 #if defined(LM_PDM)
   g_scale_q16 = (uint32_t)(((uint64_t)(g_brightness == 255 ? 65536u : g_brightness * 257u) *
                             lm_power_level_q16()) >> 16);
+  if (board_q8 < 256) g_scale_q16 = (uint32_t)(((uint64_t)g_scale_q16 * board_q8) >> 8);
   // Still and only dithered (pdm.h): dim enough, a 16-bit frame to hold, an effect too
   // heavy for the dither rate, and no shared time base (slowing a synced show would
   // break its sync with the other fixtures).
@@ -6294,6 +6299,7 @@ void IRAM_ATTR cw::tick_hook() {
 #endif
 
 void netstack_console_hook(const char *line, size_t len) {
+  if (mini_board::console(line, len)) return;  // "MINI ..." (splanc.mini builds)
   // "kiosk off" / "kiosk status" (kiosk_ffi.rs): the USB recovery path.
   if (len >= 5 && strncasecmp(line, "kiosk", 5) == 0) {
     char kr[160];
@@ -6756,6 +6762,9 @@ void setup() {
     if (prefs.isKey("sens_cal")) cal_len = prefs.getBytes("sens_cal", cal, sizeof cal);
     // The hardware RTC's config and last write-back (rtc_ffi.rs), probed in sensor_begin.
     lm_rtc_configure(prefs.getUShort("rtc_cfg", 0), prefs.getLong64("rtc_wb", 0));
+    // splanc.mini: PD contract, LED rail, eFuse ports, monitors, and the Qwiic port's power,
+    // which must be up before sensor_begin probes the sensor bus there (no-op elsewhere).
+    mini_board::begin();
     sensor_begin(prefs.getInt("sens_en", LM_SENSOR_ENABLED) != 0,
                  prefs.getInt("sens_sda", LM_SENSOR_SDA), prefs.getInt("sens_scl", LM_SENSOR_SCL),
                  prefs.getInt("sens_int", LM_SENSOR_INT), g_hw_gpio0, g_hw_gpio1,
@@ -7368,6 +7377,7 @@ void loop() {
 #endif
 #if defined(LM_SENSORS)
     sensor_log_status();
+    mini_board::log_status();
 #endif
     for (int i = 0; i < g_n_modules; i++) {
       if (g_modules[i]->status) g_modules[i]->status();
