@@ -7,7 +7,8 @@ The harness keeps the reference: its own UTC (an NTP-disciplined host). The run 
 at an explicit UTC instant, so every boundary has a known instant. The DUT logs each one as
 `[loop] boundary id= idx= late_ms= unix_ms=` (the wall time of the frame the crossfade
 started on, on its own clock, which the harness set from its UTC) and the glide's end as
-`[loop] xf_done id= idx= ms=`.
+`[loop] xf_done id= idx= ms= lag_ms=` (ms: from the boundary's frame to the frame the glide
+ended on; lag_ms: how long the loop task took to notice, which is not the glide's).
 """
 
 from __future__ import annotations
@@ -21,8 +22,10 @@ from clock_app_core import frames  # noqa: F401  (re-exported for the harness)
 # autoscaler's floor is 25 fps = 40 ms), plus the clock's own error against the harness.
 FRAME_MS = 40.0
 CLOCK_SLACK_MS = 10.0
-# A glide's end is seen by the loop task (a pass is a few ms; a busy pass up to ~100 ms).
-XF_SLACK_MS = 150.0
+# A glide ends on the first frame at / after its length (up to a frame at the 25 fps floor),
+# plus a margin. It is the render frame's time, not when the loop task noticed: a busy pass
+# (the harness's TLS reconnect after the reset, ~180 ms) once read as a 1150+ ms glide.
+XF_SLACK_MS = FRAME_MS + 20.0
 
 _BOUNDARY = re.compile(r"\[loop\] boundary id=(\d+) idx=(\d+) late_ms=(-?\d+) unix_ms=(-?\d+)")
 _XF_DONE = re.compile(r"\[loop\] xf_done id=(\d+) idx=(\d+) ms=(-?\d+)")

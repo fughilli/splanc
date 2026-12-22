@@ -570,7 +570,14 @@ pub unsafe extern "C" fn lm_loop_tick(now_ms: i64, wss_open: bool, ble_connected
     if let Some((id, e, at)) = *addr_of!(XF) {
         if !sched_ffi::xf_ramping() {
             XF = None;
-            note(N_XF_DONE, i64::from(id) | i64::from(e) << 8, now_ms - at, 0);
+            // The glide's length is to the frame it ended on (render's), not to this pass:
+            // `lag` is how long the loop task took to notice (a busy pass).
+            let seen = now_ms - at;
+            let ms = sched_ffi::xf_ended_ms()
+                .map(|end| i64::from(end.wrapping_sub(at as u32) as i32))
+                .filter(|ms| (0..=seen).contains(ms))
+                .unwrap_or(seen);
+            note(N_XF_DONE, i64::from(id) | i64::from(e) << 8, ms, seen - ms);
         }
     }
     if (*addr_of!(PENDING)).is_some() || (*addr_of!(STAGE)).is_some() {
@@ -1117,7 +1124,7 @@ pub unsafe extern "C" fn lm_loop_status_line(out: *mut u8, cap: usize) -> usize 
         N_PAUSE => write!(l, "[loop] pause id={id} why={a}"),
         N_RESUME => write!(l, "[loop] resume id={id}"),
         N_STOP => write!(l, "[loop] stop"),
-        N_XF_DONE => write!(l, "[loop] xf_done id={} idx={} ms={b}", a & 0xff, a >> 8),
+        N_XF_DONE => write!(l, "[loop] xf_done id={} idx={} ms={b} lag_ms={c}", a & 0xff, a >> 8),
         N_ANCHOR => write!(l, "[loop] anchor id={id} anchor_ms={a}"),
         _ => write!(l, "[loop] boundary id={} idx={} late_ms={b} unix_ms={c}", a & 0xff, a >> 8),
     };
