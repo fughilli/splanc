@@ -3,7 +3,7 @@
   <head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
-<link rel="index" title="Index" href="../genindex.html"><link rel="search" title="Search" href="../search.html"><link rel="next" title="How these docs are built" href="../about-these-docs.html"><link rel="prev" title="Decision log" href="decisions.html">
+<link rel="index" title="Index" href="../genindex.html"><link rel="search" title="Search" href="../search.html"><link rel="next" title="Infrastructure risk analysis (UN-10)" href="infra-risk-analysis.html"><link rel="prev" title="Decision log" href="decisions.html">
         <link rel="prefetch" href="../static/splanc-icon.svg" as="image">
 
     <link rel="shortcut icon" href="../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
@@ -282,6 +282,7 @@
 </li>
 <li class="toctree-l1"><a class="reference internal" href="decisions.html">Decision log</a></li>
 <li class="toctree-l1 current current-page"><a class="current reference internal" href="#">Requirements-driven development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="infra-risk-analysis.html">Infrastructure risk analysis</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">Meta</span></p>
 <ul>
@@ -399,6 +400,28 @@ product requirement (PR-26..37) that tests verify like any other PR. The
 dangling reference, orphaned requirement, unsatisfied need or uncontrolled
 risk. It is also the evidence for PR-23 and PR-25 (the model and its coverage
 gate), which cite it in <code class="docutils literal notranslate"><span class="pre">verified_by</span></code>.</p>
+</section>
+<section id="design-principles">
+<h2>Design principles<a class="headerlink" href="#design-principles" title="Link to this heading">¶</a></h2>
+<p>Principles are cross-cutting: no single requirement owns them. Requirements
+and reviews cite them, and each has measurable proxies tracked over time.</p>
+<ul>
+<li><p><strong>Structural concision.</strong> Prefer one mechanism per job, one role per host,
+and the fewest distinct moving parts. A new mechanism for a job that
+already has one has to replace the old one, not sit beside it. Proxies:</p>
+<ul class="simple">
+<li><p><strong>workload classes per host = 1</strong> for every host (agents, validation and
+an operator’s personal stack never share a machine; PR-46);</p></li>
+<li><p><strong>distinct mechanisms per function</strong> (for example, ways to land a PR,
+deploy a rig or reclaim disk), counted per function. The count should only
+go down.</p></li>
+</ul>
+<p>The current baseline is in
+<a class="reference internal" href="infra-risk-analysis.html#structural-concision-baseline"><span class="std std-ref">infra-risk-analysis.md</span></a>.</p>
+</li>
+</ul>
+<p>The infrastructure needs behind these (UN-10, RISK-13..16) are scored and
+ranked in <a class="reference internal" href="infra-risk-analysis.html"><span class="std std-doc">infra-risk-analysis.md</span></a>.</p>
 </section>
 <section id="annotating-code-and-tests">
 <h2>Annotating code and tests<a class="headerlink" href="#annotating-code-and-tests" title="Link to this heading">¶</a></h2>
@@ -548,12 +571,12 @@ verify that PR.</p></li>
       <footer>
         
         <div class="related-pages">
-          <a class="next-page" href="../about-these-docs.html">
+          <a class="next-page" href="infra-risk-analysis.html">
               <div class="page-info">
                 <div class="context">
                   <span>Next</span>
                 </div>
-                <div class="title">How these docs are built</div>
+                <div class="title">Infrastructure risk analysis (UN-10)</div>
               </div>
               <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
             </a>
@@ -600,6 +623,7 @@ verify that PR.</p></li>
             <ul>
 <li><a class="reference internal" href="#">Requirements-driven development</a><ul>
 <li><a class="reference internal" href="#the-model">The model</a></li>
+<li><a class="reference internal" href="#design-principles">Design principles</a></li>
 <li><a class="reference internal" href="#annotating-code-and-tests">Annotating code and tests</a></li>
 <li><a class="reference internal" href="#verification-rigor-staleness-cost-pyramid-work-queue">Verification rigor, staleness, cost pyramid, work queue</a></li>
 <li><a class="reference internal" href="#the-report">The report</a></li>
