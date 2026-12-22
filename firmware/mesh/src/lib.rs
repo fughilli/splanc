@@ -52,6 +52,7 @@ pub mod guest;
 #[cfg(any(test, feature = "host"))]
 pub mod host_keys;
 pub mod interp;
+pub mod invite;
 pub mod ip_leg;
 pub mod link;
 pub mod live;

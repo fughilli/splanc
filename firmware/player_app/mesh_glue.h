@@ -28,6 +28,8 @@
 //   MESH POLICY bcast|ucast       data to everyone: one broadcast, or ACKed unicasts (desk #70)
 //   MESH IP on|off                the IP leg: host members (UDP 47811) through this fixture (on)
 //   MESH RATE b|u <code>  MESH TRIES <n>  MESH PWR <byte>   TX rate codes (p2p::RATE_*), retries, power
+//   MESH CONFIRM                  the physical confirmation of an invite (design §6.4): opens the
+//                                 pairing window for 10 min and accepts an invite held for it
 //   MESH TXP auto|fixed | min <code> | start <code>
 //                                 adaptive per-link TX power (D-906; on by default): on/off (off:
 //                                 every frame at MESH PWR), its floor, the level new links start at
@@ -134,6 +136,7 @@ uint32_t ns_mesh_dev_forge(void *m, uint32_t kind, const uint8_t *data, uint32_t
 // Discovery (docs/design/mesh-discovery-invite.md §5; mesh_disc.rs, improv_ble_netstack.cpp).
 uint32_t ns_mesh_discovery(void *m, int64_t now_us, uint8_t *beacon) __attribute__((weak));
 void ns_mesh_ble_beacon(void *m, const uint8_t *rec, int64_t now_us) __attribute__((weak));
+uint32_t ns_mesh_confirm(void *m, int64_t now_us) __attribute__((weak));
 void lm_ble_mesh_beacon(const uint8_t *b) __attribute__((weak));
 void lm_ble_mesh_scan(uint32_t permille) __attribute__((weak));
 uint32_t lm_ble_mesh_take_beacon(uint8_t *out) __attribute__((weak));
@@ -878,6 +881,9 @@ bool console(const char *line) {
     const char *v = a + 5;
     bool ok = ns_mesh_set(g_mesh, 20, !strcmp(v, "auto") ? 1000 : strtoul(v, nullptr, 0));
     Console().printf("[mesh] %s scan\n", ok ? "ok" : "fail");
+  } else if (!strcmp(a, "CONFIRM")) {
+    const uint32_t r = ns_mesh_confirm ? ns_mesh_confirm(g_mesh, esp_timer_get_time()) : 0;
+    Console().printf("[mesh] ok confirm held=%lu\n", (unsigned long)r);
   } else if (!strncmp(a, "TXP ", 4)) {
     const char *v = a + 4;
     uint32_t ok = 0;

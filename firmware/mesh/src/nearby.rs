@@ -68,6 +68,8 @@ pub struct NearbyDevices<const N: usize> {
     e: [Option<Device>; N],
     /// A device not seen before was added since [`NearbyDevices::take_new`].
     new: bool,
+    /// Anything was heard or learned since [`NearbyDevices::changed`].
+    dirty: bool,
     pub evicted: u32,
 }
 
@@ -79,10 +81,11 @@ impl<const N: usize> Default for NearbyDevices<N> {
 
 impl<const N: usize> NearbyDevices<N> {
     pub const fn new() -> Self {
-        NearbyDevices { e: [None; N], new: false, evicted: 0 }
+        NearbyDevices { e: [None; N], new: false, dirty: false, evicted: 0 }
     }
 
     fn slot(&mut self, now_us: i64, node: NodeId, rssi: i8) -> Option<usize> {
+        self.dirty = true;
         if let Some(i) = self.e.iter().position(|d| d.is_some_and(|d| d.node == node)) {
             return Some(i);
         }
@@ -143,6 +146,7 @@ impl<const N: usize> NearbyDevices<N> {
     /// Fill in what a link learned about `node` (its key hash and nonce, over BLE).
     pub fn learn(&mut self, node: NodeId, key_hash: KeyHash, nonce: u32, firmware: u32) {
         if let Some(d) = self.e.iter_mut().flatten().find(|d| d.node == node) {
+            self.dirty = true;
             d.key_hash = Some(key_hash);
             d.nonce = nonce;
             d.firmware = firmware;
@@ -164,6 +168,11 @@ impl<const N: usize> NearbyDevices<N> {
     /// Live entries.
     pub fn iter(&self, now_us: i64) -> impl Iterator<Item = &Device> {
         self.e.iter().flatten().filter(move |d| now_us - d.last_us < NEARBY_STALE_US)
+    }
+
+    /// Whether anything was heard or learned since the last call (the gateway's merge).
+    pub fn changed(&mut self) -> bool {
+        core::mem::take(&mut self.dirty)
     }
 
     /// Whether a device not seen before was added since the last call.
