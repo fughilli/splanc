@@ -67,3 +67,10 @@ concrete!(
     SoloNode,
     1
 );
+concrete!(
+    /// A node with no microphone (a mesh player without one): no onset pool and no
+    /// tracker, so none of their code in the image. It hears its neighbours' beat models,
+    /// joins their consensus and renders the agreed beat.
+    FollowerNode,
+    0
+);
