@@ -1,0 +1,59 @@
+.ELEC: @STD::Import {
+    .project &= "electronics"
+    .org     &= "atopile"
+}
+
+.LOCAL: @STD::Import { .uri &= "parts/splanc_mini_parts.ato" }
+
+.MiniEolPads: @type {
+    /// MINI-EOL-V1 end-of-line test interface: 20 bare round SMD pads
+    /// (no BOM line) on a 4 x 5, 2.54 mm grid on the board underside.
+    /// Interface spec: docs/hardware/splanc-mini-eol-interface.md and
+    /// hardware/interfaces/mini-eol-v1.json in the upstream repo.
+    /// Sense pads drive >=100 kohm fixture inputs only, never loads; fixture
+    /// power enters via USB-C and test loads use the LED connectors.
+    /// The old tester must not be wired straight to these pads.
+
+    # Spec land (local part): 1.6 mm round SMD copper, 0.05 mm mask margin,
+    # no paste, no BOM line. Place on the underside, pad n at
+    # x = 41.19 + 2.54*((n-1) mod 4), y = 18.58 - 2.54*floor((n-1)/4).
+    # Check against the fixture's pogo targets before ordering.
+    .pad: [20]LOCAL::MiniEolPad
+
+
+    .gnd:          ELEC::Electrical  # pads 1-4
+    .sense_5v:     ELEC::Electrical  # pad 5, 5V0_SENSE
+    .sense_3v3:    ELEC::Electrical  # pad 6, 3V3_SENSE
+    .ch0_fault_n:  ELEC::Electrical  # pad 7, open drain
+    .ch1_fault_n:  ELEC::Electrical  # pad 8, open drain
+    .ch0_5v_sense: ELEC::Electrical  # pad 9, sense only; load via LED JST
+    .ch1_5v_sense: ELEC::Electrical  # pad 10
+    .ch0_data:     ELEC::Electrical  # pad 11, LED_CH0_DATA tap
+    .ch1_data:     ELEC::Electrical  # pad 12, LED_CH1_DATA tap
+    .i2c_sda:      ELEC::Electrical  # pad 13
+    .i2c_scl:      ELEC::Electrical  # pad 14
+    .btn_reset:    ELEC::Electrical  # pad 15, BTN_RESET_DRV
+    .btn_boot:     ELEC::Electrical  # pad 16, BTN_BOOT_DRV
+    .btn_user1:    ELEC::Electrical  # pad 17
+    .btn_user2:    ELEC::Electrical  # pad 18
+    .uart_txd:     ELEC::Electrical  # pad 19, UART0_TXD
+    .uart_rxd:     ELEC::Electrical  # pad 20, UART0_RXD
+
+    .pad[0].contact  ~ .pad[1].contact ~ .pad[2].contact ~ .pad[3].contact ~ .gnd
+    .pad[4].contact  ~ .sense_5v
+    .pad[5].contact  ~ .sense_3v3
+    .pad[6].contact  ~ .ch0_fault_n
+    .pad[7].contact  ~ .ch1_fault_n
+    .pad[8].contact  ~ .ch0_5v_sense
+    .pad[9].contact  ~ .ch1_5v_sense
+    .pad[10].contact ~ .ch0_data
+    .pad[11].contact ~ .ch1_data
+    .pad[12].contact ~ .i2c_sda
+    .pad[13].contact ~ .i2c_scl
+    .pad[14].contact ~ .btn_reset
+    .pad[15].contact ~ .btn_boot
+    .pad[16].contact ~ .btn_user1
+    .pad[17].contact ~ .btn_user2
+    .pad[18].contact ~ .uart_txd
+    .pad[19].contact ~ .uart_rxd
+}

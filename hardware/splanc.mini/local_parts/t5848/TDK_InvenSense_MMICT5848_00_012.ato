@@ -1,0 +1,138 @@
+.ELEC: @STD::Import { .org &= "atopile"; .project &= "electronics" }
+
+.PARTS := .ELEC::PARTS
+
+.TDK_InvenSense_MMICT5848_00_012: @type {
+    /// -40℃~+85℃ 0.98mm 1.62V~1.98V 137uA 27Hz~18kHz 68dB Omnidirectional SMD SMD-8P,3.5x2.5mm MEMS Microphones ROHS
+
+    # This trait marks this file as auto-generated
+    # If you want to manually change it, remove the trait
+    @trait(_): PARTS::is_auto_generated {
+        .system &= "ato_part"
+        .source &= "easyeda:C20344623"
+        .date &= "2026-09-11T05:05:39.616726165Z"
+        .checksum &= "f6ec5d0cb27603e10e3a4d2c3be25fc385975b074b42848b0612a1745e820d37"
+    }
+    ._footprint: ELEC::Footprint { @getTrait(., PARTS::is_footprint).file &= "part/TDK_InvenSense_MMICT5848_00_012.pcb.hl" }
+    ._model_0: ELEC::Model3D {
+        @getTrait(., PARTS::is_3d_model).step &= "part/TDK_InvenSense_MMICT5848_00_012.pcb.hl/assets/3d_models/lga-3.5x2.65-mic/lga-3.5x2.65-mic.3dmodel.step"
+        @getTrait(., PARTS::is_3d_model).glb &= "part/TDK_InvenSense_MMICT5848_00_012.pcb.hl/assets/3d_models/lga-3.5x2.65-mic/lga-3.5x2.65-mic.3dmodel.glb"
+    }
+    @trait(_, ._footprint): PARTS::has_3d_model {
+        .models :=: [@getTrait(_model_0, PARTS::is_3d_model)]
+    }
+    ._symbol: ELEC::Symbol { @getTrait(., PARTS::is_symbol).file &= "part/TDK_InvenSense_MMICT5848_00_012.sch.hl" }
+    ._datasheet: ELEC::Datasheet { @getTrait(., PARTS::is_datasheet).file &= "TDK_InvenSense_MMICT5848_00_012.datasheet.pdf" }
+
+    @trait(_): PARTS::is_atomic_part {
+        .manufacturer &= "TDK InvenSense"
+        .partnumber &= "MMICT5848-00-012"
+        .footprint_ref :=: @getTrait(_footprint, PARTS::is_footprint)
+        .symbol_ref :=: @getTrait(_symbol, PARTS::is_symbol)
+        .datasheet_ref :=: @getTrait(_datasheet, PARTS::is_datasheet)
+    }
+    @trait(_): PARTS::has_part_picked {
+        .catalog_provider &= "lcsc"
+        .catalog_part_number &= "C20344623"
+        .manufacturer &= "TDK InvenSense"
+        .partno &= "MMICT5848-00-012"
+    }
+    @trait(_): PARTS::has_designator_prefix {
+        .prefix &= "MIC"
+    }
+    @trait(_): PARTS::has_package {
+        .name &= "SMD-8P,3.5x2.5mm"
+    }
+    @trait(_): PARTS::has_tags {
+        .tags &= "Audio Products / Vibration Motors,MEMS Microphones"
+    }
+
+    .GND: ELEC::Interfaces::Electrical
+    .'3': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:3)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ GND
+    }
+    .LR: ELEC::Interfaces::Electrical
+    .'2': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:2)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ LR
+    }
+    .SCK: ELEC::Interfaces::Electrical
+    .'6': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:6)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ SCK
+    }
+    .SD: ELEC::Interfaces::Electrical
+    .'8': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:8)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ SD
+    }
+    .THSEL: ELEC::Interfaces::Electrical
+    .'5': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:5)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ THSEL
+    }
+    .VDD: ELEC::Interfaces::Electrical
+    .'7': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:7)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ VDD
+    }
+    .WAKE: ELEC::Interfaces::Electrical
+    .'4': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:4)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ WAKE
+    }
+    .WS: ELEC::Interfaces::Electrical
+    .'1': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:1)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ WS
+    }
+}

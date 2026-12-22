@@ -1,0 +1,104 @@
+.ELEC: @STD::Import {
+    .project &= "electronics"
+    .org     &= "atopile"
+}
+
+.PAS: @STD::Import { .uri &= "../parts/passives.ato" }
+
+.TLV62569: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C141836"
+}
+
+.TPS7A20: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C963429"
+}
+
+.Logic3V3: @type {
+    /// TLV62569 2 A buck, 5 V -> 3.3 V logic rail, plus the quiet 3V0A analog
+    /// island: 600 R ferrite bead, then a TPS7A2030 3.0 V LDO run off the buck.
+    /// Buck output is 3.20..3.44 V (FB 0.588..0.612 V, 1 % dividers) and the LDO
+    /// output at most 3.045 V, so the LDO keeps >= 150 mV of headroom against a
+    /// few mV of dropout at the island's ~10 mA peak load.
+    /// Vout = 0.6 V * (1 + 45.3k / 10k) = 3.32 V.
+    /// Routing envelope (v1): 2 A RMS / 3 A peak on SW, 2 A on 3V3 and 3V3A.
+
+    .input:  ELEC::V2::Power::Interface  # 5 V converter rail
+    .output: ELEC::V2::Power::Interface  # 3V3 logic
+    .analog: ELEC::V2::Power::Interface  # 3.0 V sensor island (net +3V3A)
+    .input.gnd  ~ .output.gnd
+    .output.gnd ~ .analog.gnd
+
+    .buck: TLV62569::Texas_Instruments_TLV62569DBVR
+    .buck.GND ~ .input.gnd
+    .buck.VIN ~ .input.vcc
+    .buck.EN  ~ .input.vcc
+    # The 3V3 supply for the board power simulation sits on the inductor's
+    # output pin (declared in the local part copy, parts/jlc_c845018). Capacity: TLV62569 IOUT 2 A max (datasheet section 6.3, p.4).
+    # Voltage is the p3v3 bus's, 3.3 V +/- 3 % (main.ato).
+    .buck_l: PAS::L1u
+    .buck_l.p1                 ~ .buck.SW
+    .buck_l.p2                 ~ .output.vcc
+    .buck_l.part.out.interface ~ .output
+    .buck_l.part.out.current.source &= 0A..2A
+    # TLV62569 section 6.3 (p.4): VOUT 0.6 V..VIN, VIN to 5.5 V; 6.1 (p.3): 6 V.
+    .buck_l.part.out.rated_voltage.operating    &= 0.6V..5.5V
+    .buck_l.part.out.rated_voltage.absolute_max &= -0.3V..6V
+    .fb_top:   PAS::R45k3
+    .fb_top.p1   ~ .output.vcc
+    .fb_top.p2   ~ .buck.FB
+    .fb_bot:   PAS::R10k
+    .fb_bot.p1   ~ .buck.FB
+    .fb_bot.p2   ~ .output.gnd
+    .buck_in:  PAS::C10u
+    .buck_in.p1  ~ .input.vcc
+    .buck_in.p2  ~ .input.gnd
+    .buck_out: PAS::C10u
+    .buck_out.p1 ~ .output.vcc
+    .buck_out.p2 ~ .output.gnd
+
+    # Analog island: ferrite takes the MHz switching edges, the LDO the rest.
+    .aferrite: PAS::FB600
+    .aferrite.p1 ~ .output.vcc
+    .aferrite.p2 ~ .aldo.IN
+    .aldo:     TPS7A20::Texas_Instruments_TPS7A2030PDBVR
+    .aldo.EN     ~ .aldo.IN
+    .aldo.GND    ~ .analog.gnd
+    .aldo.OUT    ~ .analog.vcc
+    .aldo_in:  PAS::C1u
+    .aldo_in.p1  ~ .aldo.IN
+    .aldo_in.p2  ~ .analog.gnd
+    .a_dec:    PAS::C1u
+    .a_dec.p1    ~ .analog.vcc
+    .a_dec.p2    ~ .analog.gnd
+
+    # ---- heat, for the board power simulation ----
+    # 3V3 sum of maximums: Qwiic port 988.7 mA (its switch's limit) + ESP32-C6
+    # 382 mA TX peak + sensors and logic ~20 mA = 1.39 A, 4.61 W at 3.32 V.
+    # TLV62569 SLVSDG1C p.11 Figure 9 (3.3 V out, VIN 5 V) reads ~94 % at
+    # 1.4 A: 4.61 W / 0.94 - 4.61 W = 0.29 W, less the inductor's 0.02 W.
+    @trait(.buck_heat, .buck): ELEC::V2::has_power_dissipation { .power &= 0.27W }
+    # p.4, 6.4 Thermal Information, DBV column; p.3, 6.1: TJ -40..150 C
+    # absolute maximum; p.4, 6.3: -40..125 C recommended.
+    @trait(.buck_theta, .buck):  ELEC::V2::has_thermal_resistance {
+        .theta_ja            &= 188.2KpW
+        .ja_board            &= ELEC::V2::has_thermal_resistance::JABoard.JESD51_7
+        .theta_ja_source     &= "SLVSDG1C p.4, 6.4 Thermal Information (DBV)"
+        .theta_jc_top        &= 137.5KpW
+        .theta_jc_top_source &= "SLVSDG1C p.4, 6.4 Thermal Information (DBV)"
+        .theta_jb            &= 41.2KpW
+        .theta_jb_source     &= "SLVSDG1C p.4, 6.4 Thermal Information (DBV)"
+        .psi_jb              &= 40.6KpW
+        .psi_jb_source       &= "SLVSDG1C p.4, 6.4 Thermal Information (DBV)"
+    }
+    @trait(.buck_rating, .buck): ELEC::V2::has_operating_temperature {
+        .junction             &= -40degC..150degC
+        .junction_recommended &= -40degC..125degC
+    }
+    # Vishay IHLP-2525CZ-01 p.1, 1.0 uH: DCR 9 mohm typ, 10 mohm max at 25 C.
+    @trait(.l_heat, .buck_l.part.inner): ELEC::V2::has_power_dissipation {
+        .current    &= 1.39A
+        .resistance &= 9mohm..10mohm
+    }
+}

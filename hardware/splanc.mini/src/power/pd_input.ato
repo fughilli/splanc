@@ -1,0 +1,202 @@
+.ELEC: @STD::Import {
+    .project &= "electronics"
+    .org     &= "atopile"
+}
+
+.PAS: @STD::Import { .uri &= "../parts/passives.ato" }
+
+.TPS25730: @STD::Import { .uri &= "parts/tps25730/Texas_Instruments_TPS25730DREFR.ato" }
+
+.TPD6S300: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C2876380"
+}
+
+.TVS2200: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C42400188"
+}
+
+.PdInput: @type {
+    /// Engineering subassembly: TPS25730D sink, 5-20 V / up to 5 A.
+    ///
+    /// TI SLVSGP9 tables 8-1, 8-3, 8-5, 8-6: ADC indices 0,7,1,7;
+    /// operating current 1.5 A, maximum 5 A, I2C address 0x20.
+    /// Firmware must read the actual contract before enabling LED loads.
+    /// CAP_MIS or SINK_EN alone does not establish the available power budget.
+    /// CC pins include internal dead-battery Rd: do not add external 5.1k Rd.
+    /// Routing envelope (v1 PnR annotations): 5 A RMS on the VBUS_IN and PPHV
+    /// pin groups each, no pin-count division; VBUS LDO pins 32/33 100 mA.
+
+    .raw_usb:             ELEC::V2::Power::Interface  # connector VBUS, 5-21 V
+    .negotiated:          ELEC::V2::Power::Interface  # PPHV switched sink output
+    .logic:               ELEC::V2::Power::Interface  # system 3V3 (VIN_3V3)
+    .cc1:                 ELEC::Electrical
+    .cc2:                 ELEC::Electrical
+    .sda:                 ELEC::Electrical
+    .scl:                 ELEC::Electrical
+    .sink_enabled_n:      ELEC::Electrical            # nSINK_EN, open drain
+    .capability_mismatch: ELEC::Electrical            # CAP_MIS, open drain
+
+    .raw_usb.gnd ~ .negotiated.gnd
+    .raw_usb.gnd ~ .logic.gnd
+
+    .ctrl: TPS25730::Texas_Instruments_TPS25730DREFR
+    .ctrl.GND_11      ~ .ctrl.GND_12 ~ .ctrl.GND_14 ~ .ctrl.GND_16 ~ .ctrl.GND_17 ~ .raw_usb.gnd
+    .ctrl.GND_31      ~ .ctrl.GND_34 ~ .ctrl.GND_35 ~ .ctrl.GND_39 ~ .raw_usb.gnd
+    .ctrl.RESERVED_26 ~ .ctrl.RESERVED_27 ~ .ctrl.RESERVED_36 ~ .raw_usb.gnd
+    .ctrl.VBUS_32     ~ .ctrl.VBUS_33 ~ .raw_usb.vcc
+    .ctrl.VBUS_IN_23  ~ .ctrl.VBUS_IN_24 ~ .ctrl.VBUS_IN_25 ~ .raw_usb.vcc
+    .ctrl.PPHV_20     ~ .ctrl.PPHV_21 ~ .ctrl.PPHV_22 ~ .negotiated.vcc
+    .ctrl.VIN_3V3     ~ .logic.vcc
+    # DRAIN pins/pad share an isolated copper island, never ground or VBUS.
+    .ctrl.DRAIN_15 ~ .ctrl.DRAIN_30 ~ .ctrl.DRAIN_40
+    # Unused open-drain indicators PLUG_EVENT/PLUG_FLIP/DBG_ACC are left open.
+
+    # CC protection is powered by the PD controller's VBUS-derived LDO so it
+    # starts with no system rail. Do not power it from system 3V3.
+    .cc_protection: TPD6S300::Texas_Instruments_TPD6S300ARUKR
+    .cc_protection.C_CC1 ~ .cc1
+    .cc_protection.C_CC2 ~ .cc2
+    .cc_protection.CC1   ~ .ctrl.CC1
+    .cc_protection.CC2   ~ .ctrl.CC2
+    .cc_protection.GND_8 ~ .cc_protection.GND_13 ~ .cc_protection.GND_18 ~ .raw_usb.gnd
+    .cc_protection.VPWR  ~ .ctrl.LDO_3V3
+    # Enable connector-side dead-battery Rd; it disconnects once VPWR is up.
+    .cc_protection.RPD_G1 ~ .cc1
+    .cc_protection.RPD_G2 ~ .cc2
+    .cc_protection.PAD    ~ .raw_usb.gnd
+    .cc_protection.N_C_16 ~ .cc_protection.N_C_17 ~ .raw_usb.gnd
+    # Unused SBU paths and USB ESD channels. USB data has its own local clamp.
+    .cc_protection.C_SUB1 ~ .raw_usb.gnd
+    .cc_protection.C_SUB2 ~ .raw_usb.gnd
+    .cc_protection.SUB1   ~ .raw_usb.gnd
+    .cc_protection.SBU2   ~ .raw_usb.gnd
+    .cc_protection.D1     ~ .raw_usb.gnd
+    .cc_protection.D2     ~ .raw_usb.gnd
+    .cc_protection.nFLT   ~ .ctrl.nFAULT_IN
+
+    .cc_fault_pullup: PAS::R100k
+    .cc_fault_pullup.p1 ~ .ctrl.LDO_3V3
+    .cc_fault_pullup.p2 ~ .ctrl.nFAULT_IN
+    .cc_supply_dec:   PAS::C1u
+    .cc_supply_dec.p1   ~ .ctrl.LDO_3V3
+    .cc_supply_dec.p2   ~ .raw_usb.gnd
+    .cc_bias_dec:     PAS::C100n_50V
+    .cc_bias_dec.p1     ~ .cc_protection.VBIAS
+    .cc_bias_dec.p2     ~ .raw_usb.gnd
+
+    # ElecSuper ESTVS2200DRVR (C42400188), a second-source of the TI TVS2200DRVR
+    # (C523793, 1 left at JLC) in the same DFN-6 2x2 pinout.
+    .vbus_tvs: TVS2200::ElecSuper_ESTVS2200DRVR
+    .vbus_tvs.VDD_IO_4 ~ .vbus_tvs.VDD_IO_5 ~ .vbus_tvs.VDD_IO_6 ~ .raw_usb.vcc
+    .vbus_tvs.GND_1    ~ .vbus_tvs.GND_2 ~ .vbus_tvs.GND_3 ~ .vbus_tvs.EP ~ .raw_usb.gnd
+
+    .ctrl.I2Ct_SDA ~ .sda
+    .ctrl.I2Ct_SCL ~ .scl
+    .ctrl.nSINK_EN ~ .sink_enabled_n
+    .ctrl.CAP_MIS  ~ .capability_mismatch
+
+    # ADC strap configuration (SLVSGP9 tables 8-1..8-6).
+    #   ADCIN1 = GND            -> decoded 0 -> Vmin 5 V   (table 8-4)
+    #   ADCIN2 = LDO_3V3        -> decoded 7 -> Vmax 20 V  (table 8-5)
+    #   ADCIN3 = 100k / 5.1k    -> DIV 0.049 -> decoded 1 (table 8-1, 0.023-0.072)
+    #   ADCIN4 = LDO_3V3        -> decoded 7
+    #   ADCIN3/4 = 1/7 -> 1.5 A operating / 5 A maximum (table 8-6)
+    #   ADCIN1/2 = 0/7 -> I2C 0x20, AlwaysEnableSink dead battery (table 8-3)
+    # 12 V strips: the LED rail is a buck-boost, so ANY 5-20 V contract can
+    # make 12 V; what matters is power. Straps only set a Vmin..Vmax window,
+    # with no "preferred voltage" field, so "prefer 12 V but still accept
+    # 15/20 V" is not strap-expressible. 5-20 V is kept: 20 V x 3 A = 60 W on a
+    # common 3 A cable versus 36 W at 12 V. Firmware reads the source PDOs
+    # over I2C (0x20) and may re-request 12 V. The legal strap-only
+    # alternative is ADCIN2 decoded 3 (Vmax 12 V; 0/3 is a listed pair at
+    # 0x20), which caps input power at 12 V x I.
+    .ctrl.ADCIN1       ~ .raw_usb.gnd
+    .ctrl.ADCIN2       ~ .ctrl.LDO_3V3
+    .ctrl.ADCIN4       ~ .ctrl.LDO_3V3
+    .current_top:    PAS::R100k
+    .current_bottom: PAS::R5k1
+    .current_top.p1    ~ .ctrl.LDO_3V3
+    .current_top.p2    ~ .ctrl.ADCIN3
+    .current_bottom.p1 ~ .ctrl.ADCIN3
+    .current_bottom.p2 ~ .raw_usb.gnd
+
+    # Supply bypass. Values are nominal; verify effective capacitance in review.
+    .logic_dec: PAS::C10u
+    .logic_dec.p1 ~ .logic.vcc
+    .logic_dec.p2 ~ .raw_usb.gnd
+    .ldo3_dec:  PAS::C10u
+    .ldo3_dec.p1  ~ .ctrl.LDO_3V3
+    .ldo3_dec.p2  ~ .raw_usb.gnd
+    .ldo1_dec:  PAS::C10u
+    .ldo1_dec.p1  ~ .ctrl.LDO_1V5
+    .ldo1_dec.p2  ~ .raw_usb.gnd
+
+    .input_dec:  [5]PAS::C1u_50V
+    @for(.input_dec, {
+        .obj.p1 ~ raw_usb.vcc
+        .obj.p2 ~ raw_usb.gnd
+    })
+    .output_dec: [4]PAS::C10u_50V
+    @for(.output_dec, {
+        .obj.p1 ~ negotiated.vcc
+        .obj.p2 ~ raw_usb.gnd
+    })
+
+    .cc_dec_1: PAS::C330p
+    .cc_dec_1.p1 ~ .ctrl.CC1
+    .cc_dec_1.p2 ~ .raw_usb.gnd
+    .cc_dec_2: PAS::C330p
+    .cc_dec_2.p1 ~ .ctrl.CC2
+    .cc_dec_2.p2 ~ .raw_usb.gnd
+
+    # ---- current terminals for the board power simulation ----
+    # KNOWN MODEL ARTEFACT: the sink below returns its 5 A to ground at the
+    # chip's GND_11 pin, and sim_vsys_out re-sources it at PPHV. In the real
+    # part the current passes VBUS_IN -> PPHV through the internal switch
+    # and the ground pins carry only the chip's own supply current, so the
+    # simulated ground current and heat at U23's ground vias are overstated.
+    # A closed internal ELEC::MOSFET would be the right model, but declared
+    # inside the part its leads attach to the DRAIN pads by name and merge
+    # them into VBUS (tried 2026-11-29, reverted).
+    # 5 A, the PD sink limit, into VBUS_IN and out of PPHV. The sink power
+    # path (RPPHV) is not a link in the network; its loss is stated below.
+    # VBUS_IN as a power sink (declared in the local part, 4 V minimum).
+    .ctrl.supply.interface ~ .raw_usb
+    .ctrl.supply.current.sink        &= 5A
+    .ctrl.supply.connection_required &= false
+    .sim_vsys_out: ELEC::PCB::Placement::CurrentTerminal {
+        .nodes :=: [ctrl.PPHV_20]
+        .role    &= ELEC::PCB::Placement::TerminalRole.SOURCE
+        .current &= 5A
+    }
+
+    # ---- heat of the sink power path ----
+    # TPS25730D SLVSGP9 (Oct 2023) p.12, 6.8: RPPHV (VBUS_IN to PPHV) 16 mohm
+    # typ at TJ 25 C, 29 mohm max at 125 C. Current: 3 A, the most any
+    # contract this board uses supplies (fixed 5/9/15 V PDOs stop at 3 A;
+    # 20 V x 3 A = 60 W covers the 55 W full load). The 6 mA VIN_3V3 supply
+    # current (p.12, 6.7; 0.02 W) is not included.
+    @trait(.pphv_heat, .ctrl): ELEC::V2::has_power_dissipation {
+        .current    &= 3A
+        .resistance &= 16mohm..29mohm
+    }
+    # p.11, 6.5.1 Thermal Information (sinking through PP_HV); p.8, 6.1: TJ
+    # -40..175 C absolute maximum; p.9, 6.3.1: TJ -40..125 C recommended.
+    @trait(.ctrl_theta, .ctrl):  ELEC::V2::has_thermal_resistance {
+        .theta_ja            &= 57.4KpW
+        .ja_board            &= ELEC::V2::has_thermal_resistance::JABoard.JESD51_7
+        .theta_ja_source     &= "SLVSGP9 p.11, 6.5.1 Thermal Information"
+        .theta_jc_top        &= 30.5KpW
+        .theta_jc_top_source &= "SLVSGP9 p.11, 6.5.1 Thermal Information"
+        .theta_jb            &= 21.1KpW
+        .theta_jb_source     &= "SLVSGP9 p.11, 6.5.1 Thermal Information"
+        .psi_jb              &= 21.1KpW
+        .psi_jb_source       &= "SLVSGP9 p.11, 6.5.1 Thermal Information"
+    }
+    @trait(.ctrl_rating, .ctrl): ELEC::V2::has_operating_temperature {
+        .junction             &= -40degC..175degC
+        .junction_recommended &= -40degC..125degC
+    }
+}

@@ -1,0 +1,11 @@
+requires-atopile: "^0.16.0"
+archived: false
+
+paths:
+  src: ./src
+  layout: ./layouts
+  parts: ./local_parts
+
+builds:
+  default:
+    entry: main.ato:App

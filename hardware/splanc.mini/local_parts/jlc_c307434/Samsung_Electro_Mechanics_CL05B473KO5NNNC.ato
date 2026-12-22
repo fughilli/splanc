@@ -1,0 +1,76 @@
+.ELEC: @STD::Import { .org &= "atopile"; .project &= "electronics" }
+
+.PARTS := .ELEC::PARTS
+
+.Samsung_Electro_Mechanics_CL05B473KO5NNNC: @type {
+    /// 16V 47nF X7R ±10% 0402 Multilayer Ceramic Capacitors MLCC - SMD/SMT ROHS
+    .inner: ELEC::Stuff::Capacitor
+    @export(.inner)
+
+    # This trait marks this file as auto-generated
+    # If you want to manually change it, remove the trait
+    @trait(_): PARTS::is_auto_generated {
+        .system &= "ato_part"
+        .source &= "easyeda:C307434"
+        .date &= "2026-09-10T05:32:21.267512176Z"
+        .checksum &= "e9db7d686385ca3965d44918abcb0ba77d465909cf47783e925d03dc76b2f91d"
+    }
+    ._footprint: ELEC::Footprint { @getTrait(., PARTS::is_footprint).file &= "part/Samsung_Electro_Mechanics_CL05B473KO5NNNC.pcb.hl" }
+    ._model_0: ELEC::Model3D {
+        @getTrait(., PARTS::is_3d_model).step &= "part/Samsung_Electro_Mechanics_CL05B473KO5NNNC.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL05B473KO5NNNC/Samsung_Electro_Mechanics_CL05B473KO5NNNC.3dmodel.step"
+        @getTrait(., PARTS::is_3d_model).glb &= "part/Samsung_Electro_Mechanics_CL05B473KO5NNNC.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL05B473KO5NNNC/Samsung_Electro_Mechanics_CL05B473KO5NNNC.3dmodel.glb"
+    }
+    @trait(_, ._footprint): PARTS::has_3d_model {
+        .models :=: [@getTrait(_model_0, PARTS::is_3d_model)]
+    }
+    ._symbol: ELEC::Symbol { @getTrait(., PARTS::is_symbol).file &= "part/Samsung_Electro_Mechanics_CL05B473KO5NNNC.sch.hl" }
+    ._datasheet: ELEC::Datasheet { @getTrait(., PARTS::is_datasheet).file &= "Samsung_Electro_Mechanics_CL05B473KO5NNNC.datasheet.pdf" }
+
+    @trait(_): PARTS::is_atomic_part {
+        .manufacturer &= "Samsung Electro-Mechanics"
+        .partnumber &= "CL05B473KO5NNNC"
+        .footprint_ref :=: @getTrait(_footprint, PARTS::is_footprint)
+        .symbol_ref :=: @getTrait(_symbol, PARTS::is_symbol)
+        .datasheet_ref :=: @getTrait(_datasheet, PARTS::is_datasheet)
+    }
+    @trait(_): PARTS::has_part_picked {
+        .catalog_provider &= "lcsc"
+        .catalog_part_number &= "C307434"
+        .manufacturer &= "Samsung Electro-Mechanics"
+        .partno &= "CL05B473KO5NNNC"
+    }
+    @trait(_): PARTS::has_designator_prefix {
+        .prefix &= "C"
+    }
+    @trait(_): PARTS::has_package {
+        .name &= "0402"
+    }
+    @trait(_): PARTS::has_tags {
+        .tags &= "Capacitors,X7R"
+    }
+
+    .'1': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:1)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+    }
+    .unnamed[0] ~ .'1'
+    .'2': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:2)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+    }
+    .unnamed[1] ~ .'2'
+
+    .capacitance &= 47nF +/- 10%
+    .max_voltage &= 16V
+    .temperature_coefficient &= "X7R"
+}

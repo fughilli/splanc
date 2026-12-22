@@ -1,0 +1,1119 @@
+{
+  "format_version": 1,
+  "schema_version": 0,
+  "layer": "project",
+  "created_at": "2026-09-11T06:04:03Z",
+  "high_water_mark": "2026-09-11T06:04:03Z",
+  "dirty": false,
+  "record_count_total": 1,
+  "record_count_live": 1
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "VtbThH7DzPMe3oa5sRdQTQ",
+  "object": {
+    "__type__": "Type:schematic.project.Assembly.AssembledPart",
+    "pins": [
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:75RB3qt2Pyyei0VoW3gQtQ"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:J_GgYFWFcmdYRT7yV2L1MQ"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": 12700000,
+            "y_pm": 26428700000
+          }
+        },
+        "shapes": [
+          "@shape:QgwdvzDDEe7ANT3YydEPEA"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:8RXnmsjKLm9K7rGDYjRxOw"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:2dIh6ux8Np3w-G1m41PaSg"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": -2527300000,
+            "y_pm": 26428700000
+          }
+        },
+        "shapes": [
+          "@shape:lSW1OhvimlsUaZyRxALnJA"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:aS_4a5Phs2Xcm2kml6VrjQ"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:wZkhp_t4UI_KXJnoh5eDXQ"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": 20332700000,
+            "y_pm": 21348700000
+          }
+        },
+        "shapes": [
+          "@shape:2vSxVOREfanTBb43ytbY5Q"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:mKQqQDxEr3d8rZifMW4ZQg"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:GKJQq3WOsykf0UrQg4DW2A"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": 20332700000,
+            "y_pm": 18808700000
+          }
+        },
+        "shapes": [
+          "@shape:Vzb0dseSIS3osmQWwiAOsg"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:mTz3E2CHFn4szxwGEgwQ8Q"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:0fHK64vOk8kz1pAAVISMcA"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": 20332700000,
+            "y_pm": 16268700000
+          }
+        },
+        "shapes": [
+          "@shape:dVVoTEzI1mQN3qGDZQtcVA"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:vNb9Tzf4FrJpqCTpe-d_Dw"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:qt06rCTccjZcjCSBmREUmw"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": 20332700000,
+            "y_pm": 13728700000
+          }
+        },
+        "shapes": [
+          "@shape:2ksBxuE8IBZsLgCjA5BwuQ"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:GBHj9MPx2uRJKAEj_LvfVw"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:EeFWRC-67Q0aaK7fmlSidg"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": 20332700000,
+            "y_pm": 11188700000
+          }
+        },
+        "shapes": [
+          "@shape:vlqJrE_7zZzkToWjWCRDUw"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:6G0UHCbzhTN4lJyO2BNcuw"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:br4fkesiL89YsCICBCvOUw"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": 20332700000,
+            "y_pm": 8648700000
+          }
+        },
+        "shapes": [
+          "@shape:Z_0ujYG1TptCa-4Ej8qBzA"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:ZExRiIbQg9gmyt1x4wwJOA"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:z_VqSZKscEEAEGsrYHLkJg"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": 20332700000,
+            "y_pm": 6108700000
+          }
+        },
+        "shapes": [
+          "@shape:JaZQXp3JuQCkl-zl7qqL6g"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:RBUdw-RBXOEMPu8oEMCmtA"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:hyr5GdGC0rZWhA4GFwLcQQ"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": 20332700000,
+            "y_pm": 3568700000
+          }
+        },
+        "shapes": [
+          "@shape:K82ApShVZDzw-BtZCFdVjQ"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:5hBj408m-t0O6Eh91G3tQg"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:WZnQ6S6XwBE5UKvBid9qwA"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": 20332700000,
+            "y_pm": 1028700000
+          }
+        },
+        "shapes": [
+          "@shape:iiwRCTewwGFUP5Hw1uekEA"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:D21CM8ay4HtoWYVoGn7tEg"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:fSZJXuLjLf5m73thGY7wAw"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": 20332700000,
+            "y_pm": -1511300000
+          }
+        },
+        "shapes": [
+          "@shape:WWvbGXnPl8DGxrqVij1hSA"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:W9nyhzhnIGfuc7ONWbvLJg"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:wWmUr3D6J1do6Mojwy-UEA"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": 20332700000,
+            "y_pm": -4051300000
+          }
+        },
+        "shapes": [
+          "@shape:Cmh-wkMaPOpi1JIElXkTlg"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:R-UxwSQPOsLuifvFyZSUYw"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:8fu-cCa2jwbyP4QCjAd2bg"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": 20332700000,
+            "y_pm": -6591300000
+          }
+        },
+        "shapes": [
+          "@shape:zfG8Ck-P18nMwG7Q5uw1rQ"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:ihuQeSrIYb76NnuyEM-j9w"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:vZLTMM7CQYXStTPUzrQZAQ"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": 20332700000,
+            "y_pm": -9131300000
+          }
+        },
+        "shapes": [
+          "@shape:Q8JGHxDpITZIT3AFQYoDoQ"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:nb3o3dIM_QjzYNrpd_D4kw"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:9jRbp47gyhs90yHFKkn6bg"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": 20332700000,
+            "y_pm": -11671300000
+          }
+        },
+        "shapes": [
+          "@shape:MG64RURWgP5R6l-giJXS5A"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:ZpY2rKWNjp0Wt03ugjBa4g"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:VTSlSRTdoZdsrxssl7nlLg"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": 20332700000,
+            "y_pm": -14211300000
+          }
+        },
+        "shapes": [
+          "@shape:OWUDsU10cXuMVH2FOFojZw"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:lsQ0vIcFXlYPBMeLB2iMcA"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:RQ8_pZXtMakwsq1o8NBl9A"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": 20332700000,
+            "y_pm": -16751300000
+          }
+        },
+        "shapes": [
+          "@shape:bEML_Tp3w5WmP1xAWzTFNA"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:QM9eZlHUxKJzSP28SwyghQ"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:AZhT_GFdsS-5F5MVYBDugA"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": 20332700000,
+            "y_pm": -19291300000
+          }
+        },
+        "shapes": [
+          "@shape:bXTNDDYr_C4YwU8NCk8OEw"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:AKP8f8CtZnvWR0FaLO6HCg"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:0jgHqLFdCMpHprfeyU4IVg"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": 20332700000,
+            "y_pm": -21831300000
+          }
+        },
+        "shapes": [
+          "@shape:HvY1_pBaB-nQXdt5-DzWyQ"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:sOebM8vkgiku_j6nTRVUPw"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:QdPMPkPnO0GzB6eg9upXXQ"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": 20332700000,
+            "y_pm": -24371300000
+          }
+        },
+        "shapes": [
+          "@shape:KI1ONK9YGwTFzkEs6tTvQA"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:wYsmwRuqh7F3UDLX_3d__g"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:b7ScE8bmRqcu1cVFAUY8YQ"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": -20307300000,
+            "y_pm": -24371300000
+          }
+        },
+        "shapes": [
+          "@shape:_vT9W_nqTYXo_5gHZuaCSw"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:gBoSSUqnu5JfwqL4vgqW_w"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:j0H1NtnrfjdBCAxrXQGB7g"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": -20307300000,
+            "y_pm": -21831300000
+          }
+        },
+        "shapes": [
+          "@shape:osaxxRpFJ8AOeWwJb9CUfg"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:RBuNwU-CyDMVIGqrGxm-yA"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:Oljj7QzE0of69mJNyrPVEA"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": -20307300000,
+            "y_pm": -19291300000
+          }
+        },
+        "shapes": [
+          "@shape:9rw9X7FXviIKU_3fscVG_g"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:J9nr-bcmxKmbE-BeR7FdFQ"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:Ut9whze30YerMdUNdJjMcQ"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": -20307300000,
+            "y_pm": -16751300000
+          }
+        },
+        "shapes": [
+          "@shape:gqw4awhTmXSYTORXQHeVGQ"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:C0Ci6byXgJCsBzHhMWyzyw"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:lU62FOYYjzwdgmjKp8x24w"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": -20307300000,
+            "y_pm": -14211300000
+          }
+        },
+        "shapes": [
+          "@shape:5dSsm0ySNK28QugOwpEYmw"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:09k3bgyYW34320pTVINSOg"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:QS_S3mLufsJExQat4tXLhQ"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": -20307300000,
+            "y_pm": -11671300000
+          }
+        },
+        "shapes": [
+          "@shape:nFMAn4xEwP9u1bJt6fU5NQ"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:ZOlqyeirbysMd6SVoq0I_A"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:7gduDkJ7l8Fu87Hox7qjLQ"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": -20307300000,
+            "y_pm": -9131300000
+          }
+        },
+        "shapes": [
+          "@shape:adKtRtXwgvOPgxlt1A-B8Q"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:vn3ftQttXfVvDeodYN5djQ"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:ggtR4VxfoEr8u_da7VMgWg"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": -20307300000,
+            "y_pm": -6591300000
+          }
+        },
+        "shapes": [
+          "@shape:Ukrx85EA10SW0BhHThoFbQ"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:JyK4y7YXt1sg3mtbJkOQKQ"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:v_k6sRmlX1t8MAhgKK0jVQ"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": -20307300000,
+            "y_pm": -4051300000
+          }
+        },
+        "shapes": [
+          "@shape:GsCtUZ-4MMboDZfnl1EcUQ"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:Ky0VcBOB520ehvXAPcQWzw"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:8NsHDOZavzBQ7oB1uvQqWA"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": -20307300000,
+            "y_pm": -1511300000
+          }
+        },
+        "shapes": [
+          "@shape:Dma6GGkt_Vy4WQthqSQxZA"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:phdhGVCfBC1K_qzCXPt7IA"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:-iIRE2mKW4wbP97BJF23gA"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": -20307300000,
+            "y_pm": 1028700000
+          }
+        },
+        "shapes": [
+          "@shape:9l0STscWSx2saa83aiHCnw"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:5lkQsTPIkFjTCq9veN_VmQ"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:OPTvs6ZBBXTRBOkH5VnK1w"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": -20307300000,
+            "y_pm": 3568700000
+          }
+        },
+        "shapes": [
+          "@shape:ZKfMRvvbOcoi3tarrtOvMQ"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:useX7W4FVcr5WnwVqIcn5w"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:p14wDB2H9Tc1w5wFRcyzag"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": -20307300000,
+            "y_pm": 6108700000
+          }
+        },
+        "shapes": [
+          "@shape:KZm5aLbRsXSQLjSWA6Z-Sg"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:9rHoIDOWyBEjyJu4If3apA"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:MsRKllTNUzOSDTrkQp7Ocg"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": -20307300000,
+            "y_pm": 8648700000
+          }
+        },
+        "shapes": [
+          "@shape:crls94x4SfPxwNTpJhyLEw"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:GXU3YupGOcGlv9tmTlBhig"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:UkqKXyApgaD9xzsCitszBA"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": -20307300000,
+            "y_pm": 11188700000
+          }
+        },
+        "shapes": [
+          "@shape:iyfBXsLcB7Pz2QtN3G8rBw"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:a3L0b-LmbtYO8Adn9BNNrA"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:WTPN15_ezY39l8bTOd5LOg"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": -20307300000,
+            "y_pm": 13728700000
+          }
+        },
+        "shapes": [
+          "@shape:JFzcBF1HvUb3rzgFGO4leA"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:Olum6lIINZ2ugt_9SOCrlQ"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:0D17mgrjMB3-cM3Sc1iwBQ"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": -20307300000,
+            "y_pm": 16268700000
+          }
+        },
+        "shapes": [
+          "@shape:5bQATNtwX2MSI91FuDLP5g"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:FSWVktWsijwR686yspyaSQ"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:LQ5AyafRYpJyf54JmBZX9g"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": -20307300000,
+            "y_pm": 18808700000
+          }
+        },
+        "shapes": [
+          "@shape:19kCL6gZJEqeC3PhKVauaw"
+        ]
+      },
+      {
+        "__type__": "Type:schematic.project.Pin",
+        "display_parameters": [
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Name",
+            "shape": "@shape:EHOrKF5ZawEz-2j5Fv58gA"
+          },
+          {
+            "__type__": "Type:schematic.project.DisplayParameter",
+            "name": "Number",
+            "shape": "@shape:dQxcEhQUwiahwdyqvL-0tw"
+          }
+        ],
+        "electrical_type": "unspecified",
+        "terminal": {
+          "__type__": "Type:schematic.project.Terminal",
+          "point": {
+            "__type__": "Type:shape.Point2D",
+            "x_pm": -20307300000,
+            "y_pm": 21348700000
+          }
+        },
+        "shapes": [
+          "@shape:M8f6s0plH233ymiwVrFDtA"
+        ]
+      }
+    ],
+    "display_parameters": [
+      {
+        "__type__": "Type:schematic.project.DisplayParameter",
+        "name": "Designator",
+        "shape": "@shape:Emy-zWkUo0gKcxkBl4qKhg"
+      },
+      {
+        "__type__": "Type:schematic.project.DisplayParameter",
+        "name": "Value",
+        "shape": "@shape:LlEcF_8NlSAQ1WYLXv_dXw"
+      }
+    ],
+    "shapes": [
+      "@shape:6neBT7DFGjlcjZMvAe47Qg",
+      "@shape:Y2oW3O8BrqLX-suWnhqnzA",
+      "@shape:QPU8c23wi_-lgQFkyqxjUw"
+    ],
+    "locked": false,
+    "id": "VtbThH7DzPMe3oa5sRdQTQ"
+  }
+}

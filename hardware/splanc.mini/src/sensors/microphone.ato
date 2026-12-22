@@ -1,0 +1,96 @@
+.ELEC: @STD::Import {
+    .project &= "electronics"
+    .org     &= "atopile"
+}
+
+.PAS: @STD::Import { .uri &= "../parts/passives.ato" }
+
+.TLV70018: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C79924"
+}
+
+.T5848: @STD::Import { .uri &= "parts/t5848/TDK_InvenSense_MMICT5848_00_012.ato" }
+
+.LVC1T45: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C7843"
+}
+
+.Translator: @type {
+    /// SN74LVC1T45 single-bit translator, A side -> B side (DIR tied to VCCA),
+    /// with 100 nF on each supply.
+    .supply_a: ELEC::V2::Power::Interface
+    .supply_b: ELEC::V2::Power::Interface
+    .a:        ELEC::Electrical
+    .b:        ELEC::Electrical
+    .supply_a.gnd ~ .supply_b.gnd
+
+    .ic:    LVC1T45::Texas_Instruments_SN74LVC1T45DBVR
+    .ic.VCCA  ~ .supply_a.vcc
+    .ic.VCCB  ~ .supply_b.vcc
+    .ic.DIR   ~ .supply_a.vcc
+    .ic.GND   ~ .supply_a.gnd
+    .ic.A     ~ .a
+    .ic.B     ~ .b
+    .a_dec: PAS::C100n
+    .a_dec.p1 ~ .supply_a.vcc
+    .a_dec.p2 ~ .supply_a.gnd
+    .b_dec: PAS::C100n
+    .b_dec.p1 ~ .supply_b.vcc
+    .b_dec.p2 ~ .supply_a.gnd
+}
+
+.Microphone: @type {
+    /// TDK T5848 (MMICT5848-00-012) I2S MEMS microphone on its own 1.8 V
+    /// TLV70018 LDO, with explicit translation on SCK, WS and SD.
+    /// WAKE and THSEL NC: acoustic activity detection is not used. L/R low.
+
+    .power: ELEC::V2::Power::Interface  # 3V3A analog island
+    .sck:   ELEC::Electrical            # from MCU IO18 (3V3)
+    .ws:    ELEC::Electrical            # from MCU IO19 (3V3)
+    .sd:    ELEC::Electrical            # to MCU IO20 (3V3)
+
+    .rail_1v8: ELEC::V2::Power::Interface
+    .rail_1v8.gnd ~ .power.gnd
+
+    .mic_supply:     TLV70018::Texas_Instruments_TLV70018DDCR
+    .mic_supply.IN     ~ .power.vcc
+    .mic_supply.EN     ~ .power.vcc
+    .mic_supply.GND    ~ .power.gnd
+    .mic_supply.OUT    ~ .rail_1v8.vcc
+    .mic_supply_in:  PAS::C1u
+    .mic_supply_in.p1  ~ .power.vcc
+    .mic_supply_in.p2  ~ .power.gnd
+    .mic_supply_out: PAS::C1u
+    .mic_supply_out.p1 ~ .rail_1v8.vcc
+    .mic_supply_out.p2 ~ .power.gnd
+
+    .mic:         T5848::TDK_InvenSense_MMICT5848_00_012
+    .mic.VDD        ~ .rail_1v8.vcc
+    .mic.GND        ~ .power.gnd
+    .mic.LR         ~ .power.gnd
+    .mic_dec:     PAS::C100n
+    .mic_dec.p1     ~ .rail_1v8.vcc
+    .mic_dec.p2     ~ .power.gnd
+    .mic_data_pd: PAS::R100k
+    .mic_data_pd.p1 ~ .mic.SD
+    .mic_data_pd.p2 ~ .power.gnd
+
+    .mic_sck_shift: Translator
+    .mic_sck_shift.supply_a ~ .power
+    .mic_sck_shift.supply_b ~ .rail_1v8
+    .mic_sck_shift.a        ~ .sck
+    .mic_sck_shift.b        ~ .mic.SCK
+    .mic_ws_shift:  Translator
+    .mic_ws_shift.supply_a  ~ .power
+    .mic_ws_shift.supply_b  ~ .rail_1v8
+    .mic_ws_shift.a         ~ .ws
+    .mic_ws_shift.b         ~ .mic.WS
+    # SD runs the other way: A side on 1.8 V (mic), B side on 3V3A (MCU).
+    .mic_sd_shift: Translator
+    .mic_sd_shift.supply_a ~ .rail_1v8
+    .mic_sd_shift.supply_b ~ .power
+    .mic_sd_shift.a        ~ .mic.SD
+    .mic_sd_shift.b        ~ .sd
+}
