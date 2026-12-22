@@ -815,6 +815,8 @@ pub unsafe extern "C" fn ns_mesh_get(m: *mut Mesh, what: u32) -> u32 {
         13 => m.stack.neighbours.iter().flatten().count() as u32,
         14 => m.stack.node.backhaul.air.tx_pending() as u32,
         15 => m.gw.stats.busy.wrapping_add(m.gw.stats.ctl_busy),
+        // Link ranging is on (the transport settles RX-vector stamps then).
+        17 => m.stack.node.backhaul.ranging.on() as u32,
         _ => 0,
     }
 }
@@ -1669,6 +1671,20 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
                 t.fits,
                 t.no_fit,
             )
+        }
+        (7, i) if (i as usize) > b.ranging.peers().iter().flatten().count() => {
+            // Then one per neighbour: the stamps we hold from it (seq:phase:turn raw) and its
+            // drift, the phase vote's evidence in a serial log (mesh_range).
+            let r = &b.ranging;
+            let n = r.peers().iter().flatten().count();
+            let Some(p) = r.peers().iter().flatten().nth(i as usize - 1 - n) else { return false };
+            let mut res = write!(w, "[mesh] range stamps id={:04x} ppb={} st=", p.id, p.ppb.map_or(i64::MIN, |x| x as i64));
+            for (k, (seq, ph, turn)) in p.stamps().enumerate() {
+                if res.is_ok() {
+                    res = write!(w, "{}{}:{}:{}", if k == 0 { "" } else { "," }, seq, ph, turn);
+                }
+            }
+            res
         }
         (7, i) => {
             // One line per ranged neighbour: its LinkRange (or none yet).
