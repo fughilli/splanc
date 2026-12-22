@@ -98,7 +98,12 @@ def test_every_catalog_esp_dut_is_native_usb():
         for comp in cat.get("components", []):
             if not str(comp.get("type", "")).startswith("esp32"):
                 continue
-            env = comp.get("env") or {}
+            # A port-keyed DUT's serial is filled by the daemon from the attached board
+            # ({usb_serial}): stand in a board MAC, as the reservation env would carry.
+            env = {
+                k: ("7C:0C:5F:CB:7D:9C" if v == "{usb_serial}" else v)
+                for k, v in (comp.get("env") or {}).items()
+            }
             keys = [k for k in env if k.startswith("HITL_ADAPTER_SERIAL")]
             assert keys, (name, comp["name"])
             dut = int(keys[0].rsplit("_", 1)[1]) if keys[0][-1].isdigit() else 0
