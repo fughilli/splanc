@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "esp_heap_caps.h"
+#include "esp_timer.h"
 #include "eth_p4.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -39,6 +40,12 @@ volatile bool s_active = false;
 
 TaskHandle_t s_task = nullptr;
 volatile uint32_t s_tx_frames = 0, s_tx_errors = 0;
+// A burst of send errors (sendto < 0), for the log: its errno, size and when it began. A
+// failed send was only ever a counter (ethernet_state.tx_errors), which said nothing about
+// why (a release gate saw 33 once after a boot): the first error of a burst and its end are
+// logged, at most two lines per burst, from this task (never the render path).
+int s_burst_errno = 0;
+uint32_t s_burst_n = 0, s_burst_at_ms = 0;
 uint8_t s_seq[NET_OUTPUT_CHANNELS] = {};
 
 int s_sock = -1;
@@ -79,6 +86,14 @@ void ddp_rx_task(void *) {
   }
 }
 
+// The burst of send errors ended (a send went through, or another errno began): one line.
+void burst_end(const char *why) {
+  const uint32_t ms = (uint32_t)(esp_timer_get_time() / 1000) - s_burst_at_ms;
+  Log().printf("[net] send errors: %u x errno %d over %u ms, then %s (tx_errors=%u)\n", (unsigned)s_burst_n,
+               s_burst_errno, (unsigned)ms, why, (unsigned)s_tx_errors);
+  s_burst_n = 0;
+}
+
 bool send_frame(const Frame &f, const NetoutTarget (&t)[NET_OUTPUT_CHANNELS]) {
   if (s_sock < 0) {
     s_sock = lwip_socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
@@ -100,9 +115,21 @@ bool send_frame(const Frame &f, const NetoutTarget (&t)[NET_OUTPUT_CHANNELS]) {
     const size_t len = (size_t)f.counts[ch] * 3;
     auto send = [&](const uint8_t *buf, size_t n) {
       if (lwip_sendto(s_sock, buf, n, 0, reinterpret_cast<sockaddr *>(&to), sizeof to) < 0) {
+        const int e = errno;
         s_tx_errors = s_tx_errors + 1;
+        if (s_burst_n == 0 || e != s_burst_errno) {
+          if (s_burst_n) burst_end("errno changed");
+          s_burst_errno = e;
+          s_burst_at_ms = (uint32_t)(esp_timer_get_time() / 1000);
+          Log().printf("[net] send failed: errno %d (%s) to %u.%u.%u.%u:%u, %u B; eth %s\n", e,
+                       strerror(e), (unsigned)(t[ch].ip >> 24), (unsigned)(t[ch].ip >> 16 & 0xff),
+                       (unsigned)(t[ch].ip >> 8 & 0xff), (unsigned)(t[ch].ip & 0xff), (unsigned)t[ch].port,
+                       (unsigned)n, eth_p4_ready() ? "ready" : "NOT ready");
+        }
+        s_burst_n++;
         return false;  // the rest of this frame would go the same way (no route / no buffers)
       }
+      if (s_burst_n) burst_end("a send went through");
       return true;
     };
     if (t[ch].protocol == NETOUT_PROTOCOL_ARTNET) {
