@@ -301,6 +301,42 @@
       "route": "autonomous"
     },
     {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/harness:bridge_mesh_join",
+      "message": "//pi/hitl/harness:bridge_mesh_join#[target] error and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:bridge_mesh_join",
+      "message": "//pi/hitl/harness:bridge_mesh_join pi/hitl/harness/bridge_mesh_join error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/harness:mesh_effect",
+      "message": "//pi/hitl/harness:mesh_effect#[target] error and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:mesh_effect",
+      "message": "//pi/hitl/harness:mesh_effect pi/hitl/harness/mesh_effect error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/harness:mesh_txpower",
+      "message": "//pi/hitl/harness:mesh_txpower#[target] error and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:mesh_txpower",
+      "message": "//pi/hitl/harness:mesh_txpower pi/hitl/harness/mesh_txpower error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
       "kind": "coarse-claim",
       "entity": "PR-7",
       "message": "PR-7: the legacy whole-target reference of //web:midi_test claims 14 per-case result(s) at once (requirements/requirements.yaml:181); claim them as {target: //web:midi_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
