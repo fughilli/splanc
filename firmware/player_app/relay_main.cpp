@@ -720,6 +720,9 @@ extern "C" uint32_t lm_topic_local(uint32_t, uint8_t *, uint8_t *, float *, uint
 extern "C" void lm_topic_mb_stats(uint32_t *, uint32_t *) {}
 extern "C" uint32_t lm_topic_reads() { return 0; }
 extern "C" uint32_t lm_topic_pub(uint32_t *, bool *, uint8_t *, uint8_t *) { return 0; }
+// The microphone's mesh-time hook (audio_ffi.rs, player_ffi): the front end has no mic and
+// doesn't link player_ffi, but mesh_ffi's tick reports the offset to it.
+extern "C" void lm_mesh_time_offset(int64_t, uint32_t, int64_t) {}
 
 namespace {
 
