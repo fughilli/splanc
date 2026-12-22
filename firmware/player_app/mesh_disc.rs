@@ -15,8 +15,8 @@ use splanc_mesh::discovery::{duties, Beacon, Situation, HELLO_BUSY, HELLO_INVITA
 use crate::{Buf, Mesh};
 
 /// A lamp in no mesh accepts an invite in the first 10 minutes after power-on (desk D-911,
-/// design §6.4); the invite PR replaces this with the stack's pairing window.
-pub const PAIRING_WINDOW_US: i64 = 600_000_000;
+/// design §6.4), or after a confirmation (the stack's `invite_rx.window_until_us`).
+pub const PAIRING_WINDOW_US: i64 = splanc_mesh::invite::PAIRING_WINDOW_US;
 
 /// This pass's discovery duties. Writes the 5-byte beacon into `beacon` and returns
 /// `scan_permille << 16 | beacon_on`: the transport puts the beacon in the advert (or takes
@@ -26,7 +26,7 @@ pub unsafe extern "C" fn ns_mesh_discovery(m: *mut Mesh, now_us: i64, beacon: *m
     let m = &mut *m;
     let in_mesh = m.stack.membership.state.is_some();
     let session = m.conns != 0;
-    let invitable = !in_mesh && now_us < PAIRING_WINDOW_US;
+    let invitable = !in_mesh && m.stack.invite_rx.invitable(now_us);
     let d = duties(&Situation { in_mesh, gateway: in_mesh && session, session, linked: false, asked: m.stack.nearby_asked(now_us), invitable });
     let s = &mut m.stack;
     s.disco.hello = d.hello;
@@ -50,6 +50,36 @@ pub unsafe extern "C" fn ns_mesh_ble_beacon(m: *mut Mesh, rec: *const u8, now_us
     let mut addr = [0u8; 6];
     addr.copy_from_slice(&r[..6]);
     m.stack.hear_beacon(now_us, addr, r[6] as i8, &b);
+}
+
+/// The `[inv]` MESH INFO line (design §6).
+pub(crate) fn report_invite(m: &Mesh, now: i64, w: &mut Buf<'_>) -> bool {
+    let x = &m.stack.invite_rx;
+    let st = &x.stats;
+    write!(
+        w,
+        "[inv] window_ms={} held={} heard={} not_mine={} stale={} foreign={} held_n={} confirmed={} bad_sig={} accepted={} carried={} delivered={}",
+        (x.window_until_us - now).max(0) / 1000,
+        x.held.is_some_and(|(_, until)| now < until) as u8,
+        st.heard,
+        st.not_mine,
+        st.stale,
+        st.foreign,
+        st.held,
+        st.confirmed,
+        st.bad_sig,
+        st.accepted,
+        st.carried,
+        st.delivered,
+    )
+    .is_ok()
+}
+
+/// A physical confirmation (console `MESH CONFIRM`, later a touch or the button): 1 if it
+/// released a held invite.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_confirm(m: *mut Mesh, now_us: i64) -> u32 {
+    (*m).stack.confirm_invite(now_us) as u32
 }
 
 /// The `[disc]` MESH INFO line.
@@ -97,12 +127,17 @@ mod tests {
         let beacon = Beacon::decode(&b).unwrap();
         assert_eq!((beacon.role, beacon.invitable, beacon.busy, beacon.mesh_tag, beacon.kind), (Role::None, true, false, 0, Kind::C6));
         assert!(unsafe { (*m).stack.disco.hello });
-        // An app connects (onboarding): no scan, beacon busy; past the pairing window: not invitable.
+        // An app connects (onboarding): no scan, beacon busy; past the pairing window it is
+        // still invitable (D-911: the first invite at any time) unless it requires a
+        // confirmation.
         unsafe { crate::mesh_gw::ns_mesh_conns(m, 1, 0) };
         let r = unsafe { super::ns_mesh_discovery(m, super::PAIRING_WINDOW_US + 1, b.as_mut_ptr()) };
         assert_eq!(r >> 16, 0, "a controlled lamp never scans");
         let beacon = Beacon::decode(&b).unwrap();
-        assert!(beacon.busy && !beacon.invitable);
+        assert!(beacon.busy && beacon.invitable);
+        unsafe { (*m).stack.invite_rx.require_confirm = true };
+        unsafe { super::ns_mesh_discovery(m, super::PAIRING_WINDOW_US + 1, b.as_mut_ptr()) };
+        assert!(!Beacon::decode(&b).unwrap().invitable, "requires a confirmation: past its window");
         // A beacon from the controller's ring.
         let mut rec = [0u8; 12];
         rec[..6].copy_from_slice(&[1, 2, 3, 4, 5, 0xC6]);
