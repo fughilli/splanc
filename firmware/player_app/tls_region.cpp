@@ -15,9 +15,14 @@ namespace {
 // tls=/slots=/big=/fb= fields): the record buffers for records up to 6 KB
 // (MBEDTLS_SSL_OUT_CONTENT_LEN, and the incoming records clients send today) + header/
 // MAC/IV overhead are 6,818 B at most, both live at once; everything else peaked at
-// 7,644 B, so 10 KB is ~1.3x. Re-measure before shrinking; a miss falls back to the heap
-// (fb=), never fails. Incoming records over ~6.5 KB (up to 16 KB) borrow the heap
-// (tls_region_policy.h, rx16= on the status line).
+// 7,644 B. Re-measure before shrinking; a miss falls back to the heap (fb=), never fails.
+// Incoming records over ~6.5 KB (up to 16 KB) borrow the heap (tls_region_policy.h, rx16=
+// on the status line).
+//
+// 9 KB since the RAM refactor (docs/design/ram-refactor.md C3): across 53 HITL CI runs on
+// the RAM dashboard (ram-runtime.json tls_peak, every test incl. loaded_tls under load), the
+// small region peaked at 7,928 B, typically ~7,010 B. 9,216 B leaves 1,288 B (16 %) over
+// that worst case, and the dashboard tracks the peak per main commit.
 //
 // With several wss sessions (LM_WSS_SESSIONS, the P4's C6 front end) the dynamic buffers
 // keep an idle session's records freed, and the loop serves one session at a time, so the
@@ -38,7 +43,7 @@ namespace {
 using lm_tls::kSlotMin;
 using lm_tls::kSlotSize;
 constexpr int kSlots = LM_WSS_SESSIONS == 1 ? 1 : LM_WSS_SESSIONS + 1;
-constexpr size_t kSmallSize = (10 + 4 * (LM_WSS_SESSIONS - 1)) * 1024;
+constexpr size_t kSmallSize = (9 + 4 * (LM_WSS_SESSIONS - 1)) * 1024;
 
 alignas(16) uint8_t g_slot_mem[kSlots][kSlotSize];
 bool g_slot_used[kSlots];
