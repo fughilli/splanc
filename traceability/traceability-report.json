@@ -18,7 +18,7 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 5091,
+    "test_cases": 5099,
     "gaps": 58
   },
   "levels": [
