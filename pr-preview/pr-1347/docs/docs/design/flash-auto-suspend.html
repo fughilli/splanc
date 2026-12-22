@@ -378,10 +378,48 @@ render task reports late frames (<code class="docutils literal notranslate"><spa
 <code class="docutils literal notranslate"><span class="pre">lm_player_handle</span></code> runs. The keypoint and effect-store hooks write their files from inside
 it, so the render task waited out the whole littlefs write: flash auto-suspend keeps code
 running during an erase, but not a task blocked on a lock. Now those writes and removals
-are queued (data copied to the heap, in order, reads of a queued path served from the queue)
-and done right after the mutex is released, before the reply goes out. The store’s space
-check reads littlefs usage measured after the last write (below render), not a filesystem
-walk under the mutex.</p>
+are queued (data copied to the heap, reads of a queued path served from the queue) and done
+by the littlefs writer task (below). The store’s space check reads littlefs usage measured
+after the last write and the map’s size read ahead with the record headers, never a
+filesystem access under the mutex.</p>
+</section>
+<section id="writes-off-looptask-ctrldrop-c13">
+<h2>Writes off loopTask (ctrldrop C13)<a class="headerlink" href="#writes-off-looptask-ctrldrop-c13" title="Link to this heading">¶</a></h2>
+<p>Auto-suspend keeps other tasks running while the flash erases, but the task doing a littlefs
+write does nothing else until it ends, and that was loopTask: the task that services the
+netstack, the wss session and the mesh. A write takes 15-40 ms, 110-230 ms when littlefs
+compacts a metadata pair (most of it littlefs reading the flash back: ~2,000-2,900 reads),
+and loopTask then ran the usage walk (<code class="docutils literal notranslate"><span class="pre">esp_littlefs_info</span></code>, another littlefs read-back) on
+the next message. Measured with <code class="docutils literal notranslate"><span class="pre">//pi/hitl/harness:flash_loopgap_netstack</span></code> (a 60 Hz
+app-style drag with effect changes and commit bursts; the firmware’s 5 s <code class="docutils literal notranslate"><span class="pre">[net]</span> <span class="pre">loop_gap_max</span></code> windows), every window with an fx.pb / fx_sel.pb write had a loop gap of
+21-230 ms, half of them over 60 ms; windows without one stayed under ~40 ms.</p>
+<p>Now the control link’s writes (<code class="docutils literal notranslate"><span class="pre">fs_write_async</span></code> / <code class="docutils literal notranslate"><span class="pre">fs_persist_effect</span></code>: fx.pb on any deck-A
+effect change, the coalesced fx_sel.pb, the keypoint and effect-store files) go to a queue
+(<code class="docutils literal notranslate"><span class="pre">fs_write_queue.h</span></code>, host-tested) that a writer task does:</p>
+<ul class="simple">
+<li><p>latest wins per path, and ops reach the flash in the order of their last update (a new
+fx.pb, then the old selection’s removal);</p></li>
+<li><p>a read of a queued path (<code class="docutils literal notranslate"><span class="pre">fs_open</span></code>) is served from the queue, so a get after a set sees the
+set; with no heap for the copy the read fails rather than return the older file;</p></li>
+<li><p>a synchronous write or removal of a queued path supersedes the queued op;</p></li>
+<li><p>a planned reboot (<code class="docutils literal notranslate"><span class="pre">esp_restart</span></code>: OTA hand-off, rename, reboot request) drains the queue in a
+shutdown handler; the color-correction save drains it too, because its LUT scan reads the
+whole partition through the cache;</p></li>
+<li><p>the writer runs at priority 2 (below loopTask and everything serving the network) and
+exists only while there is something to write (a 3 KiB heap stack; static bound 2,096 B,
+<code class="docutils literal notranslate"><span class="pre">stack_bound.json</span></code> “fsw”), and does the usage walk after its writes;</p></li>
+<li><p>while the writer exists, loopTask stays one below render even with a wss session up (it
+otherwise round-robins with render, #371). The erase or program the writer started stays
+pending in the flash while it waits, and every cache miss suspends it: loopTask passes
+taking turns with a frame (and evicting its code) stretched ~1.5 ms frames to 15-18 ms, a
+late frame in every littlefs compaction (<code class="docutils literal notranslate"><span class="pre">flash_render_netstack</span></code>, 3/3 runs; one such
+frame: render 8.3 ms of CPU, loopTask 4.1 ms, xmit 1.5 ms). Below render, a due frame
+takes the CPU at once and loopTask serves the network in render’s sleeps: no late frame
+through 330-510 ms compactions, loop gaps unchanged;</p></li>
+<li><p>static RAM: the old in-handler deferred queue (336 B) is gone: .bss -296 B.</p></li>
+</ul>
+<p>Other writers (the map, the TLS identity, mesh state and counters, kiosk, power, loops) stay
+synchronous: they are rare, or must be on the flash before they are used.</p>
 </section>
 <section id="nothing-read-from-flash-under-the-lock">
 <h2>Nothing read from flash under the lock<a class="headerlink" href="#nothing-read-from-flash-under-the-lock" title="Link to this heading">¶</a></h2>
@@ -507,6 +545,207 @@ Rust per-frame entry points (<code class="docutils literal notranslate"><span cl
 the block starts after <code class="docutils literal notranslate"><span class="pre">_instruction_reserved_start</span></code> (the MMU driver’s start of mapped text;
 the larger block placed ahead of it pushed that past the first 64 KB page and the image
 boot-looped on a cache error).</p>
+<section id="pinning-is-not-enough-the-pad-test">
+<h3>Pinning is not enough: the pad test<a class="headerlink" href="#pinning-is-not-enough-the-pad-test" title="Link to this heading">¶</a></h3>
+<p>Text pins keep the frame’s own code at fixed addresses, but its cost still moves with link
+layout. #815 added 280 B of strings to main.cpp’s rodata and 1.9 KB of text, and fx_bench’s
+sweep16, empty and sweep256 each moved by a constant 4-6 k cycles per frame, while
+<code class="docutils literal notranslate"><span class="pre">lm_fx_update</span></code>, <code class="docutils literal notranslate"><span class="pre">lm_map_led</span></code>, <code class="docutils literal notranslate"><span class="pre">ledmapper_fx_vm::run</span></code> and <code class="docutils literal notranslate"><span class="pre">render_task</span></code> stayed at identical
+addresses in both images. A never-called pad of the same size (1,922 B text + 280 B rodata,
+appended to main.cpp) reproduces it on demand: on main it moves a 16-LED frame by 13 %.</p>
+<p>Pinning more did not fix it. The first version of #920 pinned the whole fx_vm crate’s rodata
+(jump tables, LUTs) at the start of <code class="docutils literal notranslate"><span class="pre">.flash.rodata</span></code>; sweeps of that block’s offset (0 to
+7 KB in 1 KB steps), and pinning the netstack and transmit path too (74 KB of text), still
+moved by 1-5 k cycles under the pad. The frame’s lines are at fixed addresses; what moves
+is everything else, and that decides which of them survive the 33 ms between frames
+(netstack, Wi-Fi, BLE and the loop task run there and evict them).</p>
+</section>
+<section id="cache-lock">
+<h3>Cache lock<a class="headerlink" href="#cache-lock" title="Link to this heading">¶</a></h3>
+<p>So the render task locks the frame’s working set into the cache instead (<code class="docutils literal notranslate"><span class="pre">cache_lock.h</span></code>,
+<code class="docutils literal notranslate"><span class="pre">main.cpp</span></code> <code class="docutils literal notranslate"><span class="pre">fx_cache_lock_*</span></code>, C6 netstack player; <code class="docutils literal notranslate"><span class="pre">-DLM_NO_FX_CACHE_LOCK</span></code> turns it off).
+After each change to what renders (an effect load, a clear, a JIT toggle: the autoscaler’s
+<code class="docutils literal notranslate"><span class="pre">FPS_GEN</span></code>, read through <code class="docutils literal notranslate"><span class="pre">lm_fx_render_gen</span></code>):</p>
+<ol class="arabic simple">
+<li><p>8 frames run unlocked; their minimum cycle count is <code class="docutils literal notranslate"><span class="pre">u</span></code>.</p></li>
+<li><p>The next frame starts with <code class="docutils literal notranslate"><span class="pre">Cache_Invalidate_ICache_All</span></code> and ends by locking every line
+of <code class="docutils literal notranslate"><span class="pre">.flash.text</span></code> and <code class="docutils literal notranslate"><span class="pre">.flash.rodata</span></code>. The hardware only locks resident lines, so the lock
+holds exactly what that one frame touched, wherever the linker put it. The two passes
+cost about 110 k cycles (0.7 ms), once per load.</p></li>
+<li><p>8 frames run locked; their minimum is <code class="docutils literal notranslate"><span class="pre">l</span></code>. The lock stays if <code class="docutils literal notranslate"><span class="pre">l</span> <span class="pre">&lt;=</span> <span class="pre">u</span></code>. Otherwise the
+task unlocks and tries again, up to 3 times, then runs unlocked until the next load. A
+kept lock is re-probed if frames run at more than 1.5x <code class="docutils literal notranslate"><span class="pre">l</span></code> for 8 frames in a row.</p></li>
+</ol>
+<p>The probe is not optional. The first prototype locked blindly every 64 frames, and when a
+higher-priority task (Wi-Fi) preempted the relock frame its lines were locked too, whole
+cache sets filled up, and sweep256 rose from 315 k to 388 k and sinM from 3.0 M to 7.3 M
+cycles. The probe catches that; sinM (a 19 ms frame) is the effect it still often declines,
+at no cost (it then runs exactly as unlocked). A narrower lock of only the frame’s own
+pinned block (64 KB of text, 16 KB of rodata) did not help: the pad still moved sweep16 by
+10 %.</p>
+<p><strong>The lock registers.</strong> ESP-IDF has no cache-lock API on the C6; the ROM’s
+<code class="docutils literal notranslate"><span class="pre">Cache_Lock_Addr</span></code> / <code class="docutils literal notranslate"><span class="pre">Cache_Unlock_Addr</span></code> exist but the header says not to call them, so
+<code class="docutils literal notranslate"><span class="pre">cache_lock.h</span></code> does what they do, from the rev0 ROM’s disassembly (<code class="docutils literal notranslate"><span class="pre">Cache_Lock_Addr</span></code> →
+<code class="docutils literal notranslate"><span class="pre">Cache_Op_Addr</span></code> → <code class="docutils literal notranslate"><span class="pre">Cache_Lock_ICache_Items</span></code>), on EXTMEM (0x600C8000):</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>step</p></th>
+<th class="head"><p>register</p></th>
+<th class="head"><p>value</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>1</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">L1_CACHE_LOCK_ADDR</span></code> (0x90)</p></td>
+<td><p>start address (line-aligned)</p></td>
+</tr>
+<tr class="row-odd"><td><p>2</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">L1_CACHE_LOCK_MAP</span></code> (0x8C)</p></td>
+<td><p>0x3f (every cache level; bit 4 is the L1)</p></td>
+</tr>
+<tr class="row-even"><td><p>3</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">L1_CACHE_LOCK_SIZE</span></code> (0x94)</p></td>
+<td><p>bytes, low 16 bits (upper half kept)</p></td>
+</tr>
+<tr class="row-odd"><td><p>4</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">L1_CACHE_LOCK_CTRL</span></code> (0x88)</p></td>
+<td><p>`</p></td>
+</tr>
+<tr class="row-even"><td><p>5</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">L1_CACHE_LOCK_CTRL</span></code></p></td>
+<td><p>spin until <code class="docutils literal notranslate"><span class="pre">LOCK_DONE</span></code> (bit 2) reads 1</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">Cache_Op_Addr</span></code> splits a range at 1 MB boundaries and the size field is 16 bits, so the ROM
+call silently truncates any piece over 64 KB; <code class="docutils literal notranslate"><span class="pre">cache_lock.h</span></code> issues 32 KB pieces. The
+ROM also rejects ranges outside cache-mapped flash (0x42000000 + 16 MB at 64 KB pages), and
+so does <code class="docutils literal notranslate"><span class="pre">lock_range</span></code>. <code class="docutils literal notranslate"><span class="pre">cache_lock_test</span></code> checks the register sequence against a fake EXTMEM,
+the line alignment and splitting, and the probe policy. On hardware the copy behaves as the
+ROM call did: sweep16 20,729 against 21,305, both pad-stable (table below).</p>
+<p><strong>Measured.</strong> All options on one board (c6-86ff9c, rig-4), each image with and without the
+pad, fx_bench window minima (interpreter / JIT):</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>option</p></th>
+<th class="head"><p>sweep16</p></th>
+<th class="head"><p>+ pad</p></th>
+<th class="head"><p>pad shift</p></th>
+<th class="head"><p>empty</p></th>
+<th class="head"><p>sweep256</p></th>
+<th class="head"><p>memory</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>main (df6b6d1eb)</p></td>
+<td><p>37,488 / 37,526</p></td>
+<td><p>42,185 / 42,591</p></td>
+<td><p>+12.5 / +13.5 %</p></td>
+<td><p>147.4 k</p></td>
+<td><p>331.4 k</p></td>
+<td><p>-</p></td>
+</tr>
+<tr class="row-odd"><td><p>fx_vm rodata pinned (#920’s first version)</p></td>
+<td><p>37,432 / 37,852</p></td>
+<td><p>42,361 / 42,459</p></td>
+<td><p>+13.2 / +12.2 %</p></td>
+<td><p>-</p></td>
+<td><p>-</p></td>
+<td><p>0</p></td>
+</tr>
+<tr class="row-even"><td><p>frame + netstack/xmit pinned</p></td>
+<td><p>36,159 / 36,159</p></td>
+<td><p>40,364 / 40,192</p></td>
+<td><p>+11.6 / +11.2 %</p></td>
+<td><p>146.0 k</p></td>
+<td><p>331.1 k</p></td>
+<td><p>0</p></td>
+</tr>
+<tr class="row-odd"><td><p>frame path in IRAM (render task, lm_fx_update, map, VM frame entry points)</p></td>
+<td><p>24,966 / 24,966</p></td>
+<td><p>25,904 / 25,508</p></td>
+<td><p>+3.8 / +2.2 %</p></td>
+<td><p>133.4 k</p></td>
+<td><p>314.6 k</p></td>
+<td><p>9,856 B IRAM (boot heap)</p></td>
+</tr>
+<tr class="row-even"><td><p>…plus the interpreter (<code class="docutils literal notranslate"><span class="pre">run</span></code>)</p></td>
+<td><p>19,919 / 19,806</p></td>
+<td><p>-</p></td>
+<td><p>-</p></td>
+<td><p>130.1 k</p></td>
+<td><p>311.6 k</p></td>
+<td><p>44,272 B IRAM</p></td>
+</tr>
+<tr class="row-odd"><td><p>cache lock, ROM call</p></td>
+<td><p>21,305 / 21,177</p></td>
+<td><p>21,594 / 21,594</p></td>
+<td><p>+1.4 / +2.0 %</p></td>
+<td><p>131.7 k</p></td>
+<td><p>314.8 k</p></td>
+<td><p>0</p></td>
+</tr>
+<tr class="row-even"><td><p>cache lock, <code class="docutils literal notranslate"><span class="pre">cache_lock.h</span></code> (this design)</p></td>
+<td><p>21,319 / 21,055</p></td>
+<td><p>21,037 / 21,456</p></td>
+<td><p>-1.3 / +1.9 %</p></td>
+<td><p>131.6 k</p></td>
+<td><p>314.6 k</p></td>
+<td><p>0</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The lock is also what makes the frame fast: about 40 % of a short frame’s cost was
+re-fetching its own lines after the between-frame code evicted them. IRAM gets most of the
+same effect, but every byte comes out of the boot heap (34 KB free at boot; 31 B per LED of
+capacity), and the interpreter alone is 34 KB. IRAM is the fallback if the lock ever has to
+go.</p>
+<p>HITL soak of the lock (C6 netstack, lock enabled, ROM-call version):</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>gate</p></th>
+<th class="head"><p>what it exercises</p></th>
+<th class="head"><p>result</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>flash_render_netstack</p></td>
+<td><p>littlefs saves while rendering</p></td>
+<td><p>PASS</p></td>
+</tr>
+<tr class="row-odd"><td><p>effect_store_netstack</p></td>
+<td><p>effect store writes</p></td>
+<td><p>PASS</p></td>
+</tr>
+<tr class="row-even"><td><p>ota_gate</p></td>
+<td><p>OTA download, verify, switch, rollback</p></td>
+<td><p>PASS</p></td>
+</tr>
+<tr class="row-odd"><td><p>led_capture_jit_netstack</p></td>
+<td><p>JIT code in IRAM + icache sync; LED output bit-identical to the interpreter</p></td>
+<td><p>PASS</p></td>
+</tr>
+<tr class="row-even"><td><p>loaded_tls_netstack</p></td>
+<td><p>TLS under load</p></td>
+<td><p>PASS</p></td>
+</tr>
+<tr class="row-odd"><td><p>ble_player_e2e_netstack</p></td>
+<td><p>BLE transport</p></td>
+<td><p>PASS</p></td>
+</tr>
+<tr class="row-even"><td><p>wifi_cadence –gate</p></td>
+<td><p>Wi-Fi scans and rejoins under a heavy effect</p></td>
+<td><p>cadence PASS; the policy step’s offline-boot evidence line was dropped by a direct Serial write (#954), the radio stayed off</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
 </section>
 </section>
 
@@ -551,11 +790,16 @@ boot-looped on a cache error).</p>
 <li><a class="reference internal" href="#problem">Problem</a></li>
 <li><a class="reference internal" href="#what-changed">What changed</a></li>
 <li><a class="reference internal" href="#handlers-that-write-under-the-player-mutex">Handlers that write under the player mutex</a></li>
+<li><a class="reference internal" href="#writes-off-looptask-ctrldrop-c13">Writes off loopTask (ctrldrop C13)</a></li>
 <li><a class="reference internal" href="#nothing-read-from-flash-under-the-lock">Nothing read from flash under the lock</a></li>
 <li><a class="reference internal" href="#verification">Verification</a></li>
 <li><a class="reference internal" href="#results-hitl-rig-1-c6fh4-jedec-464016">Results (hitl-rig-1, C6FH4, JEDEC 464016)</a></li>
 <li><a class="reference internal" href="#limits">Limits</a></li>
-<li><a class="reference internal" href="#code-layout">Code layout</a></li>
+<li><a class="reference internal" href="#code-layout">Code layout</a><ul>
+<li><a class="reference internal" href="#pinning-is-not-enough-the-pad-test">Pinning is not enough: the pad test</a></li>
+<li><a class="reference internal" href="#cache-lock">Cache lock</a></li>
+</ul>
+</li>
 </ul>
 </li>
 </ul>
