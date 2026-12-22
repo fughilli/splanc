@@ -160,9 +160,12 @@ Two consequences, neither a cut:
 
 - `kDiscoverHeadroom` (16 KB) is below `kHeapFloor` (24 KB). The first Improv provisioning
   of a new lamp, with discovery listening, dips to 20,200 B free (largest block 7,796).
-  That is under the floor the LED sizing promises the rest of the firmware. Raising the
-  headroom to the floor plus the provisioning draw (≈ 14 KB) would close it. This belongs
-  to the mesh owners and is filed as #1360.
+  That is under the floor the LED sizing promises the rest of the firmware. Filed as
+  #1360 and fixed by #1367, stacked on C2. The dip turned out to be the central's
+  connection itself (≈ 9.7 KB at once, before any loop pass). So the headroom is now floor +
+  connect + setup = 40 KB, and discovery pauses, freeing its block, while a central is
+  connected. A loaded_tls gate fails a first provisioning under 24 KB; on the stack it reads
+  37,584. Default lamps keep discovery only with the RAM cuts below it (≈ 103 KB vs 94,000 B).
 - A 1024+1024 fixture can't run the mesh at all: the block needs 53 KB more than the
   worst state leaves. The C5 target is the single-fixture player (D-940). Fitting a mesh
   at 2048 too would be a further ≈ 53 KB goal, and the cuts below count toward it as well.
@@ -297,7 +300,7 @@ HITL). The C5 gap moves by the same bytes: every cut here is in code both chips 
 3. **If the C5 is still short after that**, a lower LED cap on the C5 is the fallback. That
    is a product decision, and it is asked only with the R5 numbers in hand.
 
-Filed elsewhere: the mesh discovery headroom finding (§2.3) is #1360, for the mesh owners.
+Filed elsewhere: the mesh discovery headroom finding (§2.3) is #1360, fixed by #1367.
 
 ## 9. Evidence
 
