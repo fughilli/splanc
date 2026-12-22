@@ -2192,6 +2192,42 @@ constexpr uint32_t kRxStallUs = 50000;
 // image, LM_MESH_SPIKE, keeps its own path there while the mainline mesh is off.)
 #include "mesh_glue.h"
 
+// [loop] slow ns: where a netstack pass over 50 ms went (ctrldrop loopstall). Each mark
+// closes a fixed segment (a skipped mark's time falls into the next one); the destructor
+// prints them, in ms, only when the whole pass ran over (main.cpp's [loop] slow netstack
+// names the pass, this its parts). Its state is static, not in netstack_loop's frame: that
+// frame is on loopTask's deepest path (stack_bound_test; netstack_loop runs on loopTask
+// only), and the print is out of line.
+enum NsSeg : uint8_t { kSegBle, kSegBlePlayer, kSegRx, kSegMesh, kSegJoin, kSegTcp, kSegImprovDhcp, kSegSntp,
+                       kSegMisc, kSegServe, kSegN };
+__attribute__((noinline, cold)) static void ns_pass_slow_log(uint32_t total_us, const uint8_t *ms, uint32_t tail_ms) {
+  Log().printf("[loop] slow ns %lu ms: ble %u ble_player %u rx %u mesh %u join %u tcp %u improv_dhcp %u "
+               "sntp %u misc %u serve %u tail %lu\n",
+               (unsigned long)(total_us / 1000), ms[kSegBle], ms[kSegBlePlayer], ms[kSegRx], ms[kSegMesh],
+               ms[kSegJoin], ms[kSegTcp], ms[kSegImprovDhcp], ms[kSegSntp], ms[kSegMisc], ms[kSegServe],
+               (unsigned long)tail_ms);
+}
+struct NsPassState {
+  uint32_t t0, prev;
+  uint8_t ms[kSegN];  // (255: 255 ms or more)
+};
+static NsPassState g_ns_pass;
+struct NsPassProbe {
+  NsPassProbe() {
+    g_ns_pass.t0 = g_ns_pass.prev = (uint32_t)esp_timer_get_time();
+    memset(g_ns_pass.ms, 0, sizeof g_ns_pass.ms);
+  }
+  void mark(NsSeg seg) {
+    const uint32_t t = (uint32_t)esp_timer_get_time(), d = (t - g_ns_pass.prev) / 1000;
+    g_ns_pass.ms[seg] = (uint8_t)(d > 255 ? 255 : d);
+    g_ns_pass.prev = t;
+  }
+  ~NsPassProbe() {
+    const uint32_t end = (uint32_t)esp_timer_get_time(), t0 = g_ns_pass.t0;
+    if (end - t0 >= 50000) ns_pass_slow_log(end - t0, g_ns_pass.ms, (end - g_ns_pass.prev) / 1000);
+  }
+};
+
 // Stream out every slot's send window, as far as each peer's window allows; then the
 // served session's slot is selected again. (One slot on the players: just that one.)
 static void tcp_pump_all() {
@@ -2331,6 +2367,12 @@ __attribute__((noinline)) static void log_ws_close() {
   g_s->close_logged = true;
 }
 
+__attribute__((noinline, cold)) static void ws_frame_slow_log(uint32_t fd0, uint32_t fd1, uint32_t fd2, uint32_t in,
+                                                              int out) {
+  Log().printf("[loop] slow ws %lu ms: in %u B dispatch %lu, reply %d B write %lu\n",
+               (unsigned long)((fd2 - fd0) / 1000), (unsigned)in, (unsigned long)((fd1 - fd0) / 1000), out,
+               (unsigned long)((fd2 - fd1) / 1000));
+}
 static bool ws_pump() {
   // Drain EVERY TLS record available this call, not one. mbedtls_ssl_read returns one record's
   // plaintext; a single WS frame (e.g. a set_texture) is ~one record, so reading one per loop()
@@ -2441,7 +2483,9 @@ static bool ws_pump() {
         // lm_player_handle + persistence + device-side polling, identical to the vendor ws/wss
         // paths. Returns the reply length; reply bytes are in *reply (the app's tx buffer).
         const uint8_t *reply = nullptr;
+        const uint32_t fd0 = (uint32_t)esp_timer_get_time();
         int tn = lm_ws_dispatch(payload, (size_t)h.payload_len, &reply);
+        const uint32_t fd1 = (uint32_t)esp_timer_get_time();
         // < 0: the app asks to drop the session (netstack_transport.h): an upload window it
         // could not take, the P4's reply undelivered over the link. The client resumes.
         if (tn < 0) return WS_CLOSE(lm_devlog::kCloseAppDrop, tn);
@@ -2465,6 +2509,11 @@ static bool ws_pump() {
         if (tn > 0 && reply &&
             !ws_send(WS_OP_BINARY, const_cast<uint8_t *>(reply), (size_t)tn, kWsSendHeadroom))
           return WS_CLOSE_WRITE(tn);
+        {
+          // [loop] slow ws: a frame's dispatch or reply write over 50 ms (ctrldrop loopstall).
+          const uint32_t fd2 = (uint32_t)esp_timer_get_time();
+          if (fd2 - fd0 >= 50000) ws_frame_slow_log(fd0, fd1, fd2, (uint32_t)h.payload_len, tn);
+        }
         NS_TRACE(if (g_ns_reply_hook) g_ns_reply_hook(outcome));
         (void)outcome;
       } else if (h.opcode == WS_OP_PING) {
@@ -3649,6 +3698,7 @@ void netstack_loop() {
       g_loop_gap_max_us = now_us - g_loop_last_us;
     g_loop_last_us = now_us;
   }
+  NsPassProbe probe;
   static St st = AUTH;
   static uint32_t t = 0;
   static bool inited = false;
@@ -3677,10 +3727,12 @@ void netstack_loop() {
   // Service the heapless BLE host (drain the controller's HCI queue, run the Improv
   // GATT state machine). No-op after onboarding once the central disconnects.
   improv_ble_poll();
+  probe.mark(kSegBle);
   // Drain + reply to any player-protocol frame received over the BLE transport
   // (offline configuration). Must follow improv_ble_poll, which pumps the HCI
   // packets that feed the RX reassembler.
   player_ble_poll();
+  probe.mark(kSegBlePlayer);
   // NB: WiFi/BT coex arbitration runs on its own high-frequency esp_timer (coex_timer_cb), not here
   // — the ~22ms loop period was too coarse to time the BLE-yield slices. See coex_timer_cb.
   // Advance the incremental PMK derivation a small chunk per loop (once creds arrive). 64 HMAC-
@@ -3918,11 +3970,13 @@ void netstack_loop() {
   }
   } // end RX drain loop
   g_rx_draining = false;
+  probe.mark(kSegRx);
   NS_TRACE(if (n == 0) g_ns_rx_stamps.empty_poll_us = ns_now_us());
 #if defined(LM_MESH_SPIKE)
   mesh_spike_tick();
 #endif
   if (g_mesh) lm_mesh::service(st == DONE);
+  probe.mark(kSegMesh);
 
   // Commit WiFi credentials before associating. Two runtime provisioning paths, no baked creds:
   //  (1) BLE Improv — the provisioner writes wifi-settings over GATT (handled below); and
@@ -4396,11 +4450,13 @@ void netstack_loop() {
   }
   // Stream out any send-window segments the just-processed ACKs now allow (the send
   // window pipelines many segments in flight rather than one-per-RTT).
+  probe.mark(kSegJoin);
   tcp_pump_all();
   // TCP retransmission is the STACK's job: ns_tcp owns its RTO and ns_tcp_tick(now) emits a
   // retransmit when it fires. The app just provides the clock + carries the bytes — a
   // correctness backstop for genuine loss, not something the app should hand-roll.
   tcp_tick_all();
+  probe.mark(kSegTcp);
   // BLE Improv: the harness writes wifi-settings over GATT. Commit those creds + START
   // associating, then answer with the redirect URL once leased (Improv result FIRST, then
   // PROVISIONED — spec order) so a no-override e2e completes its provisioning phase.
@@ -4604,7 +4660,9 @@ void netstack_loop() {
       g_have_offer = false;
     }
   }
+  probe.mark(kSegImprovDhcp);
   sntp_service(st == DONE && g_leased);
+  probe.mark(kSegSntp);
   // Gratuitous-ARP announce, ONLY while no wss client is connected. A peer that joins
   // the AP after us (the phone joining amd-rig-ap after the C6 leased) can't resolve us
   // via our unreliable responder round-trip on a plain AP, so re-announce every ~3s so it
@@ -4729,10 +4787,12 @@ void netstack_loop() {
     static uint32_t ka = 0;
     if (millis() - ka > 4000) { ka = millis(); send_ping(g_offer_ip, 200); }
     stale_rst_resend();
+    probe.mark(kSegMisc);
     for (Session &ss : g_sess) {
       sess_select(&ss);
       serve_slot();
     }
+    probe.mark(kSegServe);
     sess_select(&g_sess[0]);
     tcp_ack_flush_all();  // after the replies: a deferred ACK rode one, or goes out bare now
   } else if (st == DONE && g_tcp_started) {
