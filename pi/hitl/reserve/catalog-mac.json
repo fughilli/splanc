@@ -18,8 +18,9 @@
       "comment": "The ios-phone unit's C6 DUT (8C:FD:49:12:56:E8), reached host-native by esptool over its USB-serial port. No 'devices' mount — the darwin runner has no container. HITL_ADAPTER_SERIAL is the board's USB serial (its MAC): the harness resolves /dev/cu.usbmodem<N> from it at reservation time, and openocd/gdb select the board's USB-JTAG by it. No HITL_ESP_PORT: a pinned port number goes stale when macOS renumbers.",
       "name": "c6-c",
       "type": "esp32c6",
+      "usb_location": "0x03140000",
       "env": {
-        "HITL_ADAPTER_SERIAL": "8C:FD:49:12:56:E8"
+        "HITL_ADAPTER_SERIAL": "{usb_serial}"
       }
     },
     {
@@ -35,16 +36,18 @@
       "comment": "The ios-phone-2 unit's C6 DUT (7C:0C:5F:CB:57:74, formerly hitl-rig-5's c6-cb5774). Same shape as c6-c: selected only by its USB serial, port resolved at reservation time.",
       "name": "c6-d",
       "type": "esp32c6",
+      "usb_location": "0x03120000",
       "env": {
-        "HITL_ADAPTER_SERIAL": "7C:0C:5F:CB:57:74"
+        "HITL_ADAPTER_SERIAL": "{usb_serial}"
       }
     },
     {
       "comment": "The third C6 (7C:0C:5F:CB:12:64, formerly hitl-rig-4's c6-cb1264), a plain pool board since 2026-12-17. Same shape as c6-c: selected only by its USB serial.",
       "name": "c6-e",
       "type": "esp32c6",
+      "usb_location": "0x03130000",
       "env": {
-        "HITL_ADAPTER_SERIAL": "7C:0C:5F:CB:12:64"
+        "HITL_ADAPTER_SERIAL": "{usb_serial}"
       }
     },
     {

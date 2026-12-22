@@ -53,7 +53,7 @@
   ],
 
   "discovery": {
-    "comment": "Auto-discover attached ESP32-C6 player boards by their built-in USB-JTAG by-id symlinks (one reservable unit per board, sticky ports, live hot-plug), and ingest runtime-seeded units (a network DUT Pi) from seeded_file. USB ports 2222-2229; seeded ports 2230-2233 (dedicated range above the USB pool). Each discovered unit unions in the analyzer tap cap from the broker's channel map. chip_overrides pins boards a bare USB scan can't disambiguate: the ESP32-C3 and ESP32-C6 share the native USB-JTAG PID (303a:1001), so a C3 would default to esp32c6/c6-; each override keys a board's MAC (its USB serial, matched case-/separator-insensitively) to the right type + name_prefix. rig-3's third DUT (/dev/ttyACM2, MAC AC:27:6E:7F:18:60) is an ESP32-C3. rig-4's c6-c9f54c (MAC 7C:0C:5F:C9:F5:4C) was un-quarantined on 2026-12-21 after a 100/100 flash/reset soak; type esp32c6-quarantine (no flash/radio caps) stays defined for pulling a faulty board out of the pool via an override. ESP32-C5 (type esp32c5, c5- names): rig-4's three dev boards for the 5 GHz mesh backhaul (D0:CF:13:F9:30:D0, D0:CF:13:F9:2F:80, D0:CF:13:F9:31:7C; ESP32-C5HF4 rev v1.0, same native USB-JTAG PID) were auto-typed esp32c6 on 2026-12-21 and CI booked c6-f9317c ~70 times, flashing C6 images onto a C5. Type esp32c5 has only flash/jtag/chip:esp32c5, so no C6 type- or caps-based request lands on them; reserve one with --unit c5-<mac>.",
+    "comment": "Auto-discover attached ESP32-C6 player boards by their built-in USB-JTAG by-id symlinks (one reservable unit per board, sticky ports, live hot-plug), and ingest runtime-seeded units (a network DUT Pi) from seeded_file. USB ports 2222-2229; seeded ports 2230-2233 (dedicated range above the USB pool). Each discovered unit unions in the analyzer tap cap from the broker's channel map. chip_overrides pins boards a bare USB scan can't disambiguate: the ESP32-C3 and ESP32-C6 share the native USB-JTAG PID (303a:1001), so a C3 would default to esp32c6/c6-; each override keys a board's MAC (its USB serial, matched case-/separator-insensitively) to the right type + name_prefix. rig-3's third DUT (/dev/ttyACM2, MAC AC:27:6E:7F:18:60) is an ESP32-C3. rig-4's c6-c9f54c (MAC 7C:0C:5F:C9:F5:4C) was un-quarantined on 2026-12-21 after a 100/100 flash/reset soak; type esp32c6-quarantine (no flash/radio caps) stays defined for pulling a faulty board out of the pool via an override. ESP32-C5 (type esp32c5, c5- names): rig-4's three dev boards for the 5 GHz mesh backhaul (D0:CF:13:F9:30:D0, D0:CF:13:F9:2F:80, D0:CF:13:F9:31:7C; ESP32-C5HF4 rev v1.0, same native USB-JTAG PID) were auto-typed esp32c6 on 2026-12-21 and CI booked c6-f9317c ~70 times, flashing C6 images onto a C5. Type esp32c5 has only flash/jtag/chip:esp32c5, so no C6 type- or caps-based request lands on them; reserve one with --unit c5-<mac>. Boards are keyed by USB PORT (key \"port\"; owner rule 2026-12-21: identify by port, keep serial for specific cases): each maps its /dev/serial/by-path link, and port_names keeps every unit's name on its physical port (read live 2026-12-21), so a board swapped on a port inherits that unit and its analyzer taps. HITL_ADAPTER_SERIAL is the attached board's live serial (also in /status); chip_overrides stay serial-keyed. A board on an unlisted port (or on rig-3, offline when the ports were read) keeps its serial-derived name.",
     "enabled": true,
     "glob": "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_*-if00",
     "type": "esp32c6",
@@ -68,6 +68,34 @@
     "max": 8,
     "seeded_file": "/var/lib/hitl/seeded-units.json",
     "seeded_ssh_port_base": 2230,
-    "seeded_max": 4
+    "seeded_max": 4,
+    "key": "port",
+    "port_names": {
+      "hitl-rig-1": {
+        "1-2.1": "c6-107950",
+        "1-2.2": "c6-123170",
+        "1-2.3": "c6-711130",
+        "1-2.4": "c6-711f48"
+      },
+      "hitl-rig-2": {
+        "1-1": "c6-fa0324",
+        "3-1": "c6-003f08",
+        "3-2.2": "c6-11f914",
+        "3-2.3": "c6-10ffcc",
+        "3-2.4": "c6-71226c"
+      },
+      "hitl-rig-4": {
+        "3-1.1": "c6-c9f54c",
+        "3-1.2": "c6-877188",
+        "3-1.3": "c6-86ff9c",
+        "3-1.4": "c6-70d350"
+      },
+      "hitl-rig-5": {
+        "3-1.2": "c6-70dba8",
+        "3-1.3": "c6-ca3a70",
+        "6-1": "c6-70ceb4",
+        "8-1": "c6-70c6bc"
+      }
+    }
   }
 }
