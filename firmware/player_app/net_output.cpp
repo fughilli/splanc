@@ -5,6 +5,7 @@
 // with lwIP macros otherwise.
 #include "serial_log.h"
 
+#include <errno.h>
 #include <string.h>
 
 #include "esp_heap_caps.h"
@@ -41,6 +42,42 @@ volatile uint32_t s_tx_frames = 0, s_tx_errors = 0;
 uint8_t s_seq[NET_OUTPUT_CHANNELS] = {};
 
 int s_sock = -1;
+
+// DDP receive counter (UDP 4048): datagrams and bytes, counted and dropped, never rendered.
+// A player sends DDP and takes none as input; this exists so one player can prove another's
+// DDP output arrives (the P4 release gate's receive check: p4-c sends, p4-d counts). Its own
+// low-priority task, idle in recvfrom: nothing on the render or send path.
+constexpr uint16_t kDdpPort = 4048;
+constexpr uint32_t kRxStackBytes = 2048;
+volatile uint32_t s_rx_frames = 0;
+volatile uint64_t s_rx_bytes = 0;
+portMUX_TYPE s_rx_mux = portMUX_INITIALIZER_UNLOCKED;  // s_rx_bytes is 64-bit
+
+void ddp_rx_task(void *) {
+  const int sock = lwip_socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  sockaddr_in addr = {};
+  addr.sin_family = AF_INET;
+  addr.sin_port = eth_to_nbo16(kDdpPort);
+  addr.sin_addr.s_addr = 0;  // INADDR_ANY
+  if (sock < 0 || lwip_bind(sock, reinterpret_cast<sockaddr *>(&addr), sizeof addr) < 0) {
+    Log().printf("[net] DDP receive counter: no socket on udp/%u (errno %d)\n", (unsigned)kDdpPort, errno);
+    if (sock >= 0) lwip_close(sock);
+    vTaskDelete(nullptr);
+    return;
+  }
+  static uint8_t buf[1500];  // one Ethernet MTU; the payload is only counted
+  for (;;) {
+    const int n = lwip_recvfrom(sock, buf, sizeof buf, 0, nullptr, nullptr);
+    if (n < 0) {
+      vTaskDelay(pdMS_TO_TICKS(10));
+      continue;
+    }
+    taskENTER_CRITICAL(&s_rx_mux);
+    s_rx_frames = s_rx_frames + 1;
+    s_rx_bytes = s_rx_bytes + (uint64_t)n;
+    taskEXIT_CRITICAL(&s_rx_mux);
+  }
+}
 
 bool send_frame(const Frame &f, const NetoutTarget (&t)[NET_OUTPUT_CHANNELS]) {
   if (s_sock < 0) {
@@ -141,6 +178,10 @@ bool net_output_begin(uint32_t max_leds) {
     Log().printf("[net] sender task FAILED\n");
     return false;
   }
+  if (xTaskCreatePinnedToCore(ddp_rx_task, "ddp_rx", kRxStackBytes, nullptr, tskIDLE_PRIORITY + 1, nullptr,
+                              tskNO_AFFINITY) != pdPASS) {
+    Log().printf("[net] DDP receive counter task FAILED\n");  // the outputs still work
+  }
   Log().printf("[net] output ready: up to %u LEDs, 3 x %u B\n", (unsigned)max_leds, (unsigned)s_cap_bytes);
   return true;
 }
@@ -203,6 +244,13 @@ void net_output_quiesce_ask(void) {
 }
 
 bool net_output_parked(void) { return s_task == nullptr || s_parked; }
+
+void net_output_ddp_rx_counters(uint32_t *frames, uint64_t *bytes) {
+  taskENTER_CRITICAL(&s_rx_mux);
+  if (frames) *frames = s_rx_frames;
+  if (bytes) *bytes = s_rx_bytes;
+  taskEXIT_CRITICAL(&s_rx_mux);
+}
 
 void net_output_counters(uint32_t *frames, uint32_t *errors) {
   if (frames) *frames = s_tx_frames;
