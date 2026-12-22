@@ -73,6 +73,9 @@ def _resource_type(catalog: dict, type_name: str) -> tuple[str, list[str]]:
     return rt.get("kind", ""), list(rt.get("capabilities", []))
 
 
+_BY_PATH = "/dev/serial/by-path/"
+
+
 def _jtag_mac(dev: str) -> str:
     """The MAC out of a USB-JTAG by-id path, or "". Parsed off the marker (NOT by
     splitting on ':', since the MAC itself contains colons and the entry may carry
@@ -90,17 +93,35 @@ def _identifier(component: dict) -> str:
     HITL_ADAPTER_SERIAL_1 / HITL_TTY_1 on a rig's 2nd DUT count); otherwise parse
     the USB-JTAG serial out of the first `devices` entry."""
     env = component.get("env", {})
-    for prefix in _ID_KEYS:
-        for k in sorted(env):  # deterministic; the base key sorts before _1
-            if (k == prefix or k.startswith(prefix)) and env[k]:
-                return env[k]
+
+    def from_env(prefixes):
+        for prefix in prefixes:
+            for k in sorted(env):  # deterministic; the base key sorts before _1
+                # {usb_serial}: filled by the daemon from the attached board, no id here
+                if (k == prefix or k.startswith(prefix)) and env[k] and "{" not in env[k]:
+                    return env[k]
+        return ""
+
+    # Device serials first; a bare tty name only when nothing names the board/port.
+    found = from_env(_ID_KEYS[:3])
+    if found:
+        return found
+    if component.get("match_serial"):
+        return component["match_serial"]
+    if component.get("usb_location"):  # darwin: the board's IOKit port
+        return f"usb location {component['usb_location']}"
     devices = component.get("devices", [])
     if devices:
         mac = _jtag_mac(devices[0])
         if mac:
             return mac
-        return devices[0].split(":", 1)[0]  # non-JTAG device: strip mount suffix
-    return ""
+        host = devices[0].rsplit(":/", 1)[0]  # strip the ':/dev/...' mount suffix
+        if host.startswith(_BY_PATH):
+            # Keyed by USB port: the board there is whatever is attached (the daemon
+            # reports its serial live in /status).
+            return "usb port " + host[len(_BY_PATH) :]
+        return from_env(_ID_KEYS[3:]) or host
+    return from_env(_ID_KEYS[3:])
 
 
 def _unit_of(catalog: dict, component_name: str) -> tuple[str, bool]:

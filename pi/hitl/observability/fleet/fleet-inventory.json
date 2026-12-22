@@ -137,7 +137,7 @@
     "type": "esp32c6-rf-coupled",
     "kind": "usb",
     "capabilities": "flash, monitor, jtag, gdb, chip:esp32c6, rf:sdr-coupled",
-    "identifier": "58:E6:C5:11:FC:B0",
+    "identifier": "usb port pci-0000:75:00.4-usb-0:1.4:1.0",
     "discovered": false,
     "pin_only": true,
     "source": "catalog-sdr.json"
@@ -150,7 +150,7 @@
     "type": "esp32c6-rf-coupled",
     "kind": "usb",
     "capabilities": "flash, monitor, jtag, gdb, chip:esp32c6, rf:sdr-coupled",
-    "identifier": "58:E6:C5:11:FC:D8",
+    "identifier": "usb port pci-0000:75:00.4-usb-0:1.2:1.0",
     "discovered": false,
     "pin_only": true,
     "source": "catalog-sdr.json"
@@ -171,12 +171,12 @@
   {
     "host": "amd-rig",
     "board": "x86_64 (SDR + phone bench)",
-    "unit": "android-phone, c6-a",
+    "unit": "c6-a",
     "dut": "c6-a",
-    "type": "esp32c6",
+    "type": "esp32c6-quarantine",
     "kind": "usb",
-    "capabilities": "flash, monitor, jtag, gdb, improv, wss-app, led-strip",
-    "identifier": "8C:FD:49:11:32:18",
+    "capabilities": "chip:esp32c6, quarantine",
+    "identifier": "usb port pci-0000:76:00.4-usb-0:1:1.0",
     "discovered": false,
     "pin_only": false,
     "source": "catalog-phone.json"
@@ -184,12 +184,12 @@
   {
     "host": "amd-rig",
     "board": "x86_64 (SDR + phone bench)",
-    "unit": "android-emu, c6-b",
+    "unit": "android-phone, android-emu, c6-b",
     "dut": "c6-b",
     "type": "esp32c6",
     "kind": "usb",
     "capabilities": "flash, monitor, jtag, gdb, improv, wss-app, led-strip",
-    "identifier": "58:E6:C5:F9:83:C8",
+    "identifier": "usb port pci-0000:75:00.3-usb-0:3:1.0",
     "discovered": false,
     "pin_only": false,
     "source": "catalog-phone.json"
@@ -228,7 +228,7 @@
     "type": "esp32c6",
     "kind": "usb",
     "capabilities": "flash, monitor, improv, wss-app, led-strip",
-    "identifier": "8C:FD:49:12:56:E8",
+    "identifier": "usb location 0x03140000",
     "discovered": false,
     "pin_only": false,
     "source": "catalog-mac.json"
@@ -254,7 +254,7 @@
     "type": "esp32c6",
     "kind": "usb",
     "capabilities": "flash, monitor, improv, wss-app, led-strip",
-    "identifier": "7C:0C:5F:CB:57:74",
+    "identifier": "usb location 0x03120000",
     "discovered": false,
     "pin_only": false,
     "source": "catalog-mac.json"
@@ -267,7 +267,7 @@
     "type": "esp32c6",
     "kind": "usb",
     "capabilities": "flash, monitor, improv, wss-app, led-strip",
-    "identifier": "7C:0C:5F:CB:12:64",
+    "identifier": "usb location 0x03130000",
     "discovered": false,
     "pin_only": false,
     "source": "catalog-mac.json"
@@ -293,7 +293,7 @@
     "type": "esp32c6",
     "kind": "usb",
     "capabilities": "flash, monitor, improv, wss-app, led-strip",
-    "identifier": "98:88:E0:71:3C:DC",
+    "identifier": "usb location 0x03131000",
     "discovered": false,
     "pin_only": false,
     "source": "catalog-mac-2.json"
@@ -306,7 +306,7 @@
     "type": "esp32c6",
     "kind": "usb",
     "capabilities": "flash, monitor, improv, wss-app, led-strip",
-    "identifier": "98:88:E0:71:0B:E0",
+    "identifier": "usb location 0x03134000",
     "discovered": false,
     "pin_only": false,
     "source": "catalog-mac-2.json"
@@ -319,7 +319,7 @@
     "type": "esp32c6",
     "kind": "usb",
     "capabilities": "flash, monitor, improv, wss-app, led-strip",
-    "identifier": "98:88:E0:71:4F:54",
+    "identifier": "usb location 0x03120000",
     "discovered": false,
     "pin_only": false,
     "source": "catalog-mac-2.json"
@@ -332,7 +332,7 @@
     "type": "esp32c6",
     "kind": "usb",
     "capabilities": "flash, monitor, improv, wss-app, led-strip",
-    "identifier": "98:88:E0:71:1B:88",
+    "identifier": "usb location 0x03110000",
     "discovered": false,
     "pin_only": false,
     "source": "catalog-mac-2.json"

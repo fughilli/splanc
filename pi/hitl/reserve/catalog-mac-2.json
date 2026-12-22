@@ -22,41 +22,47 @@
       "name": "c6-red",
       "type": "esp32c6",
       "comment": "blinks red under MicroPython until a job flashes it",
+      "usb_location": "0x03131000",
       "env": {
-        "HITL_ADAPTER_SERIAL": "98:88:E0:71:3C:DC"
+        "HITL_ADAPTER_SERIAL": "{usb_serial}"
       }
     },
     {
       "name": "c6-green",
       "type": "esp32c6",
       "comment": "blinks green",
+      "usb_location": "0x03134000",
       "env": {
-        "HITL_ADAPTER_SERIAL": "98:88:E0:71:0B:E0"
+        "HITL_ADAPTER_SERIAL": "{usb_serial}"
       }
     },
     {
       "name": "c6-blue",
       "type": "esp32c6",
       "comment": "blinks blue",
+      "usb_location": "0x03120000",
       "env": {
-        "HITL_ADAPTER_SERIAL": "98:88:E0:71:4F:54"
+        "HITL_ADAPTER_SERIAL": "{usb_serial}"
       }
     },
     {
       "name": "c6-yellow",
       "type": "esp32c6",
       "comment": "blinks yellow",
+      "usb_location": "0x03110000",
       "env": {
-        "HITL_ADAPTER_SERIAL": "98:88:E0:71:1B:88"
+        "HITL_ADAPTER_SERIAL": "{usb_serial}"
       }
     },
     {
       "name": "coil",
       "type": "esp32c6",
-      "comment": "the COIL lamp all four phones point at (Splanc player, BLE/Wi-Fi MAC ...:5F:CA)",
+      "comment": "the COIL lamp all four phones point at (Splanc player, BLE/Wi-Fi MAC ...:5F:CA). Port-keyed like the others AND serial-pinned (match_serial): it is the owner's lamp, so a reservation must never get a different board on its port.",
       "capabilities": ["coil"],
+      "usb_location": "0x03140000",
+      "match_serial": "98:88:E0:71:5F:C8",
       "env": {
-        "HITL_ADAPTER_SERIAL": "98:88:E0:71:5F:C8",
+        "HITL_ADAPTER_SERIAL": "{usb_serial}",
         "HITL_PARK_ON_RELEASE": "0"
       }
     },
