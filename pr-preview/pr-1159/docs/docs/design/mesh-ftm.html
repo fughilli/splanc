@@ -396,7 +396,20 @@ fold is right.</p>
 <p>The per-queue words are the end of the queue’s existing status block (<code class="docutils literal notranslate"><span class="pre">TXQ_STATUS_BASE</span></code>
 <code class="docutils literal notranslate"><span class="pre">0x600A54E0</span></code>, PMD <code class="docutils literal notranslate"><span class="pre">0x54E8</span></code>). The hardware latches them whenever a queued frame gets its ACK.
 No enable bit was needed. The receiver’s MAC writes t3 back into the RX vector of the frame
-it ACKed. The vendor waits 50 µs before reading it, and our reap is always later than that.</p>
+it ACKed. The vendor waits 50 µs before reading it.</p>
+<p>Our reap is <strong>not</strong> always later. The RX ring hands a frame over as it completes, and the
+loop (or the side queue, when the loop stalls) can copy its RX vector before the write-back
+lands. That copy holds a torn t3: on hitl-rig-1 (c6-711f48 + c6-123170, 2026-12-22) a
+delayed re-read found changed stamp bytes in 4 of 5,231 and 2 of 4,640 copies. Every one
+moved the phase value, typically half a µs (phase 1 for state 41). Among a run’s ~12 voting
+stamps, 3–5 such strays made the vote Mixed (mesh_range, “phase 0 after the force”).</p>
+<p>So while ranging is on, the transport settles each copy (<code class="docutils literal notranslate"><span class="pre">ftm::settle_stamps</span></code>): it
+re-reads the stamp bytes after a short wait, and again while a round changed any (at most
+4). In five pinned runs on the same pair this caught 6 torn copies. Every stamp voted 41,
+except one stable stamp 2.8 µs off, a rare stray the vote tolerates. The vote itself stays
+strict and needs at least 6 stamps. MESH RANGE prints <code class="docutils literal notranslate"><span class="pre">range</span> <span class="pre">rxv</span> <span class="pre">settled=…</span></code> and each
+neighbour’s held stamps (<code class="docutils literal notranslate"><span class="pre">range</span> <span class="pre">stamps</span> <span class="pre">id=…</span> <span class="pre">st=seq:phase:turn,…</span></code>), so a failure’s serial
+log carries its evidence.</p>
 <p>Other findings:</p>
 <ul class="simple">
 <li><p><strong>Effective resolution:</strong> RX ticks are always even and TX ticks always odd. Sampling runs
