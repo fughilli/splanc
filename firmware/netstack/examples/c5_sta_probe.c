@@ -210,6 +210,7 @@ static int ap_rssi(void) {
 static volatile int g_auth_status = -1, g_assoc_status = -1, g_deauth_reason = -1;
 static uint32_t g_eapol_in, g_eapol_out, g_keys, g_rekeys, g_dec_fail, g_dec_ok, g_dec_group;
 static uint32_t g_grp_after;
+static uint32_t g_rssi_odd;  // frames from the AP whose RSSI byte is not a signal level
 static uint32_t g_grp_rx, g_grp_prot;  // group-addressed data from the AP: all / protected  // group-addressed frames decrypted after the rekey (M5)
 static uint8_t g_ip[4], g_srv[4], g_mask[4];
 static volatile int g_dhcp_type;  // 2 OFFER, 5 ACK, 6 NAK
@@ -370,7 +371,14 @@ static void dispatch(uint32_t dlen) {
     const uint8_t *f = g_rx + VEC;
     int rssi = (int8_t)g_rx[0];
     bool from_ap = !memcmp(f + 10, g_bssid, 6);
-    if (from_ap) {
+    if (from_ap && (rssi >= 0 || rssi < -110)) {
+        // Not a signal level: seen on 5 GHz now and then (M5). Logged, kept out of the stats.
+        if (g_rssi_odd++ < 6)
+            printf("RSSI_ODD rssi=%d fmt=%u rate=%u fc=%02x%02x len=%" PRIu32
+                   " v=%02x%02x%02x%02x\n",
+                   rssi, g_rx[39] & 0xf, g_rx[1] & 0x1f, f[0], f[1], flen, g_rx[0], g_rx[1],
+                   g_rx[2], g_rx[3]);
+    } else if (from_ap) {
         g_ap_rssi_sum[g_ap_rssi_i] = rssi;
         g_ap_rssi_i = (g_ap_rssi_i + 1) & 7;
         if (g_ap_rssi_n < 8) g_ap_rssi_n++;
@@ -758,11 +766,13 @@ static void ack_study(void) {
         char pat[STUDY_N + 1];
         int64_t ap0 = g_ap_frames;
         for (int i = 0; i < STUDY_N; i++) {
-            // To the rig AP's discard port; to the M5 test AP, a port per block (it counts them).
-            uint16_t port = g_band5 ? (uint16_t)(9000 + k) : 9;
+            // To the rig AP's discard port; to the M5 test AP's port 9000, which counts
+            // them by the block number in the first payload byte.
+            uint16_t port = g_band5 ? 9000 : 9;
             uint8_t u[8 + 32] = {0xc5, 0x03, (uint8_t)(port >> 8), (uint8_t)port};
             u[5] = 8 + 32;
             memset(u + 8, 0x5a, 32);
+            u[8] = (uint8_t)k;
             uint32_t pl = ipv4(p, 17, g_ip, g_srv, u, sizeof u);
             uint8_t h[26] = {0x88, 0x41, 0, 0};
             memcpy(h + 4, g_bssid, 6);

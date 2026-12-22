@@ -7,8 +7,9 @@
 //     (the harness generates the PSK per run; it is never printed);
 //   - starts the AP (WPA2-PSK/CCMP, no PMF required, DHCP server, lwIP answers ARP and
 //     ping) and prints `AP UP ch=<n> mac=<bssid>`;
-//   - counts the UDP datagrams the station sends to ports 9000-9015 (one port per ACK-study
-//     block): what the AP's stack received, the counterpart of the rig AP's rx_packets;
+//   - counts the UDP datagrams the station sends to port 9000, by the ACK-study block number
+//     in their first byte: what the AP's stack received, the counterpart of the rig AP's
+//     rx_packets (one receive socket: lwIP allows 10);
 //   - broadcasts one UDP datagram a second (port 9999), so the station has group-addressed
 //     traffic to decrypt after a group rekey;
 //   - on `DUMP` prints `APRX port=<p> n=<count>` lines, the station's RSSI at the AP
@@ -16,6 +17,7 @@
 #include <inttypes.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <errno.h>
 #include <string.h>
 
 #include "esp_event.h"
@@ -31,7 +33,7 @@
 #include "nvs_flash.h"
 
 #define PORT0 9000
-#define NPORTS 16
+#define NBLOCKS 16
 
 static char g_line[300];
 static int g_n;
@@ -64,43 +66,43 @@ static int unhex(const char *s, uint8_t *out, int cap) {
     return n;
 }
 
-static volatile uint32_t g_rx[NPORTS];
+static volatile uint32_t g_rx[NBLOCKS];
+static esp_netif_t *g_ap_netif;
 static volatile uint32_t g_joins, g_leaves, g_bc_ok, g_bc_err;
+static volatile int g_bc_errno;
 
 static void udp_task(void *arg) {
     (void)arg;
-    int socks[NPORTS];
-    for (int i = 0; i < NPORTS; i++) {
-        socks[i] = socket(AF_INET, SOCK_DGRAM, 0);
-        struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(PORT0 + i)};
-        bind(socks[i], (struct sockaddr *)&a, sizeof a);
-    }
+    int rx = socket(AF_INET, SOCK_DGRAM, 0);
+    struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(PORT0)};
+    bind(rx, (struct sockaddr *)&a, sizeof a);
     static uint8_t buf[256];
     int bc = socket(AF_INET, SOCK_DGRAM, 0);
     int on = 1;
     setsockopt(bc, SOL_SOCKET, SO_BROADCAST, &on, sizeof on);
-    struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons(9999),
-                             .sin_addr.s_addr = htonl(0xffffffffu)};
+    struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons(9999)};
     int64_t last_bc = 0;
     for (;;) {
         if (esp_timer_get_time() - last_bc > 1000000) {
-            if (sendto(bc, "m5-group", 8, 0, (struct sockaddr *)&to, sizeof to) == 8)
+            // The subnet broadcast, read each time: the AP netif gets its address after
+            // this task starts, and lwIP has no route for 255.255.255.255 without one.
+            esp_netif_ip_info_t ip;
+            esp_netif_get_ip_info(g_ap_netif, &ip);
+            to.sin_addr.s_addr = ip.ip.addr | ~ip.netmask.addr;
+            if (ip.ip.addr && sendto(bc, "m5-group", 8, 0, (struct sockaddr *)&to, sizeof to) == 8)
                 g_bc_ok++;
-            else
+            else {
                 g_bc_err++;
+                g_bc_errno = errno;
+            }
             last_bc = esp_timer_get_time();
         }
         fd_set rs;
         FD_ZERO(&rs);
-        int mx = 0;
-        for (int i = 0; i < NPORTS; i++) {
-            FD_SET(socks[i], &rs);
-            if (socks[i] > mx) mx = socks[i];
-        }
+        FD_SET(rx, &rs);
         struct timeval tv = {.tv_sec = 1};
-        if (select(mx + 1, &rs, NULL, NULL, &tv) <= 0) continue;
-        for (int i = 0; i < NPORTS; i++)
-            if (FD_ISSET(socks[i], &rs) && recv(socks[i], buf, sizeof buf, 0) > 0) g_rx[i]++;
+        if (select(rx + 1, &rs, NULL, NULL, &tv) <= 0) continue;
+        if (recv(rx, buf, sizeof buf, 0) > 0 && buf[0] < NBLOCKS) g_rx[buf[0]]++;
     }
 }
 
@@ -153,7 +155,8 @@ void app_main(void) {
 
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
-    esp_netif_create_default_wifi_ap();
+    g_ap_netif = esp_netif_create_default_wifi_ap();
+    esp_netif_set_default_netif(g_ap_netif);
     wifi_init_config_t wc = WIFI_INIT_CONFIG_DEFAULT();
     wc.nvs_enable = 0;
     ESP_ERROR_CHECK(esp_wifi_init(&wc));
@@ -185,15 +188,15 @@ void app_main(void) {
 
     for (;;) {
         if (read_line() && !strcmp(g_line, "DUMP")) {
-            for (int i = 0; i < NPORTS; i++)
+            for (int i = 0; i < NBLOCKS; i++)
                 if (g_rx[i]) printf("APRX port=%d n=%" PRIu32 "\n", PORT0 + i, g_rx[i]);
             wifi_sta_list_t l;
             if (esp_wifi_ap_get_sta_list(&l) == ESP_OK)
                 for (int i = 0; i < l.num; i++)
                     printf("APSTA mac=" MACSTR " rssi=%d\n", MAC2STR(l.sta[i].mac), l.sta[i].rssi);
             printf("APDUMP joins=%" PRIu32 " leaves=%" PRIu32 " bcast_ok=%" PRIu32
-                   " bcast_err=%" PRIu32 " END\n",
-                   g_joins, g_leaves, g_bc_ok, g_bc_err);
+                   " bcast_err=%" PRIu32 " errno=%d END\n",
+                   g_joins, g_leaves, g_bc_ok, g_bc_err, g_bc_errno);
         }
         vTaskDelay(pdMS_TO_TICKS(20));
     }
