@@ -1013,6 +1013,7 @@ cc_library(
 cc_test(
     name = "task_stacks_test",
     srcs = ["task_stacks_test.cc"],
+    copts = ["-UNDEBUG"],  # its asserts are the test, -c opt too
     deps = [
         ":task_stacks_hdr",
         "@rules_requirements//cc:case",
