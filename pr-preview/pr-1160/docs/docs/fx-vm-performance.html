@@ -207,6 +207,7 @@
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="quickstart.html">Quickstart</a></li>
 <li class="toctree-l1"><a class="reference internal" href="manifesto.html">The manifesto</a></li>
+<li class="toctree-l1"><a class="reference internal" href="CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="whats-new.html">What's new</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../architecture.html">Architecture</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -276,10 +277,12 @@
 <li class="toctree-l2"><a class="reference internal" href="design/ios-support.html">iOS support</a></li>
 <li class="toctree-l2"><a class="reference internal" href="design/on-device-models.html">On-device models</a></li>
 <li class="toctree-l2"><a class="reference internal" href="design/effects-demo.html">Effects demo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="design/fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="decisions.html">Decision log</a></li>
 <li class="toctree-l1"><a class="reference internal" href="requirements-driven-development.html">Requirements-driven development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="infra-risk-analysis.html">Infrastructure risk analysis</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">Meta</span></p>
 <ul>
@@ -363,8 +366,8 @@ held-out programs (<code class="docutils literal notranslate"><span class="pre">
 <td><p>160</p></td>
 <td><p>65</p></td>
 <td><p>7</p></td>
-<td><p>3.8%</p></td>
-<td><p>6.2%</p></td>
+<td><p>3.9%</p></td>
+<td><p>6.3%</p></td>
 <td><p>13%</p></td>
 <td><p>PASS</p></td>
 </tr>
@@ -373,8 +376,8 @@ held-out programs (<code class="docutils literal notranslate"><span class="pre">
 <td><p>160</p></td>
 <td><p>65</p></td>
 <td><p>7</p></td>
-<td><p>6.3%</p></td>
-<td><p>11.2%</p></td>
+<td><p>6.4%</p></td>
+<td><p>11.1%</p></td>
 <td><p>13%</p></td>
 <td><p>PASS</p></td>
 </tr>
@@ -414,10 +417,10 @@ held-out programs (<code class="docutils literal notranslate"><span class="pre">
 <td><p>±26.8%</p></td>
 </tr>
 <tr class="row-odd"><td><p>Held-out accuracy</p></td>
-<td><p>RMS 3.8% · mean 3.1% · max 6.2% · R² 0.993</p></td>
+<td><p>RMS 3.9% · mean 3.2% · max 6.3% · R² 0.992</p></td>
 </tr>
 <tr class="row-even"><td><p>Verdict</p></td>
-<td><p>PASS (RMS 3.8% vs 13% tolerance)</p></td>
+<td><p>PASS (RMS 3.9% vs 13% tolerance)</p></td>
 </tr>
 </tbody>
 </table>
@@ -435,12 +438,12 @@ held-out programs (<code class="docutils literal notranslate"><span class="pre">
 </thead>
 <tbody>
 <tr class="row-even"><td><p>update_fixed</p></td>
-<td><p>19004.5</p></td>
-<td><p>118777.8</p></td>
+<td><p>2434.8</p></td>
+<td><p>15217.5</p></td>
 </tr>
 <tr class="row-odd"><td><p>shade_fixed</p></td>
-<td><p>770.5</p></td>
-<td><p>4815.5</p></td>
+<td><p>795.5</p></td>
+<td><p>4971.9</p></td>
 </tr>
 <tr class="row-even"><td><p>show_fixed</p></td>
 <td><p>72774.1</p></td>
@@ -480,28 +483,28 @@ benchmark actually exercised). Sorted by cost.</p>
 <td><p></p></td>
 </tr>
 <tr class="row-even"><td><p>BinMath:pow</p></td>
-<td><p>1537.28</p></td>
-<td><p>9608.01</p></td>
+<td><p>1539.30</p></td>
+<td><p>9620.65</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-odd"><td><p>UnMath:tan</p></td>
-<td><p>969.41</p></td>
-<td><p>6058.82</p></td>
+<td><p>971.42</p></td>
+<td><p>6071.40</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-even"><td><p>BinMath:atan2</p></td>
-<td><p>955.46</p></td>
-<td><p>5971.62</p></td>
+<td><p>957.48</p></td>
+<td><p>5984.22</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-odd"><td><p>Hsv2Rgb</p></td>
-<td><p>850.05</p></td>
-<td><p>5312.84</p></td>
+<td><p>851.41</p></td>
+<td><p>5321.33</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-even"><td><p>UnMath:log</p></td>
-<td><p>778.17</p></td>
-<td><p>4863.56</p></td>
+<td><p>778.01</p></td>
+<td><p>4862.55</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-odd"><td><p>&#64;ctxfix</p></td>
@@ -520,8 +523,8 @@ benchmark actually exercised). Sorted by cost.</p>
 <td><p></p></td>
 </tr>
 <tr class="row-even"><td><p>UnMath:sqrt</p></td>
-<td><p>617.36</p></td>
-<td><p>3858.53</p></td>
+<td><p>619.37</p></td>
+<td><p>3871.05</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-odd"><td><p>BinMath</p></td>
@@ -535,23 +538,23 @@ benchmark actually exercised). Sorted by cost.</p>
 <td><p></p></td>
 </tr>
 <tr class="row-odd"><td><p>Smoothstep</p></td>
-<td><p>578.64</p></td>
-<td><p>3616.51</p></td>
+<td><p>579.31</p></td>
+<td><p>3620.72</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-even"><td><p>UnMath:exp</p></td>
-<td><p>572.85</p></td>
-<td><p>3580.32</p></td>
+<td><p>573.37</p></td>
+<td><p>3583.54</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-odd"><td><p>Cross</p></td>
-<td><p>563.23</p></td>
-<td><p>3520.20</p></td>
+<td><p>565.24</p></td>
+<td><p>3532.73</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-even"><td><p>Normalize</p></td>
-<td><p>507.36</p></td>
-<td><p>3171.01</p></td>
+<td><p>508.04</p></td>
+<td><p>3175.22</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-odd"><td><p>DistanceFix</p></td>
@@ -565,13 +568,13 @@ benchmark actually exercised). Sorted by cost.</p>
 <td><p></p></td>
 </tr>
 <tr class="row-odd"><td><p>UnMath:cos</p></td>
-<td><p>440.42</p></td>
-<td><p>2752.65</p></td>
+<td><p>442.42</p></td>
+<td><p>2765.12</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-even"><td><p>Palette</p></td>
-<td><p>417.45</p></td>
-<td><p>2609.08</p></td>
+<td><p>419.42</p></td>
+<td><p>2621.40</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-odd"><td><p>SqrtFix</p></td>
@@ -580,23 +583,23 @@ benchmark actually exercised). Sorted by cost.</p>
 <td><p></p></td>
 </tr>
 <tr class="row-even"><td><p>UnMath:sin</p></td>
-<td><p>369.24</p></td>
-<td><p>2307.75</p></td>
+<td><p>371.22</p></td>
+<td><p>2320.15</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-odd"><td><p>BinMath:mod</p></td>
-<td><p>364.85</p></td>
-<td><p>2280.29</p></td>
+<td><p>366.83</p></td>
+<td><p>2292.69</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-even"><td><p>Distance</p></td>
-<td><p>364.52</p></td>
-<td><p>2278.27</p></td>
+<td><p>365.19</p></td>
+<td><p>2282.47</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-odd"><td><p>Length</p></td>
-<td><p>315.13</p></td>
-<td><p>1969.57</p></td>
+<td><p>315.80</p></td>
+<td><p>1973.77</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-even"><td><p>Hsv2RgbFix</p></td>
@@ -620,8 +623,8 @@ benchmark actually exercised). Sorted by cost.</p>
 <td><p></p></td>
 </tr>
 <tr class="row-even"><td><p>Div</p></td>
-<td><p>257.76</p></td>
-<td><p>1611.00</p></td>
+<td><p>259.73</p></td>
+<td><p>1623.30</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-odd"><td><p>F2Fix</p></td>
@@ -655,8 +658,8 @@ benchmark actually exercised). Sorted by cost.</p>
 <td><p></p></td>
 </tr>
 <tr class="row-odd"><td><p>Mix</p></td>
-<td><p>241.42</p></td>
-<td><p>1508.85</p></td>
+<td><p>241.87</p></td>
+<td><p>1511.68</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-even"><td><p>CrossFix</p></td>
@@ -675,8 +678,8 @@ benchmark actually exercised). Sorted by cost.</p>
 <td><p></p></td>
 </tr>
 <tr class="row-odd"><td><p>Hash3</p></td>
-<td><p>143.33</p></td>
-<td><p>895.79</p></td>
+<td><p>145.24</p></td>
+<td><p>907.72</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-even"><td><p>Scale</p></td>
@@ -685,64 +688,64 @@ benchmark actually exercised). Sorted by cost.</p>
 <td><p></p></td>
 </tr>
 <tr class="row-odd"><td><p>UnMath:fract</p></td>
-<td><p>123.71</p></td>
-<td><p>773.16</p></td>
+<td><p>125.62</p></td>
+<td><p>785.12</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-even"><td><p>UnMath:ceil</p></td>
-<td><p>119.13</p></td>
-<td><p>744.57</p></td>
+<td><p>121.04</p></td>
+<td><p>756.48</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-odd"><td><p>Dot</p></td>
-<td><p>118.23</p></td>
-<td><p>738.94</p></td>
+<td><p>118.68</p></td>
+<td><p>741.77</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-even"><td><p>Sub</p></td>
-<td><p>113.50</p></td>
-<td><p>709.35</p></td>
+<td><p>115.40</p></td>
+<td><p>721.24</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-odd"><td><p>Clamp</p></td>
-<td><p>113.43</p></td>
-<td><p>708.94</p></td>
+<td><p>114.34</p></td>
+<td><p>714.60</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-even"><td><p>Mul</p></td>
-<td><p>110.00</p></td>
-<td><p>687.48</p></td>
+<td><p>112.20</p></td>
+<td><p>701.23</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-odd"><td><p>Hash1</p></td>
-<td><p>106.91</p></td>
-<td><p>668.22</p></td>
+<td><p>108.81</p></td>
+<td><p>680.08</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-even"><td><p>Add</p></td>
-<td><p>105.11</p></td>
-<td><p>656.94</p></td>
+<td><p>107.29</p></td>
+<td><p>670.56</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-odd"><td><p>BinMath:step</p></td>
-<td><p>102.06</p></td>
-<td><p>637.85</p></td>
+<td><p>103.95</p></td>
+<td><p>649.68</p></td>
+<td><p>yes</p></td>
+</tr>
+<tr class="row-even"><td><p>BinMath:max</p></td>
+<td><p>101.06</p></td>
+<td><p>631.61</p></td>
+<td><p>yes</p></td>
+</tr>
+<tr class="row-odd"><td><p>BinMath:min</p></td>
+<td><p>100.69</p></td>
+<td><p>629.34</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-even"><td><p>ExpFix</p></td>
 <td><p>100.00</p></td>
 <td><p>625.00</p></td>
 <td><p></p></td>
-</tr>
-<tr class="row-odd"><td><p>BinMath:max</p></td>
-<td><p>99.17</p></td>
-<td><p>619.81</p></td>
-<td><p>yes</p></td>
-</tr>
-<tr class="row-even"><td><p>BinMath:min</p></td>
-<td><p>98.81</p></td>
-<td><p>617.54</p></td>
-<td><p>yes</p></td>
 </tr>
 <tr class="row-odd"><td><p>DivFix</p></td>
 <td><p>80.00</p></td>
@@ -785,8 +788,8 @@ benchmark actually exercised). Sorted by cost.</p>
 <td><p></p></td>
 </tr>
 <tr class="row-odd"><td><p>UnMath:floor</p></td>
-<td><p>74.35</p></td>
-<td><p>464.67</p></td>
+<td><p>76.23</p></td>
+<td><p>476.45</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-even"><td><p>&#64;dispatch</p></td>
@@ -795,8 +798,8 @@ benchmark actually exercised). Sorted by cost.</p>
 <td><p></p></td>
 </tr>
 <tr class="row-odd"><td><p>UnMath:sign</p></td>
-<td><p>66.96</p></td>
-<td><p>418.49</p></td>
+<td><p>68.81</p></td>
+<td><p>430.04</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-even"><td><p>Cmp</p></td>
@@ -860,8 +863,8 @@ benchmark actually exercised). Sorted by cost.</p>
 <td><p></p></td>
 </tr>
 <tr class="row-even"><td><p>UnMath:abs</p></td>
-<td><p>40.13</p></td>
-<td><p>250.81</p></td>
+<td><p>41.92</p></td>
+<td><p>262.00</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-odd"><td><p>CallImport</p></td>
@@ -979,40 +982,40 @@ benchmark actually exercised). Sorted by cost.</p>
 <td><p>187.50</p></td>
 <td><p></p></td>
 </tr>
-<tr class="row-even"><td><p>LoadLocal</p></td>
-<td><p>18.00</p></td>
-<td><p>112.50</p></td>
-<td><p></p></td>
-</tr>
-<tr class="row-odd"><td><p>LoadState</p></td>
-<td><p>18.00</p></td>
-<td><p>112.50</p></td>
-<td><p></p></td>
-</tr>
-<tr class="row-even"><td><p>LoadUniform</p></td>
-<td><p>18.00</p></td>
-<td><p>112.50</p></td>
-<td><p></p></td>
-</tr>
-<tr class="row-odd"><td><p>StoreLocal</p></td>
-<td><p>18.00</p></td>
-<td><p>112.50</p></td>
-<td><p></p></td>
-</tr>
-<tr class="row-even"><td><p>StoreState</p></td>
-<td><p>18.00</p></td>
-<td><p>112.50</p></td>
-<td><p></p></td>
-</tr>
-<tr class="row-odd"><td><p>TeeLocal</p></td>
-<td><p>18.00</p></td>
-<td><p>112.50</p></td>
-<td><p></p></td>
-</tr>
 <tr class="row-even"><td><p>Neg</p></td>
-<td><p>17.96</p></td>
-<td><p>112.28</p></td>
+<td><p>20.68</p></td>
+<td><p>129.25</p></td>
 <td><p>yes</p></td>
+</tr>
+<tr class="row-odd"><td><p>LoadLocal</p></td>
+<td><p>18.00</p></td>
+<td><p>112.50</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-even"><td><p>LoadState</p></td>
+<td><p>18.00</p></td>
+<td><p>112.50</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-odd"><td><p>LoadUniform</p></td>
+<td><p>18.00</p></td>
+<td><p>112.50</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-even"><td><p>StoreLocal</p></td>
+<td><p>18.00</p></td>
+<td><p>112.50</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-odd"><td><p>StoreState</p></td>
+<td><p>18.00</p></td>
+<td><p>112.50</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-even"><td><p>TeeLocal</p></td>
+<td><p>18.00</p></td>
+<td><p>112.50</p></td>
+<td><p></p></td>
 </tr>
 <tr class="row-odd"><td><p>BrCmpI</p></td>
 <td><p>10.00</p></td>
@@ -1114,7 +1117,7 @@ benchmark actually exercised). Sorted by cost.</p>
 in-editor AI is fed, relative to a float multiply (each runs once per LED in
 <code class="docutils literal notranslate"><span class="pre">shade()</span></code>):</p>
 <div class="highlight-text notranslate"><div class="highlight"><pre><span></span>BUILTIN COSTS on this device (esp32c6 @ 160 MHz, measured on your board) — per call, relative to a float multiply. shade() runs each ONCE PER LED, so favor the cheap ones:
-  abs 0.4x, sign 0.6x, floor 0.7x, min 0.9x, max 0.9x, step 0.9x, add 1.0x, hash 1.0x, mul 1.0x, clamp 1.0x, sub 1.0x, dot 1.1x, ceil 1.1x, fract 1.1x, mix 2.2x, div 2.3x, length 2.9x, distance 3.3x, mod 3.3x, sin 3.4x, palette0 3.8x, cos 4.0x, normalize 4.6x, cross 5.1x, exp 5.2x, smoothstep 5.3x, sqrt 5.6x, log 7.1x, hsv2rgb 7.7x, atan2 8.7x, tan 8.8x, pow 14x
+  abs 0.4x, sign 0.6x, floor 0.7x, min 0.9x, max 0.9x, step 0.9x, add 1.0x, hash 1.0x, mul 1.0x, clamp 1.0x, sub 1.0x, dot 1.1x, ceil 1.1x, fract 1.1x, mix 2.2x, div 2.3x, length 2.8x, distance 3.3x, mod 3.3x, sin 3.3x, palette0 3.7x, cos 3.9x, normalize 4.5x, cross 5.0x, exp 5.1x, smoothstep 5.2x, sqrt 5.5x, log 6.9x, hsv2rgb 7.6x, atan2 8.5x, tan 8.7x, pow 14x
 Hoist the pricey builtins (pow/atan2/log/exp/length/normalize/distance/smoothstep) out of shade() into update() or precompute into state; do per-LED maths in fixed (fixed() around every literal; sin/cos of a fixed phase in turns is an integer LUT) or step/mix/polynomials; avoid length/normalize where a squared distance works (hidden sqrt). Every op also pays ~70 cycles of dispatch, so fewer ops is faster.
 </pre></div>
 </div>
@@ -1139,63 +1142,63 @@ programs the fit never saw. Cycles are the wall-time re-expressed at the device 
 <tr class="row-even"><td><p>clamp32M</p></td>
 <td><p>128</p></td>
 <td><p>52.85</p></td>
-<td><p>51.92</p></td>
-<td><p>-1.8%</p></td>
+<td><p>51.99</p></td>
+<td><p>-1.6%</p></td>
 <td><p>8.46M</p></td>
-<td><p>8.31M</p></td>
+<td><p>8.32M</p></td>
 </tr>
 <tr class="row-odd"><td><p>dot3M</p></td>
 <td><p>128</p></td>
 <td><p>22.95</p></td>
-<td><p>22.84</p></td>
-<td><p>-0.5%</p></td>
+<td><p>22.81</p></td>
+<td><p>-0.6%</p></td>
 <td><p>3.67M</p></td>
 <td><p>3.65M</p></td>
 </tr>
 <tr class="row-even"><td><p>expf2M</p></td>
 <td><p>128</p></td>
 <td><p>53.93</p></td>
-<td><p>53.48</p></td>
-<td><p>-0.8%</p></td>
+<td><p>53.55</p></td>
+<td><p>-0.7%</p></td>
 <td><p>8.63M</p></td>
-<td><p>8.56M</p></td>
+<td><p>8.57M</p></td>
 </tr>
 <tr class="row-odd"><td><p>hsv2rgbM</p></td>
 <td><p>128</p></td>
 <td><p>35.49</p></td>
-<td><p>33.30</p></td>
-<td><p>-6.2%</p></td>
+<td><p>33.26</p></td>
+<td><p>-6.3%</p></td>
 <td><p>5.68M</p></td>
-<td><p>5.33M</p></td>
+<td><p>5.32M</p></td>
 </tr>
 <tr class="row-even"><td><p>lavalamp</p></td>
 <td><p>200</p></td>
 <td><p>102.48</p></td>
-<td><p>107.33</p></td>
-<td><p>+4.7%</p></td>
+<td><p>107.81</p></td>
+<td><p>+5.2%</p></td>
 <td><p>16.40M</p></td>
-<td><p>17.17M</p></td>
+<td><p>17.25M</p></td>
 </tr>
 <tr class="row-odd"><td><p>mix3M</p></td>
 <td><p>128</p></td>
 <td><p>39.34</p></td>
-<td><p>37.14</p></td>
-<td><p>-5.6%</p></td>
+<td><p>37.11</p></td>
+<td><p>-5.7%</p></td>
 <td><p>6.29M</p></td>
 <td><p>5.94M</p></td>
 </tr>
 <tr class="row-even"><td><p>neg2M</p></td>
 <td><p>128</p></td>
 <td><p>12.15</p></td>
-<td><p>12.38</p></td>
-<td><p>+1.8%</p></td>
+<td><p>12.45</p></td>
+<td><p>+2.4%</p></td>
 <td><p>1.94M</p></td>
-<td><p>1.98M</p></td>
+<td><p>1.99M</p></td>
 </tr>
 </tbody>
 </table>
 </div>
-<p>Held-out <strong>RMS 3.8%</strong>, mean 3.1%, max 6.2% against the <strong>13%</strong> tolerance — <strong>PASS</strong>.</p>
+<p>Held-out <strong>RMS 3.9%</strong>, mean 3.2%, max 6.3% against the <strong>13%</strong> tolerance — <strong>PASS</strong>.</p>
 <p>No held-out program exceeds 10% error.</p>
 </section>
 <section id="raw-measured-costs">
@@ -1217,19 +1220,19 @@ LED transmit path, excluded from the gate as transmit-bound noise).</p>
 <tr class="row-even"><td><p>empty</p></td>
 <td><p>fit</p></td>
 <td><p>128</p></td>
-<td><p>146,537</p></td>
+<td><p>131,622</p></td>
 <td><p>599,840</p></td>
 </tr>
 <tr class="row-odd"><td><p>sweep16</p></td>
 <td><p>fit</p></td>
 <td><p>16</p></td>
-<td><p>37,348</p></td>
+<td><p>21,055</p></td>
 <td><p>84,230</p></td>
 </tr>
 <tr class="row-even"><td><p>sweep256</p></td>
 <td><p>fit</p></td>
 <td><p>256</p></td>
-<td><p>318,477</p></td>
+<td><p>314,554</p></td>
 <td><p>1,190,070</p></td>
 </tr>
 <tr class="row-odd"><td><p>hash1M</p></td>
@@ -1688,10 +1691,10 @@ off.</p>
 <td><p>±26.4%</p></td>
 </tr>
 <tr class="row-odd"><td><p>Held-out accuracy</p></td>
-<td><p>RMS 6.3% · mean 4.7% · max 11.2% · R² 0.970</p></td>
+<td><p>RMS 6.4% · mean 4.8% · max 11.1% · R² 0.968</p></td>
 </tr>
 <tr class="row-even"><td><p>Verdict</p></td>
-<td><p>PASS (RMS 6.3% vs 13% tolerance)</p></td>
+<td><p>PASS (RMS 6.4% vs 13% tolerance)</p></td>
 </tr>
 </tbody>
 </table>
@@ -1709,12 +1712,12 @@ off.</p>
 </thead>
 <tbody>
 <tr class="row-even"><td><p>update_fixed</p></td>
-<td><p>18126.2</p></td>
-<td><p>113289.0</p></td>
+<td><p>2590.2</p></td>
+<td><p>16188.8</p></td>
 </tr>
 <tr class="row-odd"><td><p>shade_fixed</p></td>
-<td><p>777.9</p></td>
-<td><p>4861.9</p></td>
+<td><p>798.6</p></td>
+<td><p>4991.5</p></td>
 </tr>
 <tr class="row-even"><td><p>show_fixed</p></td>
 <td><p>72445.4</p></td>
@@ -1754,28 +1757,28 @@ benchmark actually exercised). Sorted by cost.</p>
 <td><p></p></td>
 </tr>
 <tr class="row-even"><td><p>BinMath:pow</p></td>
-<td><p>1537.73</p></td>
-<td><p>9610.83</p></td>
+<td><p>1539.68</p></td>
+<td><p>9623.02</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-odd"><td><p>UnMath:tan</p></td>
-<td><p>969.16</p></td>
-<td><p>6057.25</p></td>
+<td><p>971.10</p></td>
+<td><p>6069.38</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-even"><td><p>BinMath:atan2</p></td>
-<td><p>955.18</p></td>
-<td><p>5969.89</p></td>
+<td><p>957.12</p></td>
+<td><p>5982.03</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-odd"><td><p>Hsv2Rgb</p></td>
-<td><p>849.78</p></td>
-<td><p>5311.14</p></td>
+<td><p>851.09</p></td>
+<td><p>5319.31</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-even"><td><p>UnMath:log</p></td>
-<td><p>777.37</p></td>
-<td><p>4858.55</p></td>
+<td><p>777.20</p></td>
+<td><p>4857.53</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-odd"><td><p>&#64;ctxfix</p></td>
@@ -1794,8 +1797,8 @@ benchmark actually exercised). Sorted by cost.</p>
 <td><p></p></td>
 </tr>
 <tr class="row-even"><td><p>UnMath:sqrt</p></td>
-<td><p>617.11</p></td>
-<td><p>3856.97</p></td>
+<td><p>619.04</p></td>
+<td><p>3869.03</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-odd"><td><p>BinMath</p></td>
@@ -1809,23 +1812,23 @@ benchmark actually exercised). Sorted by cost.</p>
 <td><p></p></td>
 </tr>
 <tr class="row-odd"><td><p>UnMath:exp</p></td>
-<td><p>572.94</p></td>
-<td><p>3580.89</p></td>
+<td><p>573.43</p></td>
+<td><p>3583.96</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-even"><td><p>Cross</p></td>
-<td><p>562.49</p></td>
-<td><p>3515.54</p></td>
+<td><p>564.42</p></td>
+<td><p>3527.62</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-odd"><td><p>Smoothstep</p></td>
-<td><p>562.34</p></td>
-<td><p>3514.63</p></td>
+<td><p>563.00</p></td>
+<td><p>3518.76</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-even"><td><p>Normalize</p></td>
-<td><p>507.30</p></td>
-<td><p>3170.63</p></td>
+<td><p>507.95</p></td>
+<td><p>3174.69</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-odd"><td><p>DistanceFix</p></td>
@@ -1839,13 +1842,13 @@ benchmark actually exercised). Sorted by cost.</p>
 <td><p></p></td>
 </tr>
 <tr class="row-odd"><td><p>UnMath:cos</p></td>
-<td><p>439.94</p></td>
-<td><p>2749.63</p></td>
+<td><p>441.86</p></td>
+<td><p>2761.62</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-even"><td><p>Palette</p></td>
-<td><p>417.43</p></td>
-<td><p>2608.96</p></td>
+<td><p>419.33</p></td>
+<td><p>2620.82</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-odd"><td><p>SqrtFix</p></td>
@@ -1854,23 +1857,23 @@ benchmark actually exercised). Sorted by cost.</p>
 <td><p></p></td>
 </tr>
 <tr class="row-even"><td><p>UnMath:sin</p></td>
-<td><p>369.23</p></td>
-<td><p>2307.69</p></td>
+<td><p>371.14</p></td>
+<td><p>2319.64</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-odd"><td><p>BinMath:mod</p></td>
-<td><p>365.08</p></td>
-<td><p>2281.74</p></td>
+<td><p>366.99</p></td>
+<td><p>2293.70</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-even"><td><p>Distance</p></td>
-<td><p>364.37</p></td>
-<td><p>2277.32</p></td>
+<td><p>365.02</p></td>
+<td><p>2281.36</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-odd"><td><p>Length</p></td>
-<td><p>314.75</p></td>
-<td><p>1967.21</p></td>
+<td><p>315.40</p></td>
+<td><p>1971.25</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-even"><td><p>Hsv2RgbFix</p></td>
@@ -1894,8 +1897,8 @@ benchmark actually exercised). Sorted by cost.</p>
 <td><p></p></td>
 </tr>
 <tr class="row-even"><td><p>Div</p></td>
-<td><p>257.87</p></td>
-<td><p>1611.68</p></td>
+<td><p>259.76</p></td>
+<td><p>1623.52</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-odd"><td><p>F2Fix</p></td>
@@ -1929,8 +1932,8 @@ benchmark actually exercised). Sorted by cost.</p>
 <td><p></p></td>
 </tr>
 <tr class="row-odd"><td><p>Mix</p></td>
-<td><p>241.48</p></td>
-<td><p>1509.28</p></td>
+<td><p>241.92</p></td>
+<td><p>1512.00</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-even"><td><p>CrossFix</p></td>
@@ -1949,8 +1952,8 @@ benchmark actually exercised). Sorted by cost.</p>
 <td><p></p></td>
 </tr>
 <tr class="row-odd"><td><p>Hash3</p></td>
-<td><p>143.43</p></td>
-<td><p>896.45</p></td>
+<td><p>145.27</p></td>
+<td><p>907.94</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-even"><td><p>Scale</p></td>
@@ -1959,38 +1962,48 @@ benchmark actually exercised). Sorted by cost.</p>
 <td><p></p></td>
 </tr>
 <tr class="row-odd"><td><p>UnMath:fract</p></td>
-<td><p>123.88</p></td>
-<td><p>774.27</p></td>
+<td><p>125.72</p></td>
+<td><p>785.77</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-even"><td><p>UnMath:ceil</p></td>
-<td><p>119.10</p></td>
-<td><p>744.40</p></td>
+<td><p>120.94</p></td>
+<td><p>755.87</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-odd"><td><p>Dot</p></td>
-<td><p>118.21</p></td>
-<td><p>738.80</p></td>
+<td><p>118.64</p></td>
+<td><p>741.52</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-even"><td><p>Sub</p></td>
-<td><p>113.47</p></td>
-<td><p>709.22</p></td>
+<td><p>115.31</p></td>
+<td><p>720.67</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-odd"><td><p>Mul</p></td>
-<td><p>109.83</p></td>
-<td><p>686.41</p></td>
+<td><p>111.95</p></td>
+<td><p>699.69</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-even"><td><p>Hash1</p></td>
-<td><p>106.82</p></td>
-<td><p>667.63</p></td>
+<td><p>108.65</p></td>
+<td><p>679.07</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-odd"><td><p>Add</p></td>
-<td><p>105.80</p></td>
-<td><p>661.23</p></td>
+<td><p>107.90</p></td>
+<td><p>674.40</p></td>
+<td><p>yes</p></td>
+</tr>
+<tr class="row-even"><td><p>BinMath:max</p></td>
+<td><p>100.83</p></td>
+<td><p>630.16</p></td>
+<td><p>yes</p></td>
+</tr>
+<tr class="row-odd"><td><p>BinMath:min</p></td>
+<td><p>100.64</p></td>
+<td><p>629.01</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-even"><td><p>ExpFix</p></td>
@@ -1998,24 +2011,14 @@ benchmark actually exercised). Sorted by cost.</p>
 <td><p>625.00</p></td>
 <td><p></p></td>
 </tr>
-<tr class="row-odd"><td><p>BinMath:max</p></td>
-<td><p>99.01</p></td>
-<td><p>618.79</p></td>
+<tr class="row-odd"><td><p>BinMath:step</p></td>
+<td><p>81.80</p></td>
+<td><p>511.22</p></td>
 <td><p>yes</p></td>
 </tr>
-<tr class="row-even"><td><p>BinMath:min</p></td>
-<td><p>98.82</p></td>
-<td><p>617.61</p></td>
-<td><p>yes</p></td>
-</tr>
-<tr class="row-odd"><td><p>Clamp</p></td>
-<td><p>80.52</p></td>
-<td><p>503.27</p></td>
-<td><p>yes</p></td>
-</tr>
-<tr class="row-even"><td><p>BinMath:step</p></td>
-<td><p>80.12</p></td>
-<td><p>500.78</p></td>
+<tr class="row-even"><td><p>Clamp</p></td>
+<td><p>81.40</p></td>
+<td><p>508.73</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-odd"><td><p>DivFix</p></td>
@@ -2059,8 +2062,8 @@ benchmark actually exercised). Sorted by cost.</p>
 <td><p></p></td>
 </tr>
 <tr class="row-odd"><td><p>UnMath:floor</p></td>
-<td><p>74.28</p></td>
-<td><p>464.27</p></td>
+<td><p>76.10</p></td>
+<td><p>475.62</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-even"><td><p>&#64;dispatch</p></td>
@@ -2069,8 +2072,8 @@ benchmark actually exercised). Sorted by cost.</p>
 <td><p></p></td>
 </tr>
 <tr class="row-odd"><td><p>UnMath:sign</p></td>
-<td><p>66.68</p></td>
-<td><p>416.75</p></td>
+<td><p>68.46</p></td>
+<td><p>427.89</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-even"><td><p>Cmp</p></td>
@@ -2134,8 +2137,8 @@ benchmark actually exercised). Sorted by cost.</p>
 <td><p></p></td>
 </tr>
 <tr class="row-even"><td><p>UnMath:abs</p></td>
-<td><p>40.46</p></td>
-<td><p>252.85</p></td>
+<td><p>42.18</p></td>
+<td><p>263.63</p></td>
 <td><p>yes</p></td>
 </tr>
 <tr class="row-odd"><td><p>CallImport</p></td>
@@ -2253,40 +2256,40 @@ benchmark actually exercised). Sorted by cost.</p>
 <td><p>187.50</p></td>
 <td><p></p></td>
 </tr>
-<tr class="row-even"><td><p>LoadLocal</p></td>
-<td><p>18.00</p></td>
-<td><p>112.50</p></td>
-<td><p></p></td>
-</tr>
-<tr class="row-odd"><td><p>LoadState</p></td>
-<td><p>18.00</p></td>
-<td><p>112.50</p></td>
-<td><p></p></td>
-</tr>
-<tr class="row-even"><td><p>LoadUniform</p></td>
-<td><p>18.00</p></td>
-<td><p>112.50</p></td>
-<td><p></p></td>
-</tr>
-<tr class="row-odd"><td><p>StoreLocal</p></td>
-<td><p>18.00</p></td>
-<td><p>112.50</p></td>
-<td><p></p></td>
-</tr>
-<tr class="row-even"><td><p>StoreState</p></td>
-<td><p>18.00</p></td>
-<td><p>112.50</p></td>
-<td><p></p></td>
-</tr>
-<tr class="row-odd"><td><p>TeeLocal</p></td>
-<td><p>18.00</p></td>
-<td><p>112.50</p></td>
-<td><p></p></td>
-</tr>
 <tr class="row-even"><td><p>Neg</p></td>
-<td><p>17.87</p></td>
-<td><p>111.71</p></td>
+<td><p>20.49</p></td>
+<td><p>128.06</p></td>
 <td><p>yes</p></td>
+</tr>
+<tr class="row-odd"><td><p>LoadLocal</p></td>
+<td><p>18.00</p></td>
+<td><p>112.50</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-even"><td><p>LoadState</p></td>
+<td><p>18.00</p></td>
+<td><p>112.50</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-odd"><td><p>LoadUniform</p></td>
+<td><p>18.00</p></td>
+<td><p>112.50</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-even"><td><p>StoreLocal</p></td>
+<td><p>18.00</p></td>
+<td><p>112.50</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-odd"><td><p>StoreState</p></td>
+<td><p>18.00</p></td>
+<td><p>112.50</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-even"><td><p>TeeLocal</p></td>
+<td><p>18.00</p></td>
+<td><p>112.50</p></td>
+<td><p></p></td>
 </tr>
 <tr class="row-odd"><td><p>BrCmpI</p></td>
 <td><p>10.00</p></td>
@@ -2388,7 +2391,7 @@ benchmark actually exercised). Sorted by cost.</p>
 in-editor AI is fed, relative to a float multiply (each runs once per LED in
 <code class="docutils literal notranslate"><span class="pre">shade()</span></code>):</p>
 <div class="highlight-text notranslate"><div class="highlight"><pre><span></span>BUILTIN COSTS on this device (esp32c6 @ 160 MHz, measured on your board) — per call, relative to a float multiply. shade() runs each ONCE PER LED, so favor the cheap ones:
-  abs 0.4x, sign 0.6x, floor 0.7x, step 0.7x, clamp 0.7x, min 0.9x, max 0.9x, add 1.0x, hash 1.0x, mul 1.0x, sub 1.0x, dot 1.1x, ceil 1.1x, fract 1.1x, mix 2.2x, div 2.3x, length 2.9x, distance 3.3x, mod 3.3x, sin 3.4x, palette0 3.8x, cos 4.0x, normalize 4.6x, smoothstep 5.1x, cross 5.1x, exp 5.2x, sqrt 5.6x, log 7.1x, hsv2rgb 7.7x, atan2 8.7x, tan 8.8x, pow 14x
+  abs 0.4x, sign 0.6x, floor 0.7x, clamp 0.7x, step 0.7x, min 0.9x, max 0.9x, add 1.0x, hash 1.0x, mul 1.0x, sub 1.0x, dot 1.1x, ceil 1.1x, fract 1.1x, mix 2.2x, div 2.3x, length 2.8x, distance 3.3x, mod 3.3x, sin 3.3x, palette0 3.7x, cos 3.9x, normalize 4.5x, smoothstep 5.0x, cross 5.0x, exp 5.1x, sqrt 5.5x, log 6.9x, hsv2rgb 7.6x, atan2 8.5x, tan 8.7x, pow 14x
 Hoist the pricey builtins (pow/atan2/log/exp/length/normalize/distance/smoothstep) out of shade() into update() or precompute into state; do per-LED maths in fixed (fixed() around every literal; sin/cos of a fixed phase in turns is an integer LUT) or step/mix/polynomials; avoid length/normalize where a squared distance works (hidden sqrt). Every op also pays ~70 cycles of dispatch, so fewer ops is faster.
 </pre></div>
 </div>
@@ -2413,64 +2416,64 @@ programs the fit never saw. Cycles are the wall-time re-expressed at the device 
 <tr class="row-even"><td><p>clamp32M</p></td>
 <td><p>128</p></td>
 <td><p>52.75</p></td>
-<td><p>46.85</p></td>
-<td><p>-11.2%</p></td>
+<td><p>46.92</p></td>
+<td><p>-11.1%</p></td>
 <td><p>8.44M</p></td>
-<td><p>7.50M</p></td>
+<td><p>7.51M</p></td>
 </tr>
 <tr class="row-odd"><td><p>dot3M</p></td>
 <td><p>128</p></td>
 <td><p>22.87</p></td>
-<td><p>22.83</p></td>
-<td><p>-0.2%</p></td>
+<td><p>22.80</p></td>
+<td><p>-0.3%</p></td>
 <td><p>3.66M</p></td>
 <td><p>3.65M</p></td>
 </tr>
 <tr class="row-even"><td><p>expf2M</p></td>
 <td><p>128</p></td>
 <td><p>53.90</p></td>
-<td><p>53.47</p></td>
-<td><p>-0.8%</p></td>
+<td><p>53.54</p></td>
+<td><p>-0.7%</p></td>
 <td><p>8.62M</p></td>
-<td><p>8.56M</p></td>
+<td><p>8.57M</p></td>
 </tr>
 <tr class="row-odd"><td><p>hsv2rgbM</p></td>
 <td><p>128</p></td>
 <td><p>35.47</p></td>
-<td><p>33.28</p></td>
-<td><p>-6.2%</p></td>
+<td><p>33.24</p></td>
+<td><p>-6.3%</p></td>
 <td><p>5.68M</p></td>
 <td><p>5.32M</p></td>
 </tr>
 <tr class="row-even"><td><p>lavalamp</p></td>
 <td><p>200</p></td>
 <td><p>97.38</p></td>
-<td><p>107.29</p></td>
-<td><p>+10.2%</p></td>
+<td><p>107.75</p></td>
+<td><p>+10.7%</p></td>
 <td><p>15.58M</p></td>
-<td><p>17.17M</p></td>
+<td><p>17.24M</p></td>
 </tr>
 <tr class="row-odd"><td><p>mix3M</p></td>
 <td><p>128</p></td>
 <td><p>38.06</p></td>
-<td><p>37.13</p></td>
-<td><p>-2.4%</p></td>
+<td><p>37.10</p></td>
+<td><p>-2.5%</p></td>
 <td><p>6.09M</p></td>
 <td><p>5.94M</p></td>
 </tr>
 <tr class="row-even"><td><p>neg2M</p></td>
 <td><p>128</p></td>
 <td><p>12.15</p></td>
-<td><p>12.36</p></td>
-<td><p>+1.7%</p></td>
+<td><p>12.43</p></td>
+<td><p>+2.3%</p></td>
 <td><p>1.94M</p></td>
-<td><p>1.98M</p></td>
+<td><p>1.99M</p></td>
 </tr>
 </tbody>
 </table>
 </div>
-<p>Held-out <strong>RMS 6.3%</strong>, mean 4.7%, max 11.2% against the <strong>13%</strong> tolerance — <strong>PASS</strong>.</p>
-<p>Outliers (|error| &gt; 10%): <code class="docutils literal notranslate"><span class="pre">clamp32M</span></code> -11.2%, <code class="docutils literal notranslate"><span class="pre">lavalamp</span></code> +10.2%. The linear sum-of-op-costs model
+<p>Held-out <strong>RMS 6.4%</strong>, mean 4.8%, max 11.1% against the <strong>13%</strong> tolerance — <strong>PASS</strong>.</p>
+<p>Outliers (|error| &gt; 10%): <code class="docutils literal notranslate"><span class="pre">clamp32M</span></code> -11.1%, <code class="docutils literal notranslate"><span class="pre">lavalamp</span></code> +10.7%. The linear sum-of-op-costs model
 over-predicts the cheapest real effects.</p>
 </section>
 <section id="id5">
@@ -2492,19 +2495,19 @@ LED transmit path, excluded from the gate as transmit-bound noise).</p>
 <tr class="row-even"><td><p>empty</p></td>
 <td><p>fit</p></td>
 <td><p>128</p></td>
-<td><p>146,851</p></td>
+<td><p>131,734</p></td>
 <td><p>599,330</p></td>
 </tr>
 <tr class="row-odd"><td><p>sweep16</p></td>
 <td><p>fit</p></td>
 <td><p>16</p></td>
-<td><p>36,528</p></td>
+<td><p>21,259</p></td>
 <td><p>83,630</p></td>
 </tr>
 <tr class="row-even"><td><p>sweep256</p></td>
 <td><p>fit</p></td>
 <td><p>256</p></td>
-<td><p>317,056</p></td>
+<td><p>314,872</p></td>
 <td><p>1,189,800</p></td>
 </tr>
 <tr class="row-odd"><td><p>hash1M</p></td>
