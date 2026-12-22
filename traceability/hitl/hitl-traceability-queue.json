@@ -1,0 +1,779 @@
+{
+  "queue": [
+    {
+      "kind": "unverified",
+      "entity": "PR-1",
+      "message": "no test evidence",
+      "route": "autonomous",
+      "demanded_level": "simulation"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-2",
+      "message": "no test evidence",
+      "route": "autonomous",
+      "demanded_level": "simulation"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-3",
+      "message": "no test evidence",
+      "route": "autonomous",
+      "demanded_level": "simulation"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-4",
+      "message": "no test evidence",
+      "route": "autonomous",
+      "demanded_level": "simulation"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-5",
+      "message": "no test evidence",
+      "route": "autonomous",
+      "demanded_level": "simulation"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-6",
+      "message": "no test evidence",
+      "route": "autonomous",
+      "demanded_level": "simulation"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-7",
+      "message": "not run: //web:midiStore_test, //web:midi_test",
+      "route": "autonomous",
+      "demanded_level": "simulation"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-8",
+      "message": "no test evidence",
+      "route": "autonomous",
+      "demanded_level": "simulation"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-9",
+      "message": "no test evidence",
+      "route": "autonomous",
+      "demanded_level": "simulation"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-10",
+      "message": "not run: //tools/touchdesigner/stream_bench:stream_bench_test",
+      "route": "autonomous",
+      "demanded_level": "simulation"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-11",
+      "message": "not run: //solver:solver_test, //web:exposure_test, //web:intrinsics_test, //web:mapBundle_test, //web:mapTransform_test, //web:pinhole_test, //web:placement_test",
+      "route": "autonomous",
+      "demanded_level": "simulation"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-12",
+      "message": "no test evidence",
+      "route": "human-gate",
+      "demanded_level": "hitl"
+    },
+    {
+      "kind": "incomplete",
+      "entity": "PR-13",
+      "message": "7/13 passed; 6 not run (//firmware/player_app:improv_codec_test, //firmware/player_app:ws_codec_test, //web:clocksync_test, //web:improv_provision_test, //web:improv_test)",
+      "route": "autonomous",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
+    },
+    {
+      "kind": "pyramid",
+      "entity": "PR-13",
+      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
+      "route": "autonomous",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-14",
+      "message": "no test evidence",
+      "route": "human-gate",
+      "demanded_level": "hil"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-15",
+      "message": "not run: //web:flashManifest_test, //web:flashUsb_test",
+      "route": "autonomous",
+      "demanded_level": "simulation"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-16",
+      "message": "not run: //web:flashEnv_test",
+      "route": "autonomous",
+      "demanded_level": "simulation"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-17",
+      "message": "not run: //firmware/player_app:ffi_test, //web:fxTopology_test, //web:fxbTextures_test",
+      "route": "autonomous",
+      "demanded_level": "hil"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-18",
+      "message": "not run: //web:budget_test, //web:costModel_test, //web:executionProfile_test, //web:profileValidation_test",
+      "route": "autonomous",
+      "demanded_level": "hil"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-19",
+      "message": "no test evidence",
+      "route": "human-gate",
+      "demanded_level": "hil"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-20",
+      "message": "not run: //firmware/player_app:color_correction_test, //web:colorCorrection_test",
+      "route": "autonomous",
+      "demanded_level": "hil"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-21",
+      "message": "no test evidence",
+      "route": "human-gate",
+      "demanded_level": "hil"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-22",
+      "message": "no test evidence",
+      "route": "autonomous",
+      "demanded_level": "simulation"
+    },
+    {
+      "kind": "pyramid",
+      "entity": "PR-23",
+      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
+      "route": "autonomous",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-24",
+      "message": "no test evidence",
+      "route": "human-gate",
+      "demanded_level": "hitl"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-25",
+      "message": "not run: //requirements:model_test",
+      "route": "autonomous",
+      "demanded_level": "simulation"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-26",
+      "message": "no test evidence",
+      "route": "human-gate",
+      "demanded_level": "hitl"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-27",
+      "message": "not run: //web:costModel_test",
+      "route": "autonomous",
+      "demanded_level": "hil"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-28",
+      "message": "no test evidence",
+      "route": "human-gate",
+      "demanded_level": "hil"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-29",
+      "message": "not run: //web:improv_provision_test",
+      "route": "autonomous",
+      "demanded_level": "hitl"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-30",
+      "message": "no test evidence",
+      "route": "human-gate",
+      "demanded_level": "hitl"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-31",
+      "message": "no test evidence",
+      "route": "human-gate",
+      "demanded_level": "hitl"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-32",
+      "message": "not run: //web:flashEnv_test",
+      "route": "autonomous",
+      "demanded_level": "simulation"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-33",
+      "message": "no test evidence",
+      "route": "autonomous",
+      "demanded_level": "simulation"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-34",
+      "message": "not run: //web:fec_test, //web:gray_test, //web:pinhole_test, //web:proto_test",
+      "route": "autonomous",
+      "demanded_level": "simulation"
+    },
+    {
+      "kind": "pyramid",
+      "entity": "PR-35",
+      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
+      "route": "autonomous",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
+    },
+    {
+      "kind": "pyramid",
+      "entity": "PR-36",
+      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
+      "route": "autonomous",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-37",
+      "message": "not run: //web:appearance_test",
+      "route": "autonomous",
+      "demanded_level": "simulation"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-38",
+      "message": "no test evidence",
+      "route": "human-gate",
+      "demanded_level": "hitl"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-39",
+      "message": "not run: //agent:firmware_test, //firmware/loader:layout_test, //firmware/ota:ota_test, //firmware/ota:sign_test, //firmware/ota:wire_test, //web:otaUpdate_test, //web:partitionTable_test",
+      "route": "autonomous",
+      "demanded_level": "hitl"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-40",
+      "message": "not run: //pi/hitl/harness:mesh_join_admin",
+      "route": "autonomous",
+      "demanded_level": "hitl"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-41",
+      "message": "not run: //pi/hitl/harness:flash_render_netstack",
+      "route": "autonomous",
+      "demanded_level": "hitl"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-42",
+      "message": "not run: //firmware/fps:fps_test, //pi/hitl/harness:connect_render_netstack",
+      "route": "autonomous",
+      "demanded_level": "hitl"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-43",
+      "message": "no test evidence",
+      "route": "human-gate",
+      "demanded_level": "inspection"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-44",
+      "message": "no test evidence",
+      "route": "autonomous",
+      "demanded_level": "analysis"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-45",
+      "message": "no test evidence",
+      "route": "human-gate",
+      "demanded_level": "hitl"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-46",
+      "message": "no test evidence",
+      "route": "human-gate",
+      "demanded_level": "inspection"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-47",
+      "message": "no test evidence",
+      "route": "human-gate",
+      "demanded_level": "inspection"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-48",
+      "message": "no test evidence",
+      "route": "autonomous",
+      "demanded_level": "analysis"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-49",
+      "message": "not run: //firmware/player_app:telemetry_test",
+      "route": "autonomous",
+      "demanded_level": "hitl"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:hitl_e2e",
+      "message": "suite:hitl_e2e: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:hitl_e2e or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:hitl_lane_verdict",
+      "message": "suite:hitl_lane_verdict: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:hitl_lane_verdict or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:hitl_rig_isolation",
+      "message": "suite:hitl_rig_isolation: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:hitl_rig_isolation or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/ble_capture_e2e_netstack",
+      "message": "suite:pi/hitl/harness/ble_capture_e2e_netstack: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/ble_capture_e2e_netstack or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/ble_player_e2e_netstack",
+      "message": "suite:pi/hitl/harness/ble_player_e2e_netstack: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/ble_player_e2e_netstack or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/ble_rename",
+      "message": "suite:pi/hitl/harness/ble_rename: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/ble_rename or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/clock_app_netstack",
+      "message": "suite:pi/hitl/harness/clock_app_netstack: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/clock_app_netstack or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/clock_rtc_absent_netstack",
+      "message": "suite:pi/hitl/harness/clock_rtc_absent_netstack: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/clock_rtc_absent_netstack or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/clock_sntp_netstack",
+      "message": "suite:pi/hitl/harness/clock_sntp_netstack: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/clock_sntp_netstack or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/connect_render_netstack",
+      "message": "suite:pi/hitl/harness/connect_render_netstack: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/connect_render_netstack or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/effect_store_netstack",
+      "message": "suite:pi/hitl/harness/effect_store_netstack: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/effect_store_netstack or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/fast_rejoin",
+      "message": "suite:pi/hitl/harness/fast_rejoin: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/fast_rejoin or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/flash_render_netstack",
+      "message": "suite:pi/hitl/harness/flash_render_netstack: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/flash_render_netstack or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/fpga_ws281x_led-mapper-pi",
+      "message": "suite:pi/hitl/harness/fpga_ws281x_led-mapper-pi: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/fpga_ws281x_led-mapper-pi or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/fx_bench_groups_netstack",
+      "message": "suite:pi/hitl/harness/fx_bench_groups_netstack: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/fx_bench_groups_netstack or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/fx_bench_jit_netstack",
+      "message": "suite:pi/hitl/harness/fx_bench_jit_netstack: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/fx_bench_jit_netstack or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/fx_bench_netstack",
+      "message": "suite:pi/hitl/harness/fx_bench_netstack: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/fx_bench_netstack or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/fx_debug_netstack",
+      "message": "suite:pi/hitl/harness/fx_debug_netstack: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/fx_debug_netstack or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/heavy_effect_reachability",
+      "message": "suite:pi/hitl/harness/heavy_effect_reachability: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/heavy_effect_reachability or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/identify_blink",
+      "message": "suite:pi/hitl/harness/identify_blink: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/identify_blink or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/improv_e2e_led-mapper-pi",
+      "message": "suite:pi/hitl/harness/improv_e2e_led-mapper-pi: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/improv_e2e_led-mapper-pi or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/improv_fresh_join",
+      "message": "suite:pi/hitl/harness/improv_fresh_join: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/improv_fresh_join or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/improv_wrong_password",
+      "message": "suite:pi/hitl/harness/improv_wrong_password: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/improv_wrong_password or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/kiosk_netstack",
+      "message": "suite:pi/hitl/harness/kiosk_netstack: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/kiosk_netstack or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/kiosk_visitor_netstack",
+      "message": "suite:pi/hitl/harness/kiosk_visitor_netstack: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/kiosk_visitor_netstack or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/lamp_power_netstack",
+      "message": "suite:pi/hitl/harness/lamp_power_netstack: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/lamp_power_netstack or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/led_capture_jit_netstack",
+      "message": "suite:pi/hitl/harness/led_capture_jit_netstack: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/led_capture_jit_netstack or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/led_capture_netstack",
+      "message": "suite:pi/hitl/harness/led_capture_netstack: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/led_capture_netstack or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/led_groups_netstack",
+      "message": "suite:pi/hitl/harness/led_groups_netstack: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/led_groups_netstack or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/live_latency_netstack",
+      "message": "suite:pi/hitl/harness/live_latency_netstack: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/live_latency_netstack or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/loaded_tls_netstack",
+      "message": "suite:pi/hitl/harness/loaded_tls_netstack: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/loaded_tls_netstack or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/loop_fire_netstack",
+      "message": "suite:pi/hitl/harness/loop_fire_netstack: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/loop_fire_netstack or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/map_upload_netstack",
+      "message": "suite:pi/hitl/harness/map_upload_netstack: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/map_upload_netstack or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/mdns_rename",
+      "message": "suite:pi/hitl/harness/mdns_rename: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/mdns_rename or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/mesh_app_e2e",
+      "message": "suite:pi/hitl/harness/mesh_app_e2e: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/mesh_app_e2e or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/mesh_apply_at_skew",
+      "message": "suite:pi/hitl/harness/mesh_apply_at_skew: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/mesh_apply_at_skew or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/mesh_clock_schedule",
+      "message": "suite:pi/hitl/harness/mesh_clock_schedule: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/mesh_clock_schedule or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/mesh_gateway",
+      "message": "suite:pi/hitl/harness/mesh_gateway: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/mesh_gateway or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/mesh_host_member",
+      "message": "suite:pi/hitl/harness/mesh_host_member: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/mesh_host_member or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/mesh_join_admin",
+      "message": "suite:pi/hitl/harness/mesh_join_admin: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/mesh_join_admin or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/mesh_lone_gateway",
+      "message": "suite:pi/hitl/harness/mesh_lone_gateway: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/mesh_lone_gateway or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/mesh_range",
+      "message": "suite:pi/hitl/harness/mesh_range: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/mesh_range or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/mesh_smoke",
+      "message": "suite:pi/hitl/harness/mesh_smoke: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/mesh_smoke or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/mesh_spike",
+      "message": "suite:pi/hitl/harness/mesh_spike: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/mesh_spike or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/mesh_txpower",
+      "message": "suite:pi/hitl/harness/mesh_txpower: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/mesh_txpower or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/netstack_examples",
+      "message": "suite:pi/hitl/harness/netstack_examples: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/netstack_examples or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/no_reboot_no_park",
+      "message": "suite:pi/hitl/harness/no_reboot_no_park: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/no_reboot_no_park or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/osc_deck_follow",
+      "message": "suite:pi/hitl/harness/osc_deck_follow: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/osc_deck_follow or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/ota_gate",
+      "message": "suite:pi/hitl/harness/ota_gate: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/ota_gate or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/p4_eth_runtime",
+      "message": "suite:pi/hitl/harness/p4_eth_runtime: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/p4_eth_runtime or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/preconnect_netstack",
+      "message": "suite:pi/hitl/harness/preconnect_netstack: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/preconnect_netstack or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/rejoin_loop",
+      "message": "suite:pi/hitl/harness/rejoin_loop: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/rejoin_loop or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/schedule_fire_netstack",
+      "message": "suite:pi/hitl/harness/schedule_fire_netstack: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/schedule_fire_netstack or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/stable_identity",
+      "message": "suite:pi/hitl/harness/stable_identity: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/stable_identity or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/tls_badmac_netstack",
+      "message": "suite:pi/hitl/harness/tls_badmac_netstack: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/tls_badmac_netstack or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/tls_churn_netstack",
+      "message": "suite:pi/hitl/harness/tls_churn_netstack: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/tls_churn_netstack or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/upgrade_keeps_wifi",
+      "message": "suite:pi/hitl/harness/upgrade_keeps_wifi: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/upgrade_keeps_wifi or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/video_latency_netstack",
+      "message": "suite:pi/hitl/harness/video_latency_netstack: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/video_latency_netstack or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/video_stream_netstack",
+      "message": "suite:pi/hitl/harness/video_stream_netstack: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/video_stream_netstack or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/wide_uniforms_netstack",
+      "message": "suite:pi/hitl/harness/wide_uniforms_netstack: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/wide_uniforms_netstack or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/wifi_cadence",
+      "message": "suite:pi/hitl/harness/wifi_cadence: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/wifi_cadence or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unpinned-sets",
+      "entity": "",
+      "message": "membership not pinned (no config.sets_lock): a deleted test would go unnoticed in the sets of PR-7, PR-10, PR-11, PR-13, PR-15, PR-17, PR-18, PR-20, PR-23, PR-25, PR-34, PR-35, PR-36, PR-37, PR-39, PR-40, PR-41, PR-42, PR-49; lock them with `rr sets lock --write`",
+      "route": "autonomous"
+    },
+    {
+      "kind": "high-risk-open",
+      "entity": "RISK-1",
+      "message": "high risk; mitigation is OPEN",
+      "route": "human-gate"
+    },
+    {
+      "kind": "high-risk-open",
+      "entity": "RISK-2",
+      "message": "high risk; mitigation is OPEN",
+      "route": "human-gate"
+    },
+    {
+      "kind": "high-risk-open",
+      "entity": "RISK-3",
+      "message": "high risk; mitigation is OPEN",
+      "route": "human-gate"
+    },
+    {
+      "kind": "high-risk-open",
+      "entity": "RISK-4",
+      "message": "high risk; mitigation is OPEN",
+      "route": "human-gate"
+    },
+    {
+      "kind": "high-risk-open",
+      "entity": "RISK-5",
+      "message": "high risk; mitigation is OPEN",
+      "route": "human-gate"
+    },
+    {
+      "kind": "high-risk-open",
+      "entity": "RISK-9",
+      "message": "high risk; mitigation is OPEN",
+      "route": "human-gate"
+    },
+    {
+      "kind": "high-risk-open",
+      "entity": "RISK-13",
+      "message": "high risk; mitigation is OPEN",
+      "route": "human-gate"
+    },
+    {
+      "kind": "high-risk-open",
+      "entity": "RISK-14",
+      "message": "critical risk; mitigation is OPEN",
+      "route": "human-gate"
+    }
+  ]
+}
