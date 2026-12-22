@@ -162,7 +162,7 @@ Two consequences, neither a cut:
   of a new lamp, with discovery listening, dips to 20,200 B free (largest block 7,796).
   That is under the floor the LED sizing promises the rest of the firmware. Raising the
   headroom to the floor plus the provisioning draw (≈ 14 KB) would close it. This belongs
-  to the mesh owners and is reported on the PR thread.
+  to the mesh owners and is filed as #1360.
 - A 1024+1024 fixture can't run the mesh at all: the block needs 53 KB more than the
   worst state leaves. The C5 target is the single-fixture player (D-940). Fitting a mesh
   at 2048 too would be a further ≈ 53 KB goal, and the cuts below count toward it as well.
