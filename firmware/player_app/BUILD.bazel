@@ -1770,6 +1770,7 @@ cc_binary(
         "player_ffi.h",
         "relay_main.cpp",
         "serial_log.h",
+        "telemetry_record.h",  # the member telemetry record (#1424)
         ":agent_bundle_h",
         ":build_info_h",
     ],
