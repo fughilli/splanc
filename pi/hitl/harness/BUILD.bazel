@@ -3428,3 +3428,28 @@ py_binary(
         "@rules_python//python/runfiles",
     ],
 )
+
+# P4 + C6 release gate (hitl_p4_release_gate.py): 1620-LED field shape, OTA from the last
+# release, rollback, downgrade, DDP, control soak, on a seeded esp32p4-c6 unit. Packages
+# are passed in (test-trust builds of the old release, the candidate and a known-bad one).
+py_library(
+    name = "p4_release_gate_lib",
+    srcs = ["hitl_p4_release_gate.py"],
+    imports = ["."],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+py_binary(
+    name = "p4_release_gate",
+    srcs = ["hitl_p4_release_gate.py"],
+    data = ["@hitl_reserve//cmd/hitl"],
+    imports = ["."],
+    main = "hitl_p4_release_gate.py",
+    tags = ["manual"],
+    deps = [":p4_release_gate_lib"],
+)

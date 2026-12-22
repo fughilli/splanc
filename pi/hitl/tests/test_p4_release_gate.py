@@ -1,0 +1,287 @@
+"""Offline tests for the P4 release gate (pi/hitl/harness/hitl_p4_release_gate.py).
+
+A fake board serves the player socket over plain ws behind a fake reservation, so the
+gate's board handling runs without a rig:
+
+- it talks only to the board bound from this reservation's own serial (front-end MAC +
+  name), never to a board found by name on the shared AP;
+- the trial-boot case that went wrong on the rig: the board goes away after
+  ota_finish and ANOTHER board answers at its address. The gate must stop there,
+  having sent that board nothing but a hello;
+- the serial is read without stopping the reservation's capture.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import contextlib
+import hashlib
+import os
+import signal
+import struct
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+
+import hitl_p4_release_gate as g
+import ota_core as oc
+import serial_capture
+import websockets.asyncio.server as wss
+
+OURS = ("02:00:00:00:00:a1", "Led Widget A1A1A1")
+OTHER_SAME_NAME = ("02:00:00:00:00:b2", "Led Widget A1A1A1")
+OTHER = ("02:00:00:00:00:c3", "Led Widget C3C3C3")
+
+
+def console(mac: str, name: str) -> str:
+    return (
+        '10:00:00.000Z [player] identity 02:00:00:00:00:ff / "x" build 0\n'
+        f'10:00:01.000Z [player] identity from the front end: {mac.upper()} "{name}"\n'
+    )
+
+
+def package(version: int, size: int = 9000) -> bytes:
+    image = bytes(i & 0xFF for i in range(size))
+    head = struct.pack("<II", version, size) + hashlib.sha256(image).digest()
+    head += struct.pack("<I", 0) + bytes(oc.MANIFEST_LEN - 44)
+    return head + image
+
+
+class FakeBoard:
+    """One player socket; `who` is the board currently answering at that address."""
+
+    def __init__(self, who):
+        self.who = who
+        self.up = True
+        self.version = 1019003
+        self.seen: dict[tuple, list[str]] = {}
+        self.loop = asyncio.new_event_loop()
+        ready = threading.Event()
+        threading.Thread(target=self._run, args=(ready,), daemon=True).start()
+        ready.wait(10)
+
+    def _run(self, ready):
+        asyncio.set_event_loop(self.loop)
+
+        async def main():
+            self.server = await wss.serve(self._handle, "127.0.0.1", 0)
+            self.port = self.server.sockets[0].getsockname()[1]
+            ready.set()
+            await asyncio.Future()
+
+        self.loop.run_until_complete(main())
+
+    async def _handle(self, ws):
+        who = self.who
+        log = self.seen.setdefault(who, [])
+        async for raw in ws:
+            m = oc.pb.ClientMessage.FromString(raw)
+            arm = m.WhichOneof("msg")
+            log.append(arm)
+            out = oc.pb.ServerMessage()
+            if arm == "hello":
+                out.welcome.mac, out.welcome.device_name = who
+                out.welcome.features.append("ota_inapp")
+            elif arm == "ota_begin":
+                out.ota_status.state = oc.RECEIVING
+                out.ota_status.offset = 0
+                out.ota_status.max_chunk = 4096
+                out.ota_status.slot_size = 1 << 20
+            elif arm == "ota_chunk":
+                out.ota_status.state = oc.RECEIVING
+                out.ota_status.offset = m.ota_chunk.offset + len(m.ota_chunk.data)
+                out.ota_status.slot_size = 1 << 20
+            elif arm == "ota_finish":
+                out.ota_status.state = oc.INSTALLED
+                out.ota_status.slot_size = 1 << 20
+                await ws.send(out.SerializeToString())
+                self.on_finish()
+                return
+            elif arm == "get_ota_status":
+                out.ota_status.mode = oc.MODE_APP
+                out.ota_status.slot_size = 1 << 20
+                out.ota_status.last_result = "ok"
+                out.ota_status.app_version = self.version
+            else:
+                continue
+            await ws.send(out.SerializeToString())
+
+    def on_finish(self):
+        pass
+
+
+class FakeReservation:
+    """Only what the gate's board handling uses. ssh runs locally, except the
+    reachability probe, which answers from the fake board's state."""
+
+    def __init__(self, board: FakeBoard, serial_dir: str):
+        self.board = board
+        self.forwards: list[tuple[str, int]] = []
+        self.ssh_cmds: list[str] = []
+        self.dir = serial_dir
+        self.tmp = serial_dir
+
+    def ssh(self, cmd, capture=False, timeout=None, **_):
+        self.ssh_cmds.append(cmd)
+        if "/dev/tcp/" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, "up\n" if self.board.up else "down\n", "")
+        return subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, timeout=timeout)
+
+    def forward(self, host, port):
+        self.forwards.append((host, port))
+        return contextlib.nullcontext(self.board.port)
+
+    def _serial_dir(self):
+        return self.dir
+
+
+def args(**kw):
+    a = argparse.Namespace(
+        scheme="ws", min_console_lines=40, prep_tar=None, log_dir=tempfile.mkdtemp()
+    )
+    for k, v in kw.items():
+        setattr(a, k, v)
+    return a
+
+
+def write_capture(d: str, text: str) -> None:
+    with open(os.path.join(d, "dut0.log"), "w") as f:
+        f.write(text)
+
+
+class IdentityTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        write_capture(self.dir, console(*OURS))
+        self.board = FakeBoard(OURS)
+        self.res = FakeReservation(self.board, self.dir)
+        self.gate = g.Gate(args(), res=self.res)
+        self.gate.bind(console(*OURS))
+        self.gate.host = "10.0.0.36"
+
+    def test_binds_the_last_front_end_identity(self):
+        text = console(*OTHER) + console(*OURS)
+        self.assertEqual(g.fe_identity(text), OURS)
+        self.assertIsNone(g.fe_identity('[player] identity 02:00:00:00:00:ff / "x"'))
+
+    def test_own_board_is_accepted(self):
+        self.gate.verify({"mac": OURS[0].upper(), "deviceName": OURS[1]})
+
+    def test_same_name_other_board_aborts(self):
+        with self.assertRaises(g.IdentityMismatch):
+            self.gate.verify({"mac": OTHER_SAME_NAME[0], "deviceName": OTHER_SAME_NAME[1]})
+
+    def test_new_identity_on_own_serial_is_taken(self):
+        new = ("02:00:00:00:00:a2", OURS[1])
+        write_capture(self.dir, console(*OURS) + console(*new))
+        self.gate.verify({"mac": new[0], "deviceName": new[1]})
+        self.assertEqual(self.gate.identity, new)
+
+    def test_port_never_searches(self):
+        self.board.up = False
+        with self.assertRaises(ConnectionError):
+            self.gate.port()
+        self.assertEqual(self.res.forwards, [])
+        self.board.up = True
+        self.gate.port()
+        self.assertEqual(self.res.forwards, [("10.0.0.36", 443)])
+
+    def test_session_to_other_board_aborts(self):
+        self.board.who = OTHER
+
+        async def go():
+            await g.Conn.open(self.gate.port(), 10, self.gate.verify)
+
+        with self.assertRaises(g.IdentityMismatch):
+            asyncio.run(go())
+        self.assertEqual(self.board.seen[OTHER], ["hello"])
+
+    def test_trial_boot_another_board_takes_the_address(self):
+        """Gate run 5: during the trial boot another DUT answered at the address. The gate
+        must stop with nothing sent to it but hello: no reads, no ota_begin."""
+        board = self.board
+
+        def finish():
+            board.up = False
+
+            def later():
+                time.sleep(3)
+                board.who = OTHER_SAME_NAME
+                board.up = True
+
+            threading.Thread(target=later, daemon=True).start()
+
+        board.on_finish = finish
+        link = g.WssLink(self.gate)
+        with self.assertRaises(g.IdentityMismatch):
+            asyncio.run(g.push_inapp(link, package(1019099), allow_downgrade=False, health_s=30))
+        self.assertIn("ota_begin", board.seen[OURS])
+        self.assertTrue(board.seen[OTHER_SAME_NAME])
+        self.assertEqual(set(board.seen[OTHER_SAME_NAME]), {"hello"})
+        self.assertEqual({h for h, _ in self.res.forwards}, {"10.0.0.36"})
+
+    def test_trial_boot_own_board_comes_back(self):
+        board = self.board
+
+        def finish():
+            board.up = False
+            board.version = 1019099
+
+            def later():
+                time.sleep(3)
+                board.up = True
+
+            threading.Thread(target=later, daemon=True).start()
+
+        board.on_finish = finish
+        r = asyncio.run(
+            g.push_inapp(g.WssLink(self.gate), package(1019099), allow_downgrade=False, health_s=30)
+        )
+        self.assertEqual(r["outcome"], "ok")
+        self.assertEqual(set(board.seen), {OURS})
+
+
+class SerialTest(unittest.TestCase):
+    def test_capture_is_read_without_stopping_it(self):
+        d = tempfile.mkdtemp()
+        write_capture(
+            d, console(*OURS) + "10:00:02.000Z [link] C6 front end up over SDIO (image 0badc0de)\n"
+        )
+        logger = subprocess.Popen(["sleep", "60"])
+        try:
+            with open(os.path.join(d, "pid"), "w") as f:
+                f.write(str(logger.pid))
+            gate = g.Gate(args(), res=FakeReservation(FakeBoard(OURS), d))
+            for _ in range(2):
+                text = gate.capture_text()
+                self.assertIn("identity from the front end", text)
+            self.assertIsNone(logger.poll(), "the capture was stopped")
+            self.assertTrue(os.path.exists(os.path.join(d, "pid")))
+            cmd = gate.res.ssh_cmds[-1]
+            self.assertNotIn("logger.py", cmd)
+            self.assertNotEqual(cmd, serial_capture.fetch_cmd(d))
+        finally:
+            logger.send_signal(signal.SIGTERM)
+            logger.wait()
+
+    def test_short_console_is_not_verified(self):
+        gate = g.Gate(args(), res=FakeReservation(FakeBoard(OURS), tempfile.mkdtemp()))
+        gate.identity = OURS
+        ph = g.Phase("upgrade")
+        ph.check("outcome", True)
+        gate.console_checks(ph, "one line\n")
+        self.assertEqual(ph.verdict, "NOT_VERIFIED")
+        ph2 = g.Phase("upgrade")
+        gate.console_checks(ph2, console(*OTHER) * 30)
+        self.assertEqual(ph2.verdict, "FAIL")  # another board's identity on our serial
+
+    def test_c6_update_lines(self):
+        t = "[link] C6 runs image 8344c287, this P4 carries 121b64f9: flashing the C6\n"
+        self.assertEqual(g.C6_UPDATE_RE.findall(t), [("8344c287", "121b64f9", "flashing the C6")])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
