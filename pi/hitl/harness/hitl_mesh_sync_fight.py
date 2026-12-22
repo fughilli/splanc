@@ -1204,7 +1204,16 @@ def run(args) -> int:
     os.environ.setdefault("HITL_SERIAL_LOG_DIR", args.log_dir)
     with ExitStack() as stack:
         try:
-            res = acquire_gang(stack, units, args.server, args.owner, skus=skus)
+            # The P4 queues only once the C6s are active: the C6 pool is the contended one
+            # (run 3 held a P4 idle for an hour while three C6s waited behind CI).
+            res = acquire_gang(
+                stack,
+                units,
+                args.server,
+                args.owner,
+                skus=skus,
+                last=[k == "esp32p4-c6" for k in skus],
+            )
             nodes = []
             for lbl, r, sku in zip(labels, res, skus):
                 tar = args.p4_tar if sku == "esp32p4-c6" else args.c6_tar

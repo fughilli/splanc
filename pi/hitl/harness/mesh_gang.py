@@ -148,11 +148,14 @@ def acquire_gang(
     gather_s: float | None = None,
     log=print,
     skus: list[str] | None = None,
+    last: list[bool] | None = None,
 ) -> list[Reservation]:
     """Hold len(units) DUTs of one rig (each a unit name, or None for any free one).
 
     `skus` gives each unit its own type (a mixed gang: C6 players and P4 + C6 units); it
-    defaults to `sku` for all.
+    defaults to `sku` for all. `last` marks members that only start queuing once every
+    other member is active: a unit of a pool with room (a P4 next to a contended C6 pool)
+    is then not held idle while the others wait in the queue.
 
     Returns the active reservations in `units` order; each is released when `stack`
     unwinds (register DUT console callbacks after this call, so they close first)."""
@@ -176,9 +179,12 @@ def acquire_gang(
             finally:
                 done[i] = True
 
+        late = list(last) if last else [False] * n
         threads = [threading.Thread(target=run, args=(i,), daemon=True) for i in range(n)]
-        for t in threads:
-            t.start()
+        started = [not lt for lt in late]
+        for i, t in enumerate(threads):
+            if started[i]:
+                t.start()
         first_active: float | None = None
         why = ""
         try:
@@ -187,6 +193,13 @@ def acquire_gang(
                 active = [r for r in res if r.port is not None]
                 if active and first_active is None:
                     first_active = now
+                if not all(started) and all(
+                    res[i].port is not None for i in range(n) if not late[i]
+                ):
+                    for i, t in enumerate(threads):
+                        if not started[i]:
+                            started[i] = True
+                            t.start()
                 if any(e is not None for e in errors):
                     why = "a member failed to reserve"
                 elif first_active is not None and now - first_active > gather:
@@ -197,18 +210,23 @@ def acquire_gang(
                     for i, r in enumerate(res):
                         if r.port is None and not done[i]:  # still queued: give it up
                             r.abort(f"gang on {base}: {why}")
+                            if not started[i]:  # never queued: nothing to wait for
+                                errors[i] = ReserveError(f"not queued: {why}")
+                                done[i] = True
                 time.sleep(1.0)
         except BaseException:
             for r in res:
                 r.abort("gang interrupted")
-            for t in threads:
-                t.join(timeout=10)
+            for i, t in enumerate(threads):
+                if started[i]:
+                    t.join(timeout=10)
             for r in res:
                 if r.id:
                     r.release(outcome="cancelled")
             raise
-        for t in threads:
-            t.join()
+        for i, t in enumerate(threads):
+            if started[i]:
+                t.join()
         if all(e is None for e in errors):
             for r in res:
                 stack.callback(r.release)
