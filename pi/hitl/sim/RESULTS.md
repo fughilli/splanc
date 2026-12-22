@@ -1,6 +1,33 @@
 # HITL on pyrite: results
 
-## Latest run: 2026-12-16, released `sim` 0.11.6, firmware 1.18.1
+## Latest run: 2026-12-22, one simulated ESP32-C6, firmware 1.18.1
+
+40 of the 41 single-C6 tests that have a firmware image pass. Run on an M5 Pro Mac with
+`HITL_PYRITE_VTIME=1`, one attempt each, three tests at a time. No test file is edited.
+
+The simulator was a development build a few commits before `sim` 0.11.10. On the released 0.11.10,
+`e2e`, `clock_sntp`, `rig_isolation` and `ble_capture_e2e` were run again and pass.
+
+| result                | tests                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PASS, release bundle  | `rig_isolation`, `e2e`, `identify_blink`, `clock_rtc_absent`, `clock_app`, `clock_sntp`, `live_latency`, `connect_render`, `stable_identity`, `osc_deck_follow`, `wide_uniforms`, `schedule_fire`, `tls_churn`, `loaded_tls`, `preconnect`, `map_upload`, `effect_store`, `led_capture`, `led_capture_jit`, `fx_debug`, `video_stream`, `ble_player_e2e`, `ble_capture_e2e`, `ble_rename`, `kiosk`, `lamp_power`, `improv_wrong_password`, `improv_fresh_join`, `upgrade_keeps_wifi`, `fx_bench`, `fx_bench_jit`, `no_reboot_no_park`, `wifi_cadence`, `heavy_effect_reachability`, `rejoin_loop` |
+| PASS, CI flash bundle | `flash_render`, `led_groups`, `fx_bench_groups`, `tls_badmac`, `mdns_rename`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| not run               | `video_latency` (needs Linux's `TCP_INFO`; the Linux machine we have is too slow for it)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| no image              | `ota_gate`, `netstack_examples`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| not tried             | the `mesh_*` tests, `fpga_ws281x`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+
+- `fx_bench` and `fx_bench_jit`: 72 of 72 effects within the golden's 10%.
+- `live_latency`: p99 80 ms (limit 250 ms). `rejoin_loop`: 30 of 30 boots.
+- `schedule_fire` ran with `HITL_PYRITE_TIME_SCALE=5`, the others with 1.
+- `upgrade_keeps_wifi` upgraded 1.18.1 to 1.18.1.
+- The slowest are `heavy_effect_reachability` (37 min), `wifi_cadence` (26 min), `rejoin_loop` (23
+  min), `no_reboot_no_park` (18 min) and `live_latency` (14 min).
+
+Two limits of the clock tests here. The device usually gets NTP time before the test pushes its own,
+so `clock_app` does not grade the pushed value: a push that is 200 ms wrong goes unnoticed.
+`schedule_fire` does not notice a small clock offset either.
+
+## Earlier run: 2026-12-16, released `sim` 0.11.6, firmware 1.18.1
 
 Run on a Mac mini with `HITL_PYRITE_TIME_SCALE=10`, this branch's harness (upstream main merged in)
 and the released firmware bundle. 16 of 18 pass.

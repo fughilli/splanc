@@ -22,7 +22,7 @@ four-line hook at the bottom of `hitl_client.py`) and answers the same calls.
 
 ## Setup
 
-1. pyrite `sim` 0.11.8 or later (the scenario uses gateway and flash keys that 0.11.7 rejects):
+1. pyrite `sim` 0.11.10 or later (0.11.8 and 0.11.9 also run, without `HITL_PYRITE_VTIME`):
    `curl -fsSL https://simantic.com/install | sh`, with a free Simantic account;
    `PYRITE_SIM=<path to sim>`. The ESP32-C6 mask ROM is built into `sim`.
 2. `git clone https://github.com/simantic-dev/examples` for three Python peers
@@ -43,8 +43,10 @@ four-line hook at the bottom of `hitl_client.py`) and answers the same calls.
 R=$PWD
 export HITL_BACKEND=pyrite PYRITE_SIM=... PYRITE_PEERS=...
 export PYTHONPATH=$R/pi/hitl/harness:$R/pi/server:$GEN:$RULES_REQUIREMENTS/python:$R/pi/hitl/sim/shims:$R/shared/protocol/python:$R/firmware/pattern/python:$R/pi/reconstruction
-# the sim is slower than real time on a loaded host; loosen the harness's own knobs
-export HITL_PYRITE_TIME_SCALE=10 HITL_WS_OPEN_TIMEOUT=240 HITL_WS_RPC_TIMEOUT=240 HITL_WS_CONNECT_SETTLE=900
+# the tests' clock is the sim's, so a slow host does not fail a clock or latency gate (sim 0.11.10 or later)
+export HITL_PYRITE_VTIME=1
+# on a slow or loaded host, also loosen the wall-clock timeouts:
+# export HITL_PYRITE_TIME_SCALE=10 HITL_WS_OPEN_TIMEOUT=240 HITL_WS_RPC_TIMEOUT=240 HITL_WS_CONNECT_SETTLE=900
 cd pi/hitl/harness
 python hitl_improv_e2e.py --sku esp32c6 --bundle $BUNDLE.tar     # improv_e2e
 python hitl_e2e.py --sku esp32c6 --bundle $BUNDLE.tar            # e2e_netstack
@@ -68,9 +70,9 @@ rustc --edition 2021 -O fx_compiler/bin/compile_main.rs --extern ledmapper_fx_co
   flash is a cold boot (an erased filesystem with `--erase-fs`), and so is `--reset` without
   `HITL_PYRITE_RFC2217=1` (for `sim` 0.11.9 and older, whose scenarios have no `bridge: rfc2217:`),
   with the flash kept.
-- **Virtual time** (`HITL_PYRITE_VTIME=1`, off by default; needs a `sim` with `gateway: ntp:`, newer
-  than 0.11.9, else the run fails saying so): the test code's clock is the simulator's, so a clock
-  or latency gate does not depend on how fast the host runs the sim. No test file, limit or
+- **Virtual time** (`HITL_PYRITE_VTIME=1`, off by default; needs a `sim` with `gateway: ntp:`,
+  0.11.10 or later, else the run fails saying so): the test code's clock is the simulator's, so a
+  clock or latency gate does not depend on how fast the host runs the sim. No test file, limit or
   assertion changes, and the device's own clock is never the reference.
   - Virtual: `time.time`, `time.time_ns`, `time.monotonic`, `time.monotonic_ns`, `time.sleep` and
     `asyncio.sleep`, **when called from a file in `pi/hitl/harness/`** (not `pyrite_backend.py`) or,

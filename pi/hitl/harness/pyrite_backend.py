@@ -11,9 +11,9 @@ HITL_PYRITE_IMAGE (boot this merged flash image at acquire, for --skip-flash run
 HITL_PYRITE_LOGDIR (dump the last boot's full serial there),
 HITL_PYRITE_VTIME=1 (the test code's clock is the sim's virtual time, and the gateway answers NTP
 from it: sim/shims/python/vtime.py;
-needs a sim with `gateway: ntp:`, newer than 0.11.9),
+needs a sim with `gateway: ntp:`, 0.11.10 or later),
 HITL_PYRITE_RFC2217=1 (`hitl-monitor --reset` resets the chip in place over RFC 2217; needs a sim
-with `bridge: rfc2217:`, newer than 0.11.9).
+with `bridge: rfc2217:`, 0.11.10 or later).
 Rig-side `python3 <script>` commands run locally against the bleak shim (sim/shims/python/bleak)
 over the sim's host-driven BLE central.
 """
@@ -639,7 +639,7 @@ class PyriteReservation(Reservation):
             and any("unknown field `ntp`" in x for x in self._peer)
         ):
             raise ReserveError(
-                "HITL_PYRITE_VTIME=1 needs a sim with `gateway: ntp:` (newer than 0.11.9): update sim, or unset it"
+                "HITL_PYRITE_VTIME=1 needs a sim with `gateway: ntp:` (0.11.10 or later): update sim, or unset it"
             )
         while (
             self._vt < self._boot_vt + secs
