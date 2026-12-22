@@ -1,12 +1,14 @@
 # Porting the heapless MAC to the ESP32-C3
 
-Status: register map in progress. The C3 player (the LED badge) runs the netstack
-from ARP/IP up over the vendor Wi-Fi driver's 802.3 seam
-(`firmware/player_app/vendor_l2.h`). That is the default, behind
-`--//firmware/player_app:c3_vendor_l2` (True). This document maps every register
-the C6's heapless MAC touches to its C3 counterpart, with evidence, so the
-heapless MAC can run on the C3 too (`--//firmware/player_app:c3_vendor_l2=false`;
-that image builds, but does not join yet).
+Status: the heapless MAC runs on the C3. The C3 player (the LED badge) can run the
+netstack either over the vendor Wi-Fi driver's 802.3 seam
+(`firmware/player_app/vendor_l2.h`; the default, `--//firmware/player_app:c3_vendor_l2`
+= True), or on its own MAC like the C6 (`--//firmware/player_app:c3_vendor_l2=false`).
+On the badge the heapless image scans, authenticates, associates, completes the
+4-way handshake (software CCMP), gets a DHCP lease, and serves the agent over TLS:
+an effect deploy plus 10 minutes of agent traffic, with no reboot. This document
+maps every register the C6's heapless MAC touches to its C3 counterpart, with
+evidence, plus the data-path formats that differ.
 
 The table lives in code in two places, kept in step:
 
@@ -35,8 +37,12 @@ The table lives in code in two places, kept in step:
    **read** was checked by reading both disassemblies.
 
 Tags: **read** = read in both disassemblies. **hdr** = from the SDK's
-`soc/*_reg.h`. **infer** = from a neighbouring read register (same block and
-shift), still to confirm. **open** = not yet resolved.
+`soc/*_reg.h`. **rom** = read from the C3 mask ROM, dumped off the badge with
+esptool (read-only; the functions the C3 library jumps to in ROM).
+**captured** = read off a running badge (the vendor driver's own register and
+descriptor values while it transmits). **measured** = observed on the badge with
+our code. **infer** = from a neighbouring read register (same block and shift),
+still to confirm. **open** = not yet resolved.
 
 ## Blocks
 
@@ -48,7 +54,7 @@ shift), still to confirm. **open** = not yet resolved.
 | PHY FE / PBUS | 0x600A_0000 | 0x6000_6000 (FE) | ram_pbus_force_mode; DR_REG_FE_BASE |
 | PHY BB | 0x600A_7000 | 0x6001_C000 (BB/NRX) | phy_force_rx_gain_trig |
 | Modem clock/reset | 0x600A_9800 (MODEM_SYSCON) | 0x6002_6000 (SYSCON) | phy_wifi_enable_set; hdr |
-| RF analog I2C | 0x600A_F800 | open (ROM-resident on the C3) | ram_chip_i2c_readReg_org (C6 only) |
+| RF analog I2C | 0x600A_F800 | 0x6000_E000 | ram_chip_i2c_readReg_org (C6); the C3 ROM's I2C routine at 0x4003_9170 |
 
 Per-register offsets do not carry over: within the MAC block the shifts are 0,
 +4, −12, −0x94 and so on. Each register was mapped one at a time.
@@ -95,8 +101,8 @@ Per-register offsets do not carry over: within the MAC block the shifts are 0,
 | datapath 4C60 (\|0x7FFF_0000) | 0x600A_4C60 | 0x6003_3C54 | read | mac_txrx_init |
 | datapath 4308 (\|2) | 0x600A_4308 | 0x6003_32B8 | read | mac_txrx_init, hal_deinit |
 | HE timeouts 4C1C/4C20/4C24 | 0x600A_4C1C.. | 0x6003_3C10/3C14/3C18 | read (values differ) | mac_txrx_init. The C3 ORs 0xF0 into all three and the high bits into 3C10 itself. Replay the C3 sequence rather than translate. |
-| TXQ power word | 0x600A_54AC − 0x74·q | open | open | hal_mac_tx_set_ppdu writes it on the C6; on the C3 that function only calls mac_tx_set_* (candidates: htsig at 0x6003_4300 / 4310) |
-| TXQ words 548C/5490/54B0/54B4/54B8 | C6 template | open | open | the C6 template came from captures. On the C3, replay mac_tx_set_plcp1/_htsig/_duration (0x6003_42FC, 4300, 4310, 4318) |
+| TXQ power word | 0x600A_54AC − 0x74·q | 0x6003_42FC − 0x4C·q, bits 16-23 (0x14 = full) | captured | the vendor's management frames carry 0x0014_4440, its data frames 0x0012_2220 |
+| TXQ words 548C/5490/54B0/54B4/54B8 | C6 template | the 9-word block at 0x6003_42F8 − 0x4C·q | captured | see "TX template" below |
 
 `TX state 0/1 clear` differs in behaviour, not just address. `tx.rs` writes
 `1 << queue` to the C6 register. The C3 code must reproduce
@@ -111,9 +117,9 @@ Per-register offsets do not carry over: within the MAC block the shifts are 0,
 | PBUS force enable / latch | 0x600A_0904 / 090C | 0x6000_6104 / 610C | read | ram_pbus_force_mode |
 | PBUS force gate (bit1) | 0x600A_981C | 0x6002_600C | read | phy_wifi_enable_set, ram_pbus_force_mode |
 | PHY settle field | 0x600A_702C | 0x6001_C02C | read | phy_force_rx_gain_trig, phy_force_rx_gain |
-| PBUS ctrl / data | 0x600A_08C8 / 08CC | 0x6000_60C8 / 60CC | infer | write_pbus_mem (C6); rom_write_gain_mem is in ROM on the C3 |
-| PBUS readback | 0x600A_0914..0924 | 0x6000_6114..6124 | infer | ram_pbus_rd_addr (C6); rom_pbus_rd_addr in ROM on the C3 |
-| RF I2C cmd / mask | 0x600A_F800 / F81C | open | open | ram_chip_i2c_readReg_org (C6); rom_chip_i2c_readReg in ROM on the C3 |
+| PBUS ctrl / data | 0x600A_08C8 / 08CC | 0x6000_60C8 / 60CC | rom | write_pbus_mem (C6); rom_write_gain_mem (ROM 0x4003_BA64) |
+| PBUS readback | 0x600A_0914..0924 | 0x6000_6118..6124; the (bank, sel) → (register, shift) table differs from the C6 (`regs.rs` `rd_addr` / `rd_shift`) | rom | ram_pbus_rd_addr (C6); rom_pbus_rd_addr (C3 ROM) |
+| RF I2C cmd / mask | 0x600A_F800 / F81C | 0x6000_E000 / E01C | rom / infer | ram_chip_i2c_readReg_org (C6). C3 ROM 0x4003_9170: address `(0x1800_3800 + block) << 2`, busy bit 25, write = `host \| reg<<8 \| data<<16 \| 0x0500_0000`. The mask register is inferred from the C6 layout. |
 
 ## SoC registers (not Wi-Fi private)
 
@@ -121,7 +127,7 @@ Per-register offsets do not carry over: within the MAC block the shifts are 0,
 |---|---|---|---|
 | Wi-Fi MAC interrupt map | 0x6001_0000 (INTMTX) | 0x600C_2000 (INTERRUPT_CORE0_MAC_INTR_MAP) | hdr |
 | SYSTIMER | 0x6000_A000 | 0x6002_3000 (same register layout) | hdr |
-| Modem / Wi-Fi BB reset | 0x600A_9810 bit8 | 0x6002_6018 (SYSCON_WIFI_RST_EN): bit open | hdr / open |
+| Modem / Wi-Fi BB reset | 0x600A_9810 bit8 | 0x6002_6018 (SYSCON_WIFI_RST_EN) bit0 (SYSTEM_WIFIBB_RST) | hdr |
 | AES block | 0x6008_8000, clock/reset in PCR 0x6009_60C8, DS reset 0x6009_60E0 | 0x6003_A000, clock SYSTEM_PERIP_CLK_EN1 (0x600C_0014) bit1, reset SYSTEM_PERIP_RST_EN1 (0x600C_001C) bit1, no PCR | hdr |
 
 The AES block is the one with no one-to-one C3 counterpart: the C3 has no PCR,
@@ -149,6 +155,46 @@ signature. All exist. The signatures are not yet checked:
 | ppTxPkt | libpp | ROM 0x4000_1724 |
 | ic_get_trc | ROM 0x4000_0C04 | ROM 0x4000_15D8 |
 
+## Data path formats (measured on the badge)
+
+These are not register addresses, and they were the bring-up's real blockers:
+
+| What | C6 | C3 | Tag | Where |
+|---|---|---|---|---|
+| RX buffer: RX vector before the 802.11 frame | 92 B | 48 B | measured (beacons start at offset 48) | `soc::*::RX_VECTOR_HDR` → `mac::RX_VECTOR_HDR` |
+| DMA descriptor word0 | size[13:0], length[27:14] | size[11:0], length[23:12] (classic lldesc) | measured (a 14-bit split read a quarter of the length) | `soc::*::DESC_LEN_SHIFT` / `DESC_SIZE_MASK` (`mac.rs`, `tx.rs`) |
+| TX descriptor length field | = size (+8 for a CCMP MIC) | = size + 4 (the FCS) | captured: the vendor's live descriptor `c005a056` (size 86, length 90, PLCP1 length 90) | `soc::*::TX_DESC_LEN_PAD` |
+| TX buffer header before the frame | 8 B (byte0 = length) | none: the frame starts at offset 0 | captured | `soc::*::TX_HDR_LEN` |
+| RX_DSCR_NEXT / _LAST readback | full CPU address | low 20 bits (`000a9a2c`) | measured | compare masked, if ever compared |
+| PLCP0 | `desc − 0x4080_0000` \| 0x0060_0000 | `desc & 0xF_FFFF` \| 0x0020_0000 (the vendor sometimes also has bit 22 and bit 27) | read + captured | `soc::*::PLCP0_*` |
+
+The TX descriptor length was the last blocker. With length = size, every frame
+completed with PMD status 4, code 1. The C3's lmacProcessTxComplete jump table
+(`lmac.o` `.rodata`, statuses 0-5: success, RTS error, CTS timeout, invalid, TX
+error, ACK timeout) and lmacProcessTxError send code 1 to lmacProcessCollision.
+So the MAC aborted the frame before it reached the air, and the AP never ACKed.
+
+### TX template
+
+Captured from the vendor's own frames, a legacy 6 Mb/s management frame on
+queue q. `tx.rs` `c3_legacy_template`; `flen` = frame + FCS (+ MIC):
+
+| Address (q = 0) | Value | Note |
+|---|---|---|
+| 0x6003_3D04 − 8q (PTI) | 0x4200_23FF | vendor 0x4200_23F5..FF |
+| 0x6003_42F8 (PLCP1) | 0x0008_B000 \| flen | rate 0xB (6 Mb/s) in bits 12-15, bit 19. Vendor MCS7 data: 0x0209_F000 \| flen |
+| +0x04 | 0x0014_4440 | power 0x14 in bits 16-23 |
+| +0x08 | 0x8701_F707 | |
+| +0x0C, +0x10 | 0 | |
+| +0x14 | 0x0040_0000 | |
+| +0x18 | 0x3040_0000 \| flen | 0x7040_0000 for the vendor's MCS frames |
+| +0x1C | 0x0040_02E0 | |
+| +0x20 | 0 | |
+
+The C3 has this one template only: `set_rate_ex` ignores the rate on the C3, so
+the P2P/mesh rate table (`p2p::tx_words`) is still C6-only. The join's
+"1 Mb/s" management frames go out at 6 Mb/s, and the AP ACKs them.
+
 ## Fixed on the way (they also broke the vendor path)
 
 - mbedtls for the C3 was compiled against the C6 SDK headers. That gave it C6
@@ -161,16 +207,16 @@ signature. All exist. The signatures are not yet checked:
 
 ## Next
 
-1. Confirm the **infer** and **open** rows. Dump the ROM-resident C3 functions
-   from the badge (`esptool dump-mem` on the 0x4000_xxxx jump-table targets of
-   rom_pbus_rd_addr, rom_write_gain_mem, rom_chip_i2c_readReg) and read them
-   the same way.
-2. Replace the C6-captured TX template in `tx.rs` (`set_rate`, `set_rate_ex`)
-   with a per-SoC template. For the C3, replay what mac_tx_set_plcp1 / _htsig /
-   _duration / _txop_q / _pti write for a legacy-OFDM frame.
-3. Per-SoC `lmac::datapath::txrx_init` sequence (the C3's mac_txrx_init writes,
-   including 0x6003_30D8 / 30E8 / 30DC / 3C88, which have no C6 counterpart).
-4. TX completion: on the C3, read the PMD word as the status and clear state
-   with the RMW.
-5. Bring-up on the badge with `--//firmware/player_app:c3_vendor_l2=false`:
-   RX ring first (beacons), then TX of a probe request, then auth/assoc.
+1. Flip the `c3_vendor_l2` default once the heapless path has been through a long
+   soak (see Status).
+2. TX power: `soc::c3::TXQ_PWR_BASE` is still 0, so `ns_mac_set_tx_atten` does not
+   reach the C3's power byte (block word +0x04, bits 16-23). The template always
+   sends 0x14.
+3. C3 rate templates for P2P/mesh (`p2p::tx_words`): capture the vendor's
+   1/2/11 Mb/s and MCS words the same way.
+4. `TxRing::service_completions` still does the C6's plain write to
+   `TXQ_COMPLETE_CLR`. The C3 needs hal_mac_clr_txq_state's read-modify-write.
+   The join and data paths poll `txq_completed`/`txq_result` and don't use it.
+5. Per-SoC `lmac::datapath::txrx_init`. The player doesn't call it (the vendor's
+   esp_wifi init has run by then); only the bare-metal examples do.
+6. HW AES on the C3 (optional; software CCMP holds the link today).

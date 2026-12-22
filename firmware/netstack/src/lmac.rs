@@ -201,7 +201,7 @@ pub unsafe fn init(retention_mask: u32) {
 /// # Safety
 /// MMIO; the MAC must be initialized.
 pub unsafe fn mac_us() -> u32 {
-    mmio::read32(0x600A_D000)
+    mmio::read32(crate::soc::active::TSF_NOW)
 }
 
 /// Read the TSF timer (`0x600A_D014` latch control + `0x600A_D020` counter).

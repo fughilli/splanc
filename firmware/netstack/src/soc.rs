@@ -11,6 +11,9 @@
 //! Confidence tags in the C3 comments:
 //! * `[read]`: read directly from the named function's disassembly on both SoCs.
 //! * `[hdr]`: from the SDK's soc/*_reg.h (not a Wi-Fi-private register).
+//! * `[rom]`: read from the C3 mask ROM, dumped off a C3 with esptool (read-only).
+//! * `[captured]`: read off a running C3 while the vendor driver transmits.
+//! * `[measured]`: observed on a C3 running our code.
 //! * `[infer]`: inferred from a neighbouring `[read]` register (same block, same
 //!   shift); still to be confirmed (the C3 function is ROM-resident, or unused).
 //!
@@ -97,6 +100,16 @@ pub mod c6 {
     pub const MAC_CTRL_4CA4: usize = 0x600A_4CA4;
     pub const MAC_CTRL_4C60: usize = 0x600A_4C60;
     pub const MAC_CTRL_4308: usize = 0x600A_4308;
+
+    /// RX buffer: bytes of hardware RX vector before the 802.11 frame (measured).
+    pub const RX_VECTOR_HDR: usize = 92;
+    /// MAC DMA descriptor word0: size[13:0], length[27:14] (measured, M0b/M1a).
+    pub const DESC_LEN_SHIFT: u32 = 14;
+    pub const DESC_SIZE_MASK: u32 = 0x3fff;
+    /// TX buffer: bytes of header before the 802.11 frame (M1b-measured).
+    pub const TX_HDR_LEN: usize = 8;
+    /// TX descriptor: on-air length field minus the buffer size (C6: equal).
+    pub const TX_DESC_LEN_PAD: u32 = 0;
 
     // ---- TSF -------------------------------------------------------------------
     pub const TSF_NOW: usize = 0x600A_D000; // hal_now
@@ -243,6 +256,19 @@ pub mod c3 {
     /// `[read]` mac_txrx_init / hal_deinit (|2).
     pub const MAC_CTRL_4308: usize = 0x6003_32B8;
 
+    /// `[measured]` on the badge: beacons and action frames start at offset 48 of the
+    /// reaped buffer (the C6's vector is 92 B). The vector layout differs too.
+    pub const RX_VECTOR_HDR: usize = 48;
+    /// `[measured]` MAC DMA descriptor word0 is the classic lldesc: size[11:0],
+    /// length[23:12] (a beacon reaped with the C6's 14-bit split read a quarter length).
+    pub const DESC_LEN_SHIFT: u32 = 12;
+    pub const DESC_SIZE_MASK: u32 = 0xfff;
+    /// `[measured]` TX buffer header before the 802.11 frame (C6: 8 B).
+    pub const TX_HDR_LEN: usize = 0;
+    /// `[captured]` the vendor's TX descriptors carry length = size + 4 (the FCS):
+    /// `c005a056` for an 86-byte buffer whose PLCP1 length is 90.
+    pub const TX_DESC_LEN_PAD: u32 = 4;
+
     // ---- TSF -------------------------------------------------------------------
     /// `[read]` hal_now / esp_wifi_internal_get_mac_clock_time / lmacAdjustTimestamp.
     pub const TSF_NOW: usize = 0x6003_5000;
@@ -255,30 +281,31 @@ pub mod c3 {
     pub const PHY_RF: usize = 0x6000_6000;
     /// `[hdr]` DR_REG_NRX_BASE page (0x6001_CC00 is NRX; 0x6001_C000 the BB page).
     pub const PHY_BB: usize = 0x6001_C000;
-    /// `[infer]` C6 PBUS sits at PHY_RF+0x8C8..; the force regs moved by -0x800
-    /// (0x0904 -> 0x6104). rom_write_gain_mem / write_pbus_mem are ROM-resident on
-    /// the C3: confirm from a ROM dump before use.
+    /// `[rom]` rom_write_gain_mem (ROM 0x4003_BA64, read off the badge): data to
+    /// 0x6000_60CC, then ctrl to 0x6000_60C8, as the C6's write_gain_mem_new.
     pub const PBUS_CTRL: usize = 0x6000_60C8;
     pub const PBUS_DATA: usize = 0x6000_60CC;
     /// `[read]` ram_pbus_force_mode (C6 0x0904/0x090C -> C3 0x6104/0x610C).
     pub const PBUS_FORCE_EN: usize = 0x6000_6104;
     pub const PBUS_FORCE_LATCH: usize = 0x6000_610C;
-    /// `[infer]` as PBUS_CTRL (rom_pbus_rd_addr is ROM-resident on the C3).
-    pub const PBUS_RD_BASE: usize = 0x6000_6114;
+    /// `[rom]` rom_pbus_rd_addr (ROM 0x4003_9334): 0x6000_6118..0x6000_6124, with a
+    /// different (bank, sel) mapping from the C6's (regs::pbus::rd_addr / rd_shift).
+    pub const PBUS_RD_BASE: usize = 0x6000_6118;
     /// `[read]` phy_wifi_enable_set / ram_pbus_force_mode (SYSCON+0xC on the C3).
     pub const PBUS_FORCE_GATE: usize = 0x6002_600C;
     /// `[read]` phy_force_rx_gain_trig / phy_force_rx_gain / ram_pbus_force_mode.
     pub const PHY_SETTLE: usize = 0x6001_C02C;
-    /// Unresolved: rom_chip_i2c_readReg is ROM-resident on the C3 (the C6's
-    /// ram_chip_i2c_readReg_org is in libphy). 0 = unresolved.
-    pub const I2C_RF_CMD_BASE: usize = 0;
-    pub const I2C_RF_MASK: usize = 0;
+    /// `[rom]` the ROM I2C write routine (jump-table rom_i2c_readReg's neighbour at
+    /// 0x4003_9170): cmd word at `(0x1800_3800 + block) << 2` = 0x6000_E000 + 4*block;
+    /// busy = bit25; write = host | reg<<8 | data<<16 | 0x0500_0000.
+    pub const I2C_RF_CMD_BASE: usize = 0x6000_E000;
+    /// `[infer]` CMD_BASE + 0x1C, as on the C6 (0x600A_F81C).
+    pub const I2C_RF_MASK: usize = 0x6000_E01C;
 
     // ---- SoC (non-modem) ---------------------------------------------------------
-    /// `[hdr]` SYSCON_WIFI_RST_EN_REG. The bit that matches the C6's
-    /// MODEM_RST_CONF bit 8 (Wi-Fi BB reset) is not yet confirmed: 0 = unresolved.
+    /// `[hdr]` SYSCON_WIFI_RST_EN_REG; SYSTEM_WIFIBB_RST = bit0 (C6: MODEM_RST_CONF bit8).
     pub const MODEM_RST_CONF: usize = 0x6002_6018;
-    pub const MODEM_RST_WIFIBB: u32 = 0;
+    pub const MODEM_RST_WIFIBB: u32 = 1 << 0;
     /// `[hdr]` INTERRUPT_CORE0_MAC_INTR_MAP_REG (DR_REG_INTERRUPT_BASE + 0).
     pub const WIFI_MAC_INTR_MAP: usize = 0x600C_2000;
     /// `[hdr]` DR_REG_SYSTIMER_BASE (same register layout as the C6's).

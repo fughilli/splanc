@@ -196,7 +196,22 @@ pub mod pbus {
         }
     }
 
+    /// PBUS readback register address for a given `(bank, sel)` (ESP32-C3: ROM
+    /// `rom_pbus_rd_addr` at 0x4003_9334, read off the badge; see soc.rs).
+    #[cfg(feature = "esp32c3")]
+    pub const fn rd_addr(bank: u32, sel: u32) -> usize {
+        match bank {
+            0 => 0x6000_6118,
+            1 => if sel == 1 { 0x6000_6118 } else { 0x6000_611C },
+            2 => 0x6000_611C,
+            3 => 0x6000_6120,
+            4 => if sel == 1 { 0x6000_6120 } else { 0x6000_6124 },
+            _ => 0x6000_6124,
+        }
+    }
+
     /// PBUS readback register address for a given `(bank, sel)`.
+    #[cfg(not(feature = "esp32c3"))]
     pub const fn rd_addr(bank: u32, sel: u32) -> usize {
         match bank {
             1 => 0x600A_0914,
@@ -208,7 +223,22 @@ pub mod pbus {
         }
     }
 
+    /// Field shift for a given `(bank, sel)` (ESP32-C3: ROM `rom_pbus_rd_shift`, its
+    /// jump table at 0x3FF1_A120).
+    #[cfg(feature = "esp32c3")]
+    pub const fn rd_shift(bank: u32, sel: u32) -> u32 {
+        match bank {
+            0 => 9,
+            1 => if sel == 1 { 0 } else { 0x12 },
+            2 => if sel == 1 { 9 } else { 0 },
+            3 => if sel == 1 { 0x12 } else { 9 },
+            4 => if sel == 1 { 0 } else { 9 },
+            _ => 0,
+        }
+    }
+
     /// Field shift within the readback register for a given `(bank, sel)`.
+    #[cfg(not(feature = "esp32c3"))]
     pub const fn rd_shift(bank: u32, sel: u32) -> u32 {
         match bank {
             0 => if sel == 1 { 0x12 } else { 9 },
