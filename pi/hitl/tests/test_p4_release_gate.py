@@ -283,5 +283,21 @@ class SerialTest(unittest.TestCase):
         self.assertEqual(g.C6_UPDATE_RE.findall(t), [("8344c287", "121b64f9", "flashing the C6")])
 
 
+class MeshMemberLogTest(unittest.TestCase):
+    """The mesh member gate's reading of the member's catch-up lines (mesh_blob.rs)."""
+
+    def test_kept_and_applied(self):
+        import hitl_p4_mesh_member as mm
+
+        kept = "11:00:00.000Z [c6] [mesh] scene apply op=2bc catch_up=1 kept the local look (change_s=8812)"
+        applied = (
+            "11:00:00.000Z [c6] [mesh] scene apply op=2bd staged=0 late=0 catch_up=1 skipped=0 ok=1 "
+            "code=0 fetch_ms=12 heap_min=70000"
+        )
+        self.assertEqual(mm.KEPT_RE.findall(kept), ["8812"])
+        self.assertEqual(mm.APPLY_RE.findall(kept), [])
+        self.assertEqual(mm.APPLY_RE.findall(applied), [("1", "0", "1")])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

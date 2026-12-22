@@ -1,0 +1,261 @@
+"""Offline tests for the P4 mesh member gate (pi/hitl/harness/hitl_p4_mesh_member.py).
+
+Two fake boards (a gateway and a member) share one fake mesh. The member's catch-up
+behaviour is either the fixed rule (#1416: a newer local load is kept) or the old one
+(a catch-up puts the gateway's look back), and the gate must tell them apart. The
+member's catch-up lines go to its reservation's serial capture, as on the rig.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import contextlib
+import os
+import subprocess
+import tempfile
+import threading
+import unittest
+
+import hitl_p4_mesh_member as mm
+import hitl_p4_release_gate as rg
+import ota_core as oc
+import websockets.asyncio.server as wss
+
+GW = ("02:00:00:00:00:a1", "Led Widget A1A1A1")
+MB = ("02:00:00:00:00:b2", "Led Widget B2B2B2")
+
+
+class FakeMesh:
+    """The mesh both fake boards are in."""
+
+    def __init__(self, member_rule: str, mesh_time: bool = True) -> None:
+        self.rule = member_rule  # "fixed" | "old"
+        self.mesh_time = mesh_time
+        self.provisioned: set[str] = set()
+        self.look = {"gateway": "", "member": ""}
+        self.local_newer = False  # the member's effect was loaded on it after the last share
+        self.op = 0x100
+        self.logs: dict[str, str] = {}
+
+    def serial(self, who: str, line: str) -> None:
+        with open(self.logs[who], "a") as f:
+            f.write(f"11:00:00.000Z [c6] {line}\n")
+
+    def catch_up(self) -> None:
+        """The gateway catches the member up to its look."""
+        if "member" not in self.provisioned or self.look["member"] == self.look["gateway"]:
+            return
+        self.op += 1
+        if self.rule == "fixed" and self.local_newer:
+            change_s = 1234 if self.mesh_time else 0
+            self.serial(
+                "member",
+                f"[mesh] scene apply op={self.op:x} catch_up=1 kept the local look (change_s={change_s})",
+            )
+            if self.mesh_time:
+                return
+        self.look["member"] = self.look["gateway"]
+        self.local_newer = False
+        self.serial(
+            "member",
+            f"[mesh] scene apply op={self.op:x} staged=0 late=0 catch_up=1 skipped=0 ok=1 code=0 fetch_ms=5 heap_min=1",
+        )
+
+
+class FakeBoard:
+    def __init__(self, mesh: FakeMesh, role: str, who) -> None:
+        self.mesh, self.role, self.who = mesh, role, who
+        self.loop = asyncio.new_event_loop()
+        ready = threading.Event()
+        threading.Thread(target=self._run, args=(ready,), daemon=True).start()
+        ready.wait(10)
+
+    def _run(self, ready):
+        asyncio.set_event_loop(self.loop)
+
+        async def main():
+            self.server = await wss.serve(self._handle, "127.0.0.1", 0)
+            self.port = self.server.sockets[0].getsockname()[1]
+            ready.set()
+            await asyncio.Future()
+
+        self.loop.run_until_complete(main())
+
+    def _state(self, out) -> None:
+        st = out.mesh.state
+        mesh = self.mesh
+        st.on = self.role in mesh.provisioned
+        st.member = st.on
+        st.phase = 3 if st.on else 0
+        st.node = 1 if self.role == "gateway" else 2
+        st.sync = 2 if mesh.mesh_time else 0
+        st.mesh_s = 5000
+        st.device_key = bytes(65)
+        if self.role == "gateway" and "member" in mesh.provisioned:
+            st.members.add(node=2)
+
+    async def _handle(self, ws):
+        mesh = self.mesh
+        async for raw in ws:
+            m = oc.pb.ClientMessage.FromString(raw)
+            arm = m.WhichOneof("msg")
+            out = oc.pb.ServerMessage()
+            if arm == "hello":
+                out.welcome.mac, out.welcome.device_name = self.who
+                out.welcome.features.append("mesh")
+            elif arm == "get_mesh":
+                self._state(out)
+            elif arm == "mesh_admin":
+                op = m.mesh_admin.WhichOneof("op")
+                if op == "provision":
+                    mesh.provisioned.add(self.role)
+                    out.mesh.admin.provisioner_token = b"tok-" + self.role.encode()
+                elif op == "unlock":
+                    assert self.role == "gateway"
+                    mesh.catch_up()  # a new app session: the gateway catches its members up
+                elif op == "leave":  # the provisioner's token, or LOCKED (no unlocked session here)
+                    if m.mesh_admin.leave.provisioner_token != b"tok-" + self.role.encode():
+                        out.mesh.admin.error = 2
+                        await ws.send(out.SerializeToString())
+                        continue
+                    mesh.provisioned.discard(self.role)
+                else:
+                    raise AssertionError(f"admin op {op!r}")
+                out.mesh.admin.error = 0
+            elif arm == "mesh_send":
+                inner = oc.pb.ClientMessage.FromString(m.mesh_send.inner)
+                eid = inner.submit_effect.effect_id
+                mesh.look["gateway"] = mesh.look["member"] = eid
+                mesh.local_newer = False
+                out.mesh.result.op_id = m.mesh_send.op_id
+                out.mesh.result.complete = True
+                out.mesh.result.members.add(node=2)
+            elif arm == "submit_effect":
+                assert self.role == "member"
+                if (
+                    not m.submit_effect.store and m.submit_effect.activate
+                ):  # `store` keeps it, no load
+                    mesh.look["member"] = m.submit_effect.effect_id
+                    mesh.local_newer = True
+                out.result_ready.map_id = m.submit_effect.effect_id
+            elif arm == "get_effect_uniforms":
+                out.effect_uniforms.effect_id = mesh.look[self.role]
+            else:
+                continue
+            await ws.send(out.SerializeToString())
+
+
+class FakeReservation:
+    def __init__(self, board: FakeBoard, serial_dir: str) -> None:
+        self.board, self.dir = board, serial_dir
+        self.forwards: list[str] = []
+
+    def ssh(self, cmd, capture=False, timeout=None, **_):
+        if "/dev/tcp/" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, "up\n", "")
+        return subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, timeout=timeout)
+
+    def ssh_serialized(self, cmd, capture=False, timeout=None, **_):
+        assert cmd.startswith("hitl-monitor --reset"), cmd
+        # The member reboots: its front end prints its identity, then the gateway catches it up.
+        self.board.mesh.catch_up()
+        mac, name = self.board.who
+        return subprocess.CompletedProcess(
+            cmd, 0, f'[player] identity from the front end: {mac.upper()} "{name}"\n', ""
+        )
+
+    def forward(self, host, port):
+        self.forwards.append(host)
+        return contextlib.nullcontext(self.board.port)
+
+    def _serial_dir(self):
+        return self.dir
+
+
+def args(**kw):
+    a = argparse.Namespace(
+        scheme="ws",
+        min_console_lines=0,
+        prep_tar=None,
+        log_dir=tempfile.mkdtemp(),
+        server="x",
+        owner="t",
+        mesh_admin_tool=os.environ.get("MESH_ADMIN_TOOL", "/bin/false"),
+        form_timeout=10,
+        sync_timeout=10,
+        catchup_timeout=6,
+        play_timeout=4,
+    )
+    for k, v in kw.items():
+        setattr(a, k, v)
+    return a
+
+
+class FakeTool:
+    mesh_id = 0x1234
+    new = {"site_secret": "00" * 32, "admin_key": "04" + "00" * 64}
+
+    def grant(self, *a):
+        return b"g" * 16
+
+
+def gate(rule: str, mesh_time: bool = True) -> tuple[mm.MeshGate, FakeMesh]:
+    mesh = FakeMesh(rule, mesh_time)
+    units = []
+    for role, who in (("gateway", GW), ("member", MB)):
+        d = tempfile.mkdtemp()
+        mesh.logs[role] = os.path.join(d, "dut0.log")
+        with open(mesh.logs[role], "w") as f:
+            f.write(
+                f'11:00:00.000Z [player] identity from the front end: {who[0].upper()} "{who[1]}"\n'
+            )
+        board = FakeBoard(mesh, role, who)
+        u = mm.Unit(role, args(), "u", "esp32p4-c6", "x.tar", res=FakeReservation(board, d))
+        u.host = "10.0.0.5" if role == "gateway" else "10.0.0.6"
+        with open(mesh.logs[role]) as f:
+            u.bind(f.read())
+        units.append(u)
+    mm.Tool = lambda path: FakeTool()  # noqa: E731 — no admin tool offline
+    g = mm.MeshGate(args(), units=tuple(units), fx={"E1": b"1", "E2": b"2", "E3": b"3"})
+    return g, mesh
+
+
+def flow(g: mm.MeshGate) -> dict[str, str]:
+    asyncio.run(g.flow())
+    return {p.name: p.verdict for p in g.phases}
+
+
+class MeshMemberFlowTest(unittest.TestCase):
+    def test_fixed_member_passes(self):
+        g, mesh = gate("fixed")
+        v = flow(g)
+        self.assertEqual(set(v.values()), {"PASS"}, v)
+        self.assertEqual(mesh.look["member"], "E3")
+        self.assertEqual(mesh.provisioned, set())
+
+    def test_old_rule_member_fails_the_catch_ups(self):
+        g, _ = gate("old")
+        v = flow(g)
+        self.assertEqual(v["session"], "FAIL", v)
+        self.assertEqual(v["newer"], "PASS", v)
+        for name in ("form", "synced", "share", "local", "leave"):
+            self.assertEqual(v[name], "PASS", (name, v))
+
+    def test_unsynced_mesh_time_is_not_a_pass(self):
+        g, _ = gate("fixed", mesh_time=False)
+        v = flow(g)
+        self.assertEqual(v["synced"], "FAIL", v)
+        self.assertNotEqual(v["session"], "PASS", v)
+
+    def test_never_talks_to_another_board(self):
+        g, _ = gate("fixed")
+        g.m.identity = ("02:00:00:00:00:c3", "Led Widget C3C3C3")
+        with open(g.m.res.dir + "/dut0.log", "w") as f:
+            f.write('[player] identity from the front end: 02:00:00:00:00:C3 "Led Widget C3C3C3"\n')
+        with self.assertRaises(rg.IdentityMismatch):
+            asyncio.run(g.m.playing())
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

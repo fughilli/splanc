@@ -3453,3 +3453,22 @@ py_binary(
     tags = ["manual"],
     deps = [":p4_release_gate_lib"],
 )
+
+# A P4 + C6 mesh member keeps an effect loaded on it directly through gateway catch-ups
+# (#1416): two esp32p4-c6 units of one rig, each bound to its own reservation.
+py_library(
+    name = "p4_mesh_member_lib",
+    srcs = ["hitl_p4_mesh_member.py"],
+    imports = ["."],
+    deps = [":p4_release_gate_lib"],
+)
+
+py_binary(
+    name = "p4_mesh_member",
+    srcs = ["hitl_p4_mesh_member.py"],
+    data = ["@hitl_reserve//cmd/hitl"],
+    imports = ["."],
+    main = "hitl_p4_mesh_member.py",
+    tags = ["manual"],
+    deps = [":p4_mesh_member_lib"],
+)

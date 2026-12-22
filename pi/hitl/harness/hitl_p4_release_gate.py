@@ -397,8 +397,13 @@ class Gate:
         self.ask_retries = 0
 
     # --- the board in this reservation, and only it -----------------------------
+    def identity_of(self, text: str) -> tuple[str, str] | None:
+        """The identity this board's Welcome carries, from its own console: on a P4, its
+        front end's (MAC, name)."""
+        return fe_identity(text)
+
     def bind(self, console_text: str) -> None:
-        ident = fe_identity(console_text)
+        ident = self.identity_of(console_text)
         if not ident:
             raise HarnessError("the P4 console never printed its front end's identity")
         self.identity = ident
@@ -407,7 +412,7 @@ class Gate:
     def rebind(self) -> None:
         """After a reboot, take the identity the P4 printed LAST on this reservation's own
         serial (a new C6 front end could in principle report a new MAC)."""
-        ident = fe_identity(self.capture_text())
+        ident = self.identity_of(self.capture_text())
         if ident and ident != self.identity:
             log(f"[bind] this reservation's serial now reports front end {ident[0]} {ident[1]!r}")
             self.identity = ident
@@ -503,7 +508,7 @@ class Gate:
         ph.check("console_clean", not hits, str(hits) if hits else f"{n} lines")
         if n < self.args.min_console_lines:
             ph.unverified.append(f"console: only {n} serial lines captured for this phase")
-        ident = fe_identity(text)
+        ident = self.identity_of(text)
         if ident is not None and self.identity is not None:
             ph.check(
                 "console_identity",
@@ -605,7 +610,7 @@ class Gate:
             more = self.console(60, "setup-identity")
             addr = ble_address(more)
         ph.check("front_end_identity", bool(addr), str(addr))
-        self.bind(flog if fe_identity(flog) else self.console(60, "setup-bind"))
+        self.bind(flog if self.identity_of(flog) else self.console(60, "setup-bind"))
         creds = self.res.wifi()
         redirect = provision_dut(self.res, creds[0], creds[1], 120, address=addr)
         host, _ = dut_target(redirect, "wss")
