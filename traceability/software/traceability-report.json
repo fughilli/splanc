@@ -20,9 +20,9 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5058,
+    "test_cases": 5061,
     "test_cases_owned": 942,
-    "test_cases_unowned": 4116,
+    "test_cases_unowned": 4119,
     "test_cases_quarantined": 0,
     "gaps": 81
   },
@@ -2285,6 +2285,14 @@
         "synthetic": true,
         "ran": true
       },
+      "//pi/hitl/phone:dut_ble_name_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
       "//pi/hitl/phone:ensure_phone_on_ap_test": {
         "cases": 1,
         "owned": 0,
@@ -2358,7 +2366,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1176,
+        "cases": 1178,
         "owned": 158,
         "quarantined": 0,
         "owners": [
@@ -16794,6 +16802,16 @@
       "synthetic": true
     },
     {
+      "case": "//pi/hitl/phone:dut_ble_name_test#[target]",
+      "target": "//pi/hitl/phone:dut_ble_name_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//pi/hitl/phone:ensure_phone_on_ap_test#[target]",
       "target": "//pi/hitl/phone:ensure_phone_on_ap_test",
       "path": "[target]",
@@ -17924,6 +17942,16 @@
       "file": "pi/hitl/tests/test_bridge_recovery_freshness.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_catalog_multidut_isolation::test_amd_rig_c6_boards_are_keyed_by_usb_port",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_catalog_multidut_isolation::test_amd_rig_c6_boards_are_keyed_by_usb_port",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_catalog_multidut_isolation.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_catalog_multidut_isolation::test_caps_only_requests_still_reach_an_everyday_unit",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_catalog_multidut_isolation::test_caps_only_requests_still_reach_an_everyday_unit",
@@ -17970,6 +17998,16 @@
       "file": "pi/hitl/tests/test_catalog_multidut_isolation.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_catalog_multidut_isolation::test_physical_ids_port_keyed_and_serial_pinned",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_catalog_multidut_isolation::test_physical_ids_port_keyed_and_serial_pinned",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_catalog_multidut_isolation.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_catalog_multidut_isolation::test_pin_only_units_are_unreachable_by_a_caps_only_request",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_catalog_multidut_isolation::test_pin_only_units_are_unreachable_by_a_caps_only_request",
@@ -17993,9 +18031,9 @@
       "file": "pi/hitl/tests/test_catalog_stable_identity.py"
     },
     {
-      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_catalog_stable_identity::test_esp_duts_address_boards_by_stable_byid_symlink",
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_catalog_stable_identity::test_esp_duts_address_boards_by_stable_identity",
       "target": "//pi/hitl/tests:hitl_test",
-      "path": "pi.hitl.tests.test_catalog_stable_identity::test_esp_duts_address_boards_by_stable_byid_symlink",
+      "path": "pi.hitl.tests.test_catalog_stable_identity::test_esp_duts_address_boards_by_stable_identity",
       "owner": "PR-30",
       "via": "tag",
       "status": "passed",
@@ -71675,7 +71713,7 @@
       },
       "members": [
         {
-          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_catalog_stable_identity::test_esp_duts_address_boards_by_stable_byid_symlink",
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_catalog_stable_identity::test_esp_duts_address_boards_by_stable_identity",
           "target": "//pi/hitl/tests:hitl_test",
           "selector": "tag",
           "via": "tag",
@@ -71722,7 +71760,7 @@
       ],
       "evidence": [
         {
-          "name": "pi.hitl.tests.test_catalog_stable_identity::test_esp_duts_address_boards_by_stable_byid_symlink",
+          "name": "pi.hitl.tests.test_catalog_stable_identity::test_esp_duts_address_boards_by_stable_identity",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/hitl/tests:hitl_test"
@@ -71790,7 +71828,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_catalog_stable_identity.py",
-          "line": 39
+          "line": 43
         }
       ]
     },
