@@ -443,6 +443,408 @@
           "legendFormat": "{{rig}}"
         }
       ]
+    },
+    {
+      "id": 30,
+      "type": "row",
+      "title": "Concurrency cap: live vs suggested (advisory, D-935)",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 32
+      },
+      "panels": []
+    },
+    {
+      "id": 31,
+      "type": "timeseries",
+      "title": "Host cap: live vs suggested",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "grafanacloud-prom"
+      },
+      "description": "Solid = the live host cap (PUT /admin/limits or the nix flag). Dashed = the cap hitl-reserved suggests from measured rig health (hitl-reserve #36, advisory: shown, never applied). Dotted = units the rig can serve. A dashed line below solid means a deciding health signal saw stress at the live level; see 'Health signals' and GET /limits .suggested.reasons.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 33
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "min": 0,
+          "custom": {
+            "lineInterpolation": "stepAfter",
+            "lineWidth": 2
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* suggested$"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [10, 6]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* units$"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dot",
+                  "dash": [2, 6]
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "grafanacloud-prom"
+          },
+          "expr": "label_replace(max by (host) (hitl_limit_max_concurrent), \"rig\", \"$1\", \"host\", \"(.+?)([.]local)?\")",
+          "legendFormat": "{{rig}} live"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "grafanacloud-prom"
+          },
+          "expr": "label_replace(max by (host) (hitl_limit_suggested_max_concurrent), \"rig\", \"$1\", \"host\", \"(.+?)([.]local)?\")",
+          "legendFormat": "{{rig}} suggested"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "grafanacloud-prom"
+          },
+          "expr": "label_replace(max by (host) (hitl_units_total), \"rig\", \"$1\", \"host\", \"(.+?)([.]local)?\")",
+          "legendFormat": "{{rig}} units"
+        }
+      ]
+    },
+    {
+      "id": 32,
+      "type": "table",
+      "title": "Cap now: live vs suggested",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "grafanacloud-prom"
+      },
+      "description": "Per rig right now. target is where the evidence points; suggested steps toward it one level per 30 min. cap-bound = share of busy time with work queued that the live cap (not the unit count) held back: near 0 means raising the cap would not help.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 33
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "cap-bound"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "grafanacloud-prom"
+          },
+          "expr": "label_replace(max by (host) (last_over_time(hitl_limit_max_concurrent[5m])), \"rig\", \"$1\", \"host\", \"(.+?)([.]local)?\")",
+          "legendFormat": "",
+          "instant": true,
+          "format": "table",
+          "range": false
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "grafanacloud-prom"
+          },
+          "expr": "label_replace(max by (host) (last_over_time(hitl_limit_suggested_max_concurrent[5m])), \"rig\", \"$1\", \"host\", \"(.+?)([.]local)?\")",
+          "legendFormat": "",
+          "instant": true,
+          "format": "table",
+          "range": false
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "grafanacloud-prom"
+          },
+          "expr": "label_replace(max by (host) (last_over_time(hitl_limit_suggested_target[5m])), \"rig\", \"$1\", \"host\", \"(.+?)([.]local)?\")",
+          "legendFormat": "",
+          "instant": true,
+          "format": "table",
+          "range": false
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "grafanacloud-prom"
+          },
+          "expr": "label_replace(max by (host) (last_over_time(hitl_units_total[5m])), \"rig\", \"$1\", \"host\", \"(.+?)([.]local)?\")",
+          "legendFormat": "",
+          "instant": true,
+          "format": "table",
+          "range": false
+        },
+        {
+          "refId": "E",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "grafanacloud-prom"
+          },
+          "expr": "label_replace(max by (host) (last_over_time(hitl_limit_suggest_cap_bound_ratio[5m])), \"rig\", \"$1\", \"host\", \"(.+?)([.]local)?\")",
+          "legendFormat": "",
+          "instant": true,
+          "format": "table",
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "host": true
+            },
+            "renameByName": {
+              "rig": "rig",
+              "Value #A": "live",
+              "Value #B": "suggested",
+              "Value #C": "target",
+              "Value #D": "units",
+              "Value #E": "cap-bound"
+            },
+            "indexByName": {
+              "rig": 0,
+              "Value #A": 1,
+              "Value #B": 2,
+              "Value #C": 3,
+              "Value #D": 4,
+              "Value #E": 5
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 33,
+      "type": "timeseries",
+      "title": "Health signals in stress",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "grafanacloud-prom"
+      },
+      "description": "1 while a deciding signal (usb-power, usb-dropout, airtime, memory, cpu) calls some concurrency level stressed on that rig. holder-lost is report-only (status=watch, value 0): it tracks CI cancellations.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 41
+      },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "max": 1,
+          "decimals": 0,
+          "custom": {
+            "lineInterpolation": "stepAfter",
+            "fillOpacity": 20
+          }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "grafanacloud-prom"
+          },
+          "expr": "label_replace(max by (host, signal) (hitl_limit_suggest_signal_stress), \"rig\", \"$1\", \"host\", \"(.+?)([.]local)?\")",
+          "legendFormat": "{{rig}} {{signal}}"
+        }
+      ]
+    },
+    {
+      "id": 34,
+      "type": "timeseries",
+      "title": "USB over-current, board dropouts, holders lost (per hour)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "grafanacloud-prom"
+      },
+      "description": "Raw inputs: USB over-current events summed over all ports (sysfs), held boards that dropped off the bus (discovery), and active holds that ended by lease expiry.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 41
+      },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "decimals": 0
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "grafanacloud-prom"
+          },
+          "expr": "label_replace(sum by (host) (increase(hitl_usb_overcurrent_total[1h])), \"rig\", \"$1\", \"host\", \"(.+?)([.]local)?\")",
+          "legendFormat": "{{rig}} over-current"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "grafanacloud-prom"
+          },
+          "expr": "label_replace(sum by (host) (increase(hitl_busy_dropouts_total[1h])), \"rig\", \"$1\", \"host\", \"(.+?)([.]local)?\")",
+          "legendFormat": "{{rig}} dropouts"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "grafanacloud-prom"
+          },
+          "expr": "label_replace(sum by (host) (increase(hitl_holds_lost_total[1h])), \"rig\", \"$1\", \"host\", \"(.+?)([.]local)?\")",
+          "legendFormat": "{{rig}} holders lost"
+        }
+      ]
+    },
+    {
+      "id": 35,
+      "type": "table",
+      "title": "Evidence: busy hours per concurrency level (columns = active units)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "grafanacloud-prom"
+      },
+      "description": "Decayed hours (72 h half-life) each rig spent at each number of active units. A level is judged once it has 2 h; the suggestion goes at most one level past the highest healthy judged level.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 41
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "h",
+          "decimals": 1,
+          "min": 0,
+          "custom": {
+            "cellOptions": {
+              "type": "color-background",
+              "mode": "gradient"
+            }
+          },
+          "color": {
+            "mode": "continuous-blues"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "rig\\active"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "grafanacloud-prom"
+          },
+          "expr": "label_replace(max by (host, active) (last_over_time(hitl_limit_suggest_level_busy_hours[5m])), \"rig\", \"$1\", \"host\", \"(.+?)([.]local)?\")",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "groupingToMatrix",
+          "options": {
+            "columnField": "active",
+            "rowField": "rig",
+            "valueField": "Value",
+            "emptyValue": "null"
+          }
+        }
+      ]
     }
   ]
 }
