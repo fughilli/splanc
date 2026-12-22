@@ -44,6 +44,7 @@ import time
 import urllib.request
 from dataclasses import asdict
 
+import la_timing
 import spi_continuity_core as sc
 from hitl_client import Reservation
 from hitl_fpga_ws281x import _dut_addr, _open_ws, _rpc, require_analyzer
@@ -67,20 +68,19 @@ async def _set_counting(ws_url: str, n: int) -> None:
 
 
 def _timing(server: str, unit: str, args: argparse.Namespace, channels=None) -> dict:
-    body = {
-        "op": "timing",
-        "unit": unit,
-        "channels": channels or [args.clk, args.cs],
-        "samplerate": args.samplerate,
-        "duration_ms": int(args.seconds * 1000),
-        "reset_us": args.reset_us,
-        "gap_threshold_us": args.gap_threshold_us,
-        "include_frames": True,
-        "max_frames": 20000,
-        "include_edges": True,
-        "edges_format": "uvarint",
-        "max_edges": args.max_edges,
-    }
+    body = la_timing.timing_request(
+        unit,
+        int(args.seconds * 1000),
+        channels=channels or [args.clk, args.cs],
+        samplerate=args.samplerate,
+        reset_us=args.reset_us,
+        gap_threshold_us=args.gap_threshold_us,
+        include_frames=True,
+        max_frames=20000,
+        include_edges=True,
+        edges_format="uvarint",
+        max_edges=args.max_edges,
+    )
     req = urllib.request.Request(
         server.rstrip("/") + "/shared/logic-analyzer",
         data=json.dumps(body).encode(),
