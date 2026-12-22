@@ -1,0 +1,73 @@
+.ELEC: @STD::Import {
+    .project &= "electronics"
+    .org     &= "atopile"
+}
+
+.LOCAL: @STD::Import { .uri &= "parts/splanc_mini_parts.ato" }
+
+.AccessPads: @type {
+    /// Underside pogo lands for commissioning and fault testing, in addition
+    /// to the canonical MINI-EOL-V1 4 x 5 grid (eol_pads.ato, unchanged).
+    /// Power nets get 2.5 mm lands (`pwr`), signals 1.6 mm lands (`sig`).
+    /// Each land sits over a via of its net or on the ground pour; the board
+    /// is ordered with filled-and-capped vias, so the lands are flat.
+    /// No BOM lines.
+    .pwr: [12]LOCAL::PowerTestPad
+    .sig: [18]LOCAL::MiniEolPad
+
+    # ---- power, 2.5 mm ----
+    .vbus:      ELEC::Electrical  # pwr 0, 1: raw USB-C VBUS, 5 A across two lands
+    .gnd:       ELEC::Electrical  # pwr 2, 3 (USB), 6, 7 (LED ports), 9 (Qwiic)
+    .led0_rail: ELEC::Electrical  # pwr 4: switched strip rail at the LED0 terminal
+    .led1_rail: ELEC::Electrical  # pwr 5
+    .qwiic_3v3: ELEC::Electrical  # pwr 8: switched, measured 3V3 at CN1 pin 2
+    .vsys:      ELEC::Electrical  # pwr 10: PD-negotiated rail after the sink switch
+    .p5v:       ELEC::Electrical  # pwr 11: fixed 5 V logic rail
+
+    # ---- signals, 1.6 mm ----
+    .cc1:           ELEC::Electrical  # sig 0: connector side of the CC protector
+    .cc2:           ELEC::Electrical  # sig 1
+    .usb_dp:        ELEC::Electrical  # sig 2
+    .usb_dn:        ELEC::Electrical  # sig 3
+    .qwiic_sda:     ELEC::Electrical  # sig 4: port-side I2C
+    .qwiic_scl:     ELEC::Electrical  # sig 5
+    .led0_data_out: ELEC::Electrical  # sig 6: level-shifted data at the terminal
+    .led1_data_out: ELEC::Electrical  # sig 7
+    .qwiic_en_n:    ELEC::Electrical  # sig 8
+    .qwiic_fault_n: ELEC::Electrical  # sig 9
+    .qwiic_alert_n: ELEC::Electrical  # sig 10
+    .exp_int_n:     ELEC::Electrical  # sig 11: I/O expander interrupt (fault lines)
+    .exp_reset_n:   ELEC::Electrical  # sig 12: I/O expander reset (forces enables off)
+    .pled_pg:       ELEC::Electrical  # sig 13: buck-boost power good
+    .pled_sel_12v:  ELEC::Electrical  # sig 14: LED rail 5 V / 12 V select
+    .p3v0a:         ELEC::Electrical  # sig 15: analog LDO rail (sense only)
+    .led0_en:       ELEC::Electrical  # sig 16: eFuse enable, channel 0
+    .led1_en:       ELEC::Electrical  # sig 17
+
+    .pwr[0].contact  ~ .pwr[1].contact ~ .vbus
+    .pwr[2].contact  ~ .pwr[3].contact ~ .pwr[6].contact ~ .pwr[7].contact ~ .pwr[9].contact ~ .gnd
+    .pwr[4].contact  ~ .led0_rail
+    .pwr[5].contact  ~ .led1_rail
+    .pwr[8].contact  ~ .qwiic_3v3
+    .pwr[10].contact ~ .vsys
+    .pwr[11].contact ~ .p5v
+
+    .sig[0].contact  ~ .cc1
+    .sig[1].contact  ~ .cc2
+    .sig[2].contact  ~ .usb_dp
+    .sig[3].contact  ~ .usb_dn
+    .sig[4].contact  ~ .qwiic_sda
+    .sig[5].contact  ~ .qwiic_scl
+    .sig[6].contact  ~ .led0_data_out
+    .sig[7].contact  ~ .led1_data_out
+    .sig[8].contact  ~ .qwiic_en_n
+    .sig[9].contact  ~ .qwiic_fault_n
+    .sig[10].contact ~ .qwiic_alert_n
+    .sig[11].contact ~ .exp_int_n
+    .sig[12].contact ~ .exp_reset_n
+    .sig[13].contact ~ .pled_pg
+    .sig[14].contact ~ .pled_sel_12v
+    .sig[15].contact ~ .p3v0a
+    .sig[16].contact ~ .led0_en
+    .sig[17].contact ~ .led1_en
+}

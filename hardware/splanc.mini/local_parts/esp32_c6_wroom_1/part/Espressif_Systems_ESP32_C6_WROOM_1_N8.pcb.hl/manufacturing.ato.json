@@ -1,0 +1,1930 @@
+{
+  "format_version": 1,
+  "schema_version": 0,
+  "layer": "manufacturing",
+  "created_at": "2026-09-11T01:07:57Z",
+  "high_water_mark": "2026-11-29T12:22:49Z",
+  "dirty": false,
+  "record_count_total": 175,
+  "record_count_live": 175
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "0Wx_AFo_QML8O-uegOwhtg",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.StackupLayer",
+    "name": "front_conductor",
+    "id": "0Wx_AFo_QML8O-uegOwhtg"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "4CtdFl5e6GRxfhQ-iXHKog",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:kN0BYfqDBUzF63xxcTYsng",
+    "id": "4CtdFl5e6GRxfhQ-iXHKog"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "q4Lz96NSiPpirswbQGUGnw",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.StackupLayer",
+    "name": "front_mask",
+    "id": "q4Lz96NSiPpirswbQGUGnw"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "e2sacyAIrbSORUC_ZVEc5Q",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:pow6ZnFh0QMdPKrjTHqeUw",
+    "id": "e2sacyAIrbSORUC_ZVEc5Q"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "ACy-mscGw26dDEymVsYxOA",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.StackupLayer",
+    "name": "front_paste",
+    "id": "ACy-mscGw26dDEymVsYxOA"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "w7noBQ7ByMmtfyYzPf2IhA",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:P1fMUM0VE6LKSYcate0nSQ",
+    "id": "w7noBQ7ByMmtfyYzPf2IhA"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "YvXNAWihaYobMWdKvozDhw",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:jfbwCOlpLT9yrIsexLWskg",
+    "id": "YvXNAWihaYobMWdKvozDhw"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "35WMJa9Y8EAm5ERn_Zmnyg",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:He55H0rHLowSMPLrMGbyFA",
+    "id": "35WMJa9Y8EAm5ERn_Zmnyg"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "5FV9JwP8XIdhjF23XR9BgQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:PgTZjZiCDCr4EUu674JPXw",
+    "id": "5FV9JwP8XIdhjF23XR9BgQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "8e-jmIrUle3UOOSxZRbRlg",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:bTpnplgtooQiayvlYw15ug",
+    "id": "8e-jmIrUle3UOOSxZRbRlg"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "2y5l8ZU6BFCSGtOVUaS0eQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:0H3FbW7lquCZIIFzMXedYw",
+    "id": "2y5l8ZU6BFCSGtOVUaS0eQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "fPRe2bnq4yrX3x7y4vB0tQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:mYqV7Z2yhKu-Do-SS9Mz3Q",
+    "id": "fPRe2bnq4yrX3x7y4vB0tQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "dxGkkwr7Lb8xZlGb1QhCcQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:8vVJzvnrtJ3BTWTvYSNYOw",
+    "id": "dxGkkwr7Lb8xZlGb1QhCcQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "Lw_f9rmJYrpG95gEtcfpEw",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:VH2kHZ0Cj_p7aC1VAdvtpA",
+    "id": "Lw_f9rmJYrpG95gEtcfpEw"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "PKYc0oAy68mMJlqOLM910w",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:aF38oHBLia4hqKzF5KS29g",
+    "id": "PKYc0oAy68mMJlqOLM910w"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "86NgPqo06qsBvgBWmwCRcQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:AXczNei2_Db2JyqSJlsCqw",
+    "id": "86NgPqo06qsBvgBWmwCRcQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "icCQ4JYjkRYl3Z-fn6K0Qw",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:FbovkY1h-klfHqGvT9eSmg",
+    "id": "icCQ4JYjkRYl3Z-fn6K0Qw"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "78micj7ycA3MngIZ1mkbig",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:46Id_qJjDMktXSwiVlJdjg",
+    "id": "78micj7ycA3MngIZ1mkbig"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "XuSvakXphMjWsEDvdXg1sw",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:Fov3aA5x1pTx6L2R8KuKDg",
+    "id": "XuSvakXphMjWsEDvdXg1sw"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "pQC2b-A3SB-IP-5WYmXExQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:5IJNNXnpRirpB8F_qfT1fw",
+    "id": "pQC2b-A3SB-IP-5WYmXExQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "d6yA0vA3ytSBzeHeeFcPRQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:BKXRPT8Ar2hCX3RGifBTKg",
+    "id": "d6yA0vA3ytSBzeHeeFcPRQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "fuMK84ZVaM3SuH_CR3ebeQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:pRKHLnYrEQPQC89N0Ll6Iw",
+    "id": "fuMK84ZVaM3SuH_CR3ebeQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "XSlOD1VyQnoAx_3RsiXo8A",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:JmkxCVFC-e95yqJHspI2dw",
+    "id": "XSlOD1VyQnoAx_3RsiXo8A"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "ilBCbFK1Psnu0jy_3AwCHA",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:2AhT2SfzYzRACDj573thsw",
+    "id": "ilBCbFK1Psnu0jy_3AwCHA"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "nDY65htfTZeIPLiiFz_XKg",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:whU75lRGN-CQR5wdxVv1lQ",
+    "id": "nDY65htfTZeIPLiiFz_XKg"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "LTFj93W210CfNfyJNZvKcQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:kaFyWjZ-pXRR15zEOxxJkg",
+    "id": "LTFj93W210CfNfyJNZvKcQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "yvuSQoPllfkuwpBnwrIQ0Q",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:zdXdVViZ5pebjlz5Ngd23Q",
+    "id": "yvuSQoPllfkuwpBnwrIQ0Q"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "MF_jx8cojcFjhGYJFrhqNg",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:m3NYTHwzQKLe6vKMgDTBUg",
+    "id": "MF_jx8cojcFjhGYJFrhqNg"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "67C4TTA9GtKZ6WJn3ILMBw",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:I8FFyU9KSDbOJXQbYzLWxg",
+    "id": "67C4TTA9GtKZ6WJn3ILMBw"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "i-oUVDzxz9QrAh-SmDsboQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:mkj-rB5qOF03buzaazOgxg",
+    "id": "i-oUVDzxz9QrAh-SmDsboQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "HTkyUtQ2wvpI8nS9qTBoCQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:ScqoHCJsrEo9kih0u1PvOg",
+    "id": "HTkyUtQ2wvpI8nS9qTBoCQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "PBBbqNg1dGxydgZD99JRDw",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:neTLYTwBEFjPskswzko6Bg",
+    "id": "PBBbqNg1dGxydgZD99JRDw"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "Sfh-rvT6OdmujIxHrw_vtQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:fdJm0xZWUiPU_k66b4_qYQ",
+    "id": "Sfh-rvT6OdmujIxHrw_vtQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "Z6d4cfTpjdGXcDY7CaUTEA",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:lbsRUcC4JS6ZINZlT3CEZg",
+    "id": "Z6d4cfTpjdGXcDY7CaUTEA"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "V03SpHqqI9z_9X9-0VTSMg",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:ABwgSlP3VmoXxZRtGZHD1w",
+    "id": "V03SpHqqI9z_9X9-0VTSMg"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "3oyAt6CqoLuYGf1Uwo6kPw",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:G0lYsphweC34qOnRZg32KA",
+    "id": "3oyAt6CqoLuYGf1Uwo6kPw"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "cGZM6Xyl5MV3bASuh_kKUQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:M9qxh2vgVuVI1xb4rRP8Lw",
+    "id": "cGZM6Xyl5MV3bASuh_kKUQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "1L7vHnksotlfoxUp1vOf2w",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:1rERgc4gyfxrSAkCvXvDOA",
+    "id": "1L7vHnksotlfoxUp1vOf2w"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "CFiwzSwKkXSucLAEBP-iUg",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:dwmrTN_uws9eU7HrcObgCQ",
+    "id": "CFiwzSwKkXSucLAEBP-iUg"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "AER-BGeu5aNmppqfCQDXtA",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:9XfxZ41ZcbSlPAB-onPSDw",
+    "id": "AER-BGeu5aNmppqfCQDXtA"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "wf_t0agyDszimqyzMTdDWQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:yLByUGqMdse9nrARNYOvjw",
+    "id": "wf_t0agyDszimqyzMTdDWQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "hFRbKSEGy6EvSSwKRoA7LA",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:w1U1FdxfFNJAvfPAb7KR7g",
+    "id": "hFRbKSEGy6EvSSwKRoA7LA"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "jmSeC_YWIsJvlUzGlM68KA",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:cd6K0xYeOVcVJyhKIpxKAg",
+    "id": "jmSeC_YWIsJvlUzGlM68KA"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "XEJCOdUHPAADSdrhV5GMkQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:Ka_dBmLLBVcwY9VWuvKfpw",
+    "id": "XEJCOdUHPAADSdrhV5GMkQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "KP_yfD8cVIYKOq2PhdREkA",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:BRgcQSo3Fi4gLWhHifPdsw",
+    "id": "KP_yfD8cVIYKOq2PhdREkA"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "68AbRcViGgJod78Km3BtWQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:lWbVn1EUSkaCUzlD0ElsMQ",
+    "id": "68AbRcViGgJod78Km3BtWQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "d810rRUO8BG_R7-R-zcfcg",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:j_6veYoZHk0pjq4gaEhjLg",
+    "id": "d810rRUO8BG_R7-R-zcfcg"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "4GH70msU29XIM_7pdKt6pA",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:EE8Gr2o9zZfYAej94zXF3Q",
+    "id": "4GH70msU29XIM_7pdKt6pA"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "Ak9b08SujFpHvQA_qmtEeA",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:ORgI8MroyTa9h0ETJc_LtA",
+    "id": "Ak9b08SujFpHvQA_qmtEeA"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "cRYoJhJQAkDtYHRsM8ak3w",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:2EmSFI4XtZ4dbaKQluFN-g",
+    "id": "cRYoJhJQAkDtYHRsM8ak3w"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "HFsCwBFekEcx5Gdq3lkGjA",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:58RTsMi2cA0Oo67jp_EJUA",
+    "id": "HFsCwBFekEcx5Gdq3lkGjA"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "DUbvFVWQhhOs_qD-Y5XhuA",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:JVtbsYOxle4plVds6i4YoA",
+    "id": "DUbvFVWQhhOs_qD-Y5XhuA"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "cCMHQasCAz8ixAWXXB_ZPg",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:yGuaCyuQm6tudRYweqXXkA",
+    "id": "cCMHQasCAz8ixAWXXB_ZPg"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "woh216c7Kns0noHyhx5Fng",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:02ImyGch9Ozpu96Je32gtg",
+    "id": "woh216c7Kns0noHyhx5Fng"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "9paY8E2zANWWaAgQYyYyVw",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:RYABh5bGD_wlA0NH8peQRg",
+    "id": "9paY8E2zANWWaAgQYyYyVw"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "Eu6VccFiHcPT_CSAWvm-IA",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:nMdUW5rgIna0gL15w18RGA",
+    "id": "Eu6VccFiHcPT_CSAWvm-IA"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "NWR5a-LUjKFerQeb-YSqkA",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:at1UQE2FoXEaF9i1ph4JDQ",
+    "id": "NWR5a-LUjKFerQeb-YSqkA"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "ZITAc4uMesLSwOJoiZb49w",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:QtUoDTocnOW-0XavZxaujA",
+    "id": "ZITAc4uMesLSwOJoiZb49w"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "B_IxvzJXbbMfvroFSB2wSQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:ARvX4Idrsa8_1DO8VcL6AA",
+    "id": "B_IxvzJXbbMfvroFSB2wSQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "xTtJdR97AQ7ROpVzx-IY-g",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:Cs7JdGHhhDOtj6gj7OYFxg",
+    "id": "xTtJdR97AQ7ROpVzx-IY-g"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "yrwupY-4xNXb9MBcAF_X5w",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:Zrxe3Q5B3xAHnR3XHisSzg",
+    "id": "yrwupY-4xNXb9MBcAF_X5w"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "NwpQDDUnR3HRuHlJNqLecw",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:fU0kLIaDmiMx-WBeCIBgiA",
+    "id": "NwpQDDUnR3HRuHlJNqLecw"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "Jb6JqzNzbs0fNk58vksgyA",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:-t2h3B0La5g1H1Y25DLqBQ",
+    "id": "Jb6JqzNzbs0fNk58vksgyA"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "biLi06dBwu1xtWLry32hGQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:Os1Veh6w3rv5yANvUKnAbg",
+    "id": "biLi06dBwu1xtWLry32hGQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "GA7HDry6-1amEBHzFP4iNw",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:6GAHMZjt_Pzy4QDx41lVyg",
+    "id": "GA7HDry6-1amEBHzFP4iNw"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "RNj24iKbJmQV9Byff_AxQg",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:J9t5rkQXtFp1tDWpvVew2g",
+    "id": "RNj24iKbJmQV9Byff_AxQg"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "WzW0eVD9GQarMZRtdV3LSQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:WlJaTL9IefUh2l63x3yjYw",
+    "id": "WzW0eVD9GQarMZRtdV3LSQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "_QH7HBzjDkJILjOMbLahgQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:Lc5kBrQm62BokO3xeWnukQ",
+    "id": "_QH7HBzjDkJILjOMbLahgQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "juv5Q6TcCGR3JLPjGp2jTg",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:om8TI_O_yLp9LzUahJvWYQ",
+    "id": "juv5Q6TcCGR3JLPjGp2jTg"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "CcHwMMtFR1Z_TDZNFdyQ_Q",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:M7vsoTZYBXG5ju61nFHRIg",
+    "id": "CcHwMMtFR1Z_TDZNFdyQ_Q"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "RzIPB0-U_KbZh7qitphGGg",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:KJZehSTq18v3ISz4xXKvpQ",
+    "id": "RzIPB0-U_KbZh7qitphGGg"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "ikv_Hg3VKiro7bstxDs9UQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:Us8tT5AdeM_B_oQOkawp7w",
+    "id": "ikv_Hg3VKiro7bstxDs9UQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "TXVzMEyv6ryukh2ZXiKDGw",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:oJ97DvwgnxZVhEUnOVVtSA",
+    "id": "TXVzMEyv6ryukh2ZXiKDGw"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "---k4WjivKAczAaKBxXZ1g",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:jG0ZWEnEu6Y4D1GlDKDUpw",
+    "id": "---k4WjivKAczAaKBxXZ1g"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "tNN7RoqhKxWBU3gUlcKuxA",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:PEUlLhkJEpC4vPs-BLWQ_g",
+    "id": "tNN7RoqhKxWBU3gUlcKuxA"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "CPBes74BWQt-3KsRmeE7HQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:yjuzCs1lW6qR8zkyqauocA",
+    "id": "CPBes74BWQt-3KsRmeE7HQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "DXhe0n-W_g6rr46ynNZxNg",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:mV19VeMqYd-ApZXD2EW6lQ",
+    "id": "DXhe0n-W_g6rr46ynNZxNg"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "a3aG1YIAw3is6JN58BWeMg",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:H10Opy70EzRVOgkgFszRVw",
+    "id": "a3aG1YIAw3is6JN58BWeMg"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "mcfxtXX21MvxssE2lDbnwQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:SyY84yHAqIJrXorMCpxeVA",
+    "id": "mcfxtXX21MvxssE2lDbnwQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "yg29tkNLrZxX1U3uIIdvbg",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:O8GLqGfDvUrbw6CVKdsRLQ",
+    "id": "yg29tkNLrZxX1U3uIIdvbg"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "7xpQ27qOCA0kFmGSia4L1Q",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:1TS90Hqlu86ShMy-Dt0W5A",
+    "id": "7xpQ27qOCA0kFmGSia4L1Q"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "XS9ZA1aBoTRvrx4LXbZyrg",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:DKIq9DDpBXXRjN0m848mZQ",
+    "id": "XS9ZA1aBoTRvrx4LXbZyrg"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "Cln5G6PCdaCaBh7SMw5mfg",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:3TkIkqnU34tK8BNjQ9Brbg",
+    "id": "Cln5G6PCdaCaBh7SMw5mfg"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "Sq85p2h_ZGVfmpY5ohNDew",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:fVPac-f1Uy6La7PPkjuM5Q",
+    "id": "Sq85p2h_ZGVfmpY5ohNDew"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "ZMr-10nW4CKg_XgEVP0i3Q",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:qsCKWxskUeQtiHIMB0Ei3Q",
+    "id": "ZMr-10nW4CKg_XgEVP0i3Q"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "gZTAvsG3KFnvpPhyKeNPig",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:vI3a5KeWLzbAvwnpXVWpHQ",
+    "id": "gZTAvsG3KFnvpPhyKeNPig"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "pfWBOyzeBEN3uUtN9OipQw",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:UPu8kTUSOg6e-5VDC5P7lg",
+    "id": "pfWBOyzeBEN3uUtN9OipQw"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "WKEDdGTHjwl2PjN-PkZz9Q",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:BgzjKU-PnRMADnBj03DqJQ",
+    "id": "WKEDdGTHjwl2PjN-PkZz9Q"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "-4HBcPrBiB7GIFuTDsnrIQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:8GZwa-bTfBQaE59fUYWnlg",
+    "id": "-4HBcPrBiB7GIFuTDsnrIQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "uL9QLZ12eYgoueE8eW9fcA",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:MGN8E0QNXg83DLXNChfXWg",
+    "id": "uL9QLZ12eYgoueE8eW9fcA"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "1x8VBHmgzEQ1t5eATo0_lw",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:hclUmojG10XXakfrk14lQw",
+    "id": "1x8VBHmgzEQ1t5eATo0_lw"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "TD7CcNRjXYgwATVcr0YyPg",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:M22VDxeFGxzHfCgZ7DxfVg",
+    "id": "TD7CcNRjXYgwATVcr0YyPg"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "bbJwzKy39cLl4Ctsh4c63A",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:91rk-j-a5Fh8XMjkeXeDzw",
+    "id": "bbJwzKy39cLl4Ctsh4c63A"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "xXc7O-x1ooF0MOi0-5JHcw",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:ASnD0RNFRd76iWpPEZN15A",
+    "id": "xXc7O-x1ooF0MOi0-5JHcw"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "2my-YBRTCb0Ri65noOd6mg",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:sVkwpsQVycJN012bHe6e5A",
+    "id": "2my-YBRTCb0Ri65noOd6mg"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "G8v4bCzsvKNqA-rMl7cNxw",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:ehCTVEHUsA-KcRtIhhZcag",
+    "id": "G8v4bCzsvKNqA-rMl7cNxw"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "yJOGA-B4i7ezwYfBwlWlvg",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:3MHRMwXvgMPEv1JWNwq1hg",
+    "id": "yJOGA-B4i7ezwYfBwlWlvg"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "kMma14LAflswYvJ5q42ewg",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:dZ0sq50Lk51g2_2CCo6JPw",
+    "id": "kMma14LAflswYvJ5q42ewg"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "_3qSJzTRdaBLACdKIxLqDg",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:q0gYwDGLS5Q1HbyN9o0BOw",
+    "id": "_3qSJzTRdaBLACdKIxLqDg"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "PiyCWreRWoXPWqy44tcscg",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:KrgFcERzQietRWQw3pu5iQ",
+    "id": "PiyCWreRWoXPWqy44tcscg"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "y9wGeICTuLGmuCbbofBPHQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:i_PXfYl6ZN_erCsBW8WggQ",
+    "id": "y9wGeICTuLGmuCbbofBPHQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "jbP4Ny2P-4CW-5UyJAes5Q",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:PmYL9A2XzRX0Rqmsbe9Eiw",
+    "id": "jbP4Ny2P-4CW-5UyJAes5Q"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "GOarKUOkEggQm80dA1I4kw",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:OzSRjkjxLpGPO7_ZgkVlnQ",
+    "id": "GOarKUOkEggQm80dA1I4kw"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "wnitdnVEp3BCiqipxbUMoA",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:UW15CItMBkMNVmTzYoFdFw",
+    "id": "wnitdnVEp3BCiqipxbUMoA"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "vW-7wnvOq-W6QOLBLx8tOA",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:ACy-mscGw26dDEymVsYxOA",
+    "shape": "@shape:7MxV2ZRniwiUiiq30zEabg",
+    "id": "vW-7wnvOq-W6QOLBLx8tOA"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "-w7HBI1Q1ZMbgf_178F-pw",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:fKiKfzV3CEMew-8EhJnfoA",
+    "id": "-w7HBI1Q1ZMbgf_178F-pw"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "gRBy-CS8P9SvUN6eVlCbmA",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.StackupLayer",
+    "name": "back_conductor",
+    "id": "gRBy-CS8P9SvUN6eVlCbmA"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "0lsEgruAxnkLgQ-yYaNDTw",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:gRBy-CS8P9SvUN6eVlCbmA",
+    "shape": "@shape:x7ZFax7JfDrnooK0HhKk9Q",
+    "id": "0lsEgruAxnkLgQ-yYaNDTw"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "0N-PYZBxs6ElrBOYavqmPA",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:O0tvaaWC5U4i13vcr4pRvQ",
+    "id": "0N-PYZBxs6ElrBOYavqmPA"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "CvoyiIoTueACosQHYClx7w",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:gRBy-CS8P9SvUN6eVlCbmA",
+    "shape": "@shape:g4ridusJGYtmF27czUYC6w",
+    "id": "CvoyiIoTueACosQHYClx7w"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "DrxJZkgv-lUNff3HaERe2w",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:En2cO0C-eSmwZol9AFAk8Q",
+    "id": "DrxJZkgv-lUNff3HaERe2w"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "1gIdKuqIyVFumb4fZUIbVQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:gRBy-CS8P9SvUN6eVlCbmA",
+    "shape": "@shape:VQ1SU4s5uJ-So-WZp5icmw",
+    "id": "1gIdKuqIyVFumb4fZUIbVQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "iY6BHpcAYANPc_qCi-B_DA",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:SF41qWePv2L-bBhuqr3p9g",
+    "id": "iY6BHpcAYANPc_qCi-B_DA"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "e5B2iXHgp9mpjGjYsjO-fA",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:gRBy-CS8P9SvUN6eVlCbmA",
+    "shape": "@shape:8V-4DKbJ05siLI5tdtgsVg",
+    "id": "e5B2iXHgp9mpjGjYsjO-fA"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "IAqn1cEiQdDc4oul8Rm8uA",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:CjYgSXUxm70_WKef6sWXhg",
+    "id": "IAqn1cEiQdDc4oul8Rm8uA"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "aOFVdenodhktuSlUoC77-Q",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:gRBy-CS8P9SvUN6eVlCbmA",
+    "shape": "@shape:ZIR4i11h_GGdMPxUP5cyGg",
+    "id": "aOFVdenodhktuSlUoC77-Q"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "iSqnpFoiRponSroV5hRzhQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:Dl10DHdW5Td_u8y9M87w7Q",
+    "id": "iSqnpFoiRponSroV5hRzhQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "42XVWszQMKo7-e7N9SqfHw",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:gRBy-CS8P9SvUN6eVlCbmA",
+    "shape": "@shape:fABrZCq9Y-603nYRwIqLVg",
+    "id": "42XVWszQMKo7-e7N9SqfHw"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "jGO4YuOXohIf6okibp3jkA",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:qdq7iVOTrocuUh31pqkHgg",
+    "id": "jGO4YuOXohIf6okibp3jkA"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "N_xdD8JMsoESjG32zK2kEQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:gRBy-CS8P9SvUN6eVlCbmA",
+    "shape": "@shape:w0dgL661kfcAz3lQJh_b-A",
+    "id": "N_xdD8JMsoESjG32zK2kEQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "MBmRVxEPyZVkMhLnGzcrBg",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:58e9XF_pmgTT7XP7bHuUFQ",
+    "id": "MBmRVxEPyZVkMhLnGzcrBg"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "8miYNqKVkt3B_52MyMKE3Q",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:gRBy-CS8P9SvUN6eVlCbmA",
+    "shape": "@shape:z18AGlrr8YzKjSfJbSN0Nw",
+    "id": "8miYNqKVkt3B_52MyMKE3Q"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "-2aCS4O3gndmGVFZsmiT5Q",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:SmyYjTWY_n77Gc3iPOI6DA",
+    "id": "-2aCS4O3gndmGVFZsmiT5Q"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "v_Xlugu-e7fs_Qp6ySQP9Q",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:gRBy-CS8P9SvUN6eVlCbmA",
+    "shape": "@shape:zbV1fR_Y4D2Yz8f8bb-PaQ",
+    "id": "v_Xlugu-e7fs_Qp6ySQP9Q"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "O4idgOfdJXOB18RGEPQB8w",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:WqhaL-sQ1ZM7KAwZk6HSog",
+    "id": "O4idgOfdJXOB18RGEPQB8w"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "khf_KCyF-7HpcDymCg7P6g",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:gRBy-CS8P9SvUN6eVlCbmA",
+    "shape": "@shape:h-0UAehYqkliF7-bY6Tmkw",
+    "id": "khf_KCyF-7HpcDymCg7P6g"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "IzlYGCq0cyFbsiHf58a-iQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:Tp5kHQlO40VhRh5zG-himg",
+    "id": "IzlYGCq0cyFbsiHf58a-iQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "4c7n-zL5kuYAmD453DKL8w",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:gRBy-CS8P9SvUN6eVlCbmA",
+    "shape": "@shape:gEytMC1owugBmpvDFH1jxQ",
+    "id": "4c7n-zL5kuYAmD453DKL8w"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "qJbxmEcYcLuNmcq7Hltwiw",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:0Wx_AFo_QML8O-uegOwhtg",
+    "shape": "@shape:g5vIeqhKcAGEjZ3pJ1CcLA",
+    "id": "qJbxmEcYcLuNmcq7Hltwiw"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "NrqMYqaQMPKJITJerJ3-ig",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:gRBy-CS8P9SvUN6eVlCbmA",
+    "shape": "@shape:fg4lMngjMBQhXtSoGBVtOQ",
+    "id": "NrqMYqaQMPKJITJerJ3-ig"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "LIn_sI4INaFkse9vMZ-mLw",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.StackupLayer",
+    "name": "front_silkscreen",
+    "id": "LIn_sI4INaFkse9vMZ-mLw"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "50AN0XWFPqEK1jIi1HkBwg",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:LIn_sI4INaFkse9vMZ-mLw",
+    "shape": "@shape:Xg7TAgZOASCmOCDwZfXHYA",
+    "id": "50AN0XWFPqEK1jIi1HkBwg"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "G_wMHKOixmSThsAkdx3nyQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:LIn_sI4INaFkse9vMZ-mLw",
+    "shape": "@shape:nib22226hmcAlIM-upNLNw",
+    "id": "G_wMHKOixmSThsAkdx3nyQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "aour3-CfKKvMWm_y61ZQsA",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:LIn_sI4INaFkse9vMZ-mLw",
+    "shape": "@shape:e2-_u1Em3O8Z0np5KCCpDg",
+    "id": "aour3-CfKKvMWm_y61ZQsA"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "Oux1eEFePXwEGPIPlUPUIQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:LIn_sI4INaFkse9vMZ-mLw",
+    "shape": "@shape:IPRy5KlpqJjUGIgWqgCtcw",
+    "id": "Oux1eEFePXwEGPIPlUPUIQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "bVndNOCQde4afDSLmcmF9A",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:LIn_sI4INaFkse9vMZ-mLw",
+    "shape": "@shape:1Mp1E2Gd4-fB3be2JgPaTA",
+    "id": "bVndNOCQde4afDSLmcmF9A"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "4YWyaC2_9g9XbQuMDXHtNA",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:LIn_sI4INaFkse9vMZ-mLw",
+    "shape": "@shape:wQHjefGKIC56I00HyE_gnw",
+    "id": "4YWyaC2_9g9XbQuMDXHtNA"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "44AvJkr_WbKSCe4Ot8xN5g",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:LIn_sI4INaFkse9vMZ-mLw",
+    "shape": "@shape:EHCM0yl6Nw4vYK5wCelETg",
+    "id": "44AvJkr_WbKSCe4Ot8xN5g"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "9WI5emhGfcGEgAcI55-QDQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:LIn_sI4INaFkse9vMZ-mLw",
+    "shape": "@shape:N8rXOT7m10gkR4jUdB4TqA",
+    "id": "9WI5emhGfcGEgAcI55-QDQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "2dPNG4Ig1DykiDa8y75K_Q",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.StackupLayer",
+    "name": "front_courtyard",
+    "id": "2dPNG4Ig1DykiDa8y75K_Q"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "zUjXvWbt4hRY9bPdxHXMEQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:2dPNG4Ig1DykiDa8y75K_Q",
+    "shape": "@shape:XsJa04TTRhzB3fXCertFcw",
+    "id": "zUjXvWbt4hRY9bPdxHXMEQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "FgCTbdQyQagQkeRGNLvp4A",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:LIn_sI4INaFkse9vMZ-mLw",
+    "shape": "@shape:TiWVUVntoNalRyQ2XFFc5g",
+    "id": "FgCTbdQyQagQkeRGNLvp4A"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "bLpUZnNXgbUdZZ_LpRtgJQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:LIn_sI4INaFkse9vMZ-mLw",
+    "shape": "@shape:uIBzaRpZhqWhl2qyvCPgaw",
+    "id": "bLpUZnNXgbUdZZ_LpRtgJQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "Ak5vqth-RB4fTPVkFQX-hQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:LIn_sI4INaFkse9vMZ-mLw",
+    "shape": "@shape:EMQ-kW0ySl3Zfnk16Fv6Hw",
+    "id": "Ak5vqth-RB4fTPVkFQX-hQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "tzElJ-5OK6hqGKfYX_5fCw",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:LIn_sI4INaFkse9vMZ-mLw",
+    "shape": "@shape:LWKRDPrTYjqmeeGZ1YZHQA",
+    "id": "tzElJ-5OK6hqGKfYX_5fCw"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "n3FYvJF7tT0S2K7ZgzlO1Q",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:LIn_sI4INaFkse9vMZ-mLw",
+    "shape": "@shape:cu6iL_FmjhE6IDngIGroMw",
+    "id": "n3FYvJF7tT0S2K7ZgzlO1Q"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "TKcms-aMg4hRLySabfgCMg",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:LIn_sI4INaFkse9vMZ-mLw",
+    "shape": "@shape:Tktzb80dnU7cstK1i3MA1Q",
+    "id": "TKcms-aMg4hRLySabfgCMg"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "E_ViJLtJjS_zmAtJIxJ9XQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:LIn_sI4INaFkse9vMZ-mLw",
+    "shape": "@shape:lDjsWbo7ygxCh9TB67HeHg",
+    "id": "E_ViJLtJjS_zmAtJIxJ9XQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "N1k7IVItgqqzivpN0MDoqw",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:LIn_sI4INaFkse9vMZ-mLw",
+    "shape": "@shape:eUWlFB_1XNaVhQS8ZrkXQg",
+    "id": "N1k7IVItgqqzivpN0MDoqw"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "ESxn3GLLU6sss0sKg63z8Q",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:LIn_sI4INaFkse9vMZ-mLw",
+    "shape": "@shape:K4Z9PeEvfr_OAlWtcENjTg",
+    "id": "ESxn3GLLU6sss0sKg63z8Q"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "iQ20O3yO1F9aFNuH5sx5_w",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:LIn_sI4INaFkse9vMZ-mLw",
+    "shape": "@shape:rPHLE_ydqhstSuLuF4Je4Q",
+    "id": "iQ20O3yO1F9aFNuH5sx5_w"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "qWMUWnENINaECBYM2j5pBw",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:LIn_sI4INaFkse9vMZ-mLw",
+    "shape": "@shape:fOnYrn42W1DRDDH4oCRh-A",
+    "id": "qWMUWnENINaECBYM2j5pBw"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "6udOKQMogwPYCPkTpFLfLw",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PickAndPlaceOperation",
+    "side": "top",
+    "x_pm": 0,
+    "y_pm": 0,
+    "rotation_deg": 0,
+    "id": "6udOKQMogwPYCPkTpFLfLw"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "5DmVdDGhG0hNkFNbkrhsRA",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:7-t3JtkvEIlR1ZRB9yAgZg",
+    "id": "5DmVdDGhG0hNkFNbkrhsRA"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "qqboo5Pc6kV9-vqArEpRmg",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:ifLw9zDrgw4XKKjDkfcFHA",
+    "id": "qqboo5Pc6kV9-vqArEpRmg"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "DchbYp84cZ2eKwoUQcHylQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:s5zE0YYR4LNuIU8BYnP6aA",
+    "id": "DchbYp84cZ2eKwoUQcHylQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "1L4HgMrhHYq8xA8pTa8xNw",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:CSpBtkVopflM3CKLTse2bw",
+    "id": "1L4HgMrhHYq8xA8pTa8xNw"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "CRo4-naVD2vh3f7aMKLpsQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:La45_G_7solewbARoUYF8w",
+    "id": "CRo4-naVD2vh3f7aMKLpsQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "7Vt1uGz48FQa2oJnMnelgQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:4aY06smJPxUW17alPGuOSg",
+    "id": "7Vt1uGz48FQa2oJnMnelgQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "9V_zeKvFgprRYYN6Gz7XGg",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:b4CXrls6Kif1cubs4LTN2Q",
+    "id": "9V_zeKvFgprRYYN6Gz7XGg"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "_ONO1himIjBGayqNYFBvEA",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:3GrcNpf9-QZ7uWpp8oYNAA",
+    "id": "_ONO1himIjBGayqNYFBvEA"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "fuJUnvi5oSAP8pnC4V_ErA",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:q4Lz96NSiPpirswbQGUGnw",
+    "shape": "@shape:cUGoeCrjRk0l1-ISyK-Bow",
+    "id": "fuJUnvi5oSAP8pnC4V_ErA"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "LTQeZd34HRghDSEhzJKm3Q",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.DrillOperation",
+    "layer": "@manufacturing:u9_ETcnljmzLwSRlMT17Yg",
+    "shape": "@shape:NlFbOSVa2_9OCeUiYxE6aw",
+    "id": "LTQeZd34HRghDSEhzJKm3Q"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "VwlPB3hF8BfiRVTz2XVlJg",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.DrillOperation",
+    "layer": "@manufacturing:u9_ETcnljmzLwSRlMT17Yg",
+    "shape": "@shape:QmigUxKeD9JcCdfFxrPw7A",
+    "id": "VwlPB3hF8BfiRVTz2XVlJg"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "eXDHpBYld3rqwEDl2FPEzQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.DrillOperation",
+    "layer": "@manufacturing:u9_ETcnljmzLwSRlMT17Yg",
+    "shape": "@shape:3QR1qQBubYqWU8TOmAOs9w",
+    "id": "eXDHpBYld3rqwEDl2FPEzQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "4hVc2A87-a9FeKDMTICgWQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.DrillOperation",
+    "layer": "@manufacturing:u9_ETcnljmzLwSRlMT17Yg",
+    "shape": "@shape:akvbKYYAX0-qAOH8K0306A",
+    "id": "4hVc2A87-a9FeKDMTICgWQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "kLVB4Mxb4Ls6D1pLGBJJAw",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.DrillOperation",
+    "layer": "@manufacturing:u9_ETcnljmzLwSRlMT17Yg",
+    "shape": "@shape:FuLD9voLt8buHnl5AliIAA",
+    "id": "kLVB4Mxb4Ls6D1pLGBJJAw"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "gv9N-zAivRYvNyUlbBdMtw",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.DrillOperation",
+    "layer": "@manufacturing:u9_ETcnljmzLwSRlMT17Yg",
+    "shape": "@shape:dDWVi5hSgZdj3EqAg07bJQ",
+    "id": "gv9N-zAivRYvNyUlbBdMtw"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "3ZN8_PIQDcjySYLLjsWCuw",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.DrillOperation",
+    "layer": "@manufacturing:u9_ETcnljmzLwSRlMT17Yg",
+    "shape": "@shape:9mTmwZPwbPw6TPQNxLyUkw",
+    "id": "3ZN8_PIQDcjySYLLjsWCuw"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "S7LHxuSXjJUSiWcA9OgX7A",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.DrillOperation",
+    "layer": "@manufacturing:u9_ETcnljmzLwSRlMT17Yg",
+    "shape": "@shape:O3upQjKttyuBDp5Pir9u7A",
+    "id": "S7LHxuSXjJUSiWcA9OgX7A"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "XFfG_rdp0Glq8l3R4snY7g",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.DrillOperation",
+    "layer": "@manufacturing:u9_ETcnljmzLwSRlMT17Yg",
+    "shape": "@shape:Sg0IrI5d_XkEPWxiTQCKbw",
+    "id": "XFfG_rdp0Glq8l3R4snY7g"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "45CPx7aLo3z8UUE9csHS_g",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.DrillOperation",
+    "layer": "@manufacturing:u9_ETcnljmzLwSRlMT17Yg",
+    "shape": "@shape:vpz-0BHlvd88ONwX_0oGcw",
+    "id": "45CPx7aLo3z8UUE9csHS_g"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "OxF3MVDa-nMv2WaeEiz5lQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.DrillOperation",
+    "layer": "@manufacturing:u9_ETcnljmzLwSRlMT17Yg",
+    "shape": "@shape:Vd2I1hxBh1nFKVdjuNQc5Q",
+    "id": "OxF3MVDa-nMv2WaeEiz5lQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "-DN3BI4fp8ACUdsKbmzMVQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.DrillOperation",
+    "layer": "@manufacturing:u9_ETcnljmzLwSRlMT17Yg",
+    "shape": "@shape:BLv0_lOQTRgsMummPh5lOw",
+    "id": "-DN3BI4fp8ACUdsKbmzMVQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "u9_ETcnljmzLwSRlMT17Yg",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.StackupLayer",
+    "name": "drill_plated",
+    "id": "u9_ETcnljmzLwSRlMT17Yg"
+  }
+}
