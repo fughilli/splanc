@@ -2720,6 +2720,12 @@ message EthernetState {
   // Frames sent to network outputs since boot, and send failures.
   uint32 tx_frames = 11;
   uint32 tx_errors = 12;
+  // DDP datagrams (and their bytes) received on UDP 4048 since boot. Counted only, never
+  // rendered: a player sends DDP and does not take it as input. It lets one player prove
+  // another's DDP output arrives (the P4 release gate's receive check); 0 on players
+  // without Ethernet.
+  uint32 ddp_rx_frames = 13;
+  uint64 ddp_rx_bytes = 14;
 }
 
 // Look for pixel controllers on the Ethernet network. Reply: controller_list.

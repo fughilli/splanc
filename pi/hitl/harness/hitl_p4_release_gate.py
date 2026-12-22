@@ -383,6 +383,8 @@ class Gate:
     def __init__(self, args, res=None) -> None:
         self.args = args
         self.last_console = ""  # the console of the last ota() phase (restarts counts panics)
+        self.rx_gate: "Gate | None" = None  # tests put a fake receiver here
+        self.eth_ip: str | None = None
         SCHEME[0] = getattr(args, "scheme", "wss")
         self.res = res or Reservation(
             server=args.server, owner=args.owner, sku="esp32p4-c6", device=args.device
@@ -887,8 +889,101 @@ class Gate:
         out.append(summary)
         return out
 
+    async def _one(self, flat: dict, expect: str, timeout: float = 10.0) -> dict:
+        """One request on a fresh session to this board."""
+        self._c = None
+        port = await asyncio.to_thread(self.port)
+        self._c, _ = await Conn.open(port, 120, self.verify)
+        try:
+            return await self._ask(flat, expect, timeout)
+        finally:
+            await self._drop()
+
+    def receiver(self) -> "Gate":
+        """The DDP receiver board (--ddp-receiver): a gate of its own, with its own
+        reservation and its own identity binding, set up from --receiver-tar."""
+        a = argparse.Namespace(**vars(self.args))
+        a.device = a.ddp_receiver
+        a.old_tar = a.receiver_tar
+        a.old_commit = a.receiver_commit
+        a.prep_tar = None
+        a.log_dir = os.path.join(self.args.log_dir, "receiver")
+        os.makedirs(a.log_dir, exist_ok=True)
+        return Gate(a)
+
+    def ddp_to_board(self, ph: Phase) -> Phase:
+        """DDP output checked at another rig P4: it counts what arrives on udp/4048
+        (ethernet_state.ddp_rx_frames / ddp_rx_bytes) and never renders it."""
+        rx = self.rx_gate or self.receiver()
+        try:
+            rx.res.acquire()
+            log(f"[ddp] receiver reserved {rx.res.id} unit {rx.res._unit}")
+            rph = rx.setup()
+            rph.name = "ddp-receiver-setup"
+            self.phases.append(rph)
+            if not rx.eth_ip:
+                ph.check(
+                    "ddp_received", False, f"receiver {rx.args.device} has no Ethernet address"
+                )
+                return ph
+            o = [int(x) for x in rx.eth_ip.split(".")]
+            target = (o[0] << 24) | (o[1] << 16) | (o[2] << 8) | o[3]
+            r = asyncio.run(
+                self._one(
+                    {
+                        "type": "set_network_output",
+                        "output": {
+                            "channel": DDP_CHANNEL,
+                            "protocol": "NET_PROTOCOL_DDP",
+                            "ip": target,
+                            "port": 4048,
+                            "name": "gate-rx",
+                        },
+                        "commit": False,
+                    },
+                    "ethernet_state",
+                )
+            )
+            ph.check(
+                "ddp_retarget",
+                not r.get("error"),
+                f"target {rx.eth_ip}:4048 ({rx.args.device}) {r.get('error') or ''}",
+            )
+            time.sleep(2.0)
+            e0 = asyncio.run(rx._one({"type": "get_ethernet_state"}, "ethernet_state"))
+            t0 = time.monotonic()
+            time.sleep(10.0)
+            e1 = asyncio.run(rx._one({"type": "get_ethernet_state"}, "ethernet_state"))
+            dt = time.monotonic() - t0
+            if "ddpRxFrames" not in e1:
+                ph.check(
+                    "ddp_received",
+                    False,
+                    f"receiver {rx.args.device} reports no ddp_rx_frames (image without the counter?)",
+                )
+                return ph
+            n = int(e1.get("ddpRxFrames", 0)) - int(e0.get("ddpRxFrames", 0))
+            b = int(e1.get("ddpRxBytes", 0)) - int(e0.get("ddpRxBytes", 0))
+            ph.check(
+                "ddp_received",
+                n > 0,
+                f"{n} datagrams / {b} bytes in {dt:.1f} s at {rx.args.device} ({rx.eth_ip})",
+            )
+            ph.note(f"~{b / dt / (DDP_LEDS * 3):.1f} frames/s of {DDP_LEDS} LEDs by bytes")
+            me = asyncio.run(self._one({"type": "get_ethernet_state"}, "ethernet_state"))
+            ph.note(f"sender tx_frames {me.get('txFrames')} tx_errors {me.get('txErrors', 0)}")
+            return ph
+        finally:
+            rx._close_forward()
+            rx.res.release()
+
     def ddp(self) -> Phase:
         ph = Phase("ddp")
+        if getattr(self.args, "ddp_receiver", None):
+            ph = self.ddp_to_board(ph)
+            st = asyncio.run(self.state())
+            self.state_checks(ph, st, self.args.new_commit)
+            return ph
         script = (
             "import socket,time\n"
             "s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.bind(('0.0.0.0',4048)); s.settimeout(0.5)\n"
@@ -1109,6 +1204,12 @@ def parse_args(argv=None):
     ap.add_argument("--fx-compile", required=True, help="fx_compile from the OLD tree")
     ap.add_argument("--phases", default="upgrade,rollback,downgrade,ddp,soak")
     ap.add_argument("--soak-min", type=float, default=10.0)
+    ap.add_argument(
+        "--ddp-receiver",
+        help="phase ddp: a second rig P4 (unit name) that counts the DDP it receives",
+    )
+    ap.add_argument("--receiver-tar", help="USB bundle for --ddp-receiver (needs the rx counter)")
+    ap.add_argument("--receiver-commit")
     ap.add_argument("--restarts", type=int, default=0, help="phase restarts: N OTA hand-offs")
     ap.add_argument("--alt-pkg", help="phase restarts: a second main package to alternate with")
     ap.add_argument("--alt-commit")

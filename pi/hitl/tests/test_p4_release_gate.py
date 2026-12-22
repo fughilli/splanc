@@ -25,6 +25,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 import hitl_p4_release_gate as g
 import ota_core as oc
@@ -338,6 +339,77 @@ class RestartsTest(unittest.TestCase):
         phases, _ = self.run_restarts(["ok", crash, "ok"])
         self.assertEqual([p.verdict for p in phases], ["PASS", "FAIL", "PASS", "FAIL"])
         self.assertIn("1 panic(s) in 3", phases[-1].checks[0][2])
+
+
+class DdpReceiverTest(unittest.TestCase):
+    """--ddp-receiver: the sender's DDP output is retargeted to the receiver board, and the
+    check is the receiver's own ddp_rx_frames delta; the receiver is always released."""
+
+    def make(self, e0, e1, eth_ip="10.0.0.37"):
+        gate = g.Gate(
+            args(new_pkg="n", new_commit="c", ddp_receiver="p4-d", receiver_tar="t"),
+            res=FakeReservation(FakeBoard(OURS), tempfile.mkdtemp()),
+        )
+        sent = []
+
+        async def one(flat, expect, timeout=10.0):
+            sent.append(flat)
+            return {"txFrames": 900, "txErrors": 0}
+
+        gate._one = one
+        rx = argparse.Namespace(
+            args=argparse.Namespace(device="p4-d"),
+            eth_ip=eth_ip,
+            released=False,
+            closed=False,
+        )
+        reads = [e0, e1]
+
+        async def rx_one(flat, expect, timeout=10.0):
+            return reads.pop(0)
+
+        class Res:
+            id, _unit = "rid", "p4-d"
+
+            def acquire(self):
+                pass
+
+            def release(self):
+                rx.released = True
+
+        rx.res = Res()
+        rx._one = rx_one
+        rx.setup = lambda: g.Phase("setup")
+        rx._close_forward = lambda: setattr(rx, "closed", True)
+        gate.rx_gate = rx
+        return gate, rx, sent
+
+    def test_counted_at_the_receiver(self):
+        gate, rx, sent = self.make(
+            {"ddpRxFrames": 100, "ddpRxBytes": "1000"},
+            {"ddpRxFrames": 7100, "ddpRxBytes": "70001000"},
+        )
+        with mock.patch.object(g.time, "sleep"):
+            ph = gate.ddp_to_board(g.Phase("ddp"))
+        self.assertEqual(ph.verdict, "PASS")
+        self.assertEqual(sent[0]["output"]["ip"], (10 << 24) | 37)
+        self.assertEqual(sent[0]["output"]["port"], 4048)
+        self.assertTrue(rx.released and rx.closed)
+        self.assertEqual(gate.phases[-1].name, "ddp-receiver-setup")
+
+    def test_nothing_arrived_fails(self):
+        gate, rx, _ = self.make({"ddpRxFrames": 5}, {"ddpRxFrames": 5})
+        with mock.patch.object(g.time, "sleep"):
+            ph = gate.ddp_to_board(g.Phase("ddp"))
+        self.assertEqual(ph.verdict, "FAIL")
+        self.assertTrue(rx.released)
+
+    def test_receiver_without_the_counter_fails(self):
+        gate, rx, _ = self.make({}, {"txFrames": 1})
+        with mock.patch.object(g.time, "sleep"):
+            ph = gate.ddp_to_board(g.Phase("ddp"))
+        self.assertEqual(ph.verdict, "FAIL")
+        self.assertIn("no ddp_rx_frames", ph.checks[-1][2])
 
 
 if __name__ == "__main__":
