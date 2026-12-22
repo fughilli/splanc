@@ -1,14 +1,19 @@
 # Porting the heapless MAC to the ESP32-C3
 
-Status: the heapless MAC runs on the C3. The C3 player (the LED badge) can run the
-netstack either over the vendor Wi-Fi driver's 802.3 seam
-(`firmware/player_app/vendor_l2.h`; the default, `--//firmware/player_app:c3_vendor_l2`
-= True), or on its own MAC like the C6 (`--//firmware/player_app:c3_vendor_l2=false`).
+Status: the heapless MAC runs on the C3 and is the C3 default. The C3 player (the
+LED badge) runs the netstack on its own MAC like the C6
+(`--//firmware/player_app:c3_vendor_l2` = False, the default). The fallback, `=true`,
+runs it over the vendor Wi-Fi driver's 802.3 seam (`firmware/player_app/vendor_l2.h`).
 On the badge the heapless image scans, authenticates, associates, completes the
-4-way handshake (software CCMP), gets a DHCP lease, and serves the agent over TLS:
-an effect deploy plus 10 minutes of agent traffic, with no reboot. This document
-maps every register the C6's heapless MAC touches to its C3 counterpart, with
-evidence, plus the data-path formats that differ.
+4-way handshake (software CCMP), gets a DHCP lease, and serves the agent over TLS.
+
+The default was flipped after a soak test: one effect deploy, then 60 agent rounds
+10 s apart. The heapless image completed 57 of 60 with no reboot; the 3 failures
+were TLS handshakes over 8 s. The vendor-link image, on the same script, completed
+51 of 60 and failed the deploy.
+
+This document maps every register the C6's heapless MAC touches to its C3
+counterpart, with evidence, plus the data-path formats that differ.
 
 The table lives in code in two places, kept in step:
 
@@ -207,16 +212,14 @@ the P2P/mesh rate table (`p2p::tx_words`) is still C6-only. The join's
 
 ## Next
 
-1. Flip the `c3_vendor_l2` default once the heapless path has been through a long
-   soak (see Status).
-2. TX power: `soc::c3::TXQ_PWR_BASE` is still 0, so `ns_mac_set_tx_atten` does not
+1. TX power: `soc::c3::TXQ_PWR_BASE` is still 0, so `ns_mac_set_tx_atten` does not
    reach the C3's power byte (block word +0x04, bits 16-23). The template always
    sends 0x14.
-3. C3 rate templates for P2P/mesh (`p2p::tx_words`): capture the vendor's
+2. C3 rate templates for P2P/mesh (`p2p::tx_words`): capture the vendor's
    1/2/11 Mb/s and MCS words the same way.
-4. `TxRing::service_completions` still does the C6's plain write to
+3. `TxRing::service_completions` still does the C6's plain write to
    `TXQ_COMPLETE_CLR`. The C3 needs hal_mac_clr_txq_state's read-modify-write.
    The join and data paths poll `txq_completed`/`txq_result` and don't use it.
-5. Per-SoC `lmac::datapath::txrx_init`. The player doesn't call it (the vendor's
+4. Per-SoC `lmac::datapath::txrx_init`. The player doesn't call it (the vendor's
    esp_wifi init has run by then); only the bare-metal examples do.
-6. HW AES on the C3 (optional; software CCMP holds the link today).
+5. HW AES on the C3 (optional; software CCMP holds the link today).

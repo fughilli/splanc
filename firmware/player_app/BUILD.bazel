@@ -58,15 +58,15 @@ config_setting(
     flag_values = {":heap_census_enabled": "True"},
 )
 
-# The ESP32-C3's link layer. True (default): the vendor Wi-Fi driver keeps the
-# link (association, WPA2, CCMP) and the netstack runs from ARP/IP up over its
-# 802.3 seam (vendor_l2.h). False: the heapless MAC, as on the C6, over the C3
-# register table in firmware/netstack/src/soc.rs. That port is in progress
-# (docs/design/c3-netstack-port.md): a False image builds but does not join yet.
-# --//firmware/player_app:c3_vendor_l2=false
+# The ESP32-C3's link layer. False (default): the heapless MAC, as on the C6, over
+# the C3 register table in firmware/netstack/src/soc.rs
+# (docs/design/c3-netstack-port.md). True: the fallback, where the vendor Wi-Fi
+# driver keeps the link (association, WPA2, CCMP) and the netstack runs from ARP/IP
+# up over its 802.3 seam (vendor_l2.h).
+# --//firmware/player_app:c3_vendor_l2=true
 bool_flag(
     name = "c3_vendor_l2",
-    build_setting_default = True,
+    build_setting_default = False,
 )
 
 config_setting(
