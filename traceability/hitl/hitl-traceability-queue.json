@@ -351,6 +351,18 @@
       "demanded_level": "analysis"
     },
     {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/harness:bridge_mesh_join",
+      "message": "//pi/hitl/harness:bridge_mesh_join#[target] error and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:bridge_mesh_join",
+      "message": "//pi/hitl/harness:bridge_mesh_join pi/hitl/harness/bridge_mesh_join error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
       "kind": "unpinned-sets",
       "entity": "",
       "message": "membership not pinned (no config.sets_lock): a deleted test would go unnoticed in the sets of PR-7, PR-10, PR-11, PR-13, PR-15, PR-17, PR-18, PR-20, PR-23, PR-25, PR-34, PR-35, PR-37, PR-39, PR-40, PR-41, PR-42; lock them with `rr sets lock --write`",
