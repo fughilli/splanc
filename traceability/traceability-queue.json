@@ -66,14 +66,6 @@
     },
     {
       "kind": "under-verified",
-      "entity": "PR-13",
-      "message": "demands hitl, best passing evidence is simulation",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "simulation"
-    },
-    {
-      "kind": "under-verified",
       "entity": "PR-14",
       "message": "demands hil, best passing evidence is simulation",
       "route": "human-gate",
@@ -125,14 +117,6 @@
       "message": "no test evidence",
       "route": "autonomous",
       "demanded_level": "simulation"
-    },
-    {
-      "kind": "under-verified",
-      "entity": "PR-23",
-      "message": "demands hitl, best passing evidence is simulation",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "simulation"
     },
     {
       "kind": "under-verified",
@@ -196,14 +180,6 @@
       "message": "no test evidence",
       "route": "autonomous",
       "demanded_level": "simulation"
-    },
-    {
-      "kind": "stale",
-      "entity": "PR-35",
-      "message": "only passing evidence is against an older build",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
     },
     {
       "kind": "pyramid",
@@ -361,12 +337,6 @@
       "kind": "no-implementation",
       "entity": "PR-48",
       "message": "no source annotation implements it",
-      "route": "autonomous"
-    },
-    {
-      "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:bridge_mesh_join",
-      "message": "//pi/hitl/harness:bridge_mesh_join pi/hitl/harness/bridge_mesh_join error and traces to no requirement",
       "route": "autonomous"
     },
     {

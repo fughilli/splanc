@@ -301,10 +301,46 @@
       "provided_level": "simulation"
     },
     {
-      "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:bridge_mesh_join",
-      "message": "//pi/hitl/harness:bridge_mesh_join pi/hitl/harness/bridge_mesh_join error and traces to no requirement",
-      "route": "autonomous"
+      "kind": "unverified",
+      "entity": "PR-43",
+      "message": "no test evidence",
+      "route": "human-gate",
+      "demanded_level": "inspection"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-44",
+      "message": "no test evidence",
+      "route": "autonomous",
+      "demanded_level": "analysis"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-45",
+      "message": "no test evidence",
+      "route": "human-gate",
+      "demanded_level": "hitl"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-46",
+      "message": "no test evidence",
+      "route": "human-gate",
+      "demanded_level": "inspection"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-47",
+      "message": "no test evidence",
+      "route": "human-gate",
+      "demanded_level": "inspection"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-48",
+      "message": "no test evidence",
+      "route": "autonomous",
+      "demanded_level": "analysis"
     },
     {
       "kind": "high-risk-open",
@@ -340,6 +376,18 @@
       "kind": "high-risk-open",
       "entity": "RISK-9",
       "message": "high risk; mitigation is OPEN",
+      "route": "human-gate"
+    },
+    {
+      "kind": "high-risk-open",
+      "entity": "RISK-13",
+      "message": "high risk; mitigation is OPEN",
+      "route": "human-gate"
+    },
+    {
+      "kind": "high-risk-open",
+      "entity": "RISK-14",
+      "message": "critical risk; mitigation is OPEN",
       "route": "human-gate"
     }
   ]
