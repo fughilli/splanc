@@ -695,6 +695,21 @@ rust_test(
     ],
 )
 
+# A staged (mesh) effect load starts at its apply instant: the idle sleep wakes for it and
+# its first dt counts from its due time (HITL mesh_sync_fight). Own binary (FFI globals).
+rust_test(
+    name = "staged_first_dt_test",
+    srcs = ["tests/staged_first_dt.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
 # D-684 phase_sync() through the C ABI render loop: a fixture that boots an
 # hour into the show lights what the early one does. Own binary (FFI globals).
 rust_test(

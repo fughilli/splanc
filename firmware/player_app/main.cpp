@@ -4552,6 +4552,14 @@ static uint32_t render_once() {
   }
   // Wake for the blink's next on/off edge (an idle board otherwise sleeps 100 ms).
   if (s_identify.wake_ms != 0 && s_identify.wake_ms < next_delay_ms) next_delay_ms = s_identify.wake_ms;
+  // ...and for a scheduled change (a shared effect load at its apply time): an idle lamp
+  // otherwise took it on its next 100 ms poll, and the mesh's lamps started up to a poll
+  // apart (HITL mesh_sync_fight: 56 ms). A rendering lamp's frames are already on the grid.
+  if (!fx_frame_rendered) {
+    xSemaphoreTake(player_mutex, portMAX_DELAY);
+    next_delay_ms = lm_sched_wake_ms((int64_t)millis(), next_delay_ms);
+    xSemaphoreGive(player_mutex);
+  }
   return next_delay_ms;
 }
 

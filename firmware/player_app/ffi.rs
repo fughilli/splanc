@@ -2543,6 +2543,49 @@ pub unsafe extern "C" fn lm_sched_apply(now_ms: i64) -> u32 {
 /// same frame; a build that never calls it doesn't hold them past this).
 const STAGED_DEFER_MS: i64 = 1000;
 
+/// The `now - epoch` (ms) a staged load's first frame counts its dt from: its due time on
+/// the time base (device ms `due`, epoch `epoch_ms`), so update() sees the time since the
+/// apply instant. None off the time base (dt is then the frame period, as before).
+pub fn staged_first_prev(due_ms: i64, epoch_ms: Option<i64>) -> Option<i64> {
+    epoch_ms.map(|e| (due_ms - e).max(0))
+}
+
+/// How long after a scheduled change's due time an idle render pass wakes for it: past
+/// a quarter grid period (3.125 ms), so that pass's apply time (grid_sched_ms: the nearest
+/// grid point within a quarter period, else plain time) is at or after the due time.
+pub const SCHED_WAKE_AFTER_MS: i64 = 4;
+
+/// How long the render task may sleep (ms) when it would sleep `sleep_ms`: no later than
+/// [`SCHED_WAKE_AFTER_MS`] past the next scheduled change (`next_due`, device ms), so a
+/// change due while the lamp is idle (which otherwise polls every 100 ms) lands on time.
+/// Past that wake a change still pending is not waited for here (lm_sched_apply holds it
+/// for a reason): never a 1 ms spin.
+pub fn sched_wake_ms(next_due: Option<i64>, now_ms: i64, sleep_ms: u32) -> u32 {
+    match next_due.map(|d| d.saturating_add(SCHED_WAKE_AFTER_MS)) {
+        Some(w) if w > now_ms && w - now_ms < sleep_ms as i64 => (w - now_ms) as u32,
+        _ => sleep_ms,
+    }
+}
+
+/// The render task's sleep (ms) capped at the next scheduled change ([`sched_wake_ms`]):
+/// the staged effect load (unless held for its set_effect) and the apply queue.
+///
+/// # Safety
+/// Under the player lock (reads the staged load and the schedule).
+#[no_mangle]
+pub unsafe extern "C" fn lm_sched_wake_ms(now_ms: i64, sleep_ms: u32) -> u32 {
+    let staged = match *addr_of!(STAGED) {
+        Some(s) if s.due != HELD && (*done_slot(s.direct)).is_none() => Some(s.due),
+        _ => None,
+    };
+    let queued = (*addr_of!(SCHED)).next_due();
+    let next = match (staged, queued) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    };
+    sched_wake_ms(next, now_ms, sleep_ms)
+}
+
 // -- a staged effect load (mesh M6, docs/design/mesh-m6.md) ------------------
 // A shared effect (a whole submit_effect frame, up to the effect buffer's 4 KiB of
 // .fxb) reaches every member before its show-clock time; each one hands the frame
@@ -2630,6 +2673,14 @@ unsafe fn apply_staged(s: StagedLoad) -> u32 {
     FX_LAST_DECK = deck_was;
     effect_store::LAST_WAS_STORE = store_was;
     let ok = matches!(r.r#msg, Some(pb::ServerMessage_::Msg::ResultReady(_)));
+    if ok {
+        // The new effect starts at its apply instant, not at the frame that loaded it:
+        // this frame's dt (lm_fx_clock) is the time since `due`, so every member's
+        // integrators start from the same shared instant however late its frame came.
+        if let Some(p) = staged_first_prev(s.due, player().time_base_ms()) {
+            FX_TB_PREV_SINCE = Some(p);
+        }
+    }
     let d = match client_arm(core::slice::from_raw_parts(s.frame, s.len)) {
         Some(CArm::SubmitEffect(m)) => deck_index(m.deck()) as u8,
         _ => 0,

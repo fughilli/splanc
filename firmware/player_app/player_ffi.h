@@ -102,6 +102,9 @@ int64_t lm_clock_observe(int64_t now_ms);
 // at its start, under the player mutex. Bits: 1 = applied, 2 = brightness changed
 // (re-run poll_brightness).
 uint32_t lm_sched_apply(int64_t now_ms);
+// The render task's sleep `sleep_ms` capped at the next scheduled change (a staged effect
+// load or the apply queue) after `now_ms` (millis): an idle lamp wakes for it on time.
+uint32_t lm_sched_wake_ms(int64_t now_ms, uint32_t sleep_ms);
 // Mesh M6 (docs/design/mesh-m6.md): a shared effect's submit_effect frame, loaded by the
 // render task (inside lm_sched_apply, bit 4) at the first frame at/after apply_at_ms. All
 // under the player mutex. lm_fx_stage: 1 staged (*replaced: an earlier staged frame handed
