@@ -127,6 +127,20 @@ WAITED_RE = re.compile(
 )
 
 
+# Rendering on the P4 member: its frame-timing line (fps) and effect line, timestamped by the capture.
+FT_RE = re.compile(r"^(\d\d):(\d\d):(\d\d)\.(\d{3})Z \[ft\] .*?fps=(\d+)", re.M)
+
+
+def render_gaps(text: str) -> tuple[int, float, int]:
+    """(frame-timing lines, the longest gap between them in s, the lowest fps) in `text`."""
+    ts, low = [], 1 << 30
+    for h, mi, se, ms, fps in FT_RE.findall(text):
+        ts.append(int(h) * 3600 + int(mi) * 60 + int(se) + int(ms) / 1000)
+        low = min(low, int(fps))
+    gap = max((b - a for a, b in zip(ts, ts[1:])), default=0.0)
+    return len(ts), gap, (low if ts else 0)
+
+
 def player_identity(text: str) -> tuple[str, str] | None:
     """A C6 player's own identity line: (MAC, name), the last one printed."""
     m = PLAYER_IDENTITY_RE.findall(text or "")
@@ -424,6 +438,78 @@ class MeshGate:
         self.m.console_checks(ph, self.m.console_since("local"))
         return ph
 
+    async def race(self, name: str) -> rg.Phase:
+        """Force the catch-up's wait for fx.pb (mesh_blob.rs CATCHUP_WAIT_US) on hardware.
+
+        A rebooting member only joins after its mesh search (SEARCH_US, 5 s), by when its
+        front end's copy of fx.pb is current (~4.3 s), so the gateway can't land a catch-up
+        in the boot window. The wait is the same whatever makes the copy stale: each rewrite
+        of fx.pb (E2 again: the same effect, so the record keeps its time) leaves it stale
+        until the front end fetches it again (<= ~0.6 s). So: bursts of E2 rewrites around a
+        new gateway session (which queues a catch-up), until the member logs a catch-up that
+        waited. Checks: it waited and then knew fx.pb, the look stayed E2, and the effect kept
+        rendering (the member's frame-timing lines, no gap, fps > 0)."""
+        ph = rg.Phase(name)
+        self.m.console_since(f"{name}-before")
+        e2 = {
+            "type": "submit_effect",
+            "effect_id": "E2",
+            "fxb": base64.b64encode(self.fx["E2"]).decode(),
+            "activate": True,
+            "deck": 0,
+        }
+        port = await asyncio.to_thread(self.m.port)
+        c, _ = await rg.Conn.open(port, 120, self.m.verify)
+        text, bursts, rewrites = "", 0, 0
+        end = time.monotonic() + self.args.race_timeout
+        try:
+            while time.monotonic() < end and not WAITED_RE.search(text):
+                bursts += 1
+                session = asyncio.create_task(self.open_session())
+                for _ in range(self.args.race_burst):
+                    r = await c.call(e2, "result_ready", 15)
+                    rewrites += r.get("type") == "result_ready"
+                    await asyncio.sleep(0.2)
+                await session
+                await asyncio.sleep(3.0)  # the copy settles; the catch-up's outcome is logged
+                text += await asyncio.to_thread(self.m.console_since, f"{name}-poll")
+        finally:
+            await c.close()
+        await asyncio.sleep(3.0)
+        text += await asyncio.to_thread(self.m.console_since, f"{name}-poll")
+        waits = WAITED_RE.findall(text)
+        ph.note(f"{bursts} bursts, {rewrites} rewrites of E2")
+        for m in WAITED_RE.finditer(text):
+            ph.note(f"catch_up_wait: {m.group(0)}")
+        ph.check(
+            "catch_up_waited",
+            bool(waits),
+            f"{len(waits)} waits, ms={waits}" if waits else "no catch-up landed in a stale window",
+        )
+        ph.check(
+            "wait_ended_known",
+            bool(waits)
+            and "still unknown" not in " ".join(m.group(0) for m in WAITED_RE.finditer(text)),
+            "fx.pb was known before the bound" if waits else "-",
+        )
+        applied = [a for a in APPLY_RE.findall(text) if a[0] == "1" and a[1] == "0"]
+        ph.check(
+            "kept_e2",
+            bool(KEPT_RE.search(text)) and not applied,
+            f"kept={len(KEPT_RE.findall(text))} applied={len(applied)}",
+        )
+        got = await self.wait_play(self.m, "E2", self.args.play_timeout)
+        ph.check("member_plays_e2", got == "E2", f"playing {got!r}")
+        n, gap, low = render_gaps(text)
+        ph.check(
+            "kept_rendering",
+            n >= 5 and gap <= 2.5 and low > 0,
+            f"{n} frame-timing lines, longest gap {gap:.2f} s, lowest fps {low}",
+        )
+        self.m.save(f"serial-{name}.log", text)
+        self.m.console_checks(ph, text)
+        return ph
+
     async def new_session(self, ph: rg.Phase) -> str:
         err = await self.open_session()
         ph.check("new_session_unlocked", err in (None, "MESH_ADMIN_OK"), str(err))
@@ -577,6 +663,7 @@ class MeshGate:
                 )
                 for k in range(self.args.reboots)
             ],
+            *[(lambda n: lambda: self.race(n))(f"race-{k + 1}") for k in range(self.args.race)],
             lambda: self.share_phase("newer", "E3"),
         )
         try:
@@ -681,6 +768,14 @@ def parse_args(argv=None):
     ap.add_argument(
         "--reboots", type=int, default=1, help="member reboots, each checked like the first"
     )
+    ap.add_argument(
+        "--race",
+        type=int,
+        default=0,
+        help="phases that force a catch-up to wait for fx.pb (see MeshGate.race)",
+    )
+    ap.add_argument("--race-timeout", type=float, default=120.0)
+    ap.add_argument("--race-burst", type=int, default=6, help="E2 rewrites per burst")
     ap.add_argument("--min-console-lines", type=int, default=5)
     ap.add_argument("--cleanup", action="store_true", help="only take both units out of any mesh")
     ap.add_argument("--scheme", default="wss", help=argparse.SUPPRESS)

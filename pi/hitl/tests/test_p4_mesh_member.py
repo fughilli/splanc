@@ -15,6 +15,7 @@ import os
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 
 import hitl_p4_mesh_member as mm
@@ -41,16 +42,33 @@ class FakeMesh:
         self.app_leave_works = True
         self.explode_on: str | None = None  # a request arm that kills the gate's connection
         self.console_leaves: list[str] = []
+        self.stale_until = 0.0  # the member's front-end copy of fx.pb is stale until then
+        self.clock = 0  # the member's render ticks (fake capture timestamps)
 
     def serial(self, who: str, line: str) -> None:
         with open(self.logs[who], "a") as f:
             f.write(f"11:00:00.000Z [c6] {line}\n")
+
+    def render(self, n: int) -> None:
+        """The member renders: frame-timing lines, one a second."""
+        with open(self.logs["member"], "a") as f:
+            for _ in range(n):
+                self.clock += 1
+                f.write(
+                    f"11:{self.clock // 60:02d}:{self.clock % 60:02d}.000Z [ft] r200:1/2/3 dt5 fps=200\n"
+                )
 
     def catch_up(self) -> None:
         """The gateway catches the member up to its look."""
         if "member" not in self.provisioned or self.look["member"] == self.look["gateway"]:
             return
         self.op += 1
+        if self.rule == "fixed" and time.monotonic() < self.stale_until:
+            # The copy is stale: the catch-up waits for it (it comes in), then decides.
+            self.serial(
+                "member",
+                f"[mesh] catch-up op={self.op:x} waited_ms=310 for this fixture's effect: known",
+            )
         if self.rule == "fixed" and self.local_newer:
             known = self.mesh_time and self.gw_stamps  # unknown times keep the old rule
             if known:
@@ -147,6 +165,8 @@ class FakeBoard:
                 ):  # `store` keeps it, no load
                     mesh.look["member"] = m.submit_effect.effect_id
                     mesh.local_newer = True
+                    mesh.stale_until = time.monotonic() + 0.6  # fx.pb rewritten
+                    mesh.render(2)
                 out.result_ready.map_id = m.submit_effect.effect_id
             elif arm == "get_hardware_config":
                 out.hardware_config_state.channels.add(led_count=60)
@@ -222,6 +242,9 @@ def args(**kw):
         catchup_timeout=6,
         play_timeout=4,
         reboots=1,
+        race=0,
+        race_timeout=20,
+        race_burst=3,
     )
     for k, v in kw.items():
         setattr(a, k, v)
@@ -355,6 +378,24 @@ class MeshMemberFlowTest(unittest.TestCase):
         notes = [n for p in g.phases if p.name == "reboot-2" for n in p.notes]
         self.assertTrue(any("fetch_ms=12" in n for n in notes), notes)
         self.assertTrue(any("C6 HELLO after 3949" in n for n in notes), notes)
+        self.assertEqual(mesh.provisioned, set())
+
+    def test_race_forces_the_wait_keeps_e2_and_rendering(self):
+        g, mesh = gate("fixed")
+        g.args.race = 2
+        rc, v = self.run_e2e(g)
+        self.assertEqual(rc, 0, v)
+        for name in ("race-1", "race-2"):
+            self.assertEqual(v.get(name), "PASS", (name, v))
+        self.assertEqual(mesh.look["member"], "E3")  # the newer share after the races
+        self.assertEqual(mesh.provisioned, set())
+
+    def test_race_fails_when_the_catch_up_clobbers(self):
+        g, mesh = gate("old")
+        g.args.race = 1
+        g.args.race_timeout = 3
+        rc, v = self.run_e2e(g)
+        self.assertEqual(v["race-1"], "FAIL", v)
         self.assertEqual(mesh.provisioned, set())
 
     def test_app_leave_refused_falls_back_to_the_console(self):
