@@ -262,3 +262,63 @@ def heap_summary(serial: str, after: str | None = None) -> HeapSummary:
         if r:
             s.rx16_borrows, s.rx16_refused, s.rx16_low = (int(g) for g in r.groups())
     return s
+
+
+# The player's heap floor (main.cpp kHeapFloor): the LED buffers are sized so the running
+# board keeps this much free. The first provisioning of a fresh lamp must stay above it too
+# (#1360: mesh discovery once took it to 20,200 B).
+HEAP_FLOOR = 24 * 1024
+_IMPROV_CREDS = "[ble] wifi-settings received"
+
+
+@dataclass
+class ProvisionHeap:
+    found: bool = False  # a boot that took Improv credentials was in the log
+    min_free: int | None = None  # its since-boot minimum at its last status line
+    lines: int = 0
+
+    def line(self) -> str:
+        if not self.found:
+            return "PROVISION_HEAP not found (no Improv provisioning boot in the log)"
+        return (
+            f"PROVISION_HEAP min_free={self.min_free} floor={HEAP_FLOOR} lines={self.lines} "
+            f"verdict={'PASS' if self.ok else 'FAIL'}"
+        )
+
+    @property
+    def ok(self) -> bool:
+        return not self.found or (self.min_free is not None and self.min_free >= HEAP_FLOOR)
+
+
+def provision_heap(serial: str) -> ProvisionHeap:
+    """The heap minimum of the boot that was provisioned over Improv (the first boot after
+    the harness's erase-fs flash takes the credentials). Boots are split as heap_summary
+    splits them (min= never rises within a boot); the provisioning boot is the one whose
+    lines include the firmware's Improv wifi-settings line. If several boots took Improv
+    credentials, the lowest of their minimums counts."""
+    out = ProvisionHeap()
+    seg_min: int | None = None
+    seg_lines = 0
+    seg_creds = False
+
+    def close() -> None:
+        nonlocal out
+        if seg_creds and seg_min is not None:
+            if not out.found or seg_min < (out.min_free or 0):
+                out = ProvisionHeap(found=True, min_free=seg_min, lines=seg_lines)
+
+    for ln in serial.splitlines():
+        if _IMPROV_CREDS in ln:
+            seg_creds = True
+            continue
+        m = _STATUS.search(ln)
+        if not m:
+            continue
+        mn = int(m.group(3))
+        if seg_min is not None and mn > seg_min:
+            close()  # a reboot: the next boot starts
+            seg_min, seg_lines, seg_creds = None, 0, False
+        seg_min = mn
+        seg_lines += 1
+    close()
+    return out

@@ -69,6 +69,7 @@
 #pragma once
 
 #include <esp_expression_with_stack.h>  // the tick runs on its own stack (in the mesh block)
+#include "mesh_disc_pause.h"            // discovery pauses while a BLE central is connected (#1360)
 #include <mbedtls/ecdh.h>                // the device key's ECDH (M7)
 #include <mbedtls/ecp.h>
 
@@ -727,8 +728,10 @@ namespace lm_mesh {
 // the device runs the same mesh once it joins) and the heap keeps this much besides for the
 // player (effects, TLS); otherwise it stays off, as before. Total free, not contiguous: on a
 // C6 player the largest block is only just the mesh's (bench, 2026-12-03: 63 KB of 85 KB
-// free), and a member there runs at about 34 KB free.
-constexpr uint32_t kDiscoverHeadroom = 16 * 1024;
+// free), and a member there runs at about 34 KB free. The headroom keeps a fresh lamp's
+// first provisioning above the player's heap floor: floor + a BLE connection + the rest of
+// setup (mesh_disc_pause.h kHeadroom, #1360; it was 16 KB, and provisioning dipped to 20 KB).
+constexpr uint32_t kDiscoverHeadroom = lm_mesh_disc_pause::kHeadroom;
 // `MESH DISCOVER off`: no discovery until the next boot (or `MESH DISCOVER on`).
 bool g_discover_off = false;
 
@@ -755,6 +758,40 @@ void discover(const char *why) {
   if (!on()) return;
   ns_mesh_set(g_mesh, 14, 1);
   Console().printf("[mesh] discovery: in no mesh (%s); listening for an open mesh to join\n", why);
+}
+
+// Discovery pauses while a BLE central (Improv provisioning, the BLE player transport) is
+// connected (#1360): the 53 KB block goes back to the player for the provisioning that
+// follows (the join, the first TLS handshakes), which kDiscoverHeadroom doesn't budget.
+// Paused, the mesh is turned off and its block FREED (not kept in g_spare, which would hold
+// the same bytes); when the central has gone, discovery starts again if the heap still has
+// room (discover() checks, and logs "discovery: off" if not). A member is
+// never paused: only a mesh that is just listening (ns_mesh_get 10). The policy is
+// mesh_disc_pause.h, host-tested.
+bool g_disc_paused = false;
+
+void discovery_central(bool central) {
+  const bool listening = g_mesh != nullptr && ns_mesh_get(g_mesh, 10) != 0;
+  switch (lm_mesh_disc_pause::step(central, listening, g_disc_paused)) {
+    case lm_mesh_disc_pause::Act::kPause: {
+      off();
+      if (g_spare) {
+        free(g_spare);
+        g_spare = nullptr;
+      }
+      g_disc_paused = true;
+      Console().printf("[mesh] discovery: paused while a BLE central is connected (free %lu)\n",
+                       (unsigned long)esp_get_free_heap_size());
+      return;
+    }
+    case lm_mesh_disc_pause::Act::kResume:
+      g_disc_paused = false;
+      if (has_state()) return;  // it joined a mesh meanwhile (or was provisioned into one)
+      discover("central gone");
+      return;
+    case lm_mesh_disc_pause::Act::kNone:
+      return;
+  }
 }
 
 // The device key is installed (boot, or a regenerated identity): a fixture that is in a mesh
