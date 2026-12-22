@@ -217,11 +217,22 @@ impl<const S: usize> Pool<S> {
         true
     }
 
-    /// Re-anchor after a step of this node's mesh clock (its own stream's stamps jumped by
-    /// `delta_us`; the neighbours' did not): restart the own stream's ring.
-    pub fn clock_step(&mut self) {
-        for c in self.c.iter_mut().filter(|c| c.own) {
-            c.active = false;
+    /// This node's mesh clock stepped by `delta_us` (new = old + delta). Re-express what
+    /// was in the old time: the fused timeline and its tracker, this node's own stream
+    /// (stamped by its own, stepped clock), and every arrival time. The neighbours' streams
+    /// were stamped by their clocks and stay where they are. Nothing restarts.
+    pub fn clock_step(&mut self, delta_us: i64) {
+        let d = (delta_us + HOP_US / 2).div_euclid(HOP_US);
+        self.k_next += d;
+        self.next_lag += delta_us;
+        self.tracker.clock_step(delta_us);
+        for c in self.c.iter_mut() {
+            c.last_heard += delta_us;
+            c.joined += delta_us;
+            if c.own {
+                c.ring.rotate_right(d.rem_euclid(CRING as i64) as usize);
+                c.k_head += d;
+            }
         }
     }
 
