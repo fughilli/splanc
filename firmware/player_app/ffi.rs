@@ -6352,7 +6352,8 @@ unsafe fn fx_load(d: usize, src: &[u8]) -> Result<(), FxLoadError> {
     (*p).prog = None;
     (*p).bytes[..src.len()].copy_from_slice(src);
     (*p).len = src.len();
-    (*p).vm.set(FxVm::new());
+    // In place: a by-value FxVm::new() goes through a ~5 KB loopTask stack temporary.
+    (*p).vm.set_in_place(|vm| FxVm::init_in_place(vm));
     // Start every uniform at its manifest default (fx-perf-study R7). Clients
     // that send set_uniforms after a deploy still override it; before this, an
     // effect nobody configured ran with every uniform at 0 (fx_bench's

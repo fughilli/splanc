@@ -683,19 +683,21 @@ pub unsafe extern "C" fn lm_drv_publish() {
     }
 }
 
-/// Load a driver (replacing any running one). Returns an error reply or None.
-unsafe fn load(fxb: &[u8], interval_ms: u32, feed_imu: bool) -> Result<(), pb::ServerMessage> {
+/// Load a driver (replacing any running one). An error is its (code, message): the caller
+/// builds the one error reply (a ServerMessage per return here cost ~5 KB of loopTask
+/// stack once the crate was built for size).
+unsafe fn load(fxb: &[u8], interval_ms: u32, feed_imu: bool) -> Result<(), (&'static str, &'static str)> {
     if fxb.len() > DRV_MAX_BYTES {
-        return Err(fx_error("driver_too_large", "driver fxb exceeds the 4 KiB driver buffer"));
+        return Err(("driver_too_large", "driver fxb exceeds the 4 KiB driver buffer"));
     }
-    let prog = Program::parse(fxb).map_err(|_| fx_error("bad_fxb", "driver fxb failed to parse"))?;
+    let prog = Program::parse(fxb).map_err(|_| ("bad_fxb", "driver fxb failed to parse"))?;
     if prog.flags & FLAG_DRIVER == 0 {
-        return Err(fx_error("not_a_driver", "that program has no poll(); submit it as an effect"));
+        return Err(("not_a_driver", "that program has no poll(); submit it as an effect"));
     }
     let table = osc::parse_manifest(prog.manifest);
     let host = &*addr_of!(HOST);
     let (Some(alloc), Some(_)) = (host.alloc, host.bus_ensure) else {
-        return Err(fx_error("unsupported", "this firmware has no driver host"));
+        return Err(("unsupported", "this firmware has no driver host"));
     };
     // The I2C bus comes up at the driver's first I2C transaction (DrvBus::bus_up), not
     // here: a GPIO-only driver (a touch module) never pays for the I2C controller. No bus
@@ -704,18 +706,18 @@ unsafe fn load(fxb: &[u8], interval_ms: u32, feed_imu: bool) -> Result<(), pb::S
     free_driver();
     let bytes = alloc(fxb.len().max(1)) as *mut u8;
     if bytes.is_null() {
-        return Err(fx_error("no_memory", "not enough heap for the driver program"));
+        return Err(("no_memory", "not enough heap for the driver program"));
     }
     let p = alloc(core::mem::size_of::<Driver>()) as *mut Driver;
     if p.is_null() {
         if let Some(f) = host.free {
             f(bytes as *mut c_void);
         }
-        return Err(fx_error("no_memory", "not enough heap for the driver VM"));
+        return Err(("no_memory", "not enough heap for the driver VM"));
     }
     core::ptr::copy_nonoverlapping(fxb.as_ptr(), bytes, fxb.len());
     // Field-by-field init in place: no 6+ KB Driver temporary on this stack.
-    addr_of_mut!((*p).vm).write(FxVm::new());
+    FxVm::init_in_place(addr_of_mut!((*p).vm));
     addr_of_mut!((*p).bytes).write(bytes);
     addr_of_mut!((*p).len).write(fxb.len());
     let mut ex = [ExportRef { name: [0; osc::MAX_NAME], name_len: 0, slot: 0, width: 0 }; DRV_MAX_EXPORTS];
@@ -801,8 +803,8 @@ pub(crate) unsafe fn handle_submit_driver(frame: &[u8], out: *mut u8, out_cap: u
     };
     {
         let _lock = DrvLock::take();
-        if let Err(e) = load(m.fxb(), m.poll_interval_ms(), m.feed_imu()) {
-            return super::encode_reply(&e, out, out_cap);
+        if let Err((code, message)) = load(m.fxb(), m.poll_interval_ms(), m.feed_imu()) {
+            return super::encode_reply(&fx_error(code, message), out, out_cap);
         }
         if let Some(f) = (*addr_of!(HOST)).started {
             f();
