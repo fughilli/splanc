@@ -50,6 +50,12 @@ for c in sorted(set(l["per_class"]) | set(u["units_by_class"])):
 d = l.get("defaults") or {}
 if l["source"] == "admin":
     print("  (nix defaults: host %s, per class %s; --reset returns to them)" % (cap(d.get("max_concurrent", 0)), d.get("per_class")))
+sg = l.get("suggested")
+if sg:  # hitl-reserve #36: advisory only, never applied
+    print("  suggested host cap %s (%s; target %s): %s" % (sg["max_concurrent"], sg["mode"], sg["target"], (sg.get("reasons") or [""])[0]))
+    for s in sg.get("signals") or []:
+        if s["status"] in ("stress", "watch"):
+            print("    %-12s %s: %s" % (s["name"], s["status"], s["detail"]))
 '
 show() { # $1 = rig
   local body
