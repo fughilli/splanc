@@ -1,0 +1,36 @@
+.ELEC: @STD::Import {
+    .project &= "electronics"
+    .org     &= "atopile"
+}
+
+.PAS: @STD::Import { .uri &= "../parts/passives.ato" }
+
+.TMP117: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C699536"
+}
+
+.FetTemp: @type {
+    /// TMP117AIDRVR board thermometer beside Q3, the hottest part in the
+    /// worst-case simulation. It reads the copper under its thermal pad, not
+    /// Q3's junction; firmware adds the junction-to-board rise.
+    /// I2C 0x48: ADD0 to GND (datasheet Table 7-2, p.21). ALERT is open-drain
+    /// and left open; firmware polls. 0.1 uF bypass at V+ (10.1, p.36).
+    /// The thermal pad is soldered to ground (allowed, p.36) so the sensor
+    /// follows the ground copper around Q3 rather than the air.
+
+    .power: ELEC::V2::Power::Interface  # 3V3 logic
+    .sda:   ELEC::Electrical
+    .scl:   ELEC::Electrical
+
+    .ic:  TMP117::Texas_Instruments_TMP117AIDRVR
+    .ic.Vpos ~ .power.vcc
+    .ic.GND  ~ .power.gnd
+    .ic.EP   ~ .power.gnd
+    .ic.ADD0 ~ .power.gnd
+    .ic.SDA  ~ .sda
+    .ic.SCL  ~ .scl
+    .dec: PAS::C100n
+    .dec.p1  ~ .power.vcc
+    .dec.p2  ~ .power.gnd
+}

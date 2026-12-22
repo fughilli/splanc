@@ -1,0 +1,591 @@
+/// Splanc Mini - USB-PD-only two-port WS2812 LED controller with sensors.
+///
+/// ato v2 port of the `SplancMini` build (hardware/splanc_dev, entry
+/// elec/src/splanc_mini.ato) from fughilli/splanc PR #167, head 311837b.
+/// USB-C -> TPS25730D protected sink (5-20 V VSYS) ->
+///   TPS552882 selectable 5 V / 12 V LED rail (pled, IO15) -> two INA226-
+///   monitored, TPS259474L-fused (latch-off) LED ports; INA226 on the converter shunt for
+///   rail droop (soft-start load budgeting);
+///   AP63205 fixed 5 V logic rail (p5v) -> TLV62569 3V3 -> ferrite 3V3A
+///   sensor island (ICM-42670-P, BMP580, MMC5603NJ, 1.8 V T5848 mic), ESP32-C6;
+///   Qwiic port 3V3 through a TPS2552-1 current-limited switch (IO8, active
+///   low, off at boot) and a 4th INA226, on its own I2C bus (IO2/IO3);
+///   AW9523B I/O expander (0x5A) for the LED-port enables and faults.
+/// Logic and LED data VCCB never ride the 12 V strip rail.
+/// Engineering design, not released for manufacture: converter compensation,
+/// inrush, thermal/current margins and EMI/ESD still need bench validation.
+
+.GEOM: @STD::Import {
+    .org     &= "atopile"
+    .project &= "geometry"
+}
+
+.ELEC: @STD::Import {
+    .project &= "electronics"
+    .org     &= "atopile"
+}
+
+/// A power in watts, for per-simulation loss values (ELEC::Power is the
+/// power interface, so the library's quantity is not reachable by that name).
+.SimPower: @type {
+    @trait(_): @STD::is_parameter
+    @trait(_, @typeOf(.)): @STD::has_unit { .symbol &= "W" }
+    @trait(_): @STD::is_nonnegative
+}
+
+.USB: @STD::Import { .uri &= "power/usb_input.ato" }
+.SYS5V: @STD::Import { .uri &= "power/system_5v.ato" }
+.LOGIC5V: @STD::Import { .uri &= "power/logic_5v.ato" }
+.RAILMON: @STD::Import { .uri &= "power/rail_monitor.ato" }
+.FETTEMP: @STD::Import { .uri &= "sensors/fet_temp.ato" }
+.LOGIC: @STD::Import { .uri &= "power/logic_3v3.ato" }
+.MCU: @STD::Import { .uri &= "mcu/mcu.ato" }
+.LED: @STD::Import { .uri &= "led/led_channel.ato" }
+.SENSORS: @STD::Import { .uri &= "sensors/sensors.ato" }
+.EOL: @STD::Import { .uri &= "test/eol_pads.ato" }
+.TAP: @STD::Import { .uri &= "test/access_pads.ato" }
+.QWIIC: @STD::Import { .uri &= "sensors/qwiic.ato" }
+.IOX: @STD::Import { .uri &= "mcu/io_expander.ato" }
+.LOCAL: @STD::Import { .uri &= "parts/splanc_mini_parts.ato" }
+
+.App: @type {
+    /// Four layers, 68 x 55 mm outline with R3 corners (mechanical/board.svg).
+    /// The east edge sits 2.74 mm behind the LED connector faces so they
+    /// reach the enclosure seal. JLCPCB
+    /// standard 4-layer impedance stackup, In1 is the USB reference plane.
+    .outline: GEOM::FileBoardShape { .file &= "/mechanical/board.svg" }
+    .jlc_stackup: ELEC::JLC::PCB::JLC04161H_3313
+    @trait(.jlc, .pcb): ELEC::JLC::PCB::FR4_Process
+    @trait(.pcb): ELEC::PCB::is_pcb { .stackup :=: jlc_stackup.stackup }
+    .jlc.mask.color &= "MATTE_BLACK"
+    # ENIG: flat lands for the 0.4 mm-pitch parts and the EOL pogo pads.
+    .jlc.finish.finish &= "ENIG"
+    # Matches the vias already on the board (0.25 mm pad / 0.15 mm drill).
+    .jlc.vias.min_drill &= 0.15mm
+    # Ordered as epoxy-filled and capped (JLC via-in-pad process), board-wide:
+    # vias sit in pads, and the CN1 pad vias must not leak to the dry side.
+    .jlc.vias.covering &= "EPOXY_FILLED"
+
+    # Conformally coated board in a hermetic ABS/PC enclosure: no vents, no
+    # moving air, and the plastic walls insulate. `ambient` is the air INSIDE
+    # the enclosure. ASSUMED 60 degC worst case (about 40 degC outside plus
+    # self-heating of the trapped air); replace with the product figure.
+    .environment: ELEC::PCB::Placement::Environment {
+        .ambient     &= -10degC..60degC
+        .airflow     &= ELEC::PCB::Placement::Airflow.STILL
+        .enclosure   &= ELEC::PCB::Placement::Enclosure.SEALED
+        .orientation &= ELEC::PCB::Placement::Orientation.HORIZONTAL
+    }
+
+    # Routing targets, not a thermal sign-off. High-current paths still require
+    # current-density/temperature-rise verification, including pad neckdowns.
+    # The names below are the build's derived net names. They move when a power
+    # interface is added to a net (last remapped with the board power
+    # simulation's rails); check them against the board after such a change.
+    # VSYS, SW2, +PLED, SW1, VOUT, VBUS:
+    .power_width: ELEC::TrackWidth {
+        .minimum >= 0.2mm
+        .preferred &= 2mm
+        @trait(_): ELEC::has_layout_rules {
+            .second.net_names &= (
+                "inner-power-vcc"
+                | "power"
+                | "pled-interface-vcc"
+                | "inner-power-power"
+                | "vcc"
+                | "inner-power-vcc-5"
+            )
+        }
+    }
+    .port_width:  ELEC::TrackWidth {
+        .minimum >= 0.2mm
+        .preferred &= 1mm
+        @trait(_): ELEC::has_layout_rules {
+            .second.net_names &= "LED0_RAIL" | "LED1_RAIL" | "inner-power-power-3"
+        }
+    }
+    # Qwiic port path, up to the switch's 988.7 mA guaranteed limit. Outer
+    # layer: 0.3 mm of 1 oz carries 1 A at ~10 degC rise (IPC-2221); an inner
+    # 0.5 oz layer would need ~1.5 mm, so keep it on top.
+    .qwiic_width: ELEC::TrackWidth {
+        .minimum >= 0.3mm
+        .preferred &= 0.5mm
+        @trait(_): ELEC::has_layout_rules { .second.net_names &= "QWIIC_SW" | "QWIIC_3V3" }
+    }
+    # +3V3, +5V logic, +3V0 analog, PD controller LDO (remapped with power_width):
+    .logic_width: ELEC::TrackWidth {
+        .minimum >= 0.15mm
+        .preferred &= 0.4mm
+        @trait(_): ELEC::has_layout_rules {
+            .second.net_names &= (
+                "inner-power-vcc-1"
+                | "inner-power-vcc-2"
+                | "inner-power-vcc-3"
+                | "inner-power-hv"
+            )
+        }
+    }
+
+    # ---- rails ----
+    .vbus:  ELEC::V2::Power::Bus {
+        # raw USB-C VBUS
+        .voltage &= 5V..21V
+    }
+    .vsys:  ELEC::V2::Power::Bus {
+        # protected negotiated rail
+        .voltage &= 5V..21V
+    }
+    .pled:  ELEC::V2::Power::Bus {
+        # LED strip rail: 5 V default, 12 V when IO15 selects it
+        .voltage &= 4.75V..12.6V
+    }
+    .p5v:   ELEC::V2::Power::Bus {
+        # fixed logic 5 V: 3V3 buck input + LED data VCCB only
+        .voltage &= 5V +/- 5%
+    }
+    .p3v3:  ELEC::V2::Power::Bus {
+        # logic
+        .voltage &= 3.3V +/- 3%
+    }
+    .p3v3a: ELEC::V2::Power::Bus {
+        # quiet sensor island: 3.0 V LDO off the 3V3 buck
+        .voltage &= 3.0V +/- 1.5%
+    }
+
+    # ---- functional blocks ----
+    .usb:       USB::UsbPowerInput
+    .converter: SYS5V::System5V
+    .logic5v:   LOGIC5V::Logic5V
+    .logic:     LOGIC::Logic3V3
+    .rail_ina:  RAILMON::RailMonitor
+    .fet_temp:  FETTEMP::FetTemp
+    .mcu:       MCU::McuCore
+    .led0:      LED::LedChannel
+    .led1:      LED::LedChannel
+    .sensors:   SENSORS::Sensors
+    .eol:       EOL::MiniEolPads
+    .tap:       TAP::AccessPads
+    .qwiic:     QWIIC::Qwiic
+    .iox:       IOX::IoExpander
+
+    # ---- mechanical: 4x M2.5 mounts at (4,4) (64.2,4) (64.2,51) (4,51) ----
+    .mounting_holes: [4]LOCAL::M25MountingHole
+
+    # ---- power tree ----
+    .usb.vbus         ~ .vbus.interface
+    .usb.vsys         ~ .vsys.interface
+    .converter.input  ~ .vsys.interface
+    .converter.output ~ .pled.interface
+    .logic5v.input    ~ .vsys.interface
+    .logic5v.output   ~ .p5v.interface
+    .logic.input      ~ .p5v.interface   # fixed 5 V, never pled
+    .logic.output     ~ .p3v3.interface
+    .logic.analog     ~ .p3v3a.interface
+    .usb.logic        ~ .p3v3.interface
+    .converter.logic  ~ .p3v3.interface
+    .mcu.power        ~ .p3v3.interface
+    .iox.power        ~ .p3v3.interface
+    .led0.pled        ~ .pled.interface
+    .led0.logic_5v    ~ .p5v.interface   # shifter VCCB on fixed 5 V
+    .led0.p3v3        ~ .p3v3.interface
+    .led1.pled        ~ .pled.interface
+    .led1.logic_5v    ~ .p5v.interface
+    .led1.p3v3        ~ .p3v3.interface
+    .sensors.power    ~ .p3v3a.interface
+    .qwiic.power      ~ .p3v3.interface  # external port: digital 3V3, not 3V3A
+    .qwiic.en_n       ~ .mcu.qwiic_en_n  # IO8: high (strap pull-up) = port off
+    # PG of the LED-rail converter is pulled up but not read on Mini.
+    # LED-rail setpoint: IO15 high = 12 V; 100k pull-down keeps 5 V in reset.
+    # Firmware switches it only with both channel eFuses OFF.
+    .converter.select_12v ~ .mcu.select_12v
+
+    # ---- on-board I2C, IO6/IO7 (LP I2C; pull-ups on 3V3A in the sensor block)
+    # Map: PD 0x20, compass 0x30, INA ch0 0x40, ch1 0x41, rail 0x45,
+    # baro 0x46, Q3 thermometer 0x48, Qwiic-port INA 0x4F, I/O expander 0x5A,
+    # IMU 0x68.
+    .mcu.sda ~ .usb.sda ~ .led0.sda ~ .led1.sda ~ .rail_ina.sda ~ .sensors.sda ~ .qwiic.ina_sda
+             ~ .iox.sda ~ .fet_temp.sda
+    .mcu.scl ~ .usb.scl ~ .led0.scl ~ .led1.scl ~ .rail_ina.scl ~ .sensors.scl ~ .qwiic.ina_scl
+             ~ .iox.scl ~ .fet_temp.scl
+    # ---- Qwiic I2C, IO2/IO3 (HP I2C0; pull-ups on the switched port rail) --
+    .mcu.qwiic_sda ~ .qwiic.sda
+    .mcu.qwiic_scl ~ .qwiic.scl
+
+    # ---- I/O expander: LED-port enables/faults, Qwiic fault/alert ----
+    .mcu.exp_int_n     ~ .iox.int_n
+    .mcu.exp_reset_n   ~ .iox.reset_n
+    .iox.qwiic_fault_n ~ .qwiic.fault_n
+    .iox.qwiic_alert_n ~ .qwiic.alert_n
+
+    # ---- USB 2.0 data to the ESP32-C6 native USB ----
+    .usb.usb_dp ~ .mcu.usb_dp
+    .usb.usb_dn ~ .mcu.usb_dn
+    # USB D+/D- as one coupled, length-matched pair (USB 2.0: 90 ohm differential).
+    .usb_pair: ELEC::V2::DifferentialSignal
+    .usb_pair.p.line ~ .usb.usb_dp
+    .usb_pair.n.line ~ .usb.usb_dn
+    .usb_pair.signal_integrity.impedance       &= 90ohm +/- 15%
+    .usb_pair.signal_integrity.max_skew_length &= 0mm..0.5mm
+
+    # ---- LED channels ----
+    .mcu.led0_data  ~ .led0.data_in
+    .iox.led0_en    ~ .led0.en
+    .iox.led0_fault ~ .led0.fault
+    .mcu.led1_data  ~ .led1.data_in
+    .iox.led1_en    ~ .led1.en
+    .iox.led1_fault ~ .led1.fault
+    # INA226 addresses: ch0 A0=A1=GND -> 0x40; ch1 A0=VS (3V3), A1=GND -> 0x41.
+    .led0.ina_a0 ~ .p3v3.interface.gnd
+    .led0.ina_a1 ~ .p3v3.interface.gnd
+    .led1.ina_a0 ~ .p3v3.interface.vcc
+    .led1.ina_a1 ~ .p3v3.interface.gnd
+
+    # ---- LED-rail monitor (droop sensing for soft-start load budgeting) ----
+    # INA226 across the converter's 10 mR output shunt; VBUS = pled (load side).
+    # A0 = A1 = VS (3V3) -> 0x45 (on-board I2C map above).
+    .rail_ina.logic    ~ .p3v3.interface
+    .fet_temp.power    ~ .p3v3.interface
+    .rail_ina.shunt_hi ~ .converter.sense_hi
+    .rail_ina.shunt_lo ~ .converter.sense_lo
+    .rail_ina.bus      ~ .pled.interface.vcc
+    .rail_ina.a0       ~ .p3v3.interface.vcc
+    .rail_ina.a1       ~ .p3v3.interface.vcc
+
+    # ---- sensors ----
+    .mcu.imu_int ~ .sensors.imu_int
+    .mcu.mic_sck ~ .sensors.mic_sck
+    .mcu.mic_ws  ~ .sensors.mic_ws
+    .mcu.mic_sd  ~ .sensors.mic_sd
+
+    # ---- MINI-EOL-V1 underside test pads ----
+    .eol.gnd          ~ .p3v3.interface.gnd
+    .eol.sense_5v     ~ .pled.interface.vcc  # pad 5: LED rail (5 or 12 V)
+    .eol.sense_3v3    ~ .p3v3.interface.vcc
+    .eol.ch0_fault_n  ~ .led0.fault
+    .eol.ch1_fault_n  ~ .led1.fault
+    .eol.ch0_5v_sense ~ .led0.chan_out       # switched strip rail, 5/12 V
+    .eol.ch1_5v_sense ~ .led1.chan_out
+    .eol.ch0_data     ~ .mcu.led0_data
+    .eol.ch1_data     ~ .mcu.led1_data
+    .eol.i2c_sda      ~ .mcu.sda
+    .eol.i2c_scl      ~ .mcu.scl
+    .eol.btn_reset    ~ .mcu.reset_n
+    .eol.btn_boot     ~ .mcu.boot_n
+    .eol.btn_user1    ~ .mcu.user1_n
+    .eol.btn_user2    ~ .mcu.user2_n
+    .eol.uart_txd     ~ .mcu.uart_txd
+    .eol.uart_rxd     ~ .mcu.uart_rxd
+
+    # ---- extra underside pogo lands (commissioning, PD and fault tests) ----
+    .tap.vbus          ~ .vbus.interface.vcc
+    .tap.gnd           ~ .p3v3.interface.gnd
+    .tap.led0_rail     ~ .led0.chan_out
+    .tap.led1_rail     ~ .led1.chan_out
+    .tap.qwiic_3v3     ~ .qwiic.port
+    .tap.vsys          ~ .vsys.interface.vcc
+    .tap.p5v           ~ .p5v.interface.vcc
+    .tap.cc1           ~ .usb.pd.cc1
+    .tap.cc2           ~ .usb.pd.cc2
+    .tap.usb_dp        ~ .usb.usb_dp
+    .tap.usb_dn        ~ .usb.usb_dn
+    .tap.qwiic_sda     ~ .qwiic.sda
+    .tap.qwiic_scl     ~ .qwiic.scl
+    .tap.led0_data_out ~ .led0.data_out
+    .tap.led1_data_out ~ .led1.data_out
+    .tap.qwiic_en_n    ~ .qwiic.en_n
+    .tap.qwiic_fault_n ~ .qwiic.fault_n
+    .tap.qwiic_alert_n ~ .qwiic.alert_n
+    # TPS25730 nSINK_EN / CAP_MIS have no land: the pins are boxed in under
+    # U23; read sink state on VSYS and over I2C instead.
+    .tap.exp_int_n    ~ .mcu.exp_int_n
+    .tap.exp_reset_n  ~ .mcu.exp_reset_n
+    .tap.pled_pg      ~ .converter.power_good
+    .tap.pled_sel_12v ~ .mcu.select_12v
+    .tap.p3v0a        ~ .p3v3a.interface.vcc
+    .tap.led0_en      ~ .led0.en
+    .tap.led1_en      ~ .led1.en
+
+    # ---- net names (suggestions only) ----
+    @trait(_, .vbus.interface.vcc):              ELEC::has_net_name_suggestion {
+        .name  &= "VBUS"
+        .level &= ELEC::has_net_name_suggestion::Level.SUGGESTED
+    }
+    @trait(_, .vsys.interface.vcc):              ELEC::has_net_name_suggestion {
+        .name  &= "VSYS"
+        .level &= ELEC::has_net_name_suggestion::Level.SUGGESTED
+    }
+    @trait(_, .pled.interface.vcc):              ELEC::has_net_name_suggestion {
+        .name  &= "+PLED"
+        .level &= ELEC::has_net_name_suggestion::Level.SUGGESTED
+    }
+    @trait(_, .p5v.interface.vcc):               ELEC::has_net_name_suggestion {
+        .name  &= "+5V"
+        .level &= ELEC::has_net_name_suggestion::Level.SUGGESTED
+    }
+    @trait(_, .mcu.select_12v):                  ELEC::has_net_name_suggestion {
+        .name  &= "PLED_SEL_12V"
+        .level &= ELEC::has_net_name_suggestion::Level.SUGGESTED
+    }
+    @trait(_, .p3v3.interface.vcc):              ELEC::has_net_name_suggestion {
+        .name  &= "+3V3"
+        .level &= ELEC::has_net_name_suggestion::Level.SUGGESTED
+    }
+    @trait(_, .p3v3a.interface.vcc):             ELEC::has_net_name_suggestion {
+        .name  &= "+3V3A"
+        .level &= ELEC::has_net_name_suggestion::Level.SUGGESTED
+    }
+    @trait(_, .p3v3.interface.gnd):              ELEC::has_net_name_suggestion {
+        .name  &= "GND"
+        .level &= ELEC::has_net_name_suggestion::Level.SUGGESTED
+    }
+    @trait(_, .sensors.microphone.rail_1v8.vcc): ELEC::has_net_name_suggestion {
+        .name  &= "+1V8_MIC"
+        .level &= ELEC::has_net_name_suggestion::Level.SUGGESTED
+    }
+    @trait(_, .mcu.sda):                         ELEC::has_net_name_suggestion {
+        .name  &= "I2C_SDA"
+        .level &= ELEC::has_net_name_suggestion::Level.SUGGESTED
+    }
+    @trait(_, .mcu.scl):                         ELEC::has_net_name_suggestion {
+        .name  &= "I2C_SCL"
+        .level &= ELEC::has_net_name_suggestion::Level.SUGGESTED
+    }
+    @trait(_, .mcu.usb_dp):                      ELEC::has_net_name_suggestion {
+        .name  &= "USB_DP"
+        .level &= ELEC::has_net_name_suggestion::Level.SUGGESTED
+    }
+    @trait(_, .mcu.usb_dn):                      ELEC::has_net_name_suggestion {
+        .name  &= "USB_DN"
+        .level &= ELEC::has_net_name_suggestion::Level.SUGGESTED
+    }
+    @trait(_, .led0.chan_out):                   ELEC::has_net_name_suggestion {
+        .name  &= "LED0_RAIL"
+        .level &= ELEC::has_net_name_suggestion::Level.SUGGESTED
+    }
+    @trait(_, .qwiic.sw_out):                    ELEC::has_net_name_suggestion {
+        .name  &= "QWIIC_SW"
+        .level &= ELEC::has_net_name_suggestion::Level.SUGGESTED
+    }
+    @trait(_, .qwiic.port):                      ELEC::has_net_name_suggestion {
+        .name  &= "QWIIC_3V3"
+        .level &= ELEC::has_net_name_suggestion::Level.SUGGESTED
+    }
+    @trait(_, .mcu.qwiic_en_n):                  ELEC::has_net_name_suggestion {
+        .name  &= "QWIIC_EN_N"
+        .level &= ELEC::has_net_name_suggestion::Level.SUGGESTED
+    }
+    @trait(_, .mcu.qwiic_sda):                   ELEC::has_net_name_suggestion {
+        .name  &= "QWIIC_SDA"
+        .level &= ELEC::has_net_name_suggestion::Level.SUGGESTED
+    }
+    @trait(_, .mcu.qwiic_scl):                   ELEC::has_net_name_suggestion {
+        .name  &= "QWIIC_SCL"
+        .level &= ELEC::has_net_name_suggestion::Level.SUGGESTED
+    }
+    @trait(_, .qwiic.fault_n):                   ELEC::has_net_name_suggestion {
+        .name  &= "QWIIC_FAULT_N"
+        .level &= ELEC::has_net_name_suggestion::Level.SUGGESTED
+    }
+    @trait(_, .qwiic.alert_n):                   ELEC::has_net_name_suggestion {
+        .name  &= "QWIIC_ALERT_N"
+        .level &= ELEC::has_net_name_suggestion::Level.SUGGESTED
+    }
+    @trait(_, .mcu.exp_int_n):                   ELEC::has_net_name_suggestion {
+        .name  &= "EXP_INT_N"
+        .level &= ELEC::has_net_name_suggestion::Level.SUGGESTED
+    }
+    @trait(_, .mcu.exp_reset_n):                 ELEC::has_net_name_suggestion {
+        .name  &= "EXP_RESET_N"
+        .level &= ELEC::has_net_name_suggestion::Level.SUGGESTED
+    }
+    @trait(_, .led1.chan_out):                   ELEC::has_net_name_suggestion {
+        .name  &= "LED1_RAIL"
+        .level &= ELEC::has_net_name_suggestion::Level.SUGGESTED
+    }
+
+    # ---- board simulations ----
+    # Full load at the routing envelope: 5 A in from USB, 4 A LED trunk, 2 A per
+    # port, and the Qwiic port at its switch's 988.7 mA guaranteed maximum
+    # (qwiic.ato). Envelope currents from docs/power-routing, not measured
+    # operating points.
+    # Two full-load cases, 4 A on pled (two strips at 2 A) in each. The input
+    # is the lowest fixed PD contract that can supply the case, which is the
+    # highest input current: fixed 5/9/15 V PDOs stop at 3 A, 20 V at 5 A.
+    #   full_load    12 V out, 48 W: only 20 V x 3 A = 60 W covers it
+    #                (15 V x 3 A = 45 W does not), so 20 V in, buck.
+    #   full_load_5v  5 V out, 20 W: 5 V x 3 A = 15 W does not cover it,
+    #                9 V x 3 A = 27 W does, so 9 V in, buck.
+    .full_load:    ELEC::PCB::Simulation::Power
+    .full_load_5v: ELEC::PCB::Simulation::Power
+    .sim_vin_20v:  ELEC::Voltage
+    .sim_vin_20v  &= 20V
+    .sim_vin_9v:   ELEC::Voltage
+    .sim_vin_9v   &= 9V
+    .sim_vout_12v: ELEC::Voltage
+    .sim_vout_12v &= 12V
+    .sim_vout_5v:  ELEC::Voltage
+    .sim_vout_5v  &= 5V
+    @trait(.sim_c_vin_12, .vsys.voltage):  ELEC::PCB::Simulation::has_simulation_constraint {
+        .simulation :=: @getTrait(full_load, ELEC::PCB::Simulation::is_simulation)
+        .value      :=: @getTrait(sim_vin_20v, @STD::is_parameter)
+    }
+    @trait(.sim_c_vout_12, .pled.voltage): ELEC::PCB::Simulation::has_simulation_constraint {
+        .simulation :=: @getTrait(full_load, ELEC::PCB::Simulation::is_simulation)
+        .value      :=: @getTrait(sim_vout_12v, @STD::is_parameter)
+    }
+    # has_simulation_constraint attaches once per parameter, so the second
+    # case narrows vsys through a second bus on the same rail.
+    .sim_vsys_alias: ELEC::V2::Power::Bus { .voltage &= 5V..21V }
+    .sim_vsys_alias.interface ~ .vsys.interface
+    @trait(.sim_c_vin_5, .sim_vsys_alias.voltage): ELEC::PCB::Simulation::has_simulation_constraint {
+        .simulation :=: @getTrait(full_load_5v, ELEC::PCB::Simulation::is_simulation)
+        .value      :=: @getTrait(sim_vin_9v, @STD::is_parameter)
+    }
+    @trait(.sim_c_vout_5, .converter.sim_vout_rail.voltage): ELEC::PCB::Simulation::has_simulation_constraint {
+        .simulation :=: @getTrait(full_load_5v, ELEC::PCB::Simulation::is_simulation)
+        .value      :=: @getTrait(sim_vout_5v, @STD::is_parameter)
+    }
+    # Reduced-current case: 12 V strips from a 9 V x 3 A = 27 W contract, boost.
+    # Output power at the 0.96 efficiency floor is 25.9 W, 2.16 A at 12 V,
+    # 1.08 A per strip (firmware has to cap the strips to this).
+    .reduced_9v_12v:    ELEC::PCB::Simulation::Power
+    .sim_strip_reduced: ELEC::Current
+    .sim_strip_reduced &= 1.08A
+    .sim_vsys_alias2: ELEC::V2::Power::Bus { .voltage &= 5V..21V }
+    .sim_vsys_alias2.interface ~ .vsys.interface
+    .sim_vout_alias2: ELEC::V2::Power::Bus { .voltage &= 4.75V..12.6V }
+    .sim_vout_alias2.interface ~ .converter.sim_vout_rail.interface
+    @trait(.sim_c_vin_r, .sim_vsys_alias2.voltage): ELEC::PCB::Simulation::has_simulation_constraint {
+        .simulation :=: @getTrait(reduced_9v_12v, ELEC::PCB::Simulation::is_simulation)
+        .value      :=: @getTrait(sim_vin_9v, @STD::is_parameter)
+    }
+    @trait(.sim_c_vout_r, .sim_vout_alias2.voltage): ELEC::PCB::Simulation::has_simulation_constraint {
+        .simulation :=: @getTrait(reduced_9v_12v, ELEC::PCB::Simulation::is_simulation)
+        .value      :=: @getTrait(sim_vout_12v, @STD::is_parameter)
+    }
+    @trait(.sim_c_led0_sim_sense_in, .led0.load_sw.supply.current.sink): ELEC::PCB::Simulation::has_simulation_constraint {
+        .simulation :=: @getTrait(reduced_9v_12v, ELEC::PCB::Simulation::is_simulation)
+        .value      :=: @getTrait(sim_strip_reduced, @STD::is_parameter)
+    }
+    @trait(.sim_c_led0_sim_port_out, .led0.sim_port_out.current): ELEC::PCB::Simulation::has_simulation_constraint {
+        .simulation :=: @getTrait(reduced_9v_12v, ELEC::PCB::Simulation::is_simulation)
+        .value      :=: @getTrait(sim_strip_reduced, @STD::is_parameter)
+    }
+    @trait(.sim_c_led0_sim_port_in, .led0.sim_port_in.current): ELEC::PCB::Simulation::has_simulation_constraint {
+        .simulation :=: @getTrait(reduced_9v_12v, ELEC::PCB::Simulation::is_simulation)
+        .value      :=: @getTrait(sim_strip_reduced, @STD::is_parameter)
+    }
+    @trait(.sim_c_led1_sim_sense_in, .led1.load_sw.supply.current.sink): ELEC::PCB::Simulation::has_simulation_constraint {
+        .simulation :=: @getTrait(reduced_9v_12v, ELEC::PCB::Simulation::is_simulation)
+        .value      :=: @getTrait(sim_strip_reduced, @STD::is_parameter)
+    }
+    @trait(.sim_c_led1_sim_port_out, .led1.sim_port_out.current): ELEC::PCB::Simulation::has_simulation_constraint {
+        .simulation :=: @getTrait(reduced_9v_12v, ELEC::PCB::Simulation::is_simulation)
+        .value      :=: @getTrait(sim_strip_reduced, @STD::is_parameter)
+    }
+    @trait(.sim_c_led1_sim_port_in, .led1.sim_port_in.current): ELEC::PCB::Simulation::has_simulation_constraint {
+        .simulation :=: @getTrait(reduced_9v_12v, ELEC::PCB::Simulation::is_simulation)
+        .value      :=: @getTrait(sim_strip_reduced, @STD::is_parameter)
+    }
+
+    # Converter loss per case (see the split in power/system_5v.ato).
+    # has_simulation_constraint attaches once per parameter, so each case
+    # narrows its own helper, and the part's loss lies within all three.
+    #   full_load    20 V -> 12 V, buck: U1 0.37 W; Q3 takes the rest of the
+    #                4 % loss, 2.0 - L1 0.25 - Q5 0.02 - U1 0.37 = 1.36 W.
+    #   full_load_5v  9 V -> 5 V, buck: loss 20 W / 0.96 - 20 W = 0.83 W.
+    #                U1 0.13 W conduction + 48 nC x 400 kHz x 9 V = 0.17 W gate
+    #                drive (VCC from VIN when VOUT < 6.2 V) + 0.01 W = 0.31 W;
+    #                Q3 = 0.83 - L1 0.24 - Q5 0.02 - U1 0.31 = 0.26 W.
+    #   reduced_9v_12v boost: U1's leg switches, 0.95 W; Q3 is on all cycle,
+    #                (3 A)^2 x 3.3 mohm (NTMFS5C628NL) = 0.03 W.
+    .sim_u1_loss_12v: SimPower
+    .sim_u1_loss_12v               &= 0.3W..0.95W
+    .converter.ic_heat.power       &= .sim_u1_loss_12v
+    .sim_u1_val_12v:  SimPower
+    .sim_u1_val_12v                &= 0.37W
+    @trait(.sim_c_u1_loss_12v, .sim_u1_loss_12v): ELEC::PCB::Simulation::has_simulation_constraint {
+        .simulation :=: @getTrait(full_load, ELEC::PCB::Simulation::is_simulation)
+        .value      :=: @getTrait(sim_u1_val_12v, @STD::is_parameter)
+    }
+    .sim_u1_loss_5v:  SimPower
+    .sim_u1_loss_5v                &= 0.3W..0.95W
+    .converter.ic_heat.power       &= .sim_u1_loss_5v
+    .sim_u1_val_5v:   SimPower
+    .sim_u1_val_5v                 &= 0.31W
+    @trait(.sim_c_u1_loss_5v, .sim_u1_loss_5v):   ELEC::PCB::Simulation::has_simulation_constraint {
+        .simulation :=: @getTrait(full_load_5v, ELEC::PCB::Simulation::is_simulation)
+        .value      :=: @getTrait(sim_u1_val_5v, @STD::is_parameter)
+    }
+    .sim_u1_loss_r:   SimPower
+    .sim_u1_loss_r                 &= 0.3W..0.95W
+    .converter.ic_heat.power       &= .sim_u1_loss_r
+    .sim_u1_val_r:    SimPower
+    .sim_u1_val_r                  &= 0.95W
+    @trait(.sim_c_u1_loss_r, .sim_u1_loss_r):     ELEC::PCB::Simulation::has_simulation_constraint {
+        .simulation :=: @getTrait(reduced_9v_12v, ELEC::PCB::Simulation::is_simulation)
+        .value      :=: @getTrait(sim_u1_val_r, @STD::is_parameter)
+    }
+    .sim_q3_loss_12v: SimPower
+    .sim_q3_loss_12v               &= 0.03W..1.4W
+    .converter.high_fet.heat.power &= .sim_q3_loss_12v
+    .sim_q3_val_12v:  SimPower
+    .sim_q3_val_12v                &= 1.36W
+    @trait(.sim_c_q3_loss_12v, .sim_q3_loss_12v): ELEC::PCB::Simulation::has_simulation_constraint {
+        .simulation :=: @getTrait(full_load, ELEC::PCB::Simulation::is_simulation)
+        .value      :=: @getTrait(sim_q3_val_12v, @STD::is_parameter)
+    }
+    .sim_q3_loss_5v:  SimPower
+    .sim_q3_loss_5v                &= 0.03W..1.4W
+    .converter.high_fet.heat.power &= .sim_q3_loss_5v
+    .sim_q3_val_5v:   SimPower
+    .sim_q3_val_5v                 &= 0.26W
+    @trait(.sim_c_q3_loss_5v, .sim_q3_loss_5v):   ELEC::PCB::Simulation::has_simulation_constraint {
+        .simulation :=: @getTrait(full_load_5v, ELEC::PCB::Simulation::is_simulation)
+        .value      :=: @getTrait(sim_q3_val_5v, @STD::is_parameter)
+    }
+    .sim_q3_loss_r:   SimPower
+    .sim_q3_loss_r                 &= 0.03W..1.4W
+    .converter.high_fet.heat.power &= .sim_q3_loss_r
+    .sim_q3_val_r:    SimPower
+    .sim_q3_val_r                  &= 0.03W
+    @trait(.sim_c_q3_loss_r, .sim_q3_loss_r):     ELEC::PCB::Simulation::has_simulation_constraint {
+        .simulation :=: @getTrait(reduced_9v_12v, ELEC::PCB::Simulation::is_simulation)
+        .value      :=: @getTrait(sim_q3_val_r, @STD::is_parameter)
+    }
+
+    # Worst case: everything at its maximum at once, on the 20 V x 3 A = 60 W
+    # contract. Strips 2 x 2 A at 12 V = 48 W, 50 W into the converter at its
+    # 0.96 efficiency floor; Qwiic port at its switch's 988.7 mA limit and the
+    # ESP32-C6 at its 382 mA TX peak held continuously, 5.4 W from VSYS
+    # through both logic bucks (power/logic_5v.ato). 55.4 W, 2.77 A at 20 V.
+    # The Qwiic and ESP terminals carry these currents in every case; this
+    # case names the corner, at the converter's hottest operating point.
+    .worst_case:    ELEC::PCB::Simulation::Power
+    .sim_vsys_alias3: ELEC::V2::Power::Bus { .voltage &= 5V..21V }
+    .sim_vsys_alias3.interface ~ .vsys.interface
+    .sim_vout_alias3: ELEC::V2::Power::Bus { .voltage &= 4.75V..12.6V }
+    .sim_vout_alias3.interface ~ .converter.sim_vout_rail.interface
+    @trait(.sim_c_vin_w, .sim_vsys_alias3.voltage): ELEC::PCB::Simulation::has_simulation_constraint {
+        .simulation :=: @getTrait(worst_case, ELEC::PCB::Simulation::is_simulation)
+        .value      :=: @getTrait(sim_vin_20v, @STD::is_parameter)
+    }
+    @trait(.sim_c_vout_w, .sim_vout_alias3.voltage): ELEC::PCB::Simulation::has_simulation_constraint {
+        .simulation :=: @getTrait(worst_case, ELEC::PCB::Simulation::is_simulation)
+        .value      :=: @getTrait(sim_vout_12v, @STD::is_parameter)
+    }
+    .sim_u1_loss_w: SimPower
+    .sim_u1_loss_w                 &= 0.3W..0.95W
+    .converter.ic_heat.power       &= .sim_u1_loss_w
+    @trait(.sim_c_u1_loss_w, .sim_u1_loss_w): ELEC::PCB::Simulation::has_simulation_constraint {
+        .simulation :=: @getTrait(worst_case, ELEC::PCB::Simulation::is_simulation)
+        .value      :=: @getTrait(sim_u1_val_12v, @STD::is_parameter)
+    }
+    .sim_q3_loss_w: SimPower
+    .sim_q3_loss_w                 &= 0.03W..1.4W
+    .converter.high_fet.heat.power &= .sim_q3_loss_w
+    @trait(.sim_c_q3_loss_w, .sim_q3_loss_w): ELEC::PCB::Simulation::has_simulation_constraint {
+        .simulation :=: @getTrait(worst_case, ELEC::PCB::Simulation::is_simulation)
+        .value      :=: @getTrait(sim_q3_val_12v, @STD::is_parameter)
+    }
+}

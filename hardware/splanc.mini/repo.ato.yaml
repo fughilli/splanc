@@ -1,0 +1,10 @@
+schema_version: 1
+owner: user_project_import
+name: splanc-mini-prod-20261118
+display_name: splanc-mini-prod-20261118
+acls:
+  pepper: A
+  user_project_import: A
+tags: []
+import_id: null
+import_source: upload
