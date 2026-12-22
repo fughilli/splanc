@@ -41,18 +41,9 @@ class BenchPhone(KioskPhone):
                 time.sleep(1.5)
         if not row:
             return f"{fixture!r} never appeared in the Bluetooth chooser (screen: {self.visible_text()})"
-        self.tap_node(row)
-        time.sleep(1.5)
-        confirm = next(
-            (
-                n
-                for n in self.dump()
-                if n.clickable and n.text.strip().lower() in ("pair", "connect")
-            ),
-            None,
-        )
-        if not confirm:
-            return "no Pair/Connect button in the chooser after picking the DUT"
+        confirm, why = self.select_in_chooser(fixture, labels=("pair", "connect"))
+        if confirm is None:
+            return why
         self.tap_node(confirm)
         return ""
 

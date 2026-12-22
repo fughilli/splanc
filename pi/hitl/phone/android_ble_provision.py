@@ -44,6 +44,10 @@ class Node:
     clickable: bool
     password: bool
     bounds: tuple[int, int, int, int]  # x1,y1,x2,y2
+    # uiautomator's `enabled`: a greyed-out button is still `clickable`, so a confirm
+    # button is only tappable when it is ALSO enabled (the chooser's Pair stays
+    # disabled until a device row is selected).
+    enabled: bool = True
 
     @property
     def center(self) -> tuple[int, int]:
@@ -80,6 +84,7 @@ def parse_nodes(xml: str) -> list[Node]:
                 clickable=attrs.get("clickable") == "true",
                 password=attrs.get("password") == "true",
                 bounds=(int(b.group(1)), int(b.group(2)), int(b.group(3)), int(b.group(4))),
+                enabled=attrs.get("enabled", "true") != "false",
             )
         )
     return out
@@ -92,6 +97,25 @@ def find_chooser_row(nodes: list[Node], name_match: str) -> Node | None:
     cands = [n for n in nodes if key in n.text.lower() or key in n.desc.lower()]
     cands.sort(key=lambda n: (not n.clickable, -n.area))
     return cands[0] if cands else None
+
+
+# The chooser's confirm button labels: an EXACT, clickable "Pair"/"Connect"/"Add", never
+# the dialog title "<origin> wants to pair" (a non-clickable TextView that a substring
+# match would wrongly grab, leaving the chooser open).
+CHOOSER_CONFIRM_LABELS = ("pair", "connect", "add")
+# Row taps before giving up on the chooser selecting our device, and how long each tap
+# may take to enable the confirm button (polled, so a quick selection isn't slowed).
+CHOOSER_SELECT_TRIES = 3
+CHOOSER_SELECT_SETTLE_S = 3.0
+CHOOSER_SELECT_POLL_S = 0.5
+
+
+def find_chooser_confirm(
+    nodes: list[Node], labels: tuple[str, ...] = CHOOSER_CONFIRM_LABELS
+) -> Node | None:
+    """The chooser's confirm button (enabled or not): clickable, labelled exactly one of
+    `labels`."""
+    return next((n for n in nodes if n.clickable and n.text.strip().lower() in labels), None)
 
 
 def find_network_row(nodes: list[Node], ssid: str) -> Node | None:
@@ -432,6 +456,43 @@ class AndroidBleProvisioner:
     def tap_node(self, n: Node) -> None:
         x, y = n.center
         self.tap(x, y)
+
+    def select_in_chooser(
+        self,
+        name_match: str,
+        labels: tuple[str, ...] = CHOOSER_CONFIRM_LABELS,
+        tries: int = CHOOSER_SELECT_TRIES,
+        settle_s: float = CHOOSER_SELECT_SETTLE_S,
+    ) -> tuple[Node | None, str]:
+        """Select our row in the open OS Bluetooth chooser until its confirm button is
+        ENABLED. Returns (the enabled confirm button, "") for the caller to tap, or
+        (None, why).
+
+        A tap on the row doesn't always select it (the live list re-lays-out as scan
+        results arrive), and then Pair stays greyed out. A disabled Pair is still
+        `clickable` in the dump, so tapping it "succeeds" and the page waits forever on
+        a chooser that never closed (#1450). So: tap the row, poll for Pair to enable
+        for up to `settle_s`, and re-tap the row at most `tries` times."""
+        confirm: Node | None = None
+        for _ in range(max(1, tries)):
+            row = find_chooser_row(self.dump(), name_match)
+            if not row:
+                return None, f"{name_match!r} is no longer in the Bluetooth chooser"
+            self.tap_node(row)
+            deadline = time.monotonic() + settle_s
+            while True:
+                time.sleep(CHOOSER_SELECT_POLL_S)
+                confirm = find_chooser_confirm(self.dump(), labels)
+                if confirm is not None and confirm.enabled:
+                    return confirm, ""
+                if time.monotonic() >= deadline:
+                    break
+        if confirm is None:
+            return None, "no Pair/Connect button in the chooser after picking the DUT"
+        return None, (
+            f"the chooser row {name_match!r} didn't select: {confirm.text.strip()!r} stayed "
+            f"disabled after {max(1, tries)} taps on the row"
+        )
 
     def grant_scan_permissions(self, package: str = "") -> None:
         """Grant the browser the location permission BLE scanning needs. Android gates
@@ -857,23 +918,9 @@ class AndroidBleProvisioner:
         if not row:
             print(f"[ble-ui] {name_match!r} never appeared in the chooser", file=sys.stderr)
             return False
-        self.tap_node(row)
-        time.sleep(1.5)  # let the row selection enable the confirm button
-        # confirm button: an EXACT, clickable "Pair"/"Connect"/"Add" — NOT the dialog
-        # title "<origin> wants to pair" (a non-clickable TextView that a substring
-        # match would wrongly grab, leaving the chooser open).
-        confirm = next(
-            (
-                n
-                for n in self.dump()
-                if n.clickable and n.text.strip().lower() in ("pair", "connect", "add")
-            ),
-            None,
-        )
-        if not confirm:
-            print(
-                "[ble-ui] no clickable Pair/Connect button after selecting the row", file=sys.stderr
-            )
+        confirm, why = self.select_in_chooser(name_match)
+        if confirm is None:
+            print(f"[ble-ui] {why}", file=sys.stderr)
             return False
         self.tap_node(confirm)
         print(f"[ble-ui] selected {name_match!r} + tapped {confirm.text.strip()!r}", flush=True)
