@@ -1,0 +1,432 @@
+// splanc.mini power path, host-tested core (mini_power_test.cc): the register formats and
+// the policies of the native board driver (mini_board.cpp), kept free of I2C and GPIO so they
+// can be tested on the host. Hardware facts are from hardware/splanc.mini/bringup/notes.md
+// (sections 2, 3, 3a, 6) and the part datasheets cited inline.
+//
+//   PD sink  TPS25730D @0x20   contract fixed by its ADCIN straps (5-20 V, 1.5 A op / 5 A max);
+//                              the host can only READ it (TI SLVUCJ7: 0x34 ACTIVE_CONTRACT_PDO,
+//                              0x35 ACTIVE_CONTRACT_RDO, 0x30 RX_SOURCE_CAPS after 'GSrC').
+//   LED rail TPS552882          5.0 V, or 11.9 V with GPIO15 high (feedback-divider switch).
+//   Ports    TPS259474L x2      latch-off eFuses, EN = AW9523B P1_0/P1_1, PG||INA ALERT on P0_4/5.
+//   Sense    INA226 x4          0x40 port 0, 0x41 port 1, 0x45 rail, 0x4F Qwiic.
+//   Temp     TMP117 @0x48       next to the converter's FET.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+
+namespace lm_mini {
+
+// ---------------------------------------------------------------- I2C addresses / pins
+constexpr uint8_t kAddrPd = 0x20;
+constexpr uint8_t kAddrCompass = 0x30;
+constexpr uint8_t kAddrInaPort0 = 0x40;
+constexpr uint8_t kAddrInaPort1 = 0x41;
+constexpr uint8_t kAddrInaRail = 0x45;
+constexpr uint8_t kAddrInaQwiic = 0x4F;
+constexpr uint8_t kAddrBaro = 0x46;
+constexpr uint8_t kAddrTemp = 0x48;
+constexpr uint8_t kAddrExpander = 0x5A;
+constexpr uint8_t kAddrImu = 0x68;
+
+constexpr int kGpioExpInt = 4;     // AW9523B INTN, active low, 10k pull-up
+constexpr int kGpioExpReset = 5;   // AW9523B RSTN, 10k pull-down: drive high to run it
+constexpr int kGpioQwiicEnN = 8;   // Qwiic power switch, active low (also a strap)
+constexpr int kGpioStatusLed = 10; // orange, active low
+constexpr int kGpioPowerLed = 11;  // green, active low
+constexpr int kGpioRail12V = 15;   // high = 11.9 V LED rail (100k pull-down: 5 V in reset)
+
+// ---------------------------------------------------------------- USB PD (TPS25730)
+// TI SLVUCJ7 1.3.1: a register read is [reg] Sr [count][data...], a write [reg][count][data...];
+// multi-byte fields are little endian.
+constexpr uint8_t kPdRegRxSourceCaps = 0x30;  // header byte (2:0 = count) + 7 PDOs
+constexpr uint8_t kPdRegActivePdo = 0x34;     // 6 bytes: PDO (4) + first-PDO bits 29:20 (2)
+constexpr uint8_t kPdRegActiveRdo = 0x35;     // 4 bytes
+
+inline uint32_t le32(const uint8_t *p) {
+  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+// A USB PD power data object (USB PD r3.1 6.4.1). Voltages in mV, current in mA, power in mW.
+struct Pdo {
+  enum Kind : uint8_t { kNone, kFixed, kBattery, kVariable, kPps } kind = kNone;
+  uint32_t mv_min = 0, mv_max = 0;
+  uint32_t ma = 0;  // max current (fixed, variable, PPS)
+  uint32_t mw = 0;  // max power (battery)
+};
+
+inline Pdo decode_pdo(uint32_t raw) {
+  Pdo p;
+  if (raw == 0) return p;
+  switch (raw >> 30) {
+    case 0:  // fixed
+      p.kind = Pdo::kFixed;
+      p.mv_min = p.mv_max = ((raw >> 10) & 0x3FF) * 50;
+      p.ma = (raw & 0x3FF) * 10;
+      break;
+    case 1:  // battery
+      p.kind = Pdo::kBattery;
+      p.mv_max = ((raw >> 20) & 0x3FF) * 50;
+      p.mv_min = ((raw >> 10) & 0x3FF) * 50;
+      p.mw = (raw & 0x3FF) * 250;
+      break;
+    case 2:  // variable
+      p.kind = Pdo::kVariable;
+      p.mv_max = ((raw >> 20) & 0x3FF) * 50;
+      p.mv_min = ((raw >> 10) & 0x3FF) * 50;
+      p.ma = (raw & 0x3FF) * 10;
+      break;
+    default:  // augmented: only SPR PPS (bits 29:28 = 00) is decoded
+      if (((raw >> 28) & 3) != 0) return p;
+      p.kind = Pdo::kPps;
+      p.mv_max = ((raw >> 17) & 0xFF) * 100;
+      p.mv_min = ((raw >> 8) & 0xFF) * 100;
+      p.ma = (raw & 0x7F) * 50;
+      break;
+  }
+  return p;
+}
+
+inline uint32_t pdo_max_mw(const Pdo &p) {
+  if (p.kind == Pdo::kBattery) return p.mw;
+  return (uint32_t)((uint64_t)p.mv_max * p.ma / 1000);
+}
+
+// The request data object of the active contract (fixed/variable form).
+struct Rdo {
+  uint8_t object_position = 0;  // 1-based index into the source caps; 0 = no contract
+  bool capability_mismatch = false;
+  uint32_t op_ma = 0, max_ma = 0;
+};
+
+inline Rdo decode_rdo(uint32_t raw) {
+  Rdo r;
+  r.object_position = (raw >> 28) & 7;
+  r.capability_mismatch = (raw >> 26) & 1;
+  r.op_ma = ((raw >> 10) & 0x3FF) * 10;
+  r.max_ma = (raw & 0x3FF) * 10;
+  return r;
+}
+
+// What the board may draw from its input.
+struct Contract {
+  bool pd = false;     // a PD contract is in place (else: Type-C/USB default power)
+  uint32_t mv = 5000;  // VBUS
+  uint32_t ma = 900;   // current the sink may draw (kNoPdMa without a contract)
+  bool mismatch = false;
+  uint32_t mw() const { return (uint32_t)((uint64_t)mv * ma / 1000); }
+};
+
+// The contract from the 0x34/0x35 register payloads (count byte already stripped). No PD
+// contract (registers cleared: a plain 5 V source) = 5 V at kNoPdMa: Type-C current
+// advertisement is not readable on this part; 900 mA is USB 3's default and what a powered
+// hub port gives (the bench's), and the limiter backs off on the rail current anyway.
+constexpr uint32_t kNoPdMa = 900;
+inline Contract contract_from(const uint8_t *pdo6, const uint8_t *rdo4) {
+  Contract c;
+  const Pdo p = decode_pdo(pdo6 ? le32(pdo6) : 0);
+  const Rdo r = decode_rdo(rdo4 ? le32(rdo4) : 0);
+  // The active PDO alone says a contract is in place (0x34 is cleared on detach / hard reset).
+  // The RDO is only trusted for its current limits when it names an object: this part's 0x35
+  // reports 12 bytes against the TRM's 4, so its layout is not certain.
+  if (p.kind == Pdo::kNone || p.mv_max == 0) {
+    c.ma = kNoPdMa;
+    return c;
+  }
+  c.pd = true;
+  c.mv = p.kind == Pdo::kPps ? p.mv_max : p.mv_max;
+  // The sink may draw up to what it asked for (its max) and the source offered.
+  c.ma = p.ma ? p.ma : (p.mw && c.mv ? p.mw * 1000 / c.mv : 0);
+  if (r.object_position) {
+    if (r.max_ma && r.max_ma < c.ma) c.ma = r.max_ma;
+    c.mismatch = r.capability_mismatch;
+  }
+  return c;
+}
+
+// ---------------------------------------------------------------- INA226
+// TI INA226 datasheet: shunt LSB 2.5 uV, bus LSB 1.25 mV, ID 0xFE = 0x5449 / 0xFF = 0x2260.
+constexpr uint8_t kInaRegConfig = 0x00, kInaRegShunt = 0x01, kInaRegBus = 0x02,
+                  kInaRegCal = 0x05, kInaRegMask = 0x06, kInaRegLimit = 0x07,
+                  kInaRegMfr = 0xFE, kInaRegDie = 0xFF;
+constexpr uint16_t kInaMfrId = 0x5449, kInaDieId = 0x2260;
+// Continuous shunt + bus, 1.1 ms each, 4 averages (AVG code 1; code 4 would be 128): a fresh
+// value every 8.8 ms, fast enough for the 20 Hz limiter and the rail-switch trace.
+constexpr uint16_t kInaConfig = 0x4000 | (1u << 9) | (4u << 6) | (4u << 3) | 7u;
+constexpr uint16_t kInaMaskSol = 1u << 15;  // alert on shunt over-voltage (APOL 0: active low)
+
+struct InaShunt {
+  uint8_t addr;
+  uint32_t shunt_uohm;  // 10 mOhm ports/rail, 50 mOhm Qwiic
+};
+constexpr InaShunt kInas[4] = {
+    {kAddrInaPort0, 10000}, {kAddrInaPort1, 10000}, {kAddrInaRail, 10000}, {kAddrInaQwiic, 50000}};
+
+// CAL for a 100 uA (10 mOhm) / 50 uA (50 mOhm) current LSB: 0.00512 / (LSB * R).
+inline uint16_t ina_cal(uint32_t shunt_uohm) { return shunt_uohm >= 50000 ? 2048 : 5120; }
+
+inline int32_t ina_current_ma(int16_t shunt_raw, uint32_t shunt_uohm) {
+  // I = V / R = raw * 2.5 uV / R; in mA: raw * 2500 / R_uohm.
+  return (int32_t)((int64_t)shunt_raw * 2500 / (int64_t)shunt_uohm);
+}
+inline uint32_t ina_bus_mv(uint16_t bus_raw) { return (uint32_t)bus_raw * 5 / 4; }
+// The alert limit register for a shunt over-voltage at `ma` (2.5 uV units).
+inline uint16_t ina_sol_limit(uint32_t ma, uint32_t shunt_uohm) {
+  const uint64_t nv = (uint64_t)ma * shunt_uohm;  // mA x uOhm = nV
+  const uint64_t raw = nv / 2500;                 // 2.5 uV LSB
+  return raw > 0x7FFF ? 0x7FFF : (uint16_t)raw;
+}
+
+// ---------------------------------------------------------------- TMP117
+constexpr uint8_t kTmpRegTemp = 0x00, kTmpRegId = 0x0F;
+inline bool tmp117_id_ok(uint16_t id) { return (id & 0x0FFF) == 0x117; }
+inline int32_t tmp117_mdeg(int16_t raw) { return (int32_t)raw * 78125 / 10000; }  // 7.8125 m°C
+
+// ---------------------------------------------------------------- AW9523B
+constexpr uint8_t kExpRegIn0 = 0x00, kExpRegIn1 = 0x01, kExpRegOut0 = 0x02, kExpRegOut1 = 0x03,
+                  kExpRegCfg0 = 0x04, kExpRegCfg1 = 0x05, kExpRegIntEn0 = 0x06,
+                  kExpRegIntEn1 = 0x07, kExpRegId = 0x10, kExpRegGcr = 0x11;
+constexpr uint8_t kExpId = 0x23;
+// Port 0: bits 4/5 = port 0/1 fault (low = fault OR off OR ramping), 6 = Qwiic FAULT_N,
+// 7 = Qwiic ALERT_N. Port 1: bits 0/1 = port 0/1 EN (high = on); 4-7 NC, reset level 1.
+constexpr uint8_t kExpFault0 = 1u << 4, kExpFault1 = 1u << 5, kExpQwiicFault = 1u << 6,
+                  kExpQwiicAlert = 1u << 7;
+// Init (notes 3a): P0_4..7 inputs (P0 stays open drain: never set GCR bit 4), P1 outputs with
+// both ENs low, interrupts only on the four inputs (06H/07H bits: 1 = masked).
+struct RegWrite {
+  uint8_t reg, val;
+};
+constexpr RegWrite kExpInit[] = {
+    {kExpRegOut1, 0xF0}, {kExpRegCfg1, 0x00}, {kExpRegCfg0, 0xF0},
+    {kExpRegIntEn0, 0x0F}, {kExpRegIntEn1, 0xFF},
+};
+inline uint8_t exp_out1(bool en0, bool en1) { return 0xF0 | (en0 ? 1 : 0) | (en1 ? 2 : 0); }
+
+// ---------------------------------------------------------------- port enable / fault policy
+// One eFuse port. The fault line is low while the port is off or still ramping (PG below
+// 4.04 V), so it only means a fault once the port has been on for the ramp time. A trip
+// latches the eFuse: drive EN low, back off (doubling), retry; after kMaxTries trips in a row
+// the port locks out until the user turns it off and on again.
+struct PortPolicy {
+  uint32_t ramp_ms = 100;        // dV/dt 0.2 V/ms: 12 V in ~60 ms
+  uint32_t backoff_ms = 1000;    // first retry
+  uint32_t max_backoff_ms = 30000;
+  uint8_t max_tries = 5;
+  uint32_t healthy_ms = 10000;   // on this long without a fault: the try count resets
+};
+
+class Port {
+ public:
+  enum State : uint8_t { kOff, kRamping, kOn, kBackoff, kLockout };
+  static const char *name(State s) {
+    switch (s) {
+      case kOff: return "off";
+      case kRamping: return "ramping";
+      case kOn: return "on";
+      case kBackoff: return "backoff";
+      default: return "lockout";
+    }
+  }
+  // want: the user/effect wants the port on AND the rail allows it. fault_low: the fault line
+  // reads low. Returns EN.
+  bool step(uint32_t now, bool want, bool fault_low, const PortPolicy &p = PortPolicy()) {
+    if (!want) {
+      st_ = kOff;
+      tries_ = 0;
+      return false;
+    }
+    switch (st_) {
+      case kOff:
+        start_ramp(now, p);
+        break;
+      case kRamping:
+        if ((int32_t)(now - t_) >= 0) {
+          if (fault_low) {
+            trip(now, p);
+          } else {
+            st_ = kOn;
+            t_ = now;
+          }
+        }
+        break;
+      case kOn:
+        if (fault_low) {
+          trip(now, p);
+        } else if (tries_ && (int32_t)(now - t_) >= (int32_t)p.healthy_ms) {
+          tries_ = 0;
+        }
+        break;
+      case kBackoff:
+        if ((int32_t)(now - t_) >= 0) start_ramp(now, p);
+        break;
+      case kLockout:
+        break;
+    }
+    return st_ == kRamping || st_ == kOn;
+  }
+  State state() const { return st_; }
+  uint8_t tries() const { return tries_; }
+  uint32_t trips() const { return trips_; }
+
+ private:
+  void start_ramp(uint32_t now, const PortPolicy &p) {
+    st_ = kRamping;
+    t_ = now + p.ramp_ms;
+  }
+  void trip(uint32_t now, const PortPolicy &p) {
+    trips_++;
+    if (++tries_ > p.max_tries) {
+      st_ = kLockout;
+      return;
+    }
+    uint32_t b = p.backoff_ms << (tries_ - 1);
+    if (b > p.max_backoff_ms || b < p.backoff_ms) b = p.max_backoff_ms;
+    st_ = kBackoff;
+    t_ = now + b;
+  }
+  State st_ = kOff;
+  uint8_t tries_ = 0;
+  uint32_t trips_ = 0;
+  uint32_t t_ = 0;
+};
+
+// ---------------------------------------------------------------- LED rail 5 / 12 V
+// "Change the setpoint only with both LED eFuses OFF and the strips unloaded" (design rule):
+// a change request holds the ports off, waits for them to drain, switches GPIO15, waits for the
+// converter to settle and checks the rail INA before the ports may come back. Any rail reading
+// outside its band while settled is a fault: GPIO15 low (5 V never harms a 12 V strip; 12 V
+// destroys a 5 V one), ports off, no automatic retry.
+constexpr uint32_t kRail5Mv = 5000, kRail12Mv = 11900;
+inline uint32_t rail_nominal_mv(bool v12) { return v12 ? kRail12Mv : kRail5Mv; }
+
+class Rail {
+ public:
+  enum State : uint8_t { kBoot, kDraining, kSettling, kReady, kFault };
+  static const char *name(State s) {
+    switch (s) {
+      case kBoot: return "boot";
+      case kDraining: return "draining";
+      case kSettling: return "settling";
+      case kReady: return "ready";
+      default: return "fault";
+    }
+  }
+  struct Out {
+    bool sel_12v;      // GPIO15
+    bool ports_allowed;
+  };
+  static constexpr uint32_t kDrainMs = 50;
+  static constexpr uint32_t kSettleMs = 250;
+  static constexpr uint32_t kBadMs = 300;  // out of band this long while ready = fault
+
+  void request(bool v12) {
+    if (v12 == want_12v_ && st_ != kFault) return;
+    want_12v_ = v12;
+    st_ = kDraining;
+    have_t_ = false;
+  }
+  // Clear a fault (user action): re-run the switch sequence to the wanted setpoint.
+  void clear_fault() {
+    if (st_ == kFault) {
+      st_ = kDraining;
+      have_t_ = false;
+    }
+  }
+  // ports_off: both ENs are low. rail_mv: the rail INA's bus voltage, 0 = no reading.
+  Out step(uint32_t now, bool ports_off, uint32_t rail_mv) {
+    switch (st_) {
+      case kBoot:
+        st_ = kDraining;
+        have_t_ = false;
+        [[fallthrough]];
+      case kDraining:
+        if (!ports_off) {
+          have_t_ = false;
+          break;
+        }
+        if (!have_t_) {
+          t_ = now;
+          have_t_ = true;
+        }
+        if ((int32_t)(now - t_) >= (int32_t)kDrainMs) {
+          sel_12v_ = want_12v_;
+          st_ = kSettling;
+          t_ = now;
+        }
+        break;
+      case kSettling:
+        if ((int32_t)(now - t_) >= (int32_t)kSettleMs) {
+          if (in_band(rail_mv)) {
+            st_ = kReady;
+            have_bad_ = false;
+          } else {
+            fault(kFaultNoSettle);
+          }
+        }
+        break;
+      case kReady:
+        if (in_band(rail_mv)) {
+          have_bad_ = false;
+        } else if (rail_mv > rail_nominal_mv(sel_12v_) + rail_nominal_mv(sel_12v_) / 5) {
+          fault(kFaultOver);  // over-voltage: at once
+        } else {
+          if (!have_bad_) {
+            bad_t_ = now;
+            have_bad_ = true;
+          }
+          if ((int32_t)(now - bad_t_) >= (int32_t)kBadMs) fault(kFaultUnder);
+        }
+        break;
+      case kFault:
+        break;
+    }
+    return {sel_12v_, st_ == kReady};
+  }
+  enum Fault : uint8_t { kFaultNone, kFaultNoSettle, kFaultUnder, kFaultOver };
+  State state() const { return st_; }
+  Fault last_fault() const { return fault_; }
+  bool want_12v() const { return want_12v_; }
+  bool sel_12v() const { return sel_12v_; }
+  // ±8 % at the setpoint (the design's ±5 % plus INA and load-side shunt drop).
+  bool in_band(uint32_t mv) const {
+    const uint32_t n = rail_nominal_mv(sel_12v_);
+    return mv >= n - n * 8 / 100 && mv <= n + n * 8 / 100;
+  }
+
+ private:
+  void fault(Fault f) {
+    fault_ = f;
+    st_ = kFault;
+    sel_12v_ = false;
+  }
+  State st_ = kBoot;
+  Fault fault_ = kFaultNone;
+  bool want_12v_ = false, sel_12v_ = false;
+  bool have_t_ = false, have_bad_ = false;
+  uint32_t t_ = 0, bad_t_ = 0;
+};
+
+// ---------------------------------------------------------------- power budget
+// Notes 2: cap each port below the eFuse's minimum trip (1.80 A) and the total by the input:
+// P_strips <= 0.96 x P_contract - P_logic. P_logic: the design's worst case is 5.4 W (every
+// rail at its limit); the board itself draws about 1 W, so the default reserve is 1.5 W.
+struct Budget {
+  uint32_t port_ma[2];
+  uint32_t total_ma;  // at the rail voltage, both ports together
+  uint32_t strip_mw;
+};
+constexpr uint32_t kPortMaxMa = 1600;
+constexpr uint32_t kLogicReserveMw = 1500;  // measured idle ~1 W (Wi-Fi on) + margin
+// The LED rail is always the TPS552882's output (5 V or 12 V setpoint): strip power reaches
+// the input through it, at ~90 % across the bench's load range (datasheet curves, 5-20 V in).
+constexpr uint32_t kConverterEffPct = 90;
+inline Budget budget(const Contract &c, uint32_t rail_mv, uint32_t logic_mw = kLogicReserveMw) {
+  Budget b{};
+  const uint32_t avail = c.mw() * 96 / 100;
+  b.strip_mw = avail > logic_mw ? (avail - logic_mw) * kConverterEffPct / 100 : 0;
+  b.total_ma = rail_mv ? (uint32_t)((uint64_t)b.strip_mw * 1000 / rail_mv) : 0;
+  for (auto &p : b.port_ma) p = b.total_ma < kPortMaxMa ? b.total_ma : kPortMaxMa;
+  return b;
+}
+
+}  // namespace lm_mini
