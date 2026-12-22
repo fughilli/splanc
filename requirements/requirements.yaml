@@ -756,6 +756,26 @@ requirements:
     method: analysis
     modules: [pi/hitl]
 
+  - id: PR-49
+    title: Each mesh member's health is readable from the app
+    description: >-
+      For every member of a mesh, the app shall show, through the fixture it is
+      connected to and without serial access, the member's time-sync state
+      (its offset from its peers and an error that is not floored, a sync state
+      that demotes when the quorum is lost, steps), its effect state (what it
+      runs, what loaded it and when), its render health (measured frame
+      interval and rate, late frames, loop stalls, effect reloads) and its
+      lifecycle (reset reason, uptime per chip, the newest incident). Reading
+      it never delays or displaces a control (the device-log path's priority).
+      Verified on HITL: an injected loop stall, mesh-time step, local effect
+      load and reboot each show in the gateway-relayed telemetry within 5 s,
+      with no control dropped (#1424).
+    satisfies: [UN-7, UN-5, UN-9]
+    method: hitl
+    modules: [firmware, web]
+    verified_by:
+      - '//firmware/player_app:telemetry_test'
+
 # --------------------------------------------------------------------------- #
 # Risks (FUG-88 RISK-1..12)                                                   #
 # --------------------------------------------------------------------------- #

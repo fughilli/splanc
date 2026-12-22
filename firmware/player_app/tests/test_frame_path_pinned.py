@@ -44,6 +44,7 @@ COLD = [
     r"imu_export",  # sensor effects only
     r"FpsController(5reset|8set_leds|11set_wire_us)",  # on a config change
     r"lm_fps_(set_reserve|reserved)",
+    r"^lm_fps_telemetry$",  # once a second, where the [ft] window closes (#1424)
     r"lm_pattern_color",
     r"lm_counting_(color|channel|color_order)$",
     r"ws2812_reconfigure",

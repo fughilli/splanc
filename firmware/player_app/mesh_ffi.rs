@@ -52,7 +52,7 @@ use core::fmt::Write;
 use splanc_mesh::crypto::{DeviceKey, Entropy, PublicKey};
 use splanc_mesh::membership::{Credentials, MeshState, Mode, Phase, ProvisionSource, STATE_LEN};
 use splanc_mesh::ports::{ControlHeader, Port};
-use splanc_mesh::meshtime::{ShowEpoch, SyncState};
+use splanc_mesh::meshtime::{ShowEpoch, SyncReport, SyncState};
 use splanc_mesh::stack::{EpochSource, Event, MeshStack, StackConfig};
 use splanc_mesh::timesync::Adjust;
 use splanc_mesh::ip_leg::{IpAddr, IpLeg, IpLink, WithIp};
@@ -313,6 +313,8 @@ pub struct Mesh {
     tb_align: bool,
     tstat_next_us: i64,
     last_state: SyncState,
+    /// The sync state as last reported (`[mt] sync degraded` / back to synced).
+    last_report: SyncReport,
     // ---- the wall clock (RTC PR-8) ----
     /// The player's clock was handed the mesh's record (cleared when it no longer is), the
     /// record generation last logged / zone adopted, and records sent as last logged.
@@ -468,6 +470,7 @@ pub unsafe extern "C" fn ns_mesh_create(block: *mut u8, len: u32, mac: *const u8
     put(f!((*p).tb_align), || false);
     put(f!((*p).tstat_next_us), || 0);
     put(f!((*p).last_state), || SyncState::Unsynced);
+    put(f!((*p).last_report), || SyncReport::Unsynced);
     put(f!((*p).wall_linked), || false);
     put(f!((*p).wall_seen), || (0, 0));
     put(f!((*p).wall_sent_seen), || 0);
@@ -983,6 +986,14 @@ unsafe fn wall_clock(m: &mut Mesh, now_us: i64) {
 fn time_log(m: &mut Mesh, now_us: i64, adj_before: (u32, u32)) {
     let t = &m.stack.time;
     let (state, steps, epochs) = (t.state, t.stats.steps, t.stats.epochs);
+    let rep = m.stack.time.report(now_us);
+    if rep != m.last_report && state == m.last_state && (rep == SyncReport::Degraded || m.last_report == SyncReport::Degraded) {
+        // Synced <-> degraded (the beacon state is unchanged): its own line for the device log.
+        let q = m.stack.time.quality;
+        m.log(format_args!("[mt] sync {} qerr={} src={}/{}", rep.name(), q.err_us, q.agree, q.sources));
+    }
+    m.last_report = rep;
+    let t = &m.stack.time;
     if state != m.last_state {
         let off = t.clock.offset_us;
         let (j, f) = (t.stats.joined, t.stats.founded);
@@ -1013,9 +1024,14 @@ fn time_log(m: &mut Mesh, now_us: i64, adj_before: (u32, u32)) {
         let (slewed, steps) = (t.stats.slewed_us, t.stats.steps);
         let peers = t.peers.iter().flatten().filter(|p| now_us - p.heard_us < 3_000_000).count();
         let (tw, tbz) = (m.tb_writes, m.tb_busy);
+        // Against the peers only (#1424): the sync state as reported (with `degraded`), the
+        // peers' time minus ours, the unfloored error, the peer spread and sources.
+        let q = t.quality;
+        let rep = t.report(now_us).name();
         m.log(format_args!(
-            "[mt] st {name} now={now_us} mesh={mesh} off={off} err={err} agree={agree} conf={conf} slewed={slewed} steps={steps} peers={peers} hw={} floor={} lag={}..{} tsf_off={} drift_ppb={} jumps={} tb_writes={tw} tb_busy={tbz}",
+            "[mt] st {name} now={now_us} mesh={mesh} off={off} err={err} agree={agree} conf={conf} slewed={slewed} steps={steps} peers={peers} hw={} floor={} lag={}..{} tsf_off={} drift_ppb={} jumps={} tb_writes={tw} tb_busy={tbz} rep={rep} qoff={} qerr={} spread={} src={}/{}",
             c.mapped_hw, c.mapped_floor, c.lag_min_us, c.lag_max_us, c.offset_us, c.drift_ppb, c.jumps,
+            q.offset_us, q.err_us, q.spread_us, q.agree, q.sources,
         ));
     }
 }
