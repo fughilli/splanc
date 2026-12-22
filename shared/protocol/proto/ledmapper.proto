@@ -855,6 +855,68 @@ message BoardPowerState {
   uint32 i2c_errors = 21;
 }
 
+// -- Microphone (docs/design/audio.md) ----------------------------------------
+// The on-board microphone's features (splanc.mini's T5848): the values effects get as
+// the audio_* uniforms, plus a short history for a VU meter / spectrogram. Boards
+// without a mic answer supported = false.
+
+// Read the microphone state. Reply: audio_state.
+message GetAudio {
+  // Return the frames after this one (AudioState.seq of the last reply); 0 = the
+  // newest frames the device holds (at most 64).
+  uint32 since_seq = 1;
+}
+
+message AudioState {
+  // The board has a microphone (false: every other field is unset).
+  bool supported = 1;
+  // Samples are arriving (false: the I2S channel failed or no hop for 0.5 s).
+  bool running = 2;
+  // The part, e.g. "T5848".
+  string mic = 3;
+  // The analysis rate and the I2S capture rate, Hz.
+  uint32 sample_rate_hz = 4;
+  uint32 capture_rate_hz = 5;
+  // One frame per hop, this many µs apart.
+  uint32 hop_us = 6;
+  // Sequence number of the newest frame (hops since start; frames[i] is seq
+  // seq - frame_count + 1 + i).
+  uint32 seq = 7;
+  uint32 frame_count = 8;
+  // frame_count frames, oldest first, frame_bytes each: level, peak, bands[0..8],
+  // onset (each 0..255 = 0..1), flags (bit 0: clipped). Bands are the AGC'd 0..1 values.
+  bytes frames = 9;
+  uint32 frame_bytes = 10;
+  // The newest hop's uniforms: audio_level, audio_peak, audio_bands, audio_onset.
+  float level = 11;
+  float peak = 12;
+  repeated float bands = 13;
+  float onset = 14;
+  // The raw measurements: RMS and peak dBFS, the level AGC's floor and ceiling dBFS,
+  // each band's dBFS, the spectral flux and its low (< 200 Hz) part, dB per bin.
+  float level_dbfs = 15;
+  float peak_dbfs = 16;
+  float floor_dbfs = 17;
+  float ceiling_dbfs = 18;
+  repeated float band_dbfs = 19;
+  float flux = 20;
+  float low_flux = 21;
+  // The bands' edges, Hz (9 values for 8 bands).
+  repeated float band_edges_hz = 22;
+  // Counters since boot: clipped samples, I2S DMA overflows, hops the loop task
+  // dropped (it fell behind), hops computed.
+  uint32 clipped = 23;
+  uint32 overflows = 24;
+  uint32 dropped_hops = 25;
+  uint32 hops = 26;
+  // Mean CPU cycles per hop of the feature extraction (the capture task's work).
+  uint32 hop_cycles = 27;
+  // Hops are stamped on mesh time (false: local time; no synced mesh).
+  bool mesh_time = 28;
+  // How old the newest hop was when the loop task took it, µs (capture to ingestion).
+  uint32 ingest_age_us = 29;
+}
+
 // -- Kiosk mode (docs/design/kiosk-mode.md) -----------------------------------
 // A public, locked-down mode for unattended installs. While the kiosk is
 // enabled and this connection is not owner-unlocked, visitors may only play:
@@ -1595,6 +1657,8 @@ message ClientMessage {
     // The board's electrical power (splanc.mini). Reply: board_power_state.
     SetBoardPower set_board_power = 162;
     GetBoardPower get_board_power = 163;
+    // The microphone's features (docs/design/audio.md). Reply: audio_state.
+    GetAudio get_audio = 164;
   }
 }
 
@@ -3958,6 +4022,8 @@ message ServerMessage {
     DeviceLog device_log = 77;
     // Reply to set_board_power / get_board_power.
     BoardPowerState board_power_state = 78;
+    // Reply to get_audio.
+    AudioState audio_state = 79;
   }
 }
 

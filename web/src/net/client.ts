@@ -42,6 +42,7 @@ import type {
 } from "@ledmapper/protocol";
 import {
   type ChunkAckMessage,
+  type AudioStateMessage,
   type BoardPowerStateMessage,
   type DeviceLogMessage,
   type GetDeviceLogMessage,
@@ -1933,6 +1934,18 @@ export class LedMapperClient {
       { type: "set_board_power", ...req } as unknown as ClientMessage,
       "board_power_state",
     )) as unknown as BoardPowerStateMessage;
+  }
+
+  // -- Microphone (docs/design/audio.md) -------------------------------------------
+
+  /** The microphone's features and the frames after `sinceSeq` (0: the newest held).
+   * Boards without a mic answer supported = false; firmware without the arm answers an
+   * error. */
+  async getAudio(sinceSeq = 0): Promise<AudioStateMessage> {
+    return (await this.request(
+      { type: "get_audio", sinceSeq } as unknown as ClientMessage,
+      "audio_state",
+    )) as unknown as AudioStateMessage;
   }
 
   // -- Kiosk mode (docs/design/kiosk-mode.md; the "kiosk" feature) --------------
