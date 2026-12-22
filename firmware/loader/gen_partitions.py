@@ -27,6 +27,7 @@ SUBTYPES = {
     ("data", "nvs"): 0x02,
     ("data", "coredump"): 0x03,
     ("data", "spiffs"): 0x82,
+    ("data", "0x40"): 0x40,  # ours (0x40-0x7F are free): `ldrcopy`, a new loader's copy
 }
 FLASH_SIZE = 4 * 1024 * 1024
 TABLE_LEN = 0xC00
