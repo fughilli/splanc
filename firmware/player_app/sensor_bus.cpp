@@ -1,5 +1,6 @@
 // Sensor core, C++ side: see sensor_bus.h and docs/design/sensor-core.md.
 #include "sensor_bus.h"
+#include "mini_board.h"
 
 #include <Arduino.h>
 #include <driver/gpio.h>
@@ -798,6 +799,8 @@ void sensor_loop() {
   // A feed_imu driver's queued samples into the fusion: here, in render's idle time,
   // not on the driver task (which preempts render at each poll).
   lm_drv_ingest();
+  // A board driver's own IMU (splanc.mini's ICM-42670), the same way.
+  mini_board::imu_feed();
   // The driver task's latest exports into the uniform pool (render does the same at
   // each frame start; this covers a lamp that isn't rendering).
   lm_drv_publish();

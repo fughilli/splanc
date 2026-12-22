@@ -51,6 +51,9 @@ void set_rail_12v(bool v12);
 void set_port(int port, bool on);
 void clear_faults();
 void set_qwiic(bool on);
+// The on-board IMU (ICM-42670-P) into the sensor core's fusion: drains the samples the IMU
+// task queued (loop task, player mutex held; sensor_bus.cpp's sensor_loop). No-op elsewhere.
+void imu_feed();
 // "[mini] ..." status line for the periodic report.
 void log_status();
 // Console: "MINI ..." lines (true = handled).
