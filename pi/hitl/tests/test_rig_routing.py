@@ -296,3 +296,62 @@ def test_rebalance_can_be_disabled(monkeypatch, clock):
     with pytest.raises(hitl_client.ReserveError):
         r._await_active(timeout=100)
     assert "http://hitl-rig-1:8087/reserve" not in d.posts
+
+
+# --- unit health (hitl-reserve health checks) ------------------------------------
+
+
+def _phone(name, state="ok", active=False):
+    u = _unit(name, active=active, type_="android-phone")
+    if state != "ok":
+        u["health"] = {
+            "state": state,
+            "component": "moto-" + name[-2:],
+            "reason": "adb -s X get-state: no devices/emulators found",
+            "since": "2026-12-22T06:44:10Z",
+        }
+    else:
+        u["health"] = {"state": "ok"}
+    return u
+
+
+def test_a_suspended_unit_is_routed_around(monkeypatch):
+    # The motivating incident (#1438): mac-2's android-2m fell off adb and the pool
+    # kept granting it. With android-2m suspended, every pick goes to the rig whose
+    # phone works, even though the bad rig's unit is idle.
+    _fake_pool(
+        monkeypatch,
+        {
+            "mac-2": {"units": [_phone("android-2m", "suspended")], "queue_length": 0},
+            "amd-rig": {"units": [_phone("android-xx")], "queue_length": 0},
+        },
+    )
+    picks = collections.Counter(Reservation(sku="android-phone")._pick_server() for _ in range(40))
+    assert picks == {"http://amd-rig:8087": 40}
+
+
+def test_a_suspect_unit_is_not_free():
+    st = {"units": [_phone("android-qr", "suspect")], "queue_length": 0}
+    s = host_slot("mac-2", st, None, lambda u: u["type"] == "android-phone")
+    assert (s.admit, s.capacity) == (0, 1)
+
+
+def test_only_suspended_units_is_rig_down_naming_them(monkeypatch):
+    # Every matching unit suspended: fail at once (no skip, no wait), with a message
+    # the verdict grades RIG_DOWN that names the unit, its rig, why and since when.
+    _fake_pool(
+        monkeypatch,
+        {"mac-2": {"units": [_phone("android-2m", "suspended")], "queue_length": 0}},
+    )
+    with pytest.raises(hitl_client.ReserveError) as e:
+        Reservation(sku="android-phone")._pick_server(retries=0)
+    msg = str(e.value)
+    assert msg.startswith("no reachable host with a matching unit")
+    for want in (
+        "suspended",
+        "android-2m on mac-2",
+        "moto-2m",
+        "no devices",
+        "2026-12-22T06:44:10Z",
+    ):
+        assert want in msg, want

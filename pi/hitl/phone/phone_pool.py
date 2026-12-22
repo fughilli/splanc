@@ -251,6 +251,9 @@ def sibling_unit(lane: Lane, status: dict, skip: set[str]) -> str:
         name = u.get("name") or ""
         if not name or name in skip or u.get("type") != lane.unit_type:
             continue
+        # The rig's own health checks suspended it (phone off adb/USB): never pin it.
+        if ((u.get("health") or {}).get("state") or "ok") == "suspended":
+            continue
         if set(lane.caps).issubset(set(u.get("capabilities") or [])):
             return name
     return ""
