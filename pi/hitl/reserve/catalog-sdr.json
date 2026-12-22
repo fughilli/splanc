@@ -21,22 +21,18 @@
 
   "components": [
     {
-      "comment": "Primary ESP32-C6 DUT (DUT 0), addressed by its built-in USB-JTAG by-id symlink (stable across re-enumeration) and pinned to /dev/ttyACM0. HITL_TTY + HITL_ADAPTER_SERIAL name DUT 0 for the in-container toolbox; the default (no --dut) resolves here, so single-DUT usage is unchanged.",
+      "comment": "Primary ESP32-C6 DUT (DUT 0), keyed by its USB PORT (host port 3-1.4 on the bench hub, by-path; stable across re-enumeration and a board swap; /status reports the attached board's serial, 58:E6:C5:11:FC:B0 as of 2026-12-21) and pinned to /dev/ttyACM0. HITL_TTY + HITL_ADAPTER_SERIAL name DUT 0 for the in-container toolbox; the default (no --dut) resolves here, so single-DUT usage is unchanged.",
       "name": "c6-0",
       "type": "esp32c6-rf-coupled",
-      "devices": [
-        "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_58:E6:C5:11:FC:B0-if00:/dev/ttyACM0"
-      ],
-      "env": { "HITL_ADAPTER_SERIAL": "58:E6:C5:11:FC:B0", "HITL_TTY": "/dev/ttyACM0" }
+      "devices": ["/dev/serial/by-path/pci-0000:75:00.4-usb-0:1.4:1.0:/dev/ttyACM0"],
+      "env": { "HITL_ADAPTER_SERIAL": "{usb_serial}", "HITL_TTY": "/dev/ttyACM0" }
     },
     {
-      "comment": "Second ESP32-C6 DUT (DUT 1), pinned to /dev/ttyACM1. The bench is exactly two C6s on one RF tee (C6 <- tee -> C6, the tee's third port through an attenuator to the HackRF), so this catalog lists exactly these two boards, and no other catalog on amd-rig may name them (catalog-phone.json's c6-a is the spare 8C:FD:49:11:32:18). Uses the suffixed env keys HITL_TTY_1 / HITL_ADAPTER_SERIAL_1 (distinct from DUT 0, so the daemon injects both without collision). Address it from the toolbox with `--dut 1` (hitl-monitor/flash/jtag/gdb) or `hitl-devices` to list the mapping.",
+      "comment": "Second ESP32-C6 DUT (DUT 1), keyed by its USB PORT (host port 3-1.2 on the bench hub; 58:E6:C5:11:FC:D8 as of 2026-12-21) and pinned to /dev/ttyACM1. The bench is exactly two C6s on one RF tee (C6 <- tee -> C6, the tee's third port through an attenuator to the HackRF), so this catalog lists exactly these two ports, and no other catalog on amd-rig may name them (catalog-phone.json's c6-a is port 8-1, c6-b port 1-3). Uses the suffixed env keys HITL_TTY_1 / HITL_ADAPTER_SERIAL_1 (distinct from DUT 0, so the daemon injects both without collision). Address it from the toolbox with `--dut 1` (hitl-monitor/flash/jtag/gdb) or `hitl-devices` to list the mapping.",
       "name": "c6-1",
       "type": "esp32c6-rf-coupled",
-      "devices": [
-        "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_58:E6:C5:11:FC:D8-if00:/dev/ttyACM1"
-      ],
-      "env": { "HITL_ADAPTER_SERIAL_1": "58:E6:C5:11:FC:D8", "HITL_TTY_1": "/dev/ttyACM1" }
+      "devices": ["/dev/serial/by-path/pci-0000:75:00.4-usb-0:1.2:1.0:/dev/ttyACM1"],
+      "env": { "HITL_ADAPTER_SERIAL_1": "{usb_serial}", "HITL_TTY_1": "/dev/ttyACM1" }
     },
     {
       "comment": "The HackRF One. A raw-USB SDR with no serial tty, so it isn't isolated by the tty→USB-port path; the reservation container runs privileged (single-unit bench) and sees the whole /dev/bus/usb, which includes the HackRF at 1d50:6089. hackrf_info + GNU Radio/gr-osmosdr in the env drive it.",
