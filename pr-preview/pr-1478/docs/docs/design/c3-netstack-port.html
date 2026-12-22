@@ -1,0 +1,1329 @@
+<!doctype html>
+<html class="no-js" lang="en" data-content_root="../../">
+  <head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html">
+        <link rel="prefetch" href="../../static/splanc-icon.svg" as="image">
+
+    <link rel="shortcut icon" href="../../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
+        <title>Porting the heapless MAC to the ESP32-C3 - splanc developer docs</title>
+      <link rel="stylesheet" type="text/css" href="../../static/pygments.css?v=d111a655" />
+    <link rel="stylesheet" type="text/css" href="../../static/styles/furo.css?v=7bdb33bb" />
+    <link rel="stylesheet" type="text/css" href="../../static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../../static/sphinx-design.min.css?v=95c83b7e" />
+    <link rel="stylesheet" type="text/css" href="../../static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../../static/custom.css?v=36188834" />
+    
+    
+
+
+<style>
+  body {
+    --color-code-background: #f2f2f2;
+  --color-code-foreground: #1e1e1e;
+  --color-brand-primary: #084de7;
+  --color-brand-content: #084de7;
+  
+  }
+  @media not print {
+    body[data-theme="dark"] {
+      --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  --color-brand-primary: #5b9bff;
+  --color-brand-content: #5b9bff;
+  
+    }
+    @media (prefers-color-scheme: dark) {
+      body:not([data-theme="light"]) {
+        --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  --color-brand-primary: #5b9bff;
+  --color-brand-content: #5b9bff;
+  
+      }
+    }
+  }
+</style></head>
+  <body>
+    
+    <script>
+      document.body.dataset.theme = localStorage.getItem("theme") || "auto";
+    </script>
+    
+
+<svg xmlns="http://www.w3.org/2000/svg" style="display: none;">
+  <symbol id="svg-toc" viewBox="0 0 24 24">
+    <title>Contents</title>
+    <svg stroke="currentColor" fill="currentColor" stroke-width="0" viewBox="0 0 1024 1024">
+      <path d="M408 442h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8zm-8 204c0 4.4 3.6 8 8 8h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56zm504-486H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zm0 632H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zM115.4 518.9L271.7 642c5.8 4.6 14.4.5 14.4-6.9V388.9c0-7.4-8.5-11.5-14.4-6.9L115.4 505.1a8.74 8.74 0 0 0 0 13.8z"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+    <title>Menu</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-menu">
+      <line x1="3" y1="12" x2="21" y2="12"></line>
+      <line x1="3" y1="6" x2="21" y2="6"></line>
+      <line x1="3" y1="18" x2="21" y2="18"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+    <title>Expand</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-chevron-right">
+      <polyline points="9 18 15 12 9 6"></polyline>
+    </svg>
+  </symbol>
+  <symbol id="svg-sun" viewBox="0 0 24 24">
+    <title>Light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="feather-sun">
+      <circle cx="12" cy="12" r="5"></circle>
+      <line x1="12" y1="1" x2="12" y2="3"></line>
+      <line x1="12" y1="21" x2="12" y2="23"></line>
+      <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+      <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+      <line x1="1" y1="12" x2="3" y2="12"></line>
+      <line x1="21" y1="12" x2="23" y2="12"></line>
+      <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+      <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon" viewBox="0 0 24 24">
+    <title>Dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-moon">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454z" />
+    </svg>
+  </symbol>
+  <symbol id="svg-sun-with-moon" viewBox="0 0 24 24">
+    <title>Auto light/dark, in light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path style="opacity: 50%" d="M 5.411 14.504 C 5.471 14.504 5.532 14.504 5.591 14.504 C 3.639 16.319 4.383 19.569 6.931 20.352 C 7.693 20.586 8.512 20.551 9.25 20.252 C 8.023 23.207 4.056 23.725 2.11 21.184 C 0.166 18.642 1.702 14.949 4.874 14.536 C 5.051 14.512 5.231 14.5 5.411 14.5 L 5.411 14.504 Z"/>
+      <line x1="14.5" y1="3.25" x2="14.5" y2="1.25"/>
+      <line x1="14.5" y1="15.85" x2="14.5" y2="17.85"/>
+      <line x1="10.044" y1="5.094" x2="8.63" y2="3.68"/>
+      <line x1="19" y1="14.05" x2="20.414" y2="15.464"/>
+      <line x1="8.2" y1="9.55" x2="6.2" y2="9.55"/>
+      <line x1="20.8" y1="9.55" x2="22.8" y2="9.55"/>
+      <line x1="10.044" y1="14.006" x2="8.63" y2="15.42"/>
+      <line x1="19" y1="5.05" x2="20.414" y2="3.636"/>
+      <circle cx="14.5" cy="9.55" r="3.6"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon-with-sun" viewBox="0 0 24 24">
+    <title>Auto light/dark, in dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path d="M 8.282 7.007 C 8.385 7.007 8.494 7.007 8.595 7.007 C 5.18 10.184 6.481 15.869 10.942 17.24 C 12.275 17.648 13.706 17.589 15 17.066 C 12.851 22.236 5.91 23.143 2.505 18.696 C -0.897 14.249 1.791 7.786 7.342 7.063 C 7.652 7.021 7.965 7 8.282 7 L 8.282 7.007 Z"/>
+      <line style="opacity: 50%" x1="18" y1="3.705" x2="18" y2="2.5"/>
+      <line style="opacity: 50%" x1="18" y1="11.295" x2="18" y2="12.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="4.816" x2="14.464" y2="3.964"/>
+      <line style="opacity: 50%" x1="20.711" y1="10.212" x2="21.563" y2="11.063"/>
+      <line style="opacity: 50%" x1="14.205" y1="7.5" x2="13.001" y2="7.5"/>
+      <line style="opacity: 50%" x1="21.795" y1="7.5" x2="23" y2="7.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="10.184" x2="14.464" y2="11.036"/>
+      <line style="opacity: 50%" x1="20.711" y1="4.789" x2="21.563" y2="3.937"/>
+      <circle style="opacity: 50%" cx="18" cy="7.5" r="2.169"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-pencil" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-pencil-code">
+      <path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4" />
+      <path d="M13.5 6.5l4 4" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+  <symbol id="svg-eye" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-eye-code">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0" />
+      <path
+        d="M11.11 17.958c-3.209 -.307 -5.91 -2.293 -8.11 -5.958c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6c-.21 .352 -.427 .688 -.647 1.008" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+</svg>
+
+<input type="checkbox" class="sidebar-toggle" name="__navigation" id="__navigation" aria-label="Toggle site navigation sidebar">
+<input type="checkbox" class="sidebar-toggle" name="__toc" id="__toc" aria-label="Toggle table of contents sidebar">
+<label class="overlay sidebar-overlay" for="__navigation"></label>
+<label class="overlay toc-overlay" for="__toc"></label>
+
+<a class="skip-to-content muted-link" href="#furo-main-content">Skip to content</a>
+
+
+
+<div class="page">
+  <header class="mobile-header">
+    <div class="header-left">
+      <label class="nav-overlay-icon" for="__navigation">
+        <span class="icon"><svg><use href="#svg-menu"></use></svg></span>
+      </label>
+    </div>
+    <div class="header-center">
+      <a href="../../index.html"><div class="brand">splanc developer docs</div></a>
+    </div>
+    <div class="header-right">
+      <div class="theme-toggle-container theme-toggle-header">
+        <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+          <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+          <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+          <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+          <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+        </button>
+      </div>
+      <label class="toc-overlay-icon toc-header-icon" for="__toc">
+        <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+      </label>
+    </div>
+  </header>
+  <aside class="sidebar-drawer">
+    <div class="sidebar-container">
+      
+      <div class="sidebar-sticky"><a class="sidebar-brand" href="../../index.html">
+  <div class="sidebar-logo-container">
+    <img class="sidebar-logo" src="../../static/splanc-icon.svg" alt="Logo"/>
+  </div>
+  
+  <span class="sidebar-brand-text">splanc developer docs</span>
+  
+</a><form class="sidebar-search-container" method="get" action="../../search.html" role="search">
+  <input class="sidebar-search" placeholder="Search" name="q" aria-label="Search">
+  <input type="hidden" name="check_keywords" value="yes">
+  <input type="hidden" name="area" value="default">
+</form>
+<div id="searchbox"></div><div class="sidebar-scroll"><div class="sidebar-tree">
+  <p class="caption" role="heading"><span class="caption-text">Overview</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../quickstart.html">Quickstart</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../manifesto.html">The manifesto</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../whats-new.html">What's new</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../architecture.html">Architecture</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../../subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/web.html">The PWA (<code class="docutils literal notranslate"><span class="pre">web/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/firmware.html">The firmware (<code class="docutils literal notranslate"><span class="pre">firmware/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/fx-compiler.html">The effects compiler (<code class="docutils literal notranslate"><span class="pre">fx_compiler/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/solver.html">The solver (<code class="docutils literal notranslate"><span class="pre">solver/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/reconstruction.html">Reconstruction (<code class="docutils literal notranslate"><span class="pre">pi/reconstruction/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/protocol.html">The wire protocol (<code class="docutils literal notranslate"><span class="pre">shared/protocol/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/simulator.html">The simulator (<code class="docutils literal notranslate"><span class="pre">shared/simulator/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/agent.html">The agent bridge (<code class="docutils literal notranslate"><span class="pre">agent/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/hitl.html">HITL &amp; tooling (<code class="docutils literal notranslate"><span class="pre">pi/hitl/</span></code>, <code class="docutils literal notranslate"><span class="pre">tools/</span></code>)</a></li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Guides</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../DEVELOPERS.html">Developing splanc</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html">Quickstart</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#ask-an-ai-agent">Ask an AI agent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#hardware">Hardware</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#how-it-works">How it works</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#learn-more">Learn more</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../pi-bridge.html">Raspberry Pi bridge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../host-player.html">Host player: WLED / DDP / Art-Net</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/cloud-agent.html">Use Splanc from a cloud agent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/home-assistant.html">Use Splanc lamps in Home Assistant</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/matter.html">Splanc lamps in Apple Home and other Matter apps</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/relay-tailscale.html">Run your own relay with Tailscale</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../runbook.html">Runbook</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../release-clips.html">Feature-preview clips</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../next_steps.html">APP</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#firmware">FIRMWARE</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#effects-compiler">EFFECTS COMPILER</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#performance-monitoring">PERFORMANCE MONITORING</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Effects</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../EFFECTS.html">The splanc effects engine</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../fx-vm-performance.html">FX-VM performance</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Reference</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../led-mapper-design.html">LED Mapper — Design Doc (Android-first)</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../../design/index.html">Design notes</a><input aria-label="Toggle navigation of Design notes" class="toctree-checkbox" id="toctree-checkbox-2" name="toctree-checkbox-2" role="switch" type="checkbox"/><label for="toctree-checkbox-2"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="effects-runtime.html">The effects runtime</a></li>
+<li class="toctree-l2"><a class="reference internal" href="effects-compiler.html">The effects compiler</a></li>
+<li class="toctree-l2"><a class="reference internal" href="perf-monitoring.html">Performance monitoring</a></li>
+<li class="toctree-l2"><a class="reference internal" href="uniform-keypoints.html">FX decks, crossfade &amp; uniform keypoints</a></li>
+<li class="toctree-l2"><a class="reference internal" href="fx-debugger.html">FX debugger: pause, inspect, replay</a></li>
+<li class="toctree-l2"><a class="reference internal" href="effect-store.html">On-device effect store</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../vio-exploration.html">VIO solver exploration</a></li>
+<li class="toctree-l2"><a class="reference internal" href="strided-capture.html">Strided (diffuse) capture</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../blob-detection-playbook.html">Blob-detection playbook</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../esp32-led-mapping-plan.html">ESP32 LED-mapping plan</a></li>
+<li class="toctree-l2"><a class="reference internal" href="ram-budget.html">RAM budget</a></li>
+<li class="toctree-l2"><a class="reference internal" href="memory-regions.html">Memory regions &amp; the mode model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="heap-census.html">Post-boot heap census</a></li>
+<li class="toctree-l2"><a class="reference internal" href="kani-bazel.html">Kani under Bazel</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mbedtls-dynamic-buffers.html">mbedtls dynamic buffers</a></li>
+<li class="toctree-l2"><a class="reference internal" href="p4-c6-split.html">ESP32-P4 + ESP32-C6 split player</a></li>
+<li class="toctree-l2"><a class="reference internal" href="agent-multi-fixture.html">Multi-fixture agent hub</a></li>
+<li class="toctree-l2"><a class="reference internal" href="cloud-relay.html">Cloud relay + LAN bridge</a></li>
+<li class="toctree-l2"><a class="reference internal" href="app-ux-overhaul.html">App UX overhaul</a></li>
+<li class="toctree-l2"><a class="reference internal" href="ai-tiers.html">AI tiers (free / paid / self-serve)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="ios-support.html">iOS support</a></li>
+<li class="toctree-l2"><a class="reference internal" href="on-device-models.html">On-device models</a></li>
+<li class="toctree-l2"><a class="reference internal" href="effects-demo.html">Effects demo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../requirements-driven-development.html">Requirements-driven development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../infra-risk-analysis.html">Infrastructure risk analysis</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Meta</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../about-these-docs.html">How these docs are built</a></li>
+</ul>
+
+</div>
+</div>
+
+      </div>
+      
+    </div>
+  </aside>
+  <div class="main">
+    <div class="content">
+      <div class="article-container">
+        <a href="#" class="back-to-top muted-link">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+            <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+          </svg>
+          <span>Back to top</span>
+        </a>
+        <div class="content-icon-container">
+          <div class="view-this-page">
+  <a class="muted-link" href="https://github.com/fughilli/splanc/blob/main/docs/_sphinx/docs/design/c3-netstack-port.md?plain=true" title="View this page">
+    <svg><use href="#svg-eye"></use></svg>
+    <span class="visually-hidden">View this page</span>
+  </a>
+</div><div class="edit-this-page">
+  <a class="muted-link" href="https://github.com/fughilli/splanc/edit/main/docs/_sphinx/docs/design/c3-netstack-port.md" rel="edit" title="Edit this page">
+    <svg><use href="#svg-pencil"></use></svg>
+    <span class="visually-hidden">Edit this page</span>
+  </a>
+</div><div class="theme-toggle-container theme-toggle-content">
+            <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+              <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+              <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+              <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+              <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+            </button>
+          </div>
+          <label class="toc-overlay-icon toc-content-icon" for="__toc">
+            <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+          </label>
+        </div>
+        <article role="main" id="furo-main-content">
+          <section id="porting-the-heapless-mac-to-the-esp32-c3">
+<h1>Porting the heapless MAC to the ESP32-C3<a class="headerlink" href="#porting-the-heapless-mac-to-the-esp32-c3" title="Link to this heading">¶</a></h1>
+<p>Status: the heapless MAC runs on the C3 and is the C3 default. The C3 player (the
+LED badge) runs the netstack on its own MAC like the C6
+(<code class="docutils literal notranslate"><span class="pre">--//firmware/player_app:c3_vendor_l2</span></code> = False, the default). The fallback, <code class="docutils literal notranslate"><span class="pre">=true</span></code>,
+runs it over the vendor Wi-Fi driver’s 802.3 seam (<code class="docutils literal notranslate"><span class="pre">firmware/player_app/vendor_l2.h</span></code>).
+On the badge the heapless image scans, authenticates, associates, completes the
+4-way handshake (software CCMP), gets a DHCP lease, and serves the agent over TLS.</p>
+<p>The default was flipped after a soak test: one effect deploy, then 60 agent rounds
+10 s apart. The heapless image completed 57 of 60 with no reboot; the 3 failures
+were TLS handshakes over 8 s. The vendor-link image, on the same script, completed
+51 of 60 and failed the deploy.</p>
+<p>This document maps every register the C6’s heapless MAC touches to its C3
+counterpart, with evidence, plus the data-path formats that differ.</p>
+<p>The table lives in code in two places, kept in step:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">firmware/netstack/src/soc.rs</span></code>: <code class="docutils literal notranslate"><span class="pre">soc::c6</span></code>, <code class="docutils literal notranslate"><span class="pre">soc::c3</span></code>, and <code class="docutils literal notranslate"><span class="pre">soc::active</span></code>
+(crate feature <code class="docutils literal notranslate"><span class="pre">esp32c3</span></code>, set for the C3 in <code class="docutils literal notranslate"><span class="pre">firmware/netstack/BUILD.bazel</span></code>).
+<code class="docutils literal notranslate"><span class="pre">regs.rs</span></code>, <code class="docutils literal notranslate"><span class="pre">lmac.rs</span></code> and <code class="docutils literal notranslate"><span class="pre">tx.rs</span></code> take their addresses from it.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">firmware/player_app/soc_regs.h</span></code>: the C++ side (<code class="docutils literal notranslate"><span class="pre">netstack_transport.cpp</span></code>,
+<code class="docutils literal notranslate"><span class="pre">mesh_glue.h</span></code>, <code class="docutils literal notranslate"><span class="pre">clock_watch.h</span></code>).</p></li>
+</ul>
+<section id="method">
+<h2>Method<a class="headerlink" href="#method" title="Link to this heading">¶</a></h2>
+<ol class="arabic simple">
+<li><p>Inventory. Every MMIO address in <code class="docutils literal notranslate"><span class="pre">firmware/netstack/src</span></code>,
+<code class="docutils literal notranslate"><span class="pre">player_app/netstack_transport.cpp</span></code>, <code class="docutils literal notranslate"><span class="pre">mesh_glue.h</span></code> and <code class="docutils literal notranslate"><span class="pre">clock_watch.h</span></code>.</p></li>
+<li><p>Find the C6 vendor function that uses each one. The vendor libraries are the
+arduino-esp32 IDF 5.5 builds: <code class="docutils literal notranslate"><span class="pre">libpp.a</span></code>, <code class="docutils literal notranslate"><span class="pre">libnet80211.a</span></code>, <code class="docutils literal notranslate"><span class="pre">libphy.a</span></code> and
+<code class="docutils literal notranslate"><span class="pre">libcoexist.a</span></code> under <code class="docutils literal notranslate"><span class="pre">sdk/esp32c6/lib</span></code> and <code class="docutils literal notranslate"><span class="pre">sdk/esp32c3/lib</span></code>. They were
+disassembled with <code class="docutils literal notranslate"><span class="pre">riscv32-esp-elf-objdump</span> <span class="pre">-dr</span></code>. A small extractor resolves
+each function’s <code class="docutils literal notranslate"><span class="pre">lui</span></code>+<code class="docutils literal notranslate"><span class="pre">addi</span></code>/load/store pairs to absolute addresses.</p></li>
+<li><p>Read the same function in the C3 library. The two SoCs’ Wi-Fi HALs share
+source, so most functions have the same name and the same control flow.
+Addresses that the C6 forms as <code class="docutils literal notranslate"><span class="pre">base</span> <span class="pre">-</span> <span class="pre">q*stride</span></code>, the C3 often forms as
+<code class="docutils literal notranslate"><span class="pre">(K</span> <span class="pre">-</span> <span class="pre">q)</span> <span class="pre">&lt;&lt;</span> <span class="pre">3</span></code>; <code class="docutils literal notranslate"><span class="pre">hal_mac_txq_enable</span></code> is an example.</p></li>
+<li><p>Votes. A script aligns the per-function access sequences of all 240 common
+functions that touch MMIO and votes C6 address → C3 address. That found 220
+pairs. The vote only nominates a candidate. Every entry below that is marked
+<strong>read</strong> was checked by reading both disassemblies.</p></li>
+</ol>
+<p>Tags: <strong>read</strong> = read in both disassemblies. <strong>hdr</strong> = from the SDK’s
+<code class="docutils literal notranslate"><span class="pre">soc/*_reg.h</span></code>. <strong>rom</strong> = read from the C3 mask ROM, dumped off the badge with
+esptool (read-only; the functions the C3 library jumps to in ROM).
+<strong>captured</strong> = read off a running badge (the vendor driver’s own register and
+descriptor values while it transmits). <strong>measured</strong> = observed on the badge with
+our code. <strong>infer</strong> = from a neighbouring read register (same block and shift),
+still to confirm. <strong>open</strong> = not yet resolved.</p>
+</section>
+<section id="blocks">
+<h2>Blocks<a class="headerlink" href="#blocks" title="Link to this heading">¶</a></h2>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Block</p></th>
+<th class="head"><p>ESP32-C6</p></th>
+<th class="head"><p>ESP32-C3</p></th>
+<th class="head"><p>Evidence</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Wi-Fi MAC (0x000-0xFFF)</p></td>
+<td><p>0x600A_4000</p></td>
+<td><p>0x6003_3000</p></td>
+<td><p>every hal_mac_* accessor</p></td>
+</tr>
+<tr class="row-odd"><td><p>Wi-Fi MAC (TX PHY words, key RAM)</p></td>
+<td><p>0x600A_5000</p></td>
+<td><p>0x6003_4000</p></td>
+<td><p>mac_tx_set_plcp*, hal_crypto_set_key_entry</p></td>
+</tr>
+<tr class="row-even"><td><p>TSF / MAC timer</p></td>
+<td><p>0x600A_D000</p></td>
+<td><p>0x6003_5000</p></td>
+<td><p>hal_now, hal_get_sta_tsf</p></td>
+</tr>
+<tr class="row-odd"><td><p>PHY FE / PBUS</p></td>
+<td><p>0x600A_0000</p></td>
+<td><p>0x6000_6000 (FE)</p></td>
+<td><p>ram_pbus_force_mode; DR_REG_FE_BASE</p></td>
+</tr>
+<tr class="row-even"><td><p>PHY BB</p></td>
+<td><p>0x600A_7000</p></td>
+<td><p>0x6001_C000 (BB/NRX)</p></td>
+<td><p>phy_force_rx_gain_trig</p></td>
+</tr>
+<tr class="row-odd"><td><p>Modem clock/reset</p></td>
+<td><p>0x600A_9800 (MODEM_SYSCON)</p></td>
+<td><p>0x6002_6000 (SYSCON)</p></td>
+<td><p>phy_wifi_enable_set; hdr</p></td>
+</tr>
+<tr class="row-even"><td><p>RF analog I2C</p></td>
+<td><p>0x600A_F800</p></td>
+<td><p>0x6000_E000</p></td>
+<td><p>ram_chip_i2c_readReg_org (C6); the C3 ROM’s I2C routine at 0x4003_9170</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Per-register offsets do not carry over: within the MAC block the shifts are 0,
++4, −12, −0x94 and so on. Each register was mapped one at a time.</p>
+</section>
+<section id="mac-registers">
+<h2>MAC registers<a class="headerlink" href="#mac-registers" title="Link to this heading">¶</a></h2>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Use</p></th>
+<th class="head"><p>C6</p></th>
+<th class="head"><p>C3</p></th>
+<th class="head"><p>Tag</p></th>
+<th class="head"><p>Vendor function(s) (both SoCs)</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Own MAC slot 0 lo</p></td>
+<td><p>0x600A_405C (+8n)</p></td>
+<td><p>0x6003_3040 (+8n)</p></td>
+<td><p>read</p></td>
+<td><p>hal_mac_set_addr</p></td>
+</tr>
+<tr class="row-odd"><td><p>Own MAC slot 0 hi</p></td>
+<td><p>0x600A_4060, bit16 = valid</p></td>
+<td><p>0x6003_3044 (bytes only)</p></td>
+<td><p>read</p></td>
+<td><p>hal_mac_set_addr</p></td>
+</tr>
+<tr class="row-even"><td><p>Own MAC mask</p></td>
+<td><p>none</p></td>
+<td><p>0x6003_3060 = ~0, 0x6003_3064 = 0xFFFF then bit16 = valid</p></td>
+<td><p>read</p></td>
+<td><p>hal_mac_set_addr (C3)</p></td>
+</tr>
+<tr class="row-odd"><td><p>BSSID slot 0 lo / hi</p></td>
+<td><p>0x600A_4000 / 4004, bit31 = valid</p></td>
+<td><p>0x6003_3000 / 3004</p></td>
+<td><p>read</p></td>
+<td><p>hal_mac_set_bssid</p></td>
+</tr>
+<tr class="row-even"><td><p>BSSID mask / valid</p></td>
+<td><p>none</p></td>
+<td><p>0x6003_3020 = ~0, 0x6003_3024 = 0xFFFF, bit16 = valid</p></td>
+<td><p>read</p></td>
+<td><p>hal_mac_set_bssid, hal_mac_clr_bssid</p></td>
+</tr>
+<tr class="row-odd"><td><p>RX control (bit31 = enable)</p></td>
+<td><p>0x600A_4080</p></td>
+<td><p>0x6003_3084</p></td>
+<td><p>read</p></td>
+<td><p>hal_mac_rx_enable/_disable, ic_set_vif</p></td>
+</tr>
+<tr class="row-even"><td><p>RX descriptor base</p></td>
+<td><p>0x600A_4084</p></td>
+<td><p>0x6003_3088</p></td>
+<td><p>read</p></td>
+<td><p>hal_mac_rx_set_base</p></td>
+</tr>
+<tr class="row-odd"><td><p>RX descriptor next</p></td>
+<td><p>0x600A_4088</p></td>
+<td><p>0x6003_308C</p></td>
+<td><p>read</p></td>
+<td><p>hal_mac_rx_read_rxdscrnext</p></td>
+</tr>
+<tr class="row-even"><td><p>RX descriptor last</p></td>
+<td><p>0x600A_408C</p></td>
+<td><p>0x6003_3090</p></td>
+<td><p>read</p></td>
+<td><p>hal_mac_rx_read_rxdscrlast, hal_mac_rx_get_last_dscr</p></td>
+</tr>
+<tr class="row-odd"><td><p>Interrupt enable</p></td>
+<td><p>0x600A_4C40</p></td>
+<td><p>0x6003_3C34</p></td>
+<td><p>read</p></td>
+<td><p>hal_init, hal_deinit, hal_sniffer_rx_set_promis</p></td>
+</tr>
+<tr class="row-even"><td><p>Interrupt status</p></td>
+<td><p>0x600A_4C48</p></td>
+<td><p>0x6003_3C3C</p></td>
+<td><p>read</p></td>
+<td><p>hal_mac_interrupt_get_event</p></td>
+</tr>
+<tr class="row-odd"><td><p>Interrupt clear</p></td>
+<td><p>0x600A_4C4C</p></td>
+<td><p>0x6003_3C40</p></td>
+<td><p>read</p></td>
+<td><p>hal_mac_interrupt_clr_event, hal_init</p></td>
+</tr>
+<tr class="row-even"><td><p>Crypto ctrl 0/1/4</p></td>
+<td><p>0x600A_4800/4804/4810</p></td>
+<td><p>0x6003_3800/3804/3810</p></td>
+<td><p>read</p></td>
+<td><p>hal_crypto_init/_enable/_disable</p></td>
+</tr>
+<tr class="row-odd"><td><p>Crypto key-valid bits</p></td>
+<td><p>0x600A_4814</p></td>
+<td><p>0x6003_3814</p></td>
+<td><p>read</p></td>
+<td><p>hal_crypto_clr_key_entry, hal_crypto_is_key_valid</p></td>
+</tr>
+<tr class="row-even"><td><p>Key slot 0 (10 words, 40 B/slot)</p></td>
+<td><p>0x600A_5800</p></td>
+<td><p>0x6003_4400</p></td>
+<td><p>read</p></td>
+<td><p>hal_crypto_set_key_entry, _clr_key_entry (identical code)</p></td>
+</tr>
+<tr class="row-odd"><td><p>TXQ PLCP0 / valid (bits 31:30)</p></td>
+<td><p>0x600A_4D6C − 0x10·q</p></td>
+<td><p>0x6003_3D08 − 8·q</p></td>
+<td><p>read</p></td>
+<td><p>hal_mac_txq_enable, hal_mac_set_txq_invalid, mac_tx_set_plcp0</p></td>
+</tr>
+<tr class="row-even"><td><p>TXQ PTI/sequence word</p></td>
+<td><p>0x600A_4D68 − 0x10·q</p></td>
+<td><p>0x6003_3D04 − 8·q</p></td>
+<td><p>read</p></td>
+<td><p>hal_set_tx_pti, hal_mac_tx_config_edca</p></td>
+</tr>
+<tr class="row-odd"><td><p>TXQ PPDU control (HE)</p></td>
+<td><p>0x600A_4D64 − 0x10·q</p></td>
+<td><p>none</p></td>
+<td><p>read</p></td>
+<td><p>hal_mac_tx_set_ppdu (C6), hal_mac_tx_clr_mplen (C6 only)</p></td>
+</tr>
+<tr class="row-even"><td><p>PLCP0 address field</p></td>
+<td><p>(desc − 0x4080_0000) &amp; 0x7FFFF, | 0x0060_0000</p></td>
+<td><p>desc &amp; 0xFFFFF, | 0x0020_0000</p></td>
+<td><p>read</p></td>
+<td><p>mac_tx_set_plcp0</p></td>
+</tr>
+<tr class="row-odd"><td><p>TXQ PLCP1 (length)</p></td>
+<td><p>0x600A_5488 − 0x74·q</p></td>
+<td><p>0x6003_42F8 − 0x4C·q</p></td>
+<td><p>read</p></td>
+<td><p>mac_tx_set_plcp1</p></td>
+</tr>
+<tr class="row-even"><td><p>TXQ PLCP2 / TXOP</p></td>
+<td><p>0x600A_54BC − 0x74·q</p></td>
+<td><p>0x6003_4314 − 0x4C·q</p></td>
+<td><p>read</p></td>
+<td><p>mac_tx_set_plcp2, mac_tx_set_txop_q, hal_attenna_init</p></td>
+</tr>
+<tr class="row-odd"><td><p>TXQ PMD (result)</p></td>
+<td><p>0x600A_54E8 − 0x74·q</p></td>
+<td><p>0x6003_4320 − 0x4C·q</p></td>
+<td><p>read</p></td>
+<td><p>hal_mac_get_txq_pmd, hal_mac_tx_is_cbw40</p></td>
+</tr>
+<tr class="row-even"><td><p>TXQ completion status</p></td>
+<td><p>0x600A_54E0 − 0x74·q</p></td>
+<td><p>= PMD word</p></td>
+<td><p>read</p></td>
+<td><p>lmacProcessTxComplete: C6 calls hal_mac_get_txq_complete, the C3 calls hal_mac_get_txq_pmd</p></td>
+</tr>
+<tr class="row-odd"><td><p>TXQ FTM t1/t4</p></td>
+<td><p>0x600A_54F0/54F4 − 0x74·q</p></td>
+<td><p>0x6003_4338/433C − 0x4C·q</p></td>
+<td><p>read</p></td>
+<td><p>lmac_record_txtime</p></td>
+</tr>
+<tr class="row-even"><td><p>TX state 0/1</p></td>
+<td><p>0x600A_4CB0</p></td>
+<td><p>0x6003_3CA8</p></td>
+<td><p>read</p></td>
+<td><p>hal_mac_get_txq_state</p></td>
+</tr>
+<tr class="row-odd"><td><p>TX state 2 (done bitmap)</p></td>
+<td><p>0x600A_4CB8</p></td>
+<td><p>0x6003_3CB0</p></td>
+<td><p>read</p></td>
+<td><p>hal_mac_get_txq_state</p></td>
+</tr>
+<tr class="row-even"><td><p>TX state 0/1 clear</p></td>
+<td><p>0x600A_4CAC (write)</p></td>
+<td><p>0x6003_3CA4 (<strong>read-modify-write</strong> of bits 0-10 / 16-23)</p></td>
+<td><p>read</p></td>
+<td><p>hal_mac_clr_txq_state</p></td>
+</tr>
+<tr class="row-odd"><td><p>TX state 2 clear</p></td>
+<td><p>0x600A_4CB4</p></td>
+<td><p>0x6003_3CAC</p></td>
+<td><p>read</p></td>
+<td><p>hal_mac_clr_txq_state</p></td>
+</tr>
+<tr class="row-even"><td><p>MAC retention (init)</p></td>
+<td><p>0x600A_4CA8</p></td>
+<td><p>0x6003_3CA0</p></td>
+<td><p>read</p></td>
+<td><p>hal_mac_init, hal_mac_deinit, hal_pm_unblock_txq</p></td>
+</tr>
+<tr class="row-odd"><td><p>TX conf 0-3</p></td>
+<td><p>0x600A_40F8/40FC/4100/4104</p></td>
+<td><p>0x6003_3100/3104/3108/310C</p></td>
+<td><p>read</p></td>
+<td><p>mac_txrx_init, hal_sniffer_rx_set_promis</p></td>
+</tr>
+<tr class="row-even"><td><p>TXQ enable (|0x11) / conf 5</p></td>
+<td><p>0x600A_4110 / 4114</p></td>
+<td><p>0x6003_3114 / 3118</p></td>
+<td><p>read</p></td>
+<td><p>mac_txrx_init (same values)</p></td>
+</tr>
+<tr class="row-odd"><td><p>datapath 4C8C</p></td>
+<td><p>0x600A_4C8C</p></td>
+<td><p>0x6003_3C6C</p></td>
+<td><p>read</p></td>
+<td><p>mac_txrx_init, hal_init, hal_enable_extern_coex</p></td>
+</tr>
+<tr class="row-even"><td><p>datapath 4C98 (&amp;~8)</p></td>
+<td><p>0x600A_4C98</p></td>
+<td><p>0x6003_3C74</p></td>
+<td><p>read</p></td>
+<td><p>mac_txrx_init</p></td>
+</tr>
+<tr class="row-odd"><td><p>datapath 4C9C (|3)</p></td>
+<td><p>0x600A_4C9C</p></td>
+<td><p>0x6003_3C78</p></td>
+<td><p>read</p></td>
+<td><p>mac_txrx_init</p></td>
+</tr>
+<tr class="row-even"><td><p>datapath 4CA4 (&amp;~0xF0|0x40)</p></td>
+<td><p>0x600A_4CA4</p></td>
+<td><p>0x6003_3C94</p></td>
+<td><p>read</p></td>
+<td><p>mac_txrx_init</p></td>
+</tr>
+<tr class="row-odd"><td><p>datapath 4C60 (|0x7FFF_0000)</p></td>
+<td><p>0x600A_4C60</p></td>
+<td><p>0x6003_3C54</p></td>
+<td><p>read</p></td>
+<td><p>mac_txrx_init</p></td>
+</tr>
+<tr class="row-even"><td><p>datapath 4308 (|2)</p></td>
+<td><p>0x600A_4308</p></td>
+<td><p>0x6003_32B8</p></td>
+<td><p>read</p></td>
+<td><p>mac_txrx_init, hal_deinit</p></td>
+</tr>
+<tr class="row-odd"><td><p>HE timeouts 4C1C/4C20/4C24</p></td>
+<td><p>0x600A_4C1C..</p></td>
+<td><p>0x6003_3C10/3C14/3C18</p></td>
+<td><p>read (values differ)</p></td>
+<td><p>mac_txrx_init. The C3 ORs 0xF0 into all three and the high bits into 3C10 itself. Replay the C3 sequence rather than translate.</p></td>
+</tr>
+<tr class="row-even"><td><p>TXQ power word</p></td>
+<td><p>0x600A_54AC − 0x74·q</p></td>
+<td><p>0x6003_42FC − 0x4C·q, bits 16-23 (0x14 = full)</p></td>
+<td><p>captured</p></td>
+<td><p>the vendor’s management frames carry 0x0014_4440, its data frames 0x0012_2220</p></td>
+</tr>
+<tr class="row-odd"><td><p>TXQ words 548C/5490/54B0/54B4/54B8</p></td>
+<td><p>C6 template</p></td>
+<td><p>the 9-word block at 0x6003_42F8 − 0x4C·q</p></td>
+<td><p>captured</p></td>
+<td><p>see “TX template” below</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">TX</span> <span class="pre">state</span> <span class="pre">0/1</span> <span class="pre">clear</span></code> differs in behaviour, not just address. <code class="docutils literal notranslate"><span class="pre">tx.rs</span></code> writes
+<code class="docutils literal notranslate"><span class="pre">1</span> <span class="pre">&lt;&lt;</span> <span class="pre">queue</span></code> to the C6 register. The C3 code must reproduce
+<code class="docutils literal notranslate"><span class="pre">hal_mac_clr_txq_state</span></code>’s read-modify-write.</p>
+</section>
+<section id="tsf-phy-pbus-rf">
+<h2>TSF, PHY, PBUS, RF<a class="headerlink" href="#tsf-phy-pbus-rf" title="Link to this heading">¶</a></h2>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Use</p></th>
+<th class="head"><p>C6</p></th>
+<th class="head"><p>C3</p></th>
+<th class="head"><p>Tag</p></th>
+<th class="head"><p>Vendor function(s)</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>MAC 1 MHz counter</p></td>
+<td><p>0x600A_D000</p></td>
+<td><p>0x6003_5000</p></td>
+<td><p>read</p></td>
+<td><p>hal_now, esp_wifi_internal_get_mac_clock_time, lmacAdjustTimestamp</p></td>
+</tr>
+<tr class="row-odd"><td><p>TSF control / count</p></td>
+<td><p>0x600A_D014 / D020</p></td>
+<td><p>0x6003_500C / 5018</p></td>
+<td><p>read</p></td>
+<td><p>hal_get_sta_tsf, hal_get_tsf_time, tsf_hal_get_counter_value</p></td>
+</tr>
+<tr class="row-even"><td><p>PBUS force enable / latch</p></td>
+<td><p>0x600A_0904 / 090C</p></td>
+<td><p>0x6000_6104 / 610C</p></td>
+<td><p>read</p></td>
+<td><p>ram_pbus_force_mode</p></td>
+</tr>
+<tr class="row-odd"><td><p>PBUS force gate (bit1)</p></td>
+<td><p>0x600A_981C</p></td>
+<td><p>0x6002_600C</p></td>
+<td><p>read</p></td>
+<td><p>phy_wifi_enable_set, ram_pbus_force_mode</p></td>
+</tr>
+<tr class="row-even"><td><p>PHY settle field</p></td>
+<td><p>0x600A_702C</p></td>
+<td><p>0x6001_C02C</p></td>
+<td><p>read</p></td>
+<td><p>phy_force_rx_gain_trig, phy_force_rx_gain</p></td>
+</tr>
+<tr class="row-odd"><td><p>PBUS ctrl / data</p></td>
+<td><p>0x600A_08C8 / 08CC</p></td>
+<td><p>0x6000_60C8 / 60CC</p></td>
+<td><p>rom</p></td>
+<td><p>write_pbus_mem (C6); rom_write_gain_mem (ROM 0x4003_BA64)</p></td>
+</tr>
+<tr class="row-even"><td><p>PBUS readback</p></td>
+<td><p>0x600A_0914..0924</p></td>
+<td><p>0x6000_6118..6124; the (bank, sel) → (register, shift) table differs from the C6 (<code class="docutils literal notranslate"><span class="pre">regs.rs</span></code> <code class="docutils literal notranslate"><span class="pre">rd_addr</span></code> / <code class="docutils literal notranslate"><span class="pre">rd_shift</span></code>)</p></td>
+<td><p>rom</p></td>
+<td><p>ram_pbus_rd_addr (C6); rom_pbus_rd_addr (C3 ROM)</p></td>
+</tr>
+<tr class="row-odd"><td><p>RF I2C cmd / mask</p></td>
+<td><p>0x600A_F800 / F81C</p></td>
+<td><p>0x6000_E000 / E01C</p></td>
+<td><p>rom / infer</p></td>
+<td><p>ram_chip_i2c_readReg_org (C6). C3 ROM 0x4003_9170: address <code class="docutils literal notranslate"><span class="pre">(0x1800_3800</span> <span class="pre">+</span> <span class="pre">block)</span> <span class="pre">&lt;&lt;</span> <span class="pre">2</span></code>, busy bit 25, write = <code class="docutils literal notranslate"><span class="pre">host</span> <span class="pre">|</span> <span class="pre">reg&lt;&lt;8</span> <span class="pre">|</span> <span class="pre">data&lt;&lt;16</span> <span class="pre">|</span> <span class="pre">0x0500_0000</span></code>. The mask register is inferred from the C6 layout.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="soc-registers-not-wi-fi-private">
+<h2>SoC registers (not Wi-Fi private)<a class="headerlink" href="#soc-registers-not-wi-fi-private" title="Link to this heading">¶</a></h2>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Use</p></th>
+<th class="head"><p>C6</p></th>
+<th class="head"><p>C3</p></th>
+<th class="head"><p>Tag</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Wi-Fi MAC interrupt map</p></td>
+<td><p>0x6001_0000 (INTMTX)</p></td>
+<td><p>0x600C_2000 (INTERRUPT_CORE0_MAC_INTR_MAP)</p></td>
+<td><p>hdr</p></td>
+</tr>
+<tr class="row-odd"><td><p>SYSTIMER</p></td>
+<td><p>0x6000_A000</p></td>
+<td><p>0x6002_3000 (same register layout)</p></td>
+<td><p>hdr</p></td>
+</tr>
+<tr class="row-even"><td><p>Modem / Wi-Fi BB reset</p></td>
+<td><p>0x600A_9810 bit8</p></td>
+<td><p>0x6002_6018 (SYSCON_WIFI_RST_EN) bit0 (SYSTEM_WIFIBB_RST)</p></td>
+<td><p>hdr</p></td>
+</tr>
+<tr class="row-odd"><td><p>AES block</p></td>
+<td><p>0x6008_8000, clock/reset in PCR 0x6009_60C8, DS reset 0x6009_60E0</p></td>
+<td><p>0x6003_A000, clock SYSTEM_PERIP_CLK_EN1 (0x600C_0014) bit1, reset SYSTEM_PERIP_RST_EN1 (0x600C_001C) bit1, no PCR</p></td>
+<td><p>hdr</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The AES block is the one with no one-to-one C3 counterpart: the C3 has no PCR,
+so clock and reset sit in the SYSTEM block. <code class="docutils literal notranslate"><span class="pre">ccmp.rs</span></code> selects HW AES on
+<code class="docutils literal notranslate"><span class="pre">target_feature</span> <span class="pre">=</span> <span class="pre">&quot;a&quot;</span></code>. Since the C3 build moved to riscv32imc (commit
+06e35526b), the C3 takes software AES, and the netstack self-test passes
+(<code class="docutils literal notranslate"><span class="pre">enc=1</span> <span class="pre">dec=1</span> <span class="pre">ct=69c4e0d8</span></code>). A C3 HW-AES path is optional; it would use the
+addresses above.</p>
+</section>
+<section id="vendor-functions-the-hijack-calls">
+<h2>Vendor functions the hijack calls<a class="headerlink" href="#vendor-functions-the-hijack-calls" title="Link to this heading">¶</a></h2>
+<p>Each must exist on the C3 (in the library or in ROM) with a compatible
+signature. All exist. The signatures are not yet checked:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Function</p></th>
+<th class="head"><p>C6</p></th>
+<th class="head"><p>C3</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>wifi_hw_start / wifi_hw_stop</p></td>
+<td><p>libpp</p></td>
+<td><p>libpp</p></td>
+</tr>
+<tr class="row-odd"><td><p>ic_set_vif</p></td>
+<td><p>libpp</p></td>
+<td><p>libpp</p></td>
+</tr>
+<tr class="row-even"><td><p>pm_go_to_wake / pm_go_to_sleep</p></td>
+<td><p>libpp</p></td>
+<td><p>libpp</p></td>
+</tr>
+<tr class="row-odd"><td><p>ieee80211_ioctl (cmd 23)</p></td>
+<td><p>libnet80211</p></td>
+<td><p>libnet80211</p></td>
+</tr>
+<tr class="row-even"><td><p>wDev_Insert_KeyEntry</p></td>
+<td><p>libpp</p></td>
+<td><p>libpp</p></td>
+</tr>
+<tr class="row-odd"><td><p>hal_crypto_enable</p></td>
+<td><p>libpp</p></td>
+<td><p>libpp</p></td>
+</tr>
+<tr class="row-even"><td><p>ic_set_rx_policy</p></td>
+<td><p>libpp</p></td>
+<td><p>libpp</p></td>
+</tr>
+<tr class="row-odd"><td><p>esf_buf_alloc</p></td>
+<td><p>libpp</p></td>
+<td><p>ROM 0x4000_15BC</p></td>
+</tr>
+<tr class="row-even"><td><p>ppTxPkt</p></td>
+<td><p>libpp</p></td>
+<td><p>ROM 0x4000_1724</p></td>
+</tr>
+<tr class="row-odd"><td><p>ic_get_trc</p></td>
+<td><p>ROM 0x4000_0C04</p></td>
+<td><p>ROM 0x4000_15D8</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="data-path-formats-measured-on-the-badge">
+<h2>Data path formats (measured on the badge)<a class="headerlink" href="#data-path-formats-measured-on-the-badge" title="Link to this heading">¶</a></h2>
+<p>These are not register addresses, and they were the bring-up’s real blockers:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>What</p></th>
+<th class="head"><p>C6</p></th>
+<th class="head"><p>C3</p></th>
+<th class="head"><p>Tag</p></th>
+<th class="head"><p>Where</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>RX buffer: RX vector before the 802.11 frame</p></td>
+<td><p>92 B</p></td>
+<td><p>48 B</p></td>
+<td><p>measured (beacons start at offset 48)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">soc::*::RX_VECTOR_HDR</span></code> → <code class="docutils literal notranslate"><span class="pre">mac::RX_VECTOR_HDR</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p>DMA descriptor word0</p></td>
+<td><p>size[13:0], length[27:14]</p></td>
+<td><p>size[11:0], length[23:12] (classic lldesc)</p></td>
+<td><p>measured (a 14-bit split read a quarter of the length)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">soc::*::DESC_LEN_SHIFT</span></code> / <code class="docutils literal notranslate"><span class="pre">DESC_SIZE_MASK</span></code> (<code class="docutils literal notranslate"><span class="pre">mac.rs</span></code>, <code class="docutils literal notranslate"><span class="pre">tx.rs</span></code>)</p></td>
+</tr>
+<tr class="row-even"><td><p>TX descriptor length field</p></td>
+<td><p>= size (+8 for a CCMP MIC)</p></td>
+<td><p>= size + 4 (the FCS)</p></td>
+<td><p>captured: the vendor’s live descriptor <code class="docutils literal notranslate"><span class="pre">c005a056</span></code> (size 86, length 90, PLCP1 length 90)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">soc::*::TX_DESC_LEN_PAD</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p>TX buffer header before the frame</p></td>
+<td><p>8 B (byte0 = length)</p></td>
+<td><p>none: the frame starts at offset 0</p></td>
+<td><p>captured</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">soc::*::TX_HDR_LEN</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p>RX_DSCR_NEXT / _LAST readback</p></td>
+<td><p>full CPU address</p></td>
+<td><p>low 20 bits (<code class="docutils literal notranslate"><span class="pre">000a9a2c</span></code>)</p></td>
+<td><p>measured</p></td>
+<td><p>compare masked, if ever compared</p></td>
+</tr>
+<tr class="row-odd"><td><p>PLCP0</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">desc</span> <span class="pre">−</span> <span class="pre">0x4080_0000</span></code> | 0x0060_0000</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">desc</span> <span class="pre">&amp;</span> <span class="pre">0xF_FFFF</span></code> | 0x0020_0000 (the vendor sometimes also has bit 22 and bit 27)</p></td>
+<td><p>read + captured</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">soc::*::PLCP0_*</span></code></p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The TX descriptor length was the last blocker. With length = size, every frame
+completed with PMD status 4, code 1. The C3’s lmacProcessTxComplete jump table
+(<code class="docutils literal notranslate"><span class="pre">lmac.o</span></code> <code class="docutils literal notranslate"><span class="pre">.rodata</span></code>, statuses 0-5: success, RTS error, CTS timeout, invalid, TX
+error, ACK timeout) and lmacProcessTxError send code 1 to lmacProcessCollision.
+So the MAC aborted the frame before it reached the air, and the AP never ACKed.</p>
+<section id="tx-template">
+<h3>TX template<a class="headerlink" href="#tx-template" title="Link to this heading">¶</a></h3>
+<p>Captured from the vendor’s own frames, a legacy 6 Mb/s management frame on
+queue q. <code class="docutils literal notranslate"><span class="pre">tx.rs</span></code> <code class="docutils literal notranslate"><span class="pre">c3_legacy_template</span></code>; <code class="docutils literal notranslate"><span class="pre">flen</span></code> = frame + FCS (+ MIC):</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Address (q = 0)</p></th>
+<th class="head"><p>Value</p></th>
+<th class="head"><p>Note</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>0x6003_3D04 − 8q (PTI)</p></td>
+<td><p>0x4200_23FF</p></td>
+<td><p>vendor 0x4200_23F5..FF</p></td>
+</tr>
+<tr class="row-odd"><td><p>0x6003_42F8 (PLCP1)</p></td>
+<td><p>0x0008_B000 | flen</p></td>
+<td><p>rate 0xB (6 Mb/s) in bits 12-15, bit 19. Vendor MCS7 data: 0x0209_F000 | flen</p></td>
+</tr>
+<tr class="row-even"><td><p>+0x04</p></td>
+<td><p>0x0014_4440</p></td>
+<td><p>power 0x14 in bits 16-23</p></td>
+</tr>
+<tr class="row-odd"><td><p>+0x08</p></td>
+<td><p>0x8701_F707</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-even"><td><p>+0x0C, +0x10</p></td>
+<td><p>0</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-odd"><td><p>+0x14</p></td>
+<td><p>0x0040_0000</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-even"><td><p>+0x18</p></td>
+<td><p>0x3040_0000 | flen</p></td>
+<td><p>0x7040_0000 for the vendor’s MCS frames</p></td>
+</tr>
+<tr class="row-odd"><td><p>+0x1C</p></td>
+<td><p>0x0040_02E0</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-even"><td><p>+0x20</p></td>
+<td><p>0</p></td>
+<td><p></p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The C3 has this one template only: <code class="docutils literal notranslate"><span class="pre">set_rate_ex</span></code> ignores the rate on the C3, so
+the P2P/mesh rate table (<code class="docutils literal notranslate"><span class="pre">p2p::tx_words</span></code>) is still C6-only. The join’s
+“1 Mb/s” management frames go out at 6 Mb/s, and the AP ACKs them.</p>
+</section>
+</section>
+<section id="fixed-on-the-way-they-also-broke-the-vendor-path">
+<h2>Fixed on the way (they also broke the vendor path)<a class="headerlink" href="#fixed-on-the-way-they-also-broke-the-vendor-path" title="Link to this heading">¶</a></h2>
+<ul class="simple">
+<li><p>mbedtls for the C3 was compiled against the C6 SDK headers. That gave it C6
+DMA ranges and AES/SHA addresses, and the AES DMA path recursed until the
+WPA2 join overflowed the <code class="docutils literal notranslate"><span class="pre">wifi</span></code> task stack. Fixed by
+<code class="docutils literal notranslate"><span class="pre">patches/embedded-mbedtls-c3-headers.patch</span></code>.</p></li>
+<li><p>C3 Rust was built for riscv32imac: the C6 toolchain won toolchain resolution.
+The FX VM trapped on <code class="docutils literal notranslate"><span class="pre">amoor.w</span></code>. Fixed by <code class="docutils literal notranslate"><span class="pre">//firmware/c3/rust</span></code> (riscv32imc,
+board-constrained) and <code class="docutils literal notranslate"><span class="pre">player_app/atomic_rmw.rs</span></code>.</p></li>
+</ul>
+</section>
+<section id="ble">
+<h2>BLE<a class="headerlink" href="#ble" title="Link to this heading">¶</a></h2>
+<p>Status: BLE and the Wi-Fi radio run together on the badge, and that is the default C3
+image. It fits because the badge build is sized for its 100 LEDs and moves some IRAM
+code to flash (see RAM, below). <code class="docutils literal notranslate"><span class="pre">--//firmware/player_app:c3_ble=false</span></code> builds a badge
+without BLE (<code class="docutils literal notranslate"><span class="pre">LM_NO_BLE</span></code>; onboarding is the wired console’s <code class="docutils literal notranslate"><span class="pre">PROV</span></code>). <code class="docutils literal notranslate"><span class="pre">radio_bringup</span></code>
+still holds the radio off below 40 KB of free heap, with <code class="docutils literal notranslate"><span class="pre">[wifi]</span> <span class="pre">radio</span> <span class="pre">held</span> <span class="pre">off</span></code>, in
+case an image doesn’t fit; the default image has about 69 KB free at that point.</p>
+<section id="transport">
+<h3>Transport<a class="headerlink" href="#transport" title="Link to this heading">¶</a></h3>
+<p>The C6 drives its ROM controller through <code class="docutils literal notranslate"><span class="pre">r_ble_hci_trans_*</span></code>. The C3’s btdm
+controller (<code class="docutils literal notranslate"><span class="pre">libbtdm_app.a</span></code>, driven by <code class="docutils literal notranslate"><span class="pre">libbt.a</span></code>’s <code class="docutils literal notranslate"><span class="pre">bt.c</span></code>) has no such API. Its host
+interface is VHCI, which passes whole H4 packets in both directions:</p>
+<ul class="simple">
+<li><p>Controller to host: the <code class="docutils literal notranslate"><span class="pre">notify_host_recv</span></code> callback, on the controller task. Events
+go through the same handler as on the C6. ACL packets go into the HCI ring the app
+loop drains.</p></li>
+<li><p>Host to controller: <code class="docutils literal notranslate"><span class="pre">esp_vhci_host_send_packet</span></code>, after
+<code class="docutils literal notranslate"><span class="pre">esp_vhci_host_check_send_available</span></code>. If the controller’s queue is full, the loop
+waits up to 20 ticks.</p></li>
+</ul>
+<p>The old C3 path declared <code class="docutils literal notranslate"><span class="pre">ble_hci_trans_*</span></code> and <code class="docutils literal notranslate"><span class="pre">os_mbuf_*</span></code> from <code class="docutils literal notranslate"><span class="pre">libbt.a</span></code>. Those
+symbols belong to NimBLE’s <code class="docutils literal notranslate"><span class="pre">esp_nimble_hci</span></code> glue, which needs NimBLE’s npl and mbuf
+pools (<code class="docutils literal notranslate"><span class="pre">nimble_port_init</span></code>). It linked, but it couldn’t have worked.</p>
+</section>
+<section id="the-init-fault">
+<h3>The init fault<a class="headerlink" href="#the-init-fault" title="Link to this heading">¶</a></h3>
+<p>The fault was not caused by mismatched headers. At boot, <code class="docutils literal notranslate"><span class="pre">initArduino</span></code> releases the
+BLE controller’s memory to the heap unless <code class="docutils literal notranslate"><span class="pre">bleInUse()</span></code> returns true. That function is
+weak and returns true only when the Arduino BLE library is linked. On the C3 the
+released memory includes the ROM controller’s .data and .bss at 0x3FCDF09C (about
+1.6 KB in all). <code class="docutils literal notranslate"><span class="pre">esp_bt_controller_init</span></code> then found heap contents where its ROM state
+should be, and failed. Its error path deleted a garbage semaphore. Reproduced on the
+badge: load access fault in <code class="docutils literal notranslate"><span class="pre">vQueueDelete</span></code> ← <code class="docutils literal notranslate"><span class="pre">semphr_delete_wrapper</span></code> ←
+<code class="docutils literal notranslate"><span class="pre">btdm_controller_deinit_internal</span></code> ← <code class="docutils literal notranslate"><span class="pre">esp_bt_controller_init</span></code>.</p>
+<p>The fix: <code class="docutils literal notranslate"><span class="pre">improv_ble_netstack.cpp</span></code> defines <code class="docutils literal notranslate"><span class="pre">bleInUse()</span></code> to return true on C3 BLE
+builds. The C6 controller allocates its state at init, so the C6 keeps the default.</p>
+</section>
+<section id="controller-config">
+<h3>Controller config<a class="headerlink" href="#controller-config" title="Link to this heading">¶</a></h3>
+<p>The controller allocates its exchange memory and environment from the heap at init. The
+defaults (6 activities, two 100-entry scan-duplicate caches) asked for more than 35 KB:
+the badge ran out partway through init, and the controller asserted in <code class="docutils literal notranslate"><span class="pre">emi.c</span></code>. The
+C3 config is now: 2 activities (an advertising set and one link), no scanning, no
+encryption, no BLE 5 features, no DTM or QA, no channel assessment, no LE ping. The
+heapless host uses none of these. Without BLE 5, LE Set PHY fails and the link stays on
+1M. Measured, init plus enable, from the heap:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Config</p></th>
+<th class="head"><p>Heap</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>defaults</p></td>
+<td><p>&gt; 35 KB (fails)</p></td>
+</tr>
+<tr class="row-odd"><td><p>2 activities, 10-entry duplicate caches</p></td>
+<td><p>29.6 KB</p></td>
+</tr>
+<tr class="row-even"><td><p>+ no mesh duplicate filter, DTM, QA, channel assessment, ping</p></td>
+<td><p>29.2 KB</p></td>
+</tr>
+<tr class="row-odd"><td><p>+ no scan, no encryption</p></td>
+<td><p>29.0 KB</p></td>
+</tr>
+<tr class="row-even"><td><p>+ no BLE 5 features (shipped)</p></td>
+<td><p>27.5-27.7 KB</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="ram">
+<h3>RAM<a class="headerlink" href="#ram" title="Link to this heading">¶</a></h3>
+<p>The controller, measured on the badge with the shipped config:</p>
+<ul class="simple">
+<li><p>static: 24.6 KB (IRAM +20.0 KB of ROM patches such as <code class="docutils literal notranslate"><span class="pre">r_lld_*_hack</span></code>; .data/.bss
++4.7 KB), plus ~1.6 KB of ROM controller state kept instead of released;</p></li>
+<li><p>heap: 27.7 KB at init and enable;</p></li>
+<li><p>a connected central: about 7 KB more (the host’s player buffers and the
+controller’s ACL buffers).</p></li>
+</ul>
+<p>That is about 54 KB, where the badge sized for a C6 lamp had 30 KB free. The badge
+build gets it back in three ways.</p>
+<p><strong>1. Sizing for 100 LEDs</strong> (static .bss, measured against the BLE-only image):</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Buffer</p></th>
+<th class="head"><p>Where</p></th>
+<th class="head"><p>Before</p></th>
+<th class="head"><p>Badge</p></th>
+<th class="head"><p>Saved</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Heapless MAC RX ring</p></td>
+<td><p>wifi_sta_ffi.rs <code class="docutils literal notranslate"><span class="pre">small_rings</span></code></p></td>
+<td><p>16 slots, 27.5 KB</p></td>
+<td><p>6 slots, 10.3 KB</p></td>
+<td><p>17.2 KB</p></td>
+</tr>
+<tr class="row-odd"><td><p>FX VM buffer arena</p></td>
+<td><p>led_caps.bzl <code class="docutils literal notranslate"><span class="pre">C3_FX_ARENA_BYTES</span></code></p></td>
+<td><p>24 KB</p></td>
+<td><p>8 KB</p></td>
+<td><p>16.0 KB</p></td>
+</tr>
+<tr class="row-even"><td><p>Topology arena</p></td>
+<td><p>led_caps.bzl <code class="docutils literal notranslate"><span class="pre">C3_TOPO_ARENA_BYTES</span></code></p></td>
+<td><p>12 KB</p></td>
+<td><p>4 KB</p></td>
+<td><p>8.0 KB</p></td>
+</tr>
+<tr class="row-odd"><td><p>Log ring</p></td>
+<td><p>serial_log.h</p></td>
+<td><p>8 KB</p></td>
+<td><p>4 KB</p></td>
+<td><p>4.0 KB</p></td>
+</tr>
+<tr class="row-even"><td><p>Heapless MAC TX ring</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">small_rings</span></code></p></td>
+<td><p>4 slots</p></td>
+<td><p>2 slots</p></td>
+<td><p>3.4 KB</p></td>
+</tr>
+<tr class="row-odd"><td><p>RX side queue</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">small_rings</span></code></p></td>
+<td><p>6 KB</p></td>
+<td><p>3 KB</p></td>
+<td><p>3.0 KB</p></td>
+</tr>
+<tr class="row-even"><td><p>BLE HCI ring</p></td>
+<td><p>ble_ffi.rs <code class="docutils literal notranslate"><span class="pre">small_ring</span></code>, improv_ble_netstack.cpp <code class="docutils literal notranslate"><span class="pre">kRingBytes</span></code></p></td>
+<td><p>2304 B</p></td>
+<td><p>1280 B</p></td>
+<td><p>1.0 KB</p></td>
+</tr>
+<tr class="row-odd"><td><p>LED capacity</p></td>
+<td><p>led_caps.bzl <code class="docutils literal notranslate"><span class="pre">C3_MAX_LEDS</span></code></p></td>
+<td><p>2 x 128</p></td>
+<td><p>128</p></td>
+<td><p>heap: the 128-LED TX buffer</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Total: 53.4 KB of .bss. The player’s per-connection RX window shrinks with the HCI
+ring (two full-MTU writes in flight instead of five). What this gives up:</p>
+<ul class="simple">
+<li><p>The RX ring sheds junk every 4 ms, so 6 slots ride out about 24 ms of loopTask
+stall instead of 64 ms.</p></li>
+<li><p>A burst of more than two queued TX frames waits for a slot.</p></li>
+<li><p>An effect that wants more than 8 KB of VM buffers is clamped by the VM.</p></li>
+<li><p>A map larger than about 4 KB of geometry gets <code class="docutils literal notranslate"><span class="pre">map_too_large</span></code>. A 100-LED scan is
+about 1 KB.</p></li>
+</ul>
+<p>The FX decks (<code class="docutils literal notranslate"><span class="pre">DECK_A</span></code> and <code class="docutils literal notranslate"><span class="pre">FX_AUX</span></code>, 11.6 KB each) are unchanged: their size comes from
+the VM’s fixed program limits, not from the LED count.</p>
+<p><strong>2. IRAM to flash</strong> (<code class="docutils literal notranslate"><span class="pre">ld/esp32c3_iram_to_flash.txt</span></code>, through the same <code class="docutils literal notranslate"><span class="pre">iram_to_flash.py</span></code>
+as the C6, wired in by <code class="docutils literal notranslate"><span class="pre">patches/embedded-esp32c3-sections-override.patch</span></code>). It moves
+<code class="docutils literal notranslate"><span class="pre">libesp_ringbuf</span></code>, the I2C master driver and the GP-SPI flash HAL: .iram0.text
+87,504 -&gt; 80,286 B, or 7.2 KB of heap, since C3 IRAM and DRAM are one SRAM. None of
+this code runs with the flash cache off:</p>
+<ul class="simple">
+<li><p>The only ring buffer users are the USB-serial console (its ISR is not
+<code class="docutils literal notranslate"><span class="pre">ESP_INTR_FLAG_IRAM</span></code>), the UART driver (<code class="docutils literal notranslate"><span class="pre">CONFIG_UART_ISR_IN_IRAM</span></code> is off), the
+continuous ADC and the I2C slave (both unused). The BT and Wi-Fi blobs reference
+none of them.</p></li>
+</ul>
+<p>Left in IRAM on purpose:</p>
+<ul class="simple">
+<li><p>RMT drives the LEDs from a 48-symbol ring that its ISR refills.</p></li>
+<li><p>Wi-Fi power-save: coexistence sleeps and wakes the modem.</p></li>
+<li><p>FreeRTOS, heap, esp_timer and spi_flash: reachable from IRAM-safe ISRs or from the
+flash-write path.</p></li>
+</ul>
+<p>Render pacing is unchanged: the 10x10 runs at its 80 fps cap (12.0 ms frames, about
+9 ms idle per frame) both before and after the move.</p>
+<p><strong>3. The controller config</strong> (above): 27.7 KB at init, where the defaults asked for
+more than 35 KB.</p>
+<p>Measured on the badge (default image, BLE and Wi-Fi up, provisioned to an absent
+network, so it background-scans):</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p></p></th>
+<th class="head"><p>Before (BLE off)</p></th>
+<th class="head"><p>BLE-only (<code class="docutils literal notranslate"><span class="pre">c3_ble</span></code>, unsized)</p></th>
+<th class="head"><p>Badge</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Heap before BLE init (boot step 14)</p></td>
+<td><p>64.1 KB</p></td>
+<td><p>38.2 KB</p></td>
+<td><p>98.5 KB</p></td>
+</tr>
+<tr class="row-odd"><td><p>Heap after BLE init, before the radio (step 16)</p></td>
+<td><p>64.1 KB</p></td>
+<td><p>~10.5 KB (38.2 - 27.7)</p></td>
+<td><p>69.3 KB</p></td>
+</tr>
+<tr class="row-even"><td><p>Radio bring-up (steps 16-17)</p></td>
+<td><p>32.4 KB</p></td>
+<td><p>held off</p></td>
+<td><p>32.3 KB</p></td>
+</tr>
+<tr class="row-odd"><td><p>Steady free / largest / min, no central</p></td>
+<td><p>30.0 / 16.4 / 21.1 KB</p></td>
+<td><p>8.8 / 4.3 / 8.3 KB</p></td>
+<td><p>35.8-37.6 / 21.5-24.6 / 26.3-28.9 KB</p></td>
+</tr>
+<tr class="row-even"><td><p>A central connected</p></td>
+<td><p>—</p></td>
+<td><p>0.8 KB free</p></td>
+<td><p>29.0-30.9 KB free, min 26.3 KB</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The default C3 image (BLE off) had 30.0 KB free. The badge now has 36-37 KB free with
+both radios up, and keeps 29-31 KB with a central connected.</p>
+<p>Soak:</p>
+<ul class="simple">
+<li><p>30 connect/disconnect rounds from this Mac. Each round: connect, Improv
+state/caps/identify, player hello (663 B welcome, <code class="docutils literal notranslate"><span class="pre">esp32c3-player</span></code>, 96 ms) and
+get_status. All 30 passed, with scans running throughout.</p></li>
+<li><p>One 90 s connection with a hello every 5 s, two background scans inside it: 18/18,
+42-124 ms.</p></li>
+<li><p>No reboot. The minimum free heap did not move after boot.</p></li>
+</ul>
+<p>Moving the controller’s ROM patches to flash (IDF’s <code class="docutils literal notranslate"><span class="pre">BT_CTRL_RUN_IN_FLASH_ONLY</span></code>, about
+20 KB more) is not needed now. It would take a <code class="docutils literal notranslate"><span class="pre">libbt.a</span></code> rebuilt from IDF source with
+that option, because the prebuilt <code class="docutils literal notranslate"><span class="pre">bt.c</span></code> registers the controller ISR as IRAM-safe.
+The controller would then also stall during flash writes (littlefs, OTA), which risks
+link supervision timeouts.</p>
+</section>
+<section id="coexistence">
+<h3>Coexistence<a class="headerlink" href="#coexistence" title="Link to this heading">¶</a></h3>
+<p>On the C6, while a central is connected, <code class="docutils literal notranslate"><span class="pre">coex_timer_cb</span></code> (netstack_transport.cpp)
+duty-cycles the MAC force-awake with <code class="docutils literal notranslate"><span class="pre">pm_go_to_sleep</span></code>/<code class="docutils literal notranslate"><span class="pre">pm_go_to_wake</span></code>. The C3 has both
+functions in <code class="docutils literal notranslate"><span class="pre">libpp</span></code>, and the transport runs the same tick on the C3. Tested on the
+badge: player requests over a held connection kept answering through background scans
+(see RAM, soak).</p>
+</section>
+</section>
+<section id="next">
+<h2>Next<a class="headerlink" href="#next" title="Link to this heading">¶</a></h2>
+<ol class="arabic simple">
+<li><p>TX power: <code class="docutils literal notranslate"><span class="pre">soc::c3::TXQ_PWR_BASE</span></code> is still 0, so <code class="docutils literal notranslate"><span class="pre">ns_mac_set_tx_atten</span></code> does not
+reach the C3’s power byte (block word +0x04, bits 16-23). The template always
+sends 0x14.</p></li>
+<li><p>C3 rate templates for P2P/mesh (<code class="docutils literal notranslate"><span class="pre">p2p::tx_words</span></code>): capture the vendor’s
+1/2/11 Mb/s and MCS words the same way.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">TxRing::service_completions</span></code> still does the C6’s plain write to
+<code class="docutils literal notranslate"><span class="pre">TXQ_COMPLETE_CLR</span></code>. The C3 needs hal_mac_clr_txq_state’s read-modify-write.
+The join and data paths poll <code class="docutils literal notranslate"><span class="pre">txq_completed</span></code>/<code class="docutils literal notranslate"><span class="pre">txq_result</span></code> and don’t use it.</p></li>
+<li><p>Per-SoC <code class="docutils literal notranslate"><span class="pre">lmac::datapath::txrx_init</span></code>. The player doesn’t call it (the vendor’s
+esp_wifi init has run by then); only the bare-metal examples do.</p></li>
+<li><p>HW AES on the C3 (optional; software CCMP holds the link today).</p></li>
+</ol>
+</section>
+</section>
+
+        </article>
+      </div>
+      <footer>
+        
+        <div class="related-pages">
+          
+          
+        </div>
+        <div class="bottom-of-page">
+          <div class="left-details">
+            <div class="copyright">
+                Copyright &#169; Kevin Balke and the splanc contributors — AGPL-3.0-or-later
+            </div>
+            Made with <a href="https://www.sphinx-doc.org/">Sphinx</a> and <a class="muted-link" href="https://pradyunsg.me">@pradyunsg</a>'s
+            
+            <a href="https://github.com/pradyunsg/furo">Furo</a>
+            
+          </div>
+          <div class="right-details">
+            
+          </div>
+        </div>
+        
+      </footer>
+    </div>
+    <aside class="toc-drawer">
+      
+      
+      <div class="toc-sticky toc-scroll">
+        <div class="toc-title-container">
+          <span class="toc-title">
+            On this page
+          </span>
+        </div>
+        <div class="toc-tree-container">
+          <div class="toc-tree">
+            <ul>
+<li><a class="reference internal" href="#">Porting the heapless MAC to the ESP32-C3</a><ul>
+<li><a class="reference internal" href="#method">Method</a></li>
+<li><a class="reference internal" href="#blocks">Blocks</a></li>
+<li><a class="reference internal" href="#mac-registers">MAC registers</a></li>
+<li><a class="reference internal" href="#tsf-phy-pbus-rf">TSF, PHY, PBUS, RF</a></li>
+<li><a class="reference internal" href="#soc-registers-not-wi-fi-private">SoC registers (not Wi-Fi private)</a></li>
+<li><a class="reference internal" href="#vendor-functions-the-hijack-calls">Vendor functions the hijack calls</a></li>
+<li><a class="reference internal" href="#data-path-formats-measured-on-the-badge">Data path formats (measured on the badge)</a><ul>
+<li><a class="reference internal" href="#tx-template">TX template</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#fixed-on-the-way-they-also-broke-the-vendor-path">Fixed on the way (they also broke the vendor path)</a></li>
+<li><a class="reference internal" href="#ble">BLE</a><ul>
+<li><a class="reference internal" href="#transport">Transport</a></li>
+<li><a class="reference internal" href="#the-init-fault">The init fault</a></li>
+<li><a class="reference internal" href="#controller-config">Controller config</a></li>
+<li><a class="reference internal" href="#ram">RAM</a></li>
+<li><a class="reference internal" href="#coexistence">Coexistence</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#next">Next</a></li>
+</ul>
+</li>
+</ul>
+
+          </div>
+        </div>
+      </div>
+      
+      
+    </aside>
+  </div>
+</div><script src="../../static/documentation_options.js?v=8a448e45"></script>
+    <script src="../../static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../../static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../../static/scripts/furo.js?v=46bd48cc"></script>
+    <script src="../../static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../../static/copybutton.js?v=fd10adb8"></script>
+    <script src="../../static/design-tabs.js?v=f930bc37"></script>
+    </body>
+</html>
