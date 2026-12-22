@@ -44,6 +44,21 @@ class TestIdentifier(unittest.TestCase):
         }
         self.assertEqual(gi._identifier(c), "58:E6:C5:F9:83:C8")
 
+    def test_port_keyed_and_serial_pinned(self):
+        port = "/dev/serial/by-path/pci-0000:76:00.4-usb-0:1:1.0"
+        keyed = {
+            "devices": [port + ":/dev/ttyACM0"],
+            "env": {"HITL_ADAPTER_SERIAL": "{usb_serial}"},
+        }
+        self.assertEqual(gi._identifier(keyed), "usb port pci-0000:76:00.4-usb-0:1:1.0")
+        self.assertEqual(
+            gi._identifier(dict(keyed, match_serial="7C:0C:5F:CB:7D:9C")), "7C:0C:5F:CB:7D:9C"
+        )
+
+    def test_darwin_usb_location_identifier(self):
+        c = {"usb_location": "0x03110000", "env": {"HITL_ADAPTER_SERIAL": "{usb_serial}"}}
+        self.assertEqual(gi._identifier(c), "usb location 0x03110000")
+
     def test_no_identifier(self):
         self.assertEqual(gi._identifier({}), "")
 
@@ -104,7 +119,7 @@ class TestInventory(unittest.TestCase):
         self.assertEqual(c60["kind"], "usb")
         self.assertTrue(c60["pin_only"])
         self.assertFalse(c60["discovered"])
-        self.assertEqual(c60["identifier"], "58:E6:C5:11:FC:B0")
+        self.assertEqual(c60["identifier"], "usb port pci-0000:75:00.4-usb-0:1.4:1.0")
         self.assertIn("jtag", c60["capabilities"])
         # The HackRF component of the same composite unit.
         sdr = self._find("amd-rig", "sdr-0")
@@ -115,8 +130,8 @@ class TestInventory(unittest.TestCase):
         # Every C6 on the static-catalog hosts is reservable on its own (2026-12-17):
         # the row lists the board's own unit next to the phone unit it also serves.
         for host, dut, units in (
-            ("amd-rig", "c6-a", "android-phone, c6-a"),
-            ("amd-rig", "c6-b", "android-emu, c6-b"),
+            # c6-a is quarantined (stuck BOOT strap, 2026-12-21): the phone pairs with c6-b.
+            ("amd-rig", "c6-b", "android-phone, android-emu, c6-b"),
             ("mac-mini", "c6-c", "ios-phone, c6-c"),
             ("mac-mini", "c6-d", "ios-phone-2, c6-d"),
             ("mac-mini", "c6-e", "c6-e"),
@@ -132,6 +147,12 @@ class TestInventory(unittest.TestCase):
             self.assertEqual(row["unit"], units)
             self.assertFalse(row["pin_only"], (host, dut))
             self.assertIn("wss-app", row["capabilities"])
+        # A quarantined board keeps its own unit (repair checks by --unit) but no
+        # flash/radio caps, so nothing schedules onto it.
+        qa = self._find("amd-rig", "c6-a")
+        self.assertEqual(qa["unit"], "c6-a")
+        self.assertIn("quarantine", qa["capabilities"])
+        self.assertNotIn("flash", qa["capabilities"])
         # The SDR-tee'd pair: wired-only, pin-only, no radio caps.
         for dut in ("c6-0", "c6-1"):
             row = self._find("amd-rig", dut)

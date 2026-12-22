@@ -355,7 +355,9 @@ class AndroidDeviceTarget(PhoneTarget):
 
         # connect.json pins the board by `deviceName` (the iOS lane resolves it from the
         # reserved C6); it's None when the run didn't resolve one.
-        name = ble_name or deviceName or os.environ.get("HITL_DUT_BLE_NAME", "Led Widget")
+        from dut_ble_name import dut_ble_name
+
+        name = ble_name or deviceName or dut_ble_name() or "Led Widget"
         try:
             ok = AndroidBleProvisioner().provision(ssid, password, name, timeout=timeout)
         except Exception as e:  # noqa: BLE001 — a tap/chooser hiccup shouldn't abort the run
