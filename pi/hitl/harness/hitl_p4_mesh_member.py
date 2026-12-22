@@ -33,6 +33,7 @@ import os
 import re
 import secrets
 import shlex
+import signal
 import subprocess
 import sys
 import time
@@ -136,6 +137,9 @@ class Unit(rg.Gate):
             ns, res=res or Reservation(server=args.server, owner=args.owner, sku=sku, device=device)
         )
         self.label, self.sku, self.tar = label, sku, tar
+        # Set before the provision request goes out, cleared once it has left: while it is set
+        # the unit must not be handed back (run() makes it leave on every exit path).
+        self.meshed = False
 
     def identity_of(self, text: str) -> tuple[str, str] | None:
         if self.sku == "esp32p4-c6":
@@ -157,7 +161,8 @@ class Unit(rg.Gate):
             "while time.time()<end: out+=s.read(4096)\n"
             "if b'ESP-ROM' in out or b'rst:' in out:\n"
             "  end=time.time()+40\n"
-            "  while time.time()<end and not re.search(rb'C6 HELLO|front end up over SDIO', out): out+=s.read(4096)\n"
+            "  up=rb'C6 HELLO|front end up over SDIO|\\[player\\] identity'\n"
+            "  while time.time()<end and not re.search(up, out): out+=s.read(4096)\n"
             "  end=time.time()+3\n"
             "  while time.time()<end: out+=s.read(4096)\n"
             "time.sleep(0.5)\n"
@@ -323,6 +328,7 @@ class MeshGate:
             "admin_key": _b64(self.tool.new["admin_key"]),
         }
         for u in (self.g, self.m):
+            u.meshed = True  # from here on it may be in the mesh, even if the reply is lost
             rep = await u.flat(admin_msg("provision", **body), "mesh", 15)
             u.token = (rep.get("admin") or {}).get("provisionerToken")  # leave() needs it
             ph.check(
@@ -449,34 +455,65 @@ class MeshGate:
         return ph
 
     async def leave(self) -> rg.Phase:
+        """Both units leave: the app leave with the provisioner token, else "MESH LEAVE" on
+        the unit's own console. Each unit independently: one failing never skips the other."""
         ph = rg.Phase("leave")
         if self.gw_conn is not None:
-            await self.gw_conn.close()
+            try:
+                await self.gw_conn.close()
+            except Exception:  # noqa: BLE001
+                pass
             self.gw_conn = None
+        mismatch: BaseException | None = None
         for u in (self.g, self.m):
+            if not u.meshed:
+                ph.check(f"{u.label}_left", True, "never provisioned")
+                continue
             err = "no provisioner token"
             try:
                 if getattr(u, "token", None):
                     rep = await u.flat(admin_msg("leave", provisioner_token=u.token), "mesh", 15)
                     err = admin_error(rep)
-            except rg.IdentityMismatch:
-                raise
+            except rg.IdentityMismatch as e:  # not our board on that address: console only
+                mismatch, err = e, "identity mismatch on the network"
             except Exception as e:  # noqa: BLE001
                 err = f"{type(e).__name__}: {e}"
             if err in (None, "MESH_ADMIN_OK"):
+                u.meshed = False
                 ph.check(f"{u.label}_left", True, "app leave (provisioner token)")
             else:
+                left = await asyncio.to_thread(self.console_leave, u)
                 ph.check(
-                    f"{u.label}_left",
-                    self.console_leave(u),
-                    f"app leave: {err}; MESH LEAVE on its own console",
+                    f"{u.label}_left", left, f"app leave: {err}; MESH LEAVE on its own console"
                 )
+        if mismatch is not None:
+            self.phases.append(ph)
+            raise mismatch
         return ph
+
+    def ensure_left(self) -> None:
+        """Last line (run()'s finally): any unit still possibly in the mesh leaves through its
+        own console before its reservation is released. Never raises."""
+        stuck = [u for u in (self.g, self.m) if u.meshed]
+        if not stuck:
+            return
+        ph = rg.Phase("cleanup")
+        for u in stuck:
+            ph.check(f"{u.label}_left", self.console_leave(u), "MESH LEAVE on its own console")
+            if u.meshed:
+                log(
+                    f"[cleanup] {u.label}: STILL IN THE MESH after MESH LEAVE: needs a manual leave"
+                )
+        self.phases.append(ph)
 
     def console_leave(self, u: Unit) -> bool:
         """Leave through the unit's own console; True once its mesh says it left."""
-        u.console_since(f"{u.label}-leave-before")
-        text = u.console_line("MESH LEAVE")  # what the console printed while we held the port
+        try:
+            u.console_since(f"{u.label}-leave-before")
+            text = u.console_line("MESH LEAVE")
+        except Exception as e:  # noqa: BLE001
+            log(f"[leave] {u.label}: console unreachable: {type(e).__name__}: {e}")
+            return False  # what the console printed while we held the port
         end = time.monotonic() + 20
         while time.monotonic() < end:
             text += u.console_since(f"{u.label}-leave")
@@ -485,6 +522,8 @@ class MeshGate:
             time.sleep(2.0)
         u.save(f"console-{u.label}-leave.log", text)
         left = bool(re.search(r"\[mesh\] left the mesh", text))
+        if left:
+            u.meshed = False
         log(
             f"[leave] {u.label}: console {'says it left' if left else 'shows no leave'}"
             f"{' (forwarded to the front end)' if 'console -> front end: MESH LEAVE' in text else ''}"
@@ -528,12 +567,17 @@ class MeshGate:
         finally:
             try:
                 self.phases.append(await self.leave())
-            except BaseException as e:  # noqa: BLE001
+            except BaseException as e:  # noqa: BLE001 - run() still makes any unit left leave
                 log(f"[leave] {type(e).__name__}: {e}")
-                if isinstance(e, rg.IdentityMismatch):
+                if not isinstance(e, Exception):  # a kill or a mismatch: run() backstops it
                     raise
 
     def run(self) -> int:
+        def stop(sig, _frame):  # a kill (CI timeout, Ctrl-C) still runs the finally below
+            raise SystemExit(f"signal {sig}")
+
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, stop)
         try:
             self.m.res.acquire()
             self.g.res.acquire()
@@ -556,6 +600,10 @@ class MeshGate:
 
             traceback.print_exc()
         finally:
+            try:
+                self.ensure_left()
+            except BaseException as e:  # noqa: BLE001
+                log(f"[cleanup] {type(e).__name__}: {e}")
             for u in (self.m, self.g):
                 u._close_forward()
                 os.environ["HITL_SERIAL_LOG_DIR"] = u.args.log_dir

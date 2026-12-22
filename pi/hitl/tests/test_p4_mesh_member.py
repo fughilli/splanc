@@ -37,6 +37,9 @@ class FakeMesh:
         self.local_newer = False  # the member's effect was loaded on it after the last share
         self.op = 0x100
         self.logs: dict[str, str] = {}
+        self.app_leave_works = True
+        self.explode_on: str | None = None  # a request arm that kills the gate's connection
+        self.console_leaves: list[str] = []
 
     def serial(self, who: str, line: str) -> None:
         with open(self.logs[who], "a") as f:
@@ -101,6 +104,8 @@ class FakeBoard:
             m = oc.pb.ClientMessage.FromString(raw)
             arm = m.WhichOneof("msg")
             out = oc.pb.ServerMessage()
+            if arm == mesh.explode_on:
+                raise RuntimeError(f"fake: {arm} blew up")
             if arm == "hello":
                 out.welcome.mac, out.welcome.device_name = self.who
                 out.welcome.features.append("mesh")
@@ -115,7 +120,10 @@ class FakeBoard:
                     assert self.role == "gateway"
                     mesh.catch_up()  # a new app session: the gateway catches its members up
                 elif op == "leave":  # the provisioner's token, or LOCKED (no unlocked session here)
-                    if m.mesh_admin.leave.provisioner_token != b"tok-" + self.role.encode():
+                    if (
+                        not mesh.app_leave_works
+                        or m.mesh_admin.leave.provisioner_token != b"tok-" + self.role.encode()
+                    ):
                         out.mesh.admin.error = 2
                         await ws.send(out.SerializeToString())
                         continue
@@ -139,6 +147,14 @@ class FakeBoard:
                     mesh.look["member"] = m.submit_effect.effect_id
                     mesh.local_newer = True
                 out.result_ready.map_id = m.submit_effect.effect_id
+            elif arm == "get_hardware_config":
+                out.hardware_config_state.channels.add(led_count=60)
+            elif arm == "upload_chunk":
+                if m.upload_chunk.last:
+                    out.result_ready.map_id = "__meshmap"
+                else:
+                    out.chunk_ack.upload_id = m.upload_chunk.upload_id
+                    out.chunk_ack.seq = m.upload_chunk.seq
             elif arm == "get_effect_uniforms":
                 out.effect_uniforms.effect_id = mesh.look[self.role]
             else:
@@ -156,7 +172,26 @@ class FakeReservation:
             return subprocess.CompletedProcess(cmd, 0, "up\n", "")
         return subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, timeout=timeout)
 
+    def acquire(self):
+        self.held = True
+
+    def release(self):
+        self.held = False
+
+    id = "fake"
+    _unit = "u"
+
     def ssh_serialized(self, cmd, capture=False, timeout=None, **_):
+        mesh = self.board.mesh
+        if "MESH LEAVE" in cmd:  # typed on this unit's own console
+            mesh.console_leaves.append(self.board.role)
+            mesh.provisioned.discard(self.board.role)
+            return subprocess.CompletedProcess(
+                cmd,
+                0,
+                "[link] console -> front end: MESH LEAVE\n[c6] [mesh] left the mesh (console)\n",
+                "",
+            )
         assert cmd.startswith("hitl-monitor --reset"), cmd
         # The member reboots: its front end prints its identity, then the gateway catches it up.
         self.board.mesh.catch_up()
@@ -247,6 +282,79 @@ class MeshMemberFlowTest(unittest.TestCase):
         v = flow(g)
         self.assertEqual(v["synced"], "FAIL", v)
         self.assertNotEqual(v["session"], "PASS", v)
+
+    def run_e2e(self, g):
+        """run() as on hardware, flashing aside: acquire, setup (maps), every phase, the
+        leave, the finally cleanup, release."""
+
+        def bring_up(u, ph):
+            ph.note(f"{u.label}: fake bring-up, bound to {u.identity}")
+
+        for u in (g.g, g.m):
+            u.bring_up = (lambda uu: lambda ph: bring_up(uu, ph))(u)
+        rc = g.run()
+        return rc, {p.name: p.verdict for p in g.phases}
+
+    def test_end_to_end_run_passes_and_hands_back_clean(self):
+        g, mesh = gate("fixed")
+        rc, v = self.run_e2e(g)
+        self.assertEqual(rc, 0, v)
+        for name in (
+            "setup",
+            "form",
+            "synced",
+            "share",
+            "local",
+            "session",
+            "reboot",
+            "newer",
+            "leave",
+        ):
+            self.assertEqual(v.get(name), "PASS", (name, v))
+        self.assertEqual(mesh.provisioned, set())
+        self.assertEqual(mesh.console_leaves, [])  # the app leave worked
+        self.assertFalse(g.g.res.held or g.m.res.held)
+
+    def test_app_leave_refused_falls_back_to_the_console(self):
+        g, mesh = gate("fixed")
+        mesh.app_leave_works = False
+        rc, v = self.run_e2e(g)
+        self.assertEqual(v["leave"], "PASS", v)
+        self.assertEqual(sorted(mesh.console_leaves), ["gateway", "member"])
+        self.assertEqual(mesh.provisioned, set())
+
+    def test_a_crash_mid_run_still_leaves_the_mesh(self):
+        g, mesh = gate("fixed")
+        mesh.explode_on = "submit_effect"  # the local load dies mid-run
+        rc, v = self.run_e2e(g)
+        self.assertEqual(rc, 1, v)
+        self.assertEqual(mesh.provisioned, set(), v)
+        self.assertFalse(g.g.res.held or g.m.res.held)
+
+    def test_a_kill_mid_run_still_leaves_the_mesh(self):
+        g, mesh = gate("fixed")
+
+        async def killed():
+            raise SystemExit("signal 15")
+
+        g.local = killed
+        with self.assertRaises(SystemExit):
+            self.run_e2e(g)
+        self.assertEqual(mesh.provisioned, set())
+        self.assertFalse(g.g.res.held or g.m.res.held)
+
+    def test_a_broken_leave_phase_is_backstopped_before_release(self):
+        g, mesh = gate("fixed")
+
+        async def broken():
+            raise SystemExit("signal 15 during the leave")
+
+        g.leave = broken
+        with self.assertRaises(SystemExit):
+            self.run_e2e(g)
+        self.assertEqual(sorted(mesh.console_leaves), ["gateway", "member"])
+        self.assertEqual(mesh.provisioned, set())
+        self.assertFalse(g.g.res.held or g.m.res.held)
 
     def test_never_talks_to_another_board(self):
         g, _ = gate("fixed")
