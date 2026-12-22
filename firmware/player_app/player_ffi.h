@@ -188,6 +188,9 @@ bool lm_fxs_last_was_store(void);
 // After a submit_groups that answered result_ready: whether groups are stored (false:
 // it was a clear). lm_groups_forget: the frame could not be persisted, so drop them.
 bool lm_groups_stored(void);
+// The last map upload was the stored map again (same map_id, led_count and positions): it
+// kept the LED groups, topology and group modules, so their files stay (#1453).
+bool lm_map_kept_fixture(void);
 void lm_groups_forget(void);
 uint32_t lm_groups_hash(void);
 // Implemented by the app (main.cpp): `cap` bytes from byte `file_off` of the stored
