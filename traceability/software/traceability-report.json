@@ -20,9 +20,9 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5066,
+    "test_cases": 5072,
     "test_cases_owned": 943,
-    "test_cases_unowned": 4123,
+    "test_cases_unowned": 4129,
     "test_cases_quarantined": 0,
     "gaps": 81
   },
@@ -2390,7 +2390,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1179,
+        "cases": 1185,
         "owned": 159,
         "quarantined": 0,
         "owners": [
@@ -23586,6 +23586,66 @@
       "status": "passed",
       "declared": [],
       "file": "pi/hitl/tests/test_kiosk_visitor_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_la_timing::test_an_explicit_rate_wins",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_la_timing::test_an_explicit_rate_wins",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_la_timing.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_la_timing::test_broker_options_pass_through",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_la_timing::test_broker_options_pass_through",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_la_timing.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_la_timing::test_every_timing_capture_goes_through_la_timing",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_la_timing::test_every_timing_capture_goes_through_la_timing",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_la_timing.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_la_timing::test_multi_channel_defaults_to_24_mhz",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_la_timing::test_multi_channel_defaults_to_24_mhz",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_la_timing.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_la_timing::test_single_channel_keeps_the_broker_default",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_la_timing::test_single_channel_keeps_the_broker_default",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_la_timing.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_la_timing::test_the_scan_catches_hand_built_bodies",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_la_timing::test_the_scan_catches_hand_built_bodies",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_la_timing.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_lan_relay::test_a_blacked_out_dut_hangs_new_connections_until_the_browser_gives_up",
