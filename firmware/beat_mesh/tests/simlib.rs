@@ -348,7 +348,7 @@ pub fn run(cfg: &RunCfg) -> (Vec<Trace>, Vec<Box<SimNode>>) {
     for node in nodes.iter_mut() {
         node.set_mesh(cfg.mesh);
     }
-    let mut buf = [0u8; 64];
+    let mut buf = [0u8; splanc_beat::wire::MAX_BODY];
     let mut t: i64 = 0;
     while t < end {
         if let Some((k, at, e)) = cfg.net.clock_step {
