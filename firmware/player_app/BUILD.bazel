@@ -102,8 +102,10 @@ exports_files([
 # The C ABI over the player stack, as the firmware links it. Bare-metal
 # only (it carries the panic handler); the host test drives the same source
 # via :player_ffi_host.
-rust_static_library(
-    name = "player_ffi",
+# player_ffi_listen: the same library for mesh players with a microphone (splanc.mini):
+# the beat node pools and tracks (beat_ffi.rs `lm_beat_listen`); the others only follow.
+[rust_static_library(
+    name = "player_ffi" + sfx,
     srcs = [
         "audio_ffi.rs",
         "beat_ffi.rs",
@@ -125,7 +127,8 @@ rust_static_library(
         "uniform_pool.rs",
         "wifi_ffi.rs",
     ],
-    crate_name = "ledmapper_player_ffi",
+    # Its own output name: two staticlibs of one crate name would write the same .a.
+    crate_name = "ledmapper_player_ffi" + sfx,
     crate_root = "ffi.rs",
     edition = "2021",
     # LED cap SSOT (led_caps.bzl): ffi.rs FX_TOPO_CAP reads env!("LM_MAX_LEDS").
@@ -147,7 +150,7 @@ rust_static_library(
         "@embedded//platforms:is_esp32c6": [
             "--cfg=lm_mesh",
             "-Copt-level=s",
-        ],
+        ] + extra,
         "//conditions:default": [],
     }),
     # esp32c3 is a build-only target (see //MODULE.bazel + firmware/netstack);
@@ -185,7 +188,13 @@ rust_static_library(
         "@crates//:micropb",
         "@pbview",
     ],
-)
+) for sfx, extra in [
+    ("", []),
+    (
+        "_listen",
+        ["--cfg=lm_beat_listen"],
+    ),
+]]
 
 # The same ffi.rs against the HOST capacity profile, for the host test (the
 # profiles differ only in repeated-field capacities).
@@ -1444,6 +1453,9 @@ NETSTACK_VARIANTS = [
     ),
 ]
 
+# Players with a microphone: they link :player_ffi_listen (the beat's pool and tracker).
+_MIC_VARIANTS = ("_splancmini",)
+
 # Players whose transport is a twin of :netstack_transport (same defines).
 _TRANSPORT_TWINS = ("_ctrltrace", "_meshspike", "_meshdev")
 
@@ -1704,7 +1716,8 @@ cc_library(
         # The LM_CTRL_TRACE / LM_MESH_SPIKE images link their transport twin (see below).
         ":netstack_transport" + (sfx if sfx in _TRANSPORT_TWINS else ""),
         ":ota_app",  # OTA handoff + health (docs/design/ota.md)
-        ":player_ffi",
+        # Mesh players with a microphone pool and track the beat; the rest follow it.
+        ":player_ffi" + ("_listen" if sfx in _MIC_VARIANTS else ""),
         ":ws_codec",
         "//firmware/landing:landing_page",
         "@embedded//libs/board:arduino_core",
