@@ -105,51 +105,60 @@ That matches `kRuntimeHeapReserve` (63,488). Of it, the vendor radios are 51,416
 
 #### 2.2.1 Before setup()
 
-PENDING (heap walk at setup entry, §9).
+A heap walk at `setup()` entry (measurement-only image, rig-5 c6-70dba8, 2026-12-22; blocks
+of 192 B and up, with their headers) matched to the task list (`uxTaskGetSystemState`
+stack bases) and the tasks' lowest high-water marks over the whole run (19 status lines:
+boot, 1024+1024 under load, 3 TLS reconnects, an Improv re-provision):
+
+| Block | Bytes | Peak use | Note |
+| --- | ---: | ---: | --- |
+| Arduino `loopTask` stack | 12,300 | 8,876 | ours, sized by `stack_bound_test` |
+| `esp_timer` task stack | 8,716 | 408 | **C1**: 2,048 is enough |
+| `main` task stack | 4,620 | | IDF's app_main; freed when it returns (gone at boot done), so it is not in the boot heap |
+| `IDLE` stack | 2,316 | 232 | created static from `vApplicationGetIdleTaskMemory` |
+| `Tmr Svc` stack | 2,060 | 260 | created static (`vApplicationGetTimerTaskMemory`) |
+| 5 TCBs | 1,800 | | 360 B each |
+| 3 other blocks | 1,316 | | |
+| **walked** | **32,688** | | |
+| not walked | ≈ 12,000 | | blocks under 192 B, heap-region and TLSF overhead; the raw-heap figure itself is ± a few KB |
+
+The radio tasks come up later, in `setup()`, from the runtime heap: `wifi` (6,656 B stack,
+1,936 used) and `ble_ll_task` (5,120 B, 944 used). Both, and `esp_timer`, go through
+`xTaskCreatePinnedToCore` (`esp_timer_init` and the radio OS adapters' `task_create`
+wrappers), which a link-time wrap can resize: C1.
 
 ### 2.3 Runtime worst states
 
 | State | LEDs | Min free | Runtime draw | Source |
 | --- | ---: | ---: | ---: | --- |
 | provisioned rejoin, wss, map, effect, 3 handshakes | 2048 | 32,500 | 62,048 | this run |
-| Improv provisioning (central connected) + first handshake, first boot after an erase | 512 | 22,792 | ≈ 119,600 (unverified) | this run, first boot: idle at 32,780 B free *before* the central connected, about 56 KB more in use than the provisioned boot. The steps line of that boot wasn't captured. |
-| Improv **re-provision at 2048** + first handshake | 2048 | PENDING | PENDING | `led_capacity --reprovision` (new, R0) |
+| Improv provisioning (central connected) + first handshake, unconfigured (0+0) first boot | 512 | 20,200–22,792 | ≈ 120,000 | two runs. Not an unprovisioned-state cost: see the finding below. |
+| Improv **re-provision at 2048** + first handshake | 2048 | **28,080** | **63,876** | `led_capacity --improv --reprovision`, rig-5 c6-70dba8, PASS (measurement image, boot heap 155,756). The heaviest state measured at 2048: 1,828 B below the loaded min of the same run (29,908), and 388 B over `kRuntimeHeapReserve`. The floor still held (+3,504). |
 | mesh active (`_meshdev` lane, CI) | small | 24,000–27,900 | — | ram-runtime dataset, 2026-12-21 |
 | CI corpus, `esp32c6_netstack` lane (2048 configured) | 2048 | 7,032–21,112 | — | ram-runtime dataset; includes the by-design heap borrows of #1108 |
 
-**Open finding.** If the unprovisioned state really draws ≈ 56 KB more than the provisioned
-one, a 1024+1024 board that loses its Wi-Fi and is re-provisioned over Improv runs out of
-heap. Its boot-sized LED buffers already take 47,808 B more than at 512. No CI test
-covers that state: every HITL test provisions at the default 512 LEDs, and `led_capacity`
-resizes only after it has provisioned. R0 adds `led_capacity --reprovision` to measure it.
-If it is real, it is the first thing to fix, ahead of every cut below.
+**Finding: the unconfigured (0+0) boot holds ≈ 48 KB more than a configured one.** The
+re-provision run settles the 2048 case (above): a configured 1024+1024 lamp re-provisioned
+over Improv stays above the floor. The low heap of the first boot is something else. The
+first boot runs unconfigured (no LED counts stored, so the default 512), and its
+`[heap] steps` line (R0) puts the difference in one step:
 
-### 2.4 Vendor blobs
+| `netstack_setup` (step 16 → 17) | free after the vendor scan | boot done | took |
+| --- | ---: | ---: | ---: |
+| configured 1024+1024 | 41,832 | 42,656 (40,060 at step 17) | 27,280 |
+| unconfigured 0+0 | 83,160 (CI corpus, 6 boots) | 34,644 | **80,336** |
 
-| Blob | IRAM | .data + .bss | Heap at boot | Total |
-| --- | ---: | ---: | ---: | ---: |
-| BLE controller (libble_app, libbt) | 25,314 | 865 | 24,136 (whole BLE step, host included) | 50,315 |
-| Wi-Fi (libpp, libnet80211, libwpa_supplicant, libphy, libesp_phy, libcoexist, libesp_wifi) | 18,776 | 19,313 | 27,280 (whole `netstack_setup` step) | 65,369 |
-| IDF core (FreeRTOS, hw_support, spi_flash, hal, newlib, heap, esp_timer, esp_mm, esp_system, riscv, esp_rom) | 50,240 | 7,207 | pre-setup stacks (§2.2.1) | |
+The vendor init and scan cost the same in both. Then the configured boot loses nothing
+after the scan, while the unconfigured one loses ≈ 48.5 KB. It keeps them after it has
+been provisioned (30,056 B free at 512 LEDs, against 40,616 at 2048), until the resize
+reboot. Nothing in `netstack_setup` allocates by LED count, so this is either something
+that sizes itself to the free heap or a path only the unconfigured boot takes. A heap walk
+of a 0+0 boot is running to say which.
 
-The Wi-Fi blob is still initialised and resident even though the netstack does all RX/TX,
-association, WPA2 and TCP itself. The vendor keeps the PHY, calibration and the channel
-calls.
-
-### 2.5 The C5 projection
-
-From [netstack-c5-port.md §5a](netstack-c5-port.md): the C5 has 131,184 B less SRAM below
-the ROM-reserved region. The region above it is 112 B larger, and the wireless blobs grow
-about 5,700 B. So the C5 boot heap is about the C6's minus 136,772 B:
-
-| | Bytes |
-| --- | ---: |
-| C6 boot heap, measured (this image) | 158,348 |
-| C5 boot heap, same app (≈ ±10 KB until M4 links it) | ≈ 21,576 |
-| Needed for 1024+1024 | 151,864 |
-| **Gap** | **≈ 130,300** |
-| Target margin | 8,192 |
-| **Cuts needed** | **≈ 138,500** |
+It matters twice. The first Improv provisioning of every new lamp dips to 20,200 B free
+(largest block 7,796), below `kHeapFloor`. And a fresh C5 lamp would have to pass through
+the same state with ≈ 21.6 KB of boot heap (§2.5). It is listed as C17 until it is
+attributed.
 
 ## 3. Candidate cuts
 
@@ -161,10 +170,10 @@ Ranked by bytes per unit of effort:
 
 | # | Cut | Bytes | Kind | Effort | Risk | Evidence / what decides it |
 | --- | --- | ---: | --- | --- | --- | --- |
-| C1 | **Vendor task stacks**: wrap the vendor task creates (esp_timer, IDLE/Tmr Svc if heap) and size them from the static bound + `[stack]` HWM, as #270 did for ours | 4–8 K (§2.2.1) | boot | S | low–med | Oct audit: esp_timer 8.5 KB stack, 0.4 KB used. It now also runs `ns_mac_rx_shed`, so re-bound it. |
-| C2 | **kRuntimeHeapReserve from measurement**: the reserve becomes the max measured draw plus a stated margin, per chip, from the HITL gate (§6) instead of a hand-rounded constant | 1.4 K now; it tracks every peak cut after | need | S | low | 62,048 measured vs 63,488 set |
+| C1 | **Vendor task stacks**: wrap `xTaskCreatePinnedToCore` and give `esp_timer`, `wifi` and `ble_ll_task` measured stacks (≥ 1.5 × peak + 1 KB, host-tested), reported on the `[stack]` line | **11,776**: 6,656 boot + 5,120 peak | boot + peak | S | low–med | §2.2.1: 8,704 → 2,048 (408 used), 6,656 → 4,096 (1,936), 5,120 → 2,560 (944). IDLE/Tmr Svc are created static: not this wrap. |
+| C2 | **kRuntimeHeapReserve from measurement**: the reserve becomes the max measured draw plus a stated margin, per chip, from the HITL gate (§6) instead of a hand-rounded constant | 0 now; it banks every peak cut after (C1's 5,120 first) | need | S | low | the re-provision state draws 63,876, 388 over the 63,488 set (§2.3), so there is nothing to take today |
 | C3 | **TLS handshake region** 10,240 → 9,216 | 1,024 | boot | S | low | peak `tls=` 7,020–7,884 over the CI corpus, plus the region's own TLSF control block. The shared-heap fallback (`fb=`) catches an overflow, but at the worst moment, so keep ≥ 1 KB of slack. |
-| C4 | **Log ring** 8 KB → 4 KB with a drop counter | 4,452 | boot | S | med | needs the drop counter first: the hardware-truth rule needs complete DUT logs |
+| C4 | **Log ring** 8 KB → 4 KB with a drop counter | 4,452 | boot | S | med | the drop counter is in R0. First run: fill peak 2,813 / 8,192, 0 drops over 19 samples, including the heap-walk burst at boot. Cut once the CI lanes show the same. |
 | C5 | **`tx_l2` encrypt in place** (the SW-CCMP fallback's 1,700 B output buffer) | 1,700 | boot | S–M | med | the path only runs before the HW key is installed: a host test drives it |
 | C6 | **Cold vendor IRAM → flash**: the vendor Wi-Fi TX/RX path (libpp/libnet80211 `PERF` set, ≈ 12.4 KB) no longer runs per frame, because the netstack owns RX/TX | 8–12 K | boot | M | med | needs a hit profile (JTAG PC sampling) and a flash-write stress run. #266 moved `pm.o` once and hung provisioning, so move function by function. |
 | C7 | **Heap floor from a fragmentation audit**: `kHeapFloor` 24 KB → 16 KB once the largest post-boot request is bounded (TLS records are in their region since #272; `big=` 6,818) | 8,192 | need | M | med (UN-7) | the CI corpus min-free + largest-block distribution; `[heap] alloc FAILED` counts must be zero outside the #1108 borrows |
@@ -177,6 +186,7 @@ Ranked by bytes per unit of effort:
 | C14 | Topology geometry `ARENA_MEM` sized exactly per upload | 0 worst / ≈ 8 K typical | — | S | low | a typical scan takes about 4.1 KB, but the cap (`map_too_large`) still needs 12 KB live |
 | C15 | Improv buffers (`IMPROV_SVC`, `s_rbuf`, `s_ring`) allocated per central | 0 worst / 8.6 K typical | — | S | low | the worst state has an Improv central connected |
 | C16 | FX arenas (`FX_ARENA`, `DECK_A`, `FX_AUX`) sized to the loaded program | 0 worst | — | M | — | worst case = the effect capacity, which the C6 must keep. Not planned. |
+| C17 | **The unconfigured boot's ≈ 48.5 KB** (§2.3 finding) | 0 at 2048 / ≈ 48 K in the provisioning state of a new lamp | peak | ? | ? | being attributed (heap walk of a 0+0 boot). Decides whether a fresh C5 can be provisioned at all. |
 
 Not cut: the TLS record slot and session (#272/#1187 already single-session), the effect
 capacity (D-940 keeps it), and the `leds` render buffer (3 B/LED, removing it loses
@@ -258,6 +268,13 @@ What this plan adds:
 | PR | Cut | C6 boot heap | Δ | C5 gap |
 | --- | --- | ---: | ---: | ---: |
 | main @ 4cb3f7a89 | baseline | 158,348 | | −130,300 |
+| #1343 | R0 instrumentation | 158,268 | −80 | −130,380 |
+| #1345 | C5 `tx_l2` in place | 159,964 | +1,696 | −128,684 |
+| #1347 | C3 TLS small region 9 KB | 160,988 | +1,024 | −127,660 |
+| (C1, HITL running) | vendor task stacks | 167,644 + 5,120 peak | +6,656 (+5,120 via C2) | −121,004 (−115,884 with C2) |
+
+Boot heap = the predicted boot heap of each image (`boot_heap_budget_test`, calibrated to
+HITL). The C5 gap moves by the same bytes: every cut here is in code both chips share.
 
 ## 8. Owner decisions this needs
 
@@ -278,5 +295,9 @@ The plan doesn't wait on these: C1–C10 go ahead now. They decide whether the C
 - Static attribution: release `ram-data`, `ram-state.json.gz`, commit 96ee8635.
 - HITL: `led_capacity --improv` on hitl-rig-5 c6-70ceb4, PASS, `[heap] steps` line, DUT log
   attached to the R0 PR.
+- HITL: `led_capacity --improv --reprovision` on hitl-rig-5 c6-70dba8 (2026-12-22, PASS),
+  measurement-only image with a heap walk and task list at `setup()` entry and boot done
+  plus a per-status-line task high-water line (not committed): §2.2.1, §2.3, C1.
+- CI history: `ram-runtime.json` (53 HITL runs with a `tls_peak`, max 7,928): C3.
 - CI corpus: the `hitl-serial-logs` artifact of HITL run 50712319728 (71 DUT logs): RX ring
   high-water, `ring_full`, side queue, `tls=` peak.
