@@ -18,6 +18,7 @@ pub mod calib;
 pub mod fusion;
 pub mod gesture;
 pub mod hub;
+pub mod mag;
 pub mod math;
 pub mod mpu6050;
 

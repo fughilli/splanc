@@ -1231,7 +1231,9 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
         "gravity-down vector, linear acceleration, shake level and tap/shake counters. With samples > 1, a short " +
         "time series. Effects read the same values through uniforms named imu_quat (vec4 w,x,y,z), imu_euler " +
         "(vec3 roll,pitch,yaw rad), imu_gravity (vec3 unit down), imu_lin_accel / imu_accel (vec3, g), imu_gyro " +
-        "(vec3 rad/s), imu_shake (0..1), imu_tap / imu_shake_count (counters).",
+        "(vec3 rad/s), imu_shake (0..1), imu_tap / imu_shake_count (counters), imu_heading_valid (1 while a " +
+        "calibrated compass holds yaw 0 to magnetic north), baro_alt (m above the boot height) and baro_pressure " +
+        "(hPa) on boards with a barometer.",
       inputSchema: {
         samples: z.number().int().min(1).max(50).optional().describe("readings to take (default 1)"),
         interval_ms: z.number().int().min(20).max(2000).optional().describe("spacing between readings (default 100)"),
