@@ -875,11 +875,10 @@ static FILE *fs_open(const char *path, const char *mode) {
 // collide (writes are serialized on this task anyway).
 // Set by every littlefs write; the effect store's cached usage is re-measured (below).
 static bool g_fs_usage_stale = true;
-#if defined(LM_LINK)
 // Bumped by every write of the persisted effect (kEffectPath): the P4 reports it to its front
-// end, whose mesh holds a copy of the frame (link_transport.cpp, lm_link_fx_gen).
+// end, whose mesh holds a copy of the frame (link_transport.cpp, lm_link_fx_gen); a C6
+// player's mesh reads it (lm_mesh_fx_gen) to notice a new deck-A effect.
 static uint32_t g_fx_gen = 0;
-#endif
 static bool fs_write_parts(const char *path, const uint8_t *data, size_t len, const uint8_t *more,
                            size_t more_len);
 static bool fs_write_file(const char *path, const uint8_t *data, size_t len) {
@@ -895,11 +894,7 @@ static bool fs_write_parts_(const char *path, const uint8_t *data, size_t len, c
 // a client is on a settled link, #371) took turns with frames.
 static void fs_wq_supersede(const char *path);
 static void fs_changed(const char *path) {
-#if defined(LM_LINK)
   if (strcmp(path, kEffectPath) == 0) g_fx_gen++;
-#else
-  (void)path;
-#endif
 }
 static bool fs_write_parts(const char *path, const uint8_t *data, size_t len, const uint8_t *more,
                            size_t more_len) {
@@ -1039,6 +1034,32 @@ extern "C" uint32_t lm_mesh_state_store(const uint8_t *buf, uint32_t len) {
     return 0;
   }
   return fs_write_file(kMeshStatePath, buf, len) ? 1 : 0;
+}
+
+// The catch-up ordering rule (mesh_blob.rs LocalLook): where this fixture's deck-A effect came
+// from (loaded here or from the mesh) and when, kept with fx.pb across a reboot, and fx.pb's
+// write counter, so the mesh notices a new one.
+static const char kMeshLookPath[] = "/lfs/mesh_look.bin";
+
+extern "C" uint32_t lm_mesh_fx_gen(uint32_t *gen) {
+  *gen = g_fx_gen;
+  return 1;
+}
+
+extern "C" uint32_t lm_mesh_look_load(uint8_t *buf, uint32_t cap) {
+  FILE *f = fs_open(kMeshLookPath, "rb");
+  if (f == nullptr) return 0;
+  size_t n = fread(buf, 1, cap, f);
+  fclose(f);
+  return (uint32_t)n;
+}
+
+extern "C" uint32_t lm_mesh_look_store(const uint8_t *buf, uint32_t len) {
+  if (buf == nullptr || len == 0) {
+    remove(kMeshLookPath);
+    return 1;
+  }
+  return fs_write_file(kMeshLookPath, buf, len) ? 1 : 0;
 }
 
 // Effect sharing (mesh M6, mesh_blob.rs): the persisted deck-A frame is a blob a member may

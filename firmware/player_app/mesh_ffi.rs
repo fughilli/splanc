@@ -1822,6 +1822,18 @@ mod stubs {
     extern "C" fn lm_loop_owns(_: *const u8, _: usize) -> bool {
         false
     }
+    #[no_mangle]
+    extern "C" fn lm_mesh_fx_gen(_: *mut u32) -> u32 {
+        0
+    }
+    #[no_mangle]
+    extern "C" fn lm_mesh_look_load(_: *mut u8, _: u32) -> u32 {
+        0
+    }
+    #[no_mangle]
+    extern "C" fn lm_mesh_look_store(_: *const u8, _: u32) -> u32 {
+        1
+    }
     // Kiosk (D-720): kiosk_ffi.rs's side. A member takes a visitor's play; a gateway relays.
     #[no_mangle]
     extern "C" fn lm_kiosk_visitor_group() -> i32 {
