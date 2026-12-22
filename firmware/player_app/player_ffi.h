@@ -590,6 +590,9 @@ bool lm_fps_held(void);
 // The rate the effect runs at now (the rung, or what it achieves while lagging).
 uint32_t lm_fps_current_fps(void);
 uint32_t lm_fx_render_gen(void);
+// The autoscaler's view for the render telemetry (telemetry.h): rung, measured rate (0 none
+// yet), lagging 0/1, resets since boot (effect reloads). Under the player_mutex; NULLs skipped.
+void lm_fps_telemetry(uint32_t *rung, uint32_t *achieved, uint32_t *lagging, uint32_t *resets);
 // Per-frame overrun budget in CPU cycles for the current rung (cpu_hz / fps).
 uint32_t lm_fps_budget_cycles(void);
 // Whether the lag state changed since last reported (read + update); *lagging

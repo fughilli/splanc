@@ -1544,6 +1544,7 @@ cc_library(
         "systimer_guard.h",
         "cache_lock.h",
         "main.cpp",
+        "telemetry.h",  # render health (#1424)
         "boot_mark.h",
         "pdm.h",
         "unmapped_layout.h",
@@ -2217,6 +2218,7 @@ P4_PLAYER_MODULES = select({
         "sensor_bus.h",
         "serial_log.h",
         "systimer_guard.h",
+        "telemetry.h",  # render health (#1424)
         "tls_region.h",
         "unmapped_layout.h",
         "wled_discovery.cpp",
@@ -2424,6 +2426,7 @@ cc_binary(
         "player_module.h",
         "serial_log.h",
         "systimer_guard.h",
+        "telemetry.h",  # render health (#1424)
         "unmapped_layout.h",
         ":build_info_h",  # generated build_info.h (git commit + dirty flag)
     ] + WS2812_SRCS,
@@ -2514,6 +2517,7 @@ cc_binary(
         "player_module.h",
         "serial_log.h",
         "systimer_guard.h",
+        "telemetry.h",  # render health (#1424)
         "unmapped_layout.h",
         ":build_info_h",  # generated build_info.h (git commit + dirty flag)
     ] + WS2812_SRCS,
@@ -2804,6 +2808,22 @@ cc_test(
     srcs = ["console_watch_test.cc"],
     deps = [
         ":console_watch",
+        "@rules_requirements//cc:case",
+    ],
+)
+
+# Render health, always on (#1424): the [ft]/[late] windows and the mesh telemetry's
+# render counters.
+cc_library(
+    name = "telemetry",
+    hdrs = ["telemetry.h"],
+)
+
+cc_test(
+    name = "telemetry_test",
+    srcs = ["telemetry_test.cc"],
+    deps = [
+        ":telemetry",
         "@rules_requirements//cc:case",
     ],
 )
@@ -3137,6 +3157,7 @@ py_test(
         "serial_log.h",
         "stack_bound.json",
         "stack_bound_p4.json",
+        "telemetry.h",  # render health (#1424)
         "unmapped_layout.h",
         "wled_discovery.cpp",
         ":esp32p4_player_c6_elf",
@@ -3173,6 +3194,7 @@ py_test(
         "serial_log.h",
         "stack_bound.json",
         "systimer_guard.h",
+        "telemetry.h",  # render health (#1424)
         "unmapped_layout.h",
         ":esp32c6_netstack_elf",
         "@embedded//tools:riscv_objdump",

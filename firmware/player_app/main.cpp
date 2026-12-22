@@ -93,6 +93,7 @@
 #include "firmware/player_app/serial_log.h"
 #include "firmware/player_app/devlog.h"  // the retained device log (get_device_log)
 #include "firmware/player_app/incident.h"  // the incident ring (survives soft resets)
+#include "firmware/player_app/telemetry.h"  // render health, always on (#1424)
 #if defined(LM_FLASH_SUSPEND)
 #include "firmware/player_app/flash_suspend/lm_flash_suspend.h"
 #endif
@@ -3556,23 +3557,11 @@ static void osc_drain_frame();  // native OSC on the netstack build (below)
 // stores; a torn read of a stat costs one window's accuracy, nothing else), read +
 // cleared by the render task when it prints the [fx] line. Lets a test see a render
 // or wire stall from the device side; the logic analyzer sees the wire itself.
-struct CadenceWin {
-  uint32_t n, min_us, max_us;
-  uint64_t sum_us;
-  // An interval read across a device-clock step back (see wall_span_us) is not an
-  // interval: skip it rather than log a wrapped 4.29e9 us.
-  void add(int64_t span_us) {
-    if (span_us < 0) return;
-    uint32_t us = span_us > 0xffffffffLL ? 0xffffffffu : (uint32_t)span_us;
-    if (n == 0 || us < min_us) min_us = us;
-    if (us > max_us) max_us = us;
-    sum_us += us;
-    n++;
-  }
-  void clear() { n = min_us = max_us = 0, sum_us = 0; }
-  uint32_t mean() const { return n ? (uint32_t)(sum_us / n) : 0; }
-};
-static CadenceWin g_cad_render, g_cad_wire;
+// The render side lives in lm_tm::Telemetry (telemetry.h, #1424): one latched window the
+// [ft]/[late] lines print and the mesh telemetry reports. The wire side stays here.
+using CadenceWin = lm_tm::Cadence;
+static lm_tm::Telemetry g_tm;
+static CadenceWin g_cad_wire;
 // A wall-clock span in us from two esp_timer reads, never negative. esp_timer (and
 // millis()) on the c6 has been seen to step BACK by whole multiples of 2^24 systimer
 // ticks (1.048576 s; 1..82 of them in CI logs, root cause in the clock itself), and a
@@ -3586,12 +3575,10 @@ static inline uint32_t wall_span_us(int64_t from_us, int64_t to_us) {
 }
 static int64_t g_wire_last_us = 0;   // last effect-frame transmit start (xmit task)
 static uint32_t g_fx_dt_max_ms = 0;  // largest effect time step this window
-// Late effect frames this window (PR-40): a render-start interval over 1.5 periods of the live
-// rung — a dropped frame. The `[late]` line (HITL gates: mesh_join_admin) says how many, the
-// worst, and how long before the line the worst one started.
-static uint32_t g_late_n = 0, g_late_max_us = 0;
+// Late effect frames (PR-40) are counted in g_tm: a render-start interval over 1.5 periods of
+// the live rung — a dropped frame. The `[late]` line (HITL gates: mesh_join_admin) says how
+// many, the worst, and how long before the line the worst one started.
 static uint32_t g_xf_hold_us = 0;  // the crossfade hold's compute this [ft] window (D-692)
-static int64_t g_late_at_us = 0;
 // The reserve (D-460, render_once's pacing): held while deadline work (lm_bg_work_begin) has
 // been open kReserveAfterUs, and kReserveHoldUs after the last such sighting (a TLS
 // handshake's two crypto steps are a client round trip apart; one reserve spans both). A
@@ -4033,15 +4020,9 @@ static uint32_t render_once() {
     if (s_fx_last_ms != 0 && (int32_t)(now - s_fx_last_ms) < 0) dt_ms = s_fx_good_dt_ms;
     else if (s_fx_last_ms != 0) s_fx_good_dt_ms = dt_ms;
     if (s_fx_last_ms != 0 && fx_last_us != 0) {
-      g_cad_render.add(now_us - fx_last_us);
-      const uint32_t iv = (uint32_t)(now_us - fx_last_us);
-      const uint32_t period_us = lm_fps_budget_cycles() / (kCpuHz / 1000000u);
       // A clock step (mesh time's `[clock] millis() stepped`) makes one interval negative:
-      // not a late frame.
-      if (period_us != 0 && now_us > fx_last_us && iv > period_us + period_us / 2) {
-        g_late_n++;
-        if (iv > g_late_max_us) g_late_max_us = iv, g_late_at_us = fx_last_us;
-      }
+      // neither an interval nor a late frame (telemetry.h).
+      g_tm.frame(now_us - fx_last_us, lm_fps_budget_cycles() / (kCpuHz / 1000000u), fx_last_us);
     }
     s_fx_last_ms = now == 0 ? 1 : now;
     fx_last_us = now_us;
@@ -4286,24 +4267,33 @@ static uint32_t render_once() {
         // fx_bench's frame cycles are unchanged: render-start and wire-out-start
         // interval count:min/mean/max (µs) over the window, the largest effect time
         // step (ms), the live rate, and the render sleeps (ms) the window used.
-        Log().printf("[ft] r%u:%u/%u/%u w%u:%u/%u/%u dt%u fps=%u sl=%u-%u\n",
-                     (unsigned)g_cad_render.n, (unsigned)g_cad_render.min_us,
-                     (unsigned)g_cad_render.mean(), (unsigned)g_cad_render.max_us,
+        // Then (#1424) the autoscaler's measured rate next to its rung, the effect reloads
+        // since boot (each puts the rung back to 30), loopTask stalls since boot (>= 100 ms /
+        // >= 500 ms) and this window's longest loop gap (ms).
+        {
+          uint32_t rung = 0, ach = 0, lag = 0, rl = 0;
+          lm_fps_telemetry(&rung, &ach, &lag, &rl);
+          g_tm.latch(esp_timer_get_time(), rung, ach, lag != 0, rl);
+        }
+        const lm_tm::Window &tw = g_tm.last();
+        const lm_tm::Totals tt = g_tm.totals();
+        Log().printf("[ft] r%u:%u/%u/%u w%u:%u/%u/%u dt%u fps=%u sl=%u-%u ach=%u rl=%u st=%u/%u lp=%u\n",
+                     (unsigned)tw.frames, (unsigned)tw.iv_min_us, (unsigned)tw.iv_mean_us,
+                     (unsigned)tw.iv_max_us,
                      (unsigned)g_cad_wire.n, (unsigned)g_cad_wire.min_us,
                      (unsigned)g_cad_wire.mean(), (unsigned)g_cad_wire.max_us,
                      (unsigned)g_fx_dt_max_ms, (unsigned)lm_fps_current_fps(),
                      (unsigned)(g_fx_delay_min == 0xffffffffu ? 0 : g_fx_delay_min),
-                     (unsigned)g_fx_delay_max);
+                     (unsigned)g_fx_delay_max, (unsigned)tw.achieved_fps, (unsigned)tt.reloads,
+                     (unsigned)tt.stalls, (unsigned)tt.stalls_long, (unsigned)tw.loop_max_ms);
         if (g_xf_hold_us != 0) {
           // The crossfade hold this window: the two decks' compute it paced for.
           Log().printf("[xf] hold_us=%u held=%d\n", (unsigned)g_xf_hold_us, (int)lm_fps_held());
           g_xf_hold_us = 0;
         }
-        if (g_late_n != 0) {
-          Log().printf("[late] n=%u max=%u ago_ms=%u\n", (unsigned)g_late_n, (unsigned)g_late_max_us,
-                       (unsigned)((esp_timer_get_time() - g_late_at_us) / 1000));
-          g_late_n = 0;
-          g_late_max_us = 0;
+        if (tw.late != 0) {
+          Log().printf("[late] n=%u max=%u ago_ms=%u\n", (unsigned)tw.late, (unsigned)tw.late_max_us,
+                       (unsigned)((esp_timer_get_time() - tw.late_at_us) / 1000));
         }
         if (g_rsv_frames != 0) {
           // The reserve's frames this window (D-460): the rung they ran at is fps= above.
@@ -4314,7 +4304,6 @@ static uint32_t render_once() {
         }
         g_fx_delay_min = 0xffffffffu;
         g_fx_delay_max = 0;
-        g_cad_render.clear();
         g_cad_wire.clear();
         g_fx_dt_max_ms = 0;
       }
@@ -7105,6 +7094,7 @@ void loop() {
     static uint32_t s_pass_ms = 0;
     const uint32_t now = millis();
     if (s_pass_ms != 0 && lm_incident_loop_gap) lm_incident_loop_gap(now - s_pass_ms);
+    if (s_pass_ms != 0) g_tm.loop_gap(now - s_pass_ms);  // the telemetry's stall counters
     s_pass_ms = now;
   }
   if (g_hw_reconfig_result != 0) {

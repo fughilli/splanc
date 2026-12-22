@@ -1687,7 +1687,10 @@ message MeshMember {
   uint32 heap_min = 8;
   // 0..255.
   uint32 brightness = 9;
-  // Mesh time: 0 unsynced, 1 forming, 2 synced; and its error estimate.
+  // Mesh time: 0 unsynced, 1 forming, 2 synced, 3 synced but degraded (no quorum for 5 s;
+  // older firmware never sends 3); and its error: how far its mesh time is from its peers'
+  // plus their interval's half-width, µs (older firmware: the algorithm's interval, which
+  // stays at its 40 µs floor).
   uint32 sync = 10;
   uint32 time_err_us = 11;
   // The last relayed message it refused or failed (the code), and that op's id (low 16 bits).
@@ -1721,7 +1724,7 @@ message MeshState {
   bool gateway = 6;
   // Relayed control is trusted on the mesh envelope (no admin key: the dev site key).
   bool envelope_trust = 7;
-  // Mesh time: 0 unsynced, 1 forming, 2 synced; error estimate; show epoch generation.
+  // Mesh time (as MeshMember.sync / time_err_us); show epoch generation.
   uint32 sync = 8;
   uint32 time_err_us = 9;
   uint32 epoch_gen = 10;

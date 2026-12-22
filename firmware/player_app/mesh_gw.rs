@@ -29,7 +29,7 @@ use splanc_mesh::crypto::{ct_eq, DeviceKey};
 use splanc_mesh::devlog::{self, Ask, InFlight};
 use splanc_mesh::gateway::{self, client_arm, relay_arm, with_apply_at, OpResult, ReplyMsg, Status, StatusMsg};
 use splanc_mesh::membership::{Credentials, Groups, Mode, Phase, ProvisionSource};
-use splanc_mesh::meshtime::SyncState;
+use splanc_mesh::meshtime::MeshTime;
 use splanc_mesh::msg::PendingJoin;
 use splanc_mesh::ports::Targets;
 use splanc_mesh::rekey::RekeyOrder;
@@ -455,12 +455,16 @@ pub fn encode_result<const N: usize>(out: &mut [u8], op_id: u32, error: u32, r: 
     }
 }
 
-fn sync_code(s: SyncState) -> u64 {
-    match s {
-        SyncState::Unsynced => 0,
-        SyncState::Forming => 1,
-        _ => 2,
-    }
+/// The app's `sync` (MeshState / MeshMember): 0 unsynced, 1 forming, 2 synced, 3 synced but
+/// degraded (no quorum for a while; splanc_mesh::meshtime::SyncReport).
+fn sync_code(t: &MeshTime, now_us: i64) -> u64 {
+    t.report(now_us) as u64
+}
+
+/// The error the app sees (µs): measured against the peers, not the algorithm's floored
+/// interval (splanc_mesh::meshtime::TimeQuality).
+fn time_err(t: &MeshTime) -> i64 {
+    t.report_err_us()
 }
 
 /// `FixturePose{room, translation, rotation}` (scale and the room box are the host's).
@@ -574,8 +578,8 @@ fn encode_state_page(m: &Mesh, conn: usize, now_us: i64, out: &mut [u8], topo: O
             st.u(5, s.node.backhaul.channel().into());
             st.u(6, s.gate.is_unlocked(conn) as u64);
             st.u(7, s.envelope_trust() as u64);
-            st.u(8, sync_code(t.state));
-            st.u(9, t.err_us.clamp(0, u32::MAX as i64) as u64);
+            st.u(8, sync_code(t, now_us));
+            st.u(9, time_err(t).clamp(0, u32::MAX as i64) as u64);
             st.u(10, t.epoch.map_or(0, |e| e.gen).into());
             let mut next = 0usize;
             for (k, mb) in s.fanout.live(now_us).filter(|mb| mb.node != s.me()).enumerate() {
@@ -1768,8 +1772,8 @@ pub unsafe extern "C" fn ns_mesh_status(m: *mut Mesh, fps: u32, heap_free: u32, 
         heap_min,
         fps: fps.min(u16::MAX as u32) as u16,
         brightness: brightness.min(255) as u8,
-        sync: sync_code(t.state) as u8,
-        time_err_us: t.err_us.clamp(0, u16::MAX as i64) as u16,
+        sync: t.report_last() as u8,
+        time_err_us: time_err(t).clamp(0, u16::MAX as i64) as u16,
         last_error: m.gw.last_error,
         last_error_op: m.gw.last_error_op,
     };
