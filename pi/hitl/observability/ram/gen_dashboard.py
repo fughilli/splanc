@@ -821,13 +821,18 @@ def build() -> dict:
                         col("stack_render", "render", "number"),
                         col("stack_xmit", "xmit", "number"),
                         col("stack_logdrain", "logdrain", "number"),
+                        col("stack_esp_timer", "esp_timer", "number"),
+                        col("stack_wifi", "wifi", "number"),
+                        col("stack_ble_ll", "ble_ll", "number"),
+                        col("stack_tmrsvc", "Tmr Svc", "number"),
                         col("short", "commit"),
                     ],
                 )
             ],
             steps=[{"color": "red", "value": None}, {"color": "transparent", "value": 512}],
             description="uxTaskGetStackHighWaterMark from the '[stack] free' line, lowest over the run. "
-            "Static bounds: stack_bound_test.",
+            "Static bounds: stack_bound_test. The vendor tasks (esp_timer, wifi, ble_ll, Tmr Svc) "
+            "are sized from these (firmware/player_app/task_stacks.h).",
         ),
         12,
         9,
