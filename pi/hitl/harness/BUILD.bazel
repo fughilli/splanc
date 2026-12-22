@@ -187,6 +187,7 @@ py_library(
         "jit_soak_core.py",
         "kiosk_core.py",
         "kiosk_visitor_core.py",
+        "la_timing.py",
         "lan_relay.py",
         "led_groups_core.py",
         "led_pattern.py",
