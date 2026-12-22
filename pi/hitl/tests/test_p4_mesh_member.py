@@ -29,9 +29,10 @@ MB = ("02:00:00:00:00:b2", "Led Widget B2B2B2")
 class FakeMesh:
     """The mesh both fake boards are in."""
 
-    def __init__(self, member_rule: str, mesh_time: bool = True) -> None:
+    def __init__(self, member_rule: str, mesh_time: bool = True, gw_stamps: bool = True) -> None:
         self.rule = member_rule  # "fixed" | "old"
         self.mesh_time = mesh_time
+        self.gw_stamps = gw_stamps  # False: an older gateway (no change time in its catch-ups)
         self.provisioned: set[str] = set()
         self.look = {"gateway": "", "member": ""}
         self.local_newer = False  # the member's effect was loaded on it after the last share
@@ -51,12 +52,12 @@ class FakeMesh:
             return
         self.op += 1
         if self.rule == "fixed" and self.local_newer:
-            change_s = 1234 if self.mesh_time else 0
-            self.serial(
-                "member",
-                f"[mesh] scene apply op={self.op:x} catch_up=1 kept the local look (change_s={change_s})",
-            )
-            if self.mesh_time:
+            known = self.mesh_time and self.gw_stamps  # unknown times keep the old rule
+            if known:
+                self.serial(
+                    "member",
+                    f"[mesh] scene apply op={self.op:x} catch_up=1 kept the local look (change_s=1234)",
+                )
                 return
         self.look["member"] = self.look["gateway"]
         self.local_newer = False
@@ -195,9 +196,8 @@ class FakeReservation:
         assert cmd.startswith("hitl-monitor --reset"), cmd
         # The member reboots: its front end prints its identity, then the gateway catches it up.
         self.board.mesh.catch_up()
-        mac, name = self.board.who
         return subprocess.CompletedProcess(
-            cmd, 0, f'[player] identity from the front end: {mac.upper()} "{name}"\n', ""
+            cmd, 0, identity_line(getattr(self.board, "sku", "esp32p4-c6"), self.board.who), ""
         )
 
     def forward(self, host, port):
@@ -235,18 +235,28 @@ class FakeTool:
         return b"g" * 16
 
 
-def gate(rule: str, mesh_time: bool = True) -> tuple[mm.MeshGate, FakeMesh]:
-    mesh = FakeMesh(rule, mesh_time)
+def identity_line(sku: str, who) -> str:
+    if sku == "esp32p4-c6":  # the P4 prints its front end's identity
+        return f'[player] identity from the front end: {who[0].upper()} "{who[1]}"\n'
+    return f'[player] identity {who[0]} / "{who[1]}"\n'  # a C6 player, its own
+
+
+def gate(
+    rule: str,
+    mesh_time: bool = True,
+    gw_stamps: bool = True,
+    skus: tuple[str, str] = ("esp32p4-c6", "esp32p4-c6"),
+) -> tuple[mm.MeshGate, FakeMesh]:
+    mesh = FakeMesh(rule, mesh_time, gw_stamps)
     units = []
-    for role, who in (("gateway", GW), ("member", MB)):
+    for (role, who), sku in zip((("gateway", GW), ("member", MB)), skus):
         d = tempfile.mkdtemp()
         mesh.logs[role] = os.path.join(d, "dut0.log")
         with open(mesh.logs[role], "w") as f:
-            f.write(
-                f'11:00:00.000Z [player] identity from the front end: {who[0].upper()} "{who[1]}"\n'
-            )
+            f.write("11:00:00.000Z " + identity_line(sku, who))
         board = FakeBoard(mesh, role, who)
-        u = mm.Unit(role, args(), "u", "esp32p4-c6", "x.tar", res=FakeReservation(board, d))
+        board.sku = sku
+        u = mm.Unit(role, args(), "u", sku, "x.tar", res=FakeReservation(board, d))
         u.host = "10.0.0.5" if role == "gateway" else "10.0.0.6"
         with open(mesh.logs[role]) as f:
             u.bind(f.read())
@@ -355,6 +365,25 @@ class MeshMemberFlowTest(unittest.TestCase):
         self.assertEqual(sorted(mesh.console_leaves), ["gateway", "member"])
         self.assertEqual(mesh.provisioned, set())
         self.assertFalse(g.g.res.held or g.m.res.held)
+
+    def test_mixed_ma_new_gateway_old_c6_member(self):
+        """MA: gateway on the candidate, member a C6 on the previous release (old rule)."""
+        g, mesh = gate("old", skus=("esp32p4-c6", "esp32c6"))
+        rc, v = self.run_e2e(g)
+        self.assertEqual(rc, 1, v)
+        self.assertEqual(v["session"], "FAIL", v)  # the finding: the old member is clobbered
+        for name in ("setup", "form", "synced", "share", "local", "newer", "leave"):
+            self.assertEqual(v[name], "PASS", (name, v))
+        self.assertEqual(mesh.provisioned, set())
+
+    def test_mixed_mb_old_c6_gateway_new_member(self):
+        """MB: gateway a C6 on the previous release (no change time), member on the candidate."""
+        g, mesh = gate("fixed", gw_stamps=False, skus=("esp32c6", "esp32p4-c6"))
+        rc, v = self.run_e2e(g)
+        self.assertEqual(v["session"], "FAIL", v)  # unknown time: the old rule applies
+        for name in ("setup", "form", "synced", "share", "local", "newer", "leave"):
+            self.assertEqual(v[name], "PASS", (name, v))
+        self.assertEqual(mesh.provisioned, set())
 
     def test_never_talks_to_another_board(self):
         g, _ = gate("fixed")
