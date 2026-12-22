@@ -282,6 +282,7 @@
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../requirements-driven-development.html">Requirements-driven development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../infra-risk-analysis.html">Infrastructure risk analysis</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">Meta</span></p>
 <ul>
@@ -1253,7 +1254,17 @@ Messages larger than the payload are fragmented at the port layer (like the swar
 <td><p>broadcast</p></td>
 <td><p>the wall clock on mesh time (<code class="docutils literal notranslate"><span class="pre">schedule.md</span></code> “On a mesh”); admin-class</p></td>
 </tr>
-<tr class="row-even"><td><p>26–31</p></td>
+<tr class="row-even"><td><p>26</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">VISITOR</span></code></p></td>
+<td><p>broadcast</p></td>
+<td><p>kiosk visitor play (D-720): a <code class="docutils literal notranslate"><span class="pre">CONTROL</span></code> body or a scene</p></td>
+</tr>
+<tr class="row-odd"><td><p>27</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">DEVLOG</span></code></p></td>
+<td><p>unicast, never ACKed</p></td>
+<td><p>a device-log read and its one-frame answer (device-log L3); lowest relay and outbox class, gateway-admitted</p></td>
+</tr>
+<tr class="row-even"><td><p>28–31</p></td>
 <td><p>reserved</p></td>
 <td><p></p></td>
 <td><p></p></td>
