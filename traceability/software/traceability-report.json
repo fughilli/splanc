@@ -20,9 +20,9 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5062,
+    "test_cases": 5065,
     "test_cases_owned": 942,
-    "test_cases_unowned": 4120,
+    "test_cases_unowned": 4123,
     "test_cases_quarantined": 0,
     "gaps": 81
   },
@@ -1345,6 +1345,22 @@
         "synthetic": false,
         "ran": true
       },
+      "//firmware/player_app:incident_noalloc_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//firmware/player_app:incident_ring_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
       "//firmware/player_app:join_guard_test": {
         "cases": 13,
         "owned": 0,
@@ -1560,6 +1576,14 @@
         "ran": true
       },
       "//firmware/player_app:room_frame_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//firmware/player_app:rtc_keep_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -8425,6 +8449,26 @@
       "declared": []
     },
     {
+      "case": "//firmware/player_app:incident_noalloc_test#[target]",
+      "target": "//firmware/player_app:incident_noalloc_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:incident_ring_test#[target]",
+      "target": "//firmware/player_app:incident_ring_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//firmware/player_app:join_guard_test#join_guard::alternate_mac_is_stable_laa_unicast_and_differs",
       "target": "//firmware/player_app:join_guard_test",
       "path": "join_guard::alternate_mac_is_stable_laa_unicast_and_differs",
@@ -9510,6 +9554,16 @@
     {
       "case": "//firmware/player_app:room_frame_test#[target]",
       "target": "//firmware/player_app:room_frame_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:rtc_keep_test#[target]",
+      "target": "//firmware/player_app:rtc_keep_test",
       "path": "[target]",
       "owner": null,
       "via": null,
