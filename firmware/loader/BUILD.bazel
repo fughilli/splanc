@@ -116,6 +116,24 @@ filegroup(
     srcs = ["partitions_ota.bin"],
 )
 
+# splanc.mini (8 MiB): the same layout with the app slot grown to the end of the part.
+genrule(
+    name = "partitions_ota_8mb",
+    srcs = ["partitions_ota_8mb.csv"],
+    outs = [
+        "partitions_ota_8mb.bin",
+        "partitions_ota_8mb.h",
+    ],
+    cmd = "$(execpath :gen_partitions) --csv $< --bin $(location partitions_ota_8mb.bin) " +
+          "--header $(location partitions_ota_8mb.h) --flash-size 0x800000",
+    tools = [":gen_partitions"],
+)
+
+filegroup(
+    name = "partitions_ota_8mb_bin",
+    srcs = ["partitions_ota_8mb.bin"],
+)
+
 # Erased otadata (8 KiB of 0xFF) for 0xe000: with no OTA selection the bootloader
 # boots the factory LOADER, which migrates littlefs if needed and then selects the
 # app. (boot_app0.bin would boot the app first, before any migration.)
@@ -143,6 +161,29 @@ py_test(
         "PT_BIN": "$(rootpath :partitions_ota_bin)",
     },
     # Builds both firmware images (like //firmware/player_app:stack_bound_test).
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [":gen_partitions_lib"],
+)
+
+py_test(
+    name = "layout_8mb_test",
+    srcs = ["layout_test.py"],
+    data = [
+        "partitions_ota_8mb.csv",
+        ":esp32c6_loader",
+        ":esp32c6_loader_testkey",
+        ":partitions_ota_8mb_bin",
+        "//firmware/player_app:esp32c6_netstack_splancmini",
+    ],
+    env = {
+        "APP_BIN": "$(rootpath //firmware/player_app:esp32c6_netstack_splancmini)",
+        "CSV": "$(rootpath partitions_ota_8mb.csv)",
+        "FLASH_BYTES": "0x800000",
+        "LOADER_BIN": "$(rootpath :esp32c6_loader)",
+        "LOADER_TESTKEY_BIN": "$(rootpath :esp32c6_loader_testkey)",
+        "PT_BIN": "$(rootpath :partitions_ota_8mb_bin)",
+    },
+    main = "layout_test.py",
     target_compatible_with = ["@platforms//os:linux"],
     deps = [":gen_partitions_lib"],
 )
