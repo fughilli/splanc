@@ -152,6 +152,29 @@ def latency_summary(xs: list[float]) -> dict:
     }
 
 
+def commit_mismatches(
+    expected: dict[int, float], readback: dict[str, dict[int, float] | str], tol: float = 1e-3
+) -> dict[str, list[str]]:
+    """ctrldrop C12: every DUT's deck-A uniforms, read back after the commits phase, against
+    the gateway's last commit of each slot. {label: [what differs]} for each DUT that holds
+    another value, lacks a slot, or could not be read (a str: the read's error)."""
+    out: dict[str, list[str]] = {}
+    for label, got in readback.items():
+        if isinstance(got, str):
+            out[label] = [f"read failed: {got}"]
+            continue
+        bad = []
+        for slot, v in sorted(expected.items()):
+            g = got.get(slot)
+            if g is None:
+                bad.append(f"slot {slot}: missing (want {v:g})")
+            elif abs(g - v) > tol:
+                bad.append(f"slot {slot}: {g:g} != last commit {v:g}")
+        if bad:
+            out[label] = bad
+    return out
+
+
 # The drag phase (an app-rate whole-mesh slider drag): the gateway acks each batch, and may
 # refuse one when the mesh's control queue is full (MESH_SEND_BUSY, the app drops that batch
 # and the next one carries the newer value). Measured 7/5895 (0.12 %) at 60 Hz on 3 C6s.
@@ -270,6 +293,8 @@ def verdict(phases: dict[str, dict], members: int) -> tuple[bool, list[str]]:
     - refusals: every disallowed arm refused by every member (and none dispatched), and the
       gateway refused one itself;
     - live moves: every member dispatched >= 90 % of them;
+    - commits (when run): every DUT reads back the gateway's last commit of every slot
+      (ctrldrop C12: a commit overtaken on the air by a newer control is not lost);
     - drag (when run): the control socket never closes, no reply other than an ack or a
       mesh refusal, <= 2 % of the batches refused busy;
     - device log (when run, `devlog_verdict`): a member's log arrives through the gateway, and
@@ -319,6 +344,14 @@ def verdict(phases: dict[str, dict], members: int) -> tuple[bool, list[str]]:
         dl = p.get("devlog")
         if dl is not None:
             why.extend(devlog_verdict(name, dl))
+        cm = p.get("commits")
+        if cm is not None:
+            if not cm.get("sent"):
+                why.append(f"{name}: no commit was sent")
+            if cm.get("closed_at_s") is not None:
+                why.append(f"{name}: the control socket closed ({cm['closed_at_s']} s)")
+            for label, bad in (cm.get("mismatch") or {}).items():
+                why.append(f"{name}: {label} lost a commit: {'; '.join(bad)}")
         live = p.get("live")
         if live is not None:
             for k, d in live.get("dispatched", {}).items():

@@ -2278,3 +2278,155 @@ fn invite_trust_rules() {
     assert_eq!(w.nodes[3].stack.invite_rx.stats.bad_sig, 1);
     assert!(w.nodes[3].stack.membership.state.is_none(), "not provisioned by a forgery");
 }
+
+/// What a member's player holds after applying its relayed set_uniforms in arrival order:
+/// (each slot's current value, each slot's value in the last commit that carried it).
+fn member_state(w: &World, i: usize) -> (std::collections::BTreeMap<u32, f32>, std::collections::BTreeMap<u32, f32>) {
+    let (mut cur, mut committed) = (std::collections::BTreeMap::new(), std::collections::BTreeMap::new());
+    for (_, _, _, inner) in w.nodes[i].controls() {
+        let (vals, commit) = set_uniforms_values(&inner);
+        for (slot, v) in vals {
+            cur.insert(slot, v);
+            if commit {
+                committed.insert(slot, v);
+            }
+        }
+    }
+    (cur, committed)
+}
+
+/// Gateway 0, member 1 (b: next to it, a slow relay) and member 2 (c: the weak link). c hears
+/// the gateway direct, and b's rebroadcast of everything ~30 ms later.
+fn weak_member_mesh(seed: u64) -> World {
+    let mut w = World::new(RadioModel::default(), seed);
+    for i in 0..3 {
+        let mut p = Placement::at(i as f64 * 3.0, 0.0);
+        if i == 1 {
+            p.tx_latency_us = 30_000;
+        }
+        w.add(id(i), p);
+    }
+    let all: Vec<usize> = (0..3).collect();
+    let c = creds(&w);
+    form(&mut w, &all, &c, 300, 15_000);
+    w.unlock_and_sync(GW, SESSION, &all, 10_000).expect("synced");
+    // A session in use: every member has applied a control.
+    gw_send(&mut w, 1, &set_uniforms_msg(&[(9, 1.0)], true, 0));
+    w.run_ms(500);
+    for m in 1..3 {
+        assert_eq!(w.nodes[m].controls().len(), 1, "member {m} got the first control");
+    }
+    w
+}
+
+/// Send `inner` from the gateway: a commit awaited (as the app sends it), anything else
+/// through the relay path (a live move is staged and goes at once on an idle radio).
+fn gw_send(w: &mut World, op: u32, inner: &[u8]) {
+    let t = w.local(GW);
+    if set_uniforms_values(inner).1 {
+        w.nodes[GW].stack.send_control_collect(t, CONN, op, Targets::All, inner, 23, 2_000_000).expect("commit sent");
+    } else {
+        w.nodes[GW].stack.relay_control(t, CONN, op, Targets::All, inner).expect("move sent");
+    }
+}
+
+/// One out-of-order delivery: the gateway's `x` misses c direct (b gets it), `y` follows and
+/// reaches c direct, then c gets `x` from b's rebroadcast. Returns c's (current, committed).
+fn late_x_after_y(seed: u64, x: &[u8], y: &[u8], then: Option<&[u8]>) -> (World, (std::collections::BTreeMap<u32, f32>, std::collections::BTreeMap<u32, f32>)) {
+    let mut w = weak_member_mesh(seed);
+    let c = 2;
+    let had = w.nodes[c].controls().len();
+    w.air.link_loss_oneway(GW, c, 1.0);
+    gw_send(&mut w, 100, x);
+    w.run_until(200, |w| w.nodes[1].controls().iter().any(|e| e.2 == 100)).expect("b got x");
+    w.air.link_loss_oneway(GW, c, 0.0);
+    gw_send(&mut w, 101, y);
+    w.run_until(200, |w| w.nodes[c].controls().iter().any(|e| e.2 == 101)).expect("c got y direct");
+    assert!(!w.nodes[c].controls().iter().any(|e| e.2 == 100), "the scenario needs x to reach c after y");
+    w.run_ms(500);
+    if let Some(z) = then {
+        gw_send(&mut w, 102, z);
+        w.run_ms(500);
+    }
+    assert!(w.nodes[c].controls().len() > had);
+    let s = member_state(&w, c);
+    (w, s)
+}
+
+/// ctrldrop C12: relayed controls are unacked broadcasts that members rebroadcast. A member
+/// that missed commit X direct, then got the newer Y direct, refused X from the other
+/// member's rebroadcast as stale (seq <= last): the commit was lost on that member. Now a
+/// late, unseen command within the window is applied to what nothing newer superseded.
+#[test]
+fn a_commit_overtaken_by_a_newer_control_is_not_lost() {
+    let s = |slot: u32, v: f32, commit: bool, seq: u32| set_uniforms_msg(&[(slot, v)], commit, seq);
+    // A commit, then a live move of another slider.
+    let (w, (cur, com)) = late_x_after_y(51, &s(3, 0.25, true, 0), &s(1, 0.5, false, 7), None);
+    let st = &w.nodes[2].stack.sessions.stats;
+    eprintln!("commit then live move elsewhere: c current {cur:?} committed {com:?}, accepted {} late {} stale {}", st.accepted, st.late, st.stale);
+    assert_eq!(com.get(&3), Some(&0.25), "c keeps the commit");
+    assert_eq!((cur.get(&3), cur.get(&1)), (Some(&0.25), Some(&0.5)));
+    // A commit, then a commit of another slider.
+    let (_, (cur, com)) = late_x_after_y(52, &s(3, 0.25, true, 0), &s(4, 0.75, true, 0), None);
+    assert_eq!((com.get(&3), com.get(&4)), (Some(&0.25), Some(&0.75)), "both commits kept: {cur:?}");
+    // A commit, then a new drag of the same slider, closed by its own commit (the app commits
+    // every drag on release): the commit is kept, the drag's values end on top.
+    let (_, (cur, com)) = late_x_after_y(53, &s(3, 0.25, true, 0), &s(3, 0.5, false, 8), Some(&s(3, 0.6, true, 0)));
+    assert_eq!((cur.get(&3), com.get(&3)), (Some(&0.6), Some(&0.6)));
+    // Ordering: a late commit never overwrites a newer commit of the same slot.
+    let (w, (cur, com)) = late_x_after_y(54, &s(3, 0.25, true, 0), &s(3, 0.75, true, 0), None);
+    eprintln!("commit then a newer commit of the same slot: c current {cur:?} committed {com:?}, late refused {}", w.nodes[2].stack.late_refused());
+    assert_eq!((cur.get(&3), com.get(&3)), (Some(&0.75), Some(&0.75)), "the newer commit stands");
+    // Two slots, one superseded: only the other is applied.
+    let x = set_uniforms_msg(&[(3, 0.25), (5, 0.125)], true, 0);
+    let (_, (cur, com)) = late_x_after_y(55, &x, &s(3, 0.75, true, 0), None);
+    assert_eq!((cur.get(&3), cur.get(&5), com.get(&5)), (Some(&0.75), Some(&0.125), Some(&0.125)));
+    // A late live move is still refused (latest wins; its drag's commit follows).
+    let (w, (cur, _)) = late_x_after_y(56, &s(1, 0.25, false, 9), &s(1, 0.5, false, 10), None);
+    assert_eq!(cur.get(&1), Some(&0.5));
+    assert!(w.nodes[2].stack.sessions.stats.stale > 0 || w.nodes[2].stack.late_refused() > 0);
+}
+
+/// ctrldrop C12 under load: a 60 Hz drag of slider 1 with a commit of another slider (2..=5,
+/// in turn) every 150 ms, over a 30 % lossy link to member c whose missed packets come from
+/// member b's (slower) rebroadcast. Every member must end on the gateway's last commit of
+/// each slider and the drag's final value.
+#[test]
+fn a_drag_with_interleaved_commits_over_a_lossy_link_loses_no_commit() {
+    let mut w = weak_member_mesh(61);
+    w.air.link_loss_oneway(GW, 2, 0.3);
+    let mut last_commit = std::collections::BTreeMap::new();
+    let (hz, secs) = (60u32, 8u32);
+    let n = hz * secs;
+    let mut next = w.now();
+    let mut last_move = 0.0f32;
+    for i in 0..n {
+        last_move = i as f32 / n as f32;
+        gw_send(&mut w, 5_000 + i, &set_uniforms_msg(&[(1, last_move)], false, i + 1));
+        if i % 9 == 4 {
+            let slot = 2 + (i / 9) % 4;
+            let v = 10.0 + i as f32;
+            last_commit.insert(slot, v);
+            gw_send(&mut w, 50_000 + i, &set_uniforms_msg(&[(slot, v)], true, 0));
+        }
+        next += 1_000_000 / hz as i64;
+        let wait = (next - w.now()) / 1_000;
+        w.run_ms(wait.max(1));
+    }
+    // The release: slider 1's commit.
+    last_commit.insert(1, last_move);
+    gw_send(&mut w, 99_999, &set_uniforms_msg(&[(1, last_move)], true, 0));
+    w.run_ms(2_000);
+    let gs = &w.nodes[GW].stack;
+    eprintln!("drag + {} commits: live sent {} coalesced {} dropped {}", last_commit.len(), gs.live_sent, gs.live_coalesced, gs.live_dropped());
+    for m in 1..3 {
+        let (cur, com) = member_state(&w, m);
+        let st = &w.nodes[m].stack.sessions.stats;
+        eprintln!("member {m}: accepted {} late {} stale {} late refused {}", st.accepted, st.late, st.stale, w.nodes[m].stack.late_refused());
+        for (slot, v) in &last_commit {
+            assert_eq!(com.get(slot), Some(v), "member {m} slot {slot}: committed {com:?}");
+            assert_eq!(cur.get(slot), Some(v), "member {m} slot {slot}: current {cur:?}");
+        }
+    }
+    assert!(w.nodes[2].stack.sessions.stats.late > 0, "the scenario must deliver some controls late");
+}

@@ -2749,17 +2749,20 @@ genrule(
     srcs = [
         "ab_demo/meshEmber.fx",
         "ab_demo/meshHue.fx",
+        "ab_demo/meshMix.fx",
         "ab_demo/meshStorm.fx",
         "ab_demo/meshTint.fx",
     ],
     outs = [
         "meshEmber.fxb",
         "meshHue.fxb",
+        "meshMix.fxb",
         "meshStorm.fxb",
         "meshTint.fxb",
     ],
     cmd = "$(execpath //fx_compiler:fx_compile) $(location ab_demo/meshEmber.fx) $(location meshEmber.fxb) && " +
           "$(execpath //fx_compiler:fx_compile) $(location ab_demo/meshHue.fx) $(location meshHue.fxb) && " +
+          "$(execpath //fx_compiler:fx_compile) $(location ab_demo/meshMix.fx) $(location meshMix.fxb) && " +
           "$(execpath //fx_compiler:fx_compile) $(location ab_demo/meshStorm.fx) $(location meshStorm.fxb) && " +
           "$(execpath //fx_compiler:fx_compile) $(location ab_demo/meshTint.fx) $(location meshTint.fxb)",
     tools = ["//fx_compiler:fx_compile"],
