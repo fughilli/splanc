@@ -50,7 +50,7 @@ def _ota_flash_impl(ctx):
         "'--flash-freq'",
         "'keep'",
         "'--flash-size'",
-        "'keep'",
+        "'%s'" % ctx.attr.flash_size,
     ]
     files = []
     for off, f in images:
@@ -85,6 +85,9 @@ ota_flash = rule(
         # Optional: a migration's phase-1 bundle leaves the app slot alone.
         "app": attr.label(allow_single_file = True),
         "app_offset": attr.string(default = "0x1c0000"),
+        # Written into the bootloader's header: the size the bootloader and the app will
+        # address. "keep" leaves the prebuilt's (4MB); an 8 MiB table needs "8MB".
+        "flash_size": attr.string(default = "keep"),
         # Any @embedded esptool_flash target: only its esptool is used.
         "tool_from": attr.label(mandatory = True),
         # Clears a storage area that holds something other than a lamp's data (#2041).
