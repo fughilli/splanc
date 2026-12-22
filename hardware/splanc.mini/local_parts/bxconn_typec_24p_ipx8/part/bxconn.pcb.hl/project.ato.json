@@ -1,0 +1,1274 @@
+{
+  "format_version": 1,
+  "schema_version": 0,
+  "layer": "project",
+  "created_at": "2026-11-29T19:39:11Z",
+  "high_water_mark": "2026-11-29T19:39:11Z",
+  "dirty": false,
+  "record_count_total": 3,
+  "record_count_live": 3
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "FzTnVj960EAScdM7I-X_XQ",
+  "object": {
+    "__type__": "Type:pcb.project.PCBADocumentation.PhysicalGeometry",
+    "locked": false,
+    "manufacturing_operation": "@manufacturing:bF9VgGpnSnqCImDuVccGSg",
+    "id": "FzTnVj960EAScdM7I-X_XQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "DYDAvj9yzZi49Ak9u2Ctbg",
+  "object": {
+    "__type__": "Type:pcb.project.PCBADocumentation.PhysicalGeometry",
+    "locked": false,
+    "manufacturing_operation": "@manufacturing:wnR6gMpxQvmdaSD7kP6jMg",
+    "id": "DYDAvj9yzZi49Ak9u2Ctbg"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "oUwDoQNeScWgOmzyCCBNEg",
+  "object": {
+    "__type__": "Type:pcb.project.Assembly.Footprint",
+    "designator": "",
+    "board_feature": false,
+    "populated": true,
+    "pads": [
+      {
+        "__type__": "Type:pcb.project.SMTPad",
+        "layers": [
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          }
+        ],
+        "pad_name": "B1",
+        "pad_number": "B1",
+        "electrical_type": "load",
+        "stack_topology": "simple",
+        "locked": false,
+        "free": true,
+        "manufacturing_operations": [
+          "@manufacturing:UABj6C5mQV6aG9Gn04z7MQ",
+          "@manufacturing:PYcrcCw0SdSeP-E4O8lZBQ",
+          "@manufacturing:ZRsn6vPvTCmZHoNEJqDK1Q"
+        ]
+      },
+      {
+        "__type__": "Type:pcb.project.SMTPad",
+        "layers": [
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          }
+        ],
+        "pad_name": "B2",
+        "pad_number": "B2",
+        "electrical_type": "load",
+        "stack_topology": "simple",
+        "locked": false,
+        "free": true,
+        "manufacturing_operations": [
+          "@manufacturing:oj4UURILRTukmxzS4kEX1Q",
+          "@manufacturing:iKUVZh0IRLuE2Fkon3-DZg",
+          "@manufacturing:q-dRmWqrSKe9MoYW7ZiZKA"
+        ]
+      },
+      {
+        "__type__": "Type:pcb.project.SMTPad",
+        "layers": [
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          }
+        ],
+        "pad_name": "B3",
+        "pad_number": "B3",
+        "electrical_type": "load",
+        "stack_topology": "simple",
+        "locked": false,
+        "free": true,
+        "manufacturing_operations": [
+          "@manufacturing:xC4w54zlTxC15SOkCr1Jbw",
+          "@manufacturing:NN_lApJnR72FqCzsRMYA0A",
+          "@manufacturing:fGymlisFRDKfHz_m8uxMtQ"
+        ]
+      },
+      {
+        "__type__": "Type:pcb.project.SMTPad",
+        "layers": [
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          }
+        ],
+        "pad_name": "B4",
+        "pad_number": "B4",
+        "electrical_type": "load",
+        "stack_topology": "simple",
+        "locked": false,
+        "free": true,
+        "manufacturing_operations": [
+          "@manufacturing:y9-w5F-4QayGMM99xIu8aQ",
+          "@manufacturing:4_pWPkBSRC6qkIW01fSupA",
+          "@manufacturing:laLIsAUFQByYrU-CWPXUyg"
+        ]
+      },
+      {
+        "__type__": "Type:pcb.project.SMTPad",
+        "layers": [
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          }
+        ],
+        "pad_name": "B5",
+        "pad_number": "B5",
+        "electrical_type": "load",
+        "stack_topology": "simple",
+        "locked": false,
+        "free": true,
+        "manufacturing_operations": [
+          "@manufacturing:wyUxR3t3T26GWKi1837mMg",
+          "@manufacturing:t741aw4jRyGoQynwFkaHlg",
+          "@manufacturing:pDhNWEfvQRqI_kasmg2MsQ"
+        ]
+      },
+      {
+        "__type__": "Type:pcb.project.SMTPad",
+        "layers": [
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          }
+        ],
+        "pad_name": "B6",
+        "pad_number": "B6",
+        "electrical_type": "load",
+        "stack_topology": "simple",
+        "locked": false,
+        "free": true,
+        "manufacturing_operations": [
+          "@manufacturing:dsmFkSsyRvawcL377x1lwA",
+          "@manufacturing:bFLlKqwzSvmttAxENdxSzQ",
+          "@manufacturing:Ulf3bSviSZ-A6VLqu7vG6w"
+        ]
+      },
+      {
+        "__type__": "Type:pcb.project.SMTPad",
+        "layers": [
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          }
+        ],
+        "pad_name": "B7",
+        "pad_number": "B7",
+        "electrical_type": "load",
+        "stack_topology": "simple",
+        "locked": false,
+        "free": true,
+        "manufacturing_operations": [
+          "@manufacturing:wWQGYUUNQSWEmmcpg1-BQQ",
+          "@manufacturing:Xxm095IsSIW7WShA3hcG0g",
+          "@manufacturing:SftccCQaS-y107rCfYN5tQ"
+        ]
+      },
+      {
+        "__type__": "Type:pcb.project.SMTPad",
+        "layers": [
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          }
+        ],
+        "pad_name": "B8",
+        "pad_number": "B8",
+        "electrical_type": "load",
+        "stack_topology": "simple",
+        "locked": false,
+        "free": true,
+        "manufacturing_operations": [
+          "@manufacturing:8kf1Ic6pRFG_KlhhD9tSXA",
+          "@manufacturing:KByw72JcSbycgu5m0Fdcjw",
+          "@manufacturing:LNchWBC2SLiTNlprgnu_4g"
+        ]
+      },
+      {
+        "__type__": "Type:pcb.project.SMTPad",
+        "layers": [
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          }
+        ],
+        "pad_name": "B9",
+        "pad_number": "B9",
+        "electrical_type": "load",
+        "stack_topology": "simple",
+        "locked": false,
+        "free": true,
+        "manufacturing_operations": [
+          "@manufacturing:GHx3pzjiSMqhCHS3uYkJhA",
+          "@manufacturing:W1MpVgcqTnSkAh6G-kCjqQ",
+          "@manufacturing:XUKgeu54SvOPqbO9Pzlrkg"
+        ]
+      },
+      {
+        "__type__": "Type:pcb.project.SMTPad",
+        "layers": [
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          }
+        ],
+        "pad_name": "B10",
+        "pad_number": "B10",
+        "electrical_type": "load",
+        "stack_topology": "simple",
+        "locked": false,
+        "free": true,
+        "manufacturing_operations": [
+          "@manufacturing:19KWNWCqRB6d4Xtc1Ehayg",
+          "@manufacturing:ADHgLvYlQfGw_aOXWup1ew",
+          "@manufacturing:CdL7xgRZQAC6zfC-k9crQw"
+        ]
+      },
+      {
+        "__type__": "Type:pcb.project.SMTPad",
+        "layers": [
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          }
+        ],
+        "pad_name": "B11",
+        "pad_number": "B11",
+        "electrical_type": "load",
+        "stack_topology": "simple",
+        "locked": false,
+        "free": true,
+        "manufacturing_operations": [
+          "@manufacturing:rVNdDJi1T-egza1ediKHpw",
+          "@manufacturing:TT-bPR9tSLi19XbDIRlUtA",
+          "@manufacturing:2nkZ2aXvRKCF8QIs5Iv5dA"
+        ]
+      },
+      {
+        "__type__": "Type:pcb.project.SMTPad",
+        "layers": [
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          }
+        ],
+        "pad_name": "B12",
+        "pad_number": "B12",
+        "electrical_type": "load",
+        "stack_topology": "simple",
+        "locked": false,
+        "free": true,
+        "manufacturing_operations": [
+          "@manufacturing:Z_axnpCTRYm5c9B-bwMNoQ",
+          "@manufacturing:MYvo3GPRTqCjv90c2P03ag",
+          "@manufacturing:Y8idbqAeTuecBCJj65OQVA"
+        ]
+      },
+      {
+        "__type__": "Type:pcb.project.SMTPad",
+        "layers": [
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          }
+        ],
+        "pad_name": "A1",
+        "pad_number": "A1",
+        "electrical_type": "load",
+        "stack_topology": "simple",
+        "locked": false,
+        "free": true,
+        "manufacturing_operations": [
+          "@manufacturing:kPp9nufgR0mkHX40t1J3_w",
+          "@manufacturing:Tjv4a7QLQBiuk3iF49iPbw",
+          "@manufacturing:xJ6fNiF1Rf2F3FXJw0TTMg"
+        ]
+      },
+      {
+        "__type__": "Type:pcb.project.SMTPad",
+        "layers": [
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          }
+        ],
+        "pad_name": "A2",
+        "pad_number": "A2",
+        "electrical_type": "load",
+        "stack_topology": "simple",
+        "locked": false,
+        "free": true,
+        "manufacturing_operations": [
+          "@manufacturing:QC9ECxVnTV2JIgs_1xyIJA",
+          "@manufacturing:orjVF_6gQOmNFHNqbxI3ug",
+          "@manufacturing:BrW99Z4ERd-Od4bsUu-MEQ"
+        ]
+      },
+      {
+        "__type__": "Type:pcb.project.SMTPad",
+        "layers": [
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          }
+        ],
+        "pad_name": "A3",
+        "pad_number": "A3",
+        "electrical_type": "load",
+        "stack_topology": "simple",
+        "locked": false,
+        "free": true,
+        "manufacturing_operations": [
+          "@manufacturing:9zHBbY23TUeel-CiXxQt3g",
+          "@manufacturing:p3sKmvL2SgudNdmHJ78SJw",
+          "@manufacturing:INqgR8JPRAanMNmxOXyCjQ"
+        ]
+      },
+      {
+        "__type__": "Type:pcb.project.SMTPad",
+        "layers": [
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          }
+        ],
+        "pad_name": "A4",
+        "pad_number": "A4",
+        "electrical_type": "load",
+        "stack_topology": "simple",
+        "locked": false,
+        "free": true,
+        "manufacturing_operations": [
+          "@manufacturing:eCn_1F6KSAGLDN-H8y6QTQ",
+          "@manufacturing:5Vh-yHAXQkuLAnD6DXuSNw",
+          "@manufacturing:Z-ncW4hNTfGNZoTOJlqSuw"
+        ]
+      },
+      {
+        "__type__": "Type:pcb.project.SMTPad",
+        "layers": [
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          }
+        ],
+        "pad_name": "A5",
+        "pad_number": "A5",
+        "electrical_type": "load",
+        "stack_topology": "simple",
+        "locked": false,
+        "free": true,
+        "manufacturing_operations": [
+          "@manufacturing:Ru89kFnYRP-OGwPPfAiTMg",
+          "@manufacturing:AwjeG8uHSyC2cT2BhuAeEw",
+          "@manufacturing:VeQwXhY6SUGKXdYBeP3MFA"
+        ]
+      },
+      {
+        "__type__": "Type:pcb.project.SMTPad",
+        "layers": [
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          }
+        ],
+        "pad_name": "A6",
+        "pad_number": "A6",
+        "electrical_type": "load",
+        "stack_topology": "simple",
+        "locked": false,
+        "free": true,
+        "manufacturing_operations": [
+          "@manufacturing:is61IWf5R1Wu8mCb9hlrog",
+          "@manufacturing:Bbyzrjh-QeqFgOTgFbSbzQ",
+          "@manufacturing:LywUo_K-SsCY9OlCdlXuQw"
+        ]
+      },
+      {
+        "__type__": "Type:pcb.project.SMTPad",
+        "layers": [
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          }
+        ],
+        "pad_name": "A7",
+        "pad_number": "A7",
+        "electrical_type": "load",
+        "stack_topology": "simple",
+        "locked": false,
+        "free": true,
+        "manufacturing_operations": [
+          "@manufacturing:vBX93vNgTUyEGSIvavJ3LA",
+          "@manufacturing:WhmkH4hLS62IdQ8UdXXdUQ",
+          "@manufacturing:1bEW9bF3Sz2Jc9G1MW4COQ"
+        ]
+      },
+      {
+        "__type__": "Type:pcb.project.SMTPad",
+        "layers": [
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          }
+        ],
+        "pad_name": "A8",
+        "pad_number": "A8",
+        "electrical_type": "load",
+        "stack_topology": "simple",
+        "locked": false,
+        "free": true,
+        "manufacturing_operations": [
+          "@manufacturing:94fdlajpR8WR1PNqjEPWQw",
+          "@manufacturing:O3cSe1lpSn6O_tjvZ18SYA",
+          "@manufacturing:hef4zpLCTeuBsDG81w6KLw"
+        ]
+      },
+      {
+        "__type__": "Type:pcb.project.SMTPad",
+        "layers": [
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          }
+        ],
+        "pad_name": "A9",
+        "pad_number": "A9",
+        "electrical_type": "load",
+        "stack_topology": "simple",
+        "locked": false,
+        "free": true,
+        "manufacturing_operations": [
+          "@manufacturing:rIxY73HcSU-X2t1g2HvSYA",
+          "@manufacturing:6bt3XCnTQ6W2ZLKKYGGDHQ",
+          "@manufacturing:9IuFSBaJTXmGvovLeWuujg"
+        ]
+      },
+      {
+        "__type__": "Type:pcb.project.SMTPad",
+        "layers": [
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          }
+        ],
+        "pad_name": "A10",
+        "pad_number": "A10",
+        "electrical_type": "load",
+        "stack_topology": "simple",
+        "locked": false,
+        "free": true,
+        "manufacturing_operations": [
+          "@manufacturing:41kT4NmaQcOp3LjDQm8nhg",
+          "@manufacturing:hdWLkc3STtqUjmRS_bpqRQ",
+          "@manufacturing:iEdR68b8Sdup_ve-hwq4Yw"
+        ]
+      },
+      {
+        "__type__": "Type:pcb.project.SMTPad",
+        "layers": [
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          }
+        ],
+        "pad_name": "A11",
+        "pad_number": "A11",
+        "electrical_type": "load",
+        "stack_topology": "simple",
+        "locked": false,
+        "free": true,
+        "manufacturing_operations": [
+          "@manufacturing:Ov0DxwR7TEGu2YC4QpPTCA",
+          "@manufacturing:NuVJb-K6TwekdA9kVr4ncA",
+          "@manufacturing:eh7JublsQ1ystU0NCYoiDQ"
+        ]
+      },
+      {
+        "__type__": "Type:pcb.project.SMTPad",
+        "layers": [
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          }
+        ],
+        "pad_name": "A12",
+        "pad_number": "A12",
+        "electrical_type": "load",
+        "stack_topology": "simple",
+        "locked": false,
+        "free": true,
+        "manufacturing_operations": [
+          "@manufacturing:qfYOUtSUTXmfpgcRB08aew",
+          "@manufacturing:3wNt-GawQwKP-G1G_wEyeg",
+          "@manufacturing:Q99aHS2QRTKas4_hb_PDOA"
+        ]
+      },
+      {
+        "__type__": "Type:pcb.project.SMTPad",
+        "layers": [
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          }
+        ],
+        "pad_name": "5",
+        "pad_number": "5",
+        "electrical_type": "load",
+        "stack_topology": "simple",
+        "locked": false,
+        "free": true,
+        "manufacturing_operations": [
+          "@manufacturing:BtbpvtcISm6_m5aMXF909Q",
+          "@manufacturing:7RyG-gBpQMijPc_DsdMhKA",
+          "@manufacturing:2vBJQRGWQL-xiUoiB8WPFw"
+        ]
+      },
+      {
+        "__type__": "Type:pcb.project.SMTPad",
+        "layers": [
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          }
+        ],
+        "pad_name": "6",
+        "pad_number": "6",
+        "electrical_type": "load",
+        "stack_topology": "simple",
+        "locked": false,
+        "free": true,
+        "manufacturing_operations": [
+          "@manufacturing:JhhRSmeoSq2QoY0sAXs4kA",
+          "@manufacturing:ZOj9J18aT4GSsyNglHyOTw",
+          "@manufacturing:kKw5x0aUTT6nCdUnIbz63Q"
+        ]
+      },
+      {
+        "__type__": "Type:pcb.project.THTPad",
+        "layers": [
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "oval"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "oval"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "oval"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "oval"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "oval"
+            }
+          }
+        ],
+        "hole": {
+          "__type__": "Type:pcb.project.HoleRule",
+          "plated": true
+        },
+        "pad_name": "1",
+        "pad_number": "1",
+        "electrical_type": "load",
+        "stack_topology": "simple",
+        "locked": false,
+        "free": true,
+        "manufacturing_operations": [
+          "@manufacturing:wTEAXvXxQeaZkmt3JnZ_gQ",
+          "@manufacturing:JVnkpOZVRLi58VEd0jT8kg",
+          "@manufacturing:Jp2v-GppSOi50zFLw_OB_w",
+          "@manufacturing:HqSTqdO2Qze9g4LReNPA6A",
+          "@manufacturing:komcMhrrRTSsCOYvVG4HzA",
+          "@manufacturing:eqWFW_z6SuugGSnF0BcQqQ"
+        ]
+      },
+      {
+        "__type__": "Type:pcb.project.THTPad",
+        "layers": [
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "oval"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "oval"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "oval"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "oval"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "oval"
+            }
+          }
+        ],
+        "hole": {
+          "__type__": "Type:pcb.project.HoleRule",
+          "plated": true
+        },
+        "pad_name": "2",
+        "pad_number": "2",
+        "electrical_type": "load",
+        "stack_topology": "simple",
+        "locked": false,
+        "free": true,
+        "manufacturing_operations": [
+          "@manufacturing:sg9NQGxZS6qxK0kGo0MZfA",
+          "@manufacturing:Qd4tAxx-Tg6mB5pXdPmHvg",
+          "@manufacturing:cgAgjDRbQomqyc1e7rKYrA",
+          "@manufacturing:l3cLpfRHSW-pLlTrxWzg1A",
+          "@manufacturing:cKL04a0hTly1E7matrxSTQ",
+          "@manufacturing:r13OmayxSnSPQNjkDxOWuw"
+        ]
+      },
+      {
+        "__type__": "Type:pcb.project.THTPad",
+        "layers": [
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "oval"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "oval"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "oval"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "oval"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "oval"
+            }
+          }
+        ],
+        "hole": {
+          "__type__": "Type:pcb.project.HoleRule",
+          "plated": true
+        },
+        "pad_name": "3",
+        "pad_number": "3",
+        "electrical_type": "load",
+        "stack_topology": "simple",
+        "locked": false,
+        "free": true,
+        "manufacturing_operations": [
+          "@manufacturing:PTuCPJ36RSmrPgtuNDxybg",
+          "@manufacturing:mK4q0wK_S7-LhGHe4uoGUQ",
+          "@manufacturing:9oSncc-6Rgik9YfPBLUTvA",
+          "@manufacturing:A0D-iCaCTUKPLq71JKlrNg",
+          "@manufacturing:aclZ5TOqR76pQ31WSqGFkg",
+          "@manufacturing:of6pFsx-SKGW7Y7br_vifQ"
+        ]
+      },
+      {
+        "__type__": "Type:pcb.project.THTPad",
+        "layers": [
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "oval"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "oval"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "oval"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "oval"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "oval"
+            }
+          }
+        ],
+        "hole": {
+          "__type__": "Type:pcb.project.HoleRule",
+          "plated": true
+        },
+        "pad_name": "4",
+        "pad_number": "4",
+        "electrical_type": "load",
+        "stack_topology": "simple",
+        "locked": false,
+        "free": true,
+        "manufacturing_operations": [
+          "@manufacturing:lg2EU5uWR023rEk8Fr2rUQ",
+          "@manufacturing:1_ninYuGQ1qOX_xih5ax0w",
+          "@manufacturing:VebElu89QQeZnQqzJMXfEQ",
+          "@manufacturing:ZIBql-MjQpKgERjzr_lGPA",
+          "@manufacturing:K1Kg7stJTwiFsdmv3sFwyw",
+          "@manufacturing:ZlG06avtTHSGKHd73-ifLw"
+        ]
+      }
+    ],
+    "geometry": [
+      "@project:FzTnVj960EAScdM7I-X_XQ",
+      "@project:DYDAvj9yzZi49Ak9u2Ctbg"
+    ],
+    "properties": [],
+    "pick_and_place": "@manufacturing:FLICwr4RRqypHLwMbcTBHA",
+    "models_3d": [
+      {
+        "__type__": "Type:pcb.project.Model3D",
+        "asset_dir": "assets/3d_models/bxconn_typec_24p_ipx8",
+        "name": "bxconn_typec_24p_ipx8.3dmodel.step",
+        "hide": false,
+        "opacity": 1,
+        "user_alignment": {
+          "__type__": "Type:pcb.project.Model3DUserAlignment",
+          "offset_xyz_pm": [
+            0,
+            0,
+            0
+          ],
+          "rotation_xyz_deg": [
+            0,
+            0,
+            0
+          ],
+          "scale_xyz": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    ],
+    "locked": false,
+    "id": "oUwDoQNeScWgOmzyCCBNEg"
+  }
+}
