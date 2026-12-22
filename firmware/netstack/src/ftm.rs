@@ -127,6 +127,68 @@ impl RxFtm {
     }
 }
 
+/// The RX vector bytes [`RxFtm::decode`] reads its stamps from: t2 (11-15, 34-35) and t3
+/// (76-80).
+pub const STAMP_BYTES: [core::ops::Range<usize>; 3] = [11..16, 34..36, 76..81];
+
+/// Re-reads [`settle_stamps`] makes at most.
+pub const SETTLE_ROUNDS: u8 = 4;
+
+/// What [`settle_stamps`] saw.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Settle {
+    /// A re-read found stamp bytes the first copy had not.
+    pub changed: bool,
+    /// ... and they moved the phase value.
+    pub phase_changed: bool,
+    /// Still changing after [`SETTLE_ROUNDS`]: not to be trusted.
+    pub unsettled: bool,
+}
+
+/// The phase value of an RX vector's stamp bytes.
+fn phase_of(v: &[u8]) -> u8 {
+    (tick(v[80] as u32) - tick(v[11] as u32)).rem_euclid(80) as u8
+}
+
+/// Bring `copy` (a frame's RX vector, copied from the MAC's buffer) up to the stamps the
+/// MAC settles on: `wait`, re-read the stamp bytes with `read(i)`, and again while a round
+/// changed any (at most [`SETTLE_ROUNDS`]).
+///
+/// The MAC writes t3 (its ACK's TX time) back into the buffer after the ACK; a copy taken as
+/// the frame completes can hold part of it. On hitl-rig-1 (c6-711f48 + c6-123170,
+/// 2026-12-22) a delayed re-read found changed stamp bytes in 4 of 5,231 and 2 of 4,640
+/// copies, every one with a different phase value: half a µs off (phase 1 for state 41),
+/// the "strays" that made the vote Mixed (mesh_range, train 1222-242).
+pub fn settle_stamps(copy: &mut [u8], mut read: impl FnMut(usize) -> u8, mut wait: impl FnMut()) -> Settle {
+    let mut out = Settle::default();
+    if copy.len() < RXV_FTM_LEN {
+        return out;
+    }
+    let before = phase_of(copy);
+    for round in 0..SETTLE_ROUNDS {
+        wait();
+        let mut changed = false;
+        for r in STAMP_BYTES {
+            for i in r {
+                let b = read(i);
+                if b != copy[i] {
+                    copy[i] = b;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+        out.changed = true;
+        if round + 1 == SETTLE_ROUNDS {
+            out.unsettled = true;
+        }
+    }
+    out.phase_changed = phase_of(copy) != before;
+    out
+}
+
 /// Pulse the Wi-Fi baseband's reset to put this device's tick phase into the 41 state
 /// ([`PHASE_HIGH`]) without a reboot (S2, hitl-rig-1: 39 -> 41 in 5 of 5 JTAG pulses, 41
 /// stayed 41 in 11 of 11, the link and its calibration survived). Every device forced the
@@ -218,5 +280,40 @@ mod tests {
     #[test]
     fn short_vector_is_none() {
         assert_eq!(RxFtm::decode(&[0u8; 80]), None);
+    }
+
+    /// A copy taken while the MAC was still writing t3 back: its t3 tick half a µs (40
+    /// ticks) off, phase 1 where the board is in state 41 (what hitl-rig-1 logged as a stray,
+    /// c6-711f48, seq 3062: phase 1, turnaround 114272). The settled read takes the MAC's
+    /// final bytes: phase 41, and the turnaround the decode gives for them.
+    #[test]
+    fn a_copy_taken_before_the_write_back_settles_to_the_macs_stamps() {
+        let mac = hex(V1);
+        let mut copy = mac.clone();
+        copy[80] = ((copy[80] & 0x7f) + 80 - 40) % 80 | (copy[80] & 0x80);
+        assert_eq!(RxFtm::decode(&copy).unwrap().phase, 1, "the torn copy reads a stray");
+        let mut waits = 0;
+        let s = settle_stamps(&mut copy, |i| mac[i], || waits += 1);
+        assert_eq!(s, Settle { changed: true, phase_changed: true, unsettled: false });
+        assert_eq!(waits, 2, "one round changed, the next confirmed");
+        let rx = RxFtm::decode(&copy).unwrap();
+        assert_eq!((rx.phase, rx.turnaround()), (PHASE_HIGH, 132_502));
+    }
+
+    /// A settled copy costs one wait and changes nothing; a buffer still changing after
+    /// every round is flagged.
+    #[test]
+    fn settled_and_unsettled_reads() {
+        let mac = hex(V1);
+        let mut copy = mac.clone();
+        let mut waits = 0;
+        assert_eq!(settle_stamps(&mut copy, |i| mac[i], || waits += 1), Settle::default());
+        assert_eq!((waits, &copy), (1, &mac));
+        let mut k = 0u8;
+        let s = settle_stamps(&mut copy, |i| if i == 80 { k = k.wrapping_add(1); k } else { mac[i] }, || {});
+        assert!(s.changed && s.unsettled, "{s:?}");
+        // Too short to hold the stamps: left alone.
+        let mut short = [0u8; 40];
+        assert_eq!(settle_stamps(&mut short, |_| 1, || panic!("no wait")), Settle::default());
     }
 }
