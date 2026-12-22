@@ -49,6 +49,27 @@ dangling reference, orphaned requirement, unsatisfied need or uncontrolled
 risk. It is also the evidence for PR-23 and PR-25 (the model and its coverage
 gate), which cite it in `verified_by`.
 
+## Design principles
+
+Principles are cross-cutting: no single requirement owns them. Requirements
+and reviews cite them, and each has measurable proxies tracked over time.
+
+- **Structural concision.** Prefer one mechanism per job, one role per host,
+  and the fewest distinct moving parts. A new mechanism for a job that
+  already has one has to replace the old one, not sit beside it. Proxies:
+
+  - **workload classes per host = 1** for every host (agents, validation and
+    an operator's personal stack never share a machine; PR-46);
+  - **distinct mechanisms per function** (for example, ways to land a PR,
+    deploy a rig or reclaim disk), counted per function. The count should only
+    go down.
+
+  The current baseline is in
+  [infra-risk-analysis.md](infra-risk-analysis.md#structural-concision-baseline).
+
+The infrastructure needs behind these (UN-10, RISK-13..16) are scored and
+ranked in [infra-risk-analysis.md](infra-risk-analysis.md).
+
 ## Annotating code and tests
 
 Each module's `BUILD.bazel` docstring names the PRs it implements with an
@@ -75,21 +96,23 @@ Each package's `tests/pytest_main.py` delegates to
 `@rules_requirements//python` to the `py_test`'s `deps`.
 
 The on-hardware harness ([`pi/hitl/harness/hitl_e2e.py`](../pi/hitl/harness/hitl_e2e.py))
-records each phase with `rules_requirements.hooks.junit_writer.JUnitWriter`
-(level `hitl`; the phases and the PRs each verifies are in
-[`e2e_phases.py`](../pi/hitl/harness/e2e_phases.py)), stamping the firmware
-bundle (name and content hash) / DUT git SHA / board so stale evidence is
-detectable. A PR reads VERIFIED from a HITL run only if every phase of that run
-that verifies it passed. A device failure (a phase's check, no device URL after
-provisioning, the DUT unreachable from the rig) fails the PRs of the failing
-phase, or, when the run stops between phases, of every planned phase that never
-ran (`incomplete_run`); a timeout, or ssh dropping during a phase's command on
-the rig, counts too, since it cannot be told apart from a hung or failing DUT.
-Rig or setup trouble fails no PR: anything during setup (reserving the rig,
-WiFi credentials, checking the invocation and the bundle) and, afterwards,
-reservation and tunnel errors, scp's exit 255, the reachability probe failing
-to reach the rig, or an interrupt. It is recorded untagged, so it shows up as
-an untraced failure.
+runs as a `CheckPlan` (from `rules_requirements`): ordered _steps_ (flash, provision, the
+WebSocket session), which verify nothing by themselves, and _checks_, each one
+JUnit case `hitl_e2e.<step>::<check>` that verifies exactly one PR (level
+`hitl`; the steps, checks and their PRs are in
+[`e2e_phases.py`](../pi/hitl/harness/e2e_phases.py)). Each case is stamped with
+the firmware bundle (name and content hash) / DUT git SHA / board so stale
+evidence is detectable. A device failure (a check failing, no device URL after
+provisioning, the DUT unreachable from the rig) fails the check that raised and
+every planned check that never ran ("not reached"), each against its own PR; a
+timeout, or ssh dropping during a step's command on the rig, counts too, since
+it cannot be told apart from a hung or failing DUT. Rig or setup trouble fails
+no PR: anything during setup (reserving the rig, WiFi credentials, checking the
+invocation and the bundle) and, afterwards, reservation and tunnel errors,
+scp's exit 255, the reachability probe failing to reach the rig, or an
+interrupt. It is recorded as one untagged `hitl_e2e::rig` case (an untraced
+failure), and the checks that never ran are skipped, so their PRs read neither
+VERIFIED nor FAILED from that run.
 
 `bazel run //requirements:check_annotations` scans the tree and fails on any
 annotation naming an id that does not exist.
