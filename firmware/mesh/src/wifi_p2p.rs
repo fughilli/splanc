@@ -1722,6 +1722,18 @@ mod tests {
         }
         assert!(got[2].contains(&(node_id_from_mac(&B), Port::Reply, b"APP!ucast".to_vec())));
         assert!(!got[0].iter().any(|g| g.2 == b"APP!ucast"));
+        // One hop on BEAT (beat-mesh.md): both neighbours get it, once each, nobody relays it.
+        let relayed = nodes.iter().map(|n| n.node.net.mesh.stats.relayed).sum::<u32>();
+        nodes[2].send_local(Port::Beat, b"APP!beat").unwrap();
+        let end = t + 500_000;
+        while t < end {
+            t += 1_000;
+            step(&mut nodes, t, &mut got);
+        }
+        for i in [0, 1] {
+            assert_eq!(got[i].iter().filter(|g| g.2 == b"APP!beat").count(), 1, "node {i}: {:?}", got[i]);
+        }
+        assert_eq!(nodes.iter().map(|n| n.node.net.mesh.stats.relayed).sum::<u32>(), relayed, "never relayed");
         // Topology (crate::topo): A and B report a pose, C none (unposed); within one period
         // every member holds both peers' poses and their neighbour lists (not only a gateway).
         use crate::topo::{PoseC, PoseKnown, TOPO_EVERY_US};
