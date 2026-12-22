@@ -89,8 +89,8 @@ from mesh_apply_at_skew_core import ap_pairs, applies, oracle_rms_us
 from mesh_gang import acquire_gang
 from mesh_gateway_core import (
     ABSENT_TIMEOUT_MS,
-    absent_windows,
     TELEMETRY_PART,
+    absent_windows,
     all_ok,
     cluster_rounds,
     commit_mismatches,
@@ -1207,6 +1207,11 @@ def run(args: argparse.Namespace) -> int:
                 inj["boots"] = sum(1 for line in boots if "ESP-ROM:" in line) or len(boots)
                 p["resets_allowed"] = len(boots) if inj["boots"] == 1 else 1
                 tm["reboot"] = inj
+                # A boot ramps render up from 30 fps (and the catch-up's reload ramps it again):
+                # the next phase measures render, so leave b back at its baseline rate.
+                _, tm["render_back_s"] = await until(
+                    lambda r: r["achieved_fps"] >= base["achieved_fps"] - 2, 30.0
+                )
                 if not b.alive():
                     b.proc = None
                     b.start(args.bridge_seconds)

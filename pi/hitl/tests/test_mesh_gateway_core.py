@@ -259,6 +259,8 @@ def test_absent_member_gate():
     gone = absent_reasons("absent", {**ab, "windows_judged": absent_windows(never_back, windows)})
     assert gone == ["absent: cut of 000c: never waited for again after it came back"]
     assert absent_reasons("absent", {**ab, "windows_judged": []}) == ["absent: no member was away"]
+
+
 # firmware/player_app/telemetry_record_test.cc kGolden (layout 1, every field set).
 TELEMETRY_GOLDEN = bytes.fromhex(
     "87030700bd51010042001301c8feffff640100005800000004033d000200d204e0b1ffff04100000"
