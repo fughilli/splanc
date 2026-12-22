@@ -20,11 +20,11 @@
     "risks_mitigated": 1,
     "mitigations": 16,
     "mitigations_verified": 1,
-    "test_cases": 75,
+    "test_cases": 69,
     "test_cases_owned": 13,
-    "test_cases_unowned": 62,
+    "test_cases_unowned": 56,
     "test_cases_quarantined": 0,
-    "gaps": 60
+    "gaps": 58
   },
   "attribution": {
     "mode": "hybrid",
@@ -130,14 +130,6 @@
         "ran": true
       },
       "//pi/hitl/harness:ble_rename": {
-        "cases": 1,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": true,
-        "ran": true
-      },
-      "//pi/hitl/harness:bridge_mesh_join": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -409,14 +401,6 @@
         "synthetic": true,
         "ran": true
       },
-      "//pi/hitl/harness:mesh_effect": {
-        "cases": 1,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": true,
-        "ran": true
-      },
       "//pi/hitl/harness:mesh_gateway": {
         "cases": 1,
         "owned": 0,
@@ -612,38 +596,6 @@
         "ran": true
       },
       "//pi/hitl/harness:wifi_cadence": {
-        "cases": 1,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": true,
-        "ran": true
-      },
-      "//pi/hitl/phone:android_ble_perf": {
-        "cases": 1,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": true,
-        "ran": true
-      },
-      "//pi/hitl/phone:android_journeys": {
-        "cases": 1,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": true,
-        "ran": true
-      },
-      "//pi/hitl/phone:android_kiosk_journey": {
-        "cases": 1,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": true,
-        "ran": true
-      },
-      "//pi/hitl/phone:ios_journeys": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -930,16 +882,6 @@
       "owner": null,
       "via": null,
       "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
-      "case": "//pi/hitl/harness:bridge_mesh_join#[target]",
-      "target": "//pi/hitl/harness:bridge_mesh_join",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "error",
       "declared": [],
       "synthetic": true
     },
@@ -1386,16 +1328,6 @@
       "synthetic": true
     },
     {
-      "case": "//pi/hitl/harness:mesh_effect#[target]",
-      "target": "//pi/hitl/harness:mesh_effect",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
       "case": "//pi/hitl/harness:mesh_gateway#[target]",
       "target": "//pi/hitl/harness:mesh_gateway",
       "path": "[target]",
@@ -1640,46 +1572,6 @@
     {
       "case": "//pi/hitl/harness:wifi_cadence#[target]",
       "target": "//pi/hitl/harness:wifi_cadence",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
-      "case": "//pi/hitl/phone:android_ble_perf#[target]",
-      "target": "//pi/hitl/phone:android_ble_perf",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
-      "case": "//pi/hitl/phone:android_journeys#[target]",
-      "target": "//pi/hitl/phone:android_journeys",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
-      "case": "//pi/hitl/phone:android_kiosk_journey#[target]",
-      "target": "//pi/hitl/phone:android_kiosk_journey",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
-      "case": "//pi/hitl/phone:ios_journeys#[target]",
-      "target": "//pi/hitl/phone:ios_journeys",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -5727,18 +5619,6 @@
       "message": "no test evidence",
       "route": "autonomous",
       "demanded_level": "analysis"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "//pi/hitl/harness:bridge_mesh_join",
-      "message": "//pi/hitl/harness:bridge_mesh_join#[target] error and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:bridge_mesh_join",
-      "message": "//pi/hitl/harness:bridge_mesh_join pi/hitl/harness/bridge_mesh_join error and traces to no requirement",
-      "route": "autonomous"
     },
     {
       "kind": "unpinned-sets",
