@@ -569,7 +569,7 @@ class MeshGate:
                 r = await self.m._submit_map(self.m.map_msg)
                 ph.note(f"map again: {json.dumps(r)[:160]}")
             if mode == "store":
-                r = await self.m._c.call(dict(e2, store=True), "stored_effect_list", 30)
+                r = await self.m._c.call(dict(e2, store=True), "result_ready", 30)
                 ph.note(f"stored: {json.dumps(r)[:200]}")
                 r = await self.m._c.call(
                     {"type": "load_stored_effect", "effect_id": "E2", "deck": 0, "activate": True},

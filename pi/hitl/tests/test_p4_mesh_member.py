@@ -165,7 +165,7 @@ class FakeBoard:
                 assert self.role == "member"
                 if m.submit_effect.store:  # `store` keeps it, no load
                     mesh.stored.add(m.submit_effect.effect_id)
-                    out.stored_effect_list.capacity = 8
+                    out.result_ready.map_id = m.submit_effect.effect_id  # as 1.19.3 answers
                     await ws.send(out.SerializeToString())
                     continue
                 if m.submit_effect.activate:
