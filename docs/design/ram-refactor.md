@@ -305,5 +305,8 @@ The plan doesn't wait on these: C1–C10 go ahead now. They decide whether the C
   measurement-only image with a heap walk and task list at `setup()` entry and boot done
   plus a per-status-line task high-water line (not committed): §2.2.1, §2.3, C1.
 - CI history: `ram-runtime.json` (53 HITL runs with a `tls_peak`, max 7,928): C3.
+- HITL: a 0+0 boot of the same measurement image (`--erase-fs`, two boots): `[mesh] ok on
+  block=53040`, free 87,808 → 34,644 across `on()`, and one 53,052 B used block in the boot-done
+  heap walk. This attributes the unconfigured boot's ≈ 48 KB (§2.3).
 - CI corpus: the `hitl-serial-logs` artifact of HITL run 50712319728 (71 DUT logs): RX ring
   high-water, `ring_full`, side queue, `tls=` peak.
