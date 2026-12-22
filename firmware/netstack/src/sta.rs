@@ -169,6 +169,22 @@ impl Sta {
         ccmp_encap(hdr, &tk, pn, 0, payload, out)
     }
 
+    /// [`Sta::encrypt_data`] in place (`ccmp::ccmp_encap_in_place`): the payload is
+    /// already at `frame[ccmp_body_offset(hdr)..][..plen]`; the protected MPDU is built
+    /// around it in `frame`. Returns its length (0 without keys or if it doesn't fit).
+    pub fn encrypt_data_in_place(&mut self, hdr: &[u8], frame: &mut [u8], plen: usize) -> usize {
+        if !self.have_keys {
+            return 0;
+        }
+        let pn = self.tx_pn;
+        let tk = self.sup.ptk().tk;
+        let n = crate::ccmp::ccmp_encap_in_place(hdr, &tk, pn, 0, frame, plen);
+        if n > 0 {
+            self.tx_pn += 1;
+        }
+        n
+    }
+
     /// CCMP-verify + decrypt an inbound protected data frame into `out`.
     ///
     /// Group-addressed frames (multicast/broadcast — addr1's I/G bit set, e.g. a
