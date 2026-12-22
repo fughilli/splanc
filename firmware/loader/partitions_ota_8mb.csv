@@ -1,0 +1,10 @@
+# Splanc OTA flash layout, 8 MiB (splanc.mini's ESP32-C6-WROOM-1-N8; docs/design/ota.md
+# "Flash layout"). Identical to partitions_ota.csv below the app, so the same loader,
+# the same littlefs migration and the same nvs/otadata offsets apply; the app slot
+# alone grows to the end of the 8 MiB part (0x1C0000 + 0x640000 = 0x800000).
+# Name,   Type, SubType, Offset,   Size
+nvs,      data, nvs,     0x9000,   0x5000
+otadata,  data, ota,     0xe000,   0x2000
+loader,   app,  factory, 0x10000,  0x150000
+spiffs,   data, spiffs,  0x160000, 0x60000
+app,      app,  ota_0,   0x1C0000, 0x640000
