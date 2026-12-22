@@ -445,8 +445,8 @@ impl<B: Backhaul> Bridge<B> {
                 heap_min: self.host.mem_min,
                 fps,
                 brightness,
-                sync: t.state as u8,
-                time_err_us: t.err_us.clamp(0, u16::MAX as i64) as u16,
+                sync: t.report(now_us) as u8,
+                time_err_us: t.report_err_us().clamp(0, u16::MAX as i64) as u16,
                 last_error: 0,
                 last_error_op: 0,
             });

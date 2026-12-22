@@ -756,6 +756,72 @@ fn mesh_time_and_apply_at_skew() {
     assert!(after < 200, "after the reboot {after} µs");
 }
 
+/// #1424 M1: the error a member reports (`StatusMsg.time_err_us`, the app's `timeErrUs`)
+/// tracks how far its mesh time really is from its peers', instead of reading the 40 µs
+/// floor forever. Six members synced; one is pushed off by a skew each second for 8 s (more
+/// than the 500 ppm slew pulls back), then left to recover. At every sample its reported
+/// error covers its true distance from the others' mean (simulator ground truth), and the
+/// gateway's copy of its status (the app's view) says the same after a status broadcast.
+#[test]
+fn reported_time_error_tracks_an_injected_skew() {
+    use splanc_mesh::gateway::StatusMsg;
+    use splanc_mesh::meshtime::SyncReport;
+    let mut w = room(6, 43);
+    let all: Vec<usize> = (0..6).collect();
+    let c = creds(&w);
+    form(&mut w, &all, &c, 150, 20_000);
+    w.run_ms(15_000);
+    // Each member's status, as the firmware fills it (mesh_gw.rs ns_mesh_status).
+    let status = |w: &mut World| {
+        for n in w.nodes.iter_mut() {
+            let t = &n.stack.time;
+            let st = StatusMsg { firmware: 9, fps: 80, sync: t.report_last() as u8, time_err_us: t.report_err_us().clamp(0, 65_535) as u16, ..StatusMsg::default() };
+            n.stack.set_status(st);
+        }
+    };
+    // Member 3's true distance from the mean of the others (µs).
+    let truth = |w: &World| -> i64 {
+        let m: Vec<i64> = (0..6).map(|i| w.nodes[i].stack.time.mesh_us(w.local(i))).collect();
+        let others = (m.iter().sum::<i64>() - m[3]) / 5;
+        (m[3] - others).abs()
+    };
+    let steady: Vec<u32> = (0..6).map(|i| w.nodes[i].stack.time.quality.err_us).collect();
+    assert!(steady.iter().all(|&e| e < 200), "steady-state errors {steady:?}");
+    assert!((0..6).all(|i| w.nodes[i].stack.time.report_last() == SyncReport::Synced));
+    let mut rows = Vec::new();
+    // 8 s of skew (~8 ms), then ~16 s to slew back at 500 ppm, and some to spare.
+    for k in 0..28 {
+        if k < 8 {
+            w.nodes[3].stack.time.clock.offset_us += 1_500;
+        }
+        w.run_ms(1_000);
+        let (tr, q) = (truth(&w), w.nodes[3].stack.time.quality);
+        rows.push((k, tr, q.err_us, q.offset_us));
+        // The reported error was measured at the member's last update (<= one beacon
+        // period ago): it covers the truth then, give or take a beacon's slew (250 µs).
+        assert!(i64::from(q.err_us) + 300 >= tr, "k {k}: reported {} < true {tr} ({q:?})", q.err_us);
+    }
+    let worst = rows.iter().map(|r| r.1).max().unwrap();
+    assert!(worst > 5_000, "the skew really was injected: {rows:?}");
+    // The app's view: the gateway's copy of member 3's status at the worst point.
+    let mut w2 = room(6, 43);
+    form(&mut w2, &all, &c, 150, 20_000);
+    w2.run_ms(15_000);
+    for _ in 0..6 {
+        w2.nodes[3].stack.time.clock.offset_us += 1_500;
+        w2.run_ms(1_000);
+    }
+    status(&mut w2);
+    let sent = w2.nodes[3].stack.time.report_err_us();
+    w2.run_until(15_000, |w| w.nodes[GW].stack.fanout.members.iter().flatten().any(|m| m.node == id(3) && m.status.is_some_and(|s| s.time_err_us > 1_000))).expect("member 3's status reaches the gateway");
+    let seen = w2.nodes[GW].stack.fanout.members.iter().flatten().find(|m| m.node == id(3)).and_then(|m| m.status).unwrap();
+    println!("reported time error, member 3 skewed 1.5 ms/s for 8 s: (s, true µs, reported µs, offset µs) {rows:?}; gateway sees {} µs (sent {sent})", seen.time_err_us);
+    assert!(rows.iter().all(|r| i64::from(r.2) <= r.1 + 1_000), "the report does not overstate either: {rows:?}");
+    assert!(i64::from(seen.time_err_us) >= sent / 2, "{seen:?} vs {sent}");
+    // Recovered: back under 300 µs.
+    assert!(rows.last().unwrap().2 < 300, "{rows:?}");
+}
+
 /// Mesh M5 (§8.2) on a dev closed mesh (no admin key, desk #67): the gateway opens its session
 /// on the envelope, fans control out, members answer per the relay allow-list, the gateway
 /// aggregates; member status reaches the gateway; only the gateway's session starts epochs.

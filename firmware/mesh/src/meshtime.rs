@@ -35,6 +35,17 @@
 //! - *Synced*: [`crate::timesync`]'s rules: Marzullo over itself and the synced neighbours,
 //!   steps only with a quorum, slews otherwise (≤ 500 ppm).
 //!
+//! **What it reports** ([`TimeQuality`], [`MeshTime::report`]). The algorithm's own `err_us`
+//! is the interval this node votes with: it is floored at [`MIN_ERR_US`] and the Marzullo
+//! intersection never widens past it, so once it reaches 40 it says 40 forever, however far
+//! the node is from its peers. And `state` is a latch: nothing demotes `Synced`. So every
+//! update also measures, against its peers only (never itself): the peers' estimate of mesh
+//! time minus ours before the correction (`offset_us`), its error (`|offset|` plus the peer
+//! interval's half-width, unfloored), and the spread of the peer offsets. A synced node that
+//! had peers and has gone [`DEGRADE_US`] without a quorum (a high-confidence estimate with at
+//! least one peer in it) reports [`SyncReport::Degraded`]. Reports only: the beacon and the
+//! algorithm are unchanged.
+//!
 //! **The show epoch** ([`ShowEpoch`]) rides in the beacon too: generation, origin and the
 //! epoch in mesh time (or cleared). Members gossip the newest generation they know; each maps
 //! it onto its own clock and applies it through the player's time base (design §6.3), so
@@ -78,6 +89,54 @@ pub const BEACON_MAX: usize = 4 + 12 + 12 + 14 + 1 + REV * 10;
 pub const VERSION: u8 = 1;
 /// Floor of any sample's error (timestamp jitter).
 pub const MIN_ERR_US: i64 = 40;
+/// A synced node with no quorum for this long reports itself degraded ([`SyncReport`]).
+pub const DEGRADE_US: i64 = 5_000_000;
+
+/// The sync state as reported (the app's `sync`): [`SyncState`] plus `Degraded`, which is
+/// never on the air in a beacon (older members would drop a beacon with an unknown state).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SyncReport {
+    Unsynced = 0,
+    Forming = 1,
+    Synced = 2,
+    /// Synced, but no quorum for [`DEGRADE_US`]: its peers went quiet or disagree with it.
+    Degraded = 3,
+}
+
+impl SyncReport {
+    pub fn name(self) -> &'static str {
+        match self {
+            SyncReport::Unsynced => "unsynced",
+            SyncReport::Forming => "forming",
+            SyncReport::Synced => "synced",
+            SyncReport::Degraded => "degraded",
+        }
+    }
+}
+
+/// How this node's mesh time compares with its peers' (measured each update; reports only).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TimeQuality {
+    /// Peer sources measured (0: nothing to compare with; the rest are then 0).
+    pub sources: u8,
+    /// Of them, how many the peer-only estimate's interval holds.
+    pub agree: u8,
+    /// The peer-only estimate had a quorum (high confidence).
+    pub quorum: bool,
+    /// The peers' mesh time minus ours before this update's correction (µs, saturating).
+    pub offset_us: i32,
+    /// `|offset_us|` plus the peer-only interval's half-width (µs, saturating): unfloored.
+    pub err_us: u32,
+    /// The largest minus the smallest peer offset (µs, saturating).
+    pub spread_us: u32,
+}
+
+fn sat_i32(v: i64) -> i32 {
+    v.clamp(i32::MIN as i64, i32::MAX as i64) as i32
+}
+fn sat_u32(v: i64) -> u32 {
+    v.clamp(0, u32::MAX as i64) as u32
+}
 
 /// A time beacon's completion on the sender's clock (two-step).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -465,6 +524,12 @@ pub struct MeshTime {
     /// The newest estimate (reports).
     pub last_est: Option<Estimate>,
     pub last_adjust: Adjust,
+    /// Against its peers only, at the last update ([`TimeQuality`]).
+    pub quality: TimeQuality,
+    /// The last update with a quorum (or the start of forming): [`SyncReport::Degraded`].
+    quorum_us: i64,
+    /// The last step: (mesh time just after it, its size in µs). None: never stepped.
+    pub last_step: Option<(i64, i64)>,
 }
 
 impl MeshTime {
@@ -488,6 +553,9 @@ impl MeshTime {
             stats: TimeStats::default(),
             last_est: None,
             last_adjust: Adjust::Hold,
+            quality: TimeQuality { sources: 0, agree: 0, quorum: false, offset_us: 0, err_us: 0, spread_us: 0 },
+            quorum_us: 0,
+            last_step: None,
         }
     }
 
@@ -518,6 +586,9 @@ impl MeshTime {
         f!((*dst).stats).write(TimeStats::default());
         f!((*dst).last_est).write(None);
         f!((*dst).last_adjust).write(Adjust::Hold);
+        f!((*dst).quality).write(TimeQuality::default());
+        f!((*dst).quorum_us).write(0);
+        f!((*dst).last_step).write(None);
     }
 
     /// The beacon built last was not queued: no stamp will come for it.
@@ -692,18 +763,85 @@ impl MeshTime {
         self.clock.offset_us = offset;
         if self.state != state && state == SyncState::Forming {
             self.since_us = now_us;
+            self.quorum_us = now_us;
         }
         self.state = state;
         if d != 0 {
             self.stats.steps += 1;
+            self.last_step = Some((self.clock.mesh_us(now_us), d));
             Adjust::Step(d)
         } else {
             Adjust::Hold
         }
     }
 
+    /// The sync state to report: [`SyncReport::Degraded`] for a synced node that has heard
+    /// peers and has had no quorum for [`DEGRADE_US`].
+    pub fn report(&self, now_us: i64) -> SyncReport {
+        match self.state {
+            SyncState::Unsynced => SyncReport::Unsynced,
+            SyncState::Forming => SyncReport::Forming,
+            SyncState::Synced if self.peers.iter().any(|p| p.is_some()) && now_us - self.quorum_us > DEGRADE_US => SyncReport::Degraded,
+            SyncState::Synced => SyncReport::Synced,
+        }
+    }
+
+    /// [`MeshTime::report`] as of the last update (callers without a clock reading).
+    pub fn report_last(&self) -> SyncReport {
+        self.report(self.last_update_us.unwrap_or(0))
+    }
+
+    /// The error to report (µs): [`TimeQuality::err_us`] when there were peers to measure
+    /// against, else the algorithm's own (a lone or unsynced node has nothing better).
+    pub fn report_err_us(&self) -> i64 {
+        if self.quality.sources > 0 {
+            i64::from(self.quality.err_us)
+        } else {
+            self.err_us
+        }
+    }
+
+    /// Measure against the peers only ([`TimeQuality`]); `before_us` is our mesh offset
+    /// before this update's correction.
+    fn measure(&mut self, now_us: i64, before_us: i64) {
+        let mut s = [Sample { peer: 0, offset_us: 0, err_us: 0 }; PEERS + 1];
+        let n = self.sources(now_us, SyncState::Forming, &mut s);
+        if n == 0 {
+            self.quality = TimeQuality::default();
+            return;
+        }
+        let e = aggregate(&s[..n], (n - 1) / 2);
+        let (lo, hi) = s[..n].iter().fold((i64::MAX, i64::MIN), |(lo, hi), x| (lo.min(x.offset_us), hi.max(x.offset_us)));
+        let spread = hi - lo;
+        // With a quorum, the intersection's half-width; without one (a lone peer, or peers
+        // that disagree), the tightest peer interval or half the spread, whichever is wider.
+        let half = if e.confidence == Confidence::High {
+            e.err_us
+        } else {
+            s[..n].iter().map(|x| x.err_us).min().unwrap_or(0).max(spread / 2)
+        };
+        let offset = e.offset_us - before_us;
+        self.quality = TimeQuality {
+            sources: n as u8,
+            agree: e.agree.min(255) as u8,
+            quorum: e.confidence == Confidence::High,
+            offset_us: sat_i32(offset),
+            err_us: sat_u32(offset.saturating_abs().saturating_add(half)),
+            spread_us: sat_u32(spread),
+        };
+    }
+
     /// Re-estimate mesh time (call once per beacon period; [`MeshTime::due`] does).
     pub fn update(&mut self, now_us: i64) -> Adjust {
+        let before_us = self.clock.offset_us;
+        let adj = self.estimate(now_us);
+        if self.state != SyncState::Unsynced {
+            self.measure(now_us, before_us);
+        }
+        adj
+    }
+
+    fn estimate(&mut self, now_us: i64) -> Adjust {
         let started = *self.started_us.get_or_insert(now_us);
         let dt = now_us - self.last_update_us.unwrap_or(now_us);
         self.last_update_us = Some(now_us);
@@ -761,6 +899,9 @@ impl MeshTime {
                         let f = (total - 1) / 2;
                         let e = combine(&s[..total], f);
                         self.last_est = Some(e);
+                        if n > 0 && e.confidence == Confidence::High {
+                            self.quorum_us = now_us;
+                        }
                         if n == 0 {
                             // Alone: keep running on our own clock.
                             Adjust::Hold
@@ -768,7 +909,10 @@ impl MeshTime {
                             self.err_us = e.err_us.max(MIN_ERR_US);
                             let a = self.clock.update(&e, f, dt);
                             match a {
-                                Adjust::Step(_) => self.stats.steps += 1,
+                                Adjust::Step(d) => {
+                                    self.stats.steps += 1;
+                                    self.last_step = Some((self.clock.mesh_us(now_us), d));
+                                }
                                 Adjust::Slew(d) => {
                                     self.stats.slews += 1;
                                     self.stats.slewed_us += d.abs();
@@ -964,6 +1108,141 @@ mod tests {
         // The founders took the latest clock (node 1's): nobody's time stepped back.
         let g = 89_000_000;
         assert!((t[0].mesh_us(local(0, g)) - local(1, g)).abs() < 2_000_000);
+    }
+
+    /// `n` nodes on clocks `offs` apart (and `ppm` apart in rate), beacons every ~0.5 s,
+    /// run from global time `from` to `to` (µs). `hear(k, i, j)`: whether node j hears node
+    /// i's beacon at step k. Returns the next beacon times.
+    struct Bench {
+        t: Vec<MeshTime>,
+        offs: Vec<i64>,
+        ppm: Vec<i64>,
+        next: Vec<i64>,
+    }
+
+    impl Bench {
+        fn new(offs: &[i64], ppm: &[i64]) -> Bench {
+            let n = offs.len();
+            Bench {
+                t: (0..n).map(|i| MeshTime::new(10 + i as u16)).collect(),
+                offs: offs.to_vec(),
+                ppm: ppm.to_vec(),
+                next: (0..n as i64).map(|i| i * 160_000).collect(),
+            }
+        }
+        fn local(&self, i: usize, g: i64) -> i64 {
+            g + self.offs[i] + g * self.ppm[i] / 1_000_000
+        }
+        fn run(&mut self, from: i64, to: i64, hear: &dyn Fn(i64, usize, usize) -> bool) {
+            let n = self.t.len();
+            let mut g = from;
+            while g < to {
+                for i in 0..n {
+                    if g >= self.next[i] {
+                        self.next[i] = g + BEACON_US - ((g / 100_000 * 7 + i as i64 * 13) % 5) * 20_000;
+                        let (lt, ls) = (self.local(i, g), self.local(i, g + 300));
+                        let b = self.t[i].beacon(lt);
+                        self.t[i].on_stamp(ls, 8);
+                        for j in 0..n {
+                            if j != i && hear(g, i, j) {
+                                let r = self.local(j, g + 300 + 650);
+                                let from = self.t[i].me;
+                                self.t[j].on_beacon(r, from, r, &b);
+                            }
+                        }
+                    }
+                }
+                g += 100_000;
+            }
+        }
+        /// Node i's mesh time minus node j's at global time g.
+        fn skew(&self, i: usize, j: usize, g: i64) -> i64 {
+            self.t[i].mesh_us(self.local(i, g)) - self.t[j].mesh_us(self.local(j, g))
+        }
+    }
+
+    /// #1424 M1: the reported error is not floored at 40 µs. A node pushed 300 µs off its
+    /// peer reports an offset of about -300 µs and an error of at least 150 µs at its next
+    /// update (the algorithm's own err_us still says 40), then both fall back as it slews in.
+    #[test]
+    fn reported_error_tracks_an_injected_offset() {
+        let mut b = Bench::new(&[0, 37_000_000], &[0, 25]);
+        b.run(0, 20_000_000, &|_, _, _| true);
+        assert_eq!(b.t[0].report(b.local(0, 20_000_000)), SyncReport::Synced);
+        let steady = b.t[0].quality;
+        assert!(steady.sources == 1 && steady.err_us < 150, "{steady:?}");
+        assert!(b.skew(0, 1, 20_000_000).abs() < 100);
+        // Push node 0 300 µs ahead (a missed slew, a bad sample: what the app must see).
+        b.t[0].clock.offset_us += 300;
+        let floor_err = b.t[0].err_us;
+        let now = b.local(0, 20_000_000);
+        b.t[0].update(now);
+        let q = b.t[0].quality;
+        assert!(q.offset_us <= -250 && q.offset_us >= -350, "{q:?}");
+        assert!(q.err_us >= 150, "err {} must cover the 300 µs offset ({q:?})", q.err_us);
+        assert!(b.t[0].report_err_us() >= 150);
+        assert!(floor_err <= MIN_ERR_US + 20, "the algorithm's own interval stayed near the floor: {floor_err}");
+        // A few seconds later it has slewed back, and the report says so.
+        b.run(20_000_000, 26_000_000, &|_, _, _| true);
+        let q = b.t[0].quality;
+        assert!(q.offset_us.abs() < 100 && q.err_us < 150, "{q:?}");
+    }
+
+    /// The reported error follows the skew over time (not a constant): sampled while a node
+    /// is held off by a growing offset, err >= |true skew| at every update.
+    #[test]
+    fn reported_error_never_hides_the_true_skew() {
+        let mut b = Bench::new(&[0, 5_000_000, -3_000_000], &[0, 25, -15]);
+        b.run(0, 20_000_000, &|_, _, _| true);
+        for k in 0..20i64 {
+            let g = 20_000_000 + k * 500_000;
+            b.t[2].clock.offset_us += 400; // drags ahead faster than 500 ppm slews it back
+            b.run(g, g + 500_000, &|_, _, _| true);
+            let truth = (b.skew(2, 0, g + 500_000).abs() + b.skew(2, 1, g + 500_000).abs()) / 2;
+            let q = b.t[2].quality;
+            assert!(i64::from(q.err_us) + 60 >= truth, "k {k}: err {} vs true skew {truth} ({q:?})", q.err_us);
+        }
+        assert!(b.t[2].quality.err_us > 500, "{:?}", b.t[2].quality);
+    }
+
+    /// #1424 M1: `Synced` is no longer a latch in the report. A node that stops hearing its
+    /// peers goes Degraded DEGRADE_US after their fits go stale, and back to Synced once it hears them again. A
+    /// node that never had a peer is not degraded (alone, its own time is the mesh's).
+    #[test]
+    fn a_lost_quorum_demotes_the_report() {
+        let mut b = Bench::new(&[0, 37_000_000, -5_000_000], &[0, 25, -15]);
+        b.run(0, 20_000_000, &|_, _, _| true);
+        assert!((0..3).all(|i| b.t[i].report(b.local(i, 20_000_000)) == SyncReport::Synced));
+        // Node 0 goes deaf (its radio wedged, it walked out of range).
+        b.run(20_000_000, 20_000_000 + DEGRADE_US - 1_000_000, &|_, _, j| j != 0);
+        let g = 20_000_000 + DEGRADE_US - 1_000_000;
+        assert_eq!(b.t[0].report(b.local(0, g)), SyncReport::Synced, "not yet");
+        // Its peers' fits stay usable until PEER_STALE_US, then DEGRADE_US without a quorum.
+        b.run(g, g + PEER_STALE_US + 2_000_000, &|_, _, j| j != 0);
+        let g = g + PEER_STALE_US + 2_000_000;
+        assert_eq!(b.t[0].report(b.local(0, g)), SyncReport::Degraded);
+        assert_eq!(b.t[0].state, SyncState::Synced, "the beacon state is unchanged");
+        assert_eq!(b.t[0].quality.sources, 0);
+        assert_eq!(b.t[1].report(b.local(1, g)), SyncReport::Synced, "the others still have a quorum");
+        // It hears them again.
+        b.run(g, g + 3_000_000, &|_, _, _| true);
+        assert_eq!(b.t[0].report(b.local(0, g + 3_000_000)), SyncReport::Synced);
+        // A lone node: synced on its own time, never degraded.
+        let mut lone = MeshTime::new(1);
+        for k in 0..60i64 {
+            lone.beacon(k * 500_000);
+        }
+        assert_eq!((lone.state, lone.report(30_000_000)), (SyncState::Synced, SyncReport::Synced));
+    }
+
+    /// A step is kept for the report: when (mesh time) and how big.
+    #[test]
+    fn the_last_step_is_kept() {
+        let mut b = Bench::new(&[0, 37_000_000], &[0, 0]);
+        b.run(0, 3_000_000, &|_, _, _| true);
+        let (at, d) = b.t[0].last_step.expect("forming steps to the latest clock");
+        assert!(d > 36_000_000, "{d}");
+        assert!(at > 37_000_000);
     }
 
     #[test]

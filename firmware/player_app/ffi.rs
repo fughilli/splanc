@@ -8003,6 +8003,22 @@ pub unsafe extern "C" fn lm_fps_current_fps() -> u32 {
     (*addr_of!(FPS)).current_fps()
 }
 
+/// The autoscaler's view for the render telemetry (telemetry.h, #1424): the rung it paces
+/// to, the rate its last window measured (0: none yet), lagging (0/1) and its resets since
+/// boot (effect reloads; each puts the rung back to 30). Null pointers are skipped.
+///
+/// # Safety
+/// Under the player_mutex; each pointer null or valid.
+#[no_mangle]
+pub unsafe extern "C" fn lm_fps_telemetry(rung: *mut u32, achieved: *mut u32, lagging: *mut u32, resets: *mut u32) {
+    let c = &*addr_of!(FPS);
+    for (p, v) in [(rung, c.rung_fps()), (achieved, c.achieved_fps()), (lagging, c.lagging() as u32), (resets, c.resets())] {
+        if !p.is_null() {
+            *p = v;
+        }
+    }
+}
+
 /// Per-frame overrun budget in CPU cycles for the current target rung (cpu_hz /
 /// rung fps); the render loop flags a perf-ring overrun against it.
 ///
