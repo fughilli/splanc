@@ -1,0 +1,66 @@
+# Feature work, landing ETAs & HITL planner dashboard (pi/hitl/observability/landing).
+#
+# Every 30 min: read the hitl-reserve plan series (hitl_schedule_event, Prometheus
+# through Grafana) of the rigs in planner shadow/on, rebuild plan-vs-actual, and
+# re-upload the planner-*.json assets of the `landing-data` release that the
+# hitl-landing dashboard (pi/hitl/observability/dashboards/hitl-landing.json) reads.
+# The queue / ETA / backtest assets (landing-*.json) come from the agent container
+# (local_loop.sh): the merge-train runner's files live only there.
+#
+# Config, in the "Grafana" Actions environment (shared with hitl-capacity.yaml):
+#   secrets.GRAFANA_TOKEN     service-account token that may query datasources
+#   secrets/vars.GRAFANA_URL  default https://splanc.grafana.net
+# PRs that touch the pipeline only run the unit tests and the dashboard freshness check.
+name: HITL landing + planner
+on:
+  schedule:
+    - cron: '17,47 * * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'pi/hitl/observability/landing/**'
+      - 'pi/hitl/observability/dashboards/hitl-landing.json'
+      - '.github/workflows/hitl-landing.yaml'
+
+permissions:
+  contents: write # manage the landing-data release
+
+concurrency:
+  group: hitl-landing-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'main' }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Unit tests and dashboard freshness
+        run: |
+          set -euo pipefail
+          python3 pi/hitl/observability/landing/test_landing.py
+          python3 pi/hitl/observability/landing/gen_dashboard.py --check
+
+  planner:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: Grafana
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Plan vs actual from Prometheus, upload planner-*.json
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GRAFANA_URL: ${{ secrets.GRAFANA_URL || vars.GRAFANA_URL || 'https://splanc.grafana.net' }}
+          GRAFANA_TOKEN: ${{ secrets.GRAFANA_TOKEN }}
+        run: python3 pi/hitl/observability/landing/publish.py planner --upload
