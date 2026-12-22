@@ -633,6 +633,12 @@ extern "C" void lm_clock_mesh_clear() {}
 // The microphone's mesh-time hook (audio_ffi.rs, player_ffi): the front end has no mic and
 // doesn't link player_ffi, but mesh_ffi's tick reports the offset to it.
 extern "C" void lm_mesh_time_offset(int64_t, uint32_t, int64_t) {}
+// The beat (beat_ffi.rs on the players, docs/design/beat-mesh.md): the front end has no
+// microphone and renders no beat of its own; it neither joins nor relays the BEAT gossip
+// (one-hop traffic). Carrying the beat to the P4 over the link is a follow-up.
+extern "C" void lm_beat_poll(int64_t, int64_t, bool, uint16_t) {}
+extern "C" void lm_beat_rx(uint16_t, const uint8_t *, uint32_t) {}
+extern "C" uint32_t lm_beat_tx(uint8_t *, uint32_t) { return 0; }
 
 namespace {
 
