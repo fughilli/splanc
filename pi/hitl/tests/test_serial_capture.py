@@ -127,6 +127,58 @@ class LoggerTests(unittest.TestCase):
             self.assertRegex(ln, r"^\d\d:\d\d:\d\d\.\d{3}Z ")
 
 
+class PromptStampTests(unittest.TestCase):
+    """The logger reads what has arrived instead of waiting out a fixed read(4096), so a
+    line is stamped when its bytes come, not up to the read timeout later."""
+
+    def test_reads_what_has_arrived(self) -> None:
+        import threading
+        import types
+
+        sizes: list[int] = []
+        stop = threading.Event()
+
+        class FakeSerial:
+            pending = [b"[a] one\n[b] tw", b"o\n"]
+
+            def __init__(self, *a, **kw) -> None:
+                self.rts = self.dtr = True
+
+            @property
+            def in_waiting(self) -> int:
+                return len(self.pending[0]) if self.pending else 0
+
+            def read(self, n: int) -> bytes:
+                sizes.append(n)
+                if not self.pending:
+                    stop.set()
+                    return b""
+                return self.pending.pop(0)[:n]
+
+            def close(self) -> None:
+                pass
+
+        ns: dict = {}
+        exec(compile(sc.REMOTE_LOGGER, "logger.py", "exec"), ns)
+        lines: list[str] = []
+
+        class Log:
+            def line(self, text: str) -> None:
+                lines.append(text)
+
+        real = sys.modules.get("serial")
+        sys.modules["serial"] = types.SimpleNamespace(Serial=FakeSerial)
+        try:
+            ns["capture"]("/dev/fake", Log(), stop)
+        finally:
+            if real is not None:
+                sys.modules["serial"] = real
+            else:
+                sys.modules.pop("serial", None)
+        self.assertEqual(sizes, [14, 2, 1])  # what was waiting, then one byte when idle
+        self.assertEqual(lines[1:], ["[a] one", "[b] two"])
+
+
 class AdapterSerialTests(unittest.TestCase):
     """A Mac bench unit names its C6 only by USB serial (HITL_ADAPTER_SERIAL)."""
 

@@ -756,8 +756,49 @@ requirements:
     method: analysis
     modules: [pi/hitl]
 
+  - id: PR-49
+    title: Mesh members render in phase and stay in phase
+    description: >-
+      Fixtures of one mesh driven as a whole shall show the same effect phase:
+      their mesh time agrees within the gate the HITL measured (at a common
+      reference, the rig AP's beacons, never a member's own error estimate),
+      and their effect time and integrated effect state (`shared state`) agree
+      across C6 players and P4 + C6 lamps. Through a member reboot, a lost
+      mesh radio, a move of the app's gateway and a partition, a disturbed
+      member re-converges within a bounded time, no member that was not
+      disturbed steps its clock, and no effect visibly pops or reloads. A
+      30-minute whole-mesh driven soak shows no pop and no reload. Measured on
+      rig-4 (three C6 players and a P4 + C6 lamp at 1620 LEDs): mesh time
+      agrees within 50 us (p95 32 us) in every phase, and a rebooted member
+      re-converges in 23-30 s, a radio-off member in 20 s. A member's own
+      timeErrUs is floored at 40 us (#1424) and is never the oracle. Verified
+      on HITL by //pi/hitl/harness:mesh_sync_fight.
+    satisfies: [UN-6, UN-7, UN-9]
+    method: hitl
+    modules: [firmware, pi/hitl]
+    verified_by: ['//pi/hitl/tests:mesh_sync_fight_test']
+
+  - id: PR-50
+    title: Conflicting control of a mesh resolves to one deterministic winner
+    description: >-
+      When control of a mesh conflicts, every fixture shall end on the same
+      look, chosen by a fixed rule, without a reload loop: an effect loaded
+      directly on a member while a whole-mesh session is live stays on that
+      member through gateway catch-ups and reboots until a newer whole-mesh
+      change (ordered by mesh time, #1416/#1439); two app sessions on two
+      fixtures sharing different effects at once leave every fixture on the
+      same one, by the same rule every time (measured: the later sender wins,
+      4 of 4 rounds, either client first); and members keep one wall-clock
+      record origin, not alternating between two gateways. Verified on HITL by
+      //pi/hitl/harness:mesh_sync_fight (fight phases) and
+      //pi/hitl/harness:p4_mesh_member.
+    satisfies: [UN-7, UN-9]
+    method: hitl
+    modules: [firmware, pi/hitl]
+    verified_by: ['//pi/hitl/tests:mesh_sync_fight_test']
+
 # --------------------------------------------------------------------------- #
-# Risks (FUG-88 RISK-1..12)                                                   #
+# Risks (FUG-88 RISK-1..12)                                                 #
 # --------------------------------------------------------------------------- #
 risks:
   - id: RISK-1

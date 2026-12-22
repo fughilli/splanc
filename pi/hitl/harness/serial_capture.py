@@ -246,7 +246,11 @@ def capture(port, log, stop):
                 stop.wait(0.2)
                 continue
         try:
-            chunk = ser.read(4096)
+            # What has arrived, at least one byte: a fixed read(4096) returned only when its
+            # 0.2 s timeout ran out, so every line was stamped 0..200 ms late (the mesh
+            # phase HITL compares stamps across DUTs). This returns as soon as bytes come;
+            # the timeout still bounds an idle read.
+            chunk = ser.read(max(1, min(4096, ser.in_waiting)))
         except Exception as e:
             log.line("[capture] %s disconnected (%s) - reset/re-enumeration?" % (port, type(e).__name__))
             try:

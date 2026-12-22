@@ -53,6 +53,7 @@ import base64
 import json
 import math
 import os
+import re
 import secrets
 import signal
 import sys
@@ -67,20 +68,28 @@ from mesh_join_admin_core import admin_error
 Phase = rg.Phase
 log = mm.log
 
-# The integrator effect: `acc` integrates dt (shared: a catch-up restores it), `tt` is the
-# frame's time; the harness reads both from the VM. `level` is what the soak drives (it
-# never touches acc). acc wraps at an hour (bounded state).
+# The integrator effect: `secs + frac` (acc) integrates dt (shared: a catch-up restores
+# it), `tt` is the frame's time; the harness reads them from the VM. `level` is what the
+# soak drives (it never touches acc). acc is split into whole seconds and a fraction below
+# one: one f32 accumulator drifted against `time` by tens of ms a minute on hardware
+# (run 2: adding a ~12 ms dt to a ~500 s f32 rounds the same way every frame), which would
+# read as a phase pop; below 1.0 the rounding stays under 0.2 ms a minute. secs wraps at an
+# hour (bounded state). State slots: secs 0, frac 1, tt 2 (fx_compile --disasm).
+OFF_RE = re.compile(r"\[mesh\] ok off")
+ON_RE = re.compile(r"\[mesh\] ok on")
 INT_ID = "__sync_int"
 INT_SRC = """uniform float level : 0.0 .. 1.0 = 0.6;
-shared state float acc;
+shared state float secs;
+shared state float frac;
 state float tt;
 void update() {
-  acc = acc + dt;
-  if (acc >= 3600.0) { acc = acc - 3600.0; }
+  frac = frac + dt;
+  if (frac >= 1.0) { frac = frac - 1.0; secs = secs + 1.0; }
+  if (secs >= 3600.0) { secs = secs - 3600.0; }
   tt = time;
 }
 vec3 shade(Led led) {
-  float p = fract(acc * 0.25 + led.pos.x);
+  float p = fract(frac * 0.25 + secs * 0.25 + led.pos.x);
   return vec3(p * level, 0.2 * level, (1.0 - p) * level);
 }
 """
@@ -232,6 +241,7 @@ class SyncFight:
         self.mesh_look = ""  # the last whole-mesh effect
         self.integ: dict[str, list[core.Integ]] = {n.label: [] for n in nodes}
         self.integ_ok: dict[str, bool] = {}
+        self.seq = 0
 
     # --- helpers ------------------------------------------------------------------------
     def node(self, label: str) -> Node:
@@ -292,16 +302,32 @@ class SyncFight:
             await self.clock.sleep(1.0)
         return res
 
-    async def drive(self, via: Node, level: float) -> dict:
-        """One whole-mesh control: the integrator effect's `level` (no reload, no acc)."""
+    async def drive(self, via: Node, level: float) -> str:
+        """One live whole-mesh control, as the app's fader sends it (hitl_mesh_gateway
+        `live`): a seq'd set_uniforms (commit false) on arrival, no member answers asked
+        for; the gateway acks it (control_ack). The integrator effect's `level` only: no
+        reload, no acc. Returns "ack", "refused: ..." or "no_ack" (the gateway may drop an
+        ack when its window is full). A missed ack never reopens the session: a new
+        connection is a new app session, and the old one's grant would be gone."""
         self.op += 1
+        self.seq += 1
         inner = {
             "type": "set_uniforms",
+            "deck": 0,
             "values": [{"slot": 0, "value": [level]}],
+            "seq": self.seq,
             "commit": False,
         }
-        rep = await via.call(mesh_send(inner, self.op, self.args.lead_ms, 4000), "mesh", 15)
-        return rep.get("result") or {}
+        msg = mm.mesh_send(inner, self.op)
+        msg["want_reply"] = False
+        try:
+            c = await via.session()
+            rep = await c.call(msg, "control_ack", 3.0)
+        except (asyncio.TimeoutError, TimeoutError):
+            return "no_ack"
+        if rep.get("type") == "control_ack":
+            return "ack"
+        return f"refused: {json.dumps(rep)[:160]}"
 
     async def playing(self, n: Node) -> str:
         try:
@@ -339,8 +365,9 @@ class SyncFight:
             await self.clock.sleep(2.0)
 
     async def read_integ(self, n: Node) -> core.Integ | None:
-        """(time, acc) from n's VM: get_fx_snapshot of the STATE section (acc is slot 0, the
-        shared slot; tt slot 1). None if n cannot serve it (or runs another effect)."""
+        """(time, acc) from n's VM: get_fx_snapshot of the STATE section (acc = secs + frac,
+        slots 0 and 1, shared; tt slot 2). None if n cannot serve it (or runs another
+        effect)."""
         if self.integ_ok.get(n.label) is False:
             return None
         try:
@@ -350,7 +377,7 @@ class SyncFight:
                     "section": "SECTION_STATE",
                     "deck": 0,
                     "offset": 0,
-                    "max_len": 8,
+                    "max_len": 12,
                 },
                 "fx_debug",
                 10,
@@ -362,13 +389,14 @@ class SyncFight:
             return None
         ch = r.get("chunk") or {}
         data = base64.b64decode(ch.get("data") or "")
-        if r.get("type") == "error" or len(data) < 8:
+        if r.get("type") == "error" or len(data) < 12:
             if n.label not in self.integ_ok:
                 log(f"[{n.label}] no integrator state: {json.dumps(r)[:200]}")
             self.integ_ok[n.label] = False
             return None
         self.integ_ok[n.label] = True
-        acc, tt = core.decode_state(data)[:2]
+        secs, frac, tt = core.decode_state(data)[:3]
+        acc = secs + frac
         x = core.Integ(self.clock.stamp(), tt, acc)
         self.integ[n.label].append(x)
         return x
@@ -473,7 +501,7 @@ class SyncFight:
                 fx_n = fxt[n.label]
             pops = core.fx_pops(fx_n, a.fx_pop_s, cuts)
             m["fx_pops"][n.label] = [round(j, 3) for _, j in pops]
-            if len(fx_n) >= 3:
+            if len(fx_n) >= 2 * core.FX_BLOCK:
                 ph.check(
                     f"{n.label}_no_phase_pop",
                     not pops,
@@ -520,6 +548,7 @@ class SyncFight:
                 continue
             rl = core.integ_reloads(xs, a.integ_tol_s)
             m["integ_reloads"][lbl] = [round(j, 3) for _, j in rl]
+            m.setdefault("integ_reads", {})[lbl] = [(round(x.t, 3), x.tt, x.acc) for x in xs]
             latest[lbl] = xs[-1]
             ph.check(
                 f"{lbl}_integrator_steady",
@@ -537,6 +566,20 @@ class SyncFight:
         missing = [n.label for n in self.nodes if self.integ_ok.get(n.label) is False]
         if missing:
             ph.note(f"integrator state not readable on {missing}")
+        # Wall clock (RTC PR-8): one record in force per member. Its origin may move once
+        # (a new gateway); records of two gateways alternating is a fight (run 2: every
+        # 30 s, ~3.5 ms apart, after the session moved and the old gateway kept its grant).
+        m["wall_flips"] = {}
+        for n in self.nodes:
+            takes = core.wall_takes(self.window(n, t0, t1))
+            flips = core.wall_flips(takes)
+            m["wall_flips"][n.label] = flips
+            if flips > 1:
+                ph.check(
+                    f"{n.label}_wall_clock_one_origin",
+                    False,
+                    f"{flips} origin changes: {[(round(t), g, o) for t, g, o in takes][:8]}",
+                )
         self.metrics[ph.name] = m
         return m
 
@@ -544,7 +587,7 @@ class SyncFight:
         """Panics, aborts and watchdogs on any unit in the phase; each unit's lines saved."""
         for n in self.nodes:
             evs = self.window(n, t0)
-            text = "\n".join(f"{e.t:.3f} {'[c6] ' if e.src == 'c6' else ''}{e.text}" for e in evs)
+            text = "\n".join(core.fmt_line(e) for e in evs)
             n.save(f"serial-{ph.name}.log", text)
             hits = {what: len(rx.findall(text)) for rx, what in rg.BAD_CONSOLE if what not in allow}
             hits = {k: v for k, v in hits.items() if v}
@@ -681,19 +724,44 @@ class SyncFight:
         self.consoles(ph, t_d, allow=("link_reopen",) if target.kind == "p4" else ())
         return ph
 
+    async def mesh_cmd(self, n: Node, cmd: str, ok_re: re.Pattern, save_as: str) -> bool:
+        """Type a MESH console command on n's own console and confirm the mesh answered it
+        (on a P4 its C6 front end does, forwarded as `[c6] ...`, possibly after the
+        console read ends: the capture is read for up to 10 s more). The line goes out after
+        a bare CR LF: a P4 reads its console through a USB-UART bridge whose port open can
+        leave a stray printable byte in the line buffer, and run 2 lost a `MESH OFF` that way
+        (no `[link] console -> front end` line); the CR LF ends that junk as its own line."""
+        out = await n.console_line("\r\n" + cmd)
+        n.save(save_as, out)
+        if ok_re.search(out):
+            return True
+        end = self.clock.mono() + 10
+        while self.clock.mono() < end:
+            if any(ok_re.search(e.text) for e in await n.pull(f"{save_as}-confirm")):
+                return True
+            await self.clock.sleep(1.0)
+        return False
+
     async def radio_off(self, name: str, targets: list[Node], off_s: float) -> Phase:
         ph = Phase(name)
         await self.pull_all(f"{name}-before")
         t_off = self.clock.stamp()
         for n in targets:
-            out = await n.console_line("MESH OFF")
-            n.save(f"console-{name}-off.log", out)
+            ok = await self.mesh_cmd(n, "MESH OFF", OFF_RE, f"console-{name}-off.log")
+            ph.check(
+                f"{n.label}_radio_off",
+                ok,
+                "MESH OFF " + ("took" if ok else "never answered [mesh] ok off"),
+            )
         await self.clock.sleep(off_s)
         t_on = self.clock.stamp()
         for n in targets:
-            out = await n.console_line("MESH ON")
-            n.save(f"console-{name}-on.log", out)
-            ph.note(f"{n.label}: MESH OFF/ON on its own console")
+            ok = await self.mesh_cmd(n, "MESH ON", ON_RE, f"console-{name}-on.log")
+            ph.check(
+                f"{n.label}_radio_on",
+                ok,
+                "MESH ON " + ("took" if ok else "never answered [mesh] ok on"),
+            )
         _, t1 = await self.settle_and_measure(ph, self.args.after_s)
         self.measure(
             ph,
@@ -719,16 +787,22 @@ class SyncFight:
         ph.check("new_gateway_unlocked", err in (None, "MESH_ADMIN_OK"), f"{new.label}: {err}")
         # Whole-mesh control through the new gateway: no reload, so every integrator must
         # run on through the move.
-        fails = 0
+        outcomes: dict[str, int] = {}
         end = self.clock.mono() + self.args.after_s
         level = 0.4
         while self.clock.mono() < end:
             r = await self.drive(new, level)
-            fails += r.get("error", "MESH_SEND_OK") != "MESH_SEND_OK"
+            outcomes[r.split(":")[0]] = outcomes.get(r.split(":")[0], 0) + 1
+            if r.startswith("refused"):
+                ph.note(r)
             level = 1.0 - level
             await self.sample_integ()
             await self.clock.sleep(self.args.drive_s)
-        ph.check("driven_via_new", fails == 0, f"{fails} controls refused")
+        ph.check(
+            "driven_via_new",
+            not outcomes.get("refused") and outcomes.get("ack", 0) >= sum(outcomes.values()) // 2,
+            str(outcomes),
+        )
         await self.pull_all("gateway")
         t1 = self.clock.stamp()
         self.measure(ph, t0, t1, harness_loads={}, integ_from=t0 - self.args.sample_s * 2)
@@ -876,21 +950,20 @@ class SyncFight:
         await self.clock.sleep(self.args.settle_s)
         t0 = self.clock.stamp()
         end = self.clock.mono() + self.args.soak_min * 60
-        drives = fails = 0
+        outcomes: dict[str, int] = {}
         next_pull = self.clock.mono() + 60
         level = 0.3
         while self.clock.mono() < end:
             try:
                 r = await self.drive(self.gw, level)
-                drives += 1
-                if r.get("error", "MESH_SEND_OK") != "MESH_SEND_OK":
-                    fails += 1
             except rg.IdentityMismatch:
                 raise
-            except Exception as e:  # noqa: BLE001
-                fails += 1
+            except Exception as e:  # noqa: BLE001 - the session dropped: a new app session
+                r = f"dropped: {type(e).__name__}"
                 log(f"[soak] drive: {type(e).__name__} {e}")
                 await self.new_app_session(self.gw)
+            k = r.split(":")[0]
+            outcomes[k] = outcomes.get(k, 0) + 1
             level = 0.3 + (level + 0.1 - 0.3) % 0.7
             if self.clock.mono() >= next_pull:
                 await self.sample_integ()
@@ -900,13 +973,17 @@ class SyncFight:
         await self.sample_integ()
         await self.pull_all("soak")
         t1 = self.clock.stamp()
+        drives = sum(outcomes.values())
         ph.check(
             "driven",
-            drives > 0 and fails <= max(1, drives // 50),
-            f"{drives} controls, {fails} failed",
+            drives > 0
+            and not outcomes.get("refused")
+            and not outcomes.get("dropped")
+            and outcomes.get("ack", 0) >= drives * 0.9,
+            str(outcomes),
         )
         self.measure(ph, t0, t1, harness_loads={}, integ_from=t0)
-        self.metrics["soak"]["drives"] = drives
+        self.metrics["soak"]["drives"] = outcomes
         self.consoles(ph, t_share)
         return ph
 

@@ -51,9 +51,9 @@ AGREE_GATE_US = 1_000
 # median `t - stamp` over a window. Includes console latency differences (a P4's UART
 # console vs a C6's USB console).
 FX_PHASE_GATE_MS = 25.0
-# A jump of one member's `t - stamp` between consecutive `[fx] t=` lines larger than
-# this is a phase pop (stamp jitter + 10 ms print resolution stay well under it).
-FX_POP_S = 0.08
+# A step of one member's effect-time envelope (fx_envelope: the max of `t - stamp` over a
+# block of lines) between consecutive blocks larger than this is a phase pop.
+FX_POP_S = 0.05
 # The integrator: `tt - acc` moving by more than this is a reload; its spread across
 # members larger than this is an integrator phase error.
 INTEGRATOR_TOL_S = 0.05
@@ -132,6 +132,18 @@ def parse_capture(text: str, t0: float | None = None) -> list[Ev]:
     return out
 
 
+def fmt_stamp(t: float) -> str:
+    """A capture stamp for time `t` (the inverse of parse_capture's)."""
+    s = t % DAY
+    h, rem = divmod(int(s), 3600)
+    m, sec = divmod(rem, 60)
+    return f"{h:02d}:{m:02d}:{sec:02d}.{int(round((s % 1) * 1000)) % 1000:03d}Z"
+
+
+def fmt_line(e: Ev) -> str:
+    return f"{fmt_stamp(e.t)} {'[c6] ' if e.src == 'c6' else ''}{e.text}"
+
+
 @dataclass(frozen=True)
 class Ap:
     t: float
@@ -160,6 +172,21 @@ def ap_samples(evs: list[Ev]) -> list[Ap]:
 
 def steps(evs: list[Ev]) -> list[tuple[float, int]]:
     return [(e.t, int(m[1])) for e in evs if (m := _STEP.search(e.text))]
+
+
+_WALL = re.compile(r"\[mt\] clock taken gen=(\d+) origin=([0-9a-f]+)")
+
+
+def wall_takes(evs: list[Ev]) -> list[tuple[float, int, str]]:
+    """A member's `[mt] clock taken` lines: (stamp, gen, origin). mesh_ffi.rs logs the first
+    record from a sender and any gen that is not the next one, so two gateways whose
+    records alternate log every record."""
+    return [(e.t, int(m[1]), m[2]) for e in evs if (m := _WALL.search(e.text))]
+
+
+def wall_flips(takes: list[tuple[float, int, str]]) -> int:
+    """How often the record in force changed origin."""
+    return sum(1 for a, b in zip(takes, takes[1:]) if a[2] != b[2])
 
 
 def states(evs: list[Ev]) -> list[tuple[float, str]]:
@@ -366,36 +393,71 @@ def reconverge(
 # Effect phase (coarse oracle) and pops
 # --------------------------------------------------------------------------------------
 
+# The capture stamps a line when its read returns (serial_capture: read(4096) with a 0.2 s
+# timeout), so every stamp is 0..~200 ms LATE, never early. `t - stamp` is therefore
+# low by that latency; its maximum over a block of lines (the lines that happened to be
+# stamped promptly) is the effect-time offset to within a few ms. Pops and phase are
+# judged on those block maxima, never on single lines.
+FX_BLOCK = 15
+
 
 def fx_offsets(fxt: list[tuple[float, float]]) -> list[tuple[float, float]]:
     """(stamp, effect time - stamp) per line."""
     return [(t, x - t) for t, x in fxt]
 
 
-def fx_pops(fxt: list[tuple[float, float]], tol_s: float = FX_POP_S, cut: list[float] = ()):
-    """Jumps of `t - stamp` between consecutive lines over `tol_s`: (stamp, jump s). A
-    window crossing one of `cut` (a reboot the harness caused) is not a pop."""
-    out = []
+def fx_envelope(fxt: list[tuple[float, float]], block: int = FX_BLOCK):
+    """(stamp of the block's last line, max of `t - stamp`) per block of `block`
+    consecutive lines (a trailing partial block of at least half a block counts)."""
     offs = fx_offsets(fxt)
-    for (ta, a), (tb, b) in zip(offs, offs[1:]):
-        if any(ta <= c <= tb for c in cut):
-            continue
-        if abs(b - a) > tol_s:
-            out.append((tb, b - a))
+    out = []
+    for i in range(0, len(offs), block):
+        b = offs[i : i + block]
+        if len(b) >= max(3, block // 2):
+            out.append((b[-1][0], max(o for _, o in b)))
     return out
 
 
-def fx_phase(by_node: dict[str, list[tuple[float, float]]], t_from: float, t_to: float):
-    """{member: median `t - stamp` (s)} over [t_from, t_to], and the spread across members in
-    ms (nan with fewer than two members)."""
-    med = {}
+def fx_pops(
+    fxt: list[tuple[float, float]],
+    tol_s: float = FX_POP_S,
+    cut: list[float] = (),
+    block: int = FX_BLOCK,
+):
+    """Steps of the effect time's envelope between consecutive blocks larger than
+    `tol_s`: (stamp, step s). Blocks are cut at each of `cut` (a reboot the harness
+    caused): a step across one is not a pop."""
+    out = []
+    segs: list[list[tuple[float, float]]] = [[]]
+    for t, x in fxt:
+        if segs[-1] and any(segs[-1][-1][0] <= c <= t for c in cut):
+            segs.append([])
+        segs[-1].append((t, x))
+    for seg in segs:
+        env = fx_envelope(seg, block)
+        for (_, a), (tb, b) in zip(env, env[1:]):
+            if abs(b - a) > tol_s:
+                out.append((tb, b - a))
+    return out
+
+
+def fx_phase(
+    by_node: dict[str, list[tuple[float, float]]],
+    t_from: float,
+    t_to: float,
+    block: int = FX_BLOCK,
+):
+    """{member: its effect-time offset (s): the max of `t - stamp` over [t_from, t_to]}
+    and the spread across members in ms (nan with fewer than two members). The max over
+    the whole window is the envelope: the promptest-stamped line of each member."""
+    off = {}
     for node, fxt in by_node.items():
         xs = [o for t, o in fx_offsets(fxt) if t_from <= t <= t_to]
-        if len(xs) >= 3:
-            med[node] = statistics.median(xs)
-    if len(med) < 2:
-        return med, math.nan
-    return med, (max(med.values()) - min(med.values())) * 1000.0
+        if len(xs) >= block:
+            off[node] = max(xs)
+    if len(off) < 2:
+        return off, math.nan
+    return off, (max(off.values()) - min(off.values())) * 1000.0
 
 
 # --------------------------------------------------------------------------------------

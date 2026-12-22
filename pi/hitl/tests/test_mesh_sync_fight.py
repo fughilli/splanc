@@ -63,9 +63,11 @@ class FNode:
         self.slewed = 0.0
         self.frame = 0
         self.writes = 0
+        self.wall: tuple[int, int, int, float] | None = None  # (origin, gen, err, at)
 
     def say(self, t: float, text: str, chip: str = "mesh") -> None:
-        """A line on this unit's console. On a P4 the mesh runs on its C6 front end."""
+        """A line on this unit's console, stamped by the capture when its last byte
+        arrives (USB on a C6, the P4's UART). On a P4 the mesh runs on its C6 front end."""
         lat = 0.006 if self.kind == "p4" else 0.0015
         pre = "[c6] " if self.kind == "p4" and chip == "mesh" else ""
         self.lines.append(f"{stamp(t + lat)} {pre}{text}")
@@ -87,6 +89,10 @@ class FakeMesh:
         self.last_catchup = 0.0
         self.stepped_others = False
         self.popped = False
+        # Wall clock (RTC PR-8): every node that ever held the app session keeps its grant
+        # (D-534) and originates a record every 30 s; err_us as its SNTP gave it.
+        self.grants: dict[str, int] = {}
+        self.wall_gen: dict[str, int] = {}
 
     # --- the world ------------------------------------------------------------------
     def add(self, label: str, kind: str) -> FNode:
@@ -137,6 +143,40 @@ class FakeMesh:
                 n.err += 200_000  # a 200 ms jump of the time base
             for s in range(math.floor(prev) + 1, math.floor(t) + 1):
                 self._second(n, float(s))
+        for s in range(math.floor(prev) + 1, math.floor(t) + 1):
+            if s % 30 == 0:
+                self._wall(float(s))
+
+    def _wall(self, s: float) -> None:
+        """Each granted node sends its wall record. A member keeps the record of the origin
+        with the lower (err, node id) and takes another origin's only when the held one went
+        30+ s stale; with "wall_alternate" (the firmware of run 2) it takes every record, so
+        two gateways' records alternate. Logged as mesh_ffi.rs does: the first record from a
+        sender, or a gen that is not the next one."""
+        senders = [
+            n for n in self.nodes if n.label in self.grants and n.up and n.synced and n.mesh_on
+        ]
+        for o in senders:
+            self.wall_gen[o.label] = self.wall_gen.get(o.label, 0) + 1
+            gen, err = self.wall_gen[o.label], self.grants[o.label]
+            for m in self.nodes:
+                if m is o or m.label in self.grants or not (m.up and m.synced and m.mesh_on):
+                    continue
+                held = m.wall
+                if "wall_alternate" not in self.faults and held is not None:
+                    h_origin, h_gen, h_err, h_at = held
+                    if (
+                        h_origin != o.node_id
+                        and s - h_at < 31
+                        and (h_err, h_origin) <= (err, o.node_id)
+                    ):
+                        continue
+                if held is None or held[0] != o.node_id or held[1] + 1 != gen:
+                    m.say(
+                        s,
+                        f"[mt] clock taken gen={gen} origin={o.node_id:04x} wmm=0 err_us={err} src=1 zone_changed=0",
+                    )
+                m.wall = (o.node_id, gen, err, s)
 
     def _sync(self, n: FNode) -> None:
         n.synced = True
@@ -187,10 +227,10 @@ class FakeMesh:
                 )
         if n.look:
             n.frame += 60
-            j = 0.004 * ((int(s) * 7 + n.idx * 3) % 5) / 4  # print / stamp jitter
+            j = 0.004 * ((int(s) * 7 + n.idx * 3) % 5) / 4  # when in the second it prints
             n.say(
                 s + j,
-                f"[fx] t={self.fx_time(n) + j:.2f} frame={n.frame} update=ok shade_cancelled=0/120",
+                f"[fx] t={self.fx_time(n):.2f} frame={n.frame} update=ok shade_cancelled=0/120",
                 "render",
             )
             fps = n.ramp.pop(0) if n.ramp else n.fps
@@ -283,6 +323,7 @@ class FakeMesh:
                 return {"type": "mesh", "admin": {"provisionerToken": "dG9r"}}
             if "unlock" in msg:
                 self.sessions.add(n.label)
+                self.grants.setdefault(n.label, 50_000 - 30_000 * n.idx)
                 self.catch_up(n)
                 if "reload_loop" in self.faults and not any(
                     e[2] == "reload_loop" for e in self.events
@@ -302,6 +343,8 @@ class FakeMesh:
                 lead = int(msg.get("lead_ms") or 250) / 1000
                 pending = sum(1 for e in self.events if e[2] == "apply")
                 self.at(self.T + lead, "apply", eid, pending)
+            if inner["type"] == "set_uniforms" and inner.get("seq"):
+                return {"type": "control_ack", "seq": inner["seq"]}
             return {"type": "mesh", "result": {"opId": msg["op_id"], "complete": True}}
         if typ == "submit_effect":
             n.local_newer = True
@@ -316,14 +359,28 @@ class FakeMesh:
                 return {"type": "error", "code": "no_effect"}
             tt = self.fx_time(n)
             acc = (tt - (n.integ_start or 0.0)) % core.ACC_WRAP
-            data = struct.pack("<2f", acc, tt)
+            secs = float(int(acc))
+            data = struct.pack("<3f", secs, acc - secs, tt)
             return {
                 "type": "fx_debug",
                 "chunk": {"data": base64.b64encode(data).decode(), "frame": n.frame},
             }
         raise AssertionError(f"fake: unexpected {typ}")
 
-    def console(self, n: FNode, line: str) -> str:
+    def console(self, n: FNode, typed: str) -> str:
+        """The lines typed (CR LF separated). On a P4 the port open leaves a stray byte that
+        prefixes the first line (run 2's lost MESH OFF): that line is junk."""
+        out = ""
+        for i, line in enumerate(typed.split("\r\n")):
+            if n.kind == "p4" and i == 0 and "console_junk" in self.faults:
+                line = "\xff" + line
+            if line:
+                out += self.console_one(n, line)
+        return out
+
+    def console_one(self, n: FNode, line: str) -> str:
+        if line == "MESH OFF" and "off_ignored" in self.faults:
+            return ""
         if line == "MESH OFF":
             n.mesh_on = False
         elif line == "MESH ON":
@@ -331,7 +388,9 @@ class FakeMesh:
         elif line == "MESH LEAVE":
             n.provisioned = False
             n.say(self.T, "[mesh] left the mesh")
-        return f"[mesh] ok {line.lower()}\n"
+        else:
+            return ""  # not a command: the console ignores it
+        return f"[mesh] ok {line.split()[-1].lower()}\n"  # as mesh_glue.h: "[mesh] ok off"
 
 
 class FakeClock:
@@ -384,7 +443,7 @@ class FakeNode(sf.Node):
         if not self.fn.up:
             raise ConnectionError("not answering")
         if self.conn is None:
-            self.conn = object()
+            self.conn = self  # the fake board is its own wss session
         return self.conn
 
     async def close(self) -> None:
@@ -518,7 +577,7 @@ class HealthyMesh(unittest.TestCase):
         self.assertEqual(m["reboot-m1"]["steps"]["gw"], [])
         self.assertEqual(m["fight-two"]["rule"], "last_sender")
         self.assertGreaterEqual(m["soak"]["window_s"], 30 * 60 - 5)
-        self.assertGreater(m["soak"]["drives"], 300)
+        self.assertGreater(m["soak"]["drives"]["ack"], 300)
 
     def test_left_the_mesh(self):
         self.assertTrue(all(not n.provisioned for n in self.mesh.nodes))
@@ -554,6 +613,24 @@ class InjectedBugs(unittest.TestCase):
                 for w in failed(gate, "fight-local")
             )
         )
+
+    def test_a_p4_console_junk_byte_does_not_lose_mesh_off(self):
+        # Run 2: a P4's port open left a stray byte that ate `MESH OFF`. The harness types a
+        # bare CR LF first, so the split really takes the P4's radio down.
+        gate, rc, _ = run_flow({"console_junk"}, phases="split")
+        self.assertEqual(rc, 0, failed(gate, "split"))
+
+    def test_a_radio_that_never_went_off_fails_the_phase(self):
+        gate, rc, _ = run_flow({"off_ignored"}, phases="rf")
+        self.assertEqual(rc, 1)
+        self.assertIn("m2_radio_off", failed(gate, "rf"))
+
+    def test_two_gateways_wall_clocks_alternate(self):
+        # Run 2: after the session moved and moved back, both gateways kept sending their
+        # wall-clock record and members took each in turn.
+        gate, rc, _ = run_flow({"wall_alternate"}, phases="gateway,soak", soak_min=5)
+        self.assertEqual(rc, 1)
+        self.assertTrue(any(w.endswith("_wall_clock_one_origin") for w in failed(gate, "soak")))
 
     def test_two_clients_split_the_mesh(self):
         gate, rc, _ = run_flow({"arrival_order"}, phases="fight-two")
