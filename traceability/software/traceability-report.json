@@ -24,7 +24,7 @@
     "test_cases_owned": 942,
     "test_cases_unowned": 4116,
     "test_cases_quarantined": 0,
-    "gaps": 83
+    "gaps": 81
   },
   "attribution": {
     "mode": "hybrid",
@@ -32344,7 +32344,7 @@
       "path": "tools.ci_policy.test_workflow_secrets::test_each_secret_is_used_only_by_the_workflows_of_its_role",
       "owner": null,
       "via": null,
-      "status": "failed",
+      "status": "passed",
       "declared": [],
       "file": "tools/ci_policy/test_workflow_secrets.py"
     },
@@ -78096,18 +78096,6 @@
       "kind": "no-implementation",
       "entity": "PR-48",
       "message": "no source annotation implements it",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "//tools/ci_policy:workflow_secrets_test",
-      "message": "//tools/ci_policy:workflow_secrets_test#tools.ci_policy.test_workflow_secrets::test_each_secret_is_used_only_by_the_workflows_of_its_role failed and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "untraced-failure",
-      "entity": "//tools/ci_policy:workflow_secrets_test",
-      "message": "//tools/ci_policy:workflow_secrets_test tools.ci_policy.test_workflow_secrets::test_each_secret_is_used_only_by_the_workflows_of_its_role failed and traces to no requirement",
       "route": "autonomous"
     },
     {
