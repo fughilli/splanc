@@ -212,8 +212,8 @@ Sums toward the 138.5 KB:
 
 **So the C5 fits only with C11 (the vendor Wi-Fi), or with C12 plus C13.** C1–C10 alone
 leave the C5 about 60 KB short, which is about 1,920 LEDs fewer: roughly 0+128 instead of
-1024+1024. C11 is the C5 port's M7 and is already an owner decision there. §8 restates
-both decisions.
+1024+1024. C11 is the C5 port's M7, and D-929 already approved it (§8). The path is
+C1–C10, then C11 + C12, with C13 held back unless that is still short.
 
 ## 4. Milestones
 
@@ -283,19 +283,21 @@ What this plan adds:
 Boot heap = the predicted boot heap of each image (`boot_heap_budget_test`, calibrated to
 HITL). The C5 gap moves by the same bytes: every cut here is in code both chips share.
 
-## 8. Owner decisions this needs
+## 8. Owner decisions
 
-The plan doesn't wait on these: C1–C10 go ahead now. They decide whether the C5 reaches
-1024+1024.
+1. **C11, vendor Wi-Fi out: decided.** The owner settled it in D-929 (the C5 port): "We
+   don't want the vendor wifi radio path in the product. Their memory management is
+   abysmal." C11 is that port's M7, so it is done together with the C5 netstack work and
+   tracked on its PRs. It lands in the R5 slot after C1–C10, or earlier if its pieces turn
+   out independent of the remaining cuts. Its RAM (≈ 50 KB on both chips) is counted in §7
+   when it merges.
+2. **C13, BLE controller residency vs PR-38: not asked.** The plan is (a): keep PR-38 and
+   fit through C11 + C12. C13 goes to the desk as a decision only if R4/R5 measure the C5
+   still short after C11 + C12.
+3. **If the C5 is still short after that**, a lower LED cap on the C5 is the fallback. That
+   is a product decision, and it is asked only with the R5 numbers in hand.
 
-1. **C11, vendor Wi-Fi out** (the C5 port's M7). Recommended. It is the largest single lever
-   (≈ 50 KB on both chips), and the netstack already does everything above the PHY.
-2. **C13, BLE controller residency vs PR-38.** Options: (a) keep PR-38 and fit through
-   C11 + C12; (b) relax PR-38 so the controller is released while a wss session is up and no
-   central is connected, and re-armed on demand. Recommendation: (a) first. Ask for (b) only
-   if R4 measures the C5 short after C11.
-3. **If neither lands**, a lower LED cap on the C5 (about 0+128) is the fallback. That is a
-   product decision.
+Filed elsewhere: the mesh discovery headroom finding (§2.3) is #1360, for the mesh owners.
 
 ## 9. Evidence
 
