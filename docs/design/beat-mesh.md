@@ -567,9 +567,15 @@ tracker, on whichever task runs the node.
 - **Beat code:** ~30.5 KB on the C6 image (`splanc_beat` + `beat_ffi`, `nm`). The crate
   is built for size on ESP targets, and its generic node is instantiated in-crate
   (`fw::MeshNode`, `fw::SoloNode`), not in the O3 player crate (which cost 4.7 KB more).
-- **Remaining room** in the 0x240000 (2304 KB) app slot:
-  - `esp32c6_netstack`: 2,315,824 B, 43 KB left;
-  - `flash_esp32c6_netstack_splancmini`: 2,337,088 B, 22 KB left.
+- **Only boards with a microphone listen.** A mesh player without one links
+  `FollowerNode` (`Node<0>`): no onset pool and no tracker in the image. It receives
+  its neighbours' beat models, joins their consensus, renders the agreed beat and
+  gossips its own oscillator, but never sends onsets. Listening players (splanc.mini)
+  link `:player_ffi_listen` (`--cfg=lm_beat_listen`, `MeshNode`). In the generic C6
+  image the beat is then ~18 KB (`splanc_beat` 12 KB, `beat_ffi` 6 KB).
+- **Room in the app slot:** splanc.mini has its own 8 MiB OTA layout (6400K slot;
+  ota.md). The generic C6 image is 2,309,664 B, still 15.9 KB over the 4 MiB layout's
+  2304K-minus-64K cap: open (see the PR).
 - On the C3, the node is linked only once the audio front end calls `feed_onset`.
 
 ## 10. Firmware integration
