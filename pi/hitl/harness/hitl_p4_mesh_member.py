@@ -120,6 +120,13 @@ def log(msg: str) -> None:
 PLAYER_IDENTITY_RE = re.compile(r'\[player\] identity ([0-9A-Fa-f:]{17}) / "([^"]+)"')
 
 
+HELLO_RE = re.compile(r"C6 HELLO after (\d+) ms")
+FX_COPY_RE = re.compile(r"\[relay\] fx copy gen=\d+ len=-?\d+ fetch_ms=(\d+) boot_ms=(\d+)")
+WAITED_RE = re.compile(
+    r"\[mesh\] catch-up op=[0-9a-f]+ waited_ms=(\d+) for this fixture's effect: [^\n]*"
+)
+
+
 def player_identity(text: str) -> tuple[str, str] | None:
     """A C6 player's own identity line: (MAC, name), the last one printed."""
     m = PLAYER_IDENTITY_RE.findall(text or "")
@@ -450,8 +457,17 @@ class MeshGate:
             ph.unverified.append("change_s=0: mesh time was not synced, the old rule applied")
         got = await self.wait_play(self.m, "E2", self.args.play_timeout)
         ph.check("member_still_plays_local", got == "E2", f"playing {got!r}")
+        # Timing behind the catch-up's wait for fx.pb (mesh_blob.rs CATCHUP_WAIT_US): the P4's
+        # link up, the front end's fx copy fetches, and any wait.
+        for rx, what in (
+            (HELLO_RE, "link_up_ms"),
+            (FX_COPY_RE, "fx_copy"),
+            (WAITED_RE, "catch_up_wait"),
+        ):
+            for m in rx.finditer(text):
+                ph.note(f"{what}: {m.group(0)}")
         self.m.save(f"serial-{name}.log", text)
-        self.m.console_checks(ph, text, allow=("link_reopen",) if name == "reboot" else ())
+        self.m.console_checks(ph, text, allow=("link_reopen",) if name.startswith("reboot") else ())
         return ph
 
     async def leave(self) -> rg.Phase:
@@ -555,7 +571,12 @@ class MeshGate:
             lambda: self.share_phase("share", "E1"),
             self.local,
             lambda: self.catchup("session", self.new_session),
-            lambda: self.catchup("reboot", self.reboot),
+            *[
+                (lambda n: lambda: self.catchup(n, self.reboot))(
+                    "reboot" if k == 0 else f"reboot-{k + 1}"
+                )
+                for k in range(self.args.reboots)
+            ],
             lambda: self.share_phase("newer", "E3"),
         )
         try:
@@ -657,6 +678,9 @@ def parse_args(argv=None):
     ap.add_argument("--sync-timeout", type=float, default=120.0)
     ap.add_argument("--catchup-timeout", type=float, default=90.0)
     ap.add_argument("--play-timeout", type=float, default=60.0)
+    ap.add_argument(
+        "--reboots", type=int, default=1, help="member reboots, each checked like the first"
+    )
     ap.add_argument("--min-console-lines", type=int, default=5)
     ap.add_argument("--cleanup", action="store_true", help="only take both units out of any mesh")
     ap.add_argument("--scheme", default="wss", help=argparse.SUPPRESS)

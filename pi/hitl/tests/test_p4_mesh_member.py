@@ -221,6 +221,7 @@ def args(**kw):
         sync_timeout=10,
         catchup_timeout=6,
         play_timeout=4,
+        reboots=1,
     )
     for k, v in kw.items():
         setattr(a, k, v)
@@ -324,6 +325,37 @@ class MeshMemberFlowTest(unittest.TestCase):
         self.assertEqual(mesh.provisioned, set())
         self.assertEqual(mesh.console_leaves, [])  # the app leave worked
         self.assertFalse(g.g.res.held or g.m.res.held)
+
+    def test_reboot_loop_checks_every_reboot_and_records_timing(self):
+        g, mesh = gate("fixed")
+        g.args.reboots = 3
+        orig = FakeReservation.ssh_serialized
+
+        def with_timing(res, cmd, **kw):
+            p = orig(res, cmd, **kw)
+            if cmd.startswith("hitl-monitor --reset"):
+                p = subprocess.CompletedProcess(
+                    cmd,
+                    0,
+                    p.stdout
+                    + "[link] C6 HELLO after 3949 ms\n"
+                    + "[c6] [relay] fx copy gen=0 len=51 fetch_ms=12 boot_ms=4210\n",
+                    "",
+                )
+            return p
+
+        FakeReservation.ssh_serialized = with_timing
+        try:
+            rc, v = self.run_e2e(g)
+        finally:
+            FakeReservation.ssh_serialized = orig
+        self.assertEqual(rc, 0, v)
+        for name in ("reboot", "reboot-2", "reboot-3"):
+            self.assertEqual(v.get(name), "PASS", (name, v))
+        notes = [n for p in g.phases if p.name == "reboot-2" for n in p.notes]
+        self.assertTrue(any("fetch_ms=12" in n for n in notes), notes)
+        self.assertTrue(any("C6 HELLO after 3949" in n for n in notes), notes)
+        self.assertEqual(mesh.provisioned, set())
 
     def test_app_leave_refused_falls_back_to_the_console(self):
         g, mesh = gate("fixed")
