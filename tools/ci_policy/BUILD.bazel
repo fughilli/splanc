@@ -5,6 +5,11 @@ secret stays with the workflows of its role, never reaches a job that runs a
 pull request's code unless the job is guarded, and every workflow without a
 declared GITHUB_TOKEN scope is a known, listed exception (a ratchet): each
 credential stays scoped to its role.
+
+rig_deploy_keys_test: which deploy key deploys each HITL rig host, read from
+the rig deploy config (pi/hitl BUILD, the fleet catalog, sbc-deploy's key
+rule). Every rig host has one, and no key deploys two hosts (a strict expected
+failure until per-host keys exist).
 """
 
 load("@pypi//:requirements.bzl", "requirement")
@@ -25,5 +30,31 @@ py_test(
         "@rules_requirements//python",
         requirement("pytest"),
         requirement("pyyaml"),
+    ],
+)
+
+py_test(
+    name = "rig_deploy_keys_test",
+    size = "small",
+    srcs = [
+        "pytest_main.py",
+        "test_rig_deploy_keys.py",
+    ],
+    data = [
+        "//pi/hitl:BUILD.bazel",
+        "//pi/hitl/reserve:catalog.json",
+        "@sbc_deploy//deploy:scripts/sbc_deploy.sh",
+    ],
+    env = {
+        "HITL_BUILD": "$(rlocationpath //pi/hitl:BUILD.bazel)",
+        "HITL_CATALOG": "$(rlocationpath //pi/hitl/reserve:catalog.json)",
+        "SBC_DEPLOY_SH": "$(rlocationpath @sbc_deploy//deploy:scripts/sbc_deploy.sh)",
+    },
+    legacy_create_init = False,
+    main = "pytest_main.py",
+    deps = [
+        "@rules_python//python/runfiles",
+        "@rules_requirements//python",
+        requirement("pytest"),
     ],
 )
