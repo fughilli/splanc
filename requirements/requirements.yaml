@@ -223,7 +223,10 @@ requirements:
     verified_by:
       - '//solver:solver_test'
       - '//web:mapBundle_test'
-      - '//web:pinhole_test'
+      # split per case (FUG-89 worksheet): cross-language goldens PR-34, rotation property PR-11
+      - target: //web:pinhole_test
+        cases:
+          - 'pinhole::quatToRotMat is orthonormal with det +1'
       - '//web:placement_test'
       - '//web:exposure_test'
       - '//web:intrinsics_test'
@@ -253,7 +256,11 @@ requirements:
       - '//firmware/player_app:ws_codec_test'
       - '//web:clocksync_test'
       - '//web:improv_test'
-      - '//web:improv_provision_test'
+      # split per case (FUG-89 worksheet): provisioning PR-13, the GATT-flake retry PR-29
+      - target: //web:improv_provision_test
+        cases:
+          - 'improv_provision::provisionViaBle: sends the correct wifi-settings wire and returns the redirect'
+          - 'improv_provision::provisionViaBle: surfaces a device error notification as a rejection'
 
   - id: PR-14
     title: Consistent device-visible identity across name/AP/hostname
@@ -280,7 +287,13 @@ requirements:
       platforms and provide safe fallback behavior where support is limited.
     satisfies: [UN-5]
     modules: [web]
-    verified_by: ['//web:flashEnv_test']
+    verified_by:
+      # split per case (FUG-89 worksheet): platforms that flash PR-16, capability detection and fallback reasons PR-32
+      - target: //web:flashEnv_test
+        cases:
+          - 'flashEnv::Android (WebUSB, no Web Serial) is ok via the polyfill, with a note'
+          - 'flashEnv::Android with native Web Serial still flashes via the WebUSB polyfill'
+          - 'flashEnv::a capable desktop is ok with no reason (native Web Serial)'
 
   - id: PR-17
     title: Effect runtime capability + calibrated performance-estimation inputs
@@ -305,7 +318,11 @@ requirements:
     method: hil
     modules: [web, firmware]
     verified_by:
-      - '//web:costModel_test'
+      # split per case (FUG-89 worksheet): budget display PR-18, cost-model coverage PR-27
+      - target: //web:costModel_test
+        cases:
+          - 'costModel::confidenceOf colorizes by fit likelihood'
+          - 'costModel::estimateFrameTime scales shade cost by led_count and reports a budget fraction'
       - '//web:budget_test'
       - '//web:executionProfile_test'
       - '//web:profileValidation_test'
@@ -405,7 +422,25 @@ requirements:
     satisfies: [UN-6]
     method: hil
     modules: [firmware, fx_compiler, web]
-    verified_by: ['//web:costModel_test']
+    verified_by:
+      # split per case (FUG-89 worksheet): budget display PR-18, cost-model coverage PR-27
+      - target: //web:costModel_test
+        cases:
+          - "costModel::a user-function call is priced at its call site (the callee's body runs per LED)"
+          - 'costModel::an early-return guard (`if (led.seg < 0) return black`) prices the continuation'
+          - 'costModel::an equality-guarded arm (`if (i % 16 == slot)`) is weighted as rare in the point estimate'
+          - 'costModel::costFor resolves sub-key -> family base -> fallback'
+          - 'costModel::dynamic shade histogram overrides the static walk'
+          - 'costModel::histCycles honors the family fallback for math sub-keys'
+          - "costModel::histCycles sums count\\*cost with a fallback"
+          - 'costModel::mathFeature maps fn ids to sub-keys and other opcodes to themselves'
+          - 'costModel::parseFxb slices code + entries'
+          - 'costModel::texture samples and fixed-context reads carry their measured costs'
+          - 'costModel::walkEntry counts a straight-line shade with vector lane weights'
+          - 'costModel::walkEntry prices the R8 fused ops as the plain ops they replace'
+          - "costModel::walkEntry prices the init guard's steady state, not the one-time init arm"
+          - 'costModel::walkEntry produces a min/max band across a forward BrFalse'
+          - 'costModel::walkEntry sub-keys UnMath/BinMath by fn id'
 
   - id: PR-28
     title: Autoscale frame rate and enforce headroom
@@ -428,7 +463,11 @@ requirements:
     satisfies: [UN-5]
     method: hitl
     modules: [firmware, pi/hitl, web]
-    verified_by: ['//web:improv_provision_test']
+    verified_by:
+      # split per case (FUG-89 worksheet): provisioning PR-13, the GATT-flake retry PR-29
+      - target: //web:improv_provision_test
+        cases:
+          - "improv_provision::provisionViaBle: survives Android's first-attempt GATT flake via retry"
 
   - id: PR-30
     title: Isolate per-DUT USB/serial/debug by stable physical identity
@@ -461,7 +500,15 @@ requirements:
     category: risk-control
     satisfies: [UN-5]
     modules: [web]
-    verified_by: ['//web:flashEnv_test']
+    verified_by:
+      # split per case (FUG-89 worksheet): platforms that flash PR-16, capability detection and fallback reasons PR-32
+      - target: //web:flashEnv_test
+        cases:
+          - 'flashEnv::desktop without either API gets the generic Chromium hint'
+          - 'flashEnv::iOS (neither Web Serial nor WebUSB) reports a mobile-specific reason'
+          - 'flashEnv::insecure context is flagged even when Web Serial exists'
+          - 'flashEnv::isAndroidUserAgent flags Android only, not other mobiles/desktop'
+          - 'flashEnv::isMobileUserAgent flags phones/tablets, not desktop'
 
   - id: PR-33
     title: Bound preview/thumbnail rendering cost and cache growth
@@ -484,7 +531,11 @@ requirements:
     modules: [shared/protocol, pi/server, pi/reconstruction, web, solver]
     verified_by:
       - '//web:proto_test'
-      - '//web:pinhole_test'
+      # split per case (FUG-89 worksheet): cross-language goldens PR-34, rotation property PR-11
+      - target: //web:pinhole_test
+        cases:
+          - 'pinhole::lookAtQuat matches camera.look_at_quat'
+          - 'pinhole::project matches camera.project (u, v, depth)'
       - '//web:fec_test'
       - '//web:gray_test'
 
