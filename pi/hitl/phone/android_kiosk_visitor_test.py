@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import base64
+import os
 import unittest
+from unittest.mock import patch
 from urllib.parse import parse_qs
 
-from android_ble_provision import Node
+from android_ble_perf_phone import BenchPhone
+from android_ble_provision import Node, parse_nodes
 from android_kiosk_visitor import (
     KioskPhone,
     find_labelled,
@@ -167,6 +170,85 @@ class DevtoolsFallbackTests(unittest.TestCase):
 
         phone._devtools = boom  # type: ignore[method-assign]
         self.assertEqual(phone.wait_text("Tap to connect", 5).center, (50, 25))
+
+
+def _chooser_xml(pair_enabled: bool) -> str:
+    path = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "testdata", "chooser_pair_disabled.xml"
+    )
+    with open(path) as f:
+        xml = f.read()
+    if pair_enabled:
+        xml = "\n".join(
+            line.replace('enabled="false"', 'enabled="true"') if 'text="Pair"' in line else line
+            for line in xml.splitlines()
+        )
+    return xml
+
+
+def chooser_phone(base: type, selects_after: int | None):
+    """`base` (KioskPhone / BenchPhone) on the recorded #1450 chooser: the start button
+    is found, and Pair enables after `selects_after` taps on our row (never if None)."""
+
+    class Fake(base):  # type: ignore[misc, valid-type]
+        def __init__(self) -> None:
+            self.taps: list[str] = []
+
+        def wait_text(self, text: str, timeout: float):
+            return node(text)
+
+        def visible_text(self, limit: int = 30) -> list[str]:
+            return []
+
+        def dump(self):
+            rows = sum(1 for t in self.taps if "CBB8D3" in t)
+            on = selects_after is not None and rows >= selects_after
+            return parse_nodes(_chooser_xml(on))
+
+        def tap_node(self, n: Node) -> None:
+            self.taps.append(n.text.strip())
+
+    return Fake()
+
+
+class ChooserPairTests(unittest.TestCase):
+    """#1450: both phone journeys used to tap a greyed-out Pair and report success."""
+
+    def _run(self, phone, call):
+        clock = [0.0]
+
+        def sleep(s: float) -> None:
+            clock[0] += s
+
+        with patch("time.sleep", sleep), patch("time.monotonic", lambda: clock[0]), patch(
+            "time.time", lambda: clock[0]
+        ):
+            return call(phone)
+
+    def test_kiosk_connect_fails_clearly_when_pair_stays_disabled(self) -> None:
+        phone = chooser_phone(KioskPhone, None)
+        why = self._run(phone, lambda p: p.connect("Led Widget CBB8D3", 60))
+        self.assertIn("'Pair' stayed disabled", why)
+        self.assertNotIn("Pair", phone.taps)
+
+    def test_kiosk_connect_taps_pair_once_it_enables(self) -> None:
+        phone = chooser_phone(KioskPhone, 2)
+        why = self._run(phone, lambda p: p.connect("Led Widget CBB8D3", 60))
+        self.assertEqual(why, "")
+        self.assertEqual(phone.taps[-1], "Pair")
+        self.assertEqual(phone.taps.count("Pair"), 1)
+
+    def test_ble_perf_start_fails_clearly_when_pair_stays_disabled(self) -> None:
+        phone = chooser_phone(BenchPhone, None)
+        why = self._run(phone, lambda p: p.start("Led Widget CBB8D3", 60))
+        self.assertIn("'Pair' stayed disabled", why)
+        self.assertNotIn("Pair", phone.taps)
+
+    def test_ble_perf_start_taps_pair_once_it_enables(self) -> None:
+        phone = chooser_phone(BenchPhone, 1)
+        why = self._run(phone, lambda p: p.start("Led Widget CBB8D3", 60))
+        self.assertEqual(why, "")
+        self.assertEqual(phone.taps[-1], "Pair")
 
 
 if __name__ == "__main__":
