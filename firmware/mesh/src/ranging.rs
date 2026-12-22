@@ -131,6 +131,10 @@ impl Phase {
     }
 }
 
+/// Votes a device needs before it says its phase state: fewer is [`Phase::Unknown`]. A state
+/// read from 3 stamps flipped to Mixed on the next stray.
+pub const MIN_VOTES: u32 = 6;
+
 /// Counts of the phase values this device's own RX stamps showed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PhaseVote {
@@ -140,7 +144,10 @@ pub struct PhaseVote {
 }
 
 impl PhaseVote {
-    fn add(&mut self, ticks: u8) {
+    /// One stamp's phase value: a vote for its state, or a stray. (A stray from a copy taken
+    /// before the MAC wrote its ACK's t3 back no longer reaches here: the transport settles
+    /// the copy first, `ftm::settle_stamps`.)
+    pub fn add(&mut self, ticks: u8) {
         let c = match ticks {
             ftm::PHASE_LOW => &mut self.low,
             ftm::PHASE_HIGH => &mut self.high,
@@ -149,7 +156,7 @@ impl PhaseVote {
         *c = c.saturating_add(1);
     }
 
-    /// The boot's state: at least 3 votes, the other state under a tenth of the winner, and
+    /// The boot's state: at least [`MIN_VOTES`] votes, the other state under a tenth of the winner, and
     /// stray stamps (a phase value that is neither state) under a quarter of it.
     ///
     /// A stray is a glitched stamp, not a vote for another state: it says nothing about
@@ -159,7 +166,7 @@ impl PhaseVote {
     /// 0/18/2 and 0/17/3). Only a stamp stream that is mostly glitches is unreliable.
     pub fn state(&self) -> Phase {
         let (low, high, other) = (self.low as u32, self.high as u32, self.other as u32);
-        if low + high + other < 3 {
+        if low + high + other < MIN_VOTES {
             return Phase::Unknown;
         }
         let (win, w, lose) = if low >= high { (Phase::Low, low, high) } else { (Phase::High, high, low) };
@@ -251,6 +258,8 @@ struct RxSlot {
     /// When it was recorded ([`ms`]).
     at_ms: u32,
     reported: bool,
+    /// Its phase value, `(t3 tick - t2 tick) mod 80` (the console's `range stamps`).
+    phase: u8,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -307,6 +316,17 @@ pub struct Peer {
 }
 
 impl Peer {
+    /// Its stamps we hold, oldest first: (seq, phase value, turnaround raw), for the console's
+    /// `range stamps` line (the phase vote's evidence in a serial log).
+    pub fn stamps(&self) -> impl Iterator<Item = (u16, u8, i32)> + '_ {
+        let n = self.rx_n as usize;
+        let start = (self.rx_head as usize + REPORT_MAX - n) % REPORT_MAX;
+        (0..n).map(move |k| {
+            let s = &self.rx[(start + k) % REPORT_MAX];
+            (s.rec.seq, s.phase, s.rec.turn)
+        })
+    }
+
     fn new(id: NodeId, now_us: i64, first_burst_us: i64) -> Peer {
         Peer {
             id,
@@ -667,7 +687,7 @@ impl Ranging {
         self.stats.rx_recs += 1;
         let p = self.peer_mut(now_us, from);
         let i = p.rx_head as usize;
-        p.rx[i] = RxSlot { rec: RxRec { seq, t2: r.t2, turn: turn as i32 }, at_ms: ms(now_us), reported: false };
+        p.rx[i] = RxSlot { rec: RxRec { seq, t2: r.t2, turn: turn as i32 }, at_ms: ms(now_us), reported: false, phase: r.phase };
         p.rx_head = ((i + 1) % REPORT_MAX) as u8;
         p.rx_n = (p.rx_n + 1).min(REPORT_MAX as u8);
     }
@@ -1065,18 +1085,21 @@ mod tests {
     fn phase_vote() {
         let mut v = PhaseVote::default();
         assert_eq!(v.state(), Phase::Unknown);
-        for _ in 0..3 {
+        for _ in 0..MIN_VOTES - 1 {
             v.add(41);
         }
+        assert_eq!(v.state(), Phase::Unknown, "too few votes to say");
+        v.add(41);
         assert_eq!(v.state(), Phase::High);
         for _ in 0..20 {
             v.add(39);
         }
-        // 20 low vs 3 high: more than a tenth disagrees.
+        // 20 low vs 6 high: more than a tenth disagrees.
         assert_eq!(v.state(), Phase::Mixed);
-        for _ in 0..20 {
+        for _ in 0..50 {
             v.add(39);
         }
+        // 70 low vs 6 high: under a tenth.
         assert_eq!(v.state(), Phase::Low);
     }
 
