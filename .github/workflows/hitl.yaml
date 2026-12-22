@@ -799,6 +799,7 @@ jobs:
           if [ -n "$all" ]; then
             python3 pi/hitl/ci/hitl_verdict.py "${verdict_args[@]}" \
               --json-out "$t/hitl-verdict.json" --flakes-out "$t/hitl-flakes.json" \
+              --junit-out "$t/hitl-verdict-junit.xml" --artifact dut_git_sha="$GITHUB_SHA" \
               --summary "$GITHUB_STEP_SUMMARY" || rc=1
           fi
 
@@ -841,8 +842,16 @@ jobs:
             exit 0
           fi
           echo "HITL_TESTLOGS=$testlogs" >> "$GITHUB_ENV"
+          rm -rf "$GITHUB_WORKSPACE/hitl-traceability-evidence"  # this run's evidence only
           cd "$testlogs"
           find . -name test.xml -exec install -D -m 0644 {} "$GITHUB_WORKSPACE/hitl-traceability-evidence/{}" \;
+          # The lane's own per-test verdict (rig down = fail, flake classified, quarantine
+          # applied), one case per requested test claiming PR-36 (D-938 T9). Next to the
+          # testlogs, not in them (no Bazel test wrote it); read as //pi/hitl/ci:hitl_verdict.
+          if [ -s "$RUNNER_TEMP/hitl-verdict-junit.xml" ]; then
+            install -D -m 0644 "$RUNNER_TEMP/hitl-verdict-junit.xml" \
+              "$GITHUB_WORKSPACE/hitl-traceability-evidence/pi/hitl/ci/hitl_verdict/test.xml"
+          fi
           echo "collected $(find "$GITHUB_WORKSPACE/hitl-traceability-evidence" -name test.xml 2>/dev/null | wc -l) test.xml from $testlogs"
 
       # Every HITL test's undeclared outputs ($TEST_UNDECLARED_OUTPUTS_DIR: the DUT
@@ -955,6 +964,8 @@ jobs:
       # (level hitl) and stamped with the firmware bundle + DUT commit
       # (GITHUB_SHA, forwarded above). Only each test's final attempt counts here
       # (`**/test.xml`): a --flaky_test_attempts retry that passed is what gated.
+      # Read from the collected evidence (the testlogs' test.xml plus the lane's
+      # own verdict cases), the same files the published combined report gets.
       # The software-suite report comes from test.yaml's traceability-report job.
       - name: HITL traceability report
         if: always() && env.HITL_TESTLOGS != ''
@@ -962,7 +973,7 @@ jobs:
           bazel run @rules_requirements//python:rr \
             --disk_cache="$HOME/.cache/bazel-disk" -- report \
             --model "$GITHUB_WORKSPACE/requirements" \
-            --evidence "$HITL_TESTLOGS/**/test.xml" \
+            --evidence "$GITHUB_WORKSPACE/hitl-traceability-evidence/**/test.xml" \
             --current-build dut_git_sha="$GITHUB_SHA" \
             --title "splanc HITL traceability" \
             --queue-out "$GITHUB_WORKSPACE/hitl-traceability-queue.json" \
