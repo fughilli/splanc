@@ -429,6 +429,39 @@ impl StatusMsg {
     }
 }
 
+/// `STATUS` port tag of a member's [`CapsMsg`].
+pub const T_CAPS: u8 = 0x28;
+/// A member's capabilities go out this often (members that joined or rebooted since),
+/// and at once on a change.
+pub const CAPS_EVERY_US: i64 = 60_000_000;
+
+/// What a member can hold, for the gateway's member list (`MeshMember.fx_max`): its own small
+/// message, so an older gateway still decodes the 27-byte status (and ignores this tag).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CapsMsg {
+    /// The biggest `.fxb` it holds (the firmware's FX_MAX_BYTES; 0 = it doesn't say).
+    pub fx_max: u32,
+}
+
+impl CapsMsg {
+    pub const LEN: usize = 1 + 4;
+
+    pub fn encode(&self, out: &mut [u8]) -> Option<usize> {
+        let o = out.get_mut(..Self::LEN)?;
+        o[0] = T_CAPS;
+        o[1..5].copy_from_slice(&self.fx_max.to_be_bytes());
+        Some(Self::LEN)
+    }
+
+    /// Later versions may append fields: ignored.
+    pub fn decode(b: &[u8]) -> Option<CapsMsg> {
+        if b.len() < Self::LEN || b[0] != T_CAPS {
+            return None;
+        }
+        Some(CapsMsg { fx_max: u32::from_be_bytes([b[1], b[2], b[3], b[4]]) })
+    }
+}
+
 /// One member as the gateway knows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Member {
@@ -440,6 +473,8 @@ pub struct Member {
     pub topo: Topo,
     /// Its wall clock's source and error, and when it said so (RTC PR-8).
     pub clock: Option<(ClockStatus, i64)>,
+    /// What it can hold ([`CapsMsg`]; None from older firmware, or not yet heard).
+    pub caps: Option<CapsMsg>,
 }
 
 /// One relayed control the gateway is collecting answers for (or has finished).
@@ -526,9 +561,9 @@ impl<const N: usize> Fanout<N> {
             .position(|m| m.is_some_and(|m| m.node == node))
             .or_else(|| self.members.iter().position(|m| m.is_none()))
             .unwrap_or_else(|| (0..N).min_by_key(|&i| self.members[i].map_or(i64::MIN, |m| m.seen_us)).unwrap_or(0));
-        let m = self.members[i].get_or_insert(Member { node, seen_us: now_us, status: None, status_us: 0, topo: Topo::EMPTY, clock: None });
+        let m = self.members[i].get_or_insert(Member { node, seen_us: now_us, status: None, status_us: 0, topo: Topo::EMPTY, clock: None, caps: None });
         if m.node != node {
-            *m = Member { node, seen_us: now_us, status: None, status_us: 0, topo: Topo::EMPTY, clock: None };
+            *m = Member { node, seen_us: now_us, status: None, status_us: 0, topo: Topo::EMPTY, clock: None, caps: None };
         }
         m.seen_us = now_us;
         Some(m)
@@ -570,6 +605,13 @@ impl<const N: usize> Fanout<N> {
     pub fn on_clock(&mut self, now_us: i64, node: NodeId, c: ClockStatus) {
         if let Some(m) = self.touch(now_us, node) {
             m.clock = Some((c, now_us));
+        }
+    }
+
+    /// A member's capabilities ([`CapsMsg`]).
+    pub fn on_caps(&mut self, now_us: i64, node: NodeId, c: CapsMsg) {
+        if let Some(m) = self.touch(now_us, node) {
+            m.caps = Some(c);
         }
     }
 
@@ -833,6 +875,22 @@ mod tests {
         assert_eq!(StatusMsg::decode(&b[..n]), Some(s));
         assert!(s.differs(&StatusMsg { brightness: 1, ..s }));
         assert!(!s.differs(&StatusMsg { uptime_s: 100, heap_free: 1, ..s }));
+    }
+
+    #[test]
+    fn caps_roundtrip_and_a_longer_one_still_decodes() {
+        let c = CapsMsg { fx_max: 4096 };
+        let mut b = [0u8; 16];
+        let n = c.encode(&mut b).unwrap();
+        assert_eq!(n, CapsMsg::LEN);
+        assert_eq!(CapsMsg::decode(&b[..n]), Some(c));
+        // A later version's appended fields are ignored; a short or other-tagged one is not caps.
+        assert_eq!(CapsMsg::decode(&b[..n + 3]), Some(c));
+        assert_eq!(CapsMsg::decode(&b[..n - 1]), None);
+        assert_eq!(StatusMsg::decode(&b[..n]), None);
+        let mut f = Fanout::<4>::new();
+        f.on_caps(1, 7, c);
+        assert_eq!(f.member(2, 7).and_then(|m| m.caps), Some(c));
     }
 
     #[test]

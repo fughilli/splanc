@@ -1707,6 +1707,9 @@ message MeshMember {
   // (CLOCK_SOURCE_MESH = the gateway's record on mesh time) and its error bound, ms.
   ClockSource clock_source = 19;
   uint32 clock_err_ms = 20;
+  // The biggest effect (.fxb bytes) it holds, as its welcome's "fx_max" says (0 from older
+  // firmware, or not yet heard): the app refuses a share bigger than the smallest member.
+  uint32 fx_max = 21;
 }
 
 message MeshState {

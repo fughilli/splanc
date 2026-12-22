@@ -27,7 +27,7 @@
 use splanc_mesh::admin::{Delegation, SessionMsg, UnlockError};
 use splanc_mesh::crypto::{ct_eq, DeviceKey};
 use splanc_mesh::devlog::{self, Ask, InFlight};
-use splanc_mesh::gateway::{self, client_arm, relay_arm, with_apply_at, OpResult, ReplyMsg, Status, StatusMsg};
+use splanc_mesh::gateway::{self, client_arm, relay_arm, with_apply_at, CapsMsg, OpResult, ReplyMsg, Status, StatusMsg};
 use splanc_mesh::membership::{Credentials, Groups, Mode, Phase, ProvisionSource};
 use splanc_mesh::meshtime::SyncState;
 use splanc_mesh::msg::PendingJoin;
@@ -605,6 +605,11 @@ fn encode_state_page(m: &Mesh, conn: usize, now_us: i64, out: &mut [u8], topo: O
                     if let Some((c, _)) = mb.clock {
                         e.u(19, c.source.into());
                         e.u(20, c.err_ms.into());
+                    }
+                    // What it can hold (absent from older firmware, or not yet heard): the app
+                    // refuses a share bigger than the smallest member it goes to.
+                    if let Some(c) = mb.caps.filter(|c| c.fx_max != 0) {
+                        e.u(21, c.fx_max.into());
                     }
                     if with_topo {
                         write_member_topo(e, &mb.topo, now_us);
@@ -1777,6 +1782,13 @@ pub unsafe extern "C" fn ns_mesh_status(m: *mut Mesh, fps: u32, heap_free: u32, 
     m.stack.set_status(st);
 }
 
+/// What this device can hold, for its capability broadcasts (`CapsMsg`): `fx_max` = the
+/// biggest `.fxb` it loads (FX_MAX_BYTES). Cheap: an unchanged value is a compare.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_caps(m: *mut Mesh, fx_max: u32) {
+    (*m).stack.set_caps(CapsMsg { fx_max });
+}
+
 /// This device's room pose for its topology broadcasts (splanc_mesh::topo), from the
 /// firmware's 1 Hz status pass (mesh_glue.h `lm_mesh_pose_fill`): `posed` 0 = no pose, else
 /// translation `t` (3 floats, metres), rotation `q` (4 floats x, y, z, w; null = identity)
@@ -2150,6 +2162,8 @@ mod tests {
         for i in 0..15u16 {
             let mb = m.stack.fanout.touch(t, 0x4000 + i).expect("never forgotten");
             mb.status = Some(StatusMsg { firmware: 0xdead_beef, uptime_s: 3600, heap_free: 52_000, heap_min: 31_000, fps: 80, brightness: 255, sync: 2, time_err_us: 40, last_error: 0, last_error_op: 0 });
+            // Member 0 is older firmware: it says no fx_max.
+            mb.caps = (i != 0).then_some(CapsMsg { fx_max: 4096 });
             let mut tp = base;
             tp.n = topo::NEIGHBOURS as u8;
             for (k, l) in tp.links.iter_mut().enumerate() {
@@ -2176,6 +2190,8 @@ mod tests {
         let plain = decode(&out[..n]);
         assert_eq!(plain.members.len(), 15);
         assert!(plain.members.iter().all(|x| x.neighbours.is_empty() && x.hops == 0 && x.pose().is_none()));
+        // What each member holds (MeshMember.fx_max): absent (0) from the one that doesn't say.
+        assert_eq!(plain.members.iter().map(|x| x.fx_max).collect::<std::vec::Vec<_>>(), [0].into_iter().chain([4096; 14]).collect::<std::vec::Vec<_>>());
         assert!(plain.neighbours.is_empty() && plain.topology_next == 0);
         let mut from = 0usize;
         let mut got = std::vec::Vec::new();

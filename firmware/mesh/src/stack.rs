@@ -28,7 +28,7 @@ use crate::blob::{BlobDone, BlobStore, Blobs, Fetch, Hash, NoBlobs, SceneMsg};
 use crate::crypto::{key_hash, DeviceKey, Entropy, KeyHash};
 use crate::devlog::{self, Ask, InFlight, MemberLimit};
 use crate::envelope::{Header, MicLen};
-use crate::gateway::{self, Fanout, ReplyMsg, StatusMsg, STATUS_EVERY_US, T_STATUS};
+use crate::gateway::{self, CapsMsg, Fanout, ReplyMsg, StatusMsg, CAPS_EVERY_US, STATUS_EVERY_US, T_CAPS, T_STATUS};
 use crate::topo::{self, Link, PoseKnown, Topo, TopoLocal, TopoMsg, T_TOPO};
 #[cfg(feature = "open_mode")]
 use crate::guest::{FollowEvent, Follower};
@@ -390,6 +390,11 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     status_local: Option<StatusMsg>,
     status_sent: Option<StatusMsg>,
     next_status_us: Option<i64>,
+    /// What this device can hold as the firmware reported it, what was last broadcast and
+    /// when it goes out again ([`CapsMsg`]).
+    caps_local: Option<CapsMsg>,
+    caps_sent: Option<CapsMsg>,
+    next_caps_us: Option<i64>,
     /// This device's room pose and when its topology goes out ([`crate::topo`]), and the hops
     /// of the application packet being delivered.
     pub topo: TopoLocal,
@@ -547,6 +552,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(status_local, None);
         w!(status_sent, None);
         w!(next_status_us, None);
+        w!(caps_local, None);
+        w!(caps_sent, None);
+        w!(next_caps_us, None);
         w!(topo, TopoLocal::new());
         w!(rx_hops, 0);
         w!(epochs_refused, 0);
@@ -1224,6 +1232,23 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                 if let Some(n) = st.encode(&mut b) {
                     if self.node.net.send(BROADCAST, Port::Status as u8, &b[..n], false).is_some() {
                         self.wall.status_went(now_us, st);
+                        sent_status = true;
+                    }
+                }
+            }
+        }
+        // 6f. What this device can hold (CapsMsg): once a minute and on a change, not in the
+        // same pass as the others.
+        if !sent_status && self.membership.is_member() && self.node.net.mesh.can_send() {
+            if let Some(c) = self.caps_local {
+                if self.next_caps_us.is_none_or(|t| now_us >= t) || self.caps_sent != Some(c) {
+                    let mut b = [0u8; CapsMsg::LEN];
+                    if let Some(n) = c.encode(&mut b) {
+                        if self.node.net.send(BROADCAST, Port::Status as u8, &b[..n], false).is_some() {
+                            self.caps_sent = Some(c);
+                            let jitter = (self.rng.u32() as i64).rem_euclid(CAPS_EVERY_US / 4);
+                            self.next_caps_us = Some(now_us + CAPS_EVERY_US - jitter);
+                        }
                     }
                 }
             }
@@ -1688,6 +1713,11 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
 
                 }
             }
+            Port::Status if body.first() == Some(&T_CAPS) => {
+                if let Some(c) = CapsMsg::decode(body) {
+                    self.fanout.on_caps(now_us, origin, c);
+                }
+            }
             Port::Status if body.first() == Some(&T_CLOCK_STATUS) => {
                 if let Some(c) = ClockStatus::decode(body) {
                     self.fanout.on_clock(now_us, origin, c);
@@ -2141,6 +2171,12 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     /// The firmware's view of this device for its status broadcasts (M5).
     pub fn set_status(&mut self, st: StatusMsg) {
         self.status_local = Some(st);
+    }
+
+    /// What this device can hold, for its capability broadcasts ([`CapsMsg`]); a change goes
+    /// out at once.
+    pub fn set_caps(&mut self, c: CapsMsg) {
+        self.caps_local = Some(c);
     }
 
     /// This device's room pose for its topology broadcasts ([`crate::topo`]); nothing goes

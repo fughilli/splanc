@@ -119,6 +119,7 @@ uint32_t ns_mesh_take_control(void *m, uint8_t *out, uint32_t cap, uint32_t *op)
 void ns_mesh_control_done(void *m, uint32_t status, uint32_t code) __attribute__((weak));
 void ns_mesh_status(void *m, uint32_t fps, uint32_t heap_free, uint32_t heap_min, uint32_t brightness,
                     uint32_t uptime_s, uint32_t firmware) __attribute__((weak));
+void ns_mesh_caps(void *m, uint32_t fx_max) __attribute__((weak));
 uint32_t ns_mesh_dev_ctl(void *m, const uint8_t *inner, uint32_t len, int64_t now_us) __attribute__((weak));
 // The mesh topology (splanc_mesh::topo, mesh_gw.rs): this device's room pose (posed 0 = none;
 // q may be null = identity). An unchanged pose is a compare; a change goes out at once.
@@ -184,6 +185,9 @@ int64_t ns_mesh_visitor_return(void *m, uint32_t group, uint32_t lead_ms, int64_
 int32_t lm_mesh_member_dispatch(const uint8_t *in, uint32_t len, uint32_t *code) __attribute__((weak));
 void lm_mesh_push(uint32_t conn, uint8_t *frame, uint32_t len) __attribute__((weak));
 void lm_mesh_status_fill(uint32_t *fps, uint32_t *brightness, uint32_t *firmware) __attribute__((weak));
+// The biggest .fxb this player loads (main.cpp: LM_FX_MAX_BYTES), for the mesh's member list
+// (ns_mesh_caps). Absent (the P4 front end's relay): the member doesn't say.
+uint32_t lm_fx_max_bytes(void) __attribute__((weak));
 // The fixture's room pose for the mesh topology (the app's mesh map; later effects'
 // peer_pos), asked at the same 1 Hz point on loopTask: -1 = no pose source (nothing is
 // reported), 0 = unposed, 1 = posed: t[3] translation (m), q[4] rotation (x, y, z, w), the room
@@ -658,6 +662,7 @@ void service(bool assoc) {
     ns_mesh_status(g_mesh, fps, (uint32_t)esp_get_free_heap_size(), (uint32_t)esp_get_minimum_free_heap_size(), bright,
                    (uint32_t)(snow / 1000000), fw);
     if (lm_incident_busy_total) lm_incident_busy_total(ns_mesh_get(g_mesh, 15));  // a BUSY storm: a record
+    if (ns_mesh_caps && lm_fx_max_bytes) ns_mesh_caps(g_mesh, lm_fx_max_bytes());
     // ... and the room pose for the topology (no pose source: none is reported).
     if (ns_mesh_pose && lm_mesh_pose_fill) {
       float t[3] = {0, 0, 0}, q[4] = {0, 0, 0, 1};

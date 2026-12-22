@@ -783,6 +783,14 @@ fn gateway_fan_out_on_envelope_trust() {
     w.run_ms(3_000);
     let listed: Vec<NodeId> = w.nodes[GW].stack.fanout.members.iter().flatten().filter(|m| m.status.is_some()).map(|m| m.node).collect();
     assert!(listed.contains(&id(1)) && listed.contains(&id(2)), "{listed:?}");
+    // ... and so does what each member can hold (CapsMsg: a P4 member 16 KiB, a C6 4 KiB).
+    for (i, n) in w.nodes.iter_mut().enumerate() {
+        n.stack.set_caps(gateway::CapsMsg { fx_max: if i == 2 { 16_384 } else { 4_096 } });
+    }
+    w.run_ms(3_000);
+    let t = w.local(GW);
+    let caps = |w: &World, i: usize| w.nodes[GW].stack.fanout.member(t, id(i)).and_then(|m| m.caps).map(|c| c.fx_max);
+    assert_eq!((caps(&w, 1), caps(&w, 2)), (Some(4_096), Some(16_384)));
 
     // Members answer every control they get, as the firmware does (mesh_ffi).
     let answer = |w: &mut World, seen: &mut std::collections::BTreeSet<(usize, u32)>| {

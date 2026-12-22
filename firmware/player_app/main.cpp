@@ -3234,6 +3234,10 @@ extern "C" void lm_mesh_status_fill(uint32_t *fps, uint32_t *brightness, uint32_
   *firmware = h;
 }
 
+// The biggest effect this player loads, for the mesh's member list (mesh_glue.h): the app
+// refuses a share bigger than the smallest member it goes to.
+extern "C" uint32_t lm_fx_max_bytes(void) { return (uint32_t)LM_FX_MAX_BYTES; }
+
 // The room pose for the mesh topology (mesh_glue.h, once a second, loopTask). Copied out of
 // the player core only when its pose generation moved (set_fixture_pose, the boot replay of
 // /lfs/pose.pb), on this task, which is the one that handles messages: no player_mutex, so
