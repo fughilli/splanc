@@ -477,3 +477,110 @@ def summary_markdown(
                 f"- `{e.test}`: {e.reason} ({e.issue}, {e.owner}, review by {e.review_by}){late}"
             )
     return "\n".join(lines) + "\n"
+
+
+# ---------------------------------------------------------------------------
+# Per-case JUnit of the lane's verdict (D-938 T9): requirements evidence for PR-36.
+
+LANE_REQUIREMENT = "PR-36"  # readiness-aware HITL orchestration (mitigates RISK-11)
+LANE_SUITE = "hitl_lane_verdict"
+
+
+def junit_cases(results: Iterable[Result], quarantine: Mapping[str, Entry]) -> list[dict]:
+    """One JUnit case per requested test, recording how the lane judged it.
+
+    Each case is the lane's own judgement, not the test's (the test's JUnit carries
+    the PRs it verifies). What the lane is accountable for, and claims PR-36 at level
+    hitl for, is that its result can be trusted:
+
+      PASS         passed.
+      FLAKY        passed (a pass after a retry doesn't gate), classified as a flake
+                   in its `hitl.verdict` / `hitl.why` properties; filed via --flakes-out.
+      RIG_DOWN     failed: a down rig is a CI failure, and here the lane's failure.
+      QUARANTINED  skipped: quarantine applied, so it neither verifies nor fails
+                   PR-36; the message says the outcome it would have had and why.
+      FAIL         failed but claims no requirement: the test failed on a ready rig,
+                   which is the product's failure (already against the test's own
+                   PRs), not the orchestration's.
+    """
+    out = []
+    for r in results:
+        req, status, msg = LANE_REQUIREMENT, "passed", ""
+        if r.verdict == FLAKY:
+            msg = f"flaky: {r.why}"
+        elif r.verdict == RIG_DOWN:
+            status, msg = "failed", f"rig down: {r.why}"
+        elif r.verdict == QUARANTINED:
+            e = quarantine.get(r.label)
+            where = f" ({e.issue}, review by {e.review_by})" if e else ""
+            status = "skipped"
+            msg = f"quarantined{where}: {r.quarantined_outcome}: {r.why}"
+        elif r.verdict == FAIL:
+            req, status, msg = "", "failed", f"test failed: {r.why}"
+        props = {"hitl.verdict": r.verdict, "hitl.bazel_status": r.status, "hitl.why": msg or r.why}
+        if r.quarantined_outcome:
+            props["hitl.quarantined_outcome"] = r.quarantined_outcome
+        out.append(
+            {
+                "name": r.label,
+                "requirement": req,
+                "status": status,
+                "message": msg,
+                "properties": props,
+            }
+        )
+    return out
+
+
+_XML_BAD = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+
+
+def _x(text: str) -> str:
+    return _XML_BAD.sub(lambda m: f"#x{ord(m.group(0)):02X}", str(text))
+
+
+def junit_xml(
+    results: Iterable[Result],
+    quarantine: Mapping[str, Entry],
+    artifact: Mapping[str, str] | None = None,
+    file: str = "pi/hitl/ci/hitl_verdict.py",
+) -> str:
+    """The lane's verdict as JUnit XML in rules_requirements' format (the shape its
+    JUnitWriter writes: a `requirement` and `level` property per case, the build
+    identity as `artifact.<key>` properties so stale evidence shows, and `rr.file`).
+    Stdlib only: the verdict runs on the runner's python3, outside Bazel."""
+    from xml.etree import ElementTree as ET
+
+    cases = junit_cases(results, quarantine)
+    root = ET.Element("testsuites")
+    suite = ET.SubElement(
+        root,
+        "testsuite",
+        name=LANE_SUITE,
+        tests=str(len(cases)),
+        failures=str(sum(c["status"] == "failed" for c in cases)),
+        errors="0",
+        skipped=str(sum(c["status"] == "skipped" for c in cases)),
+        time="0.000",
+    )
+    for c in cases:
+        tc = ET.SubElement(
+            suite, "testcase", classname=LANE_SUITE, name=_x(c["name"]), time="0.000"
+        )
+        props = ET.SubElement(tc, "properties")
+        if c["requirement"]:
+            ET.SubElement(props, "property", name="requirement", value=c["requirement"])
+        ET.SubElement(props, "property", name="level", value="hitl")
+        for k, v in sorted((artifact or {}).items()):
+            ET.SubElement(props, "property", name=_x(f"artifact.{k}"), value=_x(v))
+        if file:
+            ET.SubElement(props, "property", name="rr.file", value=_x(file))
+        for k, v in c["properties"].items():
+            ET.SubElement(props, "property", name=_x(k), value=_x(v))
+        if c["status"] == "failed":
+            ET.SubElement(tc, "failure", message=_x(c["message"])).text = _x(c["message"])
+        elif c["status"] == "skipped":
+            ET.SubElement(tc, "skipped", message=_x(c["message"]))
+    tree = ET.ElementTree(root)
+    ET.indent(tree)
+    return '<?xml version="1.0" encoding="utf-8"?>\n' + ET.tostring(root, encoding="unicode") + "\n"

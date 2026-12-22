@@ -546,6 +546,155 @@ def test_quarantined_tests_run_and_report_but_never_gate():
     assert "past its review date" in late
 
 
+# --- per-case JUnit of the lane verdict (D-938 T9, PR-36 evidence) ----------
+
+
+def _lane_cases(xml_text):
+    import xml.etree.ElementTree as ET
+
+    root = ET.fromstring(xml_text)
+    (suite,) = root.findall("testsuite")
+    out = {}
+    for tc in suite.findall("testcase"):
+        props = {}
+        reqs = []
+        for p in tc.iter("property"):
+            if p.get("name") == "requirement":
+                reqs.append(p.get("value"))
+            else:
+                props[p.get("name")] = p.get("value")
+        status = "passed"
+        for tag in ("failure", "error", "skipped"):
+            el = tc.find(tag)
+            if el is not None:
+                status, props["message"] = tag, el.get("message")
+        out[tc.get("name")] = (status, reqs, props)
+    return suite, out
+
+
+@pytest.mark.requirements("PR-36")
+def test_lane_junit_one_case_per_requested_test_rig_down_fails_flake_classified():
+    run = _bep(
+        (E2E, [("FAILED", "/l/wss"), ("PASSED", "/l/ok")], "FLAKY"),
+        (FX, [("FAILED", "/l/margin")] * 3, "FAILED"),
+        (REJOIN, [("FAILED", "/l/act"), ("TIMEOUT", "/l/queued"), ("FAILED", "/l/act")], "FAILED"),
+    )
+    v = _v([run], requested=(E2E, FX, REJOIN, "//pi/hitl/harness:ok"))
+    suite, cases = _lane_cases(vc.junit_xml(list(v.values()), {}, {"dut_git_sha": "abc123"}))
+    assert sorted(cases) == sorted([E2E, FX, REJOIN, "//pi/hitl/harness:ok"])
+    assert suite.get("name") == "hitl_lane_verdict"
+    assert suite.get("tests") == "4" and suite.get("failures") == "3"
+    # A down rig is the lane's failure, against PR-36 and naming the cause.
+    st, reqs, props = cases[REJOIN]
+    assert (st, reqs, props["hitl.verdict"]) == ("failure", ["PR-36"], vc.RIG_DOWN)
+    assert props["message"].startswith("rig down: rig availability failure")
+    # A pass after a retry passes (it doesn't gate) but is classified as a flake.
+    st, reqs, props = cases[E2E]
+    assert (st, reqs, props["hitl.verdict"]) == ("passed", ["PR-36"], vc.FLAKY)
+    assert props["hitl.why"] == "flaky: passed after 1 failing attempt (failed)"
+    # A product failure on a ready rig is the test's, not the orchestration's: no PR.
+    st, reqs, props = cases[FX]
+    assert (st, reqs, props["hitl.verdict"]) == ("failure", [], vc.FAIL)
+    # No result at all (build failed) is a FAIL too, never silently absent.
+    st, reqs, props = cases["//pi/hitl/harness:ok"]
+    assert (st, props["hitl.verdict"]) == ("failure", vc.FAIL)
+    # Every case is hitl-level evidence stamped with the build it judged.
+    for _, _, props in cases.values():
+        assert props["level"] == "hitl"
+        assert props["artifact.dut_git_sha"] == "abc123"
+        assert props["rr.file"] == "pi/hitl/ci/hitl_verdict.py"
+
+
+@pytest.mark.requirements("PR-36")
+def test_lane_junit_applies_quarantine_but_never_hides_a_down_rig():
+    run = _bep(
+        (FX, [("FAILED", "/l/margin")] * 3, "FAILED"),
+        (REJOIN, [("FAILED", "/l/amd")] * 3, "FAILED"),
+    )
+    q = {FX: _entry(FX), REJOIN: _entry(REJOIN)}
+    v = _v([run], q, requested=(FX, REJOIN))
+    _, cases = _lane_cases(vc.junit_xml(list(v.values()), q))
+    st, reqs, props = cases[FX]
+    assert (st, reqs, props["hitl.verdict"]) == ("skipped", ["PR-36"], vc.QUARANTINED)
+    assert props["hitl.quarantined_outcome"] == vc.FAIL
+    assert props["message"] == "quarantined (#1, review by 2026-11-08): FAIL: bazel FAILED"
+    st, reqs, props = cases[REJOIN]
+    assert (st, reqs, props["hitl.verdict"]) == ("failure", ["PR-36"], vc.RIG_DOWN)
+
+
+@pytest.mark.requirements("PR-36")
+def test_lane_junit_is_read_by_rules_requirements(tmp_path):
+    """The traceability report reads the file: rr's own JUnit ingest sees one PR-36
+    case per test at level hitl, with the verdict's status."""
+    from rules_requirements import ingest
+
+    run = _bep(
+        (E2E, [("PASSED", "/l/ok")], "PASSED"),
+        (REJOIN, [("FAILED", "/l/act")], "FAILED"),
+    )
+    v = _v([run], requested=(E2E, REJOIN))
+    path = tmp_path / "test.xml"
+    path.write_text(vc.junit_xml(list(v.values()), {}, {"dut_git_sha": "abc"}))
+    got = {c.name: c for c in ingest.collect([str(path)]).cases}
+    assert set(got) == {E2E, REJOIN}
+    assert (got[E2E].status, got[E2E].declared, got[E2E].level) == ("passed", ("PR-36",), "hitl")
+    assert (got[REJOIN].status, got[REJOIN].declared) == ("failed", ("PR-36",))
+    assert got[E2E].artifact == {"dut_git_sha": "abc"}
+
+
+@pytest.mark.requirements("PR-36")
+def test_cli_writes_the_lane_junit(tmp_path, capsys):
+    log = tmp_path / "act.log"
+    log.write_text(ACTIVATION_TIMEOUT)
+    bep = tmp_path / "bep.json"
+    bep.write_text(
+        "\n".join(
+            json.dumps(e)
+            for e in (
+                {
+                    "id": {"testResult": {"label": REJOIN, "attempt": 1}},
+                    "testResult": {
+                        "status": "FAILED",
+                        "testActionOutput": [{"name": "test.log", "uri": f"file://{log}"}],
+                    },
+                },
+                {
+                    "id": {"testSummary": {"label": REJOIN}},
+                    "testSummary": {"overallStatus": "FAILED"},
+                },
+            )
+        )
+    )
+    targets = tmp_path / "targets.txt"
+    targets.write_text(REJOIN + "\n")
+    q = tmp_path / "q.toml"
+    q.write_text("")
+    out = tmp_path / "verdict.xml"
+    rc = hitl_verdict.main(
+        [
+            "--targets", str(targets), "--bep", str(bep), "--bazel-exit", "3",
+            "--quarantine", str(q), "--junit-out", str(out), "--artifact", "dut_git_sha=f00d",
+        ]
+    )  # fmt: skip
+    capsys.readouterr()
+    assert rc == 1  # rig down fails the lane
+    _, cases = _lane_cases(out.read_text())
+    st, reqs, props = cases[REJOIN]
+    assert (st, reqs, props["artifact.dut_git_sha"]) == ("failure", ["PR-36"], "f00d")
+    with pytest.raises(SystemExit):
+        hitl_verdict.main(["--targets", str(targets), "--artifact", "nokey"])
+
+
+def test_workflow_publishes_the_lane_junit_as_hitl_evidence():
+    wf = _repo_file(".github/workflows/hitl.yaml").read_text()
+    assert re.search(
+        r'--junit-out "\$t/hitl-verdict-junit\.xml" --artifact dut_git_sha="\$GITHUB_SHA"', wf
+    )
+    assert "hitl-traceability-evidence/pi/hitl/ci/hitl_verdict/test.xml" in wf
+    # The HITL report reads the collected evidence, which holds the lane's cases.
+    assert '--evidence "$GITHUB_WORKSPACE/hitl-traceability-evidence/**/test.xml"' in wf
+
+
 # --- quarantine list -------------------------------------------------------
 
 GOOD = """
