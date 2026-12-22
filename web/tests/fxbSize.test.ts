@@ -9,7 +9,7 @@ import { test } from "node:test";
 
 import type { ServerMessage } from "@ledmapper/protocol";
 import { LedMapperClient, ServerErrorReply, type SocketLike } from "../src/net/client";
-import { C6_FX_MAX_BYTES, fxbSizeProblem, maxEffectBytesFor } from "../src/net/fxbSize";
+import { C6_FX_MAX_BYTES, fxbSizeProblem, maxEffectBytesFor, meshMemberSizeProblem } from "../src/net/fxbSize";
 import { decodeClient, encodeServer } from "../src/net/proto";
 import { CODE_PARAMS } from "./deviceFakes";
 
@@ -141,4 +141,40 @@ test("a whole-mesh share is refused too: the gateway must hold the whole effect 
     0,
     "nothing went out",
   );
+});
+
+test("meshMemberSizeProblem: the smallest member that says, among those the share goes to", () => {
+  const members = [{ node: 0x1130, fxMax: 16384 }, { node: 0x7950, fxMax: 4096 }, { node: 0x2222 }];
+  assert.equal(meshMemberSizeProblem(new Uint8Array(4096), members), null);
+  assert.match(meshMemberSizeProblem(new Uint8Array(5000), members) ?? "", /5000 bytes.*4096 bytes lamp 7950/);
+  // Only the targeted members count; a group (or members that don't say) can't be told.
+  assert.equal(meshMemberSizeProblem(new Uint8Array(5000), members, { nodes: [0x1130] }), null);
+  assert.equal(meshMemberSizeProblem(new Uint8Array(5000), members, { nodes: [0x2222] }), null);
+  assert.equal(meshMemberSizeProblem(new Uint8Array(5000), members, { group: 3 }), null);
+  assert.equal(meshMemberSizeProblem(new Uint8Array(5000), []), null);
+});
+
+test("a whole-mesh share bigger than a member's fx_max is refused before any of it is sent", async () => {
+  // A P4 gateway (16 KiB) with a C6 member (4 KiB) in its member list.
+  const { client, s } = await connected(["effects", "mesh", "fx_max=16384"]);
+  const got = client.getMesh();
+  s.receive({
+    type: "mesh",
+    state: { on: true, member: true, members: [{ node: 0x7950, fxMax: 4096 }, { node: 0x1130, fxMax: 16384 }] },
+  });
+  const state = await got;
+  assert.equal(state.members?.[0]?.fxMax, 4096, "fx_max crosses the wire");
+  const before = s.allSent().length;
+  await assert.rejects(client.meshShareEffect("fx-share", new Uint8Array(6000)), (e: unknown) => {
+    assert.ok(e instanceof ServerErrorReply);
+    assert.equal(e.code, "effect_too_large");
+    assert.match(e.message, /lamp 7950/);
+    return true;
+  });
+  assert.equal(s.allSent().length, before, "nothing went out");
+  // Sent only to the 16 KiB member, it goes.
+  const p = client.meshShareEffect("fx-share", new Uint8Array(6000), { nodes: [0x1130] });
+  await new Promise((r) => setImmediate(r));
+  assert.ok(s.allSent().length > before, "sent to the member that holds it");
+  void p.catch(() => undefined);
 });

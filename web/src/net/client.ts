@@ -110,7 +110,7 @@ import {
 } from "./loop";
 import { LiveControl, applyAt } from "./liveControl";
 import { fxbFormatProblem } from "./fxbFormat";
-import { fxbSizeProblem } from "./fxbSize";
+import { fxbSizeProblem, meshMemberSizeProblem } from "./fxbSize";
 import {
   meshAdminMessage,
   meshTopologyRequest,
@@ -1363,6 +1363,10 @@ export class LedMapperClient {
    * {@link onMeshResult} subscribers. Only for players in a mesh (see {@link getMesh}). */
   async meshShareEffect(effectId: string, fxb: Uint8Array, opts: MeshShareOptions = {}): Promise<ResultReadyMessage> {
     this.checkFxbSize(fxb);
+    // ... and so must every member it goes to: the smallest one that says ("fx_max" in the
+    // mesh's member list, as last read) refuses it here, before any of it is sent.
+    const why = meshMemberSizeProblem(fxb, this.meshState_?.members ?? [], opts);
+    if (why !== null) throw new ServerErrorReply("effect_too_large", why);
     this.live.resetDeck(opts.deck ?? 0);
     for (const fn of this.activitySubs) fn();
     const inner = encodeClient(meshEffectMessage(effectId, fxb, opts));

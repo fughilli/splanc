@@ -1407,6 +1407,7 @@ _MESH_FFI_SYMS = [
     "ns_mesh_take_control",
     "ns_mesh_control_done",
     "ns_mesh_status",
+    "ns_mesh_caps",
     "ns_mesh_pose",
     "ns_mesh_xfer",
     "ns_mesh_status_due",
