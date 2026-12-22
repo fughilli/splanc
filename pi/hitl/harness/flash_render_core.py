@@ -7,6 +7,12 @@ firmware's `[late] n= max= ago_ms=` (a render-start interval over 1.5 frame peri
 [ft] window just closed), `[fs] wrote <path> <n> B us=<µs>` (each power-loss-safe littlefs
 write) and, at boot, `[flash] auto-suspend on|off (...) jedec=<id>`. The driver records each
 phase's UTC span; a late frame belongs to the phase its start (line time - ago_ms) is in.
+
+The control link is gated too (ctrldrop loopstall, UN-7/UN-9): the status line `[net] t=<ms>
+... loop_gap_max=<us>us` is the longest gap between two netstack passes on loopTask in the
+window since the previous one (~5 s), and while loopTask is away nothing services the RX
+ring, TCP, wss or the mesh. Every window inside the writer and read phases stays under
+LOOP_GAP_BUDGET_US; `[loop] slow <step> <ms> ms` lines name the step that held it.
 """
 
 from __future__ import annotations
@@ -17,12 +23,19 @@ from dataclasses import dataclass, field
 _STAMP = re.compile(r"^(\d\d):(\d\d):(\d\d)\.(\d{3})Z (.*)$")
 _LATE = re.compile(r"\[late\] n=(\d+) max=(\d+) ago_ms=(\d+)")
 _WROTE = re.compile(r"\[fs\] wrote (\S+) (\d+) B us=(\d+)")
+_NET = re.compile(r"\[net\] t=(\d+) .*?loop_gap_max=(\d+)us")
+_SLOW = re.compile(r"\[loop\] slow (\S+) (\d+) ms")
 _SUSPEND = re.compile(r"\[flash\] auto-suspend (on|off[^j]*?)\s*jedec=([0-9a-f]+)")
 
 # Phases whose flash writes (and the handlers around them) must not delay a frame.
 GATED = ("effect_store", "map", "keypoints", "settings")
 # Phases that only read (the app's own traffic): no late frame either, no write expected.
 READ_GATED = ("app_reads",)
+# The worst loopTask gap a status window in those phases may hold. The color-correction
+# commit held loopTask ~400 ms (its LUT scan of the data partition, [loop] slow lut_scan) and
+# stalled live control; off loopTask, the worst window measured 56-128 ms (hitl-rig-5,
+# ~53 ms netstack passes in app_reads, not yet attributed), so the budget sits clear of that.
+LOOP_GAP_BUDGET_US = 200_000
 
 
 def stamped(text: str) -> list[tuple[float, str]]:
@@ -63,6 +76,32 @@ def writes(lines: list[tuple[float, str]]) -> list[dict]:
     ]
 
 
+def loop_gaps(lines: list[tuple[float, str]]) -> list[dict]:
+    """Status windows: {a, b (UTC s of day), gap_us}. A window runs from the previous `[net]`
+    line (by the device clock's t=) to its own; the first one has no known start: skipped,
+    and so is one after a reboot (t went backwards)."""
+    out = []
+    prev = None
+    for t, line in lines:
+        m = _NET.search(line)
+        if not m:
+            continue
+        dev_ms, gap = int(m.group(1)), int(m.group(2))
+        if prev is not None and dev_ms > prev:
+            out.append({"a": round(t - (dev_ms - prev) / 1000.0, 3), "b": t, "gap_us": gap})
+        prev = dev_ms
+    return out
+
+
+def slow_steps(lines: list[tuple[float, str]]) -> list[dict]:
+    """`[loop] slow` lines: {t, step, ms}."""
+    return [
+        {"t": t, "step": m.group(1), "ms": int(m.group(2))}
+        for t, line in lines
+        if (m := _SLOW.search(line))
+    ]
+
+
 def suspend_state(lines: list[tuple[float, str]]) -> tuple[str | None, str | None]:
     """The last boot's `[flash] auto-suspend` state ("on" / "off (...)") and JEDEC id."""
     st = jedec = None
@@ -77,6 +116,12 @@ class Report:
     suspend: str | None
     jedec: str | None
     per_phase: dict[str, dict] = field(default_factory=dict)
+    # Status windows wholly inside the gated phases' span (setup and the close excluded),
+    # each with the phases it overlaps and the `[loop] slow` steps logged in it.
+    gap_windows: list[dict] = field(default_factory=list)
+
+    def worst_gap_us(self) -> int:
+        return max((w["gap_us"] for w in self.gap_windows), default=0)
 
     def late_in(self, name: str) -> int:
         return sum(x["n"] for x in self.per_phase.get(name, {}).get("late", []))
@@ -95,6 +140,30 @@ def report(
         st, jedec = suspend_state([(0.0, x) for x in boot.splitlines()])
     late, wr = late_frames(lines), writes(lines)
     rep = Report(st, jedec)
+    gated = sorted(
+        (
+            (n, day_seconds(a), day_seconds(b))
+            for n, (a, b) in phases.items()
+            if n in GATED + READ_GATED
+        ),
+        key=lambda x: x[1],
+    )
+    if gated:
+        lo = min(a for _, a, _ in gated)
+        hi = max(b for _, _, b in gated) + tail_s
+        slow = slow_steps(lines)
+        for w in loop_gaps(lines):
+            if w["a"] < lo or w["b"] > hi:
+                continue
+            rep.gap_windows.append(
+                {
+                    **w,
+                    "phases": [n for n, a, b in gated if a <= w["b"] and w["a"] <= b + tail_s],
+                    "slow": [
+                        f"{x['step']} {x['ms']} ms" for x in slow if w["a"] <= x["t"] <= w["b"]
+                    ],
+                }
+            )
     starts = sorted(day_seconds(a) for a, _ in phases.values())
     for name, (a, b) in phases.items():
         a, b = day_seconds(a), day_seconds(b) + tail_s
@@ -106,11 +175,22 @@ def report(
     return rep
 
 
-def verdict(rep: Report, require_suspend: bool = True) -> tuple[str, list[str]]:
+def verdict(
+    rep: Report, require_suspend: bool = True, gap_budget_us: int = LOOP_GAP_BUDGET_US
+) -> tuple[str, list[str]]:
     """PASS: no late frame in any gated phase, with auto-suspend on (if required) and at
-    least one flash write seen in every gated phase (else the test proved nothing). FAIL
-    otherwise; the reasons name the phase."""
+    least one flash write seen in every gated phase (else the test proved nothing), and no
+    loopTask gap over `gap_budget_us` in a status window inside them (with at least one such
+    window seen). FAIL otherwise; the reasons name the phase."""
     why = []
+    if not rep.gap_windows:
+        why.append("loop gap: no [net] status window inside the gated phases")
+    for w in rep.gap_windows:
+        if w["gap_us"] > gap_budget_us:
+            slow = "; ".join(w["slow"]) or "no [loop] slow step logged"
+            why.append(
+                f"loop gap {w['gap_us']} us > {gap_budget_us} us in {'/'.join(w['phases'])} ({slow})"
+            )
     if require_suspend and rep.suspend != "on":
         why.append(f"flash auto-suspend is {rep.suspend!r} (jedec {rep.jedec})")
     for name in READ_GATED:

@@ -18,7 +18,10 @@ LOG = """\
 10:00:26.000Z [fs] wrote /lfs/kp_a.0 200 B us=20000
 10:00:30.000Z [fs] wrote /lfs/fx.pb 200 B us=20000
 10:00:31.000Z [late] n=1 max=4292472685 ago_ms=4294964803
-"""
+""" + "".join(
+    f"10:00:{s:02d}.000Z [net] t={s * 1000} segs=1 ring_full=0 loop_gap_max=40000us txr=1/1/0/0/0\n"
+    for s in range(5, 50, 5)
+)
 
 T0 = 1_700_000_000 - (1_700_000_000 % 86400)  # a UTC midnight
 PHASES = {
@@ -69,6 +72,33 @@ class FlashRenderTest(unittest.TestCase):
         no_writes = {**PHASES, "settings": (T0 + 1, T0 + 2)}
         self.assertIn(
             "settings: no flash write seen", core.verdict(core.report(clean, no_writes))[1]
+        )
+
+    def test_loop_gap(self) -> None:
+        clean = LOG.replace("[late] n=1 max=30000", "[x]")
+        rep = core.report(clean, PHASES)
+        # 10:00:05 starts no window; 10:00:10..15 is the first inside the phases' span, and
+        # the window ending past app_reads' end + tail (10:00:50) is not one.
+        self.assertEqual([w["b"] % 60 for w in rep.gap_windows], [15, 20, 25, 30, 35, 40, 45])
+        self.assertEqual(rep.worst_gap_us(), 40000)
+        self.assertEqual(rep.gap_windows[1]["phases"], ["effect_store", "map"])  # (+ the tail)
+        stall = clean.replace(
+            "10:00:30.000Z [net] t=30000 segs=1 ring_full=0 loop_gap_max=40000us",
+            "10:00:28.000Z [loop] slow color_correction 401 ms\n"
+            "10:00:30.000Z [net] t=30000 segs=1 ring_full=0 loop_gap_max=409396us",
+        )
+        v, why = core.verdict(core.report(stall, PHASES))
+        self.assertEqual(v, "FAIL")
+        self.assertEqual(
+            why,
+            ["loop gap 409396 us > 200000 us in keypoints/settings (color_correction 401 ms)"],
+        )
+        self.assertEqual(core.verdict(core.report(stall, PHASES), gap_budget_us=500_000)[0], "PASS")
+        # A reboot (t went backwards) starts no window; no window at all is a FAIL.
+        nonet = "\n".join(x for x in clean.splitlines() if "[net]" not in x)
+        self.assertIn(
+            "loop gap: no [net] status window inside the gated phases",
+            core.verdict(core.report(nonet, PHASES))[1],
         )
 
 
