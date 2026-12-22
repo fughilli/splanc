@@ -20,8 +20,8 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5065,
-    "test_cases_owned": 942,
+    "test_cases": 5066,
+    "test_cases_owned": 943,
     "test_cases_unowned": 4123,
     "test_cases_quarantined": 0,
     "gaps": 81
@@ -2390,8 +2390,8 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1178,
-        "owned": 158,
+        "cases": 1179,
+        "owned": 159,
         "quarantined": 0,
         "owners": [
           "PR-10",
@@ -5635,7 +5635,7 @@
       "owned_by_literal": 31,
       "owned_by_pattern": 0,
       "owned_by_whole": 353,
-      "owned_by_tag": 558,
+      "owned_by_tag": 559,
       "coarse_claims": 32
     }
   },
@@ -20238,6 +20238,19 @@
       "status": "passed",
       "declared": [],
       "file": "pi/hitl/tests/test_flake_issues_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_flash_render_core.FlashRenderTest::test_loop_gap",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_flash_render_core.FlashRenderTest::test_loop_gap",
+      "owner": "PR-41",
+      "via": "tag",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-41"
+      ],
+      "file": "pi/hitl/tests/test_flash_render_core.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_flash_render_core.FlashRenderTest::test_report",
@@ -76641,8 +76654,8 @@
       "basis": "own",
       "set": {
         "complete": false,
-        "members": 3,
-        "passed": 2,
+        "members": 4,
+        "passed": 3,
         "failed": 0,
         "error": 0,
         "skipped": 0,
@@ -76661,6 +76674,15 @@
           "owned": false,
           "level": "simulation",
           "reason": "//pi/hitl/harness:flash_render_netstack has no evidence in this report"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_flash_render_core.FlashRenderTest::test_loop_gap",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
         },
         {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_flash_render_core.FlashRenderTest::test_report",
@@ -76682,6 +76704,12 @@
         }
       ],
       "evidence": [
+        {
+          "name": "pi.hitl.tests.test_flash_render_core.FlashRenderTest::test_loop_gap",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
         {
           "name": "pi.hitl.tests.test_flash_render_core.FlashRenderTest::test_report",
           "status": "passed",
@@ -76716,7 +76744,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_flash_render_core.py",
-          "line": 33,
+          "line": 36,
           "symbol": "class FlashRenderTest"
         }
       ]
@@ -78105,7 +78133,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-41",
-      "message": "2/3 passed; 1 not run (//pi/hitl/harness:flash_render_netstack)",
+      "message": "3/4 passed; 1 not run (//pi/hitl/harness:flash_render_netstack)",
       "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "simulation"

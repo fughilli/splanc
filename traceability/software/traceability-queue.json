@@ -197,7 +197,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-41",
-      "message": "2/3 passed; 1 not run (//pi/hitl/harness:flash_render_netstack)",
+      "message": "3/4 passed; 1 not run (//pi/hitl/harness:flash_render_netstack)",
       "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "simulation"
