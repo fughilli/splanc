@@ -210,6 +210,116 @@ the P2P/mesh rate table (`p2p::tx_words`) is still C6-only. The join's
   The FX VM trapped on `amoor.w`. Fixed by `//firmware/c3/rust` (riscv32imc,
   board-constrained) and `player_app/atomic_rmw.rs`.
 
+## BLE
+
+Status: the BLE transport works on the C3, but BLE and the Wi-Fi radio don't fit in
+the badge's RAM together. BLE is off by default (`LM_NO_BLE`; onboarding is the wired
+console's `PROV`). `--//firmware/player_app:c3_ble=true` builds a BLE-only badge: the
+controller comes up, and the radio stays off (`radio_bringup` holds it off below 40 KB
+of free heap and logs `[wifi] radio held off`).
+
+### Transport
+
+The C6 drives its ROM controller through `r_ble_hci_trans_*`. The C3's btdm
+controller (`libbtdm_app.a`, driven by `libbt.a`'s `bt.c`) has no such API. Its host
+interface is VHCI, which passes whole H4 packets in both directions:
+
+- Controller to host: the `notify_host_recv` callback, on the controller task. Events
+  go through the same handler as on the C6. ACL packets go into the HCI ring the app
+  loop drains.
+- Host to controller: `esp_vhci_host_send_packet`, after
+  `esp_vhci_host_check_send_available`. If the controller's queue is full, the loop
+  waits up to 20 ticks.
+
+The old C3 path declared `ble_hci_trans_*` and `os_mbuf_*` from `libbt.a`. Those
+symbols belong to NimBLE's `esp_nimble_hci` glue, which needs NimBLE's npl and mbuf
+pools (`nimble_port_init`). It linked, but it couldn't have worked.
+
+### The init fault
+
+The fault was not caused by mismatched headers. At boot, `initArduino` releases the
+BLE controller's memory to the heap unless `bleInUse()` returns true. That function is
+weak and returns true only when the Arduino BLE library is linked. On the C3 the
+released memory includes the ROM controller's .data and .bss at 0x3FCDF09C (about
+1.6 KB in all). `esp_bt_controller_init` then found heap contents where its ROM state
+should be, and failed. Its error path deleted a garbage semaphore. Reproduced on the
+badge: load access fault in `vQueueDelete` ← `semphr_delete_wrapper` ←
+`btdm_controller_deinit_internal` ← `esp_bt_controller_init`.
+
+The fix: `improv_ble_netstack.cpp` defines `bleInUse()` to return true on C3 BLE
+builds. The C6 controller allocates its state at init, so the C6 keeps the default.
+
+### Controller config
+
+The controller allocates its exchange memory and environment from the heap at init. The
+defaults (6 activities, two 100-entry scan-duplicate caches) asked for more than 35 KB:
+the badge ran out partway through init, and the controller asserted in `emi.c`. The
+C3 config is now: 2 activities (an advertising set and one link), no scanning, no
+encryption, no BLE 5 features, no DTM or QA, no channel assessment, no LE ping. The
+heapless host uses none of these. Without BLE 5, LE Set PHY fails and the link stays on
+1M. Measured, init plus enable, from the heap:
+
+| Config | Heap |
+|---|---|
+| defaults | > 35 KB (fails) |
+| 2 activities, 10-entry duplicate caches | 29.6 KB |
+| + no mesh duplicate filter, DTM, QA, channel assessment, ping | 29.2 KB |
+| + no scan, no encryption | 29.0 KB |
+| + no BLE 5 features (shipped) | 27.5-27.7 KB |
+
+### RAM
+
+Measured on the badge with the shipped config. The boot-step heap comes from the
+`[heap] steps` line. The steady state comes from `[player-netstack]` lines with no
+central connected.
+
+| | BLE off (default) | `c3_ble`, BLE-only |
+|---|---|---|
+| Static (IRAM + .data/.bss) linked in by the controller | — | 24.6 KB (IRAM +20.0 KB of ROM patches such as `r_lld_*_hack`; .data/.bss +4.7 KB) |
+| ROM controller region kept (not released) | — | ~1.6 KB |
+| Heap before BLE init (boot step 14) | 64.1 KB | 38.2 KB |
+| Controller init + enable | — | 27.7 KB |
+| Radio bring-up (vendor esp_wifi init/start, scan, RX check; steps 16-17) | 32.4 KB | not run (held off) |
+| Steady free / largest / min | 30.0 / 16.4 / 21.1 KB | 8.8 / 4.3 / 8.3 KB |
+| Connected central (host player buffers + controller ACL) | — | about 7.9 KB more: free 0.8 KB |
+
+So BLE costs about 54 KB of RAM: 24.6 KB static, 1.6 KB of kept ROM state and 27.7
+KB of heap. A connected central needs about 8 KB more. The badge has 30 KB free. To run
+BLE alongside the radio, about 25 KB has to be freed just to break even, and about
+45 KB to keep today's 21 KB minimum-free margin.
+
+A diagnostic image with the RX ring cut from 16 to 2 slots (−24 KB) and 6
+management buffers still failed partway through esp_wifi init: it had 34.6 KB after
+BLE, and the largest free block was 4 KB.
+
+Even BLE-only, a connected central leaves under 1 KB free. On the shipped buffers
+(1536 B frame, 3844 B RX, 2052 B TX), the player service runs out of memory on its
+first request. With diagnostic buffers (512 B frame, 1028 B RX, 1028 B TX), the badge,
+in offline mode, did the full round trip three times in a row from this Mac. Each
+time it connected (MTU 247, DLE 251), discovered both services, read the Improv state
+and capabilities, ran Improv identify (the badge blinks), and answered hello→welcome
+(663 B in 96 ms) and get_status. Heap went back to 8.8 KB after each disconnect.
+With `c3_ble`, an Improv Wi-Fi-settings RPC with a fake SSID got Provisioning, then
+error 3 (unable to connect), then back to Authorized.
+
+Ways to make room, none done here:
+
+1. Move the controller's IRAM ROM patches to flash (IDF's `BT_CTRL_RUN_IN_FLASH_ONLY`,
+   about 20 KB). The prebuilt `bt.c` registers its ISR as IRAM-safe, so it would also
+   need a rebuilt `libbt.a` and a C3 `sections.ld`.
+2. Shrink the static budget for the C3: the 16-slot RX ring (27.5 KB), the FX arena and
+   decks (about 59 KB), and the TLS regions.
+3. Time-share: BLE only until the first lease, then `esp_bt_controller_deinit` (gives
+   back the 27.7 KB). The 24.6 KB of static RAM stays, which already leaves too little
+   for TLS. So this needs (1) or (2) as well.
+
+### Coexistence
+
+On the C6, while a central is connected, `coex_timer_cb` (netstack_transport.cpp)
+duty-cycles the MAC force-awake with `pm_go_to_sleep`/`pm_go_to_wake`. The C3 has both
+functions in `libpp`, and the transport already runs the same tick on the C3. With BLE
+on, the radio never starts, so this path is **untested on the C3**.
+
 ## Next
 
 1. TX power: `soc::c3::TXQ_PWR_BASE` is still 0, so `ns_mac_set_tx_atten` does not
