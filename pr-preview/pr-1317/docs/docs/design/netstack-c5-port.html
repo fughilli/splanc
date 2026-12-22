@@ -815,6 +815,12 @@ and 1 Mb/s falls off below about -83 dBm.</p></li>
 attempts. The open question for M4 is throughput under that loss. A C6 on the same AP with
 the same single-attempt probe would show whether the floor is the channel or the C5. That is
 a cheap follow-up, and it would reuse the probe (<code class="docutils literal notranslate"><span class="pre">//firmware/netstack:c6_sta_probe</span></code>, #1327).</p></li>
+<li><p><strong>Same-AP C6 control (done): the floor is mostly the channel.</strong> c6-877188 ran the same
+probe on the same AP. At -38 dBm at the AP (21 dB above f9317c), it still lost 9 % at
+DSSS: 182/200, flat across rate and gap, and the AP’s rx count equals the ACK count. OFDM
+was worse: 6 Mb/s 28/40, and 24 Mb/s 9/40 at -40 dBm, which is no link-budget problem. On a
+clean 5 GHz channel the C5 loses nothing at 6 Mb/s (M5 results). The C5’s extra ~8 points
+at DSSS fit its smaller margin.</p></li>
 </ul>
 </section>
 <section id="m5-results-5-ghz-channel-36">
