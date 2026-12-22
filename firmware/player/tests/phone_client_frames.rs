@@ -146,6 +146,7 @@ fn reply_allowed(req: &CMsg, reply: &Option<SMsg>) -> bool {
         | CMsg::GetDeviceLog(_)
         | CMsg::SetBoardPower(_)
         | CMsg::GetBoardPower(_)
+        | CMsg::GetAudio(_)
         | CMsg::OtaBegin(_)
         | CMsg::OtaChunk(_)
         | CMsg::OtaFinish(_)
@@ -274,6 +275,7 @@ fn arm_name(req: &CMsg) -> &'static str {
         CMsg::GetScenes(_) => "get_scenes",
         CMsg::SetBoardPower(_) => "set_board_power",
         CMsg::GetBoardPower(_) => "get_board_power",
+        CMsg::GetAudio(_) => "get_audio",
         CMsg::OtaBegin(_) => "ota_begin",
         CMsg::OtaChunk(_) => "ota_chunk",
         CMsg::OtaFinish(_) => "ota_finish",
