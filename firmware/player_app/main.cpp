@@ -98,6 +98,7 @@
 #include "firmware/player_app/flash_suspend/lm_flash_suspend.h"
 #endif
 #include "firmware/player_app/fs_write_queue.h"  // littlefs writes off loopTask (C13)
+#include "firmware/player_app/restart_quiesce.h"  // planned restart: DMA users stop first
 #if defined(LM_SENSORS)
 #include "firmware/player_app/sensor_bus.h"  // sensor core: I2C IMU probe + task
 #endif
@@ -4824,6 +4825,11 @@ static void fx_cache_lock_end(uint32_t c) {
 }
 #endif
 
+#if CONFIG_IDF_TARGET_ESP32P4
+// A planned restart (restart_quiesce.h): the render task parks between frames.
+static volatile bool g_render_quiesce = false, g_render_parked = false;
+#endif
+
 static void render_task(void *) {
 #if CONFIG_IDF_TARGET_ESP32P4
   esp_task_wdt_add(nullptr);
@@ -4831,6 +4837,13 @@ static void render_task(void *) {
   for (;;) {
 #if CONFIG_IDF_TARGET_ESP32P4
     esp_task_wdt_reset();
+    if (g_render_quiesce) {
+      g_render_parked = true;
+      for (;;) {
+        esp_task_wdt_reset();
+        vTaskDelay(pdMS_TO_TICKS(100));
+      }
+    }
 #endif
     uint32_t delay_ms = render_once();
     g_render_ticks = g_render_ticks + 1;
@@ -4849,6 +4862,37 @@ static void render_task(void *) {
     vTaskDelay(pdMS_TO_TICKS(delay_ms));
   }
 }
+
+#if CONFIG_IDF_TARGET_ESP32P4
+#if defined(LM_NETOUT)
+#include "firmware/player_app/eth_p4.h"
+#endif
+// The OTA hand-off restart (ota_p4.cpp): stop the DMA users before esp_restart, in order, each
+// with a bounded wait (restart_quiesce.h has why). Called on the loop task.
+extern "C" void lm_quiesce_for_restart(void) {
+  using lm_restart_quiesce::Step;
+  static const Step kSteps[] = {
+      {"render", [] { g_render_quiesce = true; }, [] { return (bool)g_render_parked; }, 300},
+      // The last push's DMA: taking the transmit task's done gate means it is idle (and,
+      // kept taken, it stays idle: the render task is parked).
+      {"led", nullptr, [] { return xmit_done == nullptr || xSemaphoreTake(xmit_done, 0) == pdTRUE; }, 200},
+#if defined(LM_NETOUT)
+      {"ddp", net_output_quiesce_ask, net_output_parked, 100},
+      {"eth", eth_p4_stop_for_restart, nullptr, 0},
+#endif
+  };
+  constexpr int kN = sizeof kSteps / sizeof kSteps[0];
+  const auto r = lm_restart_quiesce::run(
+      kSteps, kN, [] { return (uint32_t)millis(); }, [](uint32_t ms) { vTaskDelay(pdMS_TO_TICKS(ms ? ms : 1)); });
+  Log().printf("[ota] quiet for restart in %u ms (render %u, led %u, ddp %u, eth %u)%s\n", (unsigned)r.total_ms,
+               (unsigned)r.step_ms[0], (unsigned)r.step_ms[1], (unsigned)r.step_ms[2], (unsigned)r.step_ms[3],
+               r.timed_out ? " TIMED OUT" : "");
+  if (r.timed_out) {
+    for (int i = 0; i < kN; i++)
+      if (r.timed_out & (1u << i)) Log().printf("[ota] %s did not stop in %u ms\n", kSteps[i].name, (unsigned)kSteps[i].budget_ms);
+  }
+}
+#endif
 
 // -- perf: unsolicited PerfReport push ----------------------------------------
 // While a perf mode is active with interval_ms > 0, the phone asked us to push

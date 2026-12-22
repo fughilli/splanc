@@ -93,10 +93,18 @@ bool send_frame(const Frame &f, const NetoutTarget (&t)[NET_OUTPUT_CHANNELS]) {
   return any;
 }
 
+// A planned restart: the sender parks between frames (restart_quiesce.h), so no DDP send is
+// mid-DMA when esp_restart runs.
+volatile bool s_quiesce = false, s_parked = false;
+
 void sender_task(void *) {
   bool have = false;
   for (;;) {
     const bool notified = ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(kKeepaliveMs)) != 0;
+    if (s_quiesce) {
+      s_parked = true;
+      for (;;) vTaskDelay(portMAX_DELAY);
+    }
     NetoutTarget t[NET_OUTPUT_CHANNELS];
     taskENTER_CRITICAL(&s_mux);
     if (s_fresh) {
@@ -188,6 +196,13 @@ void net_output_submit(const uint8_t *rgb, uint32_t net_base,
   taskEXIT_CRITICAL(&s_mux);
   xTaskNotifyGive(s_task);
 }
+
+void net_output_quiesce_ask(void) {
+  s_quiesce = true;
+  if (s_task) xTaskNotifyGive(s_task);
+}
+
+bool net_output_parked(void) { return s_task == nullptr || s_parked; }
 
 void net_output_counters(uint32_t *frames, uint32_t *errors) {
   if (frames) *frames = s_tx_frames;

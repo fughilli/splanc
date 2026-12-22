@@ -310,6 +310,10 @@ void eth_p4_apply(const NetoutEthConfig &cfg) {
   }
 }
 
+void eth_p4_stop_for_restart(void) {
+  if (s_eth) esp_eth_stop(s_eth);  // ESP_ERR_INVALID_STATE when it never started: fine
+}
+
 void eth_p4_status(NetoutLinkStatus *st) {
   if (!st) return;
   memset(st, 0, sizeof *st);
