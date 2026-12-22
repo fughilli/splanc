@@ -93,6 +93,9 @@ build:td --macos_minimum_os=10.14
 # places in IRAM that this firmware never runs with the cache off -> flash). See
 # firmware/player_app/ld/.
 build --@embedded//ld:esp32c6_sections_override=//firmware/player_app/ld:esp32c6_sections_ld
+# ESP32-C3 link: the badge's rewritten sections.ld (the same tool; on the C3 every IRAM
+# byte moved to flash is a heap byte).
+build --@embedded//ld:esp32c3_sections_override=//firmware/player_app/ld:esp32c3_sections_ld
 
 # Our firmware C++ builds without exceptions (D-729, -14.7 KB on the C6 player): nothing
 # under firmware/ throws or catches, and an allocation failure aborts either way. Scoped to

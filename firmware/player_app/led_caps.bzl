@@ -30,11 +30,20 @@ LED_CHANNELS = 2
 MAX_LEDS_PER_CHANNEL = 1024
 MAX_LEDS = LED_CHANNELS * MAX_LEDS_PER_CHANNEL
 
-# The ESP32-C3 (the LED badge, 400 KB SRAM shared with ~88 KB of IRAM, RMT backend):
-# 256 LEDs. Its image also carries the vendor Wi-Fi driver's heap (vendor_l2.h), and
-# every LED of capacity is ~42 B of static RAM; the badge has 100.
+# The ESP32-C3 (the LED badge: a 10x10 matrix on one channel; 400 KB SRAM shared with
+# ~88 KB of IRAM, RMT backend). Its RAM has to hold the vendor Wi-Fi driver, the BLE
+# controller (~54 KB) and the TLS server together, so everything per-LED is sized for
+# the badge, not for a C6 lamp: 128 LEDs in all (one channel may take all of them),
+# every LED of capacity being ~42 B of static RAM. docs/design/c3-netstack-port.md, RAM.
 C3_MAX_LEDS_PER_CHANNEL = 128
-C3_MAX_LEDS = LED_CHANNELS * C3_MAX_LEDS_PER_CHANNEL
+C3_MAX_LEDS = 128
+
+# The C3's FX VM buffer arena (ffi.rs FX_ARENA, 24 KiB elsewhere): an f32 vec4 trail on
+# 128 LEDs is 2 KiB, so 8 KiB holds about four of them plus the memo cache; the VM
+# clamps a program that wants more. And its topology geometry arena (ffi.rs ARENA_MEM,
+# 12 KiB elsewhere): a 462-LED scan took ~4.1 KB, a 100-LED one ~1 KB.
+C3_FX_ARENA_BYTES = 8 * 1024
+C3_TOPO_ARENA_BYTES = 4 * 1024
 
 # The largest effect (.fxb) a player holds per deck: ffi.rs FX_MAX_BYTES (each of the
 # two decks keeps a static buffer of it) and main.cpp's netstack upload stage
@@ -72,10 +81,17 @@ def led_cap_defines():
         "//conditions:default": _defines(MAX_LEDS, MAX_LEDS_PER_CHANNEL),
     })
 
+def _c3_env():
+    env = _env(C3_MAX_LEDS, C3_MAX_LEDS_PER_CHANNEL)
+    env["LM_FX_ARENA_BYTES"] = "%d" % C3_FX_ARENA_BYTES
+    env["LM_TOPO_ARENA_BYTES"] = "%d" % C3_TOPO_ARENA_BYTES
+    env["LM_PLAYER_NAME"] = "esp32c3-player"
+    return env
+
 def led_cap_rustc_env():
     """`rustc_env` for ffi.rs (per target chip; the host build takes the C6's)."""
     return select({
-        "@embedded//platforms:is_esp32c3": _env(C3_MAX_LEDS, C3_MAX_LEDS_PER_CHANNEL),
+        "@embedded//platforms:is_esp32c3": _c3_env(),
         "@embedded//platforms:is_esp32p4": _env(MAX_LEDS, MAX_LEDS_PER_CHANNEL, P4_FX_MAX_BYTES),
         "//conditions:default": _env(MAX_LEDS, MAX_LEDS_PER_CHANNEL),
     })

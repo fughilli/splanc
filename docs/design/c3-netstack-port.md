@@ -210,6 +210,164 @@ the P2P/mesh rate table (`p2p::tx_words`) is still C6-only. The join's
   The FX VM trapped on `amoor.w`. Fixed by `//firmware/c3/rust` (riscv32imc,
   board-constrained) and `player_app/atomic_rmw.rs`.
 
+## BLE
+
+Status: BLE and the Wi-Fi radio run together on the badge, and that is the default C3
+image. It fits because the badge build is sized for its 100 LEDs and moves some IRAM
+code to flash (see RAM, below). `--//firmware/player_app:c3_ble=false` builds a badge
+without BLE (`LM_NO_BLE`; onboarding is the wired console's `PROV`). `radio_bringup`
+still holds the radio off below 40 KB of free heap, with `[wifi] radio held off`, in
+case an image doesn't fit; the default image has about 69 KB free at that point.
+
+### Transport
+
+The C6 drives its ROM controller through `r_ble_hci_trans_*`. The C3's btdm
+controller (`libbtdm_app.a`, driven by `libbt.a`'s `bt.c`) has no such API. Its host
+interface is VHCI, which passes whole H4 packets in both directions:
+
+- Controller to host: the `notify_host_recv` callback, on the controller task. Events
+  go through the same handler as on the C6. ACL packets go into the HCI ring the app
+  loop drains.
+- Host to controller: `esp_vhci_host_send_packet`, after
+  `esp_vhci_host_check_send_available`. If the controller's queue is full, the loop
+  waits up to 20 ticks.
+
+The old C3 path declared `ble_hci_trans_*` and `os_mbuf_*` from `libbt.a`. Those
+symbols belong to NimBLE's `esp_nimble_hci` glue, which needs NimBLE's npl and mbuf
+pools (`nimble_port_init`). It linked, but it couldn't have worked.
+
+### The init fault
+
+The fault was not caused by mismatched headers. At boot, `initArduino` releases the
+BLE controller's memory to the heap unless `bleInUse()` returns true. That function is
+weak and returns true only when the Arduino BLE library is linked. On the C3 the
+released memory includes the ROM controller's .data and .bss at 0x3FCDF09C (about
+1.6 KB in all). `esp_bt_controller_init` then found heap contents where its ROM state
+should be, and failed. Its error path deleted a garbage semaphore. Reproduced on the
+badge: load access fault in `vQueueDelete` ← `semphr_delete_wrapper` ←
+`btdm_controller_deinit_internal` ← `esp_bt_controller_init`.
+
+The fix: `improv_ble_netstack.cpp` defines `bleInUse()` to return true on C3 BLE
+builds. The C6 controller allocates its state at init, so the C6 keeps the default.
+
+### Controller config
+
+The controller allocates its exchange memory and environment from the heap at init. The
+defaults (6 activities, two 100-entry scan-duplicate caches) asked for more than 35 KB:
+the badge ran out partway through init, and the controller asserted in `emi.c`. The
+C3 config is now: 2 activities (an advertising set and one link), no scanning, no
+encryption, no BLE 5 features, no DTM or QA, no channel assessment, no LE ping. The
+heapless host uses none of these. Without BLE 5, LE Set PHY fails and the link stays on
+1M. Measured, init plus enable, from the heap:
+
+| Config | Heap |
+|---|---|
+| defaults | > 35 KB (fails) |
+| 2 activities, 10-entry duplicate caches | 29.6 KB |
+| + no mesh duplicate filter, DTM, QA, channel assessment, ping | 29.2 KB |
+| + no scan, no encryption | 29.0 KB |
+| + no BLE 5 features (shipped) | 27.5-27.7 KB |
+
+### RAM
+
+The controller, measured on the badge with the shipped config:
+
+- static: 24.6 KB (IRAM +20.0 KB of ROM patches such as `r_lld_*_hack`; .data/.bss
+  +4.7 KB), plus ~1.6 KB of ROM controller state kept instead of released;
+- heap: 27.7 KB at init and enable;
+- a connected central: about 7 KB more (the host's player buffers and the
+  controller's ACL buffers).
+
+That is about 54 KB, where the badge sized for a C6 lamp had 30 KB free. The badge
+build gets it back in three ways.
+
+**1. Sizing for 100 LEDs** (static .bss, measured against the BLE-only image):
+
+| Buffer | Where | Before | Badge | Saved |
+|---|---|---|---|---|
+| Heapless MAC RX ring | wifi_sta_ffi.rs `small_rings` | 16 slots, 27.5 KB | 6 slots, 10.3 KB | 17.2 KB |
+| FX VM buffer arena | led_caps.bzl `C3_FX_ARENA_BYTES` | 24 KB | 8 KB | 16.0 KB |
+| Topology arena | led_caps.bzl `C3_TOPO_ARENA_BYTES` | 12 KB | 4 KB | 8.0 KB |
+| Log ring | serial_log.h | 8 KB | 4 KB | 4.0 KB |
+| Heapless MAC TX ring | `small_rings` | 4 slots | 2 slots | 3.4 KB |
+| RX side queue | `small_rings` | 6 KB | 3 KB | 3.0 KB |
+| BLE HCI ring | ble_ffi.rs `small_ring`, improv_ble_netstack.cpp `kRingBytes` | 2304 B | 1280 B | 1.0 KB |
+| LED capacity | led_caps.bzl `C3_MAX_LEDS` | 2 x 128 | 128 | heap: the 128-LED TX buffer |
+
+Total: 53.4 KB of .bss. The player's per-connection RX window shrinks with the HCI
+ring (two full-MTU writes in flight instead of five). What this gives up:
+
+- The RX ring sheds junk every 4 ms, so 6 slots ride out about 24 ms of loopTask
+  stall instead of 64 ms.
+- A burst of more than two queued TX frames waits for a slot.
+- An effect that wants more than 8 KB of VM buffers is clamped by the VM.
+- A map larger than about 4 KB of geometry gets `map_too_large`. A 100-LED scan is
+  about 1 KB.
+
+The FX decks (`DECK_A` and `FX_AUX`, 11.6 KB each) are unchanged: their size comes from
+the VM's fixed program limits, not from the LED count.
+
+**2. IRAM to flash** (`ld/esp32c3_iram_to_flash.txt`, through the same `iram_to_flash.py`
+as the C6, wired in by `patches/embedded-esp32c3-sections-override.patch`). It moves
+`libesp_ringbuf`, the I2C master driver and the GP-SPI flash HAL: .iram0.text
+87,504 -> 80,286 B, or 7.2 KB of heap, since C3 IRAM and DRAM are one SRAM. None of
+this code runs with the flash cache off:
+
+- The only ring buffer users are the USB-serial console (its ISR is not
+  `ESP_INTR_FLAG_IRAM`), the UART driver (`CONFIG_UART_ISR_IN_IRAM` is off), the
+  continuous ADC and the I2C slave (both unused). The BT and Wi-Fi blobs reference
+  none of them.
+
+Left in IRAM on purpose:
+
+- RMT drives the LEDs from a 48-symbol ring that its ISR refills.
+- Wi-Fi power-save: coexistence sleeps and wakes the modem.
+- FreeRTOS, heap, esp_timer and spi_flash: reachable from IRAM-safe ISRs or from the
+  flash-write path.
+
+Render pacing is unchanged: the 10x10 runs at its 80 fps cap (12.0 ms frames, about
+9 ms idle per frame) both before and after the move.
+
+**3. The controller config** (above): 27.7 KB at init, where the defaults asked for
+more than 35 KB.
+
+Measured on the badge (default image, BLE and Wi-Fi up, provisioned to an absent
+network, so it background-scans):
+
+| | Before (BLE off) | BLE-only (`c3_ble`, unsized) | Badge |
+|---|---|---|---|
+| Heap before BLE init (boot step 14) | 64.1 KB | 38.2 KB | 98.5 KB |
+| Heap after BLE init, before the radio (step 16) | 64.1 KB | ~10.5 KB (38.2 - 27.7) | 69.3 KB |
+| Radio bring-up (steps 16-17) | 32.4 KB | held off | 32.3 KB |
+| Steady free / largest / min, no central | 30.0 / 16.4 / 21.1 KB | 8.8 / 4.3 / 8.3 KB | 35.8-37.6 / 21.5-24.6 / 26.3-28.9 KB |
+| A central connected | — | 0.8 KB free | 29.0-30.9 KB free, min 26.3 KB |
+
+The default C3 image (BLE off) had 30.0 KB free. The badge now has 36-37 KB free with
+both radios up, and keeps 29-31 KB with a central connected.
+
+Soak:
+
+- 30 connect/disconnect rounds from this Mac. Each round: connect, Improv
+  state/caps/identify, player hello (663 B welcome, `esp32c3-player`, 96 ms) and
+  get_status. All 30 passed, with scans running throughout.
+- One 90 s connection with a hello every 5 s, two background scans inside it: 18/18,
+  42-124 ms.
+- No reboot. The minimum free heap did not move after boot.
+
+Moving the controller's ROM patches to flash (IDF's `BT_CTRL_RUN_IN_FLASH_ONLY`, about
+20 KB more) is not needed now. It would take a `libbt.a` rebuilt from IDF source with
+that option, because the prebuilt `bt.c` registers the controller ISR as IRAM-safe.
+The controller would then also stall during flash writes (littlefs, OTA), which risks
+link supervision timeouts.
+
+### Coexistence
+
+On the C6, while a central is connected, `coex_timer_cb` (netstack_transport.cpp)
+duty-cycles the MAC force-awake with `pm_go_to_sleep`/`pm_go_to_wake`. The C3 has both
+functions in `libpp`, and the transport runs the same tick on the C3. Tested on the
+badge: player requests over a held connection kept answering through background scans
+(see RAM, soak).
+
 ## Next
 
 1. TX power: `soc::c3::TXQ_PWR_BASE` is still 0, so `ns_mac_set_tx_atten` does not

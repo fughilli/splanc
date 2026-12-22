@@ -20,8 +20,14 @@ use ledmapper_netstack::wpa::PmkDeriv;
 // never installs these rings (player_app/vendor_l2.h), so they shrink to a token size
 // instead of costing ~38 KB of the C3's scarce DRAM. They still link: the transport's C6
 // paths reference them.
-#[cfg(not(feature = "vendor_l2"))]
+// `small_rings` (the ESP32-C3 badge on the heapless MAC): its RAM also holds the BLE
+// controller, and a 10x10 badge needs no lamp-sized throughput: 6 RX slots (the ring
+// sheds junk every 4 ms; docs/design/c3-netstack-port.md, RAM), half the side queue,
+// two TX slots.
+#[cfg(not(any(feature = "vendor_l2", feature = "small_rings")))]
 const RX_SLOTS: usize = 16;
+#[cfg(all(feature = "small_rings", not(feature = "vendor_l2")))]
+const RX_SLOTS: usize = 6;
 #[cfg(feature = "vendor_l2")]
 const RX_SLOTS: usize = 2;
 static mut RX: RxRing<RX_SLOTS> = RxRing::new();
@@ -35,8 +41,10 @@ static mut RX_SHED: u32 = 0;
 /// Kept frames moved off the ring's head while loopTask was stalled (`ns_mac_rx_shed`), so
 /// the ring keeps draining behind them in arrival order; always served before the ring.
 /// Whole reaped buffers (RX vector included): ~3 full-size frames or dozens of small ones.
-#[cfg(not(feature = "vendor_l2"))]
+#[cfg(not(any(feature = "vendor_l2", feature = "small_rings")))]
 static mut RX_SIDE: SideQueue<6144> = SideQueue::new();
+#[cfg(all(feature = "small_rings", not(feature = "vendor_l2")))]
+static mut RX_SIDE: SideQueue<3072> = SideQueue::new();
 #[cfg(feature = "vendor_l2")]
 static mut RX_SIDE: SideQueue<64> = SideQueue::new();
 /// Frames moved into `RX_SIDE` / kept frames that found it full (read + reset with the
@@ -69,8 +77,10 @@ impl Drop for RxGuard {
         RX_BUSY.store(false, core::sync::atomic::Ordering::SeqCst);
     }
 }
-#[cfg(not(feature = "vendor_l2"))]
+#[cfg(not(any(feature = "vendor_l2", feature = "small_rings")))]
 const TX_SLOTS: usize = 4;
+#[cfg(all(feature = "small_rings", not(feature = "vendor_l2")))]
+const TX_SLOTS: usize = 2;
 #[cfg(feature = "vendor_l2")]
 const TX_SLOTS: usize = 1;
 static mut TX: TxRing<TX_SLOTS> = TxRing::new();

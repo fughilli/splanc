@@ -2711,11 +2711,34 @@ void netstack_setup() {
   radio_bringup(true);
 }
 
+#if defined(LM_CHIP_ESP32C3)
+// The C3 with BLE (the default; --//firmware/player_app:c3_ble): the btdm controller is up
+// (defined in improv_ble_netstack.cpp; absent, so null, in the other images).
+extern "C" bool lm_ble_controller_up(void) __attribute__((weak));
+// Heap the C3 radio bring-up takes: the vendor esp_wifi init/start, its scan and the RX
+// check, ~32 KB measured on the badge, plus margin. The badge sized for 100 LEDs has
+// ~69 KB here with the controller up; a build that doesn't (a bigger image, the vendor-L2
+// variant) keeps BLE and leaves the radio off rather than fail an allocation mid-init
+// and reboot (docs/design/c3-netstack-port.md, RAM).
+constexpr uint32_t kC3RadioHeap = 40 * 1024;
+#endif
+
 // Start the Wi-Fi radio and hijack the MAC (boot, or later when leaving offline mode).
 // `at_boot`: also run the RX sanity check (a 1.2 s diagnostic that would only stall the
 // loop task when the radio comes up at runtime).
 static void radio_bringup(bool at_boot) {
   if (g_radio_up) return;
+#if defined(LM_CHIP_ESP32C3)
+  if (lm_ble_controller_up != nullptr && lm_ble_controller_up() &&
+      esp_get_free_heap_size() < kC3RadioHeap) {
+    Console().printf("[wifi] radio held off: the BLE controller holds the RAM (heap %u < %u); "
+                     "BLE only\n",
+                     (unsigned)esp_get_free_heap_size(), (unsigned)kC3RadioHeap);
+    // New credentials over Improv: tell the central the join can't happen.
+    if (!at_boot) improv_ble_set_error(IMPROV_ERROR_UNABLE_TO_CONNECT);
+    return;
+  }
+#endif
 #if defined(LM_VENDOR_L2)
   {
     // The C3: the vendor driver keeps the link (vendor_l2.h). The station MAC is the

@@ -21,6 +21,7 @@
 #include <cstring>
 
 #include "esp_bt.h"
+#include "esp_heap_caps.h"
 #include "esp_mac.h"
 #include "esp_timer.h"
 #include "firmware/player_app/serial_log.h"
@@ -61,54 +62,21 @@ void ns_ble_scan(uint32_t permille);
 uint32_t ns_ble_scanning();
 uint32_t ns_ble_beacon_of_report(const uint8_t *params, uint32_t len, uint8_t *out);
 
-// Vendor controller low-level HCI transport (the NimBLE ble_hci_trans API). The
-// controller owns only the radio link. The exact symbol names differ per SoC:
-//   ESP32-C6: the controller lives in ROM and exports the transport UNDER r_-prefixed
-//             names (r_ble_hci_trans_* / r_os_mbuf_*) from libble_app.a.
-//   ESP32-C3: the controller ships in libbt.a and exports the SAME NimBLE transport
-//             ABI UN-prefixed (ble_hci_trans_* / os_mbuf_*), and replaces the flat
-//             per-type buf_alloc/free with the newer ble_transport_alloc_cmd/free pool.
-// The state machine below is written against the r_-prefixed C6 names; for the C3 we
-// declare the un-prefixed controller symbols and present them under the r_ names via
-// thin inline shims, so the call sites are chip-agnostic. LM_CHIP_ESP32C3 is defined
-// by the BUILD for the esp32c3 firmware target.
+// Vendor controller low-level HCI transport. The controller owns only the radio link;
+// how the host reaches it differs per SoC:
+//   ESP32-C6: the controller lives in ROM + libble_app.a and exports the NimBLE
+//             ble_hci_trans API under r_-prefixed names (r_ble_hci_trans_* /
+//             r_os_mbuf_*): events arrive as controller-owned flat buffers, ACL as mbufs.
+//   ESP32-C3: the btdm controller (libbtdm_app.a, driven by libbt.a's bt.c) has no
+//             ble_hci_trans API of its own. Its host interface is VHCI: whole H4 packets
+//             both ways (esp_vhci_host_send_packet / the notify_host_recv callback). The
+//             un-prefixed ble_hci_trans_* in libbt.a belong to NimBLE's esp_nimble_hci
+//             glue, which needs NimBLE's npl/mbuf pools (nimble_port_init) — not used.
+// LM_CHIP_ESP32C3 is defined by the BUILD for the esp32c3 firmware targets.
 typedef int ble_hci_trans_rx_cmd_fn(uint8_t *cmd, void *arg);
 typedef int ble_hci_trans_rx_acl_fn(void *om, void *arg);
 #if defined(LM_CHIP_ESP32C3)
-// C3 controller (libbt.a): stock NimBLE transport ABI, un-prefixed.
-void ble_hci_trans_cfg_hs(ble_hci_trans_rx_cmd_fn *cmd_cb, void *cmd_arg,
-                          ble_hci_trans_rx_acl_fn *acl_cb, void *acl_arg);
-int ble_hci_trans_hs_cmd_tx(uint8_t *cmd);
-int ble_hci_trans_hs_acl_tx(void *om);
-void *ble_transport_alloc_cmd(void);  // returns a command flat-buffer from the pool
-void ble_transport_free(void *buf);   // MP_RUNTIME_ALLOC=0 -> single-arg free
-void *os_msys_get_pkthdr(uint16_t dlen, uint16_t user_hdr_len);
-int os_mbuf_append(void *om, const void *data, uint16_t len);
-int os_mbuf_copydata(const void *om, int off, int len, void *dst);
-void os_mbuf_free_chain(void *om);
 }  // extern "C"
-
-// r_-prefixed facade over the C3 transport so the code below stays chip-agnostic.
-static inline void r_ble_hci_trans_cfg_hs(ble_hci_trans_rx_cmd_fn *cmd_cb, void *cmd_arg,
-                                          ble_hci_trans_rx_acl_fn *acl_cb, void *acl_arg) {
-  ble_hci_trans_cfg_hs(cmd_cb, cmd_arg, acl_cb, acl_arg);
-}
-static inline int r_ble_hci_trans_hs_cmd_tx(uint8_t *cmd) { return ble_hci_trans_hs_cmd_tx(cmd); }
-static inline int r_ble_hci_trans_hs_acl_tx(void *om) { return ble_hci_trans_hs_acl_tx(om); }
-static inline uint8_t *r_ble_hci_trans_buf_alloc(int /*type*/) {
-  return static_cast<uint8_t *>(ble_transport_alloc_cmd());
-}
-static inline void r_ble_hci_trans_buf_free(uint8_t *buf) { ble_transport_free(buf); }
-static inline void *r_os_msys_get_pkthdr(uint16_t dlen, uint16_t user_hdr_len) {
-  return os_msys_get_pkthdr(dlen, user_hdr_len);
-}
-static inline int r_os_mbuf_append(void *om, const void *data, uint16_t len) {
-  return os_mbuf_append(om, data, len);
-}
-static inline int r_os_mbuf_copydata(const void *om, int off, int len, void *dst) {
-  return os_mbuf_copydata(om, off, len, dst);
-}
-static inline void r_os_mbuf_free_chain(void *om) { os_mbuf_free_chain(om); }
 #else
 // C6 ROM controller (libble_app.a): r_-prefixed native HCI transport.
 void r_ble_hci_trans_cfg_hs(ble_hci_trans_rx_cmd_fn *cmd_cb, void *cmd_arg,
@@ -137,7 +105,11 @@ namespace {
 // eight 268-byte slots (about the same RAM) whenever the loop was mid-frame. A len of
 // kRingWrap (or fewer than 2 bytes left) sends the reader back to offset 0. Keep
 // kRingBytes in step with ble_ffi.rs RING_BYTES (the upload credit window).
+#if defined(LM_CHIP_ESP32C3)
+constexpr uint32_t kRingBytes = 1280;  // ble_ffi.rs `small_ring`
+#else
 constexpr uint32_t kRingBytes = 2304;
+#endif
 constexpr uint16_t kRingWrap = 0xFFFF;
 alignas(4) uint8_t s_rbuf[kRingBytes];
 volatile uint32_t s_head = 0, s_tail = 0;  // byte offsets
@@ -240,7 +212,8 @@ BeaconRec s_beacons[4];
 volatile uint8_t s_bhead = 0, s_btail = 0;
 volatile uint32_t g_reports = 0, g_beacons = 0, g_beacons_dropped = 0;
 
-int on_evt(uint8_t *evt, void *) {
+// One controller -> host event, [code][len][params...] (the caller owns the buffer).
+void handle_evt(const uint8_t *evt) {
   if (evt[0] == 0x3e && evt[1] >= 1 && evt[2] == 0x02) {  // LE Advertising Report
     g_reports++;
     BeaconRec r;
@@ -254,8 +227,7 @@ int on_evt(uint8_t *evt, void *) {
         g_beacons_dropped++;
       }
     }
-    r_ble_hci_trans_buf_free(evt);
-    return 0;
+    return;
   }
 #if !defined(LM_CHIP_ESP32C3)
   // LE Connection Complete (0x01) / Enhanced Connection Complete (0x0A / v2 0x29),
@@ -283,8 +255,6 @@ int on_evt(uint8_t *evt, void *) {
   } else {
     g_ring_drops++;
   }
-  r_ble_hci_trans_buf_free(evt);
-  return 0;
 }
 
 // millis() of the last inbound ACL from the central. Each inbound ACL rides a connection
@@ -295,11 +265,51 @@ volatile uint32_t g_ble_last_acl_ms = 0;
 // (a 48.75 ms interval rounded to 48 ms walks 0.75 ms per event off the real anchors).
 volatile int64_t g_ble_last_acl_us = 0;
 
+void acl_anchor() {
+  g_ble_last_acl_ms = millis();  // connection-event phase anchor for the coex arbiter
+  g_ble_last_acl_us = esp_timer_get_time();
+}
+
+#if defined(LM_CHIP_ESP32C3)
+// The C3's VHCI receive callback (controller task): one whole H4 packet, owned by the
+// controller (copied out before returning).
+int vhci_recv(uint8_t *pkt, uint16_t len) {
+  if (len < 3) return 0;
+  if (pkt[0] == 0x04) {  // H4 EVT
+    if ((uint32_t)pkt[2] + 3 <= len) handle_evt(pkt + 1);
+  } else if (pkt[0] == 0x02 && len >= 5) {  // H4 ACL
+    acl_anchor();
+    const uint16_t total = 4 + (uint16_t)(pkt[3] | (pkt[4] << 8));
+    uint32_t at;
+    uint8_t *d = (total + 1u <= len && total <= 268) ? ring_reserve((uint32_t)total + 1, &at)
+                                                      : nullptr;
+    if (d != nullptr) {
+      memcpy(d, pkt, (uint32_t)total + 1);
+      ring_commit(at, (uint32_t)total + 1);
+    } else {
+      g_ring_drops++;
+    }
+  }
+  return 0;
+}
+
+// The controller has room for another host -> controller packet (VHCI flow control).
+volatile uint32_t g_vhci_avail = 0;
+void vhci_send_available() { g_vhci_avail++; }
+
+const esp_vhci_host_callback_t kVhciCb = {vhci_send_available, vhci_recv};
+volatile uint32_t g_vhci_busy_drops = 0;  // host -> controller packets the controller refused
+#else
+int on_evt(uint8_t *evt, void *) {
+  handle_evt(evt);
+  r_ble_hci_trans_buf_free(evt);
+  return 0;
+}
+
 // Controller -> host ACL (connection data, e.g. an ATT request): copy the packet out
 // of the mbuf chain, prepend the H4 ACL type, queue it, free the mbuf.
 int on_acl(void *om, void *) {
-  g_ble_last_acl_ms = millis();  // connection-event phase anchor for the coex arbiter
-  g_ble_last_acl_us = esp_timer_get_time();
+  acl_anchor();
   uint8_t hdr[4];
   if (r_os_mbuf_copydata(om, 0, 4, hdr) != 0) {
     r_os_mbuf_free_chain(om);
@@ -317,12 +327,11 @@ int on_acl(void *om, void *) {
   r_os_mbuf_free_chain(om);
   return 0;
 }
+#endif  // LM_CHIP_ESP32C3
 
-// LM_NO_BLE (the ESP32-C3 badge for now): the controller is never brought up — its init
-// faults on the C3 build (esp_bt_controller_init -> btdm_osi_funcs_register; the vendor
-// BLE library is the C6-headers build), and its heap is better spent on the vendor Wi-Fi
-// driver there. Onboarding is the wired console's PROV line. Every entry point below is
-// then a no-op, so the transport's improv_ble.h seam needs no other change.
+// LM_NO_BLE: a build that never brings the controller up. Onboarding is then the wired
+// console's PROV line. Every entry point below is a no-op, so the transport's
+// improv_ble.h seam needs no other change.
 #if defined(LM_NO_BLE)
 constexpr bool kBleOff = true;
 #else
@@ -332,6 +341,21 @@ constexpr bool kBleOff = false;
 // Send a netstack HCI packet ([H4 type][payload]) to the controller.
 void hci_send(const uint8_t *pkt, uint32_t n) {
   if (kBleOff || n < 2) return;
+#if defined(LM_CHIP_ESP32C3)
+  // VHCI takes the H4 packet as is. The controller has a small host -> controller queue;
+  // when it is full, wait briefly for it to drain (the callers are the app loop, never the
+  // controller task) rather than drop a command or a GATT response.
+  if (pkt[0] != 0x01 && pkt[0] != 0x02) return;
+  for (int i = 0; !esp_vhci_host_check_send_available(); i++) {
+    if (i >= 20) {
+      g_vhci_busy_drops++;
+      return;
+    }
+    vTaskDelay(1);
+  }
+  esp_vhci_host_send_packet(const_cast<uint8_t *>(pkt), (uint16_t)n);
+  if (pkt[0] == 0x02) g_acl_sent++;
+#else
   if (pkt[0] == 0x01) {  // command
     uint8_t *buf = r_ble_hci_trans_buf_alloc(BLE_HCI_TRANS_BUF_CMD);
     if (!buf) return;
@@ -348,9 +372,26 @@ void hci_send(const uint8_t *pkt, uint32_t n) {
     }
     if (r_ble_hci_trans_hs_acl_tx(om) == 0) g_acl_sent++;
   }
+#endif  // LM_CHIP_ESP32C3
 }
 
 }  // namespace
+
+#if defined(LM_CHIP_ESP32C3) && !defined(LM_NO_BLE)
+// Keep the C3 controller's RAM. initArduino releases the BLE controller's memory to the
+// heap at boot unless a BT library claims it (bleInUse(), weak in esp32-hal-bt.c, true
+// only when the Arduino BLE library is linked). On the C3 that memory includes the ROM
+// controller's own .data/.bss (0x3FCDF09C.., ~1.6 KB with the rest of the release), so
+// esp_bt_controller_init then found heap data where its ROM state should be, failed, and
+// its error path deleted a garbage semaphore: a load access fault in vQueueDelete <-
+// semphr_delete_wrapper <- btdm_controller_deinit_internal <- esp_bt_controller_init
+// (reproduced on the badge). The C6 controller's state is allocated at init, so the C6
+// keeps the default.
+extern "C" bool bleInUse(void) { return true; }
+#endif
+
+// Whether the controller is up (netstack_transport.cpp's C3 radio guard).
+extern "C" bool lm_ble_controller_up(void) { return g_up; }
 
 void improv_ble_begin(const char *device_name, uint8_t /*initial_state*/) {
   if (kBleOff) {
@@ -361,9 +402,37 @@ void improv_ble_begin(const char *device_name, uint8_t /*initial_state*/) {
   // callbacks to its host-side transport, exactly as NimBLE would, then drive it.
   esp_bt_controller_mem_release(ESP_BT_MODE_CLASSIC_BT);
   esp_bt_controller_config_t cfg = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
+#if defined(LM_CHIP_ESP32C3)
+  // The btdm controller takes its exchange memory and environment from the heap at init,
+  // sized by these knobs. The defaults (6 activities, two 100-entry scan duplicate caches)
+  // want more than 35 KB and fail at boot on the badge. One peripheral link plus its
+  // advertising set is all the heapless host uses: no scanning (the mesh is C6-only), no
+  // pairing (the host has no SMP), no extended advertising, no test modes. Measured on the
+  // badge (init+enable, from the heap): defaults >35 KB (fails), 2 activities 29.6 KB, plus
+  // these 27.5 KB. LE Set PHY then fails and the link stays on the 1M PHY.
+  cfg.ble_max_act = 2;
+  cfg.scan_duplicate_mode = 0;
+  cfg.normal_adv_size = 10;
+  cfg.mesh_adv_size = 0;
+  cfg.dtm_en = false;
+  cfg.qa_test = false;
+  cfg.ble_chan_ass_en = 0;
+  cfg.ble_ping_en = 0;
+  cfg.scan_en = false;
+  cfg.enc_en = false;
+  cfg.ble_50_feat_supp = false;
+  const uint32_t heap0 = esp_get_free_heap_size();
+#endif
   esp_err_t e = esp_bt_controller_init(&cfg);
   e |= esp_bt_controller_enable(ESP_BT_MODE_BLE);
+#if defined(LM_CHIP_ESP32C3)
+  e |= esp_vhci_host_register_callback(&kVhciCb);
+  Log().printf("[ble] btdm controller up: err=%d heap %u -> %u (largest %u)\n", (int)e,
+               (unsigned)heap0, (unsigned)esp_get_free_heap_size(),
+               (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+#else
   r_ble_hci_trans_cfg_hs(on_evt, nullptr, on_acl, nullptr);
+#endif
 
   ns_ble_setup();
   // Advertise the player's device name (so the provisioner's name scan + humans see

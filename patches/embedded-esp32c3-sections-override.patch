@@ -1,0 +1,62 @@
+Let a consumer replace the esp32c3 link's sections.ld, as for the esp32c6 and
+esp32p4: sections_ld_esp32c3 / sections_override_esp32c3 (re-exported from
+@firmware//ld as esp32c3_sections_ld / esp32c3_sections_override).
+
+diff --git a/ld/BUILD.bazel b/ld/BUILD.bazel
+--- a/ld/BUILD.bazel
++++ b/ld/BUILD.bazel
+@@ -19,6 +19,17 @@
+     actual = "@arduino_esp32//:sections_override",
+ )
+ 
++# The same two for the esp32c3 SDK link.
++alias(
++    name = "esp32c3_sections_ld",
++    actual = "@arduino_esp32//:sections_ld_esp32c3",
++)
++
++alias(
++    name = "esp32c3_sections_override",
++    actual = "@arduino_esp32//:sections_override_esp32c3",
++)
++
+ # The same two for the esp32p4 SDK link.
+ alias(
+     name = "esp32p4_sections_ld",
+diff --git a/nix/arduino_esp32.BUILD b/nix/arduino_esp32.BUILD
+--- a/nix/arduino_esp32.BUILD
++++ b/nix/arduino_esp32.BUILD
+@@ -1194,6 +1194,20 @@
+     ],
+ ))
+ filegroup(name = "sdk_ld_esp32c3", srcs = glob(["sdk/esp32c3/ld/*.ld"]))
++
++# The SDK's sections.ld and a consumer's replacement, as for the esp32c6 above
++# (re-exported by @firmware//ld).
++filegroup(name = "sections_ld_esp32c3", srcs = ["sdk/esp32c3/ld/sections.ld"])
++label_flag(
++    name = "sections_override_esp32c3",
++    build_setting_default = ":no_sections_override",
++)
++genrule(
++    name = "ld_override_dirs_esp32c3",
++    srcs = [":sections_override_esp32c3"],
++    outs = ["ld_override_dirs_esp32c3.rsp"],
++    cmd = ": > $@; for f in $(SRCS); do echo \"-L$$(dirname $$f)\" >> $@; done",
++)
+ filegroup(name = "ld_flags_esp32c3", srcs = ["sdk/esp32c3/flags/ld_flags"])
+ filegroup(name = "ld_scripts_esp32c3", srcs = ["sdk/esp32c3/flags/ld_scripts"])
+ 
+@@ -1665,10 +1679,12 @@
+ cc_library(
+     name = "core_esp32c3",
+     additional_linker_inputs = [
++        ":ld_override_dirs_esp32c3", ":sections_override_esp32c3",
+         ":sdk_link_dirs_esp32c3", ":sdk_libs_esp32c3", ":sdk_ld_esp32c3",
+         ":ld_flags_esp32c3", ":ld_scripts_esp32c3", ":ld_libs_esp32c3",
+     ],
+     linkopts = [
++        "@$(location :ld_override_dirs_esp32c3)",
+         "@$(location :sdk_link_dirs_esp32c3)",
+         "@$(location :ld_flags_esp32c3)",
+         "@$(location :ld_scripts_esp32c3)",

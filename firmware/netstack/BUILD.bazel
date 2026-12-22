@@ -305,9 +305,11 @@ flash_bundle(
 rust_static_library(
     name = "wifi_sta_ffi",
     srcs = ["examples/wifi_sta_ffi.rs"],
-    # The C3 player keeps the vendor link layer (player_app/vendor_l2.h): token-sized MAC rings.
+    # The C3 player keeps the vendor link layer (player_app/vendor_l2.h): token-sized MAC
+    # rings. On the heapless MAC the C3 badge takes badge-sized rings (small_rings).
     crate_features = select({
         "//firmware/player_app:c3_link_vendor": ["vendor_l2"],
+        "//firmware/player_app:c3_link_heapless": ["small_rings"],
         "//conditions:default": [],
     }),
     crate_name = "wifi_sta_ffi",

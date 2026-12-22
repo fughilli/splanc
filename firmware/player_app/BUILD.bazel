@@ -81,6 +81,24 @@ config_setting(
     flag_values = {":c3_vendor_l2": "False"},
 )
 
+# BLE on the ESP32-C3 (the LED badge): the btdm controller over VHCI (Improv, the player
+# GATT service) next to the Wi-Fi radio. It fits because the badge build is sized for its
+# 100 LEDs (led_caps.bzl C3_*, the netstack's small_rings, ble_ffi's small_ring) and moves
+# code it never runs with the cache off out of IRAM (ld/esp32c3_iram_to_flash.txt):
+# docs/design/c3-netstack-port.md, RAM. =false builds a badge without BLE, provisioned
+# over the wired console (~25 KB static and ~28 KB heap back).
+# --//firmware/player_app:c3_ble=false
+bool_flag(
+    name = "c3_ble",
+    build_setting_default = True,
+)
+
+config_setting(
+    name = "c3_ble_on",
+    constraint_values = ["@embedded//platforms:esp32c3_board"],
+    flag_values = {":c3_ble": "True"},
+)
+
 WS2812_SRCS = ["ws2812.h"] + select({
     "@embedded//platforms:is_esp32c3": ["ws2812_rmt.cpp"],
     ":ws2812_rmt_forced": ["ws2812_rmt.cpp"],
@@ -1533,9 +1551,9 @@ cc_library(
     # Two no_std Rust staticlibs (the netstack's wifi_sta_ffi + our player_ffi) each
     # define the panic handler (rust_begin_unwind)/eh_personality; take the first.
     # The c3 link is now STRICT (no --unresolved-symbols=ignore-all): the two
-    # formerly-unported C6 translation units are handled per-chip — the BLE HCI
-    # shim maps r_ble_hci_trans_*/r_os_mbuf_* to the C3 controller's un-prefixed
-    # libbt.a symbols (improv_ble_netstack.cpp, gated on LM_CHIP_ESP32C3), and the
+    # formerly-unported C6 translation units are handled per-chip — BLE talks to the
+    # C3's btdm controller over VHCI (improv_ble_netstack.cpp, gated on
+    # LM_CHIP_ESP32C3) instead of the C6's r_ble_hci_trans_*, and the
     # mbedtls HW-ECC port (esp_ecc.c) is dropped for the C3 (no HW ECC peripheral)
     # in favour of the software ECP (@mbedtls_src//:mbedtls_src_esp32c3).
     linkopts = ["-Wl,--allow-multiple-definition"] + select({
@@ -1553,8 +1571,8 @@ cc_library(
         # Sensor core (sensor_bus.cpp): I2C IMU probe at boot + sensor task.
         "LM_SENSORS",
     ] + extra + led_cap_defines() + select({
-        # Selects the C3 controller HCI ABI (un-prefixed libbt.a symbols) in
-        # improv_ble_netstack.cpp; the C6 keeps the ROM r_-prefixed transport.
+        # LM_CHIP_ESP32C3 selects the C3's register map and its BLE controller transport
+        # (VHCI) in improv_ble_netstack.cpp; the C6 keeps the ROM r_-prefixed transport.
         # LM_VENDOR_L2: the C3 has no port of the heapless MAC (the C6 Wi-Fi MAC register
         # map), so the vendor driver keeps the link (association, WPA2, CCMP) and the
         # netstack runs from ARP/IP up over its 802.3 seam (vendor_l2.h).
@@ -1930,8 +1948,10 @@ cc_library(
     copts = ["-fno-rtti"],
     includes = ["."],
     local_defines = select({
-        # The C3 (the LED badge): no BLE yet (improv_ble_netstack.cpp LM_NO_BLE); it is
-        # provisioned over the wired console.
+        # The C3 (the LED badge) drives the btdm controller over VHCI instead of the C6's
+        # ble_hci_trans (improv_ble_netstack.cpp). --//firmware/player_app:c3_ble=false
+        # leaves BLE out (LM_NO_BLE: provisioned over the wired console; see :c3_ble).
+        ":c3_ble_on": ["LM_CHIP_ESP32C3"],
         "@embedded//platforms:is_esp32c3": [
             "LM_CHIP_ESP32C3",
             "LM_NO_BLE",

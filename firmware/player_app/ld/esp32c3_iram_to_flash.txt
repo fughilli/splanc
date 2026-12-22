@@ -1,0 +1,30 @@
+# The ESP32-C3 badge's moves (iram_to_flash.py; the C6 list is esp32c6_iram_to_flash.txt).
+# On the C3, IRAM and DRAM are one SRAM: every byte moved out of .iram0.text is a
+# byte of heap, and the badge needs that heap to run Wi-Fi and BLE together.
+# Each line is code the prebuilt sdkconfig puts in IRAM that this firmware never
+# runs while the flash cache is off: nothing reaches it from an interrupt
+# allocated with ESP_INTR_FLAG_IRAM, nor from the flash-write path.
+#
+# CONFIG_RINGBUF_PLACE_FUNCTIONS_INTO_FLASH=y (5.1 KB). The linked ring buffer
+# users (cross-reference in the link map) are HWCDC/cbuf (the USB-serial console;
+# its ISR is allocated without ESP_INTR_FLAG_IRAM), the IDF USB-serial-JTAG and
+# UART drivers (CONFIG_UART_ISR_IN_IRAM is off), the continuous ADC and Arduino's
+# I2C slave (neither is started). Neither the BT controller nor the Wi-Fi blobs
+# reference a ring buffer.
+libesp_ringbuf.a
+# CONFIG_I2C_ISR_IRAM_SAFE is off: the I2C master ISR is masked while the cache
+# is off, so its handler never needs IRAM.
+libesp_driver_i2c.a:i2c_master
+# Flash on the general-purpose SPI host: only the main (SPI1) flash is used.
+libhal.a:spi_flash_hal_gpspi
+#
+# Kept in IRAM on purpose:
+# - RMT (rmt_tx / rmt_encoder, ~3 KB): the C3 drives its LEDs over RMT with a
+#   48-symbol on-chip ring the TX ISR refills every few bytes; a flash-cache miss
+#   in that ISR can run the ring dry mid-frame (a visible glitch).
+# - Wi-Fi power-save (.wifislpiram): with BLE up, coexistence drives the Wi-Fi
+#   modem's sleep/wake (pm_go_to_sleep / pm_go_to_wake from the coex timer), so
+#   the C6's reason for moving it (radio forced awake) does not hold here.
+# - FreeRTOS, heap, the BT controller patches, esp_timer, spi_flash, the log
+#   ring: reachable from IRAM-safe ISRs (BT controller, Wi-Fi, timers) or from
+#   the flash-write path itself.
