@@ -2082,6 +2082,42 @@ esptool_flash(
     tags = ["manual"],
 )
 
+# splanc.mini in the OTA layout, 8 MiB (firmware/loader/partitions_ota_8mb.csv): the same
+# loader and everything below the app as the 4 MiB layout, with a 6400K app slot (the
+# mini's image has outgrown 2304K). From the legacy huge_app layout this is the same
+# one-time two-phase USB migration.
+OTA_8MB_BUNDLE_JSON = json.encode({
+    "ota": {
+        "layout": "loader-app-v1",
+        "app_offset": "0x1c0000",
+        "app_slot_size": "0x640000",
+        "legacy_migration": {
+            "detect_table_offset": "0x8000",
+            "phase1_below": "0x1c0000",
+            "wait_serial": "[loader] migrate: done",
+            "wait_seconds": 30,
+        },
+    },
+})
+
+ota_flash(
+    name = "flash_esp32c6_ota_splancmini",
+    app = ":esp32c6_netstack_splancmini",
+    flash_size = "8MB",
+    loader = "//firmware/loader:esp32c6_loader",
+    otadata = "//firmware/loader:otadata_erased",
+    partitions = "//firmware/loader:partitions_ota_8mb_bin",
+    tags = ["manual"],
+    tool_from = ":flash_esp32c6_netstack",
+)
+
+flash_bundle(
+    name = "esp32c6_ota_splancmini_flashbundle",
+    extra_json = OTA_8MB_BUNDLE_JSON,
+    flash = ":flash_esp32c6_ota_splancmini",
+    tags = ["manual"],
+)
+
 # The measurement image //pi/hitl/harness:ctrl_budget flashes (not shipped).
 flash_bundle(
     name = "esp32c6_netstack_ctrltrace_flashbundle",
