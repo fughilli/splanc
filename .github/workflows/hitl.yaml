@@ -573,8 +573,10 @@ jobs:
             # flash on the retry usually clears it. Bazel re-runs only FAILED tests, so a
             # real regression still fails all 3 attempts and gates while a transient
             # per-boot wedge recovers. (Every target passes deterministically in isolation.)
-            bazel test $t \
+            # OB (optional): a second output base, for a lane that runs beside the pool.
+            bazel ${OB:+--output_base=$OB} test $t \
               -c opt \
+              ${OB:+--experimental_convenience_symlinks=ignore} \
               --experimental_worker_for_repo_fetching=off \
               --loading_phase_threads=1 \
               --disk_cache="$HOME/.cache/bazel-disk" \
@@ -746,24 +748,46 @@ jobs:
             fi
             return $prc
           }
+          # The web-OTA journey (//pi/hitl/harness:web_ota_journey, tagged `hitl_web`):
+          # the update driven through the real web app in headless Chromium. Runs only
+          # when the selection's override map picks it (rule web-ota-journey). REPORT-ONLY
+          # for now — it has no CI history yet, so a failure warns instead of gating.
+          # With pool tests it runs BESIDE the pool, after the phone lanes in the same
+          # second output base: run after the pool it added 5.7 min p50 (26 min p90) to
+          # the gate's critical path for a result that gates nothing (ciperf).
+          t="$RUNNER_TEMP"
+          web="${{ steps.select.outputs.web_tests }}"
+          run_web_lane() {
+            echo "::group::web-OTA journey (REPORT-ONLY)"
+            install_chromium_libs "web-OTA journey"
+            BEP="$t/hitl-bep-web.json" HITL_EXCLUDE_HOSTS="hitl-rig-3" run_hitl_set "$web" \
+              || echo "::warning title=web-OTA journey failed (report-only)::$web"
+            echo "::endgroup::"
+          }
+          # Phones (gating) then web (report-only): only the phones decide the status.
+          run_side_lanes() {
+            local prc=0
+            if [ -n "$android$ios" ]; then run_phone_lanes || prc=1; fi
+            if [ -n "$web" ]; then OB="$phone_ob" run_web_lane; fi
+            return $prc
+          }
           phone_ob=""
           phone_pid=""
-          if [ -n "$all" ] && [ -n "$android$ios" ]; then
+          if [ -n "$all" ] && [ -n "$android$ios$web" ]; then
             phone_ob="$HOME/.cache/bazel-phone-ob"
-            echo "::group::Build the pool and phone targets (before the lanes run side by side)"
-            bazel build $all $android $ios \
+            echo "::group::Build the pool and side-lane targets (before the lanes run side by side)"
+            bazel build $all $android $ios $web \
               -c opt \
               --experimental_worker_for_repo_fetching=off \
               --loading_phase_threads=1 \
               --disk_cache="$HOME/.cache/bazel-disk" \
               || echo "::warning::pre-build failed; the test runs below report it"
             echo "::endgroup::"
-            run_phone_lanes > "$RUNNER_TEMP/hitl-phone-lanes.log" 2>&1 &
+            run_side_lanes > "$RUNNER_TEMP/hitl-phone-lanes.log" 2>&1 &
             phone_pid=$!
-            echo "phone lanes running alongside the pool (pid $phone_pid, output base $phone_ob)"
+            echo "side lanes (phones: ${android:+android }${ios:+ios }${web:+web}) running alongside the pool (pid $phone_pid, output base $phone_ob)"
           fi
           echo "::group::HITL tests (GATING)"
-          t="$RUNNER_TEMP"
           if [ -n "$all" ]; then
             echo "$all" | tr ' ' '\n' | sed '/^$/d' > "$t/hitl-targets.txt"
             BEP="$t/hitl-bep-1.json" HITL_EXCLUDE_HOSTS="hitl-rig-3" run_hitl_set "$all" && e1=0 || e1=$?
@@ -778,22 +802,12 @@ jobs:
               --summary "$GITHUB_STEP_SUMMARY" || rc=1
           fi
 
-          # The web-OTA journey (//pi/hitl/harness:web_ota_journey, tagged `hitl_web`):
-          # the update driven through the real web app in headless Chromium. Runs only
-          # when the selection's override map picks it (rule web-ota-journey). REPORT-ONLY
-          # for now — it has no CI history yet, so a failure warns instead of gating.
-          web="${{ steps.select.outputs.web_tests }}"
-          if [ -n "$web" ]; then
-            echo "::group::web-OTA journey (REPORT-ONLY)"
-            install_chromium_libs "web-OTA journey"
-            BEP="$t/hitl-bep-web.json" HITL_EXCLUDE_HOSTS="hitl-rig-3" run_hitl_set "$web" \
-              || echo "::warning title=web-OTA journey failed (report-only)::$web"
-            echo "::endgroup::"
-          fi
+          # No pool test: the web lane runs here, in this output base (report-only).
+          if [ -z "$all" ] && [ -n "$web" ]; then run_web_lane; fi
 
           if [ -n "$phone_pid" ]; then
             wait "$phone_pid" || rc=1
-            echo "::group::Phone lanes (ran alongside the pool)"
+            echo "::group::Side lanes (phones, web-OTA; ran alongside the pool)"
             cat "$RUNNER_TEMP/hitl-phone-lanes.log"
             echo "::endgroup::"
             # Their testlogs (test.xml, outputs.zip, attempts) into this base's, where the
