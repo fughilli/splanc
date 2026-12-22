@@ -704,6 +704,10 @@ uint32_t lm_drv_poll(uint64_t now_us);
 void lm_drv_publish(void);
 // Feed the driver's queued feed_imu samples to the fusion (loop task, player mutex held).
 void lm_drv_ingest(void);
+// A native board driver's IMU (splanc.mini's ICM-42670) as the fusion's feed: start once,
+// then ingest raw ±8 g / ±1000 dps counts (loop task, player mutex held).
+void lm_sensor_board_imu_start(void);
+void lm_sensor_board_imu_ingest(const int16_t *accel, const int16_t *gyro, uint64_t now_us);
 // Bench (LM_SENSOR_SIM): the driver polls' cycle breakdown since the last call,
 // {lm_drv_poll, run_poll, bus calls incl. the wire, staging, polls}; resets it.
 void lm_drv_prof_take(uint32_t out[5]);
