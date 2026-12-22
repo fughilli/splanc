@@ -545,6 +545,7 @@ pub fn encode_state(m: &Mesh, conn: usize, now_us: i64, out: &mut [u8], topo: Op
     let Some(ask) = topo else {
         return encode_state_page(m, conn, now_us, out, None);
     };
+    // Topology pages leave the Nearby lists to the plain state page.
     // As many members' topology as fit: halve until the whole state does (at worst, the
     // state without any).
     let mut max = 16usize;
@@ -558,7 +559,11 @@ pub fn encode_state(m: &Mesh, conn: usize, now_us: i64, out: &mut [u8], topo: Op
     encode_state_page(m, conn, now_us, out, None)
 }
 
+/// Nearby fixtures listed on one state page.
+const NEARBY_LISTED: usize = 12;
+
 fn encode_state_page(m: &Mesh, conn: usize, now_us: i64, out: &mut [u8], topo: Option<(usize, usize)>) -> usize {
+    let with_nearby = topo.is_none();
     let s = &m.stack;
     let t = &s.time;
     let mut w = Pb::new(out);
@@ -652,6 +657,36 @@ fn encode_state_page(m: &Mesh, conn: usize, now_us: i64, out: &mut [u8], topo: O
                 st.u(33, c.origin.into());
             }
             st.u(34, s.membership.discovering() as u64);
+            // Nearby (design §5.4), while the app watches, on the state page (not topology).
+            if with_nearby && now_us < s.gw_nearby.watch_until_us {
+                for l in s.gw_nearby.iter(now_us).take(NEARBY_LISTED) {
+                    let e = &l.e;
+                    st.msg(35, |n| {
+                        n.u(1, e.node.into());
+                        if e.has_key {
+                            n.bytes(2, &e.key_hash);
+                            n.u(3, e.nonce.into());
+                        }
+                        n.u(4, e.firmware.into());
+                        n.u(5, l.heard_by.into());
+                        n.s(6, e.rssi.into());
+                        n.u(7, (e.via as u8).into());
+                        n.u(8, (e.kind as u8).into());
+                        n.u(9, e.invitable as u64);
+                        n.u(10, e.busy as u64);
+                        n.u(11, ((now_us - l.last_us).max(0) / 1_000_000) as u64);
+                    });
+                }
+                for ms in s.nearby_meshes.iter(now_us) {
+                    st.msg(36, |n| {
+                        n.u(1, ms.mesh_id.unwrap_or(0).into());
+                        n.u(2, ms.tag.into());
+                        n.u(3, ms.channel.into());
+                        n.u(4, ms.members.into());
+                        n.s(5, ms.rssi.into());
+                    });
+                }
+            }
             // The topology (GetMesh.topology): this fixture's own, and the next page.
             if topo.is_some() {
                 write_pose_known(st, 26, 29, &s.topo.pose);
@@ -899,6 +934,10 @@ pub mod op {
     pub const EJECT: u32 = 7;
     /// MeshSetMode: the whole mesh open or closed (admin only, mesh.md §7.3a).
     pub const SET_MODE: u32 = 8;
+    /// MeshInvite: a nearby fixture, signed by the admin (docs/design/mesh-discovery-invite.md §6).
+    pub const INVITE: u32 = 9;
+    /// MeshNearbyWatch: the app's Nearby list open or closed (§5.6).
+    pub const NEARBY: u32 = 10;
 }
 
 /// `MeshAdminError` values.
@@ -984,7 +1023,7 @@ pub fn parse_admin(frame: &[u8]) -> Option<Admin<'_>> {
     while o < b.len() {
         let key = varint(b, &mut o)?;
         let (f, w) = ((key >> 3) as u32, key & 7);
-        if w == 2 && (op::PROVISION..=op::SET_MODE).contains(&f) {
+        if w == 2 && (op::PROVISION..=op::NEARBY).contains(&f) {
             let n = varint(b, &mut o)? as usize;
             let end = o.checked_add(n).filter(|&e| e <= b.len())?;
             // A oneof: the last op wins.
@@ -1147,6 +1186,14 @@ fn admin(m: &mut Mesh, conn: usize, a: &Admin<'_>, now_us: i64) -> (u32, u32) {
             ));
             (e, if e == aerr::OK { g.session } else { 0 })
         }
+        op::NEARBY => {
+            // Listing is not administering: no unlock needed (a member gateway only).
+            if !m.stack.membership.is_member() {
+                return (aerr::NO_MESH, 0);
+            }
+            m.stack.watch_nearby(now_us, a.v[1] != 0);
+            (aerr::OK, 0)
+        }
         op::LEAVE => {
             if !may_reprovision {
                 return (aerr::LOCKED, 0);
@@ -1173,6 +1220,16 @@ fn admin(m: &mut Mesh, conn: usize, a: &Admin<'_>, now_us: i64) -> (u32, u32) {
                     Some(key_hash) => m.stack.eject(now_us, conn, node, key_hash),
                     None => return (aerr::BAD_REQUEST, 0),
                 },
+                op::INVITE => {
+                    let sig: Option<[u8; 64]> = a.by[5].and_then(|b| b.try_into().ok());
+                    let (Some(key_hash), Some(sig)) = (key8(a.by[2]), sig) else { return (aerr::BAD_REQUEST, 0) };
+                    let cmd = splanc_mesh::invite::InviteCmd { target: node, key_hash, nonce: a.v[3] as u32, not_after: a.v[4] as u32, sig };
+                    let r = m.stack.invite(now_us, conn, cmd);
+                    if r.is_ok() {
+                        m.log(format_args!("[inv] invite node={node:04x} conn={conn}"));
+                    }
+                    r
+                }
                 op::SET_MODE => match mode_of_proto(a.v[1]) {
                     // Locked needs the rotation to the allow-list (M7c): not from here yet.
                     Some(Mode::Locked) => return (aerr::UNSUPPORTED, 0),
@@ -2002,6 +2059,72 @@ mod tests {
         // ServerMessage{mesh{admin{op 2, error BAD_GRANT}}}.
         let n = encode_admin(&mut out, op::UNLOCK, aerr::BAD_GRANT, 0, None);
         assert_eq!(hex(&out[..n]), "ba03061a0408021004");
+    }
+
+    /// Nearby and invite (docs/design/mesh-discovery-invite.md §5-6): mesh_admin.nearby{on}
+    /// needs no unlock and lists what the gateway hears in MeshState.nearby (host profile
+    /// decodes it); mesh_admin.invite parses to the command's fields.
+    #[test]
+    fn nearby_listing_and_invite_arm() {
+        std::thread::Builder::new().stack_size(64 << 20).spawn(nearby_listing).unwrap().join().unwrap();
+    }
+
+    fn nearby_listing() {
+        use ledmapper_pb::ledmapper_::v1_ as pb;
+        use micropb::MessageDecode;
+        use splanc_mesh::discovery::{Hello, Kind, HELLO_INVITABLE};
+        use splanc_mesh::nearby::Via;
+        let mut block = std::vec![0u8; crate::ns_mesh_size() as usize];
+        let mac = [0x8c, 0xfd, 0x49, 0x12, 0x31, 0x70];
+        let m = unsafe { crate::ns_mesh_create(block.as_mut_ptr(), crate::ns_mesh_size(), mac.as_ptr(), 1, 0, 0) };
+        let mut t = 0;
+        unsafe {
+            crate::ns_mesh_dev_provision(m, 0x5350_4C33, [7u8; 32].as_ptr(), 1, 0);
+            while t < 6_000_000 {
+                t += 5_000;
+                crate::ns_mesh_tick(m, t, 1, 1);
+            }
+        }
+        // ClientMessage{mesh_admin{nearby(10){on: true}}}.
+        let watch = [0xaa, 0x06, 4, 0x52, 2, 0x08, 1];
+        let a = parse_admin(&watch).expect("parsed");
+        assert_eq!((a.op, a.v[1]), (op::NEARBY, 1));
+        let mut out = [0u8; 2048];
+        let mut inner = core::ptr::null();
+        let mut inner_len = 0u32;
+        let n = unsafe { ns_mesh_app(m, 0, watch.as_ptr(), watch.len() as u32, t, out.as_mut_ptr(), out.len() as u32, &mut inner, &mut inner_len) };
+        assert_eq!(hex(&out[..n as usize]), "ba03041a02080a", "admin{{op 10, OK}}");
+        // A fresh lamp's hello, heard by the gateway itself.
+        let h = Hello { node: 0x2222, mac: [2; 6], kind: Kind::P4, firmware: 0x0114_0000, key_hash: [0xab; 8], nonce: 0x0102_0304, channel: 1, flags: HELLO_INVITABLE, ble_suffix: 0 };
+        let mm = unsafe { &mut *m };
+        mm.stack.nearby.hear_hello(t, -48, Via::Wifi, &h);
+        unsafe { crate::ns_mesh_tick(m, t + 5_000, 1, 1) };
+        let n = encode_state(mm, 0, t + 5_000, &mut out, None);
+        let mut sm = pb::ServerMessage::default();
+        sm.decode_from_bytes(&out[..n]).expect("decodes");
+        let Some(pb::ServerMessage_::Msg::Mesh(i)) = sm.msg else { panic!() };
+        let Some(pb::MeshInfo_::Info::State(st)) = i.info else { panic!() };
+        assert_eq!(st.nearby.len(), 1);
+        let e = &st.nearby[0];
+        assert_eq!((e.node, e.nonce, e.rssi, e.via, e.kind, e.invitable), (0x2222, 0x0102_0304, -48, 1, 1, true));
+        assert_eq!(&e.key_hash[..], &[0xab; 8]);
+        // ClientMessage{mesh_admin{invite(9){node 0x2222, key_hash, nonce 5, not_after 7, sig}}}.
+        let mut body = [0u8; 120];
+        let mut w = Pb::new(&mut body);
+        w.msg(9, |p| {
+            p.u(1, 0x2222);
+            p.bytes(2, &[0xab; 8]);
+            p.u(3, 5);
+            p.u(4, 7);
+            p.bytes(5, &[9; 64]);
+        });
+        let bn = w.n;
+        let mut frame = vec![0xaa, 0x06, bn as u8];
+        frame.extend_from_slice(&body[..bn]);
+        let a = parse_admin(&frame).expect("parsed");
+        assert_eq!((a.op, a.v[1], a.v[3], a.v[4]), (op::INVITE, 0x2222, 5, 7));
+        assert_eq!((a.by[2].map(|b| b.len()), a.by[5].map(|b| b.len())), (Some(8), Some(64)));
+        unsafe { crate::ns_mesh_destroy(m) };
     }
 
     #[test]

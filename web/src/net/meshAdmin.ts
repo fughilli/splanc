@@ -9,8 +9,8 @@
  * once sent.
  */
 
-import { meshAdminError, MESH_MODE, type MeshAdminOp, type MeshAdminResultInfo, type MeshPendingInfo, type MeshStateInfo } from "./mesh";
-import { decodeDelegation, keyHash, NO_EXPIRY, ORDER_REVOKED, randomBytes, randomU32, signGrant, signRekeyOrder, toHex, type MeshAdminSigner } from "./meshKeys";
+import { meshAdminError, meshModeName, MESH_MODE, type MeshAdminOp, type MeshAdminResultInfo, type MeshNearbyInfo, type MeshPendingInfo, type MeshStateInfo } from "./mesh";
+import { decodeDelegation, keyHash, NO_EXPIRY, ORDER_REVOKED, randomBytes, randomU32, signGrant, signInvite, signRekeyOrder, toHex, type MeshAdminSigner } from "./meshKeys";
 import type { MeshMemberRecord, MeshRecord } from "../store/meshStore";
 
 /** What these operations need of a connection (LedMapperClient has it). */
@@ -216,6 +216,29 @@ export async function ejectMember(c: MeshAdminClient, node: number, keyHashHex: 
  * owner's own key: a delegate's (shared access) is refused with MESH_ADMIN_ADMIN_ONLY. */
 export async function setMeshMode(c: MeshAdminClient, mode: "open" | "closed"): Promise<void> {
   await admin(c, { setMode: { mode: MESH_MODE[mode] } });
+}
+
+/** Open (or keep open: renew within a minute) or close the gateway's Nearby list
+ * (MeshState.nearby). Listing needs no unlock. */
+export async function watchNearby(c: MeshAdminClient, on: boolean): Promise<void> {
+  await admin(c, { nearby: { on } });
+}
+
+/** Whether a Nearby entry can be invited now (it said who it is). */
+export function canInvite(n: MeshNearbyInfo): boolean {
+  return !!n.keyHash && n.keyHash.length === 8 && !!n.nonce;
+}
+
+/** Invite a nearby fixture into this mesh (docs/design/mesh-discovery-invite.md §6): signed
+ * with the admin key and sent through the unlocked gateway; the members that hear the fixture
+ * deliver it, and it joins by itself. `state` is the gateway's MeshState. Owner only (a
+ * delegate's session is refused with MESH_ADMIN_ADMIN_ONLY). */
+export async function inviteNearby(c: MeshAdminClient, signer: MeshAdminSigner, state: MeshStateInfo, n: MeshNearbyInfo): Promise<void> {
+  if (!canInvite(n)) throw new MeshAdminFailure("that fixture has not said who it is yet", "MESH_ADMIN_BAD_REQUEST");
+  if (!state.meshId) throw new MeshAdminFailure("this fixture is not in a mesh", "MESH_ADMIN_NO_MESH");
+  const fields = { meshId: state.meshId, channel: state.channel ?? 0, mode: meshModeName(state.mode), node: n.node, keyHash: n.keyHash!, nonce: n.nonce!, notAfter: 0 };
+  const sig = await signInvite(signer, fields);
+  await admin(c, { invite: { node: n.node, keyHash: n.keyHash!, nonce: n.nonce!, notAfter: 0, sig } });
 }
 
 /** The connected fixture leaves its mesh: with its provisioner token (D-324), or on a
