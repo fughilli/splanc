@@ -1014,6 +1014,14 @@ cc_test(
     deps = [":unmapped_layout"],
 )
 
+# The same header with a board's raster grid (the LED badge's 10 columns).
+cc_test(
+    name = "unmapped_layout_grid_test",
+    srcs = ["unmapped_layout_grid_test.cc"],
+    local_defines = ["LM_UNMAPPED_GRID_W=10"],
+    deps = [":unmapped_layout"],
+)
+
 # Low-brightness temporal dithering (pulse-density modulation) for the strip output,
 # used by main.cpp's render loop under LM_PDM.
 cc_library(

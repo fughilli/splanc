@@ -3083,8 +3083,11 @@ void netstack_set_wifi_policy(const NetstackWifiPolicy *p) {
     g_link_reset_pending = true;
     bgscan_cancel();
     g_silent = true;
-    if (kVendorL2) vl2::set_wanted(false);
-    else pm_go_to_sleep();
+#if defined(LM_VENDOR_L2)
+    vl2::set_wanted(false);
+#else
+    pm_go_to_sleep();
+#endif
     // Console() ring (the policy gate keys on this line too; see netstack_setup).
     Console().printf("[wifi] offline mode: Wi-Fi silent now (no scans, no TX), radio off from the "
                      "next boot; credentials kept\n");
