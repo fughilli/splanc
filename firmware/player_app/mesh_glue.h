@@ -79,6 +79,10 @@ void *ns_mesh_create(uint8_t *block, uint32_t len, const uint8_t *mac, uint8_t c
                      int64_t now_us) __attribute__((weak));
 uint8_t *ns_mesh_destroy(void *m) __attribute__((weak));
 uint8_t *ns_mesh_rxv(void *m) __attribute__((weak));
+// Settled RX-vector reads while ranging is on (wifi_sta_ffi.rs, ftm::settle_stamps).
+void ns_mac_rxv_settle(uint32_t *out, uint32_t spins);
+// Spin iterations a settle round waits (~25 µs on the C6; the MAC writes t3 back after its ACK).
+static constexpr uint32_t kRxvSettleSpins = 2000;
 uint32_t ns_mesh_rx(void *m, const uint8_t *frame, uint32_t len, uint32_t have_rxv, int64_t reap_us)
     __attribute__((weak));
 uint32_t ns_mesh_pump(void *m, int64_t now_us) __attribute__((weak));
@@ -653,6 +657,8 @@ void service(bool assoc) {
   // The status members broadcast (and the gateway lists), once a second.
   int64_t snow = esp_timer_get_time();
   if (ns_mesh_status_due(g_mesh, snow)) {
+    // Ranging reads the ACK stamps out of each RX vector: settle them while it is on.
+    ns_mac_rxv_settle(nullptr, ns_mesh_get(g_mesh, 17) ? kRxvSettleSpins : 0);
     uint32_t fps = 0, bright = 0, fw = 0;
     if (lm_mesh_status_fill) lm_mesh_status_fill(&fps, &bright, &fw);
     ns_mesh_status(g_mesh, fps, (uint32_t)esp_get_free_heap_size(), (uint32_t)esp_get_minimum_free_heap_size(), bright,
@@ -917,6 +923,12 @@ bool console(const char *line) {
     Console().printf("[mesh] %s tsf\n", ns_mesh_set(g_mesh, 5, strtoul(a + 4, nullptr, 0)) ? "ok" : "?");
   } else if (!strcmp(a, "RANGE")) {
     report(7);
+    {
+      uint32_t c[4] = {0, 0, 0, 0};
+      ns_mac_rxv_settle(c, 0xFFFFFFFFu);
+      Console().printf("[mesh] range rxv settled=%lu changed=%lu phase_changed=%lu unsettled=%lu\n",
+                       (unsigned long)c[0], (unsigned long)c[1], (unsigned long)c[2], (unsigned long)c[3]);
+    }
     Console().printf("[mesh] rangeend\n");
   } else if (!strncmp(a, "RANGE ", 6)) {
     const char *v = a + 6;
