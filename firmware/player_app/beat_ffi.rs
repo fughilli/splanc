@@ -35,8 +35,13 @@ use crate::clock_ffi::raw_mono_us;
 
 /// The node: own + 6 neighbours' streams on mesh builds, its own alone elsewhere (the
 /// concrete types keep its code in splanc_beat, built for size).
-#[cfg(lm_mesh)]
+// The node: a mesh player with a microphone pools and tracks (`lm_beat_listen`: the
+// :player_ffi_listen build, splanc.mini); one without only follows its neighbours' beat
+// (no pool or tracker code in the image); no mesh (C3 badge, P4) tracks its own mic alone.
+#[cfg(all(lm_mesh, lm_beat_listen))]
 type BeatNode = splanc_beat::fw::MeshNode;
+#[cfg(all(lm_mesh, not(lm_beat_listen)))]
+type BeatNode = splanc_beat::fw::FollowerNode;
 #[cfg(not(lm_mesh))]
 type BeatNode = splanc_beat::fw::SoloNode;
 /// Streams one node pools.
