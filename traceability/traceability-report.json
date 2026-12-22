@@ -8,9 +8,9 @@
   "summary": {
     "user_needs": 10,
     "user_needs_validated": 2,
-    "requirements": 48,
+    "requirements": 49,
     "requirements_verified": 17,
-    "requirements_under_verified": 19,
+    "requirements_under_verified": 20,
     "requirements_partial": 0,
     "requirements_failed": 0,
     "requirements_unverified": 8,
@@ -20,11 +20,11 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5087,
-    "test_cases_owned": 947,
-    "test_cases_unowned": 4140,
+    "test_cases": 5094,
+    "test_cases_owned": 951,
+    "test_cases_unowned": 4143,
     "test_cases_quarantined": 0,
-    "gaps": 81
+    "gaps": 84
   },
   "attribution": {
     "mode": "hybrid",
@@ -1697,6 +1697,16 @@
         "synthetic": false,
         "ran": true
       },
+      "//firmware/player_app:telemetry_test": {
+        "cases": 4,
+        "owned": 4,
+        "quarantined": 0,
+        "owners": [
+          "PR-49"
+        ],
+        "synthetic": false,
+        "ran": true
+      },
       "//firmware/player_app:tls_abi_test": {
         "cases": 1,
         "owned": 0,
@@ -2462,7 +2472,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1191,
+        "cases": 1192,
         "owned": 163,
         "quarantined": 0,
         "owners": [
@@ -4019,7 +4029,7 @@
         "ran": true
       },
       "//web:fxbSize_test": {
-        "cases": 6,
+        "cases": 8,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -5701,14 +5711,23 @@
           "PR-39"
         ],
         "target": "//web:partitionTable_test"
+      },
+      {
+        "code": "coarse-claim",
+        "severity": "warning",
+        "message": "PR-49: the legacy whole-target reference of //firmware/player_app:telemetry_test claims 4 per-case result(s) at once (requirements/requirements.yaml:759); claim them as {target: //firmware/player_app:telemetry_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+        "entities": [
+          "PR-49"
+        ],
+        "target": "//firmware/player_app:telemetry_test"
       }
     ],
     "granularity": {
       "owned_by_literal": 31,
       "owned_by_pattern": 0,
-      "owned_by_whole": 353,
+      "owned_by_whole": 357,
       "owned_by_tag": 563,
-      "coarse_claims": 32
+      "coarse_claims": 33
     }
   },
   "cases": [
@@ -9897,6 +9916,58 @@
       "status": "passed",
       "declared": [],
       "file": "firmware/player_app/systimer_guard_test.cc"
+    },
+    {
+      "case": "//firmware/player_app:telemetry_test#telemetry::a_window_is_latched_whole",
+      "target": "//firmware/player_app:telemetry_test",
+      "path": "telemetry::a_window_is_latched_whole",
+      "owner": "PR-49",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-49"
+      ],
+      "file": "firmware/player_app/telemetry_test.cc"
+    },
+    {
+      "case": "//firmware/player_app:telemetry_test#telemetry::late_means_over_one_and_a_half_periods",
+      "target": "//firmware/player_app:telemetry_test",
+      "path": "telemetry::late_means_over_one_and_a_half_periods",
+      "owner": "PR-49",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-49"
+      ],
+      "file": "firmware/player_app/telemetry_test.cc"
+    },
+    {
+      "case": "//firmware/player_app:telemetry_test#telemetry::loop_stalls_are_counted_and_the_window_max_handed_over",
+      "target": "//firmware/player_app:telemetry_test",
+      "path": "telemetry::loop_stalls_are_counted_and_the_window_max_handed_over",
+      "owner": "PR-49",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-49"
+      ],
+      "file": "firmware/player_app/telemetry_test.cc"
+    },
+    {
+      "case": "//firmware/player_app:telemetry_test#telemetry::the_rung_rides_next_to_the_measured_rate_and_reloads",
+      "target": "//firmware/player_app:telemetry_test",
+      "path": "telemetry::the_rung_rides_next_to_the_measured_rate_and_reloads",
+      "owner": "PR-49",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-49"
+      ],
+      "file": "firmware/player_app/telemetry_test.cc"
     },
     {
       "case": "//firmware/player_app:tls_abi_test#[target]",
@@ -24411,6 +24482,16 @@
       "status": "passed",
       "declared": [],
       "file": "pi/hitl/tests/test_loaded_tls.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_loop_core::test_crossfade_is_held_to_a_frame",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_loop_core::test_crossfade_is_held_to_a_frame",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_loop_core.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_loop_core::test_good_run_passes",
@@ -45698,6 +45779,16 @@
       "file": "web/dist-test/tests/fxbSize.test.js"
     },
     {
+      "case": "//web:fxbSize_test#fxbSize::a whole-mesh share bigger than a member's fx_max is refused before any of it is sent",
+      "target": "//web:fxbSize_test",
+      "path": "fxbSize::a whole-mesh share bigger than a member's fx_max is refused before any of it is sent",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/fxbSize.test.js"
+    },
+    {
       "case": "//web:fxbSize_test#fxbSize::a whole-mesh share is refused too: the gateway must hold the whole effect to share it",
       "target": "//web:fxbSize_test",
       "path": "fxbSize::a whole-mesh share is refused too: the gateway must hold the whole effect to share it",
@@ -45731,6 +45822,16 @@
       "case": "//web:fxbSize_test#fxbSize::maxEffectBytesFor: fx_max wins, a C6 without it holds 4 KiB, an older wide device can't say",
       "target": "//web:fxbSize_test",
       "path": "fxbSize::maxEffectBytesFor: fx_max wins, a C6 without it holds 4 KiB, an older wide device can't say",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/fxbSize.test.js"
+    },
+    {
+      "case": "//web:fxbSize_test#fxbSize::meshMemberSizeProblem: the smallest member that says, among those the share goes to",
+      "target": "//web:fxbSize_test",
+      "path": "fxbSize::meshMemberSizeProblem: the smallest member that says, among those the share goes to",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -58429,7 +58530,8 @@
         "PR-32",
         "PR-35",
         "PR-38",
-        "PR-39"
+        "PR-39",
+        "PR-49"
       ],
       "set": {
         "complete": false,
@@ -58453,7 +58555,8 @@
         "PR-32",
         "PR-35",
         "PR-38",
-        "PR-39"
+        "PR-39",
+        "PR-49"
       ]
     },
     {
@@ -58518,7 +58621,8 @@
         "PR-31",
         "PR-34",
         "PR-38",
-        "PR-39"
+        "PR-39",
+        "PR-49"
       ],
       "set": {
         "complete": false,
@@ -58543,7 +58647,8 @@
         "PR-31",
         "PR-34",
         "PR-38",
-        "PR-39"
+        "PR-39",
+        "PR-49"
       ]
     },
     {
@@ -58595,7 +58700,8 @@
       "derived_from": [
         "PR-40",
         "PR-41",
-        "PR-42"
+        "PR-42",
+        "PR-49"
       ],
       "set": {
         "complete": false,
@@ -58613,7 +58719,8 @@
       "requirements": [
         "PR-40",
         "PR-41",
-        "PR-42"
+        "PR-42",
+        "PR-49"
       ]
     },
     {
@@ -77487,6 +77594,142 @@
       ],
       "implemented_in": [],
       "verified_in": []
+    },
+    {
+      "id": "PR-49",
+      "title": "Each mesh member's health is readable from the app",
+      "status": "UNDER-VERIFIED",
+      "description": "For every member of a mesh, the app shall show, through the fixture it is connected to and without serial access, the member's time-sync state (its offset from its peers and an error that is not floored, a sync state that demotes when the quorum is lost, steps), its effect state (what it runs, what loaded it and when), its render health (measured frame interval and rate, late frames, loop stalls, effect reloads) and its lifecycle (reset reason, uptime per chip, the newest incident). Reading it never delays or displaces a control (the device-log path's priority). Verified on HITL: an injected loop stall, mesh-time step, local effect load and reboot each show in the gateway-relayed telemetry within 5 s, with no control dropped (#1424).",
+      "basis": "own",
+      "set": {
+        "complete": true,
+        "members": 4,
+        "passed": 4,
+        "failed": 0,
+        "error": 0,
+        "skipped": 0,
+        "missing": 0,
+        "not_run": 0,
+        "moved": 0,
+        "quarantined": 0
+      },
+      "members": [
+        {
+          "case": "//firmware/player_app:telemetry_test#telemetry::a_window_is_latched_whole",
+          "target": "//firmware/player_app:telemetry_test",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//firmware/player_app:telemetry_test#telemetry::late_means_over_one_and_a_half_periods",
+          "target": "//firmware/player_app:telemetry_test",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//firmware/player_app:telemetry_test#telemetry::loop_stalls_are_counted_and_the_window_max_handed_over",
+          "target": "//firmware/player_app:telemetry_test",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//firmware/player_app:telemetry_test#telemetry::the_rung_rides_next_to_the_measured_rate_and_reloads",
+          "target": "//firmware/player_app:telemetry_test",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        }
+      ],
+      "evidence": [
+        {
+          "name": "telemetry::a_window_is_latched_whole",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//firmware/player_app:telemetry_test"
+        },
+        {
+          "name": "telemetry::late_means_over_one_and_a_half_periods",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//firmware/player_app:telemetry_test"
+        },
+        {
+          "name": "telemetry::loop_stalls_are_counted_and_the_window_max_handed_over",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//firmware/player_app:telemetry_test"
+        },
+        {
+          "name": "telemetry::the_rung_rides_next_to_the_measured_rate_and_reloads",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//firmware/player_app:telemetry_test"
+        }
+      ],
+      "demanded_level": "hitl",
+      "provided_level": "simulation",
+      "satisfies": [
+        "UN-7",
+        "UN-5",
+        "UN-9"
+      ],
+      "refines": [],
+      "implements": [],
+      "method": "hitl",
+      "modules": [
+        "firmware",
+        "web"
+      ],
+      "implemented_in": [],
+      "verified_in": [
+        {
+          "ids": [
+            "PR-49"
+          ],
+          "relation": "verifies",
+          "path": "firmware/player_app/telemetry_test.cc",
+          "line": 23,
+          "symbol": "a_window_is_latched_whole"
+        },
+        {
+          "ids": [
+            "PR-49"
+          ],
+          "relation": "verifies",
+          "path": "firmware/player_app/telemetry_test.cc",
+          "line": 47,
+          "symbol": "late_means_over_one_and_a_half_periods"
+        },
+        {
+          "ids": [
+            "PR-49"
+          ],
+          "relation": "verifies",
+          "path": "firmware/player_app/telemetry_test.cc",
+          "line": 60,
+          "symbol": "loop_stalls_are_counted_and_the_window_max_handed_over"
+        },
+        {
+          "ids": [
+            "PR-49"
+          ],
+          "relation": "verifies",
+          "path": "firmware/player_app/telemetry_test.cc",
+          "line": 79,
+          "symbol": "the_rung_rides_next_to_the_measured_rate_and_reloads"
+        }
+      ]
     }
   ],
   "mitigations": [
@@ -78628,6 +78871,20 @@
       "route": "autonomous"
     },
     {
+      "kind": "under-verified",
+      "entity": "PR-49",
+      "message": "demands hitl, best passing evidence is simulation",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "simulation"
+    },
+    {
+      "kind": "no-implementation",
+      "entity": "PR-49",
+      "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
       "kind": "coarse-claim",
       "entity": "PR-7",
       "message": "PR-7: the legacy whole-target reference of //web:midi_test claims 14 per-case result(s) at once (requirements/requirements.yaml:181); claim them as {target: //web:midi_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
@@ -78820,9 +79077,15 @@
       "route": "autonomous"
     },
     {
+      "kind": "coarse-claim",
+      "entity": "PR-49",
+      "message": "PR-49: the legacy whole-target reference of //firmware/player_app:telemetry_test claims 4 per-case result(s) at once (requirements/requirements.yaml:759); claim them as {target: //firmware/player_app:telemetry_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "route": "autonomous"
+    },
+    {
       "kind": "unpinned-sets",
       "entity": "",
-      "message": "membership not pinned (no config.sets_lock): a deleted test would go unnoticed in the sets of PR-1, PR-2, PR-3, PR-4, PR-5, PR-6, PR-7, PR-8, PR-9, PR-10, PR-11, PR-12, PR-13, PR-14, PR-15, PR-17, PR-18, PR-20, PR-21, PR-23, PR-24, PR-25, PR-26, PR-27, PR-28, PR-29, PR-30, PR-31, PR-33, PR-34, PR-35, PR-36, PR-37, PR-38, PR-39, PR-40, PR-41, PR-42; lock them with `rr sets lock --write`",
+      "message": "membership not pinned (no config.sets_lock): a deleted test would go unnoticed in the sets of PR-1, PR-2, PR-3, PR-4, PR-5, PR-6, PR-7, PR-8, PR-9, PR-10, PR-11, PR-12, PR-13, PR-14, PR-15, PR-17, PR-18, PR-20, PR-21, PR-23, PR-24, PR-25, PR-26, PR-27, PR-28, PR-29, PR-30, PR-31, PR-33, PR-34, PR-35, PR-36, PR-37, PR-38, PR-39, PR-40, PR-41, PR-42, PR-49; lock them with `rr sets lock --write`",
       "route": "autonomous"
     },
     {
