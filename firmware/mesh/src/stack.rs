@@ -355,6 +355,9 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     /// The pending live updates ([`crate::live`]: latest-wins, merged before they are
     /// sealed, queued only while the outbox keeps [`LIVE_RESERVE`] slots free).
     live: crate::live::Table,
+    /// A member's recent control writes, to apply a late relayed control only where nothing
+    /// newer wrote ([`crate::late`], ctrldrop C12).
+    late: crate::late::LateTable,
     /// Live updates merged into (or replacing) a pending one before it could be sent (the
     /// airtime-bound rate).
     pub live_coalesced: u32,
@@ -530,6 +533,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(installed, None);
         w!(held, None);
         w!(live, crate::live::Table::new());
+        w!(late, crate::late::LateTable::new());
         w!(live_coalesced, 0);
         w!(live_sent, 0);
         w!(live_last_op, 0);
@@ -635,6 +639,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         self.gate = AdminGate::new();
         self.held = None;
         self.live.clear();
+        self.late.clear();
         self.pending_grant = None;
         self.pending_deleg = None;
         self.pending_acks = [None; CRYPTO_ACKS];
@@ -1589,7 +1594,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             envelope_trust: self.envelope_trust(),
         };
         let r = self.router.route(&ctx, &mut self.sessions, origin, port, payload);
-        let Inbound { origin, port, body, admin } = match r {
+        let Inbound { origin, port, body, admin, cmd } = match r {
             Ok(i) => i,
             Err(RouteReject::Held { session }) => {
                 // Hold it (the newest wins) and ask the gateway for the grant if we lack it.
@@ -1619,6 +1624,10 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             }
             Port::Scene if admin => {
                 // The admin session's scene (M6): authoritative; one at a time, the newest.
+                if let Some(c) = cmd {
+                    // An effect share takes the decks: older relayed uniforms mean nothing now.
+                    self.late.note_scene(c.session, c.seq);
+                }
                 if let Some(mut msg) = SceneMsg::decode(body) {
                     msg.flags &= !SceneMsg::VISITOR;
                     if msg.targets.includes(self.me(), &self.membership.groups()) {
@@ -1722,6 +1731,20 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                     self.fanout.touch(now_us, origin);
                     // VISITOR is the receiver's verdict on the port, never the sender's flag.
                     header.flags &= !ControlHeader::VISITOR;
+                    // A control older than one already applied (flooded, it came the long way
+                    // round): only what nothing newer superseded (ctrldrop C12).
+                    let inner = match cmd {
+                        Some(c) if c.late => match self.late.late(c.session, c.seq, inner) {
+                            crate::late::Late::Apply => inner,
+                            crate::late::Late::Stripped(n) => &self.late.buf[..n],
+                            crate::late::Late::Refuse => return None,
+                        },
+                        Some(c) => {
+                            self.late.note(c.session, c.seq, inner);
+                            inner
+                        }
+                        None => inner,
+                    };
                     on(Event::Control { origin, header, inner });
                 }
             }
@@ -2239,6 +2262,20 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     /// out by a third stream with no outbox room).
     pub fn live_pending(&self) -> usize {
         self.live.len()
+    }
+
+    /// Late relayed controls ([`crate::late`]): delivered whole, without superseded slots,
+    /// and refused (superseded, or older than what the table remembers).
+    pub fn late_applied(&self) -> u32 {
+        self.late.applied
+    }
+
+    pub fn late_stripped(&self) -> u32 {
+        self.late.stripped
+    }
+
+    pub fn late_refused(&self) -> u32 {
+        self.late.refused
     }
 
     pub fn live_dropped(&self) -> u32 {

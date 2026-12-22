@@ -155,3 +155,28 @@ def test_device_log_verdict():
     bad = dict(ok, sent_during_drag=1, busy_with_log=9, after={"bytes": 0})
     why = devlog_verdict("devlog", bad)
     assert len(why) == 3 and "went out during the drag" in why[1]
+
+
+def test_commit_readback_flags_a_lost_commit_and_an_unread_dut():
+    from mesh_gateway_core import commit_mismatches
+
+    want = {1: 0.25, 2: 0.5, 0: 0.987}
+    got = {
+        "a": {0: 0.987, 1: 0.25, 2: 0.5},
+        "b": {0: 0.987, 1: 0.2500001, 2: 0.5},
+        "c": {0: 0.987, 1: 0.75, 2: 0.5},  # an older commit of slot 1 stands
+        "d": {0: 0.987, 1: 0.25},
+        "e": "TimeoutError()",
+    }
+    m = commit_mismatches(want, got)
+    assert set(m) == {"c", "d", "e"}
+    assert m["c"] == ["slot 1: 0.75 != last commit 0.25"]
+    assert m["d"] == ["slot 2: missing (want 0.5)"]
+    ok, why = verdict({"commits": {"commits": {"sent": 40, "mismatch": m, "closed_at_s": None}}}, 2)
+    assert not ok and any("c lost a commit" in w for w in why)
+    ok, why = verdict(
+        {"commits": {"commits": {"sent": 40, "mismatch": {}, "closed_at_s": None}}}, 2
+    )
+    assert ok, why
+    ok, why = verdict({"commits": {"commits": {"sent": 0, "mismatch": {}}}}, 2)
+    assert not ok

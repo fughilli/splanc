@@ -32,6 +32,13 @@ Then, with the mesh formed and synced:
             TEXT pages on a quiet mesh; the drag without reads, then the same drag with
             get_device_log{node} every 250 ms (each must be refused busy: no read goes out
             while controls flow, `[mesh] devlog sent=` on a); TEXT again after the drag
+  commits   (--commit-seconds, ctrldrop C12) a drag of `gain` (as `drag`) with a slider release
+            of one of deck A's OTHER uniforms every --commit-every s, in turn, awaited as
+            the app sends it (want_reply, lead_ms). Needs an effect with more than one
+            uniform: --fxb _main/pi/hitl/harness/meshMix.fxb. Then `gain`'s own release, and
+            every DUT's deck-A uniforms read back over wss: each must hold the gateway's last
+            commit of every slot (a commit overtaken on the air by a newer control and
+            refused as stale by a member was lost)
   refused   disallowed arms relayed raw from a's console (`MESH CTL`, dev image: no gateway
             check): rename, OTA, Wi-Fi policy, time base, kiosk unlock; every member refuses
             each one, and a refuses a mesh_send carrying one
@@ -71,6 +78,7 @@ from mesh_gang import acquire_gang
 from mesh_gateway_core import (
     all_ok,
     cluster_rounds,
+    commit_mismatches,
     get_device_log_frame,
     gw_results,
     latency_summary,
@@ -251,9 +259,28 @@ def run(args: argparse.Namespace) -> int:
             try:
                 g = d.mesh("gw", m, 6.0)
                 heap = d.mesh("heap", m, 4.0)
+                try:
+                    adm = d.mesh("admin", m, 3.0)
+                except TimeoutError:
+                    adm = {}
                 return {
                     **{k: int(v) for k, v in g.items() if v.lstrip("-").isdigit()},
                     **{f"heap_{k}": v for k, v in heap.items()},
+                    # Relayed controls a member refused as stale, or took late (C12).
+                    **{
+                        f"admin_{k}": int(v)
+                        for k, v in adm.items()
+                        if k
+                        in (
+                            "accepted",
+                            "stale",
+                            "late",
+                            "late_applied",
+                            "late_stripped",
+                            "late_refused",
+                        )
+                        and v.lstrip("-").isdigit()
+                    },
                 }
             except TimeoutError:
                 if attempt == 2:
@@ -814,6 +841,180 @@ def run(args: argparse.Namespace) -> int:
                 await asyncio.sleep(1.0)
                 dl["after"] = await read_text()
 
+            async def read_uniforms(url: str | None) -> dict[int, float] | str:
+                """Deck A's current uniforms of one DUT ({slot: first float}): through the
+                gateway session's socket for a (url None: a second client there would take
+                over the session, #444), a fresh client for a member."""
+                try:
+                    if url is None:
+                        _, m = await loop_state["gw"].request(
+                            {"type": "get_effect_uniforms", "deck": 0}, 8.0
+                        )
+                    else:
+                        c = await _hello(url)
+                        async with c:
+                            m = await _rpc(
+                                c,
+                                {"type": "get_effect_uniforms", "deck": 0},
+                                ("effect_uniforms",),
+                                8.0,
+                            )
+                    return {
+                        int(u.get("slot", 0)): float((u.get("value") or [float("nan")])[0])
+                        for u in m.get("current") or []
+                    }
+                except Exception as e:  # noqa: BLE001 — recorded as the DUT's read failure
+                    return repr(e)
+
+            async def commits_phase(p: dict, seconds: float, hz: float, every: float) -> None:
+                """ctrldrop C12 (module docs, `commits`)."""
+                gw: Gw = loop_state["gw"]
+                gain = loop_state["gain_slot"]
+                have = await read_uniforms(None)
+                slots = sorted(k for k in (have if isinstance(have, dict) else {}) if k != gain)
+                p["slots"] = slots
+                if not slots:
+                    raise RuntimeError(
+                        f"deck A has no uniform besides gain ({have!r}): run with "
+                        "--fxb _main/pi/hitl/harness/meshMix.fxb"
+                    )
+                last: dict[int, float] = {}
+                ops: dict[int, int] = {}
+                t_start = time.monotonic()
+                t_end = t_start + seconds
+                inflight: list[float] = []
+                seen = len(gw.replies)
+                sent = commits = seq = 0
+                kinds: dict[str, int] = {}
+                codes: dict[str, int] = {}
+                closed_at = None
+                next_commit = t_start + every
+                v = 0.0
+                while time.monotonic() < t_end:
+                    now = time.monotonic()
+                    if gw.task.done():
+                        closed_at = round(now - t_start, 2)
+                        break
+                    while seen < len(gw.replies):
+                        _, m = gw.replies[seen]
+                        seen += 1
+                        k = m.get("type", "?")
+                        r = m.get("result") if k == "mesh" else None
+                        if r is not None and r.get("error"):
+                            k = "mesh_refused"
+                            codes[r["error"]] = codes.get(r["error"], 0) + 1
+                        kinds[k] = kinds.get(k, 0) + 1
+                        if inflight:
+                            inflight.pop(0)
+                    inflight = [t0 for t0 in inflight if now - t0 < 0.1]
+                    try:
+                        if now >= next_commit:
+                            next_commit = now + every
+                            slot = slots[commits % len(slots)]
+                            # A value no earlier commit of this slot had.
+                            cv = round(0.05 + 0.9 * ((commits * 37) % 97) / 96, 4)
+                            commits += 1
+                            op = 30000 + commits
+                            await gw.sock.send(
+                                _enc(
+                                    mesh_send(
+                                        {
+                                            "type": "set_uniforms",
+                                            "deck": 0,
+                                            "values": [{"slot": slot, "value": [cv]}],
+                                            "commit": True,
+                                        },
+                                        op,
+                                        lead_ms=150,
+                                        timeout_ms=3000,
+                                    )
+                                )
+                            )
+                            last[slot] = cv
+                            ops[op] = slot
+                            sent += 1
+                        elif len(inflight) < 2:
+                            seq += 1
+                            v = round(0.2 + 0.6 * (seq % 40) / 39, 4)
+                            await gw.sock.send(
+                                _enc(
+                                    mesh_send(
+                                        {
+                                            "type": "set_uniforms",
+                                            "deck": 0,
+                                            "values": [{"slot": gain, "value": [v]}],
+                                            "seq": seq,
+                                            "commit": False,
+                                        },
+                                        40000 + seq,
+                                        want_reply=False,
+                                    )
+                                )
+                            )
+                            sent += 1
+                            inflight.append(now)
+                    except Exception as e:  # noqa: BLE001 — the socket ended
+                        closed_at = round(now - t_start, 2)
+                        p["send_error"] = repr(e)
+                        break
+                    await asyncio.sleep(1.0 / hz)
+                if closed_at is None:
+                    # gain's own release: a value the drag never takes.
+                    v = 0.987
+                    commits += 1
+                    op = 30000 + commits
+                    await gw.sock.send(
+                        _enc(
+                            mesh_send(
+                                {
+                                    "type": "set_uniforms",
+                                    "deck": 0,
+                                    "values": [{"slot": gain, "value": [v]}],
+                                    "commit": True,
+                                },
+                                op,
+                                lead_ms=150,
+                                timeout_ms=3000,
+                            )
+                        )
+                    )
+                    last[gain] = v
+                    ops[op] = gain
+                await asyncio.sleep(4.0)
+                # Every commit's MeshResult: members not OK per commit (Missing = no answer).
+                not_ok: dict[str, int] = {}
+                no_result = 0
+                for op in ops:
+                    r = gw.results.get(op)
+                    if r is None:
+                        no_result += 1
+                        continue
+                    for node, (st, _, _) in member_results(r[1]).items():
+                        if st != "MESH_MEMBER_OK":
+                            key = f"{node:04x}:{st}"
+                            not_ok[key] = not_ok.get(key, 0) + 1
+                readback = {"a": await read_uniforms(None)}
+                for d in duts[1:]:
+                    readback[d.label] = await read_uniforms(d.url)
+                p["commits"] = {
+                    "seconds": seconds,
+                    "hz": hz,
+                    "every_s": every,
+                    "sent": commits,
+                    "moves": seq,
+                    "replies": kinds,
+                    "refusals": codes,
+                    "closed_at_s": closed_at,
+                    "results_not_ok": not_ok,
+                    "results_missing": no_result,
+                    "last": {str(k): v for k, v in sorted(last.items())},
+                    "readback": {
+                        k: ({str(s): x for s, x in v.items()} if isinstance(v, dict) else v)
+                        for k, v in readback.items()
+                    },
+                    "mismatch": commit_mismatches(last, readback),
+                }
+
             async def refused_phase(p: dict) -> None:
                 gw: Gw = loop_state["gw"]
                 _, rep = await gw.request(mesh_send(DISALLOWED[27], 950))
@@ -870,6 +1071,16 @@ def run(args: argparse.Namespace) -> int:
                         await devlog_phase(p, args.devlog_seconds, args.drag_hz)
                         if gw_closed():
                             raise RuntimeError("the control socket to the gateway closed")
+                if args.commit_seconds > 0:
+                    with phase("commits") as p:
+                        before = {d.label: gw_counters(d) for d in duts}
+                        await commits_phase(p, args.commit_seconds, args.drag_hz, args.commit_every)
+                        after = {d.label: gw_counters(d) for d in duts}
+                        p["gw_counters"] = {"before": before, "after": after}
+                        if gw_closed():
+                            raise RuntimeError(
+                                "the control socket to the gateway closed during the commits"
+                            )
                 with phase("refused") as p:
                     await refused_phase(p)
                     before = {d.label: gw_counters(d) for d in duts[1:]}
@@ -1109,6 +1320,14 @@ def main() -> int:
         help="read a member's device log through the gateway around two drags this long "
         "(without and with reads asked; 0: off; needs device-log firmware, L1 + L3)",
     )
+    ap.add_argument(
+        "--commit-seconds",
+        type=float,
+        default=0.0,
+        help="ctrldrop C12: a gain drag with interleaved commits of the other deck-A sliders, "
+        "then a read-back of every DUT, for this long (0: off; needs --fxb ..meshMix.fxb)",
+    )
+    ap.add_argument("--commit-every", type=float, default=0.25)
     ap.add_argument("--after-load-s", type=float, default=9.0)
     ap.add_argument("--gain-slot", type=int, default=0, help="meshTint's `gain` uniform slot")
     ap.add_argument("--round-gap", type=float, default=1.5)
