@@ -20,9 +20,9 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5061,
+    "test_cases": 5062,
     "test_cases_owned": 942,
-    "test_cases_unowned": 4119,
+    "test_cases_unowned": 4120,
     "test_cases_quarantined": 0,
     "gaps": 81
   },
@@ -2632,6 +2632,14 @@
         "ran": true
       },
       "//tools/ci:gh_pages_preview_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//tools/ci:macos_nix_volume_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -32359,6 +32367,16 @@
     {
       "case": "//tools/ci:gh_pages_preview_test#[target]",
       "target": "//tools/ci:gh_pages_preview_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//tools/ci:macos_nix_volume_test#[target]",
+      "target": "//tools/ci:macos_nix_volume_test",
       "path": "[target]",
       "owner": null,
       "via": null,
