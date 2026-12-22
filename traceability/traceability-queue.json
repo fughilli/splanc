@@ -17,12 +17,12 @@
       "provided_level": "simulation"
     },
     {
-      "kind": "stale",
+      "kind": "under-verified",
       "entity": "PR-13",
-      "message": "passing evidence recorded against another build than the current one: hitl_e2e.flash_boot::ble_advertising, hitl_e2e.improv_provision::provisioned, hitl_e2e.websocket_checks::agent_manifest, hitl_e2e.websocket_checks::cert_page, hitl_e2e.websocket_checks::rename, hitl_e2e.websocket_checks::time_sync, hitl_e2e.websocket_checks::ws_connect",
+      "message": "demands hitl, best passing evidence is simulation",
       "route": "human-gate",
       "demanded_level": "hitl",
-      "provided_level": "hitl"
+      "provided_level": "simulation"
     },
     {
       "kind": "under-verified",
@@ -79,12 +79,12 @@
       "demanded_level": "simulation"
     },
     {
-      "kind": "stale",
+      "kind": "under-verified",
       "entity": "PR-23",
-      "message": "passing evidence recorded against another build than the current one: hitl_e2e.run::completed",
+      "message": "demands hitl, best passing evidence is simulation",
       "route": "human-gate",
       "demanded_level": "hitl",
-      "provided_level": "hitl"
+      "provided_level": "simulation"
     },
     {
       "kind": "under-verified",
@@ -143,12 +143,12 @@
       "provided_level": "simulation"
     },
     {
-      "kind": "stale",
+      "kind": "under-verified",
       "entity": "PR-35",
-      "message": "passing evidence recorded against another build than the current one: hitl_e2e.websocket_checks::board_caps, hitl_e2e.websocket_checks::build_info",
+      "message": "demands hitl, best passing evidence is simulation",
       "route": "human-gate",
       "demanded_level": "hitl",
-      "provided_level": "hitl"
+      "provided_level": "simulation"
     },
     {
       "kind": "under-verified",
@@ -181,10 +181,10 @@
       "provided_level": "simulation"
     },
     {
-      "kind": "under-verified",
+      "kind": "incomplete",
       "entity": "PR-40",
-      "message": "demands hitl, best passing evidence is simulation",
-      "route": "human-gate",
+      "message": "2/3 passed; 1 not run (//pi/hitl/harness:mesh_join_admin)",
+      "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "simulation"
     },
@@ -195,10 +195,10 @@
       "route": "autonomous"
     },
     {
-      "kind": "under-verified",
+      "kind": "incomplete",
       "entity": "PR-41",
-      "message": "demands hitl, best passing evidence is simulation",
-      "route": "human-gate",
+      "message": "3/4 passed; 1 not run (//pi/hitl/harness:flash_render_netstack)",
+      "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "simulation"
     },
@@ -209,10 +209,10 @@
       "route": "autonomous"
     },
     {
-      "kind": "under-verified",
+      "kind": "incomplete",
       "entity": "PR-42",
-      "message": "demands hitl, best passing evidence is simulation",
-      "route": "human-gate",
+      "message": "5/6 passed; 1 not run (//pi/hitl/harness:connect_render_netstack)",
+      "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "simulation"
     },
