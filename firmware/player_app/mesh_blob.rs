@@ -131,8 +131,12 @@ impl LocalLook {
 /// How often the member re-reads fx.pb's write counter when it isn't known yet.
 const LOOK_POLL_US: i64 = 1_000_000;
 
-/// How long a catch-up waits for this member's fx.pb to be known (see scene_work).
-#[allow(dead_code)]
+/// How long a catch-up waits for this member's fx.pb to be known ([`scene_work`]). On a P4 the
+/// mesh runs on the C6 front end, which knows fx.pb through a copy it fetches over the link:
+/// none until the link is up (a P4 boot reaches it 3.6-4.0 s after reset, n=116 boots on the
+/// rig), then within a heartbeat (0.1 s), the copy poll (0.5 s) and one fetch (at most 1 s,
+/// retried after 0.5 s): ~6.1 s at worst from a catch-up that arrives at the reset. 10 s
+/// leaves room for one more failed fetch. A C6 player reads its own fx.pb: never waits.
 const CATCHUP_WAIT_US: i64 = 10_000_000;
 
 /// Blobs a fixture holds at once (receiving + complete + staged).
@@ -216,11 +220,14 @@ pub struct Slots {
     pub s: [Slot; SLOTS],
     pub now_us: i64,
     pub stats: SlotStats,
+    /// fx.pb's write counter when the `fxpb` slot was read: that slot is fx.pb only while the
+    /// counter is still there (a new effect of the same size is another frame).
+    pub fxpb_gen: Option<u32>,
 }
 
 impl Slots {
     pub fn new() -> Slots {
-        Slots { s: [Slot::FREE; SLOTS], now_us: 0, stats: SlotStats::default() }
+        Slots { s: [Slot::FREE; SLOTS], now_us: 0, stats: SlotStats::default(), fxpb_gen: None }
     }
 
     fn total(&self) -> usize {
@@ -277,13 +284,25 @@ impl Slots {
     /// This fixture's persisted effect frame, as a complete blob (it is what a catch-up
     /// sends, and what a member already showing the effect has). Its slot.
     pub fn load_fxpb(&mut self) -> Option<usize> {
+        let mut gen = 0u32;
+        let known = unsafe { lm_mesh_fx_gen(&mut gen) } != 0;
         let n = unsafe { lm_mesh_effect_file(core::ptr::null_mut(), 0) } as usize;
         if n == 0 || n > blob::BLOB_MAX {
             return None;
         }
-        if let Some(i) = self.s.iter().position(|s| s.fxpb && s.state != SlotState::Free && s.len == n) {
-            return Some(i);
+        // The copy read before, while fx.pb hasn't been written since. Not by its size: an
+        // app's effect change is often the same program with other constants (same size), and
+        // taking the old copy for it made a catch-up skip as "already showing" and the
+        // LocalLook record miss the local load.
+        if known && self.fxpb_gen == Some(gen) {
+            if let Some(i) = self.s.iter().position(|s| s.fxpb && s.state != SlotState::Free && s.len == n) {
+                return Some(i);
+            }
         }
+        for s in self.s.iter_mut() {
+            s.fxpb = false;
+        }
+        self.fxpb_gen = None;
         let i = self.alloc(n)?;
         let got = unsafe { lm_mesh_effect_file(self.s[i].ptr, n as u32) } as usize;
         if got != n {
@@ -295,11 +314,13 @@ impl Slots {
             // Already held under another slot (the share it came from).
             self.s[i].release();
             self.s[j].fxpb = true;
+            self.fxpb_gen = known.then_some(gen);
             return Some(j);
         }
         self.s[i].hash = h;
         self.s[i].state = SlotState::Held;
         self.s[i].fxpb = true;
+        self.fxpb_gen = known.then_some(gen);
         self.note();
         Some(i)
     }
@@ -530,6 +551,9 @@ pub struct BlobState {
     pub look_tried_us: i64,
     pub mesh_fx: Option<Hash>,
     pub catchups_kept: u32,
+    /// A catch-up waiting for fx.pb to be known (its op, since when), and how many timed out.
+    pub catchup_wait: Option<(u32, i64)>,
+    pub catchups_waited_out: u32,
 }
 
 impl BlobState {
@@ -965,8 +989,47 @@ unsafe fn staged_poll(m: &mut Mesh, now_us: i64) {
     }
 }
 
+/// A due scene: applied now, except a catch-up while this member's fx.pb isn't known (a P4
+/// that just booted: its front end has no current copy yet). The ordering rule needs it, so
+/// the catch-up waits for it, at most [`CATCHUP_WAIT_US`]; then it applies under the old rule.
+/// Nothing shows differently while it waits: the fixture keeps rendering what it has (on a P4,
+/// the effect it restored at boot).
 #[inline(never)]
 fn scene_work(m: &mut Mesh, now_us: i64) {
+    let Some((_, msg)) = m.bs.work.scene else { return };
+    let catch_up = msg.flags & SceneMsg::CATCH_UP != 0 && msg.flags & SceneMsg::VISITOR == 0;
+    if catch_up {
+        let since = match m.bs.catchup_wait {
+            Some((op, t)) if op == msg.op_id => t,
+            _ => {
+                m.bs.catchup_wait = Some((msg.op_id, now_us));
+                now_us
+            }
+        };
+        let mut gen = 0u32;
+        let known = unsafe { lm_mesh_fx_gen(&mut gen) } != 0;
+        let waited_ms = (now_us - since) / 1000;
+        if !known && now_us - since < CATCHUP_WAIT_US {
+            // Keep its blobs from the idle sweep while it waits.
+            for (h, _) in msg.blobs() {
+                if let Some(i) = m.blobs.held(h) {
+                    m.blobs.s[i].used_us = now_us;
+                }
+            }
+            return;
+        }
+        if !known {
+            m.bs.catchups_waited_out += 1;
+        }
+        if waited_ms > 0 {
+            m.log(format_args!(
+                "[mesh] catch-up op={:x} waited_ms={waited_ms} for this fixture's effect: {}",
+                msg.op_id,
+                if known { "known" } else { "still unknown, old rule" }
+            ));
+        }
+    }
+    m.bs.catchup_wait = None;
     if let Some((origin, msg)) = m.bs.work.scene.take() {
         apply_scene(m, origin, &msg, now_us);
     }
