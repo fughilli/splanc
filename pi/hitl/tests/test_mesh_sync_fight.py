@@ -599,21 +599,6 @@ class InjectedBugs(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("integrator_phase", failed(gate, "reboot-m1"))
 
-    def test_catch_up_overwrites_the_local_load(self):
-        gate, rc, _ = run_flow({"old_rule"}, phases="fight-local")
-        self.assertIn("catch_up_kept_local", failed(gate, "fight-local"))
-        self.assertEqual(rc, 1)
-
-    def test_reload_loop_after_a_local_load(self):
-        gate, rc, _ = run_flow({"reload_loop"}, phases="fight-local")
-        self.assertEqual(rc, 1)
-        self.assertTrue(
-            any(
-                w.endswith("no_reload_loop") or w == "no_fight_while_live"
-                for w in failed(gate, "fight-local")
-            )
-        )
-
     def test_a_p4_console_junk_byte_does_not_lose_mesh_off(self):
         # Run 2: a P4's port open left a stray byte that ate `MESH OFF`. The harness types a
         # bare CR LF first, so the split really takes the P4's radio down.
@@ -624,18 +609,6 @@ class InjectedBugs(unittest.TestCase):
         gate, rc, _ = run_flow({"off_ignored"}, phases="rf")
         self.assertEqual(rc, 1)
         self.assertIn("m2_radio_off", failed(gate, "rf"))
-
-    def test_two_gateways_wall_clocks_alternate(self):
-        # Run 2: after the session moved and moved back, both gateways kept sending their
-        # wall-clock record and members took each in turn.
-        gate, rc, _ = run_flow({"wall_alternate"}, phases="gateway,soak", soak_min=5)
-        self.assertEqual(rc, 1)
-        self.assertTrue(any(w.endswith("_wall_clock_one_origin") for w in failed(gate, "soak")))
-
-    def test_two_clients_split_the_mesh(self):
-        gate, rc, _ = run_flow({"arrival_order"}, phases="fight-two")
-        self.assertEqual(rc, 1)
-        self.assertIn("deterministic", failed(gate, "fight-two"))
 
     def test_phase_pop_in_the_soak(self):
         gate, rc, _ = run_flow({"pop"}, phases="soak")
@@ -684,17 +657,6 @@ class Core(unittest.TestCase):
         a, b = core.Integ(0, 10.0, 3599.99), core.Integ(1, 11.0, 0.99)
         self.assertAlmostEqual(core.circ(b.start, a.start), 0.0, places=6)
         self.assertEqual(core.integ_reloads([a, b]), [])
-
-    def test_fight_rule(self):
-        r = [
-            core.Round("A", {"A": "x", "B": "y"}, "y", 0),
-            core.Round("B", {"A": "z", "B": "w"}, "z", 0),
-        ]
-        self.assertEqual(core.fight_rule(r)[0], "last_sender")
-        r[1] = core.Round("B", {"A": "z", "B": "w"}, "w", 0)
-        self.assertEqual(core.fight_rule(r)[0], "client:B")
-        r[1] = core.Round("B", {"A": "z", "B": "w"}, None, 0)
-        self.assertIsNone(core.fight_rule(r)[0])
 
     def test_fps_reset_counts_a_load(self):
         self.assertEqual(core.fps_resets([(0, 80), (1, 80), (2, 30), (3, 45), (4, 80)]), [2])

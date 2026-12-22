@@ -795,7 +795,7 @@ requirements:
     satisfies: [UN-7, UN-9]
     method: hitl
     modules: [firmware, pi/hitl]
-    verified_by: ['//pi/hitl/tests:mesh_sync_fight_test']
+    verified_by: ['//pi/hitl/tests:mesh_fight_test']
 
 # --------------------------------------------------------------------------- #
 # Risks (FUG-88 RISK-1..12)                                                 #

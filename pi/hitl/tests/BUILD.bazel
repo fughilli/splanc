@@ -232,3 +232,20 @@ py_test(
         requirement("websockets"),
     ],
 )
+
+# PR-50: the fight half, on the same fake mesh.
+py_test(
+    name = "mesh_fight_test",
+    size = "medium",
+    srcs = [
+        "test_mesh_fight.py",
+        "test_mesh_sync_fight.py",
+    ],
+    imports = ["."],
+    main = "test_mesh_fight.py",
+    deps = [
+        "//pi/hitl/harness:mesh_sync_fight_lib",
+        "//pi/server",
+        requirement("websockets"),
+    ],
+)
