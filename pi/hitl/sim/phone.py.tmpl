@@ -1,2 +1,13 @@
 PORT = $port
 exec(compile(open("$central").read(), "host_central.py", "exec"))
+VTIME = $vtime  # HITL_PYRITE_VTIME=1: the file that carries the sim's clock to the test code (shims/python/vtime.py)
+if VTIME:
+    import mmap
+
+    with open(VTIME, "r+b") as f:
+        _vtime = memoryview(mmap.mmap(f.fileno(), 24)).cast("Q")
+
+    class Peer(Peer):  # noqa: F821 — host_central's; its timer runs every virtual millisecond
+        def on_timer(self):
+            _vtime[1] = int(self.ctx.now_us)
+            super().on_timer()

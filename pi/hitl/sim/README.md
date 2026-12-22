@@ -61,6 +61,20 @@ rustc --edition 2021 -O fx_compiler/bin/compile_main.rs --extern ledmapper_fx_co
 * **hitl-flash restarts the sim** with the merged image instead of running esptool over RFC 2217. A flash is a cold boot
   (an erased filesystem with `--erase-fs`), and so is `--reset` without `HITL_PYRITE_RFC2217=1` (for `sim` 0.11.9 and older, whose
   scenarios have no `bridge: rfc2217:`), with the flash kept.
+* **Virtual time** (`HITL_PYRITE_VTIME=1`, off by default; needs a `sim` with `gateway: ntp:`, newer than 0.11.9, else the run
+  fails saying so): the test code's clock is the simulator's, so a clock or latency gate does not depend on how fast the host
+  runs the sim. No test file, limit or assertion changes, and the device's own clock is never the reference.
+  * Virtual: `time.time`, `time.time_ns`, `time.monotonic`, `time.monotonic_ns`, `time.sleep` and `asyncio.sleep`, **when
+    called from a file in `pi/hitl/harness/`** (not `pyrite_backend.py`) or, in rig-side scripts, from a shipped script or
+    `-c` code; the serial line stamps; and the NTP time the gateway answers (no real time server is asked).
+  * Host time, as before: everything called from the standard library or third-party code (the event loop's own timers,
+    `asyncio.wait_for`/`wait` timeouts, socket, websocket and `subprocess` timeouts), `time.gmtime`/`localtime`/`strftime`
+    with no time argument, `perf_counter`, `datetime`, the BLE shim, and the backend's own wall bounds.
+    A `wait_for` timeout in a test is therefore still wall seconds.
+  * The clock starts at the host's UTC, is monotonic, is never ahead of the sim and at most 1 virtual ms behind it (the BLE
+    peer writes the sim's time to a shared file every virtual ms). It falls behind UTC by as much as the sim lags. While
+    no sim runs it advances with the host. The sim's gateway still exchanges frames every 10 ms of virtual time.
+  * `HITL_PYRITE_WALL_STAMPS` is ignored: serial stamps and the test's clock are already one clock.
 * **Time dilation**: the sim is 3-10x slower than silicon on a loaded host, so `HITL_PYRITE_TIME_SCALE=N` stretches the wall timeouts the tests
   pass to `urlopen`, `socket.create_connection`, `websockets.connect` (open + ping) and, inside the rig-side scripts, `asyncio.wait_for`/`wait`.
   A `sleep(s)` of a second or more in a test waits s seconds of the **sim's** clock (the newest serial timestamp), so "wait for the

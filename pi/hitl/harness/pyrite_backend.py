@@ -6,6 +6,8 @@ See pi/hitl/sim/README.md for what is served and what raises NotImplementedError
 
 Env: PYRITE_SIM (sim binary), PYRITE_PEERS (a github.com/simantic-dev/examples checkout: the BLE central + WS2812 peers; the C6 ROM is built into sim), PYRITE_WS2812 (override the decoder peer path), HITL_PYRITE_ESPTOOL (esptool command),
 HITL_PYRITE_IMAGE (boot this merged flash image at acquire, for --skip-flash runs), HITL_PYRITE_LOGDIR (dump the last boot's full serial there),
+HITL_PYRITE_VTIME=1 (the test code's clock is the sim's virtual time, and the gateway answers NTP from it: sim/shims/python/vtime.py;
+needs a sim with `gateway: ntp:`, newer than 0.11.9),
 HITL_PYRITE_RFC2217=1 (`hitl-monitor --reset` resets the chip in place over RFC 2217; needs a sim with `bridge: rfc2217:`, newer than 0.11.9).
 Rig-side `python3 <script>` commands run locally against the bleak shim (sim/shims/python/bleak) over the sim's host-driven BLE central.
 """
@@ -14,6 +16,7 @@ from __future__ import annotations
 
 import atexit
 import base64
+import importlib.util
 import json
 import os
 import re
@@ -47,6 +50,17 @@ _MAC = "24:0a:c4:ef:ea:5e"
 _UNIT = "c6-" + _MAC.replace(":", "")[-6:]
 
 
+def _load_vtime():
+    spec = importlib.util.spec_from_file_location("vtime", os.path.join(_SHIMS, "vtime.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _vtime() -> bool:
+    return os.environ.get("HITL_PYRITE_VTIME") == "1"
+
+
 def _rfc2217() -> bool:
     return os.environ.get("HITL_PYRITE_RFC2217") == "1"
 
@@ -76,7 +90,8 @@ def _dilate_timeouts() -> None:
 
     create_connection.dilated = True
     urllib.request.urlopen, socket.create_connection = urlopen, create_connection
-    _dilate_sleeps()
+    if not _vtime():  # virtual time replaces the sleeps itself
+        _dilate_sleeps()
     try:
         import websockets
 
@@ -154,6 +169,7 @@ class PyriteReservation(Reservation):
         self._ble_port = self._mdns_port = self._usj_port = 0
         self._image: str | None = None
         self._regions: list[tuple[int, bytes]] = []
+        self._clock = None  # vtime.Clock under HITL_PYRITE_VTIME=1
 
     # --- lifecycle -----------------------------------------------------
     def acquire(self) -> None:
@@ -167,7 +183,12 @@ class PyriteReservation(Reservation):
         self._osc_port = _free_local_port()  # the gateway's UDP forward to the DUT's OSC port 9000
         self._ble_port, self._mdns_port, self._usj_port = _free_local_port(), _free_local_port(), _free_local_port()
         os.makedirs(os.path.join(self._dir, "lock"))
-        for f in ("bleak", "sitecustomize.py"):  # a raw _ssh_base() command sets PYTHONPATH to tmp alone
+        if _vtime() and not self._clock:
+            vtime = _load_vtime()
+            self._clock = vtime.Clock(os.path.join(self._dir, "vtime"), create=True)
+            vtime.install(self._clock, (os.path.dirname(os.path.abspath(__file__)) + os.sep,), exclude=(__file__,))
+            print("pyrite: virtual time: the test code's time/monotonic/sleep follow the sim's clock", flush=True)
+        for f in ("bleak", "sitecustomize.py", "vtime.py"):  # a raw _ssh_base() command sets PYTHONPATH to tmp alone
             os.symlink(os.path.abspath(os.path.join(_SHIMS, f)), os.path.join(self._dir, f))
         self.user = "pyrite"
         atexit.register(self._stop)
@@ -258,11 +279,13 @@ class PyriteReservation(Reservation):
         for p in (central, ws2812):
             if not os.path.isfile(p):
                 raise ReserveError(f"PYRITE_PEERS={sf!r} is not a simantic-dev/examples checkout with {p}")
-        phone = self._render("phone.py", port=self._ble_port, central=central)
+        # serial stamps (and, under virtual time, NTP and the test's clock) are epoch + sim seconds
+        epoch = self._clock.sim_started() if self._clock else time.time()
+        phone = self._render("phone.py", port=self._ble_port, central=central, vtime=repr(os.path.join(self._dir, "vtime") if self._clock else ""))
         board = self._render("dev.board", phone=phone, ws2812=ws2812)
         scenario = self._render(
             "scenario.yaml", flash=boot, board=board, ssid=SSID, psk=PSK,
-            p443=self._ports[443], p80=self._ports[80], p81=self._ports[81], mdns=self._mdns_port, osc=self._osc_port, usj=self._usj_port, usj_bridge="rfc2217" if _rfc2217() else "tcp", mac=_MAC, timeout=int(_MAX_WALL_S * 2),
+            p443=self._ports[443], p80=self._ports[80], p81=self._ports[81], mdns=self._mdns_port, osc=self._osc_port, usj=self._usj_port, usj_bridge="rfc2217" if _rfc2217() else "tcp", ntp=f", ntp: {epoch:.6f}" if self._clock else "", mac=_MAC, timeout=int(_MAX_WALL_S * 2),
         )
         sim = os.environ.get("PYRITE_SIM", "sim")
         with self._lock:
@@ -270,13 +293,13 @@ class PyriteReservation(Reservation):
             self._serial, self._peer = [], []
             self._vt, self._boot_vt, self._ubuf = 0.0, 0.0, b""
         self._t0 = time.monotonic()
-        self._epoch = time.time()  # serial stamps are epoch + sim seconds
+        self._epoch = epoch
         self._proc = subprocess.Popen(
             [sim, "run", "--scenario", scenario, *(["--real-time"] if os.environ.get("PYRITE_SIM_REALTIME", "1") != "0" else []), "--dump-mem", f"{state}@0x30000000+{_FLASH_SIZE:#x}"],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True,
         )
         for stream, sink in ((self._proc.stdout, self._serial), (self._proc.stderr, self._peer)):
-            threading.Thread(target=self._pump, args=(stream, sink), daemon=True).start()
+            threading.Thread(target=self._pump, args=(self._proc, stream, sink), daemon=True).start()
         self._wall = threading.Timer(_MAX_WALL_S, self._stop)  # bound every sim run
         self._wall.daemon = True
         self._wall.start()
@@ -306,7 +329,7 @@ class PyriteReservation(Reservation):
                             return
         raise ReserveError("no ROM banner after the RFC 2217 reset")
 
-    def _pump(self, stream, sink: list) -> None:
+    def _pump(self, proc, stream, sink: list) -> None:
         for line in stream:
             line = line.rstrip("\n")
             if sink is self._serial:
@@ -319,12 +342,15 @@ class PyriteReservation(Reservation):
                 for raw in done:
                     with self._lock:
                         sink.append(raw.decode("utf-8", "replace").rstrip("\r"))
-                        self._stamps.append(time.time() if os.environ.get("HITL_PYRITE_WALL_STAMPS") else self._epoch + self._vt)  # default: the DUT's clock (stdout arrives in bursts); wall: when the line arrived, to match tests that mark phases with time.time()
+                        self._stamps.append(time.time() if os.environ.get("HITL_PYRITE_WALL_STAMPS") and not self._clock else self._epoch + self._vt)  # default: the DUT's clock (stdout arrives in bursts); wall: when the line arrived, to match tests that mark phases with time.time()
                         self._lock.notify_all()
                 continue
             with self._lock:
                 sink.append(line)
                 self._lock.notify_all()
+        if self._clock and self._proc is proc and sink is self._serial:  # it died on its own: do not freeze the test's sleeps
+            proc.wait()
+            self._clock.sim_stopped()
 
     def _stop(self) -> None:
         p, self._proc = self._proc, None
@@ -334,6 +360,9 @@ class PyriteReservation(Reservation):
                 p.wait(timeout=30)  # the sim dumps the flash (hitl-monitor --reset boots from it) before it exits
             except Exception:  # noqa: BLE001
                 os.killpg(p.pid, 9)
+                p.wait()
+        if self._clock:
+            self._clock.sim_stopped()
 
     def _wait(self, sink: list, pred, timeout: float):
         """Block until pred(text of sink) is truthy, the sim dies, or `timeout` s; return pred's last value."""
@@ -474,6 +503,8 @@ class PyriteReservation(Reservation):
         in the text the test parses), and the BLE marker; bounded by _PATIENCE wall seconds per window second."""
         end = time.monotonic() + secs * _PATIENCE
         self._wait(self._serial, lambda t: "[ble] advertising" in t, secs * _PATIENCE)
+        if self._clock and self._proc and self._proc.poll() is not None and any("unknown field `ntp`" in x for x in self._peer):
+            raise ReserveError("HITL_PYRITE_VTIME=1 needs a sim with `gateway: ntp:` (newer than 0.11.9): update sim, or unset it")
         while self._vt < self._boot_vt + secs and time.monotonic() < end and self._proc and self._proc.poll() is None:
             time.sleep(0.5)
 
@@ -557,6 +588,7 @@ class PyriteReservation(Reservation):
 
     def _rig_env(self) -> dict[str, str]:
         return dict(
+            **({"HITL_PYRITE_VTIME_FILE": os.path.join(self._dir, "vtime")} if self._clock else {}),
             HITL_PYRITE_RIGSIDE="1",
             HOST_CENTRAL_PORT=str(self._ble_port),
             HITL_BLE_ADAPTER_LOCK=os.path.join(self._dir, "lock", "adapter.lock"),

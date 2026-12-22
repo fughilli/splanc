@@ -28,6 +28,12 @@ if _scale != 1:  # the sim is _scale x slower than silicon; the scripts' asyncio
 
     _socket.create_connection, _socket.socket.settimeout = _cc, _st
 
+_vtime_file = os.environ.get("HITL_PYRITE_VTIME_FILE")
+if _vtime_file:  # HITL_PYRITE_VTIME=1: the shipped scripts (in the reservation's dir, or `-c`) run on the sim's clock too
+    import vtime
+
+    vtime.install(vtime.Clock(_vtime_file), (os.path.dirname(_vtime_file) + os.sep, "<string>"))
+
 _spec = os.environ.get("HITL_PYRITE_NETMAP")
 if _spec:
     _map = {tuple(k.split(":")): int(v) for k, v in (e.split("=") for e in _spec.split(","))}

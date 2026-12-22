@@ -13,7 +13,7 @@ media:
     channel: 1
     connect: [splanc.wifi]
     ap: { ssid: $ssid, password: $psk }
-    gateway: { mdns: $mdns, mdns_rewrite: false, forward: [{ host: $p443, device: 443 }, { host: $p80, device: 80 }, { host: $p81, device: 81 }, { host: $osc, device: 9000, proto: udp }] }
+    gateway: { mdns: $mdns, mdns_rewrite: false, forward: [{ host: $p443, device: 443 }, { host: $p80, device: 80 }, { host: $p81, device: 81 }, { host: $osc, device: 9000, proto: udp }]$ntp }
   - type: uart
     connect: [splanc.usj]
     bridge: $usj_bridge:$usj
