@@ -152,6 +152,12 @@ use_repo(
     "rust_macos_aarch64__aarch64-unknown-linux-musl__stable_tools",
     "rust_macos_x86_64__aarch64-unknown-linux-musl__stable_tools",
     "rust_toolchains",
+    # The C3's riscv32imc tools, for the board-constrained wrappers in
+    # //firmware/c3/rust (see the register_toolchains below).
+    "rust_linux_aarch64__riscv32imc-unknown-none-elf__stable_tools",
+    "rust_linux_x86_64__riscv32imc-unknown-none-elf__stable_tools",
+    "rust_macos_aarch64__riscv32imc-unknown-none-elf__stable_tools",
+    "rust_macos_x86_64__riscv32imc-unknown-none-elf__stable_tools",
 )
 
 # libc:musl-scoped rust + cc toolchains for the static Pi player, BEFORE the
@@ -170,6 +176,10 @@ register_toolchains(
 
 # ESP32-P4 Rust, ahead of the hub (see the repository_set above).
 register_toolchains("//firmware/p4/rust:all")
+
+# ESP32-C3 Rust (riscv32imc), ahead of the hub: otherwise a C3 build gets the C6's
+# riscv32imac toolchain (same constraints, registered first) and traps on amo*.
+register_toolchains("//firmware/c3/rust:all")
 
 register_toolchains("@rust_toolchains//:all")
 

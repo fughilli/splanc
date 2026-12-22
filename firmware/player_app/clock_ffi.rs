@@ -965,8 +965,7 @@ pub unsafe extern "C" fn lm_clock_offer(unix_ms: i64, at_us: i64, err_ms: u32, s
     if unix_ms <= 0 || err_ms == 0 {
         return -1;
     }
-    if MODULE_SLOT_STATE
-        .compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed)
+    if crate::atomic_rmw::compare_exchange_u8(&MODULE_SLOT_STATE, 0, 1, Ordering::Acquire, Ordering::Relaxed)
         .is_err()
     {
         return 1;

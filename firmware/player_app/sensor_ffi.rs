@@ -324,16 +324,16 @@ pub(crate) unsafe fn bus_write_read(addr: u8, wr: &[u8], rd: &mut [u8]) -> bool 
 /// Run a calibration action posted by calibrate_sensors (whichever context owns
 /// the hub calls this before advancing it).
 unsafe fn apply_pending_cal(hub: &mut Hub) {
-    if MOUNT_PENDING.swap(false, Ordering::AcqRel) {
+    if crate::atomic_rmw::swap_bool(&MOUNT_PENDING, false, Ordering::AcqRel) {
         let (q, residual, poses, yaw, ts) = *addr_of!(MOUNT_REQ);
         hub.set_extrinsic(ledmapper_sensor::math::Quat::from_array(q).normalized(), residual, poses, yaw, ts);
         CAL_RESULT.store(1, Ordering::Relaxed);
-        CAL_SEQ.fetch_add(1, Ordering::Release);
+        crate::atomic_rmw::fetch_add_u32(&CAL_SEQ, 1, Ordering::Release);
     }
-    if MAP_CHANGED.swap(false, Ordering::AcqRel) {
+    if crate::atomic_rmw::swap_bool(&MAP_CHANGED, false, Ordering::AcqRel) {
         hub.map_changed();
     }
-    let act = PENDING_CAL.swap(0, Ordering::AcqRel);
+    let act = crate::atomic_rmw::swap_u8(&PENDING_CAL, 0, Ordering::AcqRel);
     if act != 0 {
         let action = match act {
             1 => Some(CalAction::GyroBias),
@@ -348,7 +348,7 @@ unsafe fn apply_pending_cal(hub: &mut Hub) {
                 Err(CalError::NotAtRest) => 3,
             };
             CAL_RESULT.store(r, Ordering::Relaxed);
-            CAL_SEQ.fetch_add(1, Ordering::Release);
+            crate::atomic_rmw::fetch_add_u32(&CAL_SEQ, 1, Ordering::Release);
         }
     }
 }
@@ -591,7 +591,7 @@ pub(crate) unsafe fn handle_set_capture_profile(frame: &[u8], out: *mut u8, out_
         }
         (*addr_of_mut!(PROFILE))[..p.len()].copy_from_slice(p);
         PROFILE_LEN = p.len();
-        PROFILE_GEN.fetch_add(1, Ordering::Release);
+        crate::atomic_rmw::fetch_add_u32(&PROFILE_GEN, 1, Ordering::Release);
     }
     handle_get_capture_profile(out, out_cap)
 }
@@ -644,6 +644,6 @@ pub unsafe extern "C" fn lm_capture_profile_get(out: *mut u8, cap: usize) -> usi
 #[no_mangle]
 pub unsafe extern "C" fn lm_map_replaced() {
     PROFILE_LEN = 0;
-    PROFILE_GEN.fetch_add(1, Ordering::Release);
+    crate::atomic_rmw::fetch_add_u32(&PROFILE_GEN, 1, Ordering::Release);
     MAP_CHANGED.store(true, Ordering::Release);
 }

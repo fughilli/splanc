@@ -55,6 +55,7 @@ use micropb::PbRead;
 // Sensor core glue: lm_sensor_* C ABI, the seqlocked snapshot, get_sensors /
 // calibrate_sensors (docs/design/sensor-core.md).
 mod sensor_ffi;
+pub mod atomic_rmw;
 pub use sensor_ffi::*;
 // Named live values (sensor fusion outputs, driver exports) bound to effect
 // uniforms by name (docs/design/sensor-core.md).
