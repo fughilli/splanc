@@ -13,6 +13,12 @@
 //!   one). A new meaning gets a new message type.
 //! - Unknown message types are dropped.
 //!
+//! A `BEAT` body is one or more **records**, each `len: u8 ‖ message` (a reader gets each
+//! message's exact bytes, so a message may grow fields without breaking the framing). A
+//! node sends one body per 250 ms: its onsets since the last one and its model, 77 B with
+//! the usual 25 hops, so one frame on any backhaul; never more than [`MAX_BODY`].
+//! Sent one hop (hop limit 0, never relayed): the beat is a neighbourhood's business.
+//!
 //! | Type | Message  | Sent by               | Rate                | Bytes  |
 //! | ---- | -------- | --------------------- | ------------------- | ------ |
 //! | 0x01 | `Onsets` | every node with a mic | 4 Hz (25 hops each) | 13 + n |
@@ -153,11 +159,52 @@ impl Model {
 
 /// The largest beat message.
 pub const MAX_MSG: usize = if Onsets::MAX_LEN > Model::MAX_LEN { Onsets::MAX_LEN } else { Model::MAX_LEN };
+/// The largest `BEAT` body a node sends: UWB's payload, so a mixed mesh carries it.
+pub const MAX_BODY: usize = UWB_PAYLOAD;
+/// Hops that still fit one body with a model (the usual 25 do).
+pub const HOPS_WITH_MODEL: usize = MAX_BODY - 2 - Onsets::HEAD - Model::LEN;
 
-// Frame budgets (worst cases): every message fits UWB's payload, so a mixed mesh carries it.
-const _: () = assert!(Onsets::MAX_LEN <= UWB_PAYLOAD);
-const _: () = assert!(Model::MAX_LEN <= UWB_PAYLOAD);
-const _: () = assert!(MAX_MSG <= WIFI_PAYLOAD);
+// Frame budgets (worst cases): every message fits UWB's payload as one record.
+const _: () = assert!(1 + Onsets::MAX_LEN <= MAX_BODY);
+const _: () = assert!(1 + Model::MAX_LEN <= MAX_BODY);
+const _: () = assert!(MAX_BODY <= WIFI_PAYLOAD);
+const _: () = assert!(HOPS_WITH_MODEL >= 25);
+
+/// Append `msg` to `body[..*len]` as one record; false (body unchanged) if it doesn't fit.
+pub fn put_record(body: &mut [u8], len: &mut usize, msg: &[u8]) -> bool {
+    let end = *len + 1 + msg.len();
+    if msg.is_empty() || msg.len() > u8::MAX as usize || end > body.len().min(MAX_BODY) {
+        return false;
+    }
+    body[*len] = msg.len() as u8;
+    body[*len + 1..end].copy_from_slice(msg);
+    *len = end;
+    true
+}
+
+/// The records of a `BEAT` body, in order; stops at the first malformed one.
+pub fn records(body: &[u8]) -> Records<'_> {
+    Records { rest: body }
+}
+
+pub struct Records<'a> {
+    rest: &'a [u8],
+}
+
+impl<'a> Iterator for Records<'a> {
+    type Item = &'a [u8];
+    fn next(&mut self) -> Option<&'a [u8]> {
+        let (&n, tail) = self.rest.split_first()?;
+        let n = n as usize;
+        if n == 0 || n > tail.len() {
+            self.rest = &[];
+            return None;
+        }
+        let (msg, rest) = tail.split_at(n);
+        self.rest = rest;
+        Some(msg)
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -198,5 +245,29 @@ mod tests {
         // Types don't cross.
         assert!(Onsets::decode(&b[..n]).is_none());
         assert!(MAX_MSG <= UWB_PAYLOAD);
+        // Records: the usual body (25 hops + a model) is 77 B, one frame on UWB too.
+        let hops = [7u8; 25];
+        let o = Onsets { seq: 1, quality: 2, level: 3, t0_us: 4, hops: &hops };
+        let mut ob = [0u8; MAX_MSG];
+        let on = o.encode(&mut ob).unwrap();
+        let mut body = [0u8; MAX_BODY];
+        let mut len = 0;
+        assert!(put_record(&mut body, &mut len, &ob[..on]));
+        assert!(put_record(&mut body, &mut len, &b[..n]));
+        assert_eq!(len, 77);
+        let got: Vec<&[u8]> = records(&body[..len]).collect();
+        assert_eq!(got.len(), 2);
+        assert_eq!(Onsets::decode(got[0]), Some(o));
+        assert_eq!(Model::decode(got[1]), Some(m));
+        // A full onsets record and a model don't fit one body: refused, body unchanged.
+        let full = Onsets { hops: &[1u8; MAX_HOPS], ..o };
+        let fl = full.encode(&mut ob).unwrap();
+        let mut len2 = 0;
+        assert!(put_record(&mut body, &mut len2, &ob[..fl]));
+        assert!(!put_record(&mut body, &mut len2, &b[..n]));
+        assert_eq!(len2, 1 + fl);
+        // Truncated bodies stop cleanly.
+        assert_eq!(records(&body[..len - 1]).count(), 1);
+        assert_eq!(records(&[]).count(), 0);
     }
 }

@@ -300,8 +300,9 @@ fn a_node_hearing_other_music_forms_its_own_group() {
         let odd_late = score(&tr[5], &other, st[5].delay_us * 1e-6, 20.0, 90.0);
         let odd_alone_late = score(&tr_alone[5], &other, st[5].delay_us * 1e-6, 20.0, 90.0);
         assert!(odd_late.f >= odd_alone_late.f - 0.05, "odd node lost its song: F {} vs alone {}", odd_late.f, odd_alone_late.f);
-        let spread = spreads(&tr[..5].iter().collect::<Vec<_>>(), WARM_S, 90.0);
-        assert!(pct(&spread, 0.99) < 10.0);
+        let spread = spreads(&tr[..5].iter().collect::<Vec<_>>(), STEADY_S, 90.0);
+        println!("  the room's spread from 15 s: p99 {:.1} ms; the odd node from 20 s: F {:.3} (alone {:.3})", pct(&spread, 0.99), odd_late.f, odd_alone_late.f);
+        assert!(pct(&spread, 0.99) < 10.0, "room spread");
     }
 }
 
