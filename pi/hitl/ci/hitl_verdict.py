@@ -3,12 +3,17 @@
 
   hitl_verdict.py --targets selected.txt --bep bep-1.json --bazel-exit 3 \
       --quarantine pi/hitl/ci/quarantine.toml \
-      [--json-out verdict.json] [--summary "$GITHUB_STEP_SUMMARY"]
+      [--json-out verdict.json] [--summary "$GITHUB_STEP_SUMMARY"] \
+      [--junit-out verdict.xml --artifact dut_git_sha="$GITHUB_SHA"]
 
 Exit 0 when every requested, non-quarantined test passed; 1 otherwise. A rig
 availability failure (RIG_DOWN) always fails, quarantined or not. A test that passed
 only on a retry is FLAKY: it passes, but gets a ::warning and a line in the summary's
-flake list, and --flakes-out writes the flakes as JSON (the record to file). Stdlib only.
+flake list, and --flakes-out writes the flakes as JSON (the record to file).
+--junit-out writes one JUnit case per requested test (the lane's judgement of it, level
+hitl, claiming PR-36; see verdict_core.junit_cases), the run's traceability evidence
+that the lane failed a down rig, classified its flakes and applied its quarantine.
+Stdlib only.
 """
 
 from __future__ import annotations
@@ -40,7 +45,23 @@ def main(argv=None) -> int:
     p.add_argument("--json-out")
     p.add_argument("--summary")
     p.add_argument("--flakes-out", help="write the run's flakes (FLAKY tests) as JSON")
+    p.add_argument(
+        "--junit-out", help="write the lane's per-test verdict as JUnit (PR-36 evidence)"
+    )
+    p.add_argument(
+        "--artifact",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="build identity stamped on each JUnit case (e.g. dut_git_sha=<sha>)",
+    )
     a = p.parse_args(argv)
+    artifact = {}
+    for kv in a.artifact:
+        k, sep, v = kv.partition("=")
+        if not sep or not k:
+            p.error(f"--artifact wants KEY=VALUE, got {kv!r}")
+        artifact[k] = v
 
     requested = [ln.strip() for ln in _read(a.targets).splitlines() if ln.strip()]
     try:
@@ -77,6 +98,9 @@ def main(argv=None) -> int:
     if a.flakes_out:
         with open(a.flakes_out, "w") as f:
             json.dump([vc.flake_record(r) for r in vc.flakes(results)], f, indent=1)
+    if a.junit_out:
+        with open(a.junit_out, "w", encoding="utf-8") as f:
+            f.write(vc.junit_xml(results, quarantine, artifact))
 
     failed = vc.gating_failures(results)
     odd = [c for c in a.bazel_exit if c not in (0, 3)]  # 3 = some test failed
