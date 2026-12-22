@@ -303,9 +303,11 @@ py_test(
 py_test(
     name = "android_kiosk_visitor_test",
     srcs = [
+        "android_ble_perf_phone.py",
         "android_kiosk_visitor.py",
         "android_kiosk_visitor_test.py",
     ],
+    data = ["testdata/chooser_pair_disabled.xml"],
     imports = ["."],
     main = "android_kiosk_visitor_test.py",
     deps = [":phone"],
@@ -402,6 +404,7 @@ py_test(
 py_test(
     name = "android_ble_provision_test",
     srcs = ["android_ble_provision_test.py"],
+    data = ["testdata/chooser_pair_disabled.xml"],
     imports = ["."],
     deps = [":phone"],
 )
