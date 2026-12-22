@@ -859,7 +859,10 @@ impl Player {
             | CMsg::LoopControl(_)
             | CMsg::KioskVisitorHello(_)
             // The device log: the firmware's C++ (devlog_wire.h), ahead of the core.
-            | CMsg::GetDeviceLog(_) => Some(error("unsupported", "handled by the firmware, not the player core")),
+            | CMsg::GetDeviceLog(_)
+            // The board's electrical power (player_app board_power_ffi.rs, mini_board.cpp).
+            | CMsg::SetBoardPower(_)
+            | CMsg::GetBoardPower(_) => Some(error("unsupported", "handled by the firmware, not the player core")),
             // Fire-and-forget: Pi-profile telemetry, set_texture (a video frame),
             // and set_jit (the JIT debug/bench toggle) — all handled by the fx
             // layer before they reach here. Dropped.

@@ -123,6 +123,26 @@ export class FakePlayer {
     radioOn: true,
   };
   otaPending = false;
+  /** Board power (splanc.mini; proto3-JSON names). set_board_power merges the set fields
+   * and drives the new setpoint at once (the firmware ramps it from any supply). */
+  boardPower: Record<string, unknown> = {
+    supported: true,
+    ledSupplyMv: 5000,
+    ledSupplyDrivenMv: 5000,
+    railState: "ready",
+    railMv: 5050,
+    ports: [
+      { enabledByUser: true, state: "on", en: true, mv: 5040, ma: 120 },
+      { enabledByUser: true, state: "on", en: true, mv: 5040 },
+    ],
+    contractMv: 5000,
+    contractMa: 900,
+    budgetMa: 507,
+    budgetPortMa: 507,
+    limitQ8: 256,
+    qwiicPower: true,
+    tempMdeg: 29000,
+  };
   /** Lamp power (the "power" feature): the power_state this fake reports
    * (proto3-JSON names). set_power / set_power_config update it like the
    * firmware's settled state (the fake has no frames: transitions settle at once). */
@@ -978,6 +998,24 @@ export class FakePlayer {
         next["seq"] = (next["seq"] as number) + 1;
         this.power = next;
         return this.reply(ws, { type: "power_state", ...this.power });
+      }
+      case "get_board_power":
+        return this.reply(ws, { type: "board_power_state", ...this.boardPower });
+      case "set_board_power": {
+        const bp = this.boardPower;
+        if (m["ledSupplyMv"] !== undefined) {
+          bp["ledSupplyMv"] = m["ledSupplyMv"];
+          bp["ledSupplyDrivenMv"] = m["ledSupplyMv"];
+        }
+        if (m["portEnableMask"] !== undefined) {
+          const mask = m["portEnableMask"] as number;
+          bp["ports"] = (bp["ports"] as Record<string, unknown>[]).map((q, i) => ({
+            ...q,
+            enabledByUser: ((mask >> i) & 1) === 1,
+          }));
+        }
+        if (m["qwiicPower"] !== undefined) bp["qwiicPower"] = m["qwiicPower"];
+        return this.reply(ws, { type: "board_power_state", ...bp });
       }
       case "get_wifi_policy":
         return this.reply(ws, { type: "wifi_policy_state", ...this.wifi, otaPending: this.otaPending });
