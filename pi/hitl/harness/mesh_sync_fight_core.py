@@ -45,7 +45,7 @@ from dataclasses import dataclass, field
 # --------------------------------------------------------------------------------------
 
 # Rig-4 data (three C6 players + a P4 + C6 at 1620 LEDs), runs 2 and 5, every phase:
-#   mesh-time agreement max 18-69 us (p95 <= 49 us);
+#   mesh-time agreement max 18-90 us (p95 <= 49 us; 90 us once in the 30 min soak, n=1801);
 #   effect phase 12-14 ms, of which ~11 ms is the P4's UART console vs the C6s' USB (the
 #   C6s alone agree within 3 ms);
 #   integrator spread 0-4 ms after any catch-up; 37 ms (run 2) and 56 ms (run 5) after the
@@ -54,7 +54,7 @@ from dataclasses import dataclass, field
 #   split (60 s off): C6 20 s, P4 31 s.
 
 # Mesh-time agreement (fine oracle): the largest spread of `mesh - tsf` across the
-# synced members at one AP beacon second. Worst seen 69 us.
+# synced members at one AP beacon second. Worst seen 90 us.
 AGREE_GATE_US = 250
 # End-to-end effect phase (coarse oracle): the spread across members of each member's
 # envelope of `t - stamp` over a window. Includes the console latency difference (a P4's
