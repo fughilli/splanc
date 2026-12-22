@@ -1259,6 +1259,70 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
     ({ action, players: sel }) => guard(async () => ok(await fan(sel, (s) => s.calibrateSensors(action)))),
   );
 
+  // -- Board power (splanc.mini: hardware/splanc.mini/bringup/notes.md) ------------------
+  server.registerTool(
+    "get_board_power",
+    {
+      description:
+        "Read the board's ELECTRICAL power (boards with switchable power: splanc.mini; others answer " +
+        "supported: false). The LED supply rail (5 or 12 V setpoint, measured V/A, sequencer state and " +
+        "faults), each LED output port (user enable, eFuse state, V/A, fault trips), the USB input (PD " +
+        "contract or plain USB), the current budget and limiter, the Qwiic port, board temperature. Not lamp " +
+        "power (get_power).",
+      inputSchema: { players },
+    },
+    ({ players: sel }) => guard(async () => ok(await fan(sel, (s) => s.getBoardPower()))),
+  );
+  server.registerTool(
+    "set_board_power",
+    {
+      description:
+        "Change the board's ELECTRICAL power (splanc.mini); unset fields keep their value; persisted. " +
+        "led_supply_v sets the LED rail: 12 V DESTROYS 5 V strips (WS2812B, SK6812 5 V ...). Before asking for " +
+        "12 V, confirm with the user that EVERY strip on the board's output ports is rated 12 V, then pass " +
+        "confirm_strips_12v: true (required with 12). The firmware turns the ports off, ramps the rail to 12 V, " +
+        "checks it, and turns them back on by itself; it works from any supply, including plain 5 V USB, where " +
+        "the strips' current budget is small (~0.2 A at 12 V from a 900 mA port): a PD charger (>= 15 V PDO) " +
+        "gives them amps. If a switch ever resets the board it comes back at 5 V (failsafe in the reply). " +
+        "ports: which output ports are powered (eFuse on); " +
+        "clear_faults re-arms a faulted rail or a locked-out port; qwiic: the Qwiic port's 3.3 V switch " +
+        "(turning it off disconnects Qwiic modules and their driver).",
+      inputSchema: {
+        led_supply_v: z.union([z.literal(5), z.literal(12)]).optional().describe("LED rail setpoint, volts"),
+        confirm_strips_12v: z
+          .boolean()
+          .optional()
+          .describe("required true with led_supply_v 12: the user confirmed every strip on the ports is 12 V"),
+        ports: z
+          .array(z.number().int().min(0).max(1))
+          .optional()
+          .describe("the output ports to power, e.g. [0, 1]; [] = both off"),
+        qwiic: z.boolean().optional().describe("Qwiic port power"),
+        clear_faults: z.boolean().optional(),
+        players,
+      },
+    },
+    ({ led_supply_v, confirm_strips_12v, ports, qwiic, clear_faults, players: sel }) =>
+      guard(async () => {
+        if (led_supply_v === 12 && confirm_strips_12v !== true) {
+          throw new ToolError(
+            "12 V destroys 5 V strips: confirm with the user that every strip on the board's ports is rated " +
+              "12 V, then pass confirm_strips_12v: true",
+          );
+        }
+        return ok(
+          await fan(sel, (s) =>
+            s.setBoardPower({
+              ledSupplyMv: led_supply_v === undefined ? undefined : led_supply_v * 1000,
+              portEnableMask: ports === undefined ? undefined : ports.reduce((m, p) => m | (1 << p), 0),
+              qwiicPower: qwiic,
+              clearFaults: clear_faults === true ? true : undefined,
+            }),
+          ),
+        );
+      }),
+  );
+
   // -- Wi-Fi rejoin policy (docs/design/wifi-rejoin-policy.md) ------------------------------
   server.registerTool(
     "get_wifi_policy",
