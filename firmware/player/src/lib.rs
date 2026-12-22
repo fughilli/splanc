@@ -160,9 +160,13 @@ struct ActiveCapture {
     stop_at_ms: Option<i64>,
 }
 
-/// Upper bound on a group capture's shared code space (ids): keeps the codeword
-/// well inside u32 and the cycle short (2^12 ids = 13 data bits + SEC-DED).
-pub const MAX_CODE_SPACE: u32 = 4096;
+/// Upper bound on a capture's code space (ids): solo (`led_count`) and group
+/// (the shared `code_space`) alike. 2^15 covers Splanc MAX's 20 outputs x 1024
+/// LEDs (20,480) with room for a group (D-431: "raise the cap for MAX"). The
+/// code book grows with the space on its own (`CodeSpec::derive`): 2^15 ids =
+/// 16 data bits + 6 SEC-DED bits = a 22-bit codeword (4096 was 19), well inside
+/// u32, and the cycle grows by 1-3 frames. Mirrored in web/src/geom/groupCode.ts.
+pub const MAX_CODE_SPACE: u32 = 32768;
 
 /// Group-capture code layout from the wire (feature "group_capture"):
 /// `(code_offset, code_space)`, validated against the physical LED count.

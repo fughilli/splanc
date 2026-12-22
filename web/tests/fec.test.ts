@@ -160,3 +160,35 @@ test("a legacy fec-less code-book still uses the raw Gray word", () => {
     assert.equal(dec.id, id);
   }
 });
+
+test("Splanc MAX code books (D-431: cap 32768) decode at the widest word", () => {
+  // MAX_CODE_SPACE = 2^15: 16 data bits + SEC-DED = a 22-bit word. The phone's
+  // decoder (wasm kernel) must take it, every single-bit misread included.
+  for (const [ledCount, k, bits] of [
+    [5200, 13, 19],
+    [20480, 15, 21],
+    [32768, 16, 22],
+  ] as const) {
+    assert.equal(secdedTotalBits(k), bits);
+    for (const symbols of [2, 4] as const) {
+      const p: CodeParams = {
+        ...params,
+        ledCount,
+        bits,
+        symbols,
+        cycleFrames: 2 + Math.ceil(bits / (symbols === 4 ? 2 : 1)),
+      };
+      const bps = bitsPerSymbol(p);
+      for (const id of [0, 1, ledCount >> 1, ledCount - 1]) {
+        assert.equal(decodeCycleSymbols(symbolsFor(id, p), p).id, id, `n=${ledCount} s=${symbols} id ${id}`);
+        for (let b = 0; b < bits; b++) {
+          const s = symbolsFor(id, p);
+          s[Math.floor(b / bps)]! ^= 1 << (b % bps);
+          const dec = decodeCycleSymbols(s, p);
+          assert.equal(dec.id, id, `n=${ledCount} s=${symbols} id ${id} flip ${b}`);
+          assert.equal(dec.corrected, true);
+        }
+      }
+    }
+  }
+});
