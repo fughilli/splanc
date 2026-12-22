@@ -857,7 +857,7 @@ class MeshGate:
                 f,
                 indent=1,
             )
-        return 0 if all(p.verdict in ("PASS", "SKIP") for p in self.phases) else 1
+        return 0 if all(p.verdict == "PASS" for p in self.phases) else 1
 
 
 def parse_args(argv=None):

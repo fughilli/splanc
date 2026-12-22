@@ -92,8 +92,8 @@ class Phase:
 
     @property
     def verdict(self) -> str:
-        if not self.checks:
-            return "SKIP"
+        if not self.checks:  # a phase that checked nothing never ran: a failure (D-648)
+            return "FAIL"
         if not all(ok for _, ok, _ in self.checks):
             return "FAIL"
         return "NOT_VERIFIED" if self.unverified else "PASS"
@@ -1042,7 +1042,7 @@ class Gate:
             ),
         )
         return (
-            0 if all(p.verdict in ("PASS", "SKIP") for p in self.phases) else 1
+            0 if all(p.verdict == "PASS" for p in self.phases) else 1
         )  # NOT_VERIFIED is not a pass
 
 
