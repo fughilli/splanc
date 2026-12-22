@@ -1848,9 +1848,9 @@ cc_library(
     ],
     hdrs = [
         "clock_watch.h",
-        "soc_regs.h",
         "improv_ble.h",
         "netstack_transport.h",
+        "soc_regs.h",
         "systimer_guard.h",
         "tls_region.h",
     ],
@@ -2187,7 +2187,6 @@ P4_PLAYER_MODULES = select({
     srcs = [
         "boot_mark.h",
         "clock_watch.h",
-        "soc_regs.h",
         "console_watch.h",
         "device_cert.h",
         "devlog.h",
@@ -2215,6 +2214,7 @@ P4_PLAYER_MODULES = select({
         "sensor_bus.cpp",
         "sensor_bus.h",
         "serial_log.h",
+        "soc_regs.h",
         "systimer_guard.h",
         "tls_region.h",
         "unmapped_layout.h",
@@ -2408,7 +2408,6 @@ cc_binary(
     srcs = [
         "boot_mark.h",
         "clock_watch.h",
-        "soc_regs.h",
         "console_watch.h",
         "devlog.h",
         "devlog_keep.h",
@@ -2422,6 +2421,7 @@ cc_binary(
         "player_ffi.h",
         "player_module.h",
         "serial_log.h",
+        "soc_regs.h",
         "systimer_guard.h",
         "unmapped_layout.h",
         ":build_info_h",  # generated build_info.h (git commit + dirty flag)
@@ -2498,7 +2498,6 @@ cc_binary(
     srcs = [
         "boot_mark.h",
         "clock_watch.h",
-        "soc_regs.h",
         "console_watch.h",
         "devlog.h",
         "devlog_keep.h",
@@ -2512,6 +2511,7 @@ cc_binary(
         "player_ffi.h",
         "player_module.h",
         "serial_log.h",
+        "soc_regs.h",
         "systimer_guard.h",
         "unmapped_layout.h",
         ":build_info_h",  # generated build_info.h (git commit + dirty flag)
@@ -3102,7 +3102,6 @@ py_test(
     data = [
         "boot_mark.h",
         "clock_watch.h",
-        "soc_regs.h",
         "console_watch.h",
         "devlog.h",
         "devlog_keep.h",
@@ -3112,6 +3111,7 @@ py_test(
         "net_output.cpp",
         "pdm.h",
         "serial_log.h",
+        "soc_regs.h",
         "stack_bound.json",
         "stack_bound_p4.json",
         "unmapped_layout.h",
@@ -3138,7 +3138,6 @@ py_test(
     data = [
         "boot_mark.h",
         "clock_watch.h",
-        "soc_regs.h",
         "console_watch.h",
         "devlog.h",
         "devlog_keep.h",
@@ -3149,6 +3148,7 @@ py_test(
         "player_module.h",
         "sensor_bus.cpp",
         "serial_log.h",
+        "soc_regs.h",
         "stack_bound.json",
         "systimer_guard.h",
         "unmapped_layout.h",
