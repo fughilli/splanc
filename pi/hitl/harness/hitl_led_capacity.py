@@ -226,6 +226,24 @@ async def _drive(ws_url: str, args) -> dict:
     return out
 
 
+async def _after_reprovision(ws_url: str, args) -> None:
+    """The first handshake after an Improv re-provision at full capacity, then the heap."""
+    s = await _open_ws(ws_url, True, time.monotonic() + args.recover_s)
+    try:
+        hw = await _rpc(s, {"type": "get_hardware_config"}, "hardware_config_state")
+        cap = int(hw.get("ledCapacity", 0) or 0)
+        perf = await _perf(s, settle_s=2.0)
+    finally:
+        await s.close()
+    _log(f"RESULT perf after reprovision (capacity {cap}) {perf}")
+    check(cap == 2 * args.per_channel, f"re-provisioned at capacity {cap}")
+    mf = perf.get("heap_min_free") or 0
+    if args.heap_floor:
+        check(
+            mf >= args.heap_floor, f"reprovision heap_min_free {mf} B >= floor {args.heap_floor} B"
+        )
+
+
 def run(args) -> int:
     from hitl_client import Reservation
     from provision import HarnessError, provision_dut, wire_provision_dut
@@ -250,7 +268,7 @@ def run(args) -> int:
             if isinstance(boot_log, bytes):
                 boot_log = boot_log.decode("utf-8", "replace")
             for line in boot_log.splitlines():
-                if "[led]" in line:
+                if "[led]" in line or "[heap]" in line:
                     _log(f"RESULT boot {line.strip()}")
         if args.improv:
             # ImprovBLE: the heap's global minimum (the first wss handshake with
@@ -268,6 +286,16 @@ def run(args) -> int:
         _log(f"[cap] DUT up ({url})")
         with r.ap_lock("led capacity"):
             asyncio.run(_drive(url, args))
+        if args.reprovision:
+            # Re-provision over ImprovBLE at full capacity (the buffers are now sized for
+            # 2 x per-channel): the provisioning central + fresh join + first handshake is
+            # the heaviest runtime state, and here it runs on the max-config heap.
+            redirect = provision_dut(r, ssid, pw, 90)
+            ip2 = urlparse(redirect).hostname
+            port2 = port if ip2 == ip else stack.enter_context(r.forward(ip2, 443))
+            url2 = f"wss://localhost:{port2}/ws"
+            with r.ap_lock("led capacity reprovision"):
+                asyncio.run(_after_reprovision(url2, args))
     verdict = "PASS" if not FAILS else "FAIL"
     _log(f"RESULT verdict={verdict} fails={FAILS}")
     return 0 if not FAILS else 1
@@ -299,6 +327,12 @@ def main() -> int:
         "--improv",
         action="store_true",
         help="provision over ImprovBLE (the worst-case heap path) instead of the wired console",
+    )
+    ap.add_argument(
+        "--reprovision",
+        action="store_true",
+        help="after the loaded checks, re-provision over ImprovBLE at full capacity and "
+        "report the heap (the max-config worst state)",
     )
     ap.add_argument("--rounds", type=int, default=3, help="fresh wss handshakes after loading")
     ap.add_argument("--recover-s", type=float, default=40.0)
