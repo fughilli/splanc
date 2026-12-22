@@ -1,0 +1,36 @@
+"""Audio core (docs/design/audio.md): the microphone's front end (2:1 halfband
+decimation, DC block), the capture clock, and the per-hop features (level,
+peak, 8 log-spaced bands, spectral-flux onset strength) that reach effects as
+`audio_*` uniforms and feed the mesh beat tracker.
+
+no_std, zero-dependency, no heap: linked into the player app
+(//firmware/player_app audio_ffi.rs owns the state block and the hop ring;
+audio_i2s.cpp owns the ESP-IDF I2S channel and the capture task). Host-tested
+with synthetic signals in :audio_test.
+"""
+
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+rust_library(
+    name = "audio",
+    srcs = glob(["src/*.rs"]),
+    crate_name = "ledmapper_audio",
+    crate_root = "src/lib.rs",
+    edition = "2021",
+)
+
+rust_test(
+    name = "audio_unit_test",
+    crate = ":audio",
+    edition = "2021",
+)
+
+rust_test(
+    name = "audio_test",
+    srcs = ["tests/audio.rs"],
+    crate_root = "tests/audio.rs",
+    edition = "2021",
+    deps = [":audio"],
+)
