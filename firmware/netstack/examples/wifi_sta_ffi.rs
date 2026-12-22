@@ -196,18 +196,20 @@ pub extern "C" fn ns_wpa_on_eapol(eapol: *const u8, len: u32, out: *mut u8, cap:
     }
 }
 
-/// CCMP-encrypt an outbound data frame: `hdr` is the 24-byte 802.11 header (Protected
-/// bit set), `payload` is the LLC/SNAP + L3 bytes. Writes the full protected MPDU
-/// (header + CCMP header + ciphertext + MIC) to `out`; returns its length (0 if no keys).
+/// CCMP-protect an outbound data frame IN PLACE: `hdr` is the 802.11 header (Protected bit
+/// set, 26 bytes for QoS Data); the LLC/SNAP + L3 payload is already at
+/// `frame[hdr_len + 8..][..payload_len]` (`ccmp::ccmp_body_offset`). Writes the header and
+/// the CCMP header in front of it, encrypts it in place and appends the MIC; `cap` is the
+/// buffer's size from `frame`. Returns the MPDU length from `frame` (0 without keys or if
+/// it doesn't fit).
 #[no_mangle]
-pub extern "C" fn ns_sta_encrypt(hdr: *const u8, hdr_len: u32, payload: *const u8, payload_len: u32,
-                                 out: *mut u8, cap: u32) -> u32 {
+pub extern "C" fn ns_sta_encrypt_in_place(hdr: *const u8, hdr_len: u32, frame: *mut u8, payload_len: u32,
+                                          cap: u32) -> u32 {
     unsafe {
         let Some(sup) = SUP.as_mut() else { return 0 };
         let h = core::slice::from_raw_parts(hdr, hdr_len as usize);
-        let p = core::slice::from_raw_parts(payload, payload_len as usize);
-        let o = core::slice::from_raw_parts_mut(out, cap as usize);
-        sup.encrypt_data(h, p, o) as u32
+        let f = core::slice::from_raw_parts_mut(frame, cap as usize);
+        sup.encrypt_data_in_place(h, f, payload_len as usize) as u32
     }
 }
 
