@@ -1363,6 +1363,7 @@ _MESH_FFI_SYMS = [
     # Discovery (docs/design/mesh-discovery-invite.md, mesh_disc.rs).
     "ns_mesh_discovery",
     "ns_mesh_ble_beacon",
+    "ns_mesh_confirm",
 ]
 
 # The mesh (docs/design/mesh.md M3): MeshStack over the 802.11 backhaul
