@@ -11,7 +11,7 @@
 use ledmapper_bss::BssOption;
 use ledmapper_netstack::lmac;
 use ledmapper_netstack::mac::{rx_frame, RxRing, SideQueue};
-use ledmapper_netstack::{p2p, tx};
+use ledmapper_netstack::{ftm, p2p, tx};
 use ledmapper_netstack::sta::{Out, Sta};
 use ledmapper_netstack::tx::TxRing;
 use ledmapper_netstack::wpa::PmkDeriv;
@@ -683,6 +683,13 @@ pub extern "C" fn ns_mac_rx_shed(own: *const u8, bssid: *const u8, keep_ap_beaco
         // head aside and keep shedding behind it, so the ring keeps room for what arrives.
         while stalled != 0 || RX.ready_count() >= RX_SLOTS / 2 {
             let Some(buf) = RX.head_frame() else { break };
+            // The side queue copies the frame now, maybe before the MAC wrote its ACK's t3
+            // back: let the stamps settle first (ranging on only).
+            if RXV_SETTLE_SPINS != 0 && buf.len() >= ftm::RXV_FTM_LEN {
+                let mut tmp = [0u8; ftm::RXV_FTM_LEN];
+                tmp.copy_from_slice(&buf[..ftm::RXV_FTM_LEN]);
+                rxv_settle(buf, tmp.as_mut_ptr());
+            }
             if !RX_SIDE.push(buf) {
                 RX_SIDE_FULL = RX_SIDE_FULL.wrapping_add(1);
                 break;
@@ -821,6 +828,49 @@ pub extern "C" fn ns_mac_send_sec(frame: *const u8, len: u32, queue: u32) -> u32
 // Pure helpers plus a second submit path with a rate, a power and an optional ACK. None of
 // it holds state, so a build that never calls it (the shipping player) links none of it.
 
+/// Settled RX-vector reads (mesh ranging): while nonzero, each RX vector copied out is
+/// brought up to the stamps the MAC settles on ([`ftm::settle_stamps`]), waiting this many
+/// spin iterations a round. The mesh sets it while ranging is on (0: off, no cost).
+/// Counters: [copies settled, copies whose stamp bytes changed, of those whose phase value
+/// changed, still changing after every round].
+static mut RXV_SETTLE_SPINS: u32 = 0;
+static mut RXV_SETTLE: [u32; 4] = [0; 4];
+
+/// Settle `rxv` (the copy of `buf`'s RX vector) when ranging asked for it.
+unsafe fn rxv_settle(buf: &[u8], rxv: *mut u8) {
+    let spins = RXV_SETTLE_SPINS;
+    if spins == 0 || buf.len() < ftm::RXV_FTM_LEN {
+        return;
+    }
+    let copy = core::slice::from_raw_parts_mut(rxv, ftm::RXV_FTM_LEN);
+    let s = ftm::settle_stamps(copy, |i| core::ptr::read_volatile(buf.as_ptr().add(i)), || {
+        for _ in 0..spins {
+            core::hint::spin_loop();
+        }
+    });
+    let c = &mut *core::ptr::addr_of_mut!(RXV_SETTLE);
+    c[0] = c[0].wrapping_add(1);
+    c[1] = c[1].wrapping_add(s.changed as u32);
+    c[2] = c[2].wrapping_add(s.phase_changed as u32);
+    c[3] = c[3].wrapping_add(s.unsettled as u32);
+}
+
+/// The settled-read counters (4 words, see [`RXV_SETTLE_SPINS`]) into `out` (if non-null);
+/// `spins` other than u32::MAX sets the spin count.
+#[no_mangle]
+pub extern "C" fn ns_mac_rxv_settle(out: *mut u32, spins: u32) {
+    unsafe {
+        if spins != u32::MAX {
+            RXV_SETTLE_SPINS = spins;
+        }
+        if !out.is_null() {
+            for (i, v) in (*core::ptr::addr_of!(RXV_SETTLE)).iter().enumerate() {
+                *out.add(i) = *v;
+            }
+        }
+    }
+}
+
 /// [`ns_mac_recv`] that also copies the frame's 92-byte hardware RX vector into `rxv`
 /// (`p2p::RXV_LEN` bytes; skipped if null). Returns the frame length, or 0.
 #[no_mangle]
@@ -847,6 +897,7 @@ pub extern "C" fn ns_mac_recv_rxv(out: *mut u8, cap: u32, rxv: *mut u8) -> u32 {
             if !rxv.is_null() {
                 let v = buf.len().min(p2p::RXV_LEN);
                 core::ptr::copy_nonoverlapping(buf.as_ptr(), rxv, v);
+                rxv_settle(buf, rxv);
             }
             RX.recycle(idx);
             n as u32
