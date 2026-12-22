@@ -8,21 +8,21 @@
       "label": "empty",
       "fxbBase64": "RlhCMQEAAAACAAEADQD//wAAW10AAAAAAAAAAAAAAAAAIQMhAw==",
       "ledCount": 128,
-      "measuredFrameCycles": 146537,
+      "measuredFrameCycles": 131622,
       "measuredShowCycles": 599840
     },
     {
       "label": "sweep16",
       "fxbBase64": "RlhCMQEAAAACAAEAEAD//wAAW10AAAAABgMXAwEAAAAAAAAAIQMhAw==",
       "ledCount": 16,
-      "measuredFrameCycles": 37348,
+      "measuredFrameCycles": 21055,
       "measuredShowCycles": 84230
     },
     {
       "label": "sweep256",
       "fxbBase64": "RlhCMQEAAAACAAEAEAD//wAAW10AAAAABgMXAwEAAAAAAAAAIQMhAw==",
       "ledCount": 256,
-      "measuredFrameCycles": 318477,
+      "measuredFrameCycles": 314554,
       "measuredShowCycles": 1190070
     },
     {
