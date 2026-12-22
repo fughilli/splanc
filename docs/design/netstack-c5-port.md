@@ -213,7 +213,7 @@ and runs before M4: M4 waits for the RAM refactor (§5a, D-940).
 | **M2** TX + ACK | Re-derive the C5 TX PHY block: per-field diff of `mac_tx_set_*` plus a vendor-TX register capture, as the C6's M1a did. Per-chip `mac_txrx_init`. Own-MAC auto-ACK | `netstack_c5_txrx`: probe requests from our TX ring get probe responses addressed to our MAC; frames to a non-existent station end in ACK timeout 20/20 (so the completion status is real); the RX hand-over fix takes 30/30. The AP ACK rate is measured, not gated (rig-4's C5s have a weak 2.4 GHz path: best AP -62 to -78 dBm, a second C5 a metre away at -101 dBm). **Done: 3/3 PASS (#1325)**: AP ACKed 18/20 at -62 dBm (1 Mb/s 10/10), 5–7/20 at -70 to -78 dBm | M1 |
 | **M3** Association + WPA2 | Chip cfg (§3), PCR offsets for HW AES, ioctl/STA vif path, the transport on the C5 (still in a test app) | Auth, assoc, then the 4-way to DONE on the rig AP. A group rekey is serviced (`rekeys=` counter). CCMP round trip (ping). HW AES self-test passes on the C5. **Done: 4/4 PASS (#1327)** on all three units. Auth and assoc took the first try. Join took 82–578 ms. DHCP ran under the group key, and 4–5/5 pings ran under the pairwise key. The vendor's STA-mode start gives own-MAC auto-ACK, with no ioctl needed. A group rekey was **not** seen: the rig AP doesn't rekey within a 40 s run. That path is software, the same as on the C6. ACK rate against signal: see "M3 results" below | M2 |
 | **M4** DHCP, TCP, TLS: the player | Arduino core wiring for the C5; one `player_app` image for both chips (D-940: full parity); boot-heap budget gate for the C5 (`boot_heap_budget_test` calibration). See "M4 plan" in §5a | `e2e_netstack` and `loaded_tls` with `sku=esp32c5`, on 2.4 GHz and on the M5 5 GHz AP: BLE Improv provisioning, DHCP, wss :443, a session. Boot heap ≥ 151,864 B for 1024+1024 LEDs, measured | M3, M5, the RAM refactor's cuts (docs/design/ram-refactor.md) |
-| **M5** 5 GHz | Band mode, 5 GHz channel list (UNII-1/3 active, DFS passive), OFDM rates for 5 GHz TX, country code, coex re-measure | Join a 5 GHz AP: the M3 checks (WPA2, DHCP, ARP, pings, the ACK study at 6–54 Mb/s with the AP's own receive counts) plus a serviced group rekey. `e2e_netstack` over it moves to M4, which brings the player. The AP is a **second C5 unit running a vendor softAP** (a DUT, so this needs no rig-host change; their 5 GHz link was fine in #1242, but at 2.4 GHz they hear each other at -101 dBm, M2). A real 5 GHz rig AP is a host change and goes to the owner | M3 |
+| **M5** 5 GHz | Band mode, 5 GHz channel list (UNII-1/3 active, DFS passive), OFDM rates for 5 GHz TX, country code, coex re-measure | Join a 5 GHz AP: the M3 checks (WPA2, DHCP, ARP, pings, the ACK study at 6–54 Mb/s with the AP's own receive counts) plus a serviced group rekey. `e2e_netstack` over it moves to M4, which brings the player. The AP is a **second C5 unit running a vendor softAP** (a DUT, so this needs no rig-host change; their 5 GHz link was fine in #1242, but at 2.4 GHz they hear each other at -101 dBm, M2). A real 5 GHz rig AP is a host change and goes to the owner. **Done: 2/2 PASS (#1346)**, stations f9317c and f930d0 against the AP c5-f92f80 on channel 36. Join took 64–66 ms. 5/5 pings. The rekey was serviced on the first try, and 5 group frames decrypted under the new GTK. See "M5 results" below | M3 |
 | **M6** Mesh on 5 GHz | Netstack raw p2p frames (`p2p.rs`) on the C5 backhaul in place of `c5raw`'s `esp_wifi_80211_tx` | Re-run the #1242 suite on our TX/RX path. Delivery, RTT (vendor 0.47 ms at 24M) and clock-offset SD (vendor 0.7–3 µs) no worse than the vendor numbers. Then `mesh_*` HITL on C5 units | M2, M5 |
 | **M7** (owner decision) Less vendor | Measured RAM of what is left (§5) | Heap delta per option | M4 |
 
@@ -256,7 +256,29 @@ What the numbers say:
 - **For the product**, MAC retries hide the floor: every join frame went through within its 8
   attempts. The open question for M4 is throughput under that loss. A C6 on the same AP with
   the same single-attempt probe would show whether the floor is the channel or the C5. That is
-  a cheap follow-up, and it would reuse the probe.
+  a cheap follow-up, and it would reuse the probe (`//firmware/netstack:c6_sta_probe`, #1327).
+
+### M5 results: 5 GHz, channel 36
+
+The AP is a second rig-4 C5 running `c5_softap`, a vendor WPA2 AP and a test peer only.
+It counts our datagrams per block, so "AP rx" below is what its own stack received. Each
+block is 40 frames, one attempt each, at full power unless marked.
+
+| Block | f9317c (AP -68 dBm at us, us -76 at AP) | f930d0 (AP -59, us -70) |
+| --- | --- | --- |
+| 6 Mb/s, 15/2/50 ms gap | 40/40, 40/40, 40/40 (AP rx the same) | 40/40, 40/40, 40/40 |
+| 12 / 24 / 54 Mb/s | 38 / 39 / 35 | 40 / 40 / 28 |
+| 6 Mb/s at power 0x0C / 0x06 / 0x00 | 35 / 36 / 36 | 40 / 37 / 37 |
+
+- **The ~17 % floor of 2.4 GHz is gone on channel 36.** The same unit f9317c sends 6 Mb/s
+  at 120/120 here, against about 83 % at 1 Mb/s on channel 1. That fits a busy channel 1,
+  not the C5's TX path. (The same-AP C6 control on channel 1 is the direct test of that.)
+- The AP's receive count equals our ACK count to within one frame in every block. So on
+  5 GHz, too, the frames we lose are frames the AP never got.
+- 54 Mb/s loses 12–30 % at these levels. MAC retries and rate control cover that.
+- About 1 frame in 1,000 from the AP has an RSSI byte that is not a signal level (24, 56,
+  89, -121). r8's was a beacon with rate code 13. These frames are logged as `RSSI_ODD` and
+  kept out of the stats. The vector format for them is open (M6).
 
 ## 5a. RAM fit for the C5 player (tracked for the RAM refactor)
 
