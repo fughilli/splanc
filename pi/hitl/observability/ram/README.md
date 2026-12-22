@@ -48,7 +48,10 @@ Parsed from the `hitl-serial-logs` artifact of main HITL runs, from lines the fi
 prints: `[led] capacity … heap N before` (boot heap), `[heap] boot done` (free and largest
 block after setup), the `[player-netstack]` status line (`heap=`, `max=` largest block,
 `min=` minimum free since boot, `tls=` TLS region peak), `[stack] free …` (task stack
-high-water marks) and `[heap] alloc FAILED`. A run's figure is the lowest over its tests (boot
+high-water marks), `[heap] alloc FAILED`, `[heap] steps` (the free heap as each boot step
+starts, so the heap the LED buffers, BLE, the TLS identity and Wi-Fi each take; see
+`docs/design/ram-refactor.md` §2.2) and `[log] ring` (the log ring's fill high-water and the
+bytes it dropped unsent). A run's figure is the lowest over its tests (boot
 heap: the median). Mesh tests run the `_meshdev` image and are their own lane.
 
 ## Pipeline
