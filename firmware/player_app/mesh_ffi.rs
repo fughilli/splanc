@@ -1367,6 +1367,24 @@ pub unsafe extern "C" fn ns_mesh_dev_forge(m: *mut Mesh, kind: u32, data: *const
             log_epoch(m, "forged", e);
             1
         }
+        // 2: an invite frame as if heard over the air (T2 on hardware: a foreign or forged
+        // invite reaches a lamp whatever the deliverer hears).
+        2 => match splanc_mesh::invite::Invite::decode(d) {
+            Some(inv) => {
+                m.stack.on_invite(now_us, &inv);
+                m.log(format_args!("[inv] forged in mesh={:08x} target={:04x}", inv.mesh_id, inv.cmd.target));
+                1
+            }
+            None => 0,
+        },
+        // 3: require a confirmation, and the pairing window's remaining ms (LE u32; 0 closes it).
+        3 if d.len() == 4 => {
+            let ms = u32::from_le_bytes(d.try_into().unwrap_or([0; 4])) as i64;
+            // A lamp under test that requires a confirmation (D-911's opt-in setting).
+            m.stack.invite_rx.require_confirm = true;
+            m.stack.invite_rx.window_until_us = now_us + ms * 1000;
+            1
+        }
         _ => 0,
     }
 }
