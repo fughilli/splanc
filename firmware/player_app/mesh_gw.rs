@@ -1830,7 +1830,7 @@ pub(crate) fn report(m: &Mesh, w: &mut crate::Buf<'_>) -> core::fmt::Result {
     let r = &m.stack.router.stats;
     write!(
         w,
-        "[mesh] gw sends={} send_refused={} send_failed={} results={} opened={} sessions={} ops={} complete={} timed_out={} replies_in={} stray={} statuses={} ctl_in={} ctl_refused={} ctl_busy={} ctl_ok={} ctl_failed={} replies={} reply_fail={} envelope={} untrusted={} not_targeted={} epochs_refused={} members={} max_payload={} live_sent={} live_coalesced={} live_dropped={}",
+        "[mesh] gw sends={} send_refused={} send_failed={} results={} opened={} sessions={} ops={} complete={} timed_out={} replies_in={} stray={} statuses={} ctl_in={} ctl_refused={} ctl_busy={} ctl_ok={} ctl_failed={} replies={} reply_fail={} envelope={} untrusted={} not_targeted={} epochs_refused={} members={} max_payload={} live_sent={} live_coalesced={} live_dropped={} away={} left={} silent={} settled={}",
         g.sends,
         g.send_refused,
         g.send_failed,
@@ -1859,6 +1859,10 @@ pub(crate) fn report(m: &Mesh, w: &mut crate::Buf<'_>) -> core::fmt::Result {
         m.stack.live_sent,
         m.stack.live_coalesced,
         m.stack.live_dropped(),
+        m.stack.fanout.away().count(),
+        f.leaving,
+        f.silent,
+        f.settled_away,
     )
 }
 
@@ -2216,7 +2220,7 @@ mod tests {
 
     #[test]
     fn encodes_a_result_a_microproto_decoder_reads() {
-        let mut r = OpResult::<4> { op_id: 9, conn: 0, arm: 31, started_us: 0, deadline_us: 0, n: 2, nodes: [0x11, 0x22, 0, 0], status: [Status::Ok, Status::Refused, Status::Missing, Status::Missing], code: [0, 27, 0, 0], latency_ms: [12, 300, 0, 0], complete: true };
+        let mut r = OpResult::<4> { op_id: 9, conn: 0, arm: 31, started_us: 0, deadline_us: 0, n: 2, nodes: [0x11, 0x22, 0, 0], status: [Status::Ok, Status::Refused, Status::Missing, Status::Missing], code: [0, 27, 0, 0], latency_ms: [12, 300, 0, 0], complete: true, group: false };
         r.complete = true;
         let mut out = [0u8; 128];
         let n = encode_result(&mut out, 9, err::OK, Some(&r), Some(1234), 0);

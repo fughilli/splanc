@@ -3,6 +3,8 @@ firmware's refusal and result lines, decoded MeshResults and the verdict."""
 
 from mesh_apply_at_skew_core import ApPair, Apply
 from mesh_gateway_core import (
+    absent_reasons,
+    absent_windows,
     all_ok,
     cluster_rounds,
     devlog_verdict,
@@ -155,3 +157,78 @@ def test_device_log_verdict():
     bad = dict(ok, sent_during_drag=1, busy_with_log=9, after={"bytes": 0})
     why = devlog_verdict("devlog", bad)
     assert len(why) == 3 and "went out during the drag" in why[1]
+
+
+def _commit(op, t, ms, b="MESH_MEMBER_OK", c="MESH_MEMBER_OK"):
+    return {
+        "op": op,
+        "t": t,
+        "ms": ms,
+        "complete": b == c == "MESH_MEMBER_OK",
+        "members": {"000b": b, "000c": c},
+    }
+
+
+def test_absent_member_gate():
+    """ctrldrop C11: commits while a member is away report it missing (never OK, never
+    complete), stop waiting for it (bounded slow ones per window), and it is waited for
+    again once back; no BUSY, no socket close."""
+    miss = "MESH_MEMBER_MISSING"
+    windows = [
+        {"kind": "ota", "node": "000b", "from": 10.0, "to": 90.0},
+        {"kind": "cut", "node": "000c", "from": 100.0, "to": 125.0},
+    ]
+    commits = [_commit(1, 5.0, 60)]
+    # The update: the commit in flight at the handoff waits its timeout, the rest settle.
+    commits += [_commit(2, 10.5, 3000, b=miss)]
+    commits += [_commit(10 + i, 11.0 + i, 80, b=miss) for i in range(70)]
+    commits += [_commit(90, 95.0, 70)]
+    # The power cut: two timeouts to detect it plus the one in flight, then settled.
+    commits += [_commit(100 + i, 101.0 + i, 3000 if i < 3 else 90, c=miss) for i in range(20)]
+    commits += [_commit(200, 130.0, 70)]
+    judged = absent_windows(commits, windows)
+    assert [
+        (w["kind"], w["n"], w["slow"], w["lied"], w["unanswered"], w["back"]) for w in judged
+    ] == [
+        ("ota", 71, 1, [], [], 2),
+        ("cut", 20, 3, [], [], 1),
+    ]
+    ab = {
+        "sent": 7000,
+        "replies": {"control_ack": 6900, "result_ready": 1, "welcome": 1},
+        "refusals": {},
+        "closed_at_s": None,
+        "windows_judged": judged,
+    }
+    assert absent_reasons("absent", ab) == []
+    assert verdict({"absent": {"absent": ab}}, 2) == (True, [])
+    # Every way to fail it.
+    lied = [_commit(300, 12.0, 80, b="MESH_MEMBER_OK")]
+    slow = [_commit(400 + i, 102.0 + i, 3000, c=miss) for i in range(3)]
+    lost = [{"op": 500, "t": 103.5, "ms": None, "complete": False, "members": {}}]
+    never_back = [c for c in commits if c["op"] != 200]
+    bad_w = absent_windows(commits + lied + slow + lost, windows)
+    bad = {
+        **ab,
+        "refusals": {"MESH_SEND_BUSY": 3},
+        "closed_at_s": 41.5,
+        "replies": {"control_ack": 10, "error": 1},
+        "step_errors": {"cut": "esptool failed"},
+        "gw_resets": 1,
+        "windows_judged": bad_w,
+    }
+    why = " | ".join(absent_reasons("absent", bad))
+    for needle in (
+        "socket to the gateway closed (41.5 s)",
+        "3/7000 batches or commits refused busy",
+        "unexpected replies: {'error': 1}",
+        "cut did not happen: esptool failed",
+        "the gateway reset 1 time(s)",
+        "ota of 000b: commits [300] claimed it applied them",
+        "cut of 000c: commits [500] got no result",
+        "cut of 000c: 6/24 commits waited their full timeout",
+    ):
+        assert needle in why, (needle, why)
+    gone = absent_reasons("absent", {**ab, "windows_judged": absent_windows(never_back, windows)})
+    assert gone == ["absent: cut of 000c: never waited for again after it came back"]
+    assert absent_reasons("absent", {**ab, "windows_judged": []}) == ["absent: no member was away"]

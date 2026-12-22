@@ -2675,6 +2675,14 @@ void netstack_prepare_restart() {
   delay(30);  // let the log line drain before the reset
 }
 
+// A member about to restart for an update (ota_app.cpp, the handoff to the loader) tells its
+// gateway it is leaving, so the app's control through that gateway stops waiting for this
+// fixture's answers at once (ctrldrop C11). The note goes out with the next mesh tick, well
+// inside the 400 ms the handoff leaves before the restart.
+void netstack_mesh_leaving() {
+  if (g_mesh && ns_mesh_leaving) ns_mesh_leaving(g_mesh);
+}
+
 static void radio_bringup(bool at_boot);
 
 void netstack_setup() {

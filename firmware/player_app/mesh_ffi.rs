@@ -1336,6 +1336,20 @@ pub unsafe extern "C" fn ns_mesh_leave(m: *mut Mesh) {
     m.log(format_args!("[mesh] left the mesh (console)"));
 }
 
+/// This member is about to restart (an update hands it to the loader): tell the gateway it
+/// is leaving, so operations through it stop waiting for this fixture at once (ctrldrop
+/// C11). The caller leaves a few hundred ms before the restart for it to go out. 1 if this
+/// fixture is a member.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_leaving(m: *mut Mesh) -> u32 {
+    let m = &mut *m;
+    let ok = m.stack.announce_leaving();
+    if ok {
+        m.log(format_args!("[mesh] leaving: told the gateway"));
+    }
+    ok as u32
+}
+
 /// Dev image only (`MESH FORGE`): what an insider holding the mesh key could put on the air,
 /// to prove members refuse it on a mesh with an admin key. `kind` 0: relay `data` (an encoded
 /// ClientMessage) as envelope-trust control, no grant, no per-receiver MACs; 1: originate a

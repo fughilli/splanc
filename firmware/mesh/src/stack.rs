@@ -361,6 +361,9 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     /// Live updates sent, and the op id of the last one (for measurement).
     pub live_sent: u32,
     pub live_last_op: u32,
+    /// This member said (or still has to say) it is leaving ([`MeshStack::announce_leaving`]).
+    leaving_due: bool,
+    pub leaving_sent: u32,
     /// The most hops a packet took to reach us, and when (adaptive hop limit).
     hops_seen: (u8, i64),
     next_probe_us: Option<i64>,
@@ -533,6 +536,8 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(live_coalesced, 0);
         w!(live_sent, 0);
         w!(live_last_op, 0);
+        w!(leaving_due, false);
+        w!(leaving_sent, 0);
         w!(hops_seen, (0, 0));
         MeshTime::init_in(addr_of_mut!((*dst).time), me);
         w!(next_time_us, None);
@@ -1163,6 +1168,10 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         if let Some(m) = self.node.guard.wants_counter_reservation() {
             on(Event::PersistCounter(m));
         }
+        // 6a. A "leaving" note still to go out (the outbox was full when it was asked for).
+        if self.leaving_due {
+            self.send_leaving();
+        }
         // 6b. Member status (M5): every 10 s and on a change, once the firmware reported one.
         let mut sent_status = false;
         if self.membership.is_member() && self.node.net.mesh.can_send() {
@@ -1694,6 +1703,12 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                     self.handle_note(now_us, note, on);
                 }
             }
+            Port::Status if body.first() == Some(&gateway::T_LEAVING) => {
+                // A member going off the air (an update, a planned restart): stop waiting for
+                // it, here and on the radio, until it is heard again (ctrldrop C11).
+                self.fanout.leaving(now_us, origin);
+                self.node.backhaul.peer_away(now_us, origin);
+            }
             Port::Status if body.first() == Some(&T_STATUS) => {
                 if let Some(st) = StatusMsg::decode(body) {
                     self.fanout.on_status(now_us, origin, st);
@@ -2149,6 +2164,29 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         let mut b = [0u8; gateway::REPLY_LEN];
         let n = r.encode(&mut b).ok_or(SendError::TooBig)?;
         self.send(gateway, Port::Reply, &b[..n], true)
+    }
+
+    /// This member is about to go off the air (an update hands it to the loader, a planned
+    /// restart): tell the gateway, so it stops waiting for this member's answers at once
+    /// instead of after each operation's timeout (ctrldrop C11). Broadcast on the `STATUS`
+    /// port (any gateway of the mesh hears it); queued for the next tick if the outbox is
+    /// full. The firmware gives the radio a few hundred ms before it restarts. False if this
+    /// device is not a member (nobody to tell).
+    pub fn announce_leaving(&mut self) -> bool {
+        if !self.membership.is_member() {
+            return false;
+        }
+        self.leaving_due = true;
+        self.send_leaving();
+        true
+    }
+
+    fn send_leaving(&mut self) {
+        let b = [gateway::T_LEAVING, gateway::Away::Leaving as u8];
+        if self.node.net.send(BROADCAST, Port::Status as u8, &b, false).is_some() {
+            self.leaving_due = false;
+            self.leaving_sent += 1;
+        }
     }
 
     /// The firmware's view of this device for its status broadcasts (M5).
