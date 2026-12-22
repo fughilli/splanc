@@ -282,6 +282,7 @@
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../requirements-driven-development.html">Requirements-driven development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../infra-risk-analysis.html">Infrastructure risk analysis</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">Meta</span></p>
 <ul>
@@ -697,7 +698,8 @@ the transport build unchanged.</p></li>
 <h2>4. Milestones<a class="headerlink" href="#milestones" title="Link to this heading">¶</a></h2>
 <p>Each milestone ends with a HITL test on a rig-4 C5 unit (<code class="docutils literal notranslate"><span class="pre">sku=esp32c5</span></code>, units <code class="docutils literal notranslate"><span class="pre">c5-f930d0</span></code>,
 <code class="docutils literal notranslate"><span class="pre">c5-f92f80</span></code>, <code class="docutils literal notranslate"><span class="pre">c5-f9317c</span></code>) that asserts on the DUT’s serial log. The log is attached to the
-result. M1–M4 are on 2.4 GHz against the rig’s own AP; M5–M6 add 5 GHz.</p>
+result. M1–M4 are on 2.4 GHz against the rig’s own AP; M5–M6 add 5 GHz. M5 is radio-only
+and runs before M4: M4 waits for the RAM refactor (§5a, D-940).</p>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
@@ -724,14 +726,14 @@ result. M1–M4 are on 2.4 GHz against the rig’s own AP; M5–M6 add 5 GHz.</p
 <td><p>M2</p></td>
 </tr>
 <tr class="row-odd"><td><p><strong>M4</strong> DHCP, TCP, TLS: the player</p></td>
-<td><p>Arduino core wiring for the C5; <code class="docutils literal notranslate"><span class="pre">esp32c5_netstack</span></code> player image; boot-heap budget gate for the C5 (<code class="docutils literal notranslate"><span class="pre">boot_heap_budget_test</span></code> calibration)</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">e2e_netstack</span></code> and <code class="docutils literal notranslate"><span class="pre">loaded_tls</span></code> with <code class="docutils literal notranslate"><span class="pre">sku=esp32c5</span></code>: BLE Improv provisioning, DHCP, wss :443, a session. Boot heap measured against the C6’s 151,864 B for 1024+1024 LEDs</p></td>
-<td><p>M3</p></td>
+<td><p>Arduino core wiring for the C5; one <code class="docutils literal notranslate"><span class="pre">player_app</span></code> image for both chips (D-940: full parity); boot-heap budget gate for the C5 (<code class="docutils literal notranslate"><span class="pre">boot_heap_budget_test</span></code> calibration). See “M4 plan” in §5a</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">e2e_netstack</span></code> and <code class="docutils literal notranslate"><span class="pre">loaded_tls</span></code> with <code class="docutils literal notranslate"><span class="pre">sku=esp32c5</span></code>, on 2.4 GHz and on the M5 5 GHz AP: BLE Improv provisioning, DHCP, wss :443, a session. Boot heap ≥ 151,864 B for 1024+1024 LEDs, measured</p></td>
+<td><p>M3, M5, the RAM refactor’s cuts (docs/design/ram-refactor.md)</p></td>
 </tr>
 <tr class="row-even"><td><p><strong>M5</strong> 5 GHz</p></td>
 <td><p>Band mode, 5 GHz channel list (UNII-1/3 active, DFS passive), OFDM rates for 5 GHz TX, country code, coex re-measure</p></td>
-<td><p>Join a 5 GHz AP and run <code class="docutils literal notranslate"><span class="pre">e2e_netstack</span></code> over it. The AP is a <strong>second C5 unit running a vendor softAP</strong> (a DUT, so this needs no rig-host change; their 5 GHz link was fine in #1242, but at 2.4 GHz they hear each other at -101 dBm, M2). A real 5 GHz rig AP is a host change and goes to the owner</p></td>
-<td><p>M4</p></td>
+<td><p>Join a 5 GHz AP: the M3 checks (WPA2, DHCP, ARP, pings, the ACK study at 6–54 Mb/s with the AP’s own receive counts) plus a serviced group rekey. <code class="docutils literal notranslate"><span class="pre">e2e_netstack</span></code> over it moves to M4, which brings the player. The AP is a <strong>second C5 unit running a vendor softAP</strong> (a DUT, so this needs no rig-host change; their 5 GHz link was fine in #1242, but at 2.4 GHz they hear each other at -101 dBm, M2). A real 5 GHz rig AP is a host change and goes to the owner. <strong>Done: 2/2 PASS (#1346)</strong>, stations f9317c and f930d0 against the AP c5-f92f80 on channel 36. Join took 64–66 ms. 5/5 pings. The rekey was serviced on the first try, and 5 group frames decrypted under the new GTK. See “M5 results” below</p></td>
+<td><p>M3</p></td>
 </tr>
 <tr class="row-odd"><td><p><strong>M6</strong> Mesh on 5 GHz</p></td>
 <td><p>Netstack raw p2p frames (<code class="docutils literal notranslate"><span class="pre">p2p.rs</span></code>) on the C5 backhaul in place of <code class="docutils literal notranslate"><span class="pre">c5raw</span></code>’s <code class="docutils literal notranslate"><span class="pre">esp_wifi_80211_tx</span></code></p></td>
@@ -812,12 +814,78 @@ and 1 Mb/s falls off below about -83 dBm.</p></li>
 <li><p><strong>For the product</strong>, MAC retries hide the floor: every join frame went through within its 8
 attempts. The open question for M4 is throughput under that loss. A C6 on the same AP with
 the same single-attempt probe would show whether the floor is the channel or the C5. That is
-a cheap follow-up, and it would reuse the probe.</p></li>
+a cheap follow-up, and it would reuse the probe (<code class="docutils literal notranslate"><span class="pre">//firmware/netstack:c6_sta_probe</span></code>, #1327).</p></li>
+</ul>
+</section>
+<section id="m5-results-5-ghz-channel-36">
+<h3>M5 results: 5 GHz, channel 36<a class="headerlink" href="#m5-results-5-ghz-channel-36" title="Link to this heading">¶</a></h3>
+<p>The AP is a second rig-4 C5 running <code class="docutils literal notranslate"><span class="pre">c5_softap</span></code>, a vendor WPA2 AP and a test peer only.
+It counts our datagrams per block, so “AP rx” below is what its own stack received. Each
+block is 40 frames, one attempt each, at full power unless marked.</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Block</p></th>
+<th class="head"><p>f9317c (AP -68 dBm at us, us -76 at AP)</p></th>
+<th class="head"><p>f930d0 (AP -59, us -70)</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>6 Mb/s, 15/2/50 ms gap</p></td>
+<td><p>40/40, 40/40, 40/40 (AP rx the same)</p></td>
+<td><p>40/40, 40/40, 40/40</p></td>
+</tr>
+<tr class="row-odd"><td><p>12 / 24 / 54 Mb/s</p></td>
+<td><p>38 / 39 / 35</p></td>
+<td><p>40 / 40 / 28</p></td>
+</tr>
+<tr class="row-even"><td><p>6 Mb/s at power 0x0C / 0x06 / 0x00</p></td>
+<td><p>35 / 36 / 36</p></td>
+<td><p>40 / 37 / 37</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<ul class="simple">
+<li><p><strong>The ~17 % floor of 2.4 GHz is gone on channel 36.</strong> The same unit f9317c sends 6 Mb/s
+at 120/120 here, against about 83 % at 1 Mb/s on channel 1. That fits a busy channel 1,
+not the C5’s TX path. (The same-AP C6 control on channel 1 is the direct test of that.)</p></li>
+<li><p>The AP’s receive count equals our ACK count to within one frame in every block. So on
+5 GHz, too, the frames we lose are frames the AP never got.</p></li>
+<li><p>54 Mb/s loses 12–30 % at these levels. MAC retries and rate control cover that.</p></li>
+<li><p>About 1 frame in 1,000 from the AP has an RSSI byte that is not a signal level (24, 56,
+89, -121). r8’s was a beacon with rate code 13. These frames are logged as <code class="docutils literal notranslate"><span class="pre">RSSI_ODD</span></code> and
+kept out of the stats. The vector format for them is open (M6).</p></li>
 </ul>
 </section>
 </section>
-<section id="a-early-ram-fit-estimate-for-the-c5-player-before-m4">
-<h2>5a. Early RAM-fit estimate for the C5 player (before M4)<a class="headerlink" href="#a-early-ram-fit-estimate-for-the-c5-player-before-m4" title="Link to this heading">¶</a></h2>
+<section id="a-ram-fit-for-the-c5-player-tracked-for-the-ram-refactor">
+<h2>5a. RAM fit for the C5 player (tracked for the RAM refactor)<a class="headerlink" href="#a-ram-fit-for-the-c5-player-tracked-for-the-ram-refactor" title="Link to this heading">¶</a></h2>
+<p><strong>Decision (D-940, owner, 2026-12-21): full parity.</strong> One player app for both chips at
+1024+1024 LEDs, reached by a RAM refactor on both chips (docs/design/ram-refactor.md, run
+by its own program). This section is the C5’s number for that program to track the gap
+against. It is kept current as the netstack-side numbers change.</p>
+<p><strong>Gap tracker</strong> (C5, 1024+1024 LEDs, the current C6 player unchanged):</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Date</p></th>
+<th class="head text-right"><p>C5 boot heap</p></th>
+<th class="head text-right"><p>Needed</p></th>
+<th class="head text-right"><p>Gap</p></th>
+<th class="head"><p>Basis</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>2026-12-21</p></td>
+<td class="text-right"><p>≈ 15,600</p></td>
+<td class="text-right"><p>151,864</p></td>
+<td class="text-right"><p><strong>≈ 136,300</strong></p></td>
+<td><p>arithmetic below (±10 KB); replaced by a measured number at M4’s first link</p></td>
+</tr>
+</tbody>
+</table>
+</div>
 <p>A link-only build of the player for the C5 needs the Arduino core wired for the C5, which is
 M4 work. So this estimate is arithmetic from measured pieces, accurate to about ±10 KB:</p>
 <div class="table-wrapper colwidths-auto docutils container">
@@ -873,9 +941,36 @@ slots), <code class="docutils literal notranslate"><span class="pre">FX_ARENA</s
 <li><p>The runtime reserve. <code class="docutils literal notranslate"><span class="pre">kRuntimeHeapReserve</span></code> was re-measured at 61.5–61.9 KB of real use,
 mostly the TLS session.</p></li>
 </ul>
-<p>Choosing the cuts (fewer slots, smaller FX arena, a lower LED cap) is a product trade-off. It
-goes to the owner as its own decision with this table. M4’s link build replaces the estimate
-with a measured number, and the C5 calibration of <code class="docutils literal notranslate"><span class="pre">boot_heap_budget_test</span></code> gates it from then on.</p>
+<p>The owner chose the cuts (D-940): a refactor that fits both chips, not a lower cap. M4’s link
+build replaces the estimate with a measured number, and the C5 calibration of
+<code class="docutils literal notranslate"><span class="pre">boot_heap_budget_test</span></code> gates it from then on.</p>
+<p>Netstack-side terms the refactor can count on (measured in M1–M5):</p>
+<ul class="simple">
+<li><p>The RX ring is chip-independent: 16 slots of 1,700 B on both (27,524 B with the ring
+header). The C5’s RX vector is 28 B smaller (64 vs 92 B), which does not change the slot.</p></li>
+<li><p>The C5 needs no CCMP software fallback: the HW AES block is the same (§2.5), so no extra
+table RAM.</p></li>
+<li><p>The vendor’s static growth on the C5 (≈ 5.7 KB, above) is in libphy/libnet80211, which the
+netstack keeps (PHY, channel, scan). It is not reclaimable from our side before M7.</p></li>
+</ul>
+<section id="m4-plan-after-the-refactor-s-cuts-land">
+<h3>M4 plan (after the refactor’s cuts land)<a class="headerlink" href="#m4-plan-after-the-refactor-s-cuts-land" title="Link to this heading">¶</a></h3>
+<ol class="arabic simple">
+<li><p><strong>Arduino core for the C5.</strong> The core is wired for the C6 only. Add the C5 variant the
+way #1242 added the IDF-only target, then a link-only <code class="docutils literal notranslate"><span class="pre">player_app</span></code> build for the C5.</p></li>
+<li><p><strong>Measure.</strong> The link build’s boot heap replaces the ≈ 15.6 KB estimate in the gap
+tracker above. The C5 calibration of <code class="docutils literal notranslate"><span class="pre">boot_heap_budget_test</span></code> goes in from then on, so
+each refactor PR shows its C5 effect.</p></li>
+<li><p><strong>Transport.</strong> The player’s netstack transport takes the per-chip constants already
+proven in M1–M3 (RX vector, TX block map, PCR offsets, CRYPTO_CTRL0) and M5’s band and
+OFDM-rate selection.</p></li>
+<li><p><strong>HITL.</strong> <code class="docutils literal notranslate"><span class="pre">e2e_netstack</span></code> and <code class="docutils literal notranslate"><span class="pre">loaded_tls</span></code> with <code class="docutils literal notranslate"><span class="pre">sku=esp32c5</span></code>, on the rig AP (2.4 GHz)
+and on the M5 test AP (5 GHz). BLE Improv, DHCP, wss :443, a session.</p></li>
+<li><p><strong>Gate.</strong> M4 lands when the C5 boots with ≥ 151,864 B of heap at 1024+1024 LEDs.
+Until then the link build and the measured gap are useful on their own, so step 1–2 can
+land before the refactor finishes.</p></li>
+</ol>
+</section>
 </section>
 <section id="pushing-the-vendor-out-further-m7-for-later">
 <h2>5. Pushing the vendor out further (M7, for later)<a class="headerlink" href="#pushing-the-vendor-out-further-m7-for-later" title="Link to this heading">¶</a></h2>
@@ -1000,9 +1095,13 @@ registers are already identified in §2.2.</p></li>
 <li><a class="reference internal" href="#code-structure">3. Code structure</a></li>
 <li><a class="reference internal" href="#milestones">4. Milestones</a><ul>
 <li><a class="reference internal" href="#m3-results-ack-rate-against-signal">M3 results: ACK rate against signal</a></li>
+<li><a class="reference internal" href="#m5-results-5-ghz-channel-36">M5 results: 5 GHz, channel 36</a></li>
 </ul>
 </li>
-<li><a class="reference internal" href="#a-early-ram-fit-estimate-for-the-c5-player-before-m4">5a. Early RAM-fit estimate for the C5 player (before M4)</a></li>
+<li><a class="reference internal" href="#a-ram-fit-for-the-c5-player-tracked-for-the-ram-refactor">5a. RAM fit for the C5 player (tracked for the RAM refactor)</a><ul>
+<li><a class="reference internal" href="#m4-plan-after-the-refactor-s-cuts-land">M4 plan (after the refactor’s cuts land)</a></li>
+</ul>
+</li>
 <li><a class="reference internal" href="#pushing-the-vendor-out-further-m7-for-later">5. Pushing the vendor out further (M7, for later)</a></li>
 <li><a class="reference internal" href="#risks">6. Risks</a></li>
 </ul>

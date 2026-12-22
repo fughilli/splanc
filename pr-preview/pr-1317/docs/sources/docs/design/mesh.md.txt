@@ -555,7 +555,9 @@ Messages larger than the payload are fragmented at the port layer (like the swar
 | 23    | `BULK`       | broadcast                                               | bulk transfers (blob catch-up, M6); lowest relay priority (§10.6)   |
 | 24    | reserved     |                                                         | claimed by the live-update authenticator (mesh-tesla, #551)         |
 | 25    | `CLOCK`      | broadcast                                               | the wall clock on mesh time (`schedule.md` "On a mesh"); admin-class |
-| 26–31 | reserved     |                                                         |                                                                     |
+| 26    | `VISITOR`    | broadcast                                               | kiosk visitor play (D-720): a `CONTROL` body or a scene             |
+| 27    | `DEVLOG`     | unicast, never ACKed                                    | a device-log read and its one-frame answer (device-log L3); lowest relay and outbox class, gateway-admitted |
+| 28–31 | reserved     |                                                         |                                                                     |
 
 Link frame types beyond the swarm's (new `FrameType` values in the ported proto):
 
