@@ -130,12 +130,21 @@ rust_static_library(
     # PERF_CPU_HZ: the P4's cycle counter runs at 400 MHz, the C6's and C3's at 160.
     # lm_ota_inapp: the P4 takes its updates in the app (ota_p4.cpp; welcome "ota_inapp").
     # lm_mesh: the C6 players link the mesh (mesh_ffi; off by default): welcome "mesh".
+    # -Copt-level=s on the C6 (D-941): -63 KB of the app image, which must stay 64 KiB
+    # under its OTA slot (//firmware/loader:layout_test). The crate is mostly protocol
+    # handlers; the per-LED work is fx_vm's (its own crate, still O3) and the frame code
+    # here is pinned (ld/esp32c6_iram_to_flash.txt). fx_bench on a C6 is unchanged. Built
+    # for size, rustc stops eliding big by-value temporaries: initialise large values in
+    # place (Vm::init_in_place, BssOption::set_in_place) or stack_bound_test catches it.
     rustc_flags = select({
         "@embedded//platforms:is_esp32p4": [
             "--cfg=lm_cpu_400m",
             "--cfg=lm_ota_inapp",
         ],
-        "@embedded//platforms:is_esp32c6": ["--cfg=lm_mesh"],
+        "@embedded//platforms:is_esp32c6": [
+            "--cfg=lm_mesh",
+            "-Copt-level=s",
+        ],
         "//conditions:default": [],
     }),
     # esp32c3 is a build-only target (see //MODULE.bazel + firmware/netstack);

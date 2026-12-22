@@ -35,6 +35,8 @@ TARGETS = {
         "chip": "esp32c6",
         "title": "ESP32-C6 player (netstack)",
         "budget": True,
+        # //firmware/loader:layout_test: the app image keeps 64 KiB of its OTA slot spare.
+        "image_line": ("firmware/loader/partitions_ota.csv", "app", 64 * 1024),
     },
     "esp32p4_player_c6": {
         "label": "//firmware/player_app:esp32p4_player_c6",
@@ -138,6 +140,32 @@ def link_inputs(label, flags, cwd):
     return [p for p in best if p.endswith((".a", ".o", ".lo", ".rlib"))]
 
 
+def find_image(label, flags, cwd):
+    """The flashed image (the target's default .bin output), or None."""
+    startup, cmd = startup_and_cmd(flags)
+    out = bazel(startup + ["cquery", label, "--output=files"] + cmd, cwd)
+    bins = [ln.strip() for ln in out.splitlines() if ln.strip().endswith(".bin")]
+    return os.path.join(cwd, bins[0]) if bins else None
+
+
+def image_info(target, image, cwd):
+    """{bytes, line}: the app image's size and, where a gate caps it, the most it may be."""
+    if not image or not os.path.exists(image):
+        return None
+    info = {"bytes": os.path.getsize(image), "line": None}
+    spec = TARGETS[target].get("image_line")
+    if spec:
+        csv, slot, spare = spec
+        sys.path.insert(0, os.path.join(cwd, "tools"))
+        import image_slot_check  # noqa: E402
+
+        with open(os.path.join(cwd, csv), encoding="utf-8") as f:
+            sizes = image_slot_check.slot_sizes(f.read())
+        if slot in sizes:
+            info["line"] = sizes[slot] - spare
+    return info
+
+
 def execroot(flags, cwd):
     startup, cmd = startup_and_cmd(flags)
     return bazel(startup + ["info", "execution_root"] + cmd, cwd).strip()
@@ -232,11 +260,13 @@ def boot_heap_budget(attr, cwd):
     }
 
 
-def snapshot(target, *, cwd, flags=None, elf=None, inputs=None, sha=None):
+def snapshot(target, *, cwd, flags=None, elf=None, inputs=None, sha=None, image=None):
     cfg = TARGETS[target]
     flags = list(flags if flags is not None else ["-c", "opt"]) + cfg.get("flags", [])
     if elf is None:
         elf = find_elf(cfg["label"], flags, cwd)
+        if image is None:
+            image = find_image(cfg["label"], flags, cwd)
     root = cwd
     if inputs is None:
         inputs = link_inputs(cfg["label"], flags, cwd)
@@ -267,6 +297,7 @@ def snapshot(target, *, cwd, flags=None, elf=None, inputs=None, sha=None):
     }
     snap.update(attr)
     snap["budget"] = boot_heap_budget(attr, cwd) if cfg.get("budget") else None
+    snap["image"] = image_info(target, image, cwd)
     snap.pop("abs", None)
     return snap
 
@@ -281,6 +312,7 @@ def main(argv=None):
     ap.add_argument("--elf", help="the ELF (skips the bazel cquery; one --target only)")
     ap.add_argument("--inputs", help="file listing link inputs, one per line (skips aquery)")
     ap.add_argument("--sha", help="commit to stamp (default HEAD)")
+    ap.add_argument("--image", help="the flashed .bin (with --elf; default: found by cquery)")
     ap.add_argument("bazel_flags", nargs="*", help="after --: the build's bazel flags")
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
@@ -290,7 +322,13 @@ def main(argv=None):
             with open(a.inputs) as f:
                 inputs = [ln.strip() for ln in f if ln.strip()]
         snap = snapshot(
-            t, cwd=a.workspace, flags=a.bazel_flags or None, elf=a.elf, inputs=inputs, sha=a.sha
+            t,
+            cwd=a.workspace,
+            flags=a.bazel_flags or None,
+            elf=a.elf,
+            inputs=inputs,
+            sha=a.sha,
+            image=a.image,
         )
         path = os.path.join(a.out, f"{t}.json")
         with open(path, "w") as f:
@@ -305,6 +343,16 @@ def main(argv=None):
             + (
                 f"; boot heap {snap['budget']['predicted_boot_heap']} (headroom {snap['budget']['headroom']:+d})"
                 if snap.get("budget")
+                else ""
+            )
+            + (
+                f"; image {snap['image']['bytes']} B"
+                + (
+                    f" ({snap['image']['line'] - snap['image']['bytes']:+d} to the layout_test line)"
+                    if snap["image"]["line"]
+                    else ""
+                )
+                if snap.get("image")
                 else ""
             )
         )

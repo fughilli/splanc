@@ -63,6 +63,20 @@ impl<T> BssOption<T> {
         unsafe { self.val.assume_init_mut() }
     }
 
+    /// Like [`BssOption::set`], but `init` writes the value straight into the slot: no
+    /// `T`-sized temporary on the caller's stack (for a large `T` such as the effects VM).
+    ///
+    /// # Safety
+    /// `init` must fully initialise the `T` it is handed (and must not read it first).
+    #[inline]
+    pub unsafe fn set_in_place(&mut self, init: impl FnOnce(*mut T)) -> &mut T {
+        self.clear();
+        init(self.val.as_mut_ptr());
+        self.some = true;
+        // SAFETY: `init` initialised it (the caller's contract).
+        unsafe { self.val.assume_init_mut() }
+    }
+
     /// Like `Option::insert`: store `v` (dropping any previous value) and return it.
     #[inline]
     pub fn insert(&mut self, v: T) -> &mut T {
