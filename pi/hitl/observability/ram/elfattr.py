@@ -405,6 +405,10 @@ def classify_section(chip, name, typ, flags, addr):
         if typ == SHT_NOBITS:
             return "dram_bss"
         return "dram_data"  # .data and the read-only tables kept in DRAM
+    if typ == SHT_NOBITS:
+        # A NOBITS section in the flash map (.flash_rodata_dummy reserving the rodata
+        # window's MMU pages, .flash.rodata_noload) takes no bytes in the image.
+        return None
     if flags & SHF_EXECINSTR:
         return "flash_text"
     if addr == 0:
