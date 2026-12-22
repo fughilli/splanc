@@ -207,6 +207,7 @@
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../quickstart.html">Quickstart</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../manifesto.html">The manifesto</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../whats-new.html">What's new</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../architecture.html">Architecture</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../../subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -276,10 +277,12 @@
 <li class="toctree-l2"><a class="reference internal" href="ios-support.html">iOS support</a></li>
 <li class="toctree-l2"><a class="reference internal" href="on-device-models.html">On-device models</a></li>
 <li class="toctree-l2"><a class="reference internal" href="effects-demo.html">Effects demo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../requirements-driven-development.html">Requirements-driven development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../infra-risk-analysis.html">Infrastructure risk analysis</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">Meta</span></p>
 <ul>
@@ -1251,7 +1254,17 @@ Messages larger than the payload are fragmented at the port layer (like the swar
 <td><p>broadcast</p></td>
 <td><p>the wall clock on mesh time (<code class="docutils literal notranslate"><span class="pre">schedule.md</span></code> “On a mesh”); admin-class</p></td>
 </tr>
-<tr class="row-even"><td><p>26–31</p></td>
+<tr class="row-even"><td><p>26</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">VISITOR</span></code></p></td>
+<td><p>broadcast</p></td>
+<td><p>kiosk visitor play (D-720): a <code class="docutils literal notranslate"><span class="pre">CONTROL</span></code> body or a scene</p></td>
+</tr>
+<tr class="row-odd"><td><p>27</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">DEVLOG</span></code></p></td>
+<td><p>unicast, never ACKed</p></td>
+<td><p>a device-log read and its one-frame answer (device-log L3); lowest relay and outbox class, gateway-admitted</p></td>
+</tr>
+<tr class="row-even"><td><p>28–31</p></td>
 <td><p>reserved</p></td>
 <td><p></p></td>
 <td><p></p></td>
@@ -1334,6 +1347,15 @@ read peers’ positions locally later. The app reads it from the gateway with
 <code class="docutils literal notranslate"><span class="pre">get_mesh{topology}</span></code> (paged: a 16-member mesh does not fit one 2 KB reply) for the mesh map.
 The pose comes from the player at the 1 Hz status point (<code class="docutils literal notranslate"><span class="pre">lm_mesh_pose_fill</span></code>, no render lock);
 a front end that runs the mesh for another processor (the P4’s C6) fills the same hook.</p>
+<p><code class="docutils literal notranslate"><span class="pre">MeshCaps</span></code> (<code class="docutils literal notranslate"><span class="pre">splanc_mesh::gateway::CapsMsg</span></code>, tag <code class="docutils literal notranslate"><span class="pre">0x28</span></code> on <code class="docutils literal notranslate"><span class="pre">STATUS</span></code>, 5 B, its own packet for
+the same reason; later fields are appended and ignored by older nodes): what the member can
+hold, today <code class="docutils literal notranslate"><span class="pre">fx_max</span></code>, the biggest <code class="docutils literal notranslate"><span class="pre">.fxb</span></code> it loads (the player’s <code class="docutils literal notranslate"><span class="pre">FX_MAX_BYTES</span></code>, the same number
+its welcome says as “fx_max”: 4096 on a C6). It goes out on a change and once a minute, in a
+pass that sent nothing else on <code class="docutils literal notranslate"><span class="pre">STATUS</span></code>. The gateway lists it (<code class="docutils literal notranslate"><span class="pre">MeshMember.fx_max</span></code>), and the
+app refuses a whole-mesh share bigger than the smallest member it goes to before sending any
+of it (<code class="docutils literal notranslate"><span class="pre">effect_too_large</span></code>, naming the lamp), instead of learning from each member’s refusal. A
+group share, and a member that doesn’t say (older firmware; a P4 lamp’s C6 front end, which
+has no <code class="docutils literal notranslate"><span class="pre">lm_fx_max_bytes</span></code>), are left to the members to answer.</p>
 </section>
 <section id="effect-programs-content-addressed-blobs">
 <h3>5.5 Effect programs: content-addressed blobs<a class="headerlink" href="#effect-programs-content-addressed-blobs" title="Link to this heading">¶</a></h3>
