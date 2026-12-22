@@ -603,6 +603,16 @@ read peers' positions locally later. The app reads it from the gateway with
 The pose comes from the player at the 1 Hz status point (`lm_mesh_pose_fill`, no render lock);
 a front end that runs the mesh for another processor (the P4's C6) fills the same hook.
 
+`MeshCaps` (`splanc_mesh::gateway::CapsMsg`, tag `0x28` on `STATUS`, 5 B, its own packet for
+the same reason; later fields are appended and ignored by older nodes): what the member can
+hold, today `fx_max`, the biggest `.fxb` it loads (the player's `FX_MAX_BYTES`, the same number
+its welcome says as "fx_max": 4096 on a C6). It goes out on a change and once a minute, in a
+pass that sent nothing else on `STATUS`. The gateway lists it (`MeshMember.fx_max`), and the
+app refuses a whole-mesh share bigger than the smallest member it goes to before sending any
+of it (`effect_too_large`, naming the lamp), instead of learning from each member's refusal. A
+group share, and a member that doesn't say (older firmware; a P4 lamp's C6 front end, which
+has no `lm_fx_max_bytes`), are left to the members to answer.
+
 ### 5.5 Effect programs: content-addressed blobs
 
 1. The app sends `SubmitEffect` to the gateway as today (BLE uses `UploadChunk` reassembly).
