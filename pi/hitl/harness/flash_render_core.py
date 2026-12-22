@@ -24,7 +24,7 @@ _STAMP = re.compile(r"^(\d\d):(\d\d):(\d\d)\.(\d{3})Z (.*)$")
 _LATE = re.compile(r"\[late\] n=(\d+) max=(\d+) ago_ms=(\d+)")
 _WROTE = re.compile(r"\[fs\] wrote (\S+) (\d+) B us=(\d+)")
 _NET = re.compile(r"\[net\] t=(\d+) .*?loop_gap_max=(\d+)us")
-_SLOW = re.compile(r"\[loop\] slow (\S+) (\d+) ms")
+_SLOW = re.compile(r"\[loop\] slow (.+?) (\d+) ms")
 _SUSPEND = re.compile(r"\[flash\] auto-suspend (on|off[^j]*?)\s*jedec=([0-9a-f]+)")
 
 # Phases whose flash writes (and the handlers around them) must not delay a frame.
@@ -32,9 +32,10 @@ GATED = ("effect_store", "map", "keypoints", "settings")
 # Phases that only read (the app's own traffic): no late frame either, no write expected.
 READ_GATED = ("app_reads",)
 # The worst loopTask gap a status window in those phases may hold. The color-correction
-# commit held loopTask ~400 ms (its LUT scan of the data partition, [loop] slow lut_scan) and
-# stalled live control; off loopTask, the worst window measured 56-128 ms (hitl-rig-5,
-# ~53 ms netstack passes in app_reads, not yet attributed), so the budget sits clear of that.
+# commit held loopTask ~400 ms (#1295: its LUT scan of the data partition); a map upload's
+# synchronous write 60-90 ms (off loopTask since). Not yet 100 ms: the store / kiosk /
+# keypoint read-ahead is ~55 ms of littlefs CPU per request, and one frame's link-layer
+# retries (tx_send_acked) held a pass 99.5 ms on hitl-rig-4 (txr_max).
 LOOP_GAP_BUDGET_US = 200_000
 
 
