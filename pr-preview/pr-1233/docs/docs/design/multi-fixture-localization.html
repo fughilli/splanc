@@ -552,8 +552,10 @@ physical index.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">epoch_ms</span></code> must be within ±10 min of the player clock (it catches a client
 clock bug). A past epoch simply phase-aligns the running pattern; the frame
 loop already clamps a future one.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">configure</span></code> keeps the group layout. <code class="docutils literal notranslate"><span class="pre">code_space</span></code> ≤ 4096 (13 data bits +
-SEC-DED).</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">configure</span></code> keeps the group layout. <code class="docutils literal notranslate"><span class="pre">code_space</span></code> ≤ 32768 (<code class="docutils literal notranslate"><span class="pre">MAX_CODE_SPACE</span></code>:
+16 data bits + SEC-DED, a 22-bit codeword). The same cap bounds a solo
+capture’s <code class="docutils literal notranslate"><span class="pre">led_count</span></code>; it was 4096 until D-431 raised it for Splanc MAX
+(20 × 1024 LEDs).</p></li>
 <li><p>The pattern keeps running after the client disconnects. That was already
 true; now it’s documented and relied on. <code class="docutils literal notranslate"><span class="pre">stop_mapping</span></code> ends it, and so does
 <strong><code class="docutils literal notranslate"><span class="pre">stop_after_ms</span></code></strong>: the frame loop calls <code class="docutils literal notranslate"><span class="pre">lm_pattern_expire(millis())</span></code> each
