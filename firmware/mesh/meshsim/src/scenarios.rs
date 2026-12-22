@@ -2351,6 +2351,8 @@ fn invite_trust_rules() {
     w.run_ms(1_000);
     assert_eq!(w.nodes[3].stack.invite_rx.stats.bad_sig, 1);
     assert!(w.nodes[3].stack.membership.state.is_none(), "not provisioned by a forgery");
+}
+
 // ---- ctrldrop C11: a member goes away (an update, a power cut) while the app drives the mesh ----
 
 /// Every member that is on the air answers the awaited controls (op ids >= 9000, the commits)

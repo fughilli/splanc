@@ -282,6 +282,7 @@ def devlog_verdict(name: str, dl: dict) -> list[str]:
         why.append(f"{name}: the drags did not run")
     elif with_log > max(bases) + DEVLOG_BUSY_NOISE:
         why.append(f"{name}: drag refused busy {with_log} times with reads vs {bases} without")
+    return why
 
 
 # ctrldrop C11 (the absent-member phase): one member updates over the air, another loses
