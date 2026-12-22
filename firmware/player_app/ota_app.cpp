@@ -21,6 +21,8 @@
 // netstack_transport.h (weak: the vendor-stack bench images have no netstack): leave the
 // AP and keep the MAC across a planned restart, so the IP survives the handoff.
 void netstack_prepare_restart(void) __attribute__((weak));
+// netstack_transport.cpp (weak, as above): a mesh member tells its gateway it is leaving.
+void netstack_mesh_leaving(void) __attribute__((weak));
 
 static void planned_restart_prep() {
   if (netstack_prepare_restart) netstack_prepare_restart();
@@ -111,6 +113,9 @@ void schedule_handoff(uint8_t handoff) {
   }
   g_handoff_at = millis() + 400;  // after the reply is on the wire
   if (g_handoff_at == 0) g_handoff_at = 1;
+  // In a mesh: the gateway stops waiting for this fixture now, not one timeout per
+  // operation for as long as the update takes (ctrldrop C11). Out with the next tick.
+  if (netstack_mesh_leaving) netstack_mesh_leaving();
 }
 
 // This image's manifest version: what the loader recorded at install, if the slot
