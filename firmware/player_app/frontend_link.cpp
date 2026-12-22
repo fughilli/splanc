@@ -25,7 +25,7 @@
 
 #include "firmware/p4/link/link_codec.h"
 #include "firmware/p4/link/link_mesh.h"
-#include "netstack_transport.h"
+#include "incident.h"  // P4 link loss: an incident record (weak: absent in the host sim)
 #include "netstack_transport.h"
 
 namespace {
@@ -489,6 +489,8 @@ void frontend_link_poll() {
   // what it had staged; its first HEARTBEAT is adopted, link_mesh.h).
   const bool up = frontend_p4_up();
   if (up != g_was_up) {
+    // The P4 went quiet on a link that was up: a record (with this view in it) first.
+    if (!up && lm_incident_capture) lm_incident_capture(lm_incident::kP4LinkLost, "p4_lost", (int32_t)g_ups, 0);
     g_was_up = up;
     lk_tb_reset(&g_tb);
     if (up) {
@@ -545,6 +547,14 @@ void frontend_link_set_identity(const char *mac, const char *name) {
 }
 
 bool frontend_p4_up() { return g_up && g_p4_seen_us != 0 && esp_timer_get_time() - g_p4_seen_us < kP4TimeoutUs; }
+
+// The incident ring's view of the P4 link (incident.h): up / down and when it was last heard.
+// Plain reads: any task and the panic handler may call it.
+void lm_incident_fill_link(lm_incident::Record *r, bool) {
+  r->p4_link = frontend_p4_up() ? 1 : 2;
+  const int64_t ago_ms = g_p4_seen_us ? (esp_timer_get_time() - g_p4_seen_us) / 1000 : 0xffff;
+  r->ms_since_p4 = lm_incident::ms16(ago_ms < 0 ? 0 : (uint32_t)(ago_ms > 0xffff ? 0xffff : ago_ms));
+}
 
 namespace {
 
