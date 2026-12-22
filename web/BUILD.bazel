@@ -160,6 +160,11 @@ copy_to_bin(
         "src/net/meshKeys.ts",
         "src/store/meshStore.ts",
         "src/net/meshEffect.ts",  # effect sharing over the mesh (client.meshShareEffect, M6)
+        # Member telemetry (#1424: get_mesh{telemetry}) and the device-log reader it rides on.
+        "src/net/meshTelemetry.ts",
+        "src/net/deviceLog.ts",
+        "src/net/deviceLogRecords.ts",
+        "src/net/lastReset.ts",
         "src/net/otaUpdate.ts",  # update_firmware (the over-the-air driver)
         "src/net/posixTz.ts",  # the host's zone as a POSIX TZ rule (net/wallClock.ts)
         "src/net/proto.ts",

@@ -48,7 +48,23 @@ export class FakeMesh {
     for (const p of members) {
       p.handlers.set("get_mesh", () => this.state(p));
       p.handlers.set("mesh_send", (m) => this.send(p, m));
+      p.handlers.set("get_device_log", (m) => this.deviceLog(p, m));
     }
+  }
+
+  /** Each member's telemetry record (#1424), when a test sets one: by node. */
+  readonly telemetry = new Map<number, Uint8Array>();
+
+  /** get_device_log through the gateway: a member's telemetry record (part 3). */
+  private deviceLog(g: FakePlayer, m: Msg): Msg {
+    const node = Number(m["node"] ?? 0);
+    const part = m["part"];
+    const base = { type: "device_log", part, source: Number(m["source"] ?? 0), node };
+    const rec = this.telemetry.get(node);
+    if ((part !== "DEVICE_LOG_TELEMETRY" && part !== 3) || !rec || !this.members.some((p) => p !== g && this.node(p) === node)) {
+      return { ...base, error: rec ? "unsupported" : "unknown_node" };
+    }
+    return { ...base, end: "1", next: "1", data: Buffer.from(rec).toString("base64"), layout: 1, recordSize: rec.length };
   }
 
   node(p: FakePlayer): number {
