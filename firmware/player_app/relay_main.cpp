@@ -549,8 +549,13 @@ void poll_fx_copy() {
   g_stats.fx_fetches++;
   // When the copy came in (ms since this chip booted) and how long the fetch took: a catch-up
   // waits for it on a member (mesh_blob.rs CATCHUP_WAIT_US).
-  Log().printf("[relay] fx copy gen=%u len=%d fetch_ms=%lld boot_ms=%lld\n", (unsigned)gen, n,
-         (long long)((esp_timer_get_time() - now) / 1000), (long long)(esp_timer_get_time() / 1000));
+  {
+    char line[96];
+    snprintf(line, sizeof line, "[relay] fx copy gen=%u len=%d fetch_ms=%lld boot_ms=%lld\n", (unsigned)gen, n,
+             (long long)((esp_timer_get_time() - now) / 1000), (long long)(esp_timer_get_time() / 1000));
+    Log().print(line);
+    frontend_link_log(line);  // on the P4's console too, where the rig reads it
+  }
   if (n < 0) {
     free(b);
     return;
