@@ -264,11 +264,10 @@ pub(crate) unsafe fn mesh_time_us(local_us: i64, now_us: i64) -> (i64, bool) {
 /// `onset`: spectral flux, dB/bin, half-wave rectified over all bins 62 Hz-8 kHz;
 /// `low_flux`: the same below 200 Hz; `level`: the AGC'd level 0..1.
 ///
-/// PLUG: when `beat_mesh` lands, this body becomes
-/// `super::beat_mesh::feed_onset(t_mesh_us, onset, low_flux, level)`.
+/// Feeds the leaderless beat tracker (beat_ffi.rs, docs/design/beat-mesh.md).
 #[inline]
 fn beat_feed(t_mesh_us: i64, onset: f32, low_flux: f32, level: f32) {
-    let _ = (t_mesh_us, onset, low_flux, level);
+    super::beat_ffi::feed_onset(t_mesh_us, onset, low_flux, level);
     #[cfg(feature = "host_store")]
     // SAFETY: the host tests' recorder; loop task only.
     unsafe {
@@ -312,9 +311,11 @@ pub unsafe extern "C" fn lm_audio_drain(now_us: i64) {
         lp.last_ingest_us = now_us;
         if h.t_valid {
             lp.ingest_age_us = now_us.saturating_sub(h.t_local_us).clamp(0, u32::MAX as i64) as u32;
-            let (t, mesh) = mesh_time_us(h.t_local_us, now_us);
+            let (_, mesh) = mesh_time_us(h.t_local_us, now_us);
             lp.mesh_time = mesh;
-            beat_feed(t, h.flux, h.low_flux, h.level);
+            // The beat stamps on its own view of the mesh clock (the one it re-expresses
+            // its state in when the clock steps), so the two can never disagree.
+            beat_feed(super::beat_ffi::mesh_time_us(h.t_local_us), h.flux, h.low_flux, h.level);
         }
     }
     AUDIO_LIVE.store(lp.have && now_us.saturating_sub(lp.last_ingest_us) <= STALE_US, Ordering::Release);
