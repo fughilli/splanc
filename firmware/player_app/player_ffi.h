@@ -708,6 +708,14 @@ void lm_drv_ingest(void);
 // then ingest raw ±8 g / ±1000 dps counts (loop task, player mutex held).
 void lm_sensor_board_imu_start(void);
 void lm_sensor_board_imu_ingest(const int16_t *accel, const int16_t *gyro, uint64_t now_us);
+// splanc.mini's magnetometer (µT, its own frame) and barometer (Pa, °C) into the same hub
+// (loop task, player mutex held, after lm_sensor_board_imu_start). The magnetometer is
+// calibrated from the gyro while the board turns; persist the record when _take returns
+// non-zero and hand it back with _load at boot.
+void lm_sensor_board_mag_ingest(const float *ut, uint64_t now_us);
+void lm_sensor_board_baro_ingest(float pressure_pa, float temp_c);
+int32_t lm_sensor_board_mag_cal_load(const uint8_t *rec, size_t len);
+size_t lm_sensor_board_mag_cal_take(uint8_t *out, size_t cap);
 // Bench (LM_SENSOR_SIM): the driver polls' cycle breakdown since the last call,
 // {lm_drv_poll, run_poll, bus calls incl. the wire, staging, polls}; resets it.
 void lm_drv_prof_take(uint32_t out[5]);

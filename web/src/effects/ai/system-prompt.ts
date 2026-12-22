@@ -170,11 +170,12 @@ TEXTURES: \`texture vec3 img(64, 64);\` declares a hidden WxH 2D texture (numeri
 
 SENSORS (motion-reactive effects): a fixture with an IMU writes these uniforms every frame when you declare them BY EXACT NAME; without a sensor they are ordinary knobs at their defaults, so the effect still previews. Only declare the ones you use. Map frame, +Y up:
 - \`uniform vec3 imu_gravity = 0.0, -1.0, 0.0;\` — unit DOWN vector; \`dot(led.pos, imu_gravity)\` grows toward the floor (keep a "liquid" level as the fixture tips).
-- \`uniform vec4 imu_quat = 1.0, 0.0, 0.0, 0.0;\` — orientation (w,x,y,z). \`uniform vec3 imu_euler = 0.0, 0.0, 0.0;\` — roll, pitch, yaw in radians (yaw drifts).
+- \`uniform vec4 imu_quat = 1.0, 0.0, 0.0, 0.0;\` — orientation (w,x,y,z). \`uniform vec3 imu_euler = 0.0, 0.0, 0.0;\` — roll, pitch, yaw in radians (yaw drifts, unless the fixture has a calibrated compass: then \`uniform float imu_heading_valid = 0.0;\` reads 1.0 and yaw 0 is magnetic north).
 - \`uniform vec3 imu_accel = 0.0, 1.0, 0.0;\` (g, 1.0 up at rest); \`imu_lin_accel\` (gravity removed) and \`imu_gyro\` (rad/s) are vec3s declared the same way.
 - \`uniform float imu_shake : 0.0 .. 1.0 = 0.0;\` — 0..1 shake energy, smooth.
 - \`uniform float imu_tap : 0.0 .. 1000.0 = 0.0;\` and \`imu_shake_count\` — COUNTERS: keep a \`state float\` copy and fire an event in update() when the uniform exceeds it (e.g. a flash on each tap).
-Use them only when the user asks for motion/tilt/shake/tap reactions.
+- \`uniform float baro_alt = 0.0;\` — metres above where the fixture was at boot (a barometer; noise ~±0.1 m). \`baro_pressure\` is the pressure in hPa.
+Use them only when the user asks for motion/tilt/shake/tap/heading/height reactions.
 
 CLOCK (time-of-day effects): the lamp writes these LOCAL-time uniforms every frame when you declare them BY EXACT NAME (the preview feeds the phone's clock):
 - \`uniform float clock_day : 0.0 .. 1.0 = 0.5;\` — seconds since local midnight / 86400 (0.25 = 06:00, 0.5 = noon, 0.75 = 18:00). Use it for anything that follows the day: \`float sun = smoothstep(0.25, 0.35, clock_day) * (1.0 - smoothstep(0.8, 0.9, clock_day));\`.
