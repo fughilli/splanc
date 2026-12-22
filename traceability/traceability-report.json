@@ -9,22 +9,22 @@
     "user_needs": 10,
     "user_needs_validated": 2,
     "requirements": 48,
-    "requirements_verified": 20,
-    "requirements_under_verified": 19,
+    "requirements_verified": 17,
+    "requirements_under_verified": 22,
     "requirements_partial": 0,
     "requirements_failed": 0,
     "requirements_unverified": 8,
     "requirements_incomplete": 1,
     "requirements_invalid": 0,
     "risks": 16,
-    "risks_mitigated": 5,
+    "risks_mitigated": 4,
     "mitigations": 16,
-    "mitigations_verified": 5,
+    "mitigations_verified": 4,
     "test_cases": 5145,
     "test_cases_owned": 956,
     "test_cases_unowned": 4189,
     "test_cases_quarantined": 0,
-    "gaps": 78
+    "gaps": 81
   },
   "attribution": {
     "mode": "hybrid",
@@ -66436,7 +66436,7 @@
     {
       "id": "PR-13",
       "title": "Browser provisioning, rename, discovery, LAN and direct connection",
-      "status": "VERIFIED",
+      "status": "UNDER-VERIFIED",
       "description": "The browser experience shall support device provisioning, rename, discovery, LAN connection, and direct connection by available connection modes.",
       "basis": "own",
       "set": {
@@ -66549,7 +66549,8 @@
           "via": "tag",
           "state": "passed",
           "owned": true,
-          "level": "hitl"
+          "level": "hitl",
+          "stale": true
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.improv_provision::provisioned",
@@ -66558,7 +66559,8 @@
           "via": "tag",
           "state": "passed",
           "owned": true,
-          "level": "hitl"
+          "level": "hitl",
+          "stale": true
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::agent_manifest",
@@ -66567,7 +66569,8 @@
           "via": "tag",
           "state": "passed",
           "owned": true,
-          "level": "hitl"
+          "level": "hitl",
+          "stale": true
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::cert_page",
@@ -66576,7 +66579,8 @@
           "via": "tag",
           "state": "passed",
           "owned": true,
-          "level": "hitl"
+          "level": "hitl",
+          "stale": true
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::rename",
@@ -66585,7 +66589,8 @@
           "via": "tag",
           "state": "passed",
           "owned": true,
-          "level": "hitl"
+          "level": "hitl",
+          "stale": true
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::time_sync",
@@ -66594,7 +66599,8 @@
           "via": "tag",
           "state": "passed",
           "owned": true,
-          "level": "hitl"
+          "level": "hitl",
+          "stale": true
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::ws_connect",
@@ -66603,7 +66609,8 @@
           "via": "tag",
           "state": "passed",
           "owned": true,
-          "level": "hitl"
+          "level": "hitl",
+          "stale": true
         },
         {
           "case": "//pi/server:server_test#pi.server.tests.test_handler::test_hello_returns_welcome",
@@ -67013,43 +67020,50 @@
           "name": "hitl_e2e.flash_boot::ble_advertising",
           "status": "passed",
           "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack"
+          "target": "//pi/hitl/harness:e2e_netstack",
+          "stale": true
         },
         {
           "name": "hitl_e2e.improv_provision::provisioned",
           "status": "passed",
           "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack"
+          "target": "//pi/hitl/harness:e2e_netstack",
+          "stale": true
         },
         {
           "name": "hitl_e2e.websocket_checks::agent_manifest",
           "status": "passed",
           "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack"
+          "target": "//pi/hitl/harness:e2e_netstack",
+          "stale": true
         },
         {
           "name": "hitl_e2e.websocket_checks::cert_page",
           "status": "passed",
           "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack"
+          "target": "//pi/hitl/harness:e2e_netstack",
+          "stale": true
         },
         {
           "name": "hitl_e2e.websocket_checks::rename",
           "status": "passed",
           "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack"
+          "target": "//pi/hitl/harness:e2e_netstack",
+          "stale": true
         },
         {
           "name": "hitl_e2e.websocket_checks::time_sync",
           "status": "passed",
           "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack"
+          "target": "//pi/hitl/harness:e2e_netstack",
+          "stale": true
         },
         {
           "name": "hitl_e2e.websocket_checks::ws_connect",
           "status": "passed",
           "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack"
+          "target": "//pi/hitl/harness:e2e_netstack",
+          "stale": true
         },
         {
           "name": "pi.server.tests.test_handler::test_hello_returns_welcome",
@@ -67294,6 +67308,7 @@
         "pi/hitl",
         "web"
       ],
+      "stale": true,
       "implemented_in": [
         {
           "ids": [
@@ -69861,7 +69876,7 @@
     {
       "id": "PR-23",
       "title": "HITL + CI infrastructure validates representative operational flows",
-      "status": "VERIFIED",
+      "status": "UNDER-VERIFIED",
       "description": "HITL and CI infrastructure shall validate provisioning, flashing, connectivity, mapping, and representative operational flows.",
       "basis": "own",
       "set": {
@@ -69884,7 +69899,8 @@
           "via": "tag",
           "state": "passed",
           "owned": true,
-          "level": "hitl"
+          "level": "hitl",
+          "stale": true
         },
         {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_e2e_phases::test_a_device_stop_between_steps_fails_the_checks_that_never_ran",
@@ -70306,7 +70322,8 @@
           "name": "hitl_e2e.run::completed",
           "status": "passed",
           "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack"
+          "target": "//pi/hitl/harness:e2e_netstack",
+          "stale": true
         },
         {
           "name": "pi.hitl.tests.test_e2e_phases::test_a_device_stop_between_steps_fails_the_checks_that_never_ran",
@@ -70597,6 +70614,7 @@
         "pi/hitl",
         "requirements"
       ],
+      "stale": true,
       "implemented_in": [
         {
           "ids": [
@@ -75523,7 +75541,7 @@
     {
       "id": "PR-35",
       "title": "Reconcile device identity on stable attributes",
-      "status": "VERIFIED",
+      "status": "UNDER-VERIFIED",
       "description": "Reconcile identity on stable hardware attributes where possible, keep naming surfaces consistent, and refresh network-facing identity correctly after changes so IP/hostname/AP/device-record confusion is avoided.",
       "category": "risk-control",
       "basis": "own",
@@ -75547,7 +75565,8 @@
           "via": "tag",
           "state": "passed",
           "owned": true,
-          "level": "hitl"
+          "level": "hitl",
+          "stale": true
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::build_info",
@@ -75556,7 +75575,8 @@
           "via": "tag",
           "state": "passed",
           "owned": true,
-          "level": "hitl"
+          "level": "hitl",
+          "stale": true
         },
         {
           "case": "//web:deviceIdentity_test#deviceIdentity::a Bluetooth connect whose first GATT attempt fails finishes connecting on the retry",
@@ -75681,13 +75701,15 @@
           "name": "hitl_e2e.websocket_checks::board_caps",
           "status": "passed",
           "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack"
+          "target": "//pi/hitl/harness:e2e_netstack",
+          "stale": true
         },
         {
           "name": "hitl_e2e.websocket_checks::build_info",
           "status": "passed",
           "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack"
+          "target": "//pi/hitl/harness:e2e_netstack",
+          "stale": true
         },
         {
           "name": "deviceIdentity::a Bluetooth connect whose first GATT attempt fails finishes connecting on the retry",
@@ -75782,6 +75804,7 @@
         "firmware",
         "web"
       ],
+      "stale": true,
       "implemented_in": [
         {
           "ids": [
@@ -78877,7 +78900,7 @@
     {
       "id": "MIT-10",
       "title": "Reconcile device identity on stable attributes",
-      "status": "VERIFIED",
+      "status": "PARTIAL",
       "description": "Risk control for RISK-10 (Device identity inconsistencies across IP/hostname/AP/records); FUG-88 prose mitigation, specified as PR-35.",
       "basis": "derived",
       "derived_from": [
@@ -79267,7 +79290,7 @@
     {
       "id": "RISK-10",
       "title": "Device identity inconsistencies across IP/hostname/AP/records",
-      "status": "MITIGATED",
+      "status": "PARTIAL",
       "description": "Cause connection confusion, harming UN-5.",
       "basis": "derived",
       "derived_from": [
@@ -79440,6 +79463,14 @@
       "provided_level": "simulation"
     },
     {
+      "kind": "stale",
+      "entity": "PR-13",
+      "message": "passing evidence recorded against another build than the current one: hitl_e2e.flash_boot::ble_advertising, hitl_e2e.improv_provision::provisioned, hitl_e2e.websocket_checks::agent_manifest, hitl_e2e.websocket_checks::cert_page, hitl_e2e.websocket_checks::rename, hitl_e2e.websocket_checks::time_sync, hitl_e2e.websocket_checks::ws_connect",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
+    },
+    {
       "kind": "under-verified",
       "entity": "PR-14",
       "message": "demands hil, best passing evidence is simulation",
@@ -79492,6 +79523,14 @@
       "message": "no test evidence",
       "route": "autonomous",
       "demanded_level": "simulation"
+    },
+    {
+      "kind": "stale",
+      "entity": "PR-23",
+      "message": "passing evidence recorded against another build than the current one: hitl_e2e.run::completed",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
     },
     {
       "kind": "under-verified",
@@ -79548,6 +79587,14 @@
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "simulation"
+    },
+    {
+      "kind": "stale",
+      "entity": "PR-35",
+      "message": "passing evidence recorded against another build than the current one: hitl_e2e.websocket_checks::board_caps, hitl_e2e.websocket_checks::build_info",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
     },
     {
       "kind": "under-verified",
