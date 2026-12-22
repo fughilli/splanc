@@ -1,0 +1,38 @@
+# LED badge (ESP32-C3-MINI-1) board capabilities, a ledmapper.v1.BoardCapabilities message:
+# the esp32c3 image's (LM_BOARD_LED_BADGE). The badge's 10x10 SK6805-EC20 matrix is wired
+# to GPIO8 (one chain, raster order from the top-left); the mic (ICS-43434) holds 0/1/3 and
+# the IMU's I2C bus 5/6.
+#
+# NOTE: every string must fit the firmware decode capacity (max_bytes 64 — see
+# shared/protocol/rust/gen_main.rs); keep notes short and ASCII, or the whole
+# descriptor fails to decode and the app silently falls back to its catalog.
+board: "LED badge (ESP32-C3)"
+
+# The matrix's data line.
+gpio_pins { gpio: 8 safety: PIN_SAFETY_RECOMMENDED note: "On-board 10x10 LED matrix data line." }
+
+# Free pins (not routed on the badge, as far as the design shows).
+gpio_pins { gpio: 4 safety: PIN_SAFETY_CAUTION note: "MTMS JTAG pin; unrouted on the badge." }
+gpio_pins { gpio: 7 safety: PIN_SAFETY_CAUTION note: "MTDO JTAG pin; unrouted on the badge." }
+gpio_pins { gpio: 10 safety: PIN_SAFETY_CAUTION note: "Unrouted on the badge." }
+
+# On-board peripherals.
+gpio_pins { gpio: 0 safety: PIN_SAFETY_AVOID note: "Mic I2S SCK." }
+gpio_pins { gpio: 1 safety: PIN_SAFETY_AVOID note: "Mic I2S SD." }
+gpio_pins { gpio: 3 safety: PIN_SAFETY_AVOID note: "Mic I2S WS." }
+gpio_pins { gpio: 5 safety: PIN_SAFETY_AVOID note: "IMU I2C SDA." }
+gpio_pins { gpio: 6 safety: PIN_SAFETY_AVOID note: "IMU I2C SCL." }
+
+# Strapping and boot.
+gpio_pins { gpio: 2 safety: PIN_SAFETY_CAUTION note: "Boot strapping pin; sampled at reset." }
+gpio_pins { gpio: 9 safety: PIN_SAFETY_AVOID note: "BOOT button; low at reset = download mode." }
+
+# USB-Serial-JTAG and UART0.
+gpio_pins { gpio: 18 safety: PIN_SAFETY_AVOID note: "USB D-; breaks USB flashing and the console." }
+gpio_pins { gpio: 19 safety: PIN_SAFETY_AVOID note: "USB D+; breaks USB flashing and the console." }
+gpio_pins { gpio: 20 safety: PIN_SAFETY_CAUTION note: "UART0 RX." }
+gpio_pins { gpio: 21 safety: PIN_SAFETY_CAUTION note: "UART0 TX." }
+
+led_modes { id: "ws281x" label: "WS281x (WS2811/2812/2812B/SK6812)" }
+
+led_channels: 1

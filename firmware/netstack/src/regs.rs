@@ -1,4 +1,6 @@
-//! The ESP32-C6 MAC/PHY register map and low-level access primitives.
+//! The MAC/PHY register map and low-level access primitives. The addresses come
+//! from the per-SoC table in [`crate::soc`] (ESP32-C6 by default, C3 with the
+//! `esp32c3` feature).
 //!
 //! The PHY reaches the radio hardware through two buses, and the lower-MAC
 //! through direct MMIO. This module exposes all three access paths:
@@ -77,17 +79,17 @@ pub mod mmio {
 /// MODEM_SYSCON (`0x600A_9800`): the modem's clock gates and block resets.
 pub mod modem_syscon {
     /// `MODEM_SYSCON_MODEM_RST_CONF`.
-    pub const RST_CONF: usize = 0x600A_9810;
+    pub const RST_CONF: usize = crate::soc::active::MODEM_RST_CONF;
     /// The Wi-Fi baseband's reset (bit 8). A pulse leaves the TX/RX tick phase in the FTM
     /// "41" state on every device (docs/design/mesh-ftm.md §7, S2), with the link up.
-    pub const RST_WIFIBB: u32 = 1 << 8;
+    pub const RST_WIFIBB: u32 = crate::soc::active::MODEM_RST_WIFIBB;
 }
 
 pub mod banks {
     // PHY RF / analog / gain / power-detect / bias, plus the PBUS-adjacent regs.
-    pub const PHY_RF: usize = 0x600A_0000;
+    pub const PHY_RF: usize = crate::soc::active::PHY_RF;
     // PHY baseband.
-    pub const PHY_BB: usize = 0x600A_7000;
+    pub const PHY_BB: usize = crate::soc::active::PHY_BB;
     // WiFi MAC (RX descriptor ring, crypto, interrupts, TX power).
     pub const WIFI_MAC: usize = 0x600A_4000;
 }
@@ -95,15 +97,15 @@ pub mod banks {
 /// Named WiFi-MAC registers used by the RX/TX descriptor and interrupt paths.
 pub mod mac {
     // MAC RX descriptor ring base pointer (W) and next-descriptor pointer (R).
-    pub const RX_DSCR_BASE: usize = 0x600A_4084;
-    pub const RX_DSCR_NEXT: usize = 0x600A_4088;
-    pub const RX_DSCR_LAST: usize = 0x600A_408C;
+    pub const RX_DSCR_BASE: usize = crate::soc::active::RX_DSCR_BASE;
+    pub const RX_DSCR_NEXT: usize = crate::soc::active::RX_DSCR_NEXT;
+    pub const RX_DSCR_LAST: usize = crate::soc::active::RX_DSCR_LAST;
     // MAC interrupt status (R) and clear (W1C).
-    pub const INT_STATUS: usize = 0x600A_4C48;
-    pub const INT_CLEAR: usize = 0x600A_4C4C;
+    pub const INT_STATUS: usize = crate::soc::active::INT_STATUS;
+    pub const INT_CLEAR: usize = crate::soc::active::INT_CLEAR;
     // Hardware crypto engine control words.
-    pub const CRYPTO_CTRL0: usize = 0x600A_4800;
-    pub const CRYPTO_CTRL1: usize = 0x600A_4804;
+    pub const CRYPTO_CTRL0: usize = crate::soc::active::CRYPTO_CTRL0;
+    pub const CRYPTO_CTRL1: usize = crate::soc::active::CRYPTO_CTRL1;
 
     // --- TX path ------------------------------------------------------------
     // The lower-MAC drives TX through per-queue register blocks whose address
@@ -112,41 +114,41 @@ pub mod mac {
 
     // Per-queue PLCP0 / config word, addressed as `0x600a4d6c - queue*0x10`.
     // bits[31:30] = queue enable (enable: |0xc000_0000; invalidate: &!0x4000_0000).
-    pub const TXQ_PLCP0_BASE: usize = 0x600A_4D6C;
+    pub const TXQ_PLCP0_BASE: usize = crate::soc::active::TXQ_PLCP0_BASE;
     // Per-queue PLCP control word (buffer pointer / PPDU), `0x600a4d64 - queue*0x10`.
-    pub const TXQ_PLCP_CTRL_BASE: usize = 0x600A_4D64;
-    pub const TXQ_STRIDE: usize = 0x10; // subtracted per queue index
+    pub const TXQ_PLCP_CTRL_BASE: usize = crate::soc::active::TXQ_PLCP_CTRL_BASE;
+    pub const TXQ_STRIDE: usize = crate::soc::active::TXQ_STRIDE; // subtracted per queue index
 
     // TX completion clear: write `1<<queue` (or `1<<(queue+16)`) here.
-    pub const TXQ_COMPLETE_CLR: usize = 0x600A_4CAC;
+    pub const TXQ_COMPLETE_CLR: usize = crate::soc::active::TXQ_COMPLETE_CLR;
     // TX error-state register: `1<<queue`.
-    pub const TXQ_ERR_STATE: usize = 0x600A_4CB4;
+    pub const TXQ_ERR_STATE: usize = crate::soc::active::TXQ_ERR_STATE;
 
     // TX state machine (okhsunrog/esp32c6-open-mac, `hal_mac_get_txq_state` /
     // `hal_mac_clr_txq_state`): STATE_B bits 0-3 = the completed-queue bitmap
     // `lmacProcessTxComplete` reads; a queue's bit is cleared by setting it in CLR_STATE_B.
-    pub const TXQ_STATE_A: usize = 0x600A_4CB0;
-    pub const TXQ_STATE_B: usize = 0x600A_4CB8;
+    pub const TXQ_STATE_A: usize = crate::soc::active::TXQ_STATE_A;
+    pub const TXQ_STATE_B: usize = crate::soc::active::TXQ_STATE_B;
     pub const TXQ_CLR_STATE_B: usize = TXQ_ERR_STATE;
     // Per-queue PMD / completion result, `0x600a54e8 - queue*0x74`: status nibble in bits
     // 12-15 (0 = success, 5 = ACK timeout), error code in 8-11 (`p2p::tx_status`).
-    pub const TXQ_PMD_BASE: usize = 0x600A_54E8;
+    pub const TXQ_PMD_BASE: usize = crate::soc::active::TXQ_PMD_BASE;
     // Per-queue TX power/rate-duration word (`0x600a54ac - queue*0x74`): power bytes.
-    pub const TXQ_PWR_BASE: usize = 0x600A_54AC;
+    pub const TXQ_PWR_BASE: usize = crate::soc::active::TXQ_PWR_BASE;
 
     // Per-queue completion/status block at `0x600a54e0 - queue*0x74`
     // (state/error bits read from offsets +0x0/+0x8/+0x14).
-    pub const TXQ_STATUS_BASE: usize = 0x600A_54E0;
-    pub const TXQ_STATUS_STRIDE: usize = 0x74; // subtracted per queue index
+    pub const TXQ_STATUS_BASE: usize = crate::soc::active::TXQ_STATUS_BASE;
+    pub const TXQ_STATUS_STRIDE: usize = crate::soc::active::TXQ_BLOCK_STRIDE; // subtracted per queue index
     // Per-queue FTM timestamp words at `0x600a54f0 - queue*0x74` (+0, +4, +8): the last
     // ACKed frame's TX stamp (t1) and its ACK's RX stamp (t4), latched by the MAC with no
     // enable (libpp `lmac_record_txtime`; decode in `ftm::TxFtm`).
-    pub const TXQ_FTM_BASE: usize = 0x600A_54F0;
+    pub const TXQ_FTM_BASE: usize = crate::soc::active::TXQ_FTM_BASE;
 
     // TX duration/rate config words and the global TXQ enable.
-    pub const TX_CONF0: usize = 0x600A_40F8; // &0xffff | 0x0500_0000
-    pub const TX_CONF1: usize = 0x600A_40FC; // &0xffff | 0x0500_0000
-    pub const TXQ_ENABLE: usize = 0x600A_4110; // |0x11
+    pub const TX_CONF0: usize = crate::soc::active::TX_CONF0; // &0xffff | 0x0500_0000
+    pub const TX_CONF1: usize = crate::soc::active::TX_CONF1; // &0xffff | 0x0500_0000
+    pub const TXQ_ENABLE: usize = crate::soc::active::TXQ_ENABLE; // |0x11
 
     /// Address of per-queue register `base - queue*stride` (TX blocks stride down).
     #[inline(always)]
@@ -160,13 +162,13 @@ pub mod pbus {
     use super::mmio;
 
     // Control reg (address field = bits [20:11], mask 0x1ff800) and data reg.
-    pub const CTRL: usize = 0x600A_08C8;
-    pub const DATA: usize = 0x600A_08CC;
+    pub const CTRL: usize = crate::soc::active::PBUS_CTRL;
+    pub const DATA: usize = crate::soc::active::PBUS_DATA;
     // Force-mode enable/latch registers.
-    pub const FORCE_EN: usize = 0x600A_0904; // bit0 = force enable
-    pub const FORCE_LATCH: usize = 0x600A_090C; // bit27 = force latch
-    const FORCE_GATE: usize = 0x600A_981C; // bit1 gates the analog settle poke
-    const SETTLE: usize = 0x600A_702C; // analog settle field (top byte 0x32)
+    pub const FORCE_EN: usize = crate::soc::active::PBUS_FORCE_EN; // bit0 = force enable
+    pub const FORCE_LATCH: usize = crate::soc::active::PBUS_FORCE_LATCH; // bit27 = force latch
+    const FORCE_GATE: usize = crate::soc::active::PBUS_FORCE_GATE; // bit1 gates the analog settle poke
+    const SETTLE: usize = crate::soc::active::PHY_SETTLE; // analog settle field (top byte 0x32)
 
     /// Enable or disable PBUS force-mode.
     ///
@@ -194,7 +196,22 @@ pub mod pbus {
         }
     }
 
+    /// PBUS readback register address for a given `(bank, sel)` (ESP32-C3: ROM
+    /// `rom_pbus_rd_addr` at 0x4003_9334, read off the badge; see soc.rs).
+    #[cfg(feature = "esp32c3")]
+    pub const fn rd_addr(bank: u32, sel: u32) -> usize {
+        match bank {
+            0 => 0x6000_6118,
+            1 => if sel == 1 { 0x6000_6118 } else { 0x6000_611C },
+            2 => 0x6000_611C,
+            3 => 0x6000_6120,
+            4 => if sel == 1 { 0x6000_6120 } else { 0x6000_6124 },
+            _ => 0x6000_6124,
+        }
+    }
+
     /// PBUS readback register address for a given `(bank, sel)`.
+    #[cfg(not(feature = "esp32c3"))]
     pub const fn rd_addr(bank: u32, sel: u32) -> usize {
         match bank {
             1 => 0x600A_0914,
@@ -206,7 +223,22 @@ pub mod pbus {
         }
     }
 
+    /// Field shift for a given `(bank, sel)` (ESP32-C3: ROM `rom_pbus_rd_shift`, its
+    /// jump table at 0x3FF1_A120).
+    #[cfg(feature = "esp32c3")]
+    pub const fn rd_shift(bank: u32, sel: u32) -> u32 {
+        match bank {
+            0 => 9,
+            1 => if sel == 1 { 0 } else { 0x12 },
+            2 => if sel == 1 { 9 } else { 0 },
+            3 => if sel == 1 { 0x12 } else { 9 },
+            4 => if sel == 1 { 0 } else { 9 },
+            _ => 0,
+        }
+    }
+
     /// Field shift within the readback register for a given `(bank, sel)`.
+    #[cfg(not(feature = "esp32c3"))]
     pub const fn rd_shift(bank: u32, sel: u32) -> u32 {
         match bank {
             0 => if sel == 1 { 0x12 } else { 9 },
@@ -233,8 +265,8 @@ pub mod i2c_rf {
     use super::mmio;
 
     // Per-block command register base: `0x600A_F800 + block*4`, plus the mask reg.
-    pub const CMD_BASE: usize = 0x600A_F800;
-    pub const MASK: usize = 0x600A_F81C;
+    pub const CMD_BASE: usize = crate::soc::active::I2C_RF_CMD_BASE;
+    pub const MASK: usize = crate::soc::active::I2C_RF_MASK;
     const READ: u32 = 0x0400_0000; // bit26: read trigger (self-clears)
     const BUSY: u32 = 0x0200_0000; // bit25: busy, poll until clear
 

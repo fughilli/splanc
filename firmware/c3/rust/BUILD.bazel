@@ -1,0 +1,57 @@
+"""ESP32-C3 Rust toolchains (riscv32imc-unknown-none-elf: no atomics).
+
+The hub's riscv32imac (C6) and riscv32imc toolchains carry the same constraints
+(cpu:riscv32 + os:none), so a C3 build resolved to whichever came first: the
+C6's riscv32imac. Its code has amo* instructions the C3 lacks; the FX VM's first
+AtomicU8::fetch_or trapped as an illegal instruction on the badge. These
+wrappers carry the C3 board constraint and are registered before
+@rust_toolchains//:all, as //firmware/p4/rust does for the P4.
+"""
+
+package(default_visibility = ["//visibility:public"])
+
+_C3 = [
+    "@platforms//cpu:riscv32",
+    "@platforms//os:none",
+    "@embedded//platforms:esp32c3_board",
+]
+
+[
+    toolchain(
+        name = "c3_rust_" + exec_name,
+        exec_compatible_with = exec_constraints,
+        target_compatible_with = _C3,
+        toolchain = "@rust_{}__riscv32imc-unknown-none-elf__stable_tools//:rust_toolchain".format(exec_name),
+        toolchain_type = "@rules_rust//rust:toolchain_type",
+    )
+    for exec_name, exec_constraints in [
+        (
+            "macos_aarch64",
+            [
+                "@platforms//cpu:aarch64",
+                "@platforms//os:macos",
+            ],
+        ),
+        (
+            "macos_x86_64",
+            [
+                "@platforms//cpu:x86_64",
+                "@platforms//os:macos",
+            ],
+        ),
+        (
+            "linux_aarch64",
+            [
+                "@platforms//cpu:aarch64",
+                "@platforms//os:linux",
+            ],
+        ),
+        (
+            "linux_x86_64",
+            [
+                "@platforms//cpu:x86_64",
+                "@platforms//os:linux",
+            ],
+        ),
+    ]
+]

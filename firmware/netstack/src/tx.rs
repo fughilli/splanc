@@ -117,7 +117,7 @@ impl TxSlot {
 /// Bytes of hardware TX header prepended before the 802.11 frame (M1b-measured on
 /// silicon): byte0 holds the 802.11 frame length (the PHY SIGNAL length); the
 /// frame proper starts at offset 8.
-pub const TX_HDR_LEN: usize = 8;
+pub const TX_HDR_LEN: usize = crate::soc::active::TX_HDR_LEN;
 
 /// A TX lldesc descriptor (same 3-word format as the RX ring): `word0` packs
 /// `size[13:0] | length[27:14] | flags[31:28]` (bit31 OWN, bit30 EOF), `word1` is
@@ -144,13 +144,13 @@ const TX_EOF: u32 = 1 << 30; // end-of-frame (single-descriptor frame)
 // no manual descriptor crypto bit. So TX_SEC contributes no word0 flag; `secure` only
 // tells the length/PLCP math to reserve the 8-byte MIC the engine appends.
 const TX_SEC: u32 = 0;
-const TX_LEN_SHIFT: u32 = 14; // length[27:14]
-const TX_SIZE_MASK: u32 = 0x3fff; // size[13:0]
+const TX_LEN_SHIFT: u32 = crate::soc::active::DESC_LEN_SHIFT; // length[27:14]
+const TX_SIZE_MASK: u32 = crate::soc::active::DESC_SIZE_MASK; // size[13:0]
 
 /// HP-SRAM base the TX-descriptor offset in PLCP0 is relative to (M1a-measured).
-const SRAM_BASE: u32 = 0x4080_0000;
+const SRAM_BASE: u32 = crate::soc::active::TX_DESC_SRAM_BASE;
 /// PLCP0 fixed marker bits set alongside the descriptor offset.
-const PLCP0_MARKER: u32 = 0x0060_0000;
+const PLCP0_MARKER: u32 = crate::soc::active::PLCP0_MARKER;
 /// PLCP0 arm bits: bit31 enable + bit30 valid (`hal_mac_txq_enable |= 0xC000_0000`).
 const PLCP0_ARM: u32 = 0xC000_0000;
 /// PLCP0 bit30: the armed descriptor has not been taken by the MAC yet.
@@ -160,7 +160,7 @@ const PLCP0_VALID: u32 = 0x4000_0000;
 /// its queue (M1a): `(desc_addr - 0x4080_0000) | marker | arm-bits`. Split out so
 /// the bit-twiddling is host-testable without MMIO.
 pub fn plcp0_for_desc(desc_addr: u32) -> u32 {
-    ((desc_addr.wrapping_sub(SRAM_BASE)) & 0x7_ffff) | PLCP0_MARKER | PLCP0_ARM
+    ((desc_addr.wrapping_sub(SRAM_BASE)) & crate::soc::active::PLCP0_ADDR_MASK) | PLCP0_MARKER | PLCP0_ARM
 }
 
 /// Fixed-capacity TX ring. `N` in-flight frames; total static RAM =
@@ -382,6 +382,7 @@ impl<const N: usize> TxRing<N> {
         // For a secure frame the MAC appends the 8-byte CCMP MIC on the air, so the
         // descriptor's length (on-air) field = size (buffer) + 8; size is the buffer.
         let (sec, length) = if self.slots[idx].secure { (TX_SEC, len + 8) } else { (0, len) };
+        let length = length + crate::soc::active::TX_DESC_LEN_PAD;
         self.descs[idx].word0 = TX_OWN | TX_EOF | sec | (length << TX_LEN_SHIFT) | len;
         // Encode the descriptor's address into PLCP0 and arm the queue.
         let desc_addr = core::ptr::addr_of!(self.descs[idx]) as u32;
@@ -413,6 +414,11 @@ impl<const N: usize> TxRing<N> {
         // the MAC appends, so include it in the PHY SIGNAL length.
         let mic = if self.slots[idx].secure { 8 } else { 0 };
         let flen = (self.slots[idx].frame_len_802 as u32 + mic + 4) & 0xfff;
+        #[cfg(feature = "esp32c3")]
+        {
+            c3_legacy_template(queue, flen);
+            return;
+        }
         // Sequence/duration control word in the 0x4d block (stride 0x10, alongside
         // PLCP0). Captured with an incrementing counter + 0x077; a fixed value
         // suffices for the first frame of an exchange.
@@ -441,6 +447,14 @@ impl<const N: usize> TxRing<N> {
             return;
         }
         let queue = self.slots[idx].queue;
+        #[cfg(feature = "esp32c3")]
+        {
+            // The C3 has one (legacy 6 Mbps) template so far; P2P rates are C6-only.
+            let _ = (rate, pwr);
+            let mic = if self.slots[idx].secure { 8 } else { 0 };
+            c3_legacy_template(queue, (self.slots[idx].frame_len_802 as u32 + mic + 4) & 0xfff);
+            return;
+        }
         let w = crate::p2p::tx_words(rate, self.slots[idx].frame_len_802);
         mmio::write32(mac::txq_reg(0x600A_4D68, queue, mac::TXQ_STRIDE), 0x1200_0077);
         let s = mac::TXQ_STATUS_STRIDE;
@@ -471,7 +485,8 @@ impl<const N: usize> TxRing<N> {
         let len = (self.slots[idx].len as u32) & TX_SIZE_MASK;
         self.descs[idx].buf = self.slots[idx].buf.as_ptr() as u32;
         self.descs[idx].next = 0;
-        self.descs[idx].word0 = TX_OWN | TX_EOF | (len << TX_LEN_SHIFT) | len;
+        let length = len + crate::soc::active::TX_DESC_LEN_PAD;
+        self.descs[idx].word0 = TX_OWN | TX_EOF | (length << TX_LEN_SHIFT) | len;
         let desc_addr = core::ptr::addr_of!(self.descs[idx]) as u32;
         let plcp = mac::txq_reg(mac::TXQ_PLCP0_BASE, queue, mac::TXQ_STRIDE);
         let ackf = if ack { crate::p2p::PLCP0_ACK_NORMAL } else { 0 };
@@ -503,6 +518,26 @@ impl<const N: usize> TxRing<N> {
         }
         serviced
     }
+}
+
+/// ESP32-C3 per-queue TX words for a legacy-OFDM 6 Mbps frame of PHY length `flen`
+/// (802.11 length + FCS [+ MIC]). Captured from the vendor driver's own management
+/// frames on a C3 (docs/design/c3-netstack-port.md, "TX template"): the queue block
+/// at `0x6003_42F8 - q*0x4C`, and the PTI word at `0x6003_3D04 - q*8`.
+#[cfg(feature = "esp32c3")]
+unsafe fn c3_legacy_template(queue: usize, flen: u32) {
+    let s = mac::TXQ_STATUS_STRIDE;
+    let b = mac::txq_reg(crate::soc::c3::TXQ_PLCP1_BASE, queue, s);
+    mmio::write32(mac::txq_reg(crate::soc::c3::TXQ_PTI_BASE, queue, mac::TXQ_STRIDE), 0x4200_23FF);
+    mmio::write32(b, 0x0008_B000 | flen); // PLCP1: len | RATE 0xB (6 Mbps) | bit19
+    mmio::write32(b + 0x04, 0x0014_4440); // power byte 0x14 in bits 16-23 (cf. C6 0x5490/0x54AC)
+    mmio::write32(b + 0x08, 0x8701_F707);
+    mmio::write32(b + 0x0C, 0);
+    mmio::write32(b + 0x10, 0);
+    mmio::write32(b + 0x14, 0x0040_0000);
+    mmio::write32(b + 0x18, 0x3040_0000 | flen); // length word (cf. C6 0x54B8)
+    mmio::write32(b + 0x1C, 0x0040_02E0); // PLCP2 / duration (cf. C6 0x54BC)
+    mmio::write32(b + 0x20, 0);
 }
 
 impl<const N: usize> Default for TxRing<N> {

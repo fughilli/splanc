@@ -1512,11 +1512,19 @@ struct MemoGuard;
 impl MemoGuard {
     fn bind(memo: Memo) -> MemoGuard {
         use core::sync::atomic::Ordering;
+        #[cfg(target_has_atomic = "8")]
         while MEMO_LOCK
             .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
             .is_err()
         {
             core::hint::spin_loop();
+        }
+        // No CAS on this target (ESP32-C3, rv32imc). The device renders from one
+        // task, so the lock is never contended: a plain store is enough.
+        #[cfg(not(target_has_atomic = "8"))]
+        {
+            debug_assert!(!MEMO_LOCK.load(Ordering::Relaxed));
+            MEMO_LOCK.store(true, Ordering::Release);
         }
         // SAFETY: we hold MEMO_LOCK.
         unsafe { ACTIVE_MEMO = Some(memo) };

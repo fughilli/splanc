@@ -68,6 +68,7 @@
 
 #pragma once
 
+#include "soc_regs.h"  // the modem register window per SoC
 #include <esp_expression_with_stack.h>  // the tick runs on its own stack (in the mesh block)
 #include <mbedtls/ecdh.h>                // the device key's ECDH (M7)
 #include <mbedtls/ecp.h>
@@ -938,8 +939,9 @@ bool console(const char *line) {
     uint32_t base = strtoul(a + 4, &end, 16) & ~3u;
     uint32_t n = end ? strtoul(end, nullptr, 0) : 16;
     if (n > 256) n = 256;
-    if (base < 0x600A0000u || base + 4 * n > 0x600B0000u) {
-      Console().printf("[mesh] ? reg: 0x600A0000..0x600AFFFF only\n");
+    if (base < soc::active::kModemLo || base + 4 * n > soc::active::kModemHi) {
+      Console().printf("[mesh] ? reg: 0x%08X..0x%08X only\n", (unsigned)soc::active::kModemLo,
+                       (unsigned)(soc::active::kModemHi - 1));
     } else {
       uint32_t found = 0;
       for (uint32_t i = 0; i < n; i++) {
@@ -1030,6 +1032,10 @@ static inline uint32_t rx_stamped(uint32_t n, const uint8_t *v) {
 }
 
 static uint32_t link_recv(uint8_t *out, uint32_t cap) {
+#if defined(LM_VENDOR_L2)
+  // The C3: the vendor driver's 802.3 frames, shaped as plaintext data MPDUs (vendor_l2.h).
+  return rx_stamped(vl2::recv_as_mpdu(out, cap, OUR_MAC, g_bssid), nullptr);
+#endif
 #if defined(LM_MESH_SPIKE)
   if (!g_mesh) {
     // The M3a spike image's own path (mesh_spike_impl.h).

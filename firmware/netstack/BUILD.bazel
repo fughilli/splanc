@@ -31,6 +31,9 @@ rust_library(
     # The P4 has atomics like the C6 but a different AES block (ccmp.rs): software AES there.
     crate_features = select({
         "@embedded//platforms:is_esp32p4": ["soft_aes"],
+        # The C3's register table (src/soc.rs). With the riscv32imc toolchain the C3
+        # has no target_feature "a", so ccmp.rs already takes software AES.
+        "@embedded//platforms:is_esp32c3": ["esp32c3"],
         "//conditions:default": [],
     }),
     crate_name = "ledmapper_netstack",
@@ -302,6 +305,11 @@ flash_bundle(
 rust_static_library(
     name = "wifi_sta_ffi",
     srcs = ["examples/wifi_sta_ffi.rs"],
+    # The C3 player keeps the vendor link layer (player_app/vendor_l2.h): token-sized MAC rings.
+    crate_features = select({
+        "//firmware/player_app:c3_link_vendor": ["vendor_l2"],
+        "//conditions:default": [],
+    }),
     crate_name = "wifi_sta_ffi",
     edition = "2021",
     target_compatible_with = _C6,

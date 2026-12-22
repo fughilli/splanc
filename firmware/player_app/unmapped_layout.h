@@ -17,7 +17,25 @@ static inline uint32_t unmapped_shade_count(uint32_t map_len, uint32_t configure
   return n > cap ? cap : n;
 }
 
+// A board whose LEDs are a fixed raster grid (LM_UNMAPPED_GRID_W columns: the LED badge's
+// 10x10 matrix, LED y*W + x from the top-left, every row left to right) lays them out on
+// that grid instead of a line: x = column / (W - 1), y = 1 - row / (rows - 1) (+Y up, so
+// the top row is y = 1), both in [0, 1], z = 0.
+#ifndef LM_UNMAPPED_GRID_W
+#define LM_UNMAPPED_GRID_W 0
+#endif
+
 static inline void unmapped_line_pos(uint32_t i, uint32_t n, float xyz[3]) {
+#if LM_UNMAPPED_GRID_W > 1
+  const uint32_t w = LM_UNMAPPED_GRID_W;
+  if (n > w) {
+    const uint32_t rows = (n + w - 1) / w;
+    xyz[0] = (float)(i % w) / (float)(w - 1);
+    xyz[1] = 1.0f - (float)(i / w) / (float)(rows - 1);
+    xyz[2] = 0.0f;
+    return;
+  }
+#endif
   xyz[0] = n > 1 ? (float)i / (float)(n - 1) : 0.0f;
   xyz[1] = 0.0f;
   xyz[2] = 0.0f;

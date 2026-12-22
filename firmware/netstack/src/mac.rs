@@ -34,8 +34,8 @@ struct Lldesc {
 
 const DESC_OWN: u32 = 1 << 31; // word0 bit31: hand-off-to-HW flag (set on arm/recycle)
 const DESC_EOF: u32 = 1 << 30; // word0 bit30: HW sets it on a delivered (end-of-)frame
-const DESC_SIZE_MASK: u32 = 0x3fff; // size[13:0] — buffer capacity
-const DESC_LEN_SHIFT: u32 = 14; // length[27:14] — bytes the DMA delivered
+const DESC_SIZE_MASK: u32 = crate::soc::active::DESC_SIZE_MASK; // size — buffer capacity (C6 [13:0], C3 [11:0])
+const DESC_LEN_SHIFT: u32 = crate::soc::active::DESC_LEN_SHIFT; // length — bytes the DMA delivered (C6 [27:14], C3 [23:12])
 
 impl Lldesc {
     const fn zero() -> Self {
@@ -285,7 +285,7 @@ impl<const N: usize> Default for RxRing<N> {
 /// was a stable 92 across samples; the vendor `wDev_IndicateFrame` copies the frame
 /// from `buf + variable_offset`). Strip this before handing a reaped buffer to the
 /// 802.11 parsers.
-pub const RX_VECTOR_HDR: usize = 92;
+pub const RX_VECTOR_HDR: usize = crate::soc::active::RX_VECTOR_HDR;
 
 /// The 802.11 MAC frame inside a reaped RX buffer (skips [`RX_VECTOR_HDR`]).
 /// Returns an empty slice if the buffer is shorter than the header.

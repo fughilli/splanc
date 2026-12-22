@@ -58,6 +58,29 @@ config_setting(
     flag_values = {":heap_census_enabled": "True"},
 )
 
+# The ESP32-C3's link layer. False (default): the heapless MAC, as on the C6, over
+# the C3 register table in firmware/netstack/src/soc.rs
+# (docs/design/c3-netstack-port.md). True: the fallback, where the vendor Wi-Fi
+# driver keeps the link (association, WPA2, CCMP) and the netstack runs from ARP/IP
+# up over its 802.3 seam (vendor_l2.h).
+# --//firmware/player_app:c3_vendor_l2=true
+bool_flag(
+    name = "c3_vendor_l2",
+    build_setting_default = False,
+)
+
+config_setting(
+    name = "c3_link_vendor",
+    constraint_values = ["@embedded//platforms:esp32c3_board"],
+    flag_values = {":c3_vendor_l2": "True"},
+)
+
+config_setting(
+    name = "c3_link_heapless",
+    constraint_values = ["@embedded//platforms:esp32c3_board"],
+    flag_values = {":c3_vendor_l2": "False"},
+)
+
 WS2812_SRCS = ["ws2812.h"] + select({
     "@embedded//platforms:is_esp32c3": ["ws2812_rmt.cpp"],
     ":ws2812_rmt_forced": ["ws2812_rmt.cpp"],
@@ -96,6 +119,7 @@ agent_bundle_info(
 # report is pinned to exactly what the image embeds.
 exports_files([
     "board_caps.textproto",
+    "board_caps_badge.textproto",
     "board_caps_p4.textproto",
 ])
 
@@ -105,6 +129,7 @@ exports_files([
 rust_static_library(
     name = "player_ffi",
     srcs = [
+        "atomic_rmw.rs",
         "clock_ffi.rs",
         "driver_ffi.rs",
         "effect_store.rs",
@@ -187,6 +212,7 @@ rust_static_library(
 rust_library(
     name = "player_ffi_host",
     srcs = [
+        "atomic_rmw.rs",
         "clock_ffi.rs",
         "driver_ffi.rs",
         "effect_store.rs",
@@ -247,6 +273,7 @@ rust_library(
 rust_library(
     name = "player_ffi_host_player",
     srcs = [
+        "atomic_rmw.rs",
         "clock_ffi.rs",
         "driver_ffi.rs",
         "effect_store.rs",
@@ -1023,6 +1050,14 @@ cc_test(
     deps = [":unmapped_layout"],
 )
 
+# The same header with a board's raster grid (the LED badge's 10 columns).
+cc_test(
+    name = "unmapped_layout_grid_test",
+    srcs = ["unmapped_layout_grid_test.cc"],
+    local_defines = ["LM_UNMAPPED_GRID_W=10"],
+    deps = [":unmapped_layout"],
+)
+
 # Low-brightness temporal dithering (pulse-density modulation) for the strip output,
 # used by main.cpp's render loop under LM_PDM.
 cc_library(
@@ -1301,6 +1336,8 @@ genrule(
     # one name either way.
     srcs = select({
         "@embedded//platforms:is_esp32p4": ["board_caps_p4.textproto"],
+        # The C3 image is the LED badge's (LM_BOARD_LED_BADGE).
+        "@embedded//platforms:is_esp32c3": ["board_caps_badge.textproto"],
         "//conditions:default": ["board_caps.textproto"],
     }) + ["//shared/protocol/proto:ledmapper.proto"],
     outs = ["board_caps.binaryproto"],
@@ -1541,6 +1578,7 @@ cc_library(
         # with the OTA loader.)
         "led_config.h",
         "clock_watch.h",
+        "soc_regs.h",
         "systimer_guard.h",
         "cache_lock.h",
         "main.cpp",
@@ -1586,7 +1624,27 @@ cc_library(
     ] + extra + led_cap_defines() + select({
         # Selects the C3 controller HCI ABI (un-prefixed libbt.a symbols) in
         # improv_ble_netstack.cpp; the C6 keeps the ROM r_-prefixed transport.
-        "@embedded//platforms:is_esp32c3": ["LM_CHIP_ESP32C3"],
+        # LM_VENDOR_L2: the C3 has no port of the heapless MAC (the C6 Wi-Fi MAC register
+        # map), so the vendor driver keeps the link (association, WPA2, CCMP) and the
+        # netstack runs from ARP/IP up over its 802.3 seam (vendor_l2.h).
+        # LM_BOARD_LED_BADGE: the C3 image is the LED badge's (ESP32-C3-MINI-1): a 10x10
+        # SK6805 matrix on GPIO8 (raster order from the top-left), no second channel,
+        # an LSM6DSL-class IMU at 0x6B on GPIO5 (SDA) / GPIO6 (SCL), no INT line.
+        ":c3_link_vendor": [
+            "LM_CHIP_ESP32C3",
+            "LM_VENDOR_L2",
+            "LM_BOARD_LED_BADGE",
+            "LM_SENSOR_SDA=5",
+            "LM_SENSOR_SCL=6",
+            "LM_SENSOR_INT=-1",
+        ],
+        ":c3_link_heapless": [
+            "LM_CHIP_ESP32C3",
+            "LM_BOARD_LED_BADGE",
+            "LM_SENSOR_SDA=5",
+            "LM_SENSOR_SCL=6",
+            "LM_SENSOR_INT=-1",
+        ],
         "//conditions:default": [],
     }),
     # esp32c3 runtime bring-up: the image links strictly and boots on real c3
@@ -1855,6 +1913,7 @@ cc_library(
         "tls_bio_rx.h",
         "tls_region.cpp",
         "tls_region_policy.h",
+        "vendor_l2.h",
         "wifi_creds.h",
         "wifi_scan.h",
     ],
@@ -1862,13 +1921,19 @@ cc_library(
         "clock_watch.h",
         "improv_ble.h",
         "netstack_transport.h",
+        "soc_regs.h",
         "systimer_guard.h",
         "tls_region.h",
     ],
     copts = ["-fno-rtti"],
     includes = ["."],
     local_defines = extra + select({
-        "@embedded//platforms:is_esp32c3": ["LM_CHIP_ESP32C3"],
+        # The C3 keeps the vendor link layer (vendor_l2.h): no port of the C6 MAC hijack.
+        ":c3_link_vendor": [
+            "LM_CHIP_ESP32C3",
+            "LM_VENDOR_L2",
+        ],
+        ":c3_link_heapless": ["LM_CHIP_ESP32C3"],
         "//conditions:default": [],
     }),
     target_compatible_with = select({
@@ -1937,7 +2002,12 @@ cc_library(
     copts = ["-fno-rtti"],
     includes = ["."],
     local_defines = select({
-        "@embedded//platforms:is_esp32c3": ["LM_CHIP_ESP32C3"],
+        # The C3 (the LED badge): no BLE yet (improv_ble_netstack.cpp LM_NO_BLE); it is
+        # provisioned over the wired console.
+        "@embedded//platforms:is_esp32c3": [
+            "LM_CHIP_ESP32C3",
+            "LM_NO_BLE",
+        ],
         "//conditions:default": [],
     }),
     target_compatible_with = select({
@@ -2216,6 +2286,7 @@ P4_PLAYER_MODULES = select({
         "sensor_bus.cpp",
         "sensor_bus.h",
         "serial_log.h",
+        "soc_regs.h",
         "systimer_guard.h",
         "tls_region.h",
         "unmapped_layout.h",
@@ -2423,6 +2494,7 @@ cc_binary(
         "player_ffi.h",
         "player_module.h",
         "serial_log.h",
+        "soc_regs.h",
         "systimer_guard.h",
         "unmapped_layout.h",
         ":build_info_h",  # generated build_info.h (git commit + dirty flag)
@@ -2513,6 +2585,7 @@ cc_binary(
         "player_ffi.h",
         "player_module.h",
         "serial_log.h",
+        "soc_regs.h",
         "systimer_guard.h",
         "unmapped_layout.h",
         ":build_info_h",  # generated build_info.h (git commit + dirty flag)
@@ -3135,6 +3208,7 @@ py_test(
         "net_output.cpp",
         "pdm.h",
         "serial_log.h",
+        "soc_regs.h",
         "stack_bound.json",
         "stack_bound_p4.json",
         "unmapped_layout.h",
@@ -3171,6 +3245,7 @@ py_test(
         "player_module.h",
         "sensor_bus.cpp",
         "serial_log.h",
+        "soc_regs.h",
         "stack_bound.json",
         "systimer_guard.h",
         "unmapped_layout.h",
