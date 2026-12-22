@@ -778,6 +778,83 @@ message WifiPolicyState {
   bool radio_on = 14;
 }
 
+// -- Board power (splanc.mini: hardware/splanc.mini/bringup/notes.md) ---------------
+// The board's ELECTRICAL power: the LED supply rail (a buck-boost with a 5 V / 12 V
+// setpoint), the power switches (eFuses) of its LED output ports and the Qwiic port, and
+// the USB PD contract its input negotiated. Not lamp power (set_power: on / off /
+// brightness). Boards without switchable power answer supported = false and refuse every
+// change. Settings persist on the device.
+
+// Change the board's power. Unset fields keep their current value. 12 V destroys 5 V
+// strips: only switch with 12 V strips on every port. The firmware drains the ports, ramps
+// the rail to the new setpoint (which keeps the converter's inrush off the input, so a
+// plain 5 V USB source works too, at a small LED budget), verifies it, then re-enables
+// them; a switch that resets the board falls back to 5 V (failsafe). Reply:
+// board_power_state.
+message SetBoardPower {
+  // LED supply rail setpoint: 5000 or 12000 mV.
+  optional uint32 led_supply_mv = 1;
+  // Bit n = output port n powered (eFuse enabled).
+  optional uint32 port_enable_mask = 2;
+  // The Qwiic port's 3.3 V switch.
+  optional bool qwiic_power = 3;
+  // Clear a rail fault and re-arm locked-out ports.
+  bool clear_faults = 4;
+}
+
+message GetBoardPower {}
+
+// One LED output port.
+message BoardPowerPort {
+  // The user's setting (port_enable_mask).
+  bool enabled_by_user = 1;
+  // "off" / "ramping" / "on" / "backoff" / "lockout".
+  string state = 2;
+  // The eFuse enable as driven now.
+  bool en = 3;
+  // Supply voltage (before the eFuse) and current, mV / mA.
+  uint32 mv = 4;
+  int32 ma = 5;
+  // Fault trips since boot.
+  uint32 trips = 6;
+}
+
+message BoardPowerState {
+  // The board has switchable power (false: every other field is unset).
+  bool supported = 1;
+  // The requested setpoint (persisted) and the one being driven, mV.
+  uint32 led_supply_mv = 2;
+  uint32 led_supply_driven_mv = 3;
+  // Rail sequencer: "boot" / "draining" / "settling" / "ready" / "fault"; the last
+  // fault: "" / "over" / "under" / "no_settle".
+  string rail_state = 4;
+  string rail_fault = 5;
+  // Rail voltage and total LED current (the converter's output), mV / mA.
+  uint32 rail_mv = 6;
+  int32 rail_ma = 7;
+  repeated BoardPowerPort ports = 8;
+  // The input: a USB PD contract (false: plain USB, assumed 5 V at contract_ma).
+  bool pd = 9;
+  uint32 contract_mv = 10;
+  uint32 contract_ma = 11;
+  // The LED current budget derived from the contract, total and per port, mA.
+  uint32 budget_ma = 12;
+  uint32 budget_port_ma = 13;
+  // The current limiter's output scale (256 = not limiting).
+  uint32 limit_q8 = 14;
+  bool qwiic_power = 15;
+  uint32 qwiic_mv = 16;
+  int32 qwiic_ma = 17;
+  // Board temperature, milli-degrees C.
+  int32 temp_mdeg = 18;
+  // This boot started at 5 V because the last switch to 12 V reset the board.
+  bool failsafe = 19;
+  // Why the last set_board_power was not applied ("" = it was): "bad_value",
+  // "unsupported".
+  string refused = 20;
+  uint32 i2c_errors = 21;
+}
+
 // -- Kiosk mode (docs/design/kiosk-mode.md) -----------------------------------
 // A public, locked-down mode for unattended installs. While the kiosk is
 // enabled and this connection is not owner-unlocked, visitors may only play:
@@ -1501,6 +1578,9 @@ message ClientMessage {
     // The device's retained log, session-close reasons and incidents
     // (docs/design/device-log.md; feature "device_log"). Reply: device_log.
     GetDeviceLog get_device_log = 161;
+    // The board's electrical power (splanc.mini). Reply: board_power_state.
+    SetBoardPower set_board_power = 162;
+    GetBoardPower get_board_power = 163;
   }
 }
 
@@ -3862,6 +3942,8 @@ message ServerMessage {
     // 76: reserved (a kiosk visitor-queue push).
     // Reply to get_device_log (docs/design/device-log.md).
     DeviceLog device_log = 77;
+    // Reply to set_board_power / get_board_power.
+    BoardPowerState board_power_state = 78;
   }
 }
 
