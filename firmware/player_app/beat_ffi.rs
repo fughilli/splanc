@@ -285,7 +285,7 @@ unsafe fn pass(now_local: i64, alloc: bool, force: bool) {
     }
     let mut p = NODE.load(Ordering::Relaxed);
     let hops_waiting = HOP_W.load(Ordering::Acquire) != HOP_R.load(Ordering::Relaxed);
-    let due = force || hops_waiting || now_local - *addr_of!(LAST_PASS_US) >= POLL_EVERY_US;
+    let due = force || hops_waiting || now_local.saturating_sub(*addr_of!(LAST_PASS_US)) >= POLL_EVERY_US;
     if p.is_null() && alloc {
         p = alloc_node();
         if !p.is_null() {
