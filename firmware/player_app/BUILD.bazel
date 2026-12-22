@@ -106,6 +106,7 @@ rust_static_library(
     name = "player_ffi",
     srcs = [
         "audio_ffi.rs",
+        "beat_ffi.rs",
         "board_power_ffi.rs",
         "clock_ffi.rs",
         "driver_ffi.rs",
@@ -160,6 +161,7 @@ rust_static_library(
     deps = [
         "//firmware/arena",
         "//firmware/audio",
+        "//firmware/beat_mesh",
         "//firmware/bss",
         "//firmware/clock",
         "//firmware/fps",
@@ -191,6 +193,7 @@ rust_library(
     name = "player_ffi_host",
     srcs = [
         "audio_ffi.rs",
+        "beat_ffi.rs",
         "board_power_ffi.rs",
         "clock_ffi.rs",
         "driver_ffi.rs",
@@ -220,6 +223,7 @@ rust_library(
     deps = [
         "//firmware/arena",
         "//firmware/audio",
+        "//firmware/beat_mesh",
         "//firmware/bss",
         "//firmware/clock",
         "//firmware/fps",
@@ -254,6 +258,7 @@ rust_library(
     name = "player_ffi_host_player",
     srcs = [
         "audio_ffi.rs",
+        "beat_ffi.rs",
         "board_power_ffi.rs",
         "clock_ffi.rs",
         "driver_ffi.rs",
@@ -281,6 +286,7 @@ rust_library(
     deps = [
         "//firmware/arena",
         "//firmware/audio",
+        "//firmware/beat_mesh",
         "//firmware/bss",
         "//firmware/clock",
         "//firmware/fps",
@@ -807,6 +813,21 @@ rust_test(
         "//fx_compiler",
         "//shared/protocol/rust:ledmapper_pb",
         "@crates//:micropb",
+    ],
+)
+
+# The beat's effect uniforms (uniform_pool.rs BEAT_ENTRIES, beat_ffi.rs,
+# docs/design/beat-mesh.md): feed_onset in, audio_beat* out, the mesh side, a clock step.
+rust_test(
+    name = "beat_pool_test",
+    srcs = ["tests/beat_pool.rs"],
+    crate_root = "tests/beat_pool.rs",
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//firmware/beat_mesh",
+        "//fx_compiler",
     ],
 )
 
