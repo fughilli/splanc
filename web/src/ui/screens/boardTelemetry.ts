@@ -11,15 +11,17 @@
  * - Pose: the fused orientation as a rendered board (world frame, north to the right
  *   once the compass is locked), roll / pitch / heading, the compass's calibration
  *   state, and the barometer's pressure and height (get_sensors).
- * - Microphone: a placeholder until that driver lands.
+ * - Microphone (get_audio, audioPanel.ts): a VU meter with peak hold and a scrolling
+ *   spectrogram of the 8 bands, fed by the frames since the last poll.
  *
- * Polling: one request at a time (the client is single-flight), power every
- * tick (~5 Hz) and the sensors on alternate ticks; paused while the page is
+ * Polling: one request at a time (the client is single-flight), power and the
+ * microphone every tick (~5 Hz) and the sensors on alternate ticks; paused while the page is
  * hidden and stopped on unmount. Nothing here changes the board: rail and port
  * settings live in hardware setup and the agent.
  */
 
 import { Card } from "../kit";
+import { AudioPanel } from "./audioPanel";
 import type { Router, Screen } from "../app/router";
 import { appState } from "../app/state";
 import type { BoardPowerStateMessage, DriverStateMessage, SensorStateMessage } from "../../net/proto";
@@ -69,6 +71,8 @@ function installStyles(): void {
 .tm-plot { width:100%; height:140px; display:block; border-radius:var(--sp-1); }
 .tm-plot-head { display:flex; justify-content:space-between; font-size:12px; color:var(--text-dim); margin-top:var(--sp-2); }
 .tm-spark { width:100%; height:28px; display:block; }
+.tm-vu { width:100%; height:18px; display:block; border-radius:var(--sp-1); margin:var(--sp-2) 0; }
+.tm-spec { width:100%; height:160px; display:block; border-radius:var(--sp-1); }
 .tm-sensor { display:grid; grid-template-columns:7rem 1fr 7rem; gap:var(--sp-2); align-items:center; font-size:13px; }
 .tm-sensor > span:last-child { font-variant-numeric:tabular-nums; text-align:right; }
 .tm-pose { display:grid; grid-template-columns:minmax(160px,220px) 1fr; gap:var(--sp-3); align-items:start; }
@@ -369,9 +373,9 @@ export function BoardTelemetryScreen(_router: Router): Screen {
   const poseNote = note("Waiting for the motion sensor.");
   const pose = Card(heading("Pose"), poseNote, poseBody);
   poseBody.hidden = true;
-  const mic = Card(heading("Microphone"), note("Coming soon: VU meter and spectrogram from the onboard microphone."));
+  const mic = AudioPanel();
 
-  el.append(status, powerWrap, sensorCard, pose, mic);
+  el.append(status, powerWrap, sensorCard, pose, mic.el);
 
   // -- Rendering ----------------------------------------------------------------
   let supported: boolean | null = null;
@@ -484,6 +488,7 @@ export function BoardTelemetryScreen(_router: Router): Screen {
   let tick = 0;
   let lastSensors: SensorStateMessage | null = null;
   let lastDriver: DriverStateMessage | null = null;
+  let audioOk = true;
 
   async function poll(): Promise<void> {
     timer = null;
@@ -497,6 +502,16 @@ export function BoardTelemetryScreen(_router: Router): Screen {
           supported = false;
           powerWrap.hidden = true;
           status.textContent = "This firmware doesn't report board power.";
+        }
+      }
+      if (audioOk) {
+        try {
+          const a = await client.getAudio(mic.since());
+          if (alive) mic.show(a, performance.now());
+          if (!a.supported) audioOk = false;
+        } catch {
+          audioOk = false;
+          mic.unavailable("This firmware doesn't report a microphone.");
         }
       }
       if (tick % 2 === 0) {
