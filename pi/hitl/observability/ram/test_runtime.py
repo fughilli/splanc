@@ -15,6 +15,11 @@ slots_peak=2 big=6485 fb=0 mode=0x02/2/0/0
 49358346951 [stack] free loopTask=7888 render=4884 xmit=1160 logdrain=0 internal=21768 dma_max=9020
 garbled [stack] free loopTask=7000=1 render=4000
 [heap] alloc FAILED: 4096 B caps=0x800 in foo  (free=100 max=50)
+23:12:18.230Z [heap] steps 2:159816 3:159816 4:158564 5:158564 6:158456 7:113004 8:98144 9:97820 \
+10:96040 11:95864 12:95864 13:95864 14:95648 15:71512 16:69932 17:42652 18:42656
+garbled [heap] steps 2:1 3:
+[log] ring hwm=2100/8192 drops=0
+[log] ring hwm=6100/8192 drops=12
 """
 
 
@@ -33,6 +38,19 @@ class RuntimeTest(unittest.TestCase):
         )
         self.assertEqual(s["tls_peak"], 7752)
         self.assertEqual(s["alloc_failed"], 1)
+        self.assertEqual(s["setup_free"], 159816)
+        self.assertEqual(s["step_led"], 158456 - 98144)
+        self.assertEqual(s["step_ble"], 95648 - 71512)
+        self.assertEqual(s["step_tls"], 71512 - 69932)
+        self.assertEqual(s["step_wifi"], 69932 - 42652)
+        self.assertEqual(s["log_hwm"], 6100)
+        self.assertEqual(s["log_drops"], 12)
+
+    def test_steps_missing_phase(self):
+        s = rt.summarize(rt.parse_log("[heap] steps 2:1000 14:900 15:800\n"))
+        self.assertEqual(s["setup_free"], 1000)
+        self.assertEqual(s["step_ble"], 100)
+        self.assertIsNone(s["step_wifi"])
 
     def test_no_memory_lines(self):
         self.assertIsNone(rt.summarize(rt.parse_log("hello\nworld\n")))

@@ -785,6 +785,31 @@ def build() -> dict:
     )
     L.add(
         timeseries(
+            "Boot heap by setup() step",
+            [
+                target(
+                    "ram-runtime.json",
+                    RT,
+                    [
+                        col("t", "time", "timestamp"),
+                        col("setup_free", "free when setup() starts", "number"),
+                        col("step_led", "LED buffers", "number"),
+                        col("step_ble", "BLE", "number"),
+                        col("step_wifi", "Wi-Fi (netstack_setup)", "number"),
+                        col("step_tls", "TLS identity", "number"),
+                        col("short", "commit"),
+                    ],
+                )
+            ],
+            description="From the '[heap] steps' line (free heap as each boot step starts; "
+            "docs/design/ram-refactor.md section 2.2): the heap each setup() step takes, median "
+            "over a run's DUT boots. The LED buffers follow each test's configured strip.",
+        ),
+        12,
+        9,
+    )
+    L.add(
+        timeseries(
             "Task stack headroom (fewest bytes ever free)",
             [
                 target(
