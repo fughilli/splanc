@@ -1811,7 +1811,8 @@ def _print_queue(summaries: list[dict]) -> None:
 
 _install_failure_hooks()
 
-# HITL_BACKEND=pyrite: every `from hitl_client import Reservation` gets the simulator-backed one (pi/hitl/sim/README.md).
+# HITL_BACKEND=pyrite: every `from hitl_client import Reservation` gets the simulator-backed one
+# (pi/hitl/sim/README.md).
 if os.environ.get("HITL_BACKEND") == "pyrite":
     from pyrite_backend import PyriteReservation as Reservation  # noqa: E402,F811
 

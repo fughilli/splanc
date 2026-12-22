@@ -1,7 +1,8 @@
 """bleak on pyrite: the subset of bleak's API the rig-side scripts use (hitl_improv, hitl_ble_player, ble_name_watch,
 ble_identify), served by the simulated C6 over simantic-dev/examples' peers/ble/host_central.py (HOST_CENTRAL_PORT).
 
-The backend runs those scripts locally with this directory on PYTHONPATH. One TCP client at a time reaches the peer; the scripts
+The backend runs those scripts locally with this directory on PYTHONPATH. One TCP client at a time
+reaches the peer; the scripts
 already hold the rig's adapter lock (HITL_BLE_ADAPTER_LOCK) while they scan or connect, which serialises them.
 Not served: pairing, scan-response data (the peer sees only the primary advertisement), writes longer than MTU-3.
 """
@@ -9,7 +10,6 @@ Not served: pairing, scan-response data (the peer sees only the primary advertis
 import asyncio
 import importlib.util
 import os
-import sys
 
 from bleak.exc import BleakError
 
@@ -26,7 +26,11 @@ def _central():
         spec = importlib.util.spec_from_file_location("host_central_client", path)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        _CENTRAL = mod.HostCentral(port=_PORT, timeout=float(os.environ.get("HITL_PYRITE_BLE_TIMEOUT", 900)), connect_timeout=180)
+        _CENTRAL = mod.HostCentral(
+            port=_PORT,
+            timeout=float(os.environ.get("HITL_PYRITE_BLE_TIMEOUT", 900)),
+            connect_timeout=180,
+        )
     return _CENTRAL
 
 
@@ -51,11 +55,19 @@ class BLEDevice:
 class AdvertisementData:
     def __init__(self, local_name, service_uuids):
         self.local_name, self.service_uuids = local_name or None, list(service_uuids)
-        self.rssi, self.manufacturer_data, self.service_data, self.tx_power, self.platform_data = -50, {}, {}, None, ()
+        self.rssi, self.manufacturer_data, self.service_data, self.tx_power, self.platform_data = (
+            -50,
+            {},
+            {},
+            None,
+            (),
+        )
 
 
-# KNOWN SIM GAP (pyrite issue "ESP32-C6: advertiser AdvA is the public address, the firmware advertises its static random one"):
-# the firmware advertises as e4:.. (static random, top two bits set) and a BlueZ scan on silicon shows e4:.., but the sim's
+# KNOWN SIM GAP (pyrite issue "ESP32-C6: advertiser AdvA is the public address, the firmware
+# advertises its static random one"):
+# the firmware advertises as e4:.. (static random, top two bits set) and a BlueZ scan on silicon
+# shows e4:.., but the sim's
 # air PDU carries 24:.. . Show the static-random form the tests pin, and connect with what the air really carried.
 _AIR = {}
 
@@ -100,7 +112,9 @@ class BleakScanner:
             self._task.cancel()
             try:
                 await self._task
-            except BaseException:  # noqa: BLE001 — cancelled (a scan reply in flight is dropped by the peer's next request)
+            except (
+                BaseException
+            ):  # noqa: BLE001 — cancelled (a scan reply in flight is dropped by the peer's next request)
                 pass
             self._task = None
 
@@ -127,7 +141,11 @@ class BleakClient:
 
     async def connect(self, **kw):
         c = _central()
-        await _call(c.connect, addr=_AIR.get(self.address.upper(), self.address), timeout_ms=int(self._timeout * 1000))
+        await _call(
+            c.connect,
+            addr=_AIR.get(self.address.upper(), self.address),
+            timeout_ms=int(self._timeout * 1000),
+        )
         self._up = True
         if self._cb:
             loop = asyncio.get_running_loop()
@@ -154,7 +172,9 @@ class BleakClient:
     async def start_notify(self, char, callback):
         loop = asyncio.get_running_loop()
 
-        def on(handle, data):  # bleak passes (characteristic, bytearray); the scripts ignore the sender
+        def on(
+            handle, data
+        ):  # bleak passes (characteristic, bytearray); the scripts ignore the sender
             loop.call_soon_threadsafe(callback, handle, bytearray(data))
 
         await _call(_central().start_notify, _spec(char), on)

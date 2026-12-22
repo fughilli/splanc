@@ -7,7 +7,9 @@ A 24-byte file shared by the sim, the harness and its rig-side scripts, as three
 The clock is never ahead of the sim and at most one virtual millisecond behind it.
 
 install() replaces time.time/time_ns/monotonic/monotonic_ns/sleep and asyncio.sleep for calls made from the given files
-only; the standard library and third-party code (event loop timers, wait_for, socket and websocket timeouts) stay on host time."""
+only; the standard library and third-party code (event loop timers, wait_for, socket and websocket
+timeouts) stay on host time.
+"""
 
 import asyncio
 import mmap
@@ -71,7 +73,9 @@ def install(clock: Clock, files: tuple[str, ...], exclude: tuple[str, ...] = ())
 
         def f(*a, **kw):
             caller = sys._getframe(1).f_code.co_filename
-            return (virtual if caller.startswith(files) and caller not in exclude else real)(*a, **kw)
+            return (virtual if caller.startswith(files) and caller not in exclude else real)(
+                *a, **kw
+            )
 
         setattr(module, name, f)
 
