@@ -131,6 +131,10 @@ impl LocalLook {
 /// How often the member re-reads fx.pb's write counter when it isn't known yet.
 const LOOK_POLL_US: i64 = 1_000_000;
 
+/// How long a catch-up waits for this member's fx.pb to be known (see scene_work).
+#[allow(dead_code)]
+const CATCHUP_WAIT_US: i64 = 10_000_000;
+
 /// Blobs a fixture holds at once (receiving + complete + staged).
 pub const SLOTS: usize = 4;
 /// A complete blob nobody asked for in this long is freed.
@@ -901,7 +905,7 @@ fn observe_look(m: &mut Mesh, now_us: i64, force: bool) {
     } else {
         // Not readable as a blob now (no heap, too big): try again next time it moves.
         let Some(i) = m.blobs.load_fxpb() else { return };
-        let now_s = m.stack.synced_mesh_s(now_us).map_or(0, |t| t.saturating_add(1));
+        let now_s = look_now_s(m, now_us);
         Some(LocalLook::observe(m.bs.look, m.blobs.s[i].hash, m.bs.mesh_fx, now_s))
     };
     m.bs.look_gen = Some(gen);
@@ -919,6 +923,15 @@ fn observe_look(m: &mut Mesh, now_us: i64, force: bool) {
     if let Some(r) = rec {
         m.log(format_args!("[mesh] look {} at_s={} stored={ok}", if r.local { "local" } else { "mesh" }, r.at_s));
     }
+}
+
+/// Mesh seconds + 1 on synced mesh time, else 0 (a [`LocalLook`]'s `at_s`). Host tests set it.
+fn look_now_s(m: &Mesh, now_us: i64) -> u32 {
+    #[cfg(test)]
+    if let Some(s) = crate::test_fx::MESH_S.with(|c| c.get()) {
+        return s;
+    }
+    m.stack.synced_mesh_s(now_us).map_or(0, |t| t.saturating_add(1))
 }
 
 /// The catch-up ordering rule on this member ([`LocalLook::keeps`]), for a catch-up of the
@@ -1394,6 +1407,162 @@ mod tests {
         let mut v = b;
         v[2] = 2;
         assert_eq!(LocalLook::decode(&v), None);
+    }
+
+    // --- A member's catch-up against its fx.pb as it really is (the FFI side: test_fx) --------
+
+    extern crate std;
+    use crate::test_fx;
+    use std::vec::Vec;
+
+    /// A fresh mesh block on this test's thread (a boot: nothing read yet).
+    struct Member {
+        _block: Vec<u8>,
+        m: *mut Mesh,
+    }
+
+    impl Member {
+        fn boot() -> Member {
+            let mut block = std::vec![0u8; crate::ns_mesh_size() as usize];
+            let mac = [0x02, 0, 0, 0, 0, 0x42];
+            let m = unsafe { crate::ns_mesh_create(block.as_mut_ptr(), crate::ns_mesh_size(), mac.as_ptr(), 1, 0, 0) };
+            assert!(!m.is_null());
+            Member { _block: block, m }
+        }
+        fn m(&mut self) -> &mut Mesh {
+            unsafe { &mut *self.m }
+        }
+        fn tick(&mut self, now_us: i64) {
+            unsafe { after_tick(self.m(), now_us) };
+        }
+        /// The gateway's catch-up of its look `fx` (changed at mesh second `change_s`): its
+        /// blob is held here, the scene is due.
+        fn catch_up(&mut self, fx: &[u8], change_s: u32, op: u32) {
+            let m = self.m();
+            let i = m.blobs.put(fx, false).expect("room");
+            let mut blobs = [([0u8; 32], 0u16); splanc_mesh::blob::SCENE_BLOBS];
+            blobs[0] = (m.blobs.s[i].hash, fx.len() as u16);
+            let msg = SceneMsg {
+                op_id: op,
+                flags: SceneMsg::APPLY | SceneMsg::NOW | SceneMsg::CATCH_UP,
+                apply_at: change_s,
+                targets: Targets::All,
+                n: 1,
+                blobs,
+            };
+            m.bs.work.scene = Some((7, msg));
+        }
+        /// What the catch-up put on the dispatch queue (a load of the gateway's look) and
+        /// whether it left the local look: (frames queued, catch-ups kept).
+        fn outcome(&mut self) -> (u8, u32) {
+            let m = self.m();
+            (m.bs.dq_n, m.bs.catchups_kept)
+        }
+    }
+
+    impl Drop for Member {
+        fn drop(&mut self) {
+            self.m().blobs.free_all();
+        }
+    }
+
+    /// A deck-A load's fx.pb: submit_effect{effect_id, fxb, activate}; the two effects are the
+    /// same size (one program, other constants), as an app's colour change is.
+    fn fx_pb(id: u8, colour: u8) -> Vec<u8> {
+        let body = [0x0a, 2, b'E', id, 0x12, 4, 0xf0, colour, colour, 0x01, 0x18, 1];
+        let mut f = std::vec![0xaa, 0x01, body.len() as u8];
+        f.extend_from_slice(&body);
+        f
+    }
+
+    fn reset_fx() {
+        test_fx::FILE.with(|f| f.borrow_mut().clear());
+        test_fx::KNOWN.with(|k| k.set(false));
+        test_fx::GEN.with(|g| g.set(0));
+        test_fx::LOOK.with(|l| l.borrow_mut().clear());
+        test_fx::MESH_S.with(|c| c.set(None));
+    }
+
+    #[test]
+    fn a_session_catch_up_keeps_a_same_size_local_load() {
+        reset_fx();
+        let (e1, e2) = (fx_pb(b'1', 0x10), fx_pb(b'2', 0x80));
+        assert_eq!(e1.len(), e2.len());
+        let mut b = Member::boot();
+        // The mesh shared E1 at mesh second 100: applied here, persisted as fx.pb.
+        test_fx::MESH_S.with(|c| c.set(Some(101)));
+        b.m().bs.mesh_fx = Some(sha256(&e1));
+        test_fx::write(&e1, true);
+        b.tick(1_000_000);
+        assert_eq!(b.m().bs.look.map(|r| r.local), Some(false));
+        // The app loads E2 on this fixture directly at 160 (same size as E1).
+        test_fx::MESH_S.with(|c| c.set(Some(161)));
+        test_fx::write(&e2, true);
+        b.tick(2_000_000);
+        // A new app session on the gateway: a catch-up of its look (E1, changed at 101).
+        b.catch_up(&e1, 101, 0x51);
+        b.tick(3_000_000);
+        assert_eq!(b.outcome(), (0, 1), "the newer local E2 stays, by the ordering rule");
+        let rec = b.m().bs.look.expect("a record");
+        assert!(rec.local && rec.hash == sha256(&e2) && rec.at_s == 161, "{rec:?}");
+    }
+
+    #[test]
+    fn a_p4_boot_catch_up_waits_for_the_front_ends_copy_of_fx_pb() {
+        reset_fx();
+        let (e1, e2) = (fx_pb(b'1', 0x10), fx_pb(b'2', 0x80));
+        // Before the reboot: E2 loaded here at 161, recorded (on the C6's flash).
+        let rec = LocalLook { hash: sha256(&e2), local: true, at_s: 161 };
+        test_fx::LOOK.with(|l| *l.borrow_mut() = rec.encode().to_vec());
+        // The P4 boots and restores E2; its front end's copy of fx.pb isn't current yet.
+        test_fx::FILE.with(|f| *f.borrow_mut() = e2.clone());
+        test_fx::KNOWN.with(|k| k.set(false));
+        let mut b = Member::boot();
+        b.tick(500_000);
+        // The gateway catches the rejoined member up to E1 (changed at 101) at once.
+        b.catch_up(&e1, 101, 0x52);
+        b.tick(1_000_000);
+        b.tick(2_000_000);
+        assert_eq!(b.outcome(), (0, 0), "nothing applied while fx.pb is unknown");
+        // The front end's copy comes in (the link came up, the copy was fetched).
+        test_fx::KNOWN.with(|k| k.set(true));
+        test_fx::GEN.with(|g| g.set(1));
+        b.tick(4_500_000);
+        assert_eq!(b.outcome(), (0, 1), "the local E2 stays");
+        assert!(b.m().bs.work.scene.is_none());
+    }
+
+    #[test]
+    fn a_catch_up_never_waits_forever_for_fx_pb() {
+        reset_fx();
+        let (e1, e2) = (fx_pb(b'1', 0x10), fx_pb(b'2', 0x80));
+        let rec = LocalLook { hash: sha256(&e2), local: true, at_s: 161 };
+        test_fx::LOOK.with(|l| *l.borrow_mut() = rec.encode().to_vec());
+        let mut b = Member::boot();
+        b.catch_up(&e1, 101, 0x53);
+        let mut t = 1_000_000;
+        while t < 1_000_000 + CATCHUP_WAIT_US {
+            b.tick(t);
+            assert_eq!(b.outcome(), (0, 0));
+            t += 500_000;
+        }
+        // The copy never came: the catch-up applies as before (the gateway's look shows;
+        // nothing goes dark, nothing waits on).
+        b.tick(t + 500_000);
+        assert_eq!(b.outcome(), (1, 0));
+        assert!(b.m().bs.work.scene.is_none());
+    }
+
+    #[test]
+    fn a_c6_player_catch_up_is_not_delayed() {
+        reset_fx();
+        let (e1, e2) = (fx_pb(b'1', 0x10), fx_pb(b'2', 0x80));
+        // A C6 player reads its own fx.pb: always known. No record: the old rule applies, now.
+        test_fx::write(&e2, true);
+        let mut b = Member::boot();
+        b.catch_up(&e1, 101, 0x54);
+        b.tick(1_000_000);
+        assert_eq!(b.outcome(), (1, 0));
     }
 
     #[test]

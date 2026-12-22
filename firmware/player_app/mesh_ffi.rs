@@ -1790,6 +1790,29 @@ pub(crate) mod test_kiosk {
     }
 }
 
+/// The persisted deck-A effect as the mesh sees it on the host (tests set it; per test
+/// thread): fx.pb's bytes, whether its write counter is known (a P4's front end: false until
+/// its copy is current) and the counter, the [`mesh_blob::LocalLook`] file, and mesh time.
+#[cfg(test)]
+pub(crate) mod test_fx {
+    extern crate std;
+    use core::cell::{Cell, RefCell};
+    use std::vec::Vec;
+    std::thread_local! {
+        pub static FILE: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+        pub static KNOWN: Cell<bool> = const { Cell::new(false) };
+        pub static GEN: Cell<u32> = const { Cell::new(0) };
+        pub static LOOK: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+        pub static MESH_S: Cell<Option<u32>> = const { Cell::new(None) };
+    }
+    /// fx.pb is written (the counter moves); `known`: the mesh can read it now.
+    pub fn write(bytes: &[u8], known: bool) {
+        FILE.with(|f| *f.borrow_mut() = bytes.to_vec());
+        GEN.with(|g| g.set(g.get() + 1));
+        KNOWN.with(|k| k.set(known));
+    }
+}
+
 #[cfg(test)]
 mod stubs {
     // Effect sharing (M6): main.cpp's side, absent on the host.
@@ -1798,8 +1821,20 @@ mod stubs {
         100_000
     }
     #[no_mangle]
-    extern "C" fn lm_mesh_effect_file(_: *mut u8, _: u32) -> u32 {
-        0
+    extern "C" fn lm_mesh_effect_file(buf: *mut u8, cap: u32) -> u32 {
+        use crate::test_fx::{FILE, KNOWN};
+        if !KNOWN.with(|k| k.get()) {
+            return 0;
+        }
+        FILE.with(|f| {
+            let f = f.borrow();
+            if buf.is_null() {
+                return f.len() as u32;
+            }
+            let n = f.len().min(cap as usize);
+            unsafe { core::ptr::copy_nonoverlapping(f.as_ptr(), buf, n) };
+            n as u32
+        })
     }
     #[no_mangle]
     extern "C" fn lm_mesh_stage(_: *const u8, _: u32, _: u32, _: *mut *const u8) -> i32 {
@@ -1823,15 +1858,27 @@ mod stubs {
         false
     }
     #[no_mangle]
-    extern "C" fn lm_mesh_fx_gen(_: *mut u32) -> u32 {
-        0
+    extern "C" fn lm_mesh_fx_gen(gen: *mut u32) -> u32 {
+        use crate::test_fx::{GEN, KNOWN};
+        if !KNOWN.with(|k| k.get()) {
+            return 0;
+        }
+        unsafe { *gen = GEN.with(|g| g.get()) };
+        1
     }
     #[no_mangle]
-    extern "C" fn lm_mesh_look_load(_: *mut u8, _: u32) -> u32 {
-        0
+    extern "C" fn lm_mesh_look_load(buf: *mut u8, cap: u32) -> u32 {
+        crate::test_fx::LOOK.with(|l| {
+            let l = l.borrow();
+            let n = l.len().min(cap as usize);
+            unsafe { core::ptr::copy_nonoverlapping(l.as_ptr(), buf, n) };
+            n as u32
+        })
     }
     #[no_mangle]
-    extern "C" fn lm_mesh_look_store(_: *const u8, _: u32) -> u32 {
+    extern "C" fn lm_mesh_look_store(buf: *const u8, len: u32) -> u32 {
+        let b = if buf.is_null() { &[][..] } else { unsafe { core::slice::from_raw_parts(buf, len as usize) } };
+        crate::test_fx::LOOK.with(|l| *l.borrow_mut() = b.to_vec());
         1
     }
     // Kiosk (D-720): kiosk_ffi.rs's side. A member takes a visitor's play; a gateway relays.
