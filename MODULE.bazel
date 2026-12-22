@@ -637,6 +637,10 @@ archive_override(
         # C6 AES/SHA addresses and DMA ranges; AES recursed to a stack overflow on the
         # C3 badge's WPA2 join). Upstream next.
         "//patches:embedded-mbedtls-c3-headers.patch",
+        # The esp32c3 link takes a replacement sections.ld, as the C6 and P4 do (the
+        # C3 badge moves IRAM-placed code it never runs with the cache off to flash;
+        # firmware/player_app/ld/esp32c3_iram_to_flash.txt). Upstream next.
+        "//patches:embedded-esp32c3-sections-override.patch",
     ],
     strip_prefix = "embedded-ef9ba302d1c2def669eed62e42664945e7514cf2",
     urls = ["https://github.com/fughilli/embedded/archive/ef9ba302d1c2def669eed62e42664945e7514cf2.tar.gz"],

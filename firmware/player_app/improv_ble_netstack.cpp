@@ -105,7 +105,11 @@ namespace {
 // eight 268-byte slots (about the same RAM) whenever the loop was mid-frame. A len of
 // kRingWrap (or fewer than 2 bytes left) sends the reader back to offset 0. Keep
 // kRingBytes in step with ble_ffi.rs RING_BYTES (the upload credit window).
+#if defined(LM_CHIP_ESP32C3)
+constexpr uint32_t kRingBytes = 1280;  // ble_ffi.rs `small_ring`
+#else
 constexpr uint32_t kRingBytes = 2304;
+#endif
 constexpr uint16_t kRingWrap = 0xFFFF;
 alignas(4) uint8_t s_rbuf[kRingBytes];
 volatile uint32_t s_head = 0, s_tail = 0;  // byte offsets

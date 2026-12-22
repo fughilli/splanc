@@ -24,6 +24,11 @@ _C6 = select({
 rust_static_library(
     name = "ble_ffi",
     srcs = ["ble_ffi.rs"],
+    crate_features = select({
+        # The C3 badge: a smaller HCI ring (improv_ble_netstack.cpp kRingBytes).
+        "@embedded//platforms:is_esp32c3": ["small_ring"],
+        "//conditions:default": [],
+    }),
     crate_name = "ble_ffi",
     edition = "2021",
     target_compatible_with = _C6,

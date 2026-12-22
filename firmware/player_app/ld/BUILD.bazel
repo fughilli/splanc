@@ -1,14 +1,18 @@
-"""The ESP32-C6 player's linker placement script: the SDK's ldgen sections.ld
-rewritten (iram_to_flash.py) to move the input sections listed in
-esp32c6_iram_to_flash.txt from internal RAM to flash. Wired into the link via
---@embedded//ld:esp32c6_sections_override (.bazelrc)."""
+"""The players' linker placement scripts: the SDK's ldgen sections.ld rewritten
+(iram_to_flash.py) to move the input sections listed in <chip>_iram_to_flash.txt
+from internal RAM to flash. Wired into the link via
+--@embedded//ld:<chip>_sections_override (.bazelrc), for the ESP32-C6 and the
+ESP32-C3 badge."""
 
 load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
 
 package(default_visibility = ["//visibility:public"])
 
 # The rules file itself: //firmware/player_app:frame_path_pinned_test reads its flash-first pins.
-exports_files(["esp32c6_iram_to_flash.txt"])
+exports_files([
+    "esp32c3_iram_to_flash.txt",
+    "esp32c6_iram_to_flash.txt",
+])
 
 py_library(
     name = "iram_to_flash_lib",
@@ -33,6 +37,18 @@ genrule(
     outs = ["esp32c6/sections.ld"],
     cmd = "$(location :iram_to_flash) $(location esp32c6_iram_to_flash.txt) " +
           "$(location @embedded//ld:esp32c6_sections_ld) $@ 2>/dev/null",
+    tools = [":iram_to_flash"],
+)
+
+genrule(
+    name = "esp32c3_sections_ld",
+    srcs = [
+        "esp32c3_iram_to_flash.txt",
+        "@embedded//ld:esp32c3_sections_ld",
+    ],
+    outs = ["esp32c3/sections.ld"],
+    cmd = "$(location :iram_to_flash) $(location esp32c3_iram_to_flash.txt) " +
+          "$(location @embedded//ld:esp32c3_sections_ld) $@ 2>/dev/null",
     tools = [":iram_to_flash"],
 )
 

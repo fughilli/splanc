@@ -81,16 +81,16 @@ config_setting(
     flag_values = {":c3_vendor_l2": "False"},
 )
 
-# BLE on the ESP32-C3 (the LED badge). The btdm controller over VHCI works there (Improv,
-# the player GATT service), but it does not fit alongside the Wi-Fi radio: ~24.6 KB of
-# static RAM (ROM patches in IRAM, controller .data/.bss) plus ~27.7 KB of heap at
-# init, where the badge has ~30 KB free. With it on, the radio is held off
-# (netstack_transport.cpp radio_bringup) and the badge is BLE-only. Off by default:
-# docs/design/c3-netstack-port.md, BLE.
-# --//firmware/player_app:c3_ble=true
+# BLE on the ESP32-C3 (the LED badge): the btdm controller over VHCI (Improv, the player
+# GATT service) next to the Wi-Fi radio. It fits because the badge build is sized for its
+# 100 LEDs (led_caps.bzl C3_*, the netstack's small_rings, ble_ffi's small_ring) and moves
+# code it never runs with the cache off out of IRAM (ld/esp32c3_iram_to_flash.txt):
+# docs/design/c3-netstack-port.md, RAM. =false builds a badge without BLE, provisioned
+# over the wired console (~25 KB static and ~28 KB heap back).
+# --//firmware/player_app:c3_ble=false
 bool_flag(
     name = "c3_ble",
-    build_setting_default = False,
+    build_setting_default = True,
 )
 
 config_setting(
@@ -1949,9 +1949,8 @@ cc_library(
     includes = ["."],
     local_defines = select({
         # The C3 (the LED badge) drives the btdm controller over VHCI instead of the C6's
-        # ble_hci_trans (improv_ble_netstack.cpp). BLE is off (LM_NO_BLE: provisioned over
-        # the wired console) unless --//firmware/player_app:c3_ble=true, because the
-        # controller and the Wi-Fi radio don't fit in its RAM together (see :c3_ble).
+        # ble_hci_trans (improv_ble_netstack.cpp). --//firmware/player_app:c3_ble=false
+        # leaves BLE out (LM_NO_BLE: provisioned over the wired console; see :c3_ble).
         ":c3_ble_on": ["LM_CHIP_ESP32C3"],
         "@embedded//platforms:is_esp32c3": [
             "LM_CHIP_ESP32C3",

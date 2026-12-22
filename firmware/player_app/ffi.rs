@@ -115,7 +115,11 @@ fn client_arm(frame: &[u8]) -> Option<CArm<'_>> {
 /// `ledmapper_store::TopoCounts::arena_bytes`). 12 KB fits e.g. J = 27,
 /// S = 51, V = 206 (a 462-LED scan, ~4.1 KB) about 3x over. Beyond it, an
 /// upload gets the bounded ArenaFull ("map_too_large"), never a crash.
-const ARENA_BYTES: usize = 12 * 1024;
+/// The C3 badge overrides it (`LM_TOPO_ARENA_BYTES`, led_caps.bzl).
+const ARENA_BYTES: usize = match option_env!("LM_TOPO_ARENA_BYTES") {
+    Some(s) => parse_cap(s),
+    None => 12 * 1024,
+};
 
 static mut ARENA_MEM: [u8; ARENA_BYTES] = [0; ARENA_BYTES];
 static mut ARENA: Option<Arena<'static>> = None;
@@ -951,6 +955,12 @@ pub const FX_TOPO_CAP: usize = parse_cap(env!("LM_MAX_LEDS"));
 pub const FX_MAX_LEDS_PER_CHANNEL: usize = parse_cap(env!("LM_MAX_LEDS_PER_CHANNEL"));
 const _: () = assert!(FX_MAX_LEDS_PER_CHANNEL <= FX_TOPO_CAP);
 
+/// The player's name in the welcome (`hello` reply).
+const PLAYER_NAME: &str = match option_env!("LM_PLAYER_NAME") {
+    Some(s) => s,
+    None => "esp32c6-player",
+};
+
 /// Parse the LM_MAX_LEDS build env (a decimal literal) at compile time.
 const fn parse_cap(s: &str) -> usize {
     let b = s.as_bytes();
@@ -1504,7 +1514,8 @@ pub extern "C" fn lm_player_init(default_led_count: u32) {
             *e = FxLedTopo::NONE;
         }
         *addr_of_mut!(ARENA) = Some(Arena::new(&mut *addr_of_mut!(ARENA_MEM)));
-        let mut p = Player::new("esp32c6-player", default_led_count.max(1));
+        // The welcome's server name: per chip (`LM_PLAYER_NAME`, led_caps.bzl).
+        let mut p = Player::new(PLAYER_NAME, default_led_count.max(1));
         // The render buffer (FX_TOPO_CAP == LM_MAX_LEDS) is shared by every
         // output channel, so it's the cap on the SUM of the channel counts; each
         // channel alone is capped at LM_MAX_LEDS_PER_CHANNEL (both at the cap

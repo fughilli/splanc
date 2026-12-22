@@ -2712,13 +2712,14 @@ void netstack_setup() {
 }
 
 #if defined(LM_CHIP_ESP32C3)
-// The C3 with BLE (--//firmware/player_app:c3_ble): the btdm controller is up (defined in
-// improv_ble_netstack.cpp; absent, so null, in the other images).
+// The C3 with BLE (the default; --//firmware/player_app:c3_ble): the btdm controller is up
+// (defined in improv_ble_netstack.cpp; absent, so null, in the other images).
 extern "C" bool lm_ble_controller_up(void) __attribute__((weak));
 // Heap the C3 radio bring-up takes: the vendor esp_wifi init/start, its scan and the RX
-// check, ~32 KB measured on the badge, plus margin. With the BLE controller up the badge
-// has ~9 KB, so the radio stays off rather than fail an allocation mid-init and reboot
-// (docs/design/c3-netstack-port.md, BLE).
+// check, ~32 KB measured on the badge, plus margin. The badge sized for 100 LEDs has
+// ~69 KB here with the controller up; a build that doesn't (a bigger image, the vendor-L2
+// variant) keeps BLE and leaves the radio off rather than fail an allocation mid-init
+// and reboot (docs/design/c3-netstack-port.md, RAM).
 constexpr uint32_t kC3RadioHeap = 40 * 1024;
 #endif
 

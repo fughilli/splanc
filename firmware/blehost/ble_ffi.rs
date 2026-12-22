@@ -104,8 +104,16 @@ const ATT_READ_RSP: u8 = 0x0b;
 // ring is lost - for a write without response, a silently corrupt upload. RING_FOR_WRITES
 // bytes are the writes' share; the rest covers the wrap and the controller's events
 // (completed-packet counts, connection events).
+// `small_ring` (the ESP32-C3 badge, whose RAM also holds the BLE controller and the
+// Wi-Fi radio): about half, so 2 full-MTU writes in flight instead of 5.
+#[cfg(not(feature = "small_ring"))]
 const RING_BYTES: u32 = 2304; // improv_ble_netstack.cpp kRingBytes
+#[cfg(not(feature = "small_ring"))]
 const RING_FOR_WRITES: u32 = 1536;
+#[cfg(feature = "small_ring")]
+const RING_BYTES: u32 = 1280; // improv_ble_netstack.cpp kRingBytes (LM_CHIP_ESP32C3)
+#[cfg(feature = "small_ring")]
+const RING_FOR_WRITES: u32 = 768;
 /// Ring bytes per HCI ACL packet besides its L2CAP payload: record length, H4 type, ACL header.
 const RING_PKT_OVERHEAD: u32 = 2 + 1 + 4;
 /// Player RX writes consumed on this link (wraps).

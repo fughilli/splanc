@@ -185,7 +185,12 @@ class RingLog : public Print {
 #endif
 
  private:
+#if CONFIG_IDF_TARGET_ESP32C3
+  // The C3 badge's RAM also holds the BLE controller; its boot burst peaks near 1 KB.
+  static constexpr size_t kCap = 4096;  // power of two
+#else
   static constexpr size_t kCap = 8192;  // power of two
+#endif
   static constexpr size_t kMask = kCap - 1;
 
   // Append one byte (mutex held): bare LF -> CR LF, overwrite oldest when full.
