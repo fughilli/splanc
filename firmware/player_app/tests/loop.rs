@@ -383,15 +383,27 @@ fn loops_end_to_end() {
     assert!((crossfade(22_000) - 0.5).abs() < 0.02, "the entry's 2 s fade: {}", crossfade(22_000));
     let log = run(22_000, 23_500);
     assert_eq!(crossfade(23_500), 0.0);
-    assert!(log.iter().any(|l| l.starts_with("[loop] xf_done id=1 idx=1 ms=")), "{log:?}");
+    // The glide's 2 s to the frame it ended on (23 000); the poll on the 256 ms grid
+    // noticed it 40 ms later.
+    assert!(log.iter().any(|l| l == "[loop] xf_done id=1 idx=1 ms=2000 lag_ms=40"), "{log:?}");
     assert_eq!(*RECORD_WRITES.lock().unwrap(), 1, "no flash write per entry");
 
     // -- +40 s: blue onto deck B (now hidden), the loop's 1 s fade --------------------
     run(23_500, 41_000);
     assert_eq!(on_deck(41_000, 1), "blue");
-    run(41_000, 42_100);
-    assert_eq!(crossfade(42_100), 1.0);
-    assert_eq!(now_state(42_100).entry_index, 2);
+    // The loop task is held up across the whole glide (a TLS handshake after a reset,
+    // loop_fire_netstack): render glides on its frames; the glide is still reported as
+    // its 1 s, the hold as the lag (HITL had reported 1152 ms against 1000).
+    let mut t = 41_000;
+    while t < 42_200 {
+        frame(t);
+        t += 8;
+    }
+    let log = poll(42_200);
+    assert!(log.iter().any(|l| l == "[loop] xf_done id=1 idx=2 ms=1000 lag_ms=200"), "{log:?}");
+    run(42_200, 42_300);
+    assert_eq!(crossfade(42_300), 1.0);
+    assert_eq!(now_state(42_300).entry_index, 2);
 
     // -- a mesh catch-up (a member back on the mesh) leaves what shows to the run ---------
     let mut xf = pb::SetCrossfade { position: 0.3, ..Default::default() };

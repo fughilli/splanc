@@ -11,14 +11,14 @@ LOG = """\
 10:00:00.500Z [loop] play id=1 anchor_ms=1700042400000 uptime=0
 10:00:01.000Z [ft] r84:11970/12000/12040 w84:1/1/1 dt12 fps=80 sl=11-11
 10:00:20.012Z [loop] boundary id=1 idx=1 late_ms=0 unix_ms=1700042420012
-10:00:23.020Z [loop] xf_done id=1 idx=1 ms=3008
+10:00:23.020Z [loop] xf_done id=1 idx=1 ms=3008 lag_ms=12
 10:00:30.000Z [ft] r84:11970/12000/12040 w84:1/1/1 dt12 fps=80 sl=11-11
 10:00:40.008Z [loop] boundary id=1 idx=2 late_ms=0 unix_ms=1700042440008
-10:00:41.020Z [loop] xf_done id=1 idx=2 ms=1012
+10:00:41.020Z [loop] xf_done id=1 idx=2 ms=1012 lag_ms=4
 10:00:50.000Z [loop] play id=1 anchor_ms=1700042400000 uptime=0
 10:00:52.000Z [ft] r84:11970/12000/12040 w84:1/1/1 dt12 fps=80 sl=11-11
 10:01:00.010Z [loop] boundary id=1 idx=0 late_ms=0 unix_ms=1700042460010
-10:01:01.020Z [loop] xf_done id=1 idx=0 ms=1004
+10:01:01.020Z [loop] xf_done id=1 idx=0 ms=1004 lag_ms=180
 """
 PHASES = {"loop": (T0 + 36000, T0 + 36045), "after_reset": (T0 + 36050, T0 + 36062)}
 
@@ -94,6 +94,16 @@ def test_wrong_crossfade_fails():
     rep.xf_lines[0] = (1, 1, 1000)
     v, why = core.verdict(rep)
     assert v == "FAIL" and any("crossfade to entry 1" in w for w in why)
+
+
+def test_crossfade_is_held_to_a_frame():
+    # A glide that ran 150 ms long fails (it once passed as the loop task's lag).
+    rep = good()
+    rep.xf_lines[2] = (1, 0, 1150)
+    v, why = core.verdict(rep)
+    assert v == "FAIL" and any("crossfade to entry 0" in w for w in why)
+    rep.xf_lines[2] = (1, 0, 1040)
+    assert core.verdict(rep)[0] == "PASS"
 
 
 def test_reset_on_the_wrong_entry_fails():

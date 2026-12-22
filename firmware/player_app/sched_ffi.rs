@@ -32,6 +32,7 @@
 //! frames and the two ramps.
 
 use core::ptr::{addr_of, addr_of_mut};
+use core::sync::atomic::{compiler_fence, AtomicU32, Ordering};
 
 use ledmapper_schedule::{
     rule_bodies, ActionKind, Engine, Fire, Location, Rule, Writer, CAPACITY, PART_POWER, PART_SHOW,
@@ -163,6 +164,7 @@ pub(crate) unsafe fn start_xf_ramp(to: f64, mode: u32, ms: u32, curve: u32, star
     // The mode now (the glide keeps it), and `last` the value it holds.
     player().set_crossfade(from as f64, mode);
     let from = player().crossfade();
+    XF_ENDED_MS.store(XF_UNENDED, Ordering::Relaxed);
     RAMP_XF = Some(Ramp {
         from,
         to,
@@ -180,6 +182,12 @@ pub(crate) unsafe fn start_bright_ramp(to: f32, ms: u32, start: i64) {
 }
 static mut RAMP_BRIGHT: Option<Ramp> = None;
 static mut RAMP_XF: Option<Ramp> = None;
+/// The frame (device ms, low 32 bits) the last crossfade glide reached its end on, written
+/// by render as it drops the glide; [`XF_UNENDED`] while one runs, or once a glide was
+/// replaced or cut short. The loop task reports a glide's length from it ([`xf_ended_ms`]):
+/// when it notices the end is its own business (a TLS handshake can hold a pass 180 ms).
+static XF_ENDED_MS: AtomicU32 = AtomicU32::new(XF_UNENDED);
+const XF_UNENDED: u32 = u32::MAX;
 
 unsafe fn engine() -> &'static mut Engine {
     &mut *addr_of_mut!(ENGINE)
@@ -868,9 +876,11 @@ pub(crate) unsafe fn apply_internal(f: &[u8]) -> u32 {
             let from = player().crossfade();
             note_xf_toward(to as f64);
             if ms == 0 {
+                XF_ENDED_MS.store(XF_UNENDED, Ordering::Relaxed);
                 RAMP_XF = None;
                 player().set_crossfade(to as f64, player().crossfade_mode());
             } else {
+                XF_ENDED_MS.store(XF_UNENDED, Ordering::Relaxed);
                 RAMP_XF = Some(Ramp {
                     from,
                     to,
@@ -889,6 +899,7 @@ pub(crate) unsafe fn apply_internal(f: &[u8]) -> u32 {
             let (curve, mode, entry) = (b(5), b(6), b(7));
             super::XF_GLIDE_DUE = i64::MAX;
             if ms == 0 {
+                XF_ENDED_MS.store(XF_UNENDED, Ordering::Relaxed);
                 RAMP_XF = None;
                 note_xf_toward(to);
                 player().set_crossfade(to, u32::from(mode));
@@ -946,11 +957,17 @@ pub(crate) unsafe fn ramps_frame(now_ms: i64) -> u32 {
     }
     if let Some(mut r) = *addr_of!(RAMP_XF) {
         if player().crossfade() != r.last {
+            XF_ENDED_MS.store(XF_UNENDED, Ordering::Relaxed);
             RAMP_XF = None;
         } else {
             let (v, done) = ramp_value(&r, now_ms);
             player().set_crossfade(v as f64, player().crossfade_mode());
             r.last = player().crossfade();
+            if done {
+                // The frame it ended on, before the loop task can see it gone.
+                XF_ENDED_MS.store(now_ms as u32, Ordering::Relaxed);
+                compiler_fence(Ordering::SeqCst);
+            }
             RAMP_XF = if done { None } else { Some(r) };
         }
     }
@@ -987,6 +1004,13 @@ pub extern "C" fn lm_sched_ramping() -> bool {
 /// A crossfade glide is running (the crossfade hold, D-692).
 pub(crate) unsafe fn xf_ramping() -> bool {
     (*addr_of!(RAMP_XF)).is_some()
+}
+
+/// The frame the last glide reached its end on (device ms, low 32 bits); None while one
+/// runs, or when the last one was replaced or cut short.
+pub(crate) fn xf_ended_ms() -> Option<u32> {
+    compiler_fence(Ordering::SeqCst);
+    Some(XF_ENDED_MS.load(Ordering::Relaxed)).filter(|&v| v != XF_UNENDED)
 }
 
 // -- status (loop task) ------------------------------------------------------------
@@ -1074,6 +1098,7 @@ pub unsafe extern "C" fn lm_sched_test_reset() {
     APPLIED = [None; APPLIED_N];
     NOTES = [None; NOTE_N];
     RAMP_BRIGHT = None;
+    XF_ENDED_MS.store(XF_UNENDED, Ordering::Relaxed);
     RAMP_XF = None;
     FIRED = 0;
     SKIPPED = 0;
