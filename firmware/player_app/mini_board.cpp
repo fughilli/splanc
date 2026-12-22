@@ -228,6 +228,14 @@ void pin_out(int gpio, int level) {
   gpio_set_level((gpio_num_t)gpio, level);
 }
 
+// The magnetometer calibration record: read from NVS at begin, handed to the sensor core
+// once its IMU feed starts; new records come back through imu_feed for the task to save.
+uint8_t g_magcal_boot[32];
+size_t g_magcal_boot_len = 0;
+uint8_t g_magcal_save[32];
+volatile size_t g_magcal_save_len = 0;  // > 0: the task writes it to NVS
+volatile bool g_magcal_reset = false;    // MINI MAG RESET: imu_feed forgets, the task erases
+
 // The 5 -> 12 V step, ramped. GPIO15 switches Q1, which parallels 17.4k onto the converter's
 // feedback divider; stepping it moves the setpoint at once, and the TPS552882 (no soft start
 // on a setpoint change) slews at its ~10 A inductor limit into 80 uF of output caps, which
@@ -313,6 +321,15 @@ void task(void *) {
       uint16_t raw = 0;
       s.temp_ok = rd16be(kAddrTemp, kTmpRegTemp, &raw);
       if (s.temp_ok) s.temp_mdeg = tmp117_mdeg((int16_t)raw);
+    }
+    // The compass calibration (imu_feed hands it over; NVS writes stay off the loop task).
+    if (const size_t n = g_magcal_save_len) {
+      Preferences p;
+      if (p.begin("ledmapper", false)) {
+        p.putBytes("mini_magcal", g_magcal_save, n);
+        p.end();
+      }
+      g_magcal_save_len = 0;
     }
     if (first || (int32_t)(now - t_pd) >= (int32_t)kPdPeriodMs) {
       t_pd = now;
@@ -505,11 +522,148 @@ bool imu_setup() {
   return ok;
 }
 
+// ------------------------------------------------- MMC5603NJ magnetometer (0x30) and
+// BMP580 barometer (0x46), on the IMU task so their timestamps share the gyro's clock (the
+// sensor core pairs each magnetometer reading with the rotation the gyro saw since the last).
+// Register maps from the MEMSIC MMC5603NJ and Bosch BMP580 datasheets: UNVERIFIED on the
+// bench (the product/chip IDs are checked at setup, so a wrong address or map fails loudly).
+constexpr uint8_t kMagAddr = 0x30, kMagProductId = 0x10;
+constexpr uint8_t kMagRegXout0 = 0x00, kMagRegStatus1 = 0x18, kMagRegCtrl0 = 0x1B,
+                  kMagRegCtrl1 = 0x1C, kMagRegProductId = 0x39;
+constexpr uint8_t kMagCtrl0TakeMeasM = 0x01, kMagCtrl0DoSet = 0x08, kMagCtrl0DoReset = 0x10,
+                  kMagCtrl0AutoSr = 0x20, kMagCtrl1SwReset = 0x80, kMagStatus1MeasMDone = 0x40;
+// 20-bit output, offset binary around 2^19, 16384 counts per gauss (= 100 µT).
+constexpr float kMagUtPerCount = 100.0f / 16384.0f;
+constexpr uint8_t kBaroAddr = 0x46;
+constexpr uint8_t kBaroRegChipId = 0x01, kBaroRegTemp = 0x1D, kBaroRegIntStatus = 0x27,
+                  kBaroRegOsr = 0x36, kBaroRegOdr = 0x37, kBaroRegCmd = 0x7E;
+constexpr uint8_t kBaroCmdSoftReset = 0xB6;
+// OSR: press_en, osr_p x4 (code 2), osr_t x1. ODR_CONFIG: deep_dis | forced mode (2).
+constexpr uint8_t kBaroOsr = 0x40 | (2u << 3), kBaroForced = 0x80 | 0x02;
+constexpr int kAuxEvery = 10;  // IMU periods per magnetometer step: 20 Hz; the barometer 10 Hz
+
+struct MagSample {
+  float ut[3];
+  uint64_t t_us;
+};
+constexpr int kMagRing = 16;
+MagSample g_mag_ring[kMagRing];
+volatile uint32_t g_mag_head = 0, g_mag_tail = 0;
+volatile bool g_mag_up = false, g_baro_up = false;
+volatile float g_mag_last[3] = {}, g_baro_pa = 0, g_baro_c = 0;
+volatile uint32_t g_mag_samples = 0, g_baro_samples = 0, g_baro_seq = 0, g_aux_errors = 0;
+
+bool mag_setup() {
+  uint8_t id = 0;
+  wr8(kMagAddr, kMagRegCtrl1, kMagCtrl1SwReset);
+  vTaskDelay(pdMS_TO_TICKS(20));
+  if (!rd8(kMagAddr, kMagRegProductId, &id) || id != kMagProductId) {
+    Log().printf("[mini] MMC5603: product id %02x (want %02x)\n", id, kMagProductId);
+    return false;
+  }
+  // One SET then RESET pulse re-magnetizes the bridge; Auto_SR on every measurement then
+  // cancels the bridge offset and its drift.
+  bool ok = wr8(kMagAddr, kMagRegCtrl0, kMagCtrl0DoSet);
+  vTaskDelay(pdMS_TO_TICKS(1));
+  ok = ok && wr8(kMagAddr, kMagRegCtrl0, kMagCtrl0DoReset);
+  vTaskDelay(pdMS_TO_TICKS(1));
+  ok = ok && wr8(kMagAddr, kMagRegCtrl0, kMagCtrl0TakeMeasM | kMagCtrl0AutoSr);
+  Log().printf("[mini] MMC5603 up: 20 Hz, auto set/reset%s\n", ok ? "" : " CONFIG FAILED");
+  return ok;
+}
+
+// Read the measurement triggered one step ago, then trigger the next (6.6 ms at BW 00).
+bool mag_step(uint64_t t_us) {
+  uint8_t st = 0;
+  if (!rd8(kMagAddr, kMagRegStatus1, &st)) return false;
+  if (st & kMagStatus1MeasMDone) {
+    uint8_t reg = kMagRegXout0, d[9];
+    if (xfer(kMagAddr, &reg, 1, d, sizeof d) != 0) return false;
+    MagSample m;
+    for (int i = 0; i < 3; i++) {
+      const uint32_t raw = ((uint32_t)d[2 * i] << 12) | ((uint32_t)d[2 * i + 1] << 4) | (d[6 + i] >> 4);
+      m.ut[i] = ((int32_t)raw - (1 << 19)) * kMagUtPerCount;
+      g_mag_last[i] = m.ut[i];
+    }
+    m.t_us = t_us;
+    const uint32_t h = g_mag_head;
+    if (h - g_mag_tail < (uint32_t)kMagRing) {
+      g_mag_ring[h % kMagRing] = m;
+      g_mag_head = h + 1;
+    }
+    g_mag_samples++;
+  }
+  return wr8(kMagAddr, kMagRegCtrl0, kMagCtrl0TakeMeasM | kMagCtrl0AutoSr);
+}
+
+bool baro_setup() {
+  uint8_t id = 0;
+  wr8(kBaroAddr, kBaroRegCmd, kBaroCmdSoftReset);
+  vTaskDelay(pdMS_TO_TICKS(3));
+  // 0x50 / 0x51: the BMP580/581 family's chip ids.
+  if (!rd8(kBaroAddr, kBaroRegChipId, &id) || (id != 0x50 && id != 0x51)) {
+    Log().printf("[mini] BMP580: chip id %02x (want 50/51)\n", id);
+    return false;
+  }
+  uint8_t por;
+  rd8(kBaroAddr, kBaroRegIntStatus, &por);  // clears the power-on-reset flag
+  const bool ok = wr8(kBaroAddr, kBaroRegOsr, kBaroOsr) && wr8(kBaroAddr, kBaroRegOdr, kBaroForced);
+  Log().printf("[mini] BMP580 up (id %02x): forced mode, 10 Hz, osr_p x4%s\n", id, ok ? "" : " CONFIG FAILED");
+  return ok;
+}
+
+// Read the conversion forced one step ago (100 ms), then force the next.
+bool baro_step() {
+  uint8_t reg = kBaroRegTemp, d[6];
+  if (xfer(kBaroAddr, &reg, 1, d, sizeof d) != 0) return false;
+  const int32_t t = (int32_t)(((uint32_t)d[2] << 24) | ((uint32_t)d[1] << 16) | ((uint32_t)d[0] << 8)) >> 8;
+  const uint32_t pr = ((uint32_t)d[5] << 16) | ((uint32_t)d[4] << 8) | d[3];
+  if (pr != 0) {
+    g_baro_c = t / 65536.0f;
+    g_baro_pa = pr / 64.0f;
+    g_baro_seq = g_baro_seq + 1;
+    g_baro_samples++;
+  }
+  return wr8(kBaroAddr, kBaroRegOdr, kBaroForced);
+}
+
+void aux_step(uint32_t n, uint64_t t_us) {
+  const uint32_t now = millis();
+  static uint32_t mag_retry = 0, baro_retry = 0;
+  static uint8_t mag_err = 0, baro_err = 0;
+  if (n % kAuxEvery == 0) {
+    if (!g_mag_up) {
+      if ((int32_t)(now - mag_retry) >= 0) {
+        mag_retry = now + 5000;
+        g_mag_up = mag_setup();
+      }
+    } else if (!mag_step(t_us)) {
+      g_aux_errors++;
+      if (++mag_err >= 20) g_mag_up = false, mag_err = 0;
+    } else {
+      mag_err = 0;
+    }
+  } else if (n % (2 * kAuxEvery) == kAuxEvery / 2) {
+    if (!g_baro_up) {
+      if ((int32_t)(now - baro_retry) >= 0) {
+        baro_retry = now + 5000;
+        g_baro_up = baro_setup();
+      }
+    } else if (!baro_step()) {
+      g_aux_errors++;
+      if (++baro_err >= 20) g_baro_up = false, baro_err = 0;
+    } else {
+      baro_err = 0;
+    }
+  }
+}
+
 void imu_task(void *) {
-  uint32_t retry_at = 0;
+  uint32_t retry_at = 0, n = 0;
   TickType_t wake = xTaskGetTickCount();
   for (;;) {
     vTaskDelayUntil(&wake, pdMS_TO_TICKS(kImuPeriodMs));
+    aux_step(n++, (uint64_t)esp_timer_get_time());
     if (!g_imu_up) {
       const uint32_t now = millis();
       if ((int32_t)(now - retry_at) < 0) continue;
@@ -567,6 +721,7 @@ void begin() {
     g_port_want = p.getUChar("mini_pen", 0x3) & 0x3;
     g_qwiic_on = p.getUChar("mini_qwiic", 1) != 0;
     const bool r12_failed = p.getUChar("mini_r12try", 0) != 0;
+    g_magcal_boot_len = p.isKey("mini_magcal") ? p.getBytes("mini_magcal", g_magcal_boot, sizeof g_magcal_boot) : 0;
     p.end();
     if (r12_failed) {
       // The last 12 V switch was followed by a reset before the rail held 5 s: stay at 5 V
@@ -629,19 +784,49 @@ void set_port(int port, bool on) {
 void clear_faults() { g_clear = true; }
 
 void imu_feed() {
-  uint32_t t = g_imu_tail;
-  const uint32_t h = g_imu_head;
-  if (t == h) return;
+  uint32_t t = g_imu_tail, mt = g_mag_tail;
+  const uint32_t h = g_imu_head, mh = g_mag_head;
+  if (t == h && mt == mh) return;
   if (!g_imu_started) {
+    if (t == h) return;  // the magnetometer needs the IMU feed first
     lm_sensor_board_imu_start();
+    const bool cal = lm_sensor_board_mag_cal_load(g_magcal_boot_len ? g_magcal_boot : nullptr, g_magcal_boot_len);
     g_imu_started = true;
-    Log().printf("[mini] on-board IMU feeding the sensor fusion\n");
+    Log().printf("[mini] on-board IMU feeding the sensor fusion; compass %s\n",
+                 cal ? "calibration loaded" : "uncalibrated (turn the board about two axes)");
   }
-  for (; t != h; t++) {
-    const ImuSample &s = g_imu_ring[t % kImuRing];
-    lm_sensor_board_imu_ingest(s.a, s.g, s.t_us);
+  if (g_magcal_reset) {
+    g_magcal_reset = false;
+    lm_sensor_board_mag_cal_load(nullptr, 0);
+  }
+  // In time order: each magnetometer reading after the gyro samples up to its timestamp, so
+  // the sensor core pairs it with the rotation since the previous one.
+  while (t != h || mt != mh) {
+    const bool take_mag = mt != mh && (t == h || g_mag_ring[mt % kMagRing].t_us <= g_imu_ring[t % kImuRing].t_us);
+    if (take_mag) {
+      const MagSample &m = g_mag_ring[mt % kMagRing];
+      lm_sensor_board_mag_ingest(m.ut, m.t_us);
+      mt++;
+    } else {
+      const ImuSample &s = g_imu_ring[t % kImuRing];
+      lm_sensor_board_imu_ingest(s.a, s.g, s.t_us);
+      t++;
+    }
   }
   g_imu_tail = t;
+  g_mag_tail = mt;
+  static uint32_t baro_seq = 0;
+  if (g_baro_seq != baro_seq) {
+    baro_seq = g_baro_seq;
+    lm_sensor_board_baro_ingest(g_baro_pa, g_baro_c);
+  }
+  if (g_magcal_save_len == 0) {
+    const size_t n = lm_sensor_board_mag_cal_take(g_magcal_save, sizeof g_magcal_save);
+    if (n) {
+      g_magcal_save_len = n;
+      Log().printf("[mini] compass calibrated (saving)\n");
+    }
+  }
 }
 
 void set_qwiic(bool on) {
@@ -720,6 +905,30 @@ bool console(const char *line, size_t len) {
                  (unsigned long)g_imu_errors, (unsigned long)g_imu_drops);
     return true;
   }
+  if (!strcasecmp(cmd, "MAG")) {
+    const char *v = strtok_r(nullptr, " \t\r\n", &save);
+    if (v && !strcasecmp(v, "RESET")) {
+      Preferences p;
+      if (p.begin("ledmapper", false)) {
+        p.remove("mini_magcal");
+        p.end();
+      }
+      g_magcal_boot_len = 0;
+      g_magcal_reset = true;
+      Log().printf("[mini] compass calibration erased: turn the board about two axes to recalibrate\n");
+      return true;
+    }
+    const float x = g_mag_last[0], y = g_mag_last[1], z = g_mag_last[2];
+    Log().printf("[mini] mag %s: %.2f %.2f %.2f uT (|m| %.1f) | samples %lu aux_err %lu (MINI MAG RESET to recalibrate)\n",
+                 g_mag_up ? "up" : "DOWN", x, y, z, sqrtf(x * x + y * y + z * z),
+                 (unsigned long)g_mag_samples, (unsigned long)g_aux_errors);
+    return true;
+  }
+  if (!strcasecmp(cmd, "BARO")) {
+    Log().printf("[mini] baro %s: %.1f Pa, %.2f C | samples %lu\n", g_baro_up ? "up" : "DOWN", g_baro_pa,
+                 g_baro_c, (unsigned long)g_baro_samples);
+    return true;
+  }
   if (!strcasecmp(cmd, "TRACE")) {
     trace_print("last");
     return true;
@@ -785,7 +994,7 @@ bool console(const char *line, size_t len) {
     }
     return true;
   }
-  Log().printf("[mini] commands: STATUS | RAIL 5|12 | PORT 0|1 ON|OFF | QWIIC ON|OFF | CLEAR | TRACE | IMU | PD | I2C addr reg n\n");
+  Log().printf("[mini] commands: STATUS | RAIL 5|12 | PORT 0|1 ON|OFF | QWIIC ON|OFF | CLEAR | TRACE | IMU | MAG [RESET] | BARO | PD | I2C addr reg n\n");
   return true;
 }
 

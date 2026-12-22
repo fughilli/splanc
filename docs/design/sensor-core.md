@@ -366,6 +366,50 @@ CRC-32.
   mailbox. The reply carries `calibration_seq`, which advances once the action
   has been applied, and `calibration_result`.
 
+### 4.7 Magnetometer and heading (`mag.rs`)
+
+Boards with a magnetometer (splanc.mini: MMC5603 on the on-board bus, read by
+`mini_board.cpp` at 20 Hz on the IMU task's clock) feed it to the same hub with
+`Hub::ingest_mag`. Two unknowns stand between a reading and a heading: the
+magnetometer's axis alignment to the IMU (independent placement and datasheet
+conventions) and the board's hard-iron offset.
+
+**Calibration from the gyro.** The Earth field is fixed in the world, so in the
+body frame it turns opposite to the body: over a rotation θ (gyro, IMU frame)
+`Δm' + θ × m̄' = θ × o`, linear in the offset `o`. `MagLearner` keeps least-squares
+normal equations for all 24 proper axis-aligned rotations at once (the normal
+matrix `Σ(|θ|²I − θθᵀ)` is shared; each candidate adds a 3-vector and a scalar)
+and pairs readings across 6-23° of rotation so the signal beats the noise. It
+locks when the rotations so far cover two axes (smallest eigenvalue of the
+normal matrix ≥ 0.15 rad²) and the best candidate's residual is ≥ 4× below the
+runner-up's. Host simulation (`firmware/sensor/tests/mag.rs`): the right
+alignment and the offset to < 2 µT at 0.3-1 µT noise; margins 20-78× at
+realistic noise. A still board adds nothing; a board turned about one axis
+never locks (the offset along that axis is unobservable). Soft iron is ignored.
+
+**Persistence.** A fixture that never moves after mounting would never
+calibrate, so the result (`MagCal`, 25 bytes with a CRC) is saved to NVS
+(`mini_magcal`) and loaded at boot. Setup is a one-time "turn it around in your
+hands"; `MINI MAG RESET` on the console starts over.
+
+**Heading.** `AttitudeFilter::correct_heading` rotates the estimate about world
+vertical only, so a disturbed field can never tilt it: snapped on the first
+calibrated reading, then a ~10 s time constant against gyro yaw drift. Readings
+whose |field| is more than 25% off the calibration's are rejected (a magnet, a
+motor, or the board's own LED current). Once locked, world +x is magnetic north
+and `imu_euler`'s yaw is a heading. Effects check `imu_heading_valid`.
+
+### 4.8 Barometer (`Hub::ingest_baro`)
+
+splanc.mini's BMP580 (forced mode, 10 Hz, ×4 pressure oversampling) feeds
+pressure and die temperature. `baro_alt` is the hypsometric height above the
+first reading since boot, using the die temperature as the air temperature (an
+indoor approximation). It isn't fused with the accelerometer.
+
+Status: compass and barometer drivers, calibration and heading are host-tested
+only. The MMC5603 and BMP580 register maps come from their datasheets and are
+not yet verified on the bench.
+
 ## 5. Budget (measured on the netstack image, `size -A` / `nm -S`, vs main @ 2e7fbf68)
 
 | | Δ | Notes |
@@ -401,6 +445,9 @@ uniform float imu_tap   : 0.0 .. 1000.0 = 0.0;
 | `imu_gyro` | 3 | rad/s, map frame |
 | `imu_shake` | 1 | 0..1 |
 | `imu_tap`, `imu_shake_count` | 1 | counters: compare against a `state` copy in `update()` |
+| `imu_heading_valid` | 1 | 1 while a calibrated magnetometer holds yaw 0 to magnetic north (§4.7) |
+| `baro_alt` | 1 | metres above the first barometer reading since boot (§4.8) |
+| `baro_pressure` | 1 | hPa |
 
 **Why a pool of named uniforms, rather than new VM context ids:**
 

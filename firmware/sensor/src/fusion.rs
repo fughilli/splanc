@@ -35,6 +35,26 @@ pub trait AttitudeFilter {
     fn set_gyro_bias(&mut self, b: Vec3);
     /// Forget the attitude (re-levels from the next accel sample).
     fn reset(&mut self);
+    /// Pull the heading toward magnetic north: `m` is the calibrated
+    /// magnetometer reading in the FIXTURE frame (any units), `k` the fraction
+    /// of the heading error to remove now (1.0 snaps). Yaw only: the rotation
+    /// is about world vertical, so a disturbed field can never tilt the
+    /// estimate. After it converges, world +x is magnetic north (horizontal).
+    /// Filters without a heading input ignore it.
+    fn correct_heading(&mut self, _m: Vec3, _k: f32) {}
+}
+
+/// The heading error of a body->world orientation against a fixture-frame
+/// field reading: the angle (rad, about world +z) from world +x to the field's
+/// horizontal projection. None when the field is too close to vertical to
+/// give a heading (|horizontal| < 10% of |field|).
+pub fn heading_error(q: Quat, m: Vec3) -> Option<f32> {
+    let h = q.rotate(m);
+    let hh = h.x * h.x + h.y * h.y;
+    if !(hh > 0.01 * h.norm2()) {
+        return None;
+    }
+    Some(crate::math::atan2(h.y, h.x))
 }
 
 /// Mahony gains + gating.
@@ -133,6 +153,16 @@ impl AttitudeFilter for Mahony {
     fn reset(&mut self) {
         self.q = Quat::IDENTITY;
         self.initialized = false;
+    }
+
+    fn correct_heading(&mut self, m: Vec3, k: f32) {
+        if !self.initialized {
+            return;
+        }
+        if let Some(psi) = heading_error(self.q, m) {
+            let d = -psi * clampf(k, 0.0, 1.0);
+            self.q = Quat::from_axis_angle(Vec3::UP, d).mul(self.q).normalized();
+        }
     }
 }
 
