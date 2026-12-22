@@ -161,6 +161,7 @@ class Unit(rg.Gate):
         # Set before the provision request goes out, cleared once it has left: while it is set
         # the unit must not be handed back (run() makes it leave on every exit path).
         self.meshed = False
+        self.n_leds, self.map_msg = 0, None
 
     def identity_of(self, text: str) -> tuple[str, str] | None:
         if self.sku == "esp32p4-c6":
@@ -324,12 +325,12 @@ class MeshGate:
                 hw = await u._c.call({"type": "get_hardware_config"}, "hardware_config_state", 15)
                 n = sum(int(c.get("ledCount", 0) or 0) for c in hw.get("channels", [])) or LEDS
                 leds = [{"id": i, "xyz": [i / max(1, n - 1), 0.0, 0.0]} for i in range(n)]
-                r = await u._submit_map(
-                    {
-                        "type": "submit_map",
-                        "map": {"map_id": "__meshmap", "led_count": n, "leds": leds},
-                    }
-                )
+                u.map_msg = {
+                    "type": "submit_map",
+                    "map": {"map_id": "__meshmap", "led_count": n, "leds": leds},
+                }
+                u.n_leds = n
+                r = await u._submit_map(u.map_msg)
                 ph.check(
                     f"{u.label}_map", r.get("type") == "result_ready", f"{n} LEDs: {str(r)[:160]}"
                 )
@@ -510,6 +511,105 @@ class MeshGate:
         self.m.console_checks(ph, text)
         return ph
 
+    async def groups_hash(self) -> tuple[bool, int]:
+        r = await self.m.flat(
+            {"type": "get_stored_map", "offset": 0, "max_len": 64}, "stored_map_chunk", 15
+        )
+        return bool(r.get("hasGroups")), int(r.get("groupsHash", 0) or 0)
+
+    async def groups(self) -> rg.Phase:
+        """Stores LED groups on the member, so the workarounds can show whether they keep them."""
+        ph = rg.Phase("groups")
+        n = self.m.n_leds
+        r = await self.m.flat(
+            {
+                "type": "submit_groups",
+                "groups": {
+                    "map_id": "__meshmap",
+                    "groups": [
+                        {"path": "lo", "ranges": [0, max(1, n // 2)]},
+                        {"path": "hi", "ranges": [max(1, n // 2), n - max(1, n // 2)]},
+                    ],
+                },
+            },
+            "result_ready",
+            20,
+        )
+        ph.check("groups_stored", r.get("type") == "result_ready", json.dumps(r)[:200])
+        has, h = await self.groups_hash()
+        self.m.groups_hash0 = h
+        ph.check("groups_hash", has and h != 0, f"has_groups={has} groups_hash={h:08x}")
+        return ph
+
+    async def workaround(self, mode: str) -> rg.Phase:
+        """One way of loading E2 on the member as the field workaround, then a new gateway
+        session (which queues a catch-up). `direct`: submit_effect (deck 0, activate). `store`:
+        submit_effect{store}, then load_stored_effect. `map`: the same map again, then
+        submit_effect, in one session. Records whether E2 played, whether it survived the
+        catch-up, and whether the member's LED groups (groupsHash) survived the load."""
+        name = f"wa-{mode}"
+        ph = rg.Phase(name)
+        if self.m.n_leds and not (await self.groups_hash())[0]:
+            ph.note("groups re-stored first: " + (await self.groups()).verdict)
+        res = await self.share("E1")
+        got = await self.wait_play(self.m, "E1", self.args.play_timeout)
+        ph.check("mesh_look_e1", got == "E1", f"share {res.get('error')}, playing {got!r}")
+        e2 = {
+            "type": "submit_effect",
+            "effect_id": "E2",
+            "fxb": base64.b64encode(self.fx["E2"]).decode(),
+            "activate": True,
+            "deck": 0,
+        }
+        _, before = await self.groups_hash()
+        port = await asyncio.to_thread(self.m.port)
+        self.m._c, _ = await rg.Conn.open(port, 120, self.m.verify)
+        try:
+            if mode == "map":
+                r = await self.m._submit_map(self.m.map_msg)
+                ph.note(f"map again: {json.dumps(r)[:160]}")
+            if mode == "store":
+                r = await self.m._c.call(dict(e2, store=True), "stored_effect_list", 30)
+                ph.note(f"stored: {json.dumps(r)[:200]}")
+                r = await self.m._c.call(
+                    {"type": "load_stored_effect", "effect_id": "E2", "deck": 0, "activate": True},
+                    "result_ready",
+                    30,
+                )
+            else:
+                r = await self.m._c.call(e2, "result_ready", 30)
+            ph.note(f"load: {json.dumps(r)[:160]}")
+        finally:
+            await self.m._drop()
+        got = await self.wait_play(self.m, "E2", self.args.play_timeout)
+        ph.check("e2_plays", got == "E2", f"playing {got!r}")
+        has, after = await self.groups_hash()
+        ph.check(
+            "groups_kept",
+            has and after == before != 0,
+            f"groups_hash {before:08x} -> {after:08x} (has_groups={has})",
+        )
+        self.m.console_since(f"{name}-before")
+        err = await self.open_session()
+        ph.note(f"new gateway session: {err}")
+        text = ""
+        end = time.monotonic() + self.args.catchup_timeout
+        while time.monotonic() < end:
+            text += self.m.console_since(f"{name}-poll")
+            if KEPT_RE.search(text) or any(c == "1" for c, _, _ in APPLY_RE.findall(text)):
+                break
+            await asyncio.sleep(3.0)
+        await asyncio.sleep(5.0)
+        text += self.m.console_since(f"{name}-tail")
+        got = await self.m.playing()
+        ph.note(
+            f"catch-up: applied={[a for a in APPLY_RE.findall(text) if a[0] == '1']}"
+            f" kept={KEPT_RE.findall(text)}"
+        )
+        ph.check("e2_survives_catch_up", got == "E2", f"playing {got!r} after the catch-up")
+        self.m.save(f"serial-{name}.log", text)
+        return ph
+
     async def new_session(self, ph: rg.Phase) -> str:
         err = await self.open_session()
         ph.check("new_session_unlocked", err in (None, "MESH_ADMIN_OK"), str(err))
@@ -651,6 +751,18 @@ class MeshGate:
 
     async def flow(self) -> None:
         """Every phase after setup, on one gateway session; always leaves the mesh."""
+        if self.args.workarounds:
+            steps = (
+                self.form,
+                self.synced,
+                lambda: self.share_phase("share", "E1"),
+                self.groups,
+                *[
+                    (lambda md: lambda: self.workaround(md))(md)
+                    for md in self.args.workarounds.split(",")
+                ],
+            )
+            return await self._steps(steps)
         steps = (
             self.form,
             self.synced,
@@ -666,6 +778,9 @@ class MeshGate:
             *[(lambda n: lambda: self.race(n))(f"race-{k + 1}") for k in range(self.args.race)],
             lambda: self.share_phase("newer", "E3"),
         )
+        await self._steps(steps)
+
+    async def _steps(self, steps) -> None:
         try:
             for step in steps:
                 ph = await step()
@@ -775,6 +890,12 @@ def parse_args(argv=None):
         help="phases that force a catch-up to wait for fx.pb (see MeshGate.race)",
     )
     ap.add_argument("--race-timeout", type=float, default=120.0)
+    ap.add_argument(
+        "--workarounds",
+        default="",
+        help="instead of the release phases: comma list of direct,store,map; each loads E2"
+        " on the member that way, then opens a new gateway session (a catch-up)",
+    )
     ap.add_argument("--race-burst", type=int, default=6, help="E2 rewrites per burst")
     ap.add_argument("--min-console-lines", type=int, default=5)
     ap.add_argument("--cleanup", action="store_true", help="only take both units out of any mesh")

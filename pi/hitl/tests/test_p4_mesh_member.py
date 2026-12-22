@@ -44,6 +44,9 @@ class FakeMesh:
         self.console_leaves: list[str] = []
         self.stale_until = 0.0  # the member's front-end copy of fx.pb is stale until then
         self.clock = 0  # the member's render ticks (fake capture timestamps)
+        self.groups = 0  # the member's stored groups' hash (0 = none)
+        self.map_keeps_groups = False  # True: a same-map re-upload keeps them (#1453)
+        self.stored: set[str] = set()
 
     def serial(self, who: str, line: str) -> None:
         with open(self.logs[who], "a") as f:
@@ -160,18 +163,38 @@ class FakeBoard:
                 out.mesh.result.members.add(node=2)
             elif arm == "submit_effect":
                 assert self.role == "member"
-                if (
-                    not m.submit_effect.store and m.submit_effect.activate
-                ):  # `store` keeps it, no load
+                if m.submit_effect.store:  # `store` keeps it, no load
+                    mesh.stored.add(m.submit_effect.effect_id)
+                    out.stored_effect_list.capacity = 8
+                    await ws.send(out.SerializeToString())
+                    continue
+                if m.submit_effect.activate:
                     mesh.look["member"] = m.submit_effect.effect_id
                     mesh.local_newer = True
                     mesh.stale_until = time.monotonic() + 0.6  # fx.pb rewritten
                     mesh.render(2)
                 out.result_ready.map_id = m.submit_effect.effect_id
+            elif arm == "load_stored_effect":
+                eid = m.load_stored_effect.effect_id
+                if eid not in mesh.stored:
+                    out.error.code = "not_found"
+                else:
+                    mesh.look["member"] = eid
+                    mesh.local_newer = True
+                    out.result_ready.map_id = eid
+            elif arm == "submit_groups":
+                mesh.groups = 0x1234ABCD
+                out.result_ready.map_id = m.submit_groups.groups.map_id
+            elif arm == "get_stored_map":
+                out.stored_map_chunk.total_len = 10
+                out.stored_map_chunk.has_groups = mesh.groups != 0
+                out.stored_map_chunk.groups_hash = mesh.groups
             elif arm == "get_hardware_config":
                 out.hardware_config_state.channels.add(led_count=60)
             elif arm == "upload_chunk":
                 if m.upload_chunk.last:
+                    if not mesh.map_keeps_groups:
+                        mesh.groups = 0  # a map upload drops the stored groups (1.19.3)
                     out.result_ready.map_id = "__meshmap"
                 else:
                     out.chunk_ack.upload_id = m.upload_chunk.upload_id
@@ -245,6 +268,7 @@ def args(**kw):
         race=0,
         race_timeout=20,
         race_burst=3,
+        workarounds="",
     )
     for k, v in kw.items():
         setattr(a, k, v)
@@ -328,6 +352,29 @@ class MeshMemberFlowTest(unittest.TestCase):
             u.bring_up = (lambda uu: lambda ph: bring_up(uu, ph))(u)
         rc = g.run()
         return rc, {p.name: p.verdict for p in g.phases}
+
+    def workarounds(self, rule: str, keeps: bool = False):
+        g, mesh = gate(rule)
+        mesh.map_keeps_groups = keeps
+        g.args.workarounds = "direct,store,map"
+        rc, v = self.run_e2e(g)
+        checks = {p.name: {c[0]: c[1] for c in p.checks} for p in g.phases}
+        self.assertEqual(mesh.provisioned, set())
+        return v, checks
+
+    def test_workarounds_on_the_old_rule(self):
+        v, c = self.workarounds("old")
+        self.assertEqual(v["groups"], "PASS", v)
+        for md in ("direct", "store", "map"):
+            self.assertTrue(c[f"wa-{md}"]["e2_plays"], c)
+            self.assertFalse(c[f"wa-{md}"]["e2_survives_catch_up"], c)  # every way clobbered
+        self.assertTrue(c["wa-direct"]["groups_kept"], c)
+        self.assertTrue(c["wa-store"]["groups_kept"], c)
+        self.assertFalse(c["wa-map"]["groups_kept"], c)  # the map re-send drops them
+
+    def test_workarounds_with_the_fix_survive(self):
+        v, c = self.workarounds("fixed", keeps=True)
+        self.assertEqual(set(v.values()), {"PASS"}, v)
 
     def test_end_to_end_run_passes_and_hands_back_clean(self):
         g, mesh = gate("fixed")
