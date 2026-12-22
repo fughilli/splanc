@@ -137,28 +137,35 @@ wrappers), which a link-time wrap can resize: C1.
 | mesh active (`_meshdev` lane, CI) | small | 24,000–27,900 | — | ram-runtime dataset, 2026-12-21 |
 | CI corpus, `esp32c6_netstack` lane (2048 configured) | 2048 | 7,032–21,112 | — | ram-runtime dataset; includes the by-design heap borrows of #1108 |
 
-**Finding: the unconfigured (0+0) boot holds ≈ 48 KB more than a configured one.** The
-re-provision run settles the 2048 case (above): a configured 1024+1024 lamp re-provisioned
-over Improv stays above the floor. The low heap of the first boot is something else. The
-first boot runs unconfigured (no LED counts stored, so the default 512), and its
-`[heap] steps` line (R0) puts the difference in one step:
+**Finding: the unconfigured boot's extra ≈ 48 KB is mesh discovery.** The re-provision run
+settles the 2048 case (above): a configured 1024+1024 lamp re-provisioned over Improv stays
+above the floor. The low heap of the first boot is something else. That boot runs
+unconfigured (no LED counts stored, so the default 512), and its `[heap] steps` line (R0)
+puts the difference in one step:
 
 | `netstack_setup` (step 16 → 17) | free after the vendor scan | boot done | took |
 | --- | ---: | ---: | ---: |
 | configured 1024+1024 | 41,832 | 42,656 (40,060 at step 17) | 27,280 |
 | unconfigured 0+0 | 83,160 (CI corpus, 6 boots) | 34,644 | **80,336** |
 
-The vendor init and scan cost the same in both. Then the configured boot loses nothing
-after the scan, while the unconfigured one loses ≈ 48.5 KB. It keeps them after it has
-been provisioned (30,056 B free at 512 LEDs, against 40,616 at 2048), until the resize
-reboot. Nothing in `netstack_setup` allocates by LED count, so this is either something
-that sizes itself to the free heap or a path only the unconfigured boot takes. A heap walk
-of a 0+0 boot is running to say which.
+Discovery is behind it (`mesh_glue.h` `discover()`, mesh-discovery-invite.md §5). A
+fixture in no mesh turns the mesh on to listen for one to join, but only if the heap has
+the room: one 53,040 B block (`ns_mesh_size` + the tick stack) plus `kDiscoverHeadroom`
+(16 KB). On every configured 2048 boot the log says so: `[mesh] discovery: off (boot;
+largest free block 22004, free 40060; needs 53040 and 69424)`. At 512 LEDs it fits, so
+the block is taken and held. This is opportunistic by design, so it is not a worst-state
+cost, and a fresh C5 (≈ 21.6 KB boot heap) would just skip it.
 
-It matters twice. The first Improv provisioning of every new lamp dips to 20,200 B free
-(largest block 7,796), below `kHeapFloor`. And a fresh C5 lamp would have to pass through
-the same state with ≈ 21.6 KB of boot heap (§2.5). It is listed as C17 until it is
-attributed.
+Two consequences, neither a cut:
+
+- `kDiscoverHeadroom` (16 KB) is below `kHeapFloor` (24 KB). The first Improv provisioning
+  of a new lamp, with discovery listening, dips to 20,200 B free (largest block 7,796).
+  That is under the floor the LED sizing promises the rest of the firmware. Raising the
+  headroom to the floor plus the provisioning draw (≈ 14 KB) would close it. This belongs
+  to the mesh owners and is reported on the PR thread.
+- A 1024+1024 fixture can't run the mesh at all: the block needs 53 KB more than the
+  worst state leaves. The C5 target is the single-fixture player (D-940). Fitting a mesh
+  at 2048 too would be a further ≈ 53 KB goal, and the cuts below count toward it as well.
 
 ## 3. Candidate cuts
 
@@ -186,7 +193,6 @@ Ranked by bytes per unit of effort:
 | C14 | Topology geometry `ARENA_MEM` sized exactly per upload | 0 worst / ≈ 8 K typical | — | S | low | a typical scan takes about 4.1 KB, but the cap (`map_too_large`) still needs 12 KB live |
 | C15 | Improv buffers (`IMPROV_SVC`, `s_rbuf`, `s_ring`) allocated per central | 0 worst / 8.6 K typical | — | S | low | the worst state has an Improv central connected |
 | C16 | FX arenas (`FX_ARENA`, `DECK_A`, `FX_AUX`) sized to the loaded program | 0 worst | — | M | — | worst case = the effect capacity, which the C6 must keep. Not planned. |
-| C17 | **The unconfigured boot's ≈ 48.5 KB** (§2.3 finding) | 0 at 2048 / ≈ 48 K in the provisioning state of a new lamp | peak | ? | ? | being attributed (heap walk of a 0+0 boot). Decides whether a fresh C5 can be provisioned at all. |
 
 Not cut: the TLS record slot and session (#272/#1187 already single-session), the effect
 capacity (D-940 keeps it), and the `leds` render buffer (3 B/LED, removing it loses

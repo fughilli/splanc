@@ -708,11 +708,11 @@ wrappers), which a link-time wrap can resize: C1.</p>
 </tbody>
 </table>
 </div>
-<p><strong>Finding: the unconfigured (0+0) boot holds ≈ 48 KB more than a configured one.</strong> The
-re-provision run settles the 2048 case (above): a configured 1024+1024 lamp re-provisioned
-over Improv stays above the floor. The low heap of the first boot is something else. The
-first boot runs unconfigured (no LED counts stored, so the default 512), and its
-<code class="docutils literal notranslate"><span class="pre">[heap]</span> <span class="pre">steps</span></code> line (R0) puts the difference in one step:</p>
+<p><strong>Finding: the unconfigured boot’s extra ≈ 48 KB is mesh discovery.</strong> The re-provision run
+settles the 2048 case (above): a configured 1024+1024 lamp re-provisioned over Improv stays
+above the floor. The low heap of the first boot is something else. That boot runs
+unconfigured (no LED counts stored, so the default 512), and its <code class="docutils literal notranslate"><span class="pre">[heap]</span> <span class="pre">steps</span></code> line (R0)
+puts the difference in one step:</p>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
@@ -736,16 +736,23 @@ first boot runs unconfigured (no LED counts stored, so the default 512), and its
 </tbody>
 </table>
 </div>
-<p>The vendor init and scan cost the same in both. Then the configured boot loses nothing
-after the scan, while the unconfigured one loses ≈ 48.5 KB. It keeps them after it has
-been provisioned (30,056 B free at 512 LEDs, against 40,616 at 2048), until the resize
-reboot. Nothing in <code class="docutils literal notranslate"><span class="pre">netstack_setup</span></code> allocates by LED count, so this is either something
-that sizes itself to the free heap or a path only the unconfigured boot takes. A heap walk
-of a 0+0 boot is running to say which.</p>
-<p>It matters twice. The first Improv provisioning of every new lamp dips to 20,200 B free
-(largest block 7,796), below <code class="docutils literal notranslate"><span class="pre">kHeapFloor</span></code>. And a fresh C5 lamp would have to pass through
-the same state with ≈ 21.6 KB of boot heap (§2.5). It is listed as C17 until it is
-attributed.</p>
+<p>Discovery is behind it (<code class="docutils literal notranslate"><span class="pre">mesh_glue.h</span></code> <code class="docutils literal notranslate"><span class="pre">discover()</span></code>, mesh-discovery-invite.md §5). A
+fixture in no mesh turns the mesh on to listen for one to join, but only if the heap has
+the room: one 53,040 B block (<code class="docutils literal notranslate"><span class="pre">ns_mesh_size</span></code> + the tick stack) plus <code class="docutils literal notranslate"><span class="pre">kDiscoverHeadroom</span></code>
+(16 KB). On every configured 2048 boot the log says so: <code class="docutils literal notranslate"><span class="pre">[mesh]</span> <span class="pre">discovery:</span> <span class="pre">off</span> <span class="pre">(boot;</span> <span class="pre">largest</span> <span class="pre">free</span> <span class="pre">block</span> <span class="pre">22004,</span> <span class="pre">free</span> <span class="pre">40060;</span> <span class="pre">needs</span> <span class="pre">53040</span> <span class="pre">and</span> <span class="pre">69424)</span></code>. At 512 LEDs it fits, so
+the block is taken and held. This is opportunistic by design, so it is not a worst-state
+cost, and a fresh C5 (≈ 21.6 KB boot heap) would just skip it.</p>
+<p>Two consequences, neither a cut:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">kDiscoverHeadroom</span></code> (16 KB) is below <code class="docutils literal notranslate"><span class="pre">kHeapFloor</span></code> (24 KB). The first Improv provisioning
+of a new lamp, with discovery listening, dips to 20,200 B free (largest block 7,796).
+That is under the floor the LED sizing promises the rest of the firmware. Raising the
+headroom to the floor plus the provisioning draw (≈ 14 KB) would close it. This belongs
+to the mesh owners and is reported on the PR thread.</p></li>
+<li><p>A 1024+1024 fixture can’t run the mesh at all: the block needs 53 KB more than the
+worst state leaves. The C5 target is the single-fixture player (D-940). Fitting a mesh
+at 2048 too would be a further ≈ 53 KB goal, and the cuts below count toward it as well.</p></li>
+</ul>
 </section>
 </section>
 <section id="candidate-cuts">
@@ -894,14 +901,6 @@ shrink the per-LED buffers. Effort: S = days, M = a week, L = several weeks, XL 
 <td><p>M</p></td>
 <td><p>—</p></td>
 <td><p>worst case = the effect capacity, which the C6 must keep. Not planned.</p></td>
-</tr>
-<tr class="row-even"><td><p>C17</p></td>
-<td><p><strong>The unconfigured boot’s ≈ 48.5 KB</strong> (§2.3 finding)</p></td>
-<td class="text-right"><p>0 at 2048 / ≈ 48 K in the provisioning state of a new lamp</p></td>
-<td><p>peak</p></td>
-<td><p>?</p></td>
-<td><p>?</p></td>
-<td><p>being attributed (heap walk of a 0+0 boot). Decides whether a fresh C5 can be provisioned at all.</p></td>
 </tr>
 </tbody>
 </table>
