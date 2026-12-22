@@ -797,9 +797,15 @@ jobs:
           fi
           echo "::endgroup::"
           if [ -n "$all" ]; then
+            # The rigs' suspended units (hitl-reserve health checks), named in the
+            # verdict with why and since when. Best effort: an unreachable rig shows
+            # as such, and the tests that needed it already failed as rig down.
+            timeout 60 python3 pi/hitl/harness/hitl_client.py health --json \
+              > "$t/hitl-fleet-health.json" 2>/dev/null || echo '[]' > "$t/hitl-fleet-health.json"
             python3 pi/hitl/ci/hitl_verdict.py "${verdict_args[@]}" \
               --json-out "$t/hitl-verdict.json" --flakes-out "$t/hitl-flakes.json" \
               --junit-out "$t/hitl-verdict-junit.xml" --artifact dut_git_sha="$GITHUB_SHA" \
+              --fleet-health "$t/hitl-fleet-health.json" \
               --summary "$GITHUB_STEP_SUMMARY" || rc=1
           fi
 

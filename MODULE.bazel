@@ -488,7 +488,11 @@ git_override(
 bazel_dep(name = "hitl_reserve", version = "0.0.0")
 git_override(
     module_name = "hitl_reserve",
-    # a58f5bc (main): #37 a redeploy no longer kills an in-flight podman run
+    # fee9375 (main): #39 the adb probe asks the running adb server (never
+    # starts one); #38 each rig probes its idle units (adb, USB port + tty,
+    # darwin USB tree) and suspends broken ones; a request only suspended units
+    # could serve fails at once as rig-down (GET /health, /status health,
+    # hitl_unit_suspended). Prior a58f5bc: #37 a redeploy no longer kills an in-flight podman run
     # (which leaked a netavark DNAT and broke ssh on that unit's port, rig-1
     # c6-123170 :2223 2026-12-21), and Start purges such stale forwards; #36 the
     # daemon suggests a host cap from measured rig health (GET /limits
@@ -547,7 +551,7 @@ git_override(
     # nix/hitl-app.nix passes 2 fleet-wide), PR #4 (--net-host), PR #3 (--mount dbus).
     # Backward-compatible. Keep in lockstep with the hitl-reserve rev in
     # pi/hitl/flake.nix / flake.lock (bump all three together).
-    commit = "a58f5bc9af6536922002f0e4412bf8a242edccec",
+    commit = "fee937508e1a3027d3319bf38c3498da2d2e68df",
     remote = "https://github.com/fughilli/hitl-reserve.git",
 )
 

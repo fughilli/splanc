@@ -570,5 +570,24 @@ class AcquireTest(unittest.TestCase):
         self.assertEqual(res.server, amd)
 
 
+class SuspendedSiblingTest(unittest.TestCase):
+    """A unit its rig suspended (hitl-reserve health checks: the phone left adb) is
+    never pinned as the sibling to retry on."""
+
+    def test_a_suspended_sibling_is_skipped(self) -> None:
+        lane = phone_pool.ANDROID
+        caps = list(lane.caps)
+        st = {
+            "units": [
+                {"name": "android-qr", "type": lane.unit_type, "capabilities": caps},
+                {"name": "android-2m", "type": lane.unit_type, "capabilities": caps,
+                 "health": {"state": "suspended", "reason": "adb: no devices"}},
+            ]
+        }  # fmt: skip
+        self.assertEqual(phone_pool.sibling_unit(lane, st, {"android-qr"}), "")
+        st["units"][1]["health"] = {"state": "ok"}
+        self.assertEqual(phone_pool.sibling_unit(lane, st, {"android-qr"}), "android-2m")
+
+
 if __name__ == "__main__":
     unittest.main()
