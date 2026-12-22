@@ -148,9 +148,9 @@ const TX_LEN_SHIFT: u32 = 14; // length[27:14]
 const TX_SIZE_MASK: u32 = 0x3fff; // size[13:0]
 
 /// HP-SRAM base the TX-descriptor offset in PLCP0 is relative to (M1a-measured).
-const SRAM_BASE: u32 = 0x4080_0000;
+const SRAM_BASE: u32 = crate::soc::active::TX_DESC_SRAM_BASE;
 /// PLCP0 fixed marker bits set alongside the descriptor offset.
-const PLCP0_MARKER: u32 = 0x0060_0000;
+const PLCP0_MARKER: u32 = crate::soc::active::PLCP0_MARKER;
 /// PLCP0 arm bits: bit31 enable + bit30 valid (`hal_mac_txq_enable |= 0xC000_0000`).
 const PLCP0_ARM: u32 = 0xC000_0000;
 /// PLCP0 bit30: the armed descriptor has not been taken by the MAC yet.
@@ -160,7 +160,7 @@ const PLCP0_VALID: u32 = 0x4000_0000;
 /// its queue (M1a): `(desc_addr - 0x4080_0000) | marker | arm-bits`. Split out so
 /// the bit-twiddling is host-testable without MMIO.
 pub fn plcp0_for_desc(desc_addr: u32) -> u32 {
-    ((desc_addr.wrapping_sub(SRAM_BASE)) & 0x7_ffff) | PLCP0_MARKER | PLCP0_ARM
+    ((desc_addr.wrapping_sub(SRAM_BASE)) & crate::soc::active::PLCP0_ADDR_MASK) | PLCP0_MARKER | PLCP0_ARM
 }
 
 /// Fixed-capacity TX ring. `N` in-flight frames; total static RAM =

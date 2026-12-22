@@ -51,6 +51,7 @@
 #include "rate_ctl.h"       // adaptive data TX rate (Minstrel-like, legacy rates)
 #include "serial_log.h"     // Console(): the ordered, lossless log ring (identity lines)
 #include "devlog_keep.h"    // the device log's session-close records (docs/design/device-log.md)
+#include "soc_regs.h"       // per-SoC MAC/SoC addresses (the C++ half of netstack/src/soc.rs)
 #include "vendor_l2.h"      // the ESP32-C3's link layer: the vendor driver's 802.3 seam (LM_VENDOR_L2)
 
 // Network time (sntp_ffi.rs in the player, D-561). Weak: the OTA loader and the P4's front
@@ -210,7 +211,7 @@ static inline uint32_t ns_now_us() { return (uint32_t)esp_timer_get_time(); }
 #endif
 
 namespace {
-constexpr uintptr_t WIFI_MAC_INTR_MAP = 0x60010000;
+constexpr uintptr_t WIFI_MAC_INTR_MAP = soc::active::kWifiMacIntrMap;
 // No WiFi credentials are baked into the image: they arrive at runtime, over either BLE
 // Improv or the wired serial console (the "PROV <ssid> <pass>" command in netstack_loop).
 // A WiFi scan (scan_latch_ap) fills the real BSSID/channel once the provisioned SSID is
@@ -318,22 +319,18 @@ inline void wreg(uintptr_t a, uint32_t v) { *reinterpret_cast<volatile uint32_t 
 // is 0x600A_54E8+qid*0x74, dispatch on (s>>12)&0xf, low byte 0xC0 = TxSecKidErr).
 inline void dump_txstat(const char *tag) {
   auto rd = [](uintptr_t a) { return *reinterpret_cast<volatile uint32_t *>(a); };
+  // A raw dump around the queue-0 status word (C6 layout; on the C3 decode per soc.rs).
+  constexpr uintptr_t S = soc::active::kTxqStatus;
   Console().printf("TXSTAT[%s] E0=%08x E4=%08x E8=%08x EC=%08x F0=%08x F4=%08x B8=%08x BC=%08x\n",
-                tag, rd(0x600A54E0), rd(0x600A54E4), rd(0x600A54E8), rd(0x600A54EC),
-                rd(0x600A54F0), rd(0x600A54F4), rd(0x600A54B8), rd(0x600A54BC));
+                tag, rd(S + 0x00), rd(S + 0x04), rd(S + 0x08), rd(S + 0x0C),
+                rd(S + 0x10), rd(S + 0x14), rd(S - 0x28), rd(S - 0x24));
 }
 
 // Own-address slot 0 (0x600a405c/60, valid 0x10000) enables hardware auto-ACK for
 // our MAC; g_bssid slot 0 (0x600a4000/04, valid 0x80000000) marks our BSS.
 void mac_own_bssid() {
   if (kVendorL2) return;  // the vendor driver owns the MAC's address registers
-  uint32_t lo = OUR_MAC[0] | (OUR_MAC[1] << 8) | (OUR_MAC[2] << 16) | ((uint32_t)OUR_MAC[3] << 24);
-  wreg(0x600A405C, lo);
-  wreg(0x600A4060, (uint32_t)(OUR_MAC[4] | (OUR_MAC[5] << 8)) | 0x10000);
-  uint32_t blo = g_bssid[0] | (g_bssid[1] << 8) | (g_bssid[2] << 16) | ((uint32_t)g_bssid[3] << 24);
-  wreg(0x600A4000, blo);
-  volatile uint32_t *b = reinterpret_cast<volatile uint32_t *>(0x600A4004);
-  *b = (*b & 0xffff0000) | (g_bssid[4] | (g_bssid[5] << 8)) | 0x80000000;
+  soc::set_own_and_bssid(OUR_MAC, g_bssid);
 }
 
 // --- WiFi scan: discover the provisioned AP's BSSID + channel (rig-agnostic) ---------
@@ -763,7 +760,9 @@ bool tx_hw_encrypt(const uint8_t *frame, int frame_len) {
                   ret, w0_before, *reinterpret_cast<uint32_t *>(td + 0x00),
                   *reinterpret_cast<uint32_t *>(td + 0x10), *reinterpret_cast<uint16_t *>(e + 0x14),
                   *reinterpret_cast<uint16_t *>(e + 0x24), *reinterpret_cast<uint32_t *>(e + 0x3c),
-                  rd(0x600A54E8), rd(0x600A4D6C), rd(0x600A4D5C), rd(0x600A4D4C));
+                  rd(soc::active::kTxqPmd), rd(soc::active::kTxqPlcp0),
+                  rd(soc::active::kTxqPlcp0 - soc::active::kTxqPlcp0Stride),
+                  rd(soc::active::kTxqPlcp0 - 2 * soc::active::kTxqPlcp0Stride));
   }
   return true;
 }
@@ -1022,7 +1021,7 @@ static uint32_t tx_l2_(const uint8_t *hdr, const uint8_t *payload, int plen, con
       auto rd = [](uintptr_t a) { return *reinterpret_cast<volatile uint32_t *>(a); };
       delayMicroseconds(400);
       Console().printf("NSDBG(good-tx) desc.w0=%08x status(54E0)=%08x plcp0(4D6C)=%08x\n",
-                    ns_tx_desc_word0(0), rd(0x600A54E0), rd(0x600A4D6C));
+                    ns_tx_desc_word0(0), rd(soc::active::kTxqStatus), rd(soc::active::kTxqPlcp0));
     }
     if (label) Console().printf("%s (SW-enc %u B)\n", label, el);
   }
@@ -1345,27 +1344,28 @@ void install_hw_key() {
   // fully live under our RX-only bring-up. See hw-crypto-tx-seam.md "ppTxPkt bridge (WIP)".
   constexpr bool HW_DECRYPT = false;
   if (!HW_DECRYPT) {
-    wr(0x600A4800, 0); // disable HW crypto engine -> protected unicast passes raw (SW CCMP)
+    wr(soc::active::kCryptoCtrl0, 0); // disable HW crypto engine -> protected unicast passes raw (SW CCMP)
     g_hwkey = false;
     return;
   }
   // --- HW inline decrypt (the reversed vendor recipe) ---
   constexpr uint32_t SLOT = 4; // slots 0-3 are group keys; pairwise goes in a slot >= 4
   wDev_Insert_KeyEntry(4 /*CCMP*/, 1 /*enable*/, 0, g_bssid, SLOT, tk, 16, 0);
-  volatile uint32_t *slot = reinterpret_cast<volatile uint32_t *>(0x600A5800 + SLOT * 40);
+  volatile uint32_t *slot = reinterpret_cast<volatile uint32_t *>(soc::active::kCryptoKeySlot0 + SLOT * 40);
   slot[6] = 0; slot[7] = 0; slot[8] = 0; slot[9] = 0;   // zero RX PN replay words
   // EXPERIMENT: use the vendor's atomic engine setup instead of raw register pokes, and
   // keep the NATURAL key config (no 0x086c overwrite). Prior raw-poke attempts matched the
   // vendor's *visible* registers but the crypto engine still refused TX — internal state
   // from the enable SEQUENCE may be the missing piece.
-  wr(0x600A4004, rd(0x600A4004) | 0x00010000);          // g_bssid entry "has key" bit
+  wr(soc::active::kBssidHi, rd(soc::active::kBssidHi) | 0x00010000);  // g_bssid "has key" bit (C6; C3 unverified)
   hal_crypto_enable(0 /*iface0*/, 4 /*CCMP*/, 0, 0);    // vendor engine enable sequence
   ic_set_rx_policy(0, 0, 1, 1);
   ic_rx_enable_bssid_check(0);
   g_trc = ic_get_trc(0, 0); // default TRC for the ppTxPkt HW-encrypt bridge (no assoc needed)
   g_hwkey = true;
   Console().printf("HW crypto (vendor enable): kv=%08x 4800=%08x 4810=%08x slot4w1=%08x trc=%p\n",
-                rd(0x600A4814), rd(0x600A4800), rd(0x600A4810), rd(0x600A5804 + SLOT * 40), g_trc);
+                rd(soc::active::kCryptoKeyValid), rd(soc::active::kCryptoCtrl0), rd(soc::active::kCryptoCtrl4),
+                rd(soc::active::kCryptoKeySlot0 + 4 + SLOT * 40), g_trc);
 }
 
 // Parse an L2 payload (LLC/SNAP + IPv4): ICMP echo (requests answered, replies to our

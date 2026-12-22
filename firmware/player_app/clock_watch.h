@@ -25,13 +25,14 @@
 #include <freertos/task.h>
 #include <esp_private/cache_utils.h>  // spi_flash_cache_enabled (IRAM)
 
+#include "soc_regs.h"
 #include "systimer_guard.h"
 
 namespace cw {
 
 inline volatile bool g_mac_ok = false;  // set once esp_wifi_start() has clocked the MAC
 
-constexpr uintptr_t kSys = 0x6000A000;  // DR_REG_SYSTIMER_BASE (ESP32-C6)
+constexpr uintptr_t kSys = soc::active::kSystimer;  // DR_REG_SYSTIMER_BASE (same layout on C6/C3)
 inline volatile uint32_t &R(uintptr_t off) {
   return *reinterpret_cast<volatile uint32_t *>(kSys + off);
 }
@@ -60,7 +61,7 @@ inline void load_unit(int u, uint64_t v) {
 }
 
 inline uint32_t mac_now() {  // the WiFi MAC's free-running 1 MHz counter (lmac::mac_us)
-  return g_mac_ok ? *reinterpret_cast<volatile uint32_t *>(0x600AD000) : 0;
+  return g_mac_ok ? *reinterpret_cast<volatile uint32_t *>(soc::active::kMacNow) : 0;
 }
 
 struct Event {

@@ -30,6 +30,7 @@
 
 #![cfg_attr(not(test), no_std)]
 
+pub mod soc;
 pub mod regs;
 pub mod rx;
 pub mod ieee80211;

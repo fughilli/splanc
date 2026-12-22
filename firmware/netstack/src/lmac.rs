@@ -56,8 +56,8 @@ pub mod datapath {
     use super::mmio;
 
     // MAC datapath registers (verbatim addresses from the RE'd accessors).
-    const MAC_INIT_RETENTION: usize = 0x600A_4CA8; // hal_mac_init clears bits here
-    const RX_CTRL: usize = 0x600A_4080; // bit31 = RX enable
+    const MAC_INIT_RETENTION: usize = crate::soc::active::MAC_INIT_RETENTION; // hal_mac_init clears bits here
+    const RX_CTRL: usize = crate::soc::active::RX_CTRL; // bit31 = RX enable
 
     /// `hal_mac_init`: take the MAC core out of power retention. `retention_mask`
     /// is `pm_get_tx_blocks_retention_mask()` on real hardware.
@@ -209,8 +209,8 @@ pub unsafe fn mac_us() -> u32 {
 /// # Safety
 /// MMIO; the MAC must be initialized.
 pub unsafe fn tsf_now() -> u32 {
-    const TSF_CTRL: usize = 0x600A_D014;
-    const TSF_COUNT: usize = 0x600A_D020;
+    const TSF_CTRL: usize = crate::soc::active::TSF_CTRL;
+    const TSF_COUNT: usize = crate::soc::active::TSF_COUNT;
     let c = mmio::read32(TSF_CTRL); // hal_mac_tsf_get_time toggles latch bits
     mmio::write32(TSF_CTRL, c & !0x2);
     mmio::write32(TSF_CTRL, c & !0x4);

@@ -58,6 +58,29 @@ config_setting(
     flag_values = {":heap_census_enabled": "True"},
 )
 
+# The ESP32-C3's link layer. True (default): the vendor Wi-Fi driver keeps the
+# link (association, WPA2, CCMP) and the netstack runs from ARP/IP up over its
+# 802.3 seam (vendor_l2.h). False: the heapless MAC, as on the C6, over the C3
+# register table in firmware/netstack/src/soc.rs. That port is in progress
+# (docs/design/c3-netstack-port.md): a False image builds but does not join yet.
+# --//firmware/player_app:c3_vendor_l2=false
+bool_flag(
+    name = "c3_vendor_l2",
+    build_setting_default = True,
+)
+
+config_setting(
+    name = "c3_link_vendor",
+    constraint_values = ["@embedded//platforms:esp32c3_board"],
+    flag_values = {":c3_vendor_l2": "True"},
+)
+
+config_setting(
+    name = "c3_link_heapless",
+    constraint_values = ["@embedded//platforms:esp32c3_board"],
+    flag_values = {":c3_vendor_l2": "False"},
+)
+
 WS2812_SRCS = ["ws2812.h"] + select({
     "@embedded//platforms:is_esp32c3": ["ws2812_rmt.cpp"],
     ":ws2812_rmt_forced": ["ws2812_rmt.cpp"],
@@ -1486,6 +1509,7 @@ cc_library(
         # with the OTA loader.)
         "led_config.h",
         "clock_watch.h",
+        "soc_regs.h",
         "systimer_guard.h",
         "cache_lock.h",
         "main.cpp",
@@ -1537,9 +1561,16 @@ cc_library(
         # LM_BOARD_LED_BADGE: the C3 image is the LED badge's (ESP32-C3-MINI-1): a 10x10
         # SK6805 matrix on GPIO8 (raster order from the top-left), no second channel,
         # an LSM6DSL-class IMU at 0x6B on GPIO5 (SDA) / GPIO6 (SCL), no INT line.
-        "@embedded//platforms:is_esp32c3": [
+        ":c3_link_vendor": [
             "LM_CHIP_ESP32C3",
             "LM_VENDOR_L2",
+            "LM_BOARD_LED_BADGE",
+            "LM_SENSOR_SDA=5",
+            "LM_SENSOR_SCL=6",
+            "LM_SENSOR_INT=-1",
+        ],
+        ":c3_link_heapless": [
+            "LM_CHIP_ESP32C3",
             "LM_BOARD_LED_BADGE",
             "LM_SENSOR_SDA=5",
             "LM_SENSOR_SCL=6",
@@ -1817,6 +1848,7 @@ cc_library(
     ],
     hdrs = [
         "clock_watch.h",
+        "soc_regs.h",
         "improv_ble.h",
         "netstack_transport.h",
         "systimer_guard.h",
@@ -1826,10 +1858,11 @@ cc_library(
     includes = ["."],
     local_defines = extra + select({
         # The C3 keeps the vendor link layer (vendor_l2.h): no port of the C6 MAC hijack.
-        "@embedded//platforms:is_esp32c3": [
+        ":c3_link_vendor": [
             "LM_CHIP_ESP32C3",
             "LM_VENDOR_L2",
         ],
+        ":c3_link_heapless": ["LM_CHIP_ESP32C3"],
         "//conditions:default": [],
     }),
     target_compatible_with = select({
@@ -2154,6 +2187,7 @@ P4_PLAYER_MODULES = select({
     srcs = [
         "boot_mark.h",
         "clock_watch.h",
+        "soc_regs.h",
         "console_watch.h",
         "device_cert.h",
         "devlog.h",
@@ -2374,6 +2408,7 @@ cc_binary(
     srcs = [
         "boot_mark.h",
         "clock_watch.h",
+        "soc_regs.h",
         "console_watch.h",
         "devlog.h",
         "devlog_keep.h",
@@ -2463,6 +2498,7 @@ cc_binary(
     srcs = [
         "boot_mark.h",
         "clock_watch.h",
+        "soc_regs.h",
         "console_watch.h",
         "devlog.h",
         "devlog_keep.h",
@@ -3066,6 +3102,7 @@ py_test(
     data = [
         "boot_mark.h",
         "clock_watch.h",
+        "soc_regs.h",
         "console_watch.h",
         "devlog.h",
         "devlog_keep.h",
@@ -3101,6 +3138,7 @@ py_test(
     data = [
         "boot_mark.h",
         "clock_watch.h",
+        "soc_regs.h",
         "console_watch.h",
         "devlog.h",
         "devlog_keep.h",
