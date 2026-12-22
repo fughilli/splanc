@@ -25,6 +25,9 @@ load(":running_caps.bzl", "HITL_PI_RUNNING_CAPS", "HITL_SDR_RUNNING_CAPS")
 # satisfy it). It no longer backs a daemon (the daemon reads reserve/catalog.json).
 exports_files(["skus.bzl"])
 
+# Read by //tools/ci_policy:rig_deploy_keys_test (which key deploys each rig).
+exports_files(["BUILD.bazel"])
+
 # Pinned by //pi/hitl/tests:test_running_caps (probes vs the recorded flags).
 exports_files([
     "running_caps.bzl",
