@@ -8,6 +8,9 @@
 #     --catalog $(bazel info workspace)/pi/hitl/reserve/catalog.json --host $(hostname)
 #   bazel run //pi/hitl/reserve:hitl -- status
 
+load("@pypi//:requirements.bzl", "requirement")
+load("@rules_python//python:defs.bzl", "py_test")
+
 package(default_visibility = ["//visibility:public"])
 
 alias(
@@ -32,3 +35,30 @@ exports_files([
     "catalog-mac-2.json",  # hitl-rig-mac-2 bench: mirror of its host-local catalog; test data only here
     "catalog-meshbench.json",  # mesh HITL bench (docs/design/mesh-hitl-rig.md); not deployed yet
 ])
+
+# PR-45 / MIT-16 acceptance test (D-938 T5): the deployed daemon binary, restarted
+# as a closure switch restarts it, keeps a running reservation (re-adopted) and a
+# queued one (its place kept). Fake catalog + fake podman: no rig, no container.
+py_test(
+    name = "restart_survival_test",
+    size = "small",
+    srcs = [
+        "pytest_main.py",
+        "restart_survival_test.py",
+    ],
+    data = [
+        "testdata/fake_podman.sh",
+        ":hitl-reserved",
+    ],
+    env = {
+        "FAKE_PODMAN": "$(rlocationpath testdata/fake_podman.sh)",
+        "HITL_RESERVED": "$(rlocationpath :hitl-reserved)",
+    },
+    legacy_create_init = False,
+    main = "pytest_main.py",
+    deps = [
+        "@rules_python//python/runfiles",
+        "@rules_requirements//python",
+        requirement("pytest"),
+    ],
+)
