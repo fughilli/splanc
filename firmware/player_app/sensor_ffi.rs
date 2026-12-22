@@ -392,6 +392,31 @@ pub(crate) unsafe fn ingest_external(accel: [i16; 3], gyro: [i16; 3], now_us: u6
     publish(&hub.snapshot());
 }
 
+/// A native board driver's own IMU (splanc.mini: the on-board ICM-42670 on the board's bus,
+/// read by mini_board.cpp): take the fusion's external feed, as the driver VM's feed_imu does.
+/// Loop task, player mutex held. Samples are raw counts at ±8 g / ±1000 °/s.
+///
+/// # Safety
+/// Loop task, player mutex held.
+#[no_mangle]
+pub unsafe extern "C" fn lm_sensor_board_imu_start() {
+    start_external();
+}
+
+/// One board-IMU sample into the fusion (see [`lm_sensor_board_imu_start`]).
+///
+/// # Safety
+/// Loop task, player mutex held; `accel`/`gyro` readable for 3 values.
+#[no_mangle]
+pub unsafe extern "C" fn lm_sensor_board_imu_ingest(accel: *const i16, gyro: *const i16, now_us: u64) {
+    if accel.is_null() || gyro.is_null() {
+        return;
+    }
+    let a = [*accel, *accel.add(1), *accel.add(2)];
+    let g = [*gyro, *gyro.add(1), *gyro.add(2)];
+    ingest_external(a, g, now_us);
+}
+
 // -- effects ------------------------------------------------------------------
 
 /// The snapshot, if a sensor is running.

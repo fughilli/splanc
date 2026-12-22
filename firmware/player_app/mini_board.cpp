@@ -8,15 +8,18 @@
 #include <Preferences.h>
 #include <driver/gpio.h>
 #include <esp_attr.h>
+#include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <math.h>
 
 #include <driver/i2c_master.h>
 #include <freertos/semphr.h>
+#include "firmware/player_app/player_ffi.h"
 #include "firmware/player_app/serial_log.h"
 
 using namespace lm_mini;
@@ -464,6 +467,82 @@ void task(void *) {
   }
 }
 
+// ------------------------------------------------------------ ICM-42670-P IMU (0x68)
+// Register map (TDK ICM-42670-P datasheet DS-000451, bank 0; verified on the bench against
+// gravity: ~4096 counts = 1 g at rest). Configured at ±8 g / ±1000 dps, the counts the
+// sensor core's fusion takes (its native MPU-6050 config), 200 Hz, low-noise mode.
+constexpr uint8_t kImuAddr = 0x68, kImuWho = 0x67;
+constexpr uint8_t kImuRegSignalPathReset = 0x02, kImuRegTemp1 = 0x09, kImuRegAccelX1 = 0x0B,
+                  kImuRegPwrMgmt0 = 0x1F, kImuRegGyroConfig0 = 0x20, kImuRegAccelConfig0 = 0x21,
+                  kImuRegWhoAmI = 0x75;
+constexpr uint8_t kImuOdr200 = 0x08;  // ODR code 8 = 200 Hz
+constexpr uint32_t kImuPeriodMs = 5;
+constexpr int kImuRing = 256;  // 1.3 s at 200 Hz: the loop task drains it between renders
+struct ImuSample {
+  int16_t a[3], g[3];
+  uint64_t t_us;
+};
+ImuSample g_imu_ring[kImuRing];
+volatile uint32_t g_imu_head = 0, g_imu_tail = 0;
+volatile bool g_imu_up = false;
+bool g_imu_started = false;
+volatile int16_t g_imu_last[7] = {};  // accel xyz, gyro xyz, temp raw
+volatile uint32_t g_imu_samples = 0, g_imu_errors = 0, g_imu_drops = 0;
+
+bool imu_setup() {
+  uint8_t who = 0;
+  if (!rd8(kImuAddr, kImuRegWhoAmI, &who) || who != kImuWho) {
+    Log().printf("[mini] ICM-42670: WHO_AM_I %02x (want %02x)\n", who, kImuWho);
+    return false;
+  }
+  wr8(kImuAddr, kImuRegSignalPathReset, 0x10);  // SOFT_RESET_DEVICE_CONFIG
+  vTaskDelay(pdMS_TO_TICKS(2));
+  bool ok = wr8(kImuAddr, kImuRegGyroConfig0, (1u << 5) | kImuOdr200) &&  // ±1000 dps
+            wr8(kImuAddr, kImuRegAccelConfig0, (1u << 5) | kImuOdr200) &&  // ±8 g
+            wr8(kImuAddr, kImuRegPwrMgmt0, 0x0F);  // gyro + accel low-noise
+  vTaskDelay(pdMS_TO_TICKS(50));  // gyro start-up
+  Log().printf("[mini] ICM-42670 up (who %02x): ±8 g, ±1000 dps, 200 Hz%s\n", who, ok ? "" : " CONFIG FAILED");
+  return ok;
+}
+
+void imu_task(void *) {
+  uint32_t retry_at = 0;
+  TickType_t wake = xTaskGetTickCount();
+  for (;;) {
+    vTaskDelayUntil(&wake, pdMS_TO_TICKS(kImuPeriodMs));
+    if (!g_imu_up) {
+      const uint32_t now = millis();
+      if ((int32_t)(now - retry_at) < 0) continue;
+      retry_at = now + 2000;
+      g_imu_up = imu_setup();
+      continue;
+    }
+    uint8_t reg = kImuRegTemp1, d[14];
+    if (xfer(kImuAddr, &reg, 1, d, sizeof d) != 0) {
+      if (++g_imu_errors % 50 == 0) g_imu_up = false;  // re-set up after a run of errors
+      continue;
+    }
+    auto be = [&](int i) { return (int16_t)((d[i] << 8) | d[i + 1]); };
+    ImuSample s;
+    for (int i = 0; i < 3; i++) {
+      s.a[i] = be(2 + 2 * i);
+      s.g[i] = be(8 + 2 * i);
+      g_imu_last[i] = s.a[i];
+      g_imu_last[3 + i] = s.g[i];
+    }
+    g_imu_last[6] = be(0);
+    s.t_us = (uint64_t)esp_timer_get_time();
+    const uint32_t h = g_imu_head;
+    if (h - g_imu_tail >= (uint32_t)kImuRing) {
+      g_imu_drops++;  // the loop task fell behind: drop the newest
+    } else {
+      g_imu_ring[h % kImuRing] = s;
+      g_imu_head = h + 1;
+    }
+    g_imu_samples++;
+  }
+}
+
 const char *contract_str(const Contract &c, char *b, size_t n) {
   snprintf(b, n, "%s%lu.%02luV/%lu.%02luA", c.pd ? "PD " : "usb ", (unsigned long)(c.mv / 1000),
            (unsigned long)(c.mv % 1000 / 10), (unsigned long)(c.ma / 1000),
@@ -509,6 +588,9 @@ void begin() {
   gpio_set_level((gpio_num_t)kGpioQwiicEnN, g_qwiic_on ? 0 : 1);
   if (g_qwiic_on) delay(5);  // the switch's soft start + a module's power-on
   g_bus_mtx = xSemaphoreCreateMutex();
+  if (xTaskCreate(imu_task, "mini_imu", 3072, nullptr, 5, nullptr) != pdPASS) {
+    Log().printf("[mini] imu task create FAILED\n");
+  }
   if (xTaskCreate(task, "mini", 4096, nullptr, 4, &g_task) != pdPASS) {
     g_task = nullptr;
     Log().printf("[mini] task create FAILED\n");
@@ -545,6 +627,22 @@ void set_port(int port, bool on) {
 }
 
 void clear_faults() { g_clear = true; }
+
+void imu_feed() {
+  uint32_t t = g_imu_tail;
+  const uint32_t h = g_imu_head;
+  if (t == h) return;
+  if (!g_imu_started) {
+    lm_sensor_board_imu_start();
+    g_imu_started = true;
+    Log().printf("[mini] on-board IMU feeding the sensor fusion\n");
+  }
+  for (; t != h; t++) {
+    const ImuSample &s = g_imu_ring[t % kImuRing];
+    lm_sensor_board_imu_ingest(s.a, s.g, s.t_us);
+  }
+  g_imu_tail = t;
+}
 
 void set_qwiic(bool on) {
   g_qwiic_on = on;
@@ -613,6 +711,15 @@ bool console(const char *line, size_t len) {
     Log().printf("[mini] qwiic power %s\n", g_qwiic_on ? "on" : "off");
     return true;
   }
+  if (!strcasecmp(cmd, "IMU")) {
+    const int16_t ax = g_imu_last[0], ay = g_imu_last[1], az = g_imu_last[2];
+    const float g = sqrtf((float)ax * ax + (float)ay * ay + (float)az * az) / 4096.0f;
+    Log().printf("[mini] imu %s: a %d %d %d (|a| %.3f g) g %d %d %d temp %.2f C | samples %lu err %lu drop %lu\n",
+                 g_imu_up ? "up" : "DOWN", ax, ay, az, g, g_imu_last[3], g_imu_last[4], g_imu_last[5],
+                 g_imu_last[6] / 128.0f + 25.0f, (unsigned long)g_imu_samples,
+                 (unsigned long)g_imu_errors, (unsigned long)g_imu_drops);
+    return true;
+  }
   if (!strcasecmp(cmd, "TRACE")) {
     trace_print("last");
     return true;
@@ -678,7 +785,7 @@ bool console(const char *line, size_t len) {
     }
     return true;
   }
-  Log().printf("[mini] commands: STATUS | RAIL 5|12 | PORT 0|1 ON|OFF | QWIIC ON|OFF | CLEAR | TRACE | PD | I2C addr reg n\n");
+  Log().printf("[mini] commands: STATUS | RAIL 5|12 | PORT 0|1 ON|OFF | QWIIC ON|OFF | CLEAR | TRACE | IMU | PD | I2C addr reg n\n");
   return true;
 }
 
@@ -748,6 +855,7 @@ void set_rail_12v(bool) {}
 void set_port(int, bool) {}
 void clear_faults() {}
 void set_qwiic(bool) {}
+void imu_feed() {}
 void log_status() {}
 bool console(const char *, size_t) { return false; }
 }  // namespace mini_board
