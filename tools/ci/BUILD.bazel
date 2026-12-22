@@ -30,3 +30,13 @@ py_test(
     srcs = ["gh_pages_preview_test.py"],
     deps = [":gh_pages_preview"],
 )
+
+# The macOS /nix volume setup of .github/actions/install-nix: Spotlight (mdutil) is
+# retried a bounded number of times and never fails the job. The test runs the script
+# against a fake mdutil.
+py_test(
+    name = "macos_nix_volume_test",
+    size = "small",
+    srcs = ["macos_nix_volume_test.py"],
+    data = ["//:.github/actions/install-nix/macos_nix_volume.sh"],
+)
