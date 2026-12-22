@@ -1090,6 +1090,18 @@ cc_test(
     copts = ["-UNDEBUG"],
 )
 
+# splanc.mini power path (mini_power.h): PD objects, INA226/TMP117 formats, the eFuse port
+# retry policy, the 5/12 V rail sequencer and the power budget. Header-only; mini_board.cpp
+# (the LM_BOARD_SPLANC_MINI build) drives it.
+cc_test(
+    name = "mini_power_test",
+    srcs = [
+        "mini_power.h",
+        "mini_power_test.cc",
+    ],
+    copts = ["-UNDEBUG"],
+)
+
 # Session takeover policy (#444): when a new client may take over the netstack player's
 # one wss session (an idle one), host-tested. Header-only; netstack_transport includes it.
 cc_test(
@@ -1370,6 +1382,20 @@ NETSTACK_VARIANTS = [
         "_meshdev",
         ["LM_MESH_DEVKEY=1"],
     ),
+    # splanc.mini (hardware/splanc.mini) bring-up: the board's LED data pins (IO0/IO1)
+    # as the defaults, in place of the SuperMini's GPIO20/14 (GPIO20 is the Mini's mic input).
+    # The sensor bus (the driver VM's, the agent's scan_i2c) is the Qwiic port (IO2 SDA / IO3
+    # SCL, 2k pull-ups on the port side); the on-board parts are mini_board.cpp's, on the LP
+    # I2C controller (IO6/IO7).
+    (
+        "_splancmini",
+        [
+            "LM_BOARD_SPLANC_MINI=1",
+            "LM_SENSOR_SDA=2",
+            "LM_SENSOR_SCL=3",
+            "LM_SENSOR_INT=-1",
+        ],
+    ),
 ]
 
 # Players whose transport is a twin of :netstack_transport (same defines).
@@ -1553,6 +1579,9 @@ cc_library(
         "player_module.h",
         "player_ffi.h",
         "sensor_bus.cpp",
+        "mini_board.cpp",
+        "mini_board.h",
+        "mini_power.h",
         "sensor_bus.h",
         "console_watch.h",
         "devlog.h",
@@ -1984,6 +2013,13 @@ esptool_flash(
     tags = ["manual"],
 )
 
+esptool_flash(
+    name = "flash_esp32c6_netstack_splancmini",
+    app = ":esp32c6_netstack_splancmini",
+    partitions = "@embedded//libs/vendor:partitions_huge_app",
+    tags = ["manual"],
+)
+
 # The measurement image //pi/hitl/harness:ctrl_budget flashes (not shipped).
 flash_bundle(
     name = "esp32c6_netstack_ctrltrace_flashbundle",
@@ -2204,6 +2240,9 @@ P4_PLAYER_MODULES = select({
         "link_stubs.cpp",
         "link_transport.cpp",
         "main.cpp",
+        "mini_board.cpp",
+        "mini_board.h",
+        "mini_power.h",
         "net_output.cpp",
         "net_output.h",
         "netout_app.cpp",
@@ -3189,6 +3228,9 @@ py_test(
         "devlog_wire.h",
         "fs_write_queue.h",
         "main.cpp",
+        "mini_board.cpp",
+        "mini_board.h",
+        "mini_power.h",
         "pdm.h",
         "player_module.h",
         "sensor_bus.cpp",
