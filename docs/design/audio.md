@@ -168,12 +168,12 @@ beat_mesh::feed_onset(t_mesh_us: i64, onset: f32, low_flux: f32, level: f32)
 - **`low_flux`**: the same over the bins below 200 Hz.
 - **`level`**: the AGC'd level 0..1, for weighting a node's vote (0 = at the noise floor).
 
-**Where it plugs in:** the `beat_mesh` crate isn't on this branch. The call site is
-`audio_ffi::beat_feed` in `firmware/player_app/audio_ffi.rs`. Its body is a no-op on the
-device (host builds record the first 256 calls in `BEAT_FEED_LOG` for tests), and it
-becomes `super::beat_mesh::feed_onset(t_mesh_us, onset, low_flux, level)` when that
-lands. `audio_ffi::mesh_time_us` is there for the tracker to convert "now" the same
-way.
+**Where it plugs in:** `audio_ffi::beat_feed` in `firmware/player_app/audio_ffi.rs` calls
+`beat_ffi::feed_onset` (docs/design/beat-mesh.md) once per hop. The hop is stamped with
+`beat_ffi::mesh_time_us`, the beat's own view of the mesh clock, so a clock step is
+re-expressed consistently on both sides (host builds also record the first 256 calls in
+`BEAT_FEED_LOG` for tests). `get_audio`'s `mesh_time` flag still comes from
+`audio_ffi::mesh_time_us`, which knows whether the mesh is synced.
 
 **Latency the tracker can rely on:** a hop reaches the loop task ~25–40 ms after the
 instant it describes:
