@@ -20,9 +20,9 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5078,
+    "test_cases": 5079,
     "test_cases_owned": 947,
-    "test_cases_unowned": 4131,
+    "test_cases_unowned": 4132,
     "test_cases_quarantined": 0,
     "gaps": 81
   },
@@ -2398,7 +2398,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1190,
+        "cases": 1191,
         "owned": 163,
         "quarantined": 0,
         "owners": [
@@ -25266,6 +25266,16 @@
       "status": "passed",
       "declared": [],
       "file": "pi/hitl/tests/test_mesh_gang.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gateway_core::test_commit_readback_flags_a_lost_commit_and_an_unread_dut",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_gateway_core::test_commit_readback_flags_a_lost_commit_and_an_unread_dut",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_gateway_core.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gateway_core::test_device_log_frames",
