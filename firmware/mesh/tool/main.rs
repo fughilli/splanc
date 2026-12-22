@@ -12,6 +12,9 @@
 //!   mesh_admin_tool rekey   <admin hex> <mesh id hex> <epoch> <rev version> [<key hash hex>...]
 //!                                                         a signed rotation order + new keys
 //!   mesh_admin_tool keyhash <public key hex>              SHA-256(key)[..8]
+//!   mesh_admin_tool invite  <admin hex> <mesh id hex> <channel> <open|closed|locked>
+//!                           <node hex> <key hash hex> <nonce> <not_after>
+//!                                                         an invite's signature (mesh_admin.invite)
 //!
 //! Secrets are read from the command line here because the harness generates throwaway
 //! ones per run; never pass a real site's admin secret on a shared machine's command line.
@@ -89,9 +92,31 @@ fn main() {
             let n = o.encode(&mut b).expect("encode");
             println!(r#"{{"order":"{}","mesh_key":"{}","site_secret":"{}","epoch":{epoch}}}"#, hex(&b[..n]), hex(&mk), hex(&ss));
         }
+        "invite" if a.len() == 9 => {
+            use splanc_mesh::invite::{signed, InviteCmd, DOMAIN};
+            use splanc_mesh::membership::Mode;
+            let mesh_id = u32_hex(&a[2]);
+            let s = AdminSigner::from_secret(&arr::<16>(&a[1]), mesh_id);
+            let mode = match a[4].as_str() {
+                "open" => Mode::Open,
+                "locked" => Mode::Locked,
+                _ => Mode::Closed,
+            };
+            let target = u16::from_str_radix(a[5].trim_start_matches("0x"), 16).expect("node");
+            let c = InviteCmd { target, key_hash: arr::<8>(&a[6]), nonce: a[7].parse().expect("nonce"), not_after: a[8].parse().expect("not_after"), sig: [0; 64] };
+            let channel: u8 = a[3].parse().expect("channel");
+            let mut msg = DOMAIN.to_vec();
+            msg.extend_from_slice(&signed(mesh_id, channel, mode, &c));
+            let sig = s.sign(&msg);
+            // The plain frame a member would deliver (for the console's FORGE INV).
+            let inv = splanc_mesh::invite::Invite { mesh_id, channel, mode, admin_key: s.public(), cmd: InviteCmd { sig, ..c } };
+            let mut b = [0u8; splanc_mesh::invite::Invite::LEN];
+            let n = inv.encode(&mut b).expect("encode");
+            println!(r#"{{"sig":"{}","frame":"{}"}}"#, hex(&sig), hex(&b[..n]));
+        }
         "keyhash" if a.len() == 2 => println!(r#"{{"key_hash":"{}"}}"#, hex(&key_hash(&arr::<65>(&a[1])))),
         _ => {
-            eprintln!("usage: mesh_admin_tool new | pubkey | grant | rekey | keyhash (see the source header)");
+            eprintln!("usage: mesh_admin_tool new | pubkey | grant | rekey | keyhash | invite (see the source header)");
             std::process::exit(2);
         }
     }
