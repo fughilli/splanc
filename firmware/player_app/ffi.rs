@@ -99,6 +99,11 @@ pub use gm::*;
 pub mod loop_ffi;
 // Live moves: replies the transport may drop on a full send window (live_move.rs, C8).
 pub mod live_move;
+// The beat (beat_ffi.rs, docs/design/beat-mesh.md): the audio front end's onsets in, the
+// mesh's BEAT port, the audio_beat* uniforms out. `beat_mesh::feed_onset` is the audio
+// contract's entry point.
+pub mod beat_ffi;
+pub use beat_ffi as beat_mesh;
 pub use live_move::lm_live_move;
 
 /// The frame's `ClientMessage` arm, read IN PLACE (pbview: no by-value
