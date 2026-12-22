@@ -1,5 +1,5 @@
 {
-  "_doc": "Boot-heap budget for 1024+1024 LEDs on the C6 player (tests/test_boot_heap_budget.py). calibration: one image's _heap_start / LP static end and the boot heap a DUT logged for it ('[led] capacity ... heap N before'). reference: the RAM sections and symbols (>= 64 B) of main when this was last updated, for the growth report only. led_buffers_bytes: led_buffer_bytes(2048, 2048) as logged ('= 63800 B').",
+  "_doc": "Boot-heap budget for 1024+1024 LEDs on the C6 player (tests/test_boot_heap_budget.py). calibration: one image's _heap_start / LP static end and the boot heap a DUT logged for it ('[led] capacity ... heap N before'). reference: the RAM sections and symbols (>= 64 B) of main when this was last updated, for the growth report only. led_buffers_bytes: led_buffer_bytes(2048, 2048) as logged ('= 63800 B'). min_headroom: the RAM refactor ratchet (docs/design/ram-refactor.md section 6): every cut PR raises it by the bytes it freed, so a later PR can spend the headroom that existed before the cuts but not what a cut won back; giving cut bytes back is a reviewed edit of this number. C5 tx_l2 in place: +1,696.",
   "calibration": {
     "heap_start": "0x40853880",
     "rtc_static_end": "0x50000024",
@@ -7,7 +7,7 @@
     "source": "PR #1108 @0f7af8cb4 netstack image, 152,416 B before the LED buffers (HITL rig-4, 2026-12-20); predicts train 1220-119 (c9b60265) at 151,848 B, as measured on 3 DUTs"
   },
   "led_buffers_bytes": 63800,
-  "min_headroom": 0,
+  "min_headroom": 1696,
   "reference": {
     "source": "main @223e73e00",
     "sections": {
