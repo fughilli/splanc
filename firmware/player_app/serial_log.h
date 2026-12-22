@@ -75,6 +75,11 @@ class RingLog : public Print {
     keep_ = k;
     xSemaphoreGive(mux_);
   }
+  // The most bytes ever queued in the ring, and the bytes dropped unsent (since boot).
+  uint32_t fill_hwm() const { return fill_hwm_; }
+  uint32_t dropped() const { return dropped_; }
+  static constexpr uint32_t capacity() { return kCap; }
+
   // Run f() with the ring's lock held (a reader of the keep ring: get_device_log).
   template <class F>
   void locked(F f) {
@@ -190,12 +195,21 @@ class RingLog : public Print {
   }
   void push_raw(uint8_t c) {
     size_t next = (head_ + 1) & kMask;
-    if (next == tail_) tail_ = (tail_ + 1) & kMask;  // full: drop oldest byte
+    if (next == tail_) {  // full: drop oldest byte
+      tail_ = (tail_ + 1) & kMask;
+      dropped_++;
+    }
     buf_[head_] = c;
     head_ = next;
+    const size_t fill = (head_ - tail_) & kMask;
+    if (fill > fill_hwm_) fill_hwm_ = fill;
   }
 
   uint8_t buf_[kCap];
+  // Sizing evidence for the ring (docs/design/ram-refactor.md C4): the most bytes ever
+  // waiting to drain, and the bytes overwritten before the drain task sent them.
+  uint32_t fill_hwm_ = 0;
+  uint32_t dropped_ = 0;
   // The chunk the drain task took out of the ring but Serial hasn't accepted yet
   // (drain task only, so no lock).
   uint8_t pend_[256];
