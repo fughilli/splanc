@@ -337,6 +337,7 @@ struct ApRec {
   char ssid[33];
   uint8_t bssid[6];
   uint8_t chan;
+  int8_t rssi;  // dBm, for the log: a marginal link shows here first
 };
 ApRec g_scan[24];
 uint8_t g_scan_n = 0;
@@ -368,21 +369,28 @@ void wifi_scan_cache() {
     g_scan[g_scan_n].ssid[32] = 0;
     memcpy(g_scan[g_scan_n].bssid, recs[i].bssid, 6);
     g_scan[g_scan_n].chan = recs[i].primary;
+    g_scan[g_scan_n].rssi = recs[i].rssi;
     g_scan_n++;
   }
   free(recs);
   esp_wifi_clear_ap_list();  // and any list the driver still holds (a no-op if none)
   Console().printf("[scan] err=%d found=%u AP(s)\n", (int)e, (unsigned)g_scan_n);
   for (uint8_t i = 0; i < g_scan_n; i++)
-    Console().printf("[scan]   ssid=\"%s\" bssid=%02x:%02x:%02x:%02x:%02x:%02x ch=%u\n", g_scan[i].ssid,
-                  g_scan[i].bssid[0], g_scan[i].bssid[1], g_scan[i].bssid[2], g_scan[i].bssid[3],
-                  g_scan[i].bssid[4], g_scan[i].bssid[5], g_scan[i].chan);
+    Console().printf("[scan]   ssid=\"%s\" bssid=%02x:%02x:%02x:%02x:%02x:%02x ch=%u rssi=%d\n",
+                  g_scan[i].ssid, g_scan[i].bssid[0], g_scan[i].bssid[1], g_scan[i].bssid[2],
+                  g_scan[i].bssid[3], g_scan[i].bssid[4], g_scan[i].bssid[5], g_scan[i].chan,
+                  (int)g_scan[i].rssi);
 }
 
 // Once g_ssid is known, find its cached AP and latch the real BSSID + channel + reprogram
 // the hardware. Without a match nothing is latched and the join waits for the background
 // rescan (below) to find the AP. Returns whether a scan match was applied.
 void mark_seen();  // the rejoin-policy clock (below): the network was just seen
+
+// Set when scan_latch_ap() finds no match for the committed SSID in the boot scan's
+// cache: the first background sweep then starts at once (first_scan_gap_ms) instead of
+// after the policy's first gap. Cleared when a sweep starts or the need goes away.
+bool g_boot_scan_missed = false;
 
 bool scan_latch_ap() {
   for (uint8_t i = 0; i < g_scan_n; i++) {
@@ -401,6 +409,7 @@ bool scan_latch_ap() {
   }
   Console().printf("[scan] no scan match for \"%s\" — not joining until the background rescan "
                 "finds it\n", g_ssid);
+  g_boot_scan_missed = true;
   g_scan_matched = false;
   g_latch_known = false;  // g_bssid is whatever the previous network left there
   return false;
@@ -4150,12 +4159,15 @@ void netstack_loop() {
     }
     bool forced = g_force_sweep && !g_hop.active() && g_radio_up && !g_silent;
     g_force_sweep = false;
-    uint32_t first_gap = lm_wifi_scan::policy_delay_ms(g_policy, 0, unseen_s());
+    if (!wanted) g_boot_scan_missed = false;  // joined, leased or Improv: nothing to rush
+    uint32_t first_gap = lm_wifi_scan::first_scan_gap_ms(
+        lm_wifi_scan::policy_delay_ms(g_policy, 0, unseen_s()), g_boot_scan_missed);
     if (forced || (!g_hop.active() && g_scan_sched.due(wanted, now_ms, first_gap))) {
       g_rx_shed_ok = false;  // the sweep wants every beacon (before its first hop)
       g_hop.start();
       g_coex_wifi_idle = false;  // the sweep needs the radio from its first hop
       g_sweep_forced = forced;
+      g_boot_scan_missed = false;
       // (A forced sweep is the Improv fresh join's live scan, its retries, or the console's
       // WIFI SCAN — not a verdict on the AP: the old label called the fresh join's first
       // sweep "not answering auth" before a single auth had gone out.)

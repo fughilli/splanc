@@ -97,6 +97,19 @@ inline uint32_t policy_delay_ms(const Policy &p, uint32_t n, uint32_t unseen_s,
   return d > 0xFFFFFFFEu ? 0xFFFFFFFEu : (uint32_t)d;
 }
 
+// The gap before the first background scan of a need, given the policy's gap
+// (policy_delay_ms(…, 0, …)). When the need is the boot scan missing a network it
+// should have seen (`boot_scan_missed`), sweep at once: the boot scan is ONE look, and
+// its 120 ms per-channel dwell can miss an AP that is right there. Its probe request is
+// a broadcast frame with no retry, and the AP's beacon is a group frame with no retry,
+// so a board with a marginal link misses both. rig-2 c6-003f08 missed hitl-rig-2 in
+// 10 of 65 boot scans (no other rig-1/2/5 unit did in 300+ boots), and each miss
+// waited the full 5 s before the sweep that found the AP 1.2 s later. An offline
+// policy (0xFFFFFFFF, never) stays never.
+inline uint32_t first_scan_gap_ms(uint32_t policy_gap_ms, bool boot_scan_missed) {
+  return boot_scan_missed && policy_gap_ms != 0xFFFFFFFFu ? 0 : policy_gap_ms;
+}
+
 // When to start the next background scan. due() is polled every loop pass with the
 // current need and the gap to wait before the first scan of it (policy_delay_ms(…, 0, …)):
 // a need that just appeared waits that long (the boot scan, or a fresh provision's latch,
