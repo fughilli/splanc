@@ -398,7 +398,10 @@ def runtime_rows(state):
                         "tls_peak",
                         "max_leds",
                         "alloc_failed",
+                        "log_hwm",
+                        "log_drops",
                     )
+                    + rt.STEP_KEYS
                 }
             )
             for task in rt.STACK_TASKS:
@@ -428,7 +431,10 @@ def runtime_rows(state):
                             "min_internal",
                             "tls_peak",
                             "alloc_failed",
+                            "log_hwm",
+                            "log_drops",
                         )
+                        + rt.STEP_KEYS
                     }
                 )
                 for task in rt.STACK_TASKS:
