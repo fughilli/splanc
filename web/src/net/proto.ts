@@ -135,6 +135,8 @@ const CLIENT_ARMS: Record<string, string> = {
   // The board's electrical power (splanc.mini: LED supply rail, port switches, PD input).
   set_board_power: "setBoardPower",
   get_board_power: "getBoardPower",
+  // The microphone's features (docs/design/audio.md).
+  get_audio: "getAudio",
 };
 const SERVER_ARMS: Record<string, string> = {
   welcome: "welcome",
@@ -182,6 +184,7 @@ const SERVER_ARMS: Record<string, string> = {
   loop_state: "loopState",
   device_log: "deviceLog",
   board_power_state: "boardPowerState",
+  audio_state: "audioState",
 };
 const CLIENT_TYPES: Record<string, string> = Object.fromEntries(
   Object.entries(CLIENT_ARMS).map(([snake, camel]) => [camel, snake]),
@@ -1619,6 +1622,61 @@ export interface BoardPowerStateMessage {
   /** Why the last set_board_power was not applied ("" = it was). */
   refused: string;
   i2cErrors: number;
+}
+
+// -- Microphone (proto GetAudio / AudioState; docs/design/audio.md) -------------
+
+/** Read the microphone's features and the frames after `sinceSeq` (0 = the newest
+ * the device holds, at most 64). Reply: audio_state. */
+export interface GetAudioMessage {
+  type: "get_audio";
+  sinceSeq?: number;
+}
+
+/** The microphone's state (proto AudioState). Boards without a mic: supported = false. */
+export interface AudioStateMessage {
+  type: "audio_state";
+  supported: boolean;
+  /** Hops are arriving. */
+  running: boolean;
+  /** The part, e.g. "T5848". */
+  mic: string;
+  sampleRateHz: number;
+  captureRateHz: number;
+  /** µs between frames (10 000). */
+  hopUs: number;
+  /** The newest frame's sequence number. */
+  seq: number;
+  frameCount: number;
+  /** base64: frameCount frames of frameBytes bytes, oldest first: level, peak,
+   * bands[8], onset (0..255 = 0..1), flags (bit 0 clipped). */
+  frames: string;
+  frameBytes: number;
+  /** The newest hop's uniforms (audio_level, audio_peak, audio_bands, audio_onset), 0..1. */
+  level: number;
+  peak: number;
+  bands: number[];
+  onset: number;
+  levelDbfs: number;
+  peakDbfs: number;
+  floorDbfs: number;
+  ceilingDbfs: number;
+  bandDbfs: number[];
+  /** Spectral flux and its < 200 Hz part, dB per bin. */
+  flux: number;
+  lowFlux: number;
+  /** 9 edges for the 8 bands, Hz. */
+  bandEdgesHz: number[];
+  clipped: number;
+  overflows: number;
+  droppedHops: number;
+  hops: number;
+  /** CPU cycles per hop of the feature extraction. */
+  hopCycles: number;
+  /** Hops are stamped on mesh time (else local time). */
+  meshTime: boolean;
+  /** Capture → loop-task ingestion, µs. */
+  ingestAgeUs: number;
 }
 
 /** proto FxLinkState (StoredEffect.link), as its JSON name. */
