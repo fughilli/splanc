@@ -70,7 +70,7 @@ flash-first: .text._ZL11render_oncev .text._ZL8cc_applyPKh .text.lm_fx_update .t
 # auto-suspend a cache miss during an erase waits for a suspend + resume, so a cache-set
 # collision that is harmless otherwise becomes a dropped frame (docs/design/
 # flash-auto-suspend.md, "Code layout"). Pinned here with its per-frame callees.
-flash-first: .text._ZL11render_taskPv .text._ZL9xmit_taskPv .text._ZN10CadenceWin3addEx .text._ZL8fill_rgbP3RgbmS_ .text._ZL15poll_brightnessv .text._Z12ws2812_stagePKhmmS0_ .text._Z11ws2812_showPKhmmS0_ .text.lm_clock_observe .text.lm_tex_present .text.lm_live_drain .text.lm_sched_apply .text.lm_power_frame .text.lm_led_count .text.lm_fx_clock .text.lm_fx_active .text.lm_osc_drain .text.lm_perf_mode .text.lm_fps_on_frame .text.lm_fps_net_share_ms .text.lm_fps_current_fps .text.lm_fps_budget_cycles .text.lm_fxdbg_hold .text.lm_fxdbg_step
+flash-first: .text._ZL11render_taskPv .text._ZL9xmit_taskPv .text._ZN5lm_tm7Cadence3addEx .text._ZL8fill_rgbP3RgbmS_ .text._ZL15poll_brightnessv .text._Z12ws2812_stagePKhmmS0_ .text._Z11ws2812_showPKhmmS0_ .text.lm_clock_observe .text.lm_tex_present .text.lm_live_drain .text.lm_sched_apply .text.lm_power_frame .text.lm_led_count .text.lm_fx_clock .text.lm_fx_active .text.lm_osc_drain .text.lm_perf_mode .text.lm_fps_on_frame .text.lm_fps_net_share_ms .text.lm_fps_current_fps .text.lm_fps_budget_cycles .text.lm_fxdbg_hold .text.lm_fxdbg_step
 # ...and what THOSE call every frame. The two lines above pinned the frame's own bodies,
 # but their per-frame callees (uniform pool, power machine, brightness, schedule ramps,
 # crossfade, clock pool, OSC drain, the per-LED room lookup, the wire-out helpers, the
