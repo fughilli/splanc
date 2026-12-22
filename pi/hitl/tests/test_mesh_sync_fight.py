@@ -57,6 +57,7 @@ class FNode:
         self.look = ""
         self.local_newer = False
         self.integ_start: float | None = None
+        self.had_look = False
         self.fps = 200 if kind == "p4" else 80
         self.ramp: list[int] = []
         self.steps = 0
@@ -241,6 +242,10 @@ class FakeMesh:
         n.ramp = [30, 45, 60]
         if eid == E_INT:
             n.integ_start = self.fx_time(n)
+            if "idle_first_share" in self.faults and how == "mesh" and not n.had_look:
+                # Run 5: onto an idle lamp the load lands on its next idle-cadence frame.
+                n.integ_start += 0.018 * n.idx
+        n.had_look = True
         n.writes += 1
         n.say(self.T, f"[fs] wrote /lfs/fx.pb {40 + len(eid)} B")
         self.op += 1
@@ -609,6 +614,11 @@ class InjectedBugs(unittest.TestCase):
         gate, rc, _ = run_flow({"off_ignored"}, phases="rf")
         self.assertEqual(rc, 1)
         self.assertIn("m2_radio_off", failed(gate, "rf"))
+
+    def test_first_share_onto_idle_lamps_starts_integrators_apart(self):
+        gate, rc, _ = run_flow({"idle_first_share"}, phases="rf")
+        self.assertEqual(rc, 1)
+        self.assertIn("integrator_phase", failed(gate, "phase"))
 
     def test_phase_pop_in_the_soak(self):
         gate, rc, _ = run_flow({"pop"}, phases="soak")

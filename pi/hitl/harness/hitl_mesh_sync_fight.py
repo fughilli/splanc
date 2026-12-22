@@ -75,8 +75,11 @@ log = mm.log
 # (run 2: adding a ~12 ms dt to a ~500 s f32 rounds the same way every frame), which would
 # read as a phase pop; below 1.0 the rounding stays under 0.2 ms a minute. secs wraps at an
 # hour (bounded state). State slots: secs 0, frac 1, tt 2 (fx_compile --disasm).
-OFF_RE = re.compile(r"\[mesh\] ok off")
-ON_RE = re.compile(r"\[mesh\] ok on")
+# MESH OFF / ON (mesh_glue.h) print "ok off" / "ok on ..." then the heap line; a P4's
+# forwarded copy of the C6's console has dropped the "ok" line (run 5) while keeping the
+# heap line, so either is the answer.
+OFF_RE = re.compile(r"\[mesh\] (ok off|heap after_off)")
+ON_RE = re.compile(r"\[mesh\] (ok on|heap after_on)")
 INT_ID = "__sync_int"
 INT_SRC = """uniform float level : 0.0 .. 1.0 = 0.6;
 shared state float secs;

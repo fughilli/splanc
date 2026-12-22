@@ -44,28 +44,42 @@ from dataclasses import dataclass, field
 # comment next to it. Change one only with new data.
 # --------------------------------------------------------------------------------------
 
+# Rig-4 data (three C6 players + a P4 + C6 at 1620 LEDs), runs 2 and 5, every phase:
+#   mesh-time agreement max 18-69 us (p95 <= 49 us);
+#   effect phase 12-14 ms, of which ~11 ms is the P4's UART console vs the C6s' USB (the
+#   C6s alone agree within 3 ms);
+#   integrator spread 0-4 ms after any catch-up; 37 ms (run 2) and 56 ms (run 5) after the
+#   first share onto idle lamps (see INTEGRATOR_TOL_S);
+#   re-convergence: C6 reboot 22-23 s, P4 reboot 30 s, radio off 30 s: 20-21 s,
+#   split (60 s off): C6 20 s, P4 31 s.
+
 # Mesh-time agreement (fine oracle): the largest spread of `mesh - tsf` across the
-# synced members at one AP beacon second.
-AGREE_GATE_US = 1_000
+# synced members at one AP beacon second. Worst seen 69 us.
+AGREE_GATE_US = 250
 # End-to-end effect phase (coarse oracle): the spread across members of each member's
-# median `t - stamp` over a window. Includes console latency differences (a P4's UART
-# console vs a C6's USB console).
+# envelope of `t - stamp` over a window. Includes the console latency difference (a P4's
+# UART console vs a C6's USB console, ~11 ms). Worst seen 14 ms.
 FX_PHASE_GATE_MS = 25.0
 # A step of one member's effect-time envelope (fx_envelope: the max of `t - stamp` over a
-# block of lines) between consecutive blocks larger than this is a phase pop.
+# block of lines) between consecutive blocks larger than this is a phase pop. None seen
+# with prompt capture stamps (run 5).
 FX_POP_S = 0.05
 # The integrator: `tt - acc` moving by more than this is a reload; its spread across
-# members larger than this is an integrator phase error.
-INTEGRATOR_TOL_S = 0.05
+# members larger than this is an integrator phase error. A bit over one 80 fps frame
+# (12.5 ms): a shared load lands on one grid frame everywhere. The first share onto idle
+# lamps exceeds it (37-56 ms, a firmware finding): the load waits for each lamp's next
+# idle-cadence frame and its first dt is that frame's period, so integrating effects start
+# up to an idle frame apart until a catch-up restores one snapshot everywhere.
+INTEGRATOR_TOL_S = 0.015
 # A member counts as re-converged once its clock offset to the others' median is within
 # AGREE_GATE_US for this many consecutive AP seconds.
 RECONVERGE_HOLD = 3
 # Re-convergence bounds (s), from the disturbance (the harness's reset / MESH ON) to the
-# first of RECONVERGE_HOLD in-gate seconds.
+# first of RECONVERGE_HOLD in-gate seconds: about twice the worst seen.
 RECONVERGE_S = {
-    "reboot": 120.0,  # boot, Wi-Fi, mesh search (5 s), join, sync (FORM 10 s)
-    "rf": 45.0,
-    "split": 60.0,
+    "reboot": 60.0,  # worst seen 30 s (P4): boot, Wi-Fi, mesh search, join, sync
+    "rf": 40.0,  # worst seen 21 s
+    "split": 60.0,  # worst seen 31 s (P4)
     "gateway": 0.0,  # no member leaves sync at all
 }
 # mesh time steps only for an error over timesync::STEP_US (50 ms); a synced member that
