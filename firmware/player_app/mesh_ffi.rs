@@ -116,6 +116,9 @@ extern "C" {
     fn lm_clock_mesh(wall_minus_local_us: i64, wall_minus_mesh_us: i64, epoch_mesh_us: i64, err_us: i64, gen: u32, origin: u16, own: bool) -> u32;
     fn lm_clock_mesh_zone(rule: *const u8, rule_len: u32, name: *const u8, name_len: u32) -> u32;
     fn lm_clock_mesh_clear();
+    // audio_ffi.rs (player_ffi, loopTask): mesh time − local time for stamping mic hops
+    // (and the beat tracker) on mesh time; state = SyncState (0 / 1 / 2).
+    fn lm_mesh_time_offset(mesh_minus_local_us: i64, state: u32, now_us: i64);
 }
 
 /// Runs `f` below the render task's priority (PR-40: crypto never blocks render). loopTask
@@ -1272,6 +1275,8 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
     if m.pause_since.is_none() {
         m.stack.node.backhaul.pump(now_us, &mut m.radio);
     }
+    // Mesh time for the player's other clients (audio_ffi.rs: mic hops on mesh time).
+    lm_mesh_time_offset(m.stack.time.mesh_us(now_us) - now_us, m.stack.time.state as u32, now_us);
     let dt = (now_us - t0).max(0) as u32;
     m.tick_max_us = m.tick_max_us.max(dt);
     m.tick_n += 1;
@@ -2015,6 +2020,8 @@ mod stubs {
     extern "C" fn lm_mesh_tb(_: i32, _: *mut i64, _: i64) -> i32 {
         0
     }
+    #[no_mangle]
+    extern "C" fn lm_mesh_time_offset(_: i64, _: u32, _: i64) {}
     // The device key (main.cpp on MbedTLS): a fixed P-256 key on the host's p256.
     fn host_key() -> splanc_mesh::host_keys::HostKey {
         splanc_mesh::host_keys::HostKey::from_seed(0x3170)
