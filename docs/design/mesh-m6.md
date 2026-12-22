@@ -122,6 +122,17 @@ at once. A member whose persisted effect is that blob (the rebooted one) finds i
 hash: no fetch and no reload; the state frames still apply. A member that answered a share's
 second phase with anything but OK gets a catch-up too.
 
+**Ordering: a newer local load stays.** A catch-up carries when the gateway's look last
+changed (its `apply_at`, unused with `NOW`: mesh seconds + 1 on synced mesh time, 0 unknown).
+Each member keeps a record of its deck-A effect (`/lfs/mesh_look.bin` on the chip that runs
+the mesh; on a P4 + C6 board, the C6): its hash, whether it came from the mesh or was loaded
+on this fixture (an app's direct `submit_effect` / `load_stored_effect`), and when it first
+saw it. A catch-up leaves the member's look alone (effect, deck B and state) when its effect
+was loaded locally at or after that change; a member that missed a newer mesh-wide change
+still takes it. The record survives a reboot (a re-read of the same fx.pb keeps it), so a
+rebooted member no longer reverts to the gateway's look over its own newer one. Unknown
+times (an older gateway, mesh time not synced at either end) keep the old rule: it applies.
+
 ### Firmware (firmware/player_app/mesh_blob.rs)
 
 - **Store**: three slots (receiving, complete, staged), heap buffers only while a blob is in

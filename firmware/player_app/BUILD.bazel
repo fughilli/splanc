@@ -3167,3 +3167,18 @@ cc_test(
     copts = ["-UNDEBUG"],
     deps = ["@rules_requirements//cc:case"],
 )
+
+# A boot with a stored map and a stored activated effect renders that effect over that
+# map, with no app message (main.cpp fs_begin_and_restore's replay through the C ABI).
+rust_test(
+    name = "boot_replay_test",
+    srcs = ["tests/boot_replay.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)

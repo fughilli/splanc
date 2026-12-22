@@ -788,7 +788,7 @@ pub unsafe extern "C" fn ns_mesh_app(m: *mut Mesh, conn: u32, frame: *const u8, 
                     Err(err::NO_MEMBERS) if !module && !s.skip_gateway && !s.hold && s.apply_at.is_none() => {
                         m.gw.stats.sends += 1;
                         m.gw.note_local(op, 0, None);
-                        m.stack.scene_changed();
+                        m.stack.scene_changed(now_us);
                         *inner = s.inner.as_ptr();
                         *inner_len = s.inner.len() as u32;
                         m.gw_local_op = op;
@@ -1360,7 +1360,7 @@ fn gateway_send(m: &mut Mesh, conn: usize, op: u32, s: &Send<'_>, now_us: i64) -
         }
     }
     // The look changed through this session: members that sync from now on catch up (M6).
-    m.stack.scene_changed();
+    m.stack.scene_changed(now_us);
     Ok((resched, apply_at))
 }
 

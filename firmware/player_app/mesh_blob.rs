@@ -59,7 +59,77 @@ extern "C" {
     // loop_ffi.rs: a running loop decides what this fixture shows: true for a frame that
     // would change it (dropped from a catch-up).
     fn lm_loop_owns(frame: *const u8, len: usize) -> bool;
+    // main.cpp / relay_main.cpp: the write counter of the persisted deck-A effect (fx.pb) in
+    // `*gen`; 0 while it isn't known (a P4's front end: its copy of fx.pb is not current).
+    fn lm_mesh_fx_gen(gen: *mut u32) -> u32;
+    // main.cpp / relay_main.cpp: the member's [`LocalLook`] record (`/lfs/mesh_look.bin`) on
+    // the chip that runs the mesh: its length (0: none); store `len` 0 erases it.
+    fn lm_mesh_look_load(buf: *mut u8, cap: u32) -> u32;
+    fn lm_mesh_look_store(buf: *const u8, len: u32) -> u32;
 }
+
+/// Where this member's deck-A effect (fx.pb) came from, and when: kept with the effect
+/// (persisted, so it holds across a reboot) for the catch-up ordering rule. A catch-up
+/// carries when the gateway's look last changed ([`SceneMsg::apply_at`] of a `CATCH_UP`:
+/// mesh seconds + 1, 0 unknown); an effect this member loaded itself (not from the mesh) at
+/// or after that change is newer than the mesh look, and the catch-up leaves it showing. A
+/// member that missed a newer mesh-wide change (its local load is older) still takes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocalLook {
+    /// sha256 of the fx.pb frame this record describes.
+    pub hash: Hash,
+    /// Loaded on this fixture (true), or applied from the mesh (false).
+    pub local: bool,
+    /// When it was first seen here: mesh seconds + 1 on synced mesh time, 0 unknown.
+    pub at_s: u32,
+}
+
+impl LocalLook {
+    /// `'L' 'K' version ‖ local ‖ at_s (4, LE) ‖ hash (32)`.
+    pub const LEN: usize = 3 + 1 + 4 + 32;
+
+    pub fn encode(&self) -> [u8; Self::LEN] {
+        let mut b = [0u8; Self::LEN];
+        b[..3].copy_from_slice(b"LK\x01");
+        b[3] = self.local as u8;
+        b[4..8].copy_from_slice(&self.at_s.to_le_bytes());
+        b[8..].copy_from_slice(&self.hash);
+        b
+    }
+
+    pub fn decode(b: &[u8]) -> Option<LocalLook> {
+        if b.len() != Self::LEN || &b[..3] != b"LK\x01" || b[3] > 1 {
+            return None;
+        }
+        let mut hash = [0u8; 32];
+        hash.copy_from_slice(&b[8..]);
+        Some(LocalLook { hash, local: b[3] == 1, at_s: u32::from_le_bytes(b[4..8].try_into().ok()?) })
+    }
+
+    /// The record after fx.pb was (re)read as `hash` (`now_s`: mesh seconds + 1, or 0 when
+    /// mesh time isn't synced): unchanged while the effect is the one it describes (a
+    /// reboot, or a rewrite of the same frame), else new: from the mesh when `hash` is the
+    /// effect the mesh last applied here (`mesh_fx`), loaded here otherwise.
+    pub fn observe(prev: Option<LocalLook>, hash: Hash, mesh_fx: Option<Hash>, now_s: u32) -> LocalLook {
+        match prev {
+            Some(p) if p.hash == hash => p,
+            _ => LocalLook { hash, local: mesh_fx != Some(hash), at_s: now_s },
+        }
+    }
+
+    /// Whether a catch-up of the look changed at `change_s` (0 unknown) leaves this fixture's
+    /// effect, `current` (fx.pb's hash), showing: it is the one this record describes, it was
+    /// loaded here, and not before that change. Unknown times keep the old rule (it applies).
+    pub fn keeps(rec: Option<LocalLook>, current: Option<Hash>, change_s: u32) -> bool {
+        match (rec, current) {
+            (Some(r), Some(h)) => r.local && r.hash == h && r.at_s != 0 && change_s != 0 && r.at_s >= change_s,
+            _ => false,
+        }
+    }
+}
+
+/// How often the member re-reads fx.pb's write counter when it isn't known yet.
+const LOOK_POLL_US: i64 = 1_000_000;
 
 /// Blobs a fixture holds at once (receiving + complete + staged).
 pub const SLOTS: usize = 4;
@@ -447,6 +517,15 @@ pub struct BlobState {
     pub catchups_sent: u32,
     /// The queued frames are a kiosk visitor's play (D-720): gated as one.
     pub dq_visitor: bool,
+    /// The catch-up ordering rule ([`LocalLook`]): the record (read from flash once), the
+    /// fx.pb write counter it was last checked at, when that was tried, the effect the mesh
+    /// last applied here, and the catch-ups that left a newer local look showing.
+    pub look: Option<LocalLook>,
+    pub look_read: bool,
+    pub look_gen: Option<u32>,
+    pub look_tried_us: i64,
+    pub mesh_fx: Option<Hash>,
+    pub catchups_kept: u32,
 }
 
 impl BlobState {
@@ -493,6 +572,17 @@ fn apply_scene(m: &mut Mesh, origin: NodeId, msg: &SceneMsg, now_us: i64) {
     }
     m.bs.dq_visitor = visitor;
     let catch_up = msg.flags & SceneMsg::CATCH_UP != 0 && !visitor;
+    if catch_up && keeps_local_look(m, msg.apply_at) {
+        // This fixture's own effect is newer than the gateway's look (loaded here at or
+        // after that change): the catch-up leaves it, its uniforms and decks, showing.
+        m.bs.applied += 1;
+        m.bs.catchups_kept += 1;
+        m.log(format_args!("[mesh] scene apply op={:x} catch_up=1 kept the local look (change_s={})", msg.op_id, msg.apply_at));
+        if msg.want_reply() {
+            reply(m, origin, msg.op_id, Status::Ok, 0, arm::SUBMIT_EFFECT as u8);
+        }
+        return;
+    }
     let now = msg.flags & SceneMsg::NOW != 0 || visitor;
     let (mut status, mut code) = (Status::Ok, 0u16);
     let (mut staged, mut late, mut skipped, mut frames) = (false, false, 0u8, 0);
@@ -527,6 +617,11 @@ fn apply_scene(m: &mut Mesh, origin: NodeId, msg: &SceneMsg, now_us: i64) {
             if catch_up && (fxpb || unsafe { lm_loop_owns(ptr as *const u8, len) }) {
                 skipped += 1;
                 continue;
+            }
+            if !visitor && submit_field(bytes, 4).map_or(0, |(v, _)| v) != 1 {
+                // A deck-A load from the mesh: when fx.pb turns into it, it came from the
+                // mesh, not from this fixture ([`LocalLook::observe`]).
+                m.bs.mesh_fx = Some(m.blobs.s[i].hash);
             }
             if !now {
                 let mut replaced: *const u8 = core::ptr::null();
@@ -660,6 +755,7 @@ fn share_apply(m: &mut Mesh, op: u32, have: usize, of: usize, now_us: i64) {
 /// now, through the dispatch queue). Returns what it did, for the log.
 fn stage_local(m: &mut Mesh, i: usize, at: Option<u32>) -> &'static str {
     let (ptr, len) = (m.blobs.s[i].ptr, m.blobs.s[i].len);
+    m.bs.mesh_fx = Some(m.blobs.s[i].hash);
     let mut replaced: *const u8 = core::ptr::null();
     let st = match at {
         Some(at) => unsafe { lm_mesh_stage(ptr, len as u32, at, &mut replaced) },
@@ -728,7 +824,9 @@ fn catch_up(m: &mut Mesh, node: NodeId, now_us: i64) {
     m.stack.announce_epoch_to(now_us, node);
     let flags = SceneMsg::APPLY | SceneMsg::NOW | SceneMsg::CATCH_UP | SceneMsg::WANT_REPLY;
     let op = CATCH_UP_OP | u32::from(node);
-    let Some(msg) = SceneMsg::new(op, flags, 0, t, &blobs[..n]) else { return };
+    // `apply_at` of a catch-up (NOW: no switch time): when the look changed, for the
+    // member's ordering rule (LocalLook; older members ignore it).
+    let Some(msg) = SceneMsg::new(op, flags, m.stack.scene_s, t, &blobs[..n]) else { return };
     let r = m.stack.share(now_us, conn, &msg, 20_000_000);
     m.bs.catchups_sent += 1;
     let _ = (effect, k, r);
@@ -752,6 +850,7 @@ pub unsafe fn after_tick(m: &mut Mesh, now_us: i64) {
     if let Some((op, have, of)) = m.bs.work.fetched.take() {
         share_apply(m, op, have, of, now_us);
     }
+    observe_look(m, now_us, false);
     if m.bs.work.scene.is_some() {
         scene_work(m, now_us);
     }
@@ -769,6 +868,67 @@ pub unsafe fn after_tick(m: &mut Mesh, now_us: i64) {
     }
     let serving = m.stack.blobs.serving();
     m.blobs.sweep(now_us, serving);
+}
+
+/// Keep the [`LocalLook`] record in step with fx.pb: when its write counter moved (or at
+/// the first pass), hash the frame and record where it came from (persisted on a change).
+/// `force`: check now, not at most once per [`LOOK_POLL_US`] while the counter is unknown.
+// Out of line: its frame (and the read of fx.pb) stays off the dispatch path's stack.
+#[inline(never)]
+fn observe_look(m: &mut Mesh, now_us: i64, force: bool) {
+    if !m.bs.look_read {
+        m.bs.look_read = true;
+        let mut b = [0u8; LocalLook::LEN];
+        let n = unsafe { lm_mesh_look_load(b.as_mut_ptr(), b.len() as u32) } as usize;
+        m.bs.look = if n == b.len() { LocalLook::decode(&b) } else { None };
+    }
+    let mut gen = 0u32;
+    let known = unsafe { lm_mesh_fx_gen(&mut gen) } != 0;
+    if known && m.bs.look_gen == Some(gen) {
+        return;
+    }
+    if !force && !known && now_us - m.bs.look_tried_us < LOOK_POLL_US {
+        return;
+    }
+    m.bs.look_tried_us = now_us;
+    if !known {
+        return;
+    }
+    m.blobs.now_us = now_us;
+    let n = unsafe { lm_mesh_effect_file(core::ptr::null_mut(), 0) } as usize;
+    let rec = if n == 0 {
+        None
+    } else {
+        // Not readable as a blob now (no heap, too big): try again next time it moves.
+        let Some(i) = m.blobs.load_fxpb() else { return };
+        let now_s = m.stack.synced_mesh_s(now_us).map_or(0, |t| t.saturating_add(1));
+        Some(LocalLook::observe(m.bs.look, m.blobs.s[i].hash, m.bs.mesh_fx, now_s))
+    };
+    m.bs.look_gen = Some(gen);
+    if rec == m.bs.look {
+        return;
+    }
+    m.bs.look = rec;
+    let ok = match rec {
+        Some(r) => {
+            let b = r.encode();
+            unsafe { lm_mesh_look_store(b.as_ptr(), b.len() as u32) }
+        }
+        None => unsafe { lm_mesh_look_store(core::ptr::null(), 0) },
+    };
+    if let Some(r) = rec {
+        m.log(format_args!("[mesh] look {} at_s={} stored={ok}", if r.local { "local" } else { "mesh" }, r.at_s));
+    }
+}
+
+/// The catch-up ordering rule on this member ([`LocalLook::keeps`]), for a catch-up of the
+/// look changed at `change_s`, against fx.pb as it is now.
+fn keeps_local_look(m: &mut Mesh, change_s: u32) -> bool {
+    let now = m.blobs.now_us;
+    observe_look(m, now, true);
+    let mut gen = 0u32;
+    let current = (unsafe { lm_mesh_fx_gen(&mut gen) } != 0 && m.bs.look_gen == Some(gen)).then_some(m.bs.look).flatten().map(|r| r.hash);
+    LocalLook::keeps(m.bs.look, current, change_s)
 }
 
 /// The render task applied our staged frame: it is a plain held blob again.
@@ -1037,7 +1197,7 @@ fn cue_apply(m: &mut Mesh, conn: usize, op: u32, i: usize, s: &crate::mesh_gw::S
             return Err(crate::mesh_gw::send_err(e));
         }
     }
-    m.stack.scene_changed();
+    m.stack.scene_changed(now_us);
     m.bs.share_ops = [m.bs.share_ops[1], op];
     m.blobs.s[i].pinned = false;
     let local = if s.skip_gateway { "none" } else { stage_local(m, i, Some(at)) };
@@ -1171,6 +1331,69 @@ mod tests {
         let n = module_reply(&frame, 0xb021, &mut out).unwrap();
         assert_eq!(&out[4..n], b"bad_module");
         assert_eq!(module_fxm(&[0x82, 0x09, 0]), &[] as &[u8]);
+    }
+
+    /// A reboot: the record goes to flash and comes back (lm_mesh_look_store / _load).
+    fn reboot(r: LocalLook) -> Option<LocalLook> {
+        LocalLook::decode(&r.encode())
+    }
+
+    #[test]
+    fn a_catch_up_leaves_a_newer_local_load_showing() {
+        let (mesh_look, mine) = ([7u8; 32], [9u8; 32]);
+        // The mesh shared its look (mesh second 100); this member applied it, then the app
+        // loaded another effect here directly at 160.
+        let applied = LocalLook::observe(None, mesh_look, Some(mesh_look), 101);
+        assert!(!applied.local);
+        let local = LocalLook::observe(Some(applied), mine, Some(mesh_look), 161);
+        assert_eq!(local, LocalLook { hash: mine, local: true, at_s: 161 });
+        // A catch-up of the look changed at 100 (an app session to the gateway later, or this
+        // member rebooting): the local load is newer, it stays.
+        assert!(LocalLook::keeps(Some(local), Some(mine), 101));
+        // The same within the second of the change (the local load came after it here).
+        assert!(LocalLook::keeps(Some(local), Some(mine), 161));
+        // Across a reboot: the record comes back from flash, fx.pb is the same frame, so
+        // re-reading it keeps the record (and its time), and the rule holds.
+        let back = reboot(local).expect("decodes");
+        assert_eq!(back, local);
+        let seen = LocalLook::observe(Some(back), mine, None, 900);
+        assert_eq!(seen, local, "a reboot is not a new load");
+        assert!(LocalLook::keeps(Some(seen), Some(mine), 101));
+    }
+
+    #[test]
+    fn a_catch_up_applies_a_newer_mesh_change() {
+        let (mine, newer) = ([9u8; 32], [3u8; 32]);
+        let local = LocalLook { hash: mine, local: true, at_s: 161 };
+        // The gateway's look changed at 300 while this member was away: it takes it.
+        assert!(!LocalLook::keeps(Some(local), Some(mine), 301));
+        // Across a reboot too.
+        assert!(!LocalLook::keeps(reboot(local), Some(mine), 301));
+        // Once applied, fx.pb is the mesh's: the record says so, and the next catch-up
+        // (even of an older change) applies, as before.
+        let applied = LocalLook::observe(Some(local), newer, Some(newer), 302);
+        assert!(!applied.local);
+        assert!(!LocalLook::keeps(Some(applied), Some(newer), 101));
+        assert!(!LocalLook::keeps(reboot(applied), Some(newer), 101));
+    }
+
+    #[test]
+    fn unknown_times_or_effects_keep_the_old_rule() {
+        let mine = [9u8; 32];
+        let local = LocalLook { hash: mine, local: true, at_s: 161 };
+        // An older gateway (no change time in its catch-up), a load before mesh time synced,
+        // no record, an fx.pb not known now, or one the record doesn't describe: applies.
+        assert!(!LocalLook::keeps(Some(local), Some(mine), 0));
+        assert!(!LocalLook::keeps(Some(LocalLook { at_s: 0, ..local }), Some(mine), 101));
+        assert!(!LocalLook::keeps(None, Some(mine), 101));
+        assert!(!LocalLook::keeps(Some(local), None, 101));
+        assert!(!LocalLook::keeps(Some(local), Some([1u8; 32]), 101));
+        // A torn or foreign file is no record.
+        let b = local.encode();
+        assert_eq!(LocalLook::decode(&b[..b.len() - 1]), None);
+        let mut v = b;
+        v[2] = 2;
+        assert_eq!(LocalLook::decode(&v), None);
     }
 
     #[test]

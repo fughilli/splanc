@@ -406,6 +406,10 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     scene: Option<PendingScene>,
     pub dist: Option<Distribution>,
     pub scene_gen: u32,
+    /// When the look last changed through this gateway: mesh seconds + 1 on synced mesh
+    /// time, 0 when not known (mesh time was not synced). A catch-up carries it, so a member
+    /// can keep a look it loaded itself after that change ([`MeshStack::scene_changed`]).
+    pub scene_s: u32,
     catchup: [Option<NodeId>; CATCHUPS],
     pub scenes_in: u32,
     pub scenes_failed: u32,
@@ -550,6 +554,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(scene, None);
         w!(dist, None);
         w!(scene_gen, 0);
+        w!(scene_s, 0);
         w!(catchup, [None; CATCHUPS]);
         w!(scenes_in, 0);
         w!(scenes_failed, 0);
@@ -1235,7 +1240,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         let msg = SceneMsg::new(fetch_op, SceneMsg::WANT_REPLY, 0, targets, &[blob]).ok_or(SendError::TooBig)?;
         let n = self.share(now_us, conn, &msg, fetch_timeout_us)?;
         self.dist = Some(Distribution { conn, op_id, fetch_op, targets, blob, fetched: false });
-        self.scene_changed();
+        self.scene_changed(now_us);
         Ok(n)
     }
 
@@ -1252,8 +1257,16 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     /// Gateway: the look changed through this session (a share, or relayed control that is
     /// part of the scene: an effect, committed uniforms, brightness, crossfade). Members that
     /// sync with the session from now on get a catch-up.
-    pub fn scene_changed(&mut self) {
+    /// `now_us` stamps the change on mesh time ([`MeshStack::scene_s`]).
+    pub fn scene_changed(&mut self, now_us: i64) {
         self.scene_gen = self.scene_gen.wrapping_add(1).max(1);
+        self.scene_s = self.synced_mesh_s(now_us).map_or(0, |t| t.saturating_add(1));
+    }
+
+    /// Mesh seconds on synced mesh time; None before this node is synced (its own clock then,
+    /// which other nodes can't compare against).
+    pub fn synced_mesh_s(&self, now_us: i64) -> Option<u32> {
+        self.time.synced().then(|| (self.time.mesh_us(now_us).max(0) / 1_000_000) as u32)
     }
 
     /// Gateway: send `node` a catch-up (a member that missed a change: it failed or was away).
