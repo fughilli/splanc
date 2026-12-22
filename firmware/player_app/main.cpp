@@ -7330,9 +7330,12 @@ void loop() {
                  (unsigned)Log().capacity(), (unsigned)Log().dropped());
     // Internal RAM too: the USB host, SDIO and the caches' DMA buffers need it, and
     // when it ran out the tracker's IMU endpoint silently failed to open.
-    Log().printf("[stack] free loopTask=%u render=%u xmit=%u logdrain=%u internal=%u dma_max=%u\n",
+    // The vendor tasks too: their stacks are sized from these numbers (task_stacks.h).
+    Log().printf("[stack] free loopTask=%u render=%u xmit=%u logdrain=%u esp_timer=%u wifi=%u "
+                 "ble_ll=%u tmrsvc=%u internal=%u dma_max=%u\n",
                  stk_free("loopTask"), stk_free("render"), stk_free("xmit"), stk_free("logdrain"),
-                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                 stk_free("esp_timer"), stk_free("wifi"), stk_free("ble_ll_task"),
+                 stk_free("Tmr Svc"), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
 #if defined(LM_CONSOLE_TX_WATCH)
     // A console TX stall the drain task's watchdog cleared since the last status line

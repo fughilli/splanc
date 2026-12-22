@@ -1002,6 +1002,38 @@ cc_test(
     ],
 )
 
+# Vendor task stacks sized from measurement (docs/design/ram-refactor.md C1): the table
+# (host-tested margin rule) and the xTaskCreatePinnedToCore wrap that applies it. C6 only:
+# the sizes were measured on the C6.
+cc_library(
+    name = "task_stacks_hdr",
+    hdrs = ["task_stacks.h"],
+)
+
+cc_test(
+    name = "task_stacks_test",
+    srcs = ["task_stacks_test.cc"],
+    deps = [
+        ":task_stacks_hdr",
+        "@rules_requirements//cc:case",
+    ],
+)
+
+cc_library(
+    name = "task_stacks",
+    srcs = ["task_stacks.cpp"],
+    linkopts = ["-Wl,--wrap=xTaskCreatePinnedToCore"],
+    target_compatible_with = select({
+        "@embedded//platforms:is_esp32c6": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = [
+        ":task_stacks_hdr",
+        "@embedded//libs/board:arduino_core",
+    ],
+    alwayslink = True,
+)
+
 # Post-boot heap census (log-only freeze trap, docs/design/memory-regions.md): the
 # bookkeeping (host-tested) + the --wrap shims over the IDF heap's entry points.
 cc_library(
@@ -1627,6 +1659,7 @@ cc_library(
             ":flash_suspend",  # the SPI1 lock (flash auto-suspend, D-459)
             ":incident",  # the incident ring (docs/design/device-log.md)
             ":mesh_ffi",
+            ":task_stacks",  # measured vendor task stacks (ram-refactor.md C1)
             "//firmware/mesh/swarm:swarm_crypto",  # SHA-256/HMAC under the envelope's HKDF
         ],
         "//conditions:default": [],

@@ -2506,7 +2506,7 @@
     {
       "type": "timeseries",
       "title": "Task stack headroom (fewest bytes ever free)",
-      "description": "uxTaskGetStackHighWaterMark from the '[stack] free' line, lowest over the run. Static bounds: stack_bound_test.",
+      "description": "uxTaskGetStackHighWaterMark from the '[stack] free' line, lowest over the run. Static bounds: stack_bound_test. The vendor tasks (esp_timer, wifi, ble_ll, Tmr Svc) are sized from these (firmware/player_app/task_stacks.h).",
       "targets": [
         {
           "refId": "A",
@@ -2548,6 +2548,26 @@
             {
               "selector": "stack_logdrain",
               "text": "logdrain",
+              "type": "number"
+            },
+            {
+              "selector": "stack_esp_timer",
+              "text": "esp_timer",
+              "type": "number"
+            },
+            {
+              "selector": "stack_wifi",
+              "text": "wifi",
+              "type": "number"
+            },
+            {
+              "selector": "stack_ble_ll",
+              "text": "ble_ll",
+              "type": "number"
+            },
+            {
+              "selector": "stack_tmrsvc",
+              "text": "Tmr Svc",
               "type": "number"
             },
             {
