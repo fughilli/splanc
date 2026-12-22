@@ -364,6 +364,39 @@ pub const MEMBER_STALE_US: i64 = 30_000_000;
 /// [`MEMBER_STALE_US`] after the forget, the fixture itself silent 3.6 ms after the command.
 pub const GONE_US: i64 = 5_000_000;
 const GONE: usize = 4;
+/// `STATUS` port tag of a member's "leaving" note (ctrldrop C11): it is about to go off the
+/// air (an update hands it to the loader, a planned restart), so the gateway stops waiting
+/// for its answers at once. Body: the tag and an [`Away`] reason byte.
+pub const T_LEAVING: u8 = 0x29;
+pub const LEAVING_LEN: usize = 2;
+/// Awaited operations in a row a member let time out without being heard at all (no
+/// answer, no status, nothing) before the gateway counts it away (unannounced: a power cut,
+/// out of range): from then on it is reported missing at once instead of holding an
+/// operation slot for the whole timeout.
+pub const SILENT_MISSES: u8 = 2;
+/// What a member still had on its way when it said it was leaving (RX ring, relays) does not
+/// count as hearing it back for this long (a reboot takes several seconds).
+pub const LEAVING_GUARD_US: i64 = 2_000_000;
+/// An away member is still an operation's target (reported missing: it missed that command)
+/// for this long after it was last heard, past [`MEMBER_STALE_US`]: an update (the loader,
+/// the new image's first boot) takes a minute or more, and a commit must not read as
+/// complete while a fixture that missed it is just restarting. Later it is no target at all,
+/// as any stale member.
+pub const AWAY_LISTED_US: i64 = 300_000_000;
+
+/// Why the gateway counts a member away (ctrldrop C11). Away members stay listed (the app
+/// sees them) and are still sent everything; operations just do not wait for them, and
+/// report them missing. Hearing from the member again (anything) clears it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Away {
+    #[default]
+    Here = 0,
+    /// It said it was leaving ([`T_LEAVING`]): an update or a planned restart.
+    Leaving = 1,
+    /// It let [`SILENT_MISSES`] awaited operations time out unheard.
+    Silent = 2,
+}
 
 /// A member's status (design §5.4, the compact subset a C6 gateway keeps).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -440,6 +473,17 @@ pub struct Member {
     pub topo: Topo,
     /// Its wall clock's source and error, and when it said so (RTC PR-8).
     pub clock: Option<(ClockStatus, i64)>,
+    /// Away (ctrldrop C11): operations do not wait for it. Since `away_us`.
+    pub away: Away,
+    pub away_us: i64,
+    /// Awaited operations it let time out unheard, in a row.
+    pub misses: u8,
+}
+
+impl Member {
+    fn new(node: NodeId, now_us: i64) -> Member {
+        Member { node, seen_us: now_us, status: None, status_us: 0, topo: Topo::EMPTY, clock: None, away: Away::Here, away_us: 0, misses: 0 }
+    }
 }
 
 /// One relayed control the gateway is collecting answers for (or has finished).
@@ -460,6 +504,9 @@ pub struct OpResult<const N: usize> {
     pub latency_ms: [u16; N],
     /// Every expected member answered (vs. the timeout ran out).
     pub complete: bool,
+    /// Sent to a group: members outside it never answer, so its timeouts say nothing about
+    /// who is away.
+    pub group: bool,
 }
 
 impl<const N: usize> OpResult<N> {
@@ -482,6 +529,11 @@ pub struct FanoutStats {
     pub stray_replies: u32,
     pub statuses: u32,
     pub evicted: u32,
+    /// Members that said they were leaving, members counted away for silence, and operations
+    /// finished early because everyone they still waited for was away (ctrldrop C11).
+    pub leaving: u32,
+    pub silent: u32,
+    pub settled_away: u32,
 }
 
 /// The gateway's member table and pending operations (`N` members).
@@ -509,7 +561,7 @@ impl<const N: usize> Fanout<N> {
             ops: [None; OPS],
             done: [None; DONE],
             last: None,
-            stats: FanoutStats { ops: 0, complete: 0, timed_out: 0, replies: 0, stray_replies: 0, statuses: 0, evicted: 0 },
+            stats: FanoutStats { ops: 0, complete: 0, timed_out: 0, replies: 0, stray_replies: 0, statuses: 0, evicted: 0, leaving: 0, silent: 0, settled_away: 0 },
             gone: [None; GONE],
         }
     }
@@ -526,12 +578,76 @@ impl<const N: usize> Fanout<N> {
             .position(|m| m.is_some_and(|m| m.node == node))
             .or_else(|| self.members.iter().position(|m| m.is_none()))
             .unwrap_or_else(|| (0..N).min_by_key(|&i| self.members[i].map_or(i64::MIN, |m| m.seen_us)).unwrap_or(0));
-        let m = self.members[i].get_or_insert(Member { node, seen_us: now_us, status: None, status_us: 0, topo: Topo::EMPTY, clock: None });
+        let m = self.members[i].get_or_insert(Member::new(node, now_us));
         if m.node != node {
-            *m = Member { node, seen_us: now_us, status: None, status_us: 0, topo: Topo::EMPTY, clock: None };
+            *m = Member::new(node, now_us);
         }
         m.seen_us = now_us;
+        // Heard: it is back (but not on what was still on its way when it said it was leaving).
+        if m.away != Away::Leaving || now_us - m.away_us >= LEAVING_GUARD_US {
+            m.away = Away::Here;
+            m.misses = 0;
+        }
         Some(m)
+    }
+
+    /// Is `node` counted away (ctrldrop C11)?
+    pub fn is_away(&self, node: NodeId) -> bool {
+        self.members.iter().flatten().any(|m| m.node == node && m.away != Away::Here)
+    }
+
+    /// Members counted away, and why.
+    pub fn away(&self) -> impl Iterator<Item = (NodeId, Away)> + '_ {
+        self.members.iter().flatten().filter(|m| m.away != Away::Here).map(|m| (m.node, m.away))
+    }
+
+    /// `node` said it is leaving ([`T_LEAVING`]): nothing waits for it from now on, and the
+    /// operations waiting only for it finish now (reported missing: it did not get them, or
+    /// cannot say it did).
+    pub fn leaving(&mut self, now_us: i64, node: NodeId) {
+        if self.gone.iter().flatten().any(|&(n, until)| n == node && now_us < until) {
+            return;
+        }
+        let i = self
+            .members
+            .iter()
+            .position(|m| m.is_some_and(|m| m.node == node))
+            .or_else(|| self.members.iter().position(|m| m.is_none()))
+            .unwrap_or_else(|| (0..N).min_by_key(|&i| self.members[i].map_or(i64::MIN, |m| m.seen_us)).unwrap_or(0));
+        let m = self.members[i].get_or_insert(Member::new(node, now_us));
+        if m.node != node {
+            *m = Member::new(node, now_us);
+        }
+        m.seen_us = now_us;
+        m.away = Away::Leaving;
+        m.away_us = now_us;
+        self.stats.leaving += 1;
+        self.settle_all();
+    }
+
+    /// Finish the pending operations that now wait only for away members, as many as the
+    /// results queue has room for: one member counted away can settle every pending
+    /// operation at once, more than [`DONE`] holds, and an overflow would lose the oldest
+    /// result (the app's commit never answered). The rest stay pending, waiting for nobody,
+    /// and [`Self::poll`] settles them once the device has taken the earlier results.
+    fn settle_all(&mut self) {
+        for i in 0..OPS {
+            if !self.done.iter().any(|d| d.is_none()) {
+                return;
+            }
+            if let Some(o) = self.ops[i] {
+                if self.waiting(&o) == 0 {
+                    self.ops[i] = None;
+                    self.stats.settled_away += 1;
+                    self.finish(o);
+                }
+            }
+        }
+    }
+
+    /// Members `o` still waits for: unanswered and not away.
+    fn waiting(&self, o: &OpResult<N>) -> usize {
+        (0..o.n).filter(|&k| o.status[k] == Status::Missing && !self.is_away(o.nodes[k])).count()
     }
 
     /// `node` left the mesh (ejected or revoked by the admin): stop listing it now, not
@@ -594,8 +710,8 @@ impl<const N: usize> Fanout<N> {
     /// members for `All` and a group: the gateway does not know their groups; a member outside
     /// the group never answers and is reported missing).
     pub fn begin(&mut self, now_us: i64, conn: usize, op_id: u32, arm: u8, targets: &Targets, timeout_us: i64, me: NodeId) -> usize {
-        let mut r = OpResult { op_id, conn, arm, started_us: now_us, deadline_us: now_us + timeout_us.max(1), n: 0, nodes: [0; N], status: [Status::Missing; N], code: [0; N], latency_ms: [0; N], complete: false };
-        let mut add = |r: &mut OpResult<N>, id: NodeId| {
+        let mut r = OpResult { op_id, conn, arm, started_us: now_us, deadline_us: now_us + timeout_us.max(1), n: 0, nodes: [0; N], status: [Status::Missing; N], code: [0; N], latency_ms: [0; N], complete: false, group: matches!(targets, Targets::Group(_)) };
+        let add = |r: &mut OpResult<N>, id: NodeId| {
             if id != me && r.n < N && !r.nodes[..r.n].contains(&id) {
                 r.nodes[r.n] = id;
                 r.n += 1;
@@ -604,7 +720,14 @@ impl<const N: usize> Fanout<N> {
         match targets {
             Targets::Nodes { ids, n } => ids[..*n as usize].iter().for_each(|&id| add(&mut r, id)),
             _ => {
-                let live: [Option<NodeId>; N] = core::array::from_fn(|i| self.members[i].filter(|m| now_us - m.seen_us < MEMBER_STALE_US).map(|m| m.node));
+                let live: [Option<NodeId>; N] = core::array::from_fn(|i| {
+                    self.members[i]
+                        .filter(|m| {
+                            let quiet = now_us - m.seen_us;
+                            quiet < MEMBER_STALE_US || (m.away != Away::Here && quiet < AWAY_LISTED_US)
+                        })
+                        .map(|m| m.node)
+                });
                 live.iter().flatten().for_each(|&id| add(&mut r, id));
             }
         }
@@ -612,6 +735,15 @@ impl<const N: usize> Fanout<N> {
         let n = r.n;
         if n == 0 {
             r.complete = true;
+            self.finish(r);
+            return 0;
+        }
+        // Away members are listed (reported missing: the truth for a commit) but not waited
+        // for: an operation that waits for nobody finishes now and holds no slot (if the
+        // results queue is full, it takes a slot and the next poll settles it).
+        let n = self.waiting(&r);
+        if n == 0 && self.done.iter().any(|d| d.is_none()) {
+            self.stats.settled_away += 1;
             self.finish(r);
             return 0;
         }
@@ -652,10 +784,16 @@ impl<const N: usize> Fanout<N> {
         o.status[k] = r.status;
         o.code[k] = r.code;
         o.latency_ms[k] = ((now_us - o.started_us).max(0) / 1_000).min(u16::MAX as i64) as u16;
+        let o = *o;
         if o.answered() == o.n {
             let mut o = self.ops[i].take().expect("found");
             o.complete = true;
             self.stats.complete += 1;
+            self.finish(o);
+        } else if self.waiting(&o) == 0 {
+            // Everyone else is away: done, not complete (they are reported missing).
+            self.ops[i] = None;
+            self.stats.settled_away += 1;
             self.finish(o);
         }
     }
@@ -666,9 +804,28 @@ impl<const N: usize> Fanout<N> {
             if self.ops[i].is_some_and(|o| now_us >= o.deadline_us) {
                 let o = self.ops[i].take().expect("due");
                 self.stats.timed_out += 1;
+                // A member that let it time out without being heard at all since it was sent
+                // (bounded: SILENT_MISSES operations in a row) is counted away until heard.
+                for k in 0..o.n {
+                    if o.group || o.status[k] != Status::Missing {
+                        continue;
+                    }
+                    if let Some(m) = self.members.iter_mut().flatten().find(|m| m.node == o.nodes[k]) {
+                        if m.away == Away::Here && m.seen_us < o.started_us {
+                            m.misses = m.misses.saturating_add(1);
+                            if m.misses >= SILENT_MISSES {
+                                m.away = Away::Silent;
+                                m.away_us = now_us;
+                                self.stats.silent += 1;
+                            }
+                        }
+                    }
+                }
                 self.finish(o);
             }
         }
+        // Newly away members, and settlements a full results queue held back.
+        self.settle_all();
     }
 
     fn finish(&mut self, o: OpResult<N>) {
@@ -709,6 +866,26 @@ impl<const N: usize> Fanout<N> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The `STATUS` port's message tags are distinct: a reused tag sends one feature's
+    /// messages to the other's handler (the leaving note shared 0x26 with nearby reports
+    /// once both had landed, and the gateway never heard a member leave).
+    #[test]
+    fn status_port_tags_are_distinct() {
+        let tags = [
+            crate::msg::T_PENDING_JOIN,
+            crate::msg::T_PROBE,
+            T_STATUS,
+            crate::topo::T_TOPO,
+            crate::wallclock::T_CLOCK_STATUS,
+            crate::nearby::T_NEARBY,
+            crate::nearby::T_NEARBY_ASK,
+            T_LEAVING,
+        ];
+        for (i, a) in tags.iter().enumerate() {
+            assert!(!tags[i + 1..].contains(a), "STATUS tag {a:#04x} used twice");
+        }
+    }
 
     /// set_brightness{brightness: 0.5} as the app encodes it (field 31, LEN; float field 1).
     fn brightness() -> Vec<u8> {
@@ -891,5 +1068,165 @@ mod tests {
         }
         assert_eq!((f.stats.evicted, f.pending()), (1, OPS));
         assert_eq!(f.take_done().unwrap().op_id, 0);
+    }
+
+    fn ok(f: &mut Fanout<4>, t: i64, from: NodeId, op: u32) {
+        f.on_reply(t, from, &ReplyMsg { op_id: op, status: Status::Ok, arm: 23, code: 0 });
+    }
+
+    /// ctrldrop C11: a member that said it is leaving (an update) is not waited for from then
+    /// on, but every result still reports it missing (a commit it did not get is not claimed
+    /// as delivered). Heard again (after the guard), it counts again.
+    #[test]
+    fn a_leaving_member_is_reported_missing_and_not_waited_for() {
+        let mut f = Fanout::<4>::new();
+        f.touch(0, 2);
+        f.touch(0, 3);
+        assert_eq!(f.begin(1_000, 0, 1, 23, &Targets::All, 2_000_000, 1), 2);
+        // 3 leaves while op 1 waits for both: op 1 still waits for 2, not for 3.
+        f.leaving(1_500, 3);
+        assert!(f.is_away(3) && f.take_done().is_none());
+        ok(&mut f, 2_000, 2, 1);
+        let r = f.take_done().expect("settled on 2's answer, not after the timeout");
+        assert!(!r.complete);
+        assert_eq!((r.n, &r.status[..2]), (2, &[Status::Ok, Status::Missing][..]));
+        // A new operation lists it (missing) but waits only for 2.
+        assert_eq!(f.begin(3_000, 0, 2, 23, &Targets::All, 2_000_000, 1), 1);
+        // A pending operation whose only unanswered member leaves finishes at once.
+        f.touch(3_100, 4);
+        assert_eq!(f.begin(3_200, 0, 3, 23, &Targets::nodes(&[2, 4]).unwrap(), 2_000_000, 1), 2);
+        ok(&mut f, 3_300, 2, 2);
+        ok(&mut f, 3_300, 2, 3);
+        f.leaving(3_400, 4);
+        let done: Vec<_> = core::iter::from_fn(|| f.take_done()).map(|r| (r.op_id, r.complete)).collect();
+        assert_eq!(done, vec![(2, false), (3, false)]);
+        assert_eq!(f.pending(), 0, "no slot held for an away member");
+        // Only away targets: finished at once, holds no slot.
+        assert_eq!(f.begin(3_500, 0, 4, 23, &Targets::nodes(&[3, 4]).unwrap(), 2_000_000, 1), 0);
+        let r = f.take_done().unwrap();
+        assert_eq!((r.op_id, r.complete, &r.status[..2]), (4, false, &[Status::Missing, Status::Missing][..]));
+        // What was still on its way from 3 (its last status) does not bring it back...
+        f.on_status(1_500 + LEADING, 3, StatusMsg::default());
+        assert!(f.is_away(3));
+        // ...its first status after the restart does.
+        f.on_status(1_500 + LEAVING_GUARD_US, 3, StatusMsg::default());
+        assert!(!f.is_away(3));
+        assert_eq!(f.begin(1_600 + LEAVING_GUARD_US, 0, 5, 23, &Targets::nodes(&[2, 3]).unwrap(), 2_000_000, 1), 2);
+        ok(&mut f, 1_700 + LEAVING_GUARD_US, 2, 5);
+        ok(&mut f, 1_700 + LEAVING_GUARD_US, 3, 5);
+        assert!(f.take_done().unwrap().complete);
+        assert_eq!((f.stats.leaving, f.away().count()), (2, 1));
+    }
+
+    /// ctrldrop C11 on hardware: an update keeps a member off the air for a minute, past
+    /// MEMBER_STALE_US. A commit sent then must still say it missed it (main dropped it from
+    /// the targets after 30 s and reported such commits complete); a member that was not
+    /// away just goes stale as before, and an away one after AWAY_LISTED_US.
+    #[test]
+    fn an_away_member_stays_a_missing_target_past_the_stale_window() {
+        let mut f = Fanout::<4>::new();
+        f.touch(0, 2);
+        f.touch(0, 3);
+        f.touch(0, 4);
+        f.leaving(100, 3);
+        let t = MEMBER_STALE_US + 1_000;
+        f.touch(t - 1, 2);
+        assert_eq!(f.begin(t, 0, 1, 23, &Targets::All, 2_000_000, 1), 1, "waits for 2 only");
+        ok(&mut f, t + 10, 2, 1);
+        let r = f.take_done().unwrap();
+        assert_eq!((r.complete, r.n, &r.nodes[..2], &r.status[..2]), (false, 2, &[2, 3][..], &[Status::Ok, Status::Missing][..]));
+        // Long gone: no target any more (the app no longer lists it either).
+        let t = AWAY_LISTED_US + 1_000;
+        f.touch(t - 1, 2);
+        assert_eq!(f.begin(t, 0, 2, 23, &Targets::All, 2_000_000, 1), 1);
+        ok(&mut f, t + 10, 2, 2);
+        let r = f.take_done().unwrap();
+        assert_eq!((r.complete, r.n), (true, 1));
+    }
+
+    /// ctrldrop C11 on hardware: the timeout that counts a member silent settled the two
+    /// commits behind it in the same poll, three results for a queue of DONE (2): the oldest
+    /// was lost and the app never heard back about it. Settling waits for room instead.
+    #[test]
+    fn settling_never_loses_a_result_to_a_full_results_queue() {
+        let mut f = Fanout::<4>::new();
+        f.touch(0, 2);
+        f.touch(0, 3);
+        let mut got = Vec::new();
+        let drain = |f: &mut Fanout<4>| core::iter::from_fn(|| f.take_done()).map(|r| r.op_id).collect::<Vec<_>>();
+        // 3 loses power. One commit a second, each waits 3 s: three pending when the second
+        // miss counts it away.
+        for op in 0..6u32 {
+            let t = i64::from(op) * 1_000_000;
+            f.poll(t);
+            got.extend(drain(&mut f));
+            f.begin(t, 0, op, 23, &Targets::All, 3_000_000, 1);
+            ok(&mut f, t + 50_000, 2, op);
+            if f.is_away(3) {
+                break;
+            }
+        }
+        // The device takes one result per poll here (the worst case), never all at once.
+        for k in 0..10 {
+            f.poll(6_000_000 + k);
+            got.extend(f.take_done().map(|r| r.op_id));
+        }
+        got.extend(drain(&mut f));
+        got.sort_unstable();
+        let sent: Vec<u32> = (0..f.stats.ops).map(|o| o as u32).collect();
+        assert!(f.is_away(3));
+        assert_eq!(got, sent, "every commit answered once");
+        assert_eq!(f.pending(), 0);
+    }
+
+    const LEADING: i64 = 500_000;
+
+    /// ctrldrop C11: a member that goes silent without a word (a power cut) is counted away
+    /// after SILENT_MISSES awaited operations it let time out unheard; then operations stop
+    /// waiting for it. A group's timeouts count for nothing (members outside it never answer).
+    #[test]
+    fn a_silent_member_is_counted_away_after_bounded_misses() {
+        let mut f = Fanout::<4>::new();
+        f.touch(0, 2);
+        f.touch(0, 3);
+        let mut t = 10;
+        for op in 0..u32::from(SILENT_MISSES) {
+            assert!(!f.is_away(3), "op {op}");
+            assert_eq!(f.begin(t, 0, op, 23, &Targets::All, 1_000, 1), 2);
+            ok(&mut f, t + 100, 2, op);
+            f.poll(t + 1_000);
+            let r = f.take_done().unwrap();
+            assert_eq!((r.complete, &r.status[..2]), (false, &[Status::Ok, Status::Missing][..]));
+            t += 2_000;
+        }
+        assert!(f.is_away(3));
+        assert_eq!(f.stats.silent, 1);
+        assert_eq!(f.begin(t, 0, 9, 23, &Targets::All, 1_000, 1), 1);
+        ok(&mut f, t + 100, 2, 9);
+        assert!(!f.take_done().unwrap().complete, "settled at 2's answer, 3 reported missing");
+        // Heard again (any message): waited for again.
+        f.on_status(t + 200, 3, StatusMsg::default());
+        assert!(!f.is_away(3));
+        assert_eq!(f.begin(t + 300, 0, 10, 23, &Targets::All, 1_000, 1), 2);
+        f.poll(t + 1_300);
+        f.take_done();
+        // A member that was heard during the operation (it is there, its answer was lost) is
+        // not counted silent; nor is anyone missing a group's operation.
+        let mut f = Fanout::<4>::new();
+        f.touch(0, 2);
+        f.touch(0, 3);
+        for op in 0..10u32 {
+            let t = 10 + i64::from(op) * 2_000;
+            f.begin(t, 0, op, 23, &Targets::Group(5), 1_000, 1);
+            if op % 2 == 0 {
+                f.begin(t, 0, 100 + op, 23, &Targets::All, 1_000, 1);
+                f.touch(t + 500, 3);
+            }
+            f.touch(t + 500, 2);
+            f.poll(t + 1_000);
+            while f.take_done().is_some() {}
+        }
+        assert!(!f.is_away(2) && !f.is_away(3));
+        assert_eq!(f.stats.silent, 0);
     }
 }

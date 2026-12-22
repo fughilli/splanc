@@ -2817,6 +2817,63 @@ py_test(
     ],
 )
 
+# ctrldrop C11: the app's 60 Hz drag (and a committed value every second) through the
+# gateway while member b updates over the air and member c loses power (ROM download mode,
+# a DUT-side action). No BUSY, no socket close, the commits tell the truth about the away
+# member and stop waiting for it. The OTA-layout meshdev image (test-key loader).
+py_test(
+    name = "mesh_gateway_absent",
+    timeout = "eternal",
+    srcs = [
+        "hitl_led_capture.py",
+        "hitl_led_timing.py",
+        "hitl_mesh_apply_at_skew.py",
+        "hitl_mesh_gateway.py",
+        "hitl_mesh_join_admin.py",
+        "hitl_mesh_smoke.py",
+        "hitl_mesh_spike.py",
+        "hitl_ota.py",
+    ],
+    args = [
+        "--absent-member",
+        "--duts=3",
+    ],
+    data = [
+        "ble_lock_core.py",
+        "hitl_ble_player.py",
+        "hitl_improv.py",
+        "improv.py",
+        "mesh_ble_gateway.py",
+        "mesh_ble_hold.py",
+        "mesh_serial_bridge.py",
+        ":mesh_gateway_fxbs",
+        "//firmware/mesh:mesh_admin_tool",
+        "//firmware/player_app:esp32c6_netstack_meshdev_testsigned",
+        "//firmware/player_app:esp32c6_ota_testkey_meshdev_flashbundle",
+    ],
+    env = {
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_SKU": "esp32c6",
+        "MESH_ADMIN_TOOL_RUNFILE": "_main/firmware/mesh/mesh_admin_tool",
+        "MESH_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_ota_testkey_meshdev_flashbundle.tar",
+        "MESH_OTA_PKG_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_meshdev_testsigned.ota",
+        "MESH_FXB_B_RUNFILE": "_main/pi/hitl/harness/meshHue.fxb",
+        "MESH_FXB_RUNFILE": "_main/pi/hitl/harness/meshTint.fxb",
+    },
+    imports = ["."],
+    main = "hitl_mesh_gateway.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
 # Mesh M7 (docs/design/mesh.md §7, §15 M7): real membership and signed admin sessions on
 # hitl-rig-1: a closed mesh from the site secret, an approval join, the admin's grant,
 # insider refusals (envelope control, beacon epochs), a revocation that survives a reboot.

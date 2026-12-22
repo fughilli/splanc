@@ -262,6 +262,96 @@ def devlog_verdict(name: str, dl: dict) -> list[str]:
     return why
 
 
+# ctrldrop C11 (the absent-member phase): one member updates over the air, another loses
+# power, while the app drags at 60 Hz through the gateway and commits every second. A commit
+# (awaited, `ABSENT_TIMEOUT_MS`) that has an away member finishes on the others' answers.
+ABSENT_TIMEOUT_MS = 3000
+ABSENT_SETTLE_MS = 1500.0
+# Commits per window that may wait out their timeout: an update says it is leaving (the one
+# in flight at the handoff); a power cut is detected after SILENT_MISSES (2) timeouts, plus
+# the one in flight when it is.
+ABSENT_SLOW_MAX = {"ota": 1, "cut": 3}
+
+
+# The effect change's own direct replies: the gateway applies the share itself
+# (result_ready) and the crossfade (welcome), besides the drag's acks and refusals.
+ABSENT_REPLY_OK = DRAG_REPLY_OK + ("result_ready", "welcome")
+
+
+def absent_windows(commits: list[dict], windows: list[dict]) -> list[dict]:
+    """Per away window: the commits sent while the member could not have applied them.
+
+    `commits`: {"op", "t" (sent, s), "ms" (result after, ms; None: no result), "complete",
+    "members": {node hex: status}}. `windows`: {"kind": "ota"|"cut", "node", "from", "to"}
+    (s, the same clock: from the moment it left to the moment it could answer again).
+    -> per window: n, lied (ops that claim the member OK or complete), slow (ops that waited
+    their timeout), unanswered (no result), back (ops after `to` complete with it OK)."""
+    out = []
+    for w in windows:
+        node = w["node"]
+        inside = [c for c in commits if w["from"] <= c["t"] <= w["to"]]
+        after = [c for c in commits if c["t"] > w["to"]]
+        out.append(
+            {
+                "kind": w["kind"],
+                "node": node,
+                "n": len(inside),
+                "lied": [
+                    c["op"]
+                    for c in inside
+                    if c.get("ms") is not None
+                    and (c.get("complete") or c["members"].get(node) == "MESH_MEMBER_OK")
+                ],
+                "slow": sum(
+                    1 for c in inside if c.get("ms") is not None and c["ms"] >= ABSENT_SETTLE_MS
+                ),
+                "unanswered": [c["op"] for c in inside if c.get("ms") is None],
+                "back": sum(
+                    1
+                    for c in after
+                    if c.get("complete") and c["members"].get(node) == "MESH_MEMBER_OK"
+                ),
+            }
+        )
+    return out
+
+
+def absent_reasons(name: str, ab: dict) -> list[str]:
+    """The absent-member gate: the control socket never closes, no batch or commit is refused
+    BUSY, every commit gets a result that tells the truth about the away member, commits stop
+    waiting for it (at most ABSENT_SLOW_MAX per window waited out the timeout), and once it is
+    back it is waited for again (a later commit complete with it OK)."""
+    why: list[str] = []
+    if ab.get("closed_at_s") is not None:
+        why.append(f"{name}: the control socket to the gateway closed ({ab['closed_at_s']} s)")
+    busy = ab.get("refusals", {}).get("MESH_SEND_BUSY", 0)
+    if busy:
+        why.append(f"{name}: {busy}/{ab.get('sent', 0)} batches or commits refused busy")
+    other = {k: n for k, n in ab.get("replies", {}).items() if k not in ABSENT_REPLY_OK}
+    if other:
+        why.append(f"{name}: unexpected replies: {other}")
+    if ab.get("gw_resets"):
+        why.append(f"{name}: the gateway reset {ab['gw_resets']} time(s)")
+    for step, err in (ab.get("step_errors") or {}).items():
+        why.append(f"{name}: {step} did not happen: {err}")
+    wins = ab.get("windows_judged") or []
+    if not wins:
+        why.append(f"{name}: no member was away")
+    for w in wins:
+        tag = f"{name}: {w['kind']} of {w['node']}"
+        if w["n"] == 0:
+            why.append(f"{tag}: no commit sent while it was away")
+        if w["lied"]:
+            why.append(f"{tag}: commits {w['lied'][:5]} claimed it applied them")
+        if w["unanswered"]:
+            why.append(f"{tag}: commits {w['unanswered'][:5]} got no result")
+        if w["slow"] > ABSENT_SLOW_MAX.get(w["kind"], 1):
+            why.append(f"{tag}: {w['slow']}/{w['n']} commits waited their full timeout")
+        if not w["back"]:
+            why.append(f"{tag}: never waited for again after it came back")
+    return why
+
+
 def verdict(phases: dict[str, dict], members: int) -> tuple[bool, list[str]]:
     """The gate:
     - every phase with scheduled rounds: >= 90 % of rounds applied on every DUT, worst skew
@@ -274,6 +364,7 @@ def verdict(phases: dict[str, dict], members: int) -> tuple[bool, list[str]]:
       mesh refusal, <= 2 % of the batches refused busy;
     - device log (when run, `devlog_verdict`): a member's log arrives through the gateway, and
       no read goes out while a drag's controls flow;
+    - absent member (when run, ctrldrop C11): see `absent_reasons`;
     - the show clock: a member's own set_time_base was refused (desk #79);
     - render fps with the mesh on not below the baseline - 2 (except a phase that loads an
       effect: the autoscaler restarts its search, `fps_exempt`), no resets.
@@ -319,6 +410,9 @@ def verdict(phases: dict[str, dict], members: int) -> tuple[bool, list[str]]:
         dl = p.get("devlog")
         if dl is not None:
             why.extend(devlog_verdict(name, dl))
+        ab = p.get("absent")
+        if ab is not None:
+            why.extend(absent_reasons(name, ab))
         live = p.get("live")
         if live is not None:
             for k, d in live.get("dispatched", {}).items():
@@ -334,6 +428,6 @@ def verdict(phases: dict[str, dict], members: int) -> tuple[bool, list[str]]:
         ):
             if p["fps_min"] < base_fps - 2:
                 why.append(f"{name}: render {p['fps_min']} fps < baseline {base_fps} - 2")
-        if p.get("resets"):
+        if p.get("resets") and not p.get("resets_exempt"):
             why.append(f"{name}: {p['resets']} reset(s)")
     return (not why, why)

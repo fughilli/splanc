@@ -105,6 +105,12 @@ pub trait Backhaul {
         let _ = (now_us, node);
         None
     }
+    /// Neighbour `node` said it is leaving (ctrldrop C11): stop spending airtime on it (no
+    /// more unicasts to it) until it is heard again. Backhauls with no per-peer sends keep
+    /// the default.
+    fn peer_away(&mut self, now_us: i64, node: NodeId) {
+        let _ = (now_us, node);
+    }
     /// Next received frame, copied into `buf` (at least `mtu()` bytes), with its metadata.
     fn recv(&mut self, buf: &mut [u8]) -> Option<RxMeta>;
     /// Whether this node may transmit now (its TDMA slot on UWB; on 802.11 whenever the TX
