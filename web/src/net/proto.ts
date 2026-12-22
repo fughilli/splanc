@@ -1552,8 +1552,14 @@ export type FxLinkState =
   | "FX_LINK_PARTIAL"
   | "FX_LINK_STALE";
 
+/** Encode a bundle's proto fields (map, topology, groups) and nothing else: a
+ * bundle read back with `LedMapperClient.pullStoredMap` carries the
+ * device's `groupsHash` beside them, and a pulled, edited bundle must encode
+ * without the caller stripping it first. */
 export function encodeMappingBundle(bundle: MappingBundle): Uint8Array {
-  const inner = trajectoryToProto(stripNulls(bundle)) as Json;
+  const { map, topology, groups } = bundle;
+  const fields: MappingBundle = groups === undefined ? { map, topology } : { map, topology, groups };
+  const inner = trajectoryToProto(stripNulls(fields)) as Json;
   return toBinary(MappingBundleSchema, fromJson(MappingBundleSchema, inner as JsonValue));
 }
 
