@@ -228,8 +228,10 @@ impl<const S: usize> Node<S> {
     pub fn clock_step(&mut self, delta_us: i64) {
         self.osc.clock_step(delta_us);
         self.render.clock_step(delta_us);
-        self.pool.clock_step(delta_us);
-        self.own.clock_step(delta_us);
+        if S > 0 {
+            self.pool.clock_step(delta_us);
+            self.own.clock_step(delta_us);
+        }
         self.last_feed += delta_us;
         for p in self.peers.iter_mut() {
             p.last += delta_us;
@@ -295,6 +297,10 @@ impl<const S: usize> Node<S> {
 
     /// One 10 ms hop from this node's microphone (the audio contract's `feed_onset`).
     pub fn feed(&mut self, t: i64, onset: f32, low_flux: f32, level: f32) {
+        if S == 0 {
+            // A follower (no microphone, no pool): nothing to hear.
+            return;
+        }
         self.fed = true;
         self.last_feed = t;
         let v = self.oss.push(onset, low_flux);
@@ -319,6 +325,9 @@ impl<const S: usize> Node<S> {
     }
 
     fn flush(&mut self, now: i64) {
+        if S == 0 {
+            return;
+        }
         let n = self.batch_n as usize;
         self.batch_n = 0;
         if n == 0 {
@@ -345,7 +354,8 @@ impl<const S: usize> Node<S> {
         }
         for msg in records(body) {
             match msg.first() {
-                Some(&T_ONSETS) => {
+                // A follower (S = 0) pools nothing: it follows the neighbours' models.
+                Some(&T_ONSETS) if S > 0 => {
                     if let Some(o) = Onsets::decode(msg) {
                         self.stats.rx_onsets += 1;
                         self.pool.on_onsets(now, origin, false, &o);
@@ -399,7 +409,9 @@ impl<const S: usize> Node<S> {
 
     /// Timers: the pool, and (every 250 ms) the coupled oscillator and its gossip.
     pub fn tick(&mut self, now: i64) {
-        self.pool.tick(now, &mut self.scratch);
+        if S > 0 {
+            self.pool.tick(now, &mut self.scratch);
+        }
         for p in self.peers.iter_mut() {
             if p.live && now - p.last > PEER_FRESH_US {
                 p.live = false;
@@ -440,7 +452,7 @@ impl<const S: usize> Node<S> {
                 ev_beat_us: ev.map_or(0, |e| e.beat_us),
                 ev_period_us: ev.map_or(0, |e| e.period_us as u32),
                 ev_conf: ev.map_or(0, |e| (e.conf * 255.0) as u8),
-                streams: self.pool.n_active() as u8,
+                streams: if S > 0 { self.pool.n_active() as u8 } else { 0 },
             };
             let mut b = [0u8; MAX_MSG];
             if let Some(len) = m.encode(&mut b) {
@@ -453,6 +465,9 @@ impl<const S: usize> Node<S> {
 
     /// This node's evidence: its pool's, or its own microphone's alone while `solo`.
     fn evidence(&self) -> Option<Estimate> {
+        if S == 0 {
+            return None;
+        }
         let e = if self.solo { self.own.estimate() } else { self.pool.estimate() };
         e.filter(|e| e.conf >= STEER_CONF)
     }
@@ -460,7 +475,7 @@ impl<const S: usize> Node<S> {
     /// Solo when this microphone confidently hears a tempo incompatible with the pool's
     /// for 5 s; back when it hears the pool's tempo again for 5 s.
     fn check_solo(&mut self) {
-        if S == 1 {
+        if S <= 1 {
             return;
         }
         let (Some(o), Some(p)) = (self.own.estimate(), self.pool.estimate()) else {
@@ -756,6 +771,50 @@ mod tests {
             assert!((r - raws[0]).abs() < FRAC / 500, "{raws:?}");
         }
         assert!(v.iter().all(|n| n.pool.n_active() == 3 && n.peers(t) == 2));
+    }
+
+    #[test]
+    fn a_follower_without_a_microphone_renders_the_rooms_beat() {
+        // Two listening nodes hear the kicks; a follower (Node<0>: no pool, no tracker)
+        // only receives their packets, and must render the same beat.
+        let mut ears: Vec<Box<Node<4>>> = (1..=2).map(|i| Box::new(Node::<4>::new(i))).collect();
+        let mut f = Box::new(Node::<0>::new(9));
+        let mut buf = [0u8; MAX_BODY];
+        for n in ears.iter_mut() {
+            n.set_mesh(true);
+        }
+        f.set_mesh(true);
+        for h in 0..2000i64 {
+            let t = h * HOP_US;
+            for n in ears.iter_mut() {
+                n.feed(t, kick(h, 0), 0.0, 0.5);
+                n.tick(t);
+            }
+            f.tick(t);
+            let mut out: Vec<(u16, Vec<u8>)> = vec![];
+            for n in ears.iter_mut() {
+                while let Some(len) = n.pop_tx(&mut buf) {
+                    out.push((n.me(), buf[..len].to_vec()));
+                }
+            }
+            // The follower sends models (so a mesh of followers still agrees), never onsets.
+            while f.pop_tx(&mut buf).is_some() {}
+            for (from, m) in out {
+                for n in ears.iter_mut() {
+                    n.rx(t, from, &m);
+                }
+                f.rx(t, from, &m);
+            }
+        }
+        let t = 20_000_000;
+        let o = f.out(t).expect("the follower renders a beat");
+        assert!((o.bpm - 120.0).abs() < 1.0, "{o:?}");
+        let r0 = ears[0].out(t).unwrap().raw;
+        assert!((o.raw - r0).abs() < FRAC / 100, "within 5 ms of the listeners: {} vs {r0}", o.raw);
+        assert_eq!(f.stats.tx_onsets, 0);
+        assert!(f.stats.rx_models > 0);
+        // Listeners don't count the follower as a stream.
+        assert!(ears.iter().all(|n| n.pool.n_active() == 2));
     }
 
     #[test]

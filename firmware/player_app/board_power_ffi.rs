@@ -163,7 +163,18 @@ fn write_state(w: &mut PbOut, p: &LmBoardPower, refused: &str) {
     }
 }
 
+/// Whether this image is for a board with switched power (splanc.mini, the one board with a
+/// microphone too: BUILD.bazel player_ffi_listen). The others answer "unsupported".
+const BOARD_POWER: bool = super::audio_ffi::MIC;
+
 unsafe fn reply(out: *mut u8, out_cap: usize, refused: &str) -> i32 {
+    if !BOARD_POWER {
+        return write_arm(out, out_cap, ARM_BOARD_POWER_STATE, |w| {
+            if !refused.is_empty() {
+                w.bytes(20, refused.as_bytes());
+            }
+        });
+    }
     let mut p = LmBoardPower::default();
     lm_board_power_get(&mut p);
     write_arm(out, out_cap, ARM_BOARD_POWER_STATE, |w| write_state(w, &p, refused))
@@ -174,6 +185,9 @@ pub(crate) unsafe fn handle_get_board_power(out: *mut u8, out_cap: usize) -> i32
 }
 
 pub(crate) unsafe fn handle_set_board_power(frame: &[u8], out: *mut u8, out_cap: usize) -> i32 {
+    if !BOARD_POWER {
+        return reply(out, out_cap, refusal_name(-1));
+    }
     let mut refused = "bad_value";
     if let Some(CArm::SetBoardPower(m)) = client_arm(frame) {
         let opt = |v: Option<u32>| v.map(|x| x.min(i32::MAX as u32) as i32).unwrap_or(-1);

@@ -124,7 +124,15 @@ static mut MESH_OFF_US: i64 = 0;
 static mut MESH_STATE: u32 = 0;
 static mut MESH_AT_US: i64 = i64::MIN;
 
+/// Whether this image is for a board with a microphone (BUILD.bazel player_ffi_listen): the
+/// others leave the microphone's replies out.
+pub(crate) const MIC: bool = cfg!(any(lm_beat_listen, test, feature = "host_store"));
+
+#[inline(always)]
 fn block() -> Option<&'static mut Block> {
+    if !MIC {
+        return None;
+    }
     let p = BLOCK.load(Ordering::Acquire);
     // SAFETY: set once by lm_audio_begin to a block that lives forever; each field
     // has one writer context (see the module doc).
