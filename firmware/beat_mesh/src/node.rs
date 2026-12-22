@@ -38,11 +38,12 @@ use crate::oss::OssNorm;
 use crate::pool::Pool;
 use crate::render::{BeatOut, Renderer};
 use crate::tracker::{Estimate, Scratch, Tracker};
-use crate::wire::{Model, Onsets, MAX_MSG, T_MODEL, T_ONSETS};
+use crate::wire::{put_record, records, Model, Onsets, MAX_BODY, MAX_HOPS, MAX_MSG, T_MODEL, T_ONSETS};
 use crate::HOP_US;
 
-/// Hops per `Onsets` batch (250 ms).
-pub const BATCH: usize = 25;
+/// Hops one `Onsets` holds at most; normally a batch is the ~25 hops between two segments
+/// (250 ms), sent with the model in one body.
+pub const BATCH: usize = MAX_HOPS;
 /// Neighbours whose `Model` this node keeps.
 pub const PEERS: usize = 8;
 /// A neighbour's `Model` counts for this long, linearly less as it ages.
@@ -144,7 +145,10 @@ pub struct Node<const S: usize> {
     batch_t0: i64,
     batch_last: i64,
     mseq: u16,
-    out: [[u8; MAX_MSG]; OUTBOX],
+    /// The body being built (sent at the next segment), and the queue of finished ones.
+    pend: [u8; MAX_BODY],
+    pend_len: u8,
+    out: [[u8; MAX_BODY]; OUTBOX],
     out_len: [u8; OUTBOX],
     out_head: u8,
     out_n: u8,
@@ -229,6 +233,28 @@ impl<const S: usize> Node<S> {
         self.stats.clock_steps += 1;
     }
 
+    /// Add a message to the body being built; a full body is queued first.
+    fn add(&mut self, msg: &[u8]) {
+        let mut len = self.pend_len as usize;
+        if !put_record(&mut self.pend, &mut len, msg) {
+            self.send_pending();
+            len = 0;
+            if !put_record(&mut self.pend, &mut len, msg) {
+                return;
+            }
+        }
+        self.pend_len = len as u8;
+    }
+
+    fn send_pending(&mut self) {
+        let n = self.pend_len as usize;
+        if n > 0 {
+            let b = self.pend;
+            self.queue(&b[..n]);
+            self.pend_len = 0;
+        }
+    }
+
     fn queue(&mut self, msg: &[u8]) {
         if self.out_n as usize == OUTBOX {
             self.out_head = ((self.out_head as usize + 1) % OUTBOX) as u8;
@@ -241,7 +267,7 @@ impl<const S: usize> Node<S> {
         self.out_n += 1;
     }
 
-    /// The next message to broadcast on the `BEAT` port.
+    /// The next body to broadcast one hop on the `BEAT` port.
     pub fn pop_tx(&mut self, out: &mut [u8]) -> Option<usize> {
         if self.out_n == 0 {
             return None;
@@ -300,7 +326,7 @@ impl<const S: usize> Node<S> {
         let me = self.me;
         self.pool.on_onsets(now, me, true, &o);
         if self.mesh && self.level >= LEVEL_GATE {
-            self.queue(&b[..len]);
+            self.add(&b[..len]);
             self.stats.tx_onsets += 1;
         }
     }
@@ -310,20 +336,22 @@ impl<const S: usize> Node<S> {
         if origin == self.me || !self.mesh {
             return;
         }
-        match body.first() {
-            Some(&T_ONSETS) => {
-                if let Some(o) = Onsets::decode(body) {
-                    self.stats.rx_onsets += 1;
-                    self.pool.on_onsets(now, origin, false, &o);
+        for msg in records(body) {
+            match msg.first() {
+                Some(&T_ONSETS) => {
+                    if let Some(o) = Onsets::decode(msg) {
+                        self.stats.rx_onsets += 1;
+                        self.pool.on_onsets(now, origin, false, &o);
+                    }
                 }
-            }
-            Some(&T_MODEL) => {
-                if let Some(m) = Model::decode(body) {
-                    self.stats.rx_models += 1;
-                    self.on_model(now, origin, &m);
+                Some(&T_MODEL) => {
+                    if let Some(m) = Model::decode(msg) {
+                        self.stats.rx_models += 1;
+                        self.on_model(now, origin, &m);
+                    }
                 }
+                _ => {}
             }
-            _ => {}
         }
     }
 
@@ -373,6 +401,8 @@ impl<const S: usize> Node<S> {
         if !self.osc.due(now) {
             return;
         }
+        // The onsets since the last segment go out with this segment's model, one body.
+        self.flush(now);
         self.check_solo();
         let tg = self.consensus(now, now + LEAD_US);
         if self.osc.last().is_none() {
@@ -384,7 +414,10 @@ impl<const S: usize> Node<S> {
             self.osc.advance_beats(tg.jump);
             self.stats.counter_jumps += 1;
         }
-        let Some(seg) = self.osc.step(now, tg.est) else { return };
+        let Some(seg) = self.osc.step(now, tg.est) else {
+            self.send_pending();
+            return;
+        };
         self.mseq = self.mseq.wrapping_add(1);
         self.render.push(now, seg, SRC, self.mseq);
         if self.mesh {
@@ -404,10 +437,11 @@ impl<const S: usize> Node<S> {
             };
             let mut b = [0u8; MAX_MSG];
             if let Some(len) = m.encode(&mut b) {
-                self.queue(&b[..len]);
+                self.add(&b[..len]);
                 self.stats.tx_models += 1;
             }
         }
+        self.send_pending();
     }
 
     /// This node's evidence: its pool's, or its own microphone's alone while `solo`.
@@ -654,7 +688,7 @@ fn circ_dist(a: f32, b: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::wire::MAX_MSG;
+    use crate::wire::MAX_BODY;
 
     /// A clean 120 BPM kick, hop `h`.
     fn kick(h: i64, offset_hops: i64) -> f32 {
@@ -666,7 +700,7 @@ mod tests {
     }
 
     fn run(nodes: &mut [Box<Node<4>>], secs: i64, mesh: bool) {
-        let mut buf = [0u8; MAX_MSG];
+        let mut buf = [0u8; MAX_BODY];
         for n in nodes.iter_mut() {
             n.set_mesh(mesh);
         }
@@ -740,7 +774,7 @@ mod tests {
 #[cfg(test)]
 mod bench {
     use super::*;
-    use crate::wire::MAX_MSG;
+    use crate::wire::MAX_BODY;
 
     /// Host cost per node-hop with 7 meshed nodes (each pooling 7 streams). Run with
     /// `--ignored --nocapture`; the C6 figure in beat-mesh.md is estimated from op counts.
@@ -751,7 +785,7 @@ mod bench {
         for n in v.iter_mut() {
             n.set_mesh(true);
         }
-        let mut buf = [0u8; MAX_MSG];
+        let mut buf = [0u8; MAX_BODY];
         let hops = 6000i64;
         let t0 = std::time::Instant::now();
         for h in 0..hops {
