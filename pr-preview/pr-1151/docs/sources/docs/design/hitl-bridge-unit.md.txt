@@ -78,8 +78,14 @@ peak memory in the tests and comparing it with 512 MB, not by running out.
   failed: splanc-hitl-reach.service not up"). The failed trial's own journal is lost, because
   the bridge keeps its journal in RAM to spare the card. A boot that fails before Linux leaves
   no trace at all.
-- **No OLED HAT**, as before. The display's confirm flow goes through
-  `/run/splanc-update-request/<action>` files, which the tests write directly.
+- **A Waveshare 1.3" OLED HAT** (fitted 2026-12-21: SH1106 on SPI0 CE0, DC=24, RST=25, keys
+  21/20/16 + joystick 6/19/5/26/13), so `splanc-display` drives a real panel. Nobody presses its
+  keys during a test: the display's confirm flow goes through
+  `/run/splanc-update-request/<action>` files, which the tests write directly. Each key press
+  is logged (`key <name> pressed`), so a person at the rack can check the keys with
+  `splanc-bridge logs`. The panel is write-only over SPI, so nothing can read back what it
+  shows. A HAT fitted while the bridge runs stays dark until `splanc-display` restarts, because
+  the panel is only initialised when the service opens it.
 
 ### 2.3 Where it sits on the radio
 
@@ -106,8 +112,14 @@ every 3B+ ships, so no OTP change is needed. rig-1 serves a recovery boot to rig
   sha256 and reboots. It never mounts a root. The card then boots by itself, as `pi-bridge-1`.
 - **Known-good image:** the `image-pi3-hitl` CI artifact, served by a small HTTP server on rig-1's
   `end0`. Both are seeded as data, not baked into rig-1's system
-  (`pi/hitl/scripts/seed-bridge-recovery.sh`), so moving to a newer golden image needs no rig
-  redeploy.
+  (`pi/hitl/scripts/seed-bridge-recovery.sh`, `SSH_KEY` = the rig's deploy key), so moving to
+  a newer golden image needs no rig redeploy. The seed records the image's commit in
+  `golden.meta.json`.
+- **Kept current:** nothing moves the golden image by itself, while the bridge moves with
+  every OTA. `//pi/hitl/harness:bridge_recovery_freshness` flags recovery that is unseeded, down,
+  unrecorded, or more than 7 days older (by commit date) than what the bridge runs. The desk
+  watchdog runs it, so a stale recovery shows up as a `RECOVERY-*` line. Re-seed from main when
+  it fires.
 - **Limit:** the ROM only falls back when it can't read `bootcode.bin`. If `bootcode.bin` is
   readable but corrupt, or a later file is bad (`start.elf`, `config.txt`, the kernel, the
   initrd), the Pi hangs. A PoE cycle (§2.5) gives it another boot, which helps a transient hang
@@ -492,7 +504,7 @@ what this DUT is for.
 
 On rig-1 the changes are the seeded-unit entry, the catalog's new resource type and caps, and
 the recovery netboot module. The owner approved the netboot as a host change. It goes in through
-`pi/hitl` and the idle-gated deploy, never by hand. It's inert on every other rig
+`pi/hitl` and the normal deploy (no idle gate needed since hitl-reserve #31), never by hand. It's inert on every other rig
 (`hostName == "hitl-rig-1"`) and until it's seeded. It touches neither `hitl-reserved` nor the
 provisioning AP. No hitl-reserve change is needed: seeded units, default domains, shapes and the
 planner all exist.
@@ -510,7 +522,7 @@ planner all exist.
 | SD card wear | Generations instead of image writes; the journal in RAM (already); the netboot rewrites a dead card |
 | The HITL image differs from the field image | The delta is one module (§4.1); T2 at release runs from the **stock** 1.3.2 system against the release-signed OTA |
 | 1 GB hides the field's 512 MB limits | The tests record peak memory and compare it with 512 MB |
-| A rig-1 redeploy drops queued reservations | Idle-gated switch (hitl-idle-gated-deploy) |
+| A rig-1 redeploy drops queued reservations | Fixed by hitl-reserve #31: queue.json keeps the queue and active leases, and running containers survive the switch and are re-adopted. No idle gate. |
 | rig-1 down = bridge tests and netboot down | They fail as RIG_DOWN (owner rule) |
 
 ## 9. What the owner does
