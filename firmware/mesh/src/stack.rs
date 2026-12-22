@@ -319,6 +319,11 @@ pub struct Distribution {
 
 /// Catch-ups a gateway queues (members that synced after a scene change).
 pub const CATCHUPS: usize = 4;
+/// A member's second session ack within this of the catch-up its first one started (the
+/// same scene) does not start another: the member already has that one coming, and a second
+/// share of the same op would wait out its whole timeout unanswered (a member answers an op
+/// once), holding the control queue (and every device-log read) that long (#1424 M4).
+pub const CATCHUP_REPEAT_US: i64 = 5_000_000;
 /// How long a gateway collects "have" answers before applying anyway.
 pub const FETCH_TIMEOUT_US: i64 = 12_000_000;
 
@@ -428,6 +433,8 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     /// can keep a look it loaded itself after that change ([`MeshStack::scene_changed`]).
     pub scene_s: u32,
     catchup: [Option<NodeId>; CATCHUPS],
+    /// The last catch-up started: (member, scene generation, when).
+    catchup_last: Option<(NodeId, u32, i64)>,
     pub scenes_in: u32,
     pub scenes_failed: u32,
     pub catchups: u32,
@@ -582,6 +589,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(scene_gen, 0);
         w!(scene_s, 0);
         w!(catchup, [None; CATCHUPS]);
+        w!(catchup_last, None);
         w!(scenes_in, 0);
         w!(scenes_failed, 0);
         w!(catchups, 0);
@@ -662,6 +670,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         self.scene = None;
         self.dist = None;
         self.catchup = [None; CATCHUPS];
+        self.catchup_last = None;
     }
 
     /// Connection `conn` holds a grant for this gateway's live session (not envelope trust).
@@ -1296,6 +1305,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         if self.dist.is_none() {
             if let Some(node) = self.catchup.iter_mut().find_map(|c| c.take()) {
                 self.catchups += 1;
+                self.catchup_last = Some((node, self.scene_gen, now_us));
                 on(Event::CatchUp { node });
             }
         }
@@ -1967,7 +1977,10 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                     self.send_session(to, &conf, false);
                     // A member synced after the look changed (it joined, or rebooted): it
                     // gets the current scene (M6).
-                    if self.scene_gen != 0 {
+                    let repeat = self.catchup_last.is_some_and(|(n, g, at)| {
+                        n == to && g == self.scene_gen && now_us - at < CATCHUP_REPEAT_US
+                    });
+                    if self.scene_gen != 0 && !repeat {
                         self.queue_catch_up(to);
                     }
                 }

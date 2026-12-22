@@ -1182,18 +1182,30 @@ def run(args: argparse.Namespace) -> int:
                 # 4. A soft reboot of b: back in the mesh, its record says so.
                 cur, _ = await until(lambda r: True, 5.0)
                 inj = {"boot_before": (cur or base)["boot_count"]}
+                mk = b.mark()
+                t_cmd = time.monotonic()
                 b.send("CLOCK RESTART")
                 rec, seen = await until(
                     lambda r: r["boot_count"] != inj["boot_before"] and r["reset_reason"] == 3, 60.0
                 )
                 inj["record"] = rec
-                # Since the command: b's boot and its mesh rejoin, then the next read.
                 inj["since_reboot_s"] = seen
-                # The window that counts: from b answering again (its first record of the new
-                # boot is the one that says so) to the app seeing it; the reads that went
-                # unanswered meanwhile are b rebooting and rejoining, not telemetry latency.
-                inj["seen_s"] = 0.0 if rec is not None and seen is not None else None
-                inj["uptime_at_read_s"] = rec["uptime_s"] if rec else None
+                # The window that counts starts when b is a member again ("[mesh] member id=..."
+                # on its console): before that no read can reach it (the gateway's reads time
+                # out or are refused not_member), and the reboot itself is not telemetry latency.
+                with b.cv:
+                    joined = [t for t, line in b.lines[mk:] if "[mesh] member id=" in line]
+                inj["rejoin_s"] = round(joined[0] - t_cmd, 2) if joined else None
+                inj["seen_s"] = (
+                    round(max(0.0, t_cmd + seen - joined[0]), 2)
+                    if joined and seen is not None
+                    else None
+                )
+                # One boot prints its banner as more than one reset line (ESP-ROM:, rst:0x):
+                # the phase allows exactly this one boot, on b only.
+                boots = [line for line in b.since(mk) if is_reset(line)]
+                inj["boots"] = sum(1 for line in boots if "ESP-ROM:" in line) or len(boots)
+                p["resets_allowed"] = len(boots) if inj["boots"] == 1 else 1
                 tm["reboot"] = inj
                 if not b.alive():
                     b.proc = None
