@@ -49,7 +49,22 @@ fold is right.
 The per-queue words are the end of the queue's existing status block (`TXQ_STATUS_BASE`
 `0x600A54E0`, PMD `0x54E8`). The hardware latches them whenever a queued frame gets its ACK.
 No enable bit was needed. The receiver's MAC writes t3 back into the RX vector of the frame
-it ACKed. The vendor waits 50 µs before reading it, and our reap is always later than that.
+it ACKed. The vendor waits 50 µs before reading it.
+
+Our reap is **not** always later. The RX ring hands a frame over as it completes, and the
+loop (or the side queue, when the loop stalls) can copy its RX vector before the write-back
+lands. That copy holds a torn t3: on hitl-rig-1 (c6-711f48 + c6-123170, 2026-12-22) a
+delayed re-read found changed stamp bytes in 4 of 5,231 and 2 of 4,640 copies. Every one
+moved the phase value, typically half a µs (phase 1 for state 41). Among a run's ~12 voting
+stamps, 3–5 such strays made the vote Mixed (mesh_range, "phase 0 after the force").
+
+So while ranging is on, the transport settles each copy (`ftm::settle_stamps`): it
+re-reads the stamp bytes after a short wait, and again while a round changed any (at most
+4). In five pinned runs on the same pair this caught 6 torn copies. Every stamp voted 41,
+except one stable stamp 2.8 µs off, a rare stray the vote tolerates. The vote itself stays
+strict and needs at least 6 stamps. MESH RANGE prints `range rxv settled=…` and each
+neighbour's held stamps (`range stamps id=… st=seq:phase:turn,…`), so a failure's serial
+log carries its evidence.
 
 Other findings:
 
