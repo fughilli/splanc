@@ -1,0 +1,1208 @@
+<!doctype html>
+<html class="no-js" lang="en" data-content_root="../../">
+  <head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html">
+        <link rel="prefetch" href="../../static/splanc-icon.svg" as="image">
+
+    <link rel="shortcut icon" href="../../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
+        <title>RAM refactor: one player on the ESP32-C6 and the ESP32-C5 at 1024+1024 LEDs - splanc developer docs</title>
+      <link rel="stylesheet" type="text/css" href="../../static/pygments.css?v=d111a655" />
+    <link rel="stylesheet" type="text/css" href="../../static/styles/furo.css?v=7bdb33bb" />
+    <link rel="stylesheet" type="text/css" href="../../static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../../static/sphinx-design.min.css?v=95c83b7e" />
+    <link rel="stylesheet" type="text/css" href="../../static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../../static/custom.css?v=36188834" />
+    
+    
+
+
+<style>
+  body {
+    --color-code-background: #f2f2f2;
+  --color-code-foreground: #1e1e1e;
+  --color-brand-primary: #084de7;
+  --color-brand-content: #084de7;
+  
+  }
+  @media not print {
+    body[data-theme="dark"] {
+      --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  --color-brand-primary: #5b9bff;
+  --color-brand-content: #5b9bff;
+  
+    }
+    @media (prefers-color-scheme: dark) {
+      body:not([data-theme="light"]) {
+        --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  --color-brand-primary: #5b9bff;
+  --color-brand-content: #5b9bff;
+  
+      }
+    }
+  }
+</style></head>
+  <body>
+    
+    <script>
+      document.body.dataset.theme = localStorage.getItem("theme") || "auto";
+    </script>
+    
+
+<svg xmlns="http://www.w3.org/2000/svg" style="display: none;">
+  <symbol id="svg-toc" viewBox="0 0 24 24">
+    <title>Contents</title>
+    <svg stroke="currentColor" fill="currentColor" stroke-width="0" viewBox="0 0 1024 1024">
+      <path d="M408 442h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8zm-8 204c0 4.4 3.6 8 8 8h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56zm504-486H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zm0 632H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zM115.4 518.9L271.7 642c5.8 4.6 14.4.5 14.4-6.9V388.9c0-7.4-8.5-11.5-14.4-6.9L115.4 505.1a8.74 8.74 0 0 0 0 13.8z"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+    <title>Menu</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-menu">
+      <line x1="3" y1="12" x2="21" y2="12"></line>
+      <line x1="3" y1="6" x2="21" y2="6"></line>
+      <line x1="3" y1="18" x2="21" y2="18"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+    <title>Expand</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-chevron-right">
+      <polyline points="9 18 15 12 9 6"></polyline>
+    </svg>
+  </symbol>
+  <symbol id="svg-sun" viewBox="0 0 24 24">
+    <title>Light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="feather-sun">
+      <circle cx="12" cy="12" r="5"></circle>
+      <line x1="12" y1="1" x2="12" y2="3"></line>
+      <line x1="12" y1="21" x2="12" y2="23"></line>
+      <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+      <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+      <line x1="1" y1="12" x2="3" y2="12"></line>
+      <line x1="21" y1="12" x2="23" y2="12"></line>
+      <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+      <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon" viewBox="0 0 24 24">
+    <title>Dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-moon">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454z" />
+    </svg>
+  </symbol>
+  <symbol id="svg-sun-with-moon" viewBox="0 0 24 24">
+    <title>Auto light/dark, in light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path style="opacity: 50%" d="M 5.411 14.504 C 5.471 14.504 5.532 14.504 5.591 14.504 C 3.639 16.319 4.383 19.569 6.931 20.352 C 7.693 20.586 8.512 20.551 9.25 20.252 C 8.023 23.207 4.056 23.725 2.11 21.184 C 0.166 18.642 1.702 14.949 4.874 14.536 C 5.051 14.512 5.231 14.5 5.411 14.5 L 5.411 14.504 Z"/>
+      <line x1="14.5" y1="3.25" x2="14.5" y2="1.25"/>
+      <line x1="14.5" y1="15.85" x2="14.5" y2="17.85"/>
+      <line x1="10.044" y1="5.094" x2="8.63" y2="3.68"/>
+      <line x1="19" y1="14.05" x2="20.414" y2="15.464"/>
+      <line x1="8.2" y1="9.55" x2="6.2" y2="9.55"/>
+      <line x1="20.8" y1="9.55" x2="22.8" y2="9.55"/>
+      <line x1="10.044" y1="14.006" x2="8.63" y2="15.42"/>
+      <line x1="19" y1="5.05" x2="20.414" y2="3.636"/>
+      <circle cx="14.5" cy="9.55" r="3.6"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon-with-sun" viewBox="0 0 24 24">
+    <title>Auto light/dark, in dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path d="M 8.282 7.007 C 8.385 7.007 8.494 7.007 8.595 7.007 C 5.18 10.184 6.481 15.869 10.942 17.24 C 12.275 17.648 13.706 17.589 15 17.066 C 12.851 22.236 5.91 23.143 2.505 18.696 C -0.897 14.249 1.791 7.786 7.342 7.063 C 7.652 7.021 7.965 7 8.282 7 L 8.282 7.007 Z"/>
+      <line style="opacity: 50%" x1="18" y1="3.705" x2="18" y2="2.5"/>
+      <line style="opacity: 50%" x1="18" y1="11.295" x2="18" y2="12.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="4.816" x2="14.464" y2="3.964"/>
+      <line style="opacity: 50%" x1="20.711" y1="10.212" x2="21.563" y2="11.063"/>
+      <line style="opacity: 50%" x1="14.205" y1="7.5" x2="13.001" y2="7.5"/>
+      <line style="opacity: 50%" x1="21.795" y1="7.5" x2="23" y2="7.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="10.184" x2="14.464" y2="11.036"/>
+      <line style="opacity: 50%" x1="20.711" y1="4.789" x2="21.563" y2="3.937"/>
+      <circle style="opacity: 50%" cx="18" cy="7.5" r="2.169"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-pencil" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-pencil-code">
+      <path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4" />
+      <path d="M13.5 6.5l4 4" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+  <symbol id="svg-eye" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-eye-code">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0" />
+      <path
+        d="M11.11 17.958c-3.209 -.307 -5.91 -2.293 -8.11 -5.958c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6c-.21 .352 -.427 .688 -.647 1.008" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+</svg>
+
+<input type="checkbox" class="sidebar-toggle" name="__navigation" id="__navigation" aria-label="Toggle site navigation sidebar">
+<input type="checkbox" class="sidebar-toggle" name="__toc" id="__toc" aria-label="Toggle table of contents sidebar">
+<label class="overlay sidebar-overlay" for="__navigation"></label>
+<label class="overlay toc-overlay" for="__toc"></label>
+
+<a class="skip-to-content muted-link" href="#furo-main-content">Skip to content</a>
+
+
+
+<div class="page">
+  <header class="mobile-header">
+    <div class="header-left">
+      <label class="nav-overlay-icon" for="__navigation">
+        <span class="icon"><svg><use href="#svg-menu"></use></svg></span>
+      </label>
+    </div>
+    <div class="header-center">
+      <a href="../../index.html"><div class="brand">splanc developer docs</div></a>
+    </div>
+    <div class="header-right">
+      <div class="theme-toggle-container theme-toggle-header">
+        <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+          <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+          <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+          <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+          <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+        </button>
+      </div>
+      <label class="toc-overlay-icon toc-header-icon" for="__toc">
+        <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+      </label>
+    </div>
+  </header>
+  <aside class="sidebar-drawer">
+    <div class="sidebar-container">
+      
+      <div class="sidebar-sticky"><a class="sidebar-brand" href="../../index.html">
+  <div class="sidebar-logo-container">
+    <img class="sidebar-logo" src="../../static/splanc-icon.svg" alt="Logo"/>
+  </div>
+  
+  <span class="sidebar-brand-text">splanc developer docs</span>
+  
+</a><form class="sidebar-search-container" method="get" action="../../search.html" role="search">
+  <input class="sidebar-search" placeholder="Search" name="q" aria-label="Search">
+  <input type="hidden" name="check_keywords" value="yes">
+  <input type="hidden" name="area" value="default">
+</form>
+<div id="searchbox"></div><div class="sidebar-scroll"><div class="sidebar-tree">
+  <p class="caption" role="heading"><span class="caption-text">Overview</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../quickstart.html">Quickstart</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../manifesto.html">The manifesto</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../whats-new.html">What's new</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../architecture.html">Architecture</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../../subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/web.html">The PWA (<code class="docutils literal notranslate"><span class="pre">web/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/firmware.html">The firmware (<code class="docutils literal notranslate"><span class="pre">firmware/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/fx-compiler.html">The effects compiler (<code class="docutils literal notranslate"><span class="pre">fx_compiler/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/solver.html">The solver (<code class="docutils literal notranslate"><span class="pre">solver/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/reconstruction.html">Reconstruction (<code class="docutils literal notranslate"><span class="pre">pi/reconstruction/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/protocol.html">The wire protocol (<code class="docutils literal notranslate"><span class="pre">shared/protocol/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/simulator.html">The simulator (<code class="docutils literal notranslate"><span class="pre">shared/simulator/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/agent.html">The agent bridge (<code class="docutils literal notranslate"><span class="pre">agent/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/hitl.html">HITL &amp; tooling (<code class="docutils literal notranslate"><span class="pre">pi/hitl/</span></code>, <code class="docutils literal notranslate"><span class="pre">tools/</span></code>)</a></li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Guides</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../DEVELOPERS.html">Developing splanc</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html">Quickstart</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#ask-an-ai-agent">Ask an AI agent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#hardware">Hardware</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#how-it-works">How it works</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#learn-more">Learn more</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../pi-bridge.html">Raspberry Pi bridge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../host-player.html">Host player: WLED / DDP / Art-Net</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/cloud-agent.html">Use Splanc from a cloud agent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/home-assistant.html">Use Splanc lamps in Home Assistant</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/matter.html">Splanc lamps in Apple Home and other Matter apps</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/relay-tailscale.html">Run your own relay with Tailscale</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../runbook.html">Runbook</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../release-clips.html">Feature-preview clips</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../next_steps.html">APP</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#firmware">FIRMWARE</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#effects-compiler">EFFECTS COMPILER</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#performance-monitoring">PERFORMANCE MONITORING</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Effects</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../EFFECTS.html">The splanc effects engine</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../fx-vm-performance.html">FX-VM performance</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Reference</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../led-mapper-design.html">LED Mapper — Design Doc (Android-first)</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../../design/index.html">Design notes</a><input aria-label="Toggle navigation of Design notes" class="toctree-checkbox" id="toctree-checkbox-2" name="toctree-checkbox-2" role="switch" type="checkbox"/><label for="toctree-checkbox-2"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="effects-runtime.html">The effects runtime</a></li>
+<li class="toctree-l2"><a class="reference internal" href="effects-compiler.html">The effects compiler</a></li>
+<li class="toctree-l2"><a class="reference internal" href="perf-monitoring.html">Performance monitoring</a></li>
+<li class="toctree-l2"><a class="reference internal" href="uniform-keypoints.html">FX decks, crossfade &amp; uniform keypoints</a></li>
+<li class="toctree-l2"><a class="reference internal" href="fx-debugger.html">FX debugger: pause, inspect, replay</a></li>
+<li class="toctree-l2"><a class="reference internal" href="effect-store.html">On-device effect store</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../vio-exploration.html">VIO solver exploration</a></li>
+<li class="toctree-l2"><a class="reference internal" href="strided-capture.html">Strided (diffuse) capture</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../blob-detection-playbook.html">Blob-detection playbook</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../esp32-led-mapping-plan.html">ESP32 LED-mapping plan</a></li>
+<li class="toctree-l2"><a class="reference internal" href="ram-budget.html">RAM budget</a></li>
+<li class="toctree-l2"><a class="reference internal" href="memory-regions.html">Memory regions &amp; the mode model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="heap-census.html">Post-boot heap census</a></li>
+<li class="toctree-l2"><a class="reference internal" href="kani-bazel.html">Kani under Bazel</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mbedtls-dynamic-buffers.html">mbedtls dynamic buffers</a></li>
+<li class="toctree-l2"><a class="reference internal" href="p4-c6-split.html">ESP32-P4 + ESP32-C6 split player</a></li>
+<li class="toctree-l2"><a class="reference internal" href="agent-multi-fixture.html">Multi-fixture agent hub</a></li>
+<li class="toctree-l2"><a class="reference internal" href="cloud-relay.html">Cloud relay + LAN bridge</a></li>
+<li class="toctree-l2"><a class="reference internal" href="app-ux-overhaul.html">App UX overhaul</a></li>
+<li class="toctree-l2"><a class="reference internal" href="ai-tiers.html">AI tiers (free / paid / self-serve)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="ios-support.html">iOS support</a></li>
+<li class="toctree-l2"><a class="reference internal" href="on-device-models.html">On-device models</a></li>
+<li class="toctree-l2"><a class="reference internal" href="effects-demo.html">Effects demo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../requirements-driven-development.html">Requirements-driven development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../infra-risk-analysis.html">Infrastructure risk analysis</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Meta</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../about-these-docs.html">How these docs are built</a></li>
+</ul>
+
+</div>
+</div>
+
+      </div>
+      
+    </div>
+  </aside>
+  <div class="main">
+    <div class="content">
+      <div class="article-container">
+        <a href="#" class="back-to-top muted-link">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+            <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+          </svg>
+          <span>Back to top</span>
+        </a>
+        <div class="content-icon-container">
+          <div class="view-this-page">
+  <a class="muted-link" href="https://github.com/fughilli/splanc/blob/main/docs/_sphinx/docs/design/ram-refactor.md?plain=true" title="View this page">
+    <svg><use href="#svg-eye"></use></svg>
+    <span class="visually-hidden">View this page</span>
+  </a>
+</div><div class="edit-this-page">
+  <a class="muted-link" href="https://github.com/fughilli/splanc/edit/main/docs/_sphinx/docs/design/ram-refactor.md" rel="edit" title="Edit this page">
+    <svg><use href="#svg-pencil"></use></svg>
+    <span class="visually-hidden">Edit this page</span>
+  </a>
+</div><div class="theme-toggle-container theme-toggle-content">
+            <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+              <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+              <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+              <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+              <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+            </button>
+          </div>
+          <label class="toc-overlay-icon toc-content-icon" for="__toc">
+            <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+          </label>
+        </div>
+        <article role="main" id="furo-main-content">
+          <section id="ram-refactor-one-player-on-the-esp32-c6-and-the-esp32-c5-at-1024-1024-leds">
+<h1>RAM refactor: one player on the ESP32-C6 and the ESP32-C5 at 1024+1024 LEDs<a class="headerlink" href="#ram-refactor-one-player-on-the-esp32-c6-and-the-esp32-c5-at-1024-1024-leds" title="Link to this heading">¶</a></h1>
+<p>Owner decision D-940 (2026-12-21): cut RAM use significantly. The target is one player app
+that runs on the C6 and on the C5 at 1024+1024 LEDs, with no loss of C6 effect capacity or
+frame rate. Needs: UN-6 (predictable performance on constrained hardware) and UN-7 (stable
+under memory pressure). The design principle is “budgets are proven”: every cut here is
+measured, and a CI gate holds the gain.</p>
+<p>This doc is the plan and the running budget. Each cut PR updates §7 with its measured delta.
+The C5 port (<a class="reference internal" href="#netstack-c5-port.md"><span class="xref myst">netstack-c5-port.md</span></a>, §5a) uses this doc as the source of truth
+for RAM.</p>
+<section id="what-has-to-fit">
+<h2>1. What has to fit<a class="headerlink" href="#what-has-to-fit" title="Link to this heading">¶</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">led_store_begin</span></code> sizes the LED buffers from the heap that is free at boot. A board is
+offered 1024+1024 only when</p>
+<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>boot heap  &gt;=  LED buffers(2048)  +  kRuntimeHeapReserve  +  kHeapFloor
+               63,800                63,488                  24,576      = 151,864 B
+</pre></div>
+</div>
+<p>The <strong>boot heap</strong> is all SRAM minus everything static (IRAM code, <code class="docutils literal notranslate"><span class="pre">.data</span></code>, <code class="docutils literal notranslate"><span class="pre">.bss</span></code>, RTC
+no-init) minus what IDF, FreeRTOS and setup() allocate before the LED buffers.
+<code class="docutils literal notranslate"><span class="pre">kRuntimeHeapReserve</span></code> is the heap the running board takes after boot: the radios, the
+netstack, a TLS session, a loaded map and an effect. It is a measured number with margin.
+<code class="docutils literal notranslate"><span class="pre">kHeapFloor</span></code> is what must stay free at the worst moment.</p>
+<p>A cut helps C5 fit in one of three ways:</p>
+<ol class="arabic simple">
+<li><p><strong>Static or pre-LED heap</strong> (raises the boot heap on both chips, byte for byte).</p></li>
+<li><p><strong>Runtime peak</strong> (lowers what <code class="docutils literal notranslate"><span class="pre">kRuntimeHeapReserve</span></code> has to cover). This only counts if
+the bytes leave the <strong>worst reachable state</strong>, not just a typical one.</p></li>
+<li><p><strong>Per-LED bytes</strong> (shrinks the 63,800 B of LED buffers at 2048).</p></li>
+</ol>
+<p>Rule for counting a cut: moving a buffer from <code class="docutils literal notranslate"><span class="pre">.bss</span></code> to the heap is worth nothing if the
+buffer is live in the worst state. It raises the boot heap and the runtime peak by the same
+amount. PR-38 (BLE and wss coexist) makes almost everything live at once in the worst state.
+That is why the 2026-10 activity-union design saved only about 1 KB
+(<a class="reference internal" href="memory-regions.html"><span class="std std-doc">memory-regions.md</span></a>). Every candidate below states its bytes against
+the worst state.</p>
+</section>
+<section id="measured-budget-c6-main-4cb3f7a89">
+<h2>2. Measured budget (C6, main &#64; 4cb3f7a89)<a class="headerlink" href="#measured-budget-c6-main-4cb3f7a89" title="Link to this heading">¶</a></h2>
+<p>The sources are the RAM attribution snapshot of main (<code class="docutils literal notranslate"><span class="pre">pi/hitl/observability/ram</span></code>, the
+dashboard’s newest commit, 96ee8635) and a HITL run of the same code plus a <code class="docutils literal notranslate"><span class="pre">[heap]</span> <span class="pre">steps</span></code>
+line. The run was <code class="docutils literal notranslate"><span class="pre">//pi/hitl/harness:led_capacity</span> <span class="pre">--improv</span></code> on hitl-rig-5 c6-70ceb4 on
+2026-12-21: Improv provisioning, a 1024+1024 resize reboot, a 2048-LED map and topology,
+the plasma effect, and three fresh wss handshakes. Logs are in §9.</p>
+<section id="static-sram">
+<h3>2.1 Static SRAM<a class="headerlink" href="#static-sram" title="Link to this heading">¶</a></h3>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Region</p></th>
+<th class="head text-right"><p>Bytes</p></th>
+<th class="head"><p>Biggest owners</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">.iram0.text</span></code></p></td>
+<td class="text-right"><p>101,040</p></td>
+<td><p>libble_app 22,076 · libfreertos 14,320 · libpp 11,574 · libesp_hw_support 10,560 · libspi_flash 8,568 · libhal 5,662 · libphy 4,600 · libbt 3,238 · newlib 2,744 · <code class="docutils literal notranslate"><span class="pre">lm_fx_shade</span></code> 2,296</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">.dram0.data</span></code></p></td>
+<td class="text-right"><p>19,384</p></td>
+<td><p>linker padding / literals 6,460 · libpp 3,193 · player FFI 1,801 · libesp_hw_support 1,553</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">.dram0.bss</span></code></p></td>
+<td class="text-right"><p>212,400</p></td>
+<td><p>player FFI 74,615 · netstack Rust (<code class="docutils literal notranslate"><span class="pre">wifi_sta_ffi</span></code>) 47,557 · netstack C++ 33,328 · <code class="docutils literal notranslate"><span class="pre">main.cpp</span></code> 24,816 · libnet80211 10,101 · BLE host 5,428</p></td>
+</tr>
+<tr class="row-odd"><td><p>RTC (LP SRAM, heap on the C6 player)</p></td>
+<td class="text-right"><p>3,376</p></td>
+<td><p>devlog keep store 3,096</p></td>
+</tr>
+<tr class="row-even"><td><p><strong>Total static</strong></p></td>
+<td class="text-right"><p><strong>336,200</strong></p></td>
+<td><p></p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The biggest single statics:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Symbol</p></th>
+<th class="head text-right"><p>Bytes</p></th>
+<th class="head"><p>What it is</p></th>
+<th class="head"><p>Live in</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">wifi_sta_ffi::RX</span></code></p></td>
+<td class="text-right"><p>27,524</p></td>
+<td><p>netstack RX ring, 16 × 1,700 B DMA slots</p></td>
+<td><p>always (joined)</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">FX_ARENA</span></code></p></td>
+<td class="text-right"><p>24,576</p></td>
+<td><p>effect buffers + per-LED memo cache, both decks</p></td>
+<td><p>effect</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">ARENA_MEM</span></code></p></td>
+<td class="text-right"><p>12,288</p></td>
+<td><p>topology geometry (J/S/V arrays)</p></td>
+<td><p>map</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">DECK_A</span></code></p></td>
+<td class="text-right"><p>11,676</p></td>
+<td><p>deck A: .fxb 4,096 + VM 5,120 + morph state</p></td>
+<td><p>effect</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">FX_AUX</span></code></p></td>
+<td class="text-right"><p>11,676</p></td>
+<td><p>union: deck B, or the video delta buffer</p></td>
+<td><p>crossfade or video</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">g_small_mem</span></code></p></td>
+<td class="text-right"><p>10,240</p></td>
+<td><p>TLS handshake TLSF region (peak use 7,020–7,880)</p></td>
+<td><p>wss</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">Log()::instance</span></code></p></td>
+<td class="text-right"><p>8,548</p></td>
+<td><p>log ring, 8 KB</p></td>
+<td><p>always</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">wifi_sta_ffi::TX</span></code></p></td>
+<td class="text-right"><p>6,916</p></td>
+<td><p>TX ring, 4 slots</p></td>
+<td><p>joined</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">g_slot_mem</span></code></p></td>
+<td class="text-right"><p>6,912</p></td>
+<td><p>TLS record slot (1 session)</p></td>
+<td><p>wss</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">wifi_sta_ffi::TCPS</span></code></p></td>
+<td class="text-right"><p>6,340</p></td>
+<td><p>TCP connection slot</p></td>
+<td><p>wss</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">g_sess</span></code></p></td>
+<td class="text-right"><p>6,236</p></td>
+<td><p>mbedTLS session context</p></td>
+<td><p>wss</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">wifi_sta_ffi::RX_SIDE</span></code></p></td>
+<td class="text-right"><p>6,160</p></td>
+<td><p>RX side queue while loopTask stalls</p></td>
+<td><p>joined</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">render_stack</span></code></p></td>
+<td class="text-right"><p>5,376</p></td>
+<td><p>render task stack (static)</p></td>
+<td><p>always</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">g_cnxMgr</span></code> (libnet80211)</p></td>
+<td class="text-right"><p>5,160</p></td>
+<td><p>vendor connection manager</p></td>
+<td><p>always</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">ble_ffi::IMPROV_SVC</span></code></p></td>
+<td class="text-right"><p>4,192</p></td>
+<td><p>Improv GATT service</p></td>
+<td><p>BLE</p></td>
+</tr>
+<tr class="row-odd"><td><p>netstack scratch (<code class="docutils literal notranslate"><span class="pre">g_rxf</span></code>, <code class="docutils literal notranslate"><span class="pre">g_rx_pt</span></code>, <code class="docutils literal notranslate"><span class="pre">g_txf</span></code>, <code class="docutils literal notranslate"><span class="pre">tx_l2</span> <span class="pre">enc</span></code>)</p></td>
+<td class="text-right"><p>6,542</p></td>
+<td><p>frame staging</p></td>
+<td><p>joined</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="boot-heap-step-by-step">
+<h3>2.2 Boot heap, step by step<a class="headerlink" href="#boot-heap-step-by-step" title="Link to this heading">¶</a></h3>
+<p>The firmware now logs the free heap as each <code class="docutils literal notranslate"><span class="pre">boot_step</span></code> starts (<code class="docutils literal notranslate"><span class="pre">[heap]</span> <span class="pre">steps</span></code>, added in
+R0). These are the bytes each step took on the provisioned 1024+1024 boot:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Step</p></th>
+<th class="head text-right"><p>Free at start</p></th>
+<th class="head text-right"><p>Took</p></th>
+<th class="head"><p>What</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>raw heap regions</p></td>
+<td class="text-right"><p>≈ 204,400</p></td>
+<td class="text-right"><p></p></td>
+<td><p>HP SRAM above <code class="docutils literal notranslate"><span class="pre">_heap_start</span></code> (119,200) + the reclaimed ROM/loader region (72,176) + LP SRAM above the RTC statics (13,048)</p></td>
+</tr>
+<tr class="row-odd"><td><p>before <code class="docutils literal notranslate"><span class="pre">setup()</span></code></p></td>
+<td class="text-right"><p></p></td>
+<td class="text-right"><p>≈ 44,600</p></td>
+<td><p>IDF/FreeRTOS startup, the Arduino loopTask stack (12 KB), the esp_timer task, … (breakdown: §2.2.1)</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">setup()</span></code> entered</p></td>
+<td class="text-right"><p>159,816</p></td>
+<td class="text-right"><p>1,252</p></td>
+<td><p>console + log drain task</p></td>
+</tr>
+<tr class="row-odd"><td><p>OTA boot</p></td>
+<td class="text-right"><p>158,564</p></td>
+<td class="text-right"><p>108</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-even"><td><p><strong>LED buffers</strong> (<code class="docutils literal notranslate"><span class="pre">led_store_begin</span></code>, then <code class="docutils literal notranslate"><span class="pre">ws2812_init</span></code>)</p></td>
+<td class="text-right"><p>158,456 (the logged boot heap, 158,348, is read inside <code class="docutils literal notranslate"><span class="pre">led_store_begin</span></code>)</p></td>
+<td class="text-right"><p>45,452 + 14,860</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">leds</span></code>, <code class="docutils literal notranslate"><span class="pre">FX_LED_TOPO</span></code>, <code class="docutils literal notranslate"><span class="pre">FX_LED_POS</span></code>, <code class="docutils literal notranslate"><span class="pre">FX_LED_MAPPED</span></code>, then the PARLIO frame buffer: 60,312 B measured against the 63,800 B that <code class="docutils literal notranslate"><span class="pre">led_buffer_bytes</span></code> budgets</p></td>
+</tr>
+<tr class="row-odd"><td><p>player init</p></td>
+<td class="text-right"><p>98,144</p></td>
+<td class="text-right"><p>324</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-even"><td><p>littlefs restore</p></td>
+<td class="text-right"><p>97,820</p></td>
+<td class="text-right"><p>1,780</p></td>
+<td><p>mount + replay</p></td>
+</tr>
+<tr class="row-odd"><td><p>colour/clock/identity/hw config/sensors</p></td>
+<td class="text-right"><p>96,040</p></td>
+<td class="text-right"><p>392</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-even"><td><p><strong>BLE</strong> (<code class="docutils literal notranslate"><span class="pre">improv_ble_begin</span></code>)</p></td>
+<td class="text-right"><p>95,648</p></td>
+<td class="text-right"><p><strong>24,136</strong></p></td>
+<td><p>vendor controller pools, LL task, host</p></td>
+</tr>
+<tr class="row-odd"><td><p>TLS identity</p></td>
+<td class="text-right"><p>71,512</p></td>
+<td class="text-right"><p>1,580</p></td>
+<td><p>device key + cert</p></td>
+</tr>
+<tr class="row-even"><td><p><strong>Wi-Fi</strong> (<code class="docutils literal notranslate"><span class="pre">netstack_setup</span></code>)</p></td>
+<td class="text-right"><p>69,932</p></td>
+<td class="text-right"><p><strong>27,280</strong></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">esp_wifi_init</span></code> + start + the default event loop take 33,808 at the vendor boot scan (36,124 free). The event loop is deleted after the scan: 28,100 B of vendor Wi-Fi stays resident (41,832 free).</p></td>
+</tr>
+<tr class="row-odd"><td><p>tasks (render/xmit are static)</p></td>
+<td class="text-right"><p>42,652</p></td>
+<td class="text-right"><p>≈ 0</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-even"><td><p>boot done</p></td>
+<td class="text-right"><p>42,656</p></td>
+<td class="text-right"><p></p></td>
+<td><p>largest block 24,564</p></td>
+</tr>
+<tr class="row-odd"><td><p>loaded (map + effect + 3 handshakes)</p></td>
+<td class="text-right"><p>min <strong>32,500</strong></p></td>
+<td class="text-right"><p>10,156</p></td>
+<td><p>join, DHCP, wss session, map, effect</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Runtime draw after the LED buffers on this run: 158,348 − 63,800 − 32,500 = <strong>62,048 B</strong>.
+That matches <code class="docutils literal notranslate"><span class="pre">kRuntimeHeapReserve</span></code> (63,488). Of it, the vendor radios are 51,416 B
+(BLE 24,136 + Wi-Fi 27,280), 83 % of the reserve.</p>
+<section id="before-setup">
+<h4>2.2.1 Before setup()<a class="headerlink" href="#before-setup" title="Link to this heading">¶</a></h4>
+<p>A heap walk at <code class="docutils literal notranslate"><span class="pre">setup()</span></code> entry (measurement-only image, rig-5 c6-70dba8, 2026-12-22; blocks
+of 192 B and up, with their headers) matched to the task list (<code class="docutils literal notranslate"><span class="pre">uxTaskGetSystemState</span></code>
+stack bases) and the tasks’ lowest high-water marks over the whole run (19 status lines:
+boot, 1024+1024 under load, 3 TLS reconnects, an Improv re-provision):</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Block</p></th>
+<th class="head text-right"><p>Bytes</p></th>
+<th class="head text-right"><p>Peak use</p></th>
+<th class="head"><p>Note</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Arduino <code class="docutils literal notranslate"><span class="pre">loopTask</span></code> stack</p></td>
+<td class="text-right"><p>12,300</p></td>
+<td class="text-right"><p>8,876</p></td>
+<td><p>ours, sized by <code class="docutils literal notranslate"><span class="pre">stack_bound_test</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">esp_timer</span></code> task stack</p></td>
+<td class="text-right"><p>8,716</p></td>
+<td class="text-right"><p>408</p></td>
+<td><p><strong>C1</strong>: 2,048 is enough</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">main</span></code> task stack</p></td>
+<td class="text-right"><p>4,620</p></td>
+<td class="text-right"><p></p></td>
+<td><p>IDF’s app_main; freed when it returns (gone at boot done), so it is not in the boot heap</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">IDLE</span></code> stack</p></td>
+<td class="text-right"><p>2,316</p></td>
+<td class="text-right"><p>232</p></td>
+<td><p>created static from <code class="docutils literal notranslate"><span class="pre">vApplicationGetIdleTaskMemory</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">Tmr</span> <span class="pre">Svc</span></code> stack</p></td>
+<td class="text-right"><p>2,060</p></td>
+<td class="text-right"><p>260</p></td>
+<td><p>created static (<code class="docutils literal notranslate"><span class="pre">vApplicationGetTimerTaskMemory</span></code>)</p></td>
+</tr>
+<tr class="row-odd"><td><p>5 TCBs</p></td>
+<td class="text-right"><p>1,800</p></td>
+<td class="text-right"><p></p></td>
+<td><p>360 B each</p></td>
+</tr>
+<tr class="row-even"><td><p>3 other blocks</p></td>
+<td class="text-right"><p>1,316</p></td>
+<td class="text-right"><p></p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-odd"><td><p><strong>walked</strong></p></td>
+<td class="text-right"><p><strong>32,688</strong></p></td>
+<td class="text-right"><p></p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-even"><td><p>not walked</p></td>
+<td class="text-right"><p>≈ 12,000</p></td>
+<td class="text-right"><p></p></td>
+<td><p>blocks under 192 B, heap-region and TLSF overhead; the raw-heap figure itself is ± a few KB</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The radio tasks come up later, in <code class="docutils literal notranslate"><span class="pre">setup()</span></code>, from the runtime heap: <code class="docutils literal notranslate"><span class="pre">wifi</span></code> (6,656 B stack,
+1,936 used) and <code class="docutils literal notranslate"><span class="pre">ble_ll_task</span></code> (5,120 B, 944 used). Both, and <code class="docutils literal notranslate"><span class="pre">esp_timer</span></code>, go through
+<code class="docutils literal notranslate"><span class="pre">xTaskCreatePinnedToCore</span></code> (<code class="docutils literal notranslate"><span class="pre">esp_timer_init</span></code> and the radio OS adapters’ <code class="docutils literal notranslate"><span class="pre">task_create</span></code>
+wrappers), which a link-time wrap can resize: C1.</p>
+</section>
+</section>
+<section id="runtime-worst-states">
+<h3>2.3 Runtime worst states<a class="headerlink" href="#runtime-worst-states" title="Link to this heading">¶</a></h3>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>State</p></th>
+<th class="head text-right"><p>LEDs</p></th>
+<th class="head text-right"><p>Min free</p></th>
+<th class="head text-right"><p>Runtime draw</p></th>
+<th class="head"><p>Source</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>provisioned rejoin, wss, map, effect, 3 handshakes</p></td>
+<td class="text-right"><p>2048</p></td>
+<td class="text-right"><p>32,500</p></td>
+<td class="text-right"><p>62,048</p></td>
+<td><p>this run</p></td>
+</tr>
+<tr class="row-odd"><td><p>Improv provisioning (central connected) + first handshake, unconfigured (0+0) first boot</p></td>
+<td class="text-right"><p>512</p></td>
+<td class="text-right"><p>20,200–22,792</p></td>
+<td class="text-right"><p>≈ 120,000</p></td>
+<td><p>two runs. Not an unprovisioned-state cost: see the finding below.</p></td>
+</tr>
+<tr class="row-even"><td><p>Improv <strong>re-provision at 2048</strong> + first handshake</p></td>
+<td class="text-right"><p>2048</p></td>
+<td class="text-right"><p><strong>28,080</strong></p></td>
+<td class="text-right"><p><strong>63,876</strong></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">led_capacity</span> <span class="pre">--improv</span> <span class="pre">--reprovision</span></code>, rig-5 c6-70dba8, PASS (measurement image, boot heap 155,756). The heaviest state measured at 2048: 1,828 B below the loaded min of the same run (29,908), and 388 B over <code class="docutils literal notranslate"><span class="pre">kRuntimeHeapReserve</span></code>. The floor still held (+3,504).</p></td>
+</tr>
+<tr class="row-odd"><td><p>mesh active (<code class="docutils literal notranslate"><span class="pre">_meshdev</span></code> lane, CI)</p></td>
+<td class="text-right"><p>small</p></td>
+<td class="text-right"><p>24,000–27,900</p></td>
+<td class="text-right"><p>—</p></td>
+<td><p>ram-runtime dataset, 2026-12-21</p></td>
+</tr>
+<tr class="row-even"><td><p>CI corpus, <code class="docutils literal notranslate"><span class="pre">esp32c6_netstack</span></code> lane (2048 configured)</p></td>
+<td class="text-right"><p>2048</p></td>
+<td class="text-right"><p>7,032–21,112</p></td>
+<td class="text-right"><p>—</p></td>
+<td><p>ram-runtime dataset; includes the by-design heap borrows of #1108</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>Finding: the unconfigured (0+0) boot holds ≈ 48 KB more than a configured one.</strong> The
+re-provision run settles the 2048 case (above): a configured 1024+1024 lamp re-provisioned
+over Improv stays above the floor. The low heap of the first boot is something else. The
+first boot runs unconfigured (no LED counts stored, so the default 512), and its
+<code class="docutils literal notranslate"><span class="pre">[heap]</span> <span class="pre">steps</span></code> line (R0) puts the difference in one step:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p><code class="docutils literal notranslate"><span class="pre">netstack_setup</span></code> (step 16 → 17)</p></th>
+<th class="head text-right"><p>free after the vendor scan</p></th>
+<th class="head text-right"><p>boot done</p></th>
+<th class="head text-right"><p>took</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>configured 1024+1024</p></td>
+<td class="text-right"><p>41,832</p></td>
+<td class="text-right"><p>42,656 (40,060 at step 17)</p></td>
+<td class="text-right"><p>27,280</p></td>
+</tr>
+<tr class="row-odd"><td><p>unconfigured 0+0</p></td>
+<td class="text-right"><p>83,160 (CI corpus, 6 boots)</p></td>
+<td class="text-right"><p>34,644</p></td>
+<td class="text-right"><p><strong>80,336</strong></p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The vendor init and scan cost the same in both. Then the configured boot loses nothing
+after the scan, while the unconfigured one loses ≈ 48.5 KB. It keeps them after it has
+been provisioned (30,056 B free at 512 LEDs, against 40,616 at 2048), until the resize
+reboot. Nothing in <code class="docutils literal notranslate"><span class="pre">netstack_setup</span></code> allocates by LED count, so this is either something
+that sizes itself to the free heap or a path only the unconfigured boot takes. A heap walk
+of a 0+0 boot is running to say which.</p>
+<p>It matters twice. The first Improv provisioning of every new lamp dips to 20,200 B free
+(largest block 7,796), below <code class="docutils literal notranslate"><span class="pre">kHeapFloor</span></code>. And a fresh C5 lamp would have to pass through
+the same state with ≈ 21.6 KB of boot heap (§2.5). It is listed as C17 until it is
+attributed.</p>
+</section>
+</section>
+<section id="candidate-cuts">
+<h2>3. Candidate cuts<a class="headerlink" href="#candidate-cuts" title="Link to this heading">¶</a></h2>
+<p>Bytes are at 1024+1024, counted against the worst state (§1). “Boot” cuts raise the boot
+heap. “Peak” cuts lower the runtime draw (and with it <code class="docutils literal notranslate"><span class="pre">kRuntimeHeapReserve</span></code>). “LED” cuts
+shrink the per-LED buffers. Effort: S = days, M = a week, L = several weeks, XL = a project.</p>
+<p>Ranked by bytes per unit of effort:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>#</p></th>
+<th class="head"><p>Cut</p></th>
+<th class="head text-right"><p>Bytes</p></th>
+<th class="head"><p>Kind</p></th>
+<th class="head"><p>Effort</p></th>
+<th class="head"><p>Risk</p></th>
+<th class="head"><p>Evidence / what decides it</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>C1</p></td>
+<td><p><strong>Vendor task stacks</strong>: wrap <code class="docutils literal notranslate"><span class="pre">xTaskCreatePinnedToCore</span></code> and give <code class="docutils literal notranslate"><span class="pre">esp_timer</span></code>, <code class="docutils literal notranslate"><span class="pre">wifi</span></code> and <code class="docutils literal notranslate"><span class="pre">ble_ll_task</span></code> measured stacks (≥ 1.5 × peak + 1 KB, host-tested), reported on the <code class="docutils literal notranslate"><span class="pre">[stack]</span></code> line</p></td>
+<td class="text-right"><p><strong>11,776</strong>: 6,656 boot + 5,120 peak</p></td>
+<td><p>boot + peak</p></td>
+<td><p>S</p></td>
+<td><p>low–med</p></td>
+<td><p>§2.2.1: 8,704 → 2,048 (408 used), 6,656 → 4,096 (1,936), 5,120 → 2,560 (944). IDLE/Tmr Svc are created static: not this wrap.</p></td>
+</tr>
+<tr class="row-odd"><td><p>C2</p></td>
+<td><p><strong>kRuntimeHeapReserve from measurement</strong>: the reserve becomes the max measured draw plus a stated margin, per chip, from the HITL gate (§6) instead of a hand-rounded constant</p></td>
+<td class="text-right"><p>0 now; it banks every peak cut after (C1’s 5,120 first)</p></td>
+<td><p>need</p></td>
+<td><p>S</p></td>
+<td><p>low</p></td>
+<td><p>the re-provision state draws 63,876, 388 over the 63,488 set (§2.3), so there is nothing to take today</p></td>
+</tr>
+<tr class="row-even"><td><p>C3</p></td>
+<td><p><strong>TLS handshake region</strong> 10,240 → 9,216</p></td>
+<td class="text-right"><p>1,024</p></td>
+<td><p>boot</p></td>
+<td><p>S</p></td>
+<td><p>low</p></td>
+<td><p>peak <code class="docutils literal notranslate"><span class="pre">tls=</span></code> 7,020–7,884 over the CI corpus, plus the region’s own TLSF control block. The shared-heap fallback (<code class="docutils literal notranslate"><span class="pre">fb=</span></code>) catches an overflow, but at the worst moment, so keep ≥ 1 KB of slack.</p></td>
+</tr>
+<tr class="row-odd"><td><p>C4</p></td>
+<td><p><strong>Log ring</strong> 8 KB → 4 KB with a drop counter</p></td>
+<td class="text-right"><p>4,452</p></td>
+<td><p>boot</p></td>
+<td><p>S</p></td>
+<td><p>med</p></td>
+<td><p>the drop counter is in R0. First run: fill peak 2,813 / 8,192, 0 drops over 19 samples, including the heap-walk burst at boot. Cut once the CI lanes show the same.</p></td>
+</tr>
+<tr class="row-even"><td><p>C5</p></td>
+<td><p><strong><code class="docutils literal notranslate"><span class="pre">tx_l2</span></code> encrypt in place</strong> (the SW-CCMP fallback’s 1,700 B output buffer)</p></td>
+<td class="text-right"><p>1,700</p></td>
+<td><p>boot</p></td>
+<td><p>S–M</p></td>
+<td><p>med</p></td>
+<td><p>the path only runs before the HW key is installed: a host test drives it</p></td>
+</tr>
+<tr class="row-odd"><td><p>C6</p></td>
+<td><p><strong>Cold vendor IRAM → flash</strong>: the vendor Wi-Fi TX/RX path (libpp/libnet80211 <code class="docutils literal notranslate"><span class="pre">PERF</span></code> set, ≈ 12.4 KB) no longer runs per frame, because the netstack owns RX/TX</p></td>
+<td class="text-right"><p>8–12 K</p></td>
+<td><p>boot</p></td>
+<td><p>M</p></td>
+<td><p>med</p></td>
+<td><p>needs a hit profile (JTAG PC sampling) and a flash-write stress run. #266 moved <code class="docutils literal notranslate"><span class="pre">pm.o</span></code> once and hung provisioning, so move function by function.</p></td>
+</tr>
+<tr class="row-even"><td><p>C7</p></td>
+<td><p><strong>Heap floor from a fragmentation audit</strong>: <code class="docutils literal notranslate"><span class="pre">kHeapFloor</span></code> 24 KB → 16 KB once the largest post-boot request is bounded (TLS records are in their region since #272; <code class="docutils literal notranslate"><span class="pre">big=</span></code> 6,818)</p></td>
+<td class="text-right"><p>8,192</p></td>
+<td><p>need</p></td>
+<td><p>M</p></td>
+<td><p>med (UN-7)</p></td>
+<td><p>the CI corpus min-free + largest-block distribution; <code class="docutils literal notranslate"><span class="pre">[heap]</span> <span class="pre">alloc</span> <span class="pre">FAILED</span></code> counts must be zero outside the #1108 borrows</p></td>
+</tr>
+<tr class="row-odd"><td><p>C8</p></td>
+<td><p><strong>RX ring 16 → 10 slots</strong> with MAC-level filtering of other BSSs’ frames, and TCP receive-window flow control so in-flight data fits the ring</p></td>
+<td class="text-right"><p>10,200 (+3 K side queue)</p></td>
+<td><p>boot</p></td>
+<td><p>M–L</p></td>
+<td><p>med–high</p></td>
+<td><p>5 % of 5-s CI samples reach 16/16 (<code class="docutils literal notranslate"><span class="pre">ring_full</span></code>), almost all junk heads during TLS crypto (<code class="docutils literal notranslate"><span class="pre">head=</span></code> histogram). Shrinking without the filter = drops.</p></td>
+</tr>
+<tr class="row-even"><td><p>C9</p></td>
+<td><p><strong>Per-LED store packing</strong>: <code class="docutils literal notranslate"><span class="pre">FX_LED_POS</span></code> 3 × F24 → 3 × u16 fixed point in the map’s bounding box (9 → 6 B), <code class="docutils literal notranslate"><span class="pre">FX_LED_TOPO</span></code> <code class="docutils literal notranslate"><span class="pre">s</span></code>/<code class="docutils literal notranslate"><span class="pre">dist</span></code> F24 → u16 (10 → 8 B)</p></td>
+<td class="text-right"><p>10,240</p></td>
+<td><p>LED</p></td>
+<td><p>M</p></td>
+<td><p>med (frame time)</p></td>
+<td><p>decode is on the per-LED path on a soft-float core. fx_bench A/B must be flat. Put the decoded values in the memo cache where the compiler already treats them as LED-invariant.</p></td>
+</tr>
+<tr class="row-odd"><td><p>C10</p></td>
+<td><p><strong>PARLIO frame streaming</strong>: encode into two ping-pong DMA buffers (≈ 2 × 2 KB) instead of the whole frame (9 B/LED)</p></td>
+<td class="text-right"><p>≈ 14,400</p></td>
+<td><p>LED</p></td>
+<td><p>L</p></td>
+<td><p>high</p></td>
+<td><p>the Bug A failure class (a refill misses its deadline during a flash write). Flash auto-suspend (D-459) keeps the cache on during writes, but only on suspend-capable flash. Gate: <code class="docutils literal notranslate"><span class="pre">flash_render_netstack</span></code> 0 late frames + the LA timing gate.</p></td>
+</tr>
+<tr class="row-even"><td><p>C11</p></td>
+<td><p><strong>Drop the vendor Wi-Fi init</strong> (C5 port M7 option 2): keep <code class="docutils literal notranslate"><span class="pre">esp_phy_enable</span></code> and the channel calls, reproduce <code class="docutils literal notranslate"><span class="pre">wifi_hw_start</span></code>’s register effects, never call <code class="docutils literal notranslate"><span class="pre">esp_wifi_init</span></code></p></td>
+<td class="text-right"><p>≈ 27 K heap + ≈ 15 K .bss/.data + ≈ 10 K IRAM</p></td>
+<td><p>boot</p></td>
+<td><p>XL</p></td>
+<td><p>high</p></td>
+<td><p>owner decision (M7). The C5 M1 measured <code class="docutils literal notranslate"><span class="pre">esp_wifi_init</span></code> at 32,796 B of heap on the C5.</p></td>
+</tr>
+<tr class="row-odd"><td><p>C12</p></td>
+<td><p><strong>BLE controller from flash</strong> (<code class="docutils literal notranslate"><span class="pre">CONFIG_BT_CTRL_RUN_IN_FLASH_ONLY</span></code>, or strip the IRAM interrupt flag with a <code class="docutils literal notranslate"><span class="pre">--wrap</span></code> on boards with flash auto-suspend)</p></td>
+<td class="text-right"><p>≈ 20–25 K</p></td>
+<td><p>boot</p></td>
+<td><p>L</p></td>
+<td><p>high</p></td>
+<td><p>14,182 B of libble_app is an IRAM-safe ISR closure (IRAM audit). Needs a lib rebuild or the wrap. BLE events can be missed during a flash write.</p></td>
+</tr>
+<tr class="row-even"><td><p>C13</p></td>
+<td><p><strong>BLE controller off when not in use</strong>: release it once provisioned with wss up and no central, and re-arm on LAN loss, a button or a touch (the FUG-71 pattern)</p></td>
+<td class="text-right"><p>24,136 heap + host buffers when idle</p></td>
+<td><p>peak</p></td>
+<td><p>M</p></td>
+<td><p>high</p></td>
+<td><p><strong>conflicts with PR-38</strong> (BLE and wss coexist) and the BLE player transport. Needs an owner decision to change the requirement. Not planned without one.</p></td>
+</tr>
+<tr class="row-odd"><td><p>C14</p></td>
+<td><p>Topology geometry <code class="docutils literal notranslate"><span class="pre">ARENA_MEM</span></code> sized exactly per upload</p></td>
+<td class="text-right"><p>0 worst / ≈ 8 K typical</p></td>
+<td><p>—</p></td>
+<td><p>S</p></td>
+<td><p>low</p></td>
+<td><p>a typical scan takes about 4.1 KB, but the cap (<code class="docutils literal notranslate"><span class="pre">map_too_large</span></code>) still needs 12 KB live</p></td>
+</tr>
+<tr class="row-even"><td><p>C15</p></td>
+<td><p>Improv buffers (<code class="docutils literal notranslate"><span class="pre">IMPROV_SVC</span></code>, <code class="docutils literal notranslate"><span class="pre">s_rbuf</span></code>, <code class="docutils literal notranslate"><span class="pre">s_ring</span></code>) allocated per central</p></td>
+<td class="text-right"><p>0 worst / 8.6 K typical</p></td>
+<td><p>—</p></td>
+<td><p>S</p></td>
+<td><p>low</p></td>
+<td><p>the worst state has an Improv central connected</p></td>
+</tr>
+<tr class="row-odd"><td><p>C16</p></td>
+<td><p>FX arenas (<code class="docutils literal notranslate"><span class="pre">FX_ARENA</span></code>, <code class="docutils literal notranslate"><span class="pre">DECK_A</span></code>, <code class="docutils literal notranslate"><span class="pre">FX_AUX</span></code>) sized to the loaded program</p></td>
+<td class="text-right"><p>0 worst</p></td>
+<td><p>—</p></td>
+<td><p>M</p></td>
+<td><p>—</p></td>
+<td><p>worst case = the effect capacity, which the C6 must keep. Not planned.</p></td>
+</tr>
+<tr class="row-even"><td><p>C17</p></td>
+<td><p><strong>The unconfigured boot’s ≈ 48.5 KB</strong> (§2.3 finding)</p></td>
+<td class="text-right"><p>0 at 2048 / ≈ 48 K in the provisioning state of a new lamp</p></td>
+<td><p>peak</p></td>
+<td><p>?</p></td>
+<td><p>?</p></td>
+<td><p>being attributed (heap walk of a 0+0 boot). Decides whether a fresh C5 can be provisioned at all.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Not cut: the TLS record slot and session (#272/#1187 already single-session), the effect
+capacity (D-940 keeps it), and the <code class="docutils literal notranslate"><span class="pre">leds</span></code> render buffer (3 B/LED, removing it loses
+render/transmit overlap).</p>
+<p>Sums toward the 138.5 KB:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Group</p></th>
+<th class="head"><p>Cuts</p></th>
+<th class="head text-right"><p>Bytes</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Low-risk boot + need</p></td>
+<td><p>C1–C5</p></td>
+<td class="text-right"><p>≈ 16–20 K</p></td>
+</tr>
+<tr class="row-odd"><td><p>Medium structural</p></td>
+<td><p>C6–C9</p></td>
+<td class="text-right"><p>≈ 40–44 K</p></td>
+</tr>
+<tr class="row-even"><td><p>LED streaming</p></td>
+<td><p>C10</p></td>
+<td class="text-right"><p>≈ 14 K</p></td>
+</tr>
+<tr class="row-odd"><td><p><strong>Without the vendor/owner items</strong></p></td>
+<td><p>C1–C10</p></td>
+<td class="text-right"><p><strong>≈ 70–78 K</strong></p></td>
+</tr>
+<tr class="row-even"><td><p>Vendor Wi-Fi (owner decision M7)</p></td>
+<td><p>C11</p></td>
+<td class="text-right"><p>≈ 50 K</p></td>
+</tr>
+<tr class="row-odd"><td><p>BLE controller from flash</p></td>
+<td><p>C12</p></td>
+<td class="text-right"><p>≈ 20–25 K</p></td>
+</tr>
+<tr class="row-even"><td><p><strong>Everything above</strong></p></td>
+<td><p>C1–C12</p></td>
+<td class="text-right"><p><strong>≈ 140–153 K</strong></p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>So the C5 fits only with C11 (the vendor Wi-Fi), or with C12 plus C13.</strong> C1–C10 alone
+leave the C5 about 60 KB short, which is about 1,920 LEDs fewer: roughly 0+128 instead of
+1024+1024. C11 is the C5 port’s M7 and is already an owner decision there. §8 restates
+both decisions.</p>
+</section>
+<section id="milestones">
+<h2>4. Milestones<a class="headerlink" href="#milestones" title="Link to this heading">¶</a></h2>
+<p>Every row ends with a gate that pins it (§6). Bytes are cumulative C6 boot-heap headroom
+for 1024+1024 (positive = room). The C5 column is the projected gap until M4 of the C5 port
+links a C5 player. From then on it is measured.</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Milestone</p></th>
+<th class="head"><p>Cuts</p></th>
+<th class="head text-right"><p>C6 headroom</p></th>
+<th class="head text-right"><p>C5 gap</p></th>
+<th class="head"><p>Gate that proves it</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>R0 (now)</p></td>
+<td><p>instrumentation + gates</p></td>
+<td class="text-right"><p>6,484</p></td>
+<td class="text-right"><p>−130,300</p></td>
+<td><p>boot_heap_budget ratchet, <code class="docutils literal notranslate"><span class="pre">[heap]</span> <span class="pre">steps</span></code> on the dashboard, <code class="docutils literal notranslate"><span class="pre">led_capacity</span> <span class="pre">--reprovision</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p>R1</p></td>
+<td><p>C1–C5</p></td>
+<td class="text-right"><p>≈ 24 K</p></td>
+<td class="text-right"><p>≈ −112 K</p></td>
+<td><p>ratchet; stack_bound for the wrapped vendor tasks; HITL loaded_tls</p></td>
+</tr>
+<tr class="row-even"><td><p>R2</p></td>
+<td><p>C6, C7, C8</p></td>
+<td class="text-right"><p>≈ 50 K</p></td>
+<td class="text-right"><p>≈ −86 K</p></td>
+<td><p>ratchet; fx_bench_jit_netstack A/B; flash_render_netstack 0 late; wss/video throughput (video_latency_netstack)</p></td>
+</tr>
+<tr class="row-odd"><td><p>R3</p></td>
+<td><p>C9, C10</p></td>
+<td class="text-right"><p>≈ 75 K</p></td>
+<td class="text-right"><p>≈ −62 K</p></td>
+<td><p>fx_bench A/B flat; LA timing; flash_render 0 late at 2048</p></td>
+</tr>
+<tr class="row-even"><td><p>R4</p></td>
+<td><p>C5 player links (C5 port M4)</p></td>
+<td class="text-right"><p>—</p></td>
+<td class="text-right"><p>measured</p></td>
+<td><p>the C5 calibration in boot_heap_budget_test</p></td>
+</tr>
+<tr class="row-odd"><td><p>R5</p></td>
+<td><p>C11 (+ C12) after the owner decision</p></td>
+<td class="text-right"><p>≈ 125–150 K</p></td>
+<td class="text-right"><p>≥ +8 K</p></td>
+<td><p>the C5’s <code class="docutils literal notranslate"><span class="pre">led_capacity</span> <span class="pre">--reprovision</span></code> at 1024+1024 PASS on a rig-4 C5</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Spare C6 headroom has no use until the C5 fits. The C6 keeps its 2048 LED cap and effect
+capacity. The headroom shows up as more free heap under load (UN-7).</p>
+</section>
+<section id="execution-rules-for-each-cut-pr">
+<h2>5. Execution rules for each cut PR<a class="headerlink" href="#execution-rules-for-each-cut-pr" title="Link to this heading">¶</a></h2>
+<ul class="simple">
+<li><p>The RAM delta from <code class="docutils literal notranslate"><span class="pre">publish.py</span> <span class="pre">--compare</span></code> (the attribution tool) in the PR body, with the
+symbols that moved.</p></li>
+<li><p>Host tests for the code it touches, and every <code class="docutils literal notranslate"><span class="pre">//firmware/player_app:all</span></code> gate
+(boot_heap_budget, data_bss, stack_bound, envelope_size, layout).</p></li>
+<li><p>Anything on the render or network path: HITL <code class="docutils literal notranslate"><span class="pre">fx_bench_jit_netstack</span></code>,
+<code class="docutils literal notranslate"><span class="pre">flash_render_netstack</span></code> (0 late frames) and <code class="docutils literal notranslate"><span class="pre">loaded_tls</span></code> on real C6 DUTs, with the DUT
+serial logs attached. No frame-time change beyond the fx_bench noise band, and effects keep
+running throughout.</p></li>
+<li><p>It raises <code class="docutils literal notranslate"><span class="pre">min_headroom</span></code> in <code class="docutils literal notranslate"><span class="pre">boot_heap_budget.json</span></code> to its new headroom minus 512 B, so the
+gain can’t be given back silently.</p></li>
+</ul>
+</section>
+<section id="gates">
+<h2>6. Gates<a class="headerlink" href="#gates" title="Link to this heading">¶</a></h2>
+<p>What exists: <code class="docutils literal notranslate"><span class="pre">boot_heap_budget_test</span></code> (an ELF prediction of the boot heap, exact to the byte
+against HITL), <code class="docutils literal notranslate"><span class="pre">data_bss_test</span></code> (no sparse statics in <code class="docutils literal notranslate"><span class="pre">.data</span></code>), <code class="docutils literal notranslate"><span class="pre">stack_bound_test</span></code> (static
+stack bounds) and <code class="docutils literal notranslate"><span class="pre">//firmware/sysmode:reachability_test</span></code> (the modelled worst live set).</p>
+<p>What this plan adds:</p>
+<ol class="arabic simple">
+<li><p><strong>Ratchet</strong> (R0). <code class="docutils literal notranslate"><span class="pre">boot_heap_budget.json</span></code>’s <code class="docutils literal notranslate"><span class="pre">min_headroom</span></code> is raised by every cut PR.
+A later PR that eats the margin fails with the symbols that grew. Giving bytes back is
+possible, but it is a reviewed edit of that number.</p></li>
+<li><p><strong>Per-step heap on the dashboard</strong> (R0). The <code class="docutils literal notranslate"><span class="pre">[heap]</span> <span class="pre">steps</span></code> line is parsed by
+<code class="docutils literal notranslate"><span class="pre">runtime.py</span></code>, so the BLE, Wi-Fi and pre-setup costs are tracked per main commit and a
+vendor or IDF change that grows one shows up as a step.</p></li>
+<li><p><strong>Worst-state HITL gate</strong> (R0). <code class="docutils literal notranslate"><span class="pre">led_capacity</span> <span class="pre">--improv</span> <span class="pre">--reprovision</span> <span class="pre">--heap-floor</span> <span class="pre">N</span></code>:
+the max-config board re-provisioned over Improv, the heaviest state found so far (§2.3).
+It joins the HITL lane once the floor is set from its own measurement.</p></li>
+<li><p><strong>Reserve from measurement</strong> (R1, C2). A host test reads the recorded worst-state draw
+(a JSON next to <code class="docutils literal notranslate"><span class="pre">boot_heap_budget.json</span></code>, refreshed by the HITL gate) and fails when
+<code class="docutils literal notranslate"><span class="pre">kRuntimeHeapReserve</span></code> is below it, or more than a stated margin above it.</p></li>
+<li><p><strong>C5 calibration</strong> (R4). A second calibration block for the C5 player image. The same
+test then gates both chips.</p></li>
+</ol>
+</section>
+<section id="running-total">
+<h2>7. Running total<a class="headerlink" href="#running-total" title="Link to this heading">¶</a></h2>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>PR</p></th>
+<th class="head"><p>Cut</p></th>
+<th class="head text-right"><p>C6 boot heap</p></th>
+<th class="head text-right"><p>Δ</p></th>
+<th class="head text-right"><p>C5 gap</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>main &#64; 4cb3f7a89</p></td>
+<td><p>baseline</p></td>
+<td class="text-right"><p>158,348</p></td>
+<td class="text-right"><p></p></td>
+<td class="text-right"><p>−130,300</p></td>
+</tr>
+<tr class="row-odd"><td><p>#1343</p></td>
+<td><p>R0 instrumentation</p></td>
+<td class="text-right"><p>158,268</p></td>
+<td class="text-right"><p>−80</p></td>
+<td class="text-right"><p>−130,380</p></td>
+</tr>
+<tr class="row-even"><td><p>#1345</p></td>
+<td><p>C5 <code class="docutils literal notranslate"><span class="pre">tx_l2</span></code> in place</p></td>
+<td class="text-right"><p>159,964</p></td>
+<td class="text-right"><p>+1,696</p></td>
+<td class="text-right"><p>−128,684</p></td>
+</tr>
+<tr class="row-odd"><td><p>#1347</p></td>
+<td><p>C3 TLS small region 9 KB</p></td>
+<td class="text-right"><p>160,988</p></td>
+<td class="text-right"><p>+1,024</p></td>
+<td class="text-right"><p>−127,660</p></td>
+</tr>
+<tr class="row-even"><td><p>(C1, HITL running)</p></td>
+<td><p>vendor task stacks</p></td>
+<td class="text-right"><p>167,644 + 5,120 peak</p></td>
+<td class="text-right"><p>+6,656 (+5,120 via C2)</p></td>
+<td class="text-right"><p>−121,004 (−115,884 with C2)</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Boot heap = the predicted boot heap of each image (<code class="docutils literal notranslate"><span class="pre">boot_heap_budget_test</span></code>, calibrated to
+HITL). The C5 gap moves by the same bytes: every cut here is in code both chips share.</p>
+</section>
+<section id="owner-decisions-this-needs">
+<h2>8. Owner decisions this needs<a class="headerlink" href="#owner-decisions-this-needs" title="Link to this heading">¶</a></h2>
+<p>The plan doesn’t wait on these: C1–C10 go ahead now. They decide whether the C5 reaches
+1024+1024.</p>
+<ol class="arabic simple">
+<li><p><strong>C11, vendor Wi-Fi out</strong> (the C5 port’s M7). Recommended. It is the largest single lever
+(≈ 50 KB on both chips), and the netstack already does everything above the PHY.</p></li>
+<li><p><strong>C13, BLE controller residency vs PR-38.</strong> Options: (a) keep PR-38 and fit through
+C11 + C12; (b) relax PR-38 so the controller is released while a wss session is up and no
+central is connected, and re-armed on demand. Recommendation: (a) first. Ask for (b) only
+if R4 measures the C5 short after C11.</p></li>
+<li><p><strong>If neither lands</strong>, a lower LED cap on the C5 (about 0+128) is the fallback. That is a
+product decision.</p></li>
+</ol>
+</section>
+<section id="evidence">
+<h2>9. Evidence<a class="headerlink" href="#evidence" title="Link to this heading">¶</a></h2>
+<ul class="simple">
+<li><p>Static attribution: release <code class="docutils literal notranslate"><span class="pre">ram-data</span></code>, <code class="docutils literal notranslate"><span class="pre">ram-state.json.gz</span></code>, commit 96ee8635.</p></li>
+<li><p>HITL: <code class="docutils literal notranslate"><span class="pre">led_capacity</span> <span class="pre">--improv</span></code> on hitl-rig-5 c6-70ceb4, PASS, <code class="docutils literal notranslate"><span class="pre">[heap]</span> <span class="pre">steps</span></code> line, DUT log
+attached to the R0 PR.</p></li>
+<li><p>HITL: <code class="docutils literal notranslate"><span class="pre">led_capacity</span> <span class="pre">--improv</span> <span class="pre">--reprovision</span></code> on hitl-rig-5 c6-70dba8 (2026-12-22, PASS),
+measurement-only image with a heap walk and task list at <code class="docutils literal notranslate"><span class="pre">setup()</span></code> entry and boot done
+plus a per-status-line task high-water line (not committed): §2.2.1, §2.3, C1.</p></li>
+<li><p>CI history: <code class="docutils literal notranslate"><span class="pre">ram-runtime.json</span></code> (53 HITL runs with a <code class="docutils literal notranslate"><span class="pre">tls_peak</span></code>, max 7,928): C3.</p></li>
+<li><p>CI corpus: the <code class="docutils literal notranslate"><span class="pre">hitl-serial-logs</span></code> artifact of HITL run 50712319728 (71 DUT logs): RX ring
+high-water, <code class="docutils literal notranslate"><span class="pre">ring_full</span></code>, side queue, <code class="docutils literal notranslate"><span class="pre">tls=</span></code> peak.</p></li>
+</ul>
+</section>
+</section>
+
+        </article>
+      </div>
+      <footer>
+        
+        <div class="related-pages">
+          
+          
+        </div>
+        <div class="bottom-of-page">
+          <div class="left-details">
+            <div class="copyright">
+                Copyright &#169; Kevin Balke and the splanc contributors — AGPL-3.0-or-later
+            </div>
+            Made with <a href="https://www.sphinx-doc.org/">Sphinx</a> and <a class="muted-link" href="https://pradyunsg.me">@pradyunsg</a>'s
+            
+            <a href="https://github.com/pradyunsg/furo">Furo</a>
+            
+          </div>
+          <div class="right-details">
+            
+          </div>
+        </div>
+        
+      </footer>
+    </div>
+    <aside class="toc-drawer">
+      
+      
+      <div class="toc-sticky toc-scroll">
+        <div class="toc-title-container">
+          <span class="toc-title">
+            On this page
+          </span>
+        </div>
+        <div class="toc-tree-container">
+          <div class="toc-tree">
+            <ul>
+<li><a class="reference internal" href="#">RAM refactor: one player on the ESP32-C6 and the ESP32-C5 at 1024+1024 LEDs</a><ul>
+<li><a class="reference internal" href="#what-has-to-fit">1. What has to fit</a></li>
+<li><a class="reference internal" href="#measured-budget-c6-main-4cb3f7a89">2. Measured budget (C6, main &#64; 4cb3f7a89)</a><ul>
+<li><a class="reference internal" href="#static-sram">2.1 Static SRAM</a></li>
+<li><a class="reference internal" href="#boot-heap-step-by-step">2.2 Boot heap, step by step</a><ul>
+<li><a class="reference internal" href="#before-setup">2.2.1 Before setup()</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#runtime-worst-states">2.3 Runtime worst states</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#candidate-cuts">3. Candidate cuts</a></li>
+<li><a class="reference internal" href="#milestones">4. Milestones</a></li>
+<li><a class="reference internal" href="#execution-rules-for-each-cut-pr">5. Execution rules for each cut PR</a></li>
+<li><a class="reference internal" href="#gates">6. Gates</a></li>
+<li><a class="reference internal" href="#running-total">7. Running total</a></li>
+<li><a class="reference internal" href="#owner-decisions-this-needs">8. Owner decisions this needs</a></li>
+<li><a class="reference internal" href="#evidence">9. Evidence</a></li>
+</ul>
+</li>
+</ul>
+
+          </div>
+        </div>
+      </div>
+      
+      
+    </aside>
+  </div>
+</div><script src="../../static/documentation_options.js?v=8a448e45"></script>
+    <script src="../../static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../../static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../../static/scripts/furo.js?v=46bd48cc"></script>
+    <script src="../../static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../../static/copybutton.js?v=fd10adb8"></script>
+    <script src="../../static/design-tabs.js?v=f930bc37"></script>
+    </body>
+</html>
