@@ -549,6 +549,19 @@ pub extern "C" fn ns_tcp_slot_state(slot: u32) -> u32 {
     unsafe { state_code((*core::ptr::addr_of!(TCPS)).slots.get(slot as usize).and_then(|c| c.as_ref())) }
 }
 
+/// Bytes sent and not yet acknowledged on a slot (snd_nxt - snd_una), leaving the selection
+/// alone: the incident ring's snapshot (firmware/player_app/incident_ring.h), which may run
+/// from another task or the panic handler, reads it. 0 for an empty slot.
+#[no_mangle]
+pub extern "C" fn ns_tcp_slot_inflight(slot: u32) -> u32 {
+    unsafe {
+        (*core::ptr::addr_of!(TCPS)).slots.get(slot as usize).and_then(|c| c.as_ref()).map_or(0, |c| {
+            let d = c.seq_diag();
+            d[1].wrapping_sub(d[0])
+        })
+    }
+}
+
 /// Copy the installed pairwise TK (16 bytes) into `out` for programming the hardware
 /// crypto key slot. Returns 1 if keys are installed, 0 otherwise.
 #[no_mangle]

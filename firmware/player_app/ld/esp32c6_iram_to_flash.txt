@@ -83,3 +83,13 @@ flash-first: .text._ZN20ledmapper_player_ffi12uniform_pool11apply_frame* .text._
 # ...and the cache lock's per-frame hooks (#920, main.cpp fx_cache_lock_*): render_task asks
 # for the render generation and runs the lock policy around every frame.
 flash-first: .text.lm_fx_render_gen .text._ZL16fx_cache_lock_doN13lm_cache_lock6Prober6ActionE .text._ZL17fx_cache_lock_all* .text._ZN13lm_cache_lock*
+
+# RTC no-init: the OTA loader keeps only the first boot_mark.h kKeepBytes (2 KB) of the app's
+# .rtc_noinit out of its heap; everything past it is overwritten on every loader boot (an
+# update, a crash-loop recovery, a rollback). What must survive that is pinned at the start,
+# in name order: .rtc_noinit.lm_kept.0_boot_mark (main.cpp), 1_incident (incident.cpp, the
+# incident ring), 2_crash (ota_app.cpp), 3_clock (main.cpp, the clock carry), 4_closes
+# (devlog.h, the close store): 1,212 B. The retained device log (devlog.h g_keep_store, 3 KB)
+# does not fit and follows them; across a loader stay it is lost (its crc rejects it).
+# Gate: //firmware/player_app:rtc_keep_test.
+rtc-first: SORT_BY_NAME(.rtc_noinit.lm_kept.*)

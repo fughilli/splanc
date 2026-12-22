@@ -35,8 +35,9 @@ namespace {
 constexpr const char *kOtaNs = "splanc_ota";
 constexpr uint32_t kCrashMagic = 0x4f54414c;  // "OTAL"
 
-RTC_NOINIT_ATTR uint32_t s_crash_magic;
-RTC_NOINIT_ATTR uint32_t s_crash_count;
+// RTC no-init, kept across an OTA-loader stay (.rtc_noinit.lm_kept.*, ld/esp32c6_iram_to_flash.txt).
+__attribute__((section(".rtc_noinit.lm_kept.2_crash"))) uint32_t s_crash_magic;
+__attribute__((section(".rtc_noinit.lm_kept.2_crash"))) uint32_t s_crash_count;
 
 bool g_pending = false;          // this boot is a fresh install, pending verify
 bool g_network_required = false; // the loader was online when it booted us
