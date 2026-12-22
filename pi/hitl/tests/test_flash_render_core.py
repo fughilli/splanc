@@ -94,6 +94,16 @@ class FlashRenderTest(unittest.TestCase):
             ["loop gap 409396 us > 200000 us in keypoints/settings (color_correction 401 ms)"],
         )
         self.assertEqual(core.verdict(core.report(stall, PHASES), gap_budget_us=500_000)[0], "PASS")
+        # A dispatch / netstack-pass line names its step with its fields.
+        reads = clean.replace(
+            "10:00:45.000Z [net] t=45000 segs=1 ring_full=0 loop_gap_max=40000us",
+            "10:00:44.000Z [loop] slow dispatch arm=140 220 ms: prefetch 219 lock 0 handle 0\n"
+            "10:00:45.000Z [net] t=45000 segs=1 ring_full=0 loop_gap_max=223000us",
+        )
+        self.assertEqual(
+            core.verdict(core.report(reads, PHASES))[1],
+            ["loop gap 223000 us > 200000 us in app_reads (dispatch arm=140 220 ms)"],
+        )
         # A reboot (t went backwards) starts no window; no window at all is a FAIL.
         nonet = "\n".join(x for x in clean.splitlines() if "[net]" not in x)
         self.assertIn(

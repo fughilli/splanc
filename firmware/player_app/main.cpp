@@ -965,6 +965,7 @@ static void loop_slow_note(const char *what, int64_t t0) {
 static const char *const kNvsNameOp = "nvs:name";
 static void fs_remove(const char *path);
 static void fs_write_async(const char *path, const uint8_t *data, size_t len);
+static void fs_remove_async(const char *path);
 static void fs_persist_effect(const uint8_t *frame, size_t len);
 static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_len,
                       bool remove_op);
@@ -1977,8 +1978,10 @@ static void persist_if_upload(const uint8_t *req, size_t req_len,
     }
   }
   if (reply_arm == kArmResultReady && req_arm == kArmSubmitMap) {
-    fs_write_file(kMapPath, req, req_len);
-    remove(kTopoPath);  // the previous topology no longer matches this map
+    // To the writer task, in this order (ctrldrop loopstall: the synchronous write and the
+    // usage walk after it held loopTask 60-90 ms per map upload). A read sees the queued map.
+    fs_write_async(kMapPath, req, req_len);
+    fs_remove_async(kTopoPath);  // the previous topology no longer matches this map
     groups_files_drop();  // ...nor do its LED groups (D-704)
   } else if (reply_arm == kArmResultReady && req_arm == kArmSubmitGroups) {
     // New groups (or a clear): the stored frame IS what get_stored_map reads the
@@ -2758,12 +2761,12 @@ static __attribute__((noinline)) int32_t process_upload_chunk_(const LmUploadChu
                ok ? "" : ": NOT stored");
   if (ok) {
     const char *dest = (upload_kind == 1) ? kTopoPath : kMapPath;
-    remove(dest);
+    fs_remove(dest);  // (supersedes a queued write or removal of it: it must not land after)
     if (rename(kUploadTmp, dest) != 0) {
       Log().printf("littlefs: rename %s -> %s failed\n", kUploadTmp, dest);
       remove(kUploadTmp);
     } else if (upload_kind == 0) {
-      remove(kTopoPath);  // the previous topology no longer matches this map
+      fs_remove(kTopoPath);  // the previous topology no longer matches this map
       groups_files_drop();  // ...nor do its LED groups (D-704)
     }
 #if defined(LM_SENSORS)
@@ -7820,7 +7823,21 @@ static void fs_prefetch(const uint8_t *msg, size_t len) {
 static void fs_prefetch_fxs() {
   if (fs_ok) fs_prefetch_files(false, 0);
 }
+// The calling task's CPU time so far (FreeRTOS run-time stats, us): a read-ahead's wall time
+// against its own CPU time says whether it computed / waited on the flash, or waited for the
+// render task (it runs below render). ctrldrop loopstall: a store read-ahead took ~50 ms
+// with its 16 lookups; tried with one directory walk instead, it took 54 ms of which 46-49 ms
+// were loopTask's own CPU (walk 30 ms, ~8 ms per file found): littlefs metadata work, not
+// render preemption, so the walk was dropped.
+__attribute__((noinline)) static uint32_t self_cpu_us() {
+  TaskStatus_t st;
+  vTaskGetInfo(nullptr, &st, pdFALSE, eRunning);
+  return (uint32_t)st.ulRunTimeCounter;
+}
+
 static void fs_prefetch_files(bool kp, uint32_t key) {
+  const uint32_t w0 = (uint32_t)esp_timer_get_time(), c0 = self_cpu_us();
+  int found = 0;
   const int n = 16;  // keypoint::MAX_KEYPOINTS / effect_store::MAX_STORED
   const size_t cap = kp ? 2048 : lm_fxs_header_cap();
   g_pre = static_cast<FsPre *>(calloc(n, sizeof(FsPre)));
@@ -7844,6 +7861,7 @@ static void fs_prefetch_files(bool kp, uint32_t key) {
     snprintf(path, sizeof path, "%s/%s", kFsBase, e.name);
     FILE *f = fs_open(path, "rb");
     if (f == nullptr) continue;
+    found++;
     fseek(f, 0, SEEK_END);
     long size = ftell(f);
     fseek(f, 0, SEEK_SET);
@@ -7860,6 +7878,10 @@ static void fs_prefetch_files(bool kp, uint32_t key) {
     fclose(f);
   }
   lm_prio_restore(prio);
+  const uint32_t w2 = (uint32_t)esp_timer_get_time();
+  if (w2 - w0 >= 20000)
+    Log().printf("[fs] read-ahead %s %lu ms (cpu %lu ms): %d found of 16\n", kp ? "kp" : "fxs",
+                 (unsigned long)((w2 - w0) / 1000), (unsigned long)((self_cpu_us() - c0) / 1000), found);
 }
 
 // -1: not read ahead (use the flash), -2: read ahead and absent, else the bytes copied.
