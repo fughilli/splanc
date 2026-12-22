@@ -94,9 +94,13 @@ def _steps(text):
 
 
 def _bazel_test_commands(step_text):
-    """Each `bazel test ...` command in a run script, continuation lines joined."""
+    """Each `bazel test ...` command in a run script, continuation lines joined.
+    Startup options may come between (`bazel ${OB:+--output_base=$OB} test`)."""
     joined = re.sub(r"\\\n\s*", " ", step_text)
-    return [ln.strip() for ln in joined.splitlines() if re.match(r"^\s*bazel\s+test\b", ln)]
+    startup = r"(?:\s+(?:\$\{[^}]*\}|--\S+))*"
+    return [
+        ln.strip() for ln in joined.splitlines() if re.match(rf"^\s*bazel{startup}\s+test\b", ln)
+    ]
 
 
 def test_concurrency_group_is_scoped_per_ref_not_global():
