@@ -6279,8 +6279,16 @@ static void tx_atten_begin() {
 // Console lines "WIFI MODE …" / "WIFI REJOIN" / "WIFI STATUS" (the transport handles its
 // own link diagnostics first and passes the rest here).
 #if defined(CONFIG_IDF_TARGET_ESP32C6)
+#include <soc/extmem_reg.h>  // EXTMEM_L1_CACHE_CTRL_REG: the cache's bus-shut bits
 // The systimer guard's tick hook (clock_watch.h): the IRAM shim around the flash check.
+// spi_flash_cache_enabled() alone is not enough: a flash operation SUSPENDS the C6 cache
+// (cache_hal_suspend), which shuts its buses but leaves that flag set, so with flash
+// auto-suspend off (any flash but the C6FH4's XMC, e.g. the GD25Q64 of splanc.mini's
+// ESP32-C6-WROOM-1) this ran tick() from flash inside every flash read/write. The fetch
+// faulted, and so did the flash-resident panic handler, until the interrupt watchdog reset
+// the chip with nothing logged. The bus-shut bits are the cache's actual state.
 void IRAM_ATTR cw::tick_hook() {
+  if (REG_READ(EXTMEM_L1_CACHE_CTRL_REG) & (EXTMEM_L1_CACHE_SHUT_IBUS | EXTMEM_L1_CACHE_SHUT_DBUS)) return;
   if (spi_flash_cache_enabled()) tick();
 }
 #endif
