@@ -104,8 +104,8 @@ uint32_t ns_wpa_diag(const uint8_t *eapol, uint32_t len);
 void ns_pmk_begin(const uint8_t *ssid, uint32_t ssid_len, const uint8_t *pass, uint32_t pass_len);
 uint32_t ns_pmk_step(uint32_t chunk);
 uint32_t ns_pmk_ready(void);
-uint32_t ns_sta_encrypt(const uint8_t *hdr, uint32_t hdr_len, const uint8_t *payload,
-                        uint32_t payload_len, uint8_t *out, uint32_t cap);
+uint32_t ns_sta_encrypt_in_place(const uint8_t *hdr, uint32_t hdr_len, uint8_t *frame,
+                                 uint32_t payload_len, uint32_t cap);
 uint32_t ns_sta_decrypt(const uint8_t *frame, uint32_t frame_len, uint8_t *out, uint32_t cap);
 uint32_t ns_sta_get_tk(uint8_t *out);
 // Vendor HAL (libpp): program a hardware crypto key slot. Reversed signature:
@@ -778,7 +778,10 @@ constexpr int kTxPad = 8;                     // HW-TX header pad (ppTxPkt's sec
 constexpr int kTxL2 = kTxPad + 26;            // payload offset: after the QoS 802.11 header
 constexpr int kTxIp = kTxL2 + 8;              // IP packet offset: after LLC/SNAP
 constexpr uint32_t kTxIpCap = 1600;
-uint8_t g_txf[kTxIp + kTxIpCap];
+// Room after the largest payload for the CCMP MIC: the software-encrypt fallback (no
+// hardware key yet) protects the frame in place in g_txf, with no second buffer.
+constexpr int kTxMic = 8;
+uint8_t g_txf[kTxIp + kTxIpCap + kTxMic];
 uint8_t *tx_ip_slot() { return g_txf + kTxIp; }
 
 // Build + CCMP-encrypt + transmit a DHCP message (DISCOVER/REQUEST) to the AP.
@@ -975,7 +978,7 @@ uint32_t tx_l2(const uint8_t *hdr, const uint8_t *payload, int plen, const char 
   return n;
 }
 static uint32_t tx_l2_(const uint8_t *hdr, const uint8_t *payload, int plen, const char *label) {
-  if (plen < 0 || plen > (int)(sizeof g_txf - kTxL2)) return 0;
+  if (plen < 0 || plen > (int)(sizeof g_txf - kTxL2 - kTxMic)) return 0;
   if (payload != g_txf + kTxL2) memmove(g_txf + kTxL2, payload, plen);
   payload = g_txf + kTxL2;
   if (g_hwkey) {
@@ -1001,8 +1004,13 @@ static uint32_t tx_l2_(const uint8_t *hdr, const uint8_t *payload, int plen, con
   memcpy(qhdr, hdr, 24);
   qhdr[0] = 0x88;                     // QoS Data subtype (caller set 0x08)
   qhdr[24] = 0x00; qhdr[25] = 0x00;   // QoS Control: TID 0, normal ack
-  static uint8_t enc[1700];  // static: off the deep TLS-write stack (encrypt can't run in place)
-  uint32_t el = ns_sta_encrypt(qhdr, 26, payload, plen, enc, sizeof(enc));
+  // CCMP in place: the payload already sits at g_txf + kTxL2, which is exactly where the
+  // protected MPDU's body goes (26 B QoS header + 8 B CCMP header = kTxL2), so the header and
+  // CCMP header are written in front of it and the MIC into the kTxMic tail. The 8-byte
+  // HW-TX pad isn't used on this path; the MPDU starts at g_txf.
+  static_assert(kTxL2 == 26 + 8, "the CCMP body offset of a QoS Data frame");
+  uint8_t *enc = g_txf;
+  uint32_t el = ns_sta_encrypt_in_place(qhdr, 26, enc, plen, sizeof g_txf);
   if (el > 0) {
     tx_send_acked(enc, el);  // unicast to the AP (a1 = BSSID): ACK + MAC retries
     static int dbg = 0;
