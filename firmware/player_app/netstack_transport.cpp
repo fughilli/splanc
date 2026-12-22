@@ -35,6 +35,7 @@
 #endif  // our public API + the shared lm_ws_dispatch seam
 #include "session_takeover.h"    // #444: when a newcomer may take over the idle session
 #include "tls_region.h"         // mbedtls's own memory region
+#include "incident.h"           // the incident ring's triggers + snapshot (weak: not in the loader)
 #include "device_cert.h"        // this device's own TLS key + cert (first-boot generated)
 #include "dhcp_reply.h"
 #include "icmp_echo.h"
@@ -152,6 +153,7 @@ uint32_t ns_tcp_slots(void);
 void ns_tcp_select(uint32_t slot);
 uint32_t ns_tcp_tx_pending_any(void);       // ns_tcp_tx_pending over every slot
 uint32_t ns_tcp_slot_state(uint32_t slot);  // ns_tcp_state of a slot, leaving the selection
+uint32_t ns_tcp_slot_inflight(uint32_t slot);  // a slot's unacked bytes, leaving the selection
 // Vendor lower-MAC RX filter surface (libpp) — set a real STA accept policy so the
 // hardware crypto engine does per-address CCMP decrypt instead of promiscuous accept-all.
 void ic_set_rx_policy(uint32_t vif, uint32_t a1, uint32_t a2, uint32_t a3);
@@ -281,6 +283,11 @@ uint32_t g_arp_next_ms = 0;
 int64_t g_rx_reap_us = 0;
 uint32_t g_rx_hw_us = 0;
 bool g_rx_hw_ok = false;
+int8_t g_rx_rssi = 0;  // that vector's RSSI
+// The incident ring's link view: when a frame from our AP (and its last beacon) arrived, and
+// the last RSSI an RX vector gave for one (only kept while the mesh is on or NTP is out).
+uint32_t g_inc_rx_ms = 0, g_inc_beacon_ms = 0;
+int8_t g_inc_rssi = 0;
 bool g_sntp_stamp = false;  // an NTP request is out: reap with the RX vector
 uint8_t g_sntp_rxv[92];     // that vector (p2p::RXV_LEN)
 const uint8_t GATEWAY[4] = {10, 42, 0, 1};
@@ -1859,6 +1866,9 @@ struct Session {
   uint32_t txstuck_since = 0, last_una = 0;
   uint32_t quiet_since = 0, last_rx = 0;
   uint32_t close_since = 0, close_prog = 0;
+  // When the peer last acknowledged (or nothing was outstanding): the incident ring's
+  // ms-since-ACK. una_seen = snd_una at that moment.
+  uint32_t una_seen = 0, una_ms = 0;
   uint32_t last_state = 99;
   int last_hstate = -1;
   // WS reassembly buffer. Clients shard anything over CHUNK_BYTES (4096) into UploadChunk
@@ -1999,6 +2009,8 @@ __attribute__((noinline)) static void close_record(bool existed) {
   // manifest would otherwise flush the sessions that matter out of the ring.
   const bool keep = (had || !derived) && r.reason != lm_devlog::kCloseServed;
   if (st) lm_devlog::closes_record(st, r, keep);
+  // The incident ring (incident.h) keeps a snapshot of a close the client didn't ask for.
+  if (lm_incident_session_close) lm_incident_session_close(r.reason, r.err);
   if (!s->close_logged)
     Console().printf("[wss] closed: %s (%ld) session %u ws=%u tls=%u%s\n", lm_devlog::close_reason_name(r.reason),
                      (long)r.err, (unsigned)r.session, (unsigned)r.was_ws_up, s->tls_hs ? 1u : 0u,
@@ -3273,6 +3285,10 @@ __attribute__((always_inline)) static inline void serve_slot() {
     improv_ble_request_disconnect();
   }
   g_s->was_active = wss_active;
+  {  // the incident ring's ms-since-ACK: the oldest unacked byte's wait (0 with none out)
+    const uint32_t una = ns_tcp_snd_una();
+    if (una != g_s->una_seen || ns_tcp_tx_room() >= 2048) g_s->una_seen = una, g_s->una_ms = millis();
+  }
   if (s != g_s->last_state) { Console().printf("*** SERVER %d state -> %u ***\n", sess_index(g_s) + 1, s); g_s->last_state = s; }
   // Graceful load-shedding gate. Arm the tcp layer to fast-REJECT (RST|ACK) a SYN from a
   // DIFFERENT peer ONLY while this slot is a live, established, actively-serving session —
@@ -3481,6 +3497,7 @@ __attribute__((always_inline)) static inline void serve_slot() {
         lm_mesh::BelowRender below(true);
         r = mbedtls_ssl_handshake(cur_ssl());
       }
+      if (lm_incident_loop_excuse) lm_incident_loop_excuse();  // an ECDHE step runs long by design
       if (r == 0) {
         g_s->tls_hs = true;
         Console().printf("*** TLS HANDSHAKE COMPLETE (%s) ***\n", mbedtls_ssl_get_ciphersuite(cur_ssl()));
@@ -3730,6 +3747,9 @@ void netstack_loop() {
   bool a1_group = (rx[4] & 0x01) != 0;
   if (n >= 24 && (a1_us || a1_group) &&
       (memcmp(rx + 10, g_bssid, 6) == 0 || memcmp(rx + 16, g_bssid, 6) == 0)) {
+    g_inc_rx_ms = millis();  // the incident ring's link clocks (incident_ring.h)
+    if (rx[0] == 0x80) g_inc_beacon_ms = g_inc_rx_ms;
+    if (g_rx_hw_ok) g_inc_rssi = g_rx_rssi;
     if (rx[0] == 0xb0 && st == AUTH && g_deaf_factory && g_mac_step == lm_join::MacStep::kFactory) {
       // WIFI DEAF (fault injection): this answer "never arrived".
     } else if (rx[0] == 0xb0 && st == AUTH) { // auth resp
@@ -3781,6 +3801,8 @@ void netstack_loop() {
       uint16_t reason = (n >= 26) ? (uint16_t)(rx[24] | (rx[25] << 8)) : 0;
       Console().printf("[t=%lu] *** WiFi %s (reason=%u) — re-joining ***\n",
                     (unsigned long)millis(), rx[0] == 0xc0 ? "DEAUTH" : "DISASSOC", reason);
+      if (lm_incident_capture && st == DONE)  // before the sessions are cleared: they're in it
+        lm_incident_capture(lm_incident::kWifiLost, rx[0] == 0xc0 ? "deauth" : "disassoc", 0, (uint8_t)reason);
       // Mid-4-way (reason 15 = handshake timeout, 2/23 = an AP that refuses outright):
       // evidence for the wrong-password watch (psk_reject.h). The re-join below is the
       // same either way; a report also tells the Improv central.
@@ -3962,6 +3984,8 @@ void netstack_loop() {
         } else if (plen >= 5 && lm_mesh::console(pbuf)) {
           // the mesh console (mesh_glue.h)
 #endif
+        } else if (plen >= 8 && strncasecmp(pbuf, "INCIDENT", 8) == 0 && lm_incident_console) {
+          lm_incident_console(pbuf + 8);  // the incident ring (incident.h): LIST | TEST | PANIC
         } else if (plen >= 5 && strncasecmp(pbuf, "kiosk", 5) == 0) {
           // Kiosk mode (kiosk_ffi.rs): "kiosk off" (the recovery path) / "kiosk status".
           netstack_console_hook(pbuf, plen);
@@ -4715,5 +4739,38 @@ void netstack_loop() {
     uint8_t rb[256];
     uint32_t rn = ns_tcp_recv(rb, sizeof(rb) - 1);
     if (rn > 0) { rb[rn] = 0; Console().printf("*** TCP RX (%u B): %s ***\n", rn, (char *)rb); }
+  }
+}
+
+// The incident ring's view of this transport (incident.h): the wss sessions, the Wi-Fi link
+// and the mesh. Plain reads, no slot selection, so any task and the panic handler may call it.
+void lm_incident_fill_net(lm_incident::Record *r, bool panic) {
+  (void)panic;
+  const uint32_t now = (uint32_t)millis();
+  r->tls_slots = tls_region_stats().slots_used;
+  for (int i = 0; i < kSessions && i < 2; i++) {
+    const Session &ss = g_sess[i];
+    uint8_t st = (uint8_t)(ns_tcp_slot_state((uint32_t)i) & 7);
+    if (ss.tls_hs) st |= lm_incident::kSessTls;
+    if (ss.ws_up) st |= lm_incident::kSessWs;
+    if (ss.ws_closing) st |= lm_incident::kSessClosing;
+    if (ss.responding) st |= lm_incident::kSessResponding;
+    const uint16_t inflight = lm_incident::ms16(ns_tcp_slot_inflight((uint32_t)i));
+    const uint16_t since_ack = lm_incident::ms16(ss.una_ms ? now - ss.una_ms : 0xffffu);
+    if (i == 0) r->s0_state = st, r->s0_inflight = inflight, r->s0_ms_since_ack = since_ack;
+    else r->s1_state = st, r->s1_inflight = inflight, r->s1_ms_since_ack = since_ack;
+  }
+  r->rssi = g_inc_rssi;
+  r->channel = g_chan;
+  r->bssid_suffix = (uint16_t)(g_bssid[4] << 8 | g_bssid[5]);
+  r->ms_since_beacon = lm_incident::ms16(g_inc_beacon_ms ? now - g_inc_beacon_ms : 0xffffu);
+  r->ms_since_rx = lm_incident::ms16(g_inc_rx_ms ? now - g_inc_rx_ms : 0xffffu);
+  if (g_leased && !g_authenticating) r->flags |= lm_incident::kFlagJoined;
+  if (g_mesh && ns_mesh_get) {
+    r->flags |= lm_incident::kFlagMeshOn;
+    r->mesh_role = (uint8_t)ns_mesh_get(g_mesh, 12);
+    const uint32_t nb = ns_mesh_get(g_mesh, 13), q = ns_mesh_get(g_mesh, 14);
+    r->mesh_members = (uint8_t)(nb > 255 ? 255 : nb);
+    r->mesh_queue = (uint8_t)(q > 255 ? 255 : q);
   }
 }

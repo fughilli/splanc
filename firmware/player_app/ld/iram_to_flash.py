@@ -40,13 +40,20 @@ misses (the per-LED fx shade path):
      order (growing main.cpp / netstack_transport.cpp used to shift the whole Rust
      player and move fx_bench's per-frame cost by ~9 k cycles, e.g. sweep16 +16%).
 
+  6. an `rtc-first:` rule (`rtc-first: <input-section glob> ...`) adds `*(<globs>)` at the
+     start of .rtc_noinit, right after its `_rtc_noinit_start = ABSOLUTE(.);`, so those
+     input sections open the app's RTC no-init block whatever the link order. The OTA
+     loader keeps only the block's first boot_mark.h kKeepBytes out of its heap: what must
+     survive a loader stay (the boot mark, the incident ring, ...) is pinned there
+     (tests/test_rtc_keep.py).
+
 Nothing else changes; the link runs with --orphan-handling=warn, so a section
 that ends up placed nowhere is a loud warning, and the caller asserts every rule
 matched something.
 
 usage: iram_to_flash.py RULES IN_SECTIONS_LD OUT_SECTIONS_LD
-RULES lines: `<file>[ <section> ...]`, `iram: <section> ...` or
-`flash-first: <section> ...`, `#` comments.
+RULES lines: `<file>[ <section> ...]`, `iram: <section> ...`,
+`flash-first: <section> ...` or `rtc-first: <section> ...`, `#` comments.
 """
 
 import re
@@ -194,10 +201,41 @@ def flash_first(src, rules, hits):
     raise SystemExit("iram_to_flash: no .flash.text section")
 
 
+RTC_NOINIT = re.compile(r"^\s*\.rtc_noinit\s*(\(NOLOAD\))?\s*:")
+RTC_NOINIT_START = re.compile(r"^\s*_rtc_noinit_start\s*=\s*ABSOLUTE\(\.\)\s*;")
+
+
+def rtc_first(src, rules, hits):
+    """Rule kind 6 (see the module doc): place input sections first in .rtc_noinit, right
+    after its `_rtc_noinit_start = ABSOLUTE(.);`, one statement per rule in rule order.
+    Idempotent, like flash_first."""
+    pins = [r for r in rules if r[0] == "rtc-first:"]
+    if not pins:
+        return src
+    lines = src.splitlines(keepends=True)
+    for i, line in enumerate(lines):
+        if RTC_NOINIT.match(line):
+            k = i + 1
+            while k < len(lines) and not lines[k].strip().startswith("}"):
+                if RTC_NOINIT_START.match(lines[k]):
+                    adds = []
+                    for r in pins:
+                        add = f"    *({' '.join(r[1])})\n"
+                        hits[r] += 1
+                        if add not in lines and add not in adds:
+                            adds.append(add)
+                    lines[k + 1 : k + 1] = adds
+                    return "".join(lines)
+                k += 1
+            break
+    raise SystemExit("iram_to_flash: no `_rtc_noinit_start` in a .rtc_noinit section")
+
+
 def rewrite(src, rules):
     out, hits = [], {r: 0 for r in rules}
     src = to_iram(src, rules, hits)
-    rules_ram_to_flash = [r for r in rules if r[0] not in ("iram:", "flash-first:")]
+    src = rtc_first(src, rules, hits)
+    rules_ram_to_flash = [r for r in rules if r[0] not in ("iram:", "flash-first:", "rtc-first:")]
     src = carve(src, rules_ram_to_flash, hits)
     # After carve: carve also inserts at the top of .flash.text, and these must lead.
     src = flash_first(src, rules, hits)
@@ -247,7 +285,7 @@ def rewrite(src, rules):
 def main():
     rules = parse_rules(open(sys.argv[1]).read())
     for r in rules:
-        if r[0] in ("iram:", "flash-first:") and not r[1]:
+        if r[0] in ("iram:", "flash-first:", "rtc-first:") and not r[1]:
             sys.exit(f"iram_to_flash: a `{r[0]}` rule needs at least one section")
     text, hits = rewrite(open(sys.argv[2]).read(), rules)
     dead = [r for r, n in hits.items() if n == 0]

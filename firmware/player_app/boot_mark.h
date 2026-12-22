@@ -33,7 +33,9 @@ constexpr uint16_t kClean = 0xffff;
 // After setup() returns, the boot counts as finished once it has run this long.
 constexpr uint32_t kStableMs = 30000;
 // The bytes at the start of LP RAM the loader keeps out of its heap for the app's
-// .rtc_noinit (the clock carry, the crash counter, this mark, the incident ring).
+// .rtc_noinit: this mark, the incident ring, the crash counter, the clock carry and the close
+// store, pinned there in that order (.rtc_noinit.lm_kept.*, ld/esp32c6_iram_to_flash.txt;
+// gate tests/test_rtc_keep.py). The retained device log follows them and is not kept.
 constexpr size_t kKeepBytes = 2048;
 // The incident ring's record kind for "the previous boot died" (incident_ring.h Kind).
 constexpr uint8_t kIncidentKind = 10;

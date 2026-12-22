@@ -52,6 +52,7 @@
 #include "firmware/player_app/player_ffi.h"  // the Wi-Fi policy types (wifi_ffi.rs)
 #include "firmware/player_app/serial_log.h"
 #include "firmware/player_app/devlog.h"  // the retained device log (get_device_log)
+#include "firmware/player_app/incident.h"  // the incident ring (survives soft resets)
 #include "firmware/c6dfu/c6dfu.h"
 #include "firmware/p4/link/link_codec.h"
 #include "flash_suspend/lm_flash_suspend.h"
@@ -1143,6 +1144,8 @@ void setup() {
   // console never stalls the loop.
   Serial.setTxTimeoutMs(100);
   log_drain_start();
+  // The incident ring (incident.cpp): kept across a soft reset, cleared by a power-on.
+  if (lm_incident_boot) lm_incident_boot();
   // Flash auto-suspend (D-459) before anything writes the flash: a littlefs erase (the mesh
   // state, the TLS identity) then never stalls the SDIO slave or the netstack (code keeps
   // running from flash). Only on the flash it was measured on; the stock lock otherwise.
@@ -1190,6 +1193,12 @@ void setup() {
 }
 
 void loop() {
+  {  // the incident ring's loop clock (incident.h): the gap since the previous pass began
+    static uint32_t s_pass_ms = 0;
+    const uint32_t now = millis();
+    if (s_pass_ms != 0 && lm_incident_loop_gap) lm_incident_loop_gap(now - s_pass_ms);
+    s_pass_ms = now;
+  }
   {
     const uint32_t f = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     if (f < g_heap_window_min) g_heap_window_min = f;

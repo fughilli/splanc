@@ -109,6 +109,9 @@ pub struct GwStats {
     pub ctl_in: u32,
     pub ctl_refused: u32,
     pub ctl_busy: u32,
+    /// Sends / shares / visitor plays / admin operations refused BUSY (the incident ring's
+    /// gateway refusal storm; ctl_busy counts the member side).
+    pub busy: u32,
     pub ctl_ok: u32,
     pub ctl_failed: u32,
     pub replies: u32,
@@ -796,6 +799,7 @@ pub unsafe extern "C" fn ns_mesh_app(m: *mut Mesh, conn: u32, frame: *const u8, 
                     }
                     Err(e) => {
                         m.gw.stats.send_failed += 1;
+                        m.gw.stats.busy += (e == err::BUSY) as u32;
                         m.log(format_args!("[mesh] gw share op={op} module={} refused err={e}", module as u8));
                         encode_result::<16>(out, op, e, None, None, 0) as i32
                     }
@@ -805,6 +809,7 @@ pub unsafe extern "C" fn ns_mesh_app(m: *mut Mesh, conn: u32, frame: *const u8, 
                 Err(e) => {
                     m.gw.stats.send_refused += (e == err::NOT_ALLOWED) as u32;
                     m.gw.stats.send_failed += (e != err::NOT_ALLOWED) as u32;
+                    m.gw.stats.busy += (e == err::BUSY) as u32;
                     m.log(format_args!("[mesh] gw send op={op} refused err={e}"));
                     encode_result::<16>(out, op, e, None, None, 0) as i32
                 }
@@ -1220,6 +1225,7 @@ fn admin(m: &mut Mesh, conn: usize, a: &Admin<'_>, now_us: i64) -> (u32, u32) {
                 }
                 Err(e) => {
                     m.log(format_args!("[mesh] admin op={} node={node:04x} refused {:?}", a.op, e));
+                    m.gw.stats.busy += (admin_err(e) == aerr::BUSY) as u32;
                     (admin_err(e), 0)
                 }
             }
@@ -1253,6 +1259,7 @@ unsafe fn visitor_send(m: &mut Mesh, conn: usize, op: u32, s: &Send<'_>, group: 
     let targets = if group == 0 { Targets::All } else { Targets::Group(group) };
     let refuse = |m: &mut Mesh, out: &mut [u8], e: u32| {
         m.gw.stats.send_refused += 1;
+        m.gw.stats.busy += (e == err::BUSY) as u32;
         m.log(format_args!("[mesh] visitor send op={op} refused err={e}"));
         encode_result::<16>(out, op, e, None, None, 0) as i32
     };

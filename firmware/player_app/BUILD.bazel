@@ -930,6 +930,7 @@ cc_library(
         "-Dnetstack_console_inject=c6_netstack_console_inject",
     ],
     deps = [
+        ":incident_ring",
         ":link_sim_fake_idf",
         "//firmware/p4/link:link_codec",
         "//firmware/p4/link:link_mesh",
@@ -1089,6 +1090,64 @@ cc_test(
         "session_takeover_test.cc",
     ],
     copts = ["-UNDEBUG"],
+)
+
+# The incident ("traceback") ring (docs/design/device-log.md): the pure core (layout, CRCs,
+# ring, rate limit, storm window) and the C ABI the transports call. Header-only; the
+# netstack transport includes it (its calls are weak: the OTA loader has no :incident).
+cc_library(
+    name = "incident_ring",
+    hdrs = [
+        "incident.h",
+        "incident_devlog.h",
+        "incident_ring.h",
+    ],
+    includes = ["."],
+    deps = [
+        ":boot_mark",
+        ":devlog_wire",
+    ],
+)
+
+cc_test(
+    name = "incident_ring_test",
+    srcs = ["incident_ring_test.cc"],
+    deps = [":incident_ring"],
+)
+
+# A capture allocates nothing (malloc / new counted on the host).
+cc_test(
+    name = "incident_noalloc_test",
+    srcs = ["incident_noalloc_test.cc"],
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [":incident_ring"],
+)
+
+# The firmware half: the ring in RTC no-init RAM, the snapshot, the panic wrap and the
+# shutdown handler. Linked by the C6 player, the C6 front end and the P4 player.
+cc_library(
+    name = "incident",
+    srcs = [
+        "console_watch.h",
+        "devlog_keep.h",
+        "incident.cpp",
+        "serial_log.h",
+        ":build_info_h",
+    ],
+    copts = ["-fno-rtti"],
+    # The panic hook: panic_handler.c calls esp_panic_handler across objects, so --wrap
+    # reaches it (__wrap_esp_panic_handler in incident.cpp, then the real one).
+    linkopts = ["-Wl,--wrap=esp_panic_handler"],
+    target_compatible_with = select({
+        "@embedded//platforms:is_esp32c6": [],
+        "@embedded//platforms:is_esp32p4": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = [
+        ":incident_ring",
+        "@embedded//libs/board:arduino_core",
+    ],
+    alwayslink = True,
 )
 
 # Per-device TLS identity (docs/design/per-device-cert.md): the blob format + the
@@ -1557,6 +1616,7 @@ cc_library(
         # The mesh (the C6 players and the P4's C6 front end: the backhaul is the C6 MAC's).
         "@embedded//platforms:is_esp32c6": [
             ":flash_suspend",  # the SPI1 lock (flash auto-suspend, D-459)
+            ":incident",  # the incident ring (docs/design/device-log.md)
             ":mesh_ffi",
             "//firmware/mesh/swarm:swarm_crypto",  # SHA-256/HMAC under the envelope's HKDF
         ],
@@ -1681,6 +1741,7 @@ cc_binary(
         ":mesh_grid",
         ":improv_ble_netstack",
         ":improv_codec",
+        ":incident",  # the incident ring (docs/design/device-log.md)
         # The mesh node (docs/design/mesh.md §8.2): the C6 front end runs the mesh layer
         # and forwards control for its own P4 over the link (relay_main.cpp).
         ":mesh_ffi",
@@ -1809,6 +1870,7 @@ cc_library(
     deps = [
         ":device_cert",
         ":improv_codec",
+        ":incident_ring",  # the incident ring's triggers (weak calls: the loader has no :incident)
         ":ws_codec",
         ffi,  # ns_* heapless MAC/CCMP/TCP FFI
         "@embedded//libs/board:arduino_core",
@@ -2183,6 +2245,7 @@ P4_PLAYER_MODULES = select({
         ":device_cert_core",
         ":identify_blink",
         ":improv_codec",
+        ":incident",  # the incident ring (docs/design/device-log.md)
         ":mesh_grid",
         ":player_ffi",
         ":ws_codec",
@@ -2367,6 +2430,7 @@ cc_binary(
         ":color_correction",
         ":identify_blink",
         ":improv_codec",
+        ":incident_ring",  # main.cpp's incident hooks (weak: these images link no ring)
         ":mesh_grid",
         ":osc_bench_fxb_res",
         ":ota_app",
@@ -2456,6 +2520,7 @@ cc_binary(
         ":color_correction",
         ":identify_blink",
         ":improv_codec",
+        ":incident_ring",  # main.cpp's incident hooks (weak: these images link no ring)
         ":jit_bench_fxb_res",
         ":mesh_grid",
         ":ota_app",
@@ -2904,6 +2969,28 @@ py_test(
     main = "tests/test_tls_abi.py",
     # Linux CI, as stack_bound_test: the macOS runner's riscv objdump exits 101 in the
     # sandbox.
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
+# The app's RTC no-init records (boot mark, incident ring, crash counter, clock carry, close
+# store) lie inside the prefix the OTA loader keeps out of its heap (boot_mark.h kKeepBytes):
+# the incident ring at offset 3336 lost every record across a loader stay.
+py_test(
+    name = "rtc_keep_test",
+    srcs = ["tests/test_rtc_keep.py"],
+    data = [
+        "boot_mark.h",
+        ":esp32c6_loader_elf",
+        ":esp32c6_netstack_elf",
+    ],
+    env = {
+        "BOOT_MARK_H": "$(rlocationpath boot_mark.h)",
+        "ELF": "$(rlocationpath :esp32c6_netstack_elf)",
+        "LOADER_ELF": "$(rlocationpath :esp32c6_loader_elf)",
+    },
+    main = "tests/test_rtc_keep.py",
+    # Builds the firmware images, like data_bss_test (Linux CI).
     target_compatible_with = ["@platforms//os:linux"],
     deps = ["@rules_python//python/runfiles"],
 )
