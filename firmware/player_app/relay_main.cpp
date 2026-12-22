@@ -571,6 +571,14 @@ extern "C" uint32_t lm_mesh_effect_file(uint8_t *buf, uint32_t cap) {
   return n;
 }
 
+// The P4's fx.pb write counter, as far as this copy of it goes (mesh_blob.rs LocalLook): 0
+// while the copy isn't current (the mesh asks again).
+extern "C" uint32_t lm_mesh_fx_gen(uint32_t *gen) {
+  if (!fx_current()) return 0;
+  *gen = g_fx_gen;
+  return 1;
+}
+
 // A gateway's catch-up of a member that joins late (its scene and deck B): the P4 holds
 // them, and reading them over the link from the mesh's tick is a follow-up, so a late joiner
 // gets the shared effect but not this gateway's slider values. (The share's check is
@@ -792,6 +800,22 @@ extern "C" uint32_t lm_mesh_state_store(const uint8_t *buf, uint32_t len) {
     return 0;
   }
   return fs_write_file(kMeshStatePath, buf, len) ? 1 : 0;
+}
+
+// Where the P4's deck-A effect came from and when (mesh_blob.rs LocalLook): kept here, on the
+// chip that runs the mesh, across a reboot.
+static const char kMeshLookPath[] = "/lfs/mesh_look.bin";
+
+extern "C" uint32_t lm_mesh_look_load(uint8_t *buf, uint32_t cap) {
+  return (uint32_t)fs_read_file(kMeshLookPath, buf, cap);
+}
+
+extern "C" uint32_t lm_mesh_look_store(const uint8_t *buf, uint32_t len) {
+  if (buf == nullptr || len == 0) {
+    if (g_fs_ok) remove(kMeshLookPath);
+    return 1;
+  }
+  return fs_write_file(kMeshLookPath, buf, len) ? 1 : 0;
 }
 
 namespace {
