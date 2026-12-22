@@ -453,7 +453,7 @@
     {
       "kind": "coarse-claim",
       "entity": "PR-34",
-      "message": "PR-34: the legacy whole-target reference of //web:fec_test claims 8 per-case result(s) at once (requirements/requirements.yaml:523); claim them as {target: //web:fec_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "message": "PR-34: the legacy whole-target reference of //web:fec_test claims 9 per-case result(s) at once (requirements/requirements.yaml:523); claim them as {target: //web:fec_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
       "route": "autonomous"
     },
     {

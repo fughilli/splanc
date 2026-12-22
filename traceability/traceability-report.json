@@ -20,9 +20,9 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5114,
-    "test_cases_owned": 953,
-    "test_cases_unowned": 4161,
+    "test_cases": 5125,
+    "test_cases_owned": 955,
+    "test_cases_unowned": 4170,
     "test_cases_quarantined": 0,
     "gaps": 81
   },
@@ -1093,6 +1093,14 @@
         "synthetic": false,
         "ran": true
       },
+      "//firmware/player_app:cache_lock_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
       "//firmware/player_app:clock_pool_test": {
         "cases": 1,
         "owned": 0,
@@ -1196,7 +1204,7 @@
         "ran": true
       },
       "//firmware/player_app:dhcp_reply_test": {
-        "cases": 5,
+        "cases": 6,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -1420,8 +1428,8 @@
         "ran": true
       },
       "//firmware/player_app:memory_workloads_test": {
-        "cases": 4,
-        "owned": 4,
+        "cases": 5,
+        "owned": 5,
         "quarantined": 0,
         "owners": [
           "PR-21"
@@ -1730,7 +1738,7 @@
         "ran": true
       },
       "//firmware/player_app:wifi_scan_test": {
-        "cases": 17,
+        "cases": 18,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -4154,8 +4162,8 @@
         "ran": true
       },
       "//web:fec_test": {
-        "cases": 8,
-        "owned": 8,
+        "cases": 9,
+        "owned": 9,
         "quarantined": 0,
         "owners": [
           "PR-34"
@@ -4342,6 +4350,14 @@
       },
       "//web:fxbFormat6_test": {
         "cases": 4,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
+      "//web:fxbSize_test": {
+        "cases": 6,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -5964,7 +5980,7 @@
       {
         "code": "coarse-claim",
         "severity": "warning",
-        "message": "PR-34: the legacy whole-target reference of //web:fec_test claims 8 per-case result(s) at once (requirements/requirements.yaml:523); claim them as {target: //web:fec_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+        "message": "PR-34: the legacy whole-target reference of //web:fec_test claims 9 per-case result(s) at once (requirements/requirements.yaml:523); claim them as {target: //web:fec_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
         "entities": [
           "PR-34"
         ],
@@ -6028,8 +6044,8 @@
     "granularity": {
       "owned_by_literal": 31,
       "owned_by_pattern": 0,
-      "owned_by_whole": 355,
-      "owned_by_tag": 567,
+      "owned_by_whole": 356,
+      "owned_by_tag": 568,
       "coarse_claims": 32
     }
   },
@@ -7921,6 +7937,16 @@
       "declared": []
     },
     {
+      "case": "//firmware/player_app:cache_lock_test#[target]",
+      "target": "//firmware/player_app:cache_lock_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//firmware/player_app:clock_pool_test#[target]",
       "target": "//firmware/player_app:clock_pool_test",
       "path": "[target]",
@@ -8523,6 +8549,15 @@
       "case": "//firmware/player_app:dhcp_reply_test#dhcp_reply::rejects_truncated_or_malformed_packets",
       "target": "//firmware/player_app:dhcp_reply_test",
       "path": "dhcp_reply::rejects_truncated_or_malformed_packets",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:dhcp_reply_test#dhcp_reply::request_flags_alternate_broadcast_then_unicast",
+      "target": "//firmware/player_app:dhcp_reply_test",
+      "path": "dhcp_reply::request_flags_alternate_broadcast_then_unicast",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -9434,6 +9469,18 @@
       "case": "//firmware/player_app:memory_workloads_test#memory_workloads_test::a_realistic_scan_topology_is_stored_beside_its_map_and_plays",
       "target": "//firmware/player_app:memory_workloads_test",
       "path": "memory_workloads_test::a_realistic_scan_topology_is_stored_beside_its_map_and_plays",
+      "owner": "PR-21",
+      "via": "tag",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-21"
+      ]
+    },
+    {
+      "case": "//firmware/player_app:memory_workloads_test#memory_workloads_test::an_effect_past_the_buffer_is_refused_with_effect_too_large",
+      "target": "//firmware/player_app:memory_workloads_test",
+      "path": "memory_workloads_test::an_effect_past_the_buffer_is_refused_with_effect_too_large",
       "owner": "PR-21",
       "via": "tag",
       "status": "passed",
@@ -10394,6 +10441,15 @@
       "case": "//firmware/player_app:wifi_scan_test#wifi_scan::backoff_is_capped_and_unbounded",
       "target": "//firmware/player_app:wifi_scan_test",
       "path": "wifi_scan::backoff_is_capped_and_unbounded",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:wifi_scan_test#wifi_scan::boot_scan_miss_sweeps_at_once",
+      "target": "//firmware/player_app:wifi_scan_test",
+      "path": "wifi_scan::boot_scan_miss_sweeps_at_once",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -44663,6 +44719,17 @@
       "file": "web/dist-test/tests/fec.test.js"
     },
     {
+      "case": "//web:fec_test#fec::Splanc MAX code books (D-431: cap 32768) decode at the widest word",
+      "target": "//web:fec_test",
+      "path": "fec::Splanc MAX code books (D-431: cap 32768) decode at the widest word",
+      "owner": "PR-34",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/fec.test.js"
+    },
+    {
       "case": "//web:fec_test#fec::a legacy fec-less code-book still uses the raw Gray word",
       "target": "//web:fec_test",
       "path": "fec::a legacy fec-less code-book still uses the raw Gray word",
@@ -46355,6 +46422,66 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/fxbFormat6.test.js"
+    },
+    {
+      "case": "//web:fxbSize_test#fxbSize::a C6 that doesn't say its limit gets 4 KiB; a wide one that doesn't say is left to answer",
+      "target": "//web:fxbSize_test",
+      "path": "fxbSize::a C6 that doesn't say its limit gets 4 KiB; a wide one that doesn't say is left to answer",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/fxbSize.test.js"
+    },
+    {
+      "case": "//web:fxbSize_test#fxbSize::a whole-mesh share is refused too: the gateway must hold the whole effect to share it",
+      "target": "//web:fxbSize_test",
+      "path": "fxbSize::a whole-mesh share is refused too: the gateway must hold the whole effect to share it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/fxbSize.test.js"
+    },
+    {
+      "case": "//web:fxbSize_test#fxbSize::a window the device refuses mid-upload (effect_too_large) fails the upload at once",
+      "target": "//web:fxbSize_test",
+      "path": "fxbSize::a window the device refuses mid-upload (effect_too_large) fails the upload at once",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/fxbSize.test.js"
+    },
+    {
+      "case": "//web:fxbSize_test#fxbSize::fxbSizeProblem: at the limit is fine, one byte over says so",
+      "target": "//web:fxbSize_test",
+      "path": "fxbSize::fxbSizeProblem: at the limit is fine, one byte over says so",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/fxbSize.test.js"
+    },
+    {
+      "case": "//web:fxbSize_test#fxbSize::maxEffectBytesFor: fx_max wins, a C6 without it holds 4 KiB, an older wide device can't say",
+      "target": "//web:fxbSize_test",
+      "path": "fxbSize::maxEffectBytesFor: fx_max wins, a C6 without it holds 4 KiB, an older wide device can't say",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/fxbSize.test.js"
+    },
+    {
+      "case": "//web:fxbSize_test#fxbSize::submitEffect refuses an effect past the device's buffer before sending any of it",
+      "target": "//web:fxbSize_test",
+      "path": "fxbSize::submitEffect refuses an effect past the device's buffer before sending any of it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/fxbSize.test.js"
     },
     {
       "case": "//web:fxbTextures_test#fxbTextures::offsets past a non-empty manifest/consts/code",
@@ -69202,8 +69329,8 @@
       "basis": "own",
       "set": {
         "complete": true,
-        "members": 4,
-        "passed": 4,
+        "members": 5,
+        "passed": 5,
         "failed": 0,
         "error": 0,
         "skipped": 0,
@@ -69241,6 +69368,15 @@
           "level": "simulation"
         },
         {
+          "case": "//firmware/player_app:memory_workloads_test#memory_workloads_test::an_effect_past_the_buffer_is_refused_with_effect_too_large",
+          "target": "//firmware/player_app:memory_workloads_test",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
           "case": "//firmware/player_app:memory_workloads_test#memory_workloads_test::an_effect_with_per_led_state_renders_every_led_at_the_cap",
           "target": "//firmware/player_app:memory_workloads_test",
           "selector": "tag",
@@ -69265,6 +69401,12 @@
         },
         {
           "name": "memory_workloads_test::a_realistic_scan_topology_is_stored_beside_its_map_and_plays",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//firmware/player_app:memory_workloads_test"
+        },
+        {
+          "name": "memory_workloads_test::an_effect_past_the_buffer_is_refused_with_effect_too_large",
           "status": "passed",
           "level": "simulation",
           "target": "//firmware/player_app:memory_workloads_test"
@@ -69345,6 +69487,15 @@
           "path": "firmware/player_app/tests/memory_workloads.rs",
           "line": 298,
           "symbol": "fn a_group_effect_at_the_cap_links_lanes_out_of_the_fx_arena"
+        },
+        {
+          "ids": [
+            "PR-21"
+          ],
+          "relation": "verifies",
+          "path": "firmware/player_app/tests/memory_workloads.rs",
+          "line": 379,
+          "symbol": "fn an_effect_past_the_buffer_is_refused_with_effect_too_large"
         }
       ]
     },
@@ -73787,8 +73938,8 @@
       "basis": "own",
       "set": {
         "complete": true,
-        "members": 78,
-        "passed": 78,
+        "members": 79,
+        "passed": 79,
         "failed": 0,
         "error": 0,
         "skipped": 0,
@@ -74214,6 +74365,15 @@
         },
         {
           "case": "//web:fec_test#fec::EVERY single bit error is corrected to the right id",
+          "target": "//web:fec_test",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:fec_test#fec::Splanc MAX code books (D-431: cap 32768) decode at the widest word",
           "target": "//web:fec_test",
           "selector": "*whole*",
           "via": "model",
@@ -74780,6 +74940,12 @@
         },
         {
           "name": "fec::EVERY single bit error is corrected to the right id",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//web:fec_test"
+        },
+        {
+          "name": "fec::Splanc MAX code books (D-431: cap 32768) decode at the widest word",
           "status": "passed",
           "level": "simulation",
           "target": "//web:fec_test"
@@ -79427,7 +79593,7 @@
     {
       "kind": "coarse-claim",
       "entity": "PR-34",
-      "message": "PR-34: the legacy whole-target reference of //web:fec_test claims 8 per-case result(s) at once (requirements/requirements.yaml:523); claim them as {target: //web:fec_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "message": "PR-34: the legacy whole-target reference of //web:fec_test claims 9 per-case result(s) at once (requirements/requirements.yaml:523); claim them as {target: //web:fec_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
       "route": "autonomous"
     },
     {
