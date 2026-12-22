@@ -277,8 +277,8 @@ What this plan adds:
 | #1343 | R0 instrumentation | 158,268 | −80 | −130,380 |
 | #1345 | C5 `tx_l2` in place | 159,964 | +1,696 | −128,684 |
 | #1347 | C3 TLS small region 9 KB | 160,988 | +1,024 | −127,660 |
-| #1351 | C1 vendor task stacks | 167,804 (measured) | +6,656 boot, −5,056 peak draw | −121,084 |
-| #1356 | C2 reserve 62 → 59 KB from the measured draw | need −3,072 | +3,072 | −118,012 |
+| #1351 | C1 vendor task stacks | 167,804 (measured) | +6,656 boot, −5,056 peak draw | −121,004 |
+| #1356 | C2 reserve 62 → 59 KB from the measured draw | need −3,072 | +3,072 | −117,932 |
 
 Boot heap = the predicted boot heap of each image (`boot_heap_budget_test`, calibrated to
 HITL). The C5 gap moves by the same bytes: every cut here is in code both chips share.
