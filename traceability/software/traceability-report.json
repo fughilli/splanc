@@ -20,11 +20,11 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5057,
+    "test_cases": 5058,
     "test_cases_owned": 942,
-    "test_cases_unowned": 4115,
+    "test_cases_unowned": 4116,
     "test_cases_quarantined": 0,
-    "gaps": 81
+    "gaps": 83
   },
   "attribution": {
     "mode": "hybrid",
@@ -1272,6 +1272,14 @@
         "ran": true
       },
       "//firmware/player_app:frontend_stack_bound_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//firmware/player_app:fs_write_queue_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -8204,6 +8212,16 @@
     {
       "case": "//firmware/player_app:frontend_stack_bound_test#[target]",
       "target": "//firmware/player_app:frontend_stack_bound_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:fs_write_queue_test#[target]",
+      "target": "//firmware/player_app:fs_write_queue_test",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -32326,7 +32344,7 @@
       "path": "tools.ci_policy.test_workflow_secrets::test_each_secret_is_used_only_by_the_workflows_of_its_role",
       "owner": null,
       "via": null,
-      "status": "passed",
+      "status": "failed",
       "declared": [],
       "file": "tools/ci_policy/test_workflow_secrets.py"
     },
@@ -78078,6 +78096,18 @@
       "kind": "no-implementation",
       "entity": "PR-48",
       "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//tools/ci_policy:workflow_secrets_test",
+      "message": "//tools/ci_policy:workflow_secrets_test#tools.ci_policy.test_workflow_secrets::test_each_secret_is_used_only_by_the_workflows_of_its_role failed and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "//tools/ci_policy:workflow_secrets_test",
+      "message": "//tools/ci_policy:workflow_secrets_test tools.ci_policy.test_workflow_secrets::test_each_secret_is_used_only_by_the_workflows_of_its_role failed and traces to no requirement",
       "route": "autonomous"
     },
     {

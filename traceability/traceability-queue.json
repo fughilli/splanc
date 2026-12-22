@@ -301,6 +301,18 @@
       "route": "autonomous"
     },
     {
+      "kind": "unattributed-failure",
+      "entity": "//tools/ci_policy:workflow_secrets_test",
+      "message": "//tools/ci_policy:workflow_secrets_test#tools.ci_policy.test_workflow_secrets::test_each_secret_is_used_only_by_the_workflows_of_its_role failed and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "//tools/ci_policy:workflow_secrets_test",
+      "message": "//tools/ci_policy:workflow_secrets_test tools.ci_policy.test_workflow_secrets::test_each_secret_is_used_only_by_the_workflows_of_its_role failed and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
       "kind": "coarse-claim",
       "entity": "PR-7",
       "message": "PR-7: the legacy whole-target reference of //web:midi_test claims 14 per-case result(s) at once (requirements/requirements.yaml:181); claim them as {target: //web:midi_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
