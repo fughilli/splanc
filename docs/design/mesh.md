@@ -557,7 +557,8 @@ Messages larger than the payload are fragmented at the port layer (like the swar
 | 25    | `CLOCK`      | broadcast                                               | the wall clock on mesh time (`schedule.md` "On a mesh"); admin-class |
 | 26    | `VISITOR`    | broadcast                                               | kiosk visitor play (D-720): a `CONTROL` body or a scene             |
 | 27    | `DEVLOG`     | unicast, never ACKed                                    | a device-log read and its one-frame answer (device-log L3); lowest relay and outbox class, gateway-admitted |
-| 28–31 | reserved     |                                                         |                                                                     |
+| 28    | `BEAT`       | broadcast one hop (hop limit 0, never relayed)          | mesh-pooled beat tracking ([beat-mesh.md](beat-mesh.md)): each node's onsets and beat model, ≤ 80 B, 4 Hz |
+| 29–31 | reserved     |                                                         |                                                                     |
 
 Link frame types beyond the swarm's (new `FrameType` values in the ported proto):
 

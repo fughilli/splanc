@@ -2501,6 +2501,20 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         self.send(origin, Port::DevLog, &b[..n], false)
     }
 
+    /// A broadcast to this node's direct neighbours only (hop limit 0: never relayed), for
+    /// traffic that is a neighbourhood's business and that every node sends anyway (the
+    /// beat's onsets and models, docs/design/beat-mesh.md). Its airtime stays per node, not
+    /// per node × relays, whatever the mesh's size.
+    pub fn send_local(&mut self, port: Port, body: &[u8]) -> Result<u16, SendError> {
+        if !self.membership.is_member() {
+            return Err(SendError::NotMember);
+        }
+        if body.len() > self.node.max_payload() {
+            return Err(SendError::TooBig);
+        }
+        self.node.net.mesh.send_with_hops(BROADCAST, port as u8, body, false, 0).ok_or(SendError::QueueFull)
+    }
+
     /// A non-admin packet (reply, status, bulk) to `dest` (BROADCAST for all).
     pub fn send(&mut self, dest: NodeId, port: Port, body: &[u8], want_ack: bool) -> Result<u16, SendError> {
         if !self.membership.is_member() {

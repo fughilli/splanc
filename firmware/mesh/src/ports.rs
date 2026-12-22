@@ -67,6 +67,13 @@ pub enum Port {
     /// [`Port::HIGH_PRIORITY`]: at or above `BULK` it is the lowest relay and outbox class,
     /// so a control relayed or originated next to it always goes first.
     DevLog = 27,
+    /// Mesh-pooled beat tracking (docs/design/beat-mesh.md, `//firmware/beat_mesh`): every
+    /// node's onsets and beat model, record-framed, ≤ 80 B, 4 Hz, broadcast ONE hop (hop
+    /// limit 0, never relayed: [`crate::stack::MeshStack::send_local`]). NOT admin-class (a
+    /// member's envelope is enough: the worst a member can do is pull the beat, which it can
+    /// do by playing loud music too) and NOT in [`Port::HIGH_PRIORITY`]: a lost beat
+    /// message is covered by the next one, 250 ms later.
+    Beat = 28,
 }
 
 /// Ports reserved for Splanc (dropped until assigned; the assigned ones above match first).
@@ -86,6 +93,7 @@ impl Port {
             25 => Port::Clock,
             26 => Port::Visitor,
             27 => Port::DevLog,
+            28 => Port::Beat,
             _ => return None,
         })
     }
@@ -522,7 +530,11 @@ mod tests {
         let c = ctx(5, &[]);
         assert_eq!(r.route(&c, &mut s, 1, 17, b"reply").unwrap(), Inbound { origin: 1, port: Port::Reply, body: b"reply", admin: false, cmd: None });
         assert!(r.route(&c, &mut s, 1, 22, b"fresh").is_ok());
-        assert_eq!(r.route(&c, &mut s, 1, 28, b"x"), Err(RouteReject::Reserved));
+        assert_eq!(r.route(&c, &mut s, 1, 29, b"x"), Err(RouteReject::Reserved));
+        // The beat (beat-mesh.md): a member's envelope, ordinary priority, never for a guest.
+        assert_eq!(r.route(&c, &mut s, 1, 28, b"b").unwrap(), Inbound { origin: 1, port: Port::Beat, body: b"b", admin: false, cmd: None });
+        assert!(!Port::Beat.admin_class() && !Port::Beat.guest_follows());
+        assert_eq!(Port::HIGH_PRIORITY & (1 << 28), 0);
         // A device-log read (docs/design/device-log.md): a member's envelope, the lowest class.
         assert_eq!(r.route(&c, &mut s, 1, 27, b"q").unwrap(), Inbound { origin: 1, port: Port::DevLog, body: b"q", admin: false, cmd: None });
         assert!(!Port::DevLog.admin_class() && !Port::DevLog.guest_follows());
