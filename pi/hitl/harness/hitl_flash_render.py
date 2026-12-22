@@ -15,6 +15,10 @@ over 1.5 frame periods) in each phase from the DUT serial log:
 6. app_reads: the app's device-sheet and effect-editor reads, 5 times (no writes: gated on
    late frames only).
 
+The control link too (ctrldrop loopstall, UN-7/UN-9): every `[net]` status window inside
+phases 2-6 must hold loopTask's worst gap (`loop_gap_max=`) under LOOP_GAP_BUDGET_US; the
+reason names the `[loop] slow` step that held it.
+
 Verdict (flash_render_core): PASS = auto-suspend on and no late frame in any writer phase,
 with a flash write seen in each; FAIL otherwise, including a failed flash or provisioning
 (the DUT serial log is printed); a rig without an AP FAILS too, and so does a flash with
@@ -232,6 +236,8 @@ def run(args) -> int:
         for name, p in rep.per_phase.items()
     }
     _log(f"[flr] suspend={rep.suspend} jedec={rep.jedec} {json.dumps(summary)}")
+    for w in rep.gap_windows:
+        _log(f"[flr] loop gap {w['gap_us'] / 1000:.0f} ms {'/'.join(w['phases'])} {w['slow']}")
     if args.out:
         os.makedirs(args.out, exist_ok=True)
         with open(os.path.join(args.out, "results.json"), "w") as f:
@@ -241,6 +247,8 @@ def run(args) -> int:
                     "jedec": rep.jedec,
                     "spans": phases,
                     "phases": summary,
+                    "loop_gaps": rep.gap_windows,
+                    "loop_gap_budget_us": core.LOOP_GAP_BUDGET_US,
                     "verdict": verdict,
                     "why": why,
                 },
