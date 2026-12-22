@@ -245,6 +245,17 @@ pub struct Inbound<'a> {
     pub body: &'a [u8],
     /// It came from an admin session's gateway, MAC'd for this node.
     pub admin: bool,
+    /// The admin session's command framing (None: not admin-signed).
+    pub cmd: Option<Cmd>,
+}
+
+/// An admin-signed packet's session and sequence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cmd {
+    pub session: u32,
+    pub seq: u64,
+    /// Accepted late ([`crate::admin::Verdict::Late`]): older than a control already accepted.
+    pub late: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -364,23 +375,24 @@ impl Router {
             return Err(RouteReject::Unsigned);
         }
         if !p.admin_class() {
-            return Ok(Inbound { origin, port: p, body: payload, admin: false });
+            return Ok(Inbound { origin, port: p, body: payload, admin: false, cmd: None });
         }
         let c = Command::parse(payload).ok_or(RouteReject::Malformed)?;
         // Envelope trust: the mesh key vouches for the sender being a member, nothing more.
-        let signed = if c.session == SESSION_ENVELOPE {
+        let cmd = if c.session == SESSION_ENVELOPE {
             if !ctx.envelope_trust {
                 return Err(RouteReject::Untrusted);
             }
-            false
+            None
         } else {
-            match sessions.check(&c, origin, port, ctx.mesh_id, ctx.me, ctx.mesh_time_s) {
-                Verdict::Accept => {}
+            let late = match sessions.check(&c, origin, port, ctx.mesh_id, ctx.me, ctx.mesh_time_s) {
+                Verdict::Accept => false,
+                Verdict::Late => true,
                 Verdict::NotForMe => return Err(RouteReject::NotTargeted),
                 Verdict::Hold { session } => return Err(RouteReject::Held { session }),
                 Verdict::Reject(r) => return Err(RouteReject::Refused(r)),
-            }
-            true
+            };
+            Some(Cmd { session: c.session, seq: c.seq, late })
         };
         if p == Port::Control {
             let (h, _) = ControlHeader::decode(c.body).ok_or(RouteReject::Malformed)?;
@@ -388,7 +400,7 @@ impl Router {
                 return Err(RouteReject::NotTargeted);
             }
         }
-        Ok(Inbound { origin, port: p, body: c.body, admin: signed })
+        Ok(Inbound { origin, port: p, body: c.body, admin: cmd.is_some(), cmd })
     }
 }
 
@@ -508,11 +520,11 @@ mod tests {
         let mut r = Router::new();
         let mut s = Sessions::new();
         let c = ctx(5, &[]);
-        assert_eq!(r.route(&c, &mut s, 1, 17, b"reply").unwrap(), Inbound { origin: 1, port: Port::Reply, body: b"reply", admin: false });
+        assert_eq!(r.route(&c, &mut s, 1, 17, b"reply").unwrap(), Inbound { origin: 1, port: Port::Reply, body: b"reply", admin: false, cmd: None });
         assert!(r.route(&c, &mut s, 1, 22, b"fresh").is_ok());
         assert_eq!(r.route(&c, &mut s, 1, 28, b"x"), Err(RouteReject::Reserved));
         // A device-log read (docs/design/device-log.md): a member's envelope, the lowest class.
-        assert_eq!(r.route(&c, &mut s, 1, 27, b"q").unwrap(), Inbound { origin: 1, port: Port::DevLog, body: b"q", admin: false });
+        assert_eq!(r.route(&c, &mut s, 1, 27, b"q").unwrap(), Inbound { origin: 1, port: Port::DevLog, body: b"q", admin: false, cmd: None });
         assert!(!Port::DevLog.admin_class() && !Port::DevLog.guest_follows());
         assert_eq!(Port::HIGH_PRIORITY & (1 << 27), 0);
         assert!(Port::DevLog as u8 >= Port::Bulk as u8, "bulk relay/outbox class");
@@ -520,7 +532,7 @@ mod tests {
         // Kiosk visitor play (D-720): a member's envelope is enough (each receiver checks its
         // own kiosk); never for a guest.
         assert!(!Port::Visitor.admin_class() && !Port::Visitor.guest_follows());
-        assert_eq!(r.route(&c, &mut s, 1, 26, b"v").unwrap(), Inbound { origin: 1, port: Port::Visitor, body: b"v", admin: false });
+        assert_eq!(r.route(&c, &mut s, 1, 26, b"v").unwrap(), Inbound { origin: 1, port: Port::Visitor, body: b"v", admin: false, cmd: None });
         assert_eq!(Port::HIGH_PRIORITY & (1 << 26), 1 << 26);
         // The wall clock (RTC PR-8) is admin-class: a bare body is not a command.
         assert!(Port::Clock.admin_class() && !Port::Clock.guest_follows());

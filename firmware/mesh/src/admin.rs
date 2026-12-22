@@ -68,6 +68,11 @@ pub const COMMAND_HEADER: usize = 13;
 pub const FRESH_WINDOW: u64 = 64;
 /// Sessions a member keeps (two admins on two gateways at once).
 pub const SESSIONS: usize = 2;
+/// A CONTROL command up to this many sequences below the last accepted one, not seen yet, is
+/// accepted late ([`Verdict::Late`], ctrldrop C12): relayed controls are flooded, so one a
+/// member missed direct can arrive from another member's rebroadcast after a newer one.
+/// What of it is applied is [`crate::late`]'s call. Other ports still need a newer sequence.
+pub const LATE_WINDOW: u64 = 32;
 /// A member re-sends its Ack this often until confirmed.
 pub const ACK_RETRY_US: i64 = 1_000_000;
 /// The longest admin grant a gateway accepts, from its own mesh time (desk D-328: 12 h, the
@@ -354,6 +359,8 @@ pub struct MemberSession {
     /// The gateway counter its Confirm vouched for (None: not synced yet).
     pub floor: Option<u64>,
     last_seq: u64,
+    /// Bit i: sequence `last_seq - 1 - i` was accepted (or predates the first accepted one).
+    seen: u32,
     ack_us: i64,
     tries: u8,
 }
@@ -376,6 +383,9 @@ pub enum GrantReject {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
     Accept,
+    /// Accepted out of order: an unseen CONTROL sequence within [`LATE_WINDOW`] below the
+    /// last accepted one ([`crate::late`] decides what of it applies).
+    Late,
     /// Not for this member (no MAC entry for it).
     NotForMe,
     /// No session or not yet synced: hold it, ask the gateway (the stack sends the Ack or
@@ -411,6 +421,8 @@ pub struct SessionStats {
     pub bad_mac: u32,
     pub stale: u32,
     pub not_for_me: u32,
+    /// Accepted late ([`Verdict::Late`]; also counted in `accepted`).
+    pub late: u32,
 }
 
 /// A member's admin sessions.
@@ -446,6 +458,7 @@ impl Sessions {
                 bad_mac: 0,
                 stale: 0,
                 not_for_me: 0,
+                late: 0,
             },
         }
     }
@@ -619,6 +632,7 @@ impl Sessions {
             nonce,
             floor: None,
             last_seq: 0,
+            seen: 0,
             ack_us: now_us,
             tries: 0,
         };
@@ -667,6 +681,10 @@ impl Sessions {
         let st = &mut self.stats;
         match v {
             Verdict::Accept => st.accepted += 1,
+            Verdict::Late => {
+                st.accepted += 1;
+                st.late += 1;
+            }
             Verdict::Hold { .. } => st.held += 1,
             Verdict::NotForMe => st.not_for_me += 1,
             Verdict::Reject(CommandReject::BadMac) => st.bad_mac += 1,
@@ -693,11 +711,26 @@ impl Sessions {
             return Verdict::Reject(CommandReject::Expired);
         }
         let Some(floor) = s.floor else { return Verdict::Hold { session: c.session } };
-        if c.seq <= s.last_seq || c.seq.saturating_add(FRESH_WINDOW) < floor {
+        if c.seq.saturating_add(FRESH_WINDOW) < floor {
             return Verdict::Reject(CommandReject::Stale);
         }
-        s.last_seq = c.seq;
-        Verdict::Accept
+        if c.seq > s.last_seq {
+            let shift = c.seq - s.last_seq;
+            s.seen = match () {
+                // Nothing below the first accepted sequence is ever taken late.
+                _ if s.last_seq == 0 => u32::MAX,
+                _ if shift > LATE_WINDOW => 0,
+                _ => (s.seen << (shift - 1) << 1) | (1 << (shift - 1)),
+            };
+            s.last_seq = c.seq;
+            return Verdict::Accept;
+        }
+        let back = s.last_seq - c.seq;
+        if port == crate::ports::Port::Control as u8 && (1..=LATE_WINDOW).contains(&back) && s.seen & (1 << (back - 1)) == 0 {
+            s.seen |= 1 << (back - 1);
+            return Verdict::Late;
+        }
+        Verdict::Reject(CommandReject::Stale)
     }
 }
 
@@ -1070,6 +1103,43 @@ mod tests {
         let SessionMsg::Confirm { session, node, counter, mac, .. } = conf else { unreachable!() };
         let stale = SessionMsg::Confirm { session, node, nonce: 1, counter, mac };
         assert_eq!(s.on_confirm(1, &stale, 2), None);
+    }
+
+    /// ctrldrop C12: an unseen CONTROL sequence a little below the last is accepted once,
+    /// late; a replay, one older than the window, one from before the first accepted, or any
+    /// other port's older sequence is still refused.
+    #[test]
+    fn a_late_control_inside_the_window_is_accepted_once() {
+        let admin = AdminSigner::from_secret(b"0123456789abcdef", MESH);
+        let (gw, m2) = (HostKey::from_seed(1), HostKey::from_seed(2));
+        let mut rng = TestRng(9);
+        let g = grant(&admin, &gw, 7, 1000);
+        let mut gs = GatewaySession::<4>::new(g, None);
+        let mut s = Sessions::new();
+        let ack = s.on_grant(0, 0, &g, Some(&admin.public()), &Revocations::default(), MESH, 2, &m2, &mut rng).unwrap().unwrap();
+        let (_, conf) = gs.on_ack(&ack, &gw, MESH, 1, 100).unwrap();
+        s.on_confirm(1, &conf, 2);
+        let k = gs.entry(2).unwrap().key;
+        let mut check = |seq: u64, port: u8| {
+            let mut b = [0u8; 64];
+            let n = seal_command(MESH, 7, seq, port, b"x", &[(2, k)], &mut b).unwrap();
+            s.check(&Command::parse(&b[..n]).unwrap(), 1, port, MESH, 2, 0)
+        };
+        assert_eq!(check(110, 16), Verdict::Accept);
+        assert_eq!(check(105, 16), Verdict::Reject(CommandReject::Stale), "before the first accepted");
+        assert_eq!(check(150, 16), Verdict::Accept);
+        assert_eq!(check(148, 16), Verdict::Late);
+        assert_eq!(check(148, 16), Verdict::Reject(CommandReject::Stale), "once");
+        assert_eq!(check(150, 16), Verdict::Reject(CommandReject::Stale));
+        assert_eq!(check(147, 19), Verdict::Reject(CommandReject::Stale), "only the control port");
+        assert_eq!(check(150 - LATE_WINDOW - 1, 16), Verdict::Reject(CommandReject::Stale), "below the window");
+        assert_eq!(check(150 - LATE_WINDOW, 16), Verdict::Late);
+        // The window moves with the last: 148 stays seen, 149 is still unseen.
+        assert_eq!(check(152, 16), Verdict::Accept);
+        assert_eq!(check(148, 16), Verdict::Reject(CommandReject::Stale));
+        assert_eq!(check(151, 16), Verdict::Late);
+        assert_eq!(check(149, 16), Verdict::Late);
+        assert_eq!(s.stats.late, 4);
     }
 
     #[test]

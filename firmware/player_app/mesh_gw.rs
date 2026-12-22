@@ -1915,7 +1915,7 @@ pub(crate) fn report_admin(m: &Mesh, w: &mut crate::Buf<'_>) -> core::fmt::Resul
     let r = &s.router.stats;
     write!(
         w,
-        "[mesh] admin grants_ok={} grants_bad={} confirms={} accepted={} held={} bad_mac={} stale={} admitted={} bad_proofs={} joins_pending={} rejoin_revoked={} joined={} untrusted={} refused={} epochs_signed={} epochs_sent={} epochs_unsigned={} epochs_refused={} crypto_jobs={} crypto_us_max={} crypto_us_last={}",
+        "[mesh] admin grants_ok={} grants_bad={} confirms={} accepted={} held={} bad_mac={} stale={} admitted={} bad_proofs={} joins_pending={} rejoin_revoked={} joined={} untrusted={} refused={} epochs_signed={} epochs_sent={} epochs_unsigned={} epochs_refused={} crypto_jobs={} crypto_us_max={} crypto_us_last={} late={} late_applied={} late_stripped={} late_refused={}",
         ss.grants_verified,
         ss.grants_rejected,
         ss.confirms,
@@ -1937,6 +1937,10 @@ pub(crate) fn report_admin(m: &Mesh, w: &mut crate::Buf<'_>) -> core::fmt::Resul
         s.crypto_jobs,
         m.crypto_us_max,
         m.crypto_us_last,
+        ss.late,
+        s.late_applied(),
+        s.late_stripped(),
+        s.late_refused(),
     )
 }
 
