@@ -10,6 +10,8 @@
 //!   computed per frame from the seqlocked snapshot, and only when bound;
 //! - the wall clock (clock_ffi.rs): the fixed `clock*` entries, local time
 //!   from the loop task's cache extrapolated per frame, only when bound;
+//! - the microphone (audio_ffi.rs): the fixed `audio_*` entries, the newest
+//!   10 ms hop's features, while audio is live;
 //! - dynamic entries published by name (`publish`) — the hook the on-device
 //!   driver VM's exports use (FUG-107), so a VM-driven sensor lands in the
 //!   same pool.
@@ -25,7 +27,7 @@ use ledmapper_fx_vm::Program;
 use ledmapper_osc as osc;
 use ledmapper_sensor::math::Quat;
 
-use super::{clock_ffi, deck, fx_set_uniform, sensor_ffi, N_DECKS};
+use super::{audio_ffi, clock_ffi, deck, fx_set_uniform, sensor_ffi, N_DECKS};
 
 /// Pool entries: the fixed sensor names + up to 8 dynamic ones (one driver's
 /// exports; each dynamic entry is 92 B of static RAM: up to a mat4).
@@ -86,9 +88,30 @@ pub const CLOCK_ENTRIES: [(&str, u8); 4] = [
     ("clock_valid", 1),
 ];
 
+/// The microphone's entries (docs/design/audio.md §4), the newest hop's features.
+/// Written only while audio is live (hops arriving), so an effect previews with its
+/// UI values on a board without a mic. The beat tracker's `audio_bpm` /
+/// `audio_beat_phase` / `audio_beat` / `audio_beat_conf` are its own (beat_mesh).
+pub const AUDIO_ENTRIES: [(&str, u8); 6] = [
+    // RMS level above the noise floor, AGC'd 0..1.
+    ("audio_level", 1),
+    // The hop's sample peak, AGC'd 0..1 (>= the level for real signals).
+    ("audio_peak", 1),
+    // 8 log-spaced bands 50 Hz..8 kHz, each AGC'd 0..1. There is no float[8]
+    // uniform: declare `uniform mat4 audio_bands;` (columns 0 and 1 = bands 0-3,
+    // 4-7) or use the two vec4 halves below.
+    ("audio_bands", 8),
+    // Onset strength 0..1: spectral flux over its recent peak.
+    ("audio_onset", 1),
+    // audio_bands 0-3 and 4-7 as vec4s.
+    ("audio_bands_lo", 4),
+    ("audio_bands_hi", 4),
+];
+
 const CLOCK0: usize = SENSOR_ENTRIES.len();
-/// Fixed entries (sensor + clock); dynamic ones follow.
-const FIXED: usize = CLOCK0 + CLOCK_ENTRIES.len();
+const AUDIO0: usize = CLOCK0 + CLOCK_ENTRIES.len();
+/// Fixed entries (sensor + clock + audio); dynamic ones follow.
+const FIXED: usize = AUDIO0 + AUDIO_ENTRIES.len();
 
 #[derive(Clone, Copy)]
 struct Entry {
@@ -123,6 +146,8 @@ pub(crate) static mut ANY_BOUND: bool = false;
 static mut BINDS_SENSOR: [bool; N_DECKS] = [false; N_DECKS];
 /// Any deck reads a clock entry (gates the loop task's refresh and the render read).
 static mut BINDS_CLOCK: [bool; N_DECKS] = [false; N_DECKS];
+/// Any deck reads an audio entry (gates the render read).
+static mut BINDS_AUDIO: [bool; N_DECKS] = [false; N_DECKS];
 
 /// Some deck binds a `clock*` uniform (the loop task keeps the clock cache fresh).
 pub(crate) fn clock_bound() -> bool {
@@ -133,8 +158,10 @@ pub(crate) fn clock_bound() -> bool {
 fn entry_name(i: usize) -> &'static [u8] {
     if i < CLOCK0 {
         SENSOR_ENTRIES[i].0.as_bytes()
-    } else if i < FIXED {
+    } else if i < AUDIO0 {
         CLOCK_ENTRIES[i - CLOCK0].0.as_bytes()
+    } else if i < FIXED {
+        AUDIO_ENTRIES[i - AUDIO0].0.as_bytes()
     } else {
         // SAFETY: names are only mutated on the loop task under the mutex.
         unsafe {
@@ -147,8 +174,10 @@ fn entry_name(i: usize) -> &'static [u8] {
 fn entry_width(i: usize) -> u8 {
     if i < CLOCK0 {
         SENSOR_ENTRIES[i].1
-    } else if i < FIXED {
+    } else if i < AUDIO0 {
         CLOCK_ENTRIES[i - CLOCK0].1
+    } else if i < FIXED {
+        AUDIO_ENTRIES[i - AUDIO0].1
     } else {
         unsafe { (*addr_of!(DYN))[i - FIXED].width }
     }
@@ -171,6 +200,7 @@ pub(crate) unsafe fn bind(d: usize, manifest: &[u8]) {
     let mut n = 0usize;
     let mut sensor = false;
     let mut clock = false;
+    let mut audio = false;
     for i in 0..entries() {
         if n >= MAX_BIND {
             break;
@@ -184,12 +214,14 @@ pub(crate) unsafe fn bind(d: usize, manifest: &[u8]) {
             (*addr_of_mut!(BINDS))[d][n] = Bind { entry: i as u8, slot: port.slot, width: w };
             n += 1;
             sensor |= i < CLOCK0;
-            clock |= (CLOCK0..FIXED).contains(&i);
+            clock |= (CLOCK0..AUDIO0).contains(&i);
+            audio |= (AUDIO0..FIXED).contains(&i);
         }
     }
     (*addr_of_mut!(BIND_N))[d] = n as u8;
     (*addr_of_mut!(BINDS_SENSOR))[d] = sensor;
     (*addr_of_mut!(BINDS_CLOCK))[d] = clock;
+    (*addr_of_mut!(BINDS_AUDIO))[d] = audio;
     if clock {
         // The first frame sees the current time, not a stale or empty cache.
         clock_ffi::pool_refresh();
@@ -287,11 +319,23 @@ pub(crate) unsafe fn apply_frame() {
     let snap = if need_sensor { sensor_ffi::running_snapshot() } else { None };
     let need_clock = (*addr_of!(BINDS_CLOCK)).iter().any(|&b| b);
     let clk = if need_clock { clock_ffi::pool_frame() } else { None };
+    let need_audio = (*addr_of!(BINDS_AUDIO)).iter().any(|&b| b);
+    let hop = if need_audio { audio_ffi::live_hop() } else { None };
     for d in 0..N_DECKS {
         for b in &(*addr_of!(BINDS))[d][..n[d] as usize] {
             let i = b.entry as usize;
             let mut v = [0.0f32; VALS_MAX];
-            if (CLOCK0..FIXED).contains(&i) {
+            if (AUDIO0..FIXED).contains(&i) {
+                let Some(h) = hop.as_ref() else { continue };
+                match i - AUDIO0 {
+                    0 => v[0] = h.level,
+                    1 => v[0] = h.peak,
+                    2 => v[..8].copy_from_slice(&h.bands),
+                    3 => v[0] = h.onset,
+                    4 => v[..4].copy_from_slice(&h.bands[..4]),
+                    _ => v[..4].copy_from_slice(&h.bands[4..]),
+                }
+            } else if (CLOCK0..AUDIO0).contains(&i) {
                 match (i - CLOCK0, clk.as_ref()) {
                     (3, c) => v[0] = c.is_some() as u8 as f32,
                     (_, None) => continue,

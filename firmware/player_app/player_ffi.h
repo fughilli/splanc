@@ -716,6 +716,21 @@ void lm_sensor_board_mag_ingest(const float *ut, uint64_t now_us);
 void lm_sensor_board_baro_ingest(float pressure_pa, float temp_c);
 int32_t lm_sensor_board_mag_cal_load(const uint8_t *rec, size_t len);
 size_t lm_sensor_board_mag_cal_take(uint8_t *out, size_t cap);
+// The microphone (audio_ffi.rs, docs/design/audio.md). The capture side allocates
+// lm_audio_block_size() bytes at lm_audio_block_align() and hands them to lm_audio_begin
+// (capture_hz 32000 or 16000) before its task starts; the task feeds each DMA buffer of raw
+// 32-bit slots with the esp_timer µs its read returned; the driver's queue overflow
+// (any context) re-anchors the capture clock; the loop task drains the hops (player mutex
+// held). lm_audio_status: u = {hops, seq, overflows, clipped, dropped, hop_cycles, running,
+// mesh_time}, f = {level dBFS, peak dBFS, floor dBFS, flux, low flux, level, onset}.
+size_t lm_audio_block_size(void);
+size_t lm_audio_block_align(void);
+bool lm_audio_begin(uint8_t *mem, size_t len, uint32_t capture_hz, int32_t mic_delay_us, const char *mic,
+                    uint32_t (*cycles)(void));
+uint32_t lm_audio_feed(const int32_t *slots, size_t n, int64_t t_read_us);
+void lm_audio_overflow(void);
+void lm_audio_drain(int64_t now_us);
+bool lm_audio_status(uint32_t u[8], float f[7], int64_t now_us);
 // Bench (LM_SENSOR_SIM): the driver polls' cycle breakdown since the last call,
 // {lm_drv_poll, run_poll, bus calls incl. the wire, staging, polls}; resets it.
 void lm_drv_prof_take(uint32_t out[5]);

@@ -105,6 +105,7 @@ exports_files([
 rust_static_library(
     name = "player_ffi",
     srcs = [
+        "audio_ffi.rs",
         "board_power_ffi.rs",
         "clock_ffi.rs",
         "driver_ffi.rs",
@@ -158,6 +159,7 @@ rust_static_library(
     }),
     deps = [
         "//firmware/arena",
+        "//firmware/audio",
         "//firmware/bss",
         "//firmware/clock",
         "//firmware/fps",
@@ -188,6 +190,7 @@ rust_static_library(
 rust_library(
     name = "player_ffi_host",
     srcs = [
+        "audio_ffi.rs",
         "board_power_ffi.rs",
         "clock_ffi.rs",
         "driver_ffi.rs",
@@ -216,6 +219,7 @@ rust_library(
     rustc_env = led_cap_rustc_env(),
     deps = [
         "//firmware/arena",
+        "//firmware/audio",
         "//firmware/bss",
         "//firmware/clock",
         "//firmware/fps",
@@ -249,6 +253,7 @@ rust_library(
 rust_library(
     name = "player_ffi_host_player",
     srcs = [
+        "audio_ffi.rs",
         "board_power_ffi.rs",
         "clock_ffi.rs",
         "driver_ffi.rs",
@@ -275,6 +280,7 @@ rust_library(
     rustc_flags = ["--cfg=lm_host_player"],
     deps = [
         "//firmware/arena",
+        "//firmware/audio",
         "//firmware/bss",
         "//firmware/clock",
         "//firmware/fps",
@@ -384,6 +390,22 @@ rust_test(
 rust_test(
     name = "clock_pool_test",
     srcs = ["tests/clock_pool.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
+# The microphone (audio_ffi.rs, docs/design/audio.md) through the C ABI: the audio_*
+# uniforms (UI values with no mic, then the newest hop), the beat tracker's onset feed on
+# mesh time, get_audio's state and frames, overflow / stale handling. Own binary.
+rust_test(
+    name = "audio_pool_test",
+    srcs = ["tests/audio_pool.rs"],
     edition = "2021",
     env = {"RUST_MIN_STACK": "100663296"},
     deps = [
@@ -1597,6 +1619,8 @@ cc_library(
         "sensor_bus.cpp",
         "mini_board.cpp",
         "mini_board.h",
+        "audio_i2s.cpp",
+        "audio_i2s.h",
         "mini_power.h",
         "sensor_bus.h",
         "console_watch.h",
@@ -2242,6 +2266,8 @@ P4_PLAYER_MODULES = select({
 [cc_binary(
     name = name,
     srcs = [
+        "audio_i2s.cpp",
+        "audio_i2s.h",
         "boot_mark.h",
         "clock_watch.h",
         "console_watch.h",
@@ -3237,6 +3263,8 @@ py_test(
     name = "stack_bound_test",
     srcs = ["tests/test_stack_bound.py"],
     data = [
+        "audio_i2s.cpp",
+        "audio_i2s.h",
         "boot_mark.h",
         "clock_watch.h",
         "console_watch.h",
