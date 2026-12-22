@@ -740,7 +740,11 @@ firmware writes it every frame while a sensor runs; otherwise it is an ordinary
 knob. The wall clock lands in the same pool (docs/design/wall-clock.md):
 `clock` (vec4 hour, minute, second, weekday), `clock_day` (0..1 over the local
 day), `clock_date` (vec3 year, month, day) and `clock_valid`, in the lamp's
-local time, written only while its clock is set. Sensor **drivers** (FUG-107)
+local time, written only while its clock is set. The on-board microphone
+(docs/design/audio.md) does the same: `audio_level`, `audio_peak`,
+`audio_onset` (floats 0..1) and `audio_bands` (8 log bands 50 Hz–8 kHz, 0..1:
+declare `uniform mat4 audio_bands;` or the vec4 halves `audio_bands_lo` /
+`audio_bands_hi`), updated every 10 ms while the mic runs. Sensor **drivers** (FUG-107)
 are `.fxb` programs too: `void poll()`
 instead of `shade()`, `export` declarations instead of uniforms, the
 `i2c_write` / `i2c_read8` / `i2c_read16` / `i2c_read16s` intrinsics, and
