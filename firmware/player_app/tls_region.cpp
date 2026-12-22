@@ -1,6 +1,7 @@
 #include "tls_region.h"
 
 #include "tls_region_policy.h"
+#include "incident.h"  // an mbedtls allocation the heap refused: an incident record
 
 #include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
@@ -95,7 +96,10 @@ void *tls_calloc(size_t n, size_t size) {
   }
   if (p == nullptr) {
     p = heap_caps_malloc(bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    if (p == nullptr) return nullptr;
+    if (p == nullptr) {
+      if (lm_incident_alloc_fail) lm_incident_alloc_fail((uint32_t)bytes);  // the control path's TLS
+      return nullptr;
+    }
     g_stats.fallbacks++;
     g_stats.fallback_live += (uint32_t)heap_caps_get_allocated_size(p);
   }
