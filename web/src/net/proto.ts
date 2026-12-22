@@ -1140,6 +1140,19 @@ export interface SensorStateMessage {
   mountPoses: number;
   mountResidualDeg: number;
   mountCalibratedAtMs: number;
+  /** Magnetometer: 0 none, 1 calibrating (turn the board), 2 heading locked, 3 locked but disturbed. */
+  magState?: number;
+  /** Calibrated field, fixture frame, µT (3). */
+  magUt?: number[];
+  magFieldUt?: number;
+  magAxisRot?: number;
+  /** Calibration progress (rad², locks at ~0.15). */
+  magExcitation?: number;
+  magRejected?: number;
+  /** Barometer (absent without one). */
+  pressurePa?: number;
+  baroTempC?: number;
+  baroAltM?: number;
 }
 
 /** Reply to scan_i2c (proto I2cScanResult): ACKing 7-bit addresses. */

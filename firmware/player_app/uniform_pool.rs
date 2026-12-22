@@ -42,11 +42,12 @@ const VALS_MAX: usize = osc::MAX_WIDTH;
 /// sensor core's z-up fixture frame is rotated -90° about x on the way in
 /// (x, y, z) -> (x, z, -y). Yaw between the sensor and the map is the mount
 /// calibration's job (identity until set; see the design doc).
-pub const SENSOR_ENTRIES: [(&str, u8); 9] = [
+pub const SENSOR_ENTRIES: [(&str, u8); 12] = [
     // Fixture->world orientation, (w, x, y, z), map axes (+Y up).
     ("imu_quat", 4),
     // (roll, pitch, yaw) radians, aerospace Z-Y-X about the sensor core's
-    // z-up axes (yaw = heading about vertical); yaw drifts without a magnetometer.
+    // z-up axes (yaw = heading about vertical). With a calibrated magnetometer
+    // (imu_heading_valid) yaw 0 is magnetic north; without one yaw drifts.
     ("imu_euler", 3),
     // Unit vector pointing DOWN, fixture frame: dot(led.pos, imu_gravity) > 0
     // on the floor-side LEDs.
@@ -63,6 +64,12 @@ pub const SENSOR_ENTRIES: [(&str, u8); 9] = [
     ("imu_tap", 1),
     // Shake-episode counter.
     ("imu_shake_count", 1),
+    // 1 while a calibrated magnetometer holds yaw to magnetic north, else 0.
+    ("imu_heading_valid", 1),
+    // Height above the first barometer reading since boot, metres.
+    ("baro_alt", 1),
+    // Barometric pressure, hPa (0 without a barometer).
+    ("baro_pressure", 1),
 ];
 
 /// The wall clock's entries (docs/design/wall-clock.md), LOCAL time in the
@@ -304,7 +311,10 @@ pub(crate) unsafe fn apply_frame() {
                     5 => v[..3].copy_from_slice(&to_map(s.gyro, 1.0)),
                     6 => v[0] = s.shake,
                     7 => v[0] = s.tap_count as f32,
-                    _ => v[0] = s.shake_count as f32,
+                    8 => v[0] = s.shake_count as f32,
+                    9 => v[0] = (s.mag_state >= 2) as u8 as f32,
+                    10 => v[0] = s.baro_alt_m,
+                    _ => v[0] = s.pressure_pa * 0.01,
                 }
             } else {
                 let e = &(*addr_of!(DYN))[i - FIXED];
