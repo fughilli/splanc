@@ -1,0 +1,23 @@
+Compile the C3 mbedtls port against the C3 SDK headers.
+
+The C6 header set gave the C3 library C6 register addresses and DMA-capable
+memory ranges; on the C3 every AES op recursed between esp_aes_process_dma and
+esp_aes_process_dma_ext_ram until the stack overflowed.
+
+--- a/nix/mbedtls_src.BUILD
++++ b/nix/mbedtls_src.BUILD
+@@ -273,7 +273,13 @@
+     copts = _MBEDTLS_COPTS_ESP32C3,
+     defines = _MBEDTLS_DEFINES_ESP32C3,
+     alwayslink = True,
+-    implementation_deps = ["@arduino_esp32//:sdk_hdrs"],
++    # The C3's OWN SDK headers. Compiling the port against the C6 set baked C6
++    # soc constants into the C3 library: aes_ll/sha_ll register addresses and
++    # SOC_DMA_LOW/HIGH (0x4080_0000..), so esp_ptr_dma_capable() was false for every
++    # C3 DRAM buffer (0x3FC8_0000..) and esp_aes_process_dma -> _dma_ext_ram ->
++    # esp_aes_process_dma recursed until the WPA2 join overflowed the "wifi" task
++    # stack (badge stack-protection fault right after "joining").
++    implementation_deps = ["@arduino_esp32//:sdk_hdrs_esp32c3"],
+ )
+ 
+ # The 11 --wrap flags that route the ssl entrypoints through the dynamic-buffer

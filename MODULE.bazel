@@ -623,6 +623,10 @@ archive_override(
         # 0x2000 bootloader .bin, and @esp32c5_sdk: the C5 prebuilt IDF v5.5.4 SDK from
         # the same libs zip, IDF-only (no Arduino core). Upstream next.
         "//patches:embedded-esp32c5.patch",
+        # The C3 mbedtls variant compiles against the C3 SDK headers (was the C6 set:
+        # C6 AES/SHA addresses and DMA ranges; AES recursed to a stack overflow on the
+        # C3 badge's WPA2 join). Upstream next.
+        "//patches:embedded-mbedtls-c3-headers.patch",
     ],
     strip_prefix = "embedded-ef9ba302d1c2def669eed62e42664945e7514cf2",
     urls = ["https://github.com/fughilli/embedded/archive/ef9ba302d1c2def669eed62e42664945e7514cf2.tar.gz"],
