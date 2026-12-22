@@ -36,6 +36,7 @@ import time
 import urllib.request
 
 import hitl_ws
+import la_timing
 from hitl_client import Reservation, ReserveError
 from hitl_led_capture import (
     _channel_map,
@@ -169,18 +170,16 @@ async def _hold(ws_url: str, mode: str, stop: threading.Event, stats: dict) -> N
 
 
 def _timing(server: str, unit: str, args: argparse.Namespace) -> dict:
-    body = {
-        "op": "timing",
-        "unit": unit,
-        "duration_ms": args.duration_ms,
-        "include_frames": True,
-        "include_edges": args.edges,
-    }
+    body = la_timing.timing_request(
+        unit,
+        args.duration_ms,
+        samplerate=args.samplerate or None,
+        include_frames=True,
+        include_edges=args.edges,
+    )
     if args.pixels:
         body["include_pixels"] = True
         body["max_pixel_frames"] = args.max_pixel_frames
-    if args.samplerate:
-        body["samplerate"] = args.samplerate
     req = urllib.request.Request(
         server.rstrip("/") + "/shared/logic-analyzer",
         data=json.dumps(body).encode(),

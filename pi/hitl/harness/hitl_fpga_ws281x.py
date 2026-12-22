@@ -43,6 +43,7 @@ import urllib.request
 from typing import Any, List, Tuple
 
 import fpga_ws281x_core
+import la_timing
 from hitl_client import Reservation, daemon_call
 from led_driver import fpga_spi
 
@@ -152,16 +153,15 @@ def _timing_capture(
     captures at 12 MHz come back spliced in ~1 of 6 runs (every channel shows
     the same ~28 us hole mid-frame while the Pi's kernel SPI trace shows one
     contiguous transfer); 0 of 60 at 24 MHz (fpga_ws281x_core.py)."""
-    body = {
-        "op": "timing",
-        "unit": device,
-        "channels": channels,
-        "samplerate": samplerate,
-        "duration_ms": window_ms,
-        "include_frames": True,
-        "include_pixels": True,
-        "max_pixel_frames": 64,
-    }
+    body = la_timing.timing_request(
+        device,
+        window_ms,
+        channels=channels,
+        samplerate=samplerate,
+        include_frames=True,
+        include_pixels=True,
+        max_pixel_frames=64,
+    )
     req = urllib.request.Request(
         server.rstrip("/") + "/shared/logic-analyzer",
         data=json.dumps(body).encode(),
