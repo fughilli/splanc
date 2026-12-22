@@ -17,7 +17,9 @@
  *     does not freeze) and can be aborted mid-run when superseded.
  *
  * Every test carries exactly one requirement: PR-12, except the superseded-
- * extraction abort, which is bounded recompute during interaction (PR-2).
+ * extraction abort, which is bounded recompute during interaction (PR-2), and
+ * the pull -> edit -> push round trip of a stored bundle, which is map
+ * import/export (PR-11).
  */
 
 import assert from "node:assert/strict";
@@ -25,7 +27,7 @@ import { test } from "node:test";
 import type { OutputMap, ServerMessage, Topology } from "@ledmapper/protocol";
 import { type ClientOptions, LedMapperClient, type SocketLike } from "../src/net/client";
 import { BLE_UPLOAD_CHUNK_BYTES } from "../src/net/bleTransport";
-import { decodeClient, encodeClient, encodeMappingBundle, encodeServer } from "../src/net/proto";
+import { decodeClient, decodeMappingBundle, encodeClient, encodeMappingBundle, encodeServer } from "../src/net/proto";
 import { extractTopology } from "../src/topology/extract";
 
 /** The design-scale installation: two 512-LED channels. */
@@ -348,6 +350,70 @@ test("pullStoredMap reassembles a design-scale stored bundle from bounded window
   assert.equal(got.map.leds.length, INSTALL_LEDS);
   assert.equal(got.map.leds[INSTALL_LEDS - 1]!.id, INSTALL_LEDS - 1);
   assert.equal(got.topology.associations.length, INSTALL_LEDS);
+});
+
+/** Serve `bundle` to every new get_stored_map until `pulled` settles. */
+async function serveStoredMap(
+  sock: WireSocket,
+  bundle: Uint8Array,
+  pulled: Promise<unknown>,
+  extra: Record<string, unknown> = {},
+): Promise<void> {
+  let settled = false;
+  void pulled.then(
+    () => (settled = true),
+    () => (settled = true),
+  );
+  let served = 0;
+  for (let guard = 0; !settled && guard < 400; guard++) {
+    await tick();
+    const reqs = sock.ofType("get_stored_map");
+    if (reqs.length === served) continue;
+    served = reqs.length;
+    const req = reqs[reqs.length - 1]!;
+    const off = req["offset"] as number;
+    const slice = bundle.subarray(off, Math.min(off + (req["maxLen"] as number), bundle.length));
+    sock.receive({
+      type: "stored_map_chunk",
+      totalLen: bundle.length,
+      offset: off,
+      data: btoa(String.fromCharCode(...slice)),
+      hasTopology: true,
+      ...extra,
+    });
+  }
+}
+
+test("a pulled stored bundle (with the device's groupsHash) edits and re-encodes without hand-stripping [rr:PR-11]", async () => {
+  const { client, sock } = await connected();
+  const groups = { mapId: "install-64", groups: [{ path: "ring.top", ranges: [0, 32], color: 0xff8800 }] };
+  const stored = encodeMappingBundle({ map: installationMap(64), topology: installationTopology(64, 4, 8), groups });
+  const pulledP = client.pullStoredMap(undefined, 1024);
+  await serveStoredMap(sock, stored, pulledP, { hasGroups: true, groupsHash: 0x5eed1234 });
+  const pulled = await pulledP;
+  assert.equal(pulled.groupsHash, 0x5eed1234, "the pull still reports the device's groups hash");
+
+  // Edit and push back: the pulled object itself goes straight into the encoder.
+  pulled.map.leds[3]!.xyz = [0.25, 0.5, 0.75];
+  pulled.groups!.groups.push({ path: "ring.bottom", ranges: [32, 32] });
+  const pushed = encodeMappingBundle(pulled);
+
+  const back = decodeMappingBundle(pushed);
+  assert.deepEqual(back.map.leds[3]!.xyz, [0.25, 0.5, 0.75]);
+  assert.equal(back.map.leds.length, 64);
+  assert.equal(back.topology.associations.length, 64);
+  assert.deepEqual(back.groups, {
+    mapId: "install-64",
+    groups: [
+      { path: "ring.top", ranges: [0, 32], color: 0xff8800 },
+      { path: "ring.bottom", ranges: [32, 32] },
+    ],
+  });
+  assert.ok(!("groupsHash" in back), "groupsHash is device state, not part of the bundle file");
+  // An unedited pull re-encodes to exactly the stored bytes.
+  const pulledAgainP = client.pullStoredMap(undefined, 1024);
+  await serveStoredMap(sock, stored, pulledAgainP, { hasGroups: true, groupsHash: 0x5eed1234 });
+  assert.deepEqual(encodeMappingBundle(await pulledAgainP), stored);
 });
 
 test("extracting a large map's topology yields to the event loop instead of freezing the page [rr:PR-12]", async () => {
