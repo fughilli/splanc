@@ -1,0 +1,627 @@
+"""Offline tests for the mesh sync / fight gate (pi/hitl/harness/hitl_mesh_sync_fight.py).
+
+The whole flow runs against a fake mesh of fake boards in LOGICAL time: a discrete-event
+clock advances only when every task of the flow waits, so a 30-minute soak takes a second
+and every run is identical. The fake mesh prints what the firmware prints (`[mt] ap`,
+`[mt] st`, `[mt] step`, `[fx] t=`, `[ft]`, load lines) into each board's serial capture,
+stamped with the capture's time of day, and serves the gate's wss requests (get_mesh,
+mesh_admin, mesh_send, submit_effect, get_effect_uniforms, get_fx_snapshot).
+
+A healthy mesh must pass every phase; each injected firmware bug must fail the phase that
+is meant to catch it, and the mesh must be left on every exit path.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import base64
+import heapq
+import math
+import struct
+import tempfile
+import unittest
+
+import hitl_mesh_sync_fight as sf
+import hitl_p4_release_gate as rg
+import mesh_sync_fight_core as core
+from server import proto_wire
+
+E_INT = sf.INT_ID
+T_START = 86_400.0 - 600.0  # ten minutes before midnight: the run crosses it
+MESH0 = 7_000_000_000  # mesh time - true time (µs), any constant
+TSF0 = 123_000_000
+
+
+def stamp(t: float) -> str:
+    s = t % core.DAY
+    h, rem = divmod(s, 3600)
+    m, sec = divmod(rem, 60)
+    return f"{int(h):02d}:{int(m):02d}:{sec:06.3f}Z"
+
+
+class FNode:
+    def __init__(self, label: str, kind: str, idx: int, bias_us: int) -> None:
+        self.label, self.kind, self.idx = label, kind, idx
+        self.node_id = 0x100 + idx
+        self.bias = bias_us  # where its mesh time settles, vs the truth (µs)
+        self.err = float(bias_us)
+        self.drift_ppm = 40.0 if idx % 2 else -35.0
+        self.lines: list[str] = []
+        self.up = True
+        self.provisioned = False
+        self.mesh_on = True
+        self.synced = False
+        self.sync_at = math.inf
+        self.boot_at = 0.0
+        self.look = ""
+        self.local_newer = False
+        self.integ_start: float | None = None
+        self.fps = 200 if kind == "p4" else 80
+        self.ramp: list[int] = []
+        self.steps = 0
+        self.slewed = 0.0
+        self.frame = 0
+        self.writes = 0
+
+    def say(self, t: float, text: str, chip: str = "mesh") -> None:
+        """A line on this unit's console. On a P4 the mesh runs on its C6 front end."""
+        lat = 0.006 if self.kind == "p4" else 0.0015
+        pre = "[c6] " if self.kind == "p4" and chip == "mesh" else ""
+        self.lines.append(f"{stamp(t + lat)} {pre}{text}")
+
+
+class FakeMesh:
+    TICK = 0.1
+
+    def __init__(self, faults: set[str] = frozenset()) -> None:
+        self.T = T_START
+        self.faults = set(faults)
+        self.nodes: list[FNode] = []
+        self.sessions: set[str] = set()
+        self.epoch: float | None = None  # the show epoch (true time)
+        self.events: list[tuple[float, int, str, tuple]] = []
+        self.seq = 0
+        self.op = 0x500
+        self.mesh_look = ""
+        self.last_catchup = 0.0
+        self.stepped_others = False
+        self.popped = False
+
+    # --- the world ------------------------------------------------------------------
+    def add(self, label: str, kind: str) -> FNode:
+        n = FNode(label, kind, len(self.nodes), bias_us=(-40, 25, 60, -10, 35)[len(self.nodes) % 5])
+        self.nodes.append(n)
+        return n
+
+    def at(self, when: float, what: str, *args) -> None:
+        self.seq += 1
+        heapq.heappush(self.events, (when, self.seq, what, args))
+
+    def advance_to(self, t_end: float) -> None:
+        while self.T < t_end - 1e-9:
+            nxt = min(t_end, math.floor(self.T / self.TICK + 1 + 1e-9) * self.TICK)
+            while self.events and self.events[0][0] <= nxt:
+                when, _, what, args = heapq.heappop(self.events)
+                self._step(max(self.T, when))
+                getattr(self, "ev_" + what)(*args)
+            self._step(nxt)
+
+    def _step(self, t: float) -> None:
+        dt = t - self.T
+        if dt <= 0:
+            return
+        prev = self.T
+        self.T = t
+        for n in self.nodes:
+            if not n.up:
+                continue
+            if n.provisioned and n.mesh_on and not n.synced and t >= n.sync_at:
+                self._sync(n)
+            if n.provisioned and n.mesh_on and n.synced:
+                d = n.bias - n.err
+                lim = 500e-6 * dt * 1e6  # MAX_SLEW_PPM
+                mv = max(-lim, min(lim, d))
+                n.err += mv
+                n.slewed += abs(mv)
+            else:
+                n.err += n.drift_ppm * dt
+            if (
+                "pop" in self.faults
+                and not self.popped
+                and n.idx == 2
+                and self.mesh_look == E_INT
+                and t > T_START + 900
+            ):
+                self.popped = True
+                n.err += 200_000  # a 200 ms jump of the time base
+            for s in range(math.floor(prev) + 1, math.floor(t) + 1):
+                self._second(n, float(s))
+
+    def _sync(self, n: FNode) -> None:
+        n.synced = True
+        if abs(n.err - n.bias) > 50_000:
+            n.say(self.T, f"[mt] step {int(n.bias - n.err)} us")
+            n.steps += 1
+            n.err = float(n.bias)
+        n.say(self.T, "[mt] state synced off=0 joined=1 founded=0")
+        if "step_others" in self.faults and not self.stepped_others and n.boot_at > 0:
+            self.stepped_others = True
+            o = next(x for x in self.nodes if x is not n and x.up)
+            o.say(self.T, "[mt] step 61000 us")
+            o.steps += 1
+        # A member back in sync is caught up by the gateway (its session).
+        if (
+            self.mesh_look
+            and n.look == self.mesh_look
+            and n.look == E_INT
+            and "no_restore" not in self.faults
+        ):
+            src = next(x for x in self.nodes if x is not n and x.look == E_INT and x.up)
+            n.integ_start = src.integ_start
+            self.op += 1
+            n.say(
+                self.T,
+                f"[mesh] scene apply op={self.op:x} staged=0 late=0 catch_up=1 skipped=1 ok=1 code=0",
+            )
+
+    def fx_time(self, n: FNode) -> float:
+        if self.epoch is None or not n.synced:
+            return self.T - n.boot_at
+        return self.T - self.epoch + n.err / 1e6
+
+    def _second(self, n: FNode, s: float) -> None:
+        if n.provisioned and n.mesh_on:
+            tsf = TSF0 + int((s - T_START) * 1e6)
+            mesh = int(s * 1e6) + MESH0 + int(n.err)
+            st = "synced" if n.synced else "unsynced"
+            n.say(
+                s,
+                f"[mt] ap tsf={tsf} rx={int((s - n.boot_at) * 1e6)} hw=0 mesh={mesh} st={st} lag=3",
+            )
+            if int(s) % 2 == 0:
+                n.say(
+                    s,
+                    f"[mt] st {st} now=1 mesh={mesh} off=0 err=40 agree=3 conf=high "
+                    f"slewed={int(n.slewed)} steps={n.steps} peers=3 hw=1 floor=0",
+                )
+        if n.look:
+            n.frame += 60
+            j = 0.004 * ((int(s) * 7 + n.idx * 3) % 5) / 4  # print / stamp jitter
+            n.say(
+                s + j,
+                f"[fx] t={self.fx_time(n) + j:.2f} frame={n.frame} update=ok shade_cancelled=0/120",
+                "render",
+            )
+            fps = n.ramp.pop(0) if n.ramp else n.fps
+            n.say(s + j + 0.001, f"[ft] r60:1/2/3 w60:1/2/3 dt12 fps={fps} sl=1-2", "render")
+
+    def load(self, n: FNode, eid: str, how: str) -> None:
+        n.look = eid
+        n.ramp = [30, 45, 60]
+        if eid == E_INT:
+            n.integ_start = self.fx_time(n)
+        n.writes += 1
+        n.say(self.T, f"[fs] wrote /lfs/fx.pb {40 + len(eid)} B")
+        self.op += 1
+        if how == "mesh":
+            n.say(self.T, f"[mesh] fx applied us=1 k={int(self.T * 80)} ms=1 load_us=900")
+        elif how == "catch_up":
+            n.say(
+                self.T,
+                f"[mesh] scene apply op={self.op:x} staged=0 late=0 catch_up=1 skipped=0 ok=1 code=0",
+            )
+
+    # --- events ---------------------------------------------------------------------
+    def ev_apply(self, eid: str, order: int) -> None:
+        for n in self.live():
+            if "arrival_order" in self.faults and n.idx % 2 and order:
+                continue  # odd members keep the first one they got: the mesh splits
+            n.local_newer = False
+            self.load(n, eid, "mesh")
+        self.mesh_look = eid
+
+    def ev_boot(self, n: FNode) -> None:
+        n.up = True
+        n.boot_at = self.T
+        n.synced = False
+        n.err = 4_000_000.0  # its own clock until it hears the mesh
+        n.sync_at = self.T + 12.0
+        if n.look == E_INT:
+            n.integ_start = 0.0  # the effect restarts from fx.pb: acc from 0 at boot time
+        n.say(self.T, "[mt] state unsynced off=0 joined=0 founded=0")
+
+    def ev_reload_loop(self) -> None:
+        for n in self.live():
+            if n.local_newer:
+                n.local_newer = False
+                self.load(n, self.mesh_look, "catch_up")
+        self.at(self.T + 10.0, "reload_loop")
+
+    def live(self) -> list[FNode]:
+        return [n for n in self.nodes if n.up and n.provisioned and n.mesh_on]
+
+    # --- requests -------------------------------------------------------------------
+    def catch_up(self, gw: FNode) -> None:
+        for n in self.live():
+            if n is gw or n.look == gw.look:
+                continue
+            self.op += 1
+            if n.local_newer and "old_rule" not in self.faults:
+                n.say(
+                    self.T,
+                    f"[mesh] scene apply op={self.op:x} catch_up=1 kept the local look (change_s=4321)",
+                )
+                continue
+            n.local_newer = False
+            self.load(n, gw.look, "catch_up")
+
+    def handle(self, n: FNode, msg: dict) -> dict:
+        typ = msg["type"]
+        if typ == "get_mesh":
+            return {
+                "type": "mesh",
+                "state": {
+                    "on": n.provisioned,
+                    "phase": 3 if n.provisioned else 0,
+                    "node": n.node_id,
+                    "sync": 2 if n.synced else 0,
+                    "timeErrUs": 40,
+                    "meshS": 5000,
+                    "deviceKey": base64.b64encode(bytes(65)).decode(),
+                    "members": [
+                        {"node": x.node_id} for x in self.nodes if x is not n and x.provisioned
+                    ],
+                },
+            }
+        if typ == "mesh_admin":
+            if "provision" in msg:
+                n.provisioned = True
+                n.sync_at = self.T + 10.0
+                if self.epoch is None:
+                    self.epoch = self.T + 12.0
+                return {"type": "mesh", "admin": {"provisionerToken": "dG9r"}}
+            if "unlock" in msg:
+                self.sessions.add(n.label)
+                self.catch_up(n)
+                if "reload_loop" in self.faults and not any(
+                    e[2] == "reload_loop" for e in self.events
+                ):
+                    self.at(self.T + 10.0, "reload_loop")
+                return {"type": "mesh", "admin": {}}
+            if "leave" in msg:
+                n.provisioned = False
+                n.say(self.T, "[mesh] left the mesh")
+                return {"type": "mesh", "admin": {}}
+        if typ == "mesh_send":
+            if n.label not in self.sessions:
+                return {"type": "mesh", "result": {"error": "MESH_SEND_NO_SESSION"}}
+            inner = proto_wire.decode_client(base64.b64decode(msg["inner"]))
+            if inner["type"] == "submit_effect":
+                eid = inner["effectId"]
+                lead = int(msg.get("lead_ms") or 250) / 1000
+                pending = sum(1 for e in self.events if e[2] == "apply")
+                self.at(self.T + lead, "apply", eid, pending)
+            return {"type": "mesh", "result": {"opId": msg["op_id"], "complete": True}}
+        if typ == "submit_effect":
+            n.local_newer = True
+            self.load(n, msg["effect_id"], "local")
+            return {"type": "result_ready", "mapId": msg["effect_id"]}
+        if typ == "get_effect_uniforms":
+            return {"type": "effect_uniforms", "effectId": n.look}
+        if typ == "get_fx_snapshot":
+            if n.kind == "p4" and "p4_no_snapshot" in self.faults:
+                return {"type": "error", "code": "unsupported"}
+            if n.look != E_INT:
+                return {"type": "error", "code": "no_effect"}
+            tt = self.fx_time(n)
+            acc = (tt - (n.integ_start or 0.0)) % core.ACC_WRAP
+            data = struct.pack("<2f", acc, tt)
+            return {
+                "type": "fx_debug",
+                "chunk": {"data": base64.b64encode(data).decode(), "frame": n.frame},
+            }
+        raise AssertionError(f"fake: unexpected {typ}")
+
+    def console(self, n: FNode, line: str) -> str:
+        if line == "MESH OFF":
+            n.mesh_on = False
+        elif line == "MESH ON":
+            n.mesh_on = True
+        elif line == "MESH LEAVE":
+            n.provisioned = False
+            n.say(self.T, "[mesh] left the mesh")
+        return f"[mesh] ok {line.lower()}\n"
+
+
+class FakeClock:
+    """Logical time: sleep() parks the caller until the clock reaches its wake time; the
+    clock moves to the earliest wake only once every runnable task has run."""
+
+    def __init__(self, mesh: FakeMesh) -> None:
+        self.mesh = mesh
+        self.q: list = []
+        self.seq = 0
+
+    def stamp(self) -> float:
+        return self.mesh.T
+
+    def mono(self) -> float:
+        return self.mesh.T
+
+    async def sleep(self, s: float) -> None:
+        fut = asyncio.get_running_loop().create_future()
+        self.seq += 1
+        heapq.heappush(self.q, (self.mesh.T + max(0.0, s), self.seq, fut))
+        await fut
+
+    async def ticker(self) -> None:
+        while True:
+            for _ in range(50):
+                await asyncio.sleep(0)
+            if not self.q:
+                continue
+            wake, _, fut = heapq.heappop(self.q)
+            self.mesh.advance_to(wake)
+            fut.set_result(None)
+
+
+class FakeNode(sf.Node):
+    def __init__(self, mesh: FakeMesh, fn: FNode, log_dir: str, mismatch_on: str | None = None):
+        self.mesh, self.fn = mesh, fn
+        self.label, self.kind = fn.label, fn.kind
+        self.conn = None
+        self.session_id = 0
+        self.evs = []
+        self.meshed = False
+        self.token = None
+        self.read = 0
+        self.log_dir = log_dir
+        self.mismatch_on = mismatch_on
+        self.saved: dict[str, str] = {}
+
+    async def session(self):
+        if not self.fn.up:
+            raise ConnectionError("not answering")
+        if self.conn is None:
+            self.conn = object()
+        return self.conn
+
+    async def close(self) -> None:
+        self.conn = None
+        self.session_id = 0
+        self.mesh.sessions.discard(self.label)
+
+    async def call(self, msg: dict, expect: str, timeout: float = 15.0) -> dict:
+        await self.session()
+        if self.mismatch_on and msg["type"] == self.mismatch_on:
+            raise rg.IdentityMismatch("fake: another board answered")
+        return self.mesh.handle(self.fn, msg)
+
+    async def pull(self, tag: str):
+        text = "\n".join(self.fn.lines[self.read :])
+        self.read = len(self.fn.lines)
+        new = core.parse_capture(text, self.evs[-1].t if self.evs else None)
+        self.evs.extend(new)
+        return new
+
+    async def console_line(self, line: str) -> str:
+        return self.mesh.console(self.fn, line)
+
+    async def reboot(self, tag: str) -> str:
+        await self.close()
+        self.fn.up = False
+        self.mesh.at(self.mesh.T + 4.0, "boot", self.fn)
+        return "ESP-ROM:esp32c6-20220919\nrst:0x1 (POWERON)\n"
+
+    def booted(self, console: str) -> bool:
+        return "ESP-ROM" in console
+
+    def save(self, name: str, text: str) -> None:
+        self.saved[name] = text
+
+
+class FakeTool:
+    mesh_id = 0x5EED
+    new = {"site_secret": "00" * 32, "admin_key": "11" * 65}
+
+    def grant(self, *a) -> bytes:
+        return b"grant"
+
+
+def args(**kw) -> argparse.Namespace:
+    a = sf.parse_args(
+        ["--fx-compile", "x", "--mesh-admin-tool", "x", "--log-dir", tempfile.mkdtemp()]
+    )
+    for k, v in kw.items():
+        setattr(a, k, v)
+    return a
+
+
+def run_flow(faults=(), phases=None, mismatch=None, **kw):
+    mesh = FakeMesh(set(faults))
+    a = args(**kw)
+    if phases:
+        a.phases = phases
+    nodes = []
+    for label, kind in (("gw", "c6"), ("m1", "c6"), ("m2", "c6"), ("p4a", "p4")):
+        fn = mesh.add(label, kind)
+        nodes.append(
+            FakeNode(
+                mesh,
+                fn,
+                a.log_dir,
+                mismatch_on=(mismatch[1] if mismatch and mismatch[0] == label else None),
+            )
+        )
+    clock = FakeClock(mesh)
+    fx = {k: k.encode() for k in list(sf.SOLIDS) + [E_INT]}
+    gate = sf.SyncFight(a, nodes, clock, FakeTool(), fx)
+
+    async def main():
+        tick = asyncio.create_task(clock.ticker())
+        try:
+            await gate.flow()
+        finally:
+            tick.cancel()
+
+    try:
+        asyncio.run(main())
+    except rg.IdentityMismatch:
+        gate.raised = True
+    rc = gate.report(a.log_dir)
+    return gate, rc, mesh
+
+
+def verdicts(gate) -> dict[str, str]:
+    return {p.name: p.verdict for p in gate.phases}
+
+
+def failed(gate, phase: str) -> list[str]:
+    ph = next(p for p in gate.phases if p.name == phase)
+    return [w for w, ok, _ in ph.checks if not ok]
+
+
+class HealthyMesh(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.gate, cls.rc, cls.mesh = run_flow()
+
+    def test_every_phase_passes(self):
+        v = verdicts(self.gate)
+        self.assertEqual(self.rc, 0, v)
+        for name in (
+            "form",
+            "synced",
+            "phase",
+            "reboot-m1",
+            "reboot-p4a",
+            "rf",
+            "gateway",
+            "split",
+            "fight-local",
+            "fight-two",
+            "soak",
+            "leave",
+        ):
+            self.assertEqual(v.get(name), "PASS", (name, v))
+
+    def test_measured_numbers(self):
+        m = self.gate.metrics
+        self.assertLessEqual(m["phase"]["agree_us"]["max"], 120)  # the fake's biases: 100 us apart
+        self.assertGreater(m["phase"]["agree_us"]["n"], 60)
+        self.assertLess(m["phase"]["fx_phase_ms"], 15)
+        self.assertIsNotNone(m["reboot-m1"]["reconverge_s"]["m1"])
+        self.assertLess(m["reboot-m1"]["reconverge_s"]["m1"], 30)
+        (rejoin,) = m["reboot-m1"]["steps"]["m1"]  # its one rejoin step, from its own clock
+        self.assertAlmostEqual(rejoin, -4_000_000, delta=1000)
+        self.assertEqual(m["reboot-m1"]["steps"]["gw"], [])
+        self.assertEqual(m["fight-two"]["rule"], "last_sender")
+        self.assertGreaterEqual(m["soak"]["window_s"], 30 * 60 - 5)
+        self.assertGreater(m["soak"]["drives"], 300)
+
+    def test_left_the_mesh(self):
+        self.assertTrue(all(not n.provisioned for n in self.mesh.nodes))
+
+    def test_crossed_midnight_in_order(self):
+        evs = self.gate.nodes[0].evs
+        self.assertGreater(evs[-1].t, core.DAY)
+        self.assertTrue(all(a.t <= b.t + 0.01 for a, b in zip(evs, evs[1:])))
+
+
+class InjectedBugs(unittest.TestCase):
+    def test_a_bystander_steps_when_a_member_rejoins(self):
+        gate, rc, _ = run_flow({"step_others"}, phases="reboot")
+        self.assertEqual(rc, 1)
+        self.assertIn("gw_steps", failed(gate, "reboot-m1"))
+
+    def test_shared_state_not_restored_after_reboot(self):
+        gate, rc, _ = run_flow({"no_restore"}, phases="reboot")
+        self.assertEqual(rc, 1)
+        self.assertIn("integrator_phase", failed(gate, "reboot-m1"))
+
+    def test_catch_up_overwrites_the_local_load(self):
+        gate, rc, _ = run_flow({"old_rule"}, phases="fight-local")
+        self.assertIn("catch_up_kept_local", failed(gate, "fight-local"))
+        self.assertEqual(rc, 1)
+
+    def test_reload_loop_after_a_local_load(self):
+        gate, rc, _ = run_flow({"reload_loop"}, phases="fight-local")
+        self.assertEqual(rc, 1)
+        self.assertTrue(
+            any(
+                w.endswith("no_reload_loop") or w == "no_fight_while_live"
+                for w in failed(gate, "fight-local")
+            )
+        )
+
+    def test_two_clients_split_the_mesh(self):
+        gate, rc, _ = run_flow({"arrival_order"}, phases="fight-two")
+        self.assertEqual(rc, 1)
+        self.assertIn("deterministic", failed(gate, "fight-two"))
+
+    def test_phase_pop_in_the_soak(self):
+        gate, rc, _ = run_flow({"pop"}, phases="soak")
+        self.assertEqual(rc, 1)
+        self.assertIn("m2_no_phase_pop", failed(gate, "soak"))
+
+    def test_p4_without_snapshots_is_not_a_pass_of_its_integrator(self):
+        gate, rc, _ = run_flow({"p4_no_snapshot"}, phases="soak", soak_min=2)
+        self.assertEqual(rc, 0, verdicts(gate))
+        self.assertIn("integrator state not readable on ['p4a']", " ".join(gate.phases[2].notes))
+
+
+class Cleanup(unittest.TestCase):
+    def test_identity_mismatch_still_leaves_every_unit(self):
+        gate, rc, mesh = run_flow(phases="fight-two", mismatch=("m1", "get_fx_snapshot"))
+        self.assertEqual(rc, 1)
+        self.assertEqual(verdicts(gate).get("identity"), "FAIL")
+        self.assertTrue(
+            all(not n.provisioned for n in mesh.nodes),
+            [n.label for n in mesh.nodes if n.provisioned],
+        )
+
+
+class Core(unittest.TestCase):
+    def test_capture_unwraps_midnight_and_splits_the_front_end(self):
+        evs = core.parse_capture(
+            "23:59:59.900Z [c6] [mt] step 5 us\n00:00:00.100Z [fx] t=1.00 frame=1\nnoise"
+        )
+        self.assertEqual([round(e.t, 1) for e in evs], [86399.9, 86400.1])
+        self.assertEqual([e.src for e in evs], ["c6", "main"])
+        self.assertEqual(core.steps(evs), [(evs[0].t, 5)])
+
+    def test_agreement_compares_offsets_of_one_second(self):
+        aps = {
+            "a": [core.Ap(1.0, 5_000_000, 9_000_000, "synced")],
+            "b": [core.Ap(1.0, 5_102_400, 9_102_700, "synced")],  # another beacon of that second
+        }
+        self.assertEqual(core.agreement(core.by_second(aps), ["a", "b"]), [(5, 300.0)])
+
+    def test_reconverge_needs_a_run_in_gate(self):
+        rel = [(10, 5000), (11, 200), (12, 3000), (13, 100), (14, 50), (15, 20)]
+        self.assertEqual(core.reconverge(rel, 9.0, 1000, 3), 4.0)
+        self.assertIsNone(core.reconverge(rel[:4], 9.0, 1000, 3))
+
+    def test_integrator_start_wraps(self):
+        a, b = core.Integ(0, 10.0, 3599.99), core.Integ(1, 11.0, 0.99)
+        self.assertAlmostEqual(core.circ(b.start, a.start), 0.0, places=6)
+        self.assertEqual(core.integ_reloads([a, b]), [])
+
+    def test_fight_rule(self):
+        r = [
+            core.Round("A", {"A": "x", "B": "y"}, "y", 0),
+            core.Round("B", {"A": "z", "B": "w"}, "z", 0),
+        ]
+        self.assertEqual(core.fight_rule(r)[0], "last_sender")
+        r[1] = core.Round("B", {"A": "z", "B": "w"}, "w", 0)
+        self.assertEqual(core.fight_rule(r)[0], "client:B")
+        r[1] = core.Round("B", {"A": "z", "B": "w"}, None, 0)
+        self.assertIsNone(core.fight_rule(r)[0])
+
+    def test_fps_reset_counts_a_load(self):
+        self.assertEqual(core.fps_resets([(0, 80), (1, 80), (2, 30), (3, 45), (4, 80)]), [2])
+
+
+if __name__ == "__main__":
+    unittest.main()

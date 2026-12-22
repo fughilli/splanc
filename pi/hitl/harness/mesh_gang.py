@@ -147,8 +147,12 @@ def acquire_gang(
     sku: str = "esp32c6",
     gather_s: float | None = None,
     log=print,
+    skus: list[str] | None = None,
 ) -> list[Reservation]:
     """Hold len(units) DUTs of one rig (each a unit name, or None for any free one).
+
+    `skus` gives each unit its own type (a mixed gang: C6 players and P4 + C6 units); it
+    defaults to `sku` for all.
 
     Returns the active reservations in `units` order; each is released when `stack`
     unwinds (register DUT console callbacks after this call, so they close first)."""
@@ -159,7 +163,8 @@ def acquire_gang(
     while True:
         attempt += 1
         base = _pick(n, server, sku, units)
-        res = [Reservation(server=base, owner=owner, device=u, sku=sku) for u in units]
+        kinds = skus or [sku] * n
+        res = [Reservation(server=base, owner=owner, device=u, sku=k) for u, k in zip(units, kinds)]
         errors: list[BaseException | None] = [None] * n
         done = [False] * n
 

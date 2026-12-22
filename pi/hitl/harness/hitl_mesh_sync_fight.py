@@ -1,0 +1,1222 @@
+"""Mesh clock synchronisation and control "fights" on hardware: a gateway and at least
+three members of one rig, one of them a P4 + C6 unit at 1620 LEDs.
+
+From field testing: lamps of one mesh popped effect phase while every member reported
+`timeErrUs=40` and `sync=2` (#1424), and lamps reloaded their effects when a gateway catch-up
+fought a local load (#1416, #1439). This gate measures what the lights do, not what the
+members say about themselves (mesh_sync_fight_core explains each observable):
+
+  setup     flash every unit (--erase-fs), Improv onto the rig AP, a map on each; the P4
+            member gets the field shape (343 + 1277 = 1620 LEDs, no strip needed)
+  form      a closed mesh (this run's admin key) on every unit; every member joined and
+            listed by the gateway; the gateway's app session unlocked with a grant
+  synced    every unit reports mesh time synced
+  phase     the integrator effect shared through the gateway, then --measure-s of
+            measurement: mesh-time agreement at the rig AP's beacons (fine), each member's
+            effect time against the rig's capture clock (coarse, includes the P4's render
+            clock), and the integrator's start on every member (shared-state phase)
+  reboot-*  a member is reset (a C6, then the P4): its clock re-converges within a bound,
+            it steps at most once while it rejoins, nobody else steps or reloads, and its
+            integrator comes back in phase (shared state restored by the catch-up)
+  rf        one member's mesh radio is off for --rf-off-s (MESH OFF / MESH ON on its own
+            console): it free-runs, then slews back; nobody else is disturbed
+  gateway   the app session moves to another member (the old one closes): a new share goes
+            out through it; no member leaves sync or steps, no phase pop
+  split     two members' mesh radios off at once for --split-off-s (the remaining side has
+            no step quorum); both re-merge within a bound, steps only while rejoining
+  fight-local   with the whole-mesh session live, an effect loaded directly on one member
+            (no mesh): it keeps it, the others keep the mesh's, no reload loop; a new app
+            session's catch-up keeps it (#1416/#1439, as //pi/hitl/harness:p4_mesh_member);
+            a newer whole-mesh share wins everywhere
+  fight-two two app sessions on two fixtures share different effects at once, --fight-rounds
+            times alternating who sends first: every member converges on one effect, the
+            same rule picks it every round, and nothing reloads after
+  soak      --soak-min minutes of whole-mesh driving (set_uniforms through the gateway every
+            --drive-s) on the integrator effect: no phase pop, no reload, agreement held
+  leave     every unit leaves the mesh (the rig as found), on every exit path
+
+Safety: each unit is bound to the identity its own reservation's serial printed; every
+Welcome must carry it (hitl_p4_release_gate.Gate.verify); boards are reached only at their
+provisioned addresses, never looked up by name or found by scanning. Leaving the mesh is in a
+`finally` (the app leave with the provisioner token, else MESH LEAVE on the unit's own
+console). Every failure's DUT logs are under --log-dir and the reservations' serial captures.
+
+Prints one `RESULT phase=<p> verdict=PASS|FAIL|NOT_VERIFIED` per phase and a `METRICS` json
+line; exit 0 only when every phase passes.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import base64
+import json
+import math
+import os
+import secrets
+import signal
+import sys
+import time
+from contextlib import ExitStack
+
+import hitl_p4_mesh_member as mm
+import hitl_p4_release_gate as rg
+import mesh_sync_fight_core as core
+from mesh_join_admin_core import admin_error
+
+Phase = rg.Phase
+log = mm.log
+
+# The integrator effect: `acc` integrates dt (shared: a catch-up restores it), `tt` is the
+# frame's time; the harness reads both from the VM. `level` is what the soak drives (it
+# never touches acc). acc wraps at an hour (bounded state).
+INT_ID = "__sync_int"
+INT_SRC = """uniform float level : 0.0 .. 1.0 = 0.6;
+shared state float acc;
+state float tt;
+void update() {
+  acc = acc + dt;
+  if (acc >= 3600.0) { acc = acc - 3600.0; }
+  tt = time;
+}
+vec3 shade(Led led) {
+  float p = fract(acc * 0.25 + led.pos.x);
+  return vec3(p * level, 0.2 * level, (1.0 - p) * level);
+}
+"""
+SOLIDS = {
+    "E1": (0.8, 0.1, 0.1),
+    "E2": (0.1, 0.8, 0.1),
+    "E3": (0.1, 0.1, 0.8),
+    "E4": (0.8, 0.8, 0.1),
+    "E5": (0.1, 0.8, 0.8),
+    "E6": (0.8, 0.1, 0.8),
+}
+P4_GPIO_LEDS, P4_DDP_LEDS, P4_DDP_CHANNEL = 343, 1277, 2
+
+
+# ------------------------------------------------------------------------------------------
+# Time
+# ------------------------------------------------------------------------------------------
+
+
+class Clock:
+    """The rig capture's time scale (UTC seconds of the day, as the capture stamps lines)
+    and the harness's waits. The offline test swaps in logical time."""
+
+    def __init__(self) -> None:
+        self._day = 0.0
+        self._last = None
+
+    def stamp(self) -> float:
+        t = time.time() % core.DAY + self._day
+        if self._last is not None and t < self._last - core.DAY / 2:
+            self._day += core.DAY
+            t += core.DAY
+        self._last = t
+        return t
+
+    def mono(self) -> float:
+        return time.monotonic()
+
+    async def sleep(self, s: float) -> None:
+        await asyncio.sleep(s)
+
+
+# ------------------------------------------------------------------------------------------
+# A unit on the rig
+# ------------------------------------------------------------------------------------------
+
+
+class Node:
+    """One unit of the mesh, bound to its own reservation (hitl_p4_mesh_member.Unit: the
+    release gate's board handling). Holds at most one wss session to it: a fixture takes
+    one client, and on the gateway that session is the app's."""
+
+    def __init__(self, unit: mm.Unit) -> None:
+        self.u = unit
+        self.label = unit.label
+        self.kind = "p4" if unit.sku == "esp32p4-c6" else "c6"
+        self.conn = None
+        self.session_id = 0  # the admin session this node's connection unlocked (0: none)
+        self.evs: list[core.Ev] = []
+        self.meshed = False
+        self.token = None
+
+    # --- session --------------------------------------------------------------------
+    async def session(self):
+        if self.conn is None:
+            port = await asyncio.to_thread(self.u.port)
+            self.conn, _ = await rg.Conn.open(port, 120, self.u.verify)
+            self.session_id = 0
+        return self.conn
+
+    async def close(self) -> None:
+        if self.conn is not None:
+            await self.conn.close()
+        self.conn = None
+        self.session_id = 0
+
+    async def call(self, msg: dict, expect: str, timeout: float = 15.0) -> dict:
+        """One request on this node's session; a dropped session is reopened once (a new
+        session: on the gateway that ends the app session, so the caller re-unlocks)."""
+        for attempt in (0, 1):
+            try:
+                c = await self.session()
+                return await c.call(msg, expect, timeout)
+            except rg.IdentityMismatch:
+                raise
+            except Exception as e:  # noqa: BLE001
+                await self.close()
+                if attempt:
+                    raise
+                log(f"[{self.label}] {msg['type']}: {type(e).__name__} {e}; reopening")
+        raise AssertionError("unreachable")
+
+    # --- console --------------------------------------------------------------------
+    async def pull(self, tag: str) -> list[core.Ev]:
+        text = await asyncio.to_thread(self.u.console_since, tag)
+        new = core.parse_capture(text, self.evs[-1].t if self.evs else None)
+        self.evs.extend(new)
+        return new
+
+    async def console_line(self, line: str) -> str:
+        return await asyncio.to_thread(self.u.console_line, line)
+
+    async def reboot(self, tag: str) -> str:
+        """Reset the unit (its reservation's console RTS -> EN). The capture pauses only for
+        the few seconds the monitor holds the port."""
+        await self.close()
+        return await asyncio.to_thread(self.u.console, 8, tag, True)
+
+    def booted(self, console: str) -> bool:
+        return "ESP-ROM" in console or self.u.identity_of(console) is not None
+
+    def save(self, name: str, text: str) -> None:
+        self.u.save(name, text)
+
+
+# ------------------------------------------------------------------------------------------
+# The scenario
+# ------------------------------------------------------------------------------------------
+
+
+def mesh_send(inner: dict, op: int, lead_ms: int = 0, timeout_ms: int = 12000) -> dict:
+    m = mm.mesh_send(inner, op, timeout_ms=timeout_ms)
+    if lead_ms:
+        m["lead_ms"] = lead_ms
+    return m
+
+
+def submit(eid: str, fxb: bytes) -> dict:
+    return {
+        "type": "submit_effect",
+        "effect_id": eid,
+        "fxb": base64.b64encode(fxb).decode(),
+        "activate": True,
+        "deck": 0,
+    }
+
+
+class SyncFight:
+    def __init__(self, args, nodes: list[Node], clock: Clock, tool, fx: dict[str, bytes]):
+        self.args = args
+        self.nodes = nodes
+        self.gw = nodes[0]  # the app's gateway (a C6 player)
+        self.clock = clock
+        self.tool = tool
+        self.fx = fx
+        self.phases: list[Phase] = []
+        self.metrics: dict = {}
+        self.op = 900
+        self.mesh_look = ""  # the last whole-mesh effect
+        self.integ: dict[str, list[core.Integ]] = {n.label: [] for n in nodes}
+        self.integ_ok: dict[str, bool] = {}
+
+    # --- helpers ------------------------------------------------------------------------
+    def node(self, label: str) -> Node:
+        return next(n for n in self.nodes if n.label == label)
+
+    def members(self) -> list[Node]:
+        return [n for n in self.nodes if n is not self.gw]
+
+    def c6_members(self) -> list[Node]:
+        return [n for n in self.members() if n.kind == "c6"]
+
+    def p4_members(self) -> list[Node]:
+        return [n for n in self.members() if n.kind == "p4"]
+
+    async def pull_all(self, tag: str) -> None:
+        for n in self.nodes:
+            await n.pull(tag)
+
+    def window(self, n: Node, t0: float, t1: float = math.inf) -> list[core.Ev]:
+        return [e for e in n.evs if t0 <= e.t <= t1]
+
+    async def unlock(self, n: Node) -> str | None:
+        """An app session on `n`: its connection unlocks the admin session with a grant for
+        a new session id (a new connection first when `fresh`)."""
+        s = (await n.call({"type": "get_mesh"}, "mesh", 10)).get("state") or {}
+        session = secrets.randbits(31) | 1
+        grant = self.tool.grant(
+            session,
+            int(s.get("node", 0)),
+            mm._unb64(s.get("deviceKey")),
+            int(s.get("meshS", 0)) + 3600,
+        )
+        rep = await n.call(
+            mm.admin_msg("unlock", grant=base64.b64encode(grant).decode()), "mesh", 15
+        )
+        err = admin_error(rep)
+        if err in (None, "MESH_ADMIN_OK"):
+            n.session_id = session
+        return err
+
+    async def new_app_session(self, n: Node) -> str | None:
+        await n.close()
+        return await self.unlock(n)
+
+    async def share(self, via: Node, eid: str, lead_ms: int | None = None) -> dict:
+        self.op += 1
+        op = self.op
+        inner = submit(eid, self.fx[eid])
+        lead = self.args.lead_ms if lead_ms is None else lead_ms
+        rep = await via.call(mesh_send(inner, op, lead), "mesh", 30)
+        res = rep.get("result") or {}
+        end = self.clock.mono() + 30
+        while int(res.get("opId", 0) or 0) != op and self.clock.mono() < end:
+            r = await via.call({"type": "get_mesh"}, "mesh", 5)
+            res = ((r.get("state") or {}).get("lastResult")) or {}
+            if int(res.get("opId", 0) or 0) == op:
+                break
+            await self.clock.sleep(1.0)
+        return res
+
+    async def drive(self, via: Node, level: float) -> dict:
+        """One whole-mesh control: the integrator effect's `level` (no reload, no acc)."""
+        self.op += 1
+        inner = {
+            "type": "set_uniforms",
+            "values": [{"slot": 0, "value": [level]}],
+            "commit": False,
+        }
+        rep = await via.call(mesh_send(inner, self.op, self.args.lead_ms, 4000), "mesh", 15)
+        return rep.get("result") or {}
+
+    async def playing(self, n: Node) -> str:
+        try:
+            r = await n.call({"type": "get_effect_uniforms"}, "effect_uniforms", 10)
+        except rg.IdentityMismatch:
+            raise
+        except Exception as e:  # noqa: BLE001
+            return f"({type(e).__name__})"
+        return r.get("effectId") or r.get("effect_id") or ""
+
+    async def plays(self, nodes: list[Node] | None = None) -> dict[str, str]:
+        return {n.label: await self.playing(n) for n in nodes or self.nodes}
+
+    async def wait_plays(self, want: dict[str, str], timeout: float) -> dict[str, str]:
+        end = self.clock.mono() + timeout
+        got: dict[str, str] = {}
+        while True:
+            got = {lbl: await self.playing(self.node(lbl)) for lbl in want}
+            if got == want or self.clock.mono() >= end:
+                return got
+            await self.clock.sleep(2.0)
+
+    async def wait_converged(
+        self, timeout: float, among: set[str]
+    ) -> tuple[str | None, dict[str, str]]:
+        """Until every member plays the same one of `among`."""
+        end = self.clock.mono() + timeout
+        while True:
+            got = await self.plays()
+            w = core.converged(got)
+            if w in among:
+                return w, got
+            if self.clock.mono() >= end:
+                return None, got
+            await self.clock.sleep(2.0)
+
+    async def read_integ(self, n: Node) -> core.Integ | None:
+        """(time, acc) from n's VM: get_fx_snapshot of the STATE section (acc is slot 0, the
+        shared slot; tt slot 1). None if n cannot serve it (or runs another effect)."""
+        if self.integ_ok.get(n.label) is False:
+            return None
+        try:
+            r = await n.call(
+                {
+                    "type": "get_fx_snapshot",
+                    "section": "SECTION_STATE",
+                    "deck": 0,
+                    "offset": 0,
+                    "max_len": 8,
+                },
+                "fx_debug",
+                10,
+            )
+        except rg.IdentityMismatch:
+            raise
+        except Exception as e:  # noqa: BLE001
+            log(f"[{n.label}] fx snapshot: {type(e).__name__} {e}")
+            return None
+        ch = r.get("chunk") or {}
+        data = base64.b64decode(ch.get("data") or "")
+        if r.get("type") == "error" or len(data) < 8:
+            if n.label not in self.integ_ok:
+                log(f"[{n.label}] no integrator state: {json.dumps(r)[:200]}")
+            self.integ_ok[n.label] = False
+            return None
+        self.integ_ok[n.label] = True
+        acc, tt = core.decode_state(data)[:2]
+        x = core.Integ(self.clock.stamp(), tt, acc)
+        self.integ[n.label].append(x)
+        return x
+
+    async def sample_integ(self) -> dict[str, core.Integ]:
+        out = {}
+        for n in self.nodes:
+            x = await self.read_integ(n)
+            if x is not None:
+                out[n.label] = x
+        return out
+
+    # --- measurement ----------------------------------------------------------------------
+    def measure(
+        self,
+        ph: Phase,
+        t0: float,
+        t1: float,
+        disturbed: dict[str, float] | None = None,
+        harness_loads: dict[str, int] | None = None,
+        integ_from: float | None = None,
+    ) -> dict:
+        """Everything over [t0, t1] (capture time): clock agreement, steps, pops, loads,
+        integrator. `disturbed`: {member: when it was disturbed}; its re-convergence is
+        measured and its rejoin step allowed. `harness_loads`: loads the harness itself
+        caused per member (shares, local loads); any other is a reload."""
+        disturbed = disturbed or {}
+        harness_loads = harness_loads or {}
+        a = self.args
+        labels = [n.label for n in self.nodes]
+        aps = {n.label: core.ap_samples(self.window(n, t0, t1)) for n in self.nodes}
+        table = core.by_second(aps)
+        m: dict = {"window_s": round(t1 - t0, 1)}
+
+        # Re-convergence of each disturbed member, against the undisturbed ones.
+        steady = [lbl for lbl in labels if lbl not in disturbed]
+        reconv: dict[str, float | None] = {}
+        for lbl, td in disturbed.items():
+            rel = core.rel_offset(table, lbl, steady)
+            reconv[lbl] = core.reconverge(rel, td, a.agree_gate_us)
+            bound = core.RECONVERGE_S.get(ph.name.split("-")[0], 120.0)
+            ph.check(
+                f"{lbl}_reconverged",
+                reconv[lbl] is not None and reconv[lbl] <= bound,
+                (
+                    f"{reconv[lbl]:.1f} s (bound {bound:.0f} s)"
+                    if reconv[lbl] is not None
+                    else f"never within {a.agree_gate_us} us of the others"
+                ),
+            )
+        m["reconverge_s"] = {k: (round(v, 1) if v is not None else None) for k, v in reconv.items()}
+
+        # Agreement over the seconds where every member was in step (after re-convergence).
+        t_ok = max(
+            [t0] + [disturbed[k] + v for k, v in reconv.items() if v is not None], default=t0
+        )
+        ag = core.agreement(table, labels, t_ok)
+        sp = core.stats([x for _, x in ag])
+        m["agree_us"] = sp.__dict__
+        if sp.n >= a.min_agree_samples:
+            ph.check(
+                "clock_agreement", sp.max <= a.agree_gate_us, f"{sp} us (gate {a.agree_gate_us})"
+            )
+        else:
+            ph.unverified.append(f"clock agreement: {sp.n} AP seconds with every member synced")
+            ph.note(f"clock agreement: {sp}")
+        for lbl in steady:
+            rel = core.rel_offset(table, lbl, [x for x in steady if x != lbl])
+            if rel:
+                ph.note(f"{lbl}: offset to the others {core.stats([abs(d) for _, d in rel])} us")
+
+        # Steps: none on an undisturbed member; one while a disturbed member rejoins.
+        m["steps"], m["slewed_us"] = {}, {}
+        for n in self.nodes:
+            evs = self.window(n, t0, t1)
+            st = core.steps(evs)
+            td = disturbed.get(n.label)
+            rc = reconv.get(n.label)
+            rejoin, bad = core.step_violations(st, td, None if rc is None else td + rc)
+            slewed, nsteps = core.slews(evs)
+            m["steps"][n.label] = [d for _, d in st]
+            m["slewed_us"][n.label] = slewed
+            ph.check(
+                f"{n.label}_steps",
+                not bad,
+                f"{len(st)} steps {[d for _, d in st]} us"
+                + (f", rejoin {[d for _, d in rejoin]}" if rejoin else "")
+                + f"; slewed {slewed} us",
+            )
+
+        # Effect phase pops (coarse oracle), and its end-to-end spread.
+        fxt = {n.label: core.fx_times(self.window(n, t0, t1)) for n in self.nodes}
+        m["fx_pops"] = {}
+        for n in self.nodes:
+            cuts = [disturbed[n.label]] if n.label in disturbed else []
+            cuts += core.boots(self.window(n, t0, t1))
+            if n.label in disturbed:  # its rejoin may re-align time before it re-converges
+                rc = reconv.get(n.label)
+                end = disturbed[n.label] + (rc if rc is not None else (t1 - t0))
+                fx_n = [(t, x) for t, x in fxt[n.label] if t >= end]
+            else:
+                fx_n = fxt[n.label]
+            pops = core.fx_pops(fx_n, a.fx_pop_s, cuts)
+            m["fx_pops"][n.label] = [round(j, 3) for _, j in pops]
+            if len(fx_n) >= 3:
+                ph.check(
+                    f"{n.label}_no_phase_pop",
+                    not pops,
+                    f"{len(fx_n)} [fx] lines, pops {[round(j, 3) for _, j in pops]} s",
+                )
+            else:
+                ph.unverified.append(f"{n.label}: {len(fx_n)} [fx] t= lines")
+        med, spread = core.fx_phase(fxt, t_ok, t1)
+        m["fx_phase_ms"] = None if math.isnan(spread) else round(spread, 1)
+        m["fx_offset_ms"] = {k: round(v * 1000, 1) for k, v in med.items()}
+        if not math.isnan(spread):
+            if len(med) == len(labels):
+                ph.check(
+                    "fx_phase",
+                    spread <= a.fx_phase_gate_ms,
+                    f"{spread:.1f} ms across members (gate {a.fx_phase_gate_ms}); "
+                    + ", ".join(f"{k} {v * 1000:+.1f}" for k, v in med.items()),
+                )
+            else:
+                ph.unverified.append(f"fx phase: only {sorted(med)} had [fx] lines")
+
+        # Loads: none but the harness's own.
+        m["loads"] = {}
+        for n in self.nodes:
+            ld = core.loads(self.window(n, t0, t1))
+            m["loads"][n.label] = ld.summary()
+            want = harness_loads.get(n.label, 0)
+            ph.check(
+                f"{n.label}_no_reload",
+                ld.loads <= want,
+                f"{ld.summary()} (harness caused {want})",
+            )
+
+        # Integrator: no start moved (a reload), and every member's start agrees.
+        tf = t0 if integ_from is None else integ_from
+        m["integ_reloads"], latest = {}, {}
+        for lbl, xs in self.integ.items():
+            lo = tf
+            if lbl in disturbed:  # its effect re-aligns when it re-syncs; count from then
+                rc = reconv.get(lbl)
+                lo = max(lo, disturbed[lbl] + (rc if rc is not None else t1) + a.settle_s)
+            xs = [x for x in xs if lo <= x.t <= t1]
+            if not xs:
+                continue
+            rl = core.integ_reloads(xs, a.integ_tol_s)
+            m["integ_reloads"][lbl] = [round(j, 3) for _, j in rl]
+            latest[lbl] = xs[-1]
+            ph.check(
+                f"{lbl}_integrator_steady",
+                not rl,
+                f"{len(xs)} reads, start {xs[-1].start:.3f} s, jumps {[round(j, 3) for _, j in rl]}",
+            )
+        if len(latest) >= 2:
+            s = core.integ_spread(latest)
+            m["integ_spread_s"] = round(s, 4)
+            ph.check(
+                "integrator_phase",
+                s <= a.integ_tol_s,
+                f"{s * 1000:.1f} ms across {sorted(latest)} (tol {a.integ_tol_s * 1000:.0f} ms)",
+            )
+        missing = [n.label for n in self.nodes if self.integ_ok.get(n.label) is False]
+        if missing:
+            ph.note(f"integrator state not readable on {missing}")
+        self.metrics[ph.name] = m
+        return m
+
+    def consoles(self, ph: Phase, t0: float, allow=()) -> None:
+        """Panics, aborts and watchdogs on any unit in the phase; each unit's lines saved."""
+        for n in self.nodes:
+            evs = self.window(n, t0)
+            text = "\n".join(f"{e.t:.3f} {'[c6] ' if e.src == 'c6' else ''}{e.text}" for e in evs)
+            n.save(f"serial-{ph.name}.log", text)
+            hits = {what: len(rx.findall(text)) for rx, what in rg.BAD_CONSOLE if what not in allow}
+            hits = {k: v for k, v in hits.items() if v}
+            ph.check(
+                f"{n.label}_console_clean", not hits, str(hits) if hits else f"{len(evs)} lines"
+            )
+            if hits:
+                for line in text.splitlines()[-30:]:
+                    log(f"    {n.label}| {line}")
+
+    async def settle_and_measure(self, ph: Phase, seconds: float) -> tuple[float, float]:
+        t0 = self.clock.stamp()
+        end = self.clock.mono() + seconds
+        while self.clock.mono() < end:
+            await self.sample_integ()
+            await self.clock.sleep(min(self.args.sample_s, max(0.0, end - self.clock.mono())))
+        await self.sample_integ()
+        await self.pull_all(ph.name)
+        return t0, self.clock.stamp()
+
+    # --- phases -----------------------------------------------------------------------
+    async def form(self) -> Phase:
+        ph = Phase("form")
+        body = {
+            "mesh_id": self.tool.mesh_id,
+            "site_secret": mm._b64(self.tool.new["site_secret"]),
+            "admin_key": mm._b64(self.tool.new["admin_key"]),
+        }
+        for n in self.nodes:
+            n.meshed = True  # it may be in the mesh from here on, even if the reply is lost
+            rep = await n.call(mm.admin_msg("provision", **body), "mesh", 15)
+            n.token = (rep.get("admin") or {}).get("provisionerToken")
+            err = admin_error(rep)
+            ph.check(f"{n.label}_provision", err in (None, "MESH_ADMIN_OK"), str(err))
+        end = self.clock.mono() + self.args.form_timeout
+        nodes_of: dict[str, int] = {}
+        listed: set[int] = set()
+        while True:
+            for n in self.members():
+                s = (await n.call({"type": "get_mesh"}, "mesh", 10)).get("state") or {}
+                if int(s.get("phase", 0)) == 3:
+                    nodes_of[n.label] = int(s.get("node", 0))
+            gs = (await self.gw.call({"type": "get_mesh"}, "mesh", 10)).get("state") or {}
+            listed = {int(x.get("node", 0)) for x in gs.get("members", [])}
+            if len(nodes_of) == len(self.members()) and set(nodes_of.values()) <= listed:
+                break
+            if self.clock.mono() >= end:
+                break
+            await self.clock.sleep(3.0)
+        for n in self.members():
+            ph.check(
+                f"{n.label}_joined",
+                n.label in nodes_of and nodes_of[n.label] in listed,
+                f"node {nodes_of.get(n.label, 0):04x}, gateway lists {sorted(f'{x:04x}' for x in listed)}",
+            )
+        err = await self.unlock(self.gw)
+        ph.check("unlock", err in (None, "MESH_ADMIN_OK"), str(err))
+        return ph
+
+    async def synced(self) -> Phase:
+        ph = Phase("synced")
+        end = self.clock.mono() + self.args.sync_timeout
+        st: dict[str, dict] = {}
+        while True:
+            for n in self.nodes:
+                st[n.label] = (await n.call({"type": "get_mesh"}, "mesh", 10)).get("state") or {}
+            if all(int(s.get("sync", 0)) == 2 for s in st.values()) or self.clock.mono() >= end:
+                break
+            await self.clock.sleep(3.0)
+        for lbl, s in st.items():
+            ph.check(
+                f"{lbl}_synced",
+                int(s.get("sync", 0)) == 2,
+                f"sync {s.get('sync')} reported err {s.get('timeErrUs')} us gen {s.get('epochGen')}",
+            )
+        return ph
+
+    async def share_int(self, ph: Phase, via: Node | None = None) -> bool:
+        via = via or self.gw
+        res = await self.share(via, INT_ID)
+        ok = res.get("error", "MESH_SEND_OK") == "MESH_SEND_OK" and bool(res)
+        ph.check("shared", ok, json.dumps(res)[:200])
+        got = await self.wait_plays({n.label: INT_ID for n in self.nodes}, self.args.play_timeout)
+        ph.check("all_play", all(v == INT_ID for v in got.values()), str(got))
+        self.mesh_look = INT_ID
+        return ok
+
+    async def phase(self) -> Phase:
+        """Baseline: the integrator effect on every member, then a measurement window."""
+        ph = Phase("phase")
+        t_share = self.clock.stamp()
+        await self.pull_all("phase-before")
+        await self.share_int(ph)
+        await self.clock.sleep(self.args.settle_s)  # every renderer back on its rate
+        t0, t1 = await self.settle_and_measure(ph, self.args.measure_s)
+        self.measure(
+            ph,
+            t0,
+            t1,
+            harness_loads={n.label: 0 for n in self.nodes},
+            integ_from=t0,
+        )
+        tbs = {n.label: core.timebases(self.window(n, t_share)) for n in self.nodes}
+        ph.note(
+            "time base generations since the share: "
+            + str({k: [g for _, g, _ in v] for k, v in tbs.items()})
+        )
+        self.consoles(ph, t_share)
+        return ph
+
+    async def reboot(self, target: Node) -> Phase:
+        ph = Phase(f"reboot-{target.label}")
+        await self.pull_all(f"{ph.name}-before")
+        t_d = self.clock.stamp()
+        boot = await target.reboot(ph.name)
+        target.save(f"console-{ph.name}.log", boot)
+        ph.check("reset", target.booted(boot), f"{len(boot)} B of boot console")
+        got = await self.wait_plays({target.label: self.mesh_look}, self.args.rejoin_timeout)
+        ph.check(
+            "plays_after_rejoin",
+            got[target.label] == self.mesh_look,
+            f"playing {got[target.label]!r}",
+        )
+        await self.clock.sleep(self.args.settle_s)
+        _, t1 = await self.settle_and_measure(ph, self.args.after_s)
+        self.measure(
+            ph,
+            t_d,
+            t1,
+            disturbed={target.label: t_d},
+            harness_loads={target.label: 1},  # the catch-up's load on the rebooted member
+            integ_from=t_d,
+        )
+        self.consoles(ph, t_d, allow=("link_reopen",) if target.kind == "p4" else ())
+        return ph
+
+    async def radio_off(self, name: str, targets: list[Node], off_s: float) -> Phase:
+        ph = Phase(name)
+        await self.pull_all(f"{name}-before")
+        t_off = self.clock.stamp()
+        for n in targets:
+            out = await n.console_line("MESH OFF")
+            n.save(f"console-{name}-off.log", out)
+        await self.clock.sleep(off_s)
+        t_on = self.clock.stamp()
+        for n in targets:
+            out = await n.console_line("MESH ON")
+            n.save(f"console-{name}-on.log", out)
+            ph.note(f"{n.label}: MESH OFF/ON on its own console")
+        _, t1 = await self.settle_and_measure(ph, self.args.after_s)
+        self.measure(
+            ph,
+            t_off,
+            t1,
+            disturbed={n.label: t_on for n in targets},
+            harness_loads={},
+            integ_from=t_off,
+        )
+        ph.note(f"radio off {off_s:.0f} s on {[n.label for n in targets]}")
+        self.consoles(ph, t_off)
+        return ph
+
+    async def gateway_change(self) -> Phase:
+        """The app session moves from the gateway to a member (a phone walking to another
+        lamp); a new whole-mesh look goes out through it, then the session moves back."""
+        ph = Phase("gateway")
+        await self.pull_all("gateway-before")
+        t0 = self.clock.stamp()
+        new = self.c6_members()[0]
+        await self.gw.close()  # the old app session ends
+        err = await self.unlock(new)
+        ph.check("new_gateway_unlocked", err in (None, "MESH_ADMIN_OK"), f"{new.label}: {err}")
+        # Whole-mesh control through the new gateway: no reload, so every integrator must
+        # run on through the move.
+        fails = 0
+        end = self.clock.mono() + self.args.after_s
+        level = 0.4
+        while self.clock.mono() < end:
+            r = await self.drive(new, level)
+            fails += r.get("error", "MESH_SEND_OK") != "MESH_SEND_OK"
+            level = 1.0 - level
+            await self.sample_integ()
+            await self.clock.sleep(self.args.drive_s)
+        ph.check("driven_via_new", fails == 0, f"{fails} controls refused")
+        await self.pull_all("gateway")
+        t1 = self.clock.stamp()
+        self.measure(ph, t0, t1, harness_loads={}, integ_from=t0 - self.args.sample_s * 2)
+        tbs = {n.label: [g for _, g, _ in core.timebases(self.window(n, t0))] for n in self.nodes}
+        ph.note(f"time base generations: {tbs}")
+        await new.close()  # back: the gateway's app session again
+        err = await self.unlock(self.gw)
+        ph.check("gateway_back", err in (None, "MESH_ADMIN_OK"), str(err))
+        self.consoles(ph, t0)
+        return ph
+
+    async def fight_local(self) -> Phase:
+        """A direct (non-mesh) load on a member while the whole-mesh session is live."""
+        ph = Phase("fight-local")
+        x = self.c6_members()[-1] if not self.p4_members() else self.p4_members()[0]
+        others = [n for n in self.nodes if n is not x]
+        await self.pull_all("fight-local-before")
+        t0 = self.clock.stamp()
+        r = await x.call(submit("E2", self.fx["E2"]), "result_ready", 30)
+        ph.check("local_load", r.get("type") != "error", json.dumps(r)[:160])
+        want = {x.label: "E2", **{n.label: self.mesh_look for n in others}}
+        got = await self.wait_plays(want, self.args.play_timeout)
+        ph.check("local_wins_on_its_member", got == want, str(got))
+        await self.clock.sleep(self.args.hold_s)  # the whole-mesh session stays live
+        got = await self.plays()
+        ph.check("no_fight_while_live", got == want, str(got))
+        await self.pull_all("fight-local-hold")
+        t_hold = self.clock.stamp()
+        ld = {n.label: core.loads(self.window(n, t0, t_hold)) for n in self.nodes}
+        for n in self.nodes:
+            ph.check(
+                f"{n.label}_no_reload_loop",
+                ld[n.label].loads == 0 and len(ld[n.label].fxpb_writes) <= (1 if n is x else 0),
+                ld[n.label].summary(),
+            )
+        # A new app session catches the members up: x keeps its newer local look.
+        x_text = ""
+        err = await self.new_app_session(self.gw)
+        ph.check("new_session", err in (None, "MESH_ADMIN_OK"), str(err))
+        end = self.clock.mono() + self.args.catchup_timeout
+        while self.clock.mono() < end:
+            await x.pull("fight-local-catchup")
+            x_text = "\n".join(e.text for e in self.window(x, t_hold))
+            if mm.KEPT_RE.search(x_text) or any(
+                c == "1" for c, _, _ in mm.APPLY_RE.findall(x_text)
+            ):
+                break
+            await self.clock.sleep(3.0)
+        kept = mm.KEPT_RE.findall(x_text)
+        applied = [a for a in mm.APPLY_RE.findall(x_text) if a[0] == "1" and a[1] == "0"]
+        ph.check(
+            "catch_up_kept_local",
+            bool(kept) and not applied,
+            f"kept change_s={kept} applied={len(applied)}",
+        )
+        got = await self.plays()
+        ph.check("still_local_after_catch_up", got == want, str(got))
+        # A newer whole-mesh change wins everywhere.
+        res = await self.share(self.gw, "E3")
+        ph.check(
+            "newer_shared",
+            res.get("error", "MESH_SEND_OK") == "MESH_SEND_OK" and bool(res),
+            json.dumps(res)[:160],
+        )
+        got = await self.wait_plays({n.label: "E3" for n in self.nodes}, self.args.play_timeout)
+        ph.check("newer_share_wins_everywhere", all(v == "E3" for v in got.values()), str(got))
+        self.mesh_look = "E3"
+        await self.clock.sleep(self.args.hold_s)
+        await self.pull_all("fight-local-after")
+        t1 = self.clock.stamp()
+        t_e3 = t1 - self.args.hold_s
+        for n in self.nodes:
+            ld = core.loads(self.window(n, t_e3, t1))
+            ph.check(f"{n.label}_settled_after_newer", ld.loads == 0, ld.summary())
+        self.metrics[ph.name] = {
+            "winner_local": "local load (newer by mesh time)",
+            "member": x.label,
+        }
+        self.consoles(ph, t0)
+        return ph
+
+    async def fight_two(self) -> Phase:
+        """Two app sessions, on two fixtures, share different effects at once."""
+        ph = Phase("fight-two")
+        a_node, b_node = self.gw, self.c6_members()[0]
+        err = await self.unlock(b_node)
+        ph.check("second_client_unlocked", err in (None, "MESH_ADMIN_OK"), f"{b_node.label}: {err}")
+        if err not in (None, "MESH_ADMIN_OK"):
+            return ph
+        clients = {"A": a_node, "B": b_node}
+        pairs = [("E4", "E5"), ("E6", "E1"), ("E2", "E3"), ("E5", "E4")]
+        rounds: list[core.Round] = []
+        await self.pull_all("fight-two-before")
+        t0 = self.clock.stamp()
+        for k in range(self.args.fight_rounds):
+            first = "A" if k % 2 == 0 else "B"
+            second = "B" if first == "A" else "A"
+            ea, eb = pairs[k % len(pairs)]
+            sent = {"A": ea, "B": eb}
+
+            async def later(c: str, delay: float):
+                await self.clock.sleep(delay)
+                return await self.share(clients[c], sent[c])
+
+            res = await asyncio.gather(
+                later(first, 0.0), later(second, self.args.fight_gap_s), return_exceptions=True
+            )
+            ph.note(f"round {k + 1}: {first} first; results {[str(r)[:120] for r in res]}")
+            winner, got = await self.wait_converged(self.args.play_timeout, set(sent.values()))
+            t_conv = self.clock.stamp()
+            await self.clock.sleep(self.args.hold_s)
+            await self.pull_all(f"fight-two-{k + 1}")
+            n_loads = sum(
+                core.loads(self.window(n, t_conv, self.clock.stamp())).loads for n in self.nodes
+            )
+            after = await self.plays()
+            if core.converged(after) != winner:
+                winner = None  # it moved again: a fight still going
+            rounds.append(core.Round(first, sent, winner, n_loads))
+            ph.check(f"round{k + 1}_converged", winner is not None, f"{got} then {after}")
+            ph.check(
+                f"round{k + 1}_no_reload_after",
+                n_loads == 0,
+                f"{n_loads} loads in the {self.args.hold_s:.0f} s hold",
+            )
+            if winner:
+                self.mesh_look = winner
+        rule, why = core.fight_rule(rounds)
+        ph.check("deterministic", rule is not None, why)
+        self.metrics[ph.name] = {
+            "rule": rule,
+            "rounds": [r.__dict__ for r in rounds],
+        }
+        await b_node.close()  # the second client goes away
+        await self.clock.sleep(1.0)
+        self.consoles(ph, t0)
+        return ph
+
+    async def soak(self) -> Phase:
+        ph = Phase("soak")
+        await self.pull_all("soak-before")
+        t_share = self.clock.stamp()
+        if not await self.share_int(ph):
+            return ph
+        await self.clock.sleep(self.args.settle_s)
+        t0 = self.clock.stamp()
+        end = self.clock.mono() + self.args.soak_min * 60
+        drives = fails = 0
+        next_pull = self.clock.mono() + 60
+        level = 0.3
+        while self.clock.mono() < end:
+            try:
+                r = await self.drive(self.gw, level)
+                drives += 1
+                if r.get("error", "MESH_SEND_OK") != "MESH_SEND_OK":
+                    fails += 1
+            except rg.IdentityMismatch:
+                raise
+            except Exception as e:  # noqa: BLE001
+                fails += 1
+                log(f"[soak] drive: {type(e).__name__} {e}")
+                await self.new_app_session(self.gw)
+            level = 0.3 + (level + 0.1 - 0.3) % 0.7
+            if self.clock.mono() >= next_pull:
+                await self.sample_integ()
+                await self.pull_all("soak")
+                next_pull = self.clock.mono() + 60
+            await self.clock.sleep(self.args.drive_s)
+        await self.sample_integ()
+        await self.pull_all("soak")
+        t1 = self.clock.stamp()
+        ph.check(
+            "driven",
+            drives > 0 and fails <= max(1, drives // 50),
+            f"{drives} controls, {fails} failed",
+        )
+        self.measure(ph, t0, t1, harness_loads={}, integ_from=t0)
+        self.metrics["soak"]["drives"] = drives
+        self.consoles(ph, t_share)
+        return ph
+
+    # --- leaving ------------------------------------------------------------------------
+    async def leave(self) -> Phase:
+        ph = Phase("leave")
+        mismatch = None
+        for n in self.nodes:
+            if not n.meshed:
+                continue
+            err = "no provisioner token"
+            try:
+                if n.token:
+                    rep = await n.call(mm.admin_msg("leave", provisioner_token=n.token), "mesh", 15)
+                    err = admin_error(rep)
+            except rg.IdentityMismatch as e:
+                mismatch, err = e, "identity mismatch on the network"
+            except Exception as e:  # noqa: BLE001
+                err = f"{type(e).__name__}: {e}"
+            if err in (None, "MESH_ADMIN_OK"):
+                n.meshed = False
+                ph.check(f"{n.label}_left", True, "app leave")
+            else:
+                ph.check(
+                    f"{n.label}_left",
+                    await self.console_leave(n),
+                    f"app leave: {err}; MESH LEAVE on its console",
+                )
+        for n in self.nodes:
+            await n.close()
+        if mismatch is not None:
+            self.phases.append(ph)
+            raise mismatch
+        return ph
+
+    async def console_leave(self, n: Node) -> bool:
+        try:
+            text = await n.console_line("MESH LEAVE")
+        except Exception as e:  # noqa: BLE001
+            log(f"[leave] {n.label}: console unreachable: {type(e).__name__}: {e}")
+            return False
+        end = self.clock.mono() + 20
+        while "[mesh] left the mesh" not in text and self.clock.mono() < end:
+            text += "\n".join(e.text for e in await n.pull(f"{n.label}-leave"))
+            await self.clock.sleep(2.0)
+        n.save(f"console-{n.label}-leave.log", text)
+        left = "[mesh] left the mesh" in text
+        if left:
+            n.meshed = False
+        return left
+
+    async def ensure_left(self) -> None:
+        stuck = [n for n in self.nodes if n.meshed]
+        if not stuck:
+            return
+        ph = Phase("cleanup")
+        for n in stuck:
+            ph.check(
+                f"{n.label}_left", await self.console_leave(n), "MESH LEAVE on its own console"
+            )
+            if n.meshed:
+                log(f"[cleanup] {n.label}: STILL IN THE MESH: needs a manual MESH LEAVE")
+        self.phases.append(ph)
+
+    # --- the run --------------------------------------------------------------------------
+    def steps(self):
+        a = self.args
+        want = set(a.phases.split(","))
+        reboot_targets = [self.c6_members()[0]] + self.p4_members()[:1]
+        out = [("form", self.form), ("synced", self.synced), ("phase", self.phase)]
+        if "reboot" in want:
+            out += [
+                (f"reboot-{t.label}", (lambda t: lambda: self.reboot(t))(t)) for t in reboot_targets
+            ]
+        rf_target = self.c6_members()[-1]
+        out += [
+            ("rf", lambda: self.radio_off("rf", [rf_target], a.rf_off_s)),
+            ("gateway", self.gateway_change),
+            ("split", lambda: self.radio_off("split", self.members()[-2:], a.split_off_s)),
+            ("fight-local", self.fight_local),
+            ("fight-two", self.fight_two),
+            ("soak", self.soak),
+        ]
+        keep = {"form", "synced", "phase"} | want
+        return [(n, f) for n, f in out if n.split("-")[0] in keep or n in keep]
+
+    async def flow(self) -> None:
+        try:
+            for name, step in self.steps():
+                ph = await step()
+                self.phases.append(ph)
+                if ph.verdict == "FAIL" and name in ("form", "synced"):
+                    break
+        except rg.IdentityMismatch as e:
+            ph = Phase("identity")
+            ph.check("same_board", False, str(e))
+            self.phases.append(ph)
+            raise
+        finally:
+            try:
+                self.phases.append(await self.leave())
+            except BaseException as e:  # noqa: BLE001 - ensure_left backstops it
+                log(f"[leave] {type(e).__name__}: {e}")
+                try:
+                    await self.ensure_left()
+                except BaseException as e2:  # noqa: BLE001
+                    log(f"[cleanup] {type(e2).__name__}: {e2}")
+                if not isinstance(e, Exception):
+                    raise
+            else:
+                await self.ensure_left()
+
+    def report(self, log_dir: str) -> int:
+        for ph in self.phases:
+            log(ph.line())
+            for n in ph.notes:
+                log(f"    {n}")
+        log("METRICS " + json.dumps(self.metrics, default=str, sort_keys=True))
+        os.makedirs(log_dir, exist_ok=True)
+        with open(os.path.join(log_dir, "results.json"), "w") as f:
+            json.dump(
+                {
+                    "phases": [
+                        {
+                            "phase": p.name,
+                            "verdict": p.verdict,
+                            "checks": p.checks,
+                            "notes": p.notes,
+                            "not_verified": p.unverified,
+                        }
+                        for p in self.phases
+                    ],
+                    "metrics": self.metrics,
+                },
+                f,
+                indent=1,
+                default=str,
+            )
+        return 0 if self.phases and all(p.verdict in ("PASS", "SKIP") for p in self.phases) else 1
+
+
+# ------------------------------------------------------------------------------------------
+# Hardware setup (rig only)
+# ------------------------------------------------------------------------------------------
+
+
+async def configure_p4(n: Node, ph: Phase) -> None:
+    """The field shape on a P4 member: 343 LEDs on GPIO channel 0 + 1277 on DDP channel 2
+    = 1620 rendered LEDs (no strip or DDP receiver needed: the renderer's load is the
+    point). A bigger LED count restarts the player to size its buffers."""
+    r1 = await n.call(
+        {"type": "set_led_count", "led_count": P4_GPIO_LEDS, "channel": 0}, "led_count_state", 15
+    )
+    r2 = await n.call(
+        {"type": "set_led_count", "led_count": P4_DDP_LEDS, "channel": P4_DDP_CHANNEL},
+        "led_count_state",
+        15,
+    )
+    ph.note(f"{n.label}: led_count replies {json.dumps(r1)[:160]} {json.dumps(r2)[:160]}")
+    await n.close()
+    await asyncio.sleep(15.0)
+
+
+async def put_map(n: Node, ph: Phase) -> int:
+    hw = await n.call({"type": "get_hardware_config"}, "hardware_config_state", 15)
+    total = sum(int(c.get("ledCount", 0) or 0) for c in hw.get("channels", [])) or mm.LEDS
+    n.u._c = await n.session()
+    leds = [{"id": i, "xyz": [i / max(1, total - 1), 0.0, 0.0]} for i in range(total)]
+    r = await n.u._submit_map(
+        {"type": "submit_map", "map": {"map_id": "__syncmap", "led_count": total, "leds": leds}}
+    )
+    n.u._c = None
+    ph.check(f"{n.label}_map", r.get("type") == "result_ready", f"{total} LEDs: {str(r)[:120]}")
+    return total
+
+
+def setup(nodes: list[Node]) -> Phase:
+    ph = Phase("setup")
+    for n in nodes:
+        n.u.bring_up(ph)
+
+    async def cfg():
+        for n in nodes:
+            c = await n.session()
+            _ = c
+            if n.kind == "p4":
+                await configure_p4(n, ph)
+            total = await put_map(n, ph)
+            if n.kind == "p4":
+                ph.check(
+                    f"{n.label}_1620_leds", total == P4_GPIO_LEDS + P4_DDP_LEDS, f"{total} LEDs"
+                )
+            await n.close()
+
+    asyncio.run(cfg())
+    return ph
+
+
+def run(args) -> int:
+    def stop(sig, _frame):
+        raise SystemExit(f"signal {sig}")
+
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, stop)
+    from mesh_gang import acquire_gang
+
+    units = [None if u == "any" else u for u in args.c6] + list(args.p4)
+    skus = ["esp32c6"] * len(args.c6) + ["esp32p4-c6"] * len(args.p4)
+    labels = (
+        ["gw"]
+        + [f"m{i}" for i in range(1, len(args.c6))]
+        + [f"p4{chr(ord('a') + i)}" for i in range(len(args.p4))]
+    )
+    tool = mm.Tool(args.mesh_admin_tool)
+    fx = {k: rg.compile_fx(args.fx_compile, mm.effect_src(*c)) for k, c in SOLIDS.items()}
+    fx[INT_ID] = rg.compile_fx(args.fx_compile, INT_SRC)
+    sf: SyncFight | None = None
+    os.environ.setdefault("HITL_SERIAL_LOG_DIR", args.log_dir)
+    with ExitStack() as stack:
+        try:
+            res = acquire_gang(stack, units, args.server, args.owner, skus=skus)
+            nodes = []
+            for lbl, r, sku in zip(labels, res, skus):
+                tar = args.p4_tar if sku == "esp32p4-c6" else args.c6_tar
+                nodes.append(Node(mm.Unit(lbl, args, r._unit, sku, tar, res=r)))
+            log("[mesh] " + ", ".join(f"{n.label}={n.u.res._unit} ({n.u.res.id})" for n in nodes))
+            sf = SyncFight(args, nodes, Clock(), tool, fx)
+            ph = setup(nodes)
+            sf.phases.append(ph)
+            if ph.verdict != "FAIL":
+                asyncio.run(sf.flow())
+        except rg.IdentityMismatch as e:
+            if sf is None or not any(p.name == "identity" for p in sf.phases):
+                print(f"RESULT phase=identity verdict=FAIL failed=same_board({e})")
+            if sf:
+                asyncio.run(sf.ensure_left())
+        except Exception as e:  # noqa: BLE001
+            import traceback
+
+            traceback.print_exc()
+            if sf is None:
+                print(f"RESULT phase=harness verdict=FAIL failed=ran({type(e).__name__}: {e})")
+                return 1
+            ph = Phase("harness")
+            ph.check("ran", False, f"{type(e).__name__}: {e}")
+            sf.phases.append(ph)
+            try:
+                asyncio.run(sf.ensure_left())
+            except BaseException as e2:  # noqa: BLE001
+                log(f"[cleanup] {type(e2).__name__}: {e2}")
+        finally:
+            if sf is not None:
+                for n in sf.nodes:
+                    n.u._close_forward()
+    return sf.report(args.log_dir) if sf else 1
+
+
+def parse_args(argv=None):
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    ap.add_argument("--server", default="http://hitl-rig-4:8087")
+    ap.add_argument("--owner", default=os.environ.get("HITL_OWNER") or "mesh-sync-fight")
+    ap.add_argument(
+        "--c6",
+        nargs="+",
+        default=["any", "any", "any"],
+        help="C6 units (the first is the gateway); 'any' = a free one",
+    )
+    ap.add_argument("--p4", nargs="*", default=["p4-c"], help="P4 + C6 member units")
+    ap.add_argument("--c6-tar", help="the C6 players' USB bundle")
+    ap.add_argument("--p4-tar", help="the P4 + C6 units' USB bundle")
+    ap.add_argument("--fx-compile", required=True)
+    ap.add_argument("--mesh-admin-tool", required=True)
+    ap.add_argument("--log-dir", required=True)
+    ap.add_argument(
+        "--phases",
+        default="reboot,rf,gateway,split,fight-local,fight-two,soak",
+        help="which phases after form/synced/phase (comma-separated)",
+    )
+    ap.add_argument("--lead-ms", type=int, default=1500)
+    ap.add_argument("--form-timeout", type=float, default=180.0)
+    ap.add_argument("--sync-timeout", type=float, default=120.0)
+    ap.add_argument("--play-timeout", type=float, default=60.0)
+    ap.add_argument("--rejoin-timeout", type=float, default=150.0)
+    ap.add_argument("--catchup-timeout", type=float, default=90.0)
+    ap.add_argument("--settle-s", type=float, default=10.0, help="after a load, before measuring")
+    ap.add_argument("--measure-s", type=float, default=90.0)
+    ap.add_argument("--after-s", type=float, default=60.0, help="measured after a disturbance")
+    ap.add_argument("--sample-s", type=float, default=10.0, help="integrator reads this often")
+    ap.add_argument("--hold-s", type=float, default=30.0)
+    ap.add_argument("--rf-off-s", type=float, default=30.0)
+    ap.add_argument("--split-off-s", type=float, default=60.0)
+    ap.add_argument("--fight-rounds", type=int, default=4)
+    ap.add_argument("--fight-gap-s", type=float, default=0.3)
+    ap.add_argument("--soak-min", type=float, default=30.0)
+    ap.add_argument("--drive-s", type=float, default=5.0)
+    ap.add_argument("--agree-gate-us", type=float, default=core.AGREE_GATE_US)
+    ap.add_argument("--fx-phase-gate-ms", type=float, default=core.FX_PHASE_GATE_MS)
+    ap.add_argument("--fx-pop-s", type=float, default=core.FX_POP_S)
+    ap.add_argument("--integ-tol-s", type=float, default=core.INTEGRATOR_TOL_S)
+    ap.add_argument("--min-agree-samples", type=int, default=20)
+    ap.add_argument("--min-console-lines", type=int, default=5)
+    ap.add_argument("--scheme", default="wss", help=argparse.SUPPRESS)
+    ap.add_argument("--prep-tar", default=None, help=argparse.SUPPRESS)
+    return ap.parse_args(argv)
+
+
+if __name__ == "__main__":
+    a = parse_args()
+    if len(a.c6) + len(a.p4) < 4:
+        sys.exit("a gateway and at least three members")
+    sys.exit(run(a))
