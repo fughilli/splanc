@@ -299,5 +299,46 @@ class MeshMemberLogTest(unittest.TestCase):
         self.assertEqual(mm.APPLY_RE.findall(applied), [("1", "0", "1")])
 
 
+class RestartsTest(unittest.TestCase):
+    """--restarts N: N OTA hand-offs alternating the two main packages; panics are counted
+    per hand-off and in a summary, and one panic doesn't stop the loop."""
+
+    def run_restarts(self, consoles):
+        gate = g.Gate(
+            args(
+                restarts=len(consoles),
+                alt_pkg="alt.ota",
+                alt_commit="aaa",
+                new_pkg="new.ota",
+                new_commit="nnn",
+            ),
+            res=FakeReservation(FakeBoard(OURS), tempfile.mkdtemp()),
+        )
+        calls = []
+
+        def ota(name, pkg, *, allow_downgrade, want, commit, allow_console=()):
+            calls.append((name, pkg, commit, allow_console))
+            gate.last_console = consoles[len(calls) - 1]
+            ph = g.Phase(name)
+            ph.check("outcome", True, "ok")
+            return ph, {"outcome": "ok"}
+
+        gate.ota = ota
+        return gate.restarts(), calls
+
+    def test_alternates_the_packages_and_passes_clean(self):
+        phases, calls = self.run_restarts(["boot ok"] * 4)
+        self.assertEqual([c[1] for c in calls], ["alt.ota", "new.ota", "alt.ota", "new.ota"])
+        self.assertTrue(all("panic" in c[3] for c in calls))
+        self.assertEqual([p.verdict for p in phases], ["PASS"] * 5)
+        self.assertEqual(phases[-1].name, "restarts")
+
+    def test_a_handoff_panic_fails_its_restart_and_the_summary(self):
+        crash = "Guru Meditation Error: Core  1 panic'ed (Store access fault)."
+        phases, _ = self.run_restarts(["ok", crash, "ok"])
+        self.assertEqual([p.verdict for p in phases], ["PASS", "FAIL", "PASS", "FAIL"])
+        self.assertIn("1 panic(s) in 3", phases[-1].checks[0][2])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

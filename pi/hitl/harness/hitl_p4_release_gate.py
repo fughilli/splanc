@@ -382,6 +382,7 @@ def peek_cmd(d: str) -> str:
 class Gate:
     def __init__(self, args, res=None) -> None:
         self.args = args
+        self.last_console = ""  # the console of the last ota() phase (restarts counts panics)
         SCHEME[0] = getattr(args, "scheme", "wss")
         self.res = res or Reservation(
             server=args.server, owner=args.owner, sku="esp32p4-c6", device=args.device
@@ -812,6 +813,7 @@ class Gate:
         st = asyncio.run(self.state())
         self.state_checks(ph, st, commit)
         txt = self.console_since(name)
+        self.last_console = txt
         self.console_checks(ph, txt, allow_console)
         ups = C6_UPDATE_RE.findall(txt)
         if ups:
@@ -851,6 +853,38 @@ class Gate:
                 commit=a.new_commit,
             )
             out.append(ph2)
+        return out
+
+    def restarts(self) -> list[Phase]:
+        """N back-to-back OTA installs on main, alternating --new-pkg and --alt-pkg: each one
+        ends in the OTA hand-off restart (esp_restart 400 ms after "installed"). 1.19.3 once
+        panicked there (Core 1 store fault on CACHE_SYNC_ADDR_REG while core 0 was in the
+        same ROM cache-sync routine); this measures whether main's hand-off does too. Render
+        and DDP output keep running throughout (setup loaded them)."""
+        a = self.args
+        out: list[Phase] = []
+        panics = 0
+        for k in range(a.restarts):
+            to_alt = k % 2 == 0
+            ph, _ = self.ota(
+                f"restart-{k + 1}",
+                a.alt_pkg if to_alt else a.new_pkg,
+                allow_downgrade=True,
+                want="ok",
+                commit=a.alt_commit if to_alt else a.new_commit,
+                allow_console=("panic",),  # counted below, so one panic doesn't hide the rest
+            )
+            n = len(PANIC_RE.findall(self.last_console))
+            panics += n
+            ph.check("no_handoff_panic", n == 0, f"{n} panic(s) in this hand-off")
+            out.append(ph)
+        summary = Phase("restarts")
+        summary.check(
+            "handoff_panics",
+            panics == 0,
+            f"{panics} panic(s) in {a.restarts} OTA hand-off restarts on main",
+        )
+        out.append(summary)
         return out
 
     def ddp(self) -> Phase:
@@ -1002,6 +1036,8 @@ class Gate:
                         commit=a.new_commit,
                     )[0]
                 )
+            if "restarts" in want:
+                self.phases.extend(self.restarts())
             if "ddp" in want:
                 self.phases.append(self.ddp())
             if "soak" in want:
@@ -1046,6 +1082,9 @@ class Gate:
         )  # NOT_VERIFIED is not a pass
 
 
+PANIC_RE = re.compile(r"Guru Meditation Error")  # one per crash
+
+
 def compile_fx(fx_compile: str, src: str) -> bytes:
     with tempfile.TemporaryDirectory() as d:
         sp, op = os.path.join(d, "e.fx"), os.path.join(d, "e.fxb")
@@ -1070,6 +1109,9 @@ def parse_args(argv=None):
     ap.add_argument("--fx-compile", required=True, help="fx_compile from the OLD tree")
     ap.add_argument("--phases", default="upgrade,rollback,downgrade,ddp,soak")
     ap.add_argument("--soak-min", type=float, default=10.0)
+    ap.add_argument("--restarts", type=int, default=0, help="phase restarts: N OTA hand-offs")
+    ap.add_argument("--alt-pkg", help="phase restarts: a second main package to alternate with")
+    ap.add_argument("--alt-commit")
     ap.add_argument("--soak-hz", type=float, default=20.0)
     ap.add_argument("--log-dir", required=True)
     ap.add_argument(
