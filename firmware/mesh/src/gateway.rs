@@ -922,6 +922,7 @@ mod tests {
             crate::wallclock::T_CLOCK_STATUS,
             crate::nearby::T_NEARBY,
             crate::nearby::T_NEARBY_ASK,
+            T_CAPS,
             T_LEAVING,
         ];
         for (i, a) in tags.iter().enumerate() {
