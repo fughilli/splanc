@@ -207,6 +207,7 @@
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../quickstart.html">Quickstart</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../manifesto.html">The manifesto</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../whats-new.html">What's new</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../architecture.html">Architecture</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../../subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -276,10 +277,12 @@
 <li class="toctree-l2"><a class="reference internal" href="ios-support.html">iOS support</a></li>
 <li class="toctree-l2"><a class="reference internal" href="on-device-models.html">On-device models</a></li>
 <li class="toctree-l2"><a class="reference internal" href="effects-demo.html">Effects demo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../requirements-driven-development.html">Requirements-driven development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../infra-risk-analysis.html">Infrastructure risk analysis</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">Meta</span></p>
 <ul>
@@ -549,8 +552,10 @@ physical index.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">epoch_ms</span></code> must be within ±10 min of the player clock (it catches a client
 clock bug). A past epoch simply phase-aligns the running pattern; the frame
 loop already clamps a future one.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">configure</span></code> keeps the group layout. <code class="docutils literal notranslate"><span class="pre">code_space</span></code> ≤ 4096 (13 data bits +
-SEC-DED).</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">configure</span></code> keeps the group layout. <code class="docutils literal notranslate"><span class="pre">code_space</span></code> ≤ 32768 (<code class="docutils literal notranslate"><span class="pre">MAX_CODE_SPACE</span></code>:
+16 data bits + SEC-DED, a 22-bit codeword). The same cap bounds a solo
+capture’s <code class="docutils literal notranslate"><span class="pre">led_count</span></code>; it was 4096 until D-431 raised it for Splanc MAX
+(20 × 1024 LEDs).</p></li>
 <li><p>The pattern keeps running after the client disconnects. That was already
 true; now it’s documented and relied on. <code class="docutils literal notranslate"><span class="pre">stop_mapping</span></code> ends it, and so does
 <strong><code class="docutils literal notranslate"><span class="pre">stop_after_ms</span></code></strong>: the frame loop calls <code class="docutils literal notranslate"><span class="pre">lm_pattern_expire(millis())</span></code> each
