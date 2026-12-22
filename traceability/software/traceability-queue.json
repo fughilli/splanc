@@ -249,11 +249,12 @@
       "route": "autonomous"
     },
     {
-      "kind": "unverified",
+      "kind": "under-verified",
       "entity": "PR-45",
-      "message": "no test evidence",
+      "message": "demands hitl, best passing evidence is sil",
       "route": "human-gate",
-      "demanded_level": "hitl"
+      "demanded_level": "hitl",
+      "provided_level": "sil"
     },
     {
       "kind": "no-implementation",
@@ -275,11 +276,12 @@
       "route": "autonomous"
     },
     {
-      "kind": "unverified",
+      "kind": "incomplete",
       "entity": "PR-47",
-      "message": "no test evidence",
+      "message": "4/5 passed; 1 skipped (//tools/ci_policy:rig_deploy_keys_test)",
       "route": "human-gate",
-      "demanded_level": "inspection"
+      "demanded_level": "inspection",
+      "provided_level": "inspection"
     },
     {
       "kind": "no-implementation",
@@ -515,7 +517,7 @@
     {
       "kind": "unpinned-sets",
       "entity": "",
-      "message": "membership not pinned (no config.sets_lock): a deleted test would go unnoticed in the sets of PR-1, PR-2, PR-3, PR-4, PR-5, PR-6, PR-7, PR-8, PR-9, PR-10, PR-11, PR-12, PR-13, PR-14, PR-15, PR-17, PR-18, PR-20, PR-21, PR-23, PR-24, PR-25, PR-26, PR-27, PR-28, PR-29, PR-30, PR-31, PR-33, PR-34, PR-35, PR-36, PR-37, PR-38, PR-39, PR-40, PR-41, PR-42, PR-49; lock them with `rr sets lock --write`",
+      "message": "membership not pinned (no config.sets_lock): a deleted test would go unnoticed in the sets of PR-1, PR-2, PR-3, PR-4, PR-5, PR-6, PR-7, PR-8, PR-9, PR-10, PR-11, PR-12, PR-13, PR-14, PR-15, PR-17, PR-18, PR-20, PR-21, PR-23, PR-24, PR-25, PR-26, PR-27, PR-28, PR-29, PR-30, PR-31, PR-33, PR-34, PR-35, PR-36, PR-37, PR-38, PR-39, PR-40, PR-41, PR-42, PR-45, PR-47, PR-49; lock them with `rr sets lock --write`",
       "route": "autonomous"
     },
     {
@@ -551,13 +553,13 @@
     {
       "kind": "high-risk-open",
       "entity": "RISK-13",
-      "message": "high risk; mitigation is OPEN",
+      "message": "high risk; mitigation is PARTIAL",
       "route": "human-gate"
     },
     {
       "kind": "high-risk-open",
       "entity": "RISK-14",
-      "message": "critical risk; mitigation is OPEN",
+      "message": "critical risk; mitigation is PARTIAL",
       "route": "human-gate"
     }
   ]

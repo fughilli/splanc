@@ -10,18 +10,18 @@
     "user_needs_validated": 2,
     "requirements": 49,
     "requirements_verified": 17,
-    "requirements_under_verified": 23,
+    "requirements_under_verified": 24,
     "requirements_partial": 0,
     "requirements_failed": 0,
-    "requirements_unverified": 8,
-    "requirements_incomplete": 1,
+    "requirements_unverified": 6,
+    "requirements_incomplete": 2,
     "requirements_invalid": 0,
     "risks": 16,
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5215,
-    "test_cases_owned": 1024,
+    "test_cases": 5221,
+    "test_cases_owned": 1030,
     "test_cases_unowned": 4191,
     "test_cases_quarantined": 0,
     "gaps": 84
@@ -2883,6 +2883,16 @@
         "synthetic": true,
         "ran": true
       },
+      "//pi/hitl/reserve:restart_survival_test": {
+        "cases": 1,
+        "owned": 1,
+        "quarantined": 0,
+        "owners": [
+          "PR-45"
+        ],
+        "synthetic": false,
+        "ran": true
+      },
       "//pi/hitl/tests:hitl_test": {
         "cases": 1192,
         "owned": 163,
@@ -3171,6 +3181,16 @@
         "quarantined": 0,
         "owners": [],
         "synthetic": true,
+        "ran": true
+      },
+      "//tools/ci_policy:rig_deploy_keys_test": {
+        "cases": 5,
+        "owned": 5,
+        "quarantined": 0,
+        "owners": [
+          "PR-47"
+        ],
+        "synthetic": false,
         "ran": true
       },
       "//tools/ci_policy:workflow_secrets_test": {
@@ -6138,7 +6158,7 @@
       "owned_by_literal": 31,
       "owned_by_pattern": 0,
       "owned_by_whole": 360,
-      "owned_by_tag": 633,
+      "owned_by_tag": 639,
       "coarse_claims": 33
     }
   },
@@ -19031,6 +19051,19 @@
       "status": "passed",
       "declared": [],
       "synthetic": true
+    },
+    {
+      "case": "//pi/hitl/reserve:restart_survival_test#pi.hitl.reserve.restart_survival_test::test_a_daemon_restart_keeps_the_running_and_the_queued_reservation",
+      "target": "//pi/hitl/reserve:restart_survival_test",
+      "path": "pi.hitl.reserve.restart_survival_test::test_a_daemon_restart_keeps_the_running_and_the_queued_reservation",
+      "owner": "PR-45",
+      "via": "tag",
+      "status": "passed",
+      "level": "sil",
+      "declared": [
+        "PR-45"
+      ],
+      "file": "pi/hitl/reserve/restart_survival_test.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_agent_manifest_check::test_a_manifest_that_disagrees_fails[bad0]",
@@ -34671,6 +34704,71 @@
       "status": "passed",
       "declared": [],
       "synthetic": true
+    },
+    {
+      "case": "//tools/ci_policy:rig_deploy_keys_test#tools.ci_policy.test_rig_deploy_keys::test_every_rig_host_has_a_deploy_key",
+      "target": "//tools/ci_policy:rig_deploy_keys_test",
+      "path": "tools.ci_policy.test_rig_deploy_keys::test_every_rig_host_has_a_deploy_key",
+      "owner": "PR-47",
+      "via": "tag",
+      "status": "passed",
+      "level": "inspection",
+      "declared": [
+        "PR-47"
+      ],
+      "file": "tools/ci_policy/test_rig_deploy_keys.py"
+    },
+    {
+      "case": "//tools/ci_policy:rig_deploy_keys_test#tools.ci_policy.test_rig_deploy_keys::test_no_deploy_key_deploys_two_rig_hosts",
+      "target": "//tools/ci_policy:rig_deploy_keys_test",
+      "path": "tools.ci_policy.test_rig_deploy_keys::test_no_deploy_key_deploys_two_rig_hosts",
+      "owner": "PR-47",
+      "via": "tag",
+      "status": "skipped",
+      "level": "inspection",
+      "declared": [
+        "PR-47"
+      ],
+      "file": "tools/ci_policy/test_rig_deploy_keys.py"
+    },
+    {
+      "case": "//tools/ci_policy:rig_deploy_keys_test#tools.ci_policy.test_rig_deploy_keys::test_reader_finds_one_shared_key_for_a_shared_flake",
+      "target": "//tools/ci_policy:rig_deploy_keys_test",
+      "path": "tools.ci_policy.test_rig_deploy_keys::test_reader_finds_one_shared_key_for_a_shared_flake",
+      "owner": "PR-47",
+      "via": "tag",
+      "status": "passed",
+      "level": "inspection",
+      "declared": [
+        "PR-47"
+      ],
+      "file": "tools/ci_policy/test_rig_deploy_keys.py"
+    },
+    {
+      "case": "//tools/ci_policy:rig_deploy_keys_test#tools.ci_policy.test_rig_deploy_keys::test_reader_sees_a_per_host_key_rule",
+      "target": "//tools/ci_policy:rig_deploy_keys_test",
+      "path": "tools.ci_policy.test_rig_deploy_keys::test_reader_sees_a_per_host_key_rule",
+      "owner": "PR-47",
+      "via": "tag",
+      "status": "passed",
+      "level": "inspection",
+      "declared": [
+        "PR-47"
+      ],
+      "file": "tools/ci_policy/test_rig_deploy_keys.py"
+    },
+    {
+      "case": "//tools/ci_policy:rig_deploy_keys_test#tools.ci_policy.test_rig_deploy_keys::test_the_rig_inventory_is_found",
+      "target": "//tools/ci_policy:rig_deploy_keys_test",
+      "path": "tools.ci_policy.test_rig_deploy_keys::test_the_rig_inventory_is_found",
+      "owner": "PR-47",
+      "via": "tag",
+      "status": "passed",
+      "level": "inspection",
+      "declared": [
+        "PR-47"
+      ],
+      "file": "tools/ci_policy/test_rig_deploy_keys.py"
     },
     {
       "case": "//tools/ci_policy:workflow_secrets_test#tools.ci_policy.test_workflow_secrets::test_each_secret_is_used_only_by_the_workflows_of_its_role",
@@ -60561,7 +60659,7 @@
     {
       "id": "UN-10",
       "title": "Secure, isolated, scalable infrastructure for building and running Splanc",
-      "status": "UNVALIDATED",
+      "status": "PARTIAL",
       "description": "The people who build and run Splanc (developers and operators, not end users) need development, validation and operations infrastructure that is secure, isolated from their personal environments, and scales without redesign. Stakeholder: operator/developer (the model has no stakeholder field; see tags). Design principle: structural concision (docs/requirements-driven-development.md#design-principles).",
       "tags": [
         "stakeholder-operator",
@@ -80499,14 +80597,14 @@
     {
       "id": "PR-45",
       "title": "Rig deploys never stop validation",
-      "status": "UNVERIFIED",
+      "status": "UNDER-VERIFIED",
       "description": "Deploying a new closure to a HITL host (deploy_live) shall not stop validation: reservations running when the closure switches keep running and the reservation daemon re-adopts them; queued reservations survive the switch. A reservation that is lost to infrastructure anyway (a deploy, a host reboot) is re-run automatically and is not counted as a test failure; a rig that stays unavailable is still a CI failure. Implements MIT-16.",
       "category": "risk-control",
       "basis": "own",
       "set": {
-        "complete": false,
-        "members": 0,
-        "passed": 0,
+        "complete": true,
+        "members": 1,
+        "passed": 1,
         "failed": 0,
         "error": 0,
         "skipped": 0,
@@ -80515,9 +80613,27 @@
         "moved": 0,
         "quarantined": 0
       },
-      "members": [],
+      "members": [
+        {
+          "case": "//pi/hitl/reserve:restart_survival_test#pi.hitl.reserve.restart_survival_test::test_a_daemon_restart_keeps_the_running_and_the_queued_reservation",
+          "target": "//pi/hitl/reserve:restart_survival_test",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "sil"
+        }
+      ],
+      "evidence": [
+        {
+          "name": "pi.hitl.reserve.restart_survival_test::test_a_daemon_restart_keeps_the_running_and_the_queued_reservation",
+          "status": "passed",
+          "level": "sil",
+          "target": "//pi/hitl/reserve:restart_survival_test"
+        }
+      ],
       "demanded_level": "hitl",
-      "provided_level": null,
+      "provided_level": "sil",
       "satisfies": [
         "UN-8"
       ],
@@ -80530,7 +80646,16 @@
         "pi/hitl"
       ],
       "implemented_in": [],
-      "verified_in": []
+      "verified_in": [
+        {
+          "ids": [
+            "PR-45"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/reserve/restart_survival_test.py",
+          "line": 47
+        }
+      ]
     },
     {
       "id": "PR-46",
@@ -80571,25 +80696,103 @@
     {
       "id": "PR-47",
       "title": "Least-privilege credentials scoped per role and host",
-      "status": "UNVERIFIED",
+      "status": "INCOMPLETE",
       "description": "Every credential shall be issued to one role (agent, validation host, CI, operator) and, where it grants host access, to one host, with the least privilege that role needs: scoped repository tokens instead of an operator's admin token, per-host rig keys instead of one key for every rig, and no agent credential that logs into an operator's personal account. A process can read only its own role's credentials. Implements MIT-14 (which also mitigates RISK-13).",
       "category": "risk-control",
       "basis": "own",
       "set": {
         "complete": false,
-        "members": 0,
-        "passed": 0,
+        "members": 5,
+        "passed": 4,
         "failed": 0,
         "error": 0,
-        "skipped": 0,
+        "skipped": 1,
         "missing": 0,
         "not_run": 0,
         "moved": 0,
         "quarantined": 0
       },
-      "members": [],
+      "members": [
+        {
+          "case": "//tools/ci_policy:rig_deploy_keys_test#tools.ci_policy.test_rig_deploy_keys::test_every_rig_host_has_a_deploy_key",
+          "target": "//tools/ci_policy:rig_deploy_keys_test",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "inspection"
+        },
+        {
+          "case": "//tools/ci_policy:rig_deploy_keys_test#tools.ci_policy.test_rig_deploy_keys::test_no_deploy_key_deploys_two_rig_hosts",
+          "target": "//tools/ci_policy:rig_deploy_keys_test",
+          "selector": "tag",
+          "via": "tag",
+          "state": "skipped",
+          "owned": true,
+          "level": "inspection"
+        },
+        {
+          "case": "//tools/ci_policy:rig_deploy_keys_test#tools.ci_policy.test_rig_deploy_keys::test_reader_finds_one_shared_key_for_a_shared_flake",
+          "target": "//tools/ci_policy:rig_deploy_keys_test",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "inspection"
+        },
+        {
+          "case": "//tools/ci_policy:rig_deploy_keys_test#tools.ci_policy.test_rig_deploy_keys::test_reader_sees_a_per_host_key_rule",
+          "target": "//tools/ci_policy:rig_deploy_keys_test",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "inspection"
+        },
+        {
+          "case": "//tools/ci_policy:rig_deploy_keys_test#tools.ci_policy.test_rig_deploy_keys::test_the_rig_inventory_is_found",
+          "target": "//tools/ci_policy:rig_deploy_keys_test",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "inspection"
+        }
+      ],
+      "evidence": [
+        {
+          "name": "tools.ci_policy.test_rig_deploy_keys::test_every_rig_host_has_a_deploy_key",
+          "status": "passed",
+          "level": "inspection",
+          "target": "//tools/ci_policy:rig_deploy_keys_test"
+        },
+        {
+          "name": "tools.ci_policy.test_rig_deploy_keys::test_no_deploy_key_deploys_two_rig_hosts",
+          "status": "skipped",
+          "level": "inspection",
+          "target": "//tools/ci_policy:rig_deploy_keys_test"
+        },
+        {
+          "name": "tools.ci_policy.test_rig_deploy_keys::test_reader_finds_one_shared_key_for_a_shared_flake",
+          "status": "passed",
+          "level": "inspection",
+          "target": "//tools/ci_policy:rig_deploy_keys_test"
+        },
+        {
+          "name": "tools.ci_policy.test_rig_deploy_keys::test_reader_sees_a_per_host_key_rule",
+          "status": "passed",
+          "level": "inspection",
+          "target": "//tools/ci_policy:rig_deploy_keys_test"
+        },
+        {
+          "name": "tools.ci_policy.test_rig_deploy_keys::test_the_rig_inventory_is_found",
+          "status": "passed",
+          "level": "inspection",
+          "target": "//tools/ci_policy:rig_deploy_keys_test"
+        }
+      ],
       "demanded_level": "inspection",
-      "provided_level": null,
+      "provided_level": "inspection",
       "satisfies": [
         "UN-10"
       ],
@@ -80603,7 +80806,16 @@
         "pi/provisioning"
       ],
       "implemented_in": [],
-      "verified_in": []
+      "verified_in": [
+        {
+          "ids": [
+            "PR-47"
+          ],
+          "relation": "verifies",
+          "path": "tools/ci_policy/test_rig_deploy_keys.py",
+          "line": 35
+        }
+      ]
     },
     {
       "id": "PR-48",
@@ -81196,7 +81408,7 @@
     {
       "id": "MIT-14",
       "title": "Least-privilege credentials per role and host",
-      "status": "UNVERIFIED",
+      "status": "PARTIAL",
       "description": "Risk control for RISK-14, and for RISK-13 (no agent credential logs into a personal account): per-role credential stores, scoped tokens and per-host keys, so a leak is contained to one role and host. Specified as PR-47.",
       "basis": "derived",
       "derived_from": [
@@ -81263,7 +81475,7 @@
     {
       "id": "MIT-16",
       "title": "Live rig deploys with a durable queue and automatic re-run",
-      "status": "UNVERIFIED",
+      "status": "PARTIAL",
       "description": "Risk control for RISK-16: running reservations survive a closure switch, the queue is durable, and infrastructure losses are re-run instead of failing. Specified as PR-45.",
       "basis": "derived",
       "derived_from": [
@@ -81509,7 +81721,7 @@
     {
       "id": "RISK-13",
       "title": "An agent workload compromises or degrades an operator's personal environment",
-      "status": "OPEN",
+      "status": "PARTIAL",
       "description": "Agent workloads share a physical machine, network reach and credentials with an operator's personal environment. A misbehaving or compromised agent can fill the host disk, starve personal apps, or read and change personal data. Harms UN-10. Analysis: docs/infra-risk-analysis.md#risk-13.",
       "basis": "derived",
       "derived_from": [
@@ -81530,7 +81742,7 @@
     {
       "id": "RISK-14",
       "title": "A credential leaks across roles",
-      "status": "OPEN",
+      "status": "PARTIAL",
       "description": "Credentials are shared across roles and hosts instead of scoped to one role and host, so one leaked or misused credential grants far more than its role needs (admin-class and host-root access). Harms UN-10. Analysis: docs/infra-risk-analysis.md#risk-14.",
       "basis": "derived",
       "derived_from": [
@@ -81568,7 +81780,7 @@
     {
       "id": "RISK-16",
       "title": "An infrastructure deploy kills running validation",
-      "status": "OPEN",
+      "status": "PARTIAL",
       "description": "Switching a rig to a new closure restarts the reservation daemon, whose queue is in memory: every running and queued reservation is lost and the CI attempts holding them fail. Idle-gating deploys to avoid this held deploys for hours and is no longer allowed. Harms UN-8. Analysis: docs/infra-risk-analysis.md#risk-16.",
       "basis": "derived",
       "derived_from": [
@@ -81592,7 +81804,7 @@
     "fx_compiler": "PARTIAL",
     "pi/hitl": "PARTIAL",
     "pi/led_driver": "VERIFIED",
-    "pi/provisioning": "UNVERIFIED",
+    "pi/provisioning": "PARTIAL",
     "pi/reconstruction": "PARTIAL",
     "pi/server": "PARTIAL",
     "requirements": "PARTIAL",
@@ -81863,11 +82075,12 @@
       "route": "autonomous"
     },
     {
-      "kind": "unverified",
+      "kind": "under-verified",
       "entity": "PR-45",
-      "message": "no test evidence",
+      "message": "demands hitl, best passing evidence is sil",
       "route": "human-gate",
-      "demanded_level": "hitl"
+      "demanded_level": "hitl",
+      "provided_level": "sil"
     },
     {
       "kind": "no-implementation",
@@ -81889,11 +82102,12 @@
       "route": "autonomous"
     },
     {
-      "kind": "unverified",
+      "kind": "incomplete",
       "entity": "PR-47",
-      "message": "no test evidence",
+      "message": "4/5 passed; 1 skipped (//tools/ci_policy:rig_deploy_keys_test)",
       "route": "human-gate",
-      "demanded_level": "inspection"
+      "demanded_level": "inspection",
+      "provided_level": "inspection"
     },
     {
       "kind": "no-implementation",
@@ -82129,7 +82343,7 @@
     {
       "kind": "unpinned-sets",
       "entity": "",
-      "message": "membership not pinned (no config.sets_lock): a deleted test would go unnoticed in the sets of PR-1, PR-2, PR-3, PR-4, PR-5, PR-6, PR-7, PR-8, PR-9, PR-10, PR-11, PR-12, PR-13, PR-14, PR-15, PR-17, PR-18, PR-20, PR-21, PR-23, PR-24, PR-25, PR-26, PR-27, PR-28, PR-29, PR-30, PR-31, PR-33, PR-34, PR-35, PR-36, PR-37, PR-38, PR-39, PR-40, PR-41, PR-42, PR-49; lock them with `rr sets lock --write`",
+      "message": "membership not pinned (no config.sets_lock): a deleted test would go unnoticed in the sets of PR-1, PR-2, PR-3, PR-4, PR-5, PR-6, PR-7, PR-8, PR-9, PR-10, PR-11, PR-12, PR-13, PR-14, PR-15, PR-17, PR-18, PR-20, PR-21, PR-23, PR-24, PR-25, PR-26, PR-27, PR-28, PR-29, PR-30, PR-31, PR-33, PR-34, PR-35, PR-36, PR-37, PR-38, PR-39, PR-40, PR-41, PR-42, PR-45, PR-47, PR-49; lock them with `rr sets lock --write`",
       "route": "autonomous"
     },
     {
@@ -82165,13 +82379,13 @@
     {
       "kind": "high-risk-open",
       "entity": "RISK-13",
-      "message": "high risk; mitigation is OPEN",
+      "message": "high risk; mitigation is PARTIAL",
       "route": "human-gate"
     },
     {
       "kind": "high-risk-open",
       "entity": "RISK-14",
-      "message": "critical risk; mitigation is OPEN",
+      "message": "critical risk; mitigation is PARTIAL",
       "route": "human-gate"
     }
   ]
