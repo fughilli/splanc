@@ -228,8 +228,15 @@ impl<const S: usize> Node<S> {
     pub fn clock_step(&mut self, delta_us: i64) {
         self.osc.clock_step(delta_us);
         self.render.clock_step(delta_us);
-        self.pool.clock_step();
-        self.batch_n = 0;
+        self.pool.clock_step(delta_us);
+        self.own.clock_step(delta_us);
+        self.last_feed += delta_us;
+        for p in self.peers.iter_mut() {
+            p.last += delta_us;
+        }
+        // The batch in progress was stamped on the old clock: re-expressed like the rest.
+        self.batch_t0 += delta_us;
+        self.batch_last += delta_us;
         self.stats.clock_steps += 1;
     }
 
@@ -749,6 +756,90 @@ mod tests {
             assert!((r - raws[0]).abs() < FRAC / 500, "{raws:?}");
         }
         assert!(v.iter().all(|n| n.pool.n_active() == 3 && n.peers(t) == 2));
+    }
+
+    #[test]
+    fn rides_through_a_clock_step_without_relearning() {
+        let mut n = Box::new(Node::<4>::new(1));
+        let mut buf = [0u8; MAX_BODY];
+        n.set_mesh(true);
+        let mut off = 0i64;
+        let mut conf_min = 1.0f32;
+        for h in 0..3000i64 {
+            if h == 1500 {
+                // Mesh time steps 7.3 s forward (a join).
+                off = 7_300_000;
+                let before = n.out(h * HOP_US).unwrap().raw;
+                n.clock_step(off);
+                let after = n.out(h * HOP_US + off).unwrap().raw;
+                assert!((after - before).abs() < FRAC / 1000, "no jump: {before} -> {after}");
+            }
+            let t = h * HOP_US + off;
+            n.feed(t, kick(h, 0), 0.0, 0.5);
+            n.tick(t);
+            while n.pop_tx(&mut buf).is_some() {}
+            if h > 1000 {
+                conf_min = conf_min.min(n.out(t).unwrap().conf);
+            }
+        }
+        let o = n.out(3000 * HOP_US + off).unwrap();
+        assert!((o.bpm - 120.0).abs() < 1.0 && o.conf > 0.8, "{o:?}");
+        assert!(conf_min > 0.6, "kept its lock through the step: {conf_min}");
+        let ph = o.phase;
+        assert!(ph < 0.03 || ph > 0.97, "on the kicks (in local time) {ph}");
+    }
+
+    #[test]
+    fn follows_the_group_after_its_clock_gives_way() {
+        // Two lamps ran apart, 20 s apart in mesh time. While that is unknown neither hears the
+        // other (`set_mesh(false)`); then one steps to the other's time (mesh.md §6.2).
+        const APART: i64 = 20_000_000;
+        const START: i64 = 60_000_000;
+        let mut a = Box::new(Node::<4>::new(1));
+        let mut b = Box::new(Node::<0>::new(2));
+        let mut c = Box::new(Node::<4>::new(3));
+        a.set_mesh(true);
+        let mut buf = [0u8; MAX_BODY];
+        for h in 0..3000i64 {
+            let ta = START + h * HOP_US;
+            let off = if h < 1500 { -APART } else { 0 };
+            if h == 1500 {
+                let before = c.out(ta - APART).unwrap().raw;
+                b.clock_step(APART);
+                c.clock_step(APART);
+                let after = c.out(ta).unwrap().raw;
+                assert!((after - before).abs() < FRAC / 1000, "no jump: {before} -> {after}");
+                b.set_mesh(true);
+                c.set_mesh(true);
+            }
+            a.feed(ta, kick(h, 0), 0.0, 0.5);
+            a.tick(ta);
+            c.feed(ta + off, kick(h, 0), 0.0, 0.5);
+            c.tick(ta + off);
+            b.tick(ta + off);
+            let mut out: Vec<(u16, Vec<u8>)> = vec![];
+            while let Some(n) = a.pop_tx(&mut buf) {
+                out.push((1, buf[..n].to_vec()));
+            }
+            while let Some(n) = c.pop_tx(&mut buf) {
+                out.push((3, buf[..n].to_vec()));
+            }
+            while b.pop_tx(&mut buf).is_some() {}
+            for (from, m) in out {
+                a.rx(ta, from, &m);
+                b.rx(ta + off, from, &m);
+                c.rx(ta + off, from, &m);
+            }
+            if h == 1499 {
+                assert!(b.out(ta + off).is_none(), "nothing taken from a clock it can't compare");
+            }
+        }
+        let t = START + 3000 * HOP_US;
+        let want = a.out(t).unwrap();
+        assert!((want.bpm - 120.0).abs() < 1.0 && want.conf > 0.8, "{want:?}");
+        for n in [b.out(t).unwrap(), c.out(t).unwrap()] {
+            assert!((n.raw - want.raw).abs() < FRAC / 100, "within 5 ms: {n:?} vs {want:?}");
+        }
     }
 
     #[test]
