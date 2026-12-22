@@ -86,6 +86,7 @@
 #endif
 #include "firmware/player_app/color_correction.h"
 #include "firmware/player_app/identify_blink.h"
+#include "firmware/player_app/mesh_disc_pause.h"  // spare_for: may an optional block be taken
 #include "firmware/player_app/mesh_grid.h"
 #include "firmware/player_app/improv_codec.h"
 #include "firmware/player_app/board_caps_res.h"  // board_caps_binaryproto[] / _len
@@ -316,6 +317,15 @@ static inline void fill_rgb(Rgb *a, uint32_t n, Rgb v) {
 // free heap so a free-but-fragmented heap is visible in the serial monitor.
 static inline unsigned heap_largest() {
   return (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT);
+}
+
+// The heap can spare an optional block of `n` bytes (heap_spare.rs): mesh_disc_pause.h
+// spare_for. The largest piece is looked for without the low-power RAM, as it is allocated.
+extern "C" bool lm_heap_spare(uint32_t n, bool app_open) {
+  constexpr uint32_t kInternal = MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL;
+  return lm_mesh_disc_pause::spare_for((uint32_t)heap_caps_get_free_size(kInternal),
+                                       (uint32_t)heap_caps_get_largest_free_block(kInternal | MALLOC_CAP_DMA), n,
+                                       app_open);
 }
 
 // Rough backtrace for the alloc-failed hook. The C6 is RISC-V and the image is
