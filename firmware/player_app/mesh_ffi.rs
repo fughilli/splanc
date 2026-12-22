@@ -119,6 +119,11 @@ extern "C" {
     // audio_ffi.rs (player_ffi, loopTask): mesh time − local time for stamping mic hops
     // (and the beat tracker) on mesh time; state = SyncState (0 / 1 / 2).
     fn lm_mesh_time_offset(mesh_minus_local_us: i64, state: u32, now_us: i64);
+    // beat_ffi.rs (the beat, docs/design/beat-mesh.md): the mesh clock's offset each tick,
+    // BEAT packets in, bodies to send one hop out.
+    fn lm_beat_poll(now_local_us: i64, mesh_minus_local_us: i64, mesh_ok: bool, me: u16);
+    fn lm_beat_rx(origin: u16, body: *const u8, len: u32);
+    fn lm_beat_tx(out: *mut u8, cap: u32) -> u32;
 }
 
 /// Runs `f` below the render task's priority (PR-40: crypto never blocks render). loopTask
@@ -723,6 +728,8 @@ pub unsafe extern "C" fn ns_mesh_destroy(m: *mut Mesh) -> *mut u8 {
     if (*m).wall_linked {
         lm_clock_mesh_clear();
     }
+    // The beat runs on local time again (a node alone; its clock re-anchored, not reset).
+    lm_beat_poll(esp_timer_get_time(), 0, false, 0);
     // The transport took back any staged frame first (lm_fx_stage_cancel).
     (*m).blobs.free_all();
     range_enable(&mut *m, false);
@@ -1155,6 +1162,11 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
                     *slot = Some((origin, header.op_id, header.flags, n as u8, b));
                 }
             }
+            // The beat: queued for beat_ffi's next pass (after the tick, below).
+            Event::Packet { origin, port: Port::Beat, body, .. } => {
+                pkt += 1;
+                lm_beat_rx(origin, body.as_ptr(), body.len() as u32);
+            }
             Event::Packet { origin, port, body, .. } => {
                 pkt += 1;
                 if body.len() >= 10 && body[0] == T_TEST {
@@ -1270,6 +1282,8 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
         lm_clock_mesh_clear();
     }
     time_log(m, now_us, adj_before);
+    // The beat (beat-mesh.md): its clock rides mesh time; what it sends goes one hop.
+    beat(m, now_us);
     // TX: a few frames per pass (one in flight at a time; the transport spins on
     // `ns_mesh_pump` only when the STA path needs the queue).
     if m.pause_since.is_none() {
@@ -1281,6 +1295,23 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
     m.tick_max_us = m.tick_max_us.max(dt);
     m.tick_n += 1;
     m.last_tick_us = now_us;
+}
+
+/// The beat's share of a tick: mesh time to beat_ffi (which runs the node if the audio task
+/// is not), then its bodies out, one hop each (`send_local`). A full queue drops a body: the
+/// next one follows in 250 ms and carries everything that matters.
+unsafe fn beat(m: &mut Mesh, now_us: i64) {
+    let ok = m.stack.membership.is_member() && m.stack.time.synced();
+    let off = if ok { m.stack.time.mesh_us(now_us) - now_us } else { 0 };
+    lm_beat_poll(now_us, off, ok, m.stack.me());
+    let mut b = [0u8; 96];
+    loop {
+        let n = lm_beat_tx(b.as_mut_ptr(), b.len() as u32) as usize;
+        if n == 0 {
+            break;
+        }
+        let _ = m.stack.send_local(Port::Beat, &b[..n]);
+    }
 }
 
 fn note_test(rx: &mut [Option<TestRx>; TEST_PEERS], origin: NodeId, tag: u8, port: u8, seq: u32) -> bool {
@@ -1978,6 +2009,15 @@ mod stubs {
     }
     #[no_mangle]
     extern "C" fn lm_clock_mesh_clear() {}
+    // beat_ffi.rs: the player's, absent here.
+    #[no_mangle]
+    extern "C" fn lm_beat_poll(_: i64, _: i64, _: bool, _: u16) {}
+    #[no_mangle]
+    extern "C" fn lm_beat_rx(_: u16, _: *const u8, _: u32) {}
+    #[no_mangle]
+    extern "C" fn lm_beat_tx(_: *mut u8, _: u32) -> u32 {
+        0
+    }
     #[no_mangle]
     extern "C" fn ns_mac_send_p2p(_: *const u8, _: u32, _: u32, _: u32, _: u32, _: u32) -> u32 {
         1
