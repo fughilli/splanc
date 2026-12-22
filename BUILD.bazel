@@ -64,6 +64,9 @@ exports_files([
     # The HITL CI workflow, read by //pi/hitl/tests:hitl_test to pin its
     # contention/storage/retry orchestration settings (PR-36).
     ".github/workflows/hitl.yaml",
+    # macOS /nix volume setup with a bounded Spotlight retry, run by
+    # //tools/ci:macos_nix_volume_test.
+    ".github/actions/install-nix/macos_nix_volume.sh",
     "requirements.in",
     "requirements.lock",
     "package.json",

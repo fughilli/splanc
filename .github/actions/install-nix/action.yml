@@ -6,6 +6,16 @@ description: >-
 runs:
   using: composite
   steps:
+    # macOS: create the /nix APFS volume here, before nix-quick-install-action. The
+    # action does the same, but its single `mdutil -i off /nix` fails the job
+    # outright when Spotlight is mid-transition on the new volume ("unexpected indexing
+    # state. kMDConfigSearchLevelTransitioning", 401), about 1 macOS run in 700
+    # (2 of ~1,400 installs, 12-07..22). Given a writable /nix, the action skips its own
+    # volume setup. Turning Spotlight off is bounded and retried; if it still won't turn
+    # off, the job warns and continues, since indexing /nix only costs time.
+    - if: runner.os == 'macOS'
+      shell: bash
+      run: bash "${{ github.action_path }}/macos_nix_volume.sh"
     - uses: nixbuild/nix-quick-install-action@v30
       with:
         nix_conf: experimental-features = nix-command flakes

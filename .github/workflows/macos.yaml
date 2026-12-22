@@ -60,7 +60,7 @@ jobs:
       - id: diff
         run: |
           base=$(git merge-base "origin/${{ github.base_ref }}" HEAD)
-          if git diff --name-only "$base" HEAD | grep -qE '^(web/|fx_compiler/|solver/|core/|firmware/fx_vm/|firmware/pulse/|shared/|tools/stage_ios_wasm\.sh|tools/ios|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|MODULE\.bazel|\.bazelrc|\.bazelversion|\.github/workflows/macos\.yaml)'; then
+          if git diff --name-only "$base" HEAD | grep -qE '^(web/|fx_compiler/|solver/|core/|firmware/fx_vm/|firmware/pulse/|shared/|tools/stage_ios_wasm\.sh|tools/ios|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|MODULE\.bazel|\.bazelrc|\.bazelversion|\.github/workflows/macos\.yaml|\.github/actions/install-nix/)'; then
             echo app=true >> "$GITHUB_OUTPUT"
           else
             echo app=false >> "$GITHUB_OUTPUT"
