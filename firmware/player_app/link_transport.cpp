@@ -67,6 +67,8 @@ extern "C" int32_t lm_mesh_tb(int32_t op, int64_t *epoch_ms, int64_t shift_ms);
 extern "C" int lm_link_dispatch(uint32_t src, const uint8_t *in, size_t len, const uint8_t **reply);
 extern "C" void lm_link_timebase(bool set, int64_t epoch_ms, int32_t shift_ms, bool align);
 extern "C" uint32_t lm_link_fx_gen();
+// main.cpp: the P4's telemetry record for a HEARTBEAT (#1424): its length (0: none).
+extern "C" uint32_t lm_link_telemetry(uint8_t *out, uint32_t cap) __attribute__((weak));
 
 namespace {
 
@@ -74,6 +76,9 @@ namespace {
 // (the C6's WS buffer); a whole 1024-LED map is ~45 KB. PSRAM, so it costs no L2MEM.
 constexpr size_t kMsgCap = 64 * 1024;
 constexpr int64_t kHeartbeatUs = 100 * 1000;
+// A HEARTBEAT carries the telemetry record this often (#1424).
+constexpr int64_t kTelemetryUs = 1000 * 1000;
+int64_t g_tm_sent_us = 0;
 // Three missed host heartbeats and the link counts as down (§4.1).
 constexpr int64_t kLinkTimeoutUs = 350 * 1000;
 // Silent this long and the SDIO link is reopened (netstack_loop), when the bus says the
@@ -334,7 +339,7 @@ void send_msg(uint8_t type, uint16_t session, const uint8_t *data, size_t len) {
 }
 
 void send_link(uint8_t op, const uint8_t *body, size_t n) {
-  uint8_t p[48];
+  uint8_t p[1 + LK_STATUS_EXT_LEN + 1 + LK_TM_MAX];  // the longest: a HEARTBEAT with its telemetry
   p[0] = op;
   if (n > sizeof p - 1) n = sizeof p - 1;
   if (n) memcpy(p + 1, body, n);
@@ -435,9 +440,20 @@ void send_heartbeat() {
   s.tb_shift_total = g_tb_applied.shift_total;
   s.fx_gen = lm_link_fx_gen();
   s.has_ext = true;
-  uint8_t b[LK_STATUS_EXT_LEN];
+  uint8_t b[LK_STATUS_EXT_LEN + 1 + LK_TM_MAX];
   lk_status_pack(&s, b);
-  send_link(LK_OP_HEARTBEAT, b, sizeof b);
+  size_t n = LK_STATUS_EXT_LEN;
+  // The telemetry record, once a second (#1424): the front end answers its mesh's reads of it.
+  const int64_t now = esp_timer_get_time();
+  if (lm_link_telemetry && now - g_tm_sent_us >= kTelemetryUs) {
+    const uint32_t tn = lm_link_telemetry(b + LK_TM_OFF + 1, LK_TM_MAX);
+    if (tn) {
+      g_tm_sent_us = now;
+      b[LK_TM_OFF] = 1;  // telemetry_record.h kRecordLayout
+      n = LK_TM_OFF + 1 + tn;
+    }
+  }
+  send_link(LK_OP_HEARTBEAT, b, n);
 }
 
 void heartbeat_if_unlock_changed() {

@@ -775,6 +775,7 @@ requirements:
     modules: [firmware, web]
     verified_by:
       - '//firmware/player_app:telemetry_test'
+      - '//firmware/player_app:telemetry_record_test'
 
 # --------------------------------------------------------------------------- #
 # Risks (FUG-88 RISK-1..12)                                                   #

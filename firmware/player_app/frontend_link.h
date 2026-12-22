@@ -84,6 +84,10 @@ bool frontend_take_staged(uint32_t *id, uint8_t *r);
 uint32_t frontend_p4_ups();
 // The P4's count of /lfs/fx.pb writes (its HEARTBEAT). False while down or unknown.
 bool frontend_p4_fx_gen(uint32_t *gen);
+// The P4's telemetry record (#1424) its last HEARTBEAT carried (LK_TM_MAX bytes room at
+// `out`): its length (0: none yet), layout, when it came (esp_timer µs), and the link clock
+// now (the P4's clock minus ours; `*rtt_us` -1: not measured).
+uint32_t frontend_p4_telemetry(uint8_t *out, uint32_t *layout, int64_t *at_us, int64_t *off_us, int32_t *rtt_us);
 // One "[link] mt ..." line: the clock offset and the time-base mirror.
 int frontend_mesh_time_stats(char *buf, size_t cap);
 // One "[link] ..." status fragment.

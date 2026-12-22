@@ -94,6 +94,7 @@
 #include "firmware/player_app/devlog.h"  // the retained device log (get_device_log)
 #include "firmware/player_app/incident.h"  // the incident ring (survives soft resets)
 #include "firmware/player_app/telemetry.h"  // render health, always on (#1424)
+#include "firmware/player_app/telemetry_record.h"  // the member telemetry record (#1424)
 #if defined(LM_FLASH_SUSPEND)
 #include "firmware/player_app/flash_suspend/lm_flash_suspend.h"
 #endif
@@ -880,6 +881,17 @@ static bool g_fs_usage_stale = true;
 // end, whose mesh holds a copy of the frame (link_transport.cpp, lm_link_fx_gen); a C6
 // player's mesh reads it (lm_mesh_fx_gen) to notice a new deck-A effect.
 static uint32_t g_fx_gen = 0;
+// Render health and the member telemetry record (telemetry.h, telemetry_record.h; #1424).
+static lm_tm::Telemetry g_tm;
+// Who is dispatching now (telemetry_record.h LoadSource): this fixture's client unless a
+// mesh dispatch, the loop or the schedule says otherwise around its own dispatch; and a
+// mesh change's apply_at (mesh ms). loopTask.
+static uint8_t g_load_ctx = lm_tm::kLoadApp;
+static uint32_t g_load_apply_at = 0;
+// Effect time at a render start (the record's phase sample): written by the render task
+// each frame, read by loopTask (re-read until the stamp holds still).
+static volatile int64_t g_fx_sample_us = 0;
+static volatile uint32_t g_fx_sample_ms = 0;
 static bool fs_write_parts(const char *path, const uint8_t *data, size_t len, const uint8_t *more,
                            size_t more_len);
 static bool fs_write_file(const char *path, const uint8_t *data, size_t len) {
@@ -1088,6 +1100,7 @@ extern "C" uint32_t lm_mesh_effect_file(uint8_t *buf, uint32_t cap) {
 __attribute__((noinline)) static void gm_prefetch(const uint8_t *frame, size_t len);
 static void gm_absent_clear(uint32_t hash);
 
+static uint32_t g_stage_apply_at = 0;  // the staged share's apply_at (the telemetry's load)
 extern "C" int32_t lm_mesh_stage(const uint8_t *frame, uint32_t len, uint32_t apply_at_ms, const uint8_t **replaced) {
   *replaced = nullptr;
   if (player_mutex == nullptr) return -1;
@@ -1097,6 +1110,7 @@ extern "C" int32_t lm_mesh_stage(const uint8_t *frame, uint32_t len, uint32_t ap
   lm_kiosk_internal();
   int32_t r = lm_fx_stage(frame, len, apply_at_ms, (int64_t)millis(), replaced);
   xSemaphoreGive(player_mutex);
+  if (r == 1) g_stage_apply_at = apply_at_ms;
   return r;
 }
 
@@ -1110,6 +1124,7 @@ extern "C" uint32_t lm_mesh_staged_take(const uint8_t **frame) {
   uint32_t deck = 0;
   uint32_t r = lm_fx_staged_take(frame, &len, &deck);
   xSemaphoreGive(player_mutex);
+  if (r == 1) g_tm.set_load(lm_tm::kLoadMeshShare, lm_fx_render_gen(), esp_timer_get_time(), g_stage_apply_at);
   if (r == 1 && deck == 0 && fs_ok && !lm_kiosk_msg_locked()) {
     // As a deck-A upload (persist_if_upload): it resumes at boot; the old selection goes.
     // (Queued for the writer task, C13: us= is loopTask's share; the write logs its own [fs].)
@@ -2165,6 +2180,10 @@ static void fs_begin_and_restore() {
   // live uniforms (set_effect / set_uniforms). The render task picks it up via
   // lm_fx_active once these replay through the same decode path.
   // A kiosk boots into its attract snapshot (never a visitor's effect).
+  g_load_ctx = lm_tm::kLoadBoot;  // the telemetry's load source (#1424)
+  struct BootCtx {
+    ~BootCtx() { g_load_ctx = lm_tm::kLoadApp; }
+  } boot_ctx;
   if (kiosk_boot_attract()) {
     fs_replay(kKioskFxPath);
     fs_replay(kKioskUnPath);
@@ -2444,6 +2463,7 @@ static void poll_held_load() {
                    (unsigned long)(esp_timer_get_time() - t0));
     }
     Log().printf("[fx] held load %s\n", r == 1 ? "loaded" : "refused");
+    if (r == 1) g_tm.set_load(lm_tm::kLoadApp, lm_fx_render_gen(), esp_timer_get_time());
     held_free(f);
   }
   if (gone != nullptr) {
@@ -2453,7 +2473,16 @@ static void poll_held_load() {
 }
 #endif
 
+static int dispatch_plain_(const uint8_t *msg, size_t len);
+// Every message the player core handles goes through here: a change to what renders is
+// noted for the telemetry with whoever dispatched it (g_load_ctx).
 static int dispatch_plain(const uint8_t *msg, size_t len) {
+  const uint32_t g0 = lm_fx_render_gen();
+  const int n = dispatch_plain_(msg, len);
+  g_tm.note_load(g_load_ctx, g0, lm_fx_render_gen(), esp_timer_get_time(), g_load_apply_at);
+  return n;
+}
+static int dispatch_plain_(const uint8_t *msg, size_t len) {
   int64_t now = (int64_t)millis();
 #if defined(LM_NETSTACK)
   if (lm_fx_is_hold(msg, len)) return dispatch_hold(msg, len);
@@ -3238,7 +3267,26 @@ bool lm_ws_reply_droppable() { return g_reply_droppable; }
 // exactly as if the app had sent it here (the live mailbox or the shared handler), minus the
 // kiosk gate (the gateway's admin session sent it) and the transport reply (the mesh answers
 // the gateway). mesh_ffi already checked the relay allow-list. 0 = ok, else *code.
+// What the mesh glue dispatches next (mesh_glue.h): a relayed control, a share or a
+// catch-up (telemetry_record.h LoadSource), and its apply_at (mesh ms).
+static uint8_t g_mesh_ctx = lm_tm::kLoadMeshControl;
+static uint32_t g_mesh_apply_at = 0;
+extern "C" void lm_tm_mesh_ctx(uint32_t source, uint32_t apply_at_ms) {
+  g_mesh_ctx = (uint8_t)source;
+  g_mesh_apply_at = apply_at_ms;
+}
+static int32_t lm_mesh_member_dispatch_(const uint8_t *in, uint32_t len, uint32_t *code);
 extern "C" int32_t lm_mesh_member_dispatch(const uint8_t *in, uint32_t len, uint32_t *code) {
+  g_load_ctx = g_mesh_ctx;
+  g_load_apply_at = g_mesh_apply_at;
+  const int32_t r = lm_mesh_member_dispatch_(in, len, code);
+  g_load_ctx = lm_tm::kLoadApp;
+  g_load_apply_at = 0;
+  g_mesh_ctx = lm_tm::kLoadMeshControl;
+  g_mesh_apply_at = 0;
+  return r;
+}
+static int32_t lm_mesh_member_dispatch_(const uint8_t *in, uint32_t len, uint32_t *code) {
   *code = 0;
   const uint8_t *reply = nullptr;
   int n;
@@ -3303,6 +3351,65 @@ extern "C" void lm_mesh_status_fill(uint32_t *fps, uint32_t *brightness, uint32_
 // The biggest effect this player loads, for the mesh's member list (mesh_glue.h): the app
 // refuses a share bigger than the smallest member it goes to.
 extern "C" uint32_t lm_fx_max_bytes(void) { return (uint32_t)LM_FX_MAX_BYTES; }
+
+// The member telemetry record (#1424, telemetry_record.h): this chip's render health, what
+// loaded its effect, its lifecycle and (a member) its mesh time. Built on demand from counters
+// the render task and loopTask already keep: no lock, nothing allocated, the render task
+// never waits on it. On a P4 it rides the HEARTBEAT to the front end (lm_link_telemetry).
+extern "C" uint32_t lm_mesh_telemetry(int64_t sample_local_us, void *out) __attribute__((weak));
+static void tm_build(lm_tm::Record &r) {
+  const int64_t now = esp_timer_get_time();
+  uint32_t fps = 0, bright = 0;
+  lm_mesh_status_fill(&fps, &bright, &r.firmware);
+  r.uptime_s = (uint32_t)(now / 1000000);
+  r.boot_count = lm_incident_boot_count ? lm_incident_boot_count() : 0;
+  const esp_reset_reason_t rr = esp_reset_reason();
+  r.reset_reason = (uint8_t)rr;
+  if (rr == ESP_RST_POWERON) r.flags |= lm_tm::kFlagColdBoot;
+  if (lm_incident_newest_life)
+    lm_incident_newest_life(&r.incident_kind, &r.incident_boots_ago, &r.incident_code, &r.incident_pc);
+  lm_tm::fill_render(r, g_tm.last(), g_tm.totals(), now);
+  lm_tm::fill_load(r, g_tm.load(lm_fx_render_gen()), now);
+  r.fx_gen = g_fx_gen;
+  // The phase sample: one render start's local time and effect time (the render task writes
+  // both each frame; re-read until they hold still).
+  int64_t at = 0;
+  uint32_t fx_ms = 0;
+  for (int i = 0; i < 3; i++) {
+    at = g_fx_sample_us;
+    fx_ms = g_fx_sample_ms;
+    if (at == g_fx_sample_us) break;
+  }
+  r.sample_fx_ms = at ? fx_ms : 0;
+  lm_tm::TmMesh m{};
+  if (lm_mesh_telemetry && lm_mesh_telemetry(at, &m)) {
+    lm_tm::fill_mesh(r, m);
+  } else {
+    r.sample_mesh_ms = (uint32_t)(at / 1000);  // no mesh here: local ms (a P4: the front end maps it)
+  }
+}
+
+int lm_devlog::telemetry_serve(const Request &q, uint8_t *out, size_t cap) {
+#if !CONFIG_IDF_TARGET_ESP32P4
+  if (q.source != 0) return encode_error(q, "unsupported_source", out, cap);  // a P4 is source 1
+#endif
+  lm_tm::Record r;
+  tm_build(r);
+  uint8_t b[lm_tm::kRecordSize];
+  lm_tm::encode(r, b);
+  return encode_telemetry(q, b, sizeof b, lm_tm::kRecordLayout, r.boot_count, out, cap);
+}
+
+#if CONFIG_IDF_TARGET_ESP32P4
+// link_transport.cpp: the P4's record for the HEARTBEAT (once a second): its length.
+extern "C" uint32_t lm_link_telemetry(uint8_t *out, uint32_t cap) {
+  if (cap < lm_tm::kRecordSize) return 0;
+  lm_tm::Record r;
+  tm_build(r);
+  lm_tm::encode(r, out);
+  return lm_tm::kRecordSize;
+}
+#endif
 
 // The room pose for the mesh topology (mesh_glue.h, once a second, loopTask). Copied out of
 // the player core only when its pose generation moved (set_fixture_pose, the boot replay of
@@ -3567,7 +3674,6 @@ static void osc_drain_frame();  // native OSC on the netstack build (below)
 // The render side lives in lm_tm::Telemetry (telemetry.h, #1424): one latched window the
 // [ft]/[late] lines print and the mesh telemetry reports. The wire side stays here.
 using CadenceWin = lm_tm::Cadence;
-static lm_tm::Telemetry g_tm;
 static CadenceWin g_cad_wire;
 // A wall-clock span in us from two esp_timer reads, never negative. esp_timer (and
 // millis()) on the c6 has been seen to step BACK by whole multiples of 2^24 systimer
@@ -4101,6 +4207,9 @@ static uint32_t render_once() {
 #if defined(CONFIG_IDF_TARGET_ESP32C6) && defined(LM_FX_CACHE_LOCK)
     fx_cache_lock_begin();
 #endif
+    // The record's phase sample: this frame's effect time at its render start.
+    g_fx_sample_us = now_us;
+    g_fx_sample_ms = (uint32_t)(fx_time_s * 1000.0f);
     uint32_t c_frame_start = esp_cpu_get_cycle_count();
     uint32_t c_update_start = c_frame_start;
     bool updated = lm_fx_update(fx_time_s, dt_s, this_seq, n);
@@ -5072,7 +5181,15 @@ static void schedule_begin() {
 // Every loop pass: fire due rules (their actions queue for a frame boundary), stage what
 // needs flash (the rules file for a trigger's name, a stored effect's record) here on the
 // loop task with the mutex released, and log. A busy render frame defers it (try-lock).
+static void poll_schedule_();
 static void poll_schedule() {
+  const uint32_t g0 = lm_fx_render_gen();
+  g_load_ctx = lm_tm::kLoadSchedule;
+  poll_schedule_();
+  g_load_ctx = lm_tm::kLoadApp;
+  g_tm.note_load(lm_tm::kLoadSchedule, g0, lm_fx_render_gen(), esp_timer_get_time());
+}
+static void poll_schedule_() {
   if (xSemaphoreTake(player_mutex, 0) != pdTRUE) return;
   const int64_t now = (int64_t)millis();
   uint32_t bits = lm_sched_tick(now);
@@ -5186,7 +5303,15 @@ static void loop_push_all(int32_t n) {
 // read the loop file, the entry's stored effect and its keypoint here with the mutex
 // released (below render), loading it onto the hidden deck; the crossfade starts on the
 // boundary's frame. A busy render frame defers it (try-lock).
+__attribute__((noinline)) static void poll_loop_();
 __attribute__((noinline)) static void poll_loop() {
+  const uint32_t g0 = lm_fx_render_gen();
+  g_load_ctx = lm_tm::kLoadLoop;
+  poll_loop_();
+  g_load_ctx = lm_tm::kLoadApp;
+  g_tm.note_load(lm_tm::kLoadLoop, g0, lm_fx_render_gen(), esp_timer_get_time());
+}
+__attribute__((noinline)) static void poll_loop_() {
   if (xSemaphoreTake(player_mutex, 0) != pdTRUE) return;
   const int64_t now = (int64_t)millis();
 #if defined(LM_NETSTACK)
