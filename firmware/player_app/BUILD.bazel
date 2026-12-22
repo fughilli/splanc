@@ -2692,9 +2692,9 @@ P4_PLAYER_MODULES = select({
 [cc_binary(
     name = name,
     srcs = [
-        "board_id.h",
         "audio_i2s.cpp",
         "audio_i2s.h",
+        "board_id.h",
         "boot_mark.h",
         "carried_bundle.cpp",
         "carried_bundle.h",
