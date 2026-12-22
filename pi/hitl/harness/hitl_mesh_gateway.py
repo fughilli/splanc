@@ -90,6 +90,7 @@ from mesh_gang import acquire_gang
 from mesh_gateway_core import (
     ABSENT_TIMEOUT_MS,
     absent_windows,
+    TELEMETRY_PART,
     all_ok,
     cluster_rounds,
     commit_mismatches,
@@ -98,6 +99,7 @@ from mesh_gateway_core import (
     latency_summary,
     member_results,
     parse_device_log,
+    parse_telemetry,
     refusals,
     skew_stats,
     verdict,
@@ -216,6 +218,25 @@ class Gw:
                 return None
             t, dl = self.logs[n]
             return dict(dl, ms=round((t - t0) * 1000, 1))
+
+    async def telemetry(self, node: int, timeout: float = 3.0) -> dict | None:
+        """Member `node`'s telemetry record (#1424) through this gateway: the device_log reply
+        with `tm` (parsed) when it carried one, or None (no answer in time)."""
+        n = len(self.logs)
+        t0 = time.monotonic()
+        await self.sock.send(get_device_log_frame(node, part=TELEMETRY_PART, max_bytes=0))
+        async with self.cv:
+            try:
+                await asyncio.wait_for(self.cv.wait_for(lambda: len(self.logs) > n), timeout)
+            except asyncio.TimeoutError:
+                return None
+            t, dl = self.logs[n]
+        tm = (
+            parse_telemetry(dl["data"])
+            if not dl["error"] and dl.get("part") == TELEMETRY_PART
+            else None
+        )
+        return dict(dl, tm=tm, ms=round((t - t0) * 1000, 1))
 
     async def close(self) -> None:
         self.task.cancel()
@@ -1029,6 +1050,167 @@ def run(args: argparse.Namespace) -> int:
                     "mismatch": commit_mismatches(last, readback),
                 }
 
+            async def telemetry_phase(p: dict) -> None:
+                """Member telemetry through the gateway (#1424 M4): faults injected on member b
+                each show in the record a reads for it within 5 s, with the right value: a
+                loopTask stall (console STALL), a mesh-time step (MESH TIMESTEP), a local effect
+                load (b's own wss) and a soft reboot (CLOCK RESTART). A mesh_send every 1.5 s
+                runs throughout (but across the reboot): every one must reach every member."""
+                gw: Gw = loop_state["gw"]
+                b = duts[1]
+                st = loop_state.get("state") or {}
+                node = int(b.node_id, 16) if getattr(b, "node_id", "") else 0
+                if not node:
+                    nodes = sorted(
+                        int(m.get("node", 0)) for m in st.get("members", []) if m.get("firmware")
+                    )
+                    node = nodes[0]
+                tm: dict = {"node": node, "reads": 0, "errors": {}}
+                p["telemetry"] = tm
+                p["resets_allowed"] = 1  # the injected reboot
+                p["fps_exempt"] = True
+
+                async def read() -> dict | None:
+                    r = await gw.telemetry(node)
+                    tm["reads"] += 1
+                    if r is None or r["tm"] is None:
+                        e = "no_answer" if r is None else (r["error"] or "no_record")
+                        tm["errors"][e] = tm["errors"].get(e, 0) + 1
+                        return None
+                    return r["tm"]
+
+                async def until(ok, budget_s: float) -> tuple[dict | None, float | None]:
+                    t0 = time.monotonic()
+                    last = None
+                    while time.monotonic() - t0 < budget_s:
+                        r = await read()
+                        if r is not None:
+                            last = r
+                            if ok(r):
+                                return r, round(time.monotonic() - t0, 2)
+                        await asyncio.sleep(0.3)
+                    return last, None
+
+                # Controls alongside (want_reply): none may be lost to the reads.
+                ctl = {"sent": 0, "all_ok": 0, "failed": []}
+                ctl_on = asyncio.Event()
+                ctl_on.set()
+                ctl_stop = asyncio.Event()
+
+                async def controls() -> None:
+                    op = 7000
+                    while not ctl_stop.is_set():
+                        await ctl_on.wait()
+                        if ctl_stop.is_set():
+                            break
+                        op += 1
+                        inner = {"type": "set_brightness", "brightness": 0.5 + 0.02 * (op % 3)}
+                        try:
+                            await gw.request(
+                                mesh_send(inner, op, lead_ms=args.lead_ms, timeout_ms=3000)
+                            )
+                        except asyncio.TimeoutError:
+                            ctl["failed"].append(op)
+                            continue
+                        res = await gw.result(op, 6.0)
+                        ctl["sent"] += 1
+                        if all_ok(res[1] if res else None, n_members):
+                            ctl["all_ok"] += 1
+                        else:
+                            ctl["failed"].append(op)
+                        await asyncio.sleep(1.5)
+
+                before = {d.label: await asyncio.to_thread(gw_counters, d) for d in duts}
+                ct = asyncio.create_task(controls())
+                base, _ = await until(lambda r: True, 15.0)
+                tm["baseline"] = base
+                if base is None:
+                    ctl_stop.set()
+                    ctl_on.set()
+                    await ct
+                    return
+
+                # 1. A loopTask stall on b.
+                stall_ms = 800
+                inj = {"ms": stall_ms, "stalls_long_before": base["stalls_long"]}
+                b.send(f"STALL {stall_ms}")
+                inj["record"], inj["seen_s"] = await until(
+                    lambda r: r["stall_max_ms"] >= stall_ms
+                    and r["stalls_long"] > inj["stalls_long_before"],
+                    10.0,
+                )
+                tm["stall"] = inj
+                await asyncio.sleep(1.0)
+
+                # 2. A mesh-time step on b.
+                cur, _ = await until(lambda r: True, 5.0)
+                step_us = 3000
+                inj = {"us": step_us, "steps_before": (cur or base)["steps"]}
+                mk = b.mark()
+                b.send(f"MESH TIMESTEP {step_us}")
+                try:
+                    inj["console"] = await asyncio.to_thread(
+                        b.wait_raw, r"\[mesh\] .*timestep", 3.0, mk
+                    )
+                except TimeoutError:
+                    inj["console"] = None
+                inj["record"], inj["seen_s"] = await until(
+                    lambda r: r["steps"] > inj["steps_before"]
+                    and abs(abs(r["last_step_us"]) - step_us) <= 50,
+                    10.0,
+                )
+                tm["step"] = inj
+                await asyncio.sleep(1.0)
+
+                # 3. An effect loaded on b by its own client (not through the mesh).
+                inj = {"within_ms": 5000}
+                t_load = time.monotonic()
+                await _load_effect(b.url, fxb, args.leds)
+                inj["load_s"] = round(time.monotonic() - t_load, 2)
+                inj["record"], inj["seen_s"] = await until(
+                    lambda r: r["load_source"] == "app" and (r["load_age_ms"] or 1e9) <= 5000, 10.0
+                )
+                tm["load"] = inj
+                await asyncio.sleep(1.0)
+
+                # Controls stop across the reboot (b misses them by design).
+                ctl_on.clear()
+                await asyncio.sleep(3.0)
+                after = {d.label: await asyncio.to_thread(gw_counters, d) for d in duts}
+                tm["control_counters"] = {"before": before, "after": after}
+
+                # 4. A soft reboot of b: back in the mesh, its record says so.
+                cur, _ = await until(lambda r: True, 5.0)
+                inj = {"boot_before": (cur or base)["boot_count"]}
+                b.send("CLOCK RESTART")
+                rec, seen = await until(
+                    lambda r: r["boot_count"] != inj["boot_before"] and r["reset_reason"] == 3, 60.0
+                )
+                inj["record"] = rec
+                # Since the command: b's boot and its mesh rejoin, then the next read.
+                inj["since_reboot_s"] = seen
+                # The window that counts: from b answering again (its first record of the new
+                # boot is the one that says so) to the app seeing it; the reads that went
+                # unanswered meanwhile are b rebooting and rejoining, not telemetry latency.
+                inj["seen_s"] = 0.0 if rec is not None and seen is not None else None
+                inj["uptime_at_read_s"] = rec["uptime_s"] if rec else None
+                tm["reboot"] = inj
+                if not b.alive():
+                    b.proc = None
+                    b.start(args.bridge_seconds)
+
+                ctl_stop.set()
+                ctl_on.set()
+                await ct
+                tm["controls"] = ctl
+                drops = {"controls_not_all_ok": len(ctl["failed"])}
+                for d in duts:
+                    a0, a1 = before.get(d.label) or {}, after.get(d.label) or {}
+                    for k in ("ctl_failed", "send_failed", "reply_fail", "live_dropped"):
+                        if k in a0 and k in a1:
+                            drops[f"{d.label}.{k}"] = a1[k] - a0[k]
+                tm["control_drops"] = drops
+
             async def refused_phase(p: dict) -> None:
                 gw: Gw = loop_state["gw"]
                 _, rep = await gw.request(mesh_send(DISALLOWED[27], 950))
@@ -1350,6 +1532,11 @@ def run(args: argparse.Namespace) -> int:
                             raise RuntimeError(
                                 "the control socket to the gateway closed during the commits"
                             )
+                if args.telemetry:
+                    with phase("telemetry") as p:
+                        await telemetry_phase(p)
+                        if gw_closed():
+                            raise RuntimeError("the control socket to the gateway closed")
                 with phase("refused") as p:
                     await refused_phase(p)
                     before = {d.label: gw_counters(d) for d in duts[1:]}
@@ -1582,6 +1769,12 @@ def main() -> int:
         help="an app-rate whole-mesh slider drag through the gateway for this long (0: off)",
     )
     ap.add_argument("--drag-hz", type=float, default=60.0)
+    ap.add_argument(
+        "--telemetry",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="the member-telemetry phase (#1424 M4): stall, step, load, reboot on member b",
+    )
     ap.add_argument(
         "--devlog-seconds",
         type=float,

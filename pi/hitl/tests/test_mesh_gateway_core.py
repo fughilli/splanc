@@ -12,8 +12,10 @@ from mesh_gateway_core import (
     gw_results,
     member_results,
     parse_device_log,
+    parse_telemetry,
     refusals,
     skew_stats,
+    telemetry_verdict,
     verdict,
 )
 
@@ -257,3 +259,71 @@ def test_absent_member_gate():
     gone = absent_reasons("absent", {**ab, "windows_judged": absent_windows(never_back, windows)})
     assert gone == ["absent: cut of 000c: never waited for again after it came back"]
     assert absent_reasons("absent", {**ab, "windows_judged": []}) == ["absent: no member was away"]
+# firmware/player_app/telemetry_record_test.cc kGolden (layout 1, every field set).
+TELEMETRY_GOLDEN = bytes.fromhex(
+    "87030700bd51010042001301c8feffff640100005800000004033d000200d204e0b1ffff04100000"
+    "589effff0100000000000000d4c3b2a10500000004010900dc05000015cd5b07a0d95b07cd810100"
+    "b004e204a00f4f0001001100504eda020c0003000600a4010302010734120042da020000"
+)
+
+
+def test_telemetry_record_parses_as_the_firmware_packs_it():
+    r = parse_telemetry(TELEMETRY_GOLDEN)
+    assert r["sync"] == 3 and r["boot_count"] == 7 and r["q_offset_us"] == -312
+    assert r["steps"] == 2 and r["last_step_us"] == -20000 and r["last_step_age_ms"] == 4100
+    assert r["load_source"] == "catch_up" and r["local_look"] and r["load_age_ms"] == 1500
+    assert (
+        r["iv_us"] == [12000, 12500, 40000] and r["stalls_long"] == 3 and r["stall_max_ms"] == 730
+    )
+    assert r["reset_reason"] == 3 and r["incident_kind"] == 2
+    assert parse_telemetry(TELEMETRY_GOLDEN[:100]) is None
+
+
+def _tm(**over):
+    base = parse_telemetry(TELEMETRY_GOLDEN)
+    rec = lambda **k: dict(base, **k)  # noqa: E731
+    tm = {
+        "node": 0x1002,
+        "baseline": base,
+        "stall": {
+            "ms": 800,
+            "stalls_long_before": 3,
+            "record": rec(stall_max_ms=812, stalls_long=4),
+            "seen_s": 1.2,
+        },
+        "step": {
+            "us": 3000,
+            "steps_before": 2,
+            "record": rec(steps=3, last_step_us=3000),
+            "seen_s": 0.9,
+        },
+        "load": {
+            "within_ms": 5000,
+            "record": rec(load_source="app", load_age_ms=700),
+            "seen_s": 1.0,
+        },
+        "reboot": {"boot_before": 7, "record": rec(boot_count=8, reset_reason=3), "seen_s": 0.0},
+        "control_drops": {"controls_not_all_ok": 0, "a.ctl_failed": 0},
+    }
+    tm.update(over)
+    return tm
+
+
+def test_telemetry_verdict_passes_each_fault_seen_right_and_in_time():
+    assert telemetry_verdict("telemetry", _tm()) == []
+
+
+def test_telemetry_verdict_names_what_went_wrong():
+    t = _tm()
+    t["step"]["record"]["last_step_us"] = 2900  # 100 µs off
+    t["stall"]["seen_s"] = 6.0
+    t["reboot"]["record"]["reset_reason"] = 4
+    t["control_drops"]["b.ctl_failed"] = 1
+    why = " | ".join(telemetry_verdict("telemetry", t))
+    assert "step never showed right" in why
+    assert "stall showed after 6.0 s" in why
+    assert "reboot never showed right" in why
+    assert "b.ctl_failed = 1" in why
+    assert telemetry_verdict("telemetry", {"node": 1, "baseline": None})[0].startswith(
+        "telemetry: no telemetry"
+    )
