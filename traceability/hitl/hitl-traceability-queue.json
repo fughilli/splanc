@@ -45,7 +45,7 @@
     {
       "kind": "unverified",
       "entity": "PR-7",
-      "message": "no test evidence",
+      "message": "not run: //web:midiStore_test, //web:midi_test",
       "route": "autonomous",
       "demanded_level": "simulation"
     },
@@ -66,14 +66,14 @@
     {
       "kind": "unverified",
       "entity": "PR-10",
-      "message": "no test evidence",
+      "message": "not run: //tools/touchdesigner/stream_bench:stream_bench_test",
       "route": "autonomous",
       "demanded_level": "simulation"
     },
     {
       "kind": "unverified",
       "entity": "PR-11",
-      "message": "no test evidence",
+      "message": "not run: //solver:solver_test, //web:exposure_test, //web:intrinsics_test, //web:mapBundle_test, //web:mapTransform_test, //web:pinhole_test, //web:placement_test",
       "route": "autonomous",
       "demanded_level": "simulation"
     },
@@ -83,6 +83,14 @@
       "message": "no test evidence",
       "route": "human-gate",
       "demanded_level": "hitl"
+    },
+    {
+      "kind": "incomplete",
+      "entity": "PR-13",
+      "message": "7/13 passed; 6 not run (//firmware/player_app:improv_codec_test, //firmware/player_app:ws_codec_test, //web:clocksync_test, //web:improv_provision_test, //web:improv_test)",
+      "route": "autonomous",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
     },
     {
       "kind": "pyramid",
@@ -102,29 +110,29 @@
     {
       "kind": "unverified",
       "entity": "PR-15",
-      "message": "no test evidence",
+      "message": "not run: //web:flashManifest_test, //web:flashUsb_test",
       "route": "autonomous",
       "demanded_level": "simulation"
     },
     {
       "kind": "unverified",
       "entity": "PR-16",
-      "message": "no test evidence",
+      "message": "not run: //web:flashEnv_test",
       "route": "autonomous",
       "demanded_level": "simulation"
     },
     {
       "kind": "unverified",
       "entity": "PR-17",
-      "message": "no test evidence",
-      "route": "human-gate",
+      "message": "not run: //firmware/player_app:ffi_test, //web:fxTopology_test, //web:fxbTextures_test",
+      "route": "autonomous",
       "demanded_level": "hil"
     },
     {
       "kind": "unverified",
       "entity": "PR-18",
-      "message": "no test evidence",
-      "route": "human-gate",
+      "message": "not run: //web:budget_test, //web:costModel_test, //web:executionProfile_test, //web:profileValidation_test",
+      "route": "autonomous",
       "demanded_level": "hil"
     },
     {
@@ -137,8 +145,8 @@
     {
       "kind": "unverified",
       "entity": "PR-20",
-      "message": "no test evidence",
-      "route": "human-gate",
+      "message": "not run: //firmware/player_app:color_correction_test, //web:colorCorrection_test",
+      "route": "autonomous",
       "demanded_level": "hil"
     },
     {
@@ -173,7 +181,7 @@
     {
       "kind": "unverified",
       "entity": "PR-25",
-      "message": "no test evidence",
+      "message": "not run: //requirements:model_test",
       "route": "autonomous",
       "demanded_level": "simulation"
     },
@@ -187,8 +195,8 @@
     {
       "kind": "unverified",
       "entity": "PR-27",
-      "message": "no test evidence",
-      "route": "human-gate",
+      "message": "not run: //web:costModel_test",
+      "route": "autonomous",
       "demanded_level": "hil"
     },
     {
@@ -201,8 +209,8 @@
     {
       "kind": "unverified",
       "entity": "PR-29",
-      "message": "no test evidence",
-      "route": "human-gate",
+      "message": "not run: //web:improv_provision_test",
+      "route": "autonomous",
       "demanded_level": "hitl"
     },
     {
@@ -222,7 +230,7 @@
     {
       "kind": "unverified",
       "entity": "PR-32",
-      "message": "no test evidence",
+      "message": "not run: //web:flashEnv_test",
       "route": "autonomous",
       "demanded_level": "simulation"
     },
@@ -236,7 +244,7 @@
     {
       "kind": "unverified",
       "entity": "PR-34",
-      "message": "no test evidence",
+      "message": "not run: //web:fec_test, //web:gray_test, //web:pinhole_test, //web:proto_test",
       "route": "autonomous",
       "demanded_level": "simulation"
     },
@@ -258,7 +266,7 @@
     {
       "kind": "unverified",
       "entity": "PR-37",
-      "message": "no test evidence",
+      "message": "not run: //web:appearance_test",
       "route": "autonomous",
       "demanded_level": "simulation"
     },
@@ -272,8 +280,8 @@
     {
       "kind": "unverified",
       "entity": "PR-39",
-      "message": "no test evidence",
-      "route": "human-gate",
+      "message": "not run: //agent:firmware_test, //firmware/loader:layout_test, //firmware/ota:ota_test, //firmware/ota:sign_test, //firmware/ota:wire_test, //web:otaUpdate_test, //web:partitionTable_test",
+      "route": "autonomous",
       "demanded_level": "hitl"
     },
     {
@@ -293,10 +301,10 @@
       "provided_level": "simulation"
     },
     {
-      "kind": "under-verified",
+      "kind": "incomplete",
       "entity": "PR-42",
-      "message": "demands hitl, best passing evidence is simulation",
-      "route": "human-gate",
+      "message": "1/2 passed; 1 not run (//firmware/fps:fps_test)",
+      "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "simulation"
     },
@@ -341,6 +349,12 @@
       "message": "no test evidence",
       "route": "autonomous",
       "demanded_level": "analysis"
+    },
+    {
+      "kind": "unpinned-sets",
+      "entity": "",
+      "message": "membership not pinned (no config.sets_lock): a deleted test would go unnoticed in the sets of PR-7, PR-10, PR-11, PR-13, PR-15, PR-17, PR-18, PR-20, PR-23, PR-25, PR-34, PR-35, PR-37, PR-39, PR-40, PR-41, PR-42; lock them with `rr sets lock --write`",
+      "route": "autonomous"
     },
     {
       "kind": "high-risk-open",
