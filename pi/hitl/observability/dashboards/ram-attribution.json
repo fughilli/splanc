@@ -2391,6 +2391,120 @@
     },
     {
       "type": "timeseries",
+      "title": "Boot heap by setup() step",
+      "description": "From the '[heap] steps' line (free heap as each boot step starts; docs/design/ram-refactor.md section 2.2): the heap each setup() step takes, median over a run's DUT boots. The LED buffers follow each test's configured strip.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "https://github.com/${repo}/releases/download/ram-data/ram-runtime.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "( $r := $[lane='${target}']; $exists($r) ? $r : [] )",
+          "columns": [
+            {
+              "selector": "t",
+              "text": "time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "setup_free",
+              "text": "free when setup() starts",
+              "type": "number"
+            },
+            {
+              "selector": "step_led",
+              "text": "LED buffers",
+              "type": "number"
+            },
+            {
+              "selector": "step_ble",
+              "text": "BLE",
+              "type": "number"
+            },
+            {
+              "selector": "step_wifi",
+              "text": "Wi-Fi (netstack_setup)",
+              "type": "number"
+            },
+            {
+              "selector": "step_tls",
+              "text": "TLS identity",
+              "type": "number"
+            },
+            {
+              "selector": "short",
+              "text": "commit",
+              "type": "string"
+            }
+          ],
+          "filters": []
+        }
+      ],
+      "transformations": [],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "showPoints": "always",
+            "pointSize": 4,
+            "spanNulls": true,
+            "fillOpacity": 0,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "id": 24,
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 78
+      },
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      }
+    },
+    {
+      "type": "timeseries",
       "title": "Task stack headroom (fewest bytes ever free)",
       "description": "uxTaskGetStackHighWaterMark from the '[stack] free' line, lowest over the run. Static bounds: stack_bound_test.",
       "targets": [
@@ -2493,12 +2607,12 @@
         },
         "overrides": []
       },
-      "id": 24,
+      "id": 25,
       "gridPos": {
         "h": 9,
         "w": 12,
-        "x": 12,
-        "y": 78
+        "x": 0,
+        "y": 87
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -2702,12 +2816,12 @@
           }
         ]
       },
-      "id": 25,
+      "id": 26,
       "gridPos": {
         "h": 10,
         "w": 16,
         "x": 0,
-        "y": 87
+        "y": 96
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -2783,12 +2897,12 @@
         },
         "overrides": []
       },
-      "id": 26,
+      "id": 27,
       "gridPos": {
         "h": 5,
         "w": 4,
         "x": 16,
-        "y": 87
+        "y": 96
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -2860,12 +2974,12 @@
         },
         "overrides": []
       },
-      "id": 27,
+      "id": 28,
       "gridPos": {
         "h": 5,
         "w": 4,
         "x": 20,
-        "y": 87
+        "y": 96
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -2937,12 +3051,12 @@
         },
         "overrides": []
       },
-      "id": 28,
+      "id": 29,
       "gridPos": {
         "h": 5,
         "w": 4,
         "x": 0,
-        "y": 92
+        "y": 101
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -3014,12 +3128,12 @@
         },
         "overrides": []
       },
-      "id": 29,
+      "id": 30,
       "gridPos": {
         "h": 5,
         "w": 4,
         "x": 4,
-        "y": 92
+        "y": 101
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
