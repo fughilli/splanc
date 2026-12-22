@@ -9,6 +9,7 @@ the multi-node room simulation (:beat_sim_test) whose numbers are in the design 
 """
 
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+load("//firmware:rust_size.bzl", "COLD_CRATE_RUSTC_FLAGS")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -18,6 +19,10 @@ rust_library(
     crate_name = "splanc_beat",
     crate_root = "src/lib.rs",
     edition = "2021",
+    # Built for size on the ESP images (flash is the C6's scarce resource): it runs per
+    # 10 ms hop and per 250 ms analysis, not per LED; the per-frame part (Renderer::out)
+    # is a few integer ops either way.
+    rustc_flags = COLD_CRATE_RUSTC_FLAGS,
 )
 
 rust_test(

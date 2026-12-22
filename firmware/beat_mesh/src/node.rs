@@ -228,8 +228,15 @@ impl<const S: usize> Node<S> {
     pub fn clock_step(&mut self, delta_us: i64) {
         self.osc.clock_step(delta_us);
         self.render.clock_step(delta_us);
-        self.pool.clock_step();
-        self.batch_n = 0;
+        self.pool.clock_step(delta_us);
+        self.own.clock_step(delta_us);
+        self.last_feed += delta_us;
+        for p in self.peers.iter_mut() {
+            p.last += delta_us;
+        }
+        // The batch in progress was stamped on the old clock: re-expressed like the rest.
+        self.batch_t0 += delta_us;
+        self.batch_last += delta_us;
         self.stats.clock_steps += 1;
     }
 
@@ -749,6 +756,37 @@ mod tests {
             assert!((r - raws[0]).abs() < FRAC / 500, "{raws:?}");
         }
         assert!(v.iter().all(|n| n.pool.n_active() == 3 && n.peers(t) == 2));
+    }
+
+    #[test]
+    fn rides_through_a_clock_step_without_relearning() {
+        let mut n = Box::new(Node::<4>::new(1));
+        let mut buf = [0u8; MAX_BODY];
+        n.set_mesh(true);
+        let mut off = 0i64;
+        let mut conf_min = 1.0f32;
+        for h in 0..3000i64 {
+            if h == 1500 {
+                // Mesh time steps 7.3 s forward (a join).
+                off = 7_300_000;
+                let before = n.out(h * HOP_US).unwrap().raw;
+                n.clock_step(off);
+                let after = n.out(h * HOP_US + off).unwrap().raw;
+                assert!((after - before).abs() < FRAC / 1000, "no jump: {before} -> {after}");
+            }
+            let t = h * HOP_US + off;
+            n.feed(t, kick(h, 0), 0.0, 0.5);
+            n.tick(t);
+            while n.pop_tx(&mut buf).is_some() {}
+            if h > 1000 {
+                conf_min = conf_min.min(n.out(t).unwrap().conf);
+            }
+        }
+        let o = n.out(3000 * HOP_US + off).unwrap();
+        assert!((o.bpm - 120.0).abs() < 1.0 && o.conf > 0.8, "{o:?}");
+        assert!(conf_min > 0.6, "kept its lock through the step: {conf_min}");
+        let ph = o.phase;
+        assert!(ph < 0.03 || ph > 0.97, "on the kicks (in local time) {ph}");
     }
 
     #[test]

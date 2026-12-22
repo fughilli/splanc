@@ -134,6 +134,13 @@ impl Tracker {
         *self = Tracker::new();
     }
 
+    /// This node's mesh clock stepped by `delta_us`: the samples held are re-expressed in
+    /// the new mesh time (the ring is hop-relative; only its anchors move).
+    pub fn clock_step(&mut self, delta_us: i64) {
+        self.t_last += delta_us;
+        self.beat_us += delta_us;
+    }
+
     /// The time of the newest sample.
     pub fn t_last(&self) -> Option<i64> {
         self.have.then_some(self.t_last)
