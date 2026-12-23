@@ -20,8 +20,8 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5221,
-    "test_cases_owned": 1030,
+    "test_cases": 5222,
+    "test_cases_owned": 1031,
     "test_cases_unowned": 4191,
     "test_cases_quarantined": 0,
     "gaps": 84
@@ -4734,11 +4734,12 @@
         "ran": true
       },
       "//web:largeInstallation_test": {
-        "cases": 10,
-        "owned": 10,
+        "cases": 11,
+        "owned": 11,
         "quarantined": 0,
         "owners": [
           "PR-2",
+          "PR-11",
           "PR-12"
         ],
         "synthetic": false,
@@ -6158,7 +6159,7 @@
       "owned_by_literal": 31,
       "owned_by_pattern": 0,
       "owned_by_whole": 360,
-      "owned_by_tag": 639,
+      "owned_by_tag": 640,
       "coarse_claims": 33
     }
   },
@@ -50328,6 +50329,19 @@
       "file": "web/dist-test/tests/largeInstallation.test.js"
     },
     {
+      "case": "//web:largeInstallation_test#largeInstallation::a pulled stored bundle (with the device's groupsHash) edits and re-encodes without hand-stripping",
+      "target": "//web:largeInstallation_test",
+      "path": "largeInstallation::a pulled stored bundle (with the device's groupsHash) edits and re-encodes without hand-stripping",
+      "owner": "PR-11",
+      "via": "tag",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-11"
+      ],
+      "file": "web/dist-test/tests/largeInstallation.test.js"
+    },
+    {
       "case": "//web:largeInstallation_test#largeInstallation::back-to-back large uploads (map, then topology) each use their own upload id",
       "target": "//web:largeInstallation_test",
       "path": "largeInstallation::back-to-back large uploads (map, then topology) each use their own upload id",
@@ -63280,8 +63294,8 @@
       "basis": "own",
       "set": {
         "complete": true,
-        "members": 219,
-        "passed": 219,
+        "members": 220,
+        "passed": 220,
         "failed": 0,
         "error": 0,
         "skipped": 0,
@@ -65092,6 +65106,15 @@
           "level": "simulation"
         },
         {
+          "case": "//web:largeInstallation_test#largeInstallation::a pulled stored bundle (with the device's groupsHash) edits and re-encodes without hand-stripping",
+          "target": "//web:largeInstallation_test",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
           "case": "//web:mapBundle_test#mapBundle::decodeLibraryBundle drops empty folder/deviceMapId and coerces missing fields",
           "target": "//web:mapBundle_test",
           "selector": "*whole*",
@@ -66463,6 +66486,12 @@
           "status": "passed",
           "level": "simulation",
           "target": "//web:intrinsics_test"
+        },
+        {
+          "name": "largeInstallation::a pulled stored bundle (with the device's groupsHash) edits and re-encodes without hand-stripping",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//web:largeInstallation_test"
         },
         {
           "name": "mapBundle::decodeLibraryBundle drops empty folder/deviceMapId and coerces missing fields",
