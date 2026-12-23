@@ -448,5 +448,20 @@ class InterruptTest(unittest.TestCase):
         self.assertEqual(released, [1])
 
 
+class BootCleanTest(unittest.TestCase):
+    """The setup's Ethernet-off boot check: the first boots after an fs erase must not crash."""
+
+    def test_assert_crash_loop_is_caught(self):
+        flog = (
+            "[boot] reset_reason=POWERON\n"
+            "assert failed: tcpip_send_msg_wait_sem /IDF/components/lwip/lwip/src/api/tcpip.c:454 (Invalid mbox)\n"
+            "Guru Meditation Error: Core  1 panic'ed (Breakpoint). Exception was unhandled.\n"
+        ) * 3
+        self.assertEqual(g.crashes(flog), {"assert": 3, "panic": 3})
+
+    def test_clean_boot_and_link_reopens_are_not_crashes(self):
+        self.assertEqual(g.crashes("[eth] disabled\n[net] output ready\nreopening the link\n"), {})
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

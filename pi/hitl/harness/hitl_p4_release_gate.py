@@ -70,6 +70,16 @@ BAD_CONSOLE = [
 ]
 
 
+def crashes(text: str) -> dict[str, int]:
+    """Crash signatures (BAD_CONSOLE minus link reopens) in a console capture."""
+    hits = {}
+    for rx, what in BAD_CONSOLE:
+        n = len(rx.findall(text)) if what != "link_reopen" else 0
+        if n:
+            hits[what] = n
+    return hits
+
+
 def log(msg: str) -> None:
     print(msg, flush=True)
 
@@ -611,6 +621,18 @@ class Gate:
         flog = (p.stdout or "") + (p.stderr or "")
         self.save("console-setup-flash.log", flog)
         ph.check("usb_flash_old", p.returncode == 0, f"hitl-flash rc={p.returncode}")
+        # The first boots after --erase-fs run with Ethernet off (no saved config): they must
+        # not crash (a boot test for every image the gate flashes; #1481 crash-looped here).
+        bad = crashes(flog)
+        ph.check(
+            "boot_clean_eth_off",
+            not bad,
+            (
+                f"{bad} in the 60 s after the flash (Ethernet off)"
+                if bad
+                else "no crash, Ethernet off"
+            ),
+        )
         flog = ensure_booted(self.res, flog, 60)
         addr = ble_address(flog)
         if not addr:
