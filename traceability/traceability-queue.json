@@ -17,6 +17,14 @@
       "provided_level": "simulation"
     },
     {
+      "kind": "stale",
+      "entity": "PR-13",
+      "message": "passing evidence recorded against another build than the current one: hitl_e2e.flash_boot::ble_advertising, hitl_e2e.improv_provision::provisioned, hitl_e2e.websocket_checks::agent_manifest, hitl_e2e.websocket_checks::cert_page, hitl_e2e.websocket_checks::rename, hitl_e2e.websocket_checks::time_sync, hitl_e2e.websocket_checks::ws_connect",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
+    },
+    {
       "kind": "under-verified",
       "entity": "PR-14",
       "message": "demands hil, best passing evidence is simulation",
@@ -71,6 +79,14 @@
       "demanded_level": "simulation"
     },
     {
+      "kind": "stale",
+      "entity": "PR-23",
+      "message": "passing evidence recorded against another build than the current one: hitl_e2e.run::completed",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
+    },
+    {
       "kind": "under-verified",
       "entity": "PR-24",
       "message": "demands hitl, best passing evidence is simulation",
@@ -119,9 +135,17 @@
       "provided_level": "simulation"
     },
     {
+      "kind": "stale",
+      "entity": "PR-35",
+      "message": "passing evidence recorded against another build than the current one: hitl_e2e.websocket_checks::board_caps, hitl_e2e.websocket_checks::build_info",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
+    },
+    {
       "kind": "incomplete",
       "entity": "PR-36",
-      "message": "117/119 passed; 2 skipped (//pi/hitl/ci:hitl_verdict)",
+      "message": "116/118 passed; 2 skipped (//pi/hitl/ci:hitl_verdict)",
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "hitl"
@@ -287,6 +311,18 @@
     {
       "kind": "unattributed-failure",
       "entity": "//pi/hitl/ci:hitl_verdict",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:improv_e2e_led-mapper-pi failed and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "//pi/hitl/ci:hitl_verdict",
+      "message": "//pi/hitl/ci:hitl_verdict hitl_lane_verdict:://pi/hitl/harness:improv_e2e_led-mapper-pi failed and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/ci:hitl_verdict",
       "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_txpower failed and is owned by no requirement",
       "route": "autonomous"
     },
@@ -306,6 +342,18 @@
       "kind": "untraced-failure",
       "entity": "//pi/hitl/harness:bridge_mesh_join",
       "message": "//pi/hitl/harness:bridge_mesh_join pi/hitl/harness/bridge_mesh_join error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/harness:improv_e2e_led-mapper-pi",
+      "message": "//pi/hitl/harness:improv_e2e_led-mapper-pi#[target] error and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:improv_e2e_led-mapper-pi",
+      "message": "//pi/hitl/harness:improv_e2e_led-mapper-pi pi/hitl/harness/improv_e2e_led-mapper-pi error and traces to no requirement",
       "route": "autonomous"
     },
     {

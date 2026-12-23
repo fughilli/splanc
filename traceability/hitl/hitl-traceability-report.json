@@ -21,10 +21,10 @@
     "mitigations": 16,
     "mitigations_verified": 2,
     "test_cases": 143,
-    "test_cases_owned": 75,
-    "test_cases_unowned": 68,
+    "test_cases_owned": 74,
+    "test_cases_unowned": 69,
     "test_cases_quarantined": 0,
-    "gaps": 134
+    "gaps": 138
   },
   "attribution": {
     "mode": "hybrid",
@@ -407,7 +407,7 @@
       },
       "suite:hitl_lane_verdict": {
         "cases": 64,
-        "owned": 63,
+        "owned": 62,
         "quarantined": 0,
         "owners": [
           "PR-36"
@@ -1375,7 +1375,7 @@
       "owned_by_literal": 0,
       "owned_by_pattern": 0,
       "owned_by_whole": 0,
-      "owned_by_tag": 75,
+      "owned_by_tag": 74,
       "coarse_claims": 0
     }
   },
@@ -1761,13 +1761,11 @@
       "case": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:improv_e2e_led-mapper-pi",
       "target": "suite:hitl_lane_verdict",
       "path": "hitl_lane_verdict:://pi/hitl/harness:improv_e2e_led-mapper-pi",
-      "owner": "PR-36",
-      "via": "tag",
-      "status": "passed",
+      "owner": null,
+      "via": null,
+      "status": "failed",
       "level": "hitl",
-      "declared": [
-        "PR-36"
-      ],
+      "declared": [],
       "file": "pi/hitl/ci/hitl_verdict.py"
     },
     {
@@ -2563,7 +2561,7 @@
       "path": "[target]",
       "owner": null,
       "via": null,
-      "status": "passed",
+      "status": "error",
       "declared": [],
       "synthetic": true
     },
@@ -5381,8 +5379,8 @@
       "basis": "own",
       "set": {
         "complete": false,
-        "members": 63,
-        "passed": 61,
+        "members": 62,
+        "passed": 60,
         "failed": 0,
         "error": 0,
         "skipped": 2,
@@ -5556,15 +5554,6 @@
         },
         {
           "case": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:identify_blink",
-          "target": "suite:hitl_lane_verdict",
-          "selector": "tag",
-          "via": "tag",
-          "state": "passed",
-          "owned": true,
-          "level": "hitl"
-        },
-        {
-          "case": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:improv_e2e_led-mapper-pi",
           "target": "suite:hitl_lane_verdict",
           "selector": "tag",
           "via": "tag",
@@ -6071,12 +6060,6 @@
         },
         {
           "name": "hitl_lane_verdict:://pi/hitl/harness:identify_blink",
-          "status": "passed",
-          "level": "hitl",
-          "target": "suite:hitl_lane_verdict"
-        },
-        {
-          "name": "hitl_lane_verdict:://pi/hitl/harness:improv_e2e_led-mapper-pi",
           "status": "passed",
           "level": "hitl",
           "target": "suite:hitl_lane_verdict"
@@ -8012,7 +7995,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-36",
-      "message": "61/63 passed; 2 skipped (suite:hitl_lane_verdict)",
+      "message": "60/62 passed; 2 skipped (suite:hitl_lane_verdict)",
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "hitl"
@@ -8119,6 +8102,18 @@
     {
       "kind": "unattributed-failure",
       "entity": "suite:hitl_lane_verdict",
+      "message": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:improv_e2e_led-mapper-pi failed and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "suite:hitl_lane_verdict",
+      "message": "hitl_lane_verdict:://pi/hitl/harness:improv_e2e_led-mapper-pi failed and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "suite:hitl_lane_verdict",
       "message": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_txpower failed and is owned by no requirement",
       "route": "autonomous"
     },
@@ -8138,6 +8133,18 @@
       "kind": "untraced-failure",
       "entity": "suite:pi/hitl/harness/bridge_mesh_join",
       "message": "pi/hitl/harness/bridge_mesh_join error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "suite:pi/hitl/harness/improv_e2e_led-mapper-pi",
+      "message": "suite:pi/hitl/harness/improv_e2e_led-mapper-pi#[target] error and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "suite:pi/hitl/harness/improv_e2e_led-mapper-pi",
+      "message": "pi/hitl/harness/improv_e2e_led-mapper-pi error and traces to no requirement",
       "route": "autonomous"
     },
     {

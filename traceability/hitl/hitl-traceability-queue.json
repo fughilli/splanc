@@ -260,7 +260,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-36",
-      "message": "61/63 passed; 2 skipped (suite:hitl_lane_verdict)",
+      "message": "60/62 passed; 2 skipped (suite:hitl_lane_verdict)",
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "hitl"
@@ -367,6 +367,18 @@
     {
       "kind": "unattributed-failure",
       "entity": "suite:hitl_lane_verdict",
+      "message": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:improv_e2e_led-mapper-pi failed and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "suite:hitl_lane_verdict",
+      "message": "hitl_lane_verdict:://pi/hitl/harness:improv_e2e_led-mapper-pi failed and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "suite:hitl_lane_verdict",
       "message": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_txpower failed and is owned by no requirement",
       "route": "autonomous"
     },
@@ -386,6 +398,18 @@
       "kind": "untraced-failure",
       "entity": "suite:pi/hitl/harness/bridge_mesh_join",
       "message": "pi/hitl/harness/bridge_mesh_join error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "suite:pi/hitl/harness/improv_e2e_led-mapper-pi",
+      "message": "suite:pi/hitl/harness/improv_e2e_led-mapper-pi#[target] error and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "suite:pi/hitl/harness/improv_e2e_led-mapper-pi",
+      "message": "pi/hitl/harness/improv_e2e_led-mapper-pi error and traces to no requirement",
       "route": "autonomous"
     },
     {
