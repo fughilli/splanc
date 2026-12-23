@@ -119,6 +119,14 @@
       "provided_level": "simulation"
     },
     {
+      "kind": "incomplete",
+      "entity": "PR-36",
+      "message": "118/120 passed; 2 skipped (//pi/hitl/ci:hitl_verdict)",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
+    },
+    {
       "kind": "under-verified",
       "entity": "PR-38",
       "message": "demands hitl, best passing evidence is simulation",
@@ -274,6 +282,18 @@
       "kind": "no-implementation",
       "entity": "PR-49",
       "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/harness:bridge_mesh_join",
+      "message": "//pi/hitl/harness:bridge_mesh_join#[target] error and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:bridge_mesh_join",
+      "message": "//pi/hitl/harness:bridge_mesh_join pi/hitl/harness/bridge_mesh_join error and traces to no requirement",
       "route": "autonomous"
     },
     {

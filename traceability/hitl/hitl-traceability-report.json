@@ -9,22 +9,22 @@
     "user_needs": 10,
     "user_needs_validated": 0,
     "requirements": 49,
-    "requirements_verified": 4,
+    "requirements_verified": 3,
     "requirements_under_verified": 0,
     "requirements_partial": 0,
     "requirements_failed": 0,
     "requirements_unverified": 44,
-    "requirements_incomplete": 1,
+    "requirements_incomplete": 2,
     "requirements_invalid": 0,
     "risks": 16,
-    "risks_mitigated": 3,
+    "risks_mitigated": 2,
     "mitigations": 16,
-    "mitigations_verified": 3,
-    "test_cases": 135,
-    "test_cases_owned": 74,
-    "test_cases_unowned": 61,
+    "mitigations_verified": 2,
+    "test_cases": 143,
+    "test_cases_owned": 76,
+    "test_cases_unowned": 67,
     "test_cases_quarantined": 0,
-    "gaps": 121
+    "gaps": 130
   },
   "attribution": {
     "mode": "hybrid",
@@ -398,8 +398,8 @@
         "ran": true
       },
       "suite:hitl_lane_verdict": {
-        "cases": 62,
-        "owned": 62,
+        "cases": 64,
+        "owned": 64,
         "quarantined": 0,
         "owners": [
           "PR-36"
@@ -434,6 +434,14 @@
         "ran": true
       },
       "suite:pi/hitl/harness/ble_rename": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "suite:pi/hitl/harness/bridge_mesh_join": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -689,6 +697,14 @@
         "synthetic": true,
         "ran": true
       },
+      "suite:pi/hitl/harness/mesh_effect": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
       "suite:pi/hitl/harness/mesh_gateway": {
         "cases": 1,
         "owned": 0,
@@ -896,6 +912,38 @@
         "owners": [],
         "synthetic": true,
         "ran": true
+      },
+      "suite:pi/hitl/phone/android_ble_perf": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "suite:pi/hitl/phone/android_journeys": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "suite:pi/hitl/phone/android_kiosk_journey": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "suite:pi/hitl/phone/ios_journeys": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
       }
     },
     "quarantined": [],
@@ -935,6 +983,12 @@
         "severity": "warning",
         "message": "suite:pi/hitl/harness/ble_rename: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/ble_rename or pass the report under its target's bazel-testlogs path",
         "target": "suite:pi/hitl/harness/ble_rename"
+      },
+      {
+        "code": "unscoped-evidence",
+        "severity": "warning",
+        "message": "suite:pi/hitl/harness/bridge_mesh_join: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/bridge_mesh_join or pass the report under its target's bazel-testlogs path",
+        "target": "suite:pi/hitl/harness/bridge_mesh_join"
       },
       {
         "code": "unscoped-evidence",
@@ -1125,6 +1179,12 @@
       {
         "code": "unscoped-evidence",
         "severity": "warning",
+        "message": "suite:pi/hitl/harness/mesh_effect: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/mesh_effect or pass the report under its target's bazel-testlogs path",
+        "target": "suite:pi/hitl/harness/mesh_effect"
+      },
+      {
+        "code": "unscoped-evidence",
+        "severity": "warning",
         "message": "suite:pi/hitl/harness/mesh_gateway: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/mesh_gateway or pass the report under its target's bazel-testlogs path",
         "target": "suite:pi/hitl/harness/mesh_gateway"
       },
@@ -1277,13 +1337,37 @@
         "severity": "warning",
         "message": "suite:pi/hitl/harness/wifi_cadence: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/wifi_cadence or pass the report under its target's bazel-testlogs path",
         "target": "suite:pi/hitl/harness/wifi_cadence"
+      },
+      {
+        "code": "unscoped-evidence",
+        "severity": "warning",
+        "message": "suite:pi/hitl/phone/android_ble_perf: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/phone/android_ble_perf or pass the report under its target's bazel-testlogs path",
+        "target": "suite:pi/hitl/phone/android_ble_perf"
+      },
+      {
+        "code": "unscoped-evidence",
+        "severity": "warning",
+        "message": "suite:pi/hitl/phone/android_journeys: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/phone/android_journeys or pass the report under its target's bazel-testlogs path",
+        "target": "suite:pi/hitl/phone/android_journeys"
+      },
+      {
+        "code": "unscoped-evidence",
+        "severity": "warning",
+        "message": "suite:pi/hitl/phone/android_kiosk_journey: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/phone/android_kiosk_journey or pass the report under its target's bazel-testlogs path",
+        "target": "suite:pi/hitl/phone/android_kiosk_journey"
+      },
+      {
+        "code": "unscoped-evidence",
+        "severity": "warning",
+        "message": "suite:pi/hitl/phone/ios_journeys: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/phone/ios_journeys or pass the report under its target's bazel-testlogs path",
+        "target": "suite:pi/hitl/phone/ios_journeys"
       }
     ],
     "granularity": {
       "owned_by_literal": 0,
       "owned_by_pattern": 0,
       "owned_by_whole": 0,
-      "owned_by_tag": 74,
+      "owned_by_tag": 76,
       "coarse_claims": 0
     }
   },
@@ -1451,6 +1535,19 @@
       "owner": "PR-36",
       "via": "tag",
       "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:bridge_mesh_join",
+      "target": "suite:hitl_lane_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:bridge_mesh_join",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "skipped",
       "level": "hitl",
       "declared": [
         "PR-36"
@@ -1867,6 +1964,19 @@
       "owner": "PR-36",
       "via": "tag",
       "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_effect",
+      "target": "suite:hitl_lane_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_effect",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "skipped",
       "level": "hitl",
       "declared": [
         "PR-36"
@@ -2292,6 +2402,16 @@
       "synthetic": true
     },
     {
+      "case": "suite:pi/hitl/harness/bridge_mesh_join#[target]",
+      "target": "suite:pi/hitl/harness/bridge_mesh_join",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "error",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "suite:pi/hitl/harness/clock_app_netstack#[target]",
       "target": "suite:pi/hitl/harness/clock_app_netstack",
       "path": "[target]",
@@ -2602,6 +2722,16 @@
       "synthetic": true
     },
     {
+      "case": "suite:pi/hitl/harness/mesh_effect#[target]",
+      "target": "suite:pi/hitl/harness/mesh_effect",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "suite:pi/hitl/harness/mesh_gateway#[target]",
       "target": "suite:pi/hitl/harness/mesh_gateway",
       "path": "[target]",
@@ -2854,6 +2984,46 @@
     {
       "case": "suite:pi/hitl/harness/wifi_cadence#[target]",
       "target": "suite:pi/hitl/harness/wifi_cadence",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "suite:pi/hitl/phone/android_ble_perf#[target]",
+      "target": "suite:pi/hitl/phone/android_ble_perf",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "suite:pi/hitl/phone/android_journeys#[target]",
+      "target": "suite:pi/hitl/phone/android_journeys",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "suite:pi/hitl/phone/android_kiosk_journey#[target]",
+      "target": "suite:pi/hitl/phone/android_kiosk_journey",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "suite:pi/hitl/phone/ios_journeys#[target]",
+      "target": "suite:pi/hitl/phone/ios_journeys",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -5199,17 +5369,17 @@
     {
       "id": "PR-36",
       "title": "Readiness-aware HITL/CI orchestration with contention control",
-      "status": "VERIFIED",
+      "status": "INCOMPLETE",
       "description": "Replace timing assumptions with readiness-aware orchestration, control shared-resource contention, manage runner storage, and enforce cleaner quality gates so HITL/CI flakiness does not erode trust in results.",
       "category": "risk-control",
       "basis": "own",
       "set": {
-        "complete": true,
-        "members": 62,
+        "complete": false,
+        "members": 64,
         "passed": 62,
         "failed": 0,
         "error": 0,
-        "skipped": 0,
+        "skipped": 2,
         "missing": 0,
         "not_run": 0,
         "moved": 0,
@@ -5240,6 +5410,15 @@
           "selector": "tag",
           "via": "tag",
           "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:bridge_mesh_join",
+          "target": "suite:hitl_lane_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "skipped",
           "owned": true,
           "level": "hitl"
         },
@@ -5532,6 +5711,15 @@
           "level": "hitl"
         },
         {
+          "case": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_effect",
+          "target": "suite:hitl_lane_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "skipped",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
           "case": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_gateway",
           "target": "suite:hitl_lane_verdict",
           "selector": "tag",
@@ -5795,6 +5983,12 @@
           "target": "suite:hitl_lane_verdict"
         },
         {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:bridge_mesh_join",
+          "status": "skipped",
+          "level": "hitl",
+          "target": "suite:hitl_lane_verdict"
+        },
+        {
           "name": "hitl_lane_verdict:://pi/hitl/harness:clock_app_netstack",
           "status": "passed",
           "level": "hitl",
@@ -5983,6 +6177,12 @@
         {
           "name": "hitl_lane_verdict:://pi/hitl/harness:mesh_clock_schedule",
           "status": "passed",
+          "level": "hitl",
+          "target": "suite:hitl_lane_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:mesh_effect",
+          "status": "skipped",
           "level": "hitl",
           "target": "suite:hitl_lane_verdict"
         },
@@ -7043,7 +7243,7 @@
     {
       "id": "MIT-11",
       "title": "Readiness-aware HITL/CI orchestration with contention control",
-      "status": "VERIFIED",
+      "status": "PARTIAL",
       "description": "Risk control for RISK-11 (HITL and CI infrastructure flakiness reduces trust in validation); FUG-88 prose mitigation, specified as PR-36.",
       "basis": "derived",
       "derived_from": [
@@ -7406,7 +7606,7 @@
     {
       "id": "RISK-11",
       "title": "HITL and CI infrastructure flakiness reduces trust in validation",
-      "status": "MITIGATED",
+      "status": "PARTIAL",
       "description": "Harms UN-8 through unreliable validation results.",
       "basis": "derived",
       "derived_from": [
@@ -7809,6 +8009,14 @@
       "provided_level": "hitl"
     },
     {
+      "kind": "incomplete",
+      "entity": "PR-36",
+      "message": "62/64 passed; 2 skipped (suite:hitl_lane_verdict)",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
+    },
+    {
       "kind": "pyramid",
       "entity": "PR-36",
       "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
@@ -7908,6 +8116,18 @@
       "demanded_level": "hitl"
     },
     {
+      "kind": "unattributed-failure",
+      "entity": "suite:pi/hitl/harness/bridge_mesh_join",
+      "message": "suite:pi/hitl/harness/bridge_mesh_join#[target] error and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "suite:pi/hitl/harness/bridge_mesh_join",
+      "message": "pi/hitl/harness/bridge_mesh_join error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
       "kind": "unscoped-evidence",
       "entity": "suite:hitl_e2e",
       "message": "suite:hitl_e2e: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:hitl_e2e or pass the report under its target's bazel-testlogs path",
@@ -7941,6 +8161,12 @@
       "kind": "unscoped-evidence",
       "entity": "suite:pi/hitl/harness/ble_rename",
       "message": "suite:pi/hitl/harness/ble_rename: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/ble_rename or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/bridge_mesh_join",
+      "message": "suite:pi/hitl/harness/bridge_mesh_join: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/bridge_mesh_join or pass the report under its target's bazel-testlogs path",
       "route": "autonomous"
     },
     {
@@ -8131,6 +8357,12 @@
     },
     {
       "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/mesh_effect",
+      "message": "suite:pi/hitl/harness/mesh_effect: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/mesh_effect or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
       "entity": "suite:pi/hitl/harness/mesh_gateway",
       "message": "suite:pi/hitl/harness/mesh_gateway: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/mesh_gateway or pass the report under its target's bazel-testlogs path",
       "route": "autonomous"
@@ -8283,6 +8515,30 @@
       "kind": "unscoped-evidence",
       "entity": "suite:pi/hitl/harness/wifi_cadence",
       "message": "suite:pi/hitl/harness/wifi_cadence: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/wifi_cadence or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/phone/android_ble_perf",
+      "message": "suite:pi/hitl/phone/android_ble_perf: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/phone/android_ble_perf or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/phone/android_journeys",
+      "message": "suite:pi/hitl/phone/android_journeys: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/phone/android_journeys or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/phone/android_kiosk_journey",
+      "message": "suite:pi/hitl/phone/android_kiosk_journey: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/phone/android_kiosk_journey or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/phone/ios_journeys",
+      "message": "suite:pi/hitl/phone/ios_journeys: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/phone/ios_journeys or pass the report under its target's bazel-testlogs path",
       "route": "autonomous"
     },
     {
