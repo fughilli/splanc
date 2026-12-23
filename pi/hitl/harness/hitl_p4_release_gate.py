@@ -935,7 +935,9 @@ class Gate:
         a.prep_tar = None
         a.log_dir = os.path.join(self.args.log_dir, "receiver")
         os.makedirs(a.log_dir, exist_ok=True)
-        return Gate(a)
+        rx = Gate(a)
+        rx.fxb = self.fxb  # the effect setup() loads (run() compiles it once)
+        return rx
 
     def ddp_to_board(self, ph: Phase) -> Phase:
         """DDP output checked at another rig P4: it counts what arrives on udp/4048

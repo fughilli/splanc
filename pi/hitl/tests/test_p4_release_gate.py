@@ -404,6 +404,29 @@ class DdpReceiverTest(unittest.TestCase):
         self.assertEqual(ph.verdict, "FAIL")
         self.assertTrue(rx.released)
 
+    def test_the_receiver_gate_gets_the_effect_and_its_own_unit(self):
+        gate = g.Gate(
+            args(
+                ddp_receiver="p4-d",
+                receiver_tar="rx.tar",
+                receiver_commit="rc",
+                old_tar="o",
+                old_commit="oc",
+                device="p4-c",
+                server="s",
+                owner="o",
+            ),
+            res=FakeReservation(FakeBoard(OURS), tempfile.mkdtemp()),
+        )
+        gate.fxb = b"fx"
+        with mock.patch.object(g, "Reservation"):
+            rx = gate.receiver()
+        self.assertEqual(rx.fxb, b"fx")
+        self.assertEqual(
+            (rx.args.device, rx.args.old_tar, rx.args.old_commit), ("p4-d", "rx.tar", "rc")
+        )
+        self.assertEqual(gate.args.device, "p4-c")  # the sender's args are untouched
+
     def test_receiver_without_the_counter_fails(self):
         gate, rx, _ = self.make({}, {"txFrames": 1})
         with mock.patch.object(g.time, "sleep"):
