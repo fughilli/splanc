@@ -37,6 +37,9 @@
  *                this app created, and Stair Rail asking to join (Admit, remove, block).
  *   meshall    — `meshadmin` without the joiner and with "Control the whole mesh" on: an
  *                effect change reports each member's answer (mesh M6 effect sharing).
+ *   meshnearby — `meshadmin` without the joiner: Stair Rail and two unnamed fixtures are in
+ *                no mesh nearby, so the Mesh section lists them with a Join button each
+ *                (docs/design/mesh-discovery-invite.md; one can't join until power-cycled).
  *   meshp4     — (with `meshall`) the connected lamp is an ESP32-P4 on firmware that can't
  *                be the mesh's gateway (no "mesh_gw"): the Mesh section says so instead of
  *                offering "Control the whole mesh".
@@ -145,10 +148,10 @@ export function initDemoMode(scenarios: Set<string>): void {
   }
   // Last: it wraps the (possibly fxstub'd) effect upload for whole-mesh control.
   const joinBridge = [...scenarios].find((s) => s === "meshjoinbridge" || s.startsWith("meshjoinbridge-"));
-  if (scenarios.has("meshsim") || scenarios.has("meshadmin") || scenarios.has("meshall") || joinBridge) {
-    const admin = scenarios.has("meshadmin") || scenarios.has("meshall") || !!joinBridge;
+  if (scenarios.has("meshsim") || scenarios.has("meshadmin") || scenarios.has("meshall") || scenarios.has("meshnearby") || joinBridge) {
+    const admin = scenarios.has("meshadmin") || scenarios.has("meshall") || scenarios.has("meshnearby") || !!joinBridge;
     const bridge = joinBridge ? ((joinBridge.split("-")[1] ?? "ok") as "ok" | "noradio" | "deaf") : null;
-    void import("./meshSim").then((m) => m.setupMeshSim({ admin, all: scenarios.has("meshall"), bridge, p4: scenarios.has("meshp4") }));
+    void import("./meshSim").then((m) => m.setupMeshSim({ admin, all: scenarios.has("meshall"), bridge, p4: scenarios.has("meshp4"), nearby: scenarios.has("meshnearby") }));
   }
 }
 

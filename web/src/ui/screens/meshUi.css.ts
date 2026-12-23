@@ -54,6 +54,16 @@ const CSS = `
 .mesh-pending-title { font-weight: 600; }
 .mesh-pending-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 
+/* Nearby fixtures (docs/design/mesh-discovery-invite.md): one card per fixture, its own Join. */
+.mesh-nearby { display: flex; flex-direction: column; gap: 12px; }
+.mesh-nearby-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-ctrl);
+  padding: 12px;
+}
+.mesh-nearby-row .mesh-row-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.mesh-nearby-row > .k-btn { flex: none; min-width: 88px; min-height: 44px; }
+
 .mesh-actions { display: flex; flex-direction: column; gap: 12px; margin-top: 4px; }
 .mesh-actions > .k-btn { width: 100%; min-height: 44px; }
 
