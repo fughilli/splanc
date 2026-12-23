@@ -85,7 +85,10 @@ fn feed(secs: f64, t0: i64, mesh: bool) -> i64 {
         unsafe { lm_audio_feed(slots.as_ptr(), slots.len(), t + 30) };
         if k % 4 == 3 {
             if mesh {
+                // The mesh tick reports its offset to both (mesh_ffi.rs ns_mesh_tick); the
+                // beat feed is stamped on the beat's view of it.
                 unsafe { lm_mesh_time_offset(5_000_000, 2, t + 100) };
+                unsafe { ledmapper_player_ffi::beat_ffi::lm_beat_poll(t + 100, 5_000_000, true, 0x0101) };
             }
             unsafe { lm_audio_drain(t + 200) };
         }

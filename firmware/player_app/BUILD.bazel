@@ -102,10 +102,13 @@ exports_files([
 # The C ABI over the player stack, as the firmware links it. Bare-metal
 # only (it carries the panic handler); the host test drives the same source
 # via :player_ffi_host.
-rust_static_library(
-    name = "player_ffi",
+# player_ffi_listen: the same library for mesh players with a microphone (splanc.mini):
+# the beat node pools and tracks (beat_ffi.rs `lm_beat_listen`); the others only follow.
+[rust_static_library(
+    name = "player_ffi" + sfx,
     srcs = [
         "audio_ffi.rs",
+        "beat_ffi.rs",
         "board_power_ffi.rs",
         "clock_ffi.rs",
         "driver_ffi.rs",
@@ -124,7 +127,8 @@ rust_static_library(
         "uniform_pool.rs",
         "wifi_ffi.rs",
     ],
-    crate_name = "ledmapper_player_ffi",
+    # Its own output name: two staticlibs of one crate name would write the same .a.
+    crate_name = "ledmapper_player_ffi" + sfx,
     crate_root = "ffi.rs",
     edition = "2021",
     # LED cap SSOT (led_caps.bzl): ffi.rs FX_TOPO_CAP reads env!("LM_MAX_LEDS").
@@ -146,7 +150,7 @@ rust_static_library(
         "@embedded//platforms:is_esp32c6": [
             "--cfg=lm_mesh",
             "-Copt-level=s",
-        ],
+        ] + extra,
         "//conditions:default": [],
     }),
     # esp32c3 is a build-only target (see //MODULE.bazel + firmware/netstack);
@@ -160,6 +164,7 @@ rust_static_library(
     deps = [
         "//firmware/arena",
         "//firmware/audio",
+        "//firmware/beat_mesh",
         "//firmware/bss",
         "//firmware/clock",
         "//firmware/fps",
@@ -183,7 +188,13 @@ rust_static_library(
         "@crates//:micropb",
         "@pbview",
     ],
-)
+) for sfx, extra in [
+    ("", []),
+    (
+        "_listen",
+        ["--cfg=lm_beat_listen"],
+    ),
+]]
 
 # The same ffi.rs against the HOST capacity profile, for the host test (the
 # profiles differ only in repeated-field capacities).
@@ -191,6 +202,7 @@ rust_library(
     name = "player_ffi_host",
     srcs = [
         "audio_ffi.rs",
+        "beat_ffi.rs",
         "board_power_ffi.rs",
         "clock_ffi.rs",
         "driver_ffi.rs",
@@ -220,6 +232,7 @@ rust_library(
     deps = [
         "//firmware/arena",
         "//firmware/audio",
+        "//firmware/beat_mesh",
         "//firmware/bss",
         "//firmware/clock",
         "//firmware/fps",
@@ -254,6 +267,7 @@ rust_library(
     name = "player_ffi_host_player",
     srcs = [
         "audio_ffi.rs",
+        "beat_ffi.rs",
         "board_power_ffi.rs",
         "clock_ffi.rs",
         "driver_ffi.rs",
@@ -281,6 +295,7 @@ rust_library(
     deps = [
         "//firmware/arena",
         "//firmware/audio",
+        "//firmware/beat_mesh",
         "//firmware/bss",
         "//firmware/clock",
         "//firmware/fps",
@@ -807,6 +822,21 @@ rust_test(
         "//fx_compiler",
         "//shared/protocol/rust:ledmapper_pb",
         "@crates//:micropb",
+    ],
+)
+
+# The beat's effect uniforms (uniform_pool.rs BEAT_ENTRIES, beat_ffi.rs,
+# docs/design/beat-mesh.md): feed_onset in, audio_beat* out, the mesh side, a clock step.
+rust_test(
+    name = "beat_pool_test",
+    srcs = ["tests/beat_pool.rs"],
+    crate_root = "tests/beat_pool.rs",
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//firmware/beat_mesh",
+        "//fx_compiler",
     ],
 )
 
@@ -1423,6 +1453,9 @@ NETSTACK_VARIANTS = [
     ),
 ]
 
+# Players with a microphone: they link :player_ffi_listen (the beat's pool and tracker).
+_MIC_VARIANTS = ("_splancmini",)
+
 # Players whose transport is a twin of :netstack_transport (same defines).
 _TRANSPORT_TWINS = ("_ctrltrace", "_meshspike", "_meshdev")
 
@@ -1683,7 +1716,8 @@ cc_library(
         # The LM_CTRL_TRACE / LM_MESH_SPIKE images link their transport twin (see below).
         ":netstack_transport" + (sfx if sfx in _TRANSPORT_TWINS else ""),
         ":ota_app",  # OTA handoff + health (docs/design/ota.md)
-        ":player_ffi",
+        # Mesh players with a microphone pool and track the beat; the rest follow it.
+        ":player_ffi" + ("_listen" if sfx in _MIC_VARIANTS else ""),
         ":ws_codec",
         "//firmware/landing:landing_page",
         "@embedded//libs/board:arduino_core",
@@ -2058,6 +2092,42 @@ esptool_flash(
     name = "flash_esp32c6_netstack_splancmini",
     app = ":esp32c6_netstack_splancmini",
     partitions = "@embedded//libs/vendor:partitions_huge_app",
+    tags = ["manual"],
+)
+
+# splanc.mini in the OTA layout, 8 MiB (firmware/loader/partitions_ota_8mb.csv): the same
+# loader and everything below the app as the 4 MiB layout, with a 6400K app slot (the
+# mini's image has outgrown 2304K). From the legacy huge_app layout this is the same
+# one-time two-phase USB migration.
+OTA_8MB_BUNDLE_JSON = json.encode({
+    "ota": {
+        "layout": "loader-app-v1",
+        "app_offset": "0x1c0000",
+        "app_slot_size": "0x640000",
+        "legacy_migration": {
+            "detect_table_offset": "0x8000",
+            "phase1_below": "0x1c0000",
+            "wait_serial": "[loader] migrate: done",
+            "wait_seconds": 30,
+        },
+    },
+})
+
+ota_flash(
+    name = "flash_esp32c6_ota_splancmini",
+    app = ":esp32c6_netstack_splancmini",
+    flash_size = "8MB",
+    loader = "//firmware/loader:esp32c6_loader",
+    otadata = "//firmware/loader:otadata_erased",
+    partitions = "//firmware/loader:partitions_ota_8mb_bin",
+    tags = ["manual"],
+    tool_from = ":flash_esp32c6_netstack",
+)
+
+flash_bundle(
+    name = "esp32c6_ota_splancmini_flashbundle",
+    extra_json = OTA_8MB_BUNDLE_JSON,
+    flash = ":flash_esp32c6_ota_splancmini",
     tags = ["manual"],
 )
 

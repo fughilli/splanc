@@ -69,6 +69,16 @@ is unused on the C6.
 | app | app/ota_0 | 0x10000, 3072K | **0x1C0000, 2304K** | 2,120,240 B image: 239,056 B (233 KiB) spare (10.1 %); 173,520 B under the layout_test cap |
 | coredump | data/coredump | 0x3F0000, 64K | — | dropped (unused) |
 
+**splanc.mini (8 MiB, `partitions_ota_8mb.csv`).** The Mini's module is the
+ESP32-C6-WROOM-1-N8, and its image (microphone, beat pooling, compass) no longer fits
+2304K. Its table is the one above with only the app slot grown to the end of the part:
+`app` 0x1C0000, **6400K** (0x640000). Everything below the app is identical, so the
+same loader, the same littlefs migration from huge_app, and the same nvs/otadata
+offsets apply. `flash_esp32c6_ota_splancmini` writes it with `--flash-size 8MB` (the
+bootloader header, so the bootloader and app address all 8 MiB) and
+`esp32c6_ota_splancmini_flashbundle` carries `app_slot_size` 0x640000.
+`//firmware/loader:layout_8mb_test` holds it to the same rules as the 4 MiB table.
+
 The table binary comes from `firmware/loader/gen_partitions.py`, which is
 byte-identical to ESP-IDF's `gen_esp32part.py` for this CSV and for `huge_app.csv`.
 `//firmware/loader:layout_test` holds the line:
