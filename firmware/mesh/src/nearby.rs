@@ -8,7 +8,7 @@
 use crate::backhaul::NodeId;
 use crate::codec::{R, W};
 use crate::crypto::KeyHash;
-use crate::discovery::{mesh_tag, Beacon, Hello, Kind, Role, HELLO_BUSY, HELLO_INVITABLE, HELLO_LINKABLE};
+use crate::discovery::{mesh_tag, Beacon, Hello, Kind, Role, HELLO_BUSY, HELLO_INVITABLE, HELLO_LINKABLE, HELLO_TOUCH};
 use crate::membership::Mode;
 
 /// A member's nearby report to the gateways (`STATUS` port).
@@ -52,6 +52,8 @@ pub struct Device {
     pub invitable: bool,
     pub busy: bool,
     pub linkable: bool,
+    /// A touch confirms a held invite (HELLO_TOUCH).
+    pub touch: bool,
     /// The BLE advertising address (zero until a beacon was heard).
     pub ble_addr: [u8; 6],
     pub firmware: u32,
@@ -137,6 +139,7 @@ impl<const N: usize> NearbyDevices<N> {
         d.invitable = h.flags & HELLO_INVITABLE != 0;
         d.busy = h.flags & HELLO_BUSY != 0;
         d.linkable = h.flags & HELLO_LINKABLE != 0;
+        d.touch = h.flags & HELLO_TOUCH != 0;
         // Wi-Fi is the better path when both are heard (bandwidth): prefer it.
         d.via = via;
         d.rssi = rssi;
@@ -285,6 +288,7 @@ pub struct NearbyEntry {
     pub invitable: bool,
     pub busy: bool,
     pub linkable: bool,
+    pub touch: bool,
     pub role: Role,
     pub mesh_tag: u16,
     /// Seconds since the reporter last heard it.
@@ -292,7 +296,7 @@ pub struct NearbyEntry {
 }
 
 impl NearbyEntry {
-    pub const LEN: usize = 24;
+    pub const LEN: usize = 25;
 
     pub fn of(d: &Device, now_us: i64) -> NearbyEntry {
         NearbyEntry {
@@ -307,6 +311,7 @@ impl NearbyEntry {
             invitable: d.invitable,
             busy: d.busy,
             linkable: d.linkable,
+            touch: d.touch,
             role: d.role,
             mesh_tag: d.mesh_tag,
             age_s: ((now_us - d.last_us).max(0) / 1_000_000).min(255) as u8,
@@ -318,7 +323,7 @@ impl NearbyEntry {
     }
 
     fn write(&self, w: &mut W<'_>) {
-        w.u16(self.node).put(&self.key_hash).u8(self.kind as u8).u32(self.firmware).u32(self.nonce).u8(self.rssi as u8).u8(self.flags()).u16(self.mesh_tag).u8(self.age_s);
+        w.u16(self.node).put(&self.key_hash).u8(self.kind as u8).u32(self.firmware).u32(self.nonce).u8(self.rssi as u8).u8(self.flags()).u16(self.mesh_tag).u8(self.age_s).u8(self.touch as u8);
     }
 
     fn read(r: &mut R<'_>) -> Option<NearbyEntry> {
@@ -331,6 +336,7 @@ impl NearbyEntry {
         let f = r.u8()?;
         let mesh_tag = r.u16()?;
         let age_s = r.u8()?;
+        let f2 = r.u8()?;
         Some(NearbyEntry {
             node,
             key_hash,
@@ -343,13 +349,14 @@ impl NearbyEntry {
             invitable: f & 2 != 0,
             busy: f & 4 != 0,
             linkable: f & 8 != 0,
+            touch: f2 & 1 != 0,
             role: Role::from_u8(f >> 4),
             mesh_tag,
             age_s,
         })
     }
 }
-const _: () = assert!(2 + 8 + 1 + 4 + 4 + 1 + 1 + 2 + 1 == NearbyEntry::LEN);
+const _: () = assert!(2 + 8 + 1 + 4 + 4 + 1 + 1 + 2 + 1 + 1 == NearbyEntry::LEN);
 
 /// Entries per report packet.
 pub const REPORT_MAX: usize = 6;
@@ -655,7 +662,8 @@ mod tests {
     fn reports_round_trip_and_suppress_what_others_hear_better() {
         let mut mine: NearbyDevices<8> = NearbyDevices::new();
         for i in 1..=3u16 {
-            mine.hear_hello(0, -50 - i as i8, Via::Wifi, &Hello { node: i, key_hash: [i as u8; 8], nonce: 9, ..Hello::default() });
+            let flags = if i == 2 { HELLO_TOUCH } else { 0 };
+            mine.hear_hello(0, -50 - i as i8, Via::Wifi, &Hello { node: i, key_hash: [i as u8; 8], nonce: 9, flags, ..Hello::default() });
         }
         // A member of some mesh is heard too: never reported.
         mine.hear_beacon(0, [4; 6], -30, &Beacon { role: Role::Member, mesh_tag: 5, node: 4, ..Beacon::default() });
@@ -668,6 +676,7 @@ mod tests {
         let n = q.encode(&mut b).unwrap();
         assert_eq!(n, 4 + 3 * NearbyEntry::LEN);
         assert_eq!(NearbyReport::decode(&b[..n]), Some(q));
+        assert!(q.entries()[1].touch && !q.entries()[0].touch, "a touch sensor is reported");
         assert!(r.poll(2, &mut mine).is_none());
         // Asked: due after the jitter; device 2 overheard stronger elsewhere is left out.
         r.on_ask(10, &NearbyAsk { gen: 7 }, 500);

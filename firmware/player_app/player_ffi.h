@@ -740,6 +740,9 @@ uint32_t lm_power_frame(uint32_t now_ms, uint16_t *level_q8);
 // The last lm_power_frame's output scale in Q16 (65536 = full, 0 = off).
 uint32_t lm_power_level_q16(void);
 bool lm_power_poll_trigger(uint32_t now_ms);
+void lm_power_claim_tap(bool on);
+bool lm_power_take_claimed_tap();
+bool lm_power_has_trigger();
 uint32_t lm_power_take_load(void);
 void lm_power_set_loading(bool on);
 void lm_power_effect_loaded(uint32_t now_ms);
