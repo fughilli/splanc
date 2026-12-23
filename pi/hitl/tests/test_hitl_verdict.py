@@ -1036,3 +1036,54 @@ def test_the_workflow_feeds_fleet_health_to_the_verdict():
     wf = _repo_file(".github/workflows/hitl.yaml").read_text()
     assert "hitl_client.py health --json" in wf
     assert "--fleet-health" in wf
+
+
+def _workflow_verdict_argv(wf: str, t: Path) -> list[str]:
+    """The verdict command line exactly as hitl.yaml writes it, with the shell's
+    variables bound to files under t: from `python3 pi/hitl/ci/hitl_verdict.py`
+    through `|| rc=1`, "${verdict_args[@]}" expanded from its assignment."""
+    import shlex
+
+    m = re.search(r"verdict_args=\((.*?)\)\n", wf)
+    assert m, "hitl.yaml no longer assigns verdict_args=(...)"
+    start = wf.index('python3 pi/hitl/ci/hitl_verdict.py "${verdict_args[@]}"')
+    cmd = wf[start : wf.index("|| rc=1", start)].replace("\\\n", " ")
+    cmd = cmd.replace('"${verdict_args[@]}"', m.group(1))
+    env = {
+        "t": str(t),
+        "e1": "0",
+        "GITHUB_SHA": "0" * 40,
+        "GITHUB_STEP_SUMMARY": str(t / "summary.md"),
+    }
+    cmd = re.sub(r"\$(\w+)", lambda v: env[v.group(1)], cmd.replace("${", "$").replace("}", ""))
+    argv = shlex.split(cmd)
+    assert argv[:2] == ["python3", "pi/hitl/ci/hitl_verdict.py"], argv[:2]
+    return argv[2:]
+
+
+def test_the_workflow_verdict_command_line_runs_against_the_script(tmp_path, capsys):
+    # Every flag the workflow passes must be one this checkout's hitl_verdict.py takes
+    # (a train once ran main's script against this change's workflow and died on
+    # "unrecognized arguments: --fleet-health"). Run the exact line, fixture inputs.
+    wf = _repo_file(".github/workflows/hitl.yaml").read_text()
+    argv = _workflow_verdict_argv(wf, tmp_path)
+    (tmp_path / "hitl-targets.txt").write_text(E2E + "\n")
+    (tmp_path / "hitl-bep-1.json").write_text(
+        json.dumps(
+            {
+                "id": {"testSummary": {"label": E2E}},
+                "testSummary": {"overallStatus": "PASSED", "attemptCount": 1},
+            }
+        )
+        + "\n"
+    )
+    (tmp_path / "hitl-fleet-health.json").write_text("[]")
+    try:
+        rc = hitl_verdict.main(argv)
+    except SystemExit as e:  # argparse: a flag the script does not know
+        pytest.fail(
+            f"hitl_verdict.py rejects the workflow's command line {argv}: exit {e.code}\n{capsys.readouterr().err}"
+        )
+    assert rc == 0, capsys.readouterr().out
+    for out in ("hitl-verdict.json", "hitl-flakes.json", "hitl-verdict-junit.xml", "summary.md"):
+        assert (tmp_path / out).is_file(), out
