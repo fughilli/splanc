@@ -441,6 +441,10 @@ class QueueWatch:
             and now - self.unreachable_since >= p.unreachable_timeout
         ):
             return f"(rig unhealthy: daemon unreachable for {now - self.unreachable_since:.0f}s)"
+        if self.blocked == "suspended":
+            # The daemon fails such a reservation itself (state released, message
+            # "rig-down: ..."); this covers the poll that sees it still queued.
+            return "(rig unhealthy: every unit that can serve this request is suspended)"
         if (
             self.blocked == "no-unit"
             and self.blocked_since is not None
@@ -469,9 +473,24 @@ def _post(url: str, body: dict | None = None, timeout: float = 15.0) -> dict:
         raise ReserveError(f"{url}: {e.code} {detail}") from e
 
 
+def unit_health(u: dict) -> str:
+    """The rig's own health verdict on a unit (hitl-reserve health checks): "ok",
+    "suspect" (its last probe failed: withheld until one passes) or "suspended"
+    (never granted). "ok" from a daemon that predates health checks."""
+    return (u.get("health") or {}).get("state") or "ok"
+
+
+def suspended_note(base: str, u: dict) -> str:
+    """One suspended unit, for a rig-down message: name, rig, why and since when."""
+    h = u.get("health") or {}
+    comp = f"{h['component']}: " if h.get("component") else ""
+    since = f" (failing since {h['since']})" if h.get("since") else ""
+    return f"{u.get('name', '?')} on {_host_of(base) or base}: {comp}{h.get('reason') or 'suspended'}{since}"
+
+
 def _unit_serves(u: dict, unit_type: str, caps: list[str]) -> bool:
     """Whether a FREE unit can serve the request under the pin rules the pool sees."""
-    if u.get("active") is not None:
+    if u.get("active") is not None or unit_health(u) != "ok":
         return False
     if unit_type and u.get("type") != unit_type:
         return False
@@ -528,7 +547,8 @@ def host_slot(base: str, st: dict, queue: dict | None, matches, priority: str = 
             continue
         t = u.get("type")
         all_by_type[t] = all_by_type.get(t, 0) + 1
-        if u.get("active") is None:
+        # A unit the rig's health checks withhold (suspect) is not free.
+        if u.get("active") is None and unit_health(u) == "ok":
             free_by_type[t] = free_by_type.get(t, 0) + 1
     admit = 0
     for t, n in free_by_type.items():
@@ -756,6 +776,7 @@ class Reservation:
         errors); a host with no unit that could ever serve us is left out."""
         slots: list[HostSlot] = []
         inventories, errs = [], []
+        self._suspended: list[str] = []
         for base in pool:
             try:
                 st = _get(base + "/status")
@@ -782,7 +803,15 @@ class Reservation:
                     for u in units
                 )
             )
-            if not any(self._unit_matches(u) for u in units):
+            # A unit the rig suspended (its own health checks: the phone left adb, the
+            # board left its USB port) is never granted: route around it, and name it
+            # if nothing else can serve us.
+            self._suspended += [
+                suspended_note(base, u)
+                for u in units
+                if self._unit_matches(u) and unit_health(u) == "suspended"
+            ]
+            if not any(self._usable(u) for u in units):
                 continue
             q = None
             if "queue_by_class" in st:  # priority-aware daemon: per-type queue depth
@@ -790,7 +819,7 @@ class Reservation:
                     q = _get(base + "/queue", timeout=5)
                 except Exception:  # noqa: BLE001 (fall back to /status queue_length)
                     q = None
-            slots.append(host_slot(base, st, q, self._unit_matches, self.priority))
+            slots.append(host_slot(base, st, q, self._usable, self.priority))
         return slots, inventories, errs
 
     def _pick_server(
@@ -855,10 +884,22 @@ class Reservation:
         requested = (
             f"device={self.device or 'any'}, sku={self.sku or 'any'}, caps={self.require_caps}"
         )
+        suspended = getattr(self, "_suspended", [])
+        if suspended:
+            # Rig down, not a skip: the only units that could run this are suspended
+            # by their rigs' health checks (hitl-reserve), named here.
+            raise ReserveError(
+                f"no reachable host with a matching unit ({requested}): every matching "
+                "unit is suspended by its rig's health checks: " + "; ".join(suspended)
+            )
         raise ReserveError(
             f"no reachable host with a matching unit ({requested}); "
             + "; ".join(inventories + errs)
         )
+
+    def _usable(self, u: dict) -> bool:
+        """_unit_matches, minus units the rig has suspended."""
+        return self._unit_matches(u) and unit_health(u) != "suspended"
 
     def _unit_matches(self, u: dict) -> bool:
         """Like _unit_serves but ignoring free/busy — for routing to a queueable host."""
@@ -1981,6 +2022,29 @@ def queue_status(pool: list[str] | None = None) -> list[dict]:
     return out
 
 
+def fleet_health(pool: list[str] | None = None) -> list[dict]:
+    """Every pool host's unit health (GET /health): its suspended units with why and
+    since when, and the recent state changes. A host that can't answer, or predates
+    health checks, appears as {"url": ..., "error": ...}."""
+    if pool is None:  # the CI pool plus the phone daemons ($HITL_EXTRA_SERVERS)
+        pool = _pool(_split_hosts(os.environ.get("HITL_EXTRA_SERVERS")))
+    out = []
+    for base in pool:
+        try:
+            h = _get(base + "/health", timeout=5)
+            st = _get(base + "/status", timeout=5)
+            h["url"] = base
+            h["suspended"] = [
+                {"unit": u.get("name"), "type": u.get("type"), **(u.get("health") or {})}
+                for u in st.get("units") or []
+                if unit_health(u) == "suspended"
+            ]
+            out.append(h)
+        except Exception as e:  # noqa: BLE001
+            out.append({"url": base, "error": str(e)})
+    return out
+
+
 def _print_queue(summaries: list[dict]) -> None:
     for q in summaries:
         if "error" in q:
@@ -2015,6 +2079,21 @@ if __name__ == "__main__":
             print(json.dumps(res, indent=2))
         else:
             _print_queue(res)
+    elif len(sys.argv) >= 2 and sys.argv[1] == "health":
+        # `python3 hitl_client.py health [--json]`: every rig's suspended units.
+        res = fleet_health()
+        if "--json" in sys.argv[2:]:
+            print(json.dumps(res, indent=2))
+        else:
+            for h in res:
+                if "error" in h:
+                    print(f"{h['url']}  UNAVAILABLE ({h['error']})")
+                    continue
+                print(f"{h['url']}  suspended={len(h['suspended'])}")
+                for u in h["suspended"]:
+                    print(
+                        f"  {u['unit']} ({u.get('component')}): {u.get('reason')} since {u.get('since')}"
+                    )
     else:
-        print("usage: hitl_client.py queue [--json]", file=sys.stderr)
+        print("usage: hitl_client.py queue|health [--json]", file=sys.stderr)
         sys.exit(2)

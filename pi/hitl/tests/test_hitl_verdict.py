@@ -943,3 +943,147 @@ def test_mesh_gang_restart_give_up_is_a_rig_failure_not_a_test_fail():
     kind, why = vc.classify_attempt(log)
     assert kind == "rig"
     assert why == "no_matching_unit on hitl-rig-2"
+
+
+SUSPENDED_ONLY = """\
+Traceback (most recent call last):
+hitl_client.ReserveError: no reachable host with a matching unit (device=any, \
+sku=android-phone, caps=[]): every matching unit is suspended by its rig's health \
+checks: android-2m on hitl-rig-mac-2: moto-2m: adb -s X get-state: no devices \
+(failing since 2026-12-22T06:44:10Z)
+"""
+RIG_DOWN_RELEASED = """\
+hitl_client.ReserveError: reservation released before activating: rig-down: every unit \
+on hitl-rig-mac-2 that can serve this request is suspended by the host's health checks: \
+android-2m (moto-2m: adb -s X get-state: no devices; failing since 2026-12-22T06:44:10Z, \
+suspended at 2026-12-22T06:44:40Z after 3 failed probes) (rig http://hitl-rig-mac-2:8087)
+"""
+
+
+@pytest.mark.parametrize("log", [SUSPENDED_ONLY, RIG_DOWN_RELEASED])
+def test_a_test_whose_units_are_all_suspended_is_rig_down(log):
+    kind, _ = vc.classify_attempt(log)
+    assert kind == "rig"
+
+
+FLEET_HEALTH = [
+    {
+        "url": "http://hitl-rig-mac-2:8087",
+        "suspended": [
+            {
+                "unit": "android-2m",
+                "component": "moto-2m",
+                "state": "suspended",
+                "reason": "adb -s X get-state: no devices",
+                "since": "2026-12-22T06:44:10Z",
+            }
+        ],
+    },
+    {"url": "http://hitl-rig-1:8087", "suspended": []},
+    {"url": "http://hitl-rig-2:8087", "error": "timed out"},
+]
+
+
+def test_the_verdict_names_every_suspended_unit():
+    rows = vc.suspended_units(FLEET_HEALTH)
+    assert rows == [
+        {
+            "rig": "hitl-rig-mac-2",
+            "unit": "android-2m",
+            "component": "moto-2m",
+            "reason": "adb -s X get-state: no devices",
+            "since": "2026-12-22T06:44:10Z",
+            "suspended_at": "",
+        }
+    ]
+    md = vc.suspended_markdown(rows)
+    assert "Suspended units (1)" in md
+    assert (
+        "| hitl-rig-mac-2 | `android-2m` | moto-2m | adb -s X get-state: no devices | 2026-12-22T06:44:10Z |"
+        in md
+    )
+    assert vc.suspended_markdown([]) == ""
+
+
+def test_cli_lists_suspended_units_in_the_summary(tmp_path, capsys):
+    targets = tmp_path / "t.txt"
+    targets.write_text(E2E + "\n")
+    bep = tmp_path / "bep.json"
+    bep.write_text(
+        json.dumps(
+            {"id": {"testSummary": {"label": E2E}}, "testSummary": {"overallStatus": "PASSED"}}
+        )
+        + "\n"
+    )
+    health = tmp_path / "health.json"
+    health.write_text(json.dumps(FLEET_HEALTH))
+    summary = tmp_path / "summary.md"
+    q = tmp_path / "q.toml"
+    q.write_text("")
+    rc = hitl_verdict.main(
+        [
+            "--targets", str(targets), "--bep", str(bep), "--bazel-exit", "0",
+            "--quarantine", str(q), "--fleet-health", str(health), "--summary", str(summary),
+        ]
+    )  # fmt: skip
+    out = capsys.readouterr().out
+    assert "::warning title=HITL unit suspended android-2m on hitl-rig-mac-2::" in out
+    assert "Suspended units (1)" in summary.read_text()
+    assert rc == 0  # a suspended unit no test needed does not fail the run
+
+
+def test_the_workflow_feeds_fleet_health_to_the_verdict():
+    wf = _repo_file(".github/workflows/hitl.yaml").read_text()
+    assert "hitl_client.py health --json" in wf
+    assert "--fleet-health" in wf
+
+
+def _workflow_verdict_argv(wf: str, t: Path) -> list[str]:
+    """The verdict command line exactly as hitl.yaml writes it, with the shell's
+    variables bound to files under t: from `python3 pi/hitl/ci/hitl_verdict.py`
+    through `|| rc=1`, "${verdict_args[@]}" expanded from its assignment."""
+    import shlex
+
+    m = re.search(r"verdict_args=\((.*?)\)\n", wf)
+    assert m, "hitl.yaml no longer assigns verdict_args=(...)"
+    start = wf.index('python3 pi/hitl/ci/hitl_verdict.py "${verdict_args[@]}"')
+    cmd = wf[start : wf.index("|| rc=1", start)].replace("\\\n", " ")
+    cmd = cmd.replace('"${verdict_args[@]}"', m.group(1))
+    env = {
+        "t": str(t),
+        "e1": "0",
+        "GITHUB_SHA": "0" * 40,
+        "GITHUB_STEP_SUMMARY": str(t / "summary.md"),
+    }
+    cmd = re.sub(r"\$(\w+)", lambda v: env[v.group(1)], cmd.replace("${", "$").replace("}", ""))
+    argv = shlex.split(cmd)
+    assert argv[:2] == ["python3", "pi/hitl/ci/hitl_verdict.py"], argv[:2]
+    return argv[2:]
+
+
+def test_the_workflow_verdict_command_line_runs_against_the_script(tmp_path, capsys):
+    # Every flag the workflow passes must be one this checkout's hitl_verdict.py takes
+    # (a train once ran main's script against this change's workflow and died on
+    # "unrecognized arguments: --fleet-health"). Run the exact line, fixture inputs.
+    wf = _repo_file(".github/workflows/hitl.yaml").read_text()
+    argv = _workflow_verdict_argv(wf, tmp_path)
+    (tmp_path / "hitl-targets.txt").write_text(E2E + "\n")
+    (tmp_path / "hitl-bep-1.json").write_text(
+        json.dumps(
+            {
+                "id": {"testSummary": {"label": E2E}},
+                "testSummary": {"overallStatus": "PASSED", "attemptCount": 1},
+            }
+        )
+        + "\n"
+    )
+    (tmp_path / "hitl-fleet-health.json").write_text("[]")
+    try:
+        rc = hitl_verdict.main(argv)
+    except SystemExit as e:  # argparse: a flag the script does not know
+        pytest.fail(
+            f"hitl_verdict.py rejects the workflow's command line {argv}: exit {e.code}\n{capsys.readouterr().err}"
+        )
+    assert rc == 0, capsys.readouterr().out
+    for out in ("hitl-verdict.json", "hitl-flakes.json", "hitl-verdict-junit.xml", "summary.md"):
+        assert (tmp_path / out).is_file(), out
