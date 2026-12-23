@@ -9,6 +9,14 @@
 #   - dormant until the creds exist (launchd has no ConditionPathExists, so the
 #     wrapper idles and exits; KeepAlive + ThrottleInterval retry every 5 min, and
 #     seed_grafana kickstarts it once the file lands).
+#
+# Needs grafana-alloy >= 1.22 on M4-generation Macs. nixos-25.05's 1.8.3 links
+# go-m1cpu v0.1.6, whose package init segfaults on those CPUs (SIGSEGV in
+# go-m1cpu._Cfunc_initialize, before any config is read). The daemon then
+# crash-loops and the host never shows up in Grafana. hitl-rig-mac-2 overrides
+# pkgs.grafana-alloy with a nixpkgs-unstable overlay (1.22.1, 2026-12-22). On a
+# new Mac, check `launchctl list | grep hitl-alloy` and /var/log/hitl-alloy.err.log
+# after the first switch.
 { config, pkgs, lib, ... }:
 
 let

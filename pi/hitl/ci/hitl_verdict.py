@@ -55,6 +55,10 @@ def main(argv=None) -> int:
         metavar="KEY=VALUE",
         help="build identity stamped on each JUnit case (e.g. dut_git_sha=<sha>)",
     )
+    p.add_argument(
+        "--fleet-health",
+        help="`hitl_client.py health --json` output: list the rigs' suspended units",
+    )
     a = p.parse_args(argv)
     artifact = {}
     for kv in a.artifact:
@@ -79,7 +83,19 @@ def main(argv=None) -> int:
     results = vc.verdict(requested, runs, quarantine, _read)
 
     md = vc.summary_markdown(results, quarantine, dt.date.today())
+    suspended = []
+    if a.fleet_health:
+        try:
+            suspended = vc.suspended_units(json.loads(_read(a.fleet_health)))
+        except (OSError, ValueError) as e:
+            print(f"::warning title=HITL fleet health unreadable::{e}")
+    md += vc.suspended_markdown(suspended)
     print(md)
+    for u in suspended:
+        print(
+            f"::warning title=HITL unit suspended {u['unit']} on {u['rig']}::"
+            f"{u['component']}: {u['reason']} (failing since {u['since']})"
+        )
     for r in results:
         if r.verdict == vc.FAIL:
             print(f"::error title=HITL FAIL {r.label}::{r.why}")
