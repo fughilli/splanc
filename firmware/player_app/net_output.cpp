@@ -61,9 +61,11 @@ volatile uint64_t s_rx_bytes = 0;
 portMUX_TYPE s_rx_mux = portMUX_INITIALIZER_UNLOCKED;  // s_rx_bytes is 64-bit
 
 void ddp_rx_task(void *) {
-  // Not before Ethernet has an address: until then lwIP's tcpip task may not exist, and a
-  // socket call asserts ("Invalid mbox") - a boot crash loop on a P4 with Ethernet off.
-  while (!eth_p4_ready()) vTaskDelay(pdMS_TO_TICKS(500));
+  // Not before Ethernet's bring-up has started lwIP: until then the tcpip task does not
+  // exist and a socket call asserts ("Invalid mbox"), a boot crash loop on a P4 with
+  // Ethernet off. Blocks on an event, never polls: Ethernet enabled at runtime wakes it;
+  // Ethernet that stays off leaves it parked for good (its own task: boot never waits).
+  xEventGroupWaitBits(eth_p4_events(), ETH_P4_LWIP_UP, pdFALSE, pdTRUE, portMAX_DELAY);
   const int sock = lwip_socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
   sockaddr_in addr = {};
   addr.sin_family = AF_INET;

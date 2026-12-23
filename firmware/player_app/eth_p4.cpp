@@ -94,6 +94,7 @@ bool ensure_stack() {
     s_handlers = true;
   }
   s_stack_ready = true;
+  xEventGroupSetBits(eth_p4_events(), ETH_P4_LWIP_UP);  // esp_netif_init ran: lwIP is up
   return true;
 }
 
@@ -312,6 +313,11 @@ void eth_p4_apply(const NetoutEthConfig &cfg) {
 
 int eth_p4_stop_for_restart(void) {
   return s_eth ? (int)esp_eth_stop(s_eth) : -1;
+}
+
+EventGroupHandle_t eth_p4_events(void) {
+  static EventGroupHandle_t eg = xEventGroupCreate();  // thread-safe static init
+  return eg;
 }
 
 void eth_p4_status(NetoutLinkStatus *st) {
