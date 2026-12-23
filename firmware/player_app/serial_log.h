@@ -78,6 +78,9 @@ class RingLog : public Print {
   // The most bytes ever queued in the ring, and the bytes dropped unsent (since boot).
   uint32_t fill_hwm() const { return fill_hwm_; }
   uint32_t dropped() const { return dropped_; }
+  // Everything written so far has left the ring (the drain task may still hold its last
+  // chunk, at most 256 B, on its way to Serial).
+  bool ring_empty() const { return head_ == tail_; }
   static constexpr uint32_t capacity() { return kCap; }
 
   // Run f() with the ring's lock held (a reader of the keep ring: get_device_log).

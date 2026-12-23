@@ -310,6 +310,10 @@ void eth_p4_apply(const NetoutEthConfig &cfg) {
   }
 }
 
+int eth_p4_stop_for_restart(void) {
+  return s_eth ? (int)esp_eth_stop(s_eth) : -1;
+}
+
 void eth_p4_status(NetoutLinkStatus *st) {
   if (!st) return;
   memset(st, 0, sizeof *st);

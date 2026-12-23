@@ -1125,6 +1125,17 @@ cc_test(
 # The render task's flash-cache lock (#920): the C6 EXTMEM lock register sequence (our copy
 # of the ROM's Cache_Lock_Addr) and the per-generation probe policy. Header-only;
 # main.cpp's netstack C6 build includes it.
+# A planned restart with the DMA users stopped first (the P4 OTA hand-off): step order,
+# bounded waits, a stuck step never holds up the rest. Header-only; main.cpp includes it.
+cc_test(
+    name = "restart_quiesce_test",
+    srcs = [
+        "restart_quiesce.h",
+        "restart_quiesce_test.cc",
+    ],
+    copts = ["-UNDEBUG"],
+)
+
 cc_test(
     name = "cache_lock_test",
     srcs = [
@@ -1594,6 +1605,7 @@ cc_library(
         "pdm.h",
         "unmapped_layout.h",
         "fs_write_queue.h",
+        "restart_quiesce.h",
         "player_module.h",
         "player_ffi.h",
         "sensor_bus.cpp",
@@ -2289,6 +2301,7 @@ P4_PLAYER_MODULES = select({
         "pdm.h",
         "player_ffi.h",
         "player_module.h",
+        "restart_quiesce.h",
         "sensor_bus.cpp",
         "sensor_bus.h",
         "serial_log.h",
@@ -2499,6 +2512,7 @@ cc_binary(
         "pdm.h",
         "player_ffi.h",
         "player_module.h",
+        "restart_quiesce.h",
         "serial_log.h",
         "systimer_guard.h",
         "telemetry.h",  # render health (#1424)
@@ -2590,6 +2604,7 @@ cc_binary(
         "pdm.h",
         "player_ffi.h",
         "player_module.h",
+        "restart_quiesce.h",
         "serial_log.h",
         "systimer_guard.h",
         "telemetry.h",  # render health (#1424)
@@ -3230,6 +3245,7 @@ py_test(
         "main.cpp",
         "net_output.cpp",
         "pdm.h",
+        "restart_quiesce.h",
         "serial_log.h",
         "stack_bound.json",
         "stack_bound_p4.json",
@@ -3266,6 +3282,7 @@ py_test(
         "main.cpp",
         "pdm.h",
         "player_module.h",
+        "restart_quiesce.h",
         "sensor_bus.cpp",
         "serial_log.h",
         "stack_bound.json",
