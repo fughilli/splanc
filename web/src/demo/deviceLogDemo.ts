@@ -129,6 +129,11 @@ export function setupDeviceLogDemo(): void {
         layout: 0, recordSize: 0, bootStart: String(bootStart), counters: "",
       };
     }
+    if (part === "DEVICE_LOG_TELEMETRY") {
+      // A mesh member's health (#1424): in sync, a share loaded 3 min ago, 78 of 80 fps.
+      const rec = telemetryRecord(req.node ?? 0);
+      return { ...common, start: "0", end: "1", offset: "0", next: "1", data: b64(rec), layout: 1, recordSize: rec.length, bootStart: "0", counters: "" };
+    }
     const recs = part === "DEVICE_LOG_CLOSES" ? closes : incidents;
     const size = part === "DEVICE_LOG_CLOSES" ? 12 : 80;
     const n = recs.length / size;
@@ -154,4 +159,47 @@ export function setupDeviceLogDemo(): void {
       events: deviceEvents,
     });
   })();
+}
+
+/** A plausible telemetry record (firmware/player_app/telemetry_record.h layout 1). */
+function telemetryRecord(node: number): Uint8Array {
+  const r = new Uint8Array(116);
+  const v = new DataView(r.buffer);
+  const odd = node % 2 === 1;
+  r[0] = 0x01 | 0x02 | 0x04 | (odd ? 0 : 0x80);
+  r[1] = 2;
+  v.setUint16(2, 12, true);
+  v.setUint32(4, 3 * 86400 + 4 * 3600, true);
+  v.setInt32(12, odd ? -38 : 21, true);
+  v.setUint32(16, odd ? 112 : 64, true);
+  v.setUint32(20, 40, true);
+  r[24] = 3;
+  r[25] = 3;
+  v.setUint16(26, 4, true);
+  v.setUint16(28, 2, true);
+  v.setUint16(30, 1840, true);
+  v.setInt32(32, odd ? -1200 : 900, true);
+  v.setUint32(36, 26 * 3600 * 1000, true);
+  v.setUint32(52, odd ? 0x5e1f02c4 : 0x9b03d17a, true);
+  v.setUint32(56, 3, true);
+  r[60] = odd ? 3 : 1;
+  r[61] = 1;
+  v.setUint16(62, 7, true);
+  v.setUint32(64, odd ? 184_000 : 41 * 60_000, true);
+  v.setUint16(80, 1240, true);
+  v.setUint16(82, 1252, true);
+  v.setUint16(84, odd ? 2110 : 1310, true);
+  v.setUint16(86, 79, true);
+  v.setUint16(88, odd ? 1 : 0, true);
+  v.setUint16(90, odd ? 14 : 2, true);
+  r[92] = 80;
+  r[93] = odd ? 78 : 80;
+  v.setUint16(94, odd ? 140 : 12, true);
+  v.setUint16(96, odd ? 3 : 0, true);
+  v.setUint16(98, 0, true);
+  v.setUint16(100, 2, true);
+  v.setUint16(102, 420, true);
+  r[104] = 1;
+  v.setUint32(112, odd ? 140 : 12, true);
+  return r;
 }

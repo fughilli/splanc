@@ -26,6 +26,9 @@ import { toHex } from "../../net/meshKeys";
 import { openShareMeshSheet } from "./shareMeshSheet";
 import { bridgePaired } from "./bridgeMeshFlow";
 import { deviceHasLog, type DeviceLogClient } from "../../net/deviceLog";
+import { subscribeMeshTelemetry } from "../../net/meshTelemetry";
+import { deviceEvents } from "../../store/deviceEvents";
+import { memberRestartEvent } from "../../store/meshTelemetryEvents";
 import { frontEndOf } from "../../net/frontEnd";
 
 export interface MeshSectionClient {
@@ -555,9 +558,23 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
       return r;
     };
     body.append(kv("Mesh", m.meshName), kv("Status", row.detail), kv("Mesh node", nodeLabel(row.node).replace("Fixture ", "")));
-    // Its device log, read through this gateway at the mesh's lowest priority (L3).
+    // Its health and device log, read through this gateway at the mesh's lowest priority (L3).
     if (!row.self && client.getDeviceLog && deviceHasLog(client.welcome as never)) {
       const logRow = h("div", "mesh-actions");
+      logRow.append(Button({
+        label: "Health",
+        icon: "performance",
+        variant: "quiet",
+        onClick: () =>
+          void import("./meshHealthSheet").then((mod) =>
+            mod.openMeshHealthSheet({
+              client: client as unknown as DeviceLogClient,
+              name: row.name,
+              node: row.node,
+              via: opts.deviceName,
+            }),
+          ),
+      }));
       logRow.append(Button({
         label: "Device log",
         icon: "docs",
@@ -696,11 +713,35 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
       if (tok) held = { meshId: s.meshId >>> 0, node: s.node };
       tok?.fill(0);
     }
-    render(meshSectionModel(s, rec, opts.deviceName), rec, s.on ? [] : meshes, last, held);
+    const model = meshSectionModel(s, rec, opts.deviceName);
+    render(model, rec, s.on ? [] : meshes, last, held);
+    watchMembers(model);
+  };
+
+  // Member telemetry (#1424): while the section is open, every member is read in turn through
+  // this gateway (behind controls), and a member's restart goes into this lamp's Events.
+  let members: { node: number; name: string }[] = [];
+  let sub: { stop: () => void } | null = null;
+  const watchMembers = (m: MeshSectionModel): void => {
+    members = m.members.filter((r) => !r.self).map((r) => ({ node: r.node, name: r.name }));
+    if (sub || !client.getDeviceLog || !deviceHasLog(client.welcome as never) || members.length === 0) return;
+    sub = subscribeMeshTelemetry(client as unknown as DeviceLogClient, {
+      nodes: () => (el.isConnected ? members.map((x) => x.node) : []),
+      onRecord: () => undefined,
+      onReboot: (r) => {
+        const name = members.find((x) => x.node === r.node)?.name ?? nodeLabel(r.node);
+        void deviceEvents.record(memberRestartEvent(opts.deviceId, r, name));
+      },
+      gapMs: 1000,
+    });
   };
 
   const tick = (): void => {
-    if (!el.isConnected) return; // the sheet re-rendered or closed
+    if (!el.isConnected) {
+      sub?.stop();
+      sub = null;
+      return; // the sheet re-rendered or closed
+    }
     if (!busy) void refresh().catch(() => (lastKey === "" ? hide() : undefined));
     setTimeout(tick, POLL_MS);
   };
