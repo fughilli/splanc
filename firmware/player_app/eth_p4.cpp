@@ -12,7 +12,12 @@
 #include "esp_event.h"
 #include "esp_mac.h"
 #include "esp_netif.h"
+#include "esp_netif_net_stack.h"
 #include "esp_timer.h"
+#include "esp_heap_caps.h"
+#include "lwip/etharp.h"
+#include "lwip/stats.h"
+#include "lwip/tcpip.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -357,3 +362,65 @@ uint32_t eth_p4_ip_nbo(void) {
 }
 
 bool eth_p4_ready(void) { return s_link && eth_p4_ip_nbo() != 0; }
+
+void eth_p4_send_diag(uint32_t dst_nbo, char *buf, size_t cap) {
+  if (cap == 0) return;
+  buf[0] = 0;
+  if (!read_lock()) return;
+  esp_netif_ip_info_t ip = {};
+  struct netif *nif = s_netif ? static_cast<struct netif *>(esp_netif_get_netif_impl(s_netif)) : nullptr;
+  const bool ok = nif && esp_netif_get_ip_info(s_netif, &ip) == ESP_OK;
+  xSemaphoreGive(s_mu);
+  int arp = -1;  // -1 unknown, 0 not in the table (or still pending), 1 resolved
+  uint32_t hop = 0;
+  if (ok) {
+    const bool onlink = ((dst_nbo ^ ip.ip.addr) & ip.netmask.addr) == 0;
+    hop = onlink ? dst_nbo : ip.gw.addr;
+    // The ARP table is lwIP's: look it up on lwIP's own thread (tcpip_callback), waiting at
+    // most 50 ms. The query lives in a static so a late answer writes nowhere it shouldn't
+    // (one caller: the DDP sender task, rate-limited).
+    static struct Q {
+      struct netif *nif;
+      ip4_addr_t want;
+      volatile int arp;
+      SemaphoreHandle_t done;
+    } q = {};
+    if (q.done == nullptr) q.done = xSemaphoreCreateBinary();
+    q.nif = nif;
+    q.want.addr = hop;
+    q.arp = -1;
+    if (q.done) xSemaphoreTake(q.done, 0);  // a late answer to an earlier query
+    if (q.done && tcpip_callback(
+                      [](void *) {
+                        struct eth_addr *mac = nullptr;
+                        const ip4_addr_t *got = nullptr;
+                        q.arp = etharp_find_addr(q.nif, &q.want, &mac, &got) >= 0 ? 1 : 0;
+                        xSemaphoreGive(q.done);
+                      },
+                      nullptr) == ERR_OK &&
+        xSemaphoreTake(q.done, pdMS_TO_TICKS(50)) == pdTRUE) {
+      arp = q.arp;
+    }
+  }
+  int n = snprintf(buf, cap, "hop %u.%u.%u.%u arp %s, heap %u B (largest %u)", (unsigned)(hop & 0xff),
+                   (unsigned)(hop >> 8 & 0xff), (unsigned)(hop >> 16 & 0xff), (unsigned)(hop >> 24),
+                   arp == 1 ? "resolved" : arp == 0 ? "UNRESOLVED" : "?",
+                   (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                   (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+#if MEMP_STATS
+  if (n > 0 && (size_t)n < cap) {
+    const struct stats_mem *pb = lwip_stats.memp[MEMP_PBUF_POOL];
+    n += snprintf(buf + n, cap - n, ", pbuf_pool %u/%u err %u", pb ? (unsigned)pb->used : 0u,
+                  pb ? (unsigned)pb->avail : 0u, pb ? (unsigned)pb->err : 0u);
+  }
+#if ARP_QUEUEING
+  if (n > 0 && (size_t)n < cap) {
+    const struct stats_mem *aq = lwip_stats.memp[MEMP_ARP_QUEUE];
+    snprintf(buf + n, cap - n, ", arp_queue %u/%u err %u", aq ? (unsigned)aq->used : 0u, aq ? (unsigned)aq->avail : 0u,
+             aq ? (unsigned)aq->err : 0u);
+  }
+#endif
+#else
+  if (n > 0 && (size_t)n < cap) snprintf(buf + n, cap - n, ", lwIP pool stats not compiled in");
+#endif
+}

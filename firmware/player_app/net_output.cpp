@@ -126,6 +126,15 @@ bool send_frame(const Frame &f, const NetoutTarget (&t)[NET_OUTPUT_CHANNELS]) {
           if (s_burst_n) burst_end("errno changed");
           s_burst_errno = e;
           s_burst_at_ms = (uint32_t)(esp_timer_get_time() / 1000);
+          // Why the stack refused it (heap, next-hop ARP, lwIP pools): at most one line per
+          // 10 s, so a lamp in the field that keeps failing still logs only a trickle.
+          static uint32_t last_diag_ms = 0;
+          if (last_diag_ms == 0 || s_burst_at_ms - last_diag_ms >= 10000) {
+            last_diag_ms = s_burst_at_ms ? s_burst_at_ms : 1;
+            char d[200];
+            eth_p4_send_diag(t[ch].ip == 0 ? 0 : eth_to_nbo32(t[ch].ip), d, sizeof d);
+            Log().printf("[net] send failed context: %s\n", d);
+          }
           Log().printf("[net] send failed: errno %d (%s) to %u.%u.%u.%u:%u, %u B; eth %s\n", e,
                        strerror(e), (unsigned)(t[ch].ip >> 24), (unsigned)(t[ch].ip >> 16 & 0xff),
                        (unsigned)(t[ch].ip >> 8 & 0xff), (unsigned)(t[ch].ip & 0xff), (unsigned)t[ch].port,

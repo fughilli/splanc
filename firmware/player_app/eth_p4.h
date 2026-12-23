@@ -70,4 +70,11 @@ int eth_p4_stop_for_restart(void);
 constexpr EventBits_t ETH_P4_LWIP_UP = 1u << 0;
 EventGroupHandle_t eth_p4_events(void);
 
+// A failed send's context, for its log line (net_output.cpp, at the first failure of a
+// burst): the next hop toward `dst_nbo` (the target on-link, else the gateway) and whether
+// lwIP's ARP table has it, plus lwIP's pbuf / ARP-queue pool use when lwIP keeps stats.
+// Writes at most `cap` bytes into `buf`. The EMAC TX descriptor ring is not exposed by IDF's
+// public API: with the heap, ARP and pools fine, a full TX ring is what is left.
+void eth_p4_send_diag(uint32_t dst_nbo, char *buf, size_t cap);
+
 #endif  // FIRMWARE_PLAYER_APP_ETH_P4_H_
