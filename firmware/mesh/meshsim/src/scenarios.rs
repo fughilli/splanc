@@ -1143,6 +1143,11 @@ fn effect_share_and_late_joiner() {
     let rb = w.run_until(25_000, |w| w.nodes[1].applied.len() > before).expect("rebooted member caught up");
     let a = w.nodes[1].applied.last().unwrap();
     assert_eq!(a.skipped, 1, "the effect it already shows is not reloaded");
+    // One catch-up for the one reboot, and the gateway's control queue is free right after it
+    // (a repeated catch-up of the same op waits out its 20 s unanswered, holding the queue and
+    // every device-log read behind it: #1424 M4).
+    let idle = w.run_until(3_000, |w| w.nodes[GW].stack.control_queue_idle());
+    assert!(idle.is_some(), "the gateway's control queue frees after the catch-up");
     assert_eq!(w.nodes[GW].stack.scenes_failed + w.nodes[1].stack.scenes_failed + w.nodes[3].stack.scenes_failed, 0);
     eprintln!("effect_share: {}; late joiner caught up {ms} ms after joining; rebooted member {rb} ms after its reboot (effect kept)", summary.join("; "));
 }
