@@ -76,12 +76,13 @@ test("the Mesh section lists nearby fixtures for the owner, one Join each", () =
       { node: 0x2b77, keyHash: kh, nonce: 3, rssi: -61, via: 1, invitable: false },
       { node: 0x1111, rssi: -60, via: 1 },
       { node: 0x2222, keyHash: kh, nonce: 4, invitable: true, busy: true },
+      { node: 0x4e05, keyHash: kh, nonce: 5, invitable: false, touch: true },
     ],
     nearbyMeshes: [{ meshId: 7 }],
   };
   const rec = { meshId: 5, name: "Home", role: "admin", members: [{ deviceId: "k", label: "Kitchen", node: 0x7c02, keyHash: "" }] } as unknown as MeshRecord;
   const m = meshSectionModel(s, rec, "Living Room");
-  assert.equal(m.nearby.length, 5);
+  assert.equal(m.nearby.length, 6);
   assert.equal(m.nearbyMeshes, 1);
   const [wifi, ble, late, unknown, busy] = m.nearby;
   assert.equal(wifi!.title, "Splanc lamp 52C7");
@@ -90,6 +91,8 @@ test("the Mesh section lists nearby fixtures for the owner, one Join each", () =
   assert.equal(ble!.detail, "Weak signal · over Bluetooth · heard by Living Room");
   assert.ok(!late!.canJoin && /Turn it off and on/.test(late!.hint), "its pairing window closed: the hint says how to open it");
   assert.ok(!unknown!.canJoin && !busy!.canJoin);
+  const touch = m.nearby[5]!;
+  assert.ok(touch.canJoin && touch.needsTouch && /touch the lamp/.test(touch.hint), "a sealed lamp confirms by a touch");
   // A delegate (shared access) does not see the list: inviting is the owner's.
   assert.equal(meshSectionModel(s, { ...rec, role: "delegate" } as MeshRecord, "Living Room").nearby.length, 0);
   assert.deepEqual(nearbyRows(undefined, () => ""), []);

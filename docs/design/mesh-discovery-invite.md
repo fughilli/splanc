@@ -350,8 +350,8 @@ T_INVITE (0x06), plain, ~150 B:
      my state was lost) — never a different mesh                         (foreign: refused)
  else if I hold a "former mesh" record (ejected/left, §6.5) with this admin key:  accept
  else (factory-fresh):
-     accept if my pairing window is open (§6.4); otherwise keep it as pending, blink the
-     "invite" pattern for 60 s, and accept on a touch/button confirmation
+     accept if my pairing window is open (§6.4); otherwise hold it for 60 s and accept
+     on a touch confirmation (below)
 ```
 
 On acceptance X provisions itself like an approval join: `ProvisionSource::Invited`, mesh
@@ -359,6 +359,16 @@ id, channel, mode and admin key, but no site secret. It then sends its `JoinRequ
 `invited = SHA-256(invite)[..8]` in place of a proof. A member admits a proof-less request
 when that hash matches an `Invite` command it holds. So an invite is an `Admit` that also
 carries the mesh's coordinates to a lamp that did not have them.
+
+**The confirmation, as built.** A lamp with a touch sensor bound (lamp power's toggle
+trigger, e.g. the TTP223 `touch_tap`) says so in its hello (`HELLO_TOUCH`), and the gateway's
+Nearby list carries it (`MeshNearby.touch`). While it holds an invite (60 s), its next touch
+confirms the invite instead of toggling the lamp (`lm_power_claim_tap`, main.cpp
+`poll_power`). The effect keeps running throughout: there is no blink pattern yet. The app
+says "Press Join, then touch the lamp within a minute". A lamp with no touch sensor can't be
+confirmed in place, so the app does not send an invite that would lapse. It says to power
+the lamp off and on (which opens the 10-minute window) and press Join then. The console's
+`MESH CONFIRM` does the same on the bench.
 
 ### 6.4 Trust model
 
