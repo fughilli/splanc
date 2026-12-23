@@ -214,7 +214,11 @@ class WssLink:
                         self.gate.verify({"deviceName": msg.device_name, "mac": msg.mac})
                         return msg
             except BaseException as e:  # noqa: BLE001
-                if isinstance(e, (KeyboardInterrupt, SystemExit, IdentityMismatch)):
+                # Ctrl-C under asyncio.run arrives here as CancelledError: re-raise it, or the
+                # retry loop swallows it and the run (and its reservation) goes on.
+                if isinstance(
+                    e, (KeyboardInterrupt, SystemExit, asyncio.CancelledError, IdentityMismatch)
+                ):
                     await self.close()
                     raise
                 last = e

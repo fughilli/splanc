@@ -412,5 +412,41 @@ class DdpReceiverTest(unittest.TestCase):
         self.assertIn("no ddp_rx_frames", ph.checks[-1][2])
 
 
+class InterruptTest(unittest.TestCase):
+    """Ctrl-C stops the run: the link's retry loop re-raises a cancellation (what SIGINT
+    becomes under asyncio.run) instead of retrying, and run() still releases."""
+
+    def test_link_open_does_not_swallow_cancellation(self):
+        gate = g.Gate(args(), res=FakeReservation(FakeBoard(OURS), tempfile.mkdtemp()))
+        gate.port = lambda: 1234
+        tries = []
+
+        async def connect(*a, **kw):
+            tries.append(1)
+            raise asyncio.CancelledError()
+
+        import websockets
+
+        link = g.WssLink(gate)
+        with mock.patch.object(websockets, "connect", connect):
+            with self.assertRaises(asyncio.CancelledError):
+                asyncio.run(link.open(time.monotonic() + 60))
+        self.assertEqual(len(tries), 1)
+
+    def test_sigint_in_a_phase_releases_the_reservation(self):
+        res = FakeReservation(FakeBoard(OURS), tempfile.mkdtemp())
+        released = []
+        res.release = lambda: released.append(1)
+        res.acquire = lambda: None
+        res.id, res.host, res._unit = "rid", "h", "p4-c"
+        gate = g.Gate(args(phases="setup", fx_compile="x"), res=res)
+        gate.args.phases = "upgrade"
+        gate.setup = mock.Mock(side_effect=KeyboardInterrupt)
+        with mock.patch.object(g, "compile_fx", return_value=b""):
+            with self.assertRaises(KeyboardInterrupt):
+                gate.run()
+        self.assertEqual(released, [1])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
