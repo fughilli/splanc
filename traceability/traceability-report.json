@@ -20,9 +20,9 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5139,
-    "test_cases_owned": 970,
-    "test_cases_unowned": 4169,
+    "test_cases": 5161,
+    "test_cases_owned": 990,
+    "test_cases_unowned": 4171,
     "test_cases_quarantined": 0,
     "gaps": 84
   },
@@ -2634,8 +2634,8 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1197,
-        "owned": 163,
+        "cases": 1219,
+        "owned": 183,
         "quarantined": 0,
         "owners": [
           "PR-10",
@@ -5907,7 +5907,7 @@
       "owned_by_literal": 31,
       "owned_by_pattern": 0,
       "owned_by_whole": 359,
-      "owned_by_tag": 580,
+      "owned_by_tag": 600,
       "coarse_claims": 33
     }
   },
@@ -28421,6 +28421,123 @@
       "file": "pi/hitl/tests/test_rig_ap_routing.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_a_board_swapped_on_a_keyed_port_keeps_the_ports_name",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_isolation_core::test_a_board_swapped_on_a_keyed_port_keeps_the_ports_name",
+      "owner": "PR-30",
+      "via": "tag",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-30"
+      ],
+      "file": "pi/hitl/tests/test_rig_isolation_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_a_container_that_reaches_another_reservations_board_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_isolation_core::test_a_container_that_reaches_another_reservations_board_fails",
+      "owner": "PR-30",
+      "via": "tag",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-30"
+      ],
+      "file": "pi/hitl/tests/test_rig_isolation_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_a_container_that_reaches_only_its_own_board_passes",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_isolation_core::test_a_container_that_reaches_only_its_own_board_passes",
+      "owner": "PR-30",
+      "via": "tag",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-30"
+      ],
+      "file": "pi/hitl/tests/test_rig_isolation_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_a_container_with_no_serial_tty_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_isolation_core::test_a_container_with_no_serial_tty_fails",
+      "owner": "PR-30",
+      "via": "tag",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-30"
+      ],
+      "file": "pi/hitl/tests/test_rig_isolation_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_a_missing_adapter_serial_or_status_serial_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_isolation_core::test_a_missing_adapter_serial_or_status_serial_fails",
+      "owner": "PR-30",
+      "via": "tag",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-30"
+      ],
+      "file": "pi/hitl/tests/test_rig_isolation_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_a_pinned_serial_must_be_the_chip",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_isolation_core::test_a_pinned_serial_must_be_the_chip",
+      "owner": "PR-30",
+      "via": "tag",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-30"
+      ],
+      "file": "pi/hitl/tests/test_rig_isolation_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_a_unit_on_a_port_the_catalog_gives_another_name_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_isolation_core::test_a_unit_on_a_port_the_catalog_gives_another_name_fails",
+      "owner": "PR-30",
+      "via": "tag",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-30"
+      ],
+      "file": "pi/hitl/tests/test_rig_isolation_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_an_unkeyed_port_needs_a_name_derived_from_the_chip_mac",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_isolation_core::test_an_unkeyed_port_needs_a_name_derived_from_the_chip_mac",
+      "owner": "PR-30",
+      "via": "tag",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-30"
+      ],
+      "file": "pi/hitl/tests/test_rig_isolation_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_an_unresolved_rig_name_matches_on_the_catalog_port",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_isolation_core::test_an_unresolved_rig_name_matches_on_the_catalog_port",
+      "owner": "PR-30",
+      "via": "tag",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-30"
+      ],
+      "file": "pi/hitl/tests/test_rig_isolation_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_board_identity_matching_is_case_insensitive",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_rig_isolation_core::test_board_identity_matching_is_case_insensitive",
@@ -28441,6 +28558,32 @@
       "file": "pi/hitl/tests/test_rig_isolation_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_jtag_selecting_another_board_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_isolation_core::test_jtag_selecting_another_board_fails",
+      "owner": "PR-30",
+      "via": "tag",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-30"
+      ],
+      "file": "pi/hitl/tests/test_rig_isolation_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_no_chip_mac_or_unknown_unit_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_isolation_core::test_no_chip_mac_or_unknown_unit_fails",
+      "owner": "PR-30",
+      "via": "tag",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-30"
+      ],
+      "file": "pi/hitl/tests/test_rig_isolation_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_one_unit_name_listed_twice_is_rejected",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_rig_isolation_core::test_one_unit_name_listed_twice_is_rejected",
@@ -28451,9 +28594,146 @@
       "file": "pi/hitl/tests/test_rig_isolation_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_read_mac_parses_the_chips_base_mac[-]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_isolation_core::test_read_mac_parses_the_chips_base_mac[-]",
+      "owner": "PR-30",
+      "via": "tag",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-30"
+      ],
+      "file": "pi/hitl/tests/test_rig_isolation_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_read_mac_parses_the_chips_base_mac[A fatal error occurred: Failed to connect to ESP32-C6: No serial data received.\\n-]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_isolation_core::test_read_mac_parses_the_chips_base_mac[A fatal error occurred: Failed to connect to ESP32-C6: No serial data received.\\n-]",
+      "owner": "PR-30",
+      "via": "tag",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-30"
+      ],
+      "file": "pi/hitl/tests/test_rig_isolation_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_read_mac_parses_the_chips_base_mac[MAC: 02:00:00:00:0b:b2\\n-020000000bb2]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_isolation_core::test_read_mac_parses_the_chips_base_mac[MAC: 02:00:00:00:0b:b2\\n-020000000bb2]",
+      "owner": "PR-30",
+      "via": "tag",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-30"
+      ],
+      "file": "pi/hitl/tests/test_rig_isolation_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_read_mac_parses_the_chips_base_mac[MAC: 02:00:00:ff:fe:00:0c:c3\\n-020000000cc3]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_isolation_core::test_read_mac_parses_the_chips_base_mac[MAC: 02:00:00:ff:fe:00:0c:c3\\n-020000000cc3]",
+      "owner": "PR-30",
+      "via": "tag",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-30"
+      ],
+      "file": "pi/hitl/tests/test_rig_isolation_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_read_mac_parses_the_chips_base_mac[esptool v5.0.0\\nConnected to ESP32-C6 on /dev/ttyACM0:\\nMAC:                02:00:00:ff:fe:00:0a:a1\\nBASE MAC:           02:00:00:00:0a:a1\\nMAC_EXT:            ff:fe\\nHard resetting via RTS pin...\\n-020000000aa1]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_isolation_core::test_read_mac_parses_the_chips_base_mac[esptool v5.0.0\\nConnected to ESP32-C6 on /dev/ttyACM0:\\nMAC:                02:00:00:ff:fe:00:0a:a1\\nBASE MAC:           02:00:00:00:0a:a1\\nMAC_EXT:            ff:fe\\nHard resetting via RTS pin...\\n-020000000aa1]",
+      "owner": "PR-30",
+      "via": "tag",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-30"
+      ],
+      "file": "pi/hitl/tests/test_rig_isolation_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_read_mac_parses_the_chips_base_mac[esptool.py v4.8.1\\nSerial port /dev/ttyACM0\\nConnecting...\\nChip is ESP32-C6 (QFN40) (revision v0.1)\\nMAC: 02:00:00:ff:fe:00:0a:a1\\nBASE MAC: 02:00:00:00:0a:a1\\nMAC_EXT: ff:fe\\nHard resetting via RTS pin...\\n-020000000aa1]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_isolation_core::test_read_mac_parses_the_chips_base_mac[esptool.py v4.8.1\\nSerial port /dev/ttyACM0\\nConnecting...\\nChip is ESP32-C6 (QFN40) (revision v0.1)\\nMAC: 02:00:00:ff:fe:00:0a:a1\\nBASE MAC: 02:00:00:00:0a:a1\\nMAC_EXT: ff:fe\\nHard resetting via RTS pin...\\n-020000000aa1]",
+      "owner": "PR-30",
+      "via": "tag",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-30"
+      ],
+      "file": "pi/hitl/tests/test_rig_isolation_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_serial_derived_names_yield_distinct_identities",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_rig_isolation_core::test_serial_derived_names_yield_distinct_identities",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_isolation_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_the_catalog_name_linked_to_the_host_kernel_tty_is_one_device",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_isolation_core::test_the_catalog_name_linked_to_the_host_kernel_tty_is_one_device",
+      "owner": "PR-30",
+      "via": "tag",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-30"
+      ],
+      "file": "pi/hitl/tests/test_rig_isolation_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_the_container_commands_touch_only_the_reserved_port",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_isolation_core::test_the_container_commands_touch_only_the_reserved_port",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_isolation_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_the_port_reaching_another_reservations_board_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_isolation_core::test_the_port_reaching_another_reservations_board_fails",
+      "owner": "PR-30",
+      "via": "tag",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-30"
+      ],
+      "file": "pi/hitl/tests/test_rig_isolation_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_the_reserved_board_matching_status_env_and_catalog_passes",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_isolation_core::test_the_reserved_board_matching_status_env_and_catalog_passes",
+      "owner": "PR-30",
+      "via": "tag",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-30"
+      ],
+      "file": "pi/hitl/tests/test_rig_isolation_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_the_tty_scan_reports_each_nodes_device",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_isolation_core::test_the_tty_scan_reports_each_nodes_device",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -73021,8 +73301,8 @@
       "basis": "own",
       "set": {
         "complete": true,
-        "members": 5,
-        "passed": 5,
+        "members": 25,
+        "passed": 25,
         "failed": 0,
         "error": 0,
         "skipped": 0,
@@ -73076,6 +73356,186 @@
           "state": "passed",
           "owned": true,
           "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_a_board_swapped_on_a_keyed_port_keeps_the_ports_name",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_a_container_that_reaches_another_reservations_board_fails",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_a_container_that_reaches_only_its_own_board_passes",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_a_container_with_no_serial_tty_fails",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_a_missing_adapter_serial_or_status_serial_fails",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_a_pinned_serial_must_be_the_chip",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_a_unit_on_a_port_the_catalog_gives_another_name_fails",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_an_unkeyed_port_needs_a_name_derived_from_the_chip_mac",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_an_unresolved_rig_name_matches_on_the_catalog_port",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_jtag_selecting_another_board_fails",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_no_chip_mac_or_unknown_unit_fails",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_read_mac_parses_the_chips_base_mac[-]",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_read_mac_parses_the_chips_base_mac[A fatal error occurred: Failed to connect to ESP32-C6: No serial data received.\\n-]",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_read_mac_parses_the_chips_base_mac[MAC: 02:00:00:00:0b:b2\\n-020000000bb2]",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_read_mac_parses_the_chips_base_mac[MAC: 02:00:00:ff:fe:00:0c:c3\\n-020000000cc3]",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_read_mac_parses_the_chips_base_mac[esptool v5.0.0\\nConnected to ESP32-C6 on /dev/ttyACM0:\\nMAC:                02:00:00:ff:fe:00:0a:a1\\nBASE MAC:           02:00:00:00:0a:a1\\nMAC_EXT:            ff:fe\\nHard resetting via RTS pin...\\n-020000000aa1]",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_read_mac_parses_the_chips_base_mac[esptool.py v4.8.1\\nSerial port /dev/ttyACM0\\nConnecting...\\nChip is ESP32-C6 (QFN40) (revision v0.1)\\nMAC: 02:00:00:ff:fe:00:0a:a1\\nBASE MAC: 02:00:00:00:0a:a1\\nMAC_EXT: ff:fe\\nHard resetting via RTS pin...\\n-020000000aa1]",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_the_catalog_name_linked_to_the_host_kernel_tty_is_one_device",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_the_port_reaching_another_reservations_board_fails",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_isolation_core::test_the_reserved_board_matching_status_env_and_catalog_passes",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
         }
       ],
       "evidence": [
@@ -73105,6 +73565,126 @@
         },
         {
           "name": "pi.hitl.tests.test_catalog_stable_identity::test_usb_discovery_keys_on_stable_byid_identity_not_a_port_slot",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_rig_isolation_core::test_a_board_swapped_on_a_keyed_port_keeps_the_ports_name",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_rig_isolation_core::test_a_container_that_reaches_another_reservations_board_fails",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_rig_isolation_core::test_a_container_that_reaches_only_its_own_board_passes",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_rig_isolation_core::test_a_container_with_no_serial_tty_fails",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_rig_isolation_core::test_a_missing_adapter_serial_or_status_serial_fails",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_rig_isolation_core::test_a_pinned_serial_must_be_the_chip",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_rig_isolation_core::test_a_unit_on_a_port_the_catalog_gives_another_name_fails",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_rig_isolation_core::test_an_unkeyed_port_needs_a_name_derived_from_the_chip_mac",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_rig_isolation_core::test_an_unresolved_rig_name_matches_on_the_catalog_port",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_rig_isolation_core::test_jtag_selecting_another_board_fails",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_rig_isolation_core::test_no_chip_mac_or_unknown_unit_fails",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_rig_isolation_core::test_read_mac_parses_the_chips_base_mac[-]",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_rig_isolation_core::test_read_mac_parses_the_chips_base_mac[A fatal error occurred: Failed to connect to ESP32-C6: No serial data received.\\n-]",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_rig_isolation_core::test_read_mac_parses_the_chips_base_mac[MAC: 02:00:00:00:0b:b2\\n-020000000bb2]",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_rig_isolation_core::test_read_mac_parses_the_chips_base_mac[MAC: 02:00:00:ff:fe:00:0c:c3\\n-020000000cc3]",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_rig_isolation_core::test_read_mac_parses_the_chips_base_mac[esptool v5.0.0\\nConnected to ESP32-C6 on /dev/ttyACM0:\\nMAC:                02:00:00:ff:fe:00:0a:a1\\nBASE MAC:           02:00:00:00:0a:a1\\nMAC_EXT:            ff:fe\\nHard resetting via RTS pin...\\n-020000000aa1]",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_rig_isolation_core::test_read_mac_parses_the_chips_base_mac[esptool.py v4.8.1\\nSerial port /dev/ttyACM0\\nConnecting...\\nChip is ESP32-C6 (QFN40) (revision v0.1)\\nMAC: 02:00:00:ff:fe:00:0a:a1\\nBASE MAC: 02:00:00:00:0a:a1\\nMAC_EXT: ff:fe\\nHard resetting via RTS pin...\\n-020000000aa1]",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_rig_isolation_core::test_the_catalog_name_linked_to_the_host_kernel_tty_is_one_device",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_rig_isolation_core::test_the_port_reaching_another_reservations_board_fails",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_rig_isolation_core::test_the_reserved_board_matching_status_env_and_catalog_passes",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/hitl/tests:hitl_test"
@@ -73149,6 +73729,14 @@
           "relation": "verifies",
           "path": "pi/hitl/tests/test_catalog_stable_identity.py",
           "line": 43
+        },
+        {
+          "ids": [
+            "PR-30"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_rig_isolation_core.py",
+          "line": 87
         }
       ]
     },
