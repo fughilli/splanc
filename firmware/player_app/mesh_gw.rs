@@ -684,6 +684,7 @@ fn encode_state_page(m: &Mesh, conn: usize, now_us: i64, out: &mut [u8], topo: O
                         n.u(9, e.invitable as u64);
                         n.u(10, e.busy as u64);
                         n.u(11, ((now_us - l.last_us).max(0) / 1_000_000) as u64);
+                        n.u(12, e.touch as u64);
                     });
                 }
                 for ms in s.nearby_meshes.iter(now_us) {

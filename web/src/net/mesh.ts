@@ -199,6 +199,8 @@ export interface MeshNearbyInfo {
   /** An app controls it right now. */
   busy?: boolean;
   ageS?: number;
+  /** It has a touch sensor: outside its pairing window a touch confirms an invite. */
+  touch?: boolean;
 }
 
 /** Another mesh in range (MeshNearbyMesh). */
