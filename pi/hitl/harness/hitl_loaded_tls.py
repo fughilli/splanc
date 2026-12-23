@@ -67,7 +67,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 import hitl_ws
-from big_record_core import MAX_RECORD, BigResult, heap_summary, plan_records
+from big_record_core import MAX_RECORD, BigResult, heap_summary, plan_records, provision_heap
 from loaded_tls_core import (
     PER_CHANNEL_CAP,
     bars_effect_src,
@@ -739,7 +739,7 @@ def run_on_hardware(args) -> int:
                     _log(f"[monitor] error: {mon_out['serial_error']}")
                 _fold_serial(result, serial)
             _log(f"[result] {result['result_line']}")
-        return 0 if result.get("ok") else 1
+        rc = 0 if result.get("ok") else 1
     finally:
         res.release()
         # The DUT's heap over the run (its 5 s status lines in the serial log fetched at
@@ -747,6 +747,18 @@ def run_on_hardware(args) -> int:
         # borrow (rx16=/rx16_low=).
         for name, text in res.serial_logs.items():
             _log(f"[heap] {name}: {heap_summary(text).line()}")
+    # GATE (#1360): the fresh lamp's first Improv provisioning (the erase-fs flash above,
+    # discovery listening, the join and the first handshakes) keeps the player's heap floor.
+    for name, text in res.serial_logs.items():
+        ph = provision_heap(text)
+        _log(f"[heap] {name}: {ph.line()}")
+        if not ph.ok:
+            _log(
+                f"[FAIL] first Improv provisioning dipped to {ph.min_free} B free, under the "
+                "24 KB heap floor (#1360)"
+            )
+            rc = 1
+    return rc
 
 
 def main() -> None:

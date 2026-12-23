@@ -1,0 +1,40 @@
+// When mesh discovery pauses for a BLE central (#1360, mesh_glue.h discovery_central).
+//
+// Discovery (an open-mesh listener, mesh.md §7.3a) holds the 53 KB mesh block. With it on, a
+// fresh lamp's first Improv provisioning dipped under the player's 24 KB heap floor, so while
+// a BLE central is connected a mesh that is only listening is turned off, and when the central
+// has gone discovery is tried again. A member (in a mesh, not just listening) never pauses.
+#pragma once
+
+#include <cstdint>
+
+namespace lm_mesh_disc_pause {
+
+// What discovery leaves free besides its block, so a fresh lamp's first provisioning stays
+// at or above the player's heap floor (#1360; HITL gate: loaded_tls PROVISION_HEAP).
+// Measured on C6 DUTs, 2026-12-22:
+//  - kHeapFloor: the player's floor (main.cpp kHeapFloor).
+//  - kBleConnect: a central connecting costs ~9.7 KB at once (controller link state, ACL
+//    buffers at DLE 251): 29,936 -> 20,200, 32,792 -> 23,264 and 47,356 -> 37,436 free.
+//    It lands before any loop pass can react, so the pause below can't cover it.
+//  - kAfterOn: what the rest of setup takes after discovery turns on at boot (34,644 B
+//    free after the block, 30,188 idle: 4,456 B), with 1.5 KB to spare.
+// Everything after the connection (the join, the first TLS handshakes) runs with the
+// block freed (the pause).
+constexpr uint32_t kHeapFloor = 24 * 1024;
+constexpr uint32_t kBleConnect = 10 * 1024;
+constexpr uint32_t kAfterOn = 6 * 1024;
+constexpr uint32_t kHeadroom = kHeapFloor + kBleConnect + kAfterOn;
+static_assert(kHeadroom == 40 * 1024, "discovery headroom (mesh_glue.h kDiscoverHeadroom)");
+
+enum class Act { kNone, kPause, kResume };
+
+// One loop pass. `central`: a BLE central is connected. `listening`: the mesh is on and only
+// listening for an open mesh (discovery). `paused`: discovery was paused for a central and
+// not resumed yet.
+constexpr Act step(bool central, bool listening, bool paused) {
+  if (central) return listening && !paused ? Act::kPause : Act::kNone;
+  return paused ? Act::kResume : Act::kNone;
+}
+
+}  // namespace lm_mesh_disc_pause

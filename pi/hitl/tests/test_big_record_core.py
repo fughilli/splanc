@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 
 from big_record_core import (
+    HEAP_FLOOR,
     MAX_RECORD,
     OP_BINARY,
     OP_PING,
@@ -20,6 +21,7 @@ from big_record_core import (
     parse_server_frames,
     ping_record,
     plan_records,
+    provision_heap,
     window_size,
     ws_client_frame,
     ws_frame_len,
@@ -178,3 +180,36 @@ def test_ping_record_is_exactly_one_full_record_of_pings():
         i += 2 + 4 + (rec[i + 1] & 0x7F)
         n += 1
     assert i == len(rec) and n == pings
+
+
+def _st(free: int, mn: int) -> str:
+    return f"[player-netstack] map=0 leds heap={free} max=16000 min={mn} tls=0/9216 fb=0 mode=0"
+
+
+def test_provision_heap_reads_the_improv_boot():
+    log = "\n".join(
+        [
+            _st(40000, 30000),  # the old image, before the flash
+            _st(47000, 46000),  # the fresh boot (min rose: a new boot)
+            "[t=18125] [ble] wifi-settings received (ssid=hitl-rig-5) -> fresh join",
+            _st(30000, 26000),
+            _st(41000, 25500),
+            _st(60000, 59000),  # the resize reboot
+            _st(55000, 21000),  # a later boot, no Improv: not the provisioning boot
+        ]
+    )
+    p = provision_heap(log)
+    assert p.found and p.min_free == 25500 and p.lines == 3 and p.ok
+    assert "min_free=25500" in p.line() and "verdict=PASS" in p.line()
+
+
+def test_provision_heap_fails_under_the_floor():
+    log = "\n".join([_st(47000, 46000), "[ble] wifi-settings received (ssid=x)", _st(30000, 20200)])
+    p = provision_heap(log)
+    assert p.found and p.min_free == 20200 and not p.ok
+    assert HEAP_FLOOR == 24576 and "verdict=FAIL" in p.line()
+
+
+def test_provision_heap_absent_is_not_a_failure():
+    p = provision_heap(_st(47000, 46000))
+    assert not p.found and p.ok and "not found" in p.line()
