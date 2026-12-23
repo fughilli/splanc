@@ -432,6 +432,49 @@ def down_rigs(results: Iterable[Result]) -> list[str]:
     return sorted(rigs)
 
 
+def suspended_units(fleet_health: Iterable[dict]) -> list[dict]:
+    """The units the rigs' own health checks have suspended, from `hitl_client.py
+    health --json` (one entry per rig: url + suspended[]), as flat rows
+    {rig, unit, component, reason, since, suspended_at}. A rig that could not answer
+    is skipped here (an unreachable rig fails the tests that need it)."""
+    rows = []
+    for h in fleet_health:
+        rig = h.get("url", "?").split("://", 1)[-1].split(":", 1)[0]
+        for u in h.get("suspended") or []:
+            rows.append(
+                {
+                    "rig": rig,
+                    "unit": u.get("unit", "?"),
+                    "component": u.get("component") or "",
+                    "reason": u.get("reason") or "",
+                    "since": u.get("since") or "",
+                    "suspended_at": u.get("suspended_at") or "",
+                }
+            )
+    return sorted(rows, key=lambda r: (r["rig"], r["unit"]))
+
+
+def suspended_markdown(rows: list[dict]) -> str:
+    """The verdict's "suspended units" section: every unit a rig withholds, with why
+    and since when, so a suspension is never silent (a test that needed one of them
+    already FAILs as rig down; this names the hardware for every run)."""
+    if not rows:
+        return ""
+    lines = [
+        "",
+        f"**Suspended units ({len(rows)}): the rigs' health checks took these out of "
+        "service; a test that only they could serve fails as rig down.**",
+        "",
+        "| rig | unit | component | reason | failing since |",
+        "|---|---|---|---|---|",
+    ]
+    for r in rows:
+        lines.append(
+            f"| {r['rig']} | `{r['unit']}` | {r['component']} | {r['reason']} | {r['since']} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
 def summary_markdown(
     results: list[Result], quarantine: Mapping[str, Entry], today: _dt.date
 ) -> str:
