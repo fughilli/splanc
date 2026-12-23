@@ -40,6 +40,7 @@ use crate::meshtime::{MeshTime, ShowEpoch, TimeBeacon, BEACON_MAX};
 use crate::msg::GuestHello;
 use crate::discovery::{mesh_tag, Beacon, Disco, Hello, Kind, Role as LampRole, T_HELLO};
 use crate::invite::{Decide, Delivery, Invite, InviteCmd, InviteRx, T_INVITE};
+use crate::ble_leg::{Why, BLE_BACKHAUL, ORPHAN_US, PARENT_DELAY_MAX_US, PARENT_HEARD_US, PARENT_RETRY_US};
 use crate::nearby::{GatewayNearby, NearbyAsk, NearbyDevices, NearbyEntry, NearbyMeshes, NearbyReport, Reporter, Via, T_NEARBY, T_NEARBY_ASK};
 
 /// Nearby table sizes (design §5.4): a lamp's own view, other meshes, a gateway's merge.
@@ -335,6 +336,17 @@ struct Held<const P: usize> {
     buf: [u8; P],
 }
 
+/// A member of this mesh that can be a BLE parent (its beacon: linkable, not itself an
+/// orphan), the strongest heard lately.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Orphan {
+    pub node: NodeId,
+    pub addr: [u8; 6],
+    pub rssi: i8,
+    pub first_us: i64,
+    pub last_us: i64,
+}
+
 pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize = 16> {
     pub node: Node<B, P, MeshSecurity>,
     pub membership: Membership,
@@ -383,6 +395,11 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     pub invite_rx: InviteRx,
     /// Invites this member carries to lamps it hears (§6.2).
     deliveries: [Option<Delivery>; 2],
+    /// A member of this mesh that could be this lamp's BLE parent (its beacon), for
+    /// [`MeshStack::plan_ble`] when this lamp is an orphan.
+    ble_parent: Option<Orphan>,
+    /// The link [`MeshStack::plan_ble`] is waiting to ask for: device, reason, since when.
+    ble_want: Option<(NodeId, Why, i64)>,
     /// A delegation certificate waiting for its verify (verified before the grant it
     /// precedes).
     pending_deleg: Option<Delegation>,
@@ -562,6 +579,8 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(pending_invite, None);
         w!(invite_rx, InviteRx::default());
         w!(deliveries, [None; 2]);
+        w!(ble_parent, None);
+        w!(ble_want, None);
         w!(pending_deleg, None);
         w!(pending_acks, [None; CRYPTO_ACKS]);
         w!(renewal_asked, None);
@@ -749,7 +768,126 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             self.nearby.hear_beacon(now_us, addr, rssi, b);
         } else if Some(b.mesh_tag) != mine {
             self.nearby_meshes.hear_beacon(now_us, rssi, b);
+        } else {
+            // A member of this mesh (it may have just joined): not nearby-to-invite any more.
+            self.nearby.forget(b.node);
+            self.gw_nearby.forget(b.node);
+            for d in self.deliveries.iter_mut() {
+                if d.is_some_and(|d| d.cmd.target == b.node) {
+                    *d = None;
+                }
+            }
         }
+        if Some(b.mesh_tag) == mine && b.role != LampRole::None && !b.invitable && b.linkable && b.node != self.me() {
+            // A member of this mesh that could be a parent: linkable, and not an orphan itself
+            // (on a member's beacon the invitable bit means "wants a parent", design §7.2).
+            let keep = self.ble_parent.is_none_or(|o| o.node == b.node || rssi > o.rssi || now_us - o.last_us > PARENT_HEARD_US);
+            if keep {
+                let first_us = self.ble_parent.filter(|o| o.node == b.node).map_or(now_us, |o| o.first_us);
+                self.ble_parent = Some(Orphan { node: b.node, addr, rssi, first_us, last_us: now_us });
+            }
+        }
+    }
+
+    /// Whether this lamp may count as a BLE orphan (design §7.2): a member with no control
+    /// session, and not still joining over Wi-Fi (the parent scan waits until that join
+    /// failed, no mesh heard, or timed out, membership::WIFI_JOIN_US).
+    pub fn may_orphan(&self, now_us: i64, session: bool) -> bool {
+        self.membership.state.is_some() && !session && !self.membership.joining_over_wifi(now_us)
+    }
+
+    /// Plan the BLE leg (design §7.2), once per discovery pass. `session`: an app holds a
+    /// control session on this lamp (it is a gateway, or busy: it never links as central).
+    /// Returns whether this member wants a BLE parent: its beacon says so, and it scans for
+    /// one ([`crate::discovery::Situation::orphan`]).
+    pub fn plan_ble(&mut self, now_us: i64, session: bool) -> bool {
+        let me = self.me();
+        let member = self.membership.state.is_some();
+        let asked = self.reporter.asked(now_us) || self.gw_nearby.watch_until_us > now_us;
+        let mesh_s = self.mesh_s(now_us);
+        // What the link's peer is: heard on Wi-Fi lately, or done with discovery.
+        let peer = self.node.backhaul.ble_leg().and_then(|b| b.peer());
+        let peer_dev = peer.and_then(|p| self.nearby.get(p)).copied();
+        // Its frames over the link make it a neighbour too: only the air (or IP) counts.
+        let peer_elsewhere = peer.is_some_and(|p| peer_dev.is_some_and(|d| d.wifi_heard(now_us, ORPHAN_US)) || self.node.backhaul.reaches_directly(p, now_us));
+        let discovered = peer_dev.is_some_and(|d| d.key_hash.is_some());
+        let may_orphan = self.may_orphan(now_us, session);
+        let am_orphan = self.node.backhaul.ble_leg().is_some_and(|b| b.orphan(now_us, may_orphan));
+        let parent = self.ble_parent.filter(|o| now_us - o.last_us < PARENT_HEARD_US);
+        // Choose a link to ask for (only a member with no session and no link): the first
+        // reason that applies, and its device.
+        let mut want: Option<([u8; 6], NodeId, i8, Why)> = None;
+        if member && !session {
+            // 1. Deliver an invite to a target heard only over BLE.
+            for d in self.deliveries.iter().flatten().filter(|d| d.wants_link()) {
+                let live = d.cmd.not_after == 0 || mesh_s <= d.cmd.not_after;
+                let joined = self.neighbour_heard(d.cmd.target, now_us);
+                let tried = self.node.backhaul.ble_leg().is_some_and(|b| b.tried_recently(d.cmd.target, Why::Deliver, now_us));
+                if let Some(x) = self.nearby.get(d.cmd.target).filter(|x| live && !joined && !tried && x.linkable && x.ble_addr != [0; 6] && now_us - x.last_us < crate::invite::HEARD_US && !x.wifi_heard(now_us, crate::invite::WIFI_REACH_US)) {
+                    want = Some((x.ble_addr, x.node, x.rssi, Why::Deliver));
+                    break;
+                }
+            }
+            // 2. Hearing no mesh on Wi-Fi: link to the strongest member heard (the orphan
+            //    scans and asks, so the members never scan for orphans).
+            if want.is_none() && am_orphan {
+                let tried = self.node.backhaul.ble_leg().is_some_and(|b| b.tried_within(parent.map_or(0, |o| o.node), Why::Parent, now_us, PARENT_RETRY_US));
+                want = parent.filter(|_| !tried).map(|o| (o.addr, o.node, o.rssi, Why::Parent));
+            }
+            // 3. While the app's Nearby list is open: read a BLE-only device's hello.
+            if want.is_none() && asked {
+                let leg = self.node.backhaul.ble_leg();
+                let tried = |n: NodeId| leg.as_ref().is_some_and(|b| b.tried_recently(n, Why::Discover, now_us));
+                want = self
+                    .nearby
+                    .iter(now_us)
+                    .filter(|x| x.role == LampRole::None && x.key_hash.is_none() && x.linkable && x.ble_addr != [0; 6] && !tried(x.node))
+                    .max_by_key(|x| x.rssi)
+                    .map(|x| (x.ble_addr, x.node, x.rssi, Why::Discover));
+            }
+        }
+        // Several members may hear the device: the strongest links first, the weaker wait
+        // longer (the peripheral takes one connection; a loser's attempt times out).
+        let ready = match (want, self.ble_want) {
+            (None, _) => {
+                self.ble_want = None;
+                false
+            }
+            // The orphan chose its parent: no race to settle.
+            (Some((_, _, _, Why::Parent)), _) => true,
+            (Some((_, node, rssi, why)), Some((n, w, since))) if n == node && w == why => {
+                now_us - since >= ((-40 - rssi as i64).clamp(0, 40) * PARENT_DELAY_MAX_US) / 40
+            }
+            (Some((_, node, _, why)), _) => {
+                self.ble_want = Some((node, why, now_us));
+                false
+            }
+        };
+        let Some(b) = self.node.backhaul.ble_leg() else { return false };
+        b.poll(now_us, peer_elsewhere, discovered);
+        if let (true, Some((addr, node, _, why))) = (ready, want) {
+            if node != me && !b.busy() && b.request(now_us, addr, node, why) {
+                self.ble_want = None;
+                if why == Why::Parent {
+                    self.ble_parent = None;
+                }
+            }
+        }
+        b.orphan(now_us, may_orphan)
+    }
+
+    /// The RSSI a BLE address was last heard at (a nearby lamp's or a parent's beacon).
+    pub fn ble_rssi(&self, addr: [u8; 6], now_us: i64) -> Option<i8> {
+        self.nearby
+            .iter(now_us)
+            .find(|d| d.ble_addr == addr)
+            .map(|d| d.rssi)
+            .or_else(|| self.ble_parent.filter(|o| o.addr == addr).map(|o| o.rssi))
+    }
+
+    /// Whether `node` was heard as a mesh neighbour lately (a beacon or a frame).
+    fn neighbour_heard(&self, node: NodeId, now_us: i64) -> bool {
+        self.neighbours.iter().flatten().any(|n| n.id == node && now_us - n.last_us < ORPHAN_US)
     }
 
     /// Invite a nearby lamp (design §6): the admin's signed command to every member, which
@@ -787,13 +925,20 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         let Some(s) = self.membership.state else { return };
         let Some(admin_key) = s.admin_key else { return };
         let mesh_s = self.mesh_s(now_us);
+        let linked = self.node.backhaul.ble_leg().filter(|b| b.link.is_some()).and_then(|b| b.peer());
         for i in 0..self.deliveries.len() {
             let Some(mut d) = self.deliveries[i] else { continue };
-            let heard = self.nearby.get(d.cmd.target).is_some_and(|x| now_us - x.last_us < crate::invite::HEARD_US);
+            // Reachable: its hellos are heard on Wi-Fi, or a BLE link to it is up (a target
+            // heard only by its beacon waits for plan_ble's link).
+            let heard = linked == Some(d.cmd.target) || self.nearby.get(d.cmd.target).is_some_and(|x| x.wifi_heard(now_us, crate::invite::WIFI_REACH_US));
             let live = d.cmd.not_after == 0 || mesh_s <= d.cmd.not_after;
-            if !live {
+            // Expired, or delivered: the target is a member now (a neighbour of this mesh).
+            if !live || self.neighbour_heard(d.cmd.target, now_us) {
                 self.deliveries[i] = None;
                 continue;
+            }
+            if linked == Some(d.cmd.target) {
+                d.link_up(now_us);
             }
             if heard && d.due(now_us) {
                 let inv = Invite { mesh_id: s.mesh_id, channel: s.channel, mode: s.mode, admin_key, cmd: d.cmd };
@@ -927,13 +1072,14 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         }
     }
 
-    /// May this node originate the next bulk packet now? Room in its outbox, and (capacity-
+    /// May this node originate the next bulk packet now? Room in its outbox and on its BLE
+    /// link (paced to the link), and (capacity-
     /// aware) every constrained neighbour advertising at least two free relay slots: a source
     /// holds bulk back (in its own deep store, on a custodian) instead of overrunning the C6s
     /// that must relay it.
     pub fn bulk_clear_to_send(&self, now_us: i64) -> bool {
         let paced = self.last_bulk_us.is_none_or(|t| now_us - t >= BULK_GAP_US);
-        self.node.net.mesh.can_send() && (!self.cfg.capacity_aware || (paced && self.min_neighbour_credit(now_us) >= 2))
+        self.node.net.mesh.can_send() && self.node.backhaul.bulk_room() && (!self.cfg.capacity_aware || (paced && self.min_neighbour_credit(now_us) >= 2))
     }
 
     /// Originate one bulk packet (broadcast on `BULK`) if [`MeshStack::bulk_clear_to_send`].
@@ -978,6 +1124,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         if let Some(st) = self.node.backhaul.take_tx_stamp() {
             self.time.on_stamp(st.done_us, st.err_us);
         }
+        if let Some(st) = self.node.backhaul.ble_leg().and_then(|b| b.take_stamp()) {
+            self.time.on_link_stamp(st.done_us, st.err_us);
+        }
         // 1. Receive: link frames into the mesh, plain frames to membership, time beacons
         // to mesh time.
         loop {
@@ -988,6 +1137,11 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                     let after = self.node.guard.stats;
                     if after.opened > before.opened {
                         self.membership.note_rx(true);
+                        if self.node.last_backhaul != BLE_BACKHAUL {
+                            if let Some(b) = self.node.backhaul.ble_leg() {
+                                b.last_air_us = now_us;
+                            }
+                        }
                     } else if after.bad_mic > before.bad_mic {
                         self.membership.note_rx(false);
                     }
@@ -997,8 +1151,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                         // Presence (design §5.2): never answered, never membership's.
                         match Hello::decode(body) {
                             Some(h) => {
+                                let via = if meta.backhaul == BLE_BACKHAUL { Via::Ble } else { Via::Wifi };
                                 self.disco.on_hello(now_us, meta.rssi_dbm, &h);
-                                self.nearby.hear_hello(now_us, meta.rssi_dbm, Via::Wifi, &h);
+                                self.nearby.hear_hello(now_us, meta.rssi_dbm, via, &h);
                             }
                             None => self.disco.stats.bad += 1,
                         }
@@ -1091,6 +1246,18 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             };
             if !sent {
                 self.time.cancel_pending();
+            }
+            // Its own beacon to a BLE link's peer that has no other path (design §4).
+            let peer = self.node.backhaul.ble_leg().filter(|b| b.link.is_some()).and_then(|b| b.peer());
+            if let Some(p) = peer.filter(|&p| !self.node.backhaul.reaches_directly(p, now_us)) {
+                let b = self.time.link_beacon(now_us);
+                let sent = match b.encode(&mut body) {
+                    Some(n) => self.node.send_time_to(now_us, Some(p), &body[..n], &mut self.plain_tx, &mut self.plain_sealed),
+                    None => false,
+                };
+                if !sent {
+                    self.time.cancel_link_pending();
+                }
             }
         }
         // 3c. Link ranging (crate::ranging, off unless enabled on the backhaul): one probe or
@@ -1338,8 +1505,15 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     /// The member's scene: fetch the first blob it lacks; once all are held, hand it over.
     fn scene_step(&mut self, now_us: i64, store: &mut dyn BlobStore, on: &mut dyn FnMut(Event<'_>)) {
         let Some(p) = self.scene else { return };
+        // A member that reaches the origin only through its BLE link asks the link's peer
+        // (one hop, paced to the link) instead of pulling every chunk across the mesh.
+        let parent = self.node.backhaul.ble_leg().filter(|b| b.link.is_some()).and_then(|b| b.peer());
+        let hint = match parent {
+            Some(peer) if !self.node.backhaul.reaches_directly(p.origin, now_us) => peer,
+            _ => p.origin,
+        };
         for &(h, size) in p.msg.blobs() {
-            match self.blobs.fetch(now_us, &h, size as usize, p.origin, store) {
+            match self.blobs.fetch(now_us, &h, size as usize, hint, store) {
                 Fetch::Have => continue,
                 Fetch::Started => return,
                 Fetch::TooBig => return self.fail_scene(SceneFail::TOO_BIG, on),

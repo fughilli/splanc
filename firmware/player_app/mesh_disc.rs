@@ -14,8 +14,8 @@ use splanc_mesh::discovery::{duties, Beacon, Situation, HELLO_BUSY, HELLO_INVITA
 
 use crate::{Buf, Mesh};
 
-/// A lamp in no mesh accepts an invite in the first 10 minutes after power-on (desk D-911,
-/// design §6.4), or after a confirmation (the stack's `invite_rx.window_until_us`).
+/// A lamp in no mesh accepts its first invite at any time (desk D-911, design §6.4); one set
+/// to require a confirmation only in this window after power-on or a confirmation.
 pub const PAIRING_WINDOW_US: i64 = splanc_mesh::invite::PAIRING_WINDOW_US;
 
 /// This pass's discovery duties. Writes the 5-byte beacon into `beacon` and returns
@@ -27,7 +27,7 @@ pub unsafe extern "C" fn ns_mesh_discovery(m: *mut Mesh, now_us: i64, beacon: *m
     let in_mesh = m.stack.membership.state.is_some();
     let session = m.conns != 0;
     let invitable = !in_mesh && m.stack.invite_rx.invitable(now_us);
-    let d = duties(&Situation { in_mesh, gateway: in_mesh && session, session, linked: false, asked: m.stack.nearby_asked(now_us), invitable });
+    let d = duties(&Situation { in_mesh, gateway: in_mesh && session, session, linked: false, orphan: false, asked: m.stack.nearby_asked(now_us), invitable });
     let s = &mut m.stack;
     s.disco.hello = d.hello;
     s.disco.flags = (invitable as u8 * HELLO_INVITABLE) | (d.busy as u8 * HELLO_BUSY) | (m.touch as u8 * HELLO_TOUCH);
