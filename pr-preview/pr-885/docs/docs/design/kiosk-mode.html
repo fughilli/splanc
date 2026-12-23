@@ -207,6 +207,7 @@
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../quickstart.html">Quickstart</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../manifesto.html">The manifesto</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../whats-new.html">What's new</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../architecture.html">Architecture</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../../subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -276,10 +277,12 @@
 <li class="toctree-l2"><a class="reference internal" href="ios-support.html">iOS support</a></li>
 <li class="toctree-l2"><a class="reference internal" href="on-device-models.html">On-device models</a></li>
 <li class="toctree-l2"><a class="reference internal" href="effects-demo.html">Effects demo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../requirements-driven-development.html">Requirements-driven development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../infra-risk-analysis.html">Infrastructure risk analysis</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">Meta</span></p>
 <ul>
@@ -334,8 +337,9 @@ the effects. They cannot reconfigure the fixture, and nothing they do survives a
 reboot or an idle timeout.</p>
 <p>Firmware: <code class="docutils literal notranslate"><span class="pre">firmware/player_app/kiosk_ffi.rs</span></code> (state, gate, protocol) and
 <code class="docutils literal notranslate"><span class="pre">main.cpp</span></code> (persistence, revert, pushes, console). Protocol:
-<code class="docutils literal notranslate"><span class="pre">shared/protocol/proto/ledmapper.proto</span></code> (“Kiosk mode”). HITL gate:
-<code class="docutils literal notranslate"><span class="pre">//pi/hitl/harness:kiosk_netstack</span></code>.</p>
+<code class="docutils literal notranslate"><span class="pre">shared/protocol/proto/ledmapper.proto</span></code> (“Kiosk mode”). HITL gates:
+<code class="docutils literal notranslate"><span class="pre">//pi/hitl/harness:kiosk_netstack</span></code> (the lock, persistence, owner) and
+<code class="docutils literal notranslate"><span class="pre">//pi/hitl/harness:kiosk_visitor_netstack</span></code> (kiosk v2 visitors, below).</p>
 <section id="protocol">
 <h2>Protocol<a class="headerlink" href="#protocol" title="Link to this heading">¶</a></h2>
 <div class="table-wrapper colwidths-auto docutils container">
@@ -359,7 +363,11 @@ reboot or an idle timeout.</p>
 <td><p>ClientMessage 94</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">kiosk_status</span></code> or <code class="docutils literal notranslate"><span class="pre">error</span> <span class="pre">kiosk_bad_secret</span></code></p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">kiosk_status</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">kiosk_visitor_hello{pass,</span> <span class="pre">gen}</span></code></p></td>
+<td><p>ClientMessage 154</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">kiosk_status{visitor_ok}</span></code> or <code class="docutils literal notranslate"><span class="pre">error</span> <span class="pre">kiosk_bad_pass</span></code> / <code class="docutils literal notranslate"><span class="pre">kiosk_pass_expired</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">kiosk_status</span></code></p></td>
 <td><p>ServerMessage 52</p></td>
 <td><p>reply, and pushed unsolicited (<code class="docutils literal notranslate"><span class="pre">event</span></code>)</p></td>
 </tr>
@@ -367,7 +375,8 @@ reboot or an idle timeout.</p>
 </table>
 </div>
 <ul class="simple">
-<li><p><strong>Capability:</strong> <code class="docutils literal notranslate"><span class="pre">welcome.features</span></code> contains <code class="docutils literal notranslate"><span class="pre">&quot;kiosk&quot;</span></code>. The app sends <code class="docutils literal notranslate"><span class="pre">get_kiosk_status</span></code> after hello.</p></li>
+<li><p><strong>Capability:</strong> <code class="docutils literal notranslate"><span class="pre">welcome.features</span></code> contains <code class="docutils literal notranslate"><span class="pre">&quot;kiosk&quot;</span></code>. The app sends <code class="docutils literal notranslate"><span class="pre">get_kiosk_status</span></code> after hello.
+<code class="docutils literal notranslate"><span class="pre">&quot;kiosk_pass&quot;</span></code> adds everything under “Visitors” below.</p></li>
 <li><p><strong>Refusals:</strong> <code class="docutils literal notranslate"><span class="pre">Error{code:</span> <span class="pre">&quot;kiosk_locked&quot;}</span></code>.</p></li>
 <li><p><strong>Errors from <code class="docutils literal notranslate"><span class="pre">set_kiosk_config</span></code>:</strong></p>
 <ul>
@@ -394,8 +403,10 @@ ClientMessage arm is classified (<code class="docutils literal notranslate"><spa
 <ul class="simple">
 <li><p><strong>Play</strong> (allowed; counts as activity): <code class="docutils literal notranslate"><span class="pre">set_playback</span></code>, <code class="docutils literal notranslate"><span class="pre">submit_effect</span></code> (either
 deck), <code class="docutils literal notranslate"><span class="pre">set_effect</span></code>, <code class="docutils literal notranslate"><span class="pre">set_uniforms</span></code> (the live channel too), <code class="docutils literal notranslate"><span class="pre">set_texture</span></code>,
-<code class="docutils literal notranslate"><span class="pre">set_brightness</span></code> (no cap), <code class="docutils literal notranslate"><span class="pre">set_crossfade</span></code>, <code class="docutils literal notranslate"><span class="pre">blend_keypoints</span></code>, and an
-<code class="docutils literal notranslate"><span class="pre">upload_chunk</span></code> of kind EFFECT.</p></li>
+<code class="docutils literal notranslate"><span class="pre">set_brightness</span></code> (no cap), <code class="docutils literal notranslate"><span class="pre">set_crossfade</span></code>, <code class="docutils literal notranslate"><span class="pre">blend_keypoints</span></code>, an
+<code class="docutils literal notranslate"><span class="pre">upload_chunk</span></code> of kind EFFECT, <code class="docutils literal notranslate"><span class="pre">load_stored_effect</span></code> (a kiosk effect),
+<code class="docutils literal notranslate"><span class="pre">loop_control{resume}</span></code>, and (D-720) a <code class="docutils literal notranslate"><span class="pre">mesh_send</span></code> whose inner is in the visitor scope.
+With a guest pass, each needs the connection’s <code class="docutils literal notranslate"><span class="pre">kiosk_visitor_hello</span></code> first.</p></li>
 <li><p><strong>Read</strong> (allowed; not activity): <code class="docutils literal notranslate"><span class="pre">hello</span></code>, <code class="docutils literal notranslate"><span class="pre">time_sync_ping</span></code>, the get/list
 queries (including <code class="docutils literal notranslate"><span class="pre">get_stored_map</span></code>, the map download), <code class="docutils literal notranslate"><span class="pre">set_perf</span></code> /
 <code class="docutils literal notranslate"><span class="pre">get_perf_report</span></code>, <code class="docutils literal notranslate"><span class="pre">set_time_base</span></code>, <code class="docutils literal notranslate"><span class="pre">get_ota_status</span></code>, <code class="docutils literal notranslate"><span class="pre">get_kiosk_status</span></code>,
@@ -425,8 +436,12 @@ unlock does not re-enable it; disable the kiosk first.</p>
 The snapshot frames are written before the record, so a power cut never leaves a
 record pointing at a torn snapshot.</p>
 <ul>
-<li><p><code class="docutils literal notranslate"><span class="pre">/lfs/kiosk.cfg</span></code>: the 112-byte record. It holds enabled, has_attract, the
-timeout, the attract brightness, the secret and the attract effect id.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">/lfs/kiosk.cfg</span></code>: the 172-byte record (version 2). It holds enabled, has_attract,
+the timeout, the attract brightness, the secret and the attract effect id; then the
+guest pass and its generation and expiry, the pass-required / loop-on-idle /
+visitor-mesh / visitor-AI switches, the visitor group, and up to 8 kiosk effects
+(FNV-1a hashes of their ids). A version-1 record (112 bytes, kiosk v1 firmware) still
+reads: the new fields take their defaults (all switches on, no pass yet).</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">/lfs/kiosk_fx.pb</span></code>: the attract effect, as a <code class="docutils literal notranslate"><span class="pre">submit_effect</span></code> frame re-encoded
 from deck A, with JIT patches undone.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">/lfs/kiosk_un.pb</span></code>: its live uniforms, as a <code class="docutils literal notranslate"><span class="pre">set_uniforms</span></code> frame.</p></li>
@@ -437,17 +452,36 @@ snapshot frames instead of <code class="docutils literal notranslate"><span clas
 crossfade to deck A and restores the attract brightness.</p></li>
 </ul>
 </section>
-<section id="idle-revert">
-<h2>Idle revert<a class="headerlink" href="#idle-revert" title="Link to this heading">¶</a></h2>
+<section id="back-to-the-show">
+<h2>Back to the show<a class="headerlink" href="#back-to-the-show" title="Link to this heading">¶</a></h2>
 <ul class="simple">
 <li><p>Every Play op restarts the idle timer. An owner-unlocked connection’s Play ops
-count too: what shows is no longer the captured snapshot, so it reverts after the
+count too: what shows is no longer the captured snapshot, so it returns after the
 owner leaves unless they re-capture.</p></li>
 <li><p>After <code class="docutils literal notranslate"><span class="pre">idle_timeout_s</span></code> (default 120, range 10..86400) with no visitor activity,
-<code class="docutils literal notranslate"><span class="pre">lm_kiosk_tick</span></code> asks for a revert. This applies whether or not anyone is
-connected, and only if a visitor changed something since the last revert.</p></li>
-<li><p>The revert is the same replay as at boot, under the player mutex. Then the
-device pushes <code class="docutils literal notranslate"><span class="pre">kiosk_status{event:</span> <span class="pre">REVERTED}</span></code>.</p></li>
+<code class="docutils literal notranslate"><span class="pre">lm_kiosk_tick</span></code> asks for the return, only if a visitor changed something since the
+last one. <strong>A visitor still connected holds it</strong> (they are playing, or reading the
+screen): up to 10 timeouts, a backstop for a phone that never drops. D-719’s takeover
+bounds the BLE case (below).</p></li>
+<li><p><strong>Where it goes:</strong> to the running loop’s current entry when <code class="docutils literal notranslate"><span class="pre">loop_on_idle</span></code> and a loop
+runs (<code class="docutils literal notranslate"><span class="pre">lm_loop_kiosk_revert</span></code> semantics: the loop resumes), else to the attract
+snapshot.</p></li>
+<li><p><strong>How:</strong> a crossfade, never a cut. The snapshot’s two frames are read outside the
+player mutex, loaded onto the deck that is NOT showing, and <code class="docutils literal notranslate"><span class="pre">start_xf_ramp</span></code> glides
+there over 2 s; the brightness the show had before the visitor glides back with it.
+The show may therefore end up on deck B: a re-capture (<code class="docutils literal notranslate"><span class="pre">capture_attract_from_current</span></code>)
+takes the showing deck. Only when the fade is impossible (a power transition holds
+deck B, no heap) does it fall back to the old cut (replay onto deck A, park deck B).</p></li>
+<li><p><strong>A visitor’s “Back to the show”:</strong> <code class="docutils literal notranslate"><span class="pre">loop_control{action:</span> <span class="pre">RESUME}</span></code> is a Play op for a
+visitor (the other loop actions stay the owner’s): the return starts at once (on its
+<code class="docutils literal notranslate"><span class="pre">apply_at_ms</span></code> frame if it carries one).</p></li>
+<li><p><strong>The scratch wipe (D-717):</strong> a visitor’s own effect (a <code class="docutils literal notranslate"><span class="pre">submit_effect</span></code> without
+<code class="docutils literal notranslate"><span class="pre">store</span></code> from a locked connection, loaded now, held or staged) is marked scratch on its
+deck. Once the return’s fade is over, every scratch deck that no longer shows is
+deactivated and cleared (its bytecode freed); <code class="docutils literal notranslate"><span class="pre">kiosk_status.scratch_active</span></code> reports
+it. A visitor’s effect is never written to flash or the effect store; the app may keep
+a copy on the phone.</p></li>
+<li><p>The device pushes <code class="docutils literal notranslate"><span class="pre">kiosk_status{event:</span> <span class="pre">REVERTED}</span></code> when the return starts.</p></li>
 <li><p>While any connection is owner-unlocked, the timer is held.</p></li>
 <li><p><strong>Pushes</strong>, to every open connection, wss and the BLE central, each with its own
 <code class="docutils literal notranslate"><span class="pre">owner_unlocked</span></code>:</p>
@@ -459,7 +493,66 @@ device pushes <code class="docutils literal notranslate"><span class="pre">kiosk
 </li>
 <li><p>The app counts down locally from <code class="docutils literal notranslate"><span class="pre">idle_remaining_s</span></code> and resets to
 <code class="docutils literal notranslate"><span class="pre">idle_timeout_s</span></code> whenever it sends a Play op.</p></li>
-<li><p>There is no maximum session length.</p></li>
+</ul>
+</section>
+<section id="visitors-kiosk-v2-kiosk-pass">
+<h2>Visitors (kiosk v2, <code class="docutils literal notranslate"><span class="pre">&quot;kiosk_pass&quot;</span></code>)<a class="headerlink" href="#visitors-kiosk-v2-kiosk-pass" title="Link to this heading">¶</a></h2>
+<ul class="simple">
+<li><p><strong>The guest pass (D-715).</strong> <code class="docutils literal notranslate"><span class="pre">set_kiosk_config{rotate_guest_pass}</span></code> makes 16 random
+bytes on the device (<code class="docutils literal notranslate"><span class="pre">esp_fill_random</span></code>) and bumps <code class="docutils literal notranslate"><span class="pre">guest_pass_gen</span></code>;
+<code class="docutils literal notranslate"><span class="pre">guest_pass{bytes}</span></code> sets one (the same pass on every lamp of a mesh kiosk, one QR).
+The pass is returned only in the reply to an owner (unlocked, or the
+<code class="docutils literal notranslate"><span class="pre">set_kiosk_config</span></code> that turned the kiosk on); never in a push, never to a visitor.
+The app puts it in the QR’s URL fragment (<code class="docutils literal notranslate"><span class="pre">#/kiosk?...&amp;p=...</span></code>): a scoped token,
+revocable by rotation, never an owner key.</p></li>
+<li><p><strong>Play needs the pass</strong> while <code class="docutils literal notranslate"><span class="pre">guest_pass_required</span></code> (default on) and a pass exists:
+a locked connection’s Play op without a good <code class="docutils literal notranslate"><span class="pre">kiosk_visitor_hello</span></code> on that connection
+is refused <code class="docutils literal notranslate"><span class="pre">kiosk_pass_required</span></code> (reads stay open, so the app can say “scan the QR”).
+A wrong pass or generation gets <code class="docutils literal notranslate"><span class="pre">kiosk_bad_pass</span></code> and the 2 s lockout; a pass past
+<code class="docutils literal notranslate"><span class="pre">guest_pass_not_after_s</span></code> gets <code class="docutils literal notranslate"><span class="pre">kiosk_pass_expired</span></code> (only once the clock is set:
+without a clock the pass stands, rotation is the real revocation). A rotation ends
+every visitor’s pass at once.</p></li>
+<li><p><strong>Kiosk effects.</strong> <code class="docutils literal notranslate"><span class="pre">kiosk_effects{effect_ids}</span></code> (at most 8; empty = every stored
+effect) are the stored effects a visitor may <code class="docutils literal notranslate"><span class="pre">load_stored_effect</span></code>; others are refused
+<code class="docutils literal notranslate"><span class="pre">kiosk_not_allowed</span></code>. <code class="docutils literal notranslate"><span class="pre">kiosk_status.kiosk_effect_mask</span></code> bit i says the i-th entry of
+<code class="docutils literal notranslate"><span class="pre">list_stored_effects</span></code> (in the reply’s own order) is one.</p></li>
+<li><p><strong>One visitor at a time (D-719).</strong> A BLE central that is not owner-unlocked and has
+not played for 60 s (or never played, 60 s after connecting) is disconnected
+gracefully (<code class="docutils literal notranslate"><span class="pre">improv_ble_request_disconnect</span></code>), once per connection, so the next phone
+can connect.</p></li>
+<li><p><strong>The advertisement.</strong> The BLE scan response carries a kiosk marker before the name
+(shortened to fit): Manufacturer Specific Data <code class="docutils literal notranslate"><span class="pre">05</span> <span class="pre">FF</span> <span class="pre">FF</span> <span class="pre">FF</span> <span class="pre">'K'</span> <span class="pre">flags</span></code> (company id
+0xFFFF, the reserved test id), flags bit0 kiosk on, bit1 the QR’s pass is required,
+bit2 a visitor is connected, bit3 visitors control the mesh group (set only while the
+fixture is in a mesh). The primary
+advertisement (the Improv service UUID phones filter on) is unchanged. Advertising
+stops while a central is connected, so “busy” is seen only by a scanner that caught
+the last advertisement.</p></li>
+<li><p><strong>The mesh group (D-720).</strong> With <code class="docutils literal notranslate"><span class="pre">visitor_mesh</span></code> (default on), a visitor’s <code class="docutils literal notranslate"><span class="pre">mesh_send</span></code>
+plays the whole group (<code class="docutils literal notranslate"><span class="pre">visitor_mesh_group</span></code>, 0 = every member):</p>
+<ul>
+<li><p>the gateway lamp (the one the phone is connected to) needs no gateway session: its
+kiosk checked the pass. It relays only the visitor scope
+(<code class="docutils literal notranslate"><span class="pre">splanc_mesh::gateway::visitor_arm</span></code>: <code class="docutils literal notranslate"><span class="pre">set_effect</span></code>, <code class="docutils literal notranslate"><span class="pre">set_uniforms</span></code>,
+<code class="docutils literal notranslate"><span class="pre">set_brightness</span></code>, <code class="docutils literal notranslate"><span class="pre">set_crossfade</span></code>, <code class="docutils literal notranslate"><span class="pre">blend_keypoints</span></code>, <code class="docutils literal notranslate"><span class="pre">load_stored_effect</span></code>, a
+<code class="docutils literal notranslate"><span class="pre">submit_effect</span></code> without <code class="docutils literal notranslate"><span class="pre">store</span></code>, <code class="docutils literal notranslate"><span class="pre">loop_control{resume}</span></code>), to the kiosk’s group
+whatever the app asked, on the non-admin mesh port <code class="docutils literal notranslate"><span class="pre">VISITOR</span></code> (26). No schedule,
+settings or firmware rights. A visitor’s own effect goes as one visitor scene
+(each member fetches the blob and loads it at once, never staged or stored).</p></li>
+<li><p>each member checks the visitor scope again and its own kiosk (<code class="docutils literal notranslate"><span class="pre">visitor_mesh</span></code> on),
+then dispatches the frame through its kiosk gate as <code class="docutils literal notranslate"><span class="pre">SRC_MESH_VISITOR</span></code>: never
+persisted, a scratch effect, and the member waits for the gateway’s return (30 s
+grace past its own timeout, then it returns alone).</p></li>
+<li><p>the gateway’s own return (its idle timeout) is relayed to the group as
+<code class="docutils literal notranslate"><span class="pre">loop_control{resume}</span></code> 300 ms ahead on the show clock, so every lamp fades back on
+one frame.</p></li>
+</ul>
+</li>
+<li><p><strong>AI authoring (D-718)</strong> is the app’s: <code class="docutils literal notranslate"><span class="pre">visitor_ai</span></code> (default on) is stored and
+reported for it. With it off the lamp also refuses a visitor’s OWN effect (D-751):
+a <code class="docutils literal notranslate"><span class="pre">submit_effect</span></code>, a sharded effect upload, or a <code class="docutils literal notranslate"><span class="pre">mesh_send</span></code> of one, direct or relayed
+to a member, answers <code class="docutils literal notranslate"><span class="pre">kiosk_not_allowed</span></code>; the kiosk’s list still plays. Owner sessions
+are not affected.</p></li>
 </ul>
 </section>
 <section id="owner">
@@ -494,6 +587,36 @@ and drops all unlocks. <code class="docutils literal notranslate"><span class="p
 </li>
 </ol>
 </section>
+</section>
+<section id="opening-the-ios-app-from-the-qr">
+<h2>Opening the iOS app from the QR<a class="headerlink" href="#opening-the-ios-app-from-the-qr" title="Link to this heading">¶</a></h2>
+<p>A kiosk QR is <code class="docutils literal notranslate"><span class="pre">https://splanc.io/app/#/kiosk?v=1&amp;f=…&amp;p=…</span></code> (loop/kiosk spec §3.2). Safari
+on iOS has no Web Bluetooth, so an iPhone visitor needs the native app, which reaches the
+fixture over CoreBluetooth.</p>
+<ul class="simple">
+<li><p><strong>App installed.</strong> The camera scan is a universal link: iOS opens the app and
+<code class="docutils literal notranslate"><span class="pre">web/src/net/appLinks.ts</span></code> routes it to <code class="docutils literal notranslate"><span class="pre">#/kiosk?…</span></code>. This needs splanc.io’s
+<code class="docutils literal notranslate"><span class="pre">/.well-known/apple-app-site-association</span></code> to name the <code class="docutils literal notranslate"><span class="pre">/kiosk?*</span></code> fragment next to
+<code class="docutils literal notranslate"><span class="pre">/share?*</span></code> (the site repo, below). The app opens only these two routes from a link
+(<code class="docutils literal notranslate"><span class="pre">APP_LINK_ROUTES</span></code>).</p></li>
+<li><p><strong>App not installed.</strong> The web page says “Get the Splanc app”. iOS passes no link through
+an App Store or TestFlight install, so the visitor scans the QR again after installing,
+or uses the visitor screen’s “Find the installation near me” (D-716).</p></li>
+<li><p><strong>Same-domain caveat.</strong> iOS does not open a universal link tapped on a splanc.io page, so
+an “Open in the app” button on <code class="docutils literal notranslate"><span class="pre">splanc.io/app</span></code> can’t switch to the app. A camera scan, or
+a link from another app, does.</p></li>
+</ul>
+<p>The site change (the <code class="docutils literal notranslate"><span class="pre">components</span></code> list of the one <code class="docutils literal notranslate"><span class="pre">details</span></code> entry):</p>
+<div class="highlight-json notranslate"><div class="highlight"><pre><span></span><span class="p">{</span>
+<span class="w">  </span><span class="nt">&quot;/&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;/app/*&quot;</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">&quot;#&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;/kiosk?*&quot;</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">&quot;comment&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;Splanc kiosk QR codes (play an installation as a visitor) open the iOS app&quot;</span>
+<span class="p">}</span>
+</pre></div>
+</div>
+<p>Merging it deploys the site, so the owner reviews it there. Phones read the file through
+Apple’s CDN, which caches it, and mostly when the app is installed or updated: check a new
+entry with a fresh install a day after the deploy.</p>
 </section>
 <section id="notes">
 <h2>Notes<a class="headerlink" href="#notes" title="Link to this heading">¶</a></h2>
@@ -550,11 +673,13 @@ connects.</p></li>
 <li><a class="reference internal" href="#protocol">Protocol</a></li>
 <li><a class="reference internal" href="#the-gate">The gate</a></li>
 <li><a class="reference internal" href="#persistence">Persistence</a></li>
-<li><a class="reference internal" href="#idle-revert">Idle revert</a></li>
+<li><a class="reference internal" href="#back-to-the-show">Back to the show</a></li>
+<li><a class="reference internal" href="#visitors-kiosk-v2-kiosk-pass">Visitors (kiosk v2, <code class="docutils literal notranslate"><span class="pre">&quot;kiosk_pass&quot;</span></code>)</a></li>
 <li><a class="reference internal" href="#owner">Owner</a><ul>
 <li><a class="reference internal" href="#enabling-on-a-fixture">Enabling on a fixture</a></li>
 </ul>
 </li>
+<li><a class="reference internal" href="#opening-the-ios-app-from-the-qr">Opening the iOS app from the QR</a></li>
 <li><a class="reference internal" href="#notes">Notes</a></li>
 </ul>
 </li>

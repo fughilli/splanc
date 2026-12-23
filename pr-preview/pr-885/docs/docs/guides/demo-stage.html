@@ -207,6 +207,7 @@
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../quickstart.html">Quickstart</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../manifesto.html">The manifesto</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../whats-new.html">What's new</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../architecture.html">Architecture</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../../subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -276,10 +277,12 @@
 <li class="toctree-l2"><a class="reference internal" href="../design/ios-support.html">iOS support</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../design/on-device-models.html">On-device models</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../design/effects-demo.html">Effects demo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../design/fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../requirements-driven-development.html">Requirements-driven development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../infra-risk-analysis.html">Infrastructure risk analysis</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">Meta</span></p>
 <ul>
@@ -364,7 +367,7 @@ npx<span class="w"> </span>-y<span class="w"> </span>https://splanc.io/agent/spl
 </pre></div>
 </div>
 <p>It finds the fixtures the same way the MCP server does, then opens the stage page
-(<code class="docutils literal notranslate"><span class="pre">http://localhost:7420/</span></code>). Drag that window to the TV and make it full screen (Chrome:
+(<code class="docutils literal notranslate"><span class="pre">http://127.0.0.1:7420/</span></code>). Drag that window to the TV and make it full screen (Chrome:
 Ctrl+Cmd+F). Each fixture with a stored map appears in the live-preview strip right away,
 dimmed, until an effect runs on it.</p>
 <p>Options: <code class="docutils literal notranslate"><span class="pre">--port</span> <span class="pre">7420</span></code>; <code class="docutils literal notranslate"><span class="pre">--effort</span> <span class="pre">low</span></code> for quicker, simpler replies (default <code class="docutils literal notranslate"><span class="pre">medium</span></code>);
@@ -382,7 +385,7 @@ itself to frame it). Start it on the phone; the phone and the laptop must be on 
 (<code class="docutils literal notranslate"><span class="pre">https://&lt;phone&gt;:8081/</span></code>; for stock ScreenStream tap the <code class="docutils literal notranslate"><span class="pre">http://…:8080/</span></code> link). Tap
 <strong>Show on the TV</strong>. The phone’s screen appears in the slot.</p></li>
 <li><p>There’s no certificate warning to accept: the stage connects to the phone itself and shows its
-page from <code class="docutils literal notranslate"><span class="pre">localhost</span></code>. It pins the certificate the phone presents when paired (<strong>Phone</strong> shows
+page from <code class="docutils literal notranslate"><span class="pre">127.0.0.1</span></code>. It pins the certificate the phone presents when paired (<strong>Phone</strong> shows
 its SHA-256; ScreenStream shows the same one), and refuses a different one until you pair again.</p></li>
 <li><p>Press <strong>F</strong> to show the phone large across the stage (the header stays in view); <strong>F</strong> or
 <strong>Esc</strong> puts it back in its slot.</p></li>
