@@ -184,6 +184,41 @@ class BootHeapBudgetTest(unittest.TestCase):
             )
 
 
+class RuntimeReserveTest(unittest.TestCase):
+    """kRuntimeHeapReserve tracks the measured worst-state draw (ram-refactor.md C2).
+
+    `runtime_draw` in the manifest is the heap the running board takes after its boot-time
+    LED buffers in the heaviest state measured on HITL (boot heap - LED buffers - min free;
+    by-design borrows that the floor covers, like #1108's big-record loans, excluded). The
+    reserve may not fall below it plus `margin`, so a PR that adds runtime draw must
+    re-measure. It may not sit a whole KB above that either, so a cut that lowers the draw
+    hands its bytes to the LED buffers instead of leaving them in a stale reserve.
+    """
+
+    def test_reserve_tracks_measured_draw(self):
+        manifest = json.load(open(runfile(os.environ["MANIFEST"])))
+        main_cpp = open(runfile(os.environ["MAIN_CPP"])).read()
+        reserve = main_cpp_const(main_cpp, "kRuntimeHeapReserve")
+        draw = manifest["runtime_draw"]
+        low = draw["bytes"] + draw["margin"]
+        print(
+            "kRuntimeHeapReserve %d B; measured worst draw %d B (%s) + margin %d = %d"
+            % (reserve, draw["bytes"], draw["state"], draw["margin"], low)
+        )
+        self.assertGreaterEqual(
+            reserve,
+            low,
+            "kRuntimeHeapReserve is below the measured worst-state draw + margin: the LED "
+            "buffers would be sized into heap the running board needs",
+        )
+        self.assertLess(
+            reserve - low,
+            1024,
+            "kRuntimeHeapReserve is a whole KB above the measured draw + margin: lower it "
+            "(the bytes belong to the LED buffers), or record the heavier state measured",
+        )
+
+
 def update(elf, manifest_path, boot_heap):
     heap_start, rtc_end, sections, syms = layout(elf)
     m = json.load(open(manifest_path))
