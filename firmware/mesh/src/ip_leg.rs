@@ -451,6 +451,10 @@ impl Backhaul for WithIp {
         self.air.take_tx_stamp()
     }
 
+    fn peer_away(&mut self, now_us: i64, node: NodeId) {
+        self.air.peer_away(now_us, node);
+    }
+
     fn links(&self, now_us: i64, out: &mut [Link]) -> usize {
         let mut n = self.air.links(now_us, out);
         for q in self.ip.live_peers(now_us) {
