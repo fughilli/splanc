@@ -10,6 +10,7 @@
 use crate::bus::{BusError, I2cBus};
 use crate::calib::{Calibration, FLAG_ACCEL, FLAG_EXTRINSIC, FLAG_GYRO_BIAS, FLAG_MOUNT, FLAG_YAW_RESOLVED};
 use crate::fusion::{AttitudeFilter, Mahony, MahonyParams, RestDetector};
+use crate::mag::{MagCal, MagLearner, SolveGate};
 use crate::gesture::{GestureParams, Gestures};
 use crate::math::{Quat, Vec3, GRAVITY};
 use crate::mpu6050::{self as mpu, Config, Family, Found, Raw, Variant, FIFO_SAMPLE_BYTES};
@@ -108,6 +109,25 @@ pub struct Snapshot {
     pub cal_flags: u8,
     pub mount_poses: u8,
     pub mount_residual_deg: f32,
+    /// Magnetometer: 0 none, 1 calibrating (turn the board), 2 heading locked,
+    /// 3 locked but the last reading was rejected (field magnitude off).
+    pub mag_state: u8,
+    /// Calibrated field, fixture frame, µT.
+    pub mag_ut: [f32; 3],
+    /// |field| the calibration expects, µT.
+    pub mag_field_ut: f32,
+    /// The magnetometer -> IMU axis alignment (mag::axis_rot index).
+    pub mag_rot: u8,
+    /// Calibration progress: rotation coverage (rad², locks at ~0.15).
+    pub mag_excitation: f32,
+    /// Readings rejected as disturbed since start.
+    pub mag_rejected: u32,
+    /// Barometer: 1 once a reading arrived.
+    pub baro_ok: u8,
+    pub pressure_pa: f32,
+    pub baro_temp_c: f32,
+    /// Height above the first reading, m (hypsometric, from the pressure ratio).
+    pub baro_alt_m: f32,
     pub calibrated_at: u32,
 }
 
@@ -146,6 +166,16 @@ impl Default for Snapshot {
             mount_poses: 0,
             mount_residual_deg: 0.0,
             calibrated_at: 0,
+            mag_state: 0,
+            mag_ut: [0.0; 3],
+            mag_field_ut: 0.0,
+            mag_rot: 0,
+            mag_excitation: 0.0,
+            mag_rejected: 0,
+            baro_ok: 0,
+            pressure_pa: 0.0,
+            baro_temp_c: 0.0,
+            baro_alt_m: 0.0,
         }
     }
 }
@@ -220,6 +250,22 @@ pub struct Hub<F: AttitudeFilter = Mahony> {
     cyc_n: u32,
     cyc_mean_pub: u32,
     cyc_min_pub: u32,
+    /// Gyro rotation integrated since the last magnetometer sample, IMU frame, rad.
+    mag_theta: Vec3,
+    mag_learner: MagLearner,
+    mag_cal: Option<MagCal>,
+    mag_dirty: bool,
+    /// The next heading correction snaps (a fresh calibration or a reset).
+    mag_snap: bool,
+    mag_last_us: u64,
+    mag_fix: Vec3,
+    mag_field_ema: f32,
+    mag_rejected: u32,
+    mag_disturbed: bool,
+    baro_ok: bool,
+    pressure_pa: f32,
+    baro_temp_c: f32,
+    baro_p0: f32,
 }
 
 impl Hub<Mahony> {
@@ -275,6 +321,20 @@ impl<F: AttitudeFilter> Hub<F> {
             cyc_n: 0,
             cyc_mean_pub: 0,
             cyc_min_pub: 0,
+            mag_theta: Vec3::ZERO,
+            mag_learner: MagLearner::new(),
+            mag_cal: None,
+            mag_dirty: false,
+            mag_snap: false,
+            mag_last_us: 0,
+            mag_fix: Vec3::ZERO,
+            mag_field_ema: 0.0,
+            mag_rejected: 0,
+            mag_disturbed: false,
+            baro_ok: false,
+            pressure_pa: 0.0,
+            baro_temp_c: 0.0,
+            baro_p0: 0.0,
         }
     }
 
@@ -602,6 +662,11 @@ impl<F: AttitudeFilter> Hub<F> {
                 self.accel_suspect = !(0.95..=1.05).contains(&m);
             }
         }
+        // The rotation the magnetometer learner pairs with the next mag sample,
+        // in the raw IMU frame (the mag calibration maps mag -> IMU frame).
+        let w_fix = w.sub(self.filter.gyro_bias());
+        let w_imu = if self.cal.flags & FLAG_MOUNT != 0 { self.cal.mount.rotate_inv(w_fix) } else { w_fix };
+        self.mag_theta = self.mag_theta.add(w_imu.scale(dt));
         self.filter.update(a, w, dt);
         let q = self.filter.quat();
         let up_b = q.up_in_body();
@@ -706,6 +771,84 @@ impl<F: AttitudeFilter> Hub<F> {
         Ok(())
     }
 
+    /// One magnetometer reading (µT, the magnetometer's own frame). Before a
+    /// calibration exists it feeds the learner (the board has to be turned
+    /// about two axes); after, it corrects the heading. Call at 10-100 Hz,
+    /// interleaved with the IMU samples (the gyro between two calls is
+    /// integrated by [`Hub::ingest`]).
+    pub fn ingest_mag(&mut self, m_ut: [f32; 3], now_us: u64) {
+        let m = Vec3::from_array(m_ut);
+        let theta = core::mem::replace(&mut self.mag_theta, Vec3::ZERO);
+        let dt = if self.mag_last_us == 0 { 0.0 } else { (now_us.wrapping_sub(self.mag_last_us) as f32 * 1e-6).min(1.0) };
+        self.mag_last_us = now_us;
+        let Some(cal) = self.mag_cal else {
+            self.mag_learner.add(m, theta);
+            if self.mag_learner.samples() % 10 == 0 {
+                if let Some(sol) = self.mag_learner.solve(SolveGate::default()) {
+                    self.mag_cal = Some(sol.cal);
+                    self.mag_field_ema = sol.cal.field_ut;
+                    self.mag_dirty = true;
+                    self.mag_snap = true;
+                }
+            }
+            return;
+        };
+        let m_imu = cal.apply(m);
+        let m_fix = if self.cal.flags & FLAG_MOUNT != 0 { self.cal.mount.rotate(m_imu) } else { m_imu };
+        self.mag_fix = m_fix;
+        let f = m_fix.norm();
+        // A nearby magnet, a motor or the LED current: |field| moves away from
+        // what the calibration saw. Skip those readings instead of steering
+        // the heading with them.
+        self.mag_disturbed = !(f > 0.75 * cal.field_ut && f < 1.25 * cal.field_ut);
+        if self.mag_disturbed {
+            self.mag_rejected = self.mag_rejected.wrapping_add(1);
+            return;
+        }
+        self.mag_field_ema += 0.01 * (f - self.mag_field_ema);
+        // ~10 s heading time constant: slow enough to ride out short
+        // disturbances that keep |field|, fast enough to pull gyro yaw drift.
+        let k = if self.mag_snap { 1.0 } else { (0.1 * dt).min(1.0) };
+        self.mag_snap = false;
+        self.filter.correct_heading(m_fix, k);
+    }
+
+    /// Install a stored magnetometer calibration (or None to recalibrate).
+    pub fn load_mag_cal(&mut self, cal: Option<MagCal>) {
+        self.mag_cal = cal;
+        self.mag_learner.reset();
+        self.mag_snap = cal.is_some();
+        if let Some(c) = cal {
+            self.mag_field_ema = c.field_ut;
+        }
+    }
+
+    pub fn mag_cal(&self) -> Option<MagCal> {
+        self.mag_cal
+    }
+
+    /// The magnetometer calibration changed (persist it); clears the flag.
+    pub fn take_mag_dirty(&mut self) -> bool {
+        core::mem::replace(&mut self.mag_dirty, false)
+    }
+
+    /// One barometer reading: pressure (Pa) and its die temperature (°C).
+    /// The first reading is the altitude reference.
+    pub fn ingest_baro(&mut self, pressure_pa: f32, temp_c: f32) {
+        if !(pressure_pa > 30_000.0 && pressure_pa < 120_000.0) {
+            return;
+        }
+        if !self.baro_ok {
+            self.baro_p0 = pressure_pa;
+            self.pressure_pa = pressure_pa;
+            self.baro_ok = true;
+        }
+        // Light smoothing (~0.5 s at 20 Hz): the BMP580's noise is ~0.1 Pa
+        // RMS with oversampling, ~1 cm, but HVAC gusts are larger.
+        self.pressure_pa += 0.1 * (pressure_pa - self.pressure_pa);
+        self.baro_temp_c = temp_c;
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         let q = self.filter.quat();
         let down = q.up_in_body().scale(-1.0);
@@ -746,6 +889,21 @@ impl<F: AttitudeFilter> Hub<F> {
             mount_poses: self.cal.mount_poses,
             mount_residual_deg: self.cal.mount_residual_deg,
             calibrated_at: self.cal.calibrated_at,
+            mag_state: match (self.mag_cal, self.mag_disturbed) {
+                (Some(_), true) => 3,
+                (Some(_), false) => 2,
+                (None, _) if self.mag_learner.samples() > 0 => 1,
+                _ => 0,
+            },
+            mag_ut: self.mag_fix.to_array(),
+            mag_field_ut: self.mag_cal.map(|c| c.field_ut).unwrap_or(0.0),
+            mag_rot: self.mag_cal.map(|c| c.rot).unwrap_or(0),
+            mag_excitation: if self.mag_cal.is_some() { 0.0 } else { self.mag_learner.excitation() },
+            mag_rejected: self.mag_rejected,
+            baro_ok: self.baro_ok as u8,
+            pressure_pa: self.pressure_pa,
+            baro_temp_c: self.baro_temp_c,
+            baro_alt_m: if self.baro_ok { baro_height_m(self.baro_p0, self.pressure_pa, self.baro_temp_c) } else { 0.0 },
         }
     }
 
@@ -753,4 +911,19 @@ impl<F: AttitudeFilter> Hub<F> {
     pub fn family(&self) -> Option<Family> {
         self.variant().map(|v| v.family())
     }
+}
+
+/// Height of pressure `p` above reference pressure `p0`, m: the hypsometric
+/// equation with the air temperature taken from the barometer's die (an
+/// indoor approximation), ln(p0/p) by its atanh series (exact to < 1e-6 for
+/// the ±10% pressure range a building spans).
+pub fn baro_height_m(p0: f32, p: f32, temp_c: f32) -> f32 {
+    if !(p0 > 0.0 && p > 0.0) {
+        return 0.0;
+    }
+    let u = (p0 - p) / (p0 + p);
+    let u2 = u * u;
+    let ln = 2.0 * u * (1.0 + u2 / 3.0 + u2 * u2 / 5.0 + u2 * u2 * u2 / 7.0);
+    // R_d / g = 287.05 / 9.80665 = 29.27 m/K.
+    29.27 * (temp_c + 273.15) * ln
 }

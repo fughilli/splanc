@@ -8,7 +8,10 @@
  *   current and power, with window min/avg/max and the budget as a dashed line.
  * - Sensors: the native motion sensor (get_sensors) and the loaded sensor
  *   driver's exports (get_driver_state), as numbers with sparklines.
- * - Pose (6DoF) and Microphone: placeholders until those drivers land.
+ * - Pose: the fused orientation as a rendered board (world frame, north to the right
+ *   once the compass is locked), roll / pitch / heading, the compass's calibration
+ *   state, and the barometer's pressure and height (get_sensors).
+ * - Microphone: a placeholder until that driver lands.
  *
  * Polling: one request at a time (the client is single-flight), power every
  * tick (~5 Hz) and the sensors on alternate ticks; paused while the page is
@@ -23,6 +26,10 @@ import type { BoardPowerStateMessage, DriverStateMessage, SensorStateMessage } f
 import {
   POWER_SERIES,
   Series,
+  compassLabel,
+  headingDeg,
+  poseSegments,
+  tiltDeg,
   fmtA,
   fmtTemp,
   fmtV,
@@ -64,6 +71,8 @@ function installStyles(): void {
 .tm-spark { width:100%; height:28px; display:block; }
 .tm-sensor { display:grid; grid-template-columns:7rem 1fr 7rem; gap:var(--sp-2); align-items:center; font-size:13px; }
 .tm-sensor > span:last-child { font-variant-numeric:tabular-nums; text-align:right; }
+.tm-pose { display:grid; grid-template-columns:minmax(160px,220px) 1fr; gap:var(--sp-3); align-items:start; }
+.tm-pose canvas { width:100%; aspect-ratio:1; display:block; }
 `;
   document.head.appendChild(style);
 }
@@ -176,6 +185,41 @@ function drawSeries(
     l.samples.forEach((p, i) => (i === 0 ? ctx.moveTo(xFor(p.t), yFor(p.v)) : ctx.lineTo(xFor(p.t), yFor(p.v))));
     ctx.stroke();
   }
+}
+
+const POSE_COLORS = { board: "#9a9aa2", top: "#e8e8ea", x: "#f2555a", y: "#37c871", z: "#5b7cfa" } as const;
+
+/** The board at orientation `q` (fixture -> world, z up), drawn at the canvas's displayed
+ * size x devicePixelRatio, with a north arrow when the compass holds the heading. */
+function drawPose(canvas: HTMLCanvasElement, q: readonly number[], northLocked: boolean): void {
+  const ctx = canvas.getContext("2d");
+  if (ctx === null) return;
+  const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+  const W = canvas.clientWidth || canvas.width;
+  const H = canvas.clientHeight || canvas.height;
+  const bw = Math.max(1, Math.round(W * dpr));
+  const bh = Math.max(1, Math.round(H * dpr));
+  if (canvas.width !== bw || canvas.height !== bh) {
+    canvas.width = bw;
+    canvas.height = bh;
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  const size = Math.min(W, H);
+  ctx.save();
+  ctx.translate(W / 2, H / 2);
+  for (const seg of poseSegments(q, size)) {
+    ctx.strokeStyle = POSE_COLORS[seg.kind];
+    ctx.lineWidth = seg.kind === "board" ? 1 : 2;
+    ctx.beginPath();
+    ctx.moveTo(seg.a[0], seg.a[1]);
+    ctx.lineTo(seg.b[0], seg.b[1]);
+    ctx.stroke();
+  }
+  ctx.restore();
+  ctx.fillStyle = "#9a9aa2";
+  ctx.font = "11px system-ui, sans-serif";
+  ctx.fillText(northLocked ? "world +x = magnetic north →" : "world +x (yaw not referenced) →", 6, H - 8);
 }
 
 interface Plot {
@@ -305,7 +349,26 @@ export function BoardTelemetryScreen(_router: Router): Screen {
     drawSeries(s.canvas, [{ samples: s.series.samples, color: "#5b7cfa" }], { windowMs: SPARK_MS, now: performance.now() });
   }
 
-  const pose = Card(heading("Pose (6DoF)"), note("Coming soon: the solved device pose from the IMU, compass and barometer."));
+  const poseCanvas = document.createElement("canvas");
+  poseCanvas.width = 220;
+  poseCanvas.height = 220;
+  const poseRows = {
+    orient: row("Roll / pitch"),
+    heading: row("Heading"),
+    tilt: row("Tilt from level"),
+    compass: row("Compass"),
+    field: row("Field"),
+    baro: row("Pressure"),
+    alt: row("Height (since boot)"),
+  };
+  const poseInfo = document.createElement("div");
+  poseInfo.append(...Object.values(poseRows).map((r) => r.el));
+  const poseBody = document.createElement("div");
+  poseBody.className = "tm-pose";
+  poseBody.append(poseCanvas, poseInfo);
+  const poseNote = note("Waiting for the motion sensor.");
+  const pose = Card(heading("Pose"), poseNote, poseBody);
+  poseBody.hidden = true;
   const mic = Card(heading("Microphone"), note("Coming soon: VU meter and spectrogram from the onboard microphone."));
 
   el.append(status, powerWrap, sensorCard, pose, mic);
@@ -357,7 +420,36 @@ export function BoardTelemetryScreen(_router: Router): Screen {
     wPlot.update(now);
   }
 
+  function showPose(st: SensorStateMessage | null): void {
+    const running = st !== null && st.status === "SENSOR_STATUS_RUNNING" && st.quat.length === 4;
+    poseBody.hidden = !running;
+    poseNote.hidden = running;
+    if (!running) return;
+    const q = st.quat;
+    const [w, x, y, z] = q as [number, number, number, number];
+    const roll = (Math.atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y)) * 180) / Math.PI;
+    const pitch = (Math.asin(Math.max(-1, Math.min(1, 2 * (w * y - z * x)))) * 180) / Math.PI;
+    const locked = (st.magState ?? 0) >= 2;
+    poseRows.orient.set(`${roll.toFixed(1)}° / ${pitch.toFixed(1)}°`);
+    poseRows.heading.set(`${headingDeg(q).toFixed(1)}°${locked ? "" : " (drifts)"}`, locked ? "" : "tm-warn");
+    poseRows.tilt.set(`${tiltDeg(q).toFixed(1)}°`);
+    const c = compassLabel(st);
+    poseRows.compass.set(c.text, c.cls);
+    const m = st.magUt ?? [];
+    poseRows.field.set(
+      m.length === 3 && (st.magState ?? 0) >= 2
+        ? `${norm(m).toFixed(1)} µT (expects ${(st.magFieldUt ?? 0).toFixed(1)})`
+        : "—",
+    );
+    const pa = st.pressurePa ?? 0;
+    poseRows.baro.set(pa > 0 ? `${(pa / 100).toFixed(2)} hPa · ${(st.baroTempC ?? 0).toFixed(1)} °C` : "no barometer");
+    poseRows.alt.set(pa > 0 ? `${(st.baroAltM ?? 0).toFixed(2)} m` : "—");
+    if (pa > 0) spark("alt", "baro height", st.baroAltM ?? 0, `${(st.baroAltM ?? 0).toFixed(2)} m`);
+    drawPose(poseCanvas, q, locked);
+  }
+
   function showSensors(st: SensorStateMessage | null, drv: DriverStateMessage | null): void {
+    showPose(st);
     const parts: string[] = [];
     if (st && st.status === "SENSOR_STATUS_RUNNING") {
       parts.push(`${st.part} at 0x${st.i2cAddress.toString(16)} · ${st.sampleRateHz} Hz`);

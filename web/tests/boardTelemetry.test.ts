@@ -6,7 +6,12 @@ import { test } from "node:test";
 import type { BoardPowerStateMessage } from "../src/net/proto";
 import {
   Series,
+  compassLabel,
   fmtA,
+  headingDeg,
+  poseSegments,
+  rotate,
+  tiltDeg,
   fmtV,
   inputLabel,
   limiterPct,
@@ -105,4 +110,49 @@ test("power sample values: rail, ports, and total including Qwiic", () => {
   assert.equal(v.port1Ma, 0);
   assert.ok(Math.abs(v.railW - 5.89) < 1e-9);
   assert.ok(Math.abs(v.totalW - (5.89 + 0.033)) < 1e-9);
+});
+
+// -- Pose ---------------------------------------------------------------------
+
+const yawQ = (deg: number): number[] => {
+  const h = (deg * Math.PI) / 360;
+  return [Math.cos(h), 0, 0, Math.sin(h)];
+};
+
+test("rotate: a quarter turn about z takes x to y", () => {
+  const v = rotate(yawQ(90), [1, 0, 0]);
+  assert.ok(Math.abs(v[0]) < 1e-9 && Math.abs(v[1] - 1) < 1e-9 && Math.abs(v[2]) < 1e-9, String(v));
+});
+
+test("heading: clockwise from north, 0..360", () => {
+  assert.equal(headingDeg([1, 0, 0, 0]), 0);
+  // Yaw +90 (counter-clockwise, toward world +y = west) is a 270° compass heading.
+  assert.ok(Math.abs(headingDeg(yawQ(90)) - 270) < 1e-6);
+  assert.ok(Math.abs(headingDeg(yawQ(-30)) - 30) < 1e-6);
+  assert.equal(headingDeg([]), 0);
+});
+
+test("tilt: level is 0, on its edge is 90", () => {
+  assert.ok(tiltDeg([1, 0, 0, 0]) < 1e-6);
+  const h = Math.PI / 4;
+  assert.ok(Math.abs(tiltDeg([Math.cos(h), Math.sin(h), 0, 0]) - 90) < 1e-6);
+});
+
+test("pose segments: 12 box edges and 3 axes, inside the canvas", () => {
+  const segs = poseSegments(yawQ(20), 200);
+  assert.equal(segs.length, 15);
+  assert.equal(segs.filter((s) => s.kind === "top").length, 4);
+  for (const s of segs) for (const p of [s.a, s.b]) assert.ok(Math.abs(p[0]) < 100 && Math.abs(p[1]) < 100, String(p));
+  // The z axis points up on screen (negative y) for a level board.
+  const z = segs.find((s) => s.kind === "z")!;
+  assert.ok(z.b[1] < z.a[1]);
+});
+
+test("compass label follows the magnetometer state", () => {
+  const q = yawQ(-45);
+  assert.match(compassLabel({ quat: q }).text, /no magnetometer/);
+  const cal = compassLabel({ quat: q, magState: 1, magExcitation: 0.075 });
+  assert.equal(cal.text, "calibrating: turn the board about two axes (50%)");
+  assert.equal(compassLabel({ quat: q, magState: 2 }).text, "45° from magnetic north");
+  assert.match(compassLabel({ quat: q, magState: 3 }).text, /rejected/);
 });

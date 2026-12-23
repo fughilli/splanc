@@ -114,6 +114,16 @@ const SNAP_INIT: Snapshot = Snapshot {
     mount_poses: 0,
     mount_residual_deg: 0.0,
     calibrated_at: 0,
+    mag_state: 0,
+    mag_ut: [0.0; 3],
+    mag_field_ut: 0.0,
+    mag_rot: 0,
+    mag_excitation: 0.0,
+    mag_rejected: 0,
+    baro_ok: 0,
+    pressure_pa: 0.0,
+    baro_temp_c: 0.0,
+    baro_alt_m: 0.0,
 };
 
 /// Calibration mailbox: 0 = none, else CalibrateSensors.Action.
@@ -417,6 +427,68 @@ pub unsafe extern "C" fn lm_sensor_board_imu_ingest(accel: *const i16, gyro: *co
     ingest_external(a, g, now_us);
 }
 
+/// A board's magnetometer (splanc.mini's MMC5603): one reading, µT in the
+/// magnetometer's own frame. The hub learns the axis alignment and hard-iron
+/// offset from the gyro while the board turns, then corrects the heading
+/// (ledmapper_sensor::mag). Loop task, player mutex held, IMU feed running.
+///
+/// # Safety
+/// Loop task, player mutex held; `ut` readable for 3 values.
+#[no_mangle]
+pub unsafe extern "C" fn lm_sensor_board_mag_ingest(ut: *const f32, now_us: u64) {
+    if ut.is_null() || OWNER.load(Ordering::Acquire) != OWNER_EXTERNAL {
+        return;
+    }
+    let Some(hub) = (*addr_of_mut!(HUB)).as_mut() else { return };
+    hub.ingest_mag([*ut, *ut.add(1), *ut.add(2)], now_us);
+    publish(&hub.snapshot());
+}
+
+/// A board's barometer (splanc.mini's BMP580): pressure (Pa) and die
+/// temperature (°C). Loop task, player mutex held, IMU feed running.
+///
+/// # Safety
+/// Loop task, player mutex held.
+#[no_mangle]
+pub unsafe extern "C" fn lm_sensor_board_baro_ingest(pressure_pa: f32, temp_c: f32) {
+    if OWNER.load(Ordering::Acquire) != OWNER_EXTERNAL {
+        return;
+    }
+    let Some(hub) = (*addr_of_mut!(HUB)).as_mut() else { return };
+    hub.ingest_baro(pressure_pa, temp_c);
+}
+
+/// Install a stored magnetometer calibration record (ledmapper_sensor::mag::MagCal,
+/// NVS); a bad or empty record starts a new calibration. Returns 1 if installed.
+/// Call after lm_sensor_board_imu_start.
+///
+/// # Safety
+/// Loop task, player mutex held; `rec` readable for `len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn lm_sensor_board_mag_cal_load(rec: *const u8, len: usize) -> i32 {
+    let Some(hub) = (*addr_of_mut!(HUB)).as_mut() else { return 0 };
+    let cal = if rec.is_null() { None } else { ledmapper_sensor::mag::MagCal::decode(core::slice::from_raw_parts(rec, len)) };
+    hub.load_mag_cal(cal);
+    cal.is_some() as i32
+}
+
+/// The magnetometer calibration, if it changed since the last call (to
+/// persist): writes the record into `out` and returns its length, else 0.
+///
+/// # Safety
+/// Loop task, player mutex held; `out` writable for `cap` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn lm_sensor_board_mag_cal_take(out: *mut u8, cap: usize) -> usize {
+    let Some(hub) = (*addr_of_mut!(HUB)).as_mut() else { return 0 };
+    if out.is_null() || cap < ledmapper_sensor::mag::MAG_RECORD_LEN || !hub.take_mag_dirty() {
+        return 0;
+    }
+    let Some(cal) = hub.mag_cal() else { return 0 };
+    let rec = cal.encode();
+    core::ptr::copy_nonoverlapping(rec.as_ptr(), out, rec.len());
+    rec.len()
+}
+
 // -- effects ------------------------------------------------------------------
 
 /// The snapshot, if a sensor is running.
@@ -548,6 +620,19 @@ fn write_sensor_state(w: &mut PbOut, s: &Snapshot, pins: [i32; 3]) {
     w.uint(35, s.mount_poses as u64);
     w.float(36, s.mount_residual_deg);
     w.uint(37, s.calibrated_at as u64 * 1000);
+    if s.mag_state != 0 {
+        w.uint(38, s.mag_state as u64);
+        w.floats(39, &s.mag_ut);
+        w.float(40, s.mag_field_ut);
+        w.uint(41, s.mag_rot as u64);
+        w.float(42, s.mag_excitation);
+        w.uint(43, s.mag_rejected as u64);
+    }
+    if s.baro_ok != 0 {
+        w.float(44, s.pressure_pa);
+        w.float(45, s.baro_temp_c);
+        w.float(46, s.baro_alt_m);
+    }
 }
 
 /// get_sensors -> sensor_state, encoded zero-copy into `out`.

@@ -1201,6 +1201,20 @@ message SensorState {
   uint32 mount_poses = 35;
   float mount_residual_deg = 36;
   uint64 mount_calibrated_at_ms = 37;
+  // Magnetometer (boards with one, e.g. splanc.mini's MMC5603). It calibrates
+  // itself from the gyro while the board is turned about two axes, then holds
+  // yaw 0 to magnetic north. 0 none, 1 calibrating, 2 heading locked, 3 locked
+  // but the last reading was rejected (|field| off: a magnet or motor nearby).
+  uint32 mag_state = 38;
+  repeated float mag_ut = 39 [packed = true];  // calibrated field, fixture frame, uT (3)
+  float mag_field_ut = 40;        // |field| the calibration expects
+  uint32 mag_axis_rot = 41;       // magnetometer -> IMU axis alignment (0..23)
+  float mag_excitation = 42;      // calibration progress: rotation coverage, rad^2 (locks ~0.15)
+  uint32 mag_rejected = 43;       // readings rejected as disturbed
+  // Barometer (unset without one).
+  float pressure_pa = 44;
+  float baro_temp_c = 45;
+  float baro_alt_m = 46;          // height above the first reading since boot
 }
 
 // List the effects the device holds: one per FX deck (deck A's is the last

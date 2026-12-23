@@ -30,6 +30,14 @@ rust_test(
     deps = [":sensor"],
 )
 
+rust_test(
+    name = "mag_test",
+    srcs = ["tests/mag.rs"],
+    crate_root = "tests/mag.rs",
+    edition = "2021",
+    deps = [":sensor"],
+)
+
 # The register-file fake MPU, shared with the player_app integration test
 # (//firmware/player_app:sensor_pool_test drives the C ABI through it).
 exports_files([
