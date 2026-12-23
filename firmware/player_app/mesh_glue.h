@@ -172,6 +172,12 @@ uint8_t *ns_mesh_xfer(void *m, uint32_t *cap) __attribute__((weak));
 void ns_mesh_scenes(void *m, int64_t now_us) __attribute__((weak));
 uint32_t ns_mesh_take_dispatch(void *m, const uint8_t **frame, uint32_t *len) __attribute__((weak));
 void ns_mesh_dispatch_done(void *m, uint32_t status, uint32_t code) __attribute__((weak));
+// The member telemetry (#1424, mesh_gw.rs / mesh_blob.rs): what the scene being dispatched
+// is (a share 3 / a catch-up 4, and its apply_at), and the record's mesh half (TmMesh).
+uint32_t ns_mesh_dispatch_kind(void *m, uint32_t *apply_at) __attribute__((weak));
+uint32_t ns_mesh_telemetry(void *m, int64_t now_us, int64_t sample_local_us, void *out) __attribute__((weak));
+// main.cpp: the load source of the next lm_mesh_member_dispatch.
+void lm_tm_mesh_ctx(uint32_t source, uint32_t apply_at_ms) __attribute__((weak));
 // main.cpp: a staged shared effect forgotten before the mesh frees it.
 void lm_mesh_staged_cancel() __attribute__((weak));
 uint32_t ns_mesh_status_due(void *m, int64_t now_us) __attribute__((weak));
@@ -654,6 +660,11 @@ void service(bool assoc) {
       const uint8_t *f = nullptr;
       uint32_t fl = 0;
       if (!ns_mesh_take_dispatch(g_mesh, &f, &fl)) break;
+      if (ns_mesh_dispatch_kind && lm_tm_mesh_ctx) {
+        uint32_t at = 0;
+        const uint32_t kind = ns_mesh_dispatch_kind(g_mesh, &at);
+        lm_tm_mesh_ctx(kind, at);
+      }
       uint32_t code = 0;
       int32_t st = lm_mesh_member_dispatch(f, fl, &code);
       ns_mesh_dispatch_done(g_mesh, st == 0 ? 0 : 1, code);
@@ -724,6 +735,12 @@ extern "C" void lm_mesh_note_arm(uint32_t arm) {
 
 // Whether the mesh is on (the front end keeps its P4's effect frame only while it is): in a
 // mesh, not only listening for an open one to join (discovery, mesh.md §7.3a).
+// The record's mesh half (telemetry_record.h TmMesh) for main.cpp / relay_main.cpp: 0 while
+// the mesh is off or this device is no member. Loop task.
+extern "C" uint32_t lm_mesh_telemetry(int64_t sample_local_us, void *out) {
+  if (g_mesh == nullptr || !ns_mesh_telemetry) return 0;
+  return ns_mesh_telemetry(g_mesh, esp_timer_get_time(), sample_local_us, out);
+}
 extern "C" uint32_t lm_mesh_on_now() { return g_mesh != nullptr && !ns_mesh_get(g_mesh, 10); }
 
 namespace lm_mesh {

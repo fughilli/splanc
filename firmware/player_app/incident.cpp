@@ -197,6 +197,22 @@ extern "C" {
 
 uint16_t lm_incident_boot_count(void) { return g_ready ? g_ring.boot_count() : 0; }
 
+uint32_t lm_incident_newest_life(uint8_t *kind, uint8_t *boots_ago, uint8_t *code, uint32_t *arg) {
+  if (!g_ready) return 0;
+  for (uint32_t i = g_ring.stored(); i-- > 0;) {
+    const Record *r = g_ring.at(i);
+    if (r == nullptr) continue;
+    if (r->kind != kPanic && r->kind != kWatchdog && r->kind != kRestart && r->kind != kBootDied) continue;
+    *kind = r->kind;
+    const uint16_t ago = (uint16_t)(g_ring.boot_count() - r->boot_count);
+    *boots_ago = ago > 255 ? 255 : (uint8_t)ago;
+    *code = r->code;
+    *arg = (uint32_t)r->arg;
+    return 1;
+  }
+  return 0;
+}
+
 int lm_incident_summary(char *buf, size_t cap) {
   const uint32_t n = g_ring.stored();
   const Record *last = n ? g_ring.at(n - 1) : nullptr;

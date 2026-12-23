@@ -154,6 +154,11 @@ uint8_t g_features = 0;  // LK_FE_* (frontend_link_set_features)
 lk_status g_p4_status = {};
 bool g_p4_status_valid = false;
 bool g_p4_kiosk = false;  // the last status's LK_ST_KIOSK (kept while the P4 is down)
+// The P4's telemetry record (#1424), as its last HEARTBEAT that carried one had it.
+uint8_t g_p4_tm[LK_TM_MAX];
+uint8_t g_p4_tm_len = 0;
+uint8_t g_p4_tm_layout = 0;
+int64_t g_p4_tm_at_us = 0;
 // Sessions that ended here whose unlock the P4 may still report (its HEARTBEATs sent before
 // it saw the LK_OP_RESET): ignored until one says "locked" (LK_ST_UNLOCKED_* bits).
 uint32_t g_unlock_suppressed = 0;
@@ -333,6 +338,13 @@ void on_frame(const lk_header &h, const uint8_t *p) {
       if (h.len >= 2 && p[0] == LK_OP_HELLO) memcpy(g_p4_ver, p + 1, h.len - 1 < 4 ? h.len - 1 : 4);
       if (h.len >= 1 && p[0] == LK_OP_HEARTBEAT) {
         g_p4_status_valid = lk_status_parse(p + 1, h.len - 1, &g_p4_status);
+        if (h.len - 1 > LK_TM_OFF + 1) {
+          const size_t tn = h.len - 1 - LK_TM_OFF - 1;
+          g_p4_tm_len = (uint8_t)(tn < LK_TM_MAX ? tn : LK_TM_MAX);
+          g_p4_tm_layout = p[1 + LK_TM_OFF];
+          memcpy(g_p4_tm, p + 1 + LK_TM_OFF + 1, g_p4_tm_len);
+          g_p4_tm_at_us = esp_timer_get_time();
+        }
         if (g_p4_status_valid) {
           g_p4_kiosk = g_p4_status.flags & LK_ST_KIOSK;
           g_unlock_suppressed &= g_p4_status.flags;  // the P4 says locked: believe it again
@@ -760,6 +772,22 @@ int frontend_mesh_time_stats(char *buf, size_t cap) {
 }
 
 bool frontend_p4_kiosk() { return g_p4_kiosk; }
+
+uint32_t frontend_p4_telemetry(uint8_t *out, uint32_t *layout, int64_t *at_us, int64_t *off_us, int32_t *rtt_us) {
+  if (g_p4_tm_len == 0) return 0;
+  memcpy(out, g_p4_tm, g_p4_tm_len);
+  *layout = g_p4_tm_layout;
+  *at_us = g_p4_tm_at_us;
+  int64_t off = 0;
+  int32_t rtt = 0;
+  if (lk_clock_offset(&g_clock, esp_timer_get_time(), &off, &rtt)) {
+    *off_us = off;
+    *rtt_us = rtt;
+  } else {
+    *rtt_us = -1;
+  }
+  return g_p4_tm_len;
+}
 
 bool frontend_p4_status(uint32_t *fps, uint32_t *brightness, uint32_t *firmware) {
   if (!g_p4_status_valid || !frontend_p4_up()) return false;

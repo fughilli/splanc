@@ -19,7 +19,8 @@ namespace lm_devlog {
 constexpr uint32_t kArmGetDeviceLog = 161;  // ClientMessage.get_device_log
 constexpr uint32_t kArmDeviceLog = 77;      // ServerMessage.device_log
 
-enum Part : uint32_t { kPartText = 0, kPartCloses = 1, kPartIncidents = 2 };
+// kPartTelemetry (#1424): one fixed-size binary record (telemetry_record.h).
+enum Part : uint32_t { kPartText = 0, kPartCloses = 1, kPartIncidents = 2, kPartTelemetry = 3 };
 
 // The largest data a wss reply carries (the device caps GetDeviceLog.max_bytes to it).
 constexpr uint32_t kMaxBytesWss = 1024;
@@ -128,7 +129,8 @@ enum class Chip { kPlayer, kFrontEnd, kP4 };
 inline Route route(const Request &q, Chip chip) {
   if (q.source == 0) return Route::kLocal;
   if (q.source == 1) {
-    if (chip == Chip::kFrontEnd) return Route::kForwardP4;
+    // The P4's telemetry: the front end's copy from its HEARTBEAT (no link round trip).
+    if (chip == Chip::kFrontEnd) return q.part == kPartTelemetry ? Route::kLocal : Route::kForwardP4;
     if (chip == Chip::kP4) return Route::kLocal;
   }
   return Route::kBadSource;

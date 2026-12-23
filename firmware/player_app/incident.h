@@ -31,6 +31,10 @@ void lm_incident_loop_excuse(void) __attribute__((weak));
 // The gateway's cumulative BUSY refusals, sampled now and then: a storm takes a record.
 void lm_incident_busy_total(uint32_t total) __attribute__((weak));
 uint16_t lm_incident_boot_count(void) __attribute__((weak));
+// The newest lifecycle record kept (a panic, watchdog, restart or died boot; #1424 telemetry):
+// its kind, how many boots ago, its code and arg (the PC for a panic / watchdog). 0: none.
+uint32_t lm_incident_newest_life(uint8_t *kind, uint8_t *boots_ago, uint8_t *code, uint32_t *arg)
+    __attribute__((weak));
 // A one-line summary of the ring for the console / status log.
 int lm_incident_summary(char *buf, size_t cap) __attribute__((weak));
 // The console's INCIDENT command (`arg` after "INCIDENT"): LIST prints every record kept,
