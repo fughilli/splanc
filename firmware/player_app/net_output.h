@@ -45,4 +45,8 @@ void net_output_counters(uint32_t *frames, uint32_t *errors);
 void net_output_quiesce_ask(void);
 bool net_output_parked(void);
 
+// DDP datagrams / bytes received on UDP 4048 since boot: counted and dropped, never rendered
+// (so one player can prove another's DDP output arrives).
+void net_output_ddp_rx_counters(uint32_t *frames, uint64_t *bytes);
+
 #endif  // FIRMWARE_PLAYER_APP_NET_OUTPUT_H_
