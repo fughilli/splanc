@@ -20,9 +20,9 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5096,
+    "test_cases": 5102,
     "test_cases_owned": 958,
-    "test_cases_unowned": 4138,
+    "test_cases_unowned": 4144,
     "test_cases_quarantined": 0,
     "gaps": 84
   },
@@ -2426,7 +2426,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1192,
+        "cases": 1196,
         "owned": 163,
         "quarantined": 0,
         "owners": [
@@ -4493,6 +4493,14 @@
       },
       "//web:meshGateway_test": {
         "cases": 7,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
+      "//web:meshInvite_test": {
+        "cases": 2,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -25506,6 +25514,46 @@
       "status": "passed",
       "declared": [],
       "file": "pi/hitl/tests/test_mesh_host_member_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_invite_core::test_forge_parts_fit_the_console_line",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_invite_core::test_forge_parts_fit_the_console_line",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_invite_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_invite_core::test_lines",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_invite_core::test_lines",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_invite_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_invite_core::test_nearby_entry",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_invite_core::test_nearby_entry",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_invite_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_invite_core::test_verdict",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_invite_core::test_verdict",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_invite_core.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_join_admin_core.LateFramesTest::test_attribution",
@@ -50476,6 +50524,26 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/meshGateway.test.js"
+    },
+    {
+      "case": "//web:meshInvite_test#meshInvite::invite a nearby fixture: signed with the admin key, sent through the gateway",
+      "target": "//web:meshInvite_test",
+      "path": "meshInvite::invite a nearby fixture: signed with the admin key, sent through the gateway",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshInvite.test.js"
+    },
+    {
+      "case": "//web:meshInvite_test#meshInvite::invite signed bytes match the firmware",
+      "target": "//web:meshInvite_test",
+      "path": "meshInvite::invite signed bytes match the firmware",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshInvite.test.js"
     },
     {
       "case": "//web:meshNoGateway_test#meshNoGateway::a 1.19.1 P4: effects, sliders, brightness and crossfades go to it alone, and the user is told",
