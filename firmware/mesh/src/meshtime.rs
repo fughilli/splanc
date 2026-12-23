@@ -775,6 +775,17 @@ impl MeshTime {
         }
     }
 
+    /// Step this node's mesh time by `delta_us` now, as an aggregate step would (counted, and
+    /// kept as the last step): a fault injection for the telemetry's HITL test (#1424 M4).
+    /// The node's own estimate pulls it back to its peers' afterwards. Not while unsynced.
+    pub fn inject_step(&mut self, now_us: i64, delta_us: i64) -> bool {
+        if self.state == SyncState::Unsynced || delta_us == 0 {
+            return false;
+        }
+        let _ = self.step_to(now_us, self.clock.offset_us + delta_us, self.state);
+        true
+    }
+
     /// The sync state to report: [`SyncReport::Degraded`] for a synced node that has heard
     /// peers and has had no quorum for [`DEGRADE_US`].
     pub fn report(&self, now_us: i64) -> SyncReport {
@@ -1248,6 +1259,21 @@ mod tests {
         let (at, d) = b.t[0].last_step.expect("forming steps to the latest clock");
         assert!(d > 36_000_000, "{d}");
         assert!(at > 37_000_000);
+    }
+
+    #[test]
+    fn an_injected_step_is_reported_and_pulled_back() {
+        let mut b = Bench::new(&[0, 0, 0], &[0, 0, 0]);
+        b.run(0, 20_000_000, &|_, _, _| true);
+        let steps = b.t[1].stats.steps;
+        let now = b.local(1, 20_000_000);
+        assert!(b.t[1].inject_step(now, 2_000));
+        assert_eq!(b.t[1].stats.steps, steps + 1);
+        assert_eq!(b.t[1].last_step.map(|s| s.1), Some(2_000));
+        b.run(20_000_000, 40_000_000, &|_, _, _| true);
+        let q = b.t[1].quality;
+        assert!(q.offset_us.abs() < 300, "pulled back to its peers: {q:?}");
+        assert!(!MeshTime::new(9).inject_step(0, 1_000), "never while unsynced");
     }
 
     #[test]
