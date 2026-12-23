@@ -993,6 +993,17 @@ cc_test(
     ],
 )
 
+# When mesh discovery pauses for a BLE central (#1360; mesh_glue.h discovery_central).
+cc_test(
+    name = "mesh_disc_pause_test",
+    srcs = [
+        "mesh_disc_pause.h",
+        "mesh_disc_pause_test.cc",
+    ],
+    copts = ["-UNDEBUG"],  # its asserts are the test, -c opt too
+    deps = ["@rules_requirements//cc:case"],
+)
+
 cc_test(
     name = "ws_codec_test",
     srcs = ["ws_codec_test.cc"],
@@ -1880,6 +1891,7 @@ cc_library(
         "dhcp_reply.h",
         "icmp_echo.h",
         "join_guard.h",
+        "mesh_disc_pause.h",
         "mesh_glue.h",
         "mesh_spike_impl.h",
         "netstack_transport.cpp",
@@ -3174,6 +3186,7 @@ py_test(
         "devlog.h",
         "devlog_keep.h",
         "devlog_wire.h",
+        "mesh_disc_pause.h",
         "mesh_glue.h",
         "relay_main.cpp",
         "serial_log.h",
