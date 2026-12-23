@@ -13,7 +13,7 @@
 {
   nix.settings = {
     extra-substituters = [ "http://attic.tail6b8ad3.ts.net:8080/splanc" ];
-    extra-trusted-public-keys = [ "splanc:MWmTqIgwyOOGTh2wazhPPnVAsIIAV9pEXqhhorIWdvw=" ];
+    extra-trusted-public-keys = [ "splanc:TcRAVssv6KzL560oYVK58+IrvgOSxvPJFzVmLwxZoYk=" ];
     # Don't let a down/unreachable cache stall a build: fall back to the upstreams
     # quickly instead of hanging on the tailnet endpoint.
     connect-timeout = lib.mkDefault 5;
