@@ -58,6 +58,8 @@ bool eth_p4_ready(void);
 uint32_t eth_p4_ip_nbo(void);
 
 // A planned restart (restart_quiesce.h): stop the EMAC and its DMA. Nothing else is torn down.
-void eth_p4_stop_for_restart(void);
+// Returns esp_eth_stop's esp_err_t (ESP_ERR_INVALID_STATE when it never started), or -1 when
+// there is no Ethernet driver.
+int eth_p4_stop_for_restart(void);
 
 #endif  // FIRMWARE_PLAYER_APP_ETH_P4_H_
