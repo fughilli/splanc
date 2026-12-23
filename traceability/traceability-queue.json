@@ -119,6 +119,14 @@
       "provided_level": "simulation"
     },
     {
+      "kind": "incomplete",
+      "entity": "PR-36",
+      "message": "117/119 passed; 2 skipped (//pi/hitl/ci:hitl_verdict)",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
+    },
+    {
       "kind": "under-verified",
       "entity": "PR-38",
       "message": "demands hitl, best passing evidence is simulation",
@@ -286,6 +294,18 @@
       "kind": "untraced-failure",
       "entity": "//pi/hitl/ci:hitl_verdict",
       "message": "//pi/hitl/ci:hitl_verdict hitl_lane_verdict:://pi/hitl/harness:mesh_txpower failed and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/harness:bridge_mesh_join",
+      "message": "//pi/hitl/harness:bridge_mesh_join#[target] error and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:bridge_mesh_join",
+      "message": "//pi/hitl/harness:bridge_mesh_join pi/hitl/harness/bridge_mesh_join error and traces to no requirement",
       "route": "autonomous"
     },
     {

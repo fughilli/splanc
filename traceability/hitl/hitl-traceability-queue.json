@@ -258,6 +258,14 @@
       "provided_level": "hitl"
     },
     {
+      "kind": "incomplete",
+      "entity": "PR-36",
+      "message": "61/63 passed; 2 skipped (suite:hitl_lane_verdict)",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
+    },
+    {
       "kind": "pyramid",
       "entity": "PR-36",
       "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
@@ -370,6 +378,18 @@
     },
     {
       "kind": "unattributed-failure",
+      "entity": "suite:pi/hitl/harness/bridge_mesh_join",
+      "message": "suite:pi/hitl/harness/bridge_mesh_join#[target] error and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "suite:pi/hitl/harness/bridge_mesh_join",
+      "message": "pi/hitl/harness/bridge_mesh_join error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
       "entity": "suite:pi/hitl/harness/mesh_txpower",
       "message": "suite:pi/hitl/harness/mesh_txpower#[target] error and is owned by no requirement",
       "route": "autonomous"
@@ -414,6 +434,12 @@
       "kind": "unscoped-evidence",
       "entity": "suite:pi/hitl/harness/ble_rename",
       "message": "suite:pi/hitl/harness/ble_rename: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/ble_rename or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/bridge_mesh_join",
+      "message": "suite:pi/hitl/harness/bridge_mesh_join: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/bridge_mesh_join or pass the report under its target's bazel-testlogs path",
       "route": "autonomous"
     },
     {
@@ -604,6 +630,12 @@
     },
     {
       "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/mesh_effect",
+      "message": "suite:pi/hitl/harness/mesh_effect: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/mesh_effect or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
       "entity": "suite:pi/hitl/harness/mesh_gateway",
       "message": "suite:pi/hitl/harness/mesh_gateway: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/mesh_gateway or pass the report under its target's bazel-testlogs path",
       "route": "autonomous"
@@ -774,6 +806,12 @@
       "kind": "unscoped-evidence",
       "entity": "suite:pi/hitl/phone/android_kiosk_journey",
       "message": "suite:pi/hitl/phone/android_kiosk_journey: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/phone/android_kiosk_journey or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/phone/ios_journeys",
+      "message": "suite:pi/hitl/phone/ios_journeys: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/phone/ios_journeys or pass the report under its target's bazel-testlogs path",
       "route": "autonomous"
     },
     {

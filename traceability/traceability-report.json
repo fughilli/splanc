@@ -9,22 +9,22 @@
     "user_needs": 10,
     "user_needs_validated": 2,
     "requirements": 49,
-    "requirements_verified": 22,
+    "requirements_verified": 21,
     "requirements_under_verified": 19,
     "requirements_partial": 0,
     "requirements_failed": 0,
     "requirements_unverified": 6,
-    "requirements_incomplete": 2,
+    "requirements_incomplete": 3,
     "requirements_invalid": 0,
     "risks": 16,
-    "risks_mitigated": 7,
+    "risks_mitigated": 6,
     "mitigations": 16,
-    "mitigations_verified": 7,
-    "test_cases": 5290,
-    "test_cases_owned": 1057,
-    "test_cases_unowned": 4233,
+    "mitigations_verified": 6,
+    "test_cases": 5295,
+    "test_cases_owned": 1059,
+    "test_cases_unowned": 4236,
     "test_cases_quarantined": 0,
-    "gaps": 83
+    "gaps": 86
   },
   "attribution": {
     "mode": "hybrid",
@@ -2274,8 +2274,8 @@
         "ran": true
       },
       "//pi/hitl/ci:hitl_verdict": {
-        "cases": 62,
-        "owned": 61,
+        "cases": 64,
+        "owned": 63,
         "quarantined": 0,
         "owners": [
           "PR-36"
@@ -2300,6 +2300,14 @@
         "ran": true
       },
       "//pi/hitl/harness:ble_rename": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//pi/hitl/harness:bridge_mesh_join": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -2564,6 +2572,14 @@
         "ran": true
       },
       "//pi/hitl/harness:mesh_clock_schedule": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//pi/hitl/harness:mesh_effect": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -2904,6 +2920,14 @@
         "ran": true
       },
       "//pi/hitl/phone:fixture_restore_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//pi/hitl/phone:ios_journeys": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -6260,7 +6284,7 @@
       "owned_by_literal": 31,
       "owned_by_pattern": 0,
       "owned_by_whole": 363,
-      "owned_by_tag": 663,
+      "owned_by_tag": 665,
       "coarse_claims": 34
     }
   },
@@ -16859,6 +16883,19 @@
       "file": "pi/hitl/ci/hitl_verdict.py"
     },
     {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:bridge_mesh_join",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:bridge_mesh_join",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "skipped",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:clock_app_netstack",
       "target": "//pi/hitl/ci:hitl_verdict",
       "path": "hitl_lane_verdict:://pi/hitl/harness:clock_app_netstack",
@@ -17275,6 +17312,19 @@
       "file": "pi/hitl/ci/hitl_verdict.py"
     },
     {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_effect",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_effect",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "skipped",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_gateway",
       "target": "//pi/hitl/ci:hitl_verdict",
       "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_gateway",
@@ -17650,6 +17700,16 @@
       "owner": null,
       "via": null,
       "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//pi/hitl/harness:bridge_mesh_join#[target]",
+      "target": "//pi/hitl/harness:bridge_mesh_join",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "error",
       "declared": [],
       "synthetic": true
     },
@@ -18088,6 +18148,16 @@
     {
       "case": "//pi/hitl/harness:mesh_clock_schedule#[target]",
       "target": "//pi/hitl/harness:mesh_clock_schedule",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//pi/hitl/harness:mesh_effect#[target]",
+      "target": "//pi/hitl/harness:mesh_effect",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -19318,6 +19388,16 @@
     {
       "case": "//pi/hitl/phone:fixture_restore_test#[target]",
       "target": "//pi/hitl/phone:fixture_restore_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//pi/hitl/phone:ios_journeys#[target]",
+      "target": "//pi/hitl/phone:ios_journeys",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -78075,17 +78155,17 @@
     {
       "id": "PR-36",
       "title": "Readiness-aware HITL/CI orchestration with contention control",
-      "status": "VERIFIED",
+      "status": "INCOMPLETE",
       "description": "Replace timing assumptions with readiness-aware orchestration, control shared-resource contention, manage runner storage, and enforce cleaner quality gates so HITL/CI flakiness does not erode trust in results.",
       "category": "risk-control",
       "basis": "own",
       "set": {
-        "complete": true,
-        "members": 117,
+        "complete": false,
+        "members": 119,
         "passed": 117,
         "failed": 0,
         "error": 0,
-        "skipped": 0,
+        "skipped": 2,
         "missing": 0,
         "not_run": 0,
         "moved": 0,
@@ -78116,6 +78196,15 @@
           "selector": "tag",
           "via": "tag",
           "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:bridge_mesh_join",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "skipped",
           "owned": true,
           "level": "hitl"
         },
@@ -78404,6 +78493,15 @@
           "selector": "tag",
           "via": "tag",
           "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_effect",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "skipped",
           "owned": true,
           "level": "hitl"
         },
@@ -79166,6 +79264,12 @@
           "target": "//pi/hitl/ci:hitl_verdict"
         },
         {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:bridge_mesh_join",
+          "status": "skipped",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
           "name": "hitl_lane_verdict:://pi/hitl/harness:clock_app_netstack",
           "status": "passed",
           "level": "hitl",
@@ -79354,6 +79458,12 @@
         {
           "name": "hitl_lane_verdict:://pi/hitl/harness:mesh_clock_schedule",
           "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:mesh_effect",
+          "status": "skipped",
           "level": "hitl",
           "target": "//pi/hitl/ci:hitl_verdict"
         },
@@ -82474,7 +82584,7 @@
     {
       "id": "MIT-11",
       "title": "Readiness-aware HITL/CI orchestration with contention control",
-      "status": "VERIFIED",
+      "status": "PARTIAL",
       "description": "Risk control for RISK-11 (HITL and CI infrastructure flakiness reduces trust in validation); FUG-88 prose mitigation, specified as PR-36.",
       "basis": "derived",
       "derived_from": [
@@ -82849,7 +82959,7 @@
     {
       "id": "RISK-11",
       "title": "HITL and CI infrastructure flakiness reduces trust in validation",
-      "status": "MITIGATED",
+      "status": "PARTIAL",
       "description": "Harms UN-8 through unreliable validation results.",
       "basis": "derived",
       "derived_from": [
@@ -82969,7 +83079,7 @@
     "pi/provisioning": "PARTIAL",
     "pi/reconstruction": "PARTIAL",
     "pi/server": "PARTIAL",
-    "requirements": "VERIFIED",
+    "requirements": "PARTIAL",
     "shared/protocol": "VERIFIED",
     "shared/simulator": "VERIFIED",
     "solver": "VERIFIED",
@@ -83104,6 +83214,14 @@
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "simulation"
+    },
+    {
+      "kind": "incomplete",
+      "entity": "PR-36",
+      "message": "117/119 passed; 2 skipped (//pi/hitl/ci:hitl_verdict)",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
     },
     {
       "kind": "under-verified",
@@ -83273,6 +83391,18 @@
       "kind": "untraced-failure",
       "entity": "//pi/hitl/ci:hitl_verdict",
       "message": "//pi/hitl/ci:hitl_verdict hitl_lane_verdict:://pi/hitl/harness:mesh_txpower failed and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/harness:bridge_mesh_join",
+      "message": "//pi/hitl/harness:bridge_mesh_join#[target] error and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:bridge_mesh_join",
+      "message": "//pi/hitl/harness:bridge_mesh_join pi/hitl/harness/bridge_mesh_join error and traces to no requirement",
       "route": "autonomous"
     },
     {
