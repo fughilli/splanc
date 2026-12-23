@@ -1,0 +1,34 @@
+# Seeed XIAO ESP32-C6 board capabilities, a ledmapper.v1.BoardCapabilities message, used in
+# place of board_caps.textproto when the player is told it runs on a XIAO (console
+# "BOARD xiao-c6", board_id.h). Pads per the Seeed wiki (xiao_esp32c6_getting_started) and
+# arduino-esp32 variants/XIAO_ESP32C6/pins_arduino.h.
+#
+# GPIO3 (RF switch power) and GPIO14 (antenna select) are NOT listed: they are not broken
+# out, the player drives them for the radio, and an unlisted pin is refused as an LED pin.
+#
+# NOTE: every string must fit the firmware decode capacity (max_bytes 64 — see
+# shared/protocol/rust/gen_main.rs); keep notes short and ASCII.
+board: "Seeed XIAO ESP32-C6"
+
+# Recommended: the D pads with no boot / USB / JTAG duty.
+gpio_pins { gpio: 0 safety: PIN_SAFETY_RECOMMENDED note: "D0" }
+gpio_pins { gpio: 1 safety: PIN_SAFETY_RECOMMENDED note: "D1" }
+gpio_pins { gpio: 2 safety: PIN_SAFETY_RECOMMENDED note: "D2" }
+gpio_pins { gpio: 21 safety: PIN_SAFETY_RECOMMENDED note: "D3" }
+gpio_pins { gpio: 22 safety: PIN_SAFETY_RECOMMENDED note: "D4 (SDA)" }
+gpio_pins { gpio: 23 safety: PIN_SAFETY_RECOMMENDED note: "D5 (SCL)" }
+gpio_pins { gpio: 19 safety: PIN_SAFETY_RECOMMENDED note: "D8 (SCK)" }
+gpio_pins { gpio: 20 safety: PIN_SAFETY_RECOMMENDED note: "D9 (MISO)" }
+gpio_pins { gpio: 18 safety: PIN_SAFETY_RECOMMENDED note: "D10 (MOSI)" }
+
+# UART0: the boot ROM prints its log on TX at every reset.
+gpio_pins { gpio: 16 safety: PIN_SAFETY_CAUTION note: "D6, UART0 TX: boot log glitches a strip here." }
+gpio_pins { gpio: 17 safety: PIN_SAFETY_CAUTION note: "D7, UART0 RX." }
+
+# JTAG pads on the back.
+gpio_pins { gpio: 4 safety: PIN_SAFETY_CAUTION note: "MTMS JTAG pad (back side)." }
+gpio_pins { gpio: 5 safety: PIN_SAFETY_CAUTION note: "MTDI JTAG pad (back side)." }
+gpio_pins { gpio: 6 safety: PIN_SAFETY_CAUTION note: "MTCK JTAG pad (back side)." }
+gpio_pins { gpio: 7 safety: PIN_SAFETY_CAUTION note: "MTDO JTAG pad (back side)." }
+
+led_modes { id: "ws281x" label: "WS281x (WS2811/2812/2812B/SK6812)" }

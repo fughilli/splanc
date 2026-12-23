@@ -1388,6 +1388,29 @@ c_resource_library(
     srcs = [":board_caps_binaryproto"],
 )
 
+# The Seeed XIAO ESP32-C6's descriptor (board_id.h), embedded next to the default one in
+# the C6 player and installed instead of it on a board set to "xiao-c6".
+genrule(
+    name = "board_caps_xiao_binaryproto",
+    srcs = [
+        "board_caps_xiao.textproto",
+        "//shared/protocol/proto:ledmapper.proto",
+    ],
+    outs = ["board_caps_xiao.binaryproto"],
+    cmd = "$(execpath //tools/toolchains:protoc) " +
+          "-I $$(dirname $(location //shared/protocol/proto:ledmapper.proto)) " +
+          "--encode=ledmapper.v1.BoardCapabilities " +
+          "$(location //shared/protocol/proto:ledmapper.proto) " +
+          "< $(location board_caps_xiao.textproto) > $@",
+    tools = ["//tools/toolchains:protoc"],
+)
+
+# -> board_caps_xiao_binaryproto[] / board_caps_xiao_binaryproto_len.
+c_resource_library(
+    name = "board_caps_xiao_res",
+    srcs = [":board_caps_xiao_binaryproto"],
+)
+
 # -- Vendor player firmware REMOVED -------------------------------------------
 # The vendor-WiFi/BT player build (:player_app cc_binary + :esp32c6 firmware_binary
 # + :flash_esp32c6 + :esp32c6_flashbundle) is deprecated and deleted: the heapless
@@ -1614,6 +1637,7 @@ cc_library(
         # (The transport itself, BLE Improv included, is :netstack_transport, shared
         # with the OTA loader.)
         "led_config.h",
+        "board_id.h",
         "clock_watch.h",
         "systimer_guard.h",
         "cache_lock.h",
@@ -1679,6 +1703,7 @@ cc_library(
     }),
     deps = [
         ":board_caps_res",
+        ":board_caps_xiao_res",
         ":color_correction",
         ":identify_blink",
         ":mesh_grid",
@@ -2295,6 +2320,7 @@ P4_PLAYER_MODULES = select({
 [cc_binary(
     name = name,
     srcs = [
+        "board_id.h",
         "boot_mark.h",
         "clock_watch.h",
         "console_watch.h",
@@ -2519,6 +2545,7 @@ c_resource_library(
 cc_binary(
     name = "player_app_oscbench",
     srcs = [
+        "board_id.h",
         "boot_mark.h",
         "clock_watch.h",
         "console_watch.h",
@@ -2612,6 +2639,7 @@ c_resource_library(
 cc_binary(
     name = "player_app_fxjitbench",
     srcs = [
+        "board_id.h",
         "boot_mark.h",
         "clock_watch.h",
         "console_watch.h",
@@ -2973,6 +3001,20 @@ cc_test(
     srcs = ["join_guard_test.cc"],
     deps = [
         ":join_guard",
+        "@rules_requirements//cc:case",
+    ],
+)
+
+cc_library(
+    name = "board_id",
+    hdrs = ["board_id.h"],
+)
+
+cc_test(
+    name = "board_id_test",
+    srcs = ["board_id_test.cc"],
+    deps = [
+        ":board_id",
         "@rules_requirements//cc:case",
     ],
 )
