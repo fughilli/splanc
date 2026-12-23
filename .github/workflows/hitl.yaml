@@ -347,6 +347,12 @@ jobs:
             workflow_dispatch) force="workflow_dispatch: the full suite" ;;
           esac
           rm -f "$t/td.err"
+          # The tree under test. Target Determinator checks out $BASE to analyse it and
+          # back again; when bazel rewrites MODULE.bazel.lock on the base (a stale lock),
+          # its way back aborts on the dirty file and leaves the BASE tree checked out:
+          # the selection (and every test after it) then ran against main's BUILD files
+          # (train 1222-283: "no such target //pi/hitl/harness:mesh_invite", new in #1151).
+          head=$(git rev-parse HEAD)
           if [ -n "$BASE" ]; then
             # push runs it too (result unused) so main's per-commit results get cached.
             td="$t/target-determinator"
@@ -369,6 +375,16 @@ jobs:
             fi
           else
             echo "no base revision" > "$t/td.err"
+          fi
+          # Back on the tree under test, whatever Target Determinator left (its lockfile
+          # churn is ignored for the analysis: -ignore-file above).
+          if [ "$(git rev-parse HEAD)" != "$head" ] || ! git diff --quiet HEAD; then
+            echo "target-determinator left $(git rev-parse --short HEAD) (dirty: $(git diff --name-only HEAD | paste -sd' ' -)); restoring $head"
+            git checkout -q --force "$head"
+          fi
+          if [ "$(git rev-parse HEAD)" != "$head" ]; then
+            echo "::error::the HITL lane is not on the tree under test ($(git rev-parse HEAD) != $head)"
+            exit 1
           fi
           # Quarantined tests run only in the scheduled (workflow_dispatch) runs.
           skipq=""
