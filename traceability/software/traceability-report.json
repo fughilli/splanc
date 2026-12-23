@@ -20,9 +20,9 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5136,
+    "test_cases": 5137,
     "test_cases_owned": 978,
-    "test_cases_unowned": 4158,
+    "test_cases_unowned": 4159,
     "test_cases_quarantined": 0,
     "gaps": 84
   },
@@ -4524,7 +4524,7 @@
         "ran": true
       },
       "//web:meshInvite_test": {
-        "cases": 2,
+        "cases": 3,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -50958,6 +50958,16 @@
       "case": "//web:meshInvite_test#meshInvite::invite signed bytes match the firmware",
       "target": "//web:meshInvite_test",
       "path": "meshInvite::invite signed bytes match the firmware",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshInvite.test.js"
+    },
+    {
+      "case": "//web:meshInvite_test#meshInvite::the Mesh section lists nearby fixtures for the owner, one Join each",
+      "target": "//web:meshInvite_test",
+      "path": "meshInvite::the Mesh section lists nearby fixtures for the owner, one Join each",
       "owner": null,
       "via": null,
       "status": "passed",
