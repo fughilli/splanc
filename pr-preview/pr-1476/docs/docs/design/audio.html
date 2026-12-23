@@ -1,0 +1,820 @@
+<!doctype html>
+<html class="no-js" lang="en" data-content_root="../../">
+  <head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html">
+        <link rel="prefetch" href="../../static/splanc-icon.svg" as="image">
+
+    <link rel="shortcut icon" href="../../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
+        <title>Audio: the on-board microphone → features → effect uniforms - splanc developer docs</title>
+      <link rel="stylesheet" type="text/css" href="../../static/pygments.css?v=d111a655" />
+    <link rel="stylesheet" type="text/css" href="../../static/styles/furo.css?v=7bdb33bb" />
+    <link rel="stylesheet" type="text/css" href="../../static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../../static/sphinx-design.min.css?v=95c83b7e" />
+    <link rel="stylesheet" type="text/css" href="../../static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../../static/custom.css?v=36188834" />
+    
+    
+
+
+<style>
+  body {
+    --color-code-background: #f2f2f2;
+  --color-code-foreground: #1e1e1e;
+  --color-brand-primary: #084de7;
+  --color-brand-content: #084de7;
+  
+  }
+  @media not print {
+    body[data-theme="dark"] {
+      --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  --color-brand-primary: #5b9bff;
+  --color-brand-content: #5b9bff;
+  
+    }
+    @media (prefers-color-scheme: dark) {
+      body:not([data-theme="light"]) {
+        --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  --color-brand-primary: #5b9bff;
+  --color-brand-content: #5b9bff;
+  
+      }
+    }
+  }
+</style></head>
+  <body>
+    
+    <script>
+      document.body.dataset.theme = localStorage.getItem("theme") || "auto";
+    </script>
+    
+
+<svg xmlns="http://www.w3.org/2000/svg" style="display: none;">
+  <symbol id="svg-toc" viewBox="0 0 24 24">
+    <title>Contents</title>
+    <svg stroke="currentColor" fill="currentColor" stroke-width="0" viewBox="0 0 1024 1024">
+      <path d="M408 442h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8zm-8 204c0 4.4 3.6 8 8 8h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56zm504-486H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zm0 632H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zM115.4 518.9L271.7 642c5.8 4.6 14.4.5 14.4-6.9V388.9c0-7.4-8.5-11.5-14.4-6.9L115.4 505.1a8.74 8.74 0 0 0 0 13.8z"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+    <title>Menu</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-menu">
+      <line x1="3" y1="12" x2="21" y2="12"></line>
+      <line x1="3" y1="6" x2="21" y2="6"></line>
+      <line x1="3" y1="18" x2="21" y2="18"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+    <title>Expand</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-chevron-right">
+      <polyline points="9 18 15 12 9 6"></polyline>
+    </svg>
+  </symbol>
+  <symbol id="svg-sun" viewBox="0 0 24 24">
+    <title>Light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="feather-sun">
+      <circle cx="12" cy="12" r="5"></circle>
+      <line x1="12" y1="1" x2="12" y2="3"></line>
+      <line x1="12" y1="21" x2="12" y2="23"></line>
+      <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+      <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+      <line x1="1" y1="12" x2="3" y2="12"></line>
+      <line x1="21" y1="12" x2="23" y2="12"></line>
+      <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+      <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon" viewBox="0 0 24 24">
+    <title>Dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-moon">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454z" />
+    </svg>
+  </symbol>
+  <symbol id="svg-sun-with-moon" viewBox="0 0 24 24">
+    <title>Auto light/dark, in light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path style="opacity: 50%" d="M 5.411 14.504 C 5.471 14.504 5.532 14.504 5.591 14.504 C 3.639 16.319 4.383 19.569 6.931 20.352 C 7.693 20.586 8.512 20.551 9.25 20.252 C 8.023 23.207 4.056 23.725 2.11 21.184 C 0.166 18.642 1.702 14.949 4.874 14.536 C 5.051 14.512 5.231 14.5 5.411 14.5 L 5.411 14.504 Z"/>
+      <line x1="14.5" y1="3.25" x2="14.5" y2="1.25"/>
+      <line x1="14.5" y1="15.85" x2="14.5" y2="17.85"/>
+      <line x1="10.044" y1="5.094" x2="8.63" y2="3.68"/>
+      <line x1="19" y1="14.05" x2="20.414" y2="15.464"/>
+      <line x1="8.2" y1="9.55" x2="6.2" y2="9.55"/>
+      <line x1="20.8" y1="9.55" x2="22.8" y2="9.55"/>
+      <line x1="10.044" y1="14.006" x2="8.63" y2="15.42"/>
+      <line x1="19" y1="5.05" x2="20.414" y2="3.636"/>
+      <circle cx="14.5" cy="9.55" r="3.6"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon-with-sun" viewBox="0 0 24 24">
+    <title>Auto light/dark, in dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path d="M 8.282 7.007 C 8.385 7.007 8.494 7.007 8.595 7.007 C 5.18 10.184 6.481 15.869 10.942 17.24 C 12.275 17.648 13.706 17.589 15 17.066 C 12.851 22.236 5.91 23.143 2.505 18.696 C -0.897 14.249 1.791 7.786 7.342 7.063 C 7.652 7.021 7.965 7 8.282 7 L 8.282 7.007 Z"/>
+      <line style="opacity: 50%" x1="18" y1="3.705" x2="18" y2="2.5"/>
+      <line style="opacity: 50%" x1="18" y1="11.295" x2="18" y2="12.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="4.816" x2="14.464" y2="3.964"/>
+      <line style="opacity: 50%" x1="20.711" y1="10.212" x2="21.563" y2="11.063"/>
+      <line style="opacity: 50%" x1="14.205" y1="7.5" x2="13.001" y2="7.5"/>
+      <line style="opacity: 50%" x1="21.795" y1="7.5" x2="23" y2="7.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="10.184" x2="14.464" y2="11.036"/>
+      <line style="opacity: 50%" x1="20.711" y1="4.789" x2="21.563" y2="3.937"/>
+      <circle style="opacity: 50%" cx="18" cy="7.5" r="2.169"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-pencil" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-pencil-code">
+      <path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4" />
+      <path d="M13.5 6.5l4 4" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+  <symbol id="svg-eye" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-eye-code">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0" />
+      <path
+        d="M11.11 17.958c-3.209 -.307 -5.91 -2.293 -8.11 -5.958c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6c-.21 .352 -.427 .688 -.647 1.008" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+</svg>
+
+<input type="checkbox" class="sidebar-toggle" name="__navigation" id="__navigation" aria-label="Toggle site navigation sidebar">
+<input type="checkbox" class="sidebar-toggle" name="__toc" id="__toc" aria-label="Toggle table of contents sidebar">
+<label class="overlay sidebar-overlay" for="__navigation"></label>
+<label class="overlay toc-overlay" for="__toc"></label>
+
+<a class="skip-to-content muted-link" href="#furo-main-content">Skip to content</a>
+
+
+
+<div class="page">
+  <header class="mobile-header">
+    <div class="header-left">
+      <label class="nav-overlay-icon" for="__navigation">
+        <span class="icon"><svg><use href="#svg-menu"></use></svg></span>
+      </label>
+    </div>
+    <div class="header-center">
+      <a href="../../index.html"><div class="brand">splanc developer docs</div></a>
+    </div>
+    <div class="header-right">
+      <div class="theme-toggle-container theme-toggle-header">
+        <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+          <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+          <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+          <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+          <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+        </button>
+      </div>
+      <label class="toc-overlay-icon toc-header-icon" for="__toc">
+        <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+      </label>
+    </div>
+  </header>
+  <aside class="sidebar-drawer">
+    <div class="sidebar-container">
+      
+      <div class="sidebar-sticky"><a class="sidebar-brand" href="../../index.html">
+  <div class="sidebar-logo-container">
+    <img class="sidebar-logo" src="../../static/splanc-icon.svg" alt="Logo"/>
+  </div>
+  
+  <span class="sidebar-brand-text">splanc developer docs</span>
+  
+</a><form class="sidebar-search-container" method="get" action="../../search.html" role="search">
+  <input class="sidebar-search" placeholder="Search" name="q" aria-label="Search">
+  <input type="hidden" name="check_keywords" value="yes">
+  <input type="hidden" name="area" value="default">
+</form>
+<div id="searchbox"></div><div class="sidebar-scroll"><div class="sidebar-tree">
+  <p class="caption" role="heading"><span class="caption-text">Overview</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../quickstart.html">Quickstart</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../manifesto.html">The manifesto</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../whats-new.html">What's new</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../architecture.html">Architecture</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../../subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/web.html">The PWA (<code class="docutils literal notranslate"><span class="pre">web/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/firmware.html">The firmware (<code class="docutils literal notranslate"><span class="pre">firmware/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/fx-compiler.html">The effects compiler (<code class="docutils literal notranslate"><span class="pre">fx_compiler/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/solver.html">The solver (<code class="docutils literal notranslate"><span class="pre">solver/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/reconstruction.html">Reconstruction (<code class="docutils literal notranslate"><span class="pre">pi/reconstruction/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/protocol.html">The wire protocol (<code class="docutils literal notranslate"><span class="pre">shared/protocol/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/simulator.html">The simulator (<code class="docutils literal notranslate"><span class="pre">shared/simulator/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/agent.html">The agent bridge (<code class="docutils literal notranslate"><span class="pre">agent/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/hitl.html">HITL &amp; tooling (<code class="docutils literal notranslate"><span class="pre">pi/hitl/</span></code>, <code class="docutils literal notranslate"><span class="pre">tools/</span></code>)</a></li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Guides</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../DEVELOPERS.html">Developing splanc</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html">Quickstart</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#ask-an-ai-agent">Ask an AI agent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#hardware">Hardware</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#how-it-works">How it works</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#learn-more">Learn more</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../pi-bridge.html">Raspberry Pi bridge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../host-player.html">Host player: WLED / DDP / Art-Net</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/cloud-agent.html">Use Splanc from a cloud agent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/home-assistant.html">Use Splanc lamps in Home Assistant</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/matter.html">Splanc lamps in Apple Home and other Matter apps</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/relay-tailscale.html">Run your own relay with Tailscale</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../runbook.html">Runbook</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../release-clips.html">Feature-preview clips</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../next_steps.html">APP</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#firmware">FIRMWARE</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#effects-compiler">EFFECTS COMPILER</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#performance-monitoring">PERFORMANCE MONITORING</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Effects</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../EFFECTS.html">The splanc effects engine</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../fx-vm-performance.html">FX-VM performance</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Reference</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../led-mapper-design.html">LED Mapper — Design Doc (Android-first)</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../../design/index.html">Design notes</a><input aria-label="Toggle navigation of Design notes" class="toctree-checkbox" id="toctree-checkbox-2" name="toctree-checkbox-2" role="switch" type="checkbox"/><label for="toctree-checkbox-2"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="effects-runtime.html">The effects runtime</a></li>
+<li class="toctree-l2"><a class="reference internal" href="effects-compiler.html">The effects compiler</a></li>
+<li class="toctree-l2"><a class="reference internal" href="perf-monitoring.html">Performance monitoring</a></li>
+<li class="toctree-l2"><a class="reference internal" href="uniform-keypoints.html">FX decks, crossfade &amp; uniform keypoints</a></li>
+<li class="toctree-l2"><a class="reference internal" href="fx-debugger.html">FX debugger: pause, inspect, replay</a></li>
+<li class="toctree-l2"><a class="reference internal" href="effect-store.html">On-device effect store</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../vio-exploration.html">VIO solver exploration</a></li>
+<li class="toctree-l2"><a class="reference internal" href="strided-capture.html">Strided (diffuse) capture</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../blob-detection-playbook.html">Blob-detection playbook</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../esp32-led-mapping-plan.html">ESP32 LED-mapping plan</a></li>
+<li class="toctree-l2"><a class="reference internal" href="ram-budget.html">RAM budget</a></li>
+<li class="toctree-l2"><a class="reference internal" href="memory-regions.html">Memory regions &amp; the mode model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="heap-census.html">Post-boot heap census</a></li>
+<li class="toctree-l2"><a class="reference internal" href="kani-bazel.html">Kani under Bazel</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mbedtls-dynamic-buffers.html">mbedtls dynamic buffers</a></li>
+<li class="toctree-l2"><a class="reference internal" href="p4-c6-split.html">ESP32-P4 + ESP32-C6 split player</a></li>
+<li class="toctree-l2"><a class="reference internal" href="agent-multi-fixture.html">Multi-fixture agent hub</a></li>
+<li class="toctree-l2"><a class="reference internal" href="cloud-relay.html">Cloud relay + LAN bridge</a></li>
+<li class="toctree-l2"><a class="reference internal" href="app-ux-overhaul.html">App UX overhaul</a></li>
+<li class="toctree-l2"><a class="reference internal" href="ai-tiers.html">AI tiers (free / paid / self-serve)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="ios-support.html">iOS support</a></li>
+<li class="toctree-l2"><a class="reference internal" href="on-device-models.html">On-device models</a></li>
+<li class="toctree-l2"><a class="reference internal" href="effects-demo.html">Effects demo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../requirements-driven-development.html">Requirements-driven development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../infra-risk-analysis.html">Infrastructure risk analysis</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Meta</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../about-these-docs.html">How these docs are built</a></li>
+</ul>
+
+</div>
+</div>
+
+      </div>
+      
+    </div>
+  </aside>
+  <div class="main">
+    <div class="content">
+      <div class="article-container">
+        <a href="#" class="back-to-top muted-link">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+            <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+          </svg>
+          <span>Back to top</span>
+        </a>
+        <div class="content-icon-container">
+          <div class="view-this-page">
+  <a class="muted-link" href="https://github.com/fughilli/splanc/blob/main/docs/_sphinx/docs/design/audio.md?plain=true" title="View this page">
+    <svg><use href="#svg-eye"></use></svg>
+    <span class="visually-hidden">View this page</span>
+  </a>
+</div><div class="edit-this-page">
+  <a class="muted-link" href="https://github.com/fughilli/splanc/edit/main/docs/_sphinx/docs/design/audio.md" rel="edit" title="Edit this page">
+    <svg><use href="#svg-pencil"></use></svg>
+    <span class="visually-hidden">Edit this page</span>
+  </a>
+</div><div class="theme-toggle-container theme-toggle-content">
+            <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+              <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+              <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+              <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+              <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+            </button>
+          </div>
+          <label class="toc-overlay-icon toc-content-icon" for="__toc">
+            <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+          </label>
+        </div>
+        <article role="main" id="furo-main-content">
+          <section id="audio-the-on-board-microphone-features-effect-uniforms">
+<h1>Audio: the on-board microphone → features → effect uniforms<a class="headerlink" href="#audio-the-on-board-microphone-features-effect-uniforms" title="Link to this heading">¶</a></h1>
+<p>Status: implemented and host-tested; <strong>not yet run on hardware</strong>. Everything marked
+<em>(unverified)</em> needs the bench checklist in §8.</p>
+<p>The microphone is an input like the IMU (docs/design/sensor-core.md): its values reach
+effects as <strong>named uniforms in the uniform pool</strong> (§4), the app shows them live on the
+board telemetry screen (§6), and every 10 ms hop also feeds the mesh beat tracker (§5),
+which is a separate piece of work.</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Board</p></th>
+<th class="head"><p>Mic</p></th>
+<th class="head"><p>Interface</p></th>
+<th class="head"><p>Pins</p></th>
+<th class="head"><p>Status</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>splanc.mini rev 1</p></td>
+<td><p>TDK T5848 (1.8 V, via level translators)</p></td>
+<td><p>I2S, L/R = GND</p></td>
+<td><p>SCK IO18, WS IO19, SD IO20</p></td>
+<td><p>implemented (<code class="docutils literal notranslate"><span class="pre">LM_BOARD_SPLANC_MINI</span></code>)</p></td>
+</tr>
+<tr class="row-odd"><td><p>C3 LED badge</p></td>
+<td><p>TDK ICS-43434</p></td>
+<td><p>I2S</p></td>
+<td><p>SCK GPIO0, WS GPIO3, SD GPIO1</p></td>
+<td><p>config written, commented out: the board isn’t on this branch (§7)</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<section id="code-map">
+<h2>1. Code map<a class="headerlink" href="#code-map" title="Link to this heading">¶</a></h2>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Piece</p></th>
+<th class="head"><p>Where</p></th>
+<th class="head"><p>Runs on</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>I2S channel, capture task, console <code class="docutils literal notranslate"><span class="pre">MIC</span></code> / <code class="docutils literal notranslate"><span class="pre">MIC</span> <span class="pre">RAW</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">firmware/player_app/audio_i2s.cpp/.h</span></code></p></td>
+<td><p>capture task (prio 5)</p></td>
+</tr>
+<tr class="row-odd"><td><p>Front end, FFT, features, capture clock, hop ring</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">firmware/audio</span></code> (crate <code class="docutils literal notranslate"><span class="pre">ledmapper_audio</span></code>, no_std, no heap)</p></td>
+<td><p>capture task</p></td>
+</tr>
+<tr class="row-even"><td><p>C ABI, hop drain, mesh-time stamp, beat feed, get_audio</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">firmware/player_app/audio_ffi.rs</span></code></p></td>
+<td><p>loop task, player mutex</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">audio_*</span></code> pool entries</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">firmware/player_app/uniform_pool.rs</span></code></p></td>
+<td><p>render task, player mutex</p></td>
+</tr>
+<tr class="row-even"><td><p>Mesh time offset report</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">firmware/player_app/mesh_ffi.rs</span></code> (<code class="docutils literal notranslate"><span class="pre">lm_mesh_time_offset</span></code>)</p></td>
+<td><p>loop task</p></td>
+</tr>
+<tr class="row-odd"><td><p>VU meter, spectrogram</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">web/src/ui/screens/audioPanel.ts</span></code>, <code class="docutils literal notranslate"><span class="pre">audioTelemetryModel.ts</span></code></p></td>
+<td><p>app</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Same split as the IMU: a host-tested Rust core, a thin C++ hardware side, FFI, and the
+loop task ingesting under the player mutex. One difference: the features are computed
+on the capture task, not the loop task. Moving 32 k samples/s through the loop task
+would tie the audio to render stalls. 12-float hops at 100 Hz are cheap to move.</p>
+<p><strong>RAM only where there is a mic.</strong> The whole state (<code class="docutils literal notranslate"><span class="pre">audio_ffi::Block</span></code>: the pipeline, the
+hop ring, the get_audio history) is one heap block that <code class="docutils literal notranslate"><span class="pre">audio_i2s::begin</span></code> allocates on
+mic boards. Every other board links stubs, and the Rust side keeps one pointer and a few
+words.</p>
+</section>
+<section id="capture-format">
+<h2>2. Capture format<a class="headerlink" href="#capture-format" title="Link to this heading">¶</a></h2>
+<ul>
+<li><p><strong>I2S, standard Philips mode, master, mono left slot, 32-bit slots.</strong> The T5848 and
+the ICS-43434 both send a 24-bit two’s-complement sample MSB-first, one SCK after the
+WS edge, in a 32-bit slot. Read as i32, the slot is the sample × 2⁸; the front end
+takes <code class="docutils literal notranslate"><span class="pre">slot</span> <span class="pre">&gt;&gt;</span> <span class="pre">8</span></code>. If the part only has 20 significant bits (the T5848 datasheet says
+“20-bit precision”), the low bits are zero and full scale is unchanged.
+<em>(unverified: bit alignment, which slot carries the data, and the IDF mono-mode slot
+selection on the C6. Check with <code class="docutils literal notranslate"><span class="pre">MIC</span> <span class="pre">RAW</span></code>.)</em></p></li>
+<li><p><strong>L/R = GND</strong>, so the data is in the WS-low (left) slot. <code class="docutils literal notranslate"><span class="pre">slot_mask</span> <span class="pre">=</span> <span class="pre">I2S_STD_SLOT_LEFT</span></code>.</p></li>
+<li><p><strong>Capture at 32 kHz, analyse at 16 kHz.</strong> The task brief asked for 16 kHz. The T5848
+picks its power mode from the SCK frequency, and SCK = 64 × the frame rate:</p>
+<ul class="simple">
+<li><p>High-quality mode needs SCK 2.0–3.7 MHz, so at least 31.25 kHz.</p></li>
+<li><p>Low-power mode needs SCK 600–800 kHz, so 9.4–12.5 kHz.</p></li>
+<li><p>SCK at 16 kHz is 1.024 MHz, which is between the two modes, where the mic’s
+behaviour is undefined.</p></li>
+</ul>
+<p>These figures are from the datasheet’s (DS-000479) mode table as excerpted. The full
+PDF couldn’t be fetched, so they are <em>unverified</em>.</p>
+<p>So the mic runs in high-quality mode at 32 kHz (SCK 2.048 MHz), and the core
+decimates 2:1 to 16 kHz with a 47-tap halfband: passband to ~6 kHz within 5 %, image
+band from 10 kHz down more than 40 dB. 16 kHz is enough: the bands stop at 8 kHz, and
+onsets live well below that. Analysing at 32 kHz would double the FFT cost for
+nothing. The ICS-43434 (SCK 0.46–3.38 MHz) can capture at 16 kHz directly; the core
+supports both rates.</p>
+</li>
+<li><p><strong>DMA:</strong> 4 buffers × 5 ms (160 frames × 4 B at 32 kHz = 640 B each, 2.5 KB in all).
+The task reads one buffer at a time. The queue holds 20 ms of slack before it
+overflows. An overflow (<code class="docutils literal notranslate"><span class="pre">on_recv_q_ovf</span></code>) is counted and re-anchors the capture clock.</p></li>
+<li><p><strong>Front end</strong> (<code class="docutils literal notranslate"><span class="pre">frontend.rs</span></code>, integer):</p>
+<ol class="arabic simple">
+<li><p>24-bit sample, with a clip count at |x| ≥ 2²³ − 2¹².</p></li>
+<li><p>The halfband.</p></li>
+<li><p>A one-pole DC blocker (≈ 2.5 Hz): MEMS mics have a DC offset.</p></li>
+<li><p>The top 16 bits, saturating.</p></li>
+</ol>
+</li>
+</ul>
+</section>
+<section id="features-per-10-ms-hop">
+<h2>3. Features (per 10 ms hop)<a class="headerlink" href="#features-per-10-ms-hop" title="Link to this heading">¶</a></h2>
+<p>Every 160 analysis samples, the last 512 (32 ms) are Hann-windowed and put through a
+<strong>512-point fixed-point real FFT</strong>: a 256-point complex radix-2 FFT plus the split. One
+pass over the 257 bins accumulates the band powers and the flux, so no spectrum is
+stored.</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Feature</p></th>
+<th class="head"><p>Definition</p></th>
+<th class="head"><p>Range</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">level_dbfs</span></code></p></td>
+<td><p>RMS of the hop, dBFS</p></td>
+<td><p>≤ 0</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">level</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">level_dbfs</span></code> through an AGC: (db − floor) / (ceil − floor). The floor follows quiet sound down fast (τ 0.2 s) and rises 1 dB/s. The ceiling attacks in ~20 ms and releases 2 dB/s. The two stay at least 24 dB apart.</p></td>
+<td><p>0..1</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">peak_dbfs</span></code>, <code class="docutils literal notranslate"><span class="pre">peak</span></code></p></td>
+<td><p>The hop’s sample peak, and its own AGC</p></td>
+<td><p>0..1</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">band_dbfs[8]</span></code></p></td>
+<td><p>Band power, dBFS. A band holding all of a full-scale white noise reads 0; the bands sum to the level.</p></td>
+<td><p>≤ 0</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">bands[8]</span></code></p></td>
+<td><p>Each band through its own AGC, so the spectrum is whitened: a bass-heavy mix doesn’t pin the top bands at 0.</p></td>
+<td><p>0..1</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">flux</span></code></p></td>
+<td><p>Spectral flux: the mean over bins 2..255 (62 Hz–8 kHz) of max(0, L_t[k] − L_{t−1}[k]), where L = 10·log10(|X|² + P0), in dB per bin. P0 is the white-noise bin power 6 dB above a tracked noise floor, so noise bins add almost nothing.</p></td>
+<td><p>≥ 0</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">low_flux</span></code></p></td>
+<td><p>The same over bins 2..6 (62–188 Hz, “below ~200 Hz”)</p></td>
+<td><p>≥ 0</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">onset</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">flux</span></code> over its own decaying peak (τ ≈ 2 s), never scaling less than 0.5 dB/bin up to 1</p></td>
+<td><p>0..1</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">clipped</span></code></p></td>
+<td><p>A sample clipped since the last hop</p></td>
+<td><p>bool</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>Band edges (Hz):</strong> 50, 94, 177, 333, 625, 1175, 2210, 4160, 8000. They are log-spaced
+at ~0.9 octave per band. With 31.25 Hz bins the lowest band holds two bins (62.5 and
+93.75 Hz). That is the coarsest band, and it’s adequate for kick and bass energy.</p>
+<p><strong>FFT or filterbank:</strong> FFT. The C6 has no FPU, so either option must be integer:</p>
+<ul class="simple">
+<li><p><strong>Filterbank:</strong> 8 biquads per sample at 16 kHz is ~128 k biquads/s, each 5 i32×i32→i64
+MACs. That is about 4 M cycles/s, and it still gives no per-bin flux.</p></li>
+<li><p><strong>FFT:</strong> one per hop costs about the same, and the same pass yields the bands, the
+fine-grained flux (the better onset detector) and <code class="docutils literal notranslate"><span class="pre">low_flux</span></code>.</p></li>
+</ul>
+<p>The only cost of the FFT is RAM: 2 KB of work buffers plus a 512 B previous-log
+spectrum. The log spectrum is integer (<code class="docutils literal notranslate"><span class="pre">log2_q8</span></code>: count-leading-zeros plus a 256-entry
+table, error &lt; 0.012 dB). Float (soft-float) is used only for the ~40 per-hop operations.</p>
+<p><strong>Gain invariance:</strong> the flux is a difference of logs, so the same sound at −26 dB
+(noise included) gives the same flux within 20 % (<code class="docutils literal notranslate"><span class="pre">flux_is_gain_invariant</span></code>). This
+matters for the mesh: nodes with different gains and distances report comparable
+onsets.</p>
+<p><strong>Hop timestamp:</strong> the local µs of the hop’s newest sample, minus one hop. A transient
+enters the window’s newest edge at a Hann weight near 0, so the flux peaks on the next
+hop, which holds the transient 10–20 ms back. On synthetic clicks at random phases,
+the stamp’s mean error is about 0 and the worst is ±8 ms (<code class="docutils literal notranslate"><span class="pre">click_times_are_recovered</span></code>).
+Each hop’s quantisation is ±5 ms; the beat tracker averages it out. <em>(unverified on
+music.)</em></p>
+</section>
+<section id="uniforms-the-pool">
+<h2>4. Uniforms (the pool)<a class="headerlink" href="#uniforms-the-pool" title="Link to this heading">¶</a></h2>
+<p>Mirrors the <code class="docutils literal notranslate"><span class="pre">imu_*</span></code> rows: an effect opts in by declaring a uniform with the pool name.
+With no mic, or no hop for 0.5 s, the pool doesn’t touch the uniform, so it keeps its
+default or UI value. Effects preview without hardware and can be driven by hand.</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Pool name</p></th>
+<th class="head"><p>Width</p></th>
+<th class="head"><p>Meaning</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">audio_level</span></code></p></td>
+<td><p>1</p></td>
+<td><p>RMS level above the noise floor, AGC’d 0..1</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">audio_peak</span></code></p></td>
+<td><p>1</p></td>
+<td><p>sample peak, AGC’d 0..1</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">audio_bands</span></code></p></td>
+<td><p>8</p></td>
+<td><p>8 log bands 50 Hz–8 kHz, each AGC’d 0..1. There’s no <code class="docutils literal notranslate"><span class="pre">float[8]</span></code> uniform type: declare <code class="docutils literal notranslate"><span class="pre">uniform</span> <span class="pre">mat4</span> <span class="pre">audio_bands;</span></code>, where <code class="docutils literal notranslate"><span class="pre">audio_bands[0]</span></code> = bands 0–3 and <code class="docutils literal notranslate"><span class="pre">audio_bands[1]</span></code> = bands 4–7.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">audio_onset</span></code></p></td>
+<td><p>1</p></td>
+<td><p>onset strength 0..1</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">audio_bands_lo</span></code>, <code class="docutils literal notranslate"><span class="pre">audio_bands_hi</span></code></p></td>
+<td><p>4</p></td>
+<td><p>bands 0–3 and 4–7 as vec4s. These two were added because a mat4 is awkward.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The beat tracker registers <code class="docutils literal notranslate"><span class="pre">audio_bpm</span></code>, <code class="docutils literal notranslate"><span class="pre">audio_beat_phase</span></code>, <code class="docutils literal notranslate"><span class="pre">audio_beat</span></code> and
+<code class="docutils literal notranslate"><span class="pre">audio_beat_conf</span></code> itself (§5).</p>
+<div class="highlight-glsl notranslate"><div class="highlight"><pre><span></span><span class="k">uniform</span><span class="w"> </span><span class="kt">float</span><span class="w"> </span><span class="n">audio_level</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="mf">0.0</span><span class="w"> </span><span class="p">..</span><span class="w"> </span><span class="mf">1.0</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.0</span><span class="p">;</span>
+<span class="k">uniform</span><span class="w"> </span><span class="kt">float</span><span class="w"> </span><span class="n">audio_onset</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="mf">0.0</span><span class="w"> </span><span class="p">..</span><span class="w"> </span><span class="mf">1.0</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.0</span><span class="p">;</span>
+<span class="k">uniform</span><span class="w"> </span><span class="kt">vec4</span><span class="w">  </span><span class="n">audio_bands_lo</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.0</span><span class="p">,</span><span class="w"> </span><span class="mf">0.0</span><span class="p">,</span><span class="w"> </span><span class="mf">0.0</span><span class="p">,</span><span class="w"> </span><span class="mf">0.0</span><span class="p">;</span><span class="w">   </span><span class="c1">// bass .. low mids</span>
+</pre></div>
+</div>
+</section>
+<section id="contract-with-the-mesh-beat-tracker">
+<h2>5. Contract with the mesh beat tracker<a class="headerlink" href="#contract-with-the-mesh-beat-tracker" title="Link to this heading">¶</a></h2>
+<p>Every hop, in order, on the loop task under the player mutex:</p>
+<div class="highlight-rust notranslate"><div class="highlight"><pre><span></span><span class="n">beat_mesh</span><span class="p">::</span><span class="n">feed_onset</span><span class="p">(</span><span class="n">t_mesh_us</span><span class="p">:</span><span class="w"> </span><span class="kt">i64</span><span class="p">,</span><span class="w"> </span><span class="n">onset</span><span class="p">:</span><span class="w"> </span><span class="kt">f32</span><span class="p">,</span><span class="w"> </span><span class="n">low_flux</span><span class="p">:</span><span class="w"> </span><span class="kt">f32</span><span class="p">,</span><span class="w"> </span><span class="n">level</span><span class="p">:</span><span class="w"> </span><span class="kt">f32</span><span class="p">)</span>
+</pre></div>
+</div>
+<ul class="simple">
+<li><p><strong><code class="docutils literal notranslate"><span class="pre">t_mesh_us</span></code></strong>: the instant the hop describes (§3), on <strong>mesh time</strong>. The steps:</p>
+<ol class="arabic simple">
+<li><p>The capture task stamps each DMA read with <code class="docutils literal notranslate"><span class="pre">esp_timer</span></code> µs when the read returns.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">CaptureClock</span></code> fits sample index → local µs with a sliding-minimum offset over
+1 s windows. Late reads only raise the offset, so the minimum is the true DMA
+completion. A dropped buffer is forgotten within two windows, or at once on the
+driver’s overflow callback.</p></li>
+<li><p>The decimator’s group delay (23 capture samples, 0.72 ms) and the mic’s own
+latency (<code class="docutils literal notranslate"><span class="pre">mic_delay_us</span></code>, 0 until measured, <em>unverified</em>) are subtracted.</p></li>
+<li><p>On the loop task, <code class="docutils literal notranslate"><span class="pre">audio_ffi::mesh_time_us</span></code> adds mesh time − local time. mesh_ffi
+reports that offset on every tick: <code class="docutils literal notranslate"><span class="pre">MeshTime::mesh_us(now)</span> <span class="pre">−</span> <span class="pre">now</span></code>, the clock that
+<code class="docutils literal notranslate"><span class="pre">apply_at</span></code> and the show epoch use (mesh.md §6.2–6.3). Effects’ <code class="docutils literal notranslate"><span class="pre">time</span></code> is
+<code class="docutils literal notranslate"><span class="pre">(now</span> <span class="pre">−</span> <span class="pre">epoch)/1000</span></code>, with the epoch mapped from mesh time. So mesh time differs
+from show time by the per-generation constant <code class="docutils literal notranslate"><span class="pre">epoch_mesh_us</span></code>, and either works
+for cross-node alignment.</p></li>
+<li><p>Without a synced mesh, or with a report older than 2 s, the stamp is local µs
+plus the last known offset (0 if there never was a mesh). get_audio’s <code class="docutils literal notranslate"><span class="pre">mesh_time</span></code>
+says which.</p></li>
+</ol>
+</li>
+<li><p><strong><code class="docutils literal notranslate"><span class="pre">onset</span></code></strong>: the raw spectral flux, dB/bin, half-wave rectified over all bins
+62 Hz–8 kHz. It is gain-invariant (§3). It is not the normalised <code class="docutils literal notranslate"><span class="pre">audio_onset</span></code>.</p></li>
+<li><p><strong><code class="docutils literal notranslate"><span class="pre">low_flux</span></code></strong>: the same over the bins below 200 Hz.</p></li>
+<li><p><strong><code class="docutils literal notranslate"><span class="pre">level</span></code></strong>: the AGC’d level 0..1, for weighting a node’s vote (0 = at the noise floor).</p></li>
+</ul>
+<p><strong>Where it plugs in:</strong> the <code class="docutils literal notranslate"><span class="pre">beat_mesh</span></code> crate isn’t on this branch. The call site is
+<code class="docutils literal notranslate"><span class="pre">audio_ffi::beat_feed</span></code> in <code class="docutils literal notranslate"><span class="pre">firmware/player_app/audio_ffi.rs</span></code>. Its body is a no-op on the
+device (host builds record the first 256 calls in <code class="docutils literal notranslate"><span class="pre">BEAT_FEED_LOG</span></code> for tests), and it
+becomes <code class="docutils literal notranslate"><span class="pre">super::beat_mesh::feed_onset(t_mesh_us,</span> <span class="pre">onset,</span> <span class="pre">low_flux,</span> <span class="pre">level)</span></code> when that
+lands. <code class="docutils literal notranslate"><span class="pre">audio_ffi::mesh_time_us</span></code> is there for the tracker to convert “now” the same
+way.</p>
+<p><strong>Latency the tracker can rely on:</strong> a hop reaches the loop task ~25–40 ms after the
+instant it describes:</p>
+<ul class="simple">
+<li><p>10 ms: one hop.</p></li>
+<li><p>up to 5 ms: one DMA buffer.</p></li>
+<li><p>0.7 ms: the decimator.</p></li>
+<li><p>the loop task’s drain cadence.</p></li>
+</ul>
+<p>get_audio’s <code class="docutils literal notranslate"><span class="pre">ingest_age_us</span></code> reports the measured age. <em>(unverified)</em></p>
+</section>
+<section id="telemetry-get-audio">
+<h2>6. Telemetry (get_audio)<a class="headerlink" href="#telemetry-get-audio" title="Link to this heading">¶</a></h2>
+<ul>
+<li><p><strong>Protocol:</strong> <code class="docutils literal notranslate"><span class="pre">ClientMessage.get_audio</span> <span class="pre">=</span> <span class="pre">164</span></code> (<code class="docutils literal notranslate"><span class="pre">GetAudio{since_seq}</span></code>) and
+<code class="docutils literal notranslate"><span class="pre">ServerMessage.audio_state</span> <span class="pre">=</span> <span class="pre">79</span></code>. It is a new arm rather than an extension of
+<code class="docutils literal notranslate"><span class="pre">get_sensors</span></code>: the reply carries up to 64 packed frames (768 B), polled at 5 Hz, and
+<code class="docutils literal notranslate"><span class="pre">SensorState</span></code> is the IMU’s.</p></li>
+<li><p><strong>Firmware:</strong> <code class="docutils literal notranslate"><span class="pre">audio_ffi::handle_get_audio</span></code> writes the reply zero-copy, like
+board_power_ffi. Boards without a mic answer <code class="docutils literal notranslate"><span class="pre">supported</span> <span class="pre">=</span> <span class="pre">false</span></code>.</p></li>
+<li><p><strong>The reply:</strong></p>
+<ul class="simple">
+<li><p>The newest hop’s uniforms and raw values: dBFS, floor and ceiling, band dBFS, flux,
+low flux.</p></li>
+<li><p>The band edges.</p></li>
+<li><p>Counters: clipped samples, DMA overflows, dropped hops, hops.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">hop_cycles</span></code>: measured on the device around <code class="docutils literal notranslate"><span class="pre">lm_audio_feed</span></code>, divided by the hops
+it made, so it includes the front end.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">mesh_time</span></code> and <code class="docutils literal notranslate"><span class="pre">ingest_age_us</span></code>.</p></li>
+<li><p>The frames after <code class="docutils literal notranslate"><span class="pre">since_seq</span></code>: 12 B each (level, peak, bands[8], onset as 0..255,
+flags).</p></li>
+</ul>
+</li>
+<li><p><strong>App</strong> (board telemetry → Microphone): polls get_audio every 200 ms with the last
+seq, then draws:</p>
+<ul class="simple">
+<li><p>A VU meter: level bar, peak hold (hold 1 s, fall 0.8/s), CLIP flag.</p></li>
+<li><p>A 4 s scrolling spectrogram of the 8 AGC’d bands, with the onset strength under it.</p></li>
+<li><p>The raw numbers, and the CPU share from <code class="docutils literal notranslate"><span class="pre">hop_cycles</span></code>.</p></li>
+</ul>
+<p>Both canvases draw at the displayed size × devicePixelRatio, like the existing
+plots. The model is in <code class="docutils literal notranslate"><span class="pre">audioTelemetryModel.ts</span></code>, tested in
+<code class="docutils literal notranslate"><span class="pre">web/tests/audioTelemetry.test.ts</span></code>.</p>
+</li>
+</ul>
+</section>
+<section id="budget-esp32-c6-160-mhz-no-fpu">
+<h2>7. Budget (ESP32-C6, 160 MHz, no FPU)<a class="headerlink" href="#budget-esp32-c6-160-mhz-no-fpu" title="Link to this heading">¶</a></h2>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p></p></th>
+<th class="head"><p>Estimate</p></th>
+<th class="head"><p>Verified?</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Heap block (pipeline ~3.9 KB + 16-hop ring ~2.2 KB + 64-frame history 0.8 KB)</p></td>
+<td><p>7016 B (<code class="docutils literal notranslate"><span class="pre">audio_pool_test</span></code> prints it; &lt; 8 KB asserted; host layout, same alignment rules as riscv32)</p></td>
+<td><p>host</p></td>
+</tr>
+<tr class="row-odd"><td><p>Static RAM on every board (mic or not)</p></td>
+<td><p>~25 B (the block pointer, flags, the mesh offset)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">nm</span></code> on both images</p></td>
+</tr>
+<tr class="row-even"><td><p>DMA buffers</p></td>
+<td><p>4 × 640 B = 2.5 KB</p></td>
+<td><p>—</p></td>
+</tr>
+<tr class="row-odd"><td><p>Capture task stack</p></td>
+<td><p>4 KB (mini only; not in the stack_bound gate, which runs on the micless netstack image)</p></td>
+<td><p><strong>no</strong></p></td>
+</tr>
+<tr class="row-even"><td><p>Flash</p></td>
+<td><p>tables: Hann 1 KB, twiddles 1 KB, log table 256 B, halfband 48 B; the splancmini image’s .bin is 2 345 600 B (the micless netstack image is 2 285 616 B; most of the difference is mini_board)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">nm</span></code>, <code class="docutils literal notranslate"><span class="pre">ls</span> <span class="pre">-l</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p>Front end</p></td>
+<td><p>~15 cycles × 32 k + ~110 × 16 k ≈ 2.2 M cycles/s (1.4 %)</p></td>
+<td><p><strong>no</strong></p></td>
+</tr>
+<tr class="row-even"><td><p>Per hop</p></td>
+<td><p>window 5 k + FFT ~40 k + split ~15 k + bins ~8 k + float ~10 k ≈ 80 k cycles (8 M cycles/s, 5 %)</p></td>
+<td><p><strong>no</strong></p></td>
+</tr>
+<tr class="row-odd"><td><p>Total</p></td>
+<td><p>~6–7 % of the CPU, at the capture task’s priority in 0.5 ms bursts</p></td>
+<td><p><strong>no</strong>: read <code class="docutils literal notranslate"><span class="pre">hop_cycles</span></code> (all-inclusive; % = hop_cycles / 1.6 M)</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The badge (ESP32-C3, 160 MHz, also no FPU) has the same costs. RAM there is tighter. It
+captures at 16 kHz (no decimator), and its <code class="docutils literal notranslate"><span class="pre">MicConfig</span></code> is written in <code class="docutils literal notranslate"><span class="pre">audio_i2s.cpp</span></code>
+but commented out, because <code class="docutils literal notranslate"><span class="pre">LM_BOARD_LED_BADGE</span></code> is only on <code class="docutils literal notranslate"><span class="pre">kevin/c3-badge-native-mac</span></code>.</p>
+</section>
+<section id="verified-vs-not-and-the-bench-checklist">
+<h2>8. Verified vs not, and the bench checklist<a class="headerlink" href="#verified-vs-not-and-the-bench-checklist" title="Link to this heading">¶</a></h2>
+<p><strong>Host-verified</strong> (<code class="docutils literal notranslate"><span class="pre">//firmware/audio:audio_unit_test</span></code>, <code class="docutils literal notranslate"><span class="pre">:audio_test</span></code>,
+<code class="docutils literal notranslate"><span class="pre">//firmware/player_app:audio_pool_test</span></code>):</p>
+<ul class="simple">
+<li><p>The FFT against a naive DFT, with no overflow at full scale.</p></li>
+<li><p>The halfband’s passband and stopband; DC removal; clip counting.</p></li>
+<li><p>The capture clock’s minimum filter and its recovery from a lost buffer.</p></li>
+<li><p>Silence, tones landing in their bands, a sweep walking up the bands.</p></li>
+<li><p>Clicks at 120 BPM giving an onset every 50 hops, with stamps within ±8 ms.</p></li>
+<li><p>Gain invariance, kick vs hi-hat in <code class="docutils literal notranslate"><span class="pre">low_flux</span></code>, clipping, a level step.</p></li>
+<li><p>Through the C ABI: the pool writes into effects (including the mat4 binding),
+get_audio’s frames and <code class="docutils literal notranslate"><span class="pre">since_seq</span></code>, the beat feed on mesh time, overflow and
+staleness handling.</p></li>
+</ul>
+<p><strong>Needs hardware</strong> (splanc.mini):</p>
+<ol class="arabic simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">MIC</span> <span class="pre">RAW</span></code> with the room quiet, then with a tap near the port. The low byte of each
+slot should be 0x00 (24-bit left-justified), and the values should move. If all
+slots are 0 or −1, check the WS slot (try <code class="docutils literal notranslate"><span class="pre">I2S_STD_SLOT_RIGHT</span></code>), the translator
+direction and the 1.8 V LDO.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">MIC</span></code> in a quiet room: level near the self-noise. Expect about −26 dBFS
+sensitivity − SNR → about −90 to −95 dBFS. Check <code class="docutils literal notranslate"><span class="pre">ovf</span> <span class="pre">0</span></code>, <code class="docutils literal notranslate"><span class="pre">drop</span> <span class="pre">0</span></code>, <code class="docutils literal notranslate"><span class="pre">running</span></code>.</p></li>
+<li><p>A 1 kHz tone from a phone at a known SPL: band 4 (625–1175 Hz) should have the
+highest <code class="docutils literal notranslate"><span class="pre">band_dbfs</span></code>, and the level should match the datasheet sensitivity at
+94 dB SPL. This is the gain check.</p></li>
+<li><p>Sweep 50 Hz–8 kHz: the spectrogram’s bright row should walk up. Look for the
+T5848’s low-frequency roll-off in bands 0–1.</p></li>
+<li><p>Loud music (&gt; 110 dB SPL near the mic): <code class="docutils literal notranslate"><span class="pre">clip</span></code> should stay 0 unless the acoustic
+overload point is reached. Check <code class="docutils literal notranslate"><span class="pre">peak_dbfs</span></code>.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">hop_cycles</span></code> in get_audio or <code class="docutils literal notranslate"><span class="pre">MIC</span></code>: record it in §7. CPU % = hop_cycles / 1.6 M.
+Check that render FPS is unchanged with the mic running.</p></li>
+<li><p>Latency: tap the board while a scope or logic analyser watches an LED that an
+effect lights on <code class="docutils literal notranslate"><span class="pre">audio_onset</span></code> &gt; 0.5. Also compare a hop’s stamp with a click
+generated at a known esp_timer instant (GPIO-triggered buzzer). Set <code class="docutils literal notranslate"><span class="pre">mic_delay_us</span></code>
+from the measured offset.</p></li>
+<li><p>Two minis on a synced mesh hearing the same click: their beat-feed stamps (a debug
+print in <code class="docutils literal notranslate"><span class="pre">beat_feed</span></code>) should agree within ±5 ms plus the acoustic path. Sound
+travels ~2.9 ms per metre.</p></li>
+<li><p>A long run (≥ 1 h): <code class="docutils literal notranslate"><span class="pre">ovf</span></code> and <code class="docutils literal notranslate"><span class="pre">drop</span></code> stay 0, and heap and stack watermarks are
+stable.</p></li>
+</ol>
+</section>
+</section>
+
+        </article>
+      </div>
+      <footer>
+        
+        <div class="related-pages">
+          
+          
+        </div>
+        <div class="bottom-of-page">
+          <div class="left-details">
+            <div class="copyright">
+                Copyright &#169; Kevin Balke and the splanc contributors — AGPL-3.0-or-later
+            </div>
+            Made with <a href="https://www.sphinx-doc.org/">Sphinx</a> and <a class="muted-link" href="https://pradyunsg.me">@pradyunsg</a>'s
+            
+            <a href="https://github.com/pradyunsg/furo">Furo</a>
+            
+          </div>
+          <div class="right-details">
+            
+          </div>
+        </div>
+        
+      </footer>
+    </div>
+    <aside class="toc-drawer">
+      
+      
+      <div class="toc-sticky toc-scroll">
+        <div class="toc-title-container">
+          <span class="toc-title">
+            On this page
+          </span>
+        </div>
+        <div class="toc-tree-container">
+          <div class="toc-tree">
+            <ul>
+<li><a class="reference internal" href="#">Audio: the on-board microphone → features → effect uniforms</a><ul>
+<li><a class="reference internal" href="#code-map">1. Code map</a></li>
+<li><a class="reference internal" href="#capture-format">2. Capture format</a></li>
+<li><a class="reference internal" href="#features-per-10-ms-hop">3. Features (per 10 ms hop)</a></li>
+<li><a class="reference internal" href="#uniforms-the-pool">4. Uniforms (the pool)</a></li>
+<li><a class="reference internal" href="#contract-with-the-mesh-beat-tracker">5. Contract with the mesh beat tracker</a></li>
+<li><a class="reference internal" href="#telemetry-get-audio">6. Telemetry (get_audio)</a></li>
+<li><a class="reference internal" href="#budget-esp32-c6-160-mhz-no-fpu">7. Budget (ESP32-C6, 160 MHz, no FPU)</a></li>
+<li><a class="reference internal" href="#verified-vs-not-and-the-bench-checklist">8. Verified vs not, and the bench checklist</a></li>
+</ul>
+</li>
+</ul>
+
+          </div>
+        </div>
+      </div>
+      
+      
+    </aside>
+  </div>
+</div><script src="../../static/documentation_options.js?v=8a448e45"></script>
+    <script src="../../static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../../static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../../static/scripts/furo.js?v=46bd48cc"></script>
+    <script src="../../static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../../static/copybutton.js?v=fd10adb8"></script>
+    <script src="../../static/design-tabs.js?v=f930bc37"></script>
+    </body>
+</html>
