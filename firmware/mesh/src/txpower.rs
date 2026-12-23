@@ -41,6 +41,14 @@ pub const PROBE_MARGIN: u8 = 8;
 pub const MAX_DEFAULT: u8 = 0x14;
 pub const MIN_DEFAULT: u8 = 0x08;
 pub const START_DEFAULT: u8 = 0x12;
+/// Hysteresis below the target (points): a level that held the target (or was probed from one
+/// that did) and whose estimate then dips into `[TARGET_PCT - HOLD_BAND_PCT, TARGET_PCT)` keeps
+/// the link where it is (no retreat, no step down); it fails only below the band. A level probed
+/// from a failing one must reach the target on its own. One 16-attempt window on a 95 % link
+/// reads 87.5 % one time in five (14/16), so without the band window noise alone moved healthy
+/// links every few windows (main 2026-12-23: `mesh_txpower` failed 3/3 three runs in a row on
+/// "level changes while held", on rig-1/2/4/5 pairs at 94-97 % per attempt).
+pub const HOLD_BAND_PCT: u8 = 4;
 /// Levels a link keeps estimates for (`max - min + 1` at most).
 pub const LEVELS: usize = 16;
 
@@ -100,11 +108,15 @@ pub struct LinkPower {
     /// Decisions made, and level changes.
     pub windows: u16,
     pub changes: u16,
+    /// The estimate of the level the link last moved away from ([`UNKNOWN`] before any move):
+    /// a newly visited level's first window is averaged with it, so one window at a new level
+    /// is not a verdict on its own.
+    prior: u8,
 }
 
 impl Default for LinkPower {
     fn default() -> LinkPower {
-        LinkPower { level: 0, n: 0, ok: 0, est: [UNKNOWN; LEVELS], age: [0; LEVELS], last: Move::Hold, windows: 0, changes: 0 }
+        LinkPower { level: 0, n: 0, ok: 0, est: [UNKNOWN; LEVELS], age: [0; LEVELS], last: Move::Hold, windows: 0, changes: 0, prior: UNKNOWN }
     }
 }
 
@@ -157,13 +169,26 @@ impl LinkPower {
             }
         }
         // This window's estimate for the current level (half old, half new: one bad window
-        // is not a verdict, two are).
+        // is not a verdict, two are). A level probed from one that held the target gets its
+        // first window averaged with that level's estimate, for the same reason (a probe from a
+        // failing level stands on its own window: it must not inherit the failure).
         let i = idx(cur);
-        self.est[i] = if self.est[i] == UNKNOWN { pct } else { ((self.est[i] as u16 + pct as u16) / 2) as u8 };
+        let old = match self.est[i] {
+            UNKNOWN if self.prior != UNKNOWN && self.prior >= TARGET_PCT => self.prior,
+            e => e,
+        };
+        // Did this level hold the target before this window (or, on a first window, did the
+        // level it was probed from)? Only such a level gets the hysteresis band below.
+        let held_before = old != UNKNOWN && old >= TARGET_PCT;
+        self.est[i] = if old == UNKNOWN { pct } else { ((old as u16 + pct as u16) / 2) as u8 };
         self.age[i] = 0;
         self.windows = self.windows.wrapping_add(1);
         let good = |e: u8| e != UNKNOWN && e >= TARGET_PCT;
-        let next = if self.est[i] >= TARGET_PCT {
+        let next = if held_before && self.est[i] < TARGET_PCT && self.est[i] >= TARGET_PCT - HOLD_BAND_PCT {
+            // A level that held the target and is now inside the hysteresis band: within window
+            // noise of the target. Stay (it must fall below the band to count as failing).
+            (cur, Move::Hold)
+        } else if self.est[i] >= TARGET_PCT {
             // Holding the target: one step down to save power and interference, if the link
             // has RSSI room and the level below is not known to fail.
             let below = cur.checked_sub(1).filter(|&b| b >= cfg.min);
@@ -201,6 +226,7 @@ impl LinkPower {
         };
         if next.0 != cur {
             self.changes = self.changes.wrapping_add(1);
+            self.prior = self.est[i];
         }
         self.level = next.0;
         self.last = next.1;
@@ -258,11 +284,14 @@ mod tests {
         assert!((0x0B..=0x0C).contains(&settled), "settles near the lowest clean level: {trace:x?}");
         // Bounded: never outside [min, max], and few changes for 60 windows.
         assert!(trace.iter().all(|&v| (cfg.min..=cfg.max).contains(&v)));
-        assert!(l.changes <= 14, "{} changes: {trace:x?}", l.changes);
-        // Stable: in the last 20 windows it oscillates over at most two levels (the probe of
-        // the failing level below, every RETRY_WINDOWS, and back).
+        assert!(l.changes <= 18, "{} changes: {trace:x?}", l.changes);
+        // Stable: in the last 20 windows it oscillates over at most three levels (the probe of
+        // the levels below, every RETRY_WINDOWS, and back). 0x0A delivers 87.5 % here: probed
+        // from the clean 0x0B, its first window is averaged with 0x0B's estimate and passes, so
+        // the probe reaches 0x09 before the loop returns (one more hop per probe than before
+        // the first-window prior: 17 changes in 60 windows, was 13).
         let tail: std::collections::BTreeSet<u8> = trace[40..].iter().copied().collect();
-        assert!(tail.len() <= 2, "{trace:x?}");
+        assert!(tail.len() <= 3, "{trace:x?}");
         assert_eq!(&trace[..3], &[0x13, 0x12, 0x11], "leaves the top on evidence, then saves power");
         assert_eq!(l.last, Move::Hold);
     }
@@ -305,6 +334,60 @@ mod tests {
         assert!(at_top * 4 >= trace.len() * 3, "mostly the best it has: {trace:x?}");
         assert!(trace.iter().all(|&v| v >= 0x0E), "the probe stops where less power costs frames: {trace:x?}");
         assert!(l.changes < 40, "no flapping: {} changes", l.changes);
+    }
+
+    /// A tiny deterministic PRNG (xorshift32) for the noisy tests: real links deliver each
+    /// attempt with some probability, so a 16-attempt window is binomial, not `round(16 * p)`.
+    struct Rng(u32);
+    impl Rng {
+        fn chance(&mut self, pct: u8) -> bool {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 17;
+            self.0 ^= self.0 << 5;
+            self.0 % 1000 < pct as u32 * 10
+        }
+    }
+
+    /// The HITL T7 shape (hitl_mesh_txpower.py): start at the top, ~462 attempts converging,
+    /// then ~530 held. Returns (level changes while held, level at the end).
+    fn t7(curve: impl Fn(u8) -> u8, rssi: i8, seed: u32) -> (u16, u8) {
+        let cfg = PowerCfg { start: 0x14, ..PowerCfg::default() };
+        let mut l = LinkPower::default();
+        let mut rng = Rng(seed.wrapping_mul(2654435761).max(1));
+        let mut drive = |l: &mut LinkPower, n: usize| {
+            for _ in 0..n {
+                let ok = rng.chance(curve(l.level(&cfg)));
+                l.on_attempt(&cfg, ok, rssi);
+            }
+        };
+        drive(&mut l, 462);
+        let before = l.changes;
+        drive(&mut l, 530);
+        (l.changes - before, l.level(&cfg))
+    }
+
+    /// main 2026-12-23: healthy C6 pairs deliver 94-97 % per attempt at every level, and the
+    /// loop flapped on window noise (5-13 changes while held; T7 allows 4). Seeded, so this is
+    /// deterministic. Seeds (of 200) with more than 4 changes while held, before -> after
+    /// HOLD_BAND_PCT and the first-window prior: 94 % 113 -> 31, 95 % 87 -> 21, 96 % 63 -> 6,
+    /// 97 % 58 -> 3 (lossy_top: 5 -> 9, every seed still settling at or below 0x12).
+    #[test]
+    fn a_healthy_flat_link_does_not_flap_on_window_noise() {
+        for (pct, max_flappy) in [(94u8, 40usize), (95, 25), (96, 10), (97, 6)] {
+            let flappy = (0..200).filter(|&s| t7(|_| pct, -47, s).0 > 4).count();
+            assert!(flappy <= max_flappy, "{pct} %: {flappy}/200 seeds changed level more than 4 times while held");
+        }
+    }
+
+    #[test]
+    fn a_noisy_link_lossy_at_full_power_still_leaves_the_top_and_settles_clean() {
+        let mut flappy = 0;
+        for s in 0..200 {
+            let (changes, end) = t7(lossy_top, -47, s);
+            assert!(end <= 0x12, "seed {s}: settled at 0x{end:02x}");
+            flappy += (changes > 4) as usize;
+        }
+        assert!(flappy <= 12, "{flappy}/200 seeds changed level more than 4 times while held");
     }
 
     #[test]
