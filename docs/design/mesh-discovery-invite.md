@@ -35,7 +35,7 @@ Standing rules that bind this design:
 | How is a lamp invited? | The phone asks the gateway: `mesh_admin.invite{node, nonce, signed invite}`. The gateway sends it as an admin-session `Invite` command. The member that hears the lamp best (the gateway itself if it hears it on-channel) hands the signed invite to the lamp over Wi-Fi or over a BLE link. The lamp then joins through M7's existing `JoinRequest`/`JoinAccept` exchange: an ECDH-wrapped mesh key, the epoch, the mode, the admin public key and the channel. The phone never talks to the lamp. |
 | Why can't a neighbour adopt my lamps? | A lamp in a mesh accepts invites signed only by **its own** mesh's admin key. A lamp in no mesh accepts its first signed invite at any time (owner decision D-911), but every invite names the lamp by node id, by device-key hash, and by a nonce from the lamp's own recent beacon, so it must be the lamp your app listed. A lamp can be set to require a touch or button confirmation instead (§6.4). |
 | How do Wi-Fi and BLE look identical? | Both carry **the same Splanc mesh frame bytes**: the 802.11 Public Action frame of mesh.md §4.1, which the IP leg already carries over UDP. A BLE link is one more *leg* under the one `Backhaul` the stack sees, next to the air and the IP leg. Flooding, membership, envelope, signing, sessions, time beacons, effect sharing and log fetch run unchanged over any mix of legs. |
-| What is the only difference? | Capacity. Each leg reports its capacity and cost. A BLE leg has a byte budget (about 2 KB/s sustained). Its queue serves control, time, membership and status first, and paces bulk (blob pages) to the budget. The gateway's admission refuses textures and live video to members reachable only over BLE (`TOO_SLOW`). Large effects reach them slower. |
+| What is the only difference? | Capacity. Each leg reports its capacity and cost. A BLE leg has a byte budget (about 4 KB/s sustained). Its queue serves control, time, membership and status first, keeps room for them that bulk cannot take, and paces bulk (blob pages) to the budget. Each mesh packet crosses a link once. The gateway's admission refuses textures and live video to members reachable only over BLE (`TOO_SLOW`). A 3 KB effect reaches them in about 1.4 s. |
 | What do BLE links look like? | A GATT connection between two lamps. It uses the player transport's existing RX (write) and TX (notify) characteristics, with a flag bit marking mesh frames. The lamp already in the mesh is the central; the lamp it serves is the peripheral. There is one BLE connection per lamp, at a 50 ms interval. The gateway and lamps with control sessions never hold one. |
 
 ## 3. What exists today (origin/main 55e4286d4)
@@ -102,7 +102,7 @@ the owner asked for links that are identical apart from bandwidth.
 | --- | --- | --- | --- | --- |
 | air (802.11, 6 Mb/s unicast, 1 Mb/s bcast) | 250 B | ≫ the mesh's needs | 1–5 ms | 1 |
 | ip (LAN UDP) | 250 B | ≫ | 1–10 ms | 1 |
-| ble (GATT, 50 ms interval, 2–4 packets per event) | 250 B, fragmented into ≤ 244 B ATT writes | ~2 KB/s budgeted (raw ~5–10 KB/s) | 50–100 ms | 4 |
+| ble (GATT on PR #1156's transport: DLE, 2M PHY, credit window; 50 ms interval idle) | 250 B, fragmented into ≤ 244 B ATT writes | ~4 KB/s budgeted (#1156 measured 14–25 KB/s raw) | 50–100 ms | 4 |
 
 The BLE leg's queue is prioritised by port class:
 
@@ -111,20 +111,52 @@ The BLE leg's queue is prioritised by port class:
 3. `BULK` (blob pages, catch-up) and the device-log lane (§12), paced to what is left of
    the budget.
 
-Live uniform streams coalesce: only the newest live frame per origin waits. When the queue
-is full, the lowest class drops first.
+Live uniform streams coalesce: only the newest live frame per origin waits.
+
+**As built** (`ble_leg.rs`; owner: effect sends are fast, control never loses to mesh
+traffic):
+
+- **Classes.** A mesh packet's class is the swarm's relay class of its port (high ports and
+  acks; normal; `BULK`), a time beacon and discovery are high. Bulk holds at most 2 of the 4
+  queue slots, and a higher class takes the newest lower frame's slot, so control and time
+  are never dropped for an effect. Drops are counted per class.
+- **Pacing.** A token bucket (4 KB/s, 2.4 KB burst) on top of the link's credit window
+  (#1156). A lamp holds its own bulk back while its link's bulk share is full
+  (`Backhaul::bulk_room`, in `bulk_clear_to_send`), so blob chunks go at the link's pace
+  instead of being dropped and asked for again.
+- **Once per link.** Each mesh packet (origin, id, attempt) crosses a link at most once: a
+  copy that came over the link is never relayed back over it, and one already sent is not
+  sent again (the last 24 per link).
+- **Blobs from the parent.** A member that reaches the scene's origin only through its BLE
+  link asks its link peer for the blob (one hop) rather than pulling every chunk across the
+  mesh; the peer serves it once it holds it.
+
+meshsim (`a_ble_only_lamp_is_listed_invited_and_joins_over_ble`): a 3 KB effect shared while
+the gateway sends control every 150 ms. The BLE-only member holds it 1.4 s after the share,
+every member applies it on the same show-clock instant 1.6 s after the share, control
+during it arrives in ≤ 50 ms, and no time or control frame is dropped (2 bulk frames are,
+and asked for again). Before: 279 frames dropped (most of them relays sent back over the
+link they came from) and the effect took 7 s.
 
 **Admission at the gateway.** The gateway's topology knows each member's path
 (`topo::Link.leg`). It refuses mesh-wide textures and video to members reachable only over a
-BLE leg (`MeshResult` per-member status `TOO_SLOW`), and it lets effect blobs through, just
-slower (the page protocol's want-ack pacing already adapts). The app shows "over Bluetooth"
+BLE leg (`MeshResult` per-member status `TOO_SLOW`), and it lets effect blobs through, paced to the leg (above). The app shows "over Bluetooth"
 on those members.
 
-**Time sync over BLE.** The same time beacons cross a BLE leg. Their receive stamps are the
-host's arrival time, not a hardware RX stamp: a GATT notification lands somewhere in the
-peer's connection event. So a BLE-only member's clock fit is noisier. Like an IP member's,
-it carries an `err_us` of about ±1.5 ms. `apply_at` budgets already allow 5 ms (mesh.md
-§6.1). HITL measures the skew (§13, T5).
+**Time sync over BLE (as built).** The air's time beacon does not cross the link: its
+two-step stamp is the air completion, and the BLE copy waits 0–50 ms for the next
+connection event, so pairing the two gave 37–83 ms of skew in meshsim. Instead, a lamp
+whose link peer has no other path sends that peer its own time beacon each period
+(`MeshTime::link_beacon`, unicast over the link only). That beacon's completion stamp is the
+link's: when the frame goes over the air at the connection event
+(`BleTx::departs_us`: the firmware predicts it from the connection anchor its coex already
+tracks; meshsim knows it). The link beacon's `prev` names the previous link beacon, so the
+peer pairs stamps with its own RX times as on the air. The link's constant latency
+(about 11 ms in meshsim: the frame's bytes at the link rate) cancels in the two-way
+exchange. A lamp with one neighbour (a BLE leaf) never has a quorum to correct its clock,
+so a *forming* clock now adopts a synced neighbourhood whenever it is measurably apart
+(more than twice its error, at least 1 ms), not only beyond the 50 ms step threshold.
+meshsim: a BLE-only member stays within 0.4 ms of the gateway. HITL measures it (§13, T5).
 
 **Adaptive TX power per link (owner decision D-906: "It should do this dynamically").**
 Some C6 radios were reported to lose 11–16 % of mesh frames at the old fixed power code
@@ -464,6 +496,65 @@ length.
 - **Coex.** On the central, its interval is known from its own Create Connection, so the
   `coex_timer_cb` anchor math is unchanged. 50 ms gives Wi-Fi ~72 % on that lamp (mesh.md
   §4.3), and 100 ms gives ~86 %. Neither lamp holds a control session, by the rules above.
+
+### 7.2a The link planner (as built)
+
+`MeshStack::plan_ble` runs once per discovery pass. A member with no control session and no
+link picks the first reason that applies:
+
+1. **Deliver.** It carries an invite whose target it hears only by beacon (no Wi-Fi hello in
+   2 minutes) and that is still a lamp in no mesh.
+2. **Parent.** This lamp is an *orphan*: a member that opened no mesh frame from the air
+   for 30 s and holds no link. It links to the strongest member of its mesh it heard
+   whose beacon is linkable and does not ask for a parent itself. The orphan is the one that
+   scans (discovery duty, `Situation::orphan`): its radio carries nothing for the mesh
+   meanwhile, and members never scan to look for orphans, so the members' scan budget stays
+   "only while the app asks". On an orphan's beacon the *invitable* bit means "wants a BLE
+   parent" (informational, and it keeps orphans from choosing each other).
+   A lamp still joining over Wi-Fi is no orphan, even though it opens no frame before it
+   holds the key: while it searches, and while it joins a mesh it heard on the air, the
+   parent scan waits, for up to 20 s (`WIFI_JOIN_US`). The scan would take the shared radio
+   and the BLE controller's heap from the join (HITL touch-r1). A search that heard no mesh
+   on Wi-Fi has already failed, so a BLE-only lamp looks for a parent at once.
+3. **Discover.** The app's Nearby list is open, and a linkable lamp in no mesh is heard
+   only by its beacon, so its key hash is unknown. The link reads its hello, then closes.
+
+For Deliver and Discover several members may hear the same lamp. Each waits a delay that
+grows as its RSSI weakens (0 at −40 dBm, 4 s at −80 dBm), so the strongest links first. The
+peripheral takes one connection, and a loser's attempt times out. These attempts back off for
+2 minutes per (device, reason). An orphan tries the same parent again after 10 s, and a
+stronger one at once. A Deliver or Parent link stays while its peer has no other
+path (only the air or IP counts: the peer's own frames over the link make it a neighbour
+too). It closes after 5 minutes with no traffic once the peer is reachable elsewhere. A
+discovery link closes once the hello is in, or after 12 s. A lamp that joined (its beacon
+names this mesh) leaves the nearby table and any pending delivery.
+
+Invites are delivered only to a target heard on Wi-Fi or over a live link. Previously, a
+beacon alone counted as "heard", which spent the delivery's tries on the air before a link
+existed.
+
+**Fixes the BLE scenarios exposed** (they apply on the air too):
+
+- **Blob serving rotates through the missing chunks.** A requester that cannot hear the
+  answers keeps asking for everything; lowest-first serving then resent chunks 0–13
+  forever and starved 14–18 for every other fetcher.
+- **A fetcher's every fourth request after the first four goes to any neighbour holding
+  the blob.** This covers a lost HAVE, and a BLE leaf whose only neighbour is its parent.
+- **A gateway list keeps a weaker reporter's key hash.** The member that linked may not
+  be the one that hears the lamp best.
+- **While asked, a newly learned key hash is reported at once.**
+
+meshsim (`a_ble_only_lamp_is_listed_invited_and_joins_over_ble`,
+`a_ble_member_finds_a_new_parent`):
+
+| Step | Result |
+| --- | --- |
+| Listed with its key hash | 6.0 s |
+| Joined over BLE | 8.2 s |
+| Control reaches it | 45 ms |
+| Worst time skew vs the gateway | 0.36 ms |
+| 3 KB effect applied everywhere | 7.0 s |
+| Re-parented after its link dropped (the orphan links to the strongest member) | 4.4 s |
 
 ### 7.3 BLE heap and RAM
 

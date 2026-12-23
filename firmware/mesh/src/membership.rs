@@ -76,6 +76,10 @@ pub const OPEN_ADMIT_GAP_US: i64 = 250_000;
 /// lets it go (the mesh closed, or refuses it) and listens again, skipping that mesh for as
 /// long again.
 pub const DISCOVER_GIVE_UP_US: i64 = 30_000_000;
+/// A provisioned device joins its mesh over Wi-Fi for at most this long before its BLE leg
+/// may scan for a parent (design §7.2): the search, a few join retries and the key reply.
+/// A join that heard no mesh on Wi-Fi by the end of the search has failed already.
+pub const WIFI_JOIN_US: i64 = 20_000_000;
 
 pub const SITE_SECRET_LEN: usize = 32;
 /// Locked mode's allow-list: up to 64 device-key hashes (§7.2).
@@ -525,6 +529,8 @@ pub struct Membership {
     last_open_admit_us: Option<i64>,
     /// The open mesh discovery gave up on, for the stack to report ([`Membership::take_lost`]).
     lost: Option<u32>,
+    /// When the current search for the mesh began (provisioned or restored, not a member yet).
+    join_since_us: Option<i64>,
 }
 
 impl Membership {
@@ -554,6 +560,7 @@ impl Membership {
             skip: None,
             last_open_admit_us: None,
             lost: None,
+            join_since_us: None,
         }
     }
 
@@ -639,6 +646,7 @@ impl Membership {
         } else {
             Phase::Searching { until_us: now_us + SEARCH_US }
         };
+        self.join_since_us = Some(now_us);
         Note::KeysChanged
     }
 
@@ -654,6 +662,7 @@ impl Membership {
         self.gateway_pending = [None; GATEWAY_PENDING];
         self.discovered_us = None;
         (self.rx_ok, self.rx_bad, self.key_suspect) = (0, 0, false);
+        self.join_since_us = None;
     }
 
     /// Restore persisted state at boot (as if provisioned; searching first).
@@ -662,6 +671,22 @@ impl Membership {
         self.discovered_us = None;
         (self.rx_ok, self.rx_bad, self.key_suspect) = (0, 0, false);
         self.phase = Phase::Searching { until_us: now_us + SEARCH_US };
+        self.join_since_us = Some(now_us);
+    }
+
+    /// Whether this device is still joining its mesh over Wi-Fi (design §7.2): searching,
+    /// or joining a mesh it heard on the air, for less than [`WIFI_JOIN_US`]. Its BLE leg
+    /// does not scan for a parent meanwhile: the scan takes the shared radio (and BLE
+    /// controller heap) from the join. A search that heard no mesh on Wi-Fi has failed:
+    /// the BLE leg may look for a parent at once.
+    pub fn joining_over_wifi(&self, now_us: i64) -> bool {
+        let Some(t) = self.join_since_us else { return false };
+        now_us - t < WIFI_JOIN_US
+            && match self.phase {
+                Phase::Searching { .. } => true,
+                Phase::Joining => self.best.is_some(),
+                Phase::Unprovisioned | Phase::Member => false,
+            }
     }
 
     /// The advert this member sends with each beacon (a fresh join nonce each time).
@@ -1241,6 +1266,39 @@ mod tests {
         assert!(b.m.is_member(), "same epoch: no join exchange needed");
         assert_eq!(a.m.state.unwrap().mesh_key, b.m.state.unwrap().mesh_key);
         assert_eq!(a.m.state.unwrap().epoch, EPOCH_FIRST);
+    }
+
+    /// An invited lamp joins over Wi-Fi first (design §7.2): while it searches, and while it
+    /// joins a mesh it heard on the air, its BLE leg must not scan for a parent (HITL
+    /// touch-r1: the parent scan took the radio and the BLE controller's heap from the join).
+    /// A search that heard no mesh, or a join past WIFI_JOIN_US, lets the BLE leg look.
+    #[test]
+    fn the_ble_parent_scan_waits_for_the_wifi_join() {
+        let mut a = Dev::new(1);
+        a.m.provision(&creds(true), ProvisionSource::Factory, 0);
+        assert_eq!(a.poll(SEARCH_US), None);
+        assert!(a.m.is_member());
+        assert!(!a.m.joining_over_wifi(SEARCH_US), "a member is not joining");
+        // Heard the mesh on Wi-Fi: joining over Wi-Fi until WIFI_JOIN_US.
+        let mut c = Dev::new(3);
+        c.m.provision(&creds(false), ProvisionSource::Invited, 0);
+        assert!(c.m.joining_over_wifi(1_000_000), "searching");
+        let adv = a.advert();
+        c.hear(2_000_000, 1, &adv);
+        let _ = c.poll(SEARCH_US);
+        assert_eq!(c.m.phase(), Phase::Joining);
+        assert!(c.m.joining_over_wifi(SEARCH_US + 1), "joining a mesh heard on Wi-Fi");
+        assert!(c.m.joining_over_wifi(WIFI_JOIN_US - 1));
+        assert!(!c.m.joining_over_wifi(WIFI_JOIN_US), "timed out: BLE may look");
+        // Heard nothing on Wi-Fi: the join failed at the end of the search.
+        let mut d = Dev::new(4);
+        d.m.provision(&creds(false), ProvisionSource::Invited, 0);
+        let _ = d.poll(SEARCH_US);
+        assert_eq!(d.m.phase(), Phase::Joining);
+        assert!(!d.m.joining_over_wifi(SEARCH_US + 1), "no mesh on Wi-Fi: BLE may look at once");
+        // Left: not joining.
+        c.m.leave();
+        assert!(!c.m.joining_over_wifi(SEARCH_US + 2));
     }
 
     /// The mesh has rotated to epoch 2; a newcomer with the site secret proves it and gets
