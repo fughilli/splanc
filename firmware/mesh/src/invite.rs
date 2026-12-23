@@ -268,6 +268,15 @@ mod tests {
         }
     }
 
+    /// The signed bytes, as web/tests/meshInvite.test.ts signs them (the cross-language golden).
+    #[test]
+    fn signed_bytes_golden() {
+        let c = InviteCmd { target: 0x1234, key_hash: [0xab; 8], nonce: 0x0102_0304, not_after: 0x0a0b_0c0d, sig: [0; 64] };
+        let b = signed(0x1122_3344, 6, Mode::Closed, &c);
+        let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
+        assert_eq!(hex, "1122334406011234abababababababab010203040a0b0c0d");
+    }
+
     #[test]
     fn x_decides_by_window_mesh_and_nonce() {
         let admin = AdminSigner::from_secret(&[7; 16], 0x51);

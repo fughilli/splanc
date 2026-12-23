@@ -1772,6 +1772,10 @@ message MeshState {
   // In no mesh, listening for an open one to join (§7.3a; `on` is false then: the mesh
   // runs only to listen), or asking to join the open mesh `mesh_id` it heard.
   bool discovering = 34;
+  // Nearby (design §5.4; while MeshAdmin.nearby{on}): fixtures in no mesh this mesh hears,
+  // and other meshes in range.
+  repeated MeshNearby nearby = 35;
+  repeated MeshNearbyMesh nearby_meshes = 36;
 }
 
 // The mesh gateway's replies: `result` answers mesh_send (and is pushed when its member
@@ -1892,7 +1896,62 @@ message MeshAdmin {
     MeshAssignGroups groups = 6;
     MeshEject eject = 7;
     MeshSetMode set_mode = 8;
+    MeshInvite invite = 9;
+    MeshNearbyWatch nearby = 10;
   }
+}
+
+// Invite a nearby fixture (docs/design/mesh-discovery-invite.md §6): the app signs
+// "SMinvit1" | mesh_id (u32 BE) | channel | mode | node (u16 BE) | key_hash (8) | nonce (u32 BE)
+// | not_after (u32 BE) with the admin key (ECDSA P-256, raw r|s), using the key hash and nonce
+// from MeshState.nearby and this mesh's id and channel. `mode` is the mesh's wire byte
+// (0 open, 1 closed, 2 locked), not the MeshMode enum value. Every member that hears the
+// fixture delivers it; the fixture verifies it and joins. Admin only (MESH_ADMIN_ADMIN_ONLY on
+// a delegate's connection). Result value: mesh packets sent. Feature "mesh_invite".
+message MeshInvite {
+  uint32 node = 1;
+  bytes key_hash = 2;
+  uint32 nonce = 3;
+  // Mesh seconds after which members stop delivering it (0: no limit).
+  uint32 not_after = 4;
+  bytes sig = 5;
+}
+
+// The app's Nearby list is open (on) or closed: while on (renew every < 60 s), the gateway asks
+// its members what they hear and lists it in MeshState.nearby / nearby_meshes. Needs no
+// unlock: listing is not administering.
+message MeshNearbyWatch {
+  bool on = 1;
+}
+
+// A fixture in no mesh that this mesh can hear (design §5.4).
+message MeshNearby {
+  uint32 node = 1;
+  // Its device-key hash and a nonce it gave out (what an invite names); empty until a hello
+  // (Wi-Fi) or a link (BLE) gave them.
+  bytes key_hash = 2;
+  uint32 nonce = 3;
+  uint32 firmware = 4;
+  // The member that hears it best, and how (1 Wi-Fi, 2 Bluetooth).
+  uint32 heard_by = 5;
+  sint32 rssi = 6;
+  uint32 via = 7;
+  // 0 C6, 1 P4, 2 Pi.
+  uint32 kind = 8;
+  // In its pairing window (accepts an invite without a touch), and busy (an app controls it).
+  bool invitable = 9;
+  bool busy = 10;
+  uint32 age_s = 11;
+}
+
+// Another mesh in range (design §5.4).
+message MeshNearbyMesh {
+  // 0 until a Wi-Fi advert of it was heard (Bluetooth beacons carry only the tag).
+  uint32 mesh_id = 1;
+  uint32 tag = 2;
+  uint32 channel = 3;
+  uint32 members = 4;
+  sint32 rssi = 5;
 }
 
 // Switch the whole mesh between closed and open ("show mode", §7.3a): a command to every

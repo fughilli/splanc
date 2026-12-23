@@ -3856,8 +3856,10 @@ pub const FEATURES: &[&str] = features!();
 /// "mesh_store": a gateway shares `mesh_send{inner: submit_effect{store}}` into every
 /// target's effect store (mesh_blob.rs, docs/design/loop-mode.md "On a mesh"), and a
 /// member answers a refusal with its store code; older gateways load it on a deck instead.
+/// "mesh_invite": a gateway takes `mesh_admin.nearby` / `.invite` and lists
+/// `MeshState.nearby` (docs/design/mesh-discovery-invite.md).
 #[cfg(all(lm_mesh, not(lm_ota_inapp)))]
-pub const FEATURES: &[&str] = features!("mesh", "mesh_cue", "fx_hold", "mesh_store");
+pub const FEATURES: &[&str] = features!("mesh", "mesh_cue", "fx_hold", "mesh_store", "mesh_invite");
 /// The ESP32-P4 player (docs/design/p4-c6-split.md §5.1) takes its update in the app
 /// itself, through the C6 front end: no restart into a loader before the transfer.
 ///

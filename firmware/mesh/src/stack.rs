@@ -2010,7 +2010,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         if !self.membership.is_member() {
             return Err(SendError::NotMember);
         }
-        if port == Port::Membership && body.first() == Some(&crate::msg::T_SET_MODE) {
+        if port == Port::Membership && (body.first() == Some(&crate::msg::T_SET_MODE) || body.first() == Some(&crate::invite::T_INVITE_CMD)) {
             // Admin-only (§7.3a): the admin key's own session, never a delegate's (members
             // refuse one anyway). Envelope trust (a dev mesh, no admin key) has no delegates.
             if session != SESSION_ENVELOPE && self.gateway.as_ref().is_none_or(|g| g.grant.session != session || g.grant.by.is_some()) {
