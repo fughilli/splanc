@@ -3,8 +3,8 @@
  * the meshes this app administers (pure: no DOM, unit-tested).
  */
 
-import { isBridgeFirmware, meshModeName, meshPeers, type MeshMemberInfo, type MeshModeName, type MeshPendingInfo, type MeshStateInfo } from "../../net/mesh";
-import { isMemberOf } from "../../net/meshAdmin";
+import { isBridgeFirmware, meshModeName, meshPeers, type MeshMemberInfo, type MeshModeName, type MeshNearbyInfo, type MeshPendingInfo, type MeshStateInfo } from "../../net/mesh";
+import { canInvite, isMemberOf } from "../../net/meshAdmin";
 import type { MeshRecord } from "../../store/meshStore";
 
 export type MeshSectionKind =
@@ -43,6 +43,50 @@ export interface MeshSectionModel {
   bridgeMember: boolean;
   /** The mesh's mode (members only; null otherwise): "open" is show mode (§7.3a). */
   mode: MeshModeName | null;
+  /** Fixtures in no mesh the mesh hears (owner only; docs/design/mesh-discovery-invite.md). */
+  nearby: MeshNearbyRow[];
+  /** Other meshes in range. */
+  nearbyMeshes: number;
+}
+
+/** One fixture in the section's "Nearby" list. */
+export interface MeshNearbyRow {
+  node: number;
+  title: string;
+  /** "Strong signal · over Bluetooth · heard by Kitchen". */
+  detail: string;
+  /** Join works now (it said who it is, its pairing window is open, nobody controls it). */
+  canJoin: boolean;
+  /** Why not, when it can't (one sentence), or what will happen. */
+  hint: string;
+  info: MeshNearbyInfo;
+}
+
+const KIND_NAME = ["Splanc lamp", "Splanc P4 lamp", "Splanc bridge"];
+
+function signalWord(rssi: number | undefined): string {
+  if (rssi === undefined || rssi === 0) return "";
+  return rssi >= -55 ? "Strong signal" : rssi >= -70 ? "Good signal" : "Weak signal";
+}
+
+/** The Nearby rows for the section: `name(node)` names members (the one hearing it). */
+export function nearbyRows(list: MeshNearbyInfo[] | undefined, name: (node: number) => string): MeshNearbyRow[] {
+  return (list ?? []).map((n) => {
+    const who = `${KIND_NAME[n.kind ?? 0] ?? KIND_NAME[0]} ${n.node.toString(16).toUpperCase().padStart(4, "0")}`;
+    const parts = [signalWord(n.rssi), n.via === 2 ? "over Bluetooth" : "over Wi-Fi", n.heardBy ? `heard by ${name(n.heardBy)}` : ""].filter(Boolean);
+    const known = canInvite(n);
+    // Outside its pairing window a fixture would hold the invite for a touch it has no way to
+    // ask for yet: say how to open the window instead of sending one that lapses.
+    const canJoin = known && !n.busy && !!n.invitable;
+    const hint = !known
+      ? "Still finding out what it is. It can be added in a moment."
+      : n.busy
+        ? "Someone is using it from their phone right now."
+        : n.invitable
+          ? "Ready to join. It joins by itself when you press Join."
+          : "Switched on more than 10 minutes ago. Turn it off and on again, then press Join.";
+    return { node: n.node, title: who, detail: parts.join(" · "), canJoin, hint, info: n };
+  });
 }
 
 /** One line on what the mode means, for the Mesh section. */
@@ -85,7 +129,7 @@ function memberDetail(m: MeshMemberInfo, self: boolean): string {
 /** The section for `s` (the connected fixture's state), `rec` (this app's record of its
  * mesh, if any) and `selfName` (the connected fixture's name). */
 export function meshSectionModel(s: MeshStateInfo | null, rec: MeshRecord | undefined, selfName: string): MeshSectionModel {
-  const base: MeshSectionModel = { kind: "none", meshName: "", status: "", members: [], pending: [], canControl: false, bridgeMember: false, mode: null };
+  const base: MeshSectionModel = { kind: "none", meshName: "", status: "", members: [], pending: [], canControl: false, bridgeMember: false, mode: null, nearby: [], nearbyMeshes: 0 };
   if (!s || !s.on) {
     const link = "Link this fixture with your other Splanc fixtures so they change together, on the same frame.";
     return { ...base, status: s?.discovering ? `${link} Until then it joins any open mesh (show mode) it hears nearby.` : link };
@@ -130,6 +174,9 @@ export function meshSectionModel(s: MeshStateInfo | null, rec: MeshRecord | unde
     canControl: n > 1 && (kind === "dev" || (kind === "admin" && !!s.session)),
     bridgeMember: b > 0 || rows.some((r) => !r.self && byNode.get(r.node)?.label === BRIDGE_LABEL && byNode.get(r.node)?.deviceId === ""),
     mode: meshModeName(s.mode),
+    // Inviting is the owner's alone (a delegate's gateway refuses it).
+    nearby: kind === "admin" && rec?.role === "admin" ? nearbyRows(s.nearby, (n) => rows.find((r) => r.node === n)?.name ?? nodeLabel(n)) : [],
+    nearbyMeshes: kind === "admin" ? (s.nearbyMeshes ?? []).length : 0,
   };
 }
 
