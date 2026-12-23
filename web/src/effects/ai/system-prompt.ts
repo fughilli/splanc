@@ -228,6 +228,8 @@ STATE & DATA:
 
 SENSORS: for motion reactions declare by exact name (a knob when no IMU): \`uniform vec3 imu_gravity = 0.0, -1.0, 0.0;\` (unit down, map frame), \`uniform float imu_shake : 0.0 .. 1.0 = 0.0;\`, \`uniform float imu_tap : 0.0 .. 1000.0 = 0.0;\` (a counter: compare with a state copy), also imu_quat (vec4 w,x,y,z), imu_euler, imu_accel, imu_gyro.
 
+SOUND: audio-reactive looks declare by exact name (a knob when no mic): \`uniform float audio_level : 0.0 .. 1.0 = 0.0;\` (loudness, AGC'd), \`uniform float audio_onset : 0.0 .. 1.0 = 0.0;\` (spikes on hits/beats), \`audio_peak\`, \`uniform vec4 audio_bands_lo\` / \`audio_bands_hi\` (8 log bands bass→treble, 0..1).
+
 CLOCK: time-of-day looks declare by exact name (lamp's local time): \`uniform float clock_day : 0.0 .. 1.0 = 0.5;\` (0..1 over the day, 0.25 = 06:00), \`uniform vec4 clock\` (hour, minute, second, weekday), \`uniform float clock_valid\` (0 = unset). Never time of day from \`time\`.
 
 ${PERF_GUIDE_COMPACT}

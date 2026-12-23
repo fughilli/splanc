@@ -353,6 +353,19 @@ fn main() -> std::io::Result<()> {
         }
     }
 
+    // The microphone (docs/design/audio.md): audio_ffi.rs writes audio_state zero-copy, so
+    // the firmware profile has no encoder for it; the host profile decodes a whole reply
+    // (64 frames x 12 B, 8 bands, 9 edges).
+    if firmware {
+        g.configure(".ledmapper.v1.ServerMessage.audio_state", Config::new().skip(true));
+    } else {
+        g.configure(".ledmapper.v1.AudioState.frames", Config::new().max_bytes(768));
+        g.configure(".ledmapper.v1.AudioState.mic", Config::new().max_bytes(16));
+        g.configure(".ledmapper.v1.AudioState.bands", Config::new().max_len(8));
+        g.configure(".ledmapper.v1.AudioState.band_dbfs", Config::new().max_len(8));
+        g.configure(".ledmapper.v1.AudioState.band_edges_hz", Config::new().max_len(9));
+    }
+
     // Firmware update (docs/design/ota.md). Neither firmware image decodes or encodes
     // these through the generated bindings: the app and the loader intercept the OTA
     // arms and use the hand-coded codec in //firmware/ota (wire.rs, cross-checked

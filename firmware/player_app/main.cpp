@@ -101,6 +101,7 @@
 #if defined(LM_SENSORS)
 #include "firmware/player_app/sensor_bus.h"  // sensor core: I2C IMU probe + task
 #include "firmware/player_app/mini_board.h"  // splanc.mini power path (LM_BOARD_SPLANC_MINI)
+#include "firmware/player_app/audio_i2s.h"   // the on-board mic (splanc.mini; stubs elsewhere)
 #endif
 #include "firmware/player_app/unmapped_layout.h"  // a strip with no map yet: a straight line
 #if defined(LM_PDM)
@@ -6300,6 +6301,7 @@ void IRAM_ATTR cw::tick_hook() {
 
 void netstack_console_hook(const char *line, size_t len) {
   if (mini_board::console(line, len)) return;  // "MINI ..." (splanc.mini builds)
+  if (audio_i2s::console(line, len)) return;   // "MIC ..." (boards with a mic)
   // "kiosk off" / "kiosk status" (kiosk_ffi.rs): the USB recovery path.
   if (len >= 5 && strncasecmp(line, "kiosk", 5) == 0) {
     char kr[160];
@@ -6765,6 +6767,8 @@ void setup() {
     // splanc.mini: PD contract, LED rail, eFuse ports, monitors, and the Qwiic port's power,
     // which must be up before sensor_begin probes the sensor bus there (no-op elsewhere).
     mini_board::begin();
+    // The on-board microphone's I2S capture (splanc.mini; no-op and no RAM elsewhere).
+    audio_i2s::begin();
     sensor_begin(prefs.getInt("sens_en", LM_SENSOR_ENABLED) != 0,
                  prefs.getInt("sens_sda", LM_SENSOR_SDA), prefs.getInt("sens_scl", LM_SENSOR_SCL),
                  prefs.getInt("sens_int", LM_SENSOR_INT), g_hw_gpio0, g_hw_gpio1,

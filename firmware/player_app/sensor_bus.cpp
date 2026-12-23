@@ -1,6 +1,7 @@
 // Sensor core, C++ side: see sensor_bus.h and docs/design/sensor-core.md.
 #include "sensor_bus.h"
 #include "mini_board.h"
+#include "audio_i2s.h"
 
 #include <Arduino.h>
 #include <driver/gpio.h>
@@ -801,6 +802,9 @@ void sensor_loop() {
   lm_drv_ingest();
   // A board driver's own IMU (splanc.mini's ICM-42670), the same way.
   mini_board::imu_feed();
+  // The mic's hops (audio_i2s.cpp's capture task) into the pool, get_audio and the beat
+  // tracker, the same way.
+  audio_i2s::drain();
   // The driver task's latest exports into the uniform pool (render does the same at
   // each frame start; this covers a lamp that isn't rendering).
   lm_drv_publish();

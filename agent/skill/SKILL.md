@@ -183,6 +183,10 @@ effect:
   `uniform vec3 clock_date` (year, month, day) and `uniform float clock_valid`
   (0 while the clock is unset; the others then keep their defaults).
 - Never compute time of day from `time` (seconds since the effect started).
+- Sound (boards with a mic, e.g. splanc.mini): `uniform float audio_level`,
+  `audio_peak`, `audio_onset` (0..1, AGC'd: 0 = quiet, 1 = the recent loud level;
+  onset spikes on hits) and `uniform vec4 audio_bands_lo` / `audio_bands_hi`
+  (8 log bands 50 Hz-8 kHz, 0..1 each). They keep their defaults with no mic.
 - Schedules (feature `schedule`): the lamp runs its own rules ("07:00 weekdays:
   turn on", "30 min before sunset: crossfade to a stored effect").
   `list_schedules` reads them; `set_schedule` adds rules (omit `id`); changing a
