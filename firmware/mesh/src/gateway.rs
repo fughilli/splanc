@@ -958,6 +958,11 @@ mod tests {
         assert_eq!(relay_arm(&[0xca, 0x09, 0]), Ok(arm::LOOP_CONTROL));
         assert_eq!(relay_arm(&[0xea, 0x08, 0]), Ok(arm::LOAD_STORED_EFFECT));
         assert_eq!(relay_arm(&[0xc2, 0x09, 0]), Err(Refuse::NotAllowed(152)));
+        // A fixture's own map, topology and groups never ride the mesh: a member keeps what
+        // was built on its map (#1453) whatever a gateway relays.
+        assert_eq!(relay_arm(&[0x6a, 0]), Err(Refuse::NotAllowed(13)));
+        assert_eq!(relay_arm(&[0x82, 0x01, 0]), Err(Refuse::NotAllowed(16)));
+        assert_eq!(relay_arm(&[0xfa, 0x08, 0]), Err(Refuse::NotAllowed(143)));
         // Trailing bytes, a varint arm, a short body, nothing.
         let mut b = brightness();
         b.push(0);
