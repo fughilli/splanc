@@ -2759,6 +2759,14 @@ mod tests {
             mesh_gw::ns_mesh_take_control(m, x.as_mut_ptr(), x.len() as u32, &mut op);
             assert!(!DISPATCH_VISITOR.with(|c| c.get()));
             mesh_gw::ns_mesh_control_done(m, 0, 0);
+            // A relayed submit_map (or topology, or groups) is refused on the member: what was
+            // built on this fixture's map stays whatever a gateway relays (#1453).
+            let refused = m.gw.stats.ctl_refused;
+            for inner in [&[0x6a, 0][..], &[0x82, 0x01, 0][..], &[0xfa, 0x08, 0][..]] {
+                mesh_gw::on_control(m, 0x0042, 11, false, false, inner);
+            }
+            assert_eq!(m.gw.stats.ctl_refused, refused + 3);
+            assert_eq!(mesh_gw::ns_mesh_take_control(m, x.as_mut_ptr(), x.len() as u32, &mut op), 0);
             ns_mesh_destroy(m);
         }
     }

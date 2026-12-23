@@ -1943,7 +1943,8 @@ static void gm_seed() {
 }
 
 // A new map: its LED groups (and their modules) no longer apply (D-704). The player
-// dropped them already (handle_map_upload); this drops the files.
+// dropped them already (handle_map_upload); this drops the files. Not for the stored map
+// again (lm_map_kept_fixture, #1453).
 static void groups_files_drop() {
   remove(kGroupsPath);
   group_modules_drop();
@@ -1984,8 +1985,10 @@ static void persist_if_upload(const uint8_t *req, size_t req_len,
     // To the writer task, in this order (ctrldrop loopstall: the synchronous write and the
     // usage walk after it held loopTask 60-90 ms per map upload). A read sees the queued map.
     fs_write_async(kMapPath, req, req_len);
-    fs_remove_async(kTopoPath);  // the previous topology no longer matches this map
-    groups_files_drop();  // ...nor do its LED groups (D-704)
+    if (!lm_map_kept_fixture()) {
+      fs_remove_async(kTopoPath);  // the previous topology no longer matches this map
+      groups_files_drop();  // ...nor do its LED groups (D-704)
+    }  // the stored map again keeps them (#1453)
   } else if (reply_arm == kArmResultReady && req_arm == kArmSubmitGroups) {
     // New groups (or a clear): the stored frame IS what get_stored_map reads the
     // groups back from, so a failed write forgets them. Every group module was
@@ -2768,9 +2771,9 @@ static __attribute__((noinline)) int32_t process_upload_chunk_(const LmUploadChu
     if (rename(kUploadTmp, dest) != 0) {
       Log().printf("littlefs: rename %s -> %s failed\n", kUploadTmp, dest);
       remove(kUploadTmp);
-    } else if (upload_kind == 0) {
+    } else if (upload_kind == 0 && !lm_map_kept_fixture()) {
       fs_remove(kTopoPath);  // the previous topology no longer matches this map
-      groups_files_drop();  // ...nor do its LED groups (D-704)
+      groups_files_drop();  // ...nor do its LED groups (D-704); the stored map again keeps them (#1453)
     }
 #if defined(LM_SENSORS)
     if (upload_kind == 0) lm_map_replaced();
