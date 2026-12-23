@@ -65,11 +65,14 @@ class FNode:
         self.frame = 0
         self.writes = 0
         self.wall: tuple[int, int, int, float] | None = None  # (origin, gen, err, at)
+        self.capture_from = -math.inf  # the rig's capture of this unit starts then (true time)
 
     def say(self, t: float, text: str, chip: str = "mesh") -> None:
         """A line on this unit's console, stamped by the capture when its last byte
         arrives (USB on a C6, the P4's UART). On a P4 the mesh runs on its C6 front end."""
         lat = 0.006 if self.kind == "p4" else 0.0015
+        if t + lat < self.capture_from:
+            return
         pre = "[c6] " if self.kind == "p4" and chip == "mesh" else ""
         self.lines.append(f"{stamp(t + lat)} {pre}{text}")
 
@@ -78,8 +81,9 @@ class FakeMesh:
     TICK = 0.1
 
     def __init__(self, faults: set[str] = frozenset()) -> None:
-        self.T = T_START
         self.faults = set(faults)
+        # late_capture: the gateway's capture starts 30 s before midnight, the members' at it.
+        self.T = core.DAY - 30.0 if "late_capture" in self.faults else T_START
         self.nodes: list[FNode] = []
         self.sessions: set[str] = set()
         self.epoch: float | None = None  # the show epoch (true time)
@@ -98,6 +102,10 @@ class FakeMesh:
     # --- the world ------------------------------------------------------------------
     def add(self, label: str, kind: str) -> FNode:
         n = FNode(label, kind, len(self.nodes), bias_us=(-40, 25, 60, -10, 35)[len(self.nodes) % 5])
+        if "late_capture" in self.faults and n.idx > 0:
+            # Rig-4 run 7: the gateway's capture started before midnight (granted first,
+            # held while the others queued); every member's started after it.
+            n.capture_from = core.DAY
         self.nodes.append(n)
         return n
 
@@ -465,7 +473,7 @@ class FakeNode(sf.Node):
     async def pull(self, tag: str):
         text = "\n".join(self.fn.lines[self.read :])
         self.read = len(self.fn.lines)
-        new = core.parse_capture(text, self.evs[-1].t if self.evs else None)
+        new = core.parse_capture(text, self.evs[-1].t if self.evs else None, ref=self.now())
         self.evs.extend(new)
         return new
 
@@ -594,6 +602,17 @@ class HealthyMesh(unittest.TestCase):
 
 
 class InjectedBugs(unittest.TestCase):
+    def test_captures_started_either_side_of_midnight_share_one_time_scale(self):
+        # Run 7: each capture unwrapped midnight on its own, so the gateway's lines (its
+        # capture began at 23:59) were a day later than the members' and fell out of every
+        # window ("gw: 0 [fx] t= lines"). Lines take the day nearest the harness clock.
+        gate, rc, _ = run_flow({"late_capture"}, phases="reboot")
+        self.assertEqual(rc, 0, [(p.name, p.verdict) for p in gate.phases])
+        self.assertTrue(all(p.verdict == "PASS" for p in gate.phases))
+        firsts = [n.evs[0].t for n in gate.nodes]
+        self.assertLess(firsts[0], core.DAY)
+        self.assertTrue(all(core.DAY <= t < core.DAY + 600 for t in firsts[1:]), firsts)
+
     def test_a_bystander_steps_when_a_member_rejoins(self):
         gate, rc, _ = run_flow({"step_others"}, phases="reboot")
         self.assertEqual(rc, 1)
@@ -643,6 +662,17 @@ class Cleanup(unittest.TestCase):
 
 
 class Core(unittest.TestCase):
+    def test_capture_lines_take_the_day_nearest_the_pull(self):
+        # Pulled just after midnight: a line from before it is yesterday's, one after today's.
+        evs = core.parse_capture("23:59:59.900Z a\n00:00:00.100Z b", ref=core.DAY + 1.0)
+        self.assertEqual([round(e.t, 1) for e in evs], [86399.9, 86400.1])
+        # A capture whose first line is after midnight (no earlier line to unwrap from).
+        evs = core.parse_capture("00:00:05.000Z c", ref=core.DAY + 6.0)
+        self.assertEqual([e.t for e in evs], [core.DAY + 5.0])
+        # Two days in: still the nearest day.
+        evs = core.parse_capture("23:59:58.000Z d", ref=2 * core.DAY + 3.0)
+        self.assertEqual([e.t for e in evs], [2 * core.DAY - 2.0])
+
     def test_capture_unwraps_midnight_and_splits_the_front_end(self):
         evs = core.parse_capture(
             "23:59:59.900Z [c6] [mt] step 5 us\n00:00:00.100Z [fx] t=1.00 frame=1\nnoise"

@@ -117,16 +117,12 @@ class Clock:
     and the harness's waits. The offline test swaps in logical time."""
 
     def __init__(self) -> None:
-        self._day = 0.0
-        self._last = None
+        # Seconds since the UTC midnight the run started on: the capture's stamps are UTC
+        # seconds of the day, and parse_capture puts each line on the day nearest this.
+        self._base = time.time() // core.DAY * core.DAY
 
     def stamp(self) -> float:
-        t = time.time() % core.DAY + self._day
-        if self._last is not None and t < self._last - core.DAY / 2:
-            self._day += core.DAY
-            t += core.DAY
-        self._last = t
-        return t
+        return time.time() - self._base
 
     def mono(self) -> float:
         return time.monotonic()
@@ -154,6 +150,7 @@ class Node:
         self.evs: list[core.Ev] = []
         self.meshed = False
         self.token = None
+        self.now = lambda: None  # the harness clock (SyncFight sets it): see parse_capture
 
     # --- session --------------------------------------------------------------------
     async def session(self):
@@ -188,7 +185,7 @@ class Node:
     # --- console --------------------------------------------------------------------
     async def pull(self, tag: str) -> list[core.Ev]:
         text = await asyncio.to_thread(self.u.console_since, tag)
-        new = core.parse_capture(text, self.evs[-1].t if self.evs else None)
+        new = core.parse_capture(text, self.evs[-1].t if self.evs else None, ref=self.now())
         self.evs.extend(new)
         return new
 
@@ -245,6 +242,8 @@ class SyncFight:
         self.integ: dict[str, list[core.Integ]] = {n.label: [] for n in nodes}
         self.integ_ok: dict[str, bool] = {}
         self.seq = 0
+        for n in nodes:
+            n.now = clock.stamp  # every unit's capture on the harness clock's one time scale
 
     # --- helpers ------------------------------------------------------------------------
     def node(self, label: str) -> Node:

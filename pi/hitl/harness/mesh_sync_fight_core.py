@@ -122,10 +122,13 @@ class Ev:
     text: str
 
 
-def parse_capture(text: str, t0: float | None = None) -> list[Ev]:
-    """Lines of a serial capture `HH:MM:SS.mmmZ <line>`, in order, times unwrapped across
-    midnight (a capture never runs a day). Unstamped lines are dropped. `t0`: the time
-    the previous chunk ended, so a later chunk unwraps the same way."""
+def parse_capture(text: str, t0: float | None = None, ref: float | None = None) -> list[Ev]:
+    """Lines of a serial capture `HH:MM:SS.mmmZ <line>`, in order. Unstamped lines are
+    dropped. With `ref` (the harness clock's time scale, Clock.stamp(), when the text was
+    pulled) each line takes the day nearest it: every unit's lines land on one scale,
+    whenever its capture started (run 7: the gateway's began before midnight, the members'
+    after, and unwrapping each capture on its own put them a day apart). Without `ref`,
+    times unwrap across midnight from `t0` (the time the previous chunk ended)."""
     out: list[Ev] = []
     last = t0
     day = 0.0 if t0 is None else math.floor(t0 / DAY) * DAY
@@ -134,10 +137,14 @@ def parse_capture(text: str, t0: float | None = None) -> list[Ev]:
         if not m:
             continue
         h, mi, s, ms, body = m.groups()
-        t = day + int(h) * 3600 + int(mi) * 60 + int(s) + int(ms) / 1000
-        if last is not None and t < last - DAY / 2:
-            day += DAY
-            t += DAY
+        sod = int(h) * 3600 + int(mi) * 60 + int(s) + int(ms) / 1000
+        if ref is not None:
+            t = sod + round((ref - sod) / DAY) * DAY
+        else:
+            t = day + sod
+            if last is not None and t < last - DAY / 2:
+                day += DAY
+                t += DAY
         last = t
         src = "main"
         if body.startswith("[c6] "):
