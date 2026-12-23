@@ -346,6 +346,11 @@ async function main(): Promise<void> {
       shell.setChrome({ title: "Transitions", view: "subpage", desktopParent: devicesParent });
       return PowerTransitionsScreen(router);
     })
+    .addLazy("/device/telemetry", () => import("../screens/boardTelemetry"), ({ BoardTelemetryScreen }) => {
+      // Board power (PD input, LED rail, ports) and sensor readouts, read-only.
+      shell.setChrome({ title: "Board telemetry", view: "subpage", desktopParent: devicesParent });
+      return BoardTelemetryScreen(router);
+    })
     .addLazy("/device/schedule", () => import("../screens/scheduleScreen"), ({ ScheduleScreen }) => {
       // Wall-clock schedules: the rule list + stepped editor (docs/design/schedule.md).
       shell.setChrome({ title: "Schedule", view: "subpage", desktopParent: devicesParent });
