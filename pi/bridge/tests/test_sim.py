@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import tempfile
+import threading
 import time
 import urllib.request
 
@@ -50,14 +51,73 @@ def simulator(bridge):
     s.stop()
 
 
+class HeldTime:
+    """Real monotonic time that the test can hold still.
+
+    While it is held the service's clock stands still, so the 0.3 s boot logo cannot run
+    out before the test looks at it, however late a loaded CI runner schedules the test
+    thread. (main 0a13f033, 2026-12-23: the first OLED frame was seen only after the boot
+    logo had already timed out, so `assert page == "boot"` read "home".) Released, it runs
+    at real speed again from where it stopped, never jumping.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._held_at = time.monotonic()
+        self._lost = 0.0
+
+    def __call__(self) -> float:
+        with self._lock:
+            now = self._held_at if self._held_at is not None else time.monotonic()
+            return now - self._lost
+
+    def hold(self) -> None:
+        with self._lock:
+            if self._held_at is None:
+                self._held_at = time.monotonic()
+
+    def release(self) -> None:
+        with self._lock:
+            if self._held_at is not None:
+                self._lost += time.monotonic() - self._held_at
+                self._held_at = None
+
+
+@pytest.fixture
+def held_simulator(bridge):
+    """A simulator whose clock starts HELD: the boot logo stays up until the test releases it."""
+    s = sim.Sim(bridge, hdmi_size=(640, 360), boot_frames=tiny_boot())
+    s.held = HeldTime()
+    s.clock = sim.SimClock(s.held)  # before start(): the service is built on this clock
+    s.start()
+    yield s
+    s.stop()
+
+
 def page(s):
     return s.app.ui.view().page
 
 
-def test_boot_then_keys_walk_the_menu(simulator):
-    s = simulator
+def test_held_time_stands_still_then_resumes_without_a_jump():
+    h = HeldTime()
+    a = h()
+    time.sleep(0.05)
+    assert h() == a
+    h.release()
+    time.sleep(0.05)
+    b = h()
+    assert a < b < a + 1.0
+    h.hold()
+    c = h()
+    time.sleep(0.05)
+    assert h() == c
+
+
+def test_boot_then_keys_walk_the_menu(held_simulator):
+    s = held_simulator
     assert wait(lambda: s.frames.oled_seq > 0)
-    assert page(s) == "boot"
+    assert page(s) == "boot"  # held: no amount of CI load can time the logo out
+    s.held.release()
     assert wait(lambda: page(s) == "home" and not s.app.ui.view().animating)
     home = s.frames.oled_bits()
     assert any(home)
@@ -109,11 +169,14 @@ def test_bridge_knobs_reach_the_screens(simulator, bridge):
     assert wait(lambda: s.app.watcher.status.state == "error")
 
 
-def test_restart_replays_the_boot(simulator):
-    s = simulator
+def test_restart_replays_the_boot(held_simulator):
+    s = held_simulator
+    s.held.release()
     assert wait(lambda: page(s) == "home")
+    s.held.hold()  # the replayed logo must still be up when we look
     s.restart()
     assert wait(lambda: page(s) == "boot", timeout=2)
+    s.held.release()
     assert wait(lambda: page(s) == "home")
     s.tap("right")  # the restarted service has its own buttons
     assert wait(lambda: page(s) == "qr")
