@@ -1210,7 +1210,9 @@ impl World {
                 // many log bytes as asked and as fit.
                 let Some(ask) = splanc_mesh::devlog::parse_get(inner) else { return };
                 let cap = n.stack.log_answer_cap();
-                let data = (ask.max_bytes as usize).min(cap.saturating_sub(24));
+                // DEVICE_LOG_TELEMETRY (#1424): one record (telemetry_record.h, 116 B) plus its
+                // layout / record_size / boot_count fields.
+                let data = if ask.part == 3 { 116 + 8 } else { (ask.max_bytes as usize).min(cap.saturating_sub(24)) };
                 let mut body = vec![0x08, ask.part as u8, 0x30, ask.offset as u8, 0x38, (ask.offset as usize + data) as u8 & 0x7f, 0x42, data as u8];
                 body.extend((0..data).map(|i| b'a' + (i % 26) as u8));
                 let mut msg = vec![0xea, 0x04];

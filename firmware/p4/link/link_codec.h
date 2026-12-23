@@ -144,6 +144,10 @@ typedef struct {
   bool has_ext;
 } lk_status;
 enum { LK_STATUS_LEN = 16, LK_STATUS_EXT_LEN = 36 };
+// Since #1424 a HEARTBEAT may go on past the extension, about once a second: the P4's member
+// telemetry record (firmware/player_app/telemetry_record.h), a layout byte then the record
+// (LK_TM_MAX bytes at most; a longer layout is cut there). Older front ends ignore it.
+enum { LK_TM_OFF = LK_STATUS_EXT_LEN, LK_TM_MAX = 116 };
 enum {
   // Kiosk mode is on (docs/design/kiosk-mode.md): the front end refuses the mesh arms it
   // answers itself on a session the owner has not unlocked, as a C6 player's kiosk gate.

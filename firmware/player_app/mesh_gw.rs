@@ -1850,6 +1850,76 @@ pub unsafe extern "C" fn ns_mesh_caps(m: *mut Mesh, fx_max: u32) {
     (*m).stack.set_caps(CapsMsg { fx_max });
 }
 
+/// The mesh half of the member telemetry record (#1424 M2, telemetry_record.h): mesh time
+/// against the peers, the show epoch and deck A's look. Filled by [`ns_mesh_telemetry`].
+#[repr(C)]
+pub struct TmMesh {
+    pub sync: u8,
+    pub sources: u8,
+    pub agree: u8,
+    /// Bit 0: a look is known (`look_hash`); bit 1: it was loaded here (not from the mesh);
+    /// bit 2: the show epoch is set.
+    pub look: u8,
+    pub q_offset_us: i32,
+    pub q_err_us: u32,
+    pub spread_us: u32,
+    pub quorum_age_ds: u16,
+    pub steps: u16,
+    pub slews: u16,
+    pub clock_jumps: u16,
+    pub last_step_us: i32,
+    pub last_step_age_ms: u32,
+    pub drift_ppb: i32,
+    pub epoch_gen: u32,
+    pub look_hash: u32,
+    /// Mesh ms (low 32) of the local instant the caller passed (its effect-time sample).
+    pub sample_mesh_ms: u32,
+}
+
+/// Fill `out` (#1424 M2) at `now_us`, mapping the local instant `sample_local_us` (0: none)
+/// to mesh ms. 0 while this device runs no mesh time (not a member). Loop task, outside the
+/// tick (the device-log answer path, or the app's own read).
+///
+/// # Safety
+/// `m` is the mesh; `out` valid for writes.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_telemetry(m: *mut Mesh, now_us: i64, sample_local_us: i64, out: *mut TmMesh) -> u32 {
+    let m = &*m;
+    let t = &m.stack.time;
+    let q = t.quality;
+    let c = m.stack.node.backhaul.clock.stats;
+    let sat16 = |v: i64| v.clamp(0, u16::MAX as i64) as u16;
+    let look = crate::mesh_blob::current_look(m);
+    let mut flags = 0u8;
+    if let Some(l) = look {
+        flags |= 1 | if l.local { 2 } else { 0 };
+    }
+    if t.epoch.is_some_and(|e| e.epoch_mesh_us.is_some()) {
+        flags |= 4;
+    }
+    let synced = t.state != splanc_mesh::meshtime::SyncState::Unsynced;
+    *out = TmMesh {
+        sync: t.report(now_us) as u8,
+        sources: q.sources,
+        agree: q.agree,
+        look: flags,
+        q_offset_us: q.offset_us,
+        q_err_us: if q.sources > 0 { q.err_us } else { t.err_us.clamp(0, u32::MAX as i64) as u32 },
+        spread_us: q.spread_us,
+        quorum_age_ds: t.quorum_age_us(now_us).map_or(u16::MAX, |a| sat16(a / 100_000)),
+        steps: sat16(t.stats.steps.into()),
+        slews: sat16(t.stats.slews.into()),
+        clock_jumps: sat16(c.jumps.into()),
+        last_step_us: t.last_step.map_or(0, |(_, d)| d.clamp(i32::MIN as i64, i32::MAX as i64) as i32),
+        last_step_age_ms: t.last_step.map_or(u32::MAX, |(at, _)| ((t.mesh_us(now_us) - at).max(0) / 1000).min(u32::MAX as i64 - 1) as u32),
+        drift_ppb: c.drift_ppb.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+        epoch_gen: t.epoch.map_or(0, |e| e.gen),
+        look_hash: look.map_or(0, |l| u32::from_le_bytes([l.hash[0], l.hash[1], l.hash[2], l.hash[3]])),
+        sample_mesh_ms: if synced && sample_local_us != 0 { (t.mesh_us(sample_local_us) / 1000) as u32 } else { 0 },
+    };
+    u32::from(synced || m.stack.membership.is_member())
+}
+
 /// This device's room pose for its topology broadcasts (splanc_mesh::topo), from the
 /// firmware's 1 Hz status pass (mesh_glue.h `lm_mesh_pose_fill`): `posed` 0 = no pose, else
 /// translation `t` (3 floats, metres), rotation `q` (4 floats x, y, z, w; null = identity)

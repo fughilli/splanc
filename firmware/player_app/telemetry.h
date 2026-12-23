@@ -49,6 +49,15 @@ struct Window {
   int64_t closed_us = 0;  // when it was latched (0: never)
 };
 
+// What changed what renders last (#1424 M2): telemetry_record.h LoadSource, when (esp_timer
+// µs; 0 never), and the mesh change's apply_at (mesh ms; 0 none).
+struct Load {
+  uint8_t source = 0;
+  int64_t at_us = 0;
+  uint32_t apply_at_ms = 0;
+  uint32_t gen = 0;  // the render generation it left (a later change nobody noted: unknown)
+};
+
 // Since boot.
 struct Totals {
   uint32_t windows = 0;
@@ -109,6 +118,29 @@ class Telemetry {
     late_at_us_ = 0;
   }
 
+  // loopTask: a dispatch from `source` ran; `gen_before` / `gen_after` are the player's
+  // render generation around it (lm_fx_render_gen: bumped by a load, a clear or a
+  // (de)activation). Recorded only if it changed what renders.
+  void note_load(uint8_t source, uint32_t gen_before, uint32_t gen_after, int64_t now_us, uint32_t apply_at_ms = 0) {
+    if (gen_before == gen_after) return;
+    set_load(source, gen_after, now_us, apply_at_ms);
+  }
+  // A load the caller knows happened (the render task applied a staged or held effect),
+  // leaving render generation `gen`.
+  void set_load(uint8_t source, uint32_t gen, int64_t now_us, uint32_t apply_at_ms = 0) {
+    load_.source = source;
+    load_.at_us = now_us;
+    load_.apply_at_ms = apply_at_ms;
+    load_.gen = gen;
+  }
+  // The last load as of render generation `gen_now`: a change since that nobody noted (a
+  // queued schedule action applied at a frame boundary) reads as unknown, not as the old one.
+  Load load(uint32_t gen_now) const {
+    if (load_.at_us != 0 && gen_now != load_.gen) return Load{};
+    return load_;
+  }
+  const Load &load() const { return load_; }
+
   const Window &last() const { return last_; }
   // A copy (the loop task's counters read atomically).
   Totals totals() const {
@@ -126,6 +158,7 @@ class Telemetry {
   uint32_t loop_max_ms_ = 0, stalls_ = 0, stalls_long_ = 0, stall_max_ms_ = 0;
   Window last_;
   Totals tot_;
+  Load load_;
 };
 
 }  // namespace lm_tm

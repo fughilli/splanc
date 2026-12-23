@@ -53,6 +53,7 @@
 #include "firmware/player_app/serial_log.h"
 #include "firmware/player_app/devlog.h"  // the retained device log (get_device_log)
 #include "firmware/player_app/incident.h"  // the incident ring (survives soft resets)
+#include "firmware/player_app/telemetry_record.h"  // the member telemetry record (#1424)
 #include "firmware/c6dfu/c6dfu.h"
 #include "firmware/p4/link/link_codec.h"
 #include "flash_suspend/lm_flash_suspend.h"
@@ -395,6 +396,72 @@ extern "C" void lm_mesh_push(uint32_t conn, uint8_t *frame, uint32_t len) {
 // is down: the gateway lists the fixture with fps 0).
 // Discovery (docs/design/mesh-discovery-invite.md §5.1): the beacon names this lamp a P4.
 extern "C" uint32_t lm_mesh_kind() { return 1; }
+
+// The member telemetry (#1424, telemetry_record.h). Source 0: this chip (its mesh time, the
+// C6 <-> P4 link clock, its lifecycle; nothing renders here). Source 1: the P4's record from
+// its last HEARTBEAT, aged to now, with the link clock and its phase sample on mesh time.
+extern "C" uint32_t lm_mesh_telemetry(int64_t sample_local_us, void *out) __attribute__((weak));
+static void tm_link(lm_tm::Record &r, int64_t off, int32_t rtt) {
+  if (rtt < 0) return;
+  r.flags |= lm_tm::kFlagLink;
+  r.link_off_us = lm_tm::sat_i32(off);
+  r.link_rtt_us = lm_tm::sat16((uint64_t)rtt);
+}
+int lm_devlog::telemetry_serve(const Request &q, uint8_t *out, size_t cap) {
+  const int64_t now = esp_timer_get_time();
+  lm_tm::Record r;
+  uint8_t b[LK_TM_MAX];
+  uint32_t layout = 0;
+  int64_t at = 0, off = 0;
+  int32_t rtt = -1;
+  const uint32_t pn = frontend_p4_telemetry(b, &layout, &at, &off, &rtt);
+  if (q.source == 1) {
+    if (pn < lm_tm::kRecordSize || layout != lm_tm::kRecordLayout || !frontend_p4_up())
+      return encode_error(q, "player_unavailable", out, cap);
+    r = lm_tm::decode(b);
+    // Aged to now: the record left the P4 up to a second ago.
+    const uint32_t age_ms = (uint32_t)((now - at) / 1000);
+    if (r.window_age_ms != lm_tm::kNever16) r.window_age_ms = lm_tm::sat16((uint64_t)r.window_age_ms + age_ms);
+    if (r.load_age_ms != lm_tm::kNever32) r.load_age_ms = lm_tm::sat32((uint64_t)r.load_age_ms + age_ms);
+    tm_link(r, off, rtt);
+    // Its phase sample is P4 ms (low 32): onto our clock, then mesh time.
+    int64_t local_us = 0;
+    if (r.sample_fx_ms != 0 && rtt >= 0) {
+      const int64_t p4_now_ms = (now + off) / 1000;
+      const int64_t p4_ms = p4_now_ms - (int64_t)(uint32_t)((uint32_t)p4_now_ms - r.sample_mesh_ms);
+      local_us = p4_ms * 1000 - off;
+    }
+    r.sample_mesh_ms = 0;
+    // The fixture's look and show epoch live in this chip's mesh, not on the P4.
+    lm_tm::TmMesh m{};
+    if (lm_mesh_telemetry && lm_mesh_telemetry(local_us, &m)) {
+      if (m.look & 1) r.effect_hash = m.look_hash;
+      if (m.look & 2) r.flags |= lm_tm::kFlagLocalLook;
+      if (m.look & 4) r.epoch_flags |= lm_tm::kEpochSet;
+      r.epoch_gen = (uint16_t)m.epoch_gen;
+      if (local_us != 0) r.sample_mesh_ms = m.sample_mesh_ms;
+    }
+  } else {
+    uint32_t h = 2166136261u;
+    for (const char *c = LM_VERSION; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
+    r.firmware = h;
+    r.uptime_s = (uint32_t)(now / 1000000);
+    r.boot_count = lm_incident_boot_count ? lm_incident_boot_count() : 0;
+    const esp_reset_reason_t rr = esp_reset_reason();
+    r.reset_reason = (uint8_t)rr;
+    if (rr == ESP_RST_POWERON) r.flags |= lm_tm::kFlagColdBoot;
+    if (lm_incident_newest_life)
+      lm_incident_newest_life(&r.incident_kind, &r.incident_boots_ago, &r.incident_code, &r.incident_pc);
+    lm_tm::TmMesh m{};
+    if (lm_mesh_telemetry && lm_mesh_telemetry(0, &m)) lm_tm::fill_mesh(r, m);
+    r.sample_mesh_ms = 0;
+    if (pn) r.flags |= lm_tm::kFlagP4;
+    tm_link(r, off, rtt);
+  }
+  uint8_t e[lm_tm::kRecordSize];
+  lm_tm::encode(r, e);
+  return encode_telemetry(q, e, sizeof e, lm_tm::kRecordLayout, r.boot_count, out, cap);
+}
 
 extern "C" void lm_mesh_status_fill(uint32_t *fps, uint32_t *brightness, uint32_t *firmware) {
   if (!frontend_p4_status(fps, brightness, firmware)) *fps = *brightness = *firmware = 0;

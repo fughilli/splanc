@@ -502,6 +502,9 @@ pub struct DqEnd {
     pub code: u16,
     /// The arm the answer reports (submit_effect, or submit_module for a group module).
     pub arm: u8,
+    /// The scene's apply_at as the mesh ms it lands at (0: now / unknown), for the
+    /// telemetry's load source (#1424).
+    pub apply_at_ms: u32,
 }
 
 /// A group module share on the gateway (docs/design/led-groups.md §5.2): its blob stays
@@ -690,7 +693,10 @@ fn apply_scene(m: &mut Mesh, origin: NodeId, msg: &SceneMsg, now_us: i64) {
     }
     m.bs.applied += 1;
     let _ = (frames, heap);
-    m.bs.dq_end = Some(DqEnd { origin, op: msg.op_id, reply: msg.want_reply(), staged, late, catch_up, skipped, fetch_ms, heap_min, status, code, arm: answer_arm });
+    // A catch-up's apply_at is when the gateway's look changed (mesh s + 1); a share's, the
+    // mesh ms it lands at.
+    let apply_at_ms = if catch_up { msg.apply_at.saturating_sub(1).saturating_mul(1000) } else { msg.apply_at };
+    m.bs.dq_end = Some(DqEnd { origin, op: msg.op_id, reply: msg.want_reply(), staged, late, catch_up, skipped, fetch_ms, heap_min, status, code, arm: answer_arm, apply_at_ms });
     if m.bs.dq_i >= m.bs.dq_n {
         dq_finish(m);
     }
@@ -738,6 +744,26 @@ pub unsafe extern "C" fn ns_mesh_take_dispatch(m: *mut Mesh, frame: *mut *const 
     *len = n;
     crate::mesh_gw::lm_kiosk_set_mesh_visitor(m.bs.dq_visitor);
     1
+}
+
+/// What the scene being dispatched is, for the telemetry's load source (#1424): 4 a
+/// catch-up, 3 a share (telemetry_record.h LoadSource); its apply_at (mesh ms) in `*apply_at`.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_dispatch_kind(m: *mut Mesh, apply_at: *mut u32) -> u32 {
+    let m = &*m;
+    let Some(e) = m.bs.dq_end.as_ref() else { return 3 };
+    *apply_at = e.apply_at_ms;
+    if e.catch_up {
+        4
+    } else {
+        3
+    }
+}
+
+/// Deck A's look as the mesh last observed it, if that is still fx.pb as it is now.
+pub fn current_look(m: &Mesh) -> Option<LocalLook> {
+    let mut gen = 0u32;
+    (unsafe { lm_mesh_fx_gen(&mut gen) } != 0 && m.bs.look_gen == Some(gen)).then_some(m.bs.look).flatten()
 }
 
 /// The frame [`ns_mesh_take_dispatch`] handed out was dispatched (`status` 0 ok, else `code`).
@@ -799,7 +825,7 @@ fn stage_local(m: &mut Mesh, i: usize, at: Option<u32>) -> &'static str {
     } else {
         // Loaded now (no show clock, or its time passed): through the dispatch queue, no
         // answer to send.
-        m.bs.dq_end = Some(DqEnd { origin: 0, op: 0, reply: false, staged: false, late: true, catch_up: false, skipped: 0, fetch_ms: 0, heap_min: 0, status: Status::Ok, code: 0, arm: arm::SUBMIT_EFFECT as u8 });
+        m.bs.dq_end = Some(DqEnd { origin: 0, op: 0, reply: false, staged: false, late: true, catch_up: false, skipped: 0, fetch_ms: 0, heap_min: 0, status: Status::Ok, code: 0, arm: arm::SUBMIT_EFFECT as u8, apply_at_ms: 0 });
         dq_push(m, ptr as *const u8, len);
         "now"
     }
