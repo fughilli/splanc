@@ -12,7 +12,8 @@ slots_peak=0 big=944 fb=0 mode=0x00/0/0/0
 49348336213 [stack] free loopTask=8528 render=4884 xmit=1160 logdrain=1140 internal=31768 dma_max=12020
 49358344755 [player-netstack] map=0 leds heap=21768 max=9324 min=20940 rekeys=0 tls=7752/10240 slots=1/2 \
 slots_peak=2 big=6485 fb=0 mode=0x02/2/0/0
-49358346951 [stack] free loopTask=7888 render=4884 xmit=1160 logdrain=0 internal=21768 dma_max=9020
+49358346951 [stack] free loopTask=7888 render=4884 xmit=1160 logdrain=0 esp_timer=1640 wifi=0 \
+ble_ll=1616 tmrsvc=1276 internal=21768 dma_max=9020
 garbled [stack] free loopTask=7000=1 render=4000
 [heap] alloc FAILED: 4096 B caps=0x800 in foo  (free=100 max=50)
 23:12:18.230Z [heap] steps 2:159816 3:159816 4:158564 5:158564 6:158456 7:113004 8:98144 9:97820 \
@@ -34,7 +35,16 @@ class RuntimeTest(unittest.TestCase):
         self.assertEqual(s["min_largest"], 9324)
         self.assertEqual(s["min_internal"], 21768)
         self.assertEqual(
-            s["stack_free"], {"loopTask": 7888, "render": 4884, "xmit": 1160, "logdrain": 1140}
+            s["stack_free"],
+            {
+                "loopTask": 7888,
+                "render": 4884,
+                "xmit": 1160,
+                "logdrain": 1140,
+                "esp_timer": 1640,
+                "ble_ll": 1616,
+                "tmrsvc": 1276,
+            },
         )
         self.assertEqual(s["tls_peak"], 7752)
         self.assertEqual(s["alloc_failed"], 1)
