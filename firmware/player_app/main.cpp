@@ -4891,6 +4891,11 @@ extern "C" void lm_quiesce_for_restart(void) {
     for (int i = 0; i < kN; i++)
       if (r.timed_out & (1u << i)) Log().printf("[ota] %s did not stop in %u ms\n", kSteps[i].name, (unsigned)kSteps[i].budget_ms);
   }
+  // Let these lines reach the console before the restart (they are the evidence the DMA
+  // users stopped; the device log's keep ring has them across the restart too): the drain
+  // task empties the ring, then sends its last chunk. At most 70 ms.
+  for (int i = 0; i < 20 && !Log().ring_empty(); i++) delay(3);
+  delay(10);
 }
 #endif
 
