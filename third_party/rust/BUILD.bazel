@@ -1,0 +1,11 @@
+# Pinned resolutions for the three crate_universe universes in MODULE.bazel
+# (crates, host_crates, player_crates). Without these, crate_universe re-resolves
+# every spec against crates.io whenever the extension re-runs (any MODULE.bazel
+# edit), so builds silently picked up new crate releases and MODULE.bazel.lock
+# churned. Bump deliberately with:
+#   CARGO_BAZEL_REPIN=1 bazel mod deps --lockfile_mode=update
+# and commit the changed *.Cargo.lock / *.cargo-bazel-lock.json / MODULE.bazel.lock.
+exports_files(glob([
+    "*.Cargo.lock",
+    "*.cargo-bazel-lock.json",
+]))
