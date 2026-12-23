@@ -20,9 +20,9 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5093,
+    "test_cases": 5096,
     "test_cases_owned": 958,
-    "test_cases_unowned": 4135,
+    "test_cases_unowned": 4138,
     "test_cases_quarantined": 0,
     "gaps": 84
   },
@@ -1691,6 +1691,14 @@
       },
       "//firmware/player_app:systimer_guard_test": {
         "cases": 6,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
+      "//firmware/player_app:task_stacks_test": {
+        "cases": 3,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -9873,6 +9881,33 @@
       "status": "passed",
       "declared": [],
       "file": "firmware/player_app/systimer_guard_test.cc"
+    },
+    {
+      "case": "//firmware/player_app:task_stacks_test#task_stacks::boot_heap_freed",
+      "target": "//firmware/player_app:task_stacks_test",
+      "path": "task_stacks::boot_heap_freed",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:task_stacks_test#task_stacks::margin_rule",
+      "target": "//firmware/player_app:task_stacks_test",
+      "path": "task_stacks::margin_rule",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:task_stacks_test#task_stacks::stack_for",
+      "target": "//firmware/player_app:task_stacks_test",
+      "path": "task_stacks::stack_for",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
     },
     {
       "case": "//firmware/player_app:telemetry_test#telemetry::a_window_is_latched_whole",
