@@ -1,5 +1,5 @@
 {
-  "_doc": "Boot-heap budget for 1024+1024 LEDs on the C6 player (tests/test_boot_heap_budget.py). calibration: one image's _heap_start / LP static end and the boot heap a DUT logged for it ('[led] capacity ... heap N before'). reference: the RAM sections and symbols (>= 64 B) of main when this was last updated, for the growth report only. led_buffers_bytes: led_buffer_bytes(2048, 2048) as logged ('= 63800 B'). min_headroom: the RAM refactor ratchet (docs/design/ram-refactor.md section 6): every cut PR raises it by the bytes it freed, so a later PR can spend the headroom that existed before the cuts but not what a cut won back; giving cut bytes back is a reviewed edit of this number. C5 tx_l2 in place: +1,696. C3 TLS small region 10 -> 9 KB: +1,024. C1 esp_timer stack (task_stacks.h, boot heap): +6,656.",
+  "_doc": "Boot-heap budget for 1024+1024 LEDs on the C6 player (tests/test_boot_heap_budget.py). calibration: one image's _heap_start / LP static end and the boot heap a DUT logged for it ('[led] capacity ... heap N before'). reference: the RAM sections and symbols (>= 64 B) of main when this was last updated, for the growth report only. led_buffers_bytes: led_buffer_bytes(2048, 2048) as logged ('= 63800 B'). min_headroom: the RAM refactor ratchet (docs/design/ram-refactor.md section 6): every cut PR raises it by the bytes it freed, so a later PR can spend the headroom that existed before the cuts but not what a cut won back; giving cut bytes back is a reviewed edit of this number. C5 tx_l2 in place: +1,696. C3 TLS small region 10 -> 9 KB: +1,024. C1 esp_timer stack (task_stacks.h, boot heap): +6,656. C2 kRuntimeHeapReserve 62 -> 59 KB from the measured draw: +3,072.",
   "calibration": {
     "heap_start": "0x40850ae0",
     "rtc_static_end": "0x500010e0",
@@ -7,7 +7,13 @@
     "source": "C1 image (D-940, rebased on main after #1347), 166,576 B before the LED buffers on HITL c6-c9f54c (rig-4), 2026-12-22: a reset and the boot after the erase-fs boot both logged 166,576; the ELF predicted 166,468 from the previous C1 calibration (167,804 B on main 4cb3f7a89)"
   },
   "led_buffers_bytes": 63800,
-  "min_headroom": 9376,
+  "runtime_draw": {
+    "bytes": 58820,
+    "margin": 1024,
+    "state": "Improv re-provision at 1024+1024 (led_capacity --improv --reprovision)",
+    "source": "C1 image, HITL rig-5 c6-86ff9c 2026-12-22: 167,804 B boot heap - 63,800 B LED buffers - 45,184 B min free. Other states on the same image: loaded with 3 TLS reconnects 56,928; loaded_tls before its big-record loans 56,700. Before C1 the same state drew 63,876 B."
+  },
+  "min_headroom": 12448,
   "reference": {
     "source": "calibration image (C1 on main after #1347)",
     "sections": {
