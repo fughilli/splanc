@@ -1,0 +1,1500 @@
+<!doctype html>
+<html class="no-js" lang="en" data-content_root="../../">
+  <head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html">
+        <link rel="prefetch" href="../../static/splanc-icon.svg" as="image">
+
+    <link rel="shortcut icon" href="../../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
+        <title>Beat tracking across the mesh: many microphones, one beat, no leader - splanc developer docs</title>
+      <link rel="stylesheet" type="text/css" href="../../static/pygments.css?v=d111a655" />
+    <link rel="stylesheet" type="text/css" href="../../static/styles/furo.css?v=7bdb33bb" />
+    <link rel="stylesheet" type="text/css" href="../../static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../../static/sphinx-design.min.css?v=95c83b7e" />
+    <link rel="stylesheet" type="text/css" href="../../static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../../static/custom.css?v=36188834" />
+    
+    
+
+
+<style>
+  body {
+    --color-code-background: #f2f2f2;
+  --color-code-foreground: #1e1e1e;
+  --color-brand-primary: #084de7;
+  --color-brand-content: #084de7;
+  
+  }
+  @media not print {
+    body[data-theme="dark"] {
+      --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  --color-brand-primary: #5b9bff;
+  --color-brand-content: #5b9bff;
+  
+    }
+    @media (prefers-color-scheme: dark) {
+      body:not([data-theme="light"]) {
+        --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  --color-brand-primary: #5b9bff;
+  --color-brand-content: #5b9bff;
+  
+      }
+    }
+  }
+</style></head>
+  <body>
+    
+    <script>
+      document.body.dataset.theme = localStorage.getItem("theme") || "auto";
+    </script>
+    
+
+<svg xmlns="http://www.w3.org/2000/svg" style="display: none;">
+  <symbol id="svg-toc" viewBox="0 0 24 24">
+    <title>Contents</title>
+    <svg stroke="currentColor" fill="currentColor" stroke-width="0" viewBox="0 0 1024 1024">
+      <path d="M408 442h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8zm-8 204c0 4.4 3.6 8 8 8h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56zm504-486H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zm0 632H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zM115.4 518.9L271.7 642c5.8 4.6 14.4.5 14.4-6.9V388.9c0-7.4-8.5-11.5-14.4-6.9L115.4 505.1a8.74 8.74 0 0 0 0 13.8z"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+    <title>Menu</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-menu">
+      <line x1="3" y1="12" x2="21" y2="12"></line>
+      <line x1="3" y1="6" x2="21" y2="6"></line>
+      <line x1="3" y1="18" x2="21" y2="18"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+    <title>Expand</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-chevron-right">
+      <polyline points="9 18 15 12 9 6"></polyline>
+    </svg>
+  </symbol>
+  <symbol id="svg-sun" viewBox="0 0 24 24">
+    <title>Light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="feather-sun">
+      <circle cx="12" cy="12" r="5"></circle>
+      <line x1="12" y1="1" x2="12" y2="3"></line>
+      <line x1="12" y1="21" x2="12" y2="23"></line>
+      <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+      <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+      <line x1="1" y1="12" x2="3" y2="12"></line>
+      <line x1="21" y1="12" x2="23" y2="12"></line>
+      <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+      <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon" viewBox="0 0 24 24">
+    <title>Dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-moon">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454z" />
+    </svg>
+  </symbol>
+  <symbol id="svg-sun-with-moon" viewBox="0 0 24 24">
+    <title>Auto light/dark, in light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path style="opacity: 50%" d="M 5.411 14.504 C 5.471 14.504 5.532 14.504 5.591 14.504 C 3.639 16.319 4.383 19.569 6.931 20.352 C 7.693 20.586 8.512 20.551 9.25 20.252 C 8.023 23.207 4.056 23.725 2.11 21.184 C 0.166 18.642 1.702 14.949 4.874 14.536 C 5.051 14.512 5.231 14.5 5.411 14.5 L 5.411 14.504 Z"/>
+      <line x1="14.5" y1="3.25" x2="14.5" y2="1.25"/>
+      <line x1="14.5" y1="15.85" x2="14.5" y2="17.85"/>
+      <line x1="10.044" y1="5.094" x2="8.63" y2="3.68"/>
+      <line x1="19" y1="14.05" x2="20.414" y2="15.464"/>
+      <line x1="8.2" y1="9.55" x2="6.2" y2="9.55"/>
+      <line x1="20.8" y1="9.55" x2="22.8" y2="9.55"/>
+      <line x1="10.044" y1="14.006" x2="8.63" y2="15.42"/>
+      <line x1="19" y1="5.05" x2="20.414" y2="3.636"/>
+      <circle cx="14.5" cy="9.55" r="3.6"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon-with-sun" viewBox="0 0 24 24">
+    <title>Auto light/dark, in dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path d="M 8.282 7.007 C 8.385 7.007 8.494 7.007 8.595 7.007 C 5.18 10.184 6.481 15.869 10.942 17.24 C 12.275 17.648 13.706 17.589 15 17.066 C 12.851 22.236 5.91 23.143 2.505 18.696 C -0.897 14.249 1.791 7.786 7.342 7.063 C 7.652 7.021 7.965 7 8.282 7 L 8.282 7.007 Z"/>
+      <line style="opacity: 50%" x1="18" y1="3.705" x2="18" y2="2.5"/>
+      <line style="opacity: 50%" x1="18" y1="11.295" x2="18" y2="12.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="4.816" x2="14.464" y2="3.964"/>
+      <line style="opacity: 50%" x1="20.711" y1="10.212" x2="21.563" y2="11.063"/>
+      <line style="opacity: 50%" x1="14.205" y1="7.5" x2="13.001" y2="7.5"/>
+      <line style="opacity: 50%" x1="21.795" y1="7.5" x2="23" y2="7.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="10.184" x2="14.464" y2="11.036"/>
+      <line style="opacity: 50%" x1="20.711" y1="4.789" x2="21.563" y2="3.937"/>
+      <circle style="opacity: 50%" cx="18" cy="7.5" r="2.169"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-pencil" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-pencil-code">
+      <path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4" />
+      <path d="M13.5 6.5l4 4" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+  <symbol id="svg-eye" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-eye-code">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0" />
+      <path
+        d="M11.11 17.958c-3.209 -.307 -5.91 -2.293 -8.11 -5.958c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6c-.21 .352 -.427 .688 -.647 1.008" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+</svg>
+
+<input type="checkbox" class="sidebar-toggle" name="__navigation" id="__navigation" aria-label="Toggle site navigation sidebar">
+<input type="checkbox" class="sidebar-toggle" name="__toc" id="__toc" aria-label="Toggle table of contents sidebar">
+<label class="overlay sidebar-overlay" for="__navigation"></label>
+<label class="overlay toc-overlay" for="__toc"></label>
+
+<a class="skip-to-content muted-link" href="#furo-main-content">Skip to content</a>
+
+
+
+<div class="page">
+  <header class="mobile-header">
+    <div class="header-left">
+      <label class="nav-overlay-icon" for="__navigation">
+        <span class="icon"><svg><use href="#svg-menu"></use></svg></span>
+      </label>
+    </div>
+    <div class="header-center">
+      <a href="../../index.html"><div class="brand">splanc developer docs</div></a>
+    </div>
+    <div class="header-right">
+      <div class="theme-toggle-container theme-toggle-header">
+        <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+          <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+          <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+          <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+          <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+        </button>
+      </div>
+      <label class="toc-overlay-icon toc-header-icon" for="__toc">
+        <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+      </label>
+    </div>
+  </header>
+  <aside class="sidebar-drawer">
+    <div class="sidebar-container">
+      
+      <div class="sidebar-sticky"><a class="sidebar-brand" href="../../index.html">
+  <div class="sidebar-logo-container">
+    <img class="sidebar-logo" src="../../static/splanc-icon.svg" alt="Logo"/>
+  </div>
+  
+  <span class="sidebar-brand-text">splanc developer docs</span>
+  
+</a><form class="sidebar-search-container" method="get" action="../../search.html" role="search">
+  <input class="sidebar-search" placeholder="Search" name="q" aria-label="Search">
+  <input type="hidden" name="check_keywords" value="yes">
+  <input type="hidden" name="area" value="default">
+</form>
+<div id="searchbox"></div><div class="sidebar-scroll"><div class="sidebar-tree">
+  <p class="caption" role="heading"><span class="caption-text">Overview</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../quickstart.html">Quickstart</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../manifesto.html">The manifesto</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../whats-new.html">What's new</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../architecture.html">Architecture</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../../subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/web.html">The PWA (<code class="docutils literal notranslate"><span class="pre">web/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/firmware.html">The firmware (<code class="docutils literal notranslate"><span class="pre">firmware/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/fx-compiler.html">The effects compiler (<code class="docutils literal notranslate"><span class="pre">fx_compiler/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/solver.html">The solver (<code class="docutils literal notranslate"><span class="pre">solver/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/reconstruction.html">Reconstruction (<code class="docutils literal notranslate"><span class="pre">pi/reconstruction/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/protocol.html">The wire protocol (<code class="docutils literal notranslate"><span class="pre">shared/protocol/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/simulator.html">The simulator (<code class="docutils literal notranslate"><span class="pre">shared/simulator/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/agent.html">The agent bridge (<code class="docutils literal notranslate"><span class="pre">agent/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/hitl.html">HITL &amp; tooling (<code class="docutils literal notranslate"><span class="pre">pi/hitl/</span></code>, <code class="docutils literal notranslate"><span class="pre">tools/</span></code>)</a></li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Guides</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../DEVELOPERS.html">Developing splanc</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html">Quickstart</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#ask-an-ai-agent">Ask an AI agent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#hardware">Hardware</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#how-it-works">How it works</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#learn-more">Learn more</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../pi-bridge.html">Raspberry Pi bridge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../host-player.html">Host player: WLED / DDP / Art-Net</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/cloud-agent.html">Use Splanc from a cloud agent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/home-assistant.html">Use Splanc lamps in Home Assistant</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/matter.html">Splanc lamps in Apple Home and other Matter apps</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/relay-tailscale.html">Run your own relay with Tailscale</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../runbook.html">Runbook</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../release-clips.html">Feature-preview clips</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../next_steps.html">APP</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#firmware">FIRMWARE</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#effects-compiler">EFFECTS COMPILER</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#performance-monitoring">PERFORMANCE MONITORING</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Effects</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../EFFECTS.html">The splanc effects engine</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../fx-vm-performance.html">FX-VM performance</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Reference</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../led-mapper-design.html">LED Mapper — Design Doc (Android-first)</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../../design/index.html">Design notes</a><input aria-label="Toggle navigation of Design notes" class="toctree-checkbox" id="toctree-checkbox-2" name="toctree-checkbox-2" role="switch" type="checkbox"/><label for="toctree-checkbox-2"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="effects-runtime.html">The effects runtime</a></li>
+<li class="toctree-l2"><a class="reference internal" href="effects-compiler.html">The effects compiler</a></li>
+<li class="toctree-l2"><a class="reference internal" href="perf-monitoring.html">Performance monitoring</a></li>
+<li class="toctree-l2"><a class="reference internal" href="uniform-keypoints.html">FX decks, crossfade &amp; uniform keypoints</a></li>
+<li class="toctree-l2"><a class="reference internal" href="fx-debugger.html">FX debugger: pause, inspect, replay</a></li>
+<li class="toctree-l2"><a class="reference internal" href="effect-store.html">On-device effect store</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../vio-exploration.html">VIO solver exploration</a></li>
+<li class="toctree-l2"><a class="reference internal" href="strided-capture.html">Strided (diffuse) capture</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../blob-detection-playbook.html">Blob-detection playbook</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../esp32-led-mapping-plan.html">ESP32 LED-mapping plan</a></li>
+<li class="toctree-l2"><a class="reference internal" href="ram-budget.html">RAM budget</a></li>
+<li class="toctree-l2"><a class="reference internal" href="memory-regions.html">Memory regions &amp; the mode model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="heap-census.html">Post-boot heap census</a></li>
+<li class="toctree-l2"><a class="reference internal" href="kani-bazel.html">Kani under Bazel</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mbedtls-dynamic-buffers.html">mbedtls dynamic buffers</a></li>
+<li class="toctree-l2"><a class="reference internal" href="p4-c6-split.html">ESP32-P4 + ESP32-C6 split player</a></li>
+<li class="toctree-l2"><a class="reference internal" href="agent-multi-fixture.html">Multi-fixture agent hub</a></li>
+<li class="toctree-l2"><a class="reference internal" href="cloud-relay.html">Cloud relay + LAN bridge</a></li>
+<li class="toctree-l2"><a class="reference internal" href="app-ux-overhaul.html">App UX overhaul</a></li>
+<li class="toctree-l2"><a class="reference internal" href="ai-tiers.html">AI tiers (free / paid / self-serve)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="ios-support.html">iOS support</a></li>
+<li class="toctree-l2"><a class="reference internal" href="on-device-models.html">On-device models</a></li>
+<li class="toctree-l2"><a class="reference internal" href="effects-demo.html">Effects demo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../requirements-driven-development.html">Requirements-driven development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../infra-risk-analysis.html">Infrastructure risk analysis</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Meta</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../about-these-docs.html">How these docs are built</a></li>
+</ul>
+
+</div>
+</div>
+
+      </div>
+      
+    </div>
+  </aside>
+  <div class="main">
+    <div class="content">
+      <div class="article-container">
+        <a href="#" class="back-to-top muted-link">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+            <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+          </svg>
+          <span>Back to top</span>
+        </a>
+        <div class="content-icon-container">
+          <div class="view-this-page">
+  <a class="muted-link" href="https://github.com/fughilli/splanc/blob/main/docs/_sphinx/docs/design/beat-mesh.md?plain=true" title="View this page">
+    <svg><use href="#svg-eye"></use></svg>
+    <span class="visually-hidden">View this page</span>
+  </a>
+</div><div class="edit-this-page">
+  <a class="muted-link" href="https://github.com/fughilli/splanc/edit/main/docs/_sphinx/docs/design/beat-mesh.md" rel="edit" title="Edit this page">
+    <svg><use href="#svg-pencil"></use></svg>
+    <span class="visually-hidden">Edit this page</span>
+  </a>
+</div><div class="theme-toggle-container theme-toggle-content">
+            <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+              <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+              <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+              <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+              <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+            </button>
+          </div>
+          <label class="toc-overlay-icon toc-content-icon" for="__toc">
+            <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+          </label>
+        </div>
+        <article role="main" id="furo-main-content">
+          <section id="beat-tracking-across-the-mesh-many-microphones-one-beat-no-leader">
+<h1>Beat tracking across the mesh: many microphones, one beat, no leader<a class="headerlink" href="#beat-tracking-across-the-mesh-many-microphones-one-beat-no-leader" title="Link to this heading">¶</a></h1>
+<p>Status: implemented and host-tested (<code class="docutils literal notranslate"><span class="pre">//firmware/beat_mesh</span></code>, its room simulation, the
+player’s <code class="docutils literal notranslate"><span class="pre">beat_ffi.rs</span></code> and the mesh’s <code class="docutils literal notranslate"><span class="pre">BEAT</span></code> port). Not yet run on hardware: §11 lists what
+needs a bench.</p>
+<section id="owner-s-request">
+<h2>Owner’s request<a class="headerlink" href="#owner-s-request" title="Link to this heading">¶</a></h2>
+<blockquote>
+<div><p>The microphones across a mesh should coordinate to achieve better beat detection than a
+single one can alone.</p>
+</div></blockquote>
+<blockquote>
+<div><p>How do we make that pooled beat detection robust to fixtures coming and going? Electing
+one to do the computation centrally seems wrong somehow.</p>
+</div></blockquote>
+<p>So, two requirements:</p>
+<ul class="simple">
+<li><p><strong>Pooled.</strong> Fixtures with microphones combine what they hear, and the room gets a better
+beat than its best microphone would give alone.</p></li>
+<li><p><strong>Leaderless.</strong> No fixture is special. Every fixture runs the same code, fixtures join
+and leave at will, and a fixture alone works by itself.</p></li>
+</ul>
+</section>
+<section id="contents">
+<h2>Contents<a class="headerlink" href="#contents" title="Link to this heading">¶</a></h2>
+<ol class="arabic simple">
+<li><p>Summary</p></li>
+<li><p>The contract with the audio front end</p></li>
+<li><p>One node’s tracker</p></li>
+<li><p>Pooling the evidence</p></li>
+<li><p>Agreeing on the beat</p></li>
+<li><p>Fixtures coming and going, and mesh time</p></li>
+<li><p>Wire format and airtime</p></li>
+<li><p>Evaluation: the room simulation</p></li>
+<li><p>CPU, RAM and flash</p></li>
+<li><p>Firmware integration</p></li>
+<li><p>What needs hardware</p></li>
+<li><p>Open questions for the owner</p></li>
+</ol>
+</section>
+<section id="summary">
+<h2>1. Summary<a class="headerlink" href="#summary" title="Link to this heading">¶</a></h2>
+<p>Every fixture runs the same two loops. <strong>Evidence is shared symmetrically</strong>, and <strong>the beat
+is agreed by gossip</strong>.</p>
+<ul class="simple">
+<li><p><strong>Evidence.</strong> Each fixture with a microphone turns its audio into a one-byte-per-10 ms
+onset strength. It broadcasts that stream to its radio neighbours, four times a second.</p></li>
+<li><p><strong>The pool.</strong> Each fixture fuses its own stream with up to six of its neighbours’.</p>
+<ul>
+<li><p>Each neighbour’s stream is aligned by cross-correlation and weighted by its measured
+signal-to-noise ratio.</p></li>
+<li><p>A stream that stops arriving ages out of the pool.</p></li>
+<li><p>One tempo and phase tracker runs on the fused envelope.</p></li>
+<li><p>A fixture alone pools one stream: its own. That is the whole fallback mode.</p></li>
+</ul>
+</li>
+<li><p><strong>The oscillator.</strong> Each fixture renders the beat from its own oscillator: a continuous
+beat clock in mesh time. Four times a second it broadcasts that oscillator together with
+its tracker’s estimate. It steers its oscillator toward a consensus of:</p>
+<ul>
+<li><p>its own evidence and its neighbours’ evidence: the circular mean of phase, and the
+mean of tempo;</p></li>
+<li><p>a coupling term toward its neighbours’ oscillators (Kuramoto style), which is what
+makes every fixture flash on the same millisecond.</p></li>
+</ul>
+</li>
+<li><p><strong>Octaves and other music.</strong></p>
+<ul>
+<li><p>Tempos are folded by octave, so a neighbour locked at double tempo votes for the
+grid instead of fighting it.</p></li>
+<li><p>The octave itself is decided by a vote.</p></li>
+<li><p>Tempos that are incompatible after folding are ignored. Fixtures hearing different
+music therefore form separate groups.</p></li>
+</ul>
+</li>
+<li><p><strong>The counter.</strong> The beat counter agrees by max-consensus. A fixture that joins adopts
+its neighbours’ clock outright.</p></li>
+<li><p><strong>Mesh clock steps.</strong> When the mesh clock steps, the beat is re-anchored rather than
+glitched.</p></li>
+</ul>
+<p>Results from the host simulation (§8, three seeds, six fixtures):</p>
+<ul class="simple">
+<li><p><strong>Pooling beats the best single microphone.</strong> F-measure at ±70 ms, pooled against the
+best single mic: 1.00 vs 0.67 in a loud party room, and 0.99 vs 0.72 with 25 % packet
+loss. It matches the best mic where one mic is already perfect.</p></li>
+<li><p><strong>The fixtures agree.</strong> Rendered beats agree within <strong>1–3 ms p99</strong> in steady state.</p></li>
+<li><p><strong>Fast convergence after changes:</strong></p>
+<ul>
+<li><p>a joining fixture agrees within 0.5 s;</p></li>
+<li><p>a re-merged partition within 0.5–1.7 s;</p></li>
+<li><p>a fixture whose mesh clock stepped 80 ms within 1.3–2.5 s.</p></li>
+</ul>
+</li>
+</ul>
+<p><strong>Cost:</strong></p>
+<ul class="simple">
+<li><p><strong>Airtime:</strong> one 77-byte body per fixture every 250 ms, never relayed. That is ~0.6 % of
+the channel per fixture at 1 Mb/s, and ~0.1 % at 6 Mb/s.</p></li>
+<li><p><strong>C6:</strong> ~9 KB of heap, allocated only once a beat is heard, plus 1.8 KB of <code class="docutils literal notranslate"><span class="pre">.bss</span></code>;
+~30 KB of flash. The CPU cost is an estimated ~6 % of the 160 MHz core, which needs a
+hardware measurement.</p></li>
+</ul>
+<section id="why-not-elect-a-fuser">
+<h3>Why not elect a fuser<a class="headerlink" href="#why-not-elect-a-fuser" title="Link to this heading">¶</a></h3>
+<p>The first draft elected one fixture to fuse every stream and conduct the beat. The owner’s
+instinct was right:</p>
+<ul class="simple">
+<li><p><strong>The election is the fragile part.</strong></p>
+<ul>
+<li><p>Every join, leave, partition and merge becomes a failover.</p></li>
+<li><p>Every failover needs a handover of state (the tracker’s history) or a re-acquisition
+of the beat.</p></li>
+<li><p>The rendered clock has to survive a change of source.</p></li>
+<li><p>The sim’s sparse-music scenario showed that a missed segment at a failover diverged
+by a whole beat.</p></li>
+</ul>
+</li>
+<li><p><strong>It is a single point of failure for the mesh’s best feature.</strong> The leader’s position
+also decides what the room hears best.</p></li>
+<li><p><strong>The leaderless design needs no special cases.</strong> Every fixture computes the same thing
+from roughly the same inputs. Joins, leaves and merges only change how many inputs there
+are. Agreement comes from coupling, which degrades gracefully: two halves of a partition
+each keep a beat, and they pull together again when they meet.</p></li>
+</ul>
+<p>The cost is that the tracker runs on every fixture rather than on one. On the C6 that is an
+estimated few percent of a core (§9).</p>
+</section>
+</section>
+<section id="the-contract-with-the-audio-front-end">
+<h2>2. The contract with the audio front end<a class="headerlink" href="#the-contract-with-the-audio-front-end" title="Link to this heading">¶</a></h2>
+<p>The audio front end is a separate piece of work. The interface between it and this layer:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Direction</p></th>
+<th class="head"><p>What</p></th>
+<th class="head"><p>Where</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>In, every 10 ms hop</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">beat_mesh::feed_onset(t_mesh_us,</span> <span class="pre">onset,</span> <span class="pre">low_flux,</span> <span class="pre">level)</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">firmware/player_app/beat_ffi.rs</span></code> (C: <code class="docutils literal notranslate"><span class="pre">lm_beat_feed_onset</span></code>)</p></td>
+</tr>
+<tr class="row-odd"><td><p></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">t_mesh_us</span></code>: the hop’s capture time on mesh time, latency-compensated</p></td>
+<td><p>stamp with <code class="docutils literal notranslate"><span class="pre">beat_mesh::mesh_time_us(esp_timer_us)</span></code> (C: <code class="docutils literal notranslate"><span class="pre">lm_beat_mesh_time_us</span></code>)</p></td>
+</tr>
+<tr class="row-even"><td><p></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">onset</span></code>: half-wave-rectified spectral flux, all bands</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-odd"><td><p></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">low_flux</span></code>: the same below ~200 Hz</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-even"><td><p></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">level</span></code>: loudness 0..1</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-odd"><td><p>Out, uniforms</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">audio_bpm</span></code> (1)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">uniform_pool.rs</span></code> <code class="docutils literal notranslate"><span class="pre">BEAT_ENTRIES</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">audio_beat_phase</span></code> (1, 0..1, 0 = on the beat)</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-odd"><td><p></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">audio_beat</span></code> (1, a counter that increments on each beat; compare with a state copy, like <code class="docutils literal notranslate"><span class="pre">imu_tap</span></code>)</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-even"><td><p></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">audio_beat_conf</span></code> (1, 0..1; always written, 0 when there is no beat)</p></td>
+<td><p></p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">audio_level</span></code>, <code class="docutils literal notranslate"><span class="pre">audio_peak</span></code>, <code class="docutils literal notranslate"><span class="pre">audio_bands</span></code> and <code class="docutils literal notranslate"><span class="pre">audio_onset</span></code> belong to the audio front end.</p>
+<p><code class="docutils literal notranslate"><span class="pre">feed_onset</span></code> never blocks. It queues the hop and runs the node if no other task is running
+it (§10).</p>
+</section>
+<section id="one-node-s-tracker">
+<h2>3. One node’s tracker<a class="headerlink" href="#one-node-s-tracker" title="Link to this heading">¶</a></h2>
+<p><strong>Onset strength signal</strong> (<code class="docutils literal notranslate"><span class="pre">oss.rs</span></code>):</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">c</span> <span class="pre">=</span> <span class="pre">onset</span> <span class="pre">+</span> <span class="pre">low_flux</span></code>, so the kick band counts twice. The kick carries the beat in most
+dance and pop music. It is also the band least occluded by bodies and least present in
+speech.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">y</span> <span class="pre">=</span> <span class="pre">sqrt(c)</span></code> compresses peaks.</p></li>
+<li><p>The signal is normalised by a running mean (τ = 1.5 s) and a running mean absolute
+deviation (τ = 3 s): <code class="docutils literal notranslate"><span class="pre">z</span> <span class="pre">=</span> <span class="pre">(y</span> <span class="pre">−</span> <span class="pre">mean)</span> <span class="pre">/</span> <span class="pre">dev</span></code>, half-wave rectified, then quantised to
+32 counts per deviation (0..254; 255 marks a missing hop).</p></li>
+<li><p>This makes streams from microphones of different gain, distance and noise floor directly
+comparable. It is also the wire format: one byte per hop.</p></li>
+</ul>
+<p><strong>Tracker</strong> (<code class="docutils literal notranslate"><span class="pre">tracker.rs</span></code>). This is the same code for one microphone and for a pooled
+envelope. It analyses every 250 ms:</p>
+<ol class="arabic simple">
+<li><p><strong>Autocorrelation</strong> of the last 7.68 s (768 hops), mean removed, lags 16–300 hops, in
+integers. The C6 and C3 have no FPU.</p></li>
+<li><p><strong>Tempo.</strong> A harmonic comb, <code class="docutils literal notranslate"><span class="pre">S(τ)</span> <span class="pre">=</span> <span class="pre">A(τ)</span> <span class="pre">+</span> <span class="pre">A(2τ±1)/2</span> <span class="pre">+</span> <span class="pre">A(3τ±2)/3</span></code>, over τ = 33–100 hops
+(60–182 BPM).</p>
+<ul class="simple">
+<li><p>It is weighted by a log-normal prior centred on 120 BPM, one octave wide.</p></li>
+<li><p>The peak is refined parabolically.</p></li>
+<li><p><strong>Octave hysteresis:</strong> a candidate an octave away must win by 1.3× for six analyses
+in a row; any other candidate by 1.1× for three.</p></li>
+</ul>
+</li>
+<li><p><strong>Phase.</strong> A comb over the last six beats, with weights decaying into the past and
+[1, 2, 1] smoothing. While locked, it is biased toward the predicted beat, so syncopation
+does not flip it.</p></li>
+<li><p><strong>PLL.</strong> Phase gain 0.3, plus a type-2 period nudge so a tempo ramp is followed without
+a standing lag. Four misses in a row re-acquire.</p></li>
+<li><p><strong>Confidence</strong> = tempo clarity × phase clarity × (1 − phase error / 0.15), smoothed.</p></li>
+</ol>
+</section>
+<section id="pooling-the-evidence">
+<h2>4. Pooling the evidence<a class="headerlink" href="#pooling-the-evidence" title="Link to this heading">¶</a></h2>
+<p><strong>Every node with a microphone broadcasts its stream.</strong> It sends <code class="docutils literal notranslate"><span class="pre">Onsets</span></code>: the hops since
+its last body, mesh-time stamped, with a self-reported quality (§7).</p>
+<p><strong>Every node pools</strong> (<code class="docutils literal notranslate"><span class="pre">pool.rs</span></code>) its own stream with up to <code class="docutils literal notranslate"><span class="pre">S</span> <span class="pre">−</span> <span class="pre">1</span></code> neighbours’ streams.
+The firmware uses S = 7 on the C6.</p>
+<ol class="arabic simple">
+<li><p><strong>Align on mesh time.</strong> Hop <em>i</em> of a batch lands on the 10 ms mesh grid at
+<code class="docutils literal notranslate"><span class="pre">round((t0</span> <span class="pre">+</span> <span class="pre">i·10</span> <span class="pre">ms)</span> <span class="pre">/</span> <span class="pre">10</span> <span class="pre">ms)</span></code>. Its sub-hop remainder becomes the stream’s starting
+shift.</p></li>
+<li><p><strong>Remove each stream’s lag.</strong></p>
+<ul class="simple">
+<li><p>Every second, each stream is cross-correlated (Pearson, ±60 ms) against the pool with
+that stream left out, over the last 3 s.</p></li>
+<li><p>The parabolically refined peak is the stream’s lag, smoothed over time.</p></li>
+<li><p>The weighted mean lag is pinned at 0, so the fused timeline is the room’s mean arrival
+time.</p></li>
+<li><p>This absorbs speed-of-sound differences (2.9 ms/m), each node’s latency-compensation
+residual, and mesh-time residuals.</p></li>
+</ul>
+</li>
+<li><p><strong>Weight by measured SNR.</strong></p>
+<ul class="simple">
+<li><p>If a stream is music plus independent noise, its correlation with the music is
+ρ = √(SNR / (1 + SNR)), so SNR = ρ² / (1 − ρ²). The weight is that SNR
+(maximal-ratio combining), clamped to 0.02..10.</p></li>
+<li><p>So an occluded microphone, one next to a loud talker, or one hearing the next room
+fades out of the mix on its own.</p></li>
+<li><p>A newcomer starts at a prior from its self-reported quality, and is measured within a
+second.</p></li>
+</ul>
+</li>
+<li><p><strong>Age out.</strong> A stream silent for 2 s leaves the pool.</p></li>
+<li><p><strong>Cap: keep the k best.</strong></p>
+<ul class="simple">
+<li><p>At most S streams are pooled. The node’s own stream always has a place.</p></li>
+<li><p>A newcomer replaces the weakest neighbour that has had 5 s to prove itself, if the
+newcomer promises clearly more (1.5×).</p></li>
+<li><p>In a large mesh, each node therefore pools its own microphone and the six most useful
+neighbours it hears.</p></li>
+</ul>
+</li>
+<li><p><strong>Fuse</strong> each grid hop 400 ms after it happened, by which time late batches have
+arrived: the weighted mean of the lag-shifted streams present, fed into one tracker.</p></li>
+</ol>
+<p>Fusing envelopes is better than voting on decisions. A tracker on the pooled envelope sees
+every microphone’s evidence for the same beat at once. Voting between trackers only sees
+each tracker’s conclusion, and a wrong tracker is usually confidently wrong.</p>
+<p><strong>A node with no microphone</strong> pools its neighbours’ streams. It renders their beat, and
+its own evidence comes from them.</p>
+</section>
+<section id="agreeing-on-the-beat">
+<h2>5. Agreeing on the beat<a class="headerlink" href="#agreeing-on-the-beat" title="Link to this heading">¶</a></h2>
+<p><strong>What each node renders.</strong> Each node renders its own <strong>oscillator</strong>: a <code class="docutils literal notranslate"><span class="pre">conductor.rs</span></code>
+beat clock.</p>
+<ul class="simple">
+<li><p>Every 250 ms it emits a segment <code class="docutils literal notranslate"><span class="pre">{at,</span> <span class="pre">phase,</span> <span class="pre">period,</span> <span class="pre">conf}</span></code> that starts at <code class="docutils literal notranslate"><span class="pre">now</span> <span class="pre">+</span> <span class="pre">150</span> <span class="pre">ms</span></code>.</p></li>
+<li><p>Each segment continues the previous one exactly.</p></li>
+<li><p>A PI loop steers the tempo toward a target:</p>
+<ul>
+<li><p>the proportional part absorbs a phase error over ~2 beats, at most ±12 % of tempo;</p></li>
+<li><p>an integral part learns a tempo bias.</p></li>
+</ul>
+</li>
+<li><p>The renderer (<code class="docutils literal notranslate"><span class="pre">render.rs</span></code>) evaluates the segments deterministically in integers at any
+mesh time.</p>
+<ul>
+<li><p>A segment that does not continue the rendered clock is blended in over ≥ 200 ms, never
+faster than half the tempo. The phase therefore never runs backwards and never skips.</p></li>
+</ul>
+</li>
+</ul>
+<p><strong>What each node gossips.</strong> Every 250 ms each node broadcasts a <code class="docutils literal notranslate"><span class="pre">Model</span></code>:</p>
+<ul class="simple">
+<li><p>its oscillator’s current segment;</p></li>
+<li><p>its own evidence (the pooled tracker’s beat, period and confidence).</p></li>
+</ul>
+<p><strong>The consensus</strong> (<code class="docutils literal notranslate"><span class="pre">node.rs</span></code> <code class="docutils literal notranslate"><span class="pre">consensus</span></code>). Each segment, a node combines these inputs, each
+aged linearly to nothing over 2 s:</p>
+<ul class="simple">
+<li><p>its own evidence (weight = confidence);</p></li>
+<li><p>each neighbour’s evidence;</p></li>
+<li><p>each neighbour’s oscillator.</p></li>
+</ul>
+<p>It combines them in these steps:</p>
+<ol class="arabic simple">
+<li><p><strong>Reference tempo.</strong> This is the last consensus tempo, or the heaviest input at
+start-up.</p></li>
+<li><p><strong>Octave folding.</strong> Each input’s period is folded against the reference by ×½, ×1 or
+×2.</p>
+<ul class="simple">
+<li><p>An input more than 5 % off after folding is <strong>incompatible</strong> and ignored. It belongs
+to other music.</p></li>
+<li><p>If most of the weight has been incompatible for four segments, the reference moves:
+the music changed.</p></li>
+</ul>
+</li>
+<li><p><strong>Octave vote.</strong> The weights are summed per fold class. The other octave wins only at
+1.5× the weight of the current one, for a second in a row. An octave flip is the most
+visible error a beat light can make.</p></li>
+<li><p><strong>Tempo.</strong> The weighted mean of the evidence’s folded periods.</p>
+<ul class="simple">
+<li><p>Oscillators are not averaged into the tempo, because they carry their loops’
+corrections. Coupling tempo through them would chain every node’s integrator.</p></li>
+<li><p>With no evidence anywhere, the oscillators’ mean is used instead.</p></li>
+</ul>
+</li>
+<li><p><strong>Phase: tracking.</strong> The circular mean of the evidence’s phases at the segment start,
+in turns (<code class="docutils literal notranslate"><span class="pre">sin_turns</span></code>, <code class="docutils literal notranslate"><span class="pre">cos_turns</span></code>, <code class="docutils literal notranslate"><span class="pre">atan2_turns</span></code>).</p>
+<ul class="simple">
+<li><p>A double-tempo input also beats on our off-beats, so its nearer beat is taken.</p></li>
+</ul>
+</li>
+<li><p><strong>Phase: coupling.</strong> To the tracking error, add <code class="docutils literal notranslate"><span class="pre">K</span> <span class="pre">=</span> <span class="pre">2</span></code> × the coherence of the
+neighbours’ oscillators × their mean phase <strong>difference</strong> from ours.</p>
+<ul class="simple">
+<li><p>This is a Kuramoto term. It is zero once the group agrees, so it pulls the clocks
+together without diluting tracking. Were the oscillators averaged in with the
+evidence, every clock lagging a tempo ramp would hold every other one back. That is
+what the first version did, and it cost F on the DJ ramp.</p></li>
+<li><p>Two nodes whose evidence differs by <em>e</em> settle <em>e</em> / (1 + 2K) apart.</p></li>
+<li><p>At exactly half a beat the coupling takes its sign from the evidence. Otherwise the
+two could cancel and pin a node on the off-beat; the sim found that.</p></li>
+</ul>
+</li>
+<li><p><strong>Confidence.</strong> The strongest evidence’s confidence × the evidence’s coherence. With
+oscillators only, their confidence decays by 0.92 per segment, so freewheeling nodes
+cannot keep each other confident forever.</p></li>
+</ol>
+<p><strong>The counter</strong> agrees by <strong>max-consensus</strong>. If a coupled neighbour’s oscillator is whole
+beats ahead of ours and its phase is within 0.2 beat of ours, our counter jumps forward to
+match. It never goes back. Effects comparing <code class="docutils literal notranslate"><span class="pre">audio_beat</span></code> with a state copy see one beat
+counted late, never a beat counted twice.</p>
+<p><strong>Joining.</strong> A node with no oscillator of its own adopts its heaviest compatible
+neighbour’s oscillator outright. It flashes with the group from its first segment.</p>
+<p><strong>Other music</strong> (<code class="docutils literal notranslate"><span class="pre">solo</span></code>). A fixture next to a different sound system leaves its group when
+all of these hold for 5 s:</p>
+<ul class="simple">
+<li><p>its own microphone, tracked alone, is confident (≥ 0.7);</p></li>
+<li><p>its stream barely correlates with the pool (ρ &lt; 0.15);</p></li>
+<li><p>its tempo is incompatible with the pool’s.</p></li>
+</ul>
+<p>While solo, its own microphone’s tracker is its evidence. Neighbours that are compatible
+with that tempo are its group. It rejoins once its microphone hears the group’s tempo again
+for 5 s. Merely losing confidence, for example in a break in the other room’s music, is not
+enough.</p>
+</section>
+<section id="fixtures-coming-and-going-and-mesh-time">
+<h2>6. Fixtures coming and going, and mesh time<a class="headerlink" href="#fixtures-coming-and-going-and-mesh-time" title="Link to this heading">¶</a></h2>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Event</p></th>
+<th class="head"><p>What happens</p></th>
+<th class="head"><p>Measured (§8)</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>A fixture joins</p></td>
+<td><p>Adopts its best neighbour’s oscillator at its first segment. Its stream enters the neighbours’ pools at its prior weight, and is measured within 1 s.</p></td>
+<td><p>Agrees within 0.5 s</p></td>
+</tr>
+<tr class="row-odd"><td><p>A fixture leaves (or dies)</p></td>
+<td><p>Its stream ages out of the pools (2 s) and its model out of the consensus (2 s, linearly). Nobody’s clock depended on it.</p></td>
+<td><p>F unchanged</p></td>
+</tr>
+<tr class="row-even"><td><p>Partition</p></td>
+<td><p>Each side keeps its own consensus. Each side’s pool loses the other side’s streams.</p></td>
+<td><p>Each half agrees within 2–12 ms p99 (2–3 mics in the loud room)</p></td>
+</tr>
+<tr class="row-odd"><td><p>Merge</p></td>
+<td><p>The coupling pulls the two halves’ oscillators together; the counter takes the larger.</p></td>
+<td><p>Agrees within 0.5–1.7 s</p></td>
+</tr>
+<tr class="row-even"><td><p>A fixture hears other music</p></td>
+<td><p>Incompatible tempo, so it is excluded from the room’s consensus and from the room’s pools (low ρ). After 5 s it runs on its own microphone.</p></td>
+<td><p>Room unaffected; odd node F 0.96 vs 0.96 alone</p></td>
+</tr>
+<tr class="row-odd"><td><p>Alone</p></td>
+<td><p>The same code with one input.</p></td>
+<td><p>Same as a single mic</p></td>
+</tr>
+<tr class="row-even"><td><p>Packet loss</p></td>
+<td><p>A missed <code class="docutils literal notranslate"><span class="pre">Model</span></code> is covered by the next (250 ms), and a missed <code class="docutils literal notranslate"><span class="pre">Onsets</span></code> is a gap the pool fills from other streams.</p></td>
+<td><p>25 % loss: F 0.99</p></td>
+</tr>
+<tr class="row-odd"><td><p>Mesh clock steps</p></td>
+<td><p>Re-anchored (below).</p></td>
+<td><p>Agrees again within 1.3–2.5 s, no jump</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<section id="mesh-time-findings">
+<h3>Mesh time: findings<a class="headerlink" href="#mesh-time-findings" title="Link to this heading">¶</a></h3>
+<p>From <code class="docutils literal notranslate"><span class="pre">firmware/mesh/src/meshtime.rs</span></code>, <code class="docutils literal notranslate"><span class="pre">timesync.rs</span></code>, mesh.md §6 and synced-show.md:</p>
+<ul class="simple">
+<li><p><strong>No root.</strong></p>
+<ul>
+<li><p>Each node aggregates its synced neighbours with Marzullo, falling back to the median
+at low confidence.</p></li>
+<li><p>A correction is applied as a step only if it exceeds 50 ms, at high confidence, with
+≥ 3 agreeing peers. Otherwise it slews at ≤ 500 ppm (0.5 ms/s).</p></li>
+<li><p>A node alone holds its own clock.</p></li>
+</ul>
+</li>
+<li><p><strong>Steps happen at specific moments:</strong></p>
+<ul>
+<li><p><strong>Joining.</strong> An <em>Unsynced</em> node adopts its synced neighbourhood with a step of any
+size, typically seconds or more. It is <em>Unsynced</em> after boot and after MESH ON.</p></li>
+<li><p><strong>Founding.</strong> It steps to the latest clock among the nodes heard.</p></li>
+<li><p><strong>Forming.</strong> For the first 10 s after either of those, it steps again to a synced
+neighbourhood more than 50 ms away, or to the latest forming clock.</p></li>
+<li><p><strong>Synced.</strong> It steps only for corrections over 50 ms with a quorum.</p></li>
+</ul>
+</li>
+<li><p><strong>Partition and merge.</strong></p>
+<ul>
+<li><p>Each side stays <em>Synced</em> on its own Marzullo. The sides drift apart at their crystals’
+relative rate, tens of ppm: below 1 ms over a minute-long partition, but ~100 ms after
+hours.</p></li>
+<li><p>Nothing merges explicitly. After a long partition, the two halves’ samples disagree.
+With two comparable halves, Marzullo’s intersection may lack a quorum, so time
+<strong>slews</strong> at 0.5 ms/s: 100 ms takes ~200 s to close.</p></li>
+<li><p>During that time every mesh-time effect, the beat included, shows the disagreement.
+The beat agrees in mesh time, so its real-time spread equals the clocks’ spread. It
+cannot and should not do better: it would then disagree with <code class="docutils literal notranslate"><span class="pre">apply_at</span></code> effects.</p></li>
+</ul>
+</li>
+<li><p><strong>A rebooted neighbour</strong> resets its fit after 3 outliers; it is not a step for us.</p></li>
+<li><p><strong>Slews</strong> move mesh time by ≤ 0.25 ms per update (2 Hz beacons). For the beat this is
+just mesh time; it is invisible.</p></li>
+</ul>
+</section>
+<section id="what-the-beat-layer-does">
+<h3>What the beat layer does<a class="headerlink" href="#what-the-beat-layer-does" title="Link to this heading">¶</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">beat_ffi.rs</span></code> tracks the mesh-minus-local offset each mesh tick. Before membership or
+before mesh time, the offset is 0: local time, which is a node alone on its own clock. An
+offset change of more than 2 ms between passes is a <strong>step</strong>. A slew moves at most a few
+µs per pass. The node’s <code class="docutils literal notranslate"><span class="pre">clock_step(delta)</span></code> then re-expresses everything held in the old
+time:</p>
+<ul class="simple">
+<li><p>the oscillator and the renderer’s segments, so the rendered beat continues unbroken in
+local time;</p></li>
+<li><p>the pool’s fused timeline and its tracker, and its own stream’s ring (stamped by its own
+clock; the neighbours’ streams were stamped by theirs and stay put);</p></li>
+<li><p>arrival times.</p></li>
+</ul>
+<p>Nothing restarts or relearns. The coupling then eases the beat back onto the group’s in the
+corrected mesh time, through the renderer’s blend.</p>
+<p>The render task reads the renderer and the offset it runs on from one seqlocked snapshot,
+so a frame never pairs a re-anchored clock with the pre-step offset.</p>
+</section>
+</section>
+<section id="wire-format-and-airtime">
+<h2>7. Wire format and airtime<a class="headerlink" href="#wire-format-and-airtime" title="Link to this heading">¶</a></h2>
+<p>Port <strong>28 <code class="docutils literal notranslate"><span class="pre">BEAT</span></code></strong> (<code class="docutils literal notranslate"><span class="pre">splanc_mesh::ports::Port::Beat</span></code>; mesh.md §5.3):</p>
+<ul class="simple">
+<li><p>not admin-class: a member’s envelope is enough;</p></li>
+<li><p>not high-priority;</p></li>
+<li><p>broadcast <strong>one hop with hop limit 0</strong> (<code class="docutils literal notranslate"><span class="pre">MeshStack::send_local</span></code>, new), never relayed.</p></li>
+</ul>
+<p>The beat is a neighbourhood’s business. One-hop gossip still propagates agreement across
+hops through the coupling, so airtime per node does not grow with relays or mesh size.</p>
+<p>The format is fixed-layout big-endian with the type first, like every Splanc port body.
+The rules <code class="docutils literal notranslate"><span class="pre">swarm_wire.proto</span></code> states for its schema apply here too:</p>
+<ul class="simple">
+<li><p>worst-case sizes are asserted;</p></li>
+<li><p>fields never change meaning;</p></li>
+<li><p>readers ignore trailing bytes.</p></li>
+</ul>
+<p>A body is one or more records, each <code class="docutils literal notranslate"><span class="pre">len</span> <span class="pre">u8</span> <span class="pre">‖</span> <span class="pre">message</span></code>. A node sends <strong>one body per
+250 ms</strong>, holding its onsets since the last body and its model.</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Message</p></th>
+<th class="head"><p>Contents</p></th>
+<th class="head"><p>Bytes</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">Onsets</span></code> (0x01)</p></td>
+<td><p>seq, quality, level, <code class="docutils literal notranslate"><span class="pre">t0_us</span></code> (i64), n, n × u8 hops</p></td>
+<td><p>13 + n (25 hops: 38; worst 45)</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">Model</span></code> (0x02)</p></td>
+<td><p>flags, seq u16, oscillator {at i64, beat u32, frac u16, period u32, conf}, evidence {beat i64, period u32, conf}, streams</p></td>
+<td><p>37</p></td>
+</tr>
+<tr class="row-even"><td><p>Body</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">[38][Onsets][37][Model]</span></code></p></td>
+<td><p><strong>77</strong> (asserted ≤ 80, UWB’s payload; 802.11’s is 200)</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>Airtime.</strong> The on-air frame is the 77 B body + 24 B <code class="docutils literal notranslate"><span class="pre">MeshPacket</span></code> header + 22 B envelope</p>
+<ul class="simple">
+<li><p>~38 B of 802.11 management header, Public Action and LinkFrame tags and FCS, so ≈ 160 B.
+That matches §10.3’s ~150 B fader frame.</p></li>
+</ul>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p></p></th>
+<th class="head"><p>1 Mb/s DSSS</p></th>
+<th class="head"><p>6 Mb/s OFDM</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>One body</p></td>
+<td><p>~1.5 ms</p></td>
+<td><p>~0.24 ms</p></td>
+</tr>
+<tr class="row-odd"><td><p>Per fixture (4 Hz, no relays)</p></td>
+<td><p>0.6 % of the channel</p></td>
+<td><p>0.1 %</p></td>
+</tr>
+<tr class="row-even"><td><p>6 fixtures</p></td>
+<td><p>3.6 %</p></td>
+<td><p>0.6 %</p></td>
+</tr>
+<tr class="row-odd"><td><p>16 fixtures</p></td>
+<td><p>9.6 %</p></td>
+<td><p>1.5 %</p></td>
+</tr>
+<tr class="row-even"><td><p>32 fixtures</p></td>
+<td><p>19 %</p></td>
+<td><p>3.1 %</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>For comparison, against the mesh budgets:</p>
+<ul class="simple">
+<li><p><strong>Beacons.</strong> mesh.md §10.3 puts 6 fixtures’ beacons at ~0.6 % and a 30 Hz fader drag at
+~9 % at 1 Mb/s. Six fixtures’ beat costs 40 % of a fader drag, continuously while music
+plays.</p></li>
+<li><p><strong>Live control.</strong> §6.4 measured live control at 60 Hz with ≥ 97 % delivery for 6 fixtures
+and 45 Hz for 16 on adaptive rates. Adaptive rates average 2.5–4.9 Mb/s (§4.6), where the
+beat costs ~0.15–0.3 % per fixture.</p></li>
+<li><p><strong>Receive cost.</strong> It is 4 frames/s per neighbour, each one envelope check.</p></li>
+</ul>
+<p>32 fixtures at 1 Mb/s is the only uncomfortable case; see §12. Messages without a mic stay
+small: a mic-less fixture sends only its <code class="docutils literal notranslate"><span class="pre">Model</span></code>, 39 B.</p>
+</section>
+<section id="evaluation-the-room-simulation">
+<h2>8. Evaluation: the room simulation<a class="headerlink" href="#evaluation-the-room-simulation" title="Link to this heading">¶</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">//firmware/beat_mesh:beat_sim_test</span></code> (<code class="docutils literal notranslate"><span class="pre">tests/simlib.rs</span></code>, <code class="docutils literal notranslate"><span class="pre">tests/sim.rs</span></code>). One synthetic
+song plays through a room to N microphones, and N nodes run the firmware’s <code class="docutils literal notranslate"><span class="pre">Node&lt;7&gt;</span></code> over a
+simulated mesh.</p>
+<p><strong>Music:</strong></p>
+<ul class="simple">
+<li><p>kick, snare, hi-hats (optionally swung) and syncopated notes, with a few ms of human
+timing jitter;</p></li>
+<li><p>breakdowns with no kick;</p></li>
+<li><p>a DJ’s tempo ramp.</p></li>
+</ul>
+<p><strong>Room:</strong></p>
+<ul class="simple">
+<li><p>one PA, with propagation at 343 m/s and distance attenuation;</p></li>
+<li><p>occlusion, which removes the highs;</p></li>
+<li><p>independent noise at each microphone: a flux floor, Poisson crowd onsets, and talkers
+whose speech-like bursts are loud at the nearest microphone.</p></li>
+</ul>
+<p><strong>Timing:</strong></p>
+<ul class="simple">
+<li><p>each node’s hops have their own phase;</p></li>
+<li><p>a constant stamping residual (±2 ms; ±5 ms in F);</p></li>
+<li><p>a mesh clock error when rendering (±50 µs, matching mesh-m4’s 47 µs; ±150 µs in F).</p></li>
+</ul>
+<p><strong>Mesh:</strong></p>
+<ul class="simple">
+<li><p>every body is delivered one hop to everyone, with a 3–30 ms delay and independent loss;</p></li>
+<li><p>partitions, joins, deaths and clock steps are scripted per scenario.</p></li>
+</ul>
+<p><strong>Scoring</strong> (after an 8 s warm-up):</p>
+<ul class="simple">
+<li><p>beat F-measure at ±70 ms against the true beats at the room’s mean distance;</p></li>
+<li><p>tempo accuracy: the share of 100 ms samples within 4 %;</p></li>
+<li><p>agreement: for each beat counter value, the time between the first and the last fixture
+to flash it.</p></li>
+</ul>
+<p>Each scenario is run twice: every node alone, and every node meshed. Three seeds each.</p>
+<section id="a-pooled-vs-the-best-single-microphone-and-b-agreement">
+<h3>(a) Pooled vs the best single microphone, and (b) agreement<a class="headerlink" href="#a-pooled-vs-the-best-single-microphone-and-b-agreement" title="Link to this heading">¶</a></h3>
+<p>Six fixtures on a ring 5–8 m from the PA, 5 % loss unless noted.</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Scenario</p></th>
+<th class="head"><p>Best single mic F</p></th>
+<th class="head"><p>Median single F</p></th>
+<th class="head"><p>Pooled F (every node)</p></th>
+<th class="head"><p>Best single tempo</p></th>
+<th class="head"><p>Pooled tempo</p></th>
+<th class="head"><p>Spread from 15 s p50 / p99 / max (ms)</p></th>
+<th class="head"><p>Cold start: all agree after (s)</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>A dance, quiet room (128 BPM)</p></td>
+<td><p>1.000</p></td>
+<td><p>0.993</p></td>
+<td><p><strong>1.000</strong></p></td>
+<td><p>1.000</p></td>
+<td><p><strong>1.000</strong></p></td>
+<td><p>0 / 1 / 1</p></td>
+<td><p>5.7</p></td>
+</tr>
+<tr class="row-odd"><td><p>B party, loud crowd (100 BPM, swing)</p></td>
+<td><p>0.671</p></td>
+<td><p>0.507</p></td>
+<td><p><strong>1.000</strong></p></td>
+<td><p>0.644</p></td>
+<td><p><strong>0.999</strong></p></td>
+<td><p>0 / 1 / 1</p></td>
+<td><p>11.3</p></td>
+</tr>
+<tr class="row-even"><td><p>C talkers at two mics, one occluded (118 BPM)</p></td>
+<td><p>1.000</p></td>
+<td><p>0.348</p></td>
+<td><p><strong>1.000</strong></p></td>
+<td><p>1.000</p></td>
+<td><p><strong>1.000</strong></p></td>
+<td><p>0 / 1 / 1</p></td>
+<td><p>6.6</p></td>
+</tr>
+<tr class="row-odd"><td><p>D DJ ramp 88→132 BPM, swung hats</p></td>
+<td><p>0.982</p></td>
+<td><p>0.935</p></td>
+<td><p><strong>0.960</strong></p></td>
+<td><p>1.000</p></td>
+<td><p><strong>1.000</strong></p></td>
+<td><p>0 / 1 / 2</p></td>
+<td><p>5.9</p></td>
+</tr>
+<tr class="row-even"><td><p>E sparse, weak kick (76 BPM), 4 mics</p></td>
+<td><p>0.331</p></td>
+<td><p>0.242</p></td>
+<td><p><strong>0.747</strong></p></td>
+<td><p>0.187</p></td>
+<td><p><strong>0.470</strong></p></td>
+<td><p>1 / 372 / 834</p></td>
+<td><p>21.8</p></td>
+</tr>
+<tr class="row-odd"><td><p>F as B on a bad mesh: 25 % loss, ±5 ms residuals</p></td>
+<td><p>0.717</p></td>
+<td><p>0.512</p></td>
+<td><p><strong>0.993</strong></p></td>
+<td><p>0.663</p></td>
+<td><p><strong>0.991</strong></p></td>
+<td><p>1 / 3 / 10</p></td>
+<td><p>15.5</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>What the table shows:</p>
+<ul class="simple">
+<li><p><strong>Pooling wins where it matters.</strong> In B and F every pooled fixture beats the best
+microphone by ~0.3 F. In C the median microphone is useless and every pooled fixture is
+perfect. In A pooling is a wash because one microphone is already enough.</p></li>
+<li><p><strong>The spread</strong> is 1 ms p99 at the sim’s 1 ms resolution: the mesh clock error and the
+render step, not the beat layer.</p></li>
+<li><p><strong>D (tempo ramp)</strong> pools slightly worse than its best microphone: −0.02 F, with the
+pooled envelope ~25 ms behind the beat on a 0.5 BPM/s ramp. The tracker’s ramp lag is
+shared by every node; see §12.</p></li>
+<li><p><strong>E (sparse, octave-ambiguous)</strong> more than doubles F. But its nodes keep re-voting the
+octave, so they do not agree in steady state. The test asserts agreement only where the
+pooled tempo is trackable (&gt; 0.9). See §12.</p></li>
+<li><p><strong>Cold start</strong> takes 6–15 s: ~4 s to fill the tracker, then octave and phase settling.</p></li>
+</ul>
+</section>
+<section id="c-coming-and-going-churn-join-leave-partition-merge">
+<h3>(c) Coming and going (<code class="docutils literal notranslate"><span class="pre">churn_join_leave_partition_merge</span></code>)<a class="headerlink" href="#c-coming-and-going-churn-join-leave-partition-merge" title="Link to this heading">¶</a></h3>
+<p>The room is B’s, with 10 % loss. In sequence:</p>
+<ul class="simple">
+<li><p>fixture 6 joins at 30 s;</p></li>
+<li><p>fixture 1 dies at 50 s;</p></li>
+<li><p>the room splits into halves {1, 2, 3} and {4, 5, 6} from 60 to 75 s.</p></li>
+</ul>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Seed</p></th>
+<th class="head"><p>F (every node, its own span)</p></th>
+<th class="head"><p>Steady spread p99 (15–30 s and 80–88 s)</p></th>
+<th class="head"><p>Join: agrees after</p></th>
+<th class="head"><p>Merge: agrees after</p></th>
+<th class="head"><p>Each half during the split, p99</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>1</p></td>
+<td><p>0.976</p></td>
+<td><p>2 ms</p></td>
+<td><p>0.5 s</p></td>
+<td><p>1.7 s</p></td>
+<td><p>12 ms</p></td>
+</tr>
+<tr class="row-odd"><td><p>2</p></td>
+<td><p>0.998</p></td>
+<td><p>3 ms</p></td>
+<td><p>0.5 s</p></td>
+<td><p>1.1 s</p></td>
+<td><p>3 ms</p></td>
+</tr>
+<tr class="row-even"><td><p>3</p></td>
+<td><p>1.000</p></td>
+<td><p>8 ms</p></td>
+<td><p>0.5 s</p></td>
+<td><p>0.5 s</p></td>
+<td><p>2 ms</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>“Agrees” means every shared beat is within 10 ms for the following 5 s.</p>
+<p>During the split, half {2, 3} has two microphones in the loud room, where a single
+microphone scores F ≈ 0.5. Its two fixtures agree less tightly (12 ms p99 in seed 1).</p>
+</section>
+<section id="other-music-a-node-hearing-other-music-forms-its-own-group">
+<h3>Other music (<code class="docutils literal notranslate"><span class="pre">a_node_hearing_other_music_forms_its_own_group</span></code>)<a class="headerlink" href="#other-music-a-node-hearing-other-music-forms-its-own-group" title="Link to this heading">¶</a></h3>
+<p>Fixture 6 hears a 140 BPM four-on-the-floor song from the next room, and only that.</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Seed</p></th>
+<th class="head"><p>Room F / tempo</p></th>
+<th class="head"><p>Room spread p99 from 15 s</p></th>
+<th class="head"><p>Odd fixture F from 20 s (alone: same mic, no mesh)</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>1</p></td>
+<td><p>0.990 / 0.993</p></td>
+<td><p>2 ms</p></td>
+<td><p>0.960 (0.963)</p></td>
+</tr>
+<tr class="row-odd"><td><p>2</p></td>
+<td><p>1.000 / 1.000</p></td>
+<td><p>1 ms</p></td>
+<td><p>0.913 (0.947)</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The room is not dragged. The odd fixture keeps its own song once it leaves the group, which
+takes 5 s. Its F before that is lower: it flashes the room’s beat for those seconds.</p>
+</section>
+<section id="mesh-clock-step-rides-through-a-mesh-clock-step">
+<h3>Mesh clock step (<code class="docutils literal notranslate"><span class="pre">rides_through_a_mesh_clock_step</span></code>)<a class="headerlink" href="#mesh-clock-step-rides-through-a-mesh-clock-step" title="Link to this heading">¶</a></h3>
+<p>Fixture 3’s mesh clock is 80 ms off until mesh time steps it right at 40 s.</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Seed</p></th>
+<th class="head"><p>Spread before the step, p50</p></th>
+<th class="head"><p>Agrees again after</p></th>
+<th class="head"><p>Spread from 50 s, p99</p></th>
+<th class="head"><p>Fixture 3’s shortest beat interval / period, 30–60 s</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>1</p></td>
+<td><p>80 ms</p></td>
+<td><p>1.3 s</p></td>
+<td><p>1 ms</p></td>
+<td><p>0.99</p></td>
+</tr>
+<tr class="row-odd"><td><p>2</p></td>
+<td><p>80 ms</p></td>
+<td><p>2.5 s</p></td>
+<td><p>1 ms</p></td>
+<td><p>0.99</p></td>
+</tr>
+<tr class="row-even"><td><p>3</p></td>
+<td><p>80 ms</p></td>
+<td><p>1.9 s</p></td>
+<td><p>1 ms</p></td>
+<td><p>0.99</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The 80 ms before the step is mesh time’s error: fixture 3 renders on its own wrong clock,
+and no beat layer can know. After the step, no beat is skipped, doubled or compressed. The
+counter is asserted to advance by exactly 1 per beat.</p>
+</section>
+<section id="unit-tests">
+<h3>Unit tests<a class="headerlink" href="#unit-tests" title="Link to this heading">¶</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">//firmware/beat_mesh:beat_mesh_test</span></code>:</p>
+<ul class="simple">
+<li><p>wire round trips and worst-case sizes;</p></li>
+<li><p>trig accuracy;</p></li>
+<li><p>the tracker locks 72–174 BPM, and noise stays at low confidence;</p></li>
+<li><p>conductor continuity and convergence;</p></li>
+<li><p>renderer determinism and monotonic blends;</p></li>
+<li><p>a lone node locks and sends nothing;</p></li>
+<li><p>three meshed nodes render the same phase within 1 ms;</p></li>
+<li><p>a 7.3 s clock step keeps the lock with no phase jump;</p></li>
+<li><p>node sizes.</p></li>
+</ul>
+<p><code class="docutils literal notranslate"><span class="pre">//firmware/player_app:beat_pool_test</span></code> drives the whole C ABI end to end: uniforms, feed,
+poll, tx, rx and a clock step. <code class="docutils literal notranslate"><span class="pre">//firmware/mesh:mesh_test</span></code>’s two-hop 802.11 test checks
+that <code class="docutils literal notranslate"><span class="pre">send_local</span></code> reaches both neighbours exactly once.</p>
+</section>
+</section>
+<section id="cpu-ram-and-flash">
+<h2>9. CPU, RAM and flash<a class="headerlink" href="#cpu-ram-and-flash" title="Link to this heading">¶</a></h2>
+<p><strong>RAM.</strong> Measured: <code class="docutils literal notranslate"><span class="pre">size_of</span></code>, and <code class="docutils literal notranslate"><span class="pre">nm</span></code> on the <code class="docutils literal notranslate"><span class="pre">-c</span> <span class="pre">opt</span></code> C6 image.</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p></p></th>
+<th class="head"><p>C6 player (mesh, 7 streams)</p></th>
+<th class="head"><p>C3 badge (no mesh, 1 stream)</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Node, heap, allocated on the first hop or <code class="docutils literal notranslate"><span class="pre">BEAT</span></code> packet</p></td>
+<td><p>9.0 KB</p></td>
+<td><p>6.4 KB</p></td>
+</tr>
+<tr class="row-odd"><td><p>…of which tracker scratch (one per node)</p></td>
+<td><p>3.4 KB</p></td>
+<td><p>3.4 KB</p></td>
+</tr>
+<tr class="row-even"><td><p>…pool (7 × 384 B rings + tracker)</p></td>
+<td><p>3.9 KB</p></td>
+<td><p>1.3 KB</p></td>
+</tr>
+<tr class="row-odd"><td><p>…own-mic tracker (solo detection; skipped with 1 stream)</p></td>
+<td><p>0.8 KB</p></td>
+<td><p>(0.8 KB, unused)</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">beat_ffi</span></code> statics (rings, snapshots)</p></td>
+<td><p>1.8 KB</p></td>
+<td><p>1.8 KB (the mesh rings are unused)</p></td>
+</tr>
+<tr class="row-odd"><td><p>Stack of a node pass</p></td>
+<td><p>consensus ~0.7 KB + tracker frames; well inside the mesh tick’s 14 KB (painted high water ~6.6 KB)</p></td>
+<td><p>the audio task’s</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>A fixture that never hears a beat and has no neighbour with one pays only the 1.8 KB of
+statics.</p>
+<p><strong>CPU.</strong> Estimated; needs a hardware measurement (§11). On the host, a 7-node mesh costs
+1.7 µs per node-hop (<code class="docutils literal notranslate"><span class="pre">node::tests::cost_per_hop</span></code>, <code class="docutils literal notranslate"><span class="pre">--ignored</span></code>, <code class="docutils literal notranslate"><span class="pre">-c</span> <span class="pre">opt</span></code>). On the C6 (RV32IMAC at 160 MHz, no FPU,
+soft float), counting operations:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Work</p></th>
+<th class="head"><p>Rate</p></th>
+<th class="head"><p>Estimated C6 cost</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Tracker ACF (~170 k integer MACs)</p></td>
+<td><p>every 250 ms, × 2 trackers on a C6 (pool + own mic)</p></td>
+<td><p>~6 M cycles/s</p></td>
+</tr>
+<tr class="row-odd"><td><p>Pool lag estimation (7 streams × 13 lags × 300 hops)</p></td>
+<td><p>1 Hz</p></td>
+<td><p>~3 M cycles/s, soft float + i64</p></td>
+</tr>
+<tr class="row-even"><td><p>Fusing (7 streams, interpolated)</p></td>
+<td><p>100 Hz</p></td>
+<td><p>~0.6 M cycles/s</p></td>
+</tr>
+<tr class="row-odd"><td><p>Consensus (≤ 17 inputs, trig in soft float)</p></td>
+<td><p>4 Hz</p></td>
+<td><p>~0.7 M cycles/s</p></td>
+</tr>
+<tr class="row-even"><td><p>OSS, wire, renderer</p></td>
+<td><p>100 Hz / 4 Hz / per frame</p></td>
+<td><p>&lt; 0.5 M cycles/s</p></td>
+</tr>
+<tr class="row-odd"><td><p><strong>Total</strong></p></td>
+<td><p></p></td>
+<td><p><strong>~11 M cycles/s ≈ 7 % of one core</strong> (C3: one tracker, one stream, ~3 %)</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The worst burst is one ACF analysis, ~0.85 M cycles ≈ 5 ms. It comes every 250 ms per
+tracker, on whichever task runs the node.</p>
+<p><strong>Flash.</strong></p>
+<ul class="simple">
+<li><p><strong>Beat code:</strong> ~30.5 KB on the C6 image (<code class="docutils literal notranslate"><span class="pre">splanc_beat</span></code> + <code class="docutils literal notranslate"><span class="pre">beat_ffi</span></code>, <code class="docutils literal notranslate"><span class="pre">nm</span></code>). The crate
+is built for size on ESP targets, and its generic node is instantiated in-crate
+(<code class="docutils literal notranslate"><span class="pre">fw::MeshNode</span></code>, <code class="docutils literal notranslate"><span class="pre">fw::SoloNode</span></code>), not in the O3 player crate (which cost 4.7 KB more).</p></li>
+<li><p><strong>Only boards with a microphone listen.</strong> A mesh player without one links
+<code class="docutils literal notranslate"><span class="pre">FollowerNode</span></code> (<code class="docutils literal notranslate"><span class="pre">Node&lt;0&gt;</span></code>): no onset pool and no tracker in the image. It receives
+its neighbours’ beat models, joins their consensus, renders the agreed beat and
+gossips its own oscillator, but never sends onsets. Listening players (splanc.mini)
+link <code class="docutils literal notranslate"><span class="pre">:player_ffi_listen</span></code> (<code class="docutils literal notranslate"><span class="pre">--cfg=lm_beat_listen</span></code>, <code class="docutils literal notranslate"><span class="pre">MeshNode</span></code>). In the generic C6
+image the beat is then ~18 KB (<code class="docutils literal notranslate"><span class="pre">splanc_beat</span></code> 12 KB, <code class="docutils literal notranslate"><span class="pre">beat_ffi</span></code> 6 KB).</p></li>
+<li><p><strong>Room in the app slot:</strong> splanc.mini has its own 8 MiB OTA layout (6400K slot;
+ota.md). The generic C6 image is 2,309,664 B, still 15.9 KB over the 4 MiB layout’s
+2304K-minus-64K cap: open (see the PR).</p></li>
+<li><p>On the C3, the node is linked only once the audio front end calls <code class="docutils literal notranslate"><span class="pre">feed_onset</span></code>.</p></li>
+</ul>
+</section>
+<section id="firmware-integration">
+<h2>10. Firmware integration<a class="headerlink" href="#firmware-integration" title="Link to this heading">¶</a></h2>
+<p><strong><code class="docutils literal notranslate"><span class="pre">firmware/beat_mesh</span></code></strong> (<code class="docutils literal notranslate"><span class="pre">splanc_beat</span></code>): <code class="docutils literal notranslate"><span class="pre">no_std</span></code>, zero dependencies, no heap.</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>File</p></th>
+<th class="head"><p>What it holds</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">oss.rs</span></code></p></td>
+<td><p>onset strength signal</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">tracker.rs</span></code></p></td>
+<td><p>tempo and phase tracker</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">pool.rs</span></code></p></td>
+<td><p>the pool of streams</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">conductor.rs</span></code></p></td>
+<td><p>oscillator segments</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">render.rs</span></code></p></td>
+<td><p>the renderer</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">node.rs</span></code></p></td>
+<td><p>leaderless node: consensus, coupling, counter, adoption, solo, clock steps, wire bodies</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">wire.rs</span></code></p></td>
+<td><p>messages, records, asserted budgets</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">fmath.rs</span></code></p></td>
+<td><p>soft-float-friendly math, trig in turns</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">fw.rs</span></code></p></td>
+<td><p>concrete firmware nodes</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong><code class="docutils literal notranslate"><span class="pre">firmware/player_app/beat_ffi.rs</span></code></strong> (in every <code class="docutils literal notranslate"><span class="pre">player_ffi</span></code> variant):</p>
+<ul class="simple">
+<li><p><strong>Audio side:</strong> <code class="docutils literal notranslate"><span class="pre">feed_onset</span></code> (re-exported as <code class="docutils literal notranslate"><span class="pre">beat_mesh::feed_onset</span></code>;
+C: <code class="docutils literal notranslate"><span class="pre">lm_beat_feed_onset</span></code>) and <code class="docutils literal notranslate"><span class="pre">mesh_time_us</span></code> (C: <code class="docutils literal notranslate"><span class="pre">lm_beat_mesh_time_us</span></code>).</p></li>
+<li><p><strong>Mesh side:</strong> <code class="docutils literal notranslate"><span class="pre">lm_beat_poll</span></code>, <code class="docutils literal notranslate"><span class="pre">lm_beat_rx</span></code> and <code class="docutils literal notranslate"><span class="pre">lm_beat_tx</span></code>.</p></li>
+<li><p><strong>Render side:</strong> <code class="docutils literal notranslate"><span class="pre">frame_out</span></code>.</p></li>
+<li><p><strong>Concurrency.</strong> Two tasks can drive the node: the audio task and the mesh (loopTask).</p>
+<ul>
+<li><p>The node belongs to whichever of them takes an atomic try-lock.</p></li>
+<li><p>The other task’s input waits in a lock-free single-producer ring.</p></li>
+<li><p>Outbound bodies wait in a ring that the mesh drains.</p></li>
+<li><p>Nobody blocks. Under contention a hop is late by at most one hop, never lost.</p></li>
+</ul>
+</li>
+<li><p><strong>Allocation.</strong> The node is allocated lazily with <code class="docutils literal notranslate"><span class="pre">heap_caps_aligned_alloc</span></code> (internal
+RAM).</p>
+<ul>
+<li><p>If allocation fails, the beat is silently absent: the uniforms keep their UI values
+and <code class="docutils literal notranslate"><span class="pre">audio_beat_conf</span></code> is 0.</p></li>
+</ul>
+</li>
+</ul>
+<p><strong><code class="docutils literal notranslate"><span class="pre">uniform_pool.rs</span></code>:</strong></p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">BEAT_ENTRIES</span></code> sit after the clock’s entries and before the dynamic ones.</p></li>
+<li><p>They are read at render time only when bound, at the frame’s mesh time.</p></li>
+</ul>
+<p><strong><code class="docutils literal notranslate"><span class="pre">mesh_ffi.rs</span></code>:</strong></p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">Event::Packet</span></code> on <code class="docutils literal notranslate"><span class="pre">Port::Beat</span></code> calls <code class="docutils literal notranslate"><span class="pre">lm_beat_rx</span></code>.</p></li>
+<li><p>After the tick, <code class="docutils literal notranslate"><span class="pre">beat()</span></code> calls <code class="docutils literal notranslate"><span class="pre">lm_beat_poll</span></code> with the offset (0 unless member and
+synced), then drains <code class="docutils literal notranslate"><span class="pre">lm_beat_tx</span></code> into <code class="docutils literal notranslate"><span class="pre">send_local</span></code>.</p></li>
+<li><p>MESH OFF puts the beat back on local time.</p></li>
+<li><p>Host stubs live in <code class="docutils literal notranslate"><span class="pre">mesh_ffi.rs</span></code>. The P4’s C6 front end (<code class="docutils literal notranslate"><span class="pre">relay_main.cpp</span></code>) gets C
+stubs: it has no microphone and no beat.</p></li>
+</ul>
+<p><strong><code class="docutils literal notranslate"><span class="pre">splanc_mesh</span></code>:</strong></p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">Port::Beat</span> <span class="pre">=</span> <span class="pre">28</span></code>;</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">MeshStack::send_local</span></code> (hop limit 0);</p></li>
+<li><p>mesh.md §5.3 updated.</p></li>
+</ul>
+</section>
+<section id="what-needs-hardware">
+<h2>11. What needs hardware<a class="headerlink" href="#what-needs-hardware" title="Link to this heading">¶</a></h2>
+<ul class="simple">
+<li><p><strong>CPU and stack.</strong></p>
+<ul>
+<li><p>Cycle counts per hop and per analysis burst, on the C6 and the C3.</p></li>
+<li><p>The stack high water of the task that calls <code class="docutils literal notranslate"><span class="pre">feed_onset</span></code>, and of the mesh tick stack
+with the beat’s pass.</p></li>
+<li><p>Whether a 5 ms burst on the audio task is acceptable, or the two trackers’ analyses
+should be staggered or moved off it.</p></li>
+</ul>
+</li>
+<li><p><strong>Real microphones.</strong></p>
+<ul>
+<li><p>The latency-compensation residual between fixtures. The sim assumes ±2–5 ms; the lag
+estimator absorbs up to ±60 ms.</p></li>
+<li><p>Real crowds and real rooms (reverb is not simulated).</p></li>
+<li><p>Whether the SNR weights rank microphones the way an ear would.</p></li>
+</ul>
+</li>
+<li><p><strong>The radio.</strong></p>
+<ul>
+<li><p>Delivery and airtime of 77 B bodies at 1/6 Mb/s with 6+ fixtures, alongside live
+control.</p></li>
+<li><p>That hop-limit-0 packets are never relayed on the real backhaul.</p></li>
+</ul>
+</li>
+<li><p><strong>Agreement on real fixtures.</strong> Measure with photodiodes or timestamped serial: the
+&lt; 10 ms target, across a real MESH ON join (a multi-second step), the forming phase, and
+a partition and merge.</p></li>
+<li><p><strong>Heap.</strong> The 9 KB allocation on a C6 player with large LED configs. Allocation failure
+is handled, but whether it happens is not known.</p></li>
+</ul>
+</section>
+<section id="open-questions-for-the-owner">
+<h2>12. Open questions for the owner<a class="headerlink" href="#open-questions-for-the-owner" title="Link to this heading">¶</a></h2>
+<ol class="arabic simple">
+<li><p><strong>Airtime at 32 fixtures on 1 Mb/s (19 %).</strong> Options:</p>
+<ul class="simple">
+<li><p>accept it, since adaptive rates make it ~4 %;</p></li>
+<li><p>drop to 2 Hz when more than 16 neighbours are heard;</p></li>
+<li><p>send <code class="docutils literal notranslate"><span class="pre">Onsets</span></code> only from fixtures that some neighbour actually pools.</p></li>
+</ul>
+</li>
+<li><p><strong>Flash.</strong> +30 KB leaves the splanc.mini image 22 KB short of its slot.</p></li>
+<li><p><strong>Who runs the node on the C6.</strong> Today it is whichever of the audio task and loopTask
+gets there first; on the C3, the audio task. Should the audio task only enqueue, and
+loopTask always run the node? That would mean a periodic caller on the C3 too.</p></li>
+<li><p><strong>Beat on the P4.</strong> Its C6 front end stubs the beat out. Carrying the beat over the link
+to the P4 is a follow-up.</p></li>
+<li><p><strong>Trust.</strong> <code class="docutils literal notranslate"><span class="pre">BEAT</span></code> is not admin-class. Any member can pull the room’s beat, as it can by
+playing loud music. Acceptable?</p></li>
+<li><p><strong>Tempo ramps (D).</strong> Pooled is 0.02 F below the best microphone. Spend effort on ramp
+tracking: a second-order period estimate in the tracker, or a shorter ACF window when
+the tempo is moving?</p></li>
+<li><p><strong>Sparse, octave-ambiguous music (E).</strong> Pooling doubles F, but nodes keep re-voting
+the octave and do not agree. Options:</p>
+<ul class="simple">
+<li><p>freeze the octave once the room has agreed on one for N seconds;</p></li>
+<li><p>expose low confidence and let effects fade.</p></li>
+</ul>
+</li>
+<li><p><strong>Tempo range and prior.</strong> The prior is 60–182 BPM, centred on 120 BPM. Drum and bass
+(~174) resolves to half time (87). Is that the preferred reading?</p></li>
+<li><p><strong>The audio front end.</strong> It must stamp hops on mesh time with latency compensation,
+using <code class="docutils literal notranslate"><span class="pre">beat_mesh::mesh_time_us</span></code>. Both pieces of work also add fixed entries to
+<code class="docutils literal notranslate"><span class="pre">uniform_pool.rs</span></code>, which needs a coordinated merge.</p></li>
+</ol>
+</section>
+</section>
+
+        </article>
+      </div>
+      <footer>
+        
+        <div class="related-pages">
+          
+          
+        </div>
+        <div class="bottom-of-page">
+          <div class="left-details">
+            <div class="copyright">
+                Copyright &#169; Kevin Balke and the splanc contributors — AGPL-3.0-or-later
+            </div>
+            Made with <a href="https://www.sphinx-doc.org/">Sphinx</a> and <a class="muted-link" href="https://pradyunsg.me">@pradyunsg</a>'s
+            
+            <a href="https://github.com/pradyunsg/furo">Furo</a>
+            
+          </div>
+          <div class="right-details">
+            
+          </div>
+        </div>
+        
+      </footer>
+    </div>
+    <aside class="toc-drawer">
+      
+      
+      <div class="toc-sticky toc-scroll">
+        <div class="toc-title-container">
+          <span class="toc-title">
+            On this page
+          </span>
+        </div>
+        <div class="toc-tree-container">
+          <div class="toc-tree">
+            <ul>
+<li><a class="reference internal" href="#">Beat tracking across the mesh: many microphones, one beat, no leader</a><ul>
+<li><a class="reference internal" href="#owner-s-request">Owner’s request</a></li>
+<li><a class="reference internal" href="#contents">Contents</a></li>
+<li><a class="reference internal" href="#summary">1. Summary</a><ul>
+<li><a class="reference internal" href="#why-not-elect-a-fuser">Why not elect a fuser</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#the-contract-with-the-audio-front-end">2. The contract with the audio front end</a></li>
+<li><a class="reference internal" href="#one-node-s-tracker">3. One node’s tracker</a></li>
+<li><a class="reference internal" href="#pooling-the-evidence">4. Pooling the evidence</a></li>
+<li><a class="reference internal" href="#agreeing-on-the-beat">5. Agreeing on the beat</a></li>
+<li><a class="reference internal" href="#fixtures-coming-and-going-and-mesh-time">6. Fixtures coming and going, and mesh time</a><ul>
+<li><a class="reference internal" href="#mesh-time-findings">Mesh time: findings</a></li>
+<li><a class="reference internal" href="#what-the-beat-layer-does">What the beat layer does</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#wire-format-and-airtime">7. Wire format and airtime</a></li>
+<li><a class="reference internal" href="#evaluation-the-room-simulation">8. Evaluation: the room simulation</a><ul>
+<li><a class="reference internal" href="#a-pooled-vs-the-best-single-microphone-and-b-agreement">(a) Pooled vs the best single microphone, and (b) agreement</a></li>
+<li><a class="reference internal" href="#c-coming-and-going-churn-join-leave-partition-merge">(c) Coming and going (<code class="docutils literal notranslate"><span class="pre">churn_join_leave_partition_merge</span></code>)</a></li>
+<li><a class="reference internal" href="#other-music-a-node-hearing-other-music-forms-its-own-group">Other music (<code class="docutils literal notranslate"><span class="pre">a_node_hearing_other_music_forms_its_own_group</span></code>)</a></li>
+<li><a class="reference internal" href="#mesh-clock-step-rides-through-a-mesh-clock-step">Mesh clock step (<code class="docutils literal notranslate"><span class="pre">rides_through_a_mesh_clock_step</span></code>)</a></li>
+<li><a class="reference internal" href="#unit-tests">Unit tests</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#cpu-ram-and-flash">9. CPU, RAM and flash</a></li>
+<li><a class="reference internal" href="#firmware-integration">10. Firmware integration</a></li>
+<li><a class="reference internal" href="#what-needs-hardware">11. What needs hardware</a></li>
+<li><a class="reference internal" href="#open-questions-for-the-owner">12. Open questions for the owner</a></li>
+</ul>
+</li>
+</ul>
+
+          </div>
+        </div>
+      </div>
+      
+      
+    </aside>
+  </div>
+</div><script src="../../static/documentation_options.js?v=8a448e45"></script>
+    <script src="../../static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../../static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../../static/scripts/furo.js?v=46bd48cc"></script>
+    <script src="../../static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../../static/copybutton.js?v=fd10adb8"></script>
+    <script src="../../static/design-tabs.js?v=f930bc37"></script>
+    </body>
+</html>
