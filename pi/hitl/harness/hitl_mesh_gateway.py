@@ -48,6 +48,18 @@ Then, with the mesh formed and synced:
             results, latency
   off       MESH LEAVE (the rig as found: the membership is persisted); heap back
 
+With --absent-member (ctrldrop C11, its own target //pi/hitl/harness:mesh_gateway_absent:
+the OTA-layout image, test-key loader, so a member can update) the run is `gateway` then:
+
+  absent    the app's 60 Hz slider drag through a, a committed value (awaited) every second,
+            through an effect change (a whole-mesh share + crossfade: flash writes on every
+            DUT), then while member b updates over the air (the real package through the loader: it says
+            it is leaving at the handoff) and, once back, member c loses power (its console's
+            esptool puts the C6 in ROM download mode: radio off, nothing ACKs; a DUT-side
+            action), held --cut-seconds, then reset. Gate (mesh_gateway_core.absent_reasons):
+            no BUSY, no socket close, every commit's result tells the truth about the away
+            member, commits stop waiting for it, and it is waited for again once back
+
 The effect keeps running throughout; render fps per phase from the [ft] lines; no resets.
 Writes results.json + results.md to --out; exit 0 iff mesh_gateway_core.verdict passes.
 
@@ -76,6 +88,8 @@ from hitl_mesh_spike import _BLE_MAC_RE, _flash, _runfile
 from mesh_apply_at_skew_core import ap_pairs, applies, oracle_rms_us
 from mesh_gang import acquire_gang
 from mesh_gateway_core import (
+    ABSENT_TIMEOUT_MS,
+    absent_windows,
     all_ok,
     cluster_rounds,
     commit_mismatches,
@@ -1031,9 +1045,264 @@ def run(args: argparse.Namespace) -> int:
                 if gw:
                     await gw.close()
 
+            async def absent_phase(p: dict) -> None:
+                """ctrldrop C11: the drag (live moves + an awaited commit every second) runs
+                throughout; member b updates over the air, then member c loses power."""
+                import ota_core as oc
+                from hitl_ota import WssLink
+
+                gw: Gw = loop_state["gw"]
+                slot = loop_state.get("gain_slot", args.gain_slot)
+                b, c = duts[1], duts[2]
+                hexid = {d.label: f"{int(ids[d.label], 16):04x}" for d in duts}
+                rec: dict = {"sent": 0, "replies": {}, "refusals": {}, "closed_at_s": None}
+                commits: list[dict] = []
+                windows: list[dict] = []
+                errors: dict[str, str] = {}
+                stop = asyncio.Event()
+                t0 = time.monotonic()
+                ma = a.mark()
+                p["gw_counters_before"] = await asyncio.to_thread(gw_counters, a)
+
+                async def drag() -> None:
+                    # The app's live sender (as drag_phase): up to two in flight, each
+                    # released by its reply or after 100 ms.
+                    seen = len(gw.replies)
+                    inflight: list[float] = []
+                    seq = 0
+                    op = 40000
+                    next_commit = time.monotonic() + 1.0
+                    pending: dict[int, dict] = {}
+                    while not stop.is_set():
+                        now = time.monotonic()
+                        if gw.task.done():
+                            rec["closed_at_s"] = round(now - t0, 2)
+                            break
+                        while seen < len(gw.replies):
+                            _, m = gw.replies[seen]
+                            seen += 1
+                            k = m.get("type", "?")
+                            r = m.get("result") if k == "mesh" else None
+                            if r is not None and r.get("error"):
+                                k = "mesh_refused"
+                                rec["refusals"][r["error"]] = rec["refusals"].get(r["error"], 0) + 1
+                                rec.setdefault("refused_at_s", []).append(round(now - t0, 2))
+                            if k == "error":
+                                code = m.get("code", "?")
+                                rec["refusals"][code] = rec["refusals"].get(code, 0) + 1
+                            rec["replies"][k] = rec["replies"].get(k, 0) + 1
+                            if inflight:
+                                inflight.pop(0)
+                        inflight = [x for x in inflight if now - x < 0.1]
+                        for o, cm in list(pending.items()):
+                            got = gw.results.get(o)
+                            if got:
+                                cm["ms"] = round((got[0] - cm["_t"]) * 1000, 1)
+                                cm["complete"] = bool(got[1].get("complete"))
+                                cm["members"] = {
+                                    f"{n:04x}": st
+                                    for n, (st, _, _) in member_results(got[1]).items()
+                                }
+                                del pending[o]
+                            elif now - cm["_t"] > 10.0:
+                                del pending[o]  # no result: ms stays None
+                        if len(inflight) >= 2:
+                            await asyncio.sleep(1.0 / args.drag_hz)
+                            continue
+                        seq += 1
+                        commit = now >= next_commit
+                        inner = {
+                            "type": "set_uniforms",
+                            "deck": 0,
+                            "values": [{"slot": slot, "value": [0.2 + 0.6 * (seq % 40) / 39]}],
+                            "seq": seq,
+                            "commit": commit,
+                        }
+                        if commit:
+                            # The app's slider release: awaited, scheduled lead_ms out.
+                            next_commit = now + 1.0
+                            op += 1
+                            frame = mesh_send(
+                                inner, op, lead_ms=args.lead_ms, timeout_ms=ABSENT_TIMEOUT_MS
+                            )
+                            cm = {"op": op, "t": round(now - t0, 3), "ms": None, "_t": now}
+                            cm.update(complete=False, members={})
+                            commits.append(cm)
+                            pending[op] = cm
+                        else:
+                            frame = mesh_send(inner, 20000 + seq, want_reply=False)
+                        try:
+                            await gw.sock.send(_enc(frame))
+                        except Exception as e:  # noqa: BLE001 — the socket ended
+                            rec["closed_at_s"] = round(now - t0, 2)
+                            rec["send_error"] = repr(e)
+                            break
+                        rec["sent"] += 1
+                        inflight.append(now)
+                        await asyncio.sleep(1.0 / args.drag_hz)
+
+                def keep_bridged(d: TimeDut, until: threading.Event) -> None:
+                    # A restart re-enumerates the C6's USB: the bridge ends; bring it back, so
+                    # the member's console (loader included) stays in its log.
+                    while not until.is_set():
+                        if not d.alive():
+                            try:
+                                d.proc = None
+                                d.start(args.bridge_seconds)
+                            except Exception as e:  # noqa: BLE001 — the port is not back yet
+                                d.log.write(f"#! bridge restart: {e!r}\n")
+                        until.wait(1.0)
+
+                def back(d: TimeDut, since: int) -> float | None:
+                    try:
+                        d.wait_raw(r"\[mesh\] session synced", 120.0, since)
+                        return round(time.monotonic() - t0, 2)
+                    except TimeoutError:
+                        return None
+
+                async def steps() -> None:
+                    await asyncio.sleep(args.absent_lead_s)
+                    # 0. The soak's second trigger: an effect change (a whole-mesh share of
+                    # meshHue onto deck B: every DUT persists it to flash, then a crossfade to
+                    # it) while the drag goes on and its commits write the selection.
+                    try:
+                        te = time.monotonic()
+                        share = {
+                            "type": "submit_effect",
+                            "effect_id": "meshHue",
+                            "fxb": base64.b64encode(fxb_b).decode(),
+                            "activate": True,
+                            "deck": 1,
+                        }
+                        await gw.sock.send(_enc(mesh_send(share, 39001, timeout_ms=4000)))
+                        res = await gw.result(39001, 15.0)
+                        xf = {"type": "set_crossfade", "position": 0.5}
+                        await gw.sock.send(
+                            _enc(mesh_send(xf, 39002, lead_ms=args.lead_ms, timeout_ms=3000))
+                        )
+                        res2 = await gw.result(39002, 8.0)
+                        p["effect"] = {
+                            "at_s": round(te - t0, 2),
+                            "share_ok": bool(res and all_ok(res[1], 2)),
+                            "share_ms": round((res[0] - te) * 1000, 1) if res else None,
+                            "commit_ok": bool(res2 and all_ok(res2[1], 2)),
+                        }
+                        if not p["effect"]["share_ok"]:
+                            errors["effect"] = f"share result {res and res[1]}"
+                    except Exception as e:  # noqa: BLE001
+                        errors["effect"] = repr(e)
+                    await asyncio.sleep(args.absent_lead_s)
+                    # 1. b updates (its handoff says it is leaving).
+                    seen: dict[str, float] = {}
+
+                    def progress(ph: str, _info: dict) -> None:
+                        seen.setdefault(ph, time.monotonic())
+
+                    halt = threading.Event()
+                    bridger = threading.Thread(target=keep_bridged, args=(b, halt), daemon=True)
+                    bridger.start()
+                    mb = b.mark()
+                    try:
+                        with open(_runfile(args.ota_pkg), "rb") as fh:
+                            pkg = fh.read()
+                        port = int(b.url.rsplit(":", 1)[1].split("/")[0])
+                        r = await oc.push(
+                            WssLink(port), pkg, allow_downgrade=True, progress=progress
+                        )
+                        p["ota"] = {
+                            k: getattr(r, k)
+                            for k in (
+                                "version",
+                                "handoff_s",
+                                "transfer_s",
+                                "boot_s",
+                                "healthy_s",
+                                "outcome",
+                            )
+                        }
+                    except Exception as e:  # noqa: BLE001 — judged: the step did not happen
+                        errors["ota"] = repr(e)
+                    if "handoff" in seen:
+                        # It answers until it restarts (400 ms after its ota_begin reply) and
+                        # cannot again before the new image is installed.
+                        windows.append(
+                            {
+                                "kind": "ota",
+                                "node": hexid["b"],
+                                "from": round(seen["handoff"] - t0 + 1.0, 3),
+                                "to": round(seen.get("installed", time.monotonic()) - t0, 3),
+                            }
+                        )
+                    p["b_back_s"] = await asyncio.to_thread(back, b, mb)
+                    halt.set()
+                    await asyncio.sleep(args.absent_gap_s)
+                    # 2. c loses power: ROM download mode (radio off), then reset.
+                    esp = "esptool --chip esp32c6 -p /dev/ttyACM0 --before default_reset --after {a} {c}"
+                    run_esp = lambda after: c.res.ssh_serialized(  # noqa: E731
+                        " || ".join(esp.format(a=after, c=cmd) for cmd in ("chip-id", "chip_id")),
+                        capture=True,
+                        timeout=90,
+                    )
+                    try:
+                        if c.proc:
+                            c.proc.stdin.close()  # type: ignore[union-attr]
+                            await asyncio.to_thread(c.proc.wait, 10)
+                        pr = await asyncio.to_thread(run_esp, "no-reset")
+                        if pr.returncode != 0:
+                            pr = await asyncio.to_thread(run_esp, "no_reset")
+                        p["cut_esptool"] = ((pr.stdout or "") + (pr.stderr or ""))[-600:]
+                        if pr.returncode != 0:
+                            raise RuntimeError(f"esptool exited {pr.returncode}")
+                        cut_from = time.monotonic()
+                        await asyncio.sleep(args.cut_seconds)
+                        cut_to = time.monotonic()
+                        pr = await asyncio.to_thread(run_esp, "hard-reset")
+                        if pr.returncode != 0:
+                            pr = await asyncio.to_thread(run_esp, "hard_reset")
+                        windows.append(
+                            {
+                                "kind": "cut",
+                                "node": hexid["c"],
+                                "from": round(cut_from - t0, 3),
+                                "to": round(cut_to - t0, 3),
+                            }
+                        )
+                        mc = c.mark()
+                        await asyncio.to_thread(c.start, args.bridge_seconds)
+                        p["c_back_s"] = await asyncio.to_thread(back, c, mc)
+                    except Exception as e:  # noqa: BLE001
+                        errors["cut"] = repr(e)
+                    await asyncio.sleep(args.absent_tail_s)
+
+                dragger = asyncio.create_task(drag())
+                try:
+                    await steps()
+                finally:
+                    stop.set()
+                    await dragger
+                await asyncio.sleep(ABSENT_TIMEOUT_MS / 1000 + 1.0)
+                p["gw_counters_after"] = await asyncio.to_thread(gw_counters, a)
+                for cm in commits:
+                    cm.pop("_t", None)
+                rec["commits"] = commits
+                rec["windows"] = windows
+                rec["step_errors"] = errors
+                rec["windows_judged"] = absent_windows(commits, windows)
+                rec["gw_resets"] = sum(1 for t in a.since(ma) if is_reset(t))
+                p["absent"] = rec
+                # Restarts are the point here (the update, the power cut), and the members'
+                # render restarts with them.
+                p["resets_exempt"] = "a member updates and loses power on purpose"
+                p["fps_exempt"] = "members restart"
+
             async def main_flow() -> None:
                 with phase("gateway") as p:
                     await gateway_phase(p)
+                if args.absent_member:
+                    with phase("absent") as p:
+                        await absent_phase(p)
+                    await close_gw()
+                    return
                 with phase("deploy") as p:
                     await deploy_phase(p)
                 with phase("control") as p:
@@ -1136,7 +1405,7 @@ def run(args: argparse.Namespace) -> int:
             asyncio.run(main_flow())
 
             # ---- the same through BLE (the phone's other transport) ------------------------
-            if a.ble_mac and not args.skip_ble:
+            if a.ble_mac and not args.skip_ble and not args.absent_member:
                 with phase("ble") as p:
                     m0 = a.mark()
                     try:
@@ -1328,6 +1597,23 @@ def main() -> int:
         "then a read-back of every DUT, for this long (0: off; needs --fxb ..meshMix.fxb)",
     )
     ap.add_argument("--commit-every", type=float, default=0.25)
+    ap.add_argument(
+        "--absent-member",
+        action="store_true",
+        help="ctrldrop C11: drag while member b updates over the air and member c loses power "
+        "(needs the OTA-layout bundle and --ota-pkg: the mesh_gateway_absent target)",
+    )
+    ap.add_argument(
+        "--ota-pkg",
+        default=os.environ.get(
+            "MESH_OTA_PKG_RUNFILE",
+            "_main/firmware/player_app/esp32c6_netstack_meshdev_testsigned.ota",
+        ),
+    )
+    ap.add_argument("--absent-lead-s", type=float, default=8.0)
+    ap.add_argument("--absent-gap-s", type=float, default=10.0)
+    ap.add_argument("--cut-seconds", type=float, default=25.0)
+    ap.add_argument("--absent-tail-s", type=float, default=15.0)
     ap.add_argument("--after-load-s", type=float, default=9.0)
     ap.add_argument("--gain-slot", type=int, default=0, help="meshTint's `gain` uniform slot")
     ap.add_argument("--round-gap", type=float, default=1.5)
@@ -1351,6 +1637,10 @@ def main() -> int:
         ap.error("--units takes 2 or 3 units")
     if args.units:
         args.duts = len(args.units)
+    if args.absent_member and args.duts != 3:
+        ap.error(
+            "--absent-member needs 3 DUTs (a gateway, a member that updates, one that loses power)"
+        )
     return run(args)
 
 
