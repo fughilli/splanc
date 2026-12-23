@@ -186,8 +186,20 @@ impl<const P: usize> PacketOf<P> {
     /// (ids above 16 bits, small fields above 127, payload above the capacity `P`).
     pub fn decode(b: &[u8]) -> Option<PacketOf<P>> {
         let m = pb::MeshPacketView::parse(b).ok()?;
+        PacketOf::new(Header::of_view(&m)?, m.payload())
+    }
+}
+
+impl Header {
+    /// Splanc: the header of an encoded MeshPacket, without copying its payload (a backhaul
+    /// leg tells copies of one packet apart by `(origin, id, attempt)`).
+    pub fn peek(b: &[u8]) -> Option<Header> {
+        Header::of_view(&pb::MeshPacketView::parse(b).ok()?)
+    }
+
+    fn of_view(m: &pb::MeshPacketView) -> Option<Header> {
         let small = |v: u32| u8::try_from(v).ok().filter(|&v| v <= MAX_SMALL);
-        let header = Header {
+        Some(Header {
             origin: u16::try_from(m.origin()).ok()?,
             id: u16::try_from(m.id()).ok()?,
             dest: match m.dest() {
@@ -199,8 +211,7 @@ impl<const P: usize> PacketOf<P> {
             flags: small(m.flags())?,
             attempt: small(m.attempt())?,
             port: small(m.port())?,
-        };
-        PacketOf::new(header, m.payload())
+        })
     }
 }
 
