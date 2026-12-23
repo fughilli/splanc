@@ -42,8 +42,10 @@ import type {
 } from "@ledmapper/protocol";
 import {
   type ChunkAckMessage,
+  type BoardPowerStateMessage,
   type DeviceLogMessage,
   type GetDeviceLogMessage,
+  type SetBoardPowerMessage,
   type ColorCorrectionStateMessage,
   type ColorOrder,
   decodeMappingBundle,
@@ -1911,6 +1913,26 @@ export class LedMapperClient {
   async setWifiPolicy(req: WifiPolicyRequest): Promise<WifiPolicy> {
     const r = await this.request(wifiPolicyMessage(req) as unknown as ClientMessage, "wifi_policy_state");
     return normalizeWifiPolicy(r as unknown as Record<string, unknown>);
+  }
+
+  // -- Board power (splanc.mini: the LED supply rail, port switches, PD input) ----
+
+  /** The board's electrical power state. Boards without switchable power answer
+   * supported = false; firmware without the arm answers an error. */
+  async getBoardPower(): Promise<BoardPowerStateMessage> {
+    return (await this.request(
+      { type: "get_board_power" } as unknown as ClientMessage,
+      "board_power_state",
+    )) as unknown as BoardPowerStateMessage;
+  }
+
+  /** Change the board's electrical power (unset fields keep their value). A refused
+   * change comes back with `refused` set and nothing applied. */
+  async setBoardPower(req: Omit<SetBoardPowerMessage, "type">): Promise<BoardPowerStateMessage> {
+    return (await this.request(
+      { type: "set_board_power", ...req } as unknown as ClientMessage,
+      "board_power_state",
+    )) as unknown as BoardPowerStateMessage;
   }
 
   // -- Kiosk mode (docs/design/kiosk-mode.md; the "kiosk" feature) --------------

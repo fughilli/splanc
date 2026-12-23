@@ -132,6 +132,9 @@ const CLIENT_ARMS: Record<string, string> = {
   kiosk_visitor_hello: "kioskVisitorHello",
   // The device log (docs/design/device-log.md; the "device_log" feature).
   get_device_log: "getDeviceLog",
+  // The board's electrical power (splanc.mini: LED supply rail, port switches, PD input).
+  set_board_power: "setBoardPower",
+  get_board_power: "getBoardPower",
 };
 const SERVER_ARMS: Record<string, string> = {
   welcome: "welcome",
@@ -178,6 +181,7 @@ const SERVER_ARMS: Record<string, string> = {
   schedule_state: "scheduleState",
   loop_state: "loopState",
   device_log: "deviceLog",
+  board_power_state: "boardPowerState",
 };
 const CLIENT_TYPES: Record<string, string> = Object.fromEntries(
   Object.entries(CLIENT_ARMS).map(([snake, camel]) => [camel, snake]),
@@ -1542,6 +1546,66 @@ export interface DeviceLogMessage {
   bootStart: string;
   counters: string;
   error: string;
+}
+
+// -- Board power (splanc.mini; proto SetBoardPower / BoardPowerState) -----------
+
+/** Change the board's electrical power (proto SetBoardPower). Unset fields keep their
+ * value. The firmware drains the ports, ramps the rail, verifies it and re-enables them,
+ * from any supply. 12 V destroys 5 V strips. Reply: board_power_state. */
+export interface SetBoardPowerMessage {
+  type: "set_board_power";
+  /** 5000 or 12000. */
+  ledSupplyMv?: number;
+  /** Bit n = output port n powered. */
+  portEnableMask?: number;
+  qwiicPower?: boolean;
+  clearFaults?: boolean;
+}
+
+/** Read the board's electrical power (proto GetBoardPower). Reply: board_power_state. */
+export interface GetBoardPowerMessage {
+  type: "get_board_power";
+}
+
+/** One LED output port (proto BoardPowerPort). */
+export interface BoardPowerPort {
+  enabledByUser: boolean;
+  /** "off" / "ramping" / "on" / "backoff" / "lockout". */
+  state: string;
+  en: boolean;
+  mv: number;
+  ma: number;
+  trips: number;
+}
+
+/** Reply to set/get_board_power (proto BoardPowerState). */
+export interface BoardPowerStateMessage {
+  type: "board_power_state";
+  supported: boolean;
+  ledSupplyMv: number;
+  ledSupplyDrivenMv: number;
+  /** "boot" / "draining" / "settling" / "ready" / "fault". */
+  railState: string;
+  /** "" / "over" / "under" / "no_settle". */
+  railFault: string;
+  railMv: number;
+  railMa: number;
+  ports: BoardPowerPort[];
+  pd: boolean;
+  contractMv: number;
+  contractMa: number;
+  budgetMa: number;
+  budgetPortMa: number;
+  limitQ8: number;
+  qwiicPower: boolean;
+  qwiicMv: number;
+  qwiicMa: number;
+  tempMdeg: number;
+  failsafe: boolean;
+  /** Why the last set_board_power was not applied ("" = it was). */
+  refused: string;
+  i2cErrors: number;
 }
 
 /** proto FxLinkState (StoredEffect.link), as its JSON name. */

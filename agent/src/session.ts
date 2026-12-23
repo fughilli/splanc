@@ -32,6 +32,7 @@ import {
 } from "../../web/src/net/client";
 import type { ClientMessage } from "@ledmapper/protocol";
 import {
+  type BoardPowerStateMessage,
   encodeClient,
   type EffectUniformsMessage,
   type FpsStateMessage,
@@ -1009,6 +1010,67 @@ export class DeviceSession {
       out["offline_note"] =
         "Offline: the Wi-Fi radio is off (no scans, also after reboot); credentials are kept. This bridge " +
         "loses the player; switch it back to auto over Bluetooth (the app) or the wired console (`WIFI MODE auto`).";
+    }
+    return out;
+  }
+
+  // -- Board power (splanc.mini: the LED supply rail, port switches, PD input) ------
+  // The board's ELECTRICAL power, not lamp power. 12 V on the rail destroys 5 V strips:
+  // the tool layer demands the user's confirmation before asking for it.
+
+  async getBoardPower(): Promise<Record<string, unknown>> {
+    if (!BOARD_POWER_IN_PROTO) throw new ToolError("this agent bundle predates board power; update it");
+    return DeviceSession.boardPowerView(await this.run(() => this.client.getBoardPower()));
+  }
+
+  async setBoardPower(req: {
+    ledSupplyMv?: number | undefined;
+    portEnableMask?: number | undefined;
+    qwiicPower?: boolean | undefined;
+    clearFaults?: boolean | undefined;
+  }): Promise<Record<string, unknown>> {
+    if (!BOARD_POWER_IN_PROTO) throw new ToolError("this agent bundle predates board power; update it");
+    const clean: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(req)) if (v !== undefined) clean[k] = v;
+    return DeviceSession.boardPowerView(await this.run(() => this.client.setBoardPower(clean)));
+  }
+
+  private static boardPowerView(p: Partial<BoardPowerStateMessage>): Record<string, unknown> {
+    if (!p.supported) {
+      return { supported: false, note: "this board has no switchable power (only splanc.mini does)", refused: p.refused || undefined };
+    }
+    const n = (v: number | undefined) => v ?? 0;
+    const out: Record<string, unknown> = {
+      supported: true,
+      led_supply_v: n(p.ledSupplyMv) / 1000,
+      led_supply_driven_v: n(p.ledSupplyDrivenMv) / 1000,
+      rail: { state: p.railState || "boot", fault: p.railFault || "", mv: n(p.railMv), ma: n(p.railMa) },
+      ports: (p.ports ?? []).map((q, i) => ({
+        port: i,
+        enabled_by_user: q.enabledByUser ?? false,
+        state: q.state || "off",
+        en: q.en ?? false,
+        mv: n(q.mv),
+        ma: n(q.ma),
+        trips: n(q.trips),
+      })),
+      input: p.pd
+        ? { pd: true, contract_mv: n(p.contractMv), contract_ma: n(p.contractMa) }
+        : { pd: false, assumed_mv: n(p.contractMv), assumed_ma: n(p.contractMa) },
+      budget: { total_ma: n(p.budgetMa), per_port_ma: n(p.budgetPortMa), limiter_scale: n(p.limitQ8) / 256 },
+      qwiic: { power: p.qwiicPower ?? false, mv: n(p.qwiicMv), ma: n(p.qwiicMa) },
+      temperature_c: n(p.tempMdeg) / 1000,
+      i2c_errors: n(p.i2cErrors),
+    };
+    if (p.failsafe) {
+      out["failsafe"] =
+        "this boot started at 5 V: the last switch to 12 V reset the board (the supply sagged during the " +
+        "switch); set 12 V again to retry";
+    }
+    if (p.refused) {
+      out["refused"] = p.refused;
+      out["applied"] = false;
+      out["note"] = `NOT applied: ${p.refused}`;
     }
     return out;
   }
@@ -4304,6 +4366,7 @@ export const SENSORS_IN_PROTO = ClientMessageSchema.fields.some((f) => f.name ==
 export const DRIVERS_IN_PROTO = ClientMessageSchema.fields.some((f) => f.name === "submit_driver");
 export const WIFI_POLICY_IN_PROTO = ClientMessageSchema.fields.some((f) => f.name === "set_wifi_policy");
 export const POWER_IN_PROTO = ClientMessageSchema.fields.some((f) => f.name === "set_power");
+export const BOARD_POWER_IN_PROTO = ClientMessageSchema.fields.some((f) => f.name === "set_board_power");
 export const CLOCK_IN_PROTO = ClientMessageSchema.fields.some((f) => f.name === "set_wall_clock");
 export const SCHEDULE_IN_PROTO = ClientMessageSchema.fields.some((f) => f.name === "set_schedule");
 /** The live-show schedule hold (D-567): the lease, and how often it is renewed. A

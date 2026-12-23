@@ -105,6 +105,7 @@ exports_files([
 rust_static_library(
     name = "player_ffi",
     srcs = [
+        "board_power_ffi.rs",
         "clock_ffi.rs",
         "driver_ffi.rs",
         "effect_store.rs",
@@ -187,6 +188,7 @@ rust_static_library(
 rust_library(
     name = "player_ffi_host",
     srcs = [
+        "board_power_ffi.rs",
         "clock_ffi.rs",
         "driver_ffi.rs",
         "effect_store.rs",
@@ -247,6 +249,7 @@ rust_library(
 rust_library(
     name = "player_ffi_host_player",
     srcs = [
+        "board_power_ffi.rs",
         "clock_ffi.rs",
         "driver_ffi.rs",
         "effect_store.rs",
