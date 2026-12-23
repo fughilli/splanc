@@ -20,9 +20,9 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5143,
+    "test_cases": 5152,
     "test_cases_owned": 981,
-    "test_cases_unowned": 4162,
+    "test_cases_unowned": 4171,
     "test_cases_quarantined": 0,
     "gaps": 85
   },
@@ -2460,7 +2460,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1225,
+        "cases": 1234,
         "owned": 183,
         "quarantined": 0,
         "owners": [
@@ -22351,6 +22351,26 @@
       "file": "pi/hitl/tests/test_hitl_verdict.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_a_test_whose_units_are_all_suspended_is_rig_down[Traceback (most recent call last):\\nhitl_client.ReserveError: no reachable host with a matching unit (device=any, sku=android-phone, caps=[]): every matching unit is suspended by its rig's health checks: android-2m on hitl-rig-mac-2: moto-2m: adb -s X get-state: no devices (failing since 2026-12-22T06:44:10Z)\\n]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_verdict::test_a_test_whose_units_are_all_suspended_is_rig_down[Traceback (most recent call last):\\nhitl_client.ReserveError: no reachable host with a matching unit (device=any, sku=android-phone, caps=[]): every matching unit is suspended by its rig's health checks: android-2m on hitl-rig-mac-2: moto-2m: adb -s X get-state: no devices (failing since 2026-12-22T06:44:10Z)\\n]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_a_test_whose_units_are_all_suspended_is_rig_down[hitl_client.ReserveError: reservation released before activating: rig-down: every unit on hitl-rig-mac-2 that can serve this request is suspended by the host's health checks: android-2m (moto-2m: adb -s X get-state: no devices; failing since 2026-12-22T06:44:10Z, suspended at 2026-12-22T06:44:40Z after 3 failed probes) (rig http://hitl-rig-mac-2:8087)\\n]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_verdict::test_a_test_whose_units_are_all_suspended_is_rig_down[hitl_client.ReserveError: reservation released before activating: rig-down: every unit on hitl-rig-mac-2 that can serve this request is suspended by the host's health checks: android-2m (moto-2m: adb -s X get-state: no devices; failing since 2026-12-22T06:44:10Z, suspended at 2026-12-22T06:44:40Z after 3 failed probes) (rig http://hitl-rig-mac-2:8087)\\n]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_verdict.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_an_unresolved_dut_name_is_rig_down",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_hitl_verdict::test_an_unresolved_dut_name_is_rig_down",
@@ -22624,6 +22644,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_classify_rig_lost",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_hitl_verdict::test_classify_rig_lost",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_cli_lists_suspended_units_in_the_summary",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_verdict::test_cli_lists_suspended_units_in_the_summary",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -22936,6 +22966,36 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_the_summary_after_a_rig_error_is_still_rig_down[RESULT wide_uniforms verdict=FAIL fw=None no-run\\n[wide] reasons: [\"no run\"]\\n]",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_hitl_verdict::test_the_summary_after_a_rig_error_is_still_rig_down[RESULT wide_uniforms verdict=FAIL fw=None no-run\\n[wide] reasons: [\"no run\"]\\n]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_the_verdict_names_every_suspended_unit",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_verdict::test_the_verdict_names_every_suspended_unit",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_the_workflow_feeds_fleet_health_to_the_verdict",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_verdict::test_the_workflow_feeds_fleet_health_to_the_verdict",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_the_workflow_verdict_command_line_runs_against_the_script",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_verdict::test_the_workflow_verdict_command_line_runs_against_the_script",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -28468,6 +28528,26 @@
       "file": "pi/hitl/tests/test_rig_routing.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_routing::test_a_suspect_unit_is_not_free",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_routing::test_a_suspect_unit_is_not_free",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_routing.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_routing::test_a_suspended_unit_is_routed_around",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_routing::test_a_suspended_unit_is_routed_around",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_routing.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_routing::test_an_unanswered_status_is_surveyed_again_before_no_matching_unit",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_rig_routing::test_an_unanswered_status_is_surveyed_again_before_no_matching_unit",
@@ -28531,6 +28611,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_routing::test_lost_race_keeps_the_original_place",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_rig_routing::test_lost_race_keeps_the_original_place",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_routing.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_routing::test_only_suspended_units_is_rig_down_naming_them",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_routing::test_only_suspended_units_is_rig_down_naming_them",
       "owner": null,
       "via": null,
       "status": "passed",
