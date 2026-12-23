@@ -14,6 +14,8 @@
 #include <string.h>
 
 #include "firmware/netout/netout_ffi.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/event_groups.h"
 
 // Wire IPv4 (octets big-endian in a u32, as netout uses) <-> network byte
 // order (lwIP's in_addr / ip4_addr_t). Byte-wise rather than htonl / ntohl: on
@@ -61,5 +63,18 @@ uint32_t eth_p4_ip_nbo(void);
 // Returns esp_eth_stop's esp_err_t (ESP_ERR_INVALID_STATE when it never started), or -1 when
 // there is no Ethernet driver.
 int eth_p4_stop_for_restart(void);
+
+// Set once Ethernet's bring-up has started lwIP (esp_netif_init, at boot or when Ethernet is
+// enabled at runtime) and never cleared: a task that needs lwIP's sockets waits on it instead
+// of polling (the DDP receive counter). Never set while Ethernet stays off.
+constexpr EventBits_t ETH_P4_LWIP_UP = 1u << 0;
+EventGroupHandle_t eth_p4_events(void);
+
+// A failed send's context, for its log line (net_output.cpp, at the first failure of a
+// burst): the next hop toward `dst_nbo` (the target on-link, else the gateway) and whether
+// lwIP's ARP table has it, plus lwIP's pbuf / ARP-queue pool use when lwIP keeps stats.
+// Writes at most `cap` bytes into `buf`. The EMAC TX descriptor ring is not exposed by IDF's
+// public API: with the heap, ARP and pools fine, a full TX ring is what is left.
+void eth_p4_send_diag(uint32_t dst_nbo, char *buf, size_t cap);
 
 #endif  // FIRMWARE_PLAYER_APP_ETH_P4_H_

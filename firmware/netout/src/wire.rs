@@ -57,6 +57,8 @@ mod es {
     pub const ERROR: u32 = 10;
     pub const TX_FRAMES: u32 = 11;
     pub const TX_ERRORS: u32 = 12;
+    pub const DDP_RX_FRAMES: u32 = 13;
+    pub const DDP_RX_BYTES: u32 = 14;
 }
 
 /// `DiscoveredController` field numbers.
@@ -277,6 +279,9 @@ pub struct LinkStatus {
     pub mac: [u8; 6],
     pub tx_frames: u32,
     pub tx_errors: u32,
+    /// DDP datagrams / bytes received on UDP 4048 (counted, never rendered).
+    pub ddp_rx_frames: u32,
+    pub ddp_rx_bytes: u64,
 }
 
 fn write_config(w: &mut Writer<'_>, c: &EthConfig) -> Result<(), Overflow> {
@@ -334,7 +339,9 @@ pub fn encode_ethernet_state(
         }
         w.bytes(es::ERROR, error.as_bytes())?;
         w.uint(es::TX_FRAMES, st.tx_frames as u64)?;
-        w.uint(es::TX_ERRORS, st.tx_errors as u64)
+        w.uint(es::TX_ERRORS, st.tx_errors as u64)?;
+        w.uint(es::DDP_RX_FRAMES, st.ddp_rx_frames as u64)?;
+        w.uint(es::DDP_RX_BYTES, st.ddp_rx_bytes)
     })?;
     Ok(w.pos)
 }

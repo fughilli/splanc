@@ -141,6 +141,8 @@ pub struct NetoutLinkStatus {
     pub mac: [u8; 6],
     pub tx_frames: u32,
     pub tx_errors: u32,
+    pub ddp_rx_frames: u32,
+    pub ddp_rx_bytes: u64,
 }
 
 /// One discovered controller (netout_ffi.h `NetoutController`). Strings are
@@ -335,6 +337,8 @@ pub unsafe extern "C" fn netout_encode_state(
         mac: st.mac,
         tx_frames: st.tx_frames,
         tx_errors: st.tx_errors,
+        ddp_rx_frames: st.ddp_rx_frames,
+        ddp_rx_bytes: st.ddp_rx_bytes,
     };
     let s = &state().settings;
     wire::encode_ethernet_state(&s.eth, &s.outputs, &ls, cstr(error), bytes_mut(out, cap))
