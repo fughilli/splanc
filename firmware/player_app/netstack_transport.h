@@ -14,6 +14,10 @@
 // next boot, so the factory MAC comes straight back with the same DHCP lease.
 void netstack_prepare_restart(void);
 
+// Before an update's handoff to the loader: a mesh member tells its gateway it is leaving
+// (ctrldrop C11). Nothing without the mesh.
+void netstack_mesh_leaving(void);
+
 // Bring up the transport. Call from setup() AFTER the shared player init + improv_ble_begin
 // (BLE must init before we hijack the MAC so our radio config wins). Runs AES self-test +
 // the heapless STA RX bring-up + TLS server init.
