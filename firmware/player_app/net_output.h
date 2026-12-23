@@ -40,4 +40,9 @@ void net_output_submit(const uint8_t *rgb, uint32_t net_base,
 // Frames sent (one per frame with at least one target reached) and send errors.
 void net_output_counters(uint32_t *frames, uint32_t *errors);
 
+// A planned restart (restart_quiesce.h): ask the sender to park after its current frame, then
+// poll net_output_parked() (true at once when there is no sender).
+void net_output_quiesce_ask(void);
+bool net_output_parked(void);
+
 #endif  // FIRMWARE_PLAYER_APP_NET_OUTPUT_H_
