@@ -17,14 +17,6 @@
       "provided_level": "simulation"
     },
     {
-      "kind": "stale",
-      "entity": "PR-13",
-      "message": "passing evidence recorded against another build than the current one: hitl_e2e.flash_boot::ble_advertising, hitl_e2e.improv_provision::provisioned, hitl_e2e.websocket_checks::agent_manifest, hitl_e2e.websocket_checks::cert_page, hitl_e2e.websocket_checks::rename, hitl_e2e.websocket_checks::time_sync, hitl_e2e.websocket_checks::ws_connect",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
-    },
-    {
       "kind": "under-verified",
       "entity": "PR-14",
       "message": "demands hil, best passing evidence is simulation",
@@ -79,14 +71,6 @@
       "demanded_level": "simulation"
     },
     {
-      "kind": "stale",
-      "entity": "PR-23",
-      "message": "passing evidence recorded against another build than the current one: hitl_e2e.run::completed",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
-    },
-    {
       "kind": "under-verified",
       "entity": "PR-24",
       "message": "demands hitl, best passing evidence is simulation",
@@ -133,22 +117,6 @@
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "simulation"
-    },
-    {
-      "kind": "stale",
-      "entity": "PR-35",
-      "message": "passing evidence recorded against another build than the current one: hitl_e2e.websocket_checks::board_caps, hitl_e2e.websocket_checks::build_info",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
-    },
-    {
-      "kind": "stale",
-      "entity": "PR-36",
-      "message": "passing evidence recorded against another build than the current one: hitl_lane_verdict:://pi/hitl/harness:ble_capture_e2e_netstack, hitl_lane_verdict:://pi/hitl/harness:ble_player_e2e_netstack, hitl_lane_verdict:://pi/hitl/harness:ble_rename, hitl_lane_verdict:://pi/hitl/harness:clock_app_netstack, hitl_lane_verdict:://pi/hitl/harness:clock_rtc_absent_netstack, hitl_lane_verdict:://pi/hitl/harness:clock_sntp_netstack, hitl_lane_verdict:://pi/hitl/harness:connect_render_netstack, hitl_lane_verdict:://pi/hitl/harness:e2e_netstack, hitl_lane_verdict:://pi/hitl/harness:effect_store_netstack, hitl_lane_verdict:://pi/hitl/harness:fast_rejoin, hitl_lane_verdict:://pi/hitl/harness:flash_render_netstack, hitl_lane_verdict:://pi/hitl/harness:fpga_ws281x_led-mapper-pi, hitl_lane_verdict:://pi/hitl/harness:fx_bench_groups_netstack, hitl_lane_verdict:://pi/hitl/harness:fx_bench_jit_netstack, hitl_lane_verdict:://pi/hitl/harness:fx_bench_netstack, hitl_lane_verdict:://pi/hitl/harness:fx_debug_netstack, hitl_lane_verdict:://pi/hitl/harness:heavy_effect_reachability, hitl_lane_verdict:://pi/hitl/harness:identify_blink, hitl_lane_verdict:://pi/hitl/harness:improv_e2e_led-mapper-pi, hitl_lane_verdict:://pi/hitl/harness:improv_fresh_join, hitl_lane_verdict:://pi/hitl/harness:improv_wrong_password, hitl_lane_verdict:://pi/hitl/harness:kiosk_netstack, hitl_lane_verdict:://pi/hitl/harness:kiosk_visitor_netstack, hitl_lane_verdict:://pi/hitl/harness:lamp_power_netstack, hitl_lane_verdict:://pi/hitl/harness:led_capture_jit_netstack, hitl_lane_verdict:://pi/hitl/harness:led_capture_netstack, hitl_lane_verdict:://pi/hitl/harness:led_groups_netstack, hitl_lane_verdict:://pi/hitl/harness:live_latency_netstack, hitl_lane_verdict:://pi/hitl/harness:loaded_tls_netstack, hitl_lane_verdict:://pi/hitl/harness:loop_fire_netstack, hitl_lane_verdict:://pi/hitl/harness:map_upload_netstack, hitl_lane_verdict:://pi/hitl/harness:mdns_rename, hitl_lane_verdict:://pi/hitl/harness:mesh_app_e2e, hitl_lane_verdict:://pi/hitl/harness:mesh_apply_at_skew, hitl_lane_verdict:://pi/hitl/harness:mesh_clock_schedule, hitl_lane_verdict:://pi/hitl/harness:mesh_gateway, hitl_lane_verdict:://pi/hitl/harness:mesh_gateway_absent, hitl_lane_verdict:://pi/hitl/harness:mesh_host_member, hitl_lane_verdict:://pi/hitl/harness:mesh_invite, hitl_lane_verdict:://pi/hitl/harness:mesh_join_admin, hitl_lane_verdict:://pi/hitl/harness:mesh_lone_gateway, hitl_lane_verdict:://pi/hitl/harness:mesh_range, hitl_lane_verdict:://pi/hitl/harness:mesh_smoke, hitl_lane_verdict:://pi/hitl/harness:mesh_spike, hitl_lane_verdict:://pi/hitl/harness:mesh_txpower, hitl_lane_verdict:://pi/hitl/harness:netstack_examples, hitl_lane_verdict:://pi/hitl/harness:no_reboot_no_park, hitl_lane_verdict:://pi/hitl/harness:osc_deck_follow, hitl_lane_verdict:://pi/hitl/harness:ota_gate, hitl_lane_verdict:://pi/hitl/harness:p4_eth_runtime, hitl_lane_verdict:://pi/hitl/harness:preconnect_netstack, hitl_lane_verdict:://pi/hitl/harness:rejoin_loop, hitl_lane_verdict:://pi/hitl/harness:rig_isolation, hitl_lane_verdict:://pi/hitl/harness:schedule_fire_netstack, hitl_lane_verdict:://pi/hitl/harness:stable_identity, hitl_lane_verdict:://pi/hitl/harness:tls_badmac_netstack, hitl_lane_verdict:://pi/hitl/harness:tls_churn_netstack, hitl_lane_verdict:://pi/hitl/harness:upgrade_keeps_wifi, hitl_lane_verdict:://pi/hitl/harness:video_latency_netstack, hitl_lane_verdict:://pi/hitl/harness:video_stream_netstack, hitl_lane_verdict:://pi/hitl/harness:wide_uniforms_netstack, hitl_lane_verdict:://pi/hitl/harness:wifi_cadence",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
     },
     {
       "kind": "under-verified",

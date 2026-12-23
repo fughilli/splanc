@@ -20,9 +20,9 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5125,
+    "test_cases": 5126,
     "test_cases_owned": 978,
-    "test_cases_unowned": 4147,
+    "test_cases_unowned": 4148,
     "test_cases_quarantined": 0,
     "gaps": 84
   },
@@ -2216,7 +2216,7 @@
         "ran": true
       },
       "//pi/bridge:display_test": {
-        "cases": 330,
+        "cases": 331,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -15348,6 +15348,16 @@
       "case": "//pi/bridge:display_test#pi.bridge.tests.test_sim::test_font_set_switches_live",
       "target": "//pi/bridge:display_test",
       "path": "pi.bridge.tests.test_sim::test_font_set_switches_live",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/bridge/tests/test_sim.py"
+    },
+    {
+      "case": "//pi/bridge:display_test#pi.bridge.tests.test_sim::test_held_time_stands_still_then_resumes_without_a_jump",
+      "target": "//pi/bridge:display_test",
+      "path": "pi.bridge.tests.test_sim::test_held_time_stands_still_then_resumes_without_a_jump",
       "owner": null,
       "via": null,
       "status": "passed",
