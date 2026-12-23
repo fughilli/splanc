@@ -454,6 +454,46 @@ def suspended_units(fleet_health: Iterable[dict]) -> list[dict]:
     return sorted(rows, key=lambda r: (r["rig"], r["unit"]))
 
 
+def ap_down_rigs(fleet_health: Iterable[dict]) -> list[dict]:
+    """The rigs whose provisioning AP their health check calls down, from
+    `hitl_client.py health --json` (`ap_down`), as rows {rig, iface, reason,
+    since, units}. No unit is suspended for it, but every request only those
+    units could serve fails as rig down."""
+    rows = []
+    for h in fleet_health:
+        ap = h.get("ap_down")
+        if not ap:
+            continue
+        rows.append(
+            {
+                "rig": h.get("url", "?").split("://", 1)[-1].split(":", 1)[0],
+                "iface": ap.get("component") or "",
+                "reason": ap.get("reason") or "",
+                "since": ap.get("since") or "",
+                "units": list(ap.get("units") or []),
+            }
+        )
+    return sorted(rows, key=lambda r: r["rig"])
+
+
+def ap_down_markdown(rows: list[dict]) -> str:
+    """The verdict's "rig AP down" section."""
+    if not rows:
+        return ""
+    lines = [
+        "",
+        f"**Rig AP down ({len(rows)}): a test that needs the rig's Wi-Fi AP fails there as "
+        "rig down.**",
+        "",
+        "| rig | AP | reason | failing since | units needing it |",
+        "|---|---|---|---|---|",
+    ]
+    for r in rows:
+        units = ", ".join(f"`{u}`" for u in r["units"])
+        lines.append(f"| {r['rig']} | {r['iface']} | {r['reason']} | {r['since']} | {units} |")
+    return "\n".join(lines) + "\n"
+
+
 def suspended_markdown(rows: list[dict]) -> str:
     """The verdict's "suspended units" section: every unit a rig withholds, with why
     and since when, so a suspension is never silent (a test that needed one of them
