@@ -20,9 +20,9 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5126,
+    "test_cases": 5134,
     "test_cases_owned": 978,
-    "test_cases_unowned": 4148,
+    "test_cases_unowned": 4156,
     "test_cases_quarantined": 0,
     "gaps": 84
   },
@@ -1469,6 +1469,14 @@
         "synthetic": false,
         "ran": true
       },
+      "//firmware/player_app:mesh_disc_pause_test": {
+        "cases": 5,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
       "//firmware/player_app:mesh_ffi_test": {
         "cases": 1,
         "owned": 0,
@@ -2426,7 +2434,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1219,
+        "cases": 1222,
         "owned": 183,
         "quarantined": 0,
         "owners": [
@@ -9194,6 +9202,51 @@
       "declared": [
         "PR-21"
       ]
+    },
+    {
+      "case": "//firmware/player_app:mesh_disc_pause_test#mesh_disc_pause::headroom_keeps_floor",
+      "target": "//firmware/player_app:mesh_disc_pause_test",
+      "path": "mesh_disc_pause::headroom_keeps_floor",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:mesh_disc_pause_test#mesh_disc_pause::never_pauses_member_or_off",
+      "target": "//firmware/player_app:mesh_disc_pause_test",
+      "path": "mesh_disc_pause::never_pauses_member_or_off",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:mesh_disc_pause_test#mesh_disc_pause::pauses_listening_mesh_once",
+      "target": "//firmware/player_app:mesh_disc_pause_test",
+      "path": "mesh_disc_pause::pauses_listening_mesh_once",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:mesh_disc_pause_test#mesh_disc_pause::resumes_after_central",
+      "target": "//firmware/player_app:mesh_disc_pause_test",
+      "path": "mesh_disc_pause::resumes_after_central",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:mesh_disc_pause_test#mesh_disc_pause::sequence",
+      "target": "//firmware/player_app:mesh_disc_pause_test",
+      "path": "mesh_disc_pause::sequence",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
     },
     {
       "case": "//firmware/player_app:mesh_ffi_test#[target]",
@@ -17493,6 +17546,36 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_big_record_core::test_ping_record_is_exactly_one_full_record_of_pings",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_big_record_core::test_ping_record_is_exactly_one_full_record_of_pings",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_big_record_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_big_record_core::test_provision_heap_absent_is_not_a_failure",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_big_record_core::test_provision_heap_absent_is_not_a_failure",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_big_record_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_big_record_core::test_provision_heap_fails_under_the_floor",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_big_record_core::test_provision_heap_fails_under_the_floor",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_big_record_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_big_record_core::test_provision_heap_reads_the_improv_boot",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_big_record_core::test_provision_heap_reads_the_improv_boot",
       "owner": null,
       "via": null,
       "status": "passed",
