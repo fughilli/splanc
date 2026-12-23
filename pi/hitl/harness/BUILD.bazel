@@ -2331,17 +2331,18 @@ py_test(
     ],
 )
 
-# On-hardware rig-isolation sanity probe (level hitl, untraced): reserve a free rig,
-# read the daemon's live /status, and check its USB DUTs are advertised under
-# serial-derived names with no two colliding. Reserve + one /status GET, then
-# release: no flash, no provisioning. NOT PR-30 evidence (it never reads the board
-# the reservation actually got), so its JUnit case carries no requirement. The
-# verdict is pure in rig_isolation_core.py (unit-tested in //pi/hitl/tests:hitl_test).
-# hitl-tagged, so it joins the CI lane by tag.
+# On-hardware rig-isolation probe (level hitl): reserve a free rig, check its live
+# /status advertises distinct serial-derived DUT names (untraced sanity case), then
+# read the reserved DUT's chip MAC over its own port and assert it is the catalog's
+# unit and that its container reaches no other board (two PR-30 cases, D-938 T6).
+# No flash, no provisioning: one read_mac resets the reserved DUT, nothing else is
+# touched. The verdict is pure in rig_isolation_core.py (unit-tested in
+# //pi/hitl/tests:hitl_test). hitl-tagged, so it joins the CI lane by tag.
 py_test(
     name = "rig_isolation",
     timeout = "eternal",  # may queue on the shared bench
     srcs = ["hitl_rig_isolation.py"],
+    data = ["//pi/hitl/reserve:catalog.json"],  # port_names: the unit each port is
     imports = ["."],
     main = "hitl_rig_isolation.py",
     tags = [
@@ -2349,7 +2350,8 @@ py_test(
         "manual",
     ],
     deps = [
-        ":harness",  # Reservation + rig_isolation_core
+        ":harness",  # Reservation + rig_isolation_core + esptool_reset
+        "@rules_python//python/runfiles",
         "@rules_requirements//python",  # JUnitWriter (per-case hitl JUnit)
     ],
 )
