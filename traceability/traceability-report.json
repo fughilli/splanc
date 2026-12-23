@@ -20,9 +20,9 @@
     "risks_mitigated": 5,
     "mitigations": 16,
     "mitigations_verified": 5,
-    "test_cases": 5141,
+    "test_cases": 5143,
     "test_cases_owned": 980,
-    "test_cases_unowned": 4161,
+    "test_cases_unowned": 4163,
     "test_cases_quarantined": 0,
     "gaps": 82
   },
@@ -1591,6 +1591,14 @@
         "synthetic": true,
         "ran": true
       },
+      "//firmware/player_app:restart_quiesce_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
       "//firmware/player_app:room_frame_test": {
         "cases": 1,
         "owned": 0,
@@ -1680,6 +1688,14 @@
         "ran": true
       },
       "//firmware/player_app:stack_bound_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//firmware/player_app:staged_first_dt_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -9721,6 +9737,16 @@
       "synthetic": true
     },
     {
+      "case": "//firmware/player_app:restart_quiesce_test#[target]",
+      "target": "//firmware/player_app:restart_quiesce_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//firmware/player_app:room_frame_test#[target]",
       "target": "//firmware/player_app:room_frame_test",
       "path": "[target]",
@@ -9849,6 +9875,16 @@
     {
       "case": "//firmware/player_app:stack_bound_test#[target]",
       "target": "//firmware/player_app:stack_bound_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:staged_first_dt_test#[target]",
+      "target": "//firmware/player_app:staged_first_dt_test",
       "path": "[target]",
       "owner": null,
       "via": null,
