@@ -21,10 +21,10 @@
     "mitigations": 16,
     "mitigations_verified": 3,
     "test_cases": 135,
-    "test_cases_owned": 73,
-    "test_cases_unowned": 62,
+    "test_cases_owned": 74,
+    "test_cases_unowned": 61,
     "test_cases_quarantined": 0,
-    "gaps": 125
+    "gaps": 121
   },
   "attribution": {
     "mode": "hybrid",
@@ -399,7 +399,7 @@
       },
       "suite:hitl_lane_verdict": {
         "cases": 62,
-        "owned": 61,
+        "owned": 62,
         "quarantined": 0,
         "owners": [
           "PR-36"
@@ -1283,7 +1283,7 @@
       "owned_by_literal": 0,
       "owned_by_pattern": 0,
       "owned_by_whole": 0,
-      "owned_by_tag": 73,
+      "owned_by_tag": 74,
       "coarse_claims": 0
     }
   },
@@ -1994,11 +1994,13 @@
       "case": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_txpower",
       "target": "suite:hitl_lane_verdict",
       "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_txpower",
-      "owner": null,
-      "via": null,
-      "status": "failed",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
       "level": "hitl",
-      "declared": [],
+      "declared": [
+        "PR-36"
+      ],
       "file": "pi/hitl/ci/hitl_verdict.py"
     },
     {
@@ -2695,7 +2697,7 @@
       "path": "[target]",
       "owner": null,
       "via": null,
-      "status": "error",
+      "status": "passed",
       "declared": [],
       "synthetic": true
     },
@@ -5203,8 +5205,8 @@
       "basis": "own",
       "set": {
         "complete": true,
-        "members": 61,
-        "passed": 61,
+        "members": 62,
+        "passed": 62,
         "failed": 0,
         "error": 0,
         "skipped": 0,
@@ -5603,6 +5605,15 @@
         },
         {
           "case": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_spike",
+          "target": "suite:hitl_lane_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_txpower",
           "target": "suite:hitl_lane_verdict",
           "selector": "tag",
           "via": "tag",
@@ -6025,6 +6036,12 @@
         },
         {
           "name": "hitl_lane_verdict:://pi/hitl/harness:mesh_spike",
+          "status": "passed",
+          "level": "hitl",
+          "target": "suite:hitl_lane_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:mesh_txpower",
           "status": "passed",
           "level": "hitl",
           "target": "suite:hitl_lane_verdict"
@@ -7889,30 +7906,6 @@
       "message": "not run: //firmware/player_app:telemetry_test",
       "route": "autonomous",
       "demanded_level": "hitl"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "suite:hitl_lane_verdict",
-      "message": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_txpower failed and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "untraced-failure",
-      "entity": "suite:hitl_lane_verdict",
-      "message": "hitl_lane_verdict:://pi/hitl/harness:mesh_txpower failed and traces to no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "suite:pi/hitl/harness/mesh_txpower",
-      "message": "suite:pi/hitl/harness/mesh_txpower#[target] error and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "untraced-failure",
-      "entity": "suite:pi/hitl/harness/mesh_txpower",
-      "message": "pi/hitl/harness/mesh_txpower error and traces to no requirement",
-      "route": "autonomous"
     },
     {
       "kind": "unscoped-evidence",
