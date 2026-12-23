@@ -121,6 +121,12 @@ static mut ARENA: Option<Arena<'static>> = None;
 /// The stored map's id + LED count. The per-LED positions live in FX_LED_POS
 /// (below), streamed in — the raw StoredMap is never resident.
 static mut MAP_META: Option<(Str64, u32)> = None;
+/// FNV-1a 32 of the stored map's LED entries (id, xyz bits, in wire order), taken as the
+/// positions stream in; with MAP_META it tells a re-upload of the same map (#1453).
+static mut MAP_POS_HASH: u32 = 0;
+/// The last map upload was the stored map again (same id, LED count and positions): it kept
+/// the groups, topology and group modules, so main.cpp keeps their files too.
+static mut MAP_SAME: bool = false;
 /// The resident topology geometry (branch points + segments); the per-LED
 /// associations are folded into FX_LED_TOPO, not kept here. Borrows ARENA.
 static mut GEOM: Option<StoredTopoGeom<'static>> = None;
@@ -3135,12 +3141,11 @@ unsafe fn handle_map_upload<R: PbRead<Error = Infallible>>(
     reader: R,
     total: usize,
 ) -> pb::ServerMessage {
-    *addr_of_mut!(MAP_META) = None;
-    // A new map drops the groups (D-704): they name LED ids of the old one. So do the
-    // group modules; the decks keep their lanes, STALE (gm.rs).
-    groups_forget();
-    gm::groups_changed();
-    reset_topo_cache();
+    // What the new map is compared with at commit: the same map again keeps what was
+    // built on it (#1453).
+    let prev = (*addr_of_mut!(MAP_META)).take().map(|(id, n)| (id, n, MAP_POS_HASH));
+    MAP_SAME = false;
+    FX_MEMO_DIRTY = true; // pos/uv are rewritten below
     FX_UV_READY = false; // positions changed → uv bounds stale
     FX_ROOM_READY = false; // ...and so are the room-frame positions
     // Nothing from a previous map may survive into this one.
@@ -3148,7 +3153,13 @@ unsafe fn handle_map_upload<R: PbRead<Error = Infallible>>(
     // the task stack.)
     pos_store().fill([F24::ZERO; 3]);
     mapped_store().fill(0);
+    let mut pos_hash: u32 = 0x811c_9dc5;
     let res = decode_submit_map_streamed(reader, total, |_idx, led_count, led| {
+        for w in [led.id, led.xyz[0].to_bits(), led.xyz[1].to_bits(), led.xyz[2].to_bits()] {
+            for b in w.to_le_bytes() {
+                pos_hash = (pos_hash ^ u32::from(b)).wrapping_mul(0x0100_0193);
+            }
+        }
         // Key by the LED's id, not its list position: a map with unmapped LEDs
         // omits them, so positions past the first gap would land in the wrong
         // slot. Ids past the strip (led_count) or the render cap aren't stored
@@ -3160,15 +3171,40 @@ unsafe fn handle_map_upload<R: PbRead<Error = Infallible>>(
         }
         Ok(())
     });
+    let same = match (&res, &prev) {
+        (Ok((id, n)), Some((pid, pn, ph))) => id == pid && n == pn && pos_hash == *ph,
+        _ => false,
+    };
+    if !same {
+        // A new map drops the groups (D-704): they name LED ids of the old one. So do the
+        // group modules (the decks keep their lanes, STALE: gm.rs) and the topology. The
+        // stored map again (same id, LED count and positions) keeps them all (#1453).
+        groups_forget();
+        gm::groups_changed();
+        reset_topo_cache();
+    }
     match res {
         Ok((map_id, led_count)) => {
             fill_unmapped((led_count as usize).min(fx_cap()));
             let reply = player().map_stored(map_id.as_str());
             *addr_of_mut!(MAP_META) = Some((map_id, led_count));
+            MAP_POS_HASH = pos_hash;
+            MAP_SAME = same && matches!(reply.r#msg, Some(pb::ServerMessage_::Msg::ResultReady(_)));
             reply
         }
         Err(e) => upload_error(e),
     }
+}
+
+/// Whether the last map upload was the stored map again (same map_id, led_count and LED
+/// positions), so it kept the LED groups, topology and group modules (#1453): main.cpp then
+/// keeps their files. False after any other map, or a failed one.
+///
+/// # Safety
+/// Loop task only, after the map upload's `lm_player_handle` / `lm_decode_upload_stream`.
+#[no_mangle]
+pub unsafe extern "C" fn lm_map_kept_fixture() -> bool {
+    MAP_SAME
 }
 
 /// A topology upload STREAMS the per-LED associations into FX_LED_TOPO (seg holds

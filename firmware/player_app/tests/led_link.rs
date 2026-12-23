@@ -12,7 +12,7 @@ use ledmapper_fx_compiler::groups::{encode_groups, groups_from_json, groups_hash
 use ledmapper_pb::ledmapper_::v1_ as pb;
 use ledmapper_player_ffi::{
     lm_fx_led_cache_words, lm_fx_shade, lm_fx_update, lm_gm_check, lm_gm_deck_link, lm_gm_last_code,
-    lm_gm_stored_count, lm_groups_hash, lm_map_led, lm_player_handle, lm_player_init, lm_player_replay, GmLru,
+    lm_gm_stored_count, lm_groups_hash, lm_map_kept_fixture, lm_map_led, lm_player_handle, lm_player_init, lm_player_replay, GmLru,
     FEATURES, GM_KEEP,
 };
 use micropb::{MessageDecode, MessageEncode, PbEncoder};
@@ -289,20 +289,30 @@ fn group_modules_link_store_and_relink() {
     assert_eq!(link(0)[0], OK);
     assert_groups(&render(4), tips(12..15), 12..15);
 
+    // The stored map sent again (#1453): the groups, the modules and the deck's link all
+    // stay, and the effect keeps rendering by its groups across the re-upload.
+    let stored = unsafe { lm_gm_stored_count() };
+    assert_eq!(ok(handle(&map_frame())), MAP_ID);
+    assert!(unsafe { lm_map_kept_fixture() });
+    assert_eq!(unsafe { lm_groups_hash() }, groups_hash(&g2));
+    assert_eq!(unsafe { lm_gm_stored_count() }, stored);
+    assert_eq!(link(0)[0], OK);
+    assert_groups(&render(5), tips(12..15), 12..15);
+
     // A missing group: nothing resolves, so there is no module to send; all blue.
     let nope = compile("vec3 shade(Led led) { if (in_group(\"nope\")) { return vec3(1.0, 0.0, 0.0); } return vec3(0.0, 0.0, 1.0); }");
     let mn = module(&nope, &g2);
     assert!(mn.fxm.is_empty() && mn.missing == vec!["nope".to_string()]);
     ok(handle(&effect_frame("nope", &nope, 0)));
     assert_eq!(link(0)[0], NO_MODULE);
-    all_blue(&render(5));
+    all_blue(&render(6));
 
     // Deck B reserves lanes beside deck A's buffers and links too.
     ok(handle(&effect_frame("grp", &core, 0)));
     ok(handle(&effect_frame("grp-b", &core, 1)));
     assert_eq!(link(1)[0], OK);
     assert_eq!(link(0)[0], OK, "deck A kept (or moved) its region when B took the back");
-    assert_groups(&render(6), tips(12..15), 12..15);
+    assert_groups(&render(7), tips(12..15), 12..15);
     // Clearing B hands the arena back; A's region stays bound.
     let clear_b = len_field(21, &[4 << 3, 1, 5 << 3, 1]);
     let _ = handle(&clear_b);
@@ -316,7 +326,7 @@ fn group_modules_link_store_and_relink() {
     ok(handle(&module_frame(&mm.fxm)));
     ok(handle(&effect_frame("memo", &memo, 0)));
     assert_eq!(link(0)[0], OK);
-    let _ = render(7);
+    let _ = render(8);
     assert!(unsafe { lm_fx_led_cache_words(0) } > 0, "the memo cache still binds after the lanes");
 
     // "Reboot": the store survives; map, groups and the effect replay; it links from it.
@@ -325,7 +335,7 @@ fn group_modules_link_store_and_relink() {
     replay(&groups_frame(&g2));
     replay(&effect_frame("grp", &core, 0));
     assert_eq!(link(0)[0], OK, "the boot load linked from the store");
-    assert_groups(&render(8), tips(12..15), 12..15);
+    assert_groups(&render(9), tips(12..15), 12..15);
 
     // The store keeps 12 modules, evicting the least recently bound.
     let mut cores = Vec::new();

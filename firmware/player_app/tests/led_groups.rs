@@ -1,15 +1,16 @@
 //! LED groups through the C ABI (docs/design/led-groups.md §2.6, §10.4 PR-1):
 //! submit_groups is checked against the stored map, kept (host: in RAM, device: the
 //! persisted frame) and echoed in get_stored_map (MappingBundle.groups, has_groups,
-//! groups_hash); a new map drops it; a sharded GROUPS upload reassembles to the same
-//! frame; a boot replay of map + groups restores the echo.
+//! groups_hash); a new map drops it, the stored map sent again keeps it (#1453); a
+//! sharded GROUPS upload reassembles to the same frame; a boot replay of map + groups
+//! restores the echo. (A mesh member refuses a relayed submit_map: mesh_ffi.rs's tests.)
 //!
 //! ONE #[test]: the FFI state is process-global (as on the device).
 
 use base64::Engine;
 use ledmapper_pb::ledmapper_::v1_ as pb;
 use ledmapper_player_ffi::{
-    lm_groups_hash, lm_groups_stored, lm_parse_upload_chunk, lm_player_handle, lm_player_init, lm_player_replay,
+    lm_groups_hash, lm_groups_stored, lm_map_kept_fixture, lm_parse_upload_chunk, lm_player_handle, lm_player_init, lm_player_replay,
     LmUploadChunk, FEATURES,
 };
 use micropb::{MessageDecode, MessageEncode, PbEncoder};
@@ -115,12 +116,17 @@ fn err_code(m: SMsg) -> String {
 }
 
 fn map_frame(map_id: &str, leds: u32) -> Vec<u8> {
+    map_frame_at(map_id, leds, 0.0)
+}
+
+/// As map_frame, every LED moved up by `y` (a re-solve of the same fixture).
+fn map_frame_at(map_id: &str, leds: u32, y: f64) -> Vec<u8> {
     let mut map = Box::new(pb::OutputMap::default());
     map.r#map_id = map_id.parse().unwrap();
     map.r#led_count = leds as i32;
     for i in 0..leds {
         let mut led = pb::LedEntry { r#id: i as i32, ..Default::default() };
-        led.r#xyz.extend_from_slice(&[i as f64 * 0.01, 0.0, 0.0]).unwrap();
+        led.r#xyz.extend_from_slice(&[i as f64 * 0.01, y, 0.0]).unwrap();
         map.r#leds.push(led).unwrap();
     }
     let mut submit = pb::SubmitMap::default();
@@ -150,6 +156,59 @@ fn pull(window: i32) -> (Vec<u8>, bool, u32) {
     }
     let (g, h) = first.unwrap();
     (assembled, g, h)
+}
+
+/// The first stored_map chunk's (has_topology, has_groups).
+fn pull_head() -> (bool, bool) {
+    let g = pb::GetStoredMap { r#offset: 0, r#max_len: 64 };
+    let SMsg::StoredMapChunk(c) = handle(&encode(CMsg::GetStoredMap(g))) else {
+        panic!("stored_map_chunk expected");
+    };
+    (c.r#has_topology, c.r#has_groups)
+}
+
+/// An (empty) topology for `map_id`.
+fn topo_frame(map_id: &str) -> Vec<u8> {
+    let mut topo = pb::SubmitTopology::default();
+    topo.set_topology(pb::Topology { r#map_id: map_id.parse().unwrap(), ..Default::default() });
+    encode(CMsg::SubmitTopology(topo))
+}
+
+/// `frame` (a submit_map) through the sharded-upload path: main.cpp writes the windows to
+/// flash and decodes the whole frame off it with lm_decode_upload_stream. True: result_ready.
+fn stream_map(frame: &[u8]) -> bool {
+    struct Src<'a> {
+        b: &'a [u8],
+        at: usize,
+    }
+    extern "C" fn refill(ctx: *mut core::ffi::c_void, dst: *mut u8, cap: usize) -> usize {
+        // SAFETY: ctx is the Src below, live for the call.
+        unsafe {
+            let s = &mut *(ctx as *mut Src);
+            let n = cap.min(s.b.len() - s.at).min(97);
+            core::ptr::copy_nonoverlapping(s.b[s.at..].as_ptr(), dst, n);
+            s.at += n;
+            n
+        }
+    }
+    extern "C" fn rewind(ctx: *mut core::ffi::c_void) {
+        // SAFETY: as refill.
+        unsafe { (*(ctx as *mut Src)).at = 0 };
+    }
+    let mut src = Src { b: frame, at: 0 };
+    let mut out = vec![0u8; 512];
+    let n = unsafe {
+        ledmapper_player_ffi::lm_decode_upload_stream(
+            13,
+            refill,
+            rewind,
+            &mut src as *mut Src as *mut core::ffi::c_void,
+            frame.len(),
+            out.as_mut_ptr(),
+            out.len(),
+        )
+    };
+    n > 0 && matches!(decode_reply(&out[..n as usize]), SMsg::ResultReady(_))
 }
 
 /// The bundle's MappingBundle.groups bytes (field 3), if any.
@@ -304,13 +363,68 @@ fn led_groups_store_and_echo() {
     assert_eq!(h, rhash);
     assert_eq!(bundle_groups(&bundle).as_deref(), Some(&rbody[..]));
 
-    // A new map drops the groups (D-704), even one with the same id.
-    let SMsg::ResultReady(_) = handle(&map_frame(map_id, 300)) else { panic!("map stored") };
-    assert!(!unsafe { lm_groups_stored() });
+    // The stored map sent again (#1453; the field's "map, then effect" habit): same id,
+    // LED count and positions, so the groups, the topology and the group modules stay, in
+    // RAM and (lm_map_kept_fixture: main.cpp keeps their files) on flash.
+    let SMsg::ResultReady(_) = handle(&topo_frame(map_id)) else { panic!("topology stored") };
+    assert!(pull_head().0, "topology stored");
+    let SMsg::ResultReady(_) = handle(&mframe) else { panic!("map stored") };
+    assert!(unsafe { lm_map_kept_fixture() }, "main.cpp keeps the groups and topology files");
+    assert!(unsafe { lm_groups_stored() });
+    assert_eq!(unsafe { lm_groups_hash() }, rhash);
     let (bundle, has, h) = pull(1024);
-    assert!(!has);
-    assert_eq!(h, 0);
-    assert_eq!(bundle_groups(&bundle), None);
+    assert!(has);
+    assert_eq!(h, rhash, "get_stored_map: the same groupsHash");
+    assert_eq!(bundle_groups(&bundle).as_deref(), Some(&rbody[..]));
+    assert!(pull_head().0, "the topology stays");
+    // Again, the way a large map arrives (sharded, decoded off flash by the stream path).
+    assert!(stream_map(&mframe));
+    assert!(unsafe { lm_map_kept_fixture() });
+    assert_eq!(pull(1024).2, rhash);
+
+    // A reboot after it replays the files main.cpp kept: the groups come back.
+    lm_player_init(64);
+    replay(&mframe);
+    replay(&gframe);
+    let (bundle, has, h) = pull(1024);
+    assert!(has);
+    assert_eq!(h, rhash, "the boot replay restores the same groups");
+    assert_eq!(bundle_groups(&bundle).as_deref(), Some(&rbody[..]));
+    // ...and the same map sent once more after the boot still keeps them (the replay
+    // recorded what the stored map is).
+    let SMsg::ResultReady(_) = handle(&mframe) else { panic!("map stored") };
+    assert!(unsafe { lm_map_kept_fixture() });
+    assert_eq!(pull(1024).2, rhash);
+
+    // A real map change drops the groups and topology (D-704): another LED count, another
+    // map id, or the same id and count with moved LEDs (a re-solve).
+    for (what, frame) in [
+        ("led_count", map_frame(map_id, 299)),
+        ("map_id", map_frame("m-ledgroups2", 300)),
+        ("positions", map_frame_at(map_id, 300, 0.25)),
+    ] {
+        // Back to the stored map + its groups + a topology first.
+        let SMsg::ResultReady(_) = handle(&mframe) else { panic!("{what}: map") };
+        let SMsg::ResultReady(_) = handle(&gframe) else { panic!("{what}: groups") };
+        let SMsg::ResultReady(_) = handle(&topo_frame(map_id)) else { panic!("{what}: topology") };
+        assert_eq!(pull(1024).2, rhash, "{what}");
+        let SMsg::ResultReady(_) = handle(&frame) else { panic!("{what}: new map stored") };
+        assert!(!unsafe { lm_map_kept_fixture() }, "{what}: main.cpp drops the files");
+        assert!(!unsafe { lm_groups_stored() }, "{what}");
+        let (bundle, has, h) = pull(1024);
+        assert!(!has, "{what}");
+        assert_eq!(h, 0, "{what}");
+        assert_eq!(bundle_groups(&bundle), None, "{what}");
+        assert!(!pull_head().0, "{what}: the topology goes");
+    }
+    // A map that fails to decode keeps nothing either (the old positions are gone).
+    let SMsg::ResultReady(_) = handle(&mframe) else { panic!("map") };
+    let SMsg::ResultReady(_) = handle(&gframe) else { panic!("groups") };
+    let mut bad = mframe.clone();
+    bad.truncate(bad.len() - 3);
+    let _ = handle_raw(&bad);
+    assert!(!unsafe { lm_map_kept_fixture() });
+    assert!(!unsafe { lm_groups_stored() });
 
     // Every other shared case is accepted on a map of its size with the shared hash.
     for name in ["overlap", "implicit_parents", "empty_group", "missing_path", "single_led", "fragmented_2048", "deep4"] {
