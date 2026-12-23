@@ -30,6 +30,7 @@ COLD = [
     r"esp_get_.*free_heap",
     r"esp_execute_shared_stack_function",  # periodic [ft]/[stack] diagnostics
     r"identify_blink_frame",  # identify mode only
+    r"^lm_sched_wake_ms$",  # idle passes only (no effect frame rendered): the sleep's cap
     r"rebuild_(room|topo)",
     r"fx_push_graph",
     r"bind_arena_src",
