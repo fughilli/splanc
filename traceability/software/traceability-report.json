@@ -20,11 +20,11 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5137,
-    "test_cases_owned": 978,
-    "test_cases_unowned": 4159,
+    "test_cases": 5143,
+    "test_cases_owned": 981,
+    "test_cases_unowned": 4162,
     "test_cases_quarantined": 0,
-    "gaps": 84
+    "gaps": 85
   },
   "attribution": {
     "mode": "hybrid",
@@ -1729,6 +1729,16 @@
         "synthetic": false,
         "ran": true
       },
+      "//firmware/player_app:telemetry_record_test": {
+        "cases": 3,
+        "owned": 3,
+        "quarantined": 0,
+        "owners": [
+          "PR-49"
+        ],
+        "synthetic": false,
+        "ran": true
+      },
       "//firmware/player_app:telemetry_test": {
         "cases": 4,
         "owned": 4,
@@ -2450,7 +2460,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1222,
+        "cases": 1225,
         "owned": 183,
         "quarantined": 0,
         "owners": [
@@ -5717,14 +5727,23 @@
           "PR-49"
         ],
         "target": "//firmware/player_app:telemetry_test"
+      },
+      {
+        "code": "coarse-claim",
+        "severity": "warning",
+        "message": "PR-49: the legacy whole-target reference of //firmware/player_app:telemetry_record_test claims 3 per-case result(s) at once (requirements/requirements.yaml:759); claim them as {target: //firmware/player_app:telemetry_record_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+        "entities": [
+          "PR-49"
+        ],
+        "target": "//firmware/player_app:telemetry_record_test"
       }
     ],
     "granularity": {
       "owned_by_literal": 31,
       "owned_by_pattern": 0,
-      "owned_by_whole": 357,
+      "owned_by_whole": 360,
       "owned_by_tag": 590,
-      "coarse_claims": 33
+      "coarse_claims": 34
     }
   },
   "cases": [
@@ -10005,6 +10024,45 @@
       "via": null,
       "status": "passed",
       "declared": []
+    },
+    {
+      "case": "//firmware/player_app:telemetry_record_test#telemetry_record::decode_inverts_encode",
+      "target": "//firmware/player_app:telemetry_record_test",
+      "path": "telemetry_record::decode_inverts_encode",
+      "owner": "PR-49",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-49"
+      ],
+      "file": "firmware/player_app/telemetry_record_test.cc"
+    },
+    {
+      "case": "//firmware/player_app:telemetry_record_test#telemetry_record::layout_1_matches_the_golden",
+      "target": "//firmware/player_app:telemetry_record_test",
+      "path": "telemetry_record::layout_1_matches_the_golden",
+      "owner": "PR-49",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-49"
+      ],
+      "file": "firmware/player_app/telemetry_record_test.cc"
+    },
+    {
+      "case": "//firmware/player_app:telemetry_record_test#telemetry_record::sections_fill_from_their_sources",
+      "target": "//firmware/player_app:telemetry_record_test",
+      "path": "telemetry_record::sections_fill_from_their_sources",
+      "owner": "PR-49",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-49"
+      ],
+      "file": "firmware/player_app/telemetry_record_test.cc"
     },
     {
       "case": "//firmware/player_app:telemetry_test#telemetry::a_window_is_latched_whole",
@@ -25618,6 +25676,36 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gateway_core::test_rounds_cluster_by_ap_time_across_clocks",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_gateway_core::test_rounds_cluster_by_ap_time_across_clocks",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_gateway_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gateway_core::test_telemetry_record_parses_as_the_firmware_packs_it",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_gateway_core::test_telemetry_record_parses_as_the_firmware_packs_it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_gateway_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gateway_core::test_telemetry_verdict_names_what_went_wrong",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_gateway_core::test_telemetry_verdict_names_what_went_wrong",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_gateway_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gateway_core::test_telemetry_verdict_passes_each_fault_seen_right_and_in_time",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_gateway_core::test_telemetry_verdict_passes_each_fault_seen_right_and_in_time",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -78539,8 +78627,8 @@
       "basis": "own",
       "set": {
         "complete": true,
-        "members": 4,
-        "passed": 4,
+        "members": 7,
+        "passed": 7,
         "failed": 0,
         "error": 0,
         "skipped": 0,
@@ -78550,6 +78638,33 @@
         "quarantined": 0
       },
       "members": [
+        {
+          "case": "//firmware/player_app:telemetry_record_test#telemetry_record::decode_inverts_encode",
+          "target": "//firmware/player_app:telemetry_record_test",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//firmware/player_app:telemetry_record_test#telemetry_record::layout_1_matches_the_golden",
+          "target": "//firmware/player_app:telemetry_record_test",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//firmware/player_app:telemetry_record_test#telemetry_record::sections_fill_from_their_sources",
+          "target": "//firmware/player_app:telemetry_record_test",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
         {
           "case": "//firmware/player_app:telemetry_test#telemetry::a_window_is_latched_whole",
           "target": "//firmware/player_app:telemetry_test",
@@ -78588,6 +78703,24 @@
         }
       ],
       "evidence": [
+        {
+          "name": "telemetry_record::decode_inverts_encode",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//firmware/player_app:telemetry_record_test"
+        },
+        {
+          "name": "telemetry_record::layout_1_matches_the_golden",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//firmware/player_app:telemetry_record_test"
+        },
+        {
+          "name": "telemetry_record::sections_fill_from_their_sources",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//firmware/player_app:telemetry_record_test"
+        },
         {
           "name": "telemetry::a_window_is_latched_whole",
           "status": "passed",
@@ -78629,6 +78762,33 @@
       ],
       "implemented_in": [],
       "verified_in": [
+        {
+          "ids": [
+            "PR-49"
+          ],
+          "relation": "verifies",
+          "path": "firmware/player_app/telemetry_record_test.cc",
+          "line": 74,
+          "symbol": "layout_1_matches_the_golden"
+        },
+        {
+          "ids": [
+            "PR-49"
+          ],
+          "relation": "verifies",
+          "path": "firmware/player_app/telemetry_record_test.cc",
+          "line": 84,
+          "symbol": "decode_inverts_encode"
+        },
+        {
+          "ids": [
+            "PR-49"
+          ],
+          "relation": "verifies",
+          "path": "firmware/player_app/telemetry_record_test.cc",
+          "line": 95,
+          "symbol": "sections_fill_from_their_sources"
+        },
         {
           "ids": [
             "PR-49"
@@ -80018,6 +80178,12 @@
       "kind": "coarse-claim",
       "entity": "PR-49",
       "message": "PR-49: the legacy whole-target reference of //firmware/player_app:telemetry_test claims 4 per-case result(s) at once (requirements/requirements.yaml:759); claim them as {target: //firmware/player_app:telemetry_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "route": "autonomous"
+    },
+    {
+      "kind": "coarse-claim",
+      "entity": "PR-49",
+      "message": "PR-49: the legacy whole-target reference of //firmware/player_app:telemetry_record_test claims 3 per-case result(s) at once (requirements/requirements.yaml:759); claim them as {target: //firmware/player_app:telemetry_record_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
       "route": "autonomous"
     },
     {
