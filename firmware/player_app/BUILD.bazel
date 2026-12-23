@@ -1498,6 +1498,8 @@ _MESH_FFI_SYMS = [
     # Effect sharing (mesh M6, mesh_blob.rs).
     "ns_mesh_scenes",
     "ns_mesh_take_dispatch",
+    "ns_mesh_dispatch_kind",
+    "ns_mesh_telemetry",
     "ns_mesh_dispatch_done",
     # Discovery (docs/design/mesh-discovery-invite.md, mesh_disc.rs).
     "ns_mesh_discovery",
@@ -1616,6 +1618,7 @@ cc_library(
         "cache_lock.h",
         "main.cpp",
         "telemetry.h",  # render health (#1424)
+        "telemetry_record.h",
         "boot_mark.h",
         "pdm.h",
         "unmapped_layout.h",
@@ -1805,6 +1808,7 @@ cc_binary(
         "player_ffi.h",
         "relay_main.cpp",
         "serial_log.h",
+        "telemetry_record.h",  # the member telemetry record (#1424)
         ":agent_bundle_h",
         ":build_info_h",
     ],
@@ -2322,6 +2326,7 @@ P4_PLAYER_MODULES = select({
         "serial_log.h",
         "systimer_guard.h",
         "telemetry.h",  # render health (#1424)
+        "telemetry_record.h",
         "tls_region.h",
         "unmapped_layout.h",
         "wled_discovery.cpp",
@@ -2531,6 +2536,7 @@ cc_binary(
         "serial_log.h",
         "systimer_guard.h",
         "telemetry.h",  # render health (#1424)
+        "telemetry_record.h",
         "unmapped_layout.h",
         ":build_info_h",  # generated build_info.h (git commit + dirty flag)
     ] + WS2812_SRCS,
@@ -2623,6 +2629,7 @@ cc_binary(
         "serial_log.h",
         "systimer_guard.h",
         "telemetry.h",  # render health (#1424)
+        "telemetry_record.h",
         "unmapped_layout.h",
         ":build_info_h",  # generated build_info.h (git commit + dirty flag)
     ] + WS2812_SRCS,
@@ -2921,7 +2928,19 @@ cc_test(
 # render counters.
 cc_library(
     name = "telemetry",
-    hdrs = ["telemetry.h"],
+    hdrs = [
+        "telemetry.h",
+        "telemetry_record.h",
+    ],
+)
+
+cc_test(
+    name = "telemetry_record_test",
+    srcs = ["telemetry_record_test.cc"],
+    deps = [
+        ":telemetry",
+        "@rules_requirements//cc:case",
+    ],
 )
 
 cc_test(
@@ -3265,6 +3284,7 @@ py_test(
         "stack_bound.json",
         "stack_bound_p4.json",
         "telemetry.h",  # render health (#1424)
+        "telemetry_record.h",
         "unmapped_layout.h",
         "wled_discovery.cpp",
         ":esp32p4_player_c6_elf",
@@ -3303,6 +3323,7 @@ py_test(
         "stack_bound.json",
         "systimer_guard.h",
         "telemetry.h",  # render health (#1424)
+        "telemetry_record.h",
         "unmapped_layout.h",
         ":esp32c6_netstack_elf",
         "@embedded//tools:riscv_objdump",

@@ -1,6 +1,7 @@
 // The device log on the device (docs/design/device-log.md): the retained keep ring in RTC
 // no-init RAM, tapped from the Log() ring (serial_log.h), and the get_device_log server
-// over it and the netstack's session-close store (netstack_transport.cpp).
+// over it and the netstack's session-close store (netstack_transport.cpp), and the member
+// telemetry record (telemetry_record.h).
 //
 // Include from ONE translation unit per image (main.cpp, relay_main.cpp): it defines the
 // image's retained keep-ring storage.
@@ -26,6 +27,28 @@
 #endif
 
 namespace lm_devlog {
+
+// DEVICE_LOG_TELEMETRY (#1424): this chip's member telemetry record (main.cpp, relay_main.cpp;
+// weak: absent from an image without it). Source 1 on a front end answers the P4's half from
+// its HEARTBEAT copy.
+int telemetry_serve(const Request &q, uint8_t *out, size_t cap) __attribute__((weak));
+
+// The reply carrying one telemetry record (layout `layout`, `n` bytes): record 0 of 1.
+inline int encode_telemetry(const Request &q, const uint8_t *rec, size_t n, uint32_t layout, uint32_t boot_count,
+                            uint8_t *out, size_t cap) {
+  Reply r;
+  r.part = kPartTelemetry;
+  r.source = q.source;
+  r.node = q.node;
+  r.end = 1;
+  r.next = 1;
+  r.seg[0] = rec;
+  r.seg_len[0] = n;
+  r.layout = layout;
+  r.record_size = (uint32_t)n;
+  r.boot_count = boot_count;
+  return encode_reply(r, out, cap);
+}
 
 struct KeepStore {
   KeepHeader h;
@@ -139,6 +162,7 @@ inline int serve_local(const Request &q, uint8_t *out, size_t cap) {
   }
   // DEVICE_LOG_INCIDENTS: the incident ring (incident.h; weak: absent from an image without it).
   if (q.part == kPartIncidents && lm_incident_serve) return lm_incident_serve(q, (uint32_t)max, out, cap);
+  if (q.part == kPartTelemetry && telemetry_serve) return telemetry_serve(q, out, cap);
   return encode_error(q, "unsupported", out, cap);
 }
 
@@ -153,7 +177,9 @@ extern "C" int32_t lm_devlog_serve(const uint8_t *msg, uint32_t len, uint8_t *ou
   lm_devlog::Request q;
   if (!lm_devlog::parse_request(msg, len, &q)) return -1;
   q.node = 0;  // this chip: the gateway addressed it
-  if (q.source != 0) return lm_devlog::encode_error(q, "unsupported_source", out, cap);
+  // A P4 front end answers its P4's telemetry from the HEARTBEAT copy (no link round trip).
+  if (q.source != 0 && q.part != lm_devlog::kPartTelemetry)
+    return lm_devlog::encode_error(q, "unsupported_source", out, cap);
   return lm_devlog::serve_local(q, out, cap);
 }
 #endif

@@ -3805,6 +3805,11 @@ enum DeviceLogPart {
   DEVICE_LOG_TEXT = 0;       // the retained log text (Log() lines, noisy ones sampled)
   DEVICE_LOG_CLOSES = 1;     // session-close records + per-reason counters (binary)
   DEVICE_LOG_INCIDENTS = 2;  // incident ring records (binary)
+  // The member telemetry record (#1424; binary, one record: firmware/player_app/
+  // telemetry_record.h): mesh time against the peers, what loaded the effect and when, the
+  // render window and stalls, the last reset. Source 1 on a P4 lamp: the P4's (its front
+  // end answers from the copy the P4's link heartbeat carries, at most ~1 s old).
+  DEVICE_LOG_TELEMETRY = 3;
 }
 
 // Read part of a device's retained diagnostics. Reply: device_log. Paged: the client asks

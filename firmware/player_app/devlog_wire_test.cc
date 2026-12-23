@@ -187,6 +187,11 @@ void test_route_by_source() {
   assert(route(q, Chip::kFrontEnd) == Route::kForwardP4);
   assert(route(q, Chip::kP4) == Route::kLocal);  // what the front end forwarded
   assert(route(q, Chip::kPlayer) == Route::kBadSource);
+  // The P4's telemetry: the front end answers from its HEARTBEAT copy (#1424).
+  q.part = kPartTelemetry;
+  assert(route(q, Chip::kFrontEnd) == Route::kLocal);
+  assert(route(q, Chip::kPlayer) == Route::kBadSource);
+  q.part = kPartText;
   q.source = 2;
   assert(route(q, Chip::kFrontEnd) == Route::kBadSource);
   assert(route(q, Chip::kP4) == Route::kBadSource);

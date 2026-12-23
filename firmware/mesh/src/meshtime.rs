@@ -786,6 +786,11 @@ impl MeshTime {
         }
     }
 
+    /// Since the last quorum (or the start of forming), µs; None while unsynced.
+    pub fn quorum_age_us(&self, now_us: i64) -> Option<i64> {
+        (self.state != SyncState::Unsynced).then_some(now_us - self.quorum_us)
+    }
+
     /// [`MeshTime::report`] as of the last update (callers without a clock reading).
     pub fn report_last(&self) -> SyncReport {
         self.report(self.last_update_us.unwrap_or(0))

@@ -1891,6 +1891,147 @@ fn the_outbox_sends_controls_before_a_log_frame_and_oldest_first() {
     }
 }
 
+// ---- #1424 M2: member telemetry over the device-log path ----
+
+/// A mesh of `n` fixtures (one gateway) with the gateway open and every member listed.
+fn telemetry_mesh(n: usize, seed: u64) -> World {
+    use splanc_mesh::gateway::StatusMsg;
+    let mut w = room(n, seed);
+    let all: Vec<usize> = (0..n).collect();
+    let c = Credentials { mesh_id: w.mesh_id, site_secret: Some(SITE), ..Credentials::default() };
+    form(&mut w, &all, &c, 300, 30_000);
+    w.nodes[GW].stack.open_gateway(CONN).expect("envelope trust");
+    for node in w.nodes.iter_mut() {
+        node.stack.set_status(StatusMsg { firmware: 9, fps: 80, sync: 2, ..StatusMsg::default() });
+    }
+    w.run_ms(3_000);
+    w
+}
+
+fn telemetry_ask(node: NodeId) -> splanc_mesh::devlog::Ask {
+    splanc_mesh::devlog::Ask { part: 3, offset: 0, max_bytes: 0, source: 0, node: u32::from(node) }
+}
+
+/// What a telemetry session saw: when each read was admitted (global µs, member), when each
+/// control went out (op, global µs), and each control's delivery (member, op, global µs).
+#[derive(Default)]
+struct TmRun {
+    reads: Vec<(i64, NodeId)>,
+    controls: Vec<(u32, i64)>,
+    delivered: Vec<(usize, u32, i64)>,
+    airtime_us: i64,
+}
+
+/// `ms` of a show: a committed control to every member every `ctl_every_ms` (a scene button,
+/// a slider release), and, with `subscribe`, the app's telemetry subscription
+/// (web/src/net/mesh.ts subscribeMeshTelemetry): one member after the other, a read as soon
+/// as the gateway admits one (its device-log gate: one in flight, 250 ms apart, none within
+/// 500 ms of a control).
+fn telemetry_show(w: &mut World, op0: u32, ms: i64, ctl_every_ms: i64, subscribe: bool) -> TmRun {
+    let n = w.nodes.len();
+    let mut r = TmRun::default();
+    let air0 = w.air.stats().airtime_us;
+    let t0 = w.now();
+    let mut op = op0;
+    let mut next_ctl = t0 + 700_000;
+    let mut next_member = 1;
+    while w.now() - t0 < ms * 1_000 {
+        if w.now() >= next_ctl {
+            let t = w.local(GW);
+            let inner = [0xba, 0x01, 4, 0x08, 0, 0x10, (op & 0x7f) as u8];
+            if w.nodes[GW].stack.send_control(t, CONN, op, Targets::All, &inner).is_ok() {
+                r.controls.push((op, w.now()));
+            }
+            op += 1;
+            next_ctl += ctl_every_ms * 1_000;
+        }
+        if subscribe {
+            let t = w.local(GW);
+            let node = id(next_member);
+            if w.nodes[GW].stack.request_log(t, CONN as u8, &telemetry_ask(node)).is_ok() {
+                r.reads.push((w.now(), node));
+                next_member = next_member % (n - 1) + 1;
+            }
+        }
+        w.run_ms(1);
+    }
+    w.run_ms(500);
+    r.airtime_us = w.air.stats().airtime_us - air0;
+    for i in 1..n {
+        for (t, _, o, _) in w.nodes[i].controls() {
+            if o >= op0 && o < op {
+                r.delivered.push((i, o, t));
+            }
+        }
+    }
+    r
+}
+
+/// Per (member, control): the delivery latency from the control's send, µs, sorted.
+fn control_latencies(r: &TmRun) -> Vec<i64> {
+    let sent: std::collections::BTreeMap<u32, i64> = r.controls.iter().copied().collect();
+    let mut l: Vec<i64> = r.delivered.iter().filter_map(|&(_, o, t)| sent.get(&o).map(|s| t - s)).collect();
+    l.sort_unstable();
+    l
+}
+
+fn p99(sorted: &[i64]) -> i64 {
+    sorted[(sorted.len() * 99 / 100).min(sorted.len() - 1)]
+}
+
+/// #1424 M2 gate: telemetry reads go through the device-log gate, so none is admitted within
+/// 500 ms of a control, and every member answers with one record.
+#[test]
+fn telemetry_reads_never_follow_a_control_within_500_ms() {
+    let mut w = telemetry_mesh(5, 51);
+    let r = telemetry_show(&mut w, 7_000, 12_000, 1_300, true);
+    assert!(r.controls.len() >= 8 && r.reads.len() >= 10, "{} controls, {} reads", r.controls.len(), r.reads.len());
+    for &(at, node) in &r.reads {
+        let last = r.controls.iter().map(|c| c.1).filter(|&c| c <= at).max();
+        if let Some(c) = last {
+            assert!(at - c >= splanc_mesh::devlog::QUIET_US, "read of {node:#x} {} µs after a control", at - c);
+        }
+    }
+    let (answers, timeouts) = log_answers(&w);
+    assert_eq!(timeouts, 0);
+    assert!(answers.len() + 1 >= r.reads.len(), "{} answers for {} reads", answers.len(), r.reads.len());
+    for (_, msg) in &answers {
+        assert!(msg.len() >= 116, "a record per answer: {} B", msg.len());
+    }
+    let members: std::collections::BTreeSet<NodeId> = answers.iter().map(|(a, _)| a.node).collect();
+    assert_eq!(members.len(), 4, "every member read in turn");
+}
+
+/// #1424 M2 gate: a 16-member mesh with the app subscribed to every member's telemetry. Its
+/// airtime stays within 2 % of the air, and the controls a show sends meanwhile reach the
+/// members as fast as without it (p99 within 1 ms).
+#[test]
+fn a_telemetry_subscription_costs_little_air_and_no_control_latency() {
+    let seconds = 20;
+    let mut base = telemetry_mesh(16, 53);
+    let b = telemetry_show(&mut base, 8_000, seconds * 1_000, 2_000, false);
+    let mut w = telemetry_mesh(16, 53);
+    let s = telemetry_show(&mut w, 8_000, seconds * 1_000, 2_000, true);
+    let (answers, timeouts) = log_answers(&w);
+    let extra = s.airtime_us - b.airtime_us;
+    let share = extra as f64 / (seconds as f64 * 1e6);
+    let (lb, ls) = (control_latencies(&b), control_latencies(&s));
+    println!(
+        "telemetry x16: {} reads, {} answers, {timeouts} timeouts; airtime +{extra} µs = {:.2} % of {seconds} s; control p99 {} -> {} µs ({} / {} deliveries)",
+        s.reads.len(),
+        answers.len(),
+        share * 100.0,
+        p99(&lb),
+        p99(&ls),
+        lb.len(),
+        ls.len()
+    );
+    assert!(s.reads.len() >= 15 * seconds as usize / 10, "the subscription ran: {} reads", s.reads.len());
+    assert!(share <= 0.02, "telemetry airtime {:.2} %", share * 100.0);
+    assert_eq!(ls.len(), lb.len(), "every control delivered as without the subscription");
+    assert!(p99(&ls) - p99(&lb) <= 1_000, "control p99 {} -> {} µs", p99(&lb), p99(&ls));
+}
+
 // ---- ctrldrop C9: a whole-mesh slider drag through a slow gateway radio ----
 
 /// `ClientMessage{set_uniforms{values: [{slot, [v]}], commit, seq}}` as protobuf-es writes it.
