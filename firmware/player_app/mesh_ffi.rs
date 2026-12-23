@@ -1513,6 +1513,13 @@ pub unsafe extern "C" fn ns_mesh_test(m: *mut Mesh, dst: u16, port: u8, n: u32, 
     1
 }
 
+/// Step this node's mesh time by `delta_us` (console MESH TIMESTEP, the telemetry's HITL
+/// test, #1424 M4). 0: not synced.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_time_step(m: *mut Mesh, now_us: i64, delta_us: i64) -> u32 {
+    u32::from((*m).stack.time.inject_step(now_us, delta_us))
+}
+
 /// Clear the test receive counters.
 #[no_mangle]
 pub unsafe extern "C" fn ns_mesh_test_reset(m: *mut Mesh) {

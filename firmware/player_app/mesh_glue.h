@@ -99,6 +99,7 @@ uint32_t ns_mesh_set(void *m, uint32_t what, uint32_t v) __attribute__((weak));
 uint32_t ns_mesh_test(void *m, uint16_t dst, uint8_t port, uint32_t n, uint32_t iv_us, uint16_t len,
                       uint32_t want_ack, uint8_t tag, int64_t now_us) __attribute__((weak));
 void ns_mesh_test_reset(void *m) __attribute__((weak));
+uint32_t ns_mesh_time_step(void *m, int64_t now_us, int64_t delta_us) __attribute__((weak));
 uint32_t ns_mesh_replay(void *m, uint32_t n) __attribute__((weak));
 uint32_t ns_mesh_report(void *m, uint32_t what, uint32_t idx, uint8_t *out, uint32_t cap, int64_t now_us)
     __attribute__((weak));
@@ -920,6 +921,12 @@ bool console(const char *line) {
   } else if (!strcmp(a, "TESTRX")) {
     report(4);
     Console().printf("[mesh] testrxend\n");
+  } else if (!strncmp(a, "TIMESTEP ", 9) && ns_mesh_time_step) {
+    // MESH TIMESTEP <µs>: step this node's mesh time (fault injection, the telemetry's HITL
+    // test, #1424): counted and reported as a step; its peers pull it back.
+    const long d = strtol(a + 9, nullptr, 0);
+    const uint32_t ok = ns_mesh_time_step(g_mesh, now, d);
+    Console().printf("[mesh] %s timestep %ld us\n", ok ? "ok" : "? (not synced)", d);
   } else if (!strcmp(a, "TESTRESET")) {
     ns_mesh_test_reset(g_mesh);
     Console().printf("[mesh] ok testreset\n");

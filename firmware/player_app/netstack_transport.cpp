@@ -4057,6 +4057,16 @@ void netstack_loop() {
         } else if (plen >= 5 && lm_mesh::console(pbuf)) {
           // the mesh console (mesh_glue.h)
 #endif
+        } else if (plen >= 6 && strncmp(pbuf, "STALL ", 6) == 0) {
+          // STALL <ms>: hold loopTask for that long (fault injection, the telemetry's HITL
+          // test, #1424). The render task keeps running; at most 3 s (the task watchdog).
+          uint32_t ms = strtoul(pbuf + 6, nullptr, 0);
+          if (ms > 3000) ms = 3000;
+          Console().printf("[stall] holding loopTask %lu ms\n", (unsigned long)ms);
+          const int64_t t0 = esp_timer_get_time();
+          while (esp_timer_get_time() - t0 < (int64_t)ms * 1000) {
+          }
+          Console().printf("[stall] released\n");
         } else if (plen >= 8 && strncasecmp(pbuf, "INCIDENT", 8) == 0 && lm_incident_console) {
           lm_incident_console(pbuf + 8);  // the incident ring (incident.h): LIST | TEST | PANIC
         } else if (plen >= 5 && strncasecmp(pbuf, "kiosk", 5) == 0) {

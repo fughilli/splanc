@@ -260,6 +260,121 @@ def parse_device_log(raw: bytes) -> dict | None:
         return None
 
 
+# -- member telemetry (#1424 M4) -------------------------------------------------------------
+
+TELEMETRY_PART = 3
+TELEMETRY_SIZE = 116
+# Each injected fault must show in the gateway-relayed telemetry this soon.
+TELEMETRY_WITHIN_S = 5.0
+# A mesh-time step reads back within this of what was injected.
+STEP_TOLERANCE_US = 50
+LOAD_SOURCES = [
+    "unknown",
+    "app",
+    "mesh_control",
+    "mesh_share",
+    "catch_up",
+    "loop",
+    "schedule",
+    "boot",
+]
+ESP_RST_SW = 3
+
+
+def parse_telemetry(rec: bytes) -> dict | None:
+    """telemetry_record.h layout 1 (little-endian) as a dict; None if short."""
+    import struct
+
+    if len(rec) < TELEMETRY_SIZE:
+        return None
+    (flags, sync, boot_count, uptime_s, firmware) = struct.unpack_from("<BBHII", rec, 0)
+    (q_offset_us, q_err_us, spread_us) = struct.unpack_from("<iII", rec, 12)
+    (sources, agree, quorum_age_ds, steps, slews) = struct.unpack_from("<BBHHH", rec, 24)
+    (last_step_us, last_step_age_ms, drift_ppb) = struct.unpack_from("<iIi", rec, 32)
+    (clock_jumps, link_rtt_us, link_off_us) = struct.unpack_from("<HHi", rec, 44)
+    (effect_hash, fx_gen, load_source, epoch_flags, epoch_gen) = struct.unpack_from(
+        "<IIBBH", rec, 52
+    )
+    (load_age_ms, apply_at_ms, sample_mesh_ms, sample_fx_ms) = struct.unpack_from("<IIII", rec, 64)
+    (iv_min, iv_mean, iv_max, frames, late, late_total) = struct.unpack_from("<HHHHHH", rec, 80)
+    (rung, achieved, loop_max_ms, stalls, stalls_long, reloads, window_age_ms) = struct.unpack_from(
+        "<BBHHHHH", rec, 92
+    )
+    (reset_reason, incident_kind, incident_boots_ago, incident_code, incident_pc, stall_max_ms) = (
+        struct.unpack_from("<BBBBII", rec, 104)
+    )
+    return {
+        "flags": flags,
+        "sync": sync,
+        "boot_count": boot_count,
+        "uptime_s": uptime_s,
+        "firmware": firmware,
+        "q_offset_us": q_offset_us,
+        "q_err_us": q_err_us,
+        "spread_us": spread_us,
+        "sources": sources,
+        "agree": agree,
+        "steps": steps,
+        "slews": slews,
+        "last_step_us": last_step_us,
+        "last_step_age_ms": None if last_step_age_ms == 0xFFFFFFFF else last_step_age_ms,
+        "drift_ppb": drift_ppb,
+        "effect_hash": effect_hash,
+        "local_look": bool(flags & 0x80),
+        "fx_gen": fx_gen,
+        "load_source": (
+            LOAD_SOURCES[load_source] if load_source < len(LOAD_SOURCES) else str(load_source)
+        ),
+        "load_age_ms": None if load_age_ms == 0xFFFFFFFF else load_age_ms,
+        "apply_at_ms": apply_at_ms,
+        "iv_us": [iv_min * 10, iv_mean * 10, iv_max * 10],
+        "frames": frames,
+        "late": late,
+        "late_total": late_total,
+        "rung_fps": rung,
+        "achieved_fps": achieved,
+        "loop_max_ms": loop_max_ms,
+        "stalls": stalls,
+        "stalls_long": stalls_long,
+        "reloads": reloads,
+        "reset_reason": reset_reason,
+        "incident_kind": incident_kind,
+        "stall_max_ms": stall_max_ms,
+    }
+
+
+def telemetry_verdict(name: str, tm: dict) -> list[str]:
+    """The telemetry phase (#1424 M4): every injected fault shows in the gateway-relayed
+    record within TELEMETRY_WITHIN_S with the right value, and no control was dropped."""
+    why: list[str] = []
+    if not tm.get("baseline"):
+        return [f"{name}: no telemetry from member {tm.get('node')} through the gateway"]
+    checks = {
+        "stall": lambda r, i: r["stall_max_ms"] >= i["ms"]
+        and r["stalls_long"] > i["stalls_long_before"],
+        "step": lambda r, i: r["steps"] > i["steps_before"]
+        and abs(abs(r["last_step_us"]) - abs(i["us"])) <= STEP_TOLERANCE_US,
+        "load": lambda r, i: r["load_source"] == "app"
+        and (r["load_age_ms"] or 0) <= i["within_ms"],
+        "reboot": lambda r, i: r["boot_count"] != i["boot_before"]
+        and r["reset_reason"] == ESP_RST_SW,
+    }
+    for k, ok in checks.items():
+        inj = tm.get(k)
+        if inj is None:
+            why.append(f"{name}: {k} was not injected")
+            continue
+        rec, at = inj.get("record"), inj.get("seen_s")
+        if rec is None or not ok(rec, inj):
+            why.append(f"{name}: {k} never showed right in the telemetry: {inj}")
+        elif at is None or at > TELEMETRY_WITHIN_S:
+            why.append(f"{name}: {k} showed after {at} s (> {TELEMETRY_WITHIN_S} s)")
+    for k, v in (tm.get("control_drops") or {}).items():
+        if v:
+            why.append(f"{name}: control drops {k} = {v}")
+    return why
+
+
 def devlog_verdict(name: str, dl: dict) -> list[str]:
     """The device-log phase: a member's TEXT log arrives through the gateway when the mesh is
     quiet (before and after the drag), no read goes out while the drag's controls flow, and
@@ -446,6 +561,9 @@ def verdict(phases: dict[str, dict], members: int) -> tuple[bool, list[str]]:
         ab = p.get("absent")
         if ab is not None:
             why.extend(absent_reasons(name, ab))
+        tm = p.get("telemetry")
+        if tm is not None:
+            why.extend(telemetry_verdict(name, tm))
         live = p.get("live")
         if live is not None:
             for k, d in live.get("dispatched", {}).items():
@@ -461,6 +579,6 @@ def verdict(phases: dict[str, dict], members: int) -> tuple[bool, list[str]]:
         ):
             if p["fps_min"] < base_fps - 2:
                 why.append(f"{name}: render {p['fps_min']} fps < baseline {base_fps} - 2")
-        if p.get("resets") and not p.get("resets_exempt"):
+        if p.get("resets", 0) > p.get("resets_allowed", 0) and not p.get("resets_exempt"):
             why.append(f"{name}: {p['resets']} reset(s)")
     return (not why, why)
