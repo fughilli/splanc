@@ -15,7 +15,7 @@
   # The matching ON-RIG substituter is nix/attic-substituter.nix (baked into the system).
   nixConfig = {
     extra-substituters = [ "http://attic.tail6b8ad3.ts.net:8080/splanc" ];
-    extra-trusted-public-keys = [ "splanc:MWmTqIgwyOOGTh2wazhPPnVAsIIAV9pEXqhhorIWdvw=" ];
+    extra-trusted-public-keys = [ "splanc:TcRAVssv6KzL560oYVK58+IrvgOSxvPJFzVmLwxZoYk=" ];
   };
 
   inputs = {
