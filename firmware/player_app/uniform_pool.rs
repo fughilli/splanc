@@ -418,13 +418,7 @@ pub(crate) unsafe fn publish(name: &[u8], vals: &[f32]) -> bool {
             if (0..FIXED).any(|i| entry_name(i) == name) {
                 return false;
             }
-            let Some(k) = free_slot() else { return false };
-            let e = &mut (*addr_of_mut!(DYN))[k];
-            *e = EMPTY;
-            e.name[..name.len()].copy_from_slice(name);
-            e.name_len = name.len() as u8;
-            e.width = vals.len() as u8;
-            rebind_all();
+            let Some(k) = publish_new(name, vals.len() as u8) else { return false };
             k
         }
     };
@@ -441,7 +435,29 @@ pub(crate) unsafe fn publish(name: &[u8], vals: &[f32]) -> bool {
     true
 }
 
+/// `publish`'s first value for `name` (not a fixed entry's): a new dynamic entry, or `None`
+/// with the pool full.
+///
+/// Out of line, like [`out_publish`]: `publish` is pinned in the per-frame `flash-first` block
+/// (ld/esp32c6_iram_to_flash.txt) and runs this once per name, never per frame.
+#[inline(never)]
+unsafe fn publish_new(name: &[u8], width: u8) -> Option<usize> {
+    let k = free_slot()?;
+    let e = &mut (*addr_of_mut!(DYN))[k];
+    *e = EMPTY;
+    e.name[..name.len()].copy_from_slice(name);
+    e.name_len = name.len() as u8;
+    e.width = width;
+    rebind_all();
+    Some(k)
+}
+
 /// A local topic publication (a driver export named `a/b`) for the mesh to send.
+///
+/// Out of line, and not under `publish`'s `flash-first` pin (ld/esp32c6_iram_to_flash.txt): the
+/// pinned frame block must not grow for a path only a topic-publishing driver takes.
+#[inline(never)]
+#[cold]
 unsafe fn out_publish(name: &[u8], vals: &[f32]) {
     let out = &mut *addr_of_mut!(OUT);
     let k = match out[..OUT_LEN].iter().position(|o| &o.name[..o.name_len as usize] == name) {

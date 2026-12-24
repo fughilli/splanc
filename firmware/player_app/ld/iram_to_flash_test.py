@@ -36,6 +36,8 @@ class RewriteTest(unittest.TestCase):
         # EXCLUDE_FILE entries + explicit flash statements.
         added = set(tok(self.ours)) - set(tok(self.sdk))
         carved = {"*" + r[0] + ".*" for r in self.rules if ":" in r[0] and r[1]}
+        # ...and the file-qualified `rodata-first:` statements (rule kind 7), as written.
+        carved |= {t for r in self.rules if r[0] == "rodata-first:" for t in tok(" ".join(r[1]))}
         self.assertLessEqual(added, carved, "the rewrite must only move listed sections")
 
     def test_ram_placement_lines_are_gone(self):
@@ -121,6 +123,16 @@ class RewriteTest(unittest.TestCase):
                 [i for i, ln in enumerate(lines) if ln.strip() == stmt], [start + 1 + k], stmt
             )
         self.assertEqual(catch_all, start + 1 + len(pins))
+
+    def test_rodata_pins_open_flash_rodata(self):
+        # Rule kind 7: the `rodata-first:` statements follow `_flash_rodata_start`, in rule
+        # order, ahead of the catch-all that would otherwise take their sections.
+        pins = [r for r in self.rules if r[0] == "rodata-first:"]
+        self.assertTrue(pins)
+        lines = [ln.strip() for ln in self.ours.splitlines()]
+        start = lines.index("_flash_rodata_start = ABSOLUTE(.);")
+        for k, (_, secs) in enumerate(pins):
+            self.assertEqual(lines[start + 1 + k], iram_to_flash.rodata_statement(secs).strip())
 
 
 if __name__ == "__main__":
