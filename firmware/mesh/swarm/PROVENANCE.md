@@ -87,6 +87,9 @@ shim (UWB radio, TDMA, DS-TWR, fusion).
     drives `update::Updater` only with feature `fw_update`, and swarm settings bundles only
     with feature `swarm_settings`. Both are on in `:swarm_net` and, by desk D-463, in
     `:swarm_net_fw` too (the C6 keeps them for OTA over the mesh, Phase 2).
+11. **`Header::peek`.** Reads a MeshPacket's header without copying its payload, so the
+    BLE leg can tell copies of one packet apart by `(origin, id, attempt)`
+    (docs/design/mesh-discovery-invite.md §4).
 
 The Splanc layer on top (backhaul trait, link frame codec, node driver, loopback backhaul)
 is `//firmware/mesh`, outside this directory.

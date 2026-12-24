@@ -19,7 +19,7 @@
 use swarm_net::net::NetOf;
 use swarm_net::update::Flash;
 
-use crate::backhaul::{Backhaul, NodeId, RxMeta, TxClass};
+use crate::backhaul::{Backhaul, BackhaulId, Flood, NodeId, RxMeta, TxClass};
 use crate::envelope::Header;
 use crate::link::{self, Frame, Reject, MIN_MTU};
 use crate::security::{FrameGuard, Opened, Plain};
@@ -112,6 +112,8 @@ pub struct Node<B: Backhaul, const P: usize, G: FrameGuard = Plain> {
     mtu: usize,
     next_slot_us: Option<i64>,
     next_beacon_us: Option<i64>,
+    /// The leg the last received frame came on.
+    pub last_backhaul: BackhaulId,
 }
 
 impl<B: Backhaul, const P: usize> Node<B, P, Plain> {
@@ -183,6 +185,7 @@ impl<B: Backhaul, const P: usize, G: FrameGuard> Node<B, P, G> {
         addr_of_mut!((*dst).mtu).write(mtu);
         addr_of_mut!((*dst).next_slot_us).write(None);
         addr_of_mut!((*dst).next_beacon_us).write(None);
+        addr_of_mut!((*dst).last_backhaul).write(BackhaulId(0));
         Ok(())
     }
 
@@ -251,7 +254,15 @@ impl<B: Backhaul, const P: usize, G: FrameGuard> Node<B, P, G> {
         self.stats.rx += 1;
         let t = meta.rx_us;
         match r.frame {
-            Frame::Mesh(b) => self.net.on_mesh(t, b, meta.rssi_dbm as f32, flash),
+            Frame::Mesh(b) => {
+                // A packet that came over a BLE link never goes back over it.
+                if meta.backhaul == crate::ble_leg::BLE_BACKHAUL {
+                    if let (Some(h), Some(leg)) = (swarm_net::mesh::Header::peek(b), self.backhaul.ble_leg()) {
+                        leg.note_from_link(Flood::of(&h, 0).key);
+                    }
+                }
+                self.net.on_mesh(t, b, meta.rssi_dbm as f32, flash)
+            }
             Frame::FwRequest { dest, payload } => {
                 if dest == me {
                     self.net.on_fw_request(t, payload);
@@ -277,6 +288,7 @@ impl<B: Backhaul, const P: usize, G: FrameGuard> Node<B, P, G> {
     /// returned (its bytes in `scratch`). `scratch` must hold the backhaul's MTU.
     pub fn poll_rx<'s>(&mut self, now_us: i64, flash: &mut dyn Flash, scratch: &'s mut [u8]) -> Rx<'s> {
         let Some(meta) = self.backhaul.recv(scratch) else { return Rx::Idle };
+        self.last_backhaul = meta.backhaul;
         let len = meta.len.min(scratch.len());
         match self.on_rx(now_us, &mut scratch[..len], &meta, flash) {
             Some(Up::Plain(header, body)) => Rx::Plain { meta, header, body },
@@ -290,6 +302,11 @@ impl<B: Backhaul, const P: usize, G: FrameGuard> Node<B, P, G> {
     /// backhaul stamps its completion). `frame` and `sealed` are scratch for the link frame
     /// and the envelope.
     pub fn send_time(&mut self, now_us: i64, body: &[u8], frame: &mut [u8], sealed: &mut [u8]) -> bool {
+        self.send_time_to(now_us, None, body, frame, sealed)
+    }
+
+    /// [`Node::send_time`] to one neighbour (a BLE link's peer: the link carries it alone).
+    pub fn send_time_to(&mut self, now_us: i64, dst: Option<NodeId>, body: &[u8], frame: &mut [u8], sealed: &mut [u8]) -> bool {
         if !self.guard.can_seal() {
             return false;
         }
@@ -301,7 +318,7 @@ impl<B: Backhaul, const P: usize, G: FrameGuard> Node<B, P, G> {
             self.stats.tx_unsealed += 1;
             return false;
         };
-        match self.backhaul.send_class(&sealed[..k], None, TxClass::Time) {
+        match self.backhaul.send_class(&sealed[..k], dst, TxClass::Time) {
             Ok(()) => {
                 self.stats.tx += 1;
                 self.stats.time_tx += 1;
@@ -423,7 +440,16 @@ impl<B: Backhaul, const P: usize, G: FrameGuard> Node<B, P, G> {
                 self.stats.tx_unsealed += 1;
                 continue;
             };
-            match self.backhaul.send_class(&sealed[..k], f.dst(), TxClass::Data) {
+            // A mesh packet says which packet it is, so a BLE link carries each once.
+            let flood = match f {
+                Frame::Mesh(b) => swarm_net::mesh::Header::peek(b).map(|h| Flood::of(&h, self.net.mesh.cfg.priority(h.port))),
+                _ => None,
+            };
+            let r = match flood {
+                Some(fl) => self.backhaul.send_flood(&sealed[..k], f.dst(), TxClass::Data, fl),
+                None => self.backhaul.send_class(&sealed[..k], f.dst(), TxClass::Data),
+            };
+            match r {
                 Ok(()) => self.stats.tx += 1,
                 Err(_) => self.stats.tx_busy += 1,
             }

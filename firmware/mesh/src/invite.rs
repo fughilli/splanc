@@ -41,6 +41,11 @@ pub const DELIVER_EVERY_US: i64 = 1_000_000;
 /// A member delivers only to a lamp it heard this recently.
 pub const HEARD_US: i64 = 120_000_000;
 
+/// A target reachable on Wi-Fi: its hello heard within three hello periods. Older than that
+/// it may have left the channel (or Wi-Fi range) and be heard only by its BLE beacon; an
+/// invite sent over the air to a stale hearing goes nowhere, so a link carries it instead.
+pub const WIFI_REACH_US: i64 = 3 * crate::discovery::HELLO_EVERY_US;
+
 /// What the admin signs and the gateway sends to members.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InviteCmd {
@@ -207,11 +212,14 @@ pub struct Delivery {
     pub cmd: InviteCmd,
     pub tries: u8,
     pub next_us: i64,
+    /// Its tries went over a BLE link to the target (the air's tries may have gone to a
+    /// stale hearing: a link earns a fresh set).
+    pub over_link: bool,
 }
 
 impl Delivery {
     pub fn new(cmd: InviteCmd, now_us: i64, jitter_us: i64) -> Delivery {
-        Delivery { cmd, tries: 0, next_us: now_us + jitter_us }
+        Delivery { cmd, tries: 0, next_us: now_us + jitter_us, over_link: false }
     }
 
     /// Whether to send now (and count it).
@@ -226,6 +234,21 @@ impl Delivery {
 
     pub fn done(&self) -> bool {
         self.tries >= DELIVER_TRIES
+    }
+
+    /// A link to the target is up: send over it, with a fresh set of tries once.
+    pub fn link_up(&mut self, now_us: i64) {
+        if !self.over_link {
+            self.over_link = true;
+            self.tries = 0;
+            self.next_us = now_us;
+        }
+    }
+
+    /// Still worth a BLE link: its tries not yet all made over one (whatever the air's
+    /// tries did; a link that closed early, a discovery link, leaves some to make).
+    pub fn wants_link(&self) -> bool {
+        !(self.over_link && self.done())
     }
 }
 
@@ -316,5 +339,24 @@ mod tests {
         assert!(d.due(300 + 2 * DELIVER_EVERY_US));
         assert!(!d.due(300 + 9 * DELIVER_EVERY_US));
         assert!(d.done());
+    }
+
+    /// Tries spent over the air (a stale hearing) still leave a link its own set.
+    #[test]
+    fn a_link_gets_its_own_tries() {
+        let cmd = InviteCmd { target: 1, key_hash: [0; 8], nonce: 1, not_after: 0, sig: [0; 64] };
+        let mut d = Delivery::new(cmd, 0, 0);
+        for k in 0..DELIVER_TRIES as i64 {
+            assert!(d.due(k * DELIVER_EVERY_US));
+        }
+        assert!(d.done() && d.wants_link(), "air tries done; a link still wanted");
+        let t = 10 * DELIVER_EVERY_US;
+        d.link_up(t);
+        assert!(d.due(t), "at once over the link");
+        d.link_up(t + 1);
+        assert!(!d.due(t + 1), "one fresh set only");
+        assert!(d.wants_link(), "a link that closes early leaves tries to make");
+        assert!(d.due(t + DELIVER_EVERY_US) && d.due(t + 2 * DELIVER_EVERY_US));
+        assert!(d.done() && !d.wants_link());
     }
 }
