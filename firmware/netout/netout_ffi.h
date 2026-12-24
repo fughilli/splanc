@@ -53,6 +53,8 @@ typedef struct {
   uint8_t mac[6];
   uint32_t tx_frames;
   uint32_t tx_errors;
+  uint32_t ddp_rx_frames;  // DDP datagrams received on UDP 4048 (counted, never rendered)
+  uint64_t ddp_rx_bytes;
 } NetoutLinkStatus;
 
 typedef struct {

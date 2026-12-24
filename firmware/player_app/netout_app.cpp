@@ -62,6 +62,7 @@ size_t encode_state(const char *err, uint8_t *out, size_t cap) {
   NetoutLinkStatus st;
   eth_p4_status(&st);
   net_output_counters(&st.tx_frames, &st.tx_errors);
+  net_output_ddp_rx_counters(&st.ddp_rx_frames, &st.ddp_rx_bytes);
   if (err == nullptr || *err == 0) err = eth_p4_error();
   return netout_encode_state(&st, err, out, cap);
 }
