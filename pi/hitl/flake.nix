@@ -38,7 +38,9 @@
     # The generalized reservation system. Not a flake (plain Go module source);
     # buildGoModule consumes it in nix/packages.nix. Kept in lockstep with the
     # @hitl_reserve git_override in //MODULE.bazel — bump both together. Now
-    # fee9375 (hitl-reserve main: #39 adb probe never starts a server; #38 unit health checks: idle units are probed
+    # 7821cc8 (hitl-reserve main: #41 provisioning-AP health check, a rig whose AP
+    # stops admitting its booked DUTs is rig-down; #40 a board whose USB descriptor
+    # rules out its catalog chip is suspended (wrong-chip); #39 adb probe never starts a server; #38 unit health checks: idle units are probed
     # and broken ones suspended, a request only they could serve is rig-down;
     # #37 podman lifecycle survives a redeploy +
     # stale netavark forward purge, #36 advisory automatic concurrency cap
@@ -46,7 +48,7 @@
     # until a catalog opts in), #31 runtime limits + restarts re-adopt running
     # reservations, #30 board identity, on #23-#29; see the MODULE.bazel comment).
     hitl-reserve = {
-      url = "github:fughilli/hitl-reserve/fee937508e1a3027d3319bf38c3498da2d2e68df";
+      url = "github:fughilli/hitl-reserve/7821cc8c2d0bd641788b6b5badf6aeaf23ffa5dd";
       flake = false;
     };
   };
