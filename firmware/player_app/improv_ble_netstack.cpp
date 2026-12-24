@@ -21,6 +21,9 @@
 #include <cstring>
 
 #include "esp_bt.h"
+#include "esp_err.h"
+#include "esp_heap_caps.h"
+#include "esp_system.h"
 #include "esp_mac.h"
 #include "esp_timer.h"
 #include "firmware/player_app/serial_log.h"
@@ -179,6 +182,8 @@ void ring_commit(uint32_t at, uint32_t n) {
 // write lost here is a corrupt upload stream).
 volatile uint32_t g_ring_drops = 0;
 bool g_up = false;
+// esp_bt_controller_init + enable both succeeded: the HCI transport may be used.
+bool g_ctrl_up = false;
 uint8_t g_ble_addr[6] = {0};  // the advertising address (LE order), for mesh discovery
 
 // Controller -> host EVENT: raw [code][len][params...]; prepend the H4 EVT type and
@@ -320,7 +325,9 @@ int on_acl(void *om, void *) {
 
 // Send a netstack HCI packet ([H4 type][payload]) to the controller.
 void hci_send(const uint8_t *pkt, uint32_t n) {
-  if (n < 2) return;
+  // Never hand the controller transport a packet when the controller is not up: a failed
+  // esp_bt_controller_init/enable leaves its HCI pools uninitialised.
+  if (!g_ctrl_up || n < 2) return;
   if (pkt[0] == 0x01) {  // command
     uint8_t *buf = r_ble_hci_trans_buf_alloc(BLE_HCI_TRANS_BUF_CMD);
     if (!buf) return;
@@ -347,7 +354,17 @@ void improv_ble_begin(const char *device_name, uint8_t /*initial_state*/) {
   esp_bt_controller_mem_release(ESP_BT_MODE_CLASSIC_BT);
   esp_bt_controller_config_t cfg = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
   esp_err_t e = esp_bt_controller_init(&cfg);
-  e |= esp_bt_controller_enable(ESP_BT_MODE_BLE);
+  if (e == ESP_OK) e = esp_bt_controller_enable(ESP_BT_MODE_BLE);
+  if (e != ESP_OK) {
+    // Stay down rather than drive a controller that is not running: no HCI transport
+    // binding, no HCI traffic (hci_send checks g_ctrl_up), and g_up stays false, so
+    // every improv_ble_* entry point is a no-op. Wi-Fi and the player keep working.
+    Log().printf("[ble] controller bring-up FAILED: %s (0x%x), heap free=%u largest=%u; BLE off\n",
+                 esp_err_to_name(e), (unsigned)e, (unsigned)esp_get_free_heap_size(),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    return;
+  }
+  g_ctrl_up = true;
   r_ble_hci_trans_cfg_hs(on_evt, nullptr, on_acl, nullptr);
 
   ns_ble_setup();
