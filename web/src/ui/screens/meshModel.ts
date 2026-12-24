@@ -31,6 +31,10 @@ export interface MeshMemberRow {
   /** Its own app server, from the address it told the mesh (null: none said; the
    * connected fixture itself). */
   lanUrl: string | null;
+  /** It takes a firmware update over the mesh (its loader said so; never the connected one). */
+  meshOta: boolean;
+  /** Its brightness (0..1) as its last status said (proto3 omits 0); null: the connected one. */
+  brightness: number | null;
 }
 
 export interface MeshSectionModel {
@@ -168,6 +172,8 @@ export function meshSectionModel(s: MeshStateInfo | null, rec: MeshRecord | unde
       synced: m.sync === 2,
       keyHash: r?.keyHash ?? null,
       lanUrl: self ? null : memberLanUrl(m),
+      meshOta: !self && m.meshOta === true,
+      brightness: self ? null : Math.min(1, (m.brightness ?? 0) / 255),
     };
   });
   const n = rows.length;

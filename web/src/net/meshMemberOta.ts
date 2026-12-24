@@ -53,6 +53,9 @@ const ADMIN_TEXT: Record<string, string> = {
   MESH_ADMIN_ADMIN_ONLY: "Only the mesh's owner can update its fixtures.",
   MESH_ADMIN_NO_MEMORY: "The connected fixture is short of memory right now. Try again in a minute.",
   MESH_ADMIN_NO_MEMBERS: "The connected fixture has no update for it in progress.",
+  // Its loader predates updates over the mesh (design §19): a bootloader updates only over USB.
+  MESH_ADMIN_MEMBER_TOO_OLD:
+    "This lamp's bootloader is too old to update over the mesh, and a bootloader updates only over USB. Update it once over USB; after that it updates over the mesh.",
 };
 
 function adminErr(r: MeshAdminResultInfo): string | null {
