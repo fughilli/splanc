@@ -268,7 +268,10 @@ jobs:
       - name: Simulator vs real rig
         run: |
           sims=()
-          for f in "$RUNNER_TEMP"/sim/sim-verdict-*.json; do [ -e "$f" ] && sims+=(--sim "$f"); done
+          # Each shard's artifact keeps its paths relative to their common root (the verdict
+          # lands under _temp/), so search the download rather than globbing its top.
+          while IFS= read -r f; do sims+=(--sim "$f"); done < <(find "$RUNNER_TEMP/sim" -name 'sim-verdict-*.json' | sort)
+          echo "${#sims[@]} shard verdict args"
           rig=()
           [ -s "$RUNNER_TEMP/rig/hitl-verdict.json" ] && rig=(--rig "$RUNNER_TEMP/rig/hitl-verdict.json" --rig-url "${RIG_URL:-}" --rig-label "${RIG_LABEL:-real rig}")
           python3 pi/hitl/ci/sim_compare.py --tests pi/hitl/sim/ci_tests.txt "${sims[@]}" "${rig[@]}" \
