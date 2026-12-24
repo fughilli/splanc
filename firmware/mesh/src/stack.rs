@@ -2736,6 +2736,19 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         }
         self.node.net.send(dest, port as u8, body, want_ack).ok_or(SendError::QueueFull)
     }
+
+    /// Send to this member's radio neighbours only (hop limit 0: never relayed). A topic's
+    /// local scope (docs/design/mesh-messaging.md §2.6): N - 1 transmissions where a flood
+    /// costs about N x (N - 1).
+    pub fn send_local(&mut self, port: Port, body: &[u8]) -> Result<u16, SendError> {
+        if !self.membership.is_member() {
+            return Err(SendError::NotMember);
+        }
+        if body.len() > self.node.max_payload() {
+            return Err(SendError::TooBig);
+        }
+        self.node.net.mesh.send_with_hops(BROADCAST, port as u8, body, false, 0).ok_or(SendError::QueueFull)
+    }
 }
 
 /// Write `f()` into `dst` from a frame of its own (never inlined): a by-value temporary of
