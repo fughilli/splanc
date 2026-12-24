@@ -17,7 +17,10 @@ target. The lane turns each target's attempts into one of:
                daemon / ssh / tunnel failed, or bazel killed the test while it was
                still queued). It FAILS the job even when a later attempt passed on
                another rig, and the summary names the rig so a down rig is plain to
-               see. Never re-queued or skipped: a down rig is an addressable outage
+               see. When an attempt also failed on its own (reached the hardware,
+               failed) and none passed, the why adds "; test failure (attempt N: ...)":
+               that target is a real failure as well as an outage, never infra to re-run.
+               Never re-queued or skipped: a down rig is an addressable outage
                (power, network), not noise to hide (owner rule, 2026-12-04).
   QUARANTINED  listed in quarantine.toml: still runs and reports PASS/FLAKY/FAIL, never
                gates. A RIG_DOWN still gates under quarantine: quarantine excuses the
@@ -316,7 +319,11 @@ def judge(
     if rig:
         # Even if a later attempt passed (on another rig): the outage must show.
         whys = ", ".join(sorted({r["why"] for r in rig}))
-        return RIG_DOWN, f"rig availability failure: {whys}", rows
+        why = f"rig availability failure: {whys}"
+        tested = [r for r in rows if r.get("kind") == "test"]
+        if tested and o.overall not in ("PASSED", "FLAKY"):
+            why += f"; {_test_why(tested)}"
+        return RIG_DOWN, why, rows
     if o.overall in ("PASSED", "FLAKY"):
         failed = [r for r in rows if r.get("kind") == "test"]
         if failed:
@@ -371,11 +378,31 @@ def verdict(
             failed = [r for r in all_rows if r.get("kind") == "test"]
             if failed:
                 v, why = FLAKY, _flaky_why(failed)
+        tested = [r for r in all_rows if r.get("kind") == "test"]
+        if (
+            v == RIG_DOWN
+            and tested
+            and status not in ("PASSED", "FLAKY")
+            and TEST_FAILURE_WHY not in why
+        ):
+            why += f"; {_test_why(tested)}"  # in any invocation; see _test_why
         if label in quarantine and v != RIG_DOWN:  # quarantine never hides a down rig
             results.append(Result(label, QUARANTINED, status, why, v, all_rows or rows))
         else:
             results.append(Result(label, v, status, why, "", all_rows or rows))
     return results
+
+
+TEST_FAILURE_WHY = "test failure ("
+
+
+def _test_why(failed: list[dict]) -> str:
+    """A RIG_DOWN target's attempts that reached the hardware and failed on their own (no
+    attempt passed). Named in the why so the outage doesn't hide a real failure: a consumer
+    must not re-run such a target as infra (rig-4, 2026-12-24: a DUT left in its update
+    loader, then retries that ran out of CI time queueing elsewhere)."""
+    parts = ", ".join(f"attempt {r.get('attempt', '?')}: {r.get('why', 'failed')}" for r in failed)
+    return f"{TEST_FAILURE_WHY}{parts})"
 
 
 def _flaky_why(failed: list[dict]) -> str:
