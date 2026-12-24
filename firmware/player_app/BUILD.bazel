@@ -144,6 +144,7 @@ rust_static_library(
         "@embedded//platforms:is_esp32c6": [
             "--cfg=lm_mesh",
             "-Copt-level=s",
+            "-Ccodegen-units=1",  # as the cold crates (//firmware:rust_size.bzl)
         ],
         "//conditions:default": [],
     }),
