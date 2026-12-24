@@ -466,8 +466,15 @@ def run(args: argparse.Namespace) -> int:
             if d.label in fwd:
                 fwd.pop(d.label).close()
             es = ExitStack()
-            # Keep the app's saved address across a re-lease: same local port when free.
-            port = es.enter_context(d.res.forward(d.ip, 443))
+            # Keep the app's saved address across a re-lease: the same local port when it is
+            # free (the member step connects to b at its saved address after b's reboot).
+            prev = ports.get(d.label)
+            try:
+                port = es.enter_context(d.res.forward(d.ip, 443, local_port=prev))
+            except Exception:  # noqa: BLE001 - that port is taken: a fresh one
+                if prev is None:
+                    raise
+                port = es.enter_context(d.res.forward(d.ip, 443))
             fwd[d.label] = es
             stack.callback(es.close)
             ports[d.label] = port
@@ -991,6 +998,123 @@ def run(args: argparse.Namespace) -> int:
                 if any(v != "member" for v in s["phase"].values()):
                     s["ok"] = False
                     s["fail"] = (s.get("fail") or "") + f" phase {s['phase']}"
+
+            # UN-5 (field, 2026-12-23: "once in a mesh it wouldn't let me connect to them
+            # individually"): from the app connected to a, reach member b on its own. What a
+            # user sees first (the Devices list, the Mesh section's member sheet), then b's own
+            # Connect, b's Firmware entry, and back to a. The mesh keeps playing throughout.
+            with step("member") as s:
+                summary = ":is(.k-sheet, .desktop-detail-panel) .connection-sheet-actions"
+                b_row = f".screen--devices-lib button.device-row:has-text('{label('b')}')"
+
+                def buttons(sel: str) -> list[str]:
+                    return page.evaluate(
+                        "(s) => [...document.querySelectorAll(s)].map(b => b.textContent.trim())",
+                        sel,
+                    )
+
+                def devices_with_b() -> None:
+                    app.close_sheets()
+                    app.go("#/devices")
+                    app.wait(".screen--devices-lib button.device-row", 20_000)
+                    page.wait_for_timeout(1500)
+                    if not app.visible(b_row):
+                        app.click(".device-mesh-group .device-collapse-head")
+                        page.wait_for_timeout(1000)
+
+                app.close_sheets()
+                app.go("#/devices")
+                app.wait(".screen--devices-lib button.device-row", 20_000)
+                page.wait_for_timeout(2500)
+                s["b_row_visible"] = app.visible(b_row)
+                s["group_head"] = app.text(".device-mesh-group .device-collapse-head")
+                app.shot("member-devices")
+                # The Mesh section lists b too: its sheet's actions.
+                app.open_device_sheet()
+                app.click(f".mesh-section button.mesh-member:has-text('{label('b')}')")
+                app.wait(".k-sheet .mesh-sheet")
+                page.wait_for_timeout(800)
+                s["mesh_sheet_buttons"] = buttons(".k-sheet .mesh-sheet button")
+                app.shot("member-mesh-sheet")
+                mb = b.mark()
+                t0 = time.monotonic()
+                connected_b = False
+                s["summary_buttons"], s["summary_status"] = [], ""
+                via_sheet = f"Connect to {label('b')}" in s["mesh_sheet_buttons"]
+                s["via"] = "mesh sheet" if via_sheet else "devices"
+                clicked = False
+                if via_sheet:
+                    app.click(f".k-sheet .mesh-sheet button:has-text('Connect to {label('b')}')")
+                    clicked = True
+                else:
+                    # b's own row in Devices: its summary, Connect.
+                    devices_with_b()
+                    app.shot("member-devices-open")
+                    app.click(b_row)
+                    page.wait_for_timeout(2500)
+                    s["summary_buttons"] = buttons(f"{summary} button")
+                    s["summary_status"] = app.text(
+                        ":is(.k-sheet, .desktop-detail-panel) .sheet-status"
+                    )
+                    app.shot("member-summary")
+                    if any(x == "Connect" for x in s["summary_buttons"]):
+                        app.click(f"{summary} button:text-is('Connect')")
+                        clicked = True
+                if clicked:
+                    end = time.monotonic() + args.connect_timeout
+                    while time.monotonic() < end:
+                        st_ = page.evaluate(
+                            "() => { const p = document.querySelector('.desktop-connection.k-pill');"
+                            " return [p ? p.dataset.state : '',"
+                            " localStorage.getItem('ledmapper.activeDevice')]; }"
+                        )
+                        if st_[0] == "connected" and st_[1] == dev_ids["b"]:
+                            connected_b = True
+                            break
+                        page.wait_for_timeout(500)
+                s["connect_s"] = round(time.monotonic() - t0, 1) if connected_b else None
+                s["b_unlock"] = (
+                    wait_line(b, r"\[mesh\] unlock conn=.* -> ", mb, 30.0) if connected_b else None
+                )
+                s["b_firmware_row"] = False
+                if connected_b:
+                    app.close_sheets()
+                    app.open_device_sheet()
+                    s["b_section"] = app.text(".mesh-section")[:400]
+                    s["b_firmware_row"] = app.visible(
+                        ":is(.k-sheet, .desktop-detail-panel) :is(button, [role=button]):has-text('Firmware')"
+                    )
+                    app.shot("member-b-detail")
+                s["phase"] = {d.label: info(d).get("phase") for d in duts}
+                # Back to a (the steps after this one drive the mesh through a).
+                devices_with_b()
+                app.click(f".screen--devices-lib button.device-row:has-text('{label('a')}')")
+                page.wait_for_timeout(1500)
+                # Exactly "Connect" ("Disconnect" contains it: a connected a offers that).
+                if app.visible(f"{summary} button:text-is('Connect')"):
+                    app.click(f"{summary} button:text-is('Connect')")
+                end = time.monotonic() + args.connect_timeout
+                while (
+                    time.monotonic() < end
+                    and page.evaluate("() => localStorage.getItem('ledmapper.activeDevice')")
+                    != dev_ids["a"]
+                ):
+                    page.wait_for_timeout(500)
+                app.close_sheets()
+                fails = []
+                if not connected_b:
+                    fails.append(
+                        f"no direct connection to b (via {s['via']}; mesh sheet {s['mesh_sheet_buttons']},"
+                        f" summary {s['summary_buttons']}, {s['summary_status']!r})"
+                    )
+                elif not (s["b_unlock"] or "").endswith("ok"):
+                    fails.append(f"b's own mesh session: {s['b_unlock']!r}")
+                if connected_b and not s["b_firmware_row"]:
+                    fails.append("b's details have no Firmware row")
+                if any(v != "member" for v in s["phase"].values()):
+                    fails.append(f"phase {s['phase']}")
+                s["fail"] = "; ".join(fails) or None
+                s["ok"] = not fails
 
             # D-442: the admin secret goes to another phone as a backup text. This phone
             # shows it ("Back up this mesh"); a second browser, with the same fixtures but no
