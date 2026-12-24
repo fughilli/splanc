@@ -20,9 +20,9 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5178,
+    "test_cases": 5180,
     "test_cases_owned": 989,
-    "test_cases_unowned": 4189,
+    "test_cases_unowned": 4191,
     "test_cases_quarantined": 0,
     "gaps": 86
   },
@@ -2478,7 +2478,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1247,
+        "cases": 1249,
         "owned": 183,
         "quarantined": 0,
         "owners": [
@@ -26515,6 +26515,26 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_txpower_core::test_link_and_attempt_rate",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_txpower_core::test_link_and_attempt_rate",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_txpower_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_txpower_core::test_paired_gap",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_txpower_core::test_paired_gap",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_txpower_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_txpower_core::test_the_gate_judges_the_same_channel_not_a_drifting_one",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_txpower_core::test_the_gate_judges_the_same_channel_not_a_drifting_one",
       "owner": null,
       "via": null,
       "status": "passed",
