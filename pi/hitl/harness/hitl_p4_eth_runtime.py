@@ -179,7 +179,15 @@ def _bundle(args) -> str:
 
 
 def run(args) -> int:
-    res = Reservation(server=args.server, owner=args.owner, sku="esp32p4-c6", device=args.device)
+    # Only P4 boards with the Ethernet PHY fitted and cabled carry the `ethernet` cap
+    # (seeded per unit: rig-4's p4-c/p4-d); the others answer phy_not_found.
+    res = Reservation(
+        server=args.server,
+        owner=args.owner,
+        sku="esp32p4-c6",
+        require_caps=["ethernet"],
+        device=args.device,
+    )
     steps: list[Step] = []
     reachable: bool | None = None
     errs: list[str] = []
