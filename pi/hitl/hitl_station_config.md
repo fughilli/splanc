@@ -60,13 +60,13 @@ rewrites its card when the card stops booting. See `docs/design/hitl-bridge-unit
 
 Raspberry Pi 3B+ boards running the unified Rust player, reached over the LAN
 (`kind: network`, pin-only). Registered on **rig-1** via
-`/var/lib/hitl/network-duts.json`. SSH uses the _LED-Mapper_ deploy key
+`/var/lib/hitl/seeded-units.json` (the rig catalog). SSH uses the _LED-Mapper_ deploy key
 (`pi/provisioning/secrets/deploy_key`), not the rig key.
 
-| DUT              | Host         | Addr                 | BLE MAC             | Tang Nano 9K (FPGA)          | FX2 tap                                | Caps                                                               |
-| ---------------- | ------------ | -------------------- | ------------------- | ---------------------------- | -------------------------------------- | ------------------------------------------------------------------ |
-| `pi-ledmapper-1` | splanc-max-2 | `splanc-max-2.local` | `B8:27:EB:64:D2:20` | **yes** (FT2232 `0403:6010`) | D0/D2/D4/D6 (LED 0–3) + D1/D3/D5 (SPI) | improv, led-strip, spi-fpga, **logic-analyzer-led-strip**, wss-app |
-| `pi-ledmapper-2` | splanc-max-1 | `splanc-max-1.local` | `B8:27:EB:63:E8:18` | **no** (not attached)        | —                                      | improv, led-strip, spi-fpga, wss-app                               |
+| DUT              | Host         | Addr                 | Tang Nano 9K (FPGA)          | FX2 tap                                | Caps                                                               |
+| ---------------- | ------------ | -------------------- | ---------------------------- | -------------------------------------- | ------------------------------------------------------------------ |
+| `pi-ledmapper-1` | splanc-max-2 | `splanc-max-2.local` | **yes** (FT2232 `0403:6010`) | D0/D2/D4/D6 (LED 0–3) + D1/D3/D5 (SPI) | improv, led-strip, spi-fpga, **logic-analyzer-led-strip**, wss-app |
+| `pi-ledmapper-2` | splanc-max-1 | `splanc-max-1.local` | **no** (not attached)        | —                                      | improv, led-strip, spi-fpga, wss-app                               |
 
 Notes:
 
@@ -113,23 +113,35 @@ Notes:
   longer contends with `fpga_ws281x` for splanc-max-2. **TODO:** attach a Tang, or
   make the FPGA a genuinely per-DUT capability (seed override) so a Tang-less Pi
   doesn't advertise `spi-fpga`.
-- Both Pi BLE MACs are the RPi3 onboard controller (`B8:27:EB` OUI). These are the
-  values seeded as `HITL_DUT_BLE_MAC` and used to pin Improv provisioning to the
-  right Pi — keep them accurate (a stale/swapped MAC cross-provisions the wrong
-  board once both Pis are up).
+- Each Pi's BLE address (its onboard RPi3 controller) is seeded as
+  `HITL_DUT_BLE_MAC` and pins Improv provisioning to the right Pi. The addresses are
+  deliberately not written here; the rig catalog is the source of truth (see
+  "Re-seeding" below). A wrong address fails `improv_e2e_led-mapper-pi` with
+  `no Improv device found in scan` on that Pi only, and a swapped pair
+  cross-provisions the wrong board.
 
 ## Re-seeding the network Pis
 
-`network-duts.json` is runtime state under `/var/lib/hitl` — wiped on a rig
-reflash. Re-apply with (from a tailnet host):
+`seeded-units.json` is runtime state under `/var/lib/hitl` — wiped on a rig
+reflash. To see what is seeded now (including each Pi's BLE address):
 
 ```sh
+bazel run //pi/hitl:seed_network_dut -- hitl-rig-1 --list
+```
+
+To (re-)seed a Pi, read the address it actually advertises (over SSH via the rig, with
+the LED-Mapper deploy key) and pass that, never a remembered value:
+
+```sh
+# on the Pi:
+busctl get-property org.bluez /org/bluez/hci0 org.bluez.Adapter1 Address
+# from a tailnet host:
 bazel run //pi/hitl:seed_network_dut -- hitl-rig-1 \
     --name pi-ledmapper-1 --addr splanc-max-2.local \
-    --sku led-mapper-pi --ble-mac B8:27:EB:64:D2:20
+    --sku led-mapper-pi --ble-mac <address from the Pi>
 bazel run //pi/hitl:seed_network_dut -- hitl-rig-1 \
     --name pi-ledmapper-2 --addr splanc-max-1.local \
-    --sku led-mapper-pi --ble-mac B8:27:EB:63:E8:18
+    --sku led-mapper-pi --ble-mac <address from the Pi>
 ```
 
 The daemon ingests the file within a few seconds (no restart). Use the `.local`
