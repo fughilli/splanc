@@ -1,0 +1,20 @@
+"""The simulated ESP32-C6 backend's non-Python files (HITL_BACKEND=pyrite; README.md).
+
+pyrite_backend.py (in //pi/hitl/harness:harness) renders the sim's scenario from the
+*.tmpl files and puts shims/python on the PYTHONPATH of the rig-side scripts it runs
+locally. Nothing here is imported unless HITL_BACKEND=pyrite: the shims directory is
+never on a test's import path, so its bleak, runfiles and sitecustomize cannot shadow
+the real ones.
+"""
+
+package(default_visibility = ["//pi/hitl:__subpackages__"])
+
+filegroup(
+    name = "backend_files",
+    srcs = glob([
+        "*.tmpl",
+        "shims/python/**/*.py",
+    ]),
+)
+
+exports_files(["ci_tests.txt"])
