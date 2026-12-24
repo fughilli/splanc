@@ -133,7 +133,10 @@ jobs:
         env:
           SIMANTIC_TOKEN: ${{ secrets.SIMANTIC_TOKEN }}
           SIMANTIC_EMAIL: ${{ secrets.SIMANTIC_EMAIL }}
-        run: sh pi/hitl/sim/install_sim.sh "$RUNNER_TEMP/sim-bin"
+        run: |
+          # Lengths only, for diagnosing a sign-in failure; never the values.
+          echo "secret lengths: SIMANTIC_TOKEN=${#SIMANTIC_TOKEN} SIMANTIC_EMAIL=${#SIMANTIC_EMAIL}"
+          sh pi/hitl/sim/install_sim.sh "$RUNNER_TEMP/sim-bin"
 
       - name: Fetch the simulator's Python peers, esptool and libpython
         run: |
@@ -143,7 +146,8 @@ jobs:
           # sim runs the scripted peers on CPython 3.12+ through its shared library.
           sudo apt-get install -y -q libpython3.12
           python3 -m venv "$RUNNER_TEMP/esptool-venv"
-          "$RUNNER_TEMP/esptool-venv/bin/pip" install -q esptool==4.8.1
+          # esptool 5: the backend's merge_bin uses --pad-to-size (4.x calls it --fill-flash-size).
+          "$RUNNER_TEMP/esptool-venv/bin/pip" install -q esptool==5.7.0
           mkdir -p "$HITL_PYRITE_LOGDIR"
           "$PYRITE_SIM" --version
 
