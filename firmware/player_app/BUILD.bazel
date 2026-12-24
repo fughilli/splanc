@@ -801,6 +801,25 @@ rust_test(
     ],
 )
 
+# Topics as effect uniforms (uniform_pool.rs, docs/design/mesh-messaging.md): mesh values,
+# local driver topics, the IMU publisher's sample, through the C ABI the mesh tick drives.
+# Own binary.
+rust_test(
+    name = "topic_pool_test",
+    srcs = [
+        "tests/topic_pool.rs",
+        "//firmware/sensor:tests/fake_mpu.rs",
+    ],
+    crate_root = "tests/topic_pool.rs",
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//firmware/sensor",
+        "//fx_compiler",
+    ],
+)
+
 # The P4 player's tracker -> uniform pool C ABI (lm_pool_publish). Own binary: fresh
 # process-global FFI state.
 rust_test(
@@ -1544,6 +1563,7 @@ rust_static_library(
         "mesh_disc.rs",
         "mesh_ffi.rs",
         "mesh_gw.rs",
+        "mesh_topic.rs",
     ],
     crate_name = "mesh_ffi",
     crate_root = "mesh_ffi.rs",
@@ -1569,6 +1589,7 @@ rust_test(
         "mesh_disc.rs",
         "mesh_ffi.rs",
         "mesh_gw.rs",
+        "mesh_topic.rs",
     ],
     crate_name = "mesh_ffi",
     crate_root = "mesh_ffi.rs",

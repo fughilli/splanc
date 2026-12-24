@@ -450,6 +450,38 @@ fn sqrt(x: f32) -> f32 {
     r
 }
 
+/// Where `peer` is from `own`, in `own`'s fixture frame (its map axes; the frame effects' `led.pos`
+/// uses): (unit direction, distance in metres). Both must be posed in the same room
+/// (docs/design/mesh-messaging.md §3: configured poses, as good as the localization). None
+/// otherwise, or when they coincide.
+pub fn toward(own: &PoseC, peer: &PoseC) -> Option<([f32; 3], f32)> {
+    if own.room() != peer.room() {
+        return None;
+    }
+    let (a, b) = (own.t_m(), peer.t_m());
+    let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    let dist = sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if !(dist > 1e-3) {
+        return None;
+    }
+    // room = t + R(q) * pos, so a room direction in the fixture frame is R(q)^-1 d.
+    let [x, y, z, w] = own.quat();
+    let l = rotate([-x, -y, -z, w], d);
+    Some(([l[0] / dist, l[1] / dist, l[2] / dist], dist))
+}
+
+/// Rotate `v` by the unit quaternion `q` (x, y, z, w).
+fn rotate(q: [f32; 4], v: [f32; 3]) -> [f32; 3] {
+    let [x, y, z, w] = q;
+    // t = 2 (q.xyz x v); v' = v + w t + q.xyz x t
+    let t = [2.0 * (y * v[2] - z * v[1]), 2.0 * (z * v[0] - x * v[2]), 2.0 * (x * v[1] - y * v[0])];
+    [
+        v[0] + w * t[0] + (y * t[2] - z * t[1]),
+        v[1] + w * t[1] + (z * t[0] - x * t[2]),
+        v[2] + w * t[2] + (x * t[1] - y * t[0]),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -595,5 +627,22 @@ mod tests {
         // A newer generation announced without the pose: kept, but stale.
         peer.apply(30, &TopoMsg { pose: PoseKnown::Unknown, pose_gen: 4, n: 0, links: links(0) });
         assert!(!peer.pose_current() && peer.pose == p && peer.topo_us == 30);
+    }
+
+    #[test]
+    fn toward_in_the_fixture_frame() {
+        let own = PoseC::from_pose([1.0, 0.0, 0.0], None, b"Hall");
+        let peer = PoseC::from_pose([1.0, 0.0, 3.0], None, b"Hall");
+        let (d, m) = toward(&own, &peer).unwrap();
+        assert!((m - 3.0).abs() < 0.02, "{m}");
+        assert!((d[2] - 1.0).abs() < 1e-3 && d[0].abs() < 1e-3, "{d:?}");
+        // Own fixture turned 90 degrees about +Y.
+        let h = core::f32::consts::FRAC_1_SQRT_2;
+        let turned = PoseC::from_pose([1.0, 0.0, 0.0], Some([0.0, h, 0.0, h]), b"Hall");
+        let (d, _) = toward(&turned, &peer).unwrap();
+        // R(+90 about y) maps local +X to room -Z, so room +Z is local -X.
+        assert!((d[0] + 1.0).abs() < 1e-3 && d[2].abs() < 1e-3, "{d:?}");
+        assert!(toward(&own, &PoseC::from_pose([0.0, 0.0, 0.0], None, b"Den")).is_none(), "other room");
+        assert!(toward(&own, &own).is_none(), "same place");
     }
 }
