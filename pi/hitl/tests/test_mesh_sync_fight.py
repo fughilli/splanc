@@ -66,6 +66,7 @@ class FNode:
         self.writes = 0
         self.wall: tuple[int, int, int, float] | None = None  # (origin, gen, err, at)
         self.capture_from = -math.inf  # the rig's capture of this unit starts then (true time)
+        self.txatten = 0  # WIFI TXATTEN (dB)
 
     def say(self, t: float, text: str, chip: str = "mesh") -> None:
         """A line on this unit's console, stamped by the capture when its last byte
@@ -323,7 +324,9 @@ class FakeMesh:
                     "meshS": 5000,
                     "deviceKey": base64.b64encode(bytes(65)).decode(),
                     "members": [
-                        {"node": x.node_id} for x in self.nodes if x is not n and x.provisioned
+                        {"node": x.node_id}
+                        for x in self.nodes
+                        if x is not n and x.provisioned and not self.weak_gone(x)
                     ],
                 },
             }
@@ -391,7 +394,26 @@ class FakeMesh:
                 out += self.console_one(n, line)
         return out
 
+    def weak_gone(self, x: FNode) -> bool:
+        """weak_drop: a capped member drops off the gateway's list 40 s of every 120 s."""
+        return "weak_drop" in self.faults and x.txatten > 0 and self.T % 120 < 40
+
     def console_one(self, n: FNode, line: str) -> str:
+        if line.startswith("WIFI TXATTEN"):
+            if "txatten_mute" in self.faults:
+                return ""
+            n.txatten = int(line.split()[-1])
+            return (
+                f"[wifi] TXATTEN {n.txatten} dB (power byte 0x{max(0, 80 - 4 * n.txatten):02x})\n"
+            )
+        if line == "MESH NB":
+            return "".join(
+                f"[mesh] nb id={x.node_id:04x} mac=00:00:00:00:00:{x.idx:02x} rssi=-40 rssi_avg=-41 "
+                f"age_ms=10 first_ms=1000 rx=50 tx_ok=40 tx_fail=1 retries=2 ch=6 advert=1 "
+                f"advert_age_ms=500 adv_ch=6 pwr=80 pwr_est=60 pwr_windows=3 pwr_changes=1\n"
+                for x in self.nodes
+                if x is not n
+            )
         if line == "MESH OFF" and "off_ignored" in self.faults:
             return ""
         if line == "MESH OFF":
@@ -651,6 +673,34 @@ class InjectedBugs(unittest.TestCase):
 
 
 class Cleanup(unittest.TestCase):
+    def test_weak_soak_on_a_healthy_mesh(self):
+        gate, rc, mesh = run_flow(phases="soak", soak_min=3, weak="m2")
+        v = verdicts(gate)
+        self.assertEqual(v.get("weak-soak"), "PASS", v)
+        self.assertEqual(rc, 0, v)
+        m = gate.metrics["weak-soak"]
+        self.assertEqual(m["health"]["members"]["m2"]["gw_drops"], 0)
+        self.assertEqual(set(m["rssi_start"]["gw"]), {"0101", "0102", "0103"})
+        self.assertEqual(gate.metrics["form"]["joined_s"].keys(), {"m1", "m2", "p4a"})
+        self.assertEqual(mesh.nodes[2].txatten, 0)  # undone on the way out
+
+    def test_a_weak_member_dropping_out_fails_its_check(self):
+        gate, rc, mesh = run_flow({"weak_drop"}, phases="soak", soak_min=5, weak="m2")
+        self.assertIn("m2_stayed_listed", failed(gate, "weak-soak"))
+        h = gate.metrics["weak-soak"]["health"]["members"]
+        self.assertGreaterEqual(h["m2"]["gw_drops"], 2)
+        self.assertIn(h["m2"]["gw_drops"] - h["m2"]["gw_rejoins"], (0, 1))  # may end unlisted
+        self.assertGreater(h["m2"]["gw_unlisted_s"], 60)
+        self.assertEqual(h["m1"]["gw_drops"], 0)
+        self.assertEqual(verdicts(gate).get("soak"), "PASS")  # the strong soak before it
+        self.assertEqual(mesh.nodes[2].txatten, 0)
+
+    def test_an_unconfirmed_cap_is_reported_and_not_soaked(self):
+        gate, rc, _ = run_flow({"txatten_mute"}, phases="soak", soak_min=1, weak="m2")
+        self.assertIn("weak_applied", failed(gate, "weak-soak"))
+        self.assertIn("cleanup-weak", verdicts(gate))  # TXATTEN 0 never confirmed either
+        self.assertEqual(rc, 1)
+
     def test_identity_mismatch_still_leaves_every_unit(self):
         gate, rc, mesh = run_flow(phases="fight-two", mismatch=("m1", "get_fx_snapshot"))
         self.assertEqual(rc, 1)

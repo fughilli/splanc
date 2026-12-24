@@ -601,3 +601,111 @@ def step_violations(
         else:
             bad.append((t, d))
     return rejoin, bad
+
+
+# ------------------------------------------------------------------------------------------
+# Health under a weak member (weak-soak): who drops out, for how long, and the links
+# ------------------------------------------------------------------------------------------
+
+_MT_ST = re.compile(r"\[mt\] st (\w+) ")
+_NB = re.compile(
+    r"\[mesh\] nb id=([0-9a-f]{4}) .*?rssi=(-?\d+) rssi_avg=(-?\d+) .*?tx_ok=(\d+) tx_fail=(\d+) "
+    r"retries=(\d+) .*?pwr=(\d+) pwr_est=(\d+) pwr_windows=(\d+) pwr_changes=(\d+)"
+)
+
+
+def nb_rssi(text: str) -> dict[str, dict]:
+    """`MESH NB` lines: per neighbour id, its RSSI and TX counters (no MACs: they stay in
+    the saved console logs)."""
+    out = {}
+    for m in _NB.finditer(text):
+        out[m[1]] = {
+            "rssi_avg": int(m[3]),
+            "tx_ok": int(m[4]),
+            "tx_fail": int(m[5]),
+            "retries": int(m[6]),
+            "pwr": int(m[7]),
+            "pwr_changes": int(m[10]),
+        }
+    return out
+
+
+def sync_losses(evs: list[Ev]) -> int:
+    """How often this unit's `[mt] st` left `synced` (one per departure, however long)."""
+    n, prev = 0, None
+    for e in evs:
+        m = _MT_ST.search(e.text)
+        if not m:
+            continue
+        if prev == "synced" and m[1] != "synced":
+            n += 1
+        prev = m[1]
+    return n
+
+
+class Health:
+    """Dropout counters over a soak. The gateway's member list is sampled on every drive
+    (the app's view: a member it stops listing has dropped out, until it lists it again);
+    each member's own get_mesh is sampled less often (its phase and sync; unreachable is
+    its AP link, the one a phone would connect over)."""
+
+    def __init__(self, labels: list[str]) -> None:
+        self.labels = labels
+        self.last_listed: dict[str, bool | None] = {k: None for k in labels}
+        self.unlisted_since: dict[str, float] = {}
+        self.m = {
+            k: {
+                "gw_drops": 0,
+                "gw_rejoins": 0,
+                "gw_unlisted_s": 0.0,
+                "polls": 0,
+                "unsynced": 0,
+                "not_joined": 0,
+                "unreachable": 0,
+                "errors": {},
+            }
+            for k in labels
+        }
+        self.gw_polls = 0
+        self.gw_errors: dict[str, int] = {}
+        self.t_last: float | None = None
+
+    def gw_sample(self, t: float, listed: dict[str, bool]) -> None:
+        self.gw_polls += 1
+        self.t_last = t
+        for k in self.labels:
+            now = listed.get(k, False)
+            prev = self.last_listed[k]
+            if prev is True and not now:
+                self.m[k]["gw_drops"] += 1
+                self.unlisted_since[k] = t
+            elif prev is False and now:
+                self.m[k]["gw_rejoins"] += 1
+                if k in self.unlisted_since:
+                    self.m[k]["gw_unlisted_s"] += t - self.unlisted_since.pop(k)
+            elif prev is None and not now:
+                self.unlisted_since[k] = t  # unlisted from the start: counts as time, not a drop
+            self.last_listed[k] = now
+
+    def gw_error(self, t: float, what: str) -> None:
+        self.gw_errors[what] = self.gw_errors.get(what, 0) + 1
+
+    def member_sample(self, t: float, label: str, phase, sync, err: str | None = None) -> None:
+        x = self.m[label]
+        x["polls"] += 1
+        if err is not None:
+            x["unreachable"] += 1
+            x["errors"][err] = x["errors"].get(err, 0) + 1
+            return
+        if phase != 3:
+            x["not_joined"] += 1
+        if sync != 2:
+            x["unsynced"] += 1
+
+    def summary(self) -> dict:
+        for k, since in list(self.unlisted_since.items()):
+            if self.t_last is not None:
+                self.m[k]["gw_unlisted_s"] += self.t_last - since
+                self.unlisted_since[k] = self.t_last
+        out = {k: dict(v, gw_unlisted_s=round(v["gw_unlisted_s"], 1)) for k, v in self.m.items()}
+        return {"gw_polls": self.gw_polls, "gw_errors": self.gw_errors, "members": out}
