@@ -440,8 +440,9 @@ pub extern "C" fn ns_mesh_size() -> u32 {
 /// - 42,480: main at 7b3667ef (ns_mesh_size 42,472: 7adca1c4d's 40,456 + #1543's topics,
 ///   1,992 B, + #1552's and #1619's 24 B); the BLE leg adds 8 B (leg pointer, air cut).
 ///   Main's #1622 (topic state off the block) turns this into a policy limit once it lands.
+/// - 42,544: mesh-only members (camp): the stack's camp state, +64 B (#1219).
 #[cfg(target_arch = "riscv32")]
-const BLOCK_MAX: usize = 42_480;
+const BLOCK_MAX: usize = 42_544;
 #[cfg(target_arch = "riscv32")]
 const _: () = assert!((core::mem::size_of::<Mesh>() + ALIGN + 15) & !15 <= BLOCK_MAX, "MESH ON's block grew: see BLOCK_MAX");
 
