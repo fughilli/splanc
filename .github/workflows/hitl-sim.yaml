@@ -227,19 +227,39 @@ jobs:
           path: ${{ runner.temp }}/sim
           merge-multiple: true
 
-      # The real rig's verdict for the same commit (a PR's head, or the pushed commit),
-      # if the HITL workflow ran on it and has finished. Best effort: none = "NO_RUN".
-      - name: Fetch the real rig's verdict for this commit
+      # The real rig's verdict: for the same commit (a PR's head, or the pushed commit) if
+      # the HITL workflow ran on it and has finished, else main's newest finished HITL run
+      # that has one (a change that touches no firmware runs the same images there; the
+      # column says which). Best effort: none = "NO_RUN".
+      - name: Fetch the real rig's verdict
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
+          get() {  # $1 = run id
+            rm -rf "$RUNNER_TEMP/rig"
+            gh run download "$1" -R "$GITHUB_REPOSITORY" -n hitl-verdict -D "$RUNNER_TEMP/rig" 2>/dev/null &&
+              [ -s "$RUNNER_TEMP/rig/hitl-verdict.json" ]
+          }
+          found=""
           id=$(gh run list -R "$GITHUB_REPOSITORY" -w hitl.yaml -c "$SHA" -s completed \
                  --json databaseId -q '.[0].databaseId' 2>/dev/null || true)
-          if [ -n "$id" ] && gh run download "$id" -R "$GITHUB_REPOSITORY" -n hitl-verdict -D "$RUNNER_TEMP/rig" 2>/dev/null; then
-            echo "RIG_URL=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id" >> "$GITHUB_ENV"
+          if [ -n "$id" ] && get "$id"; then
+            found="$id"; label="real rig (this commit)"
           else
-            echo "no finished HITL run with a verdict for $SHA"
+            for row in $(gh run list -R "$GITHUB_REPOSITORY" -w hitl.yaml -b main -s completed -L 30 \
+                           --json databaseId,headSha -q '.[] | "\(.databaseId):\(.headSha)"' 2>/dev/null); do
+              if get "${row%%:*}"; then
+                found="${row%%:*}"; label="real rig (main @ $(echo "${row#*:}" | cut -c1-7))"; break
+              fi
+            done
+          fi
+          if [ -n "$found" ]; then
+            echo "RIG_URL=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$found" >> "$GITHUB_ENV"
+            echo "RIG_LABEL=$label" >> "$GITHUB_ENV"
+            echo "rig verdict: $label, run $found"
+          else
+            echo "no finished HITL run with a verdict for $SHA or on main"
           fi
 
       - name: Simulator vs real rig
@@ -247,7 +267,7 @@ jobs:
           sims=()
           for f in "$RUNNER_TEMP"/sim/sim-verdict-*.json; do [ -e "$f" ] && sims+=(--sim "$f"); done
           rig=()
-          [ -s "$RUNNER_TEMP/rig/hitl-verdict.json" ] && rig=(--rig "$RUNNER_TEMP/rig/hitl-verdict.json" --rig-url "${RIG_URL:-}")
+          [ -s "$RUNNER_TEMP/rig/hitl-verdict.json" ] && rig=(--rig "$RUNNER_TEMP/rig/hitl-verdict.json" --rig-url "${RIG_URL:-}" --rig-label "${RIG_LABEL:-real rig}")
           python3 pi/hitl/ci/sim_compare.py --tests pi/hitl/sim/ci_tests.txt "${sims[@]}" "${rig[@]}" \
             --summary "$GITHUB_STEP_SUMMARY" --json-out "$RUNNER_TEMP/hitl-sim-compare.json"
 

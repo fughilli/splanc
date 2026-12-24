@@ -2,12 +2,13 @@
 """The optional sim lane's report: each test's simulator verdict next to the real rig's.
 
   sim_compare.py --tests pi/hitl/sim/ci_tests.txt --sim shard-0.json [--sim shard-1.json ...] \
-      [--rig hitl-verdict.json] [--rig-url URL] [--summary "$GITHUB_STEP_SUMMARY"] \
-      [--json-out compare.json]
+      [--rig hitl-verdict.json] [--rig-url URL] [--rig-label LABEL] \
+      [--summary "$GITHUB_STEP_SUMMARY"] [--json-out compare.json]
 
 --sim and --rig are hitl_verdict.py --json-out files (a list of {label, verdict, ...}).
-The rig file is the HITL workflow's `hitl-verdict` artifact for the same commit, when
-that run exists and has finished; without it the rig column reads "no run". The lane is
+The rig file is the HITL workflow's `hitl-verdict` artifact: for the same commit when
+that run exists and has finished, else main's newest (the workflow says which in
+--rig-label, e.g. "real rig (main @ 1983acb)"); without one the column reads NO_RUN. The lane is
 informational (owner, D-952): this prints a table and always exits 0. Stdlib only, so
 the workflow runs it with the runner's python3.
 """
@@ -53,17 +54,17 @@ def compare(tests: list[str], sim: dict[str, str], rig: dict[str, str] | None) -
     return rows
 
 
-def markdown(rows: list[dict], rig_url: str = "") -> str:
+def markdown(rows: list[dict], rig_url: str = "", rig_label: str = "real rig") -> str:
     n = len(rows)
     sim_pass = sum(1 for r in rows if _passed(r["sim"]))
     both = [r for r in rows if r["agree"]]
     differ = [r for r in rows if r["agree"] == "NO"]
-    rig = f"[real rig]({rig_url})" if rig_url else "real rig"
+    rig = f"[{rig_label}]({rig_url})" if rig_url else rig_label
     lines = [
         "## HITL on the simulator (informational)",
         "",
         f"{sim_pass} of {n} pass on the simulated ESP32-C6. "
-        f"{len(both)} also have a {rig} verdict for this commit; "
+        f"{len(both)} also have a {rig} verdict; "
         f"{len(differ)} of those disagree. This lane never gates.",
         "",
         f"| test | simulator | {rig} | agree |",
@@ -81,6 +82,7 @@ def main(argv=None) -> int:
     p.add_argument("--sim", action="append", default=[])
     p.add_argument("--rig")
     p.add_argument("--rig-url", default="")
+    p.add_argument("--rig-label", default="real rig")
     p.add_argument("--summary")
     p.add_argument("--json-out")
     a = p.parse_args(argv)
@@ -101,7 +103,7 @@ def main(argv=None) -> int:
         except (OSError, ValueError) as e:
             print(f"sim_compare: no rig verdict ({e})", file=sys.stderr)
     rows = compare(tests, sim, rig)
-    md = markdown(rows, a.rig_url if rig is not None else "")
+    md = markdown(rows, a.rig_url if rig is not None else "", a.rig_label or "real rig")
     print(md)
     if a.summary:
         with open(a.summary, "a") as f:

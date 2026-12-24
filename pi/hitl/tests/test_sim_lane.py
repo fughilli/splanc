@@ -74,6 +74,22 @@ def test_compare_without_a_rig_run():
     assert "1 of 1 pass" in md and "never gates" in md and "| `x` | PASS | NO_RUN |  |" in md
 
 
+def test_rig_column_names_where_the_verdict_came_from():
+    rows = sim_compare.compare(["//a:x"], {"//a:x": "PASS"}, {"//a:x": "FAIL"})
+    md = sim_compare.markdown(rows, "https://example.invalid/run/1", "real rig (main @ abc1234)")
+    assert (
+        "| test | simulator | [real rig (main @ abc1234)](https://example.invalid/run/1) | agree |"
+        in md
+    )
+    assert "| `x` | PASS | FAIL | NO |" in md
+
+
+def test_workflow_falls_back_to_mains_newest_rig_verdict():
+    wf = _repo_file(".github/workflows/hitl-sim.yaml").read_text()
+    assert "-w hitl.yaml -b main -s completed" in wf
+    assert 'label="real rig (main @' in wf and "--rig-label" in wf
+
+
 def test_main_always_exits_zero(tmp_path):
     tests = tmp_path / "t.txt"
     tests.write_text("//a:x\n")
