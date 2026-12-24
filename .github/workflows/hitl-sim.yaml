@@ -1,0 +1,282 @@
+# HITL on a simulated ESP32-C6 (owner D-952): an optional, informational lane.
+#
+# Runs the single-C6 HITL tests in pi/hitl/sim/ci_tests.txt with HITL_BACKEND=pyrite
+# (pi/hitl/sim/README.md): the same Bazel targets, the same firmware build, but the
+# "rig" is Simantic's pyrite `sim` running one ESP32-C6 on this runner. The report job
+# puts each test's simulator verdict next to the real rig's verdict for the same commit
+# (the HITL workflow's `hitl-verdict` artifact), so the two can be compared before
+# anything is decided about gating. It gates nothing: the sim job is continue-on-error
+# and no branch protection requires it.
+#
+# Needs two repository secrets (Settings -> Secrets and variables -> Actions):
+#   SIMANTIC_TOKEN  a Simantic API key for CI
+#   SIMANTIC_EMAIL  the email of the Simantic account that key belongs to (sim's
+#                   backend checks the key against it; never printed or committed)
+# Without both (fork PRs get no secrets; or before they are added) the gate job says so
+# and the sim and report jobs show as skipped, not failed.
+name: HITL on simulator
+on:
+  pull_request:
+    paths:
+      - 'firmware/**'
+      - 'pi/hitl/**'
+      - 'shared/protocol/**'
+      - 'MODULE.bazel'
+      - 'MODULE.bazel.lock'
+      - '.github/workflows/hitl-sim.yaml'
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+concurrency:
+  group: hitl-sim-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  # simantic-dev/examples at a pinned commit: the BLE central and WS2812 decoder peers
+  # the backend's scenario loads (stdlib-only Python).
+  PYRITE_EXAMPLES_SHA: 64d6d0c21c64ccc8119cfc17d016c93846759d44
+  SHARDS: '6'
+jobs:
+  gate:
+    # Never for a fork PR (it gets no secrets anyway): the sim job needs this one, so
+    # it is skipped too (tools/ci_policy/test_workflow_secrets.py).
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.check.outputs.enabled }}
+    steps:
+      - name: Is the Simantic CI secret set?
+        id: check
+        env:
+          SIMANTIC_TOKEN: ${{ secrets.SIMANTIC_TOKEN }}
+          SIMANTIC_EMAIL: ${{ secrets.SIMANTIC_EMAIL }}
+        run: |
+          if [ -n "$SIMANTIC_TOKEN" ] && [ -n "$SIMANTIC_EMAIL" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::HITL on simulator skipped: SIMANTIC_TOKEN / SIMANTIC_EMAIL are not available to this run (fork PR, or not added yet)."
+          fi
+
+  sim:
+    needs: gate
+    if: needs.gate.outputs.enabled == 'true'
+    runs-on: ubuntu-24.04
+    # Informational: a failing or broken sim run never fails the workflow.
+    continue-on-error: true
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5]
+    env:
+      HITL_PYRITE_LOGDIR: ${{ github.workspace }}/hitl-sim-logs
+      # The tests' clock follows the sim's, and chip resets are in place (sim 0.11.10+).
+      HITL_PYRITE_VTIME: '1'
+      HITL_PYRITE_RFC2217: '1'
+      # A shared 4-vCPU runner runs the sim slower than a desktop: stretch the wall
+      # timeouts the tests hand to sockets and websockets (README "Time dilation").
+      HITL_PYRITE_TIME_SCALE: '3'
+      SIM_NO_UPDATE_CHECK: '1'
+    steps:
+      - name: Setup repository
+        uses: actions/checkout@v4
+
+      # Where the sim, its peers and esptool go (the runner context is not available
+      # in a job's env block).
+      - name: Simulator paths
+        run: |
+          {
+            echo "PYRITE_SIM=$RUNNER_TEMP/sim-bin/sim"
+            echo "PYRITE_PEERS=$RUNNER_TEMP/simantic-examples"
+            echo "HITL_PYRITE_ESPTOOL=$RUNNER_TEMP/esptool-venv/bin/python -m esptool"
+          } >> "$GITHUB_ENV"
+
+      - name: Free runner disk space (background)
+        uses: ./.github/actions/free-disk
+        with:
+          mode: start
+
+      - name: Install Nix
+        uses: ./.github/actions/install-nix
+
+      - name: Cache /nix store
+        uses: nix-community/cache-nix-action@v6
+        with:
+          primary-key: nix-${{ runner.os }}-firmware-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-firmware-
+          gc-max-store-size-linux: 5G
+          save: false
+
+      - name: Setup Bazel
+        uses: bazel-contrib/setup-bazel@0.15.0
+        with:
+          bazelisk-cache: true
+          repository-cache: true
+          bazelrc: |
+            startup --host_jvm_args=-Xmx4g
+            build --jobs=4 --local_resources=memory=HOST_RAM*.67
+
+      # Restore-only, like the HITL workflow: test.yaml's firmware job saves it on main.
+      - name: Restore Bazel disk cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/bazel-disk
+          key: bazel-disk-fw-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            bazel-disk-fw-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}-
+            bazel-disk-fw-${{ runner.os }}-
+            bazel-disk-${{ runner.os }}-
+
+      # A pinned sim, checked against its sha256 (no curl | sh), signed in from the
+      # secrets through the environment only.
+      - name: Install the simulator
+        env:
+          SIMANTIC_TOKEN: ${{ secrets.SIMANTIC_TOKEN }}
+          SIMANTIC_EMAIL: ${{ secrets.SIMANTIC_EMAIL }}
+        run: |
+          # Lengths only, for diagnosing a sign-in failure; never the values.
+          echo "secret lengths: SIMANTIC_TOKEN=${#SIMANTIC_TOKEN} SIMANTIC_EMAIL=${#SIMANTIC_EMAIL}"
+          sh pi/hitl/sim/install_sim.sh "$RUNNER_TEMP/sim-bin"
+
+      - name: Fetch the simulator's Python peers, esptool and libpython
+        run: |
+          git init -q "$PYRITE_PEERS"
+          git -C "$PYRITE_PEERS" fetch -q --depth 1 https://github.com/simantic-dev/examples "$PYRITE_EXAMPLES_SHA"
+          git -C "$PYRITE_PEERS" checkout -q FETCH_HEAD
+          # sim runs the scripted peers on CPython 3.12+ through its shared library.
+          sudo apt-get install -y -q libpython3.12
+          python3 -m venv "$RUNNER_TEMP/esptool-venv"
+          # esptool 5: the backend's merge_bin uses --pad-to-size (4.x calls it --fill-flash-size).
+          "$RUNNER_TEMP/esptool-venv/bin/pip" install -q esptool==5.7.0
+          mkdir -p "$HITL_PYRITE_LOGDIR"
+          "$PYRITE_SIM" --version
+
+      - name: Wait for the disk cleanup
+        uses: ./.github/actions/free-disk
+        with:
+          mode: wait
+
+      # This shard's tests: every SHARDS-th label of ci_tests.txt (longest first), run one
+      # at a time (each holds a whole sim). Bazel builds each test's firmware from this
+      # commit, as the real-rig lane does. TestRunner=local so the tests reach the sim
+      # binary and ~/.sim_id outside the sandbox. The verdict is the real-rig lane's own
+      # (pi/hitl/ci/hitl_verdict.py), written per shard for the report job.
+      - name: Run this shard on the simulator
+        run: |
+          t="$RUNNER_TEMP"
+          sed 's/#.*//' pi/hitl/sim/ci_tests.txt | awk 'NF { if ((n++ % ENVIRON["SHARDS"]) == ENVIRON["SHARD"]) print $1 }' > "$t/shard.txt"
+          echo "shard ${SHARD}: $(wc -l < "$t/shard.txt") tests"; cat "$t/shard.txt"
+          e=0
+          bazel test $(cat "$t/shard.txt") \
+            -c opt \
+            --experimental_worker_for_repo_fetching=off \
+            --loading_phase_threads=1 \
+            --disk_cache="$HOME/.cache/bazel-disk" \
+            --test_output=errors \
+            --local_test_jobs=1 \
+            --flaky_test_attempts=2 \
+            --test_timeout=-1,-1,-1,10800 \
+            --strategy=TestRunner=local \
+            --test_env=HITL_BACKEND=pyrite \
+            --test_env=HOME \
+            --test_env=PYRITE_SIM \
+            --test_env=PYRITE_PEERS \
+            --test_env=HITL_PYRITE_ESPTOOL \
+            --test_env=HITL_PYRITE_LOGDIR \
+            --test_env=HITL_PYRITE_VTIME \
+            --test_env=HITL_PYRITE_RFC2217 \
+            --test_env=HITL_PYRITE_TIME_SCALE \
+            --test_env=SIM_NO_UPDATE_CHECK \
+            --test_env=GITHUB_SHA \
+            --build_event_json_file="$t/bep.json" || e=$?
+          python3 pi/hitl/ci/hitl_verdict.py --targets "$t/shard.txt" --bep "$t/bep.json" --bazel-exit "$e" \
+            --json-out "$t/sim-verdict-${SHARD}.json" --summary "$GITHUB_STEP_SUMMARY" || true
+        env:
+          SHARD: ${{ matrix.shard }}
+
+      - name: Upload this shard's verdict and serial logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hitl-sim-${{ matrix.shard }}
+          path: |
+            ${{ runner.temp }}/sim-verdict-${{ matrix.shard }}.json
+            ${{ github.workspace }}/hitl-sim-logs
+          retention-days: 14
+          if-no-files-found: ignore
+
+  report:
+    needs: [gate, sim]
+    if: always() && needs.gate.outputs.enabled == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Setup repository
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            pi/hitl/ci
+            pi/hitl/sim
+
+      - name: Download the shards' verdicts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: hitl-sim-*
+          path: ${{ runner.temp }}/sim
+          merge-multiple: true
+
+      # The real rig's verdict: for the same commit (a PR's head, or the pushed commit) if
+      # the HITL workflow ran on it and has finished, else main's newest finished HITL run
+      # that has one (a change that touches no firmware runs the same images there; the
+      # column says which). Best effort: none = "NO_RUN".
+      - name: Fetch the real rig's verdict
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          get() {  # $1 = run id
+            rm -rf "$RUNNER_TEMP/rig"
+            gh run download "$1" -R "$GITHUB_REPOSITORY" -n hitl-verdict -D "$RUNNER_TEMP/rig" 2>/dev/null &&
+              [ -s "$RUNNER_TEMP/rig/hitl-verdict.json" ]
+          }
+          found=""
+          id=$(gh run list -R "$GITHUB_REPOSITORY" -w hitl.yaml -c "$SHA" -s completed \
+                 --json databaseId -q '.[0].databaseId' 2>/dev/null || true)
+          if [ -n "$id" ] && get "$id"; then
+            found="$id"; label="real rig (this commit)"
+          else
+            for row in $(gh run list -R "$GITHUB_REPOSITORY" -w hitl.yaml -b main -s completed -L 30 \
+                           --json databaseId,headSha -q '.[] | "\(.databaseId):\(.headSha)"' 2>/dev/null); do
+              if get "${row%%:*}"; then
+                found="${row%%:*}"; label="real rig (main @ $(echo "${row#*:}" | cut -c1-7))"; break
+              fi
+            done
+          fi
+          if [ -n "$found" ]; then
+            echo "RIG_URL=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$found" >> "$GITHUB_ENV"
+            echo "RIG_LABEL=$label" >> "$GITHUB_ENV"
+            echo "rig verdict: $label, run $found"
+          else
+            echo "no finished HITL run with a verdict for $SHA or on main"
+          fi
+
+      - name: Simulator vs real rig
+        run: |
+          sims=()
+          for f in "$RUNNER_TEMP"/sim/sim-verdict-*.json; do [ -e "$f" ] && sims+=(--sim "$f"); done
+          rig=()
+          [ -s "$RUNNER_TEMP/rig/hitl-verdict.json" ] && rig=(--rig "$RUNNER_TEMP/rig/hitl-verdict.json" --rig-url "${RIG_URL:-}" --rig-label "${RIG_LABEL:-real rig}")
+          python3 pi/hitl/ci/sim_compare.py --tests pi/hitl/sim/ci_tests.txt "${sims[@]}" "${rig[@]}" \
+            --summary "$GITHUB_STEP_SUMMARY" --json-out "$RUNNER_TEMP/hitl-sim-compare.json"
+
+      - name: Upload the comparison
+        uses: actions/upload-artifact@v4
+        with:
+          name: hitl-sim-compare
+          path: ${{ runner.temp }}/hitl-sim-compare.json
+          retention-days: 90

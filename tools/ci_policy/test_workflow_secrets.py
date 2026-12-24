@@ -50,6 +50,9 @@ SECRET_SCOPES = {
     "MAC_CSC_LINK": {"pi-bridge-image.yml"},
     "OTA_SIGNING_KEY": {"release.yaml"},
     "SPLANC_IO_DISPATCH_TOKEN": {"release.yaml"},
+    # The optional simulated-C6 HITL lane's Simantic sign-in (owner D-952).
+    "SIMANTIC_EMAIL": {"hitl-sim.yaml"},
+    "SIMANTIC_TOKEN": {"hitl-sim.yaml"},
     "TPLINK_PASS": {"hitl.yaml"},
     "TPLINK_USER": {"hitl.yaml"},
     "TS_AUTHKEY": {"hitl.yaml", "hitl-capacity-recommend.yaml", "hitl-ctrl-soak.yaml"},

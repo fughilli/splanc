@@ -220,6 +220,7 @@ py_library(
         "poe_switch.py",
         "power_core.py",
         "provision.py",
+        "pyrite_backend.py",
         "raw_wss.py",
         "rejoin_loop_core.py",
         "rig_isolation_core.py",
@@ -238,6 +239,10 @@ py_library(
         "video_latency_core.py",
         "wifi_cadence_core.py",
     ],
+    # HITL_BACKEND=pyrite (pi/hitl/sim/README.md): pyrite_backend.py renders the
+    # scenario from these templates and runs the rig-side scripts over the shims. Off
+    # unless that variable is set; the optional sim lane (hitl-sim.yaml) sets it.
+    data = ["//pi/hitl/sim:backend_files"],
     imports = ["."],
     # board_caps parses the BoardCapabilities textproto via the generated py proto.
     deps = ["//shared/protocol/proto:ledmapper_py_proto"],
