@@ -70,7 +70,17 @@ pub unsafe extern "C" fn ns_mesh_ble_event(m: *mut Mesh, ev: u32, addr: *const u
     match ev {
         1 => b.link_up(now_us, LinkRole::Central, a, rssi),
         2 => b.link_up(now_us, LinkRole::Peripheral, a, rssi),
-        _ => b.link_down(now_us),
+        _ => {
+            b.link_down(now_us);
+            crate::free_link_mem(b);
+        }
+    }
+    // Up: the link's ring is allocated now (not held in the mesh's block). None to be had:
+    // the link is closed again rather than left up with nothing to send through.
+    if matches!(ev, 1 | 2) && b.link.is_some() && !crate::lend_link_mem(b) {
+        b.close();
+        m.log(format_args!("[mesh] ble link: no {}-byte ring, closing", core::mem::size_of::<splanc_mesh::ble_leg::LinkMem>()));
+        return;
     }
     let l = b.link;
     match (ev, l) {
@@ -278,6 +288,31 @@ mod tests {
         let d = unsafe { &(*m).stack.disco };
         assert_eq!(d.stats.beacons_heard, 1);
         assert_eq!(d.last_beacon.map(|b| (b.0.node, b.0.mesh_tag, b.1)), Some((0x42, 0xBEEF, -55)));
+        unsafe { crate::ns_mesh_destroy(m) };
+    }
+
+    /// The link's ring is allocated when a link comes up and freed when it goes down; the
+    /// mesh's block holds neither it nor the leg (see mesh_ffi.rs `Stack`).
+    #[test]
+    fn a_link_borrows_its_ring_only_while_up() {
+        let mut block = std::vec![0u8; crate::ns_mesh_size() as usize];
+        let mac = [0x02, 0x5c, 0, 0, 0x12, 0x35];
+        let m = unsafe { crate::ns_mesh_create(block.as_mut_ptr(), crate::ns_mesh_size(), mac.as_ptr(), 1, 0, 0) };
+        assert!(!m.is_null());
+        let leg = |m: *mut crate::Mesh| unsafe { &*(*m).stack.node.backhaul.ble };
+        // The leg is not in the block.
+        let (lo, hi) = (block.as_ptr() as usize, block.as_ptr() as usize + block.len());
+        let at = leg(m) as *const _ as usize;
+        assert!(at < lo || at >= hi, "the BLE leg lives outside the mesh block");
+        assert!(!leg(m).has_mem());
+        let peer = [1u8, 2, 3, 4, 5, 0xC6];
+        unsafe { super::ns_mesh_ble_event(m, 2, peer.as_ptr(), 1_000) };
+        assert!(leg(m).link.is_some() && leg(m).has_mem(), "up: ring lent");
+        unsafe { super::ns_mesh_ble_event(m, 3, peer.as_ptr(), 2_000) };
+        assert!(leg(m).link.is_none() && !leg(m).has_mem(), "down: ring freed");
+        // Up again, then the mesh goes off with the link up: destroy frees both.
+        unsafe { super::ns_mesh_ble_event(m, 1, peer.as_ptr(), 3_000) };
+        assert!(leg(m).has_mem());
         unsafe { crate::ns_mesh_destroy(m) };
     }
 }
