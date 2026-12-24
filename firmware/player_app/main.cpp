@@ -7645,7 +7645,7 @@ void loop() {
                  (unsigned)tls.big_borrows, (unsigned)tls.big_refused, (unsigned)tls.big_low,
                  (unsigned)LM_MODE.state, (unsigned)LM_MODE.accepted, (unsigned)LM_MODE.refused,
                  (unsigned)LM_MODE.unmodeled);
-    char net[256];  // the [net] fields run past 200 B (hdr_hold, ack= were cut off)
+    char net[352];  // the [net] fields run past 300 B with large counters (the txq_* and stall_us last)
     netstack_net_stats(net, sizeof net);
     Log().printf("[net] t=%lu %s mtx_wait_max=%uus handle_max=%uus\n", (unsigned long)millis(),
                  net, (unsigned)g_mtx_wait_max_us, (unsigned)g_handle_max_us);
