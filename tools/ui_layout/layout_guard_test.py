@@ -71,5 +71,81 @@ class FindViolations(unittest.TestCase):
         self.assertEqual(find_violations([el(1, 0, 0, 100, 40), el(2, 107.6, 0, 100, 40)]), [])
 
 
+class FakeTimeout(Exception):
+    """Stands in for Playwright's TimeoutError (matched by name)."""
+
+
+FakeTimeout.__name__ = "TimeoutError"
+
+
+class FakeLocator:
+    def __init__(self, page, sel):
+        self.page, self.sel = page, sel
+
+    @property
+    def first(self):
+        return self
+
+    def _act(self, op, timeout):
+        self.page.calls.append((op, self.sel, timeout))
+        if self.sel in self.page.never:
+            raise FakeTimeout(f"Timeout {timeout}ms exceeded.")
+
+    def click(self, timeout):
+        self._act("click", timeout)
+
+    def wait_for(self, timeout, state="visible"):
+        self._act("wait_for", timeout)
+
+
+class FakePage:
+    def __init__(self, never=()):
+        self.calls, self.never = [], set(never)
+
+    def locator(self, sel):
+        return FakeLocator(self, sel)
+
+    def wait_for_timeout(self, ms):
+        self.calls.append(("sleep", None, ms))
+
+    def wait_for_load_state(self, state, timeout):
+        self.calls.append(("load_state", state, timeout))
+
+
+class ReadinessTest(unittest.TestCase):
+    """Waits are readiness waits with one generous ceiling, not fixed per-action caps
+    (a busy build host overran 8 s and failed correct screens)."""
+
+    def test_actions_and_waits_use_the_ceiling(self):
+        import layout_guard as lg
+
+        page = FakePage()
+        lg.run_step(page, ("click", "button.go"))
+        lg.run_step(page, ("wait_for", ".shell", 15000))
+        lg.wait_app_mounted(page)
+        timeouts = [c[2] for c in page.calls]
+        self.assertTrue(all(t == lg.READY_TIMEOUT_MS for t in timeouts), page.calls)
+        self.assertGreaterEqual(lg.READY_TIMEOUT_MS, 60000)
+        self.assertNotIn("sleep", [c[0] for c in page.calls], "no fixed sleep after load")
+
+    def test_a_wait_that_never_ends_names_what_it_waited_for(self):
+        import layout_guard as lg
+
+        with self.assertRaises(lg.NotReady) as cm:
+            lg.run_step(FakePage(never={"button.go"}), ("click", "button.go"))
+        self.assertIn("click 'button.go'", str(cm.exception))
+        self.assertIn("not ready after", str(cm.exception))
+
+    def test_other_errors_are_not_relabelled(self):
+        import layout_guard as lg
+
+        class Boom(FakePage):
+            def locator(self, sel):
+                raise ValueError("bad selector")
+
+        with self.assertRaises(ValueError):
+            lg.run_step(Boom(), ("click", "button.go"))
+
+
 if __name__ == "__main__":
     unittest.main()

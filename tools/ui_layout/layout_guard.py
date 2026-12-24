@@ -24,6 +24,7 @@ import dataclasses
 import functools
 import http.server
 import json
+import os
 import socketserver
 import threading
 from pathlib import Path
@@ -38,6 +39,32 @@ VIEWPORTS = {
     "desktop": {"width": 1280, "height": 800},
 }
 THEMES = ("light", "dark")
+
+# Every wait is a readiness wait: it returns the moment the element (or state) is
+# there, and this is only the ceiling. It used to be a fixed 8 s per action (15 s for
+# some waits, 1.2 s of sleep after load), which a busy build host overran: the cold app
+# boot alone took longer, and the check failed on a correct screen. Generous, bounded,
+# and named in the failure.
+READY_TIMEOUT_MS = int(os.environ.get("UI_LAYOUT_READY_TIMEOUT_MS", "90000"))
+# The app has mounted: #app has rendered a screen (shell or a full-page flow).
+APP_MOUNTED = "#app > *"
+
+
+class NotReady(AssertionError):
+    """A wait reached its ceiling: what was awaited, and for how long."""
+
+
+def _ready(what: str, fn: Callable[[], object]) -> object:
+    try:
+        return fn()
+    except Exception as e:  # noqa: BLE001 - Playwright's TimeoutError, re-raised named
+        if "Timeout" not in type(e).__name__ and "Timeout" not in str(e):
+            raise
+        raise NotReady(
+            f"{what}: not ready after {READY_TIMEOUT_MS / 1000:.0f} s"
+            " (UI_LAYOUT_READY_TIMEOUT_MS raises the ceiling)"
+        ) from e
+
 
 # What counts as interactive.
 INTERACTIVE = (
@@ -280,29 +307,32 @@ def run_steps(page, steps: list[tuple]) -> None:
     for i, st in enumerate(steps):
         try:
             run_step(page, st)
-        except Exception as e:  # name the step: "Timeout 8000ms" alone doesn't say which
+        except Exception as e:  # name the step: a timeout alone doesn't say which
             raise RuntimeError(f"step {i + 1}/{len(steps)} {st!r}: {e}") from e
         page.wait_for_timeout(250)
 
 
 def run_step(page, st: tuple) -> None:
     op = st[0]
+    T = READY_TIMEOUT_MS
+    sel = st[1] if len(st) > 1 else ""
+    what = f"{op} {sel!r}"
     if op == "click":
-        page.locator(st[1]).first.click(timeout=8000)
+        _ready(what, lambda: page.locator(sel).first.click(timeout=T))
     elif op == "click_if":
-        loc = page.locator(st[1])
+        loc = page.locator(sel)
         if loc.count() > 0:
-            loc.first.click(timeout=8000)
+            _ready(what, lambda: loc.first.click(timeout=T))
     elif op == "fill":
-        page.locator(st[1]).first.fill(st[2], timeout=8000)
+        _ready(what, lambda: page.locator(sel).first.fill(st[2], timeout=T))
     elif op == "check":
-        page.locator(st[1]).first.check(timeout=8000)
+        _ready(what, lambda: page.locator(sel).first.check(timeout=T))
     elif op == "press":
-        page.locator(st[1]).first.press(st[2], timeout=8000)
+        _ready(what, lambda: page.locator(sel).first.press(st[2], timeout=T))
     elif op == "hover":
-        page.locator(st[1]).first.hover(force=True, timeout=8000)
+        _ready(what, lambda: page.locator(sel).first.hover(force=True, timeout=T))
     elif op == "drag":
-        box = page.locator(st[1]).first.bounding_box(timeout=8000)
+        box = _ready(what, lambda: page.locator(sel).first.bounding_box(timeout=T))
         pts = [(box["x"] + fx * box["width"], box["y"] + fy * box["height"]) for fx, fy in st[2]]
         page.mouse.move(*pts[0])
         page.mouse.down()
@@ -311,19 +341,37 @@ def run_step(page, st: tuple) -> None:
         if len(st) < 4 or st[3]:
             page.mouse.up()
     elif op == "css":  # inject a stylesheet (the guard's self-test crams a row)
-        page.add_style_tag(content=st[1])
+        page.add_style_tag(content=sel)
     elif op == "in_view":  # on screen without scrolling: not clipped by a scroller
-        clipped = page.locator(st[1]).first.evaluate(IN_VIEW_JS)
+        clipped = _ready(what, lambda: page.locator(sel).first.evaluate(IN_VIEW_JS, timeout=T))
         if clipped:
-            raise AssertionError(f"{st[1]} is not fully on screen: {clipped}")
+            raise AssertionError(f"{sel} is not fully on screen: {clipped}")
     elif op == "wait":
-        page.wait_for_timeout(st[1])
+        page.wait_for_timeout(st[1])  # a settle delay (animations), never a readiness wait
     elif op == "wait_for":
-        page.locator(st[1]).first.wait_for(timeout=st[2] if len(st) > 2 else 8000)
+        # A scenario's own number is a floor from before the ceiling; the ceiling rules.
+        t = max(T, st[2]) if len(st) > 2 else T
+        _ready(what, lambda: page.locator(sel).first.wait_for(timeout=t))
     elif op == "relaunch":
-        page.goto(page.url.split("#", 1)[0])
+        page.goto(page.url.split("#", 1)[0], wait_until="load", timeout=T)
+        wait_app_mounted(page)
     else:
         raise ValueError(f"unknown step {op!r}")
+
+
+def wait_app_mounted(page) -> None:
+    """The app booted, rendered its first screen and fetched its lazy chunks (no request
+    for 500 ms). Replaces a fixed 1.2 s sleep, which a busy host overran."""
+    _ready(
+        "app mounted (#app has a screen)",
+        lambda: page.locator(APP_MOUNTED).first.wait_for(
+            state="attached", timeout=READY_TIMEOUT_MS
+        ),
+    )
+    _ready(
+        "app idle (lazy chunks loaded)",
+        lambda: page.wait_for_load_state("networkidle", timeout=READY_TIMEOUT_MS),
+    )
 
 
 def check_page(page, root: str) -> tuple[list[Violation], int]:
@@ -374,6 +422,13 @@ def run_scenarios(
 
                         ctx.route("**/*", on_route)
                         page = ctx.new_page()
+                        # A busy host on demand (UI_LAYOUT_CPU_THROTTLE=N: Chrome runs N
+                        # times slower), to check the waits are readiness, not timing.
+                        throttle = float(os.environ.get("UI_LAYOUT_CPU_THROTTLE", "1"))
+                        if throttle > 1:
+                            ctx.new_cdp_session(page).send(
+                                "Emulation.setCPUThrottlingRate", {"rate": throttle}
+                            )
                         errors: list[str] = []
                         n = 0
                         page.on("pageerror", lambda e, errors=errors: errors.append(str(e)))
@@ -381,19 +436,19 @@ def run_scenarios(
                             page.goto(
                                 f"{origin}/index.html{sc.search}{sc.route}",
                                 wait_until="load",
-                                timeout=20000,
+                                timeout=READY_TIMEOUT_MS,
                             )
-                            page.wait_for_timeout(1200)
+                            wait_app_mounted(page)
                             run_steps(page, sc.steps)
                             if sc.expect:
                                 # Wait for the screen itself, not just a fixed
                                 # delay: a cold first load (lazy chunks, a busy
-                                # machine) can take longer than the 1.2 s above,
-                                # and the check then saw an empty page. A
-                                # timeout falls through to the "state" failure.
+                                # machine) can render the screen late. A timeout
+                                # (READY_TIMEOUT_MS) falls through to the "state"
+                                # failure, which names the selector.
                                 try:
                                     page.locator(sc.expect).first.wait_for(
-                                        state="visible", timeout=15000
+                                        state="visible", timeout=READY_TIMEOUT_MS
                                     )
                                 except Exception:  # noqa: BLE001 - reported below
                                     pass
