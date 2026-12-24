@@ -294,6 +294,8 @@ pub(crate) unsafe fn handle_set_power_config(frame: &[u8], now: u32, out: *mut u
 /// submit_effect with a power_slot: store (validate, keep the frame) — or, while
 /// a stored frame replays for a transition, report that the deck-B load should
 /// go ahead. Returns Some(store reply) when it consumed the message.
+/// Never inlined, for the same reason as effect_store::handle_store.
+#[inline(never)]
 pub(crate) unsafe fn intercept_submit(slot: u32, id: &str, fxb: Option<&[u8]>) -> Option<Result<(), &'static str>> {
     if slot == 0 || slot > 2 || LOADING {
         return None;
