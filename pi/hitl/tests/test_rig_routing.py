@@ -355,3 +355,78 @@ def test_only_suspended_units_is_rig_down_naming_them(monkeypatch):
         "2026-12-22T06:44:10Z",
     ):
         assert want in msg, want
+
+
+# --- the rig's provisioning AP (hitl-reserve /status `ap`) -----------------------
+
+AP_DOWN = {
+    "state": "suspended",
+    "component": "ap0",
+    "probe": "ap",
+    "reason": "AP ap0: none of the DUTs of 3 reservations of units that need the AP has joined",
+    "since": "2026-12-23T20:50:00Z",
+}
+
+
+def _ap_rig(ap=None, n=2):
+    st = _status(n, 0)
+    for u in st["units"]:
+        u["health"] = {"state": "ok"}
+    st["units"].append(
+        {"name": "c5-a", "type": "esp32c5", "capabilities": ["flash"], "active": None}
+    )
+    if ap is not None:
+        st["ap"] = ap
+    return st
+
+
+def test_a_rig_whose_ap_is_down_is_routed_around(monkeypatch):
+    # Train 1223-302: rig-5's AP ignored every DUT while USB was fine. Its C6s are
+    # idle but cannot join Wi-Fi: every pick goes to the rig whose AP works.
+    _fake_pool(monkeypatch, {"rig-5": _ap_rig(AP_DOWN), "rig-1": _ap_rig({"state": "ok"})})
+    picks = collections.Counter(Reservation(sku="esp32c6")._pick_server() for _ in range(40))
+    assert picks == {"http://rig-1:8087": 40}
+
+
+def test_a_down_ap_leaves_units_that_do_not_need_it(monkeypatch):
+    _fake_pool(monkeypatch, {"rig-5": _ap_rig(AP_DOWN)})
+    assert Reservation(sku="esp32c5")._pick_server(retries=0) == "http://rig-5:8087"
+
+
+def test_only_ap_down_rigs_is_rig_down_naming_the_ap(monkeypatch):
+    _fake_pool(monkeypatch, {"rig-5": _ap_rig(AP_DOWN)})
+    with pytest.raises(hitl_client.ReserveError) as e:
+        Reservation(sku="esp32c6")._pick_server(retries=0)
+    msg = str(e.value)
+    for want in (
+        "suspended",
+        "c6-0 on rig-5",
+        "ap:ap0",
+        "Wi-Fi AP ap0 is down",
+        "2026-12-23T20:50:00Z",
+    ):
+        assert want in msg, want
+
+
+def test_with_ap_health_leaves_a_healthy_rig_alone():
+    st = _ap_rig({"state": "ok"})
+    assert hitl_client.with_ap_health(st) is st
+    down = _ap_rig(AP_DOWN)
+    marked = hitl_client.with_ap_health(down)
+    assert [hitl_client.unit_health(u) for u in marked["units"]] == ["suspended", "suspended", "ok"]
+    assert all(hitl_client.unit_health(u) == "ok" for u in down["units"])  # input untouched
+
+
+def test_fleet_health_reports_a_down_ap(monkeypatch):
+    st = _ap_rig(AP_DOWN)
+    monkeypatch.setattr(
+        hitl_client,
+        "_get",
+        lambda url, timeout=10.0: (
+            st if url.endswith("/status") else {"host": "rig-5", "events": []}
+        ),
+    )
+    (h,) = hitl_client.fleet_health(["http://rig-5:8087"])
+    assert h["suspended"] == []  # no unit is suspended for it
+    assert h["ap_down"]["component"] == "ap0"
+    assert h["ap_down"]["units"] == ["c6-0", "c6-1"]

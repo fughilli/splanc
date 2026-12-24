@@ -1087,3 +1087,59 @@ def test_the_workflow_verdict_command_line_runs_against_the_script(tmp_path, cap
     assert rc == 0, capsys.readouterr().out
     for out in ("hitl-verdict.json", "hitl-flakes.json", "hitl-verdict-junit.xml", "summary.md"):
         assert (tmp_path / out).is_file(), out
+
+
+def test_the_verdict_names_a_rig_whose_ap_is_down(tmp_path, capsys):
+    fleet = FLEET_HEALTH + [
+        {
+            "url": "http://hitl-rig-5:8087",
+            "suspended": [],
+            "ap_down": {
+                "component": "ap0",
+                "state": "suspended",
+                "reason": "AP ap0: none of the DUTs of 3 reservations has joined",
+                "since": "2026-12-23T20:50:00Z",
+                "units": ["c6-a", "c6-b"],
+            },
+        }
+    ]
+    rows = vc.ap_down_rigs(fleet)
+    assert rows == [
+        {
+            "rig": "hitl-rig-5",
+            "iface": "ap0",
+            "reason": "AP ap0: none of the DUTs of 3 reservations has joined",
+            "since": "2026-12-23T20:50:00Z",
+            "units": ["c6-a", "c6-b"],
+        }
+    ]
+    md = vc.ap_down_markdown(rows)
+    assert "Rig AP down (1)" in md
+    assert (
+        "| hitl-rig-5 | ap0 | AP ap0: none of the DUTs of 3 reservations has joined "
+        "| 2026-12-23T20:50:00Z | `c6-a`, `c6-b` |" in md
+    )
+    assert vc.ap_down_markdown([]) == ""
+
+    targets = tmp_path / "t.txt"
+    targets.write_text(E2E + "\n")
+    bep = tmp_path / "bep.json"
+    bep.write_text(
+        json.dumps(
+            {"id": {"testSummary": {"label": E2E}}, "testSummary": {"overallStatus": "PASSED"}}
+        )
+        + "\n"
+    )
+    health = tmp_path / "health.json"
+    health.write_text(json.dumps(fleet))
+    summary = tmp_path / "summary.md"
+    q = tmp_path / "q.toml"
+    q.write_text("")
+    hitl_verdict.main(
+        [
+            "--targets", str(targets), "--bep", str(bep), "--bazel-exit", "0",
+            "--quarantine", str(q), "--fleet-health", str(health), "--summary", str(summary),
+        ]
+    )  # fmt: skip
+    assert "::warning title=HITL rig AP down on hitl-rig-5::ap0:" in capsys.readouterr().out
+    assert "Rig AP down (1)" in summary.read_text()
