@@ -422,7 +422,9 @@ class FakeMesh:
             return "".join(
                 f"[mesh] nb id={x.node_id:04x} mac=00:00:00:00:00:{x.idx:02x} rssi=-40 rssi_avg=-41 "
                 f"age_ms=10 first_ms=1000 rx=50 tx_ok=40 tx_fail=1 retries=2 ch=6 advert=1 "
-                f"advert_age_ms=500 adv_ch=6 pwr=80 pwr_est=60 pwr_windows=3 pwr_changes=1\n"
+                f"advert_age_ms=500 adv_ch=6 pwr={0 if n.txp_fixed else 80} "
+                # The firmware has no estimate with the adaptive loop off.
+                f"pwr_est={-1 if n.txp_fixed else 60} pwr_windows=3 pwr_changes=1\n"
                 for x in self.nodes
                 if x is not n
             )
@@ -732,6 +734,10 @@ class Cleanup(unittest.TestCase):
             self.assertEqual(mesh.nodes[i].txatten, 20)
             self.assertFalse(mesh.nodes[i].txp_fixed)
         self.assertEqual(mesh.nodes[1].txatten, 20)  # m1 never touched
+        # Pinned units still report their links (pwr_est=-1 must not drop the rows).
+        links = gate.metrics["weak-soak"]["rssi_start"]
+        self.assertEqual(len(links["gw"]), len(mesh.nodes) - 1, links)
+        self.assertEqual(links["m2"][f"{mesh.nodes[0].node_id:04x}"]["pwr"], 0)
 
     def test_an_unconfirmed_cap_is_reported_and_not_soaked(self):
         gate, rc, _ = run_flow({"txatten_mute"}, phases="soak", soak_min=1, weak="m2")
@@ -750,6 +756,31 @@ class Cleanup(unittest.TestCase):
 
 
 class Core(unittest.TestCase):
+    def test_nb_rows_without_a_power_estimate_are_kept(self):
+        # A pinned unit (MESH TXP fixed) reports pwr_est=-1; the rig run r7 lost every row.
+        txt = (
+            "[mesh] nb id=226c mac=00:00:00:00:00:01 rssi=-29 rssi_avg=-28 age_ms=62 "
+            "first_ms=-8164 rx=19138 tx_ok=3870 tx_fail=53 retries=1891 ch=11 advert=1 "
+            "advert_age_ms=313 adv_ch=11 pwr=0 pwr_est=-1 pwr_windows=0 pwr_changes=0\r\n"
+            "[mesh] nb id=f914 mac=00:00:00:00:00:02 rssi=-29 rssi_avg=-29 age_ms=108 "
+            "first_ms=-1 rx=20186 tx_ok=3925 tx_fail=2 retries=307 ch=11 advert=1 "
+            "advert_age_ms=802 adv_ch=11 pwr=8 pwr_est=93 pwr_windows=11 pwr_changes=10\r\n"
+        )
+        nb = core.nb_rssi(txt)
+        self.assertEqual(set(nb), {"226c", "f914"})
+        self.assertEqual(
+            nb["226c"],
+            {
+                "rssi_avg": -28,
+                "tx_ok": 3870,
+                "tx_fail": 53,
+                "retries": 1891,
+                "pwr": 0,
+                "pwr_changes": 0,
+            },
+        )
+        self.assertEqual(nb["f914"]["pwr_changes"], 10)
+
     def test_capture_lines_take_the_day_nearest_the_pull(self):
         # Pulled just after midnight: a line from before it is yesterday's, one after today's.
         evs = core.parse_capture("23:59:59.900Z a\n00:00:00.100Z b", ref=core.DAY + 1.0)

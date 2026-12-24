@@ -608,25 +608,23 @@ def step_violations(
 # ------------------------------------------------------------------------------------------
 
 _MT_ST = re.compile(r"\[mt\] st (\w+) ")
-_NB = re.compile(
-    r"\[mesh\] nb id=([0-9a-f]{4}) .*?rssi=(-?\d+) rssi_avg=(-?\d+) .*?tx_ok=(\d+) tx_fail=(\d+) "
-    r"retries=(\d+) .*?pwr=(\d+) pwr_est=(\d+) pwr_windows=(\d+) pwr_changes=(\d+)"
-)
+_NB = re.compile(r"\[mesh\] nb id=([0-9a-f]{4}) ([^\r\n]*)")
+_NB_KEYS = {"rssi_avg": None, "tx_ok": None, "tx_fail": None, "retries": None, "pwr": None}
 
 
 def nb_rssi(text: str) -> dict[str, dict]:
     """`MESH NB` lines: per neighbour id, its RSSI and TX counters (no MACs: they stay in
-    the saved console logs)."""
+    the saved console logs). Read as key=value, so a field the firmware leaves out or
+    reports as -1 (pwr_est with the adaptive loop off) never drops the neighbour."""
     out = {}
     for m in _NB.finditer(text):
-        out[m[1]] = {
-            "rssi_avg": int(m[3]),
-            "tx_ok": int(m[4]),
-            "tx_fail": int(m[5]),
-            "retries": int(m[6]),
-            "pwr": int(m[7]),
-            "pwr_changes": int(m[10]),
-        }
+        kv = dict(x.split("=", 1) for x in m[2].split() if "=" in x)
+        try:
+            row = {k: int(kv[k]) for k in _NB_KEYS}
+        except (KeyError, ValueError):
+            continue  # not a neighbour row this harness knows
+        row["pwr_changes"] = int(kv.get("pwr_changes", "0"))
+        out[m[1]] = row
     return out
 
 
