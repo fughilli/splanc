@@ -20,11 +20,11 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5152,
-    "test_cases_owned": 981,
-    "test_cases_unowned": 4171,
+    "test_cases": 5167,
+    "test_cases_owned": 989,
+    "test_cases_unowned": 4178,
     "test_cases_quarantined": 0,
-    "gaps": 85
+    "gaps": 86
   },
   "attribution": {
     "mode": "hybrid",
@@ -328,6 +328,16 @@
         "owned": 0,
         "quarantined": 0,
         "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//agent:mesh_telemetry_test": {
+        "cases": 1,
+        "owned": 1,
+        "quarantined": 0,
+        "owners": [
+          "PR-49"
+        ],
         "synthetic": true,
         "ran": true
       },
@@ -2460,7 +2470,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1234,
+        "cases": 1241,
         "owned": 183,
         "quarantined": 0,
         "owners": [
@@ -4557,6 +4567,16 @@
         "synthetic": false,
         "ran": true
       },
+      "//web:meshTelemetry_test": {
+        "cases": 7,
+        "owned": 7,
+        "quarantined": 0,
+        "owners": [
+          "PR-49"
+        ],
+        "synthetic": false,
+        "ran": true
+      },
       "//web:meshTopology_test": {
         "cases": 10,
         "owned": 0,
@@ -5736,14 +5756,23 @@
           "PR-49"
         ],
         "target": "//firmware/player_app:telemetry_record_test"
+      },
+      {
+        "code": "coarse-claim",
+        "severity": "warning",
+        "message": "PR-49: the legacy whole-target reference of //web:meshTelemetry_test claims 7 per-case result(s) at once (requirements/requirements.yaml:759); claim them as {target: //web:meshTelemetry_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+        "entities": [
+          "PR-49"
+        ],
+        "target": "//web:meshTelemetry_test"
       }
     ],
     "granularity": {
       "owned_by_literal": 31,
       "owned_by_pattern": 0,
-      "owned_by_whole": 360,
+      "owned_by_whole": 368,
       "owned_by_tag": 590,
-      "coarse_claims": 34
+      "coarse_claims": 35
     }
   },
   "cases": [
@@ -6115,6 +6144,17 @@
       "owner": null,
       "via": null,
       "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//agent:mesh_telemetry_test#[target]",
+      "target": "//agent:mesh_telemetry_test",
+      "path": "[target]",
+      "owner": "PR-49",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
       "declared": [],
       "synthetic": true
     },
@@ -25593,6 +25633,26 @@
       "file": "pi/hitl/tests/test_mesh_effect_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gang::test_choose_quoted_host",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_gang::test_choose_quoted_host",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_gang.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gang::test_daemon_that_ignores_shapes_is_let_go",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_gang::test_daemon_that_ignores_shapes_is_let_go",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_gang.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gang::test_deadline_fails_with_the_rig",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_gang::test_deadline_fails_with_the_rig",
@@ -25623,9 +25683,29 @@
       "file": "pi/hitl/tests/test_mesh_gang.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gang::test_gang_takes_the_shaped_path",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_gang::test_gang_takes_the_shaped_path",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_gang.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gang::test_hard_error_is_raised",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_gang::test_hard_error_is_raised",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_gang.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gang::test_member_wifi_stations_use_the_gang_reservation",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_gang::test_member_wifi_stations_use_the_gang_reservation",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -25663,9 +25743,39 @@
       "file": "pi/hitl/tests/test_mesh_gang.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gang::test_pick_routes_by_quote_and_reports_shape_support",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_gang::test_pick_routes_by_quote_and_reports_shape_support",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_gang.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gang::test_prefers_room_for_the_whole_gang",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_gang::test_prefers_room_for_the_whole_gang",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_gang.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gang::test_shape_body_keeps_member_order_and_pins",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_gang::test_shape_body_keeps_member_order_and_pins",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_gang.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gang::test_shaped_reservation_members",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_gang::test_shaped_reservation_members",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -51241,6 +51351,91 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/meshSectionRecovery.test.js"
+    },
+    {
+      "case": "//web:meshTelemetry_test#meshTelemetry::a member's restart is an Events entry of the lamp it was read through, apart from the lamp's own",
+      "target": "//web:meshTelemetry_test",
+      "path": "meshTelemetry::a member's restart is an Events entry of the lamp it was read through, apart from the lamp's own",
+      "owner": "PR-49",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-49"
+      ],
+      "file": "web/dist-test/tests/meshTelemetry.test.js"
+    },
+    {
+      "case": "//web:meshTelemetry_test#meshTelemetry::a reboot is a higher boot count, or uptime going back",
+      "target": "//web:meshTelemetry_test",
+      "path": "meshTelemetry::a reboot is a higher boot count, or uptime going back",
+      "owner": "PR-49",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/meshTelemetry.test.js"
+    },
+    {
+      "case": "//web:meshTelemetry_test#meshTelemetry::one member's telemetry waits out a busy gateway",
+      "target": "//web:meshTelemetry_test",
+      "path": "meshTelemetry::one member's telemetry waits out a busy gateway",
+      "owner": "PR-49",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-49"
+      ],
+      "file": "web/dist-test/tests/meshTelemetry.test.js"
+    },
+    {
+      "case": "//web:meshTelemetry_test#meshTelemetry::reset reasons map onto the app's reset kinds",
+      "target": "//web:meshTelemetry_test",
+      "path": "meshTelemetry::reset reasons map onto the app's reset kinds",
+      "owner": "PR-49",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/meshTelemetry.test.js"
+    },
+    {
+      "case": "//web:meshTelemetry_test#meshTelemetry::the Health view lists the member's rows and flags degraded sync",
+      "target": "//web:meshTelemetry_test",
+      "path": "meshTelemetry::the Health view lists the member's rows and flags degraded sync",
+      "owner": "PR-49",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/meshTelemetry.test.js"
+    },
+    {
+      "case": "//web:meshTelemetry_test#meshTelemetry::the record decodes as the firmware packs it",
+      "target": "//web:meshTelemetry_test",
+      "path": "meshTelemetry::the record decodes as the firmware packs it",
+      "owner": "PR-49",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-49"
+      ],
+      "file": "web/dist-test/tests/meshTelemetry.test.js"
+    },
+    {
+      "case": "//web:meshTelemetry_test#meshTelemetry::the subscription reads every member in turn, reports a reboot once, skips old firmware",
+      "target": "//web:meshTelemetry_test",
+      "path": "meshTelemetry::the subscription reads every member in turn, reports a reboot once, skips old firmware",
+      "owner": "PR-49",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-49"
+      ],
+      "file": "web/dist-test/tests/meshTelemetry.test.js"
     },
     {
       "case": "//web:meshTopology_test#meshTopology::a quiet bridge warns",
@@ -78717,8 +78912,8 @@
       "basis": "own",
       "set": {
         "complete": true,
-        "members": 7,
-        "passed": 7,
+        "members": 15,
+        "passed": 15,
         "failed": 0,
         "error": 0,
         "skipped": 0,
@@ -78728,6 +78923,15 @@
         "quarantined": 0
       },
       "members": [
+        {
+          "case": "//agent:mesh_telemetry_test#[target]",
+          "target": "//agent:mesh_telemetry_test",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
         {
           "case": "//firmware/player_app:telemetry_record_test#telemetry_record::decode_inverts_encode",
           "target": "//firmware/player_app:telemetry_record_test",
@@ -78790,9 +78994,78 @@
           "state": "passed",
           "owned": true,
           "level": "simulation"
+        },
+        {
+          "case": "//web:meshTelemetry_test#meshTelemetry::a member's restart is an Events entry of the lamp it was read through, apart from the lamp's own",
+          "target": "//web:meshTelemetry_test",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:meshTelemetry_test#meshTelemetry::a reboot is a higher boot count, or uptime going back",
+          "target": "//web:meshTelemetry_test",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:meshTelemetry_test#meshTelemetry::one member's telemetry waits out a busy gateway",
+          "target": "//web:meshTelemetry_test",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:meshTelemetry_test#meshTelemetry::reset reasons map onto the app's reset kinds",
+          "target": "//web:meshTelemetry_test",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:meshTelemetry_test#meshTelemetry::the Health view lists the member's rows and flags degraded sync",
+          "target": "//web:meshTelemetry_test",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:meshTelemetry_test#meshTelemetry::the record decodes as the firmware packs it",
+          "target": "//web:meshTelemetry_test",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:meshTelemetry_test#meshTelemetry::the subscription reads every member in turn, reports a reboot once, skips old firmware",
+          "target": "//web:meshTelemetry_test",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
         }
       ],
       "evidence": [
+        {
+          "name": "[target]",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//agent:mesh_telemetry_test"
+        },
         {
           "name": "telemetry_record::decode_inverts_encode",
           "status": "passed",
@@ -78834,6 +79107,48 @@
           "status": "passed",
           "level": "simulation",
           "target": "//firmware/player_app:telemetry_test"
+        },
+        {
+          "name": "meshTelemetry::a member's restart is an Events entry of the lamp it was read through, apart from the lamp's own",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//web:meshTelemetry_test"
+        },
+        {
+          "name": "meshTelemetry::a reboot is a higher boot count, or uptime going back",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//web:meshTelemetry_test"
+        },
+        {
+          "name": "meshTelemetry::one member's telemetry waits out a busy gateway",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//web:meshTelemetry_test"
+        },
+        {
+          "name": "meshTelemetry::reset reasons map onto the app's reset kinds",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//web:meshTelemetry_test"
+        },
+        {
+          "name": "meshTelemetry::the Health view lists the member's rows and flags degraded sync",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//web:meshTelemetry_test"
+        },
+        {
+          "name": "meshTelemetry::the record decodes as the firmware packs it",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//web:meshTelemetry_test"
+        },
+        {
+          "name": "meshTelemetry::the subscription reads every member in turn, reports a reboot once, skips old firmware",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//web:meshTelemetry_test"
         }
       ],
       "demanded_level": "hitl",
@@ -78848,7 +79163,8 @@
       "method": "hitl",
       "modules": [
         "firmware",
-        "web"
+        "web",
+        "agent"
       ],
       "implemented_in": [],
       "verified_in": [
@@ -80274,6 +80590,12 @@
       "kind": "coarse-claim",
       "entity": "PR-49",
       "message": "PR-49: the legacy whole-target reference of //firmware/player_app:telemetry_record_test claims 3 per-case result(s) at once (requirements/requirements.yaml:759); claim them as {target: //firmware/player_app:telemetry_record_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "route": "autonomous"
+    },
+    {
+      "kind": "coarse-claim",
+      "entity": "PR-49",
+      "message": "PR-49: the legacy whole-target reference of //web:meshTelemetry_test claims 7 per-case result(s) at once (requirements/requirements.yaml:759); claim them as {target: //web:meshTelemetry_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
       "route": "autonomous"
     },
     {
