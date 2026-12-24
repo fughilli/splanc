@@ -270,6 +270,56 @@ let
           suf = "" if str(dut) == "0" else "_" + str(dut)
           return os.environ.get("HITL_TTY" + suf,
                                 "/dev/ttyACM" + ("0" if suf == "" else str(dut)))
+      # The DUT's board identity (hitl-app.nix dutBoards -> /run/hitl/dut/board-<unit>),
+      # for boards whose wiring the firmware must know (firmware "BOARD <name>"; the XIAO
+      # C6's RF switch). Keyed by the reserved unit's name ($HITL_UNIT[_N]); "" = none.
+      def dut_board(dut):
+          suf = "" if str(dut) == "0" else "_" + str(dut)
+          unit = os.environ.get("HITL_UNIT" + suf, "").strip()
+          if not re.match(r"^[A-Za-z0-9._-]{1,64}$", unit):
+              return ""
+          try:
+              v = open("/run/hitl/dut/board-" + unit).read().strip()
+          except OSError:
+              return ""
+          return v if re.match(r"^[a-z0-9-]{1,15}$", v) else ""
+      def apply_board(port, board, timeout=20.0):
+          # Send "BOARD <name>" once a second until the app answers "[board] <name>": either
+          # "(active)" or "saved, restarting to apply" (it then reboots into the board's
+          # wiring; apply_txatten and the monitor reopen the port). Firmware that predates
+          # the command ignores the line, so this gives up after `timeout`. Echoes what it
+          # reads, like apply_txatten.
+          import serial, time
+          want = ("[board] %s" % board).encode()
+          end = time.time() + timeout
+          ser, buf, last = None, b"", 0.0
+          try:
+              while time.time() < end:
+                  if ser is None:
+                      try:
+                          ser = serial.Serial(port, 115200, timeout=0.2)
+                          ser.dtr = False; ser.rts = False
+                      except Exception:
+                          time.sleep(0.2); continue
+                  try:
+                      if time.time() - last >= 1.0:
+                          ser.write(b"BOARD %s\n" % board.encode()); last = time.time()
+                      chunk = ser.read(4096)
+                  except Exception:
+                      try: ser.close()
+                      except Exception: pass
+                      ser = None; time.sleep(0.2); continue
+                  if chunk:
+                      sys.stdout.buffer.write(chunk); sys.stdout.buffer.flush()
+                      buf = (buf + chunk)[-8192:]
+                      if want in buf:
+                          sys.stderr.write("hitl-flash: DUT board %s applied\n" % board)
+                          return True
+          finally:
+              if ser is not None:
+                  ser.close()
+          sys.stderr.write("hitl-flash: WARNING: DUT did not confirm board %s\n" % board)
+          return False
       TXATTEN_FILE = "/run/hitl/dut/txatten-db"
       def txatten_db():
           try:
@@ -363,6 +413,10 @@ let
       # TXATTEN_FILE): tell the freshly booted app over the console. The firmware
       # applies it at once and persists it in littlefs, so later resets keep it; an
       # --erase-fs wiped the old copy, hence every flash. Failure only warns.
+      # The DUT's board identity first (it may restart the app into the board's wiring).
+      board = dut_board(a.dut)
+      if board:
+          apply_board(a.port, board)
       att = txatten_db()
       if att:
           apply_txatten(a.port, att)

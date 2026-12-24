@@ -21,6 +21,10 @@
 #include "player_ffi.h"
 #include "serial_log.h"
 
+// main.cpp: whether the board itself drives `pin` (board_id.h). Weak so an image without
+// it links; null there, and every pin stays as before.
+extern "C" bool lm_board_gpio_reserved(int pin) __attribute__((weak));
+
 namespace {
 
 // 400 kHz: the MPU-6050's fast mode. A FIFO drain of 2 samples is ~0.8 ms of
@@ -515,9 +519,13 @@ bool board_pin_ok(int pin) {
 }
 #else
 // ESP32-C6: not USB-Serial-JTAG (12/13), not the SuperMini's flash (18/19) or the
-// in-package flash (24..30).
+// in-package flash (24..30), nor a pin the board itself drives (the XIAO's RF switch,
+// board_id.h; main.cpp defines lm_board_gpio_reserved).
 constexpr int kGpioMax = 31;
-bool board_pin_ok(int pin) { return !(pin == 12 || pin == 13 || pin == 18 || pin == 19 || pin >= 24); }
+bool board_pin_ok(int pin) {
+  if (lm_board_gpio_reserved && lm_board_gpio_reserved(pin)) return false;
+  return !(pin == 12 || pin == 13 || pin == 18 || pin == 19 || pin >= 24);
+}
 #endif
 int8_t g_gpio_mode[kGpioMax];
 bool g_gpio_mode_init = false;
@@ -870,7 +878,11 @@ void sensor_begin(bool enabled, int sda, int scl, int int_gpio, int led_gpio0, i
   g_sda = sda;
   g_scl = scl;
   lm_drv_set_host(&kDrvHost);
-  auto led = [&](int g) { return g >= 0 && (g == led_gpio0 || g == led_gpio1); };
+  // A pin an LED output uses, or one the board itself drives (the XIAO's RF switch).
+  auto led = [&](int g) {
+    return g >= 0 && (g == led_gpio0 || g == led_gpio1 ||
+                      (lm_board_gpio_reserved && lm_board_gpio_reserved(g)));
+  };
   if (!enabled || sda < 0 || scl < 0 || sda == scl || led(sda) || led(scl)) {
     lm_sensor_set_disabled(sda, scl, int_gpio);
     Log().printf("[sensor] disabled (en=%d sda=%d scl=%d led=%d/%d): %s\n", enabled, sda, scl,

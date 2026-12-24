@@ -161,6 +161,21 @@ let
     "hitl-rig-4" = 20;
     "hitl-rig-5" = 20;
   }.${config.networking.hostName} or null;
+  # Per-unit board identity for C6 DUTs whose wiring the firmware must know (firmware
+  # "BOARD <name>", persisted in the DUT's NVS; firmware/player_app/board_id.h). Each
+  # entry lands in /run/hitl-dut/board-<unit> (mounted into every reservation as
+  # /run/hitl/dut), and hitl-flash sends it after each flash (an --erase-fs wipes it),
+  # before the TX attenuation. Keyed by unit name, which stays on its USB port
+  # (reserve/catalog.json port_names), so a board swapped onto a port must be re-listed.
+  #  * xiao-c6: Seeed XIAO ESP32-C6. Its RF switch is powered by GPIO3 (active low) and
+  #    GPIO14 picks the ceramic antenna; without the setting the radio is heard ~30 dB
+  #    weaker (rig-4, 2026-12-23: -60/-74 dBm vs -32/-39 for its other C6s).
+  dutBoards = {
+    "hitl-rig-4" = {
+      "c6-877188" = "xiao-c6";
+      "c6-86ff9c" = "xiao-c6";
+    };
+  }.${config.networking.hostName} or { };
   # Canonical naming (README "Rig naming"): the AP SSID IS the system hostname, so
   # a box is addressed identically everywhere (hostname = tailscale name = SSID).
   apSsid = config.networking.hostName;
@@ -971,10 +986,11 @@ in
   # The flash/USB-serial lock dir exists only on a serialize-flash rig; its mere
   # presence in the container is what arms hitl_client.ssh_serialized's flock.
   ++ lib.optional serializeFlash "d /run/hitl-flash 0777 root root -"
-  ++ lib.optionals (dutTxAttenDb != null) [
-    "d /run/hitl-dut 0755 root root -"
+  ++ lib.optional (dutTxAttenDb != null || dutBoards != { }) "d /run/hitl-dut 0755 root root -"
+  ++ lib.optional (dutTxAttenDb != null)
     "f+ /run/hitl-dut/txatten-db 0444 root root - ${toString dutTxAttenDb}"
-  ];
+  ++ lib.mapAttrsToList (unit: board: "f+ /run/hitl-dut/board-${unit} 0444 root root - ${board}")
+    dutBoards;
 
   # Hardware watchdog. A wedged rig (a Pi 3 locked up by a USB-bus stall under
   # concurrent DUT load — the very thing SBC_SERIALIZE_FLASH prevents — or any
@@ -1098,7 +1114,7 @@ in
           # stays concurrent. Always-on; --mount skips it if the dir is absent, so a rig
           # not yet redeployed simply runs unserialized (best-effort), as before.
           "--mount /run/hitl-ap-lock:/run/hitl/ap-lock"
-          # Per-rig DUT settings hitl-flash applies after a flash (dutTxAttenDb above).
+          # Per-rig DUT settings hitl-flash applies after a flash (dutTxAttenDb, dutBoards above).
           # --mount skips it if the dir is absent: a rig with none set has no dir.
           "--mount /run/hitl-dut:/run/hitl/dut"
         ]
