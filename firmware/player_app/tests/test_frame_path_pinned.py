@@ -63,7 +63,9 @@ def symbols(objdump, elf):
     out = subprocess.run([objdump, "-t", elf], capture_output=True, text=True, check=True).stdout
     syms = {}
     for line in out.splitlines():
-        f = line.split()
+        # Rust functions another crate calls (fx_vm's, from the player FFI) are `.hidden`
+        # globals: one more column, before the name.
+        f = [x for x in line.split() if x != ".hidden"]
         if len(f) >= 6 and f[-3] == ".flash.text" and "F" in f[1:-3]:
             syms[f[-1]] = (int(f[0], 16), int(f[-2], 16))
     return syms
@@ -114,6 +116,14 @@ def check(objdump, elf, rules_text):
         for c in g.get(n, ()):
             if c in syms and syms[c][0] >= end and not cold.search(c):
                 bad.setdefault(c, n)
+    # The whole fx_vm crate (the interpreter, the memo, group imports) is frame code: none of it
+    # may sit past the block. LLVM emits some of it as `.text.unlikely.*`, which a `.text.*`
+    # pin misses, and its far calls (auipc + jalr) are not in `g` above: #1160 moved
+    # link::live_word, the per-LED path of a group import in a helper, and fx_bench_groups'
+    # G2 rose ~9% with nothing changed on that path.
+    for n in sorted(syms):
+        if n.startswith("_ZN15ledmapper_fx_vm") and syms[n][0] >= end and not cold.search(n):
+            bad.setdefault(n, "(fx_vm crate)")
     return bad, end
 
 
