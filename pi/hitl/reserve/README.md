@@ -100,8 +100,11 @@ matching `networkMaxDuts` firewall range). Flashing a P4 needs a rig image whose
 ships `esptool5`.
 
 The resource type `esp32p4-c6` (in [`catalog.json`](catalog.json)) carries `flash`, `monitor`,
-`improv`, `wss-app`, `chip:esp32p4`, `p4`, `c6-coproc` and `ethernet`: hitl-rig-4's two boards
-(Waveshare, IP101 PHY) are cabled to the rig LAN's switch and get a DHCP address there. A seeded
+`improv`, `wss-app`, `chip:esp32p4`, `p4` and `c6-coproc`. `ethernet` is per unit: only
+hitl-rig-4's two boards (Waveshare, IP101 PHY fitted) are cabled to the rig LAN's switch and get a
+DHCP address there, so only they are seeded with `--cap ethernet` (the daemon unions a seeded
+unit's `capabilities` with its type's). Boards without the PHY (rig-5's, rig-1's, the Mac mini's)
+are seeded without it, and a test that needs Ethernet (`p4_eth_runtime`) requires the cap. A seeded
 unit is pin-only, so only `hitl reserve --type esp32p4-c6` or `--unit p4-c` lands on one, never a
 C6 test's caps-only request. In the container the board's console is `/dev/ttyACM0`, as a C6's.
 Opening that port pulses RTS, which resets the P4 (the CH343 wires RTS to EN). The P4 updates its
