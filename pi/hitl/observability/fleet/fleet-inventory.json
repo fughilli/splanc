@@ -286,6 +286,19 @@
     "source": "catalog-mac.json"
   },
   {
+    "host": "mac-mini",
+    "board": "Mac mini (darwin runner)",
+    "unit": "p4-i",
+    "dut": "p4-i",
+    "type": "esp32p4-c6",
+    "kind": "usb",
+    "capabilities": "flash, monitor, chip:esp32p4, p4, c6-coproc",
+    "identifier": "usb location 0x03110000",
+    "discovered": false,
+    "pin_only": true,
+    "source": "catalog-mac.json"
+  },
+  {
     "host": "hitl-rig-mac-2",
     "board": "Mac mini (darwin runner)",
     "unit": "ios-16e, c6-red",
