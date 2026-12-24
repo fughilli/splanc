@@ -867,6 +867,23 @@ size_t lm_sched_loc_record(uint8_t *out);
 // A schedule brightness ramp is running (no per-step log / push).
 bool lm_sched_ramping(void);
 
+// -- Scenes (scene_ffi.rs, docs/design/mesh-messaging.md §4) --------------------------
+// The mesh's stored scenes live in /lfs/scenes.pb (<= LM_SCENE_FILE_CAP bytes); main.cpp
+// reads and writes it on the loop task and hands it in under the player mutex.
+#define LM_SCENE_FILE_CAP 1565  // scenes.rs FILE_CAP
+// Boot: the scenes file (this member's own entries, the scene shown last).
+void lm_scene_boot(const uint8_t *file, size_t len);
+// This member's mesh node and lamp sets (mesh groups).
+void lm_scene_set_member(uint16_t node, const uint8_t *groups, size_t n);
+// cue_scene / store_scene / get_scenes with the current file: the reply into out; a changed
+// file into new_file with *new_len (SIZE_MAX = unchanged). Returns the reply length.
+int32_t lm_scene_handle(const uint8_t *frame, size_t len, const uint8_t *file, size_t file_len, uint8_t *new_file,
+                        size_t new_cap, size_t *new_len, int64_t now_ms, uint8_t *out, size_t cap);
+// A gateway's catch-up for the cued scene (state-blob frames), 0 when none is cued.
+uint32_t lm_scene_catch_up(uint8_t *out, size_t cap);
+// The "[scene] cue ..." line, NUL-terminated. Returns its length.
+size_t lm_scene_status_line(uint8_t *out, size_t cap);
+
 // -- Loop mode (loop_ffi.rs, docs/design/loop-mode.md) ----------------------------
 // Each loop is a file /lfs/loop.<slot> (<= LM_LOOP_FILE_CAP); set_loop pages assemble in
 // /lfs/loop.tmp (slot LM_LOOP_SLOT_TMP); the run record is /lfs/loop_run.pb. Loop task,

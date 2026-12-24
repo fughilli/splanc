@@ -26,6 +26,9 @@ export interface LoopEntry {
   uniforms: { slot: number; value: number[] }[];
   /** 0..1; 0 = leave the brightness alone. */
   brightness: number;
+  /** Feature "mesh_scenes": cue this stored scene instead of `effectId` (each lamp shows
+   * its own entry, with the scene's transition). Absent / "" = an effect entry. */
+  sceneId?: string;
 }
 
 export interface Loop {
@@ -101,6 +104,8 @@ export const MAX_LOOP_NAME_BYTES = 24;
 export const MAX_KEYPOINT_BYTES = 32;
 export const MAX_INLINE_UNIFORMS = 6;
 export const MAX_EFFECT_ID_BYTES = 64;
+/** LoopEntry.scene_id: a scene id (firmware loops.rs / scenes.rs MAX_ID). */
+export const MAX_SCENE_ID_BYTES = 24;
 /** Entries per set_loop page on a direct connection (the lamp's own page size). */
 export const ENTRIES_PER_PAGE = 8;
 /** Entries per set_loop page through mesh_send (one ~160-byte mesh packet). */
@@ -120,6 +125,7 @@ export interface LoopEntryWire {
   keypoint?: string;
   uniforms?: { slot?: number; value?: number[] }[];
   brightness?: number;
+  sceneId?: string;
 }
 
 export interface LoopWire {
@@ -218,7 +224,8 @@ function num(v: string | number | undefined): number {
 }
 
 export function entryToWire(e: LoopEntry): LoopEntryWire {
-  const w: LoopEntryWire = { effectId: e.effectId, durationS: Math.round(e.durationS) };
+  const w: LoopEntryWire = { effectId: e.sceneId ? "" : e.effectId, durationS: Math.round(e.durationS) };
+  if (e.sceneId) w.sceneId = e.sceneId;
   if (e.crossfadeMs > 0) w.crossfadeMs = Math.round(e.crossfadeMs);
   if (e.keypoint) w.keypoint = e.keypoint;
   if (e.uniforms.length > 0) w.uniforms = e.uniforms.map((u) => ({ slot: u.slot, value: [...u.value] }));
@@ -234,7 +241,13 @@ export function entryFromWire(w: LoopEntryWire): LoopEntry {
     keypoint: w.keypoint ?? "",
     uniforms: (w.uniforms ?? []).map((u) => ({ slot: u.slot ?? 0, value: [...(u.value ?? [])] })),
     brightness: w.brightness ?? 0,
+    ...(w.sceneId ? { sceneId: w.sceneId } : {}),
   };
+}
+
+/** A new entry that cues stored scene `sceneId` (feature "mesh_scenes"). */
+export function newSceneEntry(sceneId: string, durationS: number): LoopEntry {
+  return { ...newEntry("", durationS), sceneId };
 }
 
 /** The loop's header fields (no entries) as wire. */
@@ -458,8 +471,12 @@ export function validateLoop(l: Loop): string | null {
   if (l.crossfadeMs < 0 || l.crossfadeMs > MAX_LOOP_FADE_MS) return "the crossfade must be 0..10 min";
   for (const [i, e] of l.entries.entries()) {
     const n = `effect ${i + 1}`;
-    if (!e.effectId) return `${n} has no effect`;
-    if (utf8Len(e.effectId) > MAX_EFFECT_ID_BYTES) return `${n}'s id is too long`;
+    if (e.sceneId) {
+      if (utf8Len(e.sceneId) > MAX_SCENE_ID_BYTES) return `${n}'s scene id is too long`;
+    } else {
+      if (!e.effectId) return `${n} has no effect`;
+      if (utf8Len(e.effectId) > MAX_EFFECT_ID_BYTES) return `${n}'s id is too long`;
+    }
     if (!Number.isInteger(e.durationS) || e.durationS < MIN_DURATION_S || e.durationS > MAX_DURATION_S) {
       return `${n} must play for 10 s to 24 h`;
     }
@@ -569,6 +586,8 @@ export function storeLine(used: number, capacity: number): string {
 export interface TimelineSegment {
   index: number;
   effectId: string;
+  /** A scene entry's scene (net/scenes.ts); absent for an effect. */
+  sceneId?: string;
   /** Where it starts (its incoming fade starts here) and its width. */
   start: number;
   width: number;
@@ -584,6 +603,7 @@ export function timeline(l: Pick<Loop, "entries" | "crossfadeMs">): TimelineSegm
     const seg = {
       index,
       effectId: e.effectId,
+      ...(e.sceneId ? { sceneId: e.sceneId } : {}),
       start: t / total,
       width: e.durationS / total,
       fade: l.entries.length > 1 ? Math.min(entryFadeMs(l, e) / 1000, e.durationS / 2) / total : 0,

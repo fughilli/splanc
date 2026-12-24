@@ -35,12 +35,12 @@ use core::ptr::{addr_of, addr_of_mut};
 use core::sync::atomic::{compiler_fence, AtomicU32, Ordering};
 
 use ledmapper_schedule::{
-    rule_bodies, ActionKind, Engine, Fire, Location, Rule, Writer, CAPACITY, PART_POWER, PART_SHOW,
+    rule_bodies, scenes, ActionKind, Engine, Fire, Location, Rule, Writer, CAPACITY, PART_POWER, PART_SHOW,
 };
 
 use super::{
     client_arm, clock_ffi, deck, effect_store, loop_ffi, note_xf_toward, player, power_ffi,
-    sched_apply_frame, submit_effect_view, uniform_pool, write_arm, CArm, PbOut, DECK_A_IDX,
+    scene_ffi, sched_apply_frame, submit_effect_view, uniform_pool, write_arm, CArm, PbOut, DECK_A_IDX,
     DECK_B_IDX, SCHED,
 };
 
@@ -122,6 +122,32 @@ const PEND_N: usize = 4;
 static mut PEND: [Option<Pending>; PEND_N] = [None; PEND_N];
 /// The effect being staged: its due, crossfade and target deck (main.cpp loads it).
 static mut STAGE: Option<(Pending, u8)> = None;
+
+/// The rule id a scene entry's staging carries (rule ids are 1..255): its log lines and
+/// skips read "scene", and its load is persisted as the boot effect on either deck.
+pub const SCENE_ID: u8 = 0;
+/// A scene entry waiting for its effect's record (scene_ffi.rs): the stored effect id, its
+/// due (device ms), transition and brightness (<= 0: leave it).
+#[derive(Clone, Copy)]
+struct ScenePend {
+    id: [u8; scenes::MAX_ID],
+    il: u8,
+    due_ms: i64,
+    fade_ms: u32,
+    level: f32,
+}
+static mut SCENE_PEND: Option<ScenePend> = None;
+
+/// Stage a scene entry (scene_ffi.rs): stored effect `id` onto the hidden deck, glided to
+/// from `due_ms` over `fade_ms`, the output ramped to `level` (> 0) with it. The record is
+/// read by main.cpp on its next schedule pass ([`lm_sched_tick`] asks for it). Replaces a
+/// scene entry still waiting.
+pub(crate) unsafe fn stage_scene(id: &[u8], due_ms: i64, fade_ms: u32, level: f32) {
+    let mut b = [0u8; scenes::MAX_ID];
+    let n = id.len().min(scenes::MAX_ID);
+    b[..n].copy_from_slice(&id[..n]);
+    SCENE_PEND = Some(ScenePend { id: b, il: n as u8, due_ms, fade_ms, level });
+}
 
 /// What render applied (rule id, device ms of the frame, its due) for the loop's log.
 const APPLIED_N: usize = 4;
@@ -501,6 +527,27 @@ unsafe fn skip(id: u8, why: u8) {
     note(id, NOTE_SKIP, why as i64);
 }
 
+/// A scene cue mapped onto the mesh show grid: logged as "[sched] mesh id=0 k=<frame>", the
+/// same frame on every member (HITL compares them).
+/// A scene entry's staging (a cue's or a scene rule's): the output ramp to `level` (> 0)
+/// over the crossfade, then the stored effect onto the hidden deck. Out of line: both
+/// callers sit in lm_sched_resolve, and the C6 image is flash-limited.
+#[inline(never)]
+unsafe fn stage_entry(p: Pending, effect: &[u8], level: f32, id_out: *mut u8, id_cap: usize) -> Option<i32> {
+    if level > 0.0 {
+        let mut b = [0u8; HDR + 8];
+        b[..HDR].copy_from_slice(&header(K_BRIGHT, p.id, p.due_ms));
+        b[HDR..HDR + 4].copy_from_slice(&level.min(1.0).to_le_bytes());
+        b[HDR + 4..HDR + 8].copy_from_slice(&p.crossfade_ms.to_le_bytes());
+        push_internal(p.due_ms, &b);
+    }
+    stage_effect(p, effect, id_out, id_cap)
+}
+
+pub(crate) unsafe fn note_scene_frame(k: i64) {
+    note(SCENE_ID, NOTE_MESH, k);
+}
+
 unsafe fn note(id: u8, what: u8, v: i64) {
     if let Some(slot) = (*addr_of_mut!(NOTES)).iter_mut().find(|n| n.is_none()) {
         *slot = Some((id, what, v));
@@ -579,7 +626,7 @@ unsafe fn on_fire(f: Fire, now_ms: i64, utc_ms: i64) -> u32 {
             loop_ffi::request_play(s.loop_id, f.at_s * 1000, loop_ffi::SOURCE_SCHEDULE);
             return TICK_LOG;
         }
-        ActionKind::Effect | ActionKind::Trigger => {
+        ActionKind::Effect | ActionKind::Trigger | ActionKind::Scene => {
             if !pend(Pending {
                 id: s.id,
                 due_ms: due,
@@ -612,6 +659,9 @@ pub unsafe extern "C" fn lm_sched_tick(now_ms: i64) -> u32 {
         || (*addr_of!(NOTES)).iter().any(|n| n.is_some())
     {
         bits |= TICK_LOG;
+    }
+    if (*addr_of!(SCENE_PEND)).is_some() {
+        bits |= TICK_NEED_FILE;
     }
     // Polled even with no rules: the first valid poll is the boot reconcile (D-566), and
     // rules added later must not count as "missed" (no surprise catch-up on an edit).
@@ -663,6 +713,12 @@ pub unsafe extern "C" fn lm_sched_resolve(
     } else {
         core::slice::from_raw_parts(file, len)
     };
+    if let Some(sp) = (*addr_of_mut!(SCENE_PEND)).take() {
+        let p = Pending { id: SCENE_ID, due_ms: sp.due_ms, crossfade_ms: sp.fade_ms };
+        if let Some(n) = stage_entry(p, &sp.id[..sp.il as usize], sp.level, id_out, id_cap) {
+            return n;
+        }
+    }
     while let Some(i) = (*addr_of!(PEND)).iter().position(|p| p.is_some()) {
         let p = (*addr_of_mut!(PEND))[i].take().unwrap();
         let rule = rule_bodies(file)
@@ -686,6 +742,18 @@ pub unsafe extern "C" fn lm_sched_resolve(
                 }
             }
             Some(ledmapper_schedule::Action::Loop { .. }) => {}
+            Some(ledmapper_schedule::Action::Scene { scene_id }) => {
+                // A scene rule ends a loop run too; this member shows its own entry.
+                loop_ffi::stop();
+                let Some(own) = scene_ffi::own(scene_id.as_bytes(), p.due_ms) else {
+                    skip(p.id, SKIP_NO_EFFECT);
+                    continue;
+                };
+                let p = Pending { crossfade_ms: own.fade_ms, ..p };
+                if let Some(n) = stage_entry(p, own.effect(), own.level, id_out, id_cap) {
+                    return n;
+                }
+            }
             Some(ledmapper_schedule::Action::Effect { effect_id, .. }) => {
                 // An effect rule ends a loop run (what shows is the effect's now).
                 loop_ffi::stop();
@@ -784,7 +852,9 @@ pub unsafe extern "C" fn lm_sched_load(
         skip(p.id, SKIP_NO_EFFECT);
         return false;
     }
-    if d == DECK_A_IDX {
+    // A deck-A load is the boot effect; so is a scene entry's on either deck (its frame
+    // loads onto deck A at boot): each member keeps its own entry across a restart.
+    if d == DECK_A_IDX || p.id == SCENE_ID {
         *persist_off = off;
         *persist_len = flen;
     }

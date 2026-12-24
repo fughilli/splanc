@@ -10,6 +10,9 @@
  * And the lamp's own incidents (its incident ring, net/deviceLogRecords.ts: a session
  * it dropped, a crash, a Wi-Fi drop, a stalled loop), read after each connect and
  * deduped by boot + uptime.
+ * And scenes (net/scenes.ts): one saved, cued or deleted from this phone, with each mesh
+ * lamp's answer, so a lamp that refused a cue can be looked up later (owner rule: device
+ * events, not toasts).
  * The record is open for more kinds (a failed join, an OTA, a crash dump): add
  * a kind, its `abnormal` rule and its sheet line.
  *
@@ -27,7 +30,7 @@ import { closeSignature, isAbnormalClose, type SocketCloseInfo } from "../net/cl
 import type { IncidentRecord } from "../net/deviceLogRecords";
 
 /** Event kinds. Add new kinds here (and to {@link isAbnormal} and the sheet). */
-export type DeviceEventKind = "restart" | "connection" | "address" | "incident";
+export type DeviceEventKind = "restart" | "connection" | "address" | "incident" | "scene";
 
 interface DeviceEventBase {
   /** Unique per event (restart: the device + its boot). */
@@ -102,7 +105,22 @@ export interface IncidentEvent extends DeviceEventBase {
   atFrom: "lamp_clock" | "uptime" | "seen";
 }
 
-export type DeviceEvent = RestartEvent | ConnectionEvent | AddressEvent | IncidentEvent;
+/** A scene this phone saved, cued or deleted through the lamp (net/scenes.ts), with each
+ * lamp's answer when it went to the whole mesh. */
+export interface SceneEvent extends DeviceEventBase {
+  kind: "scene";
+  action: "saved" | "cued" | "deleted";
+  sceneId: string;
+  sceneName: string;
+  /** Every lamp took it. */
+  ok: boolean;
+  /** "Saved on all 3 lamps", or why it was refused. */
+  line: string;
+  /** Each lamp's answer (a mesh write); absent for a lamp in no mesh. */
+  members?: { node: number; name: string; ok: boolean; text: string }[];
+}
+
+export type DeviceEvent = RestartEvent | ConnectionEvent | AddressEvent | IncidentEvent | SceneEvent;
 
 /** Repeats of the same close this close together are one entry (sliding). */
 export const COALESCE_MS = 2 * 60_000;
@@ -123,7 +141,30 @@ export function isAbnormal(e: DeviceEvent): boolean {
       return e.abnormal;
     case "address":
       return false;
+    case "scene":
+      return !e.ok;
   }
+}
+
+/** The Events entry for a scene saved / cued / deleted (`members`: a mesh write's answers). */
+export function sceneEvent(
+  deviceId: string,
+  o: Pick<SceneEvent, "action" | "sceneId" | "sceneName" | "ok" | "line"> & { members?: SceneEvent["members"] },
+  nowMs: number,
+): SceneEvent {
+  return {
+    id: `${deviceId}:scene:${o.action}:${o.sceneId}:${nowMs}`,
+    deviceId,
+    kind: "scene",
+    at: nowMs,
+    seenAt: nowMs,
+    action: o.action,
+    sceneId: o.sceneId,
+    sceneName: o.sceneName,
+    ok: o.ok,
+    line: o.line,
+    ...(o.members?.length ? { members: o.members.map((m) => ({ ...m })) } : {}),
+  };
 }
 
 /** The Events entry for a lamp found at a new address. */
