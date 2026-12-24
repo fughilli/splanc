@@ -8,7 +8,8 @@
 #   bazel run //pi/hitl:seed_network_dut -- [host] --name pi-ledmapper-1 \
 #       --addr splanc-max-1.local [--ble-mac AA:BB:CC:DD:EE:FF] [--ssh-user root] [--ssh-port 22]
 #   bazel run //pi/hitl:seed_network_dut -- hitl-rig-4 --name p4-c \\
-#       --usb-dev /dev/serial/by-path/platform-fe3c0000.usb-usb-0:1.4:1.0 --sku esp32p4-c6
+#       --usb-dev /dev/serial/by-path/platform-fe3c0000.usb-usb-0:1.4:1.0 --sku esp32p4-c6 \\
+#       --cap ethernet
 #   bazel run //pi/hitl:seed_network_dut -- [host] --list
 #   bazel run //pi/hitl:seed_network_dut -- [host] --remove pi-ledmapper-1
 #
@@ -31,7 +32,7 @@
 set -euo pipefail
 
 HOST="hitl-rig.local"
-NAME=""; ADDR=""; USB_DEV=""; BLE_MAC=""; BLE_ADAPTER=""; SKU=""; SSH_USER="root"; SSH_PORT="22"; ACTION="add"
+NAME=""; ADDR=""; USB_DEV=""; BLE_MAC=""; BLE_ADAPTER=""; SKU=""; CAPS=""; SSH_USER="root"; SSH_PORT="22"; ACTION="add"
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --name) NAME="$2"; shift 2;;
@@ -42,6 +43,10 @@ while [ "$#" -gt 0 ]; do
     # resource_types (reserve/catalog.json). Its capabilities come from there, so
     # capability-targeted tests fan to it. (Kept as --sku for CLI compatibility.)
     --sku) SKU="$2"; shift 2;;
+    # An extra capability this unit has beyond its type's (repeatable), e.g.
+    # `--cap ethernet` for a P4 board whose IP101 PHY is fitted and cabled (only rig-4's
+    # p4-c/p4-d, 2026-12-24); the daemon unions it with the type's capabilities.
+    --cap) CAPS="${CAPS:+$CAPS,}$2"; shift 2;;
     # Override the container's BLE central (HITL_BLE_ADAPTER, e.g. "hci1"). Only
     # needed when the rig doesn't set --ble-adapter itself AND its default adapter
     # can't reach this DUT — e.g. a Pi5 rig whose flaky onboard controller scans
@@ -84,7 +89,7 @@ if [ "$ACTION" = "add" ]; then
   [ -n "$SKU" ]  || { echo "--sku is required for add (e.g. led-mapper-pi)" >&2; exit 2; }
 fi
 
-MERGED="$(CURRENT="$CURRENT" NAME="$NAME" ADDR="$ADDR" USB_DEV="$USB_DEV" BLE_MAC="$BLE_MAC" BLE_ADAPTER="$BLE_ADAPTER" SKU="$SKU" \
+MERGED="$(CURRENT="$CURRENT" NAME="$NAME" ADDR="$ADDR" USB_DEV="$USB_DEV" BLE_MAC="$BLE_MAC" BLE_ADAPTER="$BLE_ADAPTER" SKU="$SKU" CAPS="$CAPS" \
           SSH_USER="$SSH_USER" SSH_PORT="$SSH_PORT" ACTION="$ACTION" python3 - <<'PY'
 import json, os, sys
 try:
@@ -106,8 +111,11 @@ if os.environ["ACTION"] == "add" and os.environ["USB_DEV"]:
         env["HITL_USB_PORT"] = dev.rsplit("/", 1)[-1]
     else:
         env["HITL_USB_SERIAL"] = dev.rsplit("_", 1)[-1].replace("-if00", "")
-    cur.append({"name": name, "type": os.environ["SKU"], "kind": "usb",
-                "devices": [dev + ":/dev/ttyACM0"], "env": env})
+    unit = {"name": name, "type": os.environ["SKU"], "kind": "usb",
+            "devices": [dev + ":/dev/ttyACM0"], "env": env}
+    if os.environ["CAPS"]:
+        unit["capabilities"] = os.environ["CAPS"].split(",")
+    cur.append(unit)
 elif os.environ["ACTION"] == "add":
     env = {
         "HITL_DUT_ADDR": os.environ["ADDR"],
@@ -123,8 +131,11 @@ elif os.environ["ACTION"] == "add":
     # a single synthesized component at `address` (the runner injects it as
     # HITL_ADDRESS + resolves *.local host-side), plus the env the toolbox reads.
     # pin_only defaults true for seeded units, so it's a pin-only network unit.
-    cur.append({"name": name, "type": os.environ["SKU"], "kind": "network",
-                "address": os.environ["ADDR"], "env": env})
+    unit = {"name": name, "type": os.environ["SKU"], "kind": "network",
+            "address": os.environ["ADDR"], "env": env}
+    if os.environ["CAPS"]:
+        unit["capabilities"] = os.environ["CAPS"].split(",")
+    cur.append(unit)
 json.dump(cur, sys.stdout, indent=2)
 PY
 )"
