@@ -3,7 +3,7 @@
  * with two controls, spaced apart (never crammed):
  *
  * - **Push to talk** (the mic): hold it and speak, release to send; or tap it
- *   once and it stops when you pause. Speech-to-text is the app's existing
+ *   once and it sends after your pause (Settings ▸ AI ▸ Voice). Speech-to-text is the app's existing
  *   path (`createVoice()` in ui/acid/voice.ts: Web Speech in the browser, the
  *   native SpeechBridge plugin in the iOS app). Pressing it also stops the
  *   voice and jumps a walkthrough to its end (barge-in).
