@@ -20,9 +20,9 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5191,
+    "test_cases": 5195,
     "test_cases_owned": 989,
-    "test_cases_unowned": 4202,
+    "test_cases_unowned": 4206,
     "test_cases_quarantined": 0,
     "gaps": 86
   },
@@ -2478,7 +2478,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1260,
+        "cases": 1264,
         "owned": 183,
         "quarantined": 0,
         "owners": [
@@ -19261,6 +19261,46 @@
       "status": "passed",
       "declared": [],
       "file": "pi/hitl/tests/test_darwin_session_env.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_default_sku::test_a_chip_cap_or_other_hardware_is_left_alone",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_default_sku::test_a_chip_cap_or_other_hardware_is_left_alone",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_default_sku.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_default_sku::test_an_explicit_target_is_kept",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_default_sku::test_an_explicit_target_is_kept",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_default_sku.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_default_sku::test_plain_player_caps_without_a_chip_default_to_the_c6",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_default_sku::test_plain_player_caps_without_a_chip_default_to_the_c6",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_default_sku.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_default_sku::test_reservation_applies_it",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_default_sku::test_reservation_applies_it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_default_sku.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_deploy_sync::test_apart_fails",
