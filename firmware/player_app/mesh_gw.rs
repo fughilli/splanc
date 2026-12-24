@@ -1116,6 +1116,12 @@ fn mesh_ota_capable(m: &Mesh, node: NodeId, now_us: i64) -> bool {
     m.stack.fanout.member(now_us, node).and_then(|mb| mb.caps).is_some_and(|c| c.mesh_ota())
 }
 
+/// The proxy for one member update, on the heap (outside MESH ON's block) until the update
+/// ends (mesh_ffi proxy_pass: idle). None: no memory (the admin gets NO_MEMORY).
+pub(crate) fn new_proxy(node: NodeId, mac: [u8; 6], s: splanc_ota::tunnel::Session, now_us: i64) -> Option<crate::mesh_heap::HeapBox<crate::mesh_proxy::Proxy>> {
+    crate::mesh_proxy::Proxy::new(node, mac, s, now_us).and_then(crate::mesh_heap::HeapBox::new)
+}
+
 /// `MeshOtaHandoff{node 1, manifest 2}`: hand member `node` its update. v1 proxies only a
 /// member this gateway hears directly on Wi-Fi; one update at a time.
 fn ota_handoff(m: &mut Mesh, conn: usize, a: &Admin<'_>, now_us: i64) -> (u32, u32) {
@@ -1142,7 +1148,7 @@ fn ota_handoff(m: &mut Mesh, conn: usize, a: &Admin<'_>, now_us: i64) -> (u32, u
     let tag = m.stack.rng.u32();
     let h = OtaHandoff { node, manifest, proxy: own, channel, tag, key };
     m.proxy = None;
-    let Some(p) = crate::mesh_proxy::Proxy::new(node, mac, splanc_ota::tunnel::Session { key, tag }, now_us) else {
+    let Some(p) = new_proxy(node, mac, splanc_ota::tunnel::Session { key, tag }, now_us) else {
         return (aerr::NO_MEMORY, 0);
     };
     match m.stack.ota_handoff(now_us, conn, &h) {
