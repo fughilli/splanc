@@ -3703,6 +3703,29 @@ __attribute__((noinline)) static void sntp_service(bool up) {
   }
 }
 
+#if defined(LM_MESH_DEVKEY)
+// Test-only TX fault hooks (the dev image only; HITL txq_hang repro for the hung-queue
+// recovery, tx::txq_prepare): hold the TX engine off the air with the CCA override for a
+// while (WIFI TXHOLD <ms>), or arm queue 0 with a descriptor the MAC does not own
+// (WIFI TXWEDGE). WIFI TXQ prints queue 0's registers.
+static bool g_txhold = false;
+static uint32_t g_txhold_until = 0;
+static volatile uint32_t &txreg(uintptr_t a) { return *reinterpret_cast<volatile uint32_t *>(a); }
+static void txq_dump(const char *why) {
+  Console().printf("[txq] %s plcp0=%08x state_a=%08x state_b=%08x cca=%08x pmd=%08x\n", why,
+                   (unsigned)txreg(0x600A4D6C), (unsigned)txreg(0x600A4CB0), (unsigned)txreg(0x600A4CB8),
+                   (unsigned)txreg(0x600A4C5C), (unsigned)txreg(0x600A54E8));
+}
+static void txhold_poll() {
+  if (g_txhold && (int32_t)(millis() - g_txhold_until) >= 0) {
+    g_txhold = false;
+    txq_dump("hold end");
+    txreg(0x600A4C5C) = txreg(0x600A4C5C) & 0x3fffffffu;
+    Console().printf("[t=%lu] [wifi] console: TX hold released\n", (unsigned long)millis());
+  }
+}
+#endif
+
 void netstack_loop() {
   {
     uint32_t now_us = (uint32_t)micros();
@@ -3710,6 +3733,9 @@ void netstack_loop() {
       g_loop_gap_max_us = now_us - g_loop_last_us;
     g_loop_last_us = now_us;
   }
+#if defined(LM_MESH_DEVKEY)
+  txhold_poll();
+#endif
   NsPassProbe probe;
   static St st = AUTH;
   static uint32_t t = 0;
@@ -4143,6 +4169,30 @@ void netstack_loop() {
             s_deaf_next_boot = kDeafMagic;
             Console().printf("[t=%lu] [wifi] console: the next boot ignores auth answers to the "
                              "factory MAC\n", (unsigned long)nowc);
+#if defined(LM_MESH_DEVKEY)
+          } else if (strncmp(arg, "TXHOLD ", 7) == 0) {
+            uint32_t ms = strtoul(arg + 7, nullptr, 10);
+            ms = ms < 1 ? 1 : ms > 60000 ? 60000 : ms;
+            txq_dump("hold start");
+            txreg(0x600A4C5C) = (txreg(0x600A4C5C) & 0x3fffffffu) | 0xc0000000u;
+            g_txhold = true;
+            g_txhold_until = nowc + ms;
+            Console().printf("[t=%lu] [wifi] console: TX held off the air for %lu ms\n", (unsigned long)nowc,
+                             (unsigned long)ms);
+          } else if (strcmp(arg, "TXWEDGE") == 0) {
+            // A descriptor without OWN, armed on queue 0 (ack expected).
+            static uint32_t desc[3] __attribute__((aligned(4)));
+            static uint8_t buf[64] __attribute__((aligned(4)));
+            desc[0] = (1u << 30) | (40u << 14) | 40u;
+            desc[1] = (uint32_t)(uintptr_t)buf;
+            desc[2] = 0;
+            txq_dump("wedge before");
+            txreg(0x600A4D6C) = (((uint32_t)(uintptr_t)desc - 0x40800000u) & 0x7ffffu) | 0x00600000u | 0xc0000000u;
+            delayMicroseconds(200);
+            txq_dump("wedge after");
+          } else if (strcmp(arg, "TXQ") == 0) {
+            txq_dump("now");
+#endif
           } else if (strcmp(arg, "COLD") == 0) {
             g_seq_cold = true;
             s_seq_carry = 0;
