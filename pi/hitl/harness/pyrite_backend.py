@@ -573,7 +573,8 @@ class PyriteReservation(Reservation):
         pass  # forward() reaches the DUT through the sim gateway; the connect itself proves it
 
     @contextmanager
-    def forward(self, remote_host: str, remote_port: int):
+    def forward(self, remote_host: str, remote_port: int, local_port: int | None = None):
+        # The sim gateway's ports are fixed: a requested local port is the same one anyway.
         if remote_port not in self._ports:
             raise NotImplementedError(
                 f"pyrite gateway forwards device ports 443/80/81 only, not {remote_port}"
