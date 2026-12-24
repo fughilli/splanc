@@ -480,6 +480,42 @@ def unit_health(u: dict) -> str:
     return (u.get("health") or {}).get("state") or "ok"
 
 
+# Units with this capability need the rig's provisioning AP (hitl-reserve's
+# --health-ap-capability default).
+AP_CAPABILITY = "wss-app"
+
+
+def ap_down(st: dict) -> dict | None:
+    """The rig's provisioning AP when its health check says it is down (hitl-reserve
+    /status `ap`, state "suspended"), else None. A down AP suspends no unit, but
+    the rig fails every request only AP units could serve as rig-down."""
+    ap = st.get("ap") or {}
+    return ap if ap.get("state") == "suspended" else None
+
+
+def with_ap_health(st: dict) -> dict:
+    """st with every AP unit marked suspended (component "ap:IFACE") while the
+    rig's AP is down, so routing, capacity and rig-down messages treat them like
+    any unit the rig will not grant. st itself is not changed."""
+    ap = ap_down(st)
+    if ap is None:
+        return st
+    iface = ap.get("component") or "?"
+    units = []
+    for u in st.get("units") or []:
+        if AP_CAPABILITY in (u.get("capabilities") or []) and unit_health(u) != "suspended":
+            u = dict(u)
+            u["health"] = {
+                "state": "suspended",
+                "component": f"ap:{iface}",
+                "probe": "ap",
+                "reason": f"the rig's Wi-Fi AP {iface} is down: {ap.get('reason') or '?'}",
+                "since": ap.get("since"),
+            }
+        units.append(u)
+    return {**st, "units": units}
+
+
 def suspended_note(base: str, u: dict) -> str:
     """One suspended unit, for a rig-down message: name, rig, why and since when."""
     h = u.get("health") or {}
@@ -805,7 +841,8 @@ class Reservation:
         self._suspended: list[str] = []
         for base in pool:
             try:
-                st = _get(base + "/status")
+                # A rig whose AP is down cannot serve AP units: route around them.
+                st = with_ap_health(_get(base + "/status"))
             except Exception as e:  # noqa: BLE001
                 errs.append(f"{base}: {e}")
                 continue
@@ -2181,8 +2218,9 @@ def queue_status(pool: list[str] | None = None) -> list[dict]:
 
 def fleet_health(pool: list[str] | None = None) -> list[dict]:
     """Every pool host's unit health (GET /health): its suspended units with why and
-    since when, and the recent state changes. A host that can't answer, or predates
-    health checks, appears as {"url": ..., "error": ...}."""
+    since when, its provisioning AP when that is down ("ap_down": the AP's health
+    plus the units that need it), and the recent state changes. A host that can't
+    answer, or predates health checks, appears as {"url": ..., "error": ...}."""
     if pool is None:  # the CI pool plus the phone daemons ($HITL_EXTRA_SERVERS)
         pool = _pool(_split_hosts(os.environ.get("HITL_EXTRA_SERVERS")))
     out = []
@@ -2196,6 +2234,16 @@ def fleet_health(pool: list[str] | None = None) -> list[dict]:
                 for u in st.get("units") or []
                 if unit_health(u) == "suspended"
             ]
+            ap = ap_down(st)
+            if ap is not None:
+                h["ap_down"] = {
+                    **ap,
+                    "units": [
+                        u.get("name")
+                        for u in st.get("units") or []
+                        if AP_CAPABILITY in (u.get("capabilities") or [])
+                    ],
+                }
             out.append(h)
         except Exception as e:  # noqa: BLE001
             out.append({"url": base, "error": str(e)})
@@ -2252,6 +2300,12 @@ if __name__ == "__main__":
                     print(f"{h['url']}  UNAVAILABLE ({h['error']})")
                     continue
                 print(f"{h['url']}  suspended={len(h['suspended'])}")
+                if h.get("ap_down"):
+                    ap = h["ap_down"]
+                    print(
+                        f"  AP {ap.get('component')} DOWN: {ap.get('reason')} since {ap.get('since')}"
+                        f" (rig-down for {', '.join(ap.get('units') or [])})"
+                    )
                 for u in h["suspended"]:
                     print(
                         f"  {u['unit']} ({u.get('component')}): {u.get('reason')} since {u.get('since')}"

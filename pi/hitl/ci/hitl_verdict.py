@@ -83,14 +83,22 @@ def main(argv=None) -> int:
     results = vc.verdict(requested, runs, quarantine, _read)
 
     md = vc.summary_markdown(results, quarantine, dt.date.today())
-    suspended = []
+    suspended, ap_down = [], []
     if a.fleet_health:
         try:
-            suspended = vc.suspended_units(json.loads(_read(a.fleet_health)))
+            fleet = json.loads(_read(a.fleet_health))
+            suspended = vc.suspended_units(fleet)
+            ap_down = vc.ap_down_rigs(fleet)
         except (OSError, ValueError) as e:
             print(f"::warning title=HITL fleet health unreadable::{e}")
+    md += vc.ap_down_markdown(ap_down)
     md += vc.suspended_markdown(suspended)
     print(md)
+    for r in ap_down:
+        print(
+            f"::warning title=HITL rig AP down on {r['rig']}::"
+            f"{r['iface']}: {r['reason']} (failing since {r['since']})"
+        )
     for u in suspended:
         print(
             f"::warning title=HITL unit suspended {u['unit']} on {u['rig']}::"
