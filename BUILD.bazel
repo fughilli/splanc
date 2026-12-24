@@ -67,6 +67,9 @@ exports_files([
     # macOS /nix volume setup with a bounded Spotlight retry, run by
     # //tools/ci:macos_nix_volume_test.
     ".github/actions/install-nix/macos_nix_volume.sh",
+    # The optional simulated-C6 HITL lane, pinned by the same test (never gates,
+    # skips without its secret).
+    ".github/workflows/hitl-sim.yaml",
     "requirements.in",
     "requirements.lock",
     "package.json",
