@@ -3959,6 +3959,8 @@ body.is-locked {
   padding-left: var(--sp-4);
   margin-left: 0;
   border-left: 0;
+  /* Clear of the group's header rule (the group starts open: layout guard, 8 px). */
+  padding-top: var(--sp-2);
 }
 .screen--devices-lib .device-inactive {
   grid-column: 1 / -1;
