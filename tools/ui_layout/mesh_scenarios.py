@@ -132,9 +132,8 @@ SCENARIOS += [
 
 # The device panel scrolled to its foot. On desktop only the panel's body scrolls: the
 # head with Close stays clear of the rows (it overlapped "Control the whole mesh" and the
-# fixture rows once scrolled). On desktop the root is the whole panel, head included. The
-# phone bottom sheet keeps its sticky head over the scrolled rows (the kit's Sheet, a
-# separate change), so on phone the root is the sheet's body.
+# fixture rows once scrolled). The root is the whole panel or bottom sheet, head included:
+# on phone too only the sheet's body scrolls (tokens.css), so Close stays clear there.
 LAST_IN_PANEL = ":is(.desktop-detail-panel, .k-sheet) button >> nth=-1"
 SCENARIOS += [
     Scenario(
@@ -147,7 +146,7 @@ SCENARIOS += [
             ("hover", LAST_IN_PANEL),
             ("wait", 300),
         ],
-        root=".desktop-detail-panel, .k-sheet > :nth-child(2)",
+        root=".desktop-detail-panel, .k-sheet",
         expect=NO_GW,
     ),
 ]
