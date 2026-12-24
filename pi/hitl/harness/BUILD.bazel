@@ -1459,7 +1459,7 @@ py_test(
 )
 
 # Ethernet enabled at runtime on a P4 + C6 board with the link to the C6 held (#1213): on a
-# seeded esp32p4-c6 unit (rig-4's p4-c / p4-d), one wss session sets Ethernet off, then a
+# seeded esp32p4-c6 unit with the `ethernet` cap (only rig-4's p4-c / p4-d), one wss session sets Ethernet off, then a
 # DHCP client, and polls its state; every request must be answered (never
 # player_unavailable), Ethernet must get an address that answers from the rig, and the P4
 # must never reopen its link to the C6. Pure logic: p4_eth_runtime_core.
