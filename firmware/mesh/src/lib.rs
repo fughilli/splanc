@@ -69,6 +69,7 @@ pub mod ranging;
 pub mod rekey;
 pub mod replay;
 pub mod security;
+pub mod sensor;
 pub mod stack;
 pub mod timesync;
 pub mod wallclock;

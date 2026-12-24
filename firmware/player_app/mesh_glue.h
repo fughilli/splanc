@@ -932,6 +932,19 @@ bool console(const char *line) {
     const long d = strtol(a + 9, nullptr, 0);
     const uint32_t ok = ns_mesh_time_step(g_mesh, now, d);
     Console().printf("[mesh] %s timestep %ld us\n", ok ? "ok" : "? (not synced)", d);
+  } else if (!strcmp(a, "IMU")) {
+    // MESH IMU: the shared IMU (splanc_mesh::sensor): what this node sends and hears.
+    report(8);
+    Console().printf("[mesh] imuend\n");
+  } else if (!strncmp(a, "IMU ", 4)) {
+    // MESH IMU hz <n> (0: never send; capped at 50) | fake on|off (synthetic samples: the
+    // HITL's IMU on a rig without one) | reset (the RX counters).
+    const char *v = a + 4;
+    uint32_t ok = 0;
+    if (!strncmp(v, "hz ", 3)) ok = ns_mesh_set(g_mesh, 40, strtoul(v + 3, nullptr, 0));
+    else if (!strcmp(v, "fake on") || !strcmp(v, "fake off")) ok = ns_mesh_set(g_mesh, 41, !strcmp(v, "fake on"));
+    else if (!strcmp(v, "reset")) ok = ns_mesh_set(g_mesh, 42, 0);
+    Console().printf("[mesh] %s imu %s\n", ok ? "ok" : "?", v);
   } else if (!strcmp(a, "TESTRESET")) {
     ns_mesh_test_reset(g_mesh);
     Console().printf("[mesh] ok testreset\n");

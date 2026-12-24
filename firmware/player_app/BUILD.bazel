@@ -800,6 +800,24 @@ rust_test(
     ],
 )
 
+# Another member's IMU as effect uniforms (uniform_pool.rs MESH_ENTRIES, mesh_imu_*) and
+# this fixture's IMU as a shared sample, through the C ABI the mesh tick drives. Own binary.
+rust_test(
+    name = "mesh_imu_pool_test",
+    srcs = [
+        "tests/mesh_imu_pool.rs",
+        "//firmware/sensor:tests/fake_mpu.rs",
+    ],
+    crate_root = "tests/mesh_imu_pool.rs",
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//firmware/sensor",
+        "//fx_compiler",
+    ],
+)
+
 # The P4 player's tracker -> uniform pool C ABI (lm_pool_publish). Own binary: fresh
 # process-global FFI state.
 rust_test(

@@ -67,6 +67,14 @@ pub enum Port {
     /// [`Port::HIGH_PRIORITY`]: at or above `BULK` it is the lowest relay and outbox class,
     /// so a control relayed or originated next to it always goes first.
     DevLog = 27,
+    /// A member's IMU, shared (docs/design/sensor-core.md "Sharing a sensor over the mesh",
+    /// [`crate::sensor`]): a fixture with a running IMU broadcasts its fused motion, ≤ 20 Hz
+    /// (50 at most) while moving and 2 Hz at rest, 72 B; every other member's effects read it
+    /// as the `mesh_imu_*` uniforms. NOT admin-class (a member's envelope is enough: the worst
+    /// a member can do is wave a rock, which it can do anyway) and NOT in
+    /// [`Port::HIGH_PRIORITY`]: a lost sample is covered by the next one. (28 is taken by
+    /// the beat, #1477.)
+    Sensor = 29,
 }
 
 /// Ports reserved for Splanc (dropped until assigned; the assigned ones above match first).
@@ -86,6 +94,7 @@ impl Port {
             25 => Port::Clock,
             26 => Port::Visitor,
             27 => Port::DevLog,
+            29 => Port::Sensor,
             _ => return None,
         })
     }
@@ -523,6 +532,10 @@ mod tests {
         assert_eq!(r.route(&c, &mut s, 1, 17, b"reply").unwrap(), Inbound { origin: 1, port: Port::Reply, body: b"reply", admin: false, cmd: None });
         assert!(r.route(&c, &mut s, 1, 22, b"fresh").is_ok());
         assert_eq!(r.route(&c, &mut s, 1, 28, b"x"), Err(RouteReject::Reserved));
+        // A shared IMU (sensor-core.md): a member's envelope, ordinary priority, never a guest's.
+        assert_eq!(r.route(&c, &mut s, 1, 29, b"i").unwrap(), Inbound { origin: 1, port: Port::Sensor, body: b"i", admin: false, cmd: None });
+        assert!(!Port::Sensor.admin_class() && !Port::Sensor.guest_follows());
+        assert_eq!(Port::HIGH_PRIORITY & (1 << 29), 0);
         // A device-log read (docs/design/device-log.md): a member's envelope, the lowest class.
         assert_eq!(r.route(&c, &mut s, 1, 27, b"q").unwrap(), Inbound { origin: 1, port: Port::DevLog, body: b"q", admin: false, cmd: None });
         assert!(!Port::DevLog.admin_class() && !Port::DevLog.guest_follows());

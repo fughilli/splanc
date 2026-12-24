@@ -59,6 +59,8 @@ pub use sensor_ffi::*;
 // Named live values (sensor fusion outputs, driver exports) bound to effect
 // uniforms by name (docs/design/sensor-core.md).
 mod uniform_pool;
+// A member's IMU over the mesh (mesh_ffi.rs drives these; host tests too).
+pub use uniform_pool::{lm_imu_share_rx, lm_imu_share_sample};
 // The driver VM host (FUG-107): one `.fxb` I2C driver, exports into the pool.
 mod driver_ffi;
 pub use driver_ffi::*;

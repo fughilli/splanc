@@ -697,6 +697,10 @@ extern "C" uint32_t lm_clock_mesh_zone(const uint8_t *, uint32_t, const uint8_t 
   return 0;
 }
 extern "C" void lm_clock_mesh_clear() {}
+// A shared IMU (uniform_pool.rs on the players, splanc_mesh::sensor): the front end has no
+// IMU and renders nothing itself; carrying mesh_imu_* to the P4 over the link is a follow-up.
+extern "C" uint32_t lm_imu_share_sample(float *, uint32_t) { return 0; }
+extern "C" void lm_imu_share_rx(uint16_t, const float *, uint32_t, int64_t) {}
 
 namespace {
 

@@ -10,6 +10,9 @@
 //!   computed per frame from the seqlocked snapshot, and only when bound;
 //! - the wall clock (clock_ffi.rs): the fixed `clock*` entries, local time
 //!   from the loop task's cache extrapolated per frame, only when bound;
+//! - another mesh member's IMU (mesh_ffi.rs, `splanc_mesh::sensor`): the fixed
+//!   `mesh_imu_*` entries, the newest sample a member broadcast (a hand-held
+//!   "magic rock" driving the room), plus its age;
 //! - dynamic entries published by name (`publish`) — the hook the on-device
 //!   driver VM's exports use (FUG-107), so a VM-driven sensor lands in the
 //!   same pool.
@@ -20,6 +23,7 @@
 //! one branch. Everything runs under the player mutex like the rest of ffi.rs.
 
 use core::ptr::{addr_of, addr_of_mut};
+use core::sync::atomic::{fence, AtomicU32, Ordering};
 
 use ledmapper_fx_vm::Program;
 use ledmapper_osc as osc;
@@ -79,9 +83,32 @@ pub const CLOCK_ENTRIES: [(&str, u8); 4] = [
     ("clock_valid", 1),
 ];
 
+/// Another member's IMU over the mesh (docs/design/sensor-core.md "Sharing a sensor over
+/// the mesh"): (uniform name, first float of the sample, width). The sample's floats are
+/// `splanc_mesh::sensor::VALS` (map frame, the local `imu_*` units). Written once a sample
+/// has arrived, except `mesh_imu_age` (always).
+pub const MESH_ENTRIES: [(&str, u8, u8); 8] = [
+    ("mesh_imu_quat", 0, 4),
+    ("mesh_imu_gravity", 4, 3),
+    ("mesh_imu_lin_accel", 7, 3),
+    ("mesh_imu_gyro", 10, 3),
+    ("mesh_imu_shake", 13, 1),
+    ("mesh_imu_tap", 14, 1),
+    ("mesh_imu_shake_count", 15, 1),
+    // Seconds since the newest sample was read on its fixture (on this one's clock, via mesh
+    // time); MESH_AGE_NONE with none since the mesh came on. Fade out when it grows (> 1 s:
+    // the rock is off, out of range or asleep).
+    ("mesh_imu_age", 0, 1),
+];
+/// `mesh_imu_age` with no sample.
+pub const MESH_AGE_NONE: f32 = 1.0e6;
+/// Floats in a shared sample (`splanc_mesh::sensor::N_VALS`).
+pub const MESH_VALS: usize = 16;
+
 const CLOCK0: usize = SENSOR_ENTRIES.len();
-/// Fixed entries (sensor + clock); dynamic ones follow.
-const FIXED: usize = CLOCK0 + CLOCK_ENTRIES.len();
+const MESH0: usize = CLOCK0 + CLOCK_ENTRIES.len();
+/// Fixed entries (sensor + clock + mesh); dynamic ones follow.
+const FIXED: usize = MESH0 + MESH_ENTRIES.len();
 
 #[derive(Clone, Copy)]
 struct Entry {
@@ -116,6 +143,35 @@ pub(crate) static mut ANY_BOUND: bool = false;
 static mut BINDS_SENSOR: [bool; N_DECKS] = [false; N_DECKS];
 /// Any deck reads a clock entry (gates the loop task's refresh and the render read).
 static mut BINDS_CLOCK: [bool; N_DECKS] = [false; N_DECKS];
+/// Any deck reads a mesh_imu entry (gates the render read).
+static mut BINDS_MESH: [bool; N_DECKS] = [false; N_DECKS];
+
+/// The newest shared sample: written by the loop task (the mesh tick), read by render. A
+/// seqlock like the sensor snapshot's (the writer never waits for the renderer).
+#[derive(Clone, Copy)]
+struct Remote {
+    vals: [f32; MESH_VALS],
+    /// Local µs (esp_timer) the sample was read on its fixture; None: no sample.
+    at_us: Option<i64>,
+}
+static REMOTE_SEQ: AtomicU32 = AtomicU32::new(0);
+static mut REMOTE: Remote = Remote { vals: [0.0; MESH_VALS], at_us: None };
+static mut REMOTE_LAST: Remote = Remote { vals: [0.0; MESH_VALS], at_us: None };
+
+unsafe fn remote() -> Remote {
+    for _ in 0..4 {
+        let s1 = REMOTE_SEQ.load(Ordering::Acquire);
+        if s1 & 1 == 0 {
+            let r = core::ptr::read_volatile(addr_of!(REMOTE));
+            fence(Ordering::Acquire);
+            if REMOTE_SEQ.load(Ordering::Relaxed) == s1 {
+                *addr_of_mut!(REMOTE_LAST) = r;
+                return r;
+            }
+        }
+    }
+    *addr_of!(REMOTE_LAST)
+}
 
 /// Some deck binds a `clock*` uniform (the loop task keeps the clock cache fresh).
 pub(crate) fn clock_bound() -> bool {
@@ -126,8 +182,10 @@ pub(crate) fn clock_bound() -> bool {
 fn entry_name(i: usize) -> &'static [u8] {
     if i < CLOCK0 {
         SENSOR_ENTRIES[i].0.as_bytes()
-    } else if i < FIXED {
+    } else if i < MESH0 {
         CLOCK_ENTRIES[i - CLOCK0].0.as_bytes()
+    } else if i < FIXED {
+        MESH_ENTRIES[i - MESH0].0.as_bytes()
     } else {
         // SAFETY: names are only mutated on the loop task under the mutex.
         unsafe {
@@ -140,8 +198,10 @@ fn entry_name(i: usize) -> &'static [u8] {
 fn entry_width(i: usize) -> u8 {
     if i < CLOCK0 {
         SENSOR_ENTRIES[i].1
-    } else if i < FIXED {
+    } else if i < MESH0 {
         CLOCK_ENTRIES[i - CLOCK0].1
+    } else if i < FIXED {
+        MESH_ENTRIES[i - MESH0].2
     } else {
         unsafe { (*addr_of!(DYN))[i - FIXED].width }
     }
@@ -164,6 +224,7 @@ pub(crate) unsafe fn bind(d: usize, manifest: &[u8]) {
     let mut n = 0usize;
     let mut sensor = false;
     let mut clock = false;
+    let mut mesh = false;
     for i in 0..entries() {
         if n >= MAX_BIND {
             break;
@@ -177,12 +238,14 @@ pub(crate) unsafe fn bind(d: usize, manifest: &[u8]) {
             (*addr_of_mut!(BINDS))[d][n] = Bind { entry: i as u8, slot: port.slot, width: w };
             n += 1;
             sensor |= i < CLOCK0;
-            clock |= (CLOCK0..FIXED).contains(&i);
+            clock |= (CLOCK0..MESH0).contains(&i);
+            mesh |= (MESH0..FIXED).contains(&i);
         }
     }
     (*addr_of_mut!(BIND_N))[d] = n as u8;
     (*addr_of_mut!(BINDS_SENSOR))[d] = sensor;
     (*addr_of_mut!(BINDS_CLOCK))[d] = clock;
+    (*addr_of_mut!(BINDS_MESH))[d] = mesh;
     if clock {
         // The first frame sees the current time, not a stale or empty cache.
         clock_ffi::pool_refresh();
@@ -280,11 +343,27 @@ pub(crate) unsafe fn apply_frame() {
     let snap = if need_sensor { sensor_ffi::running_snapshot() } else { None };
     let need_clock = (*addr_of!(BINDS_CLOCK)).iter().any(|&b| b);
     let clk = if need_clock { clock_ffi::pool_frame() } else { None };
+    let need_mesh = (*addr_of!(BINDS_MESH)).iter().any(|&b| b);
+    let rem = if need_mesh { Some(remote()) } else { None };
     for d in 0..N_DECKS {
         for b in &(*addr_of!(BINDS))[d][..n[d] as usize] {
             let i = b.entry as usize;
             let mut v = [0.0f32; VALS_MAX];
-            if (CLOCK0..FIXED).contains(&i) {
+            if (MESH0..FIXED).contains(&i) {
+                let Some(r) = rem.as_ref() else { continue };
+                let (_, first, width) = MESH_ENTRIES[i - MESH0];
+                if i - MESH0 == MESH_ENTRIES.len() - 1 {
+                    v[0] = r.at_us.map_or(MESH_AGE_NONE, |at| {
+                        (clock_ffi::raw_mono_us().saturating_sub(at)).max(0) as f32 * 1e-6
+                    });
+                } else {
+                    if r.at_us.is_none() {
+                        continue;
+                    }
+                    let (f, w) = (first as usize, width as usize);
+                    v[..w].copy_from_slice(&r.vals[f..f + w]);
+                }
+            } else if (CLOCK0..MESH0).contains(&i) {
                 match (i - CLOCK0, clk.as_ref()) {
                     (3, c) => v[0] = c.is_some() as u8 as f32,
                     (_, None) => continue,
@@ -316,6 +395,61 @@ pub(crate) unsafe fn apply_frame() {
             fx_set_uniform(d, b.slot as u32, &v[..b.width as usize]);
         }
     }
+}
+
+// -- a shared IMU (mesh_ffi.rs, splanc_mesh::sensor) ---------------------------------
+
+/// This fixture's running IMU as a shared sample's floats (`splanc_mesh::sensor::VALS`, the
+/// map frame and units the `imu_*` uniforms use) into `out`. Returns the count written
+/// ([`MESH_VALS`]), or 0 with no sensor running (or `cap` too small). Lock-free (the
+/// snapshot's seqlock): the mesh tick calls it at its send rate.
+///
+/// # Safety
+/// `out` points at `cap` floats.
+#[no_mangle]
+pub unsafe extern "C" fn lm_imu_share_sample(out: *mut f32, cap: u32) -> u32 {
+    if out.is_null() || (cap as usize) < MESH_VALS {
+        return 0;
+    }
+    let Some(s) = sensor_ffi::running_snapshot() else { return 0 };
+    let g = 1.0 / ledmapper_sensor::math::GRAVITY;
+    let o = core::slice::from_raw_parts_mut(out, MESH_VALS);
+    o[0..4].copy_from_slice(&quat_to_map(s.quat));
+    o[4..7].copy_from_slice(&to_map(s.gravity, 1.0));
+    o[7..10].copy_from_slice(&to_map(s.linear_accel, g));
+    o[10..13].copy_from_slice(&to_map(s.gyro, 1.0));
+    o[13] = s.shake;
+    o[14] = s.tap_count as f32;
+    o[15] = s.shake_count as f32;
+    MESH_VALS as u32
+}
+
+/// A member's sample (`n` = [`MESH_VALS`] floats, read on its fixture at local `sample_us`),
+/// from `origin`; `n` = 0 forgets it (the mesh went off: `mesh_imu_age` reads
+/// [`MESH_AGE_NONE`] and the other entries stop being written, so their uniforms hold the
+/// last sample, as the local `imu_*` do when a sensor stops).
+///
+/// # Safety
+/// Loop task (the one writer); `vals` points at `n` floats.
+#[no_mangle]
+pub unsafe extern "C" fn lm_imu_share_rx(origin: u16, vals: *const f32, n: u32, sample_us: i64) {
+    // Latest wins across origins (two rocks: the newer sample of either); the mesh logs who.
+    let _ = origin;
+    let mut r = Remote { vals: [0.0; MESH_VALS], at_us: None };
+    if !vals.is_null() && n as usize >= MESH_VALS {
+        let v = core::slice::from_raw_parts(vals, MESH_VALS);
+        if v.iter().any(|x| !x.is_finite()) {
+            return;
+        }
+        r.vals.copy_from_slice(v);
+        r.at_us = Some(sample_us);
+    }
+    let seq = REMOTE_SEQ.load(Ordering::Relaxed);
+    REMOTE_SEQ.store(seq.wrapping_add(1), Ordering::Relaxed);
+    fence(Ordering::Release);
+    core::ptr::write_volatile(addr_of_mut!(REMOTE), r);
+    fence(Ordering::Release);
+    REMOTE_SEQ.store(seq.wrapping_add(2), Ordering::Release);
 }
 
 /// z-up sensor-core frame -> +Y-up map frame (scaled): (x, y, z) -> (x, z, -y).

@@ -421,7 +421,7 @@ uniform float imu_tap   : 0.0 .. 1000.0 = 0.0;
 - Each frame, before `update()`, the render task runs `apply_frame()`. It reads
   the snapshot once if any binding is a sensor entry, computes only the bound
   entries, and writes them with `fx_set_uniform`.
-- Both decks are supported, with up to 12 bindings per deck; the pool holds the 9 sensor entries plus 8 dynamic ones (driver exports, §8).
+- Both decks are supported, with up to 12 bindings per deck; the pool holds the 9 sensor entries, the 4 clock and the 8 mesh entries (§6.1), plus 8 dynamic ones (driver exports, §8).
 - Euler angles cost 3 `atan2`s per frame, and only when `imu_euler` is bound.
 
 **Frames.** The sensor core works in a z-up fixture frame: the sensor axes after
@@ -445,6 +445,58 @@ as any knob. The per-frame pool write is ~4 float stores per binding. Effects
 that call `atan2` on `imu_quat` per LED pay soft-float per LED. The skill doc
 points them to `imu_gravity` (dot products) and `imu_euler`, which are
 precomputed once per frame.
+
+### 6.1 Sharing a sensor over the mesh (the "magic rock")
+
+A Splanc with an IMU (a hand-held "magic rock", or any IMU lamp) drives effects
+on the other lamps of its mesh. Nothing to set up: an effect on lamp B declares
+the `mesh_imu_*` names, and every member with a running IMU broadcasts it.
+
+```glsl
+uniform vec3  mesh_imu_gravity = 0.0, -1.0, 0.0;    // the rock's DOWN vector, its map frame
+uniform float mesh_imu_shake : 0.0 .. 1.0 = 0.0;
+uniform float mesh_imu_age : 0.0 .. 1000000.0 = 0.0; // s since the rock's newest sample
+```
+
+| Pool name | Width | Meaning |
+|---|---|---|
+| `mesh_imu_quat`, `mesh_imu_gravity`, `mesh_imu_lin_accel`, `mesh_imu_gyro`, `mesh_imu_shake`, `mesh_imu_tap`, `mesh_imu_shake_count` | as the local `imu_*` | the sender's values, in ITS map frame, same units |
+| `mesh_imu_age` | 1 | seconds since the newest sample was read on the sender, on this lamp's clock (via mesh time); 10⁶ with none since the mesh came on. Always written |
+
+- **Wire** (`firmware/mesh/src/sensor.rs`): port `SENSOR` (29), a 72-byte sample
+  `version ‖ flags ‖ seq ‖ stamp ‖ 16 × f32`, broadcast under the mesh
+  envelope (not admin-class: any member may send one). The stamp is the
+  sender's mesh time (M4) when it read the sample, so a receiver knows the
+  sample's age on its own clock and the HITL measures delivery latency without
+  trusting either uptime.
+- **Rate**: ≤ 20 Hz while the IMU moves (gyro > 0.15 rad/s, linear accel >
+  0.04 g, any shake, or a new tap or shake episode), one every 500 ms at rest.
+  `MESH IMU hz <n>` changes it (0 = never send, 50 at most). An idle IMU lamp
+  costs the mesh two small frames a second.
+- **Latest wins**: the receiver keeps the newest sample by sequence number;
+  with two rocks, the newest sample of either drives the uniforms. A lost
+  sample is covered by the next. When the mesh goes off, `mesh_imu_age` reads
+  10⁶ and the other uniforms hold their last values (as the local `imu_*` do
+  when a sensor stops): effects should fade on age.
+- **Cost**: the receiver's pool entries are fixed (no dynamic slots), read with
+  a seqlock only when an effect binds one; the sender reads its snapshot at its
+  send rate, on the mesh tick. RAM: ~0.3 KB in the mesh block, ~0.2 KB static.
+- **Console** (`MESH IMU`): `[mesh] imu tx hz= fake= tx= refused= seq=` and
+  `[mesh] imu rx n= from= seq= lost= stale= rate_x10= age_ms= lat_*` (mesh-time
+  latency min/avg/max µs and p50/p95/p99 ms). `MESH IMU fake on|off` sends
+  synthetic samples (the HITL's IMU: no rig DUT has one wired); `MESH IMU reset`
+  clears the RX counters.
+- **Measured** (HITL `//pi/hitl/harness:mesh_imu_share`, hitl-rig-1, two C6s
+  one hop apart on the rig AP's channel, default unicast group policy, 30 s at
+  20 Hz): 607 samples received of 607 sent, 0 lost, 19.4 Hz at the receiver.
+  Delivery latency on mesh time, from the read on the sender to the receiver's
+  tick: min 4.2 ms, median 9 ms, p95 13 ms, p99 17 ms, max 18 ms. Add up to one
+  frame (12.5 ms at 80 fps) before an effect's `update()` sees it. All 94 reads
+  of the receiver's uniforms saw a fresh sample (age ≤ 64 ms); 2.5 s after the
+  sender stopped, `mesh_imu_age` read 2.54 s.
+- **Not yet**: choosing which rock drives which lamp (an effect cannot name a
+  sender), room-frame orientation (`fixture_pose ∘ q` of the sender), and the P4
+  (its C6 front end does not carry `mesh_imu_*` over the link).
 
 ## 7. IMU-to-fixture extrinsic calibration (post-mapping step + "Calibrate IMU")
 
@@ -984,9 +1036,9 @@ handler stacks does not grow; `envelope_size_test` passes unchanged.
   (`set_fixture_pose`) already places fixtures in a shared world, so the
   orientation can be expressed in room coordinates (`fixture_pose ∘ R_fi ∘ q`).
   The agent, or the relay, can fan one fixture's sensor out to other fixtures'
-  uniforms ("shake lamp A, ripple the room"). That is an agent-side binding
-  today (`read_sensors` → `set_uniforms`) and a relay-side subscription once the
-  push stream exists.
+  uniforms ("shake lamp A, ripple the room"). Over a mesh that is built in
+  (§6.1, the `mesh_imu_*` uniforms); without one it is an agent-side binding
+  (`read_sensors` → `set_uniforms`).
 - **Sync.** Samples carry device time, and the player already has
   `set_time_base` and time-sync ping. Stamping pushed samples in the shared
   time base lets the relay align several fixtures' sensors.
