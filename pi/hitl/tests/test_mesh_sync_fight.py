@@ -722,6 +722,17 @@ class Cleanup(unittest.TestCase):
         self.assertFalse(mesh.nodes[2].txp_fixed)  # back to adaptive on the way out
         self.assertEqual(mesh.nodes[2].txatten, 20)
 
+    def test_both_ends_of_a_link_are_pinned_and_undone(self):
+        gate, rc, mesh = run_flow(phases="soak", soak_min=2, weak="gw,m2", weak_pwr=0)
+        self.assertEqual(verdicts(gate).get("weak-soak"), "PASS", verdicts(gate))
+        self.assertEqual(rc, 0)
+        wd = gate.metrics["weak-soak"]["weak_db"]
+        self.assertEqual(wd, {"base": {"gw": 20, "m2": 20}, "cap": 25, "pwr": 0})
+        for i in (0, 2):  # gw and m2: back to the rig's cap, adaptive power again
+            self.assertEqual(mesh.nodes[i].txatten, 20)
+            self.assertFalse(mesh.nodes[i].txp_fixed)
+        self.assertEqual(mesh.nodes[1].txatten, 20)  # m1 never touched
+
     def test_an_unconfirmed_cap_is_reported_and_not_soaked(self):
         gate, rc, _ = run_flow({"txatten_mute"}, phases="soak", soak_min=1, weak="m2")
         self.assertIn("weak_applied", failed(gate, "weak-soak"))
