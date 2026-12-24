@@ -683,12 +683,18 @@ pub extern "C" fn ns_mac_rx_shed(own: *const u8, bssid: *const u8, keep_ap_beaco
         // head aside and keep shedding behind it, so the ring keeps room for what arrives.
         while stalled != 0 || RX.ready_count() >= RX_SLOTS / 2 {
             let Some(buf) = RX.head_frame() else { break };
-            // The side queue copies the frame now, maybe before the MAC wrote its ACK's t3
-            // back: let the stamps settle first (ranging on only).
-            if RXV_SETTLE_SPINS != 0 && buf.len() >= ftm::RXV_FTM_LEN {
+            // The side queue copies the frame now, right after the MAC completed it, and the
+            // MAC writes the RX vector's stamp bytes (its RX timestamp at 12..16, an ACK's t3)
+            // back after completion: a copy taken this early can keep the slot's previous
+            // occupant's stamp. hitl-rig-4 2026-12-24 (mesh_sync_fight soak, main): one AP
+            // beacon moved aside in a 106 ms loopTask stall carried a stamp 46,179 us old,
+            // so mesh time "at" that beacon read 46 ms off. Always let the stamps settle
+            // here (stalls only; up to SETTLE_ROUNDS waits per frame moved).
+            if buf.len() >= ftm::RXV_FTM_LEN {
                 let mut tmp = [0u8; ftm::RXV_FTM_LEN];
                 tmp.copy_from_slice(&buf[..ftm::RXV_FTM_LEN]);
-                rxv_settle(buf, tmp.as_mut_ptr());
+                let spins = if RXV_SETTLE_SPINS != 0 { RXV_SETTLE_SPINS } else { SIDE_SETTLE_SPINS };
+                rxv_settle_spins(buf, tmp.as_mut_ptr(), spins);
             }
             if !RX_SIDE.push(buf) {
                 RX_SIDE_FULL = RX_SIDE_FULL.wrapping_add(1);
@@ -836,9 +842,17 @@ pub extern "C" fn ns_mac_send_sec(frame: *const u8, len: u32, queue: u32) -> u32
 static mut RXV_SETTLE_SPINS: u32 = 0;
 static mut RXV_SETTLE: [u32; 4] = [0; 4];
 
+/// Spins a settle round waits for a frame moved into the side queue when ranging set none
+/// (the player's `kRxvSettleSpins`: ~25 us on the C6).
+const SIDE_SETTLE_SPINS: u32 = 2000;
+
 /// Settle `rxv` (the copy of `buf`'s RX vector) when ranging asked for it.
 unsafe fn rxv_settle(buf: &[u8], rxv: *mut u8) {
-    let spins = RXV_SETTLE_SPINS;
+    rxv_settle_spins(buf, rxv, RXV_SETTLE_SPINS)
+}
+
+/// Settle `rxv` (the copy of `buf`'s RX vector), waiting `spins` a round (0: don't).
+unsafe fn rxv_settle_spins(buf: &[u8], rxv: *mut u8, spins: u32) {
     if spins == 0 || buf.len() < ftm::RXV_FTM_LEN {
         return;
     }
