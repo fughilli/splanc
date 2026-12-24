@@ -20,9 +20,9 @@
     "risks_mitigated": 7,
     "mitigations": 16,
     "mitigations_verified": 7,
-    "test_cases": 5330,
+    "test_cases": 5355,
     "test_cases_owned": 1066,
-    "test_cases_unowned": 4264,
+    "test_cases_unowned": 4289,
     "test_cases_quarantined": 0,
     "gaps": 80
   },
@@ -2972,7 +2972,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1264,
+        "cases": 1269,
         "owned": 183,
         "quarantined": 0,
         "owners": [
@@ -4046,6 +4046,14 @@
       },
       "//web:denseFixture_sim_test": {
         "cases": 13,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
+      "//web:detailsPanelScroll_test": {
+        "cases": 2,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -5840,6 +5848,14 @@
       },
       "//web:videoStreamPacing_test": {
         "cases": 3,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
+      "//web:voicePause_test": {
+        "cases": 18,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -27866,6 +27882,16 @@
       "file": "pi/hitl/tests/test_mesh_gang.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gang::test_gang_pinned",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_gang::test_gang_pinned",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_gang.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gang::test_gang_takes_the_shaped_path",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_gang::test_gang_takes_the_shaped_path",
@@ -30941,6 +30967,16 @@
       "file": "pi/hitl/tests/test_rig_routing.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_routing::test_gang_waits_when_no_rig_has_room_for_all_of_it",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_routing::test_gang_waits_when_no_rig_has_room_for_all_of_it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_routing.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_routing::test_host_cap_bounds_admission_across_classes",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_rig_routing::test_host_cap_bounds_admission_across_classes",
@@ -30981,6 +31017,16 @@
       "file": "pi/hitl/tests/test_rig_routing.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_routing::test_pinned_gang_never_moves",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_routing::test_pinned_gang_never_moves",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_routing.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_routing::test_pinned_server_never_rebalances",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_rig_routing::test_pinned_server_never_rebalances",
@@ -31001,6 +31047,16 @@
       "file": "pi/hitl/tests/test_rig_routing.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_routing::test_queued_gang_moves_to_a_rig_with_room_for_all_of_it",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_routing::test_queued_gang_moves_to_a_rig_with_room_for_all_of_it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_routing.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_routing::test_queued_waiter_moves_to_a_rig_that_can_start_it",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_rig_routing::test_queued_waiter_moves_to_a_rig_that_can_start_it",
@@ -31014,6 +31070,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_routing::test_rebalance_can_be_disabled",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_rig_routing::test_rebalance_can_be_disabled",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_routing.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_routing::test_rebalance_targets_need_room_for_every_member",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_routing::test_rebalance_targets_need_room_for_every_member",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -43576,6 +43642,26 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/denseFixture_sim.test.js"
+    },
+    {
+      "case": "//web:detailsPanelScroll_test#detailsPanelScroll::keys on a control inside, modified keys and a body that fits are left alone",
+      "target": "//web:detailsPanelScroll_test",
+      "path": "detailsPanelScroll::keys on a control inside, modified keys and a body that fits are left alone",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/detailsPanelScroll.test.js"
+    },
+    {
+      "case": "//web:detailsPanelScroll_test#detailsPanelScroll::the scrolling keys on the focused panel scroll its body",
+      "target": "//web:detailsPanelScroll_test",
+      "path": "detailsPanelScroll::the scrolling keys on the focused panel scroll its body",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/detailsPanelScroll.test.js"
     },
     {
       "case": "//web:detectPipeline_test#detectPipeline::CCL word scan: a pixel with colour but zero weight is still background",
@@ -60523,6 +60609,186 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/videoStreamPacing.test.js"
+    },
+    {
+      "case": "//web:voicePause_test#voicePause::Settings \u25b8 AI \u25b8 Voice: 'Pause before I respond' slider, 0.5-5 s, saved as it moves",
+      "target": "//web:voicePause_test",
+      "path": "voicePause::Settings \u25b8 AI \u25b8 Voice: 'Pause before I respond' slider, 0.5-5 s, saved as it moves",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/voicePause.test.js"
+    },
+    {
+      "case": "//web:voicePause_test#voicePause::Settings \u25b8 AI \u25b8 Voice: no speech recognition, no pause control",
+      "target": "//web:voicePause_test",
+      "path": "voicePause::Settings \u25b8 AI \u25b8 Voice: no speech recognition, no pause control",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/voicePause.test.js"
+    },
+    {
+      "case": "//web:voicePause_test#voicePause::createVoice uses the saved pause on the web path",
+      "target": "//web:voicePause_test",
+      "path": "voicePause::createVoice uses the saved pause on the web path",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/voicePause.test.js"
+    },
+    {
+      "case": "//web:voicePause_test#voicePause::iOS: a tap while listening sends straight away",
+      "target": "//web:voicePause_test",
+      "path": "voicePause::iOS: a tap while listening sends straight away",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/voicePause.test.js"
+    },
+    {
+      "case": "//web:voicePause_test#voicePause::iOS: a task SFSpeechRecognizer ends itself is restarted and its words kept",
+      "target": "//web:voicePause_test",
+      "path": "voicePause::iOS: a task SFSpeechRecognizer ends itself is restarted and its words kept",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/voicePause.test.js"
+    },
+    {
+      "case": "//web:voicePause_test#voicePause::iOS: partials extend the wait; it stops only after the configured pause",
+      "target": "//web:voicePause_test",
+      "path": "voicePause::iOS: partials extend the wait; it stops only after the configured pause",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/voicePause.test.js"
+    },
+    {
+      "case": "//web:voicePause_test#voicePause::voice pause: defaults to 2 s, clamps to 0.5-5 s on a 0.25 s grid, persists per device",
+      "target": "//web:voicePause_test",
+      "path": "voicePause::voice pause: defaults to 2 s, clamps to 0.5-5 s on a 0.25 s grid, persists per device",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/voicePause.test.js"
+    },
+    {
+      "case": "//web:voicePause_test#voicePause::web: 'no-speech' after the user has spoken is just silence (restart), not an error",
+      "target": "//web:voicePause_test",
+      "path": "voicePause::web: 'no-speech' after the user has spoken is just silence (restart), not an error",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/voicePause.test.js"
+    },
+    {
+      "case": "//web:voicePause_test#voicePause::web: a fatal error is reported once and not restarted",
+      "target": "//web:voicePause_test",
+      "path": "voicePause::web: a fatal error is reported once and not restarted",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/voicePause.test.js"
+    },
+    {
+      "case": "//web:voicePause_test#voicePause::web: a pause longer than the no-speech wait also stretches it",
+      "target": "//web:voicePause_test",
+      "path": "voicePause::web: a pause longer than the no-speech wait also stretches it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/voicePause.test.js"
+    },
+    {
+      "case": "//web:voicePause_test#voicePause::web: a recognizer finalising what it already showed does not restart the pause",
+      "target": "//web:voicePause_test",
+      "path": "voicePause::web: a recognizer finalising what it already showed does not restart the pause",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/voicePause.test.js"
+    },
+    {
+      "case": "//web:voicePause_test#voicePause::web: a recognizer that ends early (Chrome's endpointer, Android) is restarted; text carries over",
+      "target": "//web:voicePause_test",
+      "path": "voicePause::web: a recognizer that ends early (Chrome's endpointer, Android) is restarted; text carries over",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/voicePause.test.js"
+    },
+    {
+      "case": "//web:voicePause_test#voicePause::web: a recognizer that keeps ending with no new words is given up on",
+      "target": "//web:voicePause_test",
+      "path": "voicePause::web: a recognizer that keeps ending with no new words is given up on",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/voicePause.test.js"
+    },
+    {
+      "case": "//web:voicePause_test#voicePause::web: a recognizer that never reports its end can't hold the session open",
+      "target": "//web:voicePause_test",
+      "path": "voicePause::web: a recognizer that never reports its end can't hold the session open",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/voicePause.test.js"
+    },
+    {
+      "case": "//web:voicePause_test#voicePause::web: nothing said ends after the no-speech wait with an empty utterance",
+      "target": "//web:voicePause_test",
+      "path": "voicePause::web: nothing said ends after the no-speech wait with an empty utterance",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/voicePause.test.js"
+    },
+    {
+      "case": "//web:voicePause_test#voicePause::web: stop() (a tap, a released hold) sends at once, without waiting for the pause",
+      "target": "//web:voicePause_test",
+      "path": "voicePause::web: stop() (a tap, a released hold) sends at once, without waiting for the pause",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/voicePause.test.js"
+    },
+    {
+      "case": "//web:voicePause_test#voicePause::web: the pause is read each time it re-arms (a settings change applies to the next pause)",
+      "target": "//web:voicePause_test",
+      "path": "voicePause::web: the pause is read each time it re-arms (a settings change applies to the next pause)",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/voicePause.test.js"
+    },
+    {
+      "case": "//web:voicePause_test#voicePause::web: the recognizer runs continuously; interim results keep extending the wait",
+      "target": "//web:voicePause_test",
+      "path": "voicePause::web: the recognizer runs continuously; interim results keep extending the wait",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/voicePause.test.js"
     },
     {
       "case": "//web:voice_test#voice::ExplainPlayer asks the narrator to prepare the step after the one playing",
