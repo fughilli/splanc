@@ -55,7 +55,7 @@ use splanc_mesh::ports::{ControlHeader, Port};
 use splanc_mesh::meshtime::{ShowEpoch, SyncReport, SyncState};
 use splanc_mesh::stack::{EpochSource, Event, MeshStack, StackConfig};
 use splanc_mesh::timesync::Adjust;
-use splanc_mesh::ble_leg::{BleLeg, WithBle};
+use splanc_mesh::ble_leg::{BleLeg, LinkMem, WithBle};
 use splanc_mesh::ip_leg::{IpAddr, IpLeg, IpLink, WithIp};
 use splanc_mesh::wallclock::{LocalWall, Zone};
 use splanc_mesh::wifi_p2p::{self, ChannelAction, ChannelRule, GroupPolicy, P2pConfig, Radio, RxVerdict, TxResult, WifiP2p};
@@ -70,8 +70,13 @@ pub mod mesh_topic;
 /// The 802.11 mesh payload (§5.2).
 const P: usize = 200;
 /// The air backhaul with the IP leg beside it (host members, `splanc_mesh::ip_leg`) and the
-/// BLE leg around both (one GATT link to another lamp, `splanc_mesh::ble_leg`).
-type Stack = MeshStack<WithBle<WithIp>, P, DevKey, EspRng, 16>;
+/// BLE leg around both (one GATT link to another lamp, `splanc_mesh::ble_leg`). The leg is
+/// held by reference: it lives in a small allocation of its own ([`alloc_leg`]), and the
+/// link's ring only while a link is up ([`lend_link_mem`]), so MESH ON's one big block
+/// (mesh + tick stack) is the size it was without the leg. That block is the allocation
+/// that fails first: a re-form after MESH OFF needs it fresh from a fragmented heap (the
+/// mesh_invite NO_MEMORY of train 1224-336: 172 B short with the leg in the block).
+type Stack = MeshStack<WithBle<WithIp, &'static mut BleLeg>, P, DevKey, EspRng, 16>;
 /// `MeshStack::tick` scratch (it needs `scratch_len()`, ~0.7 KB; checked at create).
 const SCRATCH: usize = 1024;
 /// Test traffic: senders tracked per receiver, seqs per sender (bitmap).
@@ -424,6 +429,54 @@ pub extern "C" fn ns_mesh_size() -> u32 {
     (core::mem::size_of::<Mesh>() + ALIGN) as u32
 }
 
+/// The most MESH ON's block may be on the riscv32 players: `ns_mesh_size()` rounded to 16
+/// (mesh_glue.h's block_len), without the tick stack. The block is the allocation a re-form
+/// fails on (see [`Stack`]): after MESH OFF it must come fresh from a fragmented heap. In the
+/// mesh_invite failure of train 1224-336 the largest free block was 56,308 B against main's
+/// 54,800 B then (40,464 + the 14 KiB tick stack): ~1.5 KB of margin, and every byte here
+/// spends it. Main's topics (#1543, +1,992 B) since put main's own re-form at 56,784 B: 476 B
+/// over that hole.
+/// Grow it only in the PR that grows the block, with its cost on a ledger line:
+/// - 42,480: main at 7b3667ef (ns_mesh_size 42,472: 7adca1c4d's 40,456 + #1543's topics,
+///   1,992 B, + #1552's and #1619's 24 B); the BLE leg adds 8 B (leg pointer, air cut).
+///   Main's #1622 (topic state off the block) turns this into a policy limit once it lands.
+#[cfg(target_arch = "riscv32")]
+const BLOCK_MAX: usize = 42_480;
+#[cfg(target_arch = "riscv32")]
+const _: () = assert!((core::mem::size_of::<Mesh>() + ALIGN + 15) & !15 <= BLOCK_MAX, "MESH ON's block grew: see BLOCK_MAX");
+
+/// The BLE leg's own allocation (small: any hole serves it), made when the mesh is built.
+unsafe fn alloc_leg() -> Option<&'static mut BleLeg> {
+    let p = heap_caps_aligned_alloc(core::mem::align_of::<BleLeg>(), core::mem::size_of::<BleLeg>(), CAPS_INTERNAL) as *mut BleLeg;
+    if p.is_null() {
+        return None;
+    }
+    p.write(BleLeg::new());
+    Some(&mut *p)
+}
+
+/// A link came up: lend the leg its ring (~1.3 KB, freed when the link goes down). False if
+/// the heap has none: the caller closes the link.
+pub(crate) unsafe fn lend_link_mem(b: &mut BleLeg) -> bool {
+    if b.has_mem() {
+        return true;
+    }
+    let p = heap_caps_aligned_alloc(core::mem::align_of::<LinkMem>(), core::mem::size_of::<LinkMem>(), CAPS_INTERNAL) as *mut LinkMem;
+    if p.is_null() {
+        return false;
+    }
+    p.write(LinkMem::new());
+    b.lend(&mut *p);
+    true
+}
+
+/// The link is down: free its ring.
+pub(crate) unsafe fn free_link_mem(b: &mut BleLeg) {
+    if let Some(m) = b.reclaim() {
+        heap_caps_free(m as *mut LinkMem as *mut u8);
+    }
+}
+
 /// Build the mesh in `block` (`ns_mesh_size()` bytes, any alignment) for this node's `mac`
 /// on channel `channel`; `counter_mark` is the persisted frame-counter mark (0 if none).
 /// Returns the mesh, or null. Built in place, field by field, it needs ~10 KB of stack
@@ -523,7 +576,14 @@ pub unsafe extern "C" fn ns_mesh_create(block: *mut u8, len: u32, mac: *const u8
 #[inline(never)]
 unsafe fn build_stack(dst: *mut Stack, me: NodeId, mac: [u8; 6], channel: u8, counter_mark: u64) -> bool {
     let cfg = StackConfig { counter_mark, ..StackConfig::default() };
-    MeshStack::init_in_with(dst, me, mac, |p| put_backhaul(p, mac, channel), |p| put_devkey(p, &mac), EspRng, cfg).is_ok()
+    let Some(leg) = alloc_leg() else { return false };
+    let leg_p: *mut BleLeg = leg;
+    let mut leg = Some(leg);
+    let ok = MeshStack::init_in_with(dst, me, mac, |p| put_backhaul(p, mac, channel, leg.take().unwrap()), |p| put_devkey(p, &mac), EspRng, cfg).is_ok();
+    if !ok {
+        heap_caps_free(leg_p as *mut u8);
+    }
+    ok
 }
 
 /// `f()` into `dst` from a frame of its own (see `splanc_mesh::stack`'s `put`): the stack a
@@ -534,12 +594,12 @@ unsafe fn put<T>(dst: *mut T, f: impl FnOnce() -> T) {
 }
 
 #[inline(never)]
-unsafe fn put_backhaul(p: *mut WithBle<WithIp>, mac: [u8; 6], channel: u8) {
+unsafe fn put_backhaul(p: *mut WithBle<WithIp, &'static mut BleLeg>, mac: [u8; 6], channel: u8, leg: &'static mut BleLeg) {
     // Each part in its own frame (no by-value backhaul on the stack).
     let ip = core::ptr::addr_of_mut!((*p).inner);
     put(core::ptr::addr_of_mut!((*ip).air), || WifiP2p::new(P2pConfig::new(mac), channel));
     put(core::ptr::addr_of_mut!((*ip).ip), IpLeg::new);
-    put(core::ptr::addr_of_mut!((*p).ble), BleLeg::new);
+    put(core::ptr::addr_of_mut!((*p).ble), || leg);
 }
 
 /// The netstack's UDP send, for the IP leg's flush.
@@ -748,7 +808,12 @@ pub unsafe extern "C" fn ns_mesh_destroy(m: *mut Mesh) -> *mut u8 {
     // The transport took back any staged frame first (lm_fx_stage_cancel).
     (*m).blobs.free_all();
     range_enable(&mut *m, false);
+    // The BLE leg's allocations: the link's ring (if a link was up), then the leg.
+    let leg: *mut BleLeg = &mut *(*m).stack.node.backhaul.ble;
+    (*leg).link_down(0);
+    free_link_mem(&mut *leg);
     core::ptr::drop_in_place(m);
+    heap_caps_free(leg as *mut u8);
     b
 }
 
