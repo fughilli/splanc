@@ -66,6 +66,8 @@ class FNode:
         self.writes = 0
         self.wall: tuple[int, int, int, float] | None = None  # (origin, gen, err, at)
         self.capture_from = -math.inf  # the rig's capture of this unit starts then (true time)
+        self.txatten = 20  # WIFI TXATTEN (dB): the bench rigs cap every DUT at 20
+        self.txp_fixed = False  # MESH TXP fixed
 
     def say(self, t: float, text: str, chip: str = "mesh") -> None:
         """A line on this unit's console, stamped by the capture when its last byte
@@ -323,7 +325,12 @@ class FakeMesh:
                     "meshS": 5000,
                     "deviceKey": base64.b64encode(bytes(65)).decode(),
                     "members": [
-                        {"node": x.node_id} for x in self.nodes if x is not n and x.provisioned
+                        {
+                            "node": x.node_id,
+                            "lanIpv4": base64.b64encode(bytes([10, 42, 0, x.idx])).decode(),
+                        }
+                        for x in self.nodes
+                        if x is not n and x.provisioned and not self.weak_gone(x)
                     ],
                 },
             }
@@ -391,7 +398,36 @@ class FakeMesh:
                 out += self.console_one(n, line)
         return out
 
+    def weak_gone(self, x: FNode) -> bool:
+        """weak_drop: a capped member drops off the gateway's list 40 s of every 120 s."""
+        return "weak_drop" in self.faults and x.txatten > 20 and self.T % 120 < 40
+
     def console_one(self, n: FNode, line: str) -> str:
+        if line.startswith("WIFI TXATTEN"):
+            if "txatten_mute" in self.faults:
+                return ""
+            if line.split()[-1].isdigit():
+                n.txatten = int(line.split()[-1])
+            return (
+                f"[wifi] TXATTEN {n.txatten} dB (power byte 0x{max(0, 80 - 4 * n.txatten):02x})\n"
+            )
+        if line == "MESH TXP fixed" or line == "MESH TXP auto":
+            n.txp_fixed = line.endswith("fixed")
+            return "[mesh] ok txp\n"
+        if line.startswith("MESH PWR "):
+            return "[mesh] ok pwr\n"
+        if line == "MESH RANGE":
+            return "[mesh] range rxv settled=12 changed=1 phase_changed=0 unsettled=0\n"
+        if line == "MESH NB":
+            return "".join(
+                f"[mesh] nb id={x.node_id:04x} mac=00:00:00:00:00:{x.idx:02x} rssi=-40 rssi_avg=-41 "
+                f"age_ms=10 first_ms=1000 rx=50 tx_ok=40 tx_fail=1 retries=2 ch=6 advert=1 "
+                f"advert_age_ms=500 adv_ch=6 pwr={0 if n.txp_fixed else 80} "
+                # The firmware has no estimate with the adaptive loop off.
+                f"pwr_est={-1 if n.txp_fixed else 60} pwr_windows=3 pwr_changes=1\n"
+                for x in self.nodes
+                if x is not n
+            )
         if line == "MESH OFF" and "off_ignored" in self.faults:
             return ""
         if line == "MESH OFF":
@@ -651,6 +687,64 @@ class InjectedBugs(unittest.TestCase):
 
 
 class Cleanup(unittest.TestCase):
+    def test_weak_soak_on_a_healthy_mesh(self):
+        gate, rc, mesh = run_flow(phases="soak", soak_min=3, weak="m2")
+        v = verdicts(gate)
+        self.assertEqual(v.get("weak-soak"), "PASS", v)
+        self.assertEqual(rc, 0, v)
+        m = gate.metrics["weak-soak"]
+        self.assertEqual(m["health"]["members"]["m2"]["gw_drops"], 0)
+        self.assertEqual(set(m["rssi_start"]["gw"]), {"0101", "0102", "0103"})
+        self.assertEqual(gate.metrics["form"]["joined_s"].keys(), {"m1", "m2", "p4a"})
+        self.assertEqual(mesh.nodes[2].txatten, 20)  # undone on the way out
+        # Each soak's link snapshots carry the settle counters and the members' addresses.
+        rxv = gate.metrics["rxv_settle"]["weak-soak-end"]
+        self.assertEqual(
+            rxv["gw"], {"settled": 12, "changed": 1, "phase_changed": 0, "unsettled": 0}
+        )
+        addr = gate.metrics["member_addr"]["weak-soak-end"]
+        self.assertEqual(addr["0102"], base64.b64encode(bytes([10, 42, 0, 2])).decode())
+
+    def test_a_weak_member_dropping_out_fails_its_check(self):
+        gate, rc, mesh = run_flow({"weak_drop"}, phases="soak", soak_min=5, weak="m2")
+        self.assertIn("m2_stayed_listed", failed(gate, "weak-soak"))
+        h = gate.metrics["weak-soak"]["health"]["members"]
+        self.assertGreaterEqual(h["m2"]["gw_drops"], 2)
+        self.assertIn(h["m2"]["gw_drops"] - h["m2"]["gw_rejoins"], (0, 1))  # may end unlisted
+        self.assertGreater(h["m2"]["gw_unlisted_s"], 60)
+        self.assertEqual(h["m1"]["gw_drops"], 0)
+        self.assertEqual(verdicts(gate).get("soak"), "PASS")  # the strong soak before it
+        self.assertEqual(mesh.nodes[2].txatten, 20)
+
+    def test_pinned_mesh_power_is_set_and_undone(self):
+        gate, rc, mesh = run_flow(phases="soak", soak_min=2, weak="m2", weak_pwr=0)
+        self.assertEqual(verdicts(gate).get("weak-soak"), "PASS", verdicts(gate))
+        ph = next(p for p in gate.phases if p.name == "weak-soak")
+        self.assertIn("weak_pwr_pinned", [w for w, ok, _ in ph.checks if ok])
+        self.assertFalse(mesh.nodes[2].txp_fixed)  # back to adaptive on the way out
+        self.assertEqual(mesh.nodes[2].txatten, 20)
+
+    def test_both_ends_of_a_link_are_pinned_and_undone(self):
+        gate, rc, mesh = run_flow(phases="soak", soak_min=2, weak="gw,m2", weak_pwr=0)
+        self.assertEqual(verdicts(gate).get("weak-soak"), "PASS", verdicts(gate))
+        self.assertEqual(rc, 0)
+        wd = gate.metrics["weak-soak"]["weak_db"]
+        self.assertEqual(wd, {"base": {"gw": 20, "m2": 20}, "cap": 25, "pwr": 0})
+        for i in (0, 2):  # gw and m2: back to the rig's cap, adaptive power again
+            self.assertEqual(mesh.nodes[i].txatten, 20)
+            self.assertFalse(mesh.nodes[i].txp_fixed)
+        self.assertEqual(mesh.nodes[1].txatten, 20)  # m1 never touched
+        # Pinned units still report their links (pwr_est=-1 must not drop the rows).
+        links = gate.metrics["weak-soak"]["rssi_start"]
+        self.assertEqual(len(links["gw"]), len(mesh.nodes) - 1, links)
+        self.assertEqual(links["m2"][f"{mesh.nodes[0].node_id:04x}"]["pwr"], 0)
+
+    def test_an_unconfirmed_cap_is_reported_and_not_soaked(self):
+        gate, rc, _ = run_flow({"txatten_mute"}, phases="soak", soak_min=1, weak="m2")
+        self.assertIn("weak_applied", failed(gate, "weak-soak"))
+        self.assertIn("cleanup-weak", verdicts(gate))  # TXATTEN 0 never confirmed either
+        self.assertEqual(rc, 1)
+
     def test_identity_mismatch_still_leaves_every_unit(self):
         gate, rc, mesh = run_flow(phases="fight-two", mismatch=("m1", "get_fx_snapshot"))
         self.assertEqual(rc, 1)
@@ -662,6 +756,31 @@ class Cleanup(unittest.TestCase):
 
 
 class Core(unittest.TestCase):
+    def test_nb_rows_without_a_power_estimate_are_kept(self):
+        # A pinned unit (MESH TXP fixed) reports pwr_est=-1; the rig run r7 lost every row.
+        txt = (
+            "[mesh] nb id=226c mac=00:00:00:00:00:01 rssi=-29 rssi_avg=-28 age_ms=62 "
+            "first_ms=-8164 rx=19138 tx_ok=3870 tx_fail=53 retries=1891 ch=11 advert=1 "
+            "advert_age_ms=313 adv_ch=11 pwr=0 pwr_est=-1 pwr_windows=0 pwr_changes=0\r\n"
+            "[mesh] nb id=f914 mac=00:00:00:00:00:02 rssi=-29 rssi_avg=-29 age_ms=108 "
+            "first_ms=-1 rx=20186 tx_ok=3925 tx_fail=2 retries=307 ch=11 advert=1 "
+            "advert_age_ms=802 adv_ch=11 pwr=8 pwr_est=93 pwr_windows=11 pwr_changes=10\r\n"
+        )
+        nb = core.nb_rssi(txt)
+        self.assertEqual(set(nb), {"226c", "f914"})
+        self.assertEqual(
+            nb["226c"],
+            {
+                "rssi_avg": -28,
+                "tx_ok": 3870,
+                "tx_fail": 53,
+                "retries": 1891,
+                "pwr": 0,
+                "pwr_changes": 0,
+            },
+        )
+        self.assertEqual(nb["f914"]["pwr_changes"], 10)
+
     def test_capture_lines_take_the_day_nearest_the_pull(self):
         # Pulled just after midnight: a line from before it is yesterday's, one after today's.
         evs = core.parse_capture("23:59:59.900Z a\n00:00:00.100Z b", ref=core.DAY + 1.0)

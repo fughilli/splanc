@@ -78,6 +78,7 @@ log = mm.log
 # MESH OFF / ON (mesh_glue.h) print "ok off" / "ok on ..." then the heap line; a P4's
 # forwarded copy of the C6's console has dropped the "ok" line (run 5) while keeping the
 # heap line, so either is the answer.
+WEAK_RE = re.compile(r"\[wifi\] TXATTEN (\d+) dB")
 OFF_RE = re.compile(r"\[mesh\] (ok off|heap after_off)")
 ON_RE = re.compile(r"\[mesh\] (ok on|heap after_on)")
 INT_ID = "__sync_int"
@@ -242,6 +243,9 @@ class SyncFight:
         self.integ: dict[str, list[core.Integ]] = {n.label: [] for n in nodes}
         self.integ_ok: dict[str, bool] = {}
         self.seq = 0
+        self.node_of: dict[str, int] = {}  # member label -> its mesh node id (form)
+        self.weak_on: set[str] = set()  # units whose TX is capped (weak-soak); undone on exit
+        self.weak_base: dict[str, int] = {}  # their TXATTEN before (the rig's cap): restored
         for n in nodes:
             n.now = clock.stamp  # every unit's capture on the harness clock's one time scale
 
@@ -624,9 +628,11 @@ class SyncFight:
             n.token = (rep.get("admin") or {}).get("provisionerToken")
             err = admin_error(rep)
             ph.check(f"{n.label}_provision", err in (None, "MESH_ADMIN_OK"), str(err))
-        end = self.clock.mono() + self.args.form_timeout
+        t_prov = self.clock.mono()
+        end = t_prov + self.args.form_timeout
         nodes_of: dict[str, int] = {}
         listed: set[int] = set()
+        joined_s: dict[str, float] = {}
         while True:
             for n in self.members():
                 s = (await n.call({"type": "get_mesh"}, "mesh", 10)).get("state") or {}
@@ -634,6 +640,9 @@ class SyncFight:
                     nodes_of[n.label] = int(s.get("node", 0))
             gs = (await self.gw.call({"type": "get_mesh"}, "mesh", 10)).get("state") or {}
             listed = {int(x.get("node", 0)) for x in gs.get("members", [])}
+            for lbl, nid in nodes_of.items():
+                if nid in listed and lbl not in joined_s:
+                    joined_s[lbl] = round(self.clock.mono() - t_prov, 1)
             if len(nodes_of) == len(self.members()) and set(nodes_of.values()) <= listed:
                 break
             if self.clock.mono() >= end:
@@ -645,17 +654,25 @@ class SyncFight:
                 n.label in nodes_of and nodes_of[n.label] in listed,
                 f"node {nodes_of.get(n.label, 0):04x}, gateway lists {sorted(f'{x:04x}' for x in listed)}",
             )
+        self.node_of = dict(nodes_of)
+        self.metrics["form"] = {"joined_s": joined_s}
+        ph.note(f"joined (s after the last provision, 3 s polls): {joined_s}")
         err = await self.unlock(self.gw)
         ph.check("unlock", err in (None, "MESH_ADMIN_OK"), str(err))
         return ph
 
     async def synced(self) -> Phase:
         ph = Phase("synced")
-        end = self.clock.mono() + self.args.sync_timeout
+        t_sync = self.clock.mono()
+        end = t_sync + self.args.sync_timeout
         st: dict[str, dict] = {}
+        synced_s: dict[str, float] = {}
         while True:
             for n in self.nodes:
                 st[n.label] = (await n.call({"type": "get_mesh"}, "mesh", 10)).get("state") or {}
+            for lbl, s in st.items():
+                if int(s.get("sync", 0)) == 2:
+                    synced_s.setdefault(lbl, round(self.clock.mono() - t_sync, 1))
             if all(int(s.get("sync", 0)) == 2 for s in st.values()) or self.clock.mono() >= end:
                 break
             await self.clock.sleep(3.0)
@@ -665,6 +682,8 @@ class SyncFight:
                 int(s.get("sync", 0)) == 2,
                 f"sync {s.get('sync')} reported err {s.get('timeErrUs')} us gen {s.get('epochGen')}",
             )
+        self.metrics["synced"] = {"synced_s": synced_s}
+        ph.note(f"synced (s after form, 3 s polls): {synced_s}")
         return ph
 
     async def share_int(self, ph: Phase, via: Node | None = None) -> bool:
@@ -944,16 +963,165 @@ class SyncFight:
         return ph
 
     async def soak(self) -> Phase:
-        ph = Phase("soak")
-        await self.pull_all("soak-before")
+        return await self.soak_run(Phase("soak"))
+
+    def weak_labels(self) -> list[str]:
+        return [x for x in self.args.weak.split(",") if x]
+
+    async def weak_soak(self) -> Phase:
+        """The soak again with one unit's transmit power capped (`WIFI TXATTEN`, every
+        frame it sends: mesh and AP alike), the field's weak lamp; or both ends of one
+        link (`--weak gw,m2`). Measured exactly as the soak, plus the health counters; the
+        cap is undone on every exit path."""
+        ph = Phase("weak-soak")
+        a = self.args
+        got_all: dict[str, list[int]] = {}
+        for lbl in self.weak_labels():
+            n = self.node(lbl)
+            # The rig caps every DUT at flash time (container.nix: TXATTEN 20 on the bench
+            # rigs, near-field), so read that first: it is what weak_off puts back, and the
+            # weak unit is only (weak_db - base) dB weaker than the others.
+            out = await n.console_line(f"\r\nWIFI TXATTEN\r\nWIFI TXATTEN {a.weak_db}")
+            n.save("console-weak-on.log", out)
+            got = [int(x) for x in WEAK_RE.findall(out)]
+            got_all[lbl] = got
+            if len(got) >= 2:
+                self.weak_base[lbl] = got[0]
+            self.weak_on.add(lbl)  # before the check: a lost reply may still have applied it
+        ok = all(len(g) >= 2 and g[-1] == a.weak_db for g in got_all.values())
+        ph.check("weak_applied", ok, f"TXATTEN (base, cap): {got_all}")
+        if not ok:
+            return ph
+        for lbl in self.weak_labels():
+            base = self.weak_base[lbl]
+            ph.note(
+                f"{lbl}: TX capped {a.weak_db} dB below full power; the rig's own cap is"
+                f" {base} dB, so it is {a.weak_db - base} dB weaker than before"
+            )
+        if a.weak_pwr >= 0:
+            # TXATTEN tops out at 25 dB, 5 dB over the rig's own cap; pinning the mesh TX
+            # power (adaptive loop off, D-906) at a low byte makes the mesh links weaker still
+            # (the byte sent is min(PWR, the TXATTEN cap): 0 is the PHY's floor).
+            outs = {}
+            for lbl in self.weak_labels():
+                n = self.node(lbl)
+                out = await n.console_line(f"\r\nMESH TXP fixed\r\nMESH PWR {a.weak_pwr}")
+                n.save("console-weak-pwr.log", out)
+                outs[lbl] = out
+            ok = all("[mesh] ok txp" in o and "[mesh] ok pwr" in o for o in outs.values())
+            ph.check(
+                "weak_pwr_pinned",
+                ok,
+                f"MESH TXP fixed + PWR {a.weak_pwr}: "
+                + ("ok" if ok else json.dumps({k: v[-200:] for k, v in outs.items()})),
+            )
+            if not ok:
+                return ph
+            ph.note(f"{a.weak}: mesh TX power pinned at byte {a.weak_pwr} (adaptive loop off)")
+        await self.clock.sleep(a.settle_s)
+        ph = await self.soak_run(ph)
+        self.metrics.setdefault(ph.name, {})["weak_db"] = {
+            "base": dict(self.weak_base),
+            "cap": a.weak_db,
+            "pwr": a.weak_pwr,
+        }
+        return ph
+
+    async def weak_off(self) -> bool:
+        all_ok = True
+        for lbl in sorted(self.weak_on):
+            n = self.node(lbl)
+            base = self.weak_base.get(lbl, 20)
+            try:
+                undo = "\r\nMESH TXP auto" if self.args.weak_pwr >= 0 else ""
+                out = await n.console_line(undo + f"\r\nWIFI TXATTEN {base}")
+            except Exception as e:  # noqa: BLE001
+                log(f"[weak] {lbl}: console unreachable: {type(e).__name__}: {e}")
+                all_ok = False
+                continue
+            n.save("console-weak-off.log", out)
+            m = WEAK_RE.search(out)
+            if bool(m) and int(m.group(1)) == base:
+                self.weak_on.discard(lbl)
+            else:
+                all_ok = False
+                log(
+                    f"[weak] {lbl}: TXATTEN {base} not confirmed: NEEDS a manual 'WIFI TXATTEN {base}'"
+                )
+        return all_ok
+
+    async def links(self, tag: str) -> dict:
+        """MESH NB (per-neighbour RSSI, ACKs), MESH STATS and the RX-vector settle counters
+        (MESH RANGE) on every unit's console; and the addresses the gateway lists."""
+        snap: dict = {}
+        rxv: dict = {}
+        for n in self.nodes:
+            # One console visit (~10 s, the capture paused) for all four commands.
+            try:
+                txt = await n.console_line("\r\nMESH NB\r\nMESH STATS\r\nWIFI STATUS\r\nMESH RANGE")
+            except Exception as e:  # noqa: BLE001
+                txt = f"console: {type(e).__name__}: {e}"
+            n.save(f"links-{tag}.log", txt)
+            snap[n.label] = core.nb_rssi(txt)
+            rxv[n.label] = core.rxv_settle(txt)
+        log(f"[links] {tag}: " + json.dumps(snap))
+        # Stamps a settle re-read found changed (side-queue copies taken before the MAC
+        # wrote them back): cumulative since boot.
+        log(f"[links] {tag} rxv settle: " + json.dumps(rxv))
+        self.metrics.setdefault("rxv_settle", {})[tag] = rxv
+        try:
+            gs = (await self.gw.call({"type": "get_mesh"}, "mesh", 10)).get("state") or {}
+            addr = {
+                f"{int(x.get('node', 0)):04x}": x.get("lanIpv4") or None
+                for x in gs.get("members", [])
+            }
+            log(f"[links] {tag} member addresses (lanIpv4, base64): " + json.dumps(addr))
+            self.metrics.setdefault("member_addr", {})[tag] = addr
+        except rg.IdentityMismatch:
+            raise
+        except Exception as e:  # noqa: BLE001
+            log(f"[links] {tag} member addresses: {type(e).__name__}: {e}")
+        return snap
+
+    async def health(self, h: core.Health, members_too: bool) -> None:
+        """One health sample: the gateway's member list (on its own session, the app's),
+        and, when `members_too`, each member's own get_mesh (its sync, its phase; an
+        unreachable member counts too: its AP link is the one the phone would use)."""
+        t = self.clock.stamp()
+        try:
+            gs = (await self.gw.call({"type": "get_mesh"}, "mesh", 10)).get("state") or {}
+            listed = {int(x.get("node", 0)) for x in gs.get("members", [])}
+            h.gw_sample(t, {lbl: nid in listed for lbl, nid in self.node_of.items()})
+        except rg.IdentityMismatch:
+            raise
+        except Exception as e:  # noqa: BLE001
+            h.gw_error(t, f"{type(e).__name__}")
+        if not members_too:
+            return
+        for n in self.members():
+            try:
+                st = (await n.call({"type": "get_mesh"}, "mesh", 8)).get("state") or {}
+                h.member_sample(t, n.label, int(st.get("phase", 0)), int(st.get("sync", 0)))
+            except rg.IdentityMismatch:
+                raise
+            except Exception as e:  # noqa: BLE001
+                h.member_sample(t, n.label, None, None, f"{type(e).__name__}")
+                await n.close()
+
+    async def soak_run(self, ph: Phase) -> Phase:
+        a = self.args
+        await self.pull_all(f"{ph.name}-before")
+        snap0 = await self.links(f"{ph.name}-start")
         t_share = self.clock.stamp()
         if not await self.share_int(ph):
             return ph
-        await self.clock.sleep(self.args.settle_s)
+        await self.clock.sleep(a.settle_s)
         t0 = self.clock.stamp()
-        end = self.clock.mono() + self.args.soak_min * 60
+        end = self.clock.mono() + a.soak_min * 60
         outcomes: dict[str, int] = {}
         next_pull = self.clock.mono() + 60
+        next_members = self.clock.mono()
+        h = core.Health([n.label for n in self.members()])
         level = 0.3
         while self.clock.mono() < end:
             try:
@@ -962,19 +1130,24 @@ class SyncFight:
                 raise
             except Exception as e:  # noqa: BLE001 - the session dropped: a new app session
                 r = f"dropped: {type(e).__name__}"
-                log(f"[soak] drive: {type(e).__name__} {e}")
+                log(f"[{ph.name}] drive: {type(e).__name__} {e}")
                 await self.new_app_session(self.gw)
             k = r.split(":")[0]
             outcomes[k] = outcomes.get(k, 0) + 1
             level = 0.3 + (level + 0.1 - 0.3) % 0.7
+            members_too = self.clock.mono() >= next_members
+            if members_too:
+                next_members = self.clock.mono() + a.member_poll_s
+            await self.health(h, members_too)
             if self.clock.mono() >= next_pull:
                 await self.sample_integ()
-                await self.pull_all("soak")
+                await self.pull_all(ph.name)
                 next_pull = self.clock.mono() + 60
-            await self.clock.sleep(self.args.drive_s)
+            await self.clock.sleep(a.drive_s)
         await self.sample_integ()
-        await self.pull_all("soak")
+        await self.pull_all(ph.name)
         t1 = self.clock.stamp()
+        snap1 = await self.links(f"{ph.name}-end")
         drives = sum(outcomes.values())
         ph.check(
             "driven",
@@ -985,7 +1158,19 @@ class SyncFight:
             str(outcomes),
         )
         self.measure(ph, t0, t1, harness_loads={}, integ_from=t0)
-        self.metrics["soak"]["drives"] = outcomes
+        mt = {n.label: core.sync_losses(self.window(n, t0, t1)) for n in self.nodes}
+        hs = h.summary()
+        self.metrics[ph.name].update(
+            drives=outcomes, health=hs, mt_unsynced=mt, rssi_start=snap0, rssi_end=snap1
+        )
+        for lbl, x in hs["members"].items():
+            ph.check(
+                f"{lbl}_stayed_listed",
+                x["gw_drops"] == 0,
+                f"gateway dropped it {x['gw_drops']}x (unlisted {x['gw_unlisted_s']} s), "
+                f"rejoined {x['gw_rejoins']}x; own polls: unsynced {x['unsynced']}/{x['polls']}, "
+                f"unreachable {x['unreachable']}/{x['polls']}; [mt] left synced {mt.get(lbl)}",
+            )
         self.consoles(ph, t_share)
         return ph
 
@@ -1069,7 +1254,9 @@ class SyncFight:
             ("fight-two", self.fight_two),
             ("soak", self.soak),
         ]
-        keep = {"form", "synced", "phase"} | want
+        if a.weak:
+            out.append(("weak-soak", self.weak_soak))
+        keep = {"form", "synced", "phase"} | want | ({"weak-soak"} if a.weak else set())
         return [(n, f) for n, f in out if n.split("-")[0] in keep or n in keep]
 
     async def flow(self) -> None:
@@ -1085,6 +1272,14 @@ class SyncFight:
             self.phases.append(ph)
             raise
         finally:
+            if not await self.weak_off():
+                ph = Phase("cleanup-weak")
+                ph.check(
+                    f"{self.args.weak.replace(',', '+')}_txatten_restored",
+                    False,
+                    f"WIFI TXATTEN not confirmed on {sorted(self.weak_on)} (bases {self.weak_base})",
+                )
+                self.phases.append(ph)
             try:
                 self.phases.append(await self.leave())
             except BaseException as e:  # noqa: BLE001 - ensure_left backstops it
@@ -1298,6 +1493,21 @@ def parse_args(argv=None):
     ap.add_argument("--integ-tol-s", type=float, default=core.INTEGRATOR_TOL_S)
     ap.add_argument("--min-agree-samples", type=int, default=20)
     ap.add_argument("--min-console-lines", type=int, default=5)
+    ap.add_argument(
+        "--weak",
+        default="",
+        help="a unit label (m1, gw, ...) or both ends of a link (gw,m2): after the other"
+        " phases, soak again with their TX capped",
+    )
+    ap.add_argument("--weak-db", type=int, default=25, help="the cap, dB below full (max 25)")
+    ap.add_argument(
+        "--weak-pwr",
+        type=int,
+        default=-1,
+        help="also pin the weak member's mesh TX power byte (MESH TXP fixed; -1: adaptive)",
+    )
+    ap.add_argument("--member-poll-s", type=float, default=15.0, help="members' own get_mesh")
+    ap.add_argument("--min-units", type=int, default=4, help="gateway + members (3: C6-only)")
     ap.add_argument("--scheme", default="wss", help=argparse.SUPPRESS)
     ap.add_argument("--prep-tar", default=None, help=argparse.SUPPRESS)
     return ap.parse_args(argv)
@@ -1305,6 +1515,9 @@ def parse_args(argv=None):
 
 if __name__ == "__main__":
     a = parse_args()
-    if len(a.c6) + len(a.p4) < 4:
-        sys.exit("a gateway and at least three members")
+    if len(a.c6) + len(a.p4) < max(3, a.min_units):
+        sys.exit(f"a gateway and at least {max(3, a.min_units) - 1} members")
+    bad = [x for x in a.weak.split(",") if x and not x.startswith(("m", "p4", "gw"))]
+    if bad:
+        sys.exit(f"--weak names units (gw, m1.., p4a..; comma list for both ends): {bad}")
     sys.exit(run(a))
