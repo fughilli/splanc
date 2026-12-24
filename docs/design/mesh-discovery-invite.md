@@ -753,3 +753,141 @@ every failure):
   session by rule, but its own AP link (if any) and mesh RX lose that share. HITL T4 measures
   the member's render fps (effects keep running) and its mesh delivery.
 - **Pairing-window race** (D-A).
+
+## 17. The channel of a mesh with no AP (follow-up, after the stack)
+
+### 17.1 The problem
+
+A mesh anchored to an AP follows the AP's channel (`ChannelRule`, mesh.md §4.2), and that
+stays. A mesh with **no AP** never chooses its channel:
+
+- An unassociated lamp's radio sits on the placeholder channel 6 (`g_chan` in
+  `netstack_transport.cpp`).
+- When such a lamp forms a mesh, the gateway arm stages that radio channel into the
+  credentials. `mesh_admin` form with `channel = 0` takes `m.staged.1`, so in practice
+  every AP-less mesh lands on 6. Only `channel = 0` through `Credentials` falls back to
+  `derived_channel(mesh_id)` ∈ {1, 6, 11}.
+- Channel 6 is the most interfered channel at every rig. The TLS agent's survey
+  (`.claude/tls16/mspk/survey.txt`) records group-addressed delivery of 49–93 % against a
+  95 % gate.
+- Every AP-less mesh in a building piles onto it.
+
+The mesh's critical traffic already partly protects itself:
+
+- Data floods (controls, membership, effect pages) go out as one **ACKed, retried unicast
+  per live neighbour** under the default `GroupPolicy::Unicast`, which M3a measured at
+  100 %.
+- **Time beacons are one bare broadcast** (`TxClass::Time`, never retried).
+- A fan-out falls back to a broadcast when no neighbour is known.
+
+### 17.2 Choosing a channel at formation
+
+The forming lamp (the gateway-to-be) surveys the candidates before it stages the channel.
+
+- **Candidates:** the three non-overlapping channels 1, 6 and 11, the same set
+  `derived_channel` uses. Regions with 12/13 add nothing that does not overlap.
+- **Why a survey is allowed here:** an AP-less mesh's control link is the phone's BLE link,
+  and the Wi-Fi radio carries no control traffic. Formation is a one-off. The render task
+  keeps running throughout.
+- **The survey:** 3 rounds × 3 channels × a 120 ms dwell, about 1.1 s in all, interleaved
+  so a burst on one channel does not decide.
+- **Measured per channel:**
+  - (a) **busy airtime**: the fraction of dwell time the RX ring held frames, from the
+    netstack's reaped RX vectors (lengths × rate).
+  - (b) **other meshes**: Splanc mesh adverts heard on the channel. The BLE presence
+    beacons of other meshes also count; they carry the mesh tag but not the channel, so the
+    survey reads the channel from the adverts.
+  - (c) **APs**: beacons from APs that are not ours.
+- **Score:** `busy_permille + 150 × meshes + 50 × APs` (lower is better). On a tie the order
+  is 1, 11, 6, so 6 loses ties.
+- **Result:** the channel goes into the credentials and the `JoinAccept`, as today. A lamp
+  joining later learns it from the `JoinAccept` or, over BLE, from the link.
+
+### 17.3 Re-evaluating and migrating the whole mesh
+
+**What members measure (already counted).** Every member's air leg tracks:
+
+- per-neighbour ACK rates: `Link.tx_pct`, from the fan-out unicasts;
+- time beacons heard against expected (the gateway's beacon period is known).
+
+Members report both in their existing `STATUS`/topology records; no new traffic.
+
+**Trigger** (gateway only):
+
+- The mesh-wide **median link delivery is below 80 %**, or the time-beacon receipt is below
+  70 %, **for 5 minutes**.
+- No move in the last 30 minutes.
+- No blob or effect share in flight.
+- The hysteresis keeps a busy hour from causing churn.
+
+**Scouting.** The current channel's score comes from the members' reports.
+
+- Candidates are surveyed by **one scout at a time**: a member with no control session, no
+  BLE link and not the gateway.
+- The scout makes 120 ms off-channel dwells, at most one every 10 s, as the gateway's
+  admin-session command `ScanChannel{ch}`.
+- Its mesh frames ride the fan-out retries (2–12 ms backoff), and a 120 ms absence costs a
+  few retried frames.
+- The gateway itself never leaves the channel (§1 rule).
+
+**Moving.** The gateway moves only if a candidate scores ≥ 25 % better.
+
+- It floods **`ChannelMove{to, at}`** as an admin-session command (sealed and signed like
+  any command), with `at` = mesh time + 3 s.
+- Members repeat it in their next two time beacons' payload slot. At `at`, every member
+  retunes. Mesh time is synced to ~1 ms (T5), so the mesh moves within one beacon period.
+- The new channel is persisted in `MeshState` (`/lfs/mesh.bin`), so a reboot comes back on
+  it.
+- The gateway's own BLE control link is unaffected.
+
+**Stragglers.** A member that missed the move hears no neighbour for 10 s.
+
+1. It first opens a BLE link to a member it hears by beacon (its own mesh tag). The link
+   hello carries the channel.
+2. Failing that, it sweeps 1/6/11 for its mesh's adverts, at 200 ms a channel. This reuses
+   `ChannelRule`'s existing `Camp` action, which already reports "our mesh's adverts
+   announce another channel".
+
+**Discovery across channels** needs nothing new. BLE beacons are channel-independent (§5), and
+invites and joins already go over a BLE link when the channels differ (§6, §7).
+
+### 17.4 Critical floods on a shared channel
+
+| Traffic | Today | After |
+| --- | --- | --- |
+| Controls, membership, effect pages (`TxClass::Data`) | ACKed unicast per live neighbour, ≤ 4 tries | unchanged |
+| Data with no neighbour known yet | one broadcast | **sent 3 times** (20 ms apart; receivers already drop duplicates by envelope counter) |
+| Time beacons (`TxClass::Time`) | one broadcast, never retried | **ACKed unicast per live neighbour, retried.** Two-step: each beacon carries the completion stamp of the previous beacon *to that neighbour* (the ACKed attempt's stamp), so a retry never carries a stale stamp. Above 8 neighbours, a broadcast every other period keeps the airtime bounded. |
+| `ChannelMove` | — | a Data command (ACKed fan-out), repeated in two time beacons |
+| Discovery (hellos, adverts, BLE beacons) | broadcast | unchanged (periodic, loss tolerated) |
+
+The time-beacon change also stands on its own, for AP-anchored meshes on a busy AP channel. It
+goes first, in its own PR.
+
+### 17.5 Tests
+
+- **meshsim:**
+  - a per-channel loss model (channel 6 at 30 % broadcast loss);
+  - formation picks the quiet channel;
+  - sustained loss → `ChannelMove` → every member on the new channel within one beacon
+    period;
+  - a straggler finds the mesh over BLE, and again by sweeping;
+  - 0 control drops and effects never park;
+  - time sync within 5 ms at 30 % loss with unicast time beacons, against today's broadcast
+    beacons, which fail it.
+- **HITL `mesh_channel`** (AP-less, 3 DUTs):
+  - formation's survey and score logged;
+  - forced migration with an effect running (all members retuned within 1 s);
+  - control 100 % across the move;
+  - render fps not down more than 10 %;
+  - one DUT held off-air through the move finds the mesh after.
+- **HITL `mesh_invite` T5** repeated with unicast time beacons.
+
+### 17.6 PR plan (after this stack)
+
+1. **Unicast time beacons + triple no-neighbour broadcast** (crate + meshsim; firmware stamps
+   per attempt).
+2. **Survey at formation** (the netstack's dwell and RX-busy counters; `mesh_admin` form takes
+   the chosen channel when `channel = 0`).
+3. **`ChannelMove`, scouting and straggler recovery** (crate + meshsim + firmware retune; HITL
+   `mesh_channel`).
