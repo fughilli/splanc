@@ -45,6 +45,7 @@ py_test(
         "test_ctrl_budget.py",
         "test_daemon_restart.py",
         "test_darwin_session_env.py",
+        "test_default_sku.py",
         "test_deploy_sync.py",
         "test_device_cert_core.py",
         "test_dut_park.py",
