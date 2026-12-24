@@ -1,0 +1,30 @@
+--- a/nix/mbedtls_src.BUILD	2026-12-24 15:22:45.938015468 +0000
++++ b/nix/mbedtls_src.BUILD	2026-12-24 15:28:25.385169925 +0000
+@@ -194,6 +194,27 @@
+ #undef MBEDTLS_ECP_VERIFY_ALT
+ #undef MBEDTLS_ECP_VERIFY_ALT_SOFT_FALLBACK
+ #endif
++/* Flash trim (the C6 app must stay 64 KiB under its OTA slot). Every device here is a
++   TLS 1.2 *server* with an EC P-256 certificate and an unencrypted key: no TLS client,
++   no ciphers or key exchanges a browser never picks against that certificate, no
++   encrypted-PKCS#8 key parsing. */
++#undef MBEDTLS_SSL_CLI_C
++#undef MBEDTLS_CAMELLIA_C
++#undef MBEDTLS_ARIA_C
++#undef MBEDTLS_KEY_EXCHANGE_ECJPAKE_ENABLED
++#undef MBEDTLS_ECJPAKE_C
++#undef MBEDTLS_PKCS12_C
++#undef MBEDTLS_PKCS5_C
++#undef MBEDTLS_KEY_EXCHANGE_RSA_ENABLED
++#undef MBEDTLS_KEY_EXCHANGE_DHE_RSA_ENABLED
++#undef MBEDTLS_KEY_EXCHANGE_ECDHE_RSA_ENABLED
++#undef MBEDTLS_KEY_EXCHANGE_ECDH_RSA_ENABLED
++#undef MBEDTLS_KEY_EXCHANGE_RSA_PSK_ENABLED
++#undef MBEDTLS_X509_RSASSA_PSS_SUPPORT
++#undef MBEDTLS_PKCS1_V15
++#undef MBEDTLS_PKCS1_V21
++#undef MBEDTLS_GENPRIME
++#undef MBEDTLS_RSA_C
+ HDR
+ """,
+ )
