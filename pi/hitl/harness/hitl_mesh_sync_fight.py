@@ -1031,17 +1031,36 @@ class SyncFight:
         return ok
 
     async def links(self, tag: str) -> dict:
-        """MESH NB (per-neighbour RSSI, ACKs) and MESH STATS on every unit's console."""
+        """MESH NB (per-neighbour RSSI, ACKs), MESH STATS and the RX-vector settle counters
+        (MESH RANGE) on every unit's console; and the addresses the gateway lists."""
         snap: dict = {}
+        rxv: dict = {}
         for n in self.nodes:
-            # One console visit (~10 s, the capture paused) for all three commands.
+            # One console visit (~10 s, the capture paused) for all four commands.
             try:
-                txt = await n.console_line("\r\nMESH NB\r\nMESH STATS\r\nWIFI STATUS")
+                txt = await n.console_line("\r\nMESH NB\r\nMESH STATS\r\nWIFI STATUS\r\nMESH RANGE")
             except Exception as e:  # noqa: BLE001
                 txt = f"console: {type(e).__name__}: {e}"
             n.save(f"links-{tag}.log", txt)
             snap[n.label] = core.nb_rssi(txt)
+            rxv[n.label] = core.rxv_settle(txt)
         log(f"[links] {tag}: " + json.dumps(snap))
+        # Stamps a settle re-read found changed (side-queue copies taken before the MAC
+        # wrote them back): cumulative since boot.
+        log(f"[links] {tag} rxv settle: " + json.dumps(rxv))
+        self.metrics.setdefault("rxv_settle", {})[tag] = rxv
+        try:
+            gs = (await self.gw.call({"type": "get_mesh"}, "mesh", 10)).get("state") or {}
+            addr = {
+                f"{int(x.get('node', 0)):04x}": x.get("lanIpv4") or None
+                for x in gs.get("members", [])
+            }
+            log(f"[links] {tag} member addresses (lanIpv4, base64): " + json.dumps(addr))
+            self.metrics.setdefault("member_addr", {})[tag] = addr
+        except rg.IdentityMismatch:
+            raise
+        except Exception as e:  # noqa: BLE001
+            log(f"[links] {tag} member addresses: {type(e).__name__}: {e}")
         return snap
 
     async def health(self, h: core.Health, members_too: bool) -> None:

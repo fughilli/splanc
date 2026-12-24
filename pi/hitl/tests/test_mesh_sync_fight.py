@@ -325,7 +325,10 @@ class FakeMesh:
                     "meshS": 5000,
                     "deviceKey": base64.b64encode(bytes(65)).decode(),
                     "members": [
-                        {"node": x.node_id}
+                        {
+                            "node": x.node_id,
+                            "lanIpv4": base64.b64encode(bytes([10, 42, 0, x.idx])).decode(),
+                        }
                         for x in self.nodes
                         if x is not n and x.provisioned and not self.weak_gone(x)
                     ],
@@ -413,6 +416,8 @@ class FakeMesh:
             return "[mesh] ok txp\n"
         if line.startswith("MESH PWR "):
             return "[mesh] ok pwr\n"
+        if line == "MESH RANGE":
+            return "[mesh] range rxv settled=12 changed=1 phase_changed=0 unsettled=0\n"
         if line == "MESH NB":
             return "".join(
                 f"[mesh] nb id={x.node_id:04x} mac=00:00:00:00:00:{x.idx:02x} rssi=-40 rssi_avg=-41 "
@@ -690,6 +695,13 @@ class Cleanup(unittest.TestCase):
         self.assertEqual(set(m["rssi_start"]["gw"]), {"0101", "0102", "0103"})
         self.assertEqual(gate.metrics["form"]["joined_s"].keys(), {"m1", "m2", "p4a"})
         self.assertEqual(mesh.nodes[2].txatten, 20)  # undone on the way out
+        # Each soak's link snapshots carry the settle counters and the members' addresses.
+        rxv = gate.metrics["rxv_settle"]["weak-soak-end"]
+        self.assertEqual(
+            rxv["gw"], {"settled": 12, "changed": 1, "phase_changed": 0, "unsettled": 0}
+        )
+        addr = gate.metrics["member_addr"]["weak-soak-end"]
+        self.assertEqual(addr["0102"], base64.b64encode(bytes([10, 42, 0, 2])).decode())
 
     def test_a_weak_member_dropping_out_fails_its_check(self):
         gate, rc, mesh = run_flow({"weak_drop"}, phases="soak", soak_min=5, weak="m2")

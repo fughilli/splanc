@@ -709,3 +709,18 @@ class Health:
                 self.unlisted_since[k] = self.t_last
         out = {k: dict(v, gw_unlisted_s=round(v["gw_unlisted_s"], 1)) for k, v in self.m.items()}
         return {"gw_polls": self.gw_polls, "gw_errors": self.gw_errors, "members": out}
+
+
+_RXV = re.compile(
+    r"\[mesh\] range rxv settled=(\d+) changed=(\d+) phase_changed=(\d+) unsettled=(\d+)"
+)
+
+
+def rxv_settle(text: str) -> dict:
+    """The RX-vector settle counters from MESH RANGE (last line wins; {} if absent)."""
+    m = None
+    for m in _RXV.finditer(text):
+        pass
+    if not m:
+        return {}
+    return dict(zip(("settled", "changed", "phase_changed", "unsettled"), map(int, m.groups())))
