@@ -11,10 +11,12 @@ running, keys them into one mesh, and streams ACKed unicasts a -> b in three pha
   held      the same, settled, in --held-blocks blocks interleaved with as many blocks at
             fixed 0x14 (`ref`), so both see the same channel
 
-Pass (mesh_txpower_core.verdict): the loop leaves 0x14, settles at or below 0x12, holds an
-ACK rate >= 90 % per attempt and no worse than the interleaved 0x14 reference (a gap over 2
-points that the block pairs show beyond noise), with few level changes, no resets, and no
-render cadence drop. Only the mesh's own frames change power: the STA link to the AP keeps
+Pass (mesh_txpower_core.verdict): held delivers no worse than the interleaved 0x14
+reference (a gap over 2 points that the block pairs show beyond noise), with no resets and no
+render cadence drop; on a channel where 0x14 delivers >= 93 % the loop must also leave 0x14,
+settle at or below 0x12 and change level at most 4 times. A reference below 90 % FAILS as
+ungraded (the link, not the loop, lost the frames) with the channel evidence: never a SKIP
+(D-648). Only the mesh's own frames change power: the STA link to the AP keeps
 the netstack's. Every serial line is saved under --out (the DUT logs of a failure).
 
 The rigs cap every DUT transmit at WIFI TXATTEN 20 (power byte 0x04), under the loop's whole
@@ -123,11 +125,12 @@ def _lift_cap(duts: list[RangeDut], db: int, stack: ExitStack, record: dict) -> 
         _log(f"{d.label}: rig cap {rig} dB; for the test: {got}")
 
 
-def _held(a: RangeDut, b_id: str, args: argparse.Namespace) -> tuple[Phase, Phase, list[Pair]]:
+def _held(a: RangeDut, b_id: str, args: argparse.Namespace) -> tuple[Phase, Phase, list[Pair], int]:
     """The settled loop against fixed 0x14 on the same channel: --held-blocks pairs of
     --block-frames unicasts, one block with the loop on and one with every frame at 0x14
     (the order alternating per pair), so drift in the channel's load hits both alike. Fixed
-    mode leaves the loop's state alone (it neither decides nor moves while off)."""
+    mode leaves the loop's state alone (it neither decides nor moves while off). Also returns
+    the sender's rssi_avg for the peer at the end (channel evidence)."""
     pairs: list[Pair] = []
     held, ref = Phase("held"), Phase("ref", pwr_end=0x14)
     s = s_first = _nb(a, b_id)
@@ -154,7 +157,7 @@ def _held(a: RangeDut, b_id: str, args: argparse.Namespace) -> tuple[Phase, Phas
         _log(f"{p.name}: {json.dumps(p.row())} rssi_avg={s.rssi_avg}")
     gap, se, t = paired_gap(pairs)
     _log(f"held vs ref: gap {gap:+.4f} +- {se:.4f} (t={t:.2f}, {len(pairs)} pairs)")
-    return held, ref, pairs
+    return held, ref, pairs, s.rssi_avg
 
 
 def run(args: argparse.Namespace) -> int:
@@ -245,7 +248,7 @@ def run(args: argparse.Namespace) -> int:
             a.cmd("MESH TXP auto", "ok", 5.0)
             mk = a.mark()
             R.converge = _phase("converge", a, b_id, args.converge_frames, args.iv_us, 72)
-            R.held, R.ref, R.pairs = _held(a, b_id, args)
+            R.held, R.ref, R.pairs, R.rssi = _held(a, b_id, args)
             R.render_adaptive = render(a.since(mk))
         except Exception as e:  # noqa: BLE001 — judged by verdict(); the logs are under --out
             R.errors["run"] = repr(e)

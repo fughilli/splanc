@@ -26,6 +26,11 @@ TARGET = 0.90
 # TXATTEN 20, power byte 0x04) sent both phases at the same power; interleaved on the same
 # pairs, 0x08 and 0x14 delivered 0.966 / 0.963 with the cap lifted, 0.963 / 0.961 with it.
 SLACK = 0.02
+# The loop's own checks (it leaves the top, settles low, doesn't flap) assume a channel on
+# which some level meets TARGET with room: its sequential test (H0 95 % vs H1 85 %) is
+# indifferent near 91 %, so on a link that delivers less than this at fixed 0x14 it rightly
+# keeps searching. Below CLEAN_REF they are reported, not gated.
+CLEAN_REF = 0.93
 # One-sided 1 % Student t critical values by degrees of freedom (pairs - 1): a link that
 # delivers the same at both powers fails the gap check in <= 1 % of runs.
 T_CRIT = {
@@ -158,10 +163,48 @@ class Result:
     render_fixed: dict = field(default_factory=dict)
     render_adaptive: dict = field(default_factory=dict)
     resets: dict = field(default_factory=dict)
+    rssi: int | None = None  # the sender's rssi_avg for the peer at the end of held
     errors: dict = field(default_factory=dict)
 
 
+def channel_evidence(r: Result) -> str:
+    """The fixed-power link's own numbers: what the channel and the two boards delivered."""
+    parts = []
+    if r.fixed:
+        parts.append(f"fixed {r.fixed.rate:.3f}")
+    if r.ref:
+        parts.append(f"interleaved ref {r.ref.rate:.3f}")
+    blocks = [p.ref_ok / p.ref_attempts for p in r.pairs if p.ref_attempts > 0]
+    if blocks:
+        parts.append(f"ref blocks {min(blocks):.3f}..{max(blocks):.3f}")
+    if r.rssi is not None:
+        parts.append(f"rssi {r.rssi} dBm")
+    return ", ".join(parts)
+
+
+def notes(r: Result) -> list[str]:
+    """What the run showed about the loop that it does not gate: its own checks on a channel
+    that delivers less than CLEAN_REF at fixed 0x14, where no level reliably holds TARGET."""
+    if not (r.ref and r.converge and r.held) or r.ref.rate >= CLEAN_REF:
+        return []
+    out = []
+    if r.converge.pwr_end >= TOP:
+        out.append(f"the loop never left the top level (ref {r.ref.rate:.3f} < {CLEAN_REF})")
+    if r.held.pwr_end > CLEAN_MAX:
+        out.append(f"settled at 0x{r.held.pwr_end:02x} (ref {r.ref.rate:.3f} < {CLEAN_REF})")
+    if r.held.changes > 4:
+        out.append(
+            f"{r.held.changes} level changes while held (ref {r.ref.rate:.3f} < {CLEAN_REF})"
+        )
+    return out
+
+
 def verdict(r: Result) -> tuple[bool, list[str]]:
+    """Held is judged only against the interleaved fixed-power reference. When neither the
+    reference nor held reaches TARGET, the link could not deliver at any power the loop tried:
+    the run can't grade the loop, and it FAILS saying so with the channel evidence (owner
+    decision D-648: no HITL test SKIPs; a lossy channel, a lossy board or firmware that drops
+    frames must all stay visible)."""
     why: list[str] = []
     if r.errors:
         why += [f"error {k}: {v}" for k, v in r.errors.items()]
@@ -173,25 +216,30 @@ def verdict(r: Result) -> tuple[bool, list[str]]:
         return False, why
     if r.fixed.attempts < 200 or r.held.attempts < 200:
         why.append(f"too few attempts (fixed {r.fixed.attempts}, held {r.held.attempts})")
-    if r.converge.pwr_end >= TOP:
-        why.append(f"the loop never left the top level (pwr 0x{r.converge.pwr_end:02x})")
-    if r.held.pwr_end > CLEAN_MAX:
-        why.append(f"settled above 0x{CLEAN_MAX:02x}: 0x{r.held.pwr_end:02x}")
-    if r.held.rate < TARGET:
-        why.append(f"held ACK rate {r.held.rate:.3f} < {TARGET}")
-    # Worse than fixed power on the same channel: beyond SLACK, and beyond the blocks' noise.
     if not r.ref or len(r.pairs) < 2:
         why.append("no interleaved fixed-power reference")
-    else:
-        gap, se, t = paired_gap(r.pairs)
-        if gap > SLACK and t > T_CRIT[min(len(r.pairs) - 1, max(T_CRIT))]:
-            why.append(
-                f"adaptive delivered worse than fixed: {r.held.rate:.3f} vs {r.ref.rate:.3f} "
-                f"(gap {gap:.3f} +- {se:.3f} over {len(r.pairs)} interleaved block pairs)"
-            )
-    # The loop is bounded: few level changes while held.
-    if r.held.changes > 4:
-        why.append(f"{r.held.changes} level changes while held (flapping)")
+        return False, why
+    # Worse than fixed power on the same channel: beyond SLACK, and beyond the blocks' noise.
+    gap, se, t = paired_gap(r.pairs)
+    if gap > SLACK and t > T_CRIT[min(len(r.pairs) - 1, max(T_CRIT))]:
+        why.append(
+            f"adaptive delivered worse than fixed: {r.held.rate:.3f} vs {r.ref.rate:.3f} "
+            f"(gap {gap:.3f} +- {se:.3f} over {len(r.pairs)} interleaved block pairs)"
+        )
+    if r.ref.rate < TARGET and r.held.rate < TARGET:
+        why.append(
+            f"ungraded: the fixed-power reference delivered {r.ref.rate:.3f} < {TARGET}, so the "
+            f"link, not the loop, is what lost frames ({channel_evidence(r)})"
+        )
+        return False, why
+    if r.ref.rate >= CLEAN_REF:
+        if r.converge.pwr_end >= TOP:
+            why.append(f"the loop never left the top level (pwr 0x{r.converge.pwr_end:02x})")
+        if r.held.pwr_end > CLEAN_MAX:
+            why.append(f"settled above 0x{CLEAN_MAX:02x}: 0x{r.held.pwr_end:02x}")
+        # The loop is bounded: few level changes while held.
+        if r.held.changes > 4:
+            why.append(f"{r.held.changes} level changes while held (flapping)")
     # Owner rule (effects keep running): render cadence must not drop with the loop on.
     fa, fb = r.render_fixed.get("fps_median"), r.render_adaptive.get("fps_median")
     if fa and fb and fb < fa * 0.9:
@@ -214,6 +262,8 @@ def markdown(r: Result, ok: bool, why: list[str]) -> str:
             "",
             f"held vs ref (interleaved, {len(r.pairs)} pairs): gap {gap:+.4f} +- {se:.4f}, t={t:.2f}",
         ]
+    out += ["", f"channel: {channel_evidence(r)}"]
     out += ["", f"render (fixed): {r.render_fixed}", f"render (adaptive): {r.render_adaptive}"]
     out += [f"- {w}" for w in why]
+    out += [f"- note (not gated): {n}" for n in notes(r)]
     return "\n".join(out) + "\n"
