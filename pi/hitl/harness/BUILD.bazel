@@ -2598,6 +2598,9 @@ py_test(
         "HITL_SKU": "esp32c6",
         "MESH_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_meshdev_flashbundle.tar",
         "MESH_FXB_RUNFILE": "_main/pi/hitl/harness/plasmaHueFixed.fxb",
+        # The rigs' DUT TX cap (20 dB) sits under the loop's whole range: lift it for the
+        # test so the levels the loop picks really differ on air (restored on exit).
+        "MESH_TXATTEN_DB": "0",
     },
     imports = ["."],
     main = "hitl_mesh_txpower.py",

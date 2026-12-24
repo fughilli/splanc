@@ -17,6 +17,11 @@ points that the block pairs show beyond noise), with few level changes, no reset
 render cadence drop. Only the mesh's own frames change power: the STA link to the AP keeps
 the netstack's. Every serial line is saved under --out (the DUT logs of a failure).
 
+The rigs cap every DUT transmit at WIFI TXATTEN 20 (power byte 0x04), under the loop's whole
+0x08-0x14 range, so the test lifts the cap on both DUTs for its duration (MESH_TXATTEN_DB=0
+in the BUILD target; `WIFI TXATTEN 0 temp`, which a reset undoes) and restores the rig's on
+any exit it can catch, SIGTERM included.
+
     bazel run //pi/hitl/harness:mesh_txpower -- --server http://hitl-rig-2:8087 \\
         --units c6-71226c <peer unit> --out /tmp/mesh_txpower
 """
@@ -26,7 +31,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import secrets
+import signal
 import sys
 import time
 from contextlib import ExitStack
@@ -82,6 +89,40 @@ def _phase(name: str, a: RangeDut, b_id: str, n: int, iv: int, tag: int) -> Phas
     return p
 
 
+_CAP = r"\[wifi\] TXATTEN (\d+) dB"
+
+
+def _lift_cap(duts: list[RangeDut], db: int, stack: ExitStack, record: dict) -> None:
+    """Set each DUT's TX cap to `db` for the test, and put the rig's back on the way out.
+
+    The rigs cap every DUT transmit (WIFI TXATTEN 20: power byte 0x04, under the loop's whole
+    0x08-0x14 range), so with the cap in force every level the loop picks goes out alike and
+    T7 can't see the loop's power at all. `temp` leaves the DUT's persisted cap alone, so a
+    run that dies (SIGKILL, a lost rig) leaves the board at full power only until its next
+    reset: the release park, the next flash or a crash bring the rig's cap back. On any other
+    exit (pass, failure, exception, SIGTERM) the ExitStack restores it here."""
+    for d in duts:
+        m = d.mark()
+        d.send("WIFI TXATTEN")
+        rig = int(re.search(_CAP, d.wait_raw(_CAP, 5.0, m)).group(1))
+        record[f"txatten_rig_{d.label}"] = rig
+
+        def restore(d: RangeDut = d, rig: int = rig) -> None:
+            try:
+                m = d.mark()
+                d.send(f"WIFI TXATTEN {rig} temp")
+                _log(f"{d.label}: cap restored: {d.wait_raw(_CAP, 5.0, m)}")
+            except Exception as e:  # noqa: BLE001 — the DUT's persisted cap returns on reset
+                _log(f"{d.label}: cap not restored ({e!r}); it returns on the DUT's next reset")
+
+        stack.callback(restore)
+        m = d.mark()
+        d.send(f"WIFI TXATTEN {db} temp")
+        got = d.wait_raw(_CAP, 5.0, m)
+        record[f"txatten_{d.label}"] = got
+        _log(f"{d.label}: rig cap {rig} dB; for the test: {got}")
+
+
 def _held(a: RangeDut, b_id: str, args: argparse.Namespace) -> tuple[Phase, Phase, list[Pair]]:
     """The settled loop against fixed 0x14 on the same channel: --held-blocks pairs of
     --block-frames unicasts, one block with the loop on and one with every frame at 0x14
@@ -133,16 +174,8 @@ def run(args: argparse.Namespace) -> int:
                 time.sleep(args.settle)
             record["ids"] = ids
             b_id = ids["b"]
-            if args.txatten_db is not None:
-                # The rigs cap every DUT transmit at their WIFI TXATTEN (20 dB: power byte
-                # 0x04, under the loop's whole 0x08-0x14 range), so the loop's levels all go
-                # out alike. A strong-link run lifts the cap for the test (hitl-flash
-                # re-applies the rig's value on the next flash; restored below too).
-                for d in duts:
-                    m = d.mark()
-                    d.send(f"WIFI TXATTEN {args.txatten_db}")
-                    record[f"txatten_{d.label}"] = d.wait_raw(r"\[wifi\] TXATTEN \d+ dB", 5.0, m)
-                    _log(f"{d.label}: {record[f'txatten_{d.label}']}")
+            if args.txatten_db >= 0:
+                _lift_cap(duts, args.txatten_db, stack, record)
             if args.sweep:
                 # Diagnostics: the per-attempt ACK rate at fixed levels, with discovery's
                 # BLE scan as it is and capped to 0 on both DUTs (is the loss the power, or
@@ -218,14 +251,6 @@ def run(args: argparse.Namespace) -> int:
             R.errors["run"] = repr(e)
         for d in duts:
             R.resets[d.label] = [t for t in d.since(start[d.label]) if is_reset(t)]
-            if args.txatten_db is not None:
-                try:
-                    rig = d.res.ssh("cat /run/hitl/dut/txatten-db", capture=True, timeout=30)
-                    db = (rig.stdout or "").strip()
-                    if db.isdigit():
-                        d.send(f"WIFI TXATTEN {db}")
-                except Exception as e:  # noqa: BLE001 — hitl-flash re-applies it anyway
-                    _log(f"{d.label}: rig TXATTEN not restored: {e!r}")
             d.send("MESH INFO")
             d.send("MESH NB")
             time.sleep(1.0)
@@ -299,8 +324,8 @@ def main() -> int:
     ap.add_argument(
         "--txatten-db",
         type=int,
-        default=None,
-        help="DUT TX cap for the run (dB; 0 = none) instead of the rig's (strong links)",
+        default=int(os.environ.get("MESH_TXATTEN_DB", "-1")),
+        help="DUT TX cap for the run (dB; 0 = none; -1 = keep the rig's), restored on exit",
     )
     ap.add_argument("--iv-us", type=int, default=20_000)
     ap.add_argument("--form-timeout", type=float, default=30.0)
@@ -313,6 +338,9 @@ def main() -> int:
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     os.environ["HITL_SERIAL_CAPTURE"] = "0"  # the bridge owns the tty and logs every line
+    # A bazel timeout or a cancelled job sends SIGTERM: unwind (restore the rig's TX cap,
+    # release the DUTs) instead of dying where we stand.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     return run(args)
 
 
