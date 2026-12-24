@@ -444,7 +444,7 @@ export function openWhatsNew(mode: CardMode = { kind: "history" }, opener?: HTML
     },
   });
   openCard = sheet;
-  const panel = sheet.body.parentElement; // .k-sheet: the one long scroll view
+  const panel = sheet.body.parentElement; // .k-sheet (its body is the scroll view)
   if (panel) {
     panel.classList.add("wn-sheet");
     panel.setAttribute("role", "dialog");
