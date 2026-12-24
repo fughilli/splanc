@@ -32,17 +32,19 @@ export function deviceHasLog(w: Pick<WelcomeMessage, "features"> | null | undefi
   return ((w?.features as string[] | undefined) ?? []).includes(DEVICE_LOG_FEATURE);
 }
 
-export type DeviceLogPartName = "text" | "closes" | "incidents";
+export type DeviceLogPartName = "text" | "closes" | "incidents" | "telemetry";
 
 const PART_ENUM: Record<DeviceLogPartName, DeviceLogPart> = {
   text: "DEVICE_LOG_TEXT",
   closes: "DEVICE_LOG_CLOSES",
   incidents: "DEVICE_LOG_INCIDENTS",
+  telemetry: "DEVICE_LOG_TELEMETRY",
 };
 
 function partName(p: unknown): DeviceLogPartName {
   if (p === "DEVICE_LOG_CLOSES" || p === 1) return "closes";
   if (p === "DEVICE_LOG_INCIDENTS" || p === 2) return "incidents";
+  if (p === "DEVICE_LOG_TELEMETRY" || p === 3) return "telemetry";
   return "text";
 }
 

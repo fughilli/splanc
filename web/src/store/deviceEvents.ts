@@ -52,6 +52,8 @@ export interface RestartEvent extends DeviceEventBase {
   /** How long it had been running before this restart, when this phone knows (it saw
    * the previous boot and a later uptime). */
   ranForS?: number;
+  /** A mesh member that restarted, seen through this lamp (its telemetry, #1424). */
+  member?: { node: number; name: string };
 }
 
 /** The app lost its connection to the lamp (or a connect attempt failed): `at` is the
@@ -182,7 +184,8 @@ export function mergeEvent(
 ): { events: DeviceEvent[]; added: boolean; changed?: boolean } {
   const events = list.map((x) => ({ ...x }));
   if (e.kind === "restart") {
-    const restarts = events.filter((x): x is RestartEvent => x.kind === "restart");
+    // A member's restarts and the lamp's own are separate histories.
+    const restarts = events.filter((x): x is RestartEvent => x.kind === "restart" && x.member?.node === e.member?.node);
     const same = restarts.find((x) => Math.abs(x.at - e.at) <= SAME_BOOT_MS);
     if (same) {
       same.uptimeS = Math.max(same.uptimeS, e.uptimeS);
