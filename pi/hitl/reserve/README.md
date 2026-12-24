@@ -81,6 +81,24 @@ sits in that port, so a replaced board needs no reseed. A `/dev/serial/by-id/` p
 board by its serial number instead, for the cases that must follow a specific board.
 (rig-4 today: p4-c is CH343 5B90121344, p4-d is 5B90177207.)
 
+rig-1 and rig-5 have two P4 + C6 boards each (2026-12-23), on rig-1's bus-3 hub and rig-5's
+bus-3 hub:
+
+```bash
+bazel run //pi/hitl:seed_network_dut -- hitl-rig-1 --name p4-e --sku esp32p4-c6 \
+    --usb-dev /dev/serial/by-path/platform-xhci-hcd.1-usb-0:2.1:1.0
+bazel run //pi/hitl:seed_network_dut -- hitl-rig-1 --name p4-f --sku esp32p4-c6 \
+    --usb-dev /dev/serial/by-path/platform-xhci-hcd.1-usb-0:2.4:1.0
+bazel run //pi/hitl:seed_network_dut -- hitl-rig-5 --name p4-g --sku esp32p4-c6 \
+    --usb-dev /dev/serial/by-path/platform-xhci-hcd.1.auto-usb-0:1.1:1.0
+bazel run //pi/hitl:seed_network_dut -- hitl-rig-5 --name p4-h --sku esp32p4-c6 \
+    --usb-dev /dev/serial/by-path/platform-xhci-hcd.1.auto-usb-0:1.4:1.0
+```
+
+rig-1 already seeds three network DUTs, so its fifth seeded unit needs `seeded_max` 6 (and the
+matching `networkMaxDuts` firewall range). Flashing a P4 needs a rig image whose `hitl-flash`
+ships `esptool5`.
+
 The resource type `esp32p4-c6` (in [`catalog.json`](catalog.json)) carries `flash`, `monitor`,
 `improv`, `wss-app`, `chip:esp32p4`, `p4`, `c6-coproc` and `ethernet`: hitl-rig-4's two boards
 (Waveshare, IP101 PHY) are cabled to the rig LAN's switch and get a DHCP address there. A seeded
