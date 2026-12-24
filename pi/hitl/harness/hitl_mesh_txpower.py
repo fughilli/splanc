@@ -8,10 +8,12 @@ running, keys them into one mesh, and streams ACKed unicasts a -> b in three pha
 
   fixed     `MESH TXP fixed`, `MESH PWR 0x14`: the baseline, every frame at 0x14
   converge  `MESH TXP start 0x14`, `MESH TXP auto`: the loop starts at the top and moves
-  held      the same, settled: the link's ACK rate and level
+  held      the same, settled, in --held-blocks blocks interleaved with as many blocks at
+            fixed 0x14 (`ref`), so both see the same channel
 
 Pass (mesh_txpower_core.verdict): the loop leaves 0x14, settles at or below 0x12, holds an
-ACK rate >= 95 % and no worse than the baseline, with few level changes, no resets, and no
+ACK rate >= 90 % per attempt and no worse than the interleaved 0x14 reference (a gap over 2
+points that the block pairs show beyond noise), with few level changes, no resets, and no
 render cadence drop. Only the mesh's own frames change power: the STA link to the AP keeps
 the netstack's. Every serial line is saved under --out (the DUT logs of a failure).
 
@@ -31,7 +33,16 @@ from contextlib import ExitStack
 
 from hitl_mesh_range import RangeDut, _bring_up, _effect, _key
 from mesh_smoke_core import is_reset, render
-from mesh_txpower_core import Phase, Result, attempt_rate, link, markdown, verdict
+from mesh_txpower_core import (
+    Pair,
+    Phase,
+    Result,
+    attempt_rate,
+    link,
+    markdown,
+    paired_gap,
+    verdict,
+)
 
 
 def _log(msg: str) -> None:
@@ -71,6 +82,40 @@ def _phase(name: str, a: RangeDut, b_id: str, n: int, iv: int, tag: int) -> Phas
     return p
 
 
+def _held(a: RangeDut, b_id: str, args: argparse.Namespace) -> tuple[Phase, Phase, list[Pair]]:
+    """The settled loop against fixed 0x14 on the same channel: --held-blocks pairs of
+    --block-frames unicasts, one block with the loop on and one with every frame at 0x14
+    (the order alternating per pair), so drift in the channel's load hits both alike. Fixed
+    mode leaves the loop's state alone (it neither decides nor moves while off)."""
+    pairs: list[Pair] = []
+    held, ref = Phase("held"), Phase("ref", pwr_end=0x14)
+    s = s_first = _nb(a, b_id)
+    for k in range(args.held_blocks):
+        got: dict[str, tuple[int, int]] = {}
+        for j, mode in enumerate(("auto", "fixed") if k % 2 == 0 else ("fixed", "auto")):
+            a.cmd(f"MESH TXP {mode}", "ok", 5.0)
+            _stream(a, b_id, args.block_frames, args.iv_us, (100 + 2 * k + j) & 0xFF)
+            time.sleep(0.5)
+            s1 = _nb(a, b_id)
+            _, att = attempt_rate(s, s1)
+            got[mode] = (s1.tx_ok - s.tx_ok, att)
+            if mode == "auto":
+                held.pwr_end = s1.pwr
+            s = s1
+        pairs.append(Pair(got["auto"][0], got["auto"][1], got["fixed"][0], got["fixed"][1]))
+    a.cmd("MESH TXP auto", "ok", 5.0)
+    held.attempts = sum(p.held_attempts for p in pairs)
+    ref.attempts = sum(p.ref_attempts for p in pairs)
+    held.rate = sum(p.held_ok for p in pairs) / max(held.attempts, 1)
+    ref.rate = sum(p.ref_ok for p in pairs) / max(ref.attempts, 1)
+    held.changes = s.pwr_changes - s_first.pwr_changes
+    for p in (held, ref):
+        _log(f"{p.name}: {json.dumps(p.row())} rssi_avg={s.rssi_avg}")
+    gap, se, t = paired_gap(pairs)
+    _log(f"held vs ref: gap {gap:+.4f} +- {se:.4f} (t={t:.2f}, {len(pairs)} pairs)")
+    return held, ref, pairs
+
+
 def run(args: argparse.Namespace) -> int:
     record: dict = {"args": {k: v for k, v in vars(args).items() if k != "fxb_bytes"}}
     R = Result()
@@ -88,6 +133,16 @@ def run(args: argparse.Namespace) -> int:
                 time.sleep(args.settle)
             record["ids"] = ids
             b_id = ids["b"]
+            if args.txatten_db is not None:
+                # The rigs cap every DUT transmit at their WIFI TXATTEN (20 dB: power byte
+                # 0x04, under the loop's whole 0x08-0x14 range), so the loop's levels all go
+                # out alike. A strong-link run lifts the cap for the test (hitl-flash
+                # re-applies the rig's value on the next flash; restored below too).
+                for d in duts:
+                    m = d.mark()
+                    d.send(f"WIFI TXATTEN {args.txatten_db}")
+                    record[f"txatten_{d.label}"] = d.wait_raw(r"\[wifi\] TXATTEN \d+ dB", 5.0, m)
+                    _log(f"{d.label}: {record[f'txatten_{d.label}']}")
             if args.sweep:
                 # Diagnostics: the per-attempt ACK rate at fixed levels, with discovery's
                 # BLE scan as it is and capped to 0 on both DUTs (is the loss the power, or
@@ -119,6 +174,33 @@ def run(args: argparse.Namespace) -> int:
                 for d in duts:
                     d.cmd("MESH SCAN auto", "ok", 5.0)
                 record["sweep"] = rows
+            if args.ab_blocks:
+                # Diagnostics: fixed 0x14 against fixed --ab-low, interleaved ABBA in short
+                # blocks so the channel's load (other rigs, BLE, the AP) hits both alike:
+                # does the low level itself cost ACKs, or did the time between phases?
+                a.cmd("MESH TXP fixed", "ok", 5.0)
+                tot = {0x14: [0, 0], args.ab_low: [0, 0]}
+                blocks = []
+                for k in range(args.ab_blocks):
+                    pair = (0x14, args.ab_low) if k % 2 == 0 else (args.ab_low, 0x14)
+                    for j, pwr in enumerate(pair):
+                        a.cmd(f"MESH PWR {pwr}", "ok", 5.0)
+                        s0 = _nb(a, b_id)
+                        _stream(a, b_id, args.ab_frames, args.iv_us, 100 + 2 * k + j)
+                        time.sleep(0.5)
+                        s1 = _nb(a, b_id)
+                        ok = s1.tx_ok - s0.tx_ok
+                        _, att = attempt_rate(s0, s1)
+                        tot[pwr][0] += ok
+                        tot[pwr][1] += att
+                        blocks.append({"pwr": f"0x{pwr:02x}", "ok": ok, "attempts": att})
+                        _log(f"ab block {k} pwr=0x{pwr:02x}: {ok}/{att}")
+                record["ab"] = {
+                    "blocks": blocks,
+                    "totals": {f"0x{p:02x}": v for p, v in tot.items()},
+                }
+                for p, (ok, att) in tot.items():
+                    _log(f"ab total pwr=0x{p:02x}: {ok}/{att} = {ok / max(att, 1):.4f}")
             # Baseline: adaptive off, every frame at the top level.
             a.cmd("MESH TXP fixed", "ok", 5.0)
             a.cmd(f"MESH PWR {0x14}", "ok", 5.0)
@@ -130,12 +212,20 @@ def run(args: argparse.Namespace) -> int:
             a.cmd("MESH TXP auto", "ok", 5.0)
             mk = a.mark()
             R.converge = _phase("converge", a, b_id, args.converge_frames, args.iv_us, 72)
-            R.held = _phase("held", a, b_id, args.frames, args.iv_us, 73)
+            R.held, R.ref, R.pairs = _held(a, b_id, args)
             R.render_adaptive = render(a.since(mk))
         except Exception as e:  # noqa: BLE001 — judged by verdict(); the logs are under --out
             R.errors["run"] = repr(e)
         for d in duts:
             R.resets[d.label] = [t for t in d.since(start[d.label]) if is_reset(t)]
+            if args.txatten_db is not None:
+                try:
+                    rig = d.res.ssh("cat /run/hitl/dut/txatten-db", capture=True, timeout=30)
+                    db = (rig.stdout or "").strip()
+                    if db.isdigit():
+                        d.send(f"WIFI TXATTEN {db}")
+                except Exception as e:  # noqa: BLE001 — hitl-flash re-applies it anyway
+                    _log(f"{d.label}: rig TXATTEN not restored: {e!r}")
             d.send("MESH INFO")
             d.send("MESH NB")
             time.sleep(1.0)
@@ -145,7 +235,8 @@ def run(args: argparse.Namespace) -> int:
     record["result"] = {
         "ok": ok,
         "why": why,
-        "phases": [p.row() for p in (R.fixed, R.converge, R.held) if p],
+        "phases": [p.row() for p in (R.fixed, R.converge, R.held, R.ref) if p],
+        "pairs": [vars(p) for p in R.pairs],
         "render_fixed": R.render_fixed,
         "render_adaptive": R.render_adaptive,
         "resets": R.resets,
@@ -193,9 +284,24 @@ def main() -> int:
     ap.add_argument("--frames", type=int, default=500, help="unicasts per measured phase")
     ap.add_argument("--converge-frames", type=int, default=400)
     ap.add_argument(
+        "--held-blocks", type=int, default=8, help="held: interleaved loop / fixed 0x14 block pairs"
+    )
+    ap.add_argument("--block-frames", type=int, default=100, help="unicasts per held block")
+    ap.add_argument(
         "--sweep", action="store_true", help="first, a fixed-power x BLE-scan A/B table"
     )
     ap.add_argument("--sweep-frames", type=int, default=300)
+    ap.add_argument(
+        "--ab-blocks", type=int, default=0, help="first, N interleaved 0x14 / --ab-low blocks"
+    )
+    ap.add_argument("--ab-low", type=lambda v: int(v, 0), default=0x08)
+    ap.add_argument("--ab-frames", type=int, default=100)
+    ap.add_argument(
+        "--txatten-db",
+        type=int,
+        default=None,
+        help="DUT TX cap for the run (dB; 0 = none) instead of the rig's (strong links)",
+    )
     ap.add_argument("--iv-us", type=int, default=20_000)
     ap.add_argument("--form-timeout", type=float, default=30.0)
     ap.add_argument("--lease-timeout", type=float, default=90.0)

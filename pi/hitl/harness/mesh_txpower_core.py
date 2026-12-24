@@ -17,9 +17,34 @@ CLEAN_MAX = 0x12
 # Per-attempt ACK rate (txpower::TARGET_PCT): healthy links sit at 0.95-0.96 per attempt,
 # a power-independent floor (rig-2, 2026-12-20).
 TARGET = 0.90
-# The adaptive phase may not deliver worse than the fixed-power baseline by more than this
-# (two 500-frame phases differ by ~1 point at the same power).
+# The adaptive phase may not deliver worse than the fixed-power reference by more than this,
+# and only a gap the paired blocks show beyond noise counts (T_CRIT). The reference is fixed
+# 0x14 measured in blocks interleaved with the held phase's: the channel's ACK rate drifts by
+# several points from one 10 s phase to the next (other rigs and tests share it), so a
+# baseline measured a minute earlier is not a reference. main 5b661cbf, 2026-12-24: held
+# 0.910-0.940 vs a baseline of 0.958-0.964, 3 of 3 attempts, while the rigs' TX cap (WIFI
+# TXATTEN 20, power byte 0x04) sent both phases at the same power; interleaved on the same
+# pairs, 0x08 and 0x14 delivered 0.966 / 0.963 with the cap lifted, 0.963 / 0.961 with it.
 SLACK = 0.02
+# One-sided 1 % Student t critical values by degrees of freedom (pairs - 1): a link that
+# delivers the same at both powers fails the gap check in <= 1 % of runs.
+T_CRIT = {
+    1: 31.82,
+    2: 6.965,
+    3: 4.541,
+    4: 3.747,
+    5: 3.365,
+    6: 3.143,
+    7: 2.998,
+    8: 2.896,
+    9: 2.821,
+    10: 2.764,
+    11: 2.718,
+    12: 2.681,
+    13: 2.650,
+    14: 2.624,
+    15: 2.602,
+}
 
 
 @dataclass
@@ -92,10 +117,44 @@ class Phase:
 
 
 @dataclass
+class Pair:
+    """One interleaved block pair of the held phase: (ACKed, attempts) with the loop on, and
+    with every frame at 0x14."""
+
+    held_ok: int
+    held_attempts: int
+    ref_ok: int
+    ref_attempts: int
+
+
+def paired_gap(pairs: list[Pair]) -> tuple[float, float, float]:
+    """(pooled reference rate - pooled held rate, the standard error of the mean per-pair gap,
+    its t statistic) over the pairs that have attempts on both sides. The t statistic is 0
+    with fewer than 2 pairs, and infinite when every pair shows the same positive gap."""
+    ps = [p for p in pairs if p.held_attempts > 0 and p.ref_attempts > 0]
+    if not ps:
+        return 0.0, 0.0, 0.0
+    held = sum(p.held_ok for p in ps) / sum(p.held_attempts for p in ps)
+    ref = sum(p.ref_ok for p in ps) / sum(p.ref_attempts for p in ps)
+    gap = ref - held
+    if len(ps) < 2:
+        return gap, 0.0, 0.0
+    d = [p.ref_ok / p.ref_attempts - p.held_ok / p.held_attempts for p in ps]
+    mean = sum(d) / len(d)
+    var = sum((x - mean) ** 2 for x in d) / (len(d) - 1)
+    se = (var / len(d)) ** 0.5
+    if se == 0.0:
+        return gap, 0.0, float("inf") if mean > 0 else 0.0
+    return gap, se, mean / se
+
+
+@dataclass
 class Result:
     fixed: Phase | None = None  # adaptive off, every frame at 0x14
     converge: Phase | None = None  # adaptive on from 0x14: the loop at work
     held: Phase | None = None  # adaptive on, settled: what the link delivers
+    ref: Phase | None = None  # 0x14, in blocks interleaved with held's: the reference
+    pairs: list[Pair] = field(default_factory=list)
     render_fixed: dict = field(default_factory=dict)
     render_adaptive: dict = field(default_factory=dict)
     resets: dict = field(default_factory=dict)
@@ -120,8 +179,16 @@ def verdict(r: Result) -> tuple[bool, list[str]]:
         why.append(f"settled above 0x{CLEAN_MAX:02x}: 0x{r.held.pwr_end:02x}")
     if r.held.rate < TARGET:
         why.append(f"held ACK rate {r.held.rate:.3f} < {TARGET}")
-    if r.held.rate + SLACK < r.fixed.rate:
-        why.append(f"adaptive delivered worse than fixed: {r.held.rate:.3f} vs {r.fixed.rate:.3f}")
+    # Worse than fixed power on the same channel: beyond SLACK, and beyond the blocks' noise.
+    if not r.ref or len(r.pairs) < 2:
+        why.append("no interleaved fixed-power reference")
+    else:
+        gap, se, t = paired_gap(r.pairs)
+        if gap > SLACK and t > T_CRIT[min(len(r.pairs) - 1, max(T_CRIT))]:
+            why.append(
+                f"adaptive delivered worse than fixed: {r.held.rate:.3f} vs {r.ref.rate:.3f} "
+                f"(gap {gap:.3f} +- {se:.3f} over {len(r.pairs)} interleaved block pairs)"
+            )
     # The loop is bounded: few level changes while held.
     if r.held.changes > 4:
         why.append(f"{r.held.changes} level changes while held (flapping)")
@@ -133,7 +200,7 @@ def verdict(r: Result) -> tuple[bool, list[str]]:
 
 
 def markdown(r: Result, ok: bool, why: list[str]) -> str:
-    rows = [p.row() for p in (r.fixed, r.converge, r.held) if p]
+    rows = [p.row() for p in (r.fixed, r.converge, r.held, r.ref) if p]
     out = ["## mesh_txpower (D-906, T7)", "", f"**{'PASS' if ok else 'FAIL'}**", ""]
     out.append("| phase | ACK rate | attempts | pwr at end | level changes |")
     out.append("| --- | --- | --- | --- | --- |")
@@ -141,6 +208,12 @@ def markdown(r: Result, ok: bool, why: list[str]) -> str:
         out.append(
             f"| {x['phase']} | {x['ack_rate']} | {x['attempts']} | {x['pwr_end']} | {x['changes']} |"
         )
+    if r.pairs:
+        gap, se, t = paired_gap(r.pairs)
+        out += [
+            "",
+            f"held vs ref (interleaved, {len(r.pairs)} pairs): gap {gap:+.4f} +- {se:.4f}, t={t:.2f}",
+        ]
     out += ["", f"render (fixed): {r.render_fixed}", f"render (adaptive): {r.render_adaptive}"]
     out += [f"- {w}" for w in why]
     return "\n".join(out) + "\n"
