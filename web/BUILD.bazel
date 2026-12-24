@@ -22,7 +22,9 @@ load("@aspect_bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
 load("@aspect_bazel_lib//lib:write_source_files.bzl", "write_source_files")
 load("@aspect_rules_js//js:defs.bzl", "js_binary", "js_run_devserver", "js_test")
 load("@aspect_rules_ts//ts:defs.bzl", "ts_config", "ts_project")
+load("@bazel_skylib//rules:diff_test.bzl", "diff_test")
 load("@npm//:defs.bzl", "npm_link_all_packages")
+load("@npm//web:@bufbuild/protoc-gen-es/package_json.bzl", protoc_gen_es_bin = "bin")
 load("@npm//web:vite/package_json.bzl", vite_bin = "bin")
 load("@rules_requirements//rr:defs.bzl", "rr_node_test")
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
@@ -59,6 +61,39 @@ exports_files([
 ])
 
 npm_link_all_packages(name = "node_modules")
+
+# The checked-in protobuf-es bindings (src/gen/ledmapper_pb.ts, written by
+# shared/protocol/proto/gen_ts.sh) must match the proto. Nothing checked this: #1481 added
+# two fields to ledmapper.proto without regenerating, and main shipped a stale
+# ledmapper_pb.ts that every proto PR after it then had to carry. Regenerate here with the
+# same plugin (the lockfile's protoc-gen-es) through the hermetic protoc and diff. Fix a
+# failure with ./shared/protocol/proto/gen_ts.sh.
+protoc_gen_es_bin.protoc_gen_es_binary(name = "protoc_gen_es")
+
+genrule(
+    name = "ledmapper_pb_ts_fresh",
+    srcs = ["//shared/protocol/proto:ledmapper.proto"],
+    outs = ["fresh/ledmapper_pb.ts"],
+    cmd = """
+        export BAZEL_BINDIR=$(BINDIR)
+        $(execpath //tools/toolchains:protoc) \
+            --plugin=protoc-gen-es=$(execpath :protoc_gen_es) \
+            --es_out=$(RULEDIR)/fresh --es_opt=target=ts \
+            -I $$(dirname $(location //shared/protocol/proto:ledmapper.proto)) \
+            $(location //shared/protocol/proto:ledmapper.proto)
+    """,
+    tools = [
+        ":protoc_gen_es",
+        "//tools/toolchains:protoc",
+    ],
+)
+
+diff_test(
+    name = "ledmapper_pb_ts_freshness_test",
+    failure_message = "web/src/gen/ledmapper_pb.ts is stale against shared/protocol/proto/ledmapper.proto: run ./shared/protocol/proto/gen_ts.sh and commit the result.",
+    file1 = "src/gen/ledmapper_pb.ts",
+    file2 = ":ledmapper_pb_ts_fresh",
+)
 
 # The hue-code kernel (//firmware/pattern — the one implementation of the LED
 # colour code, which every player links) as wasm, embedded in the bundle as a
