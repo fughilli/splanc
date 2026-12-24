@@ -290,6 +290,9 @@ pub(crate) unsafe fn find(id: &[u8]) -> Option<usize> {
 
 /// submit_effect{store: true}: validate the .fxb and keep it (replacing a record
 /// with the same id), without touching the decks. Reply result_ready(effect_id).
+/// Never inlined: in one codegen unit rustc would fold it (and its .fxb parse) into
+/// handle_submit_effect, whose frame then overflows loopTask (stack_bound_test).
+#[inline(never)]
 pub(crate) unsafe fn handle_store(m: &pv::SubmitEffectView<'_>) -> pb::ServerMessage {
     LAST_WAS_STORE = true;
     if !have_store() {
