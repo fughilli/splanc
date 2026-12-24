@@ -85,6 +85,26 @@ _REQUIRE_ALIASES = {
 }
 
 
+# Caps a plain C6 player serves (catalog.json type esp32c6, plus the analyzer taps any
+# discovered unit may carry). The ESP32-C3 type offers the same ones, so a request made of
+# only these, with no chip, would match a C3 too (rig-1's two C3s, 2026-12-23).
+_C6_PLAIN_CAPS = frozenset({"flash", "jtag", "improv", "wss-app", "led-strip"})
+
+
+def default_sku(sku: str | None, device: str | None, caps: list[str]) -> str | None:
+    """The unit type to ask for: `sku` when given; else "esp32c6" for a request that names
+    no unit, no chip (no `chip:*` cap) and only plain-player caps, since the harness's
+    firmware targets the C6 unless a test says otherwise. A request for other hardware (a
+    P4's `p4`/`ethernet`, a network DUT's `spi-fpga`, ...) is left alone."""
+    if sku or device:
+        return sku
+    if any(c.startswith("chip:") for c in caps):
+        return None
+    if all(c in _C6_PLAIN_CAPS or c.startswith("logic-analyzer") for c in caps):
+        return "esp32c6"
+    return None
+
+
 def default_hitl() -> list[str]:
     """Kept for signature compatibility; the client no longer shells the CLI."""
     return (os.environ.get("HITL_BIN") or "hitl").split()
@@ -695,6 +715,8 @@ class Reservation:
         # -> unit (pin by exact name). $HITL_DEVICE pins it for drivers that take no
         # --device flag (e.g. an fx_bench A/B on one DUT), like $HITL_SERVER above.
         self.device = device or os.environ.get("HITL_DEVICE") or None
+        # No chip named: a plain-player request means a C6, never the same-caps C3.
+        self.sku = default_sku(self.sku, self.device, self.require_caps)
         self.id: str | None = None
         self.host: str | None = None
         self.port: int | None = None
