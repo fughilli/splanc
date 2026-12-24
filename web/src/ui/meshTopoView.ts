@@ -158,7 +158,9 @@ export class MeshTopoView {
       g.strokeStyle = col;
       g.globalAlpha = sel === null || onSel ? 0.95 : 0.3;
       g.lineWidth = onSel ? 4 : 2.5;
-      if (l.rssi === null) g.setLineDash([5, 4]);
+      // Bluetooth links dotted; a link with no signal reading dashed.
+      if (l.ble) g.setLineDash([2, 5]);
+      else if (l.rssi === null) g.setLineDash([5, 4]);
       g.beginPath();
       g.moveTo(pa.x, pa.y);
       g.lineTo(pb.x, pb.y);

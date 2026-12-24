@@ -10,6 +10,7 @@
 
 use core::fmt::Write;
 
+use splanc_mesh::ble_leg::{BleTx, LinkRole, Order};
 use splanc_mesh::discovery::{duties, Beacon, Situation, HELLO_BUSY, HELLO_INVITABLE, HELLO_TOUCH};
 
 use crate::{Buf, Mesh};
@@ -27,14 +28,19 @@ pub unsafe extern "C" fn ns_mesh_discovery(m: *mut Mesh, now_us: i64, beacon: *m
     let in_mesh = m.stack.membership.state.is_some();
     let session = m.conns != 0;
     let invitable = !in_mesh && m.stack.invite_rx.invitable(now_us);
-    let d = duties(&Situation { in_mesh, gateway: in_mesh && session, session, linked: false, orphan: false, asked: m.stack.nearby_asked(now_us), invitable });
+    // The BLE leg (design §7.2): a link to ask for or close; an orphan member scans for a parent.
+    let orphan = m.stack.plan_ble(now_us, session);
+    let linked = m.stack.node.backhaul.ble.link.is_some();
+    let linkable = m.stack.node.backhaul.ble.linkable() && !session;
+    let d = duties(&Situation { in_mesh, gateway: in_mesh && session, session, linked, orphan, asked: m.stack.nearby_asked(now_us), invitable });
     let s = &mut m.stack;
     s.disco.hello = d.hello;
     s.disco.flags = (invitable as u8 * HELLO_INVITABLE) | (d.busy as u8 * HELLO_BUSY) | (m.touch as u8 * HELLO_TOUCH);
     let scan = d.scan_permille.min(m.disc_scan_cap);
     m.disc_scan = scan;
     if d.beacon && !beacon.is_null() {
-        let b = s.beacon(in_mesh && session, invitable, d.busy, false).encode();
+        // On a member's beacon the invitable bit means "wants a BLE parent".
+        let b = s.beacon(in_mesh && session, invitable || (in_mesh && orphan), d.busy, linkable).encode();
         core::slice::from_raw_parts_mut(beacon, Beacon::LEN).copy_from_slice(&b);
     }
     (scan as u32) << 16 | d.beacon as u32
@@ -50,6 +56,124 @@ pub unsafe extern "C" fn ns_mesh_ble_beacon(m: *mut Mesh, rec: *const u8, now_us
     let mut addr = [0u8; 6];
     addr.copy_from_slice(&r[..6]);
     m.stack.hear_beacon(now_us, addr, r[6] as i8, &b);
+}
+
+/// A BLE link event (improv_ble_netstack.cpp, blehost ns_ble_mesh_event): 1 up as central,
+/// 2 up as peripheral, 3 down (or the attempt failed). `addr`: the peer's BLE address.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_ble_event(m: *mut Mesh, ev: u32, addr: *const u8, now_us: i64) {
+    let m = &mut *m;
+    let a = if addr.is_null() { [0; 6] } else { *(addr as *const [u8; 6]) };
+    let rssi = m.stack.ble_rssi(a, now_us).unwrap_or(-70);
+    let b = &mut m.stack.node.backhaul.ble;
+    let why = b.connecting.map(|c| c.1);
+    match ev {
+        1 => b.link_up(now_us, LinkRole::Central, a, rssi),
+        2 => b.link_up(now_us, LinkRole::Peripheral, a, rssi),
+        _ => b.link_down(now_us),
+    }
+    let l = b.link;
+    match (ev, l) {
+        (1 | 2, Some(l)) => m.log(format_args!(
+            "[mesh] ble link up: {} {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} why={:?} rssi={}",
+            if ev == 1 { "central to" } else { "peripheral of" },
+            a[5], a[4], a[3], a[2], a[1], a[0], l.why, rssi
+        )),
+        _ => m.log(format_args!("[mesh] ble link down (was {:?})", why)),
+    }
+}
+
+/// One mesh frame the BLE link delivered: 1 if the mesh took it.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_ble_rx(m: *mut Mesh, frame: *const u8, len: u32, now_us: i64) -> u32 {
+    (*m).stack.node.backhaul.on_ble(now_us, core::slice::from_raw_parts(frame, len as usize)) as u32
+}
+
+/// The BLE leg's next order: 1 connect to `addr`, 2 close the link (or the attempt), 0 none.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_ble_order(m: *mut Mesh, addr: *mut u8) -> u32 {
+    match (*m).stack.node.backhaul.ble.take_order() {
+        Some(Order::Connect { addr: a, .. }) => {
+            core::ptr::copy_nonoverlapping(a.as_ptr(), addr, 6);
+            1
+        }
+        Some(Order::Disconnect) => 2,
+        None => 0,
+    }
+}
+
+/// The firmware's GATT pipe for [`WithBle::flush_ble`]: callbacks into the BLE host, and the
+/// link's connection-event timing (the coex arbiter's anchor) for the time stamp.
+struct FwBle {
+    send: extern "C" fn(*const u8, u32) -> u32,
+    ready: extern "C" fn() -> u32,
+    now_us: i64,
+    anchor_us: i64,
+    interval_us: i64,
+}
+
+/// A frame handed over this close to the next connection event waits for the one after.
+const BLE_EVENT_MARGIN_US: i64 = 1_500;
+/// The predicted departure's error (the anchor is the host's RX time of the last packet).
+const BLE_DEPART_ERR_US: i64 = 100;
+
+impl BleTx for FwBle {
+    fn ready(&self) -> bool {
+        (self.ready)() != 0
+    }
+    fn send(&mut self, frame: &[u8]) -> bool {
+        (self.send)(frame.as_ptr(), frame.len() as u32) != 0
+    }
+    fn departs_us(&self) -> Option<(i64, i64)> {
+        let iv = self.interval_us;
+        // A stale anchor (2 s: the link's clocks drift apart) gives no usable stamp.
+        if iv <= 0 || self.anchor_us <= 0 || self.now_us - self.anchor_us > 2_000_000 {
+            return None;
+        }
+        let k = (self.now_us + BLE_EVENT_MARGIN_US - self.anchor_us + iv - 1) / iv;
+        Some((self.anchor_us + k.max(1) * iv, BLE_DEPART_ERR_US))
+    }
+}
+
+/// Send what the tick queued for the BLE link (after the tick, on loopTask, like the IP
+/// flush). `anchor_us` / `interval_us`: the link's last connection-event anchor and
+/// interval (0: unknown). Returns frames sent.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_ble_flush(
+    m: *mut Mesh,
+    now_us: i64,
+    anchor_us: i64,
+    interval_us: i64,
+    send: extern "C" fn(*const u8, u32) -> u32,
+    ready: extern "C" fn() -> u32,
+) -> u32 {
+    let m = &mut *m;
+    if m.stack.node.backhaul.ble.tx_pending() == 0 {
+        return 0;
+    }
+    let mut tx = FwBle { send, ready, now_us, anchor_us, interval_us };
+    m.stack.node.backhaul.flush_ble(now_us, &mut tx) as u32
+}
+
+/// The `[ble]` MESH INFO line (design §7).
+pub(crate) fn report_ble(m: &Mesh, now: i64, w: &mut Buf<'_>) -> bool {
+    let b = &m.stack.node.backhaul.ble;
+    let st = &b.stats;
+    let ts = &m.stack.time.stats;
+    let link = b.link.map(|l| (l.role, l.why, l.node.unwrap_or(0), l.rssi, (now - l.up_us) / 1000, l.rx, l.tx));
+    write!(
+        w,
+        "[ble] on={} air={} orphan={} link={:?} pending={} rx={} taken={} no_link={} not_splanc={} bad_src={} limited={} full={} tx={} tx_err={} dropped={} drops={}/{}/{} once={} connects={} timeouts={} up={} down={} closed={} link_beacons={}",
+        b.enabled as u8,
+        !m.radio.air_cut as u8,
+        b.orphan(now, m.stack.may_orphan(now, m.conns != 0)) as u8,
+        link,
+        b.tx_pending(),
+        st.rx, st.rx_taken, st.rx_no_link, st.rx_not_splanc, st.rx_bad_src, st.rx_limited, st.rx_full,
+        st.tx, st.tx_err, st.tx_dropped, st.dropped[0], st.dropped[1], st.dropped[2], st.tx_once, st.connects, st.connect_timeouts, st.links_up, st.links_down, st.closed_idle,
+        ts.link_beacons_tx,
+    )
+    .is_ok()
 }
 
 /// The `[inv]` MESH INFO line (design §6).
