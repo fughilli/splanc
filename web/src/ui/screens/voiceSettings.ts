@@ -8,7 +8,7 @@
  * an explicit Download press, here or there.
  */
 
-import { Button, Sheet, toast } from "../kit";
+import { Button, Sheet, Slider, toast } from "../kit";
 import { isIosNative } from "../../net/native";
 import { installSettingsStyles } from "./settings.css";
 import { installAiSettingsStyles } from "./aiSettings.css";
@@ -21,6 +21,14 @@ import {
   type Speaker,
   type VoiceSettings,
 } from "../../effects/ai/tts";
+import {
+  VOICE_PAUSE_MAX_MS,
+  VOICE_PAUSE_MIN_MS,
+  VOICE_PAUSE_STEP_MS,
+  formatVoicePause,
+  getVoicePauseMs,
+  setVoicePauseMs,
+} from "../acid/voicePause";
 import { KOKORO_DOWNLOAD_MB, appKokoro, lowMemoryDevice, type KokoroVoice } from "../../effects/ai/kokoro";
 
 const SAMPLE = "Hello! This is how replies and code walkthroughs will sound.";
@@ -205,6 +213,45 @@ function note(text: string): HTMLElement {
   return p;
 }
 
+/**
+ * "Pause before I respond": how long the voice agent waits after you stop
+ * talking (voicePause.ts). Its own full-width block — name, a plain hint, then
+ * the slider with its value and the two ends labelled — never squeezed into a
+ * row beside other controls.
+ */
+export function voicePauseBlock(): HTMLElement {
+  const el = document.createElement("div");
+  el.className = "vset-pause";
+  const slider = Slider({
+    label: "Pause before I respond",
+    min: VOICE_PAUSE_MIN_MS,
+    max: VOICE_PAUSE_MAX_MS,
+    step: VOICE_PAUSE_STEP_MS,
+    value: getVoicePauseMs(),
+    format: formatVoicePause,
+    onInput: (v) => void setVoicePauseMs(v),
+    onChange: (v) => void setVoicePauseMs(v),
+  });
+  slider.input.setAttribute("aria-label", "Pause before I respond, in seconds");
+  slider.input.setAttribute("aria-valuetext", formatVoicePause(getVoicePauseMs()));
+  slider.input.addEventListener("input", () => slider.input.setAttribute("aria-valuetext", formatVoicePause(Number(slider.input.value))));
+  const ends = document.createElement("div");
+  ends.className = "vset-pause-ends";
+  ends.setAttribute("aria-hidden", "true");
+  const lo = document.createElement("span");
+  lo.textContent = `Quick · ${formatVoicePause(VOICE_PAUSE_MIN_MS)}`;
+  const hi = document.createElement("span");
+  hi.textContent = `Patient · ${formatVoicePause(VOICE_PAUSE_MAX_MS)}`;
+  ends.append(lo, hi);
+  const hint = document.createElement("p");
+  hint.className = "vset-line";
+  hint.textContent =
+    "How long you can stop talking before the voice agent acts on what you said. " +
+    "Raise it if it jumps in mid-thought. Tapping the mic again while it listens sends straight away.";
+  el.append(slider.el, ends, hint);
+  return el;
+}
+
 export interface VoiceCardDeps {
   speaker?: Speaker;
   kokoro?: KokoroVoice | null;
@@ -271,10 +318,11 @@ export function voiceSettingsCard(group: Group, deps: VoiceCardDeps = {}): HTMLE
       }
       parts.push(select("Speed", VOICE_RATES, String(s.rate), (v) => set({ rate: Number(v) })));
     }
+    if (speechInputAvailable()) parts.push(voicePauseBlock());
     parts.push(
       note(
         speechInputAvailable()
-          ? "Push to talk: hold the mic under the editor chat and speak, or tap it once and it stops when you pause. " +
+          ? "Push to talk: hold the mic under the editor chat and speak, or tap it once and it sends after the pause set above. " +
               "Your browser turns the speech into text (Chrome uses Google's service, Safari and the iOS app use Apple's); no Splanc server or API key is involved."
           : "Push to talk needs speech recognition, which this browser doesn't have (Chrome, Edge and Safari do).",
       ),
