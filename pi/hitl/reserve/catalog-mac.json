@@ -11,6 +11,10 @@
     "ios-dev": {
       "kind": "usb",
       "capabilities": ["ios-device", "real-ble", "web-bluetooth", "camera"]
+    },
+    "esp32p4-c6": {
+      "kind": "usb",
+      "capabilities": ["flash", "monitor", "chip:esp32p4", "p4", "c6-coproc"]
     }
   },
   "components": [
@@ -58,6 +62,16 @@
         "HITL_IOS_UDID": "00008110-001A7C6A2144801E",
         "HITL_PHONE_TARGET": "ios-phone"
       }
+    },
+    {
+      "comment": "The Mac mini's ESP32-P4 + C6 board (2026-12-23), behind a CH343 USB bridge (1a86:55d3) on the USB2.1 hub, USB location 0x03110000. Flashed host-native by esptool 5 (`esptool5`, hitl-darwin.nix; esptool 4.x cannot sync with the P4 ROM), with the classic DTR/RTS reset through the CH343, never usb_reset. The P4 brings up its C6 itself from the flash bundle. HITL_ADAPTER_SERIAL is the CH343's USB serial, filled at reservation time; mac_dut.py resolves the port by it on any USB vendor. No Ethernet cable is assumed, so no `ethernet` capability.",
+      "name": "p4-i",
+      "type": "esp32p4-c6",
+      "usb_location": "0x03110000",
+      "env": {
+        "HITL_ADAPTER_SERIAL": "{usb_serial}",
+        "HITL_CHIP": "esp32p4"
+      }
     }
   ],
   "units": [
@@ -101,6 +115,14 @@
       "type": "esp32c6",
       "components": ["c6-e"],
       "capabilities": ["chip:esp32c6"]
+    },
+    {
+      "comment": "p4-i on its own, PIN-ONLY under its own darwin type, so only `--unit p4-i` lands on it. The fleet's esp32p4-c6 tests (p4_eth_runtime, the P4 release gate) flash with the Linux container's hitl-flash and reach the board over the rig LAN, which a darwin session has neither of; a `--type esp32p4-c6` request must never pick this board.",
+      "name": "p4-i",
+      "type": "esp32p4-c6-darwin",
+      "pin_only": true,
+      "components": ["p4-i"],
+      "capabilities": ["chip:esp32p4", "p4", "c6-coproc", "flash", "monitor"]
     }
   ]
 }

@@ -136,6 +136,12 @@ let
     (ps.toPythonModule pkgs.esptool)
   ]);
 
+  # esptool 5 as `esptool5`, for the ESP32-P4 + C6 boards (the Mac mini's p4-i, behind a
+  # CH343): esptool 4.x cannot sync with a P4 rev 3.x ROM. Same derivation as the rig
+  # image's (esptool5.nix); mac_dut.py picks it for chip esp32p4. python-ecdsa is already
+  # permitted on these hosts (pyEnv's esptool needs it too).
+  esptool5 = import ./esptool5.nix { p = pkgs; };
+
   # PATH of every reservation session. A reservation is an ssh login as daemonUser,
   # and macOS sshd gives a login only its compiled-in /usr/bin:/bin:/usr/sbin:/sbin:
   # no nix toolbox, so `python3` was Apple's CLT python (no pyserial) and
@@ -741,6 +747,7 @@ in
     hitl # the `hitl` CLI, for local debugging on the Mac
     pyEnv # python3 (+ websockets, pyserial, esptool) for the reserved session's
     #       harness; also esptool.py to flash/monitor each C6 host-native
+    esptool5 # ESP32-P4 flashing (mac_dut.py picks it for chip esp32p4)
     nodejs
     pnpm # build the web bundle the app wraps (Capacitor)
     cocoapods # iOS pod install for the Capacitor app
