@@ -67,6 +67,7 @@ class FNode:
         self.wall: tuple[int, int, int, float] | None = None  # (origin, gen, err, at)
         self.capture_from = -math.inf  # the rig's capture of this unit starts then (true time)
         self.txatten = 0  # WIFI TXATTEN (dB)
+        self.txp_fixed = False  # MESH TXP fixed
 
     def say(self, t: float, text: str, chip: str = "mesh") -> None:
         """A line on this unit's console, stamped by the capture when its last byte
@@ -406,6 +407,11 @@ class FakeMesh:
             return (
                 f"[wifi] TXATTEN {n.txatten} dB (power byte 0x{max(0, 80 - 4 * n.txatten):02x})\n"
             )
+        if line == "MESH TXP fixed" or line == "MESH TXP auto":
+            n.txp_fixed = line.endswith("fixed")
+            return "[mesh] ok txp\n"
+        if line.startswith("MESH PWR "):
+            return "[mesh] ok pwr\n"
         if line == "MESH NB":
             return "".join(
                 f"[mesh] nb id={x.node_id:04x} mac=00:00:00:00:00:{x.idx:02x} rssi=-40 rssi_avg=-41 "
@@ -693,6 +699,14 @@ class Cleanup(unittest.TestCase):
         self.assertGreater(h["m2"]["gw_unlisted_s"], 60)
         self.assertEqual(h["m1"]["gw_drops"], 0)
         self.assertEqual(verdicts(gate).get("soak"), "PASS")  # the strong soak before it
+        self.assertEqual(mesh.nodes[2].txatten, 0)
+
+    def test_pinned_mesh_power_is_set_and_undone(self):
+        gate, rc, mesh = run_flow(phases="soak", soak_min=2, weak="m2", weak_pwr=0)
+        self.assertEqual(verdicts(gate).get("weak-soak"), "PASS", verdicts(gate))
+        ph = next(p for p in gate.phases if p.name == "weak-soak")
+        self.assertIn("weak_pwr_pinned", [w for w, ok, _ in ph.checks if ok])
+        self.assertFalse(mesh.nodes[2].txp_fixed)  # back to adaptive on the way out
         self.assertEqual(mesh.nodes[2].txatten, 0)
 
     def test_an_unconfirmed_cap_is_reported_and_not_soaked(self):

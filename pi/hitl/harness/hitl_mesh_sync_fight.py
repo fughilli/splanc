@@ -983,6 +983,20 @@ class SyncFight:
         if not m:
             return ph
         ph.note(f"{n.label}: TX capped {a.weak_db} dB below full power")
+        if a.weak_pwr >= 0:
+            # The adaptive mesh TX power (D-906) climbs back under the cap (run 1: a 25 dB
+            # cap cost the links 4-5 dB); pinned, every mesh frame goes at this power byte.
+            out = await n.console_line(f"\r\nMESH TXP fixed\r\nMESH PWR {a.weak_pwr}")
+            n.save("console-weak-pwr.log", out)
+            ok = "[mesh] ok txp" in out and "[mesh] ok pwr" in out
+            ph.check(
+                "weak_pwr_pinned",
+                ok,
+                f"MESH TXP fixed + PWR {a.weak_pwr}: " + ("ok" if ok else out[-200:]),
+            )
+            if not ok:
+                return ph
+            ph.note(f"{n.label}: mesh TX power pinned at byte {a.weak_pwr} (adaptive loop off)")
         await self.clock.sleep(a.settle_s)
         return await self.soak_run(ph)
 
@@ -991,7 +1005,8 @@ class SyncFight:
             return True
         n = self.node(self.args.weak)
         try:
-            out = await n.console_line("\r\nWIFI TXATTEN 0")
+            undo = "\r\nMESH TXP auto" if self.args.weak_pwr >= 0 else ""
+            out = await n.console_line(undo + "\r\nWIFI TXATTEN 0")
         except Exception as e:  # noqa: BLE001
             log(f"[weak] {n.label}: console unreachable: {type(e).__name__}: {e}")
             return False
@@ -1430,6 +1445,12 @@ def parse_args(argv=None):
         help="a member label (m1, m2, ...): after the other phases, soak again with its TX capped",
     )
     ap.add_argument("--weak-db", type=int, default=25, help="the cap, dB below full (max 25)")
+    ap.add_argument(
+        "--weak-pwr",
+        type=int,
+        default=-1,
+        help="also pin the weak member's mesh TX power byte (MESH TXP fixed; -1: adaptive)",
+    )
     ap.add_argument("--member-poll-s", type=float, default=15.0, help="members' own get_mesh")
     ap.add_argument("--min-units", type=int, default=4, help="gateway + members (3: C6-only)")
     ap.add_argument("--scheme", default="wss", help=argparse.SUPPRESS)
