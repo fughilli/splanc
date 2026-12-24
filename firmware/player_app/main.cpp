@@ -5489,6 +5489,10 @@ static void poll_clock() {
   if (ln > 0) Log().printf("%s\n", line);
 }
 
+// A mesh invite held for a physical confirm (mesh_glue.h; netstack images only).
+extern "C" uint32_t lm_mesh_invite_held() __attribute__((weak));
+extern "C" uint32_t lm_mesh_confirm_touch() __attribute__((weak));
+
 static void poll_power() {
   uint32_t now = millis();
 #if defined(LM_NETSTACK)
@@ -5497,7 +5501,10 @@ static void poll_power() {
   lm_power_tick(ws_state == WsState::kOpen, improv_ble_central_connected());
 #endif
   if (xSemaphoreTake(player_mutex, 0) != pdTRUE) return;  // a busy frame: next pass
+  // While an invite waits for a touch, the touch confirms it instead of toggling the lamp.
+  lm_power_claim_tap(lm_mesh_invite_held && lm_mesh_invite_held() != 0);
   lm_power_poll_trigger(now);
+  if (lm_power_take_claimed_tap() && lm_mesh_confirm_touch) lm_mesh_confirm_touch();
   const uint32_t load = lm_power_take_load();
   if (load != 0) {
     lm_power_set_loading(true);

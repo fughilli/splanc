@@ -1942,6 +1942,9 @@ message MeshNearby {
   bool invitable = 9;
   bool busy = 10;
   uint32 age_s = 11;
+  // It has a touch sensor: outside its pairing window an invite waits a minute for a touch
+  // on the lamp (otherwise it needs a power cycle first).
+  bool touch = 12;
 }
 
 // Another mesh in range (design §5.4).

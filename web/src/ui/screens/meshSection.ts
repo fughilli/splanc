@@ -472,7 +472,7 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
             if (!lastState) throw new Error("the mesh is not ready yet");
             const signer = await meshStore.signer(rec.meshId);
             await inviteNearby(client, signer, lastState, n.info);
-            toast(`Invited ${n.title}. It joins by itself in a few seconds.`);
+            toast(n.needsTouch ? `Invited ${n.title}. Touch the lamp within a minute to let it join.` : `Invited ${n.title}. It joins by itself in a few seconds.`);
           }),
       });
       join.disabled = !n.canJoin;
