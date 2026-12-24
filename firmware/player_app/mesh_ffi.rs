@@ -1135,8 +1135,6 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
     let mut mark = None;
     let (mut ctl, mut pkt) = (0u32, 0u32);
     let mut rx_log: [Option<(NodeId, u8, u8, u32)>; 4] = [None; 4];
-    // Topic packets (mesh_topic.rs): copied out of the tick, applied after it.
-    let mut topic_in: [Option<mesh_topic::Inbound>; 4] = [None; 4];
     // Relayed control for this member (M5): copied out of the tick, judged after it.
     let mut ctl_in: [Option<CtlIn>; mesh_gw::INBOX] = [None; mesh_gw::INBOX];
     // Membership (M7): what changed, logged and persisted after the tick.
@@ -1152,7 +1150,8 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
     let mut discovered: Option<u32> = None;
     let mut lost: Option<u32> = None;
     {
-        let Mesh { stack, scratch, test_rx, blobs, bs, gw, .. } = m;
+        // Topic packets go to `topics.inbox` (mesh_topic.rs), applied after the tick.
+        let Mesh { stack, scratch, test_rx, blobs, bs, gw, topics, .. } = m;
         blobs.now_us = now_us;
         stack.tick_blobs(now_us, &mut NoFlash, blobs, scratch, &mut |e| match e {
             Event::Control { origin, header, inner } => {
@@ -1166,7 +1165,7 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
             }
             Event::Packet { origin, port: Port::Topic, body, .. } => {
                 pkt += 1;
-                mesh_topic::stash(&mut topic_in, origin, body);
+                mesh_topic::stash(&mut topics.inbox, origin, body);
             }
             Event::Packet { origin, port, body, .. } => {
                 pkt += 1;
@@ -1284,9 +1283,7 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
     }
     time_log(m, now_us, adj_before);
     // Topics: members' values into the uniform pool, this member's out, the neighbour topics.
-    for (origin, n, b) in topic_in.iter().flatten() {
-        mesh_topic::rx(m, now_us, *origin, &b[..*n as usize]);
-    }
+    mesh_topic::drain_inbox(m, now_us);
     mesh_topic::tx(m, now_us);
     mesh_topic::neighbours(m, now_us);
     // TX: a few frames per pass (one in flight at a time; the transport spins on

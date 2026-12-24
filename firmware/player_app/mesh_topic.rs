@@ -74,6 +74,11 @@ pub(crate) struct Topics {
     topo_next_us: i64,
     pub(crate) peers: u8,
     pub(crate) nearest: [f32; 4],
+    /// Topic packets copied out of the stack's tick, applied after it ([`drain_inbox`]).
+    /// Here rather than in `ns_mesh_tick`'s frame: that frame is the base of the deepest
+    /// tick path (blobs -> session crypto), which the front end's 15 KB meshtick stack
+    /// carries (frontend_stack_bound_test).
+    pub(crate) inbox: [Option<Inbound>; 4],
 }
 
 impl Default for Topics {
@@ -96,6 +101,7 @@ impl Default for Topics {
             topo_next_us: 0,
             peers: 0,
             nearest: [0.0, 0.0, 0.0, NO_DISTANCE],
+            inbox: [None; 4],
         }
     }
 }
@@ -113,6 +119,9 @@ impl Topics {
         f!((*p).scope).write(Scope::Local);
         f!((*p).fake).write(false);
         f!((*p).nearest).write([0.0, 0.0, 0.0, NO_DISTANCE]);
+        for i in 0..4 {
+            f!((*p).inbox[i]).write(None);
+        }
     }
 
     /// Reset the receive side (console `MESH TOPIC reset`).
@@ -139,7 +148,21 @@ pub(crate) fn stash(inb: &mut [Option<Inbound>; 4], origin: NodeId, body: &[u8])
     inb[i] = Some((origin, n as u8, b));
 }
 
+/// The packets [`stash`]ed during the tick, in order, through [`rx`].
+// Out of line, like rx / tx / neighbours: what it copies stays off ns_mesh_tick's frame.
+#[inline(never)]
+pub(crate) fn drain_inbox(m: &mut Mesh, now_us: i64) {
+    for i in 0..m.topics.inbox.len() {
+        if let Some((origin, n, b)) = m.topics.inbox[i].take() {
+            rx(m, now_us, origin, &b[..n as usize]);
+        }
+    }
+}
+
 /// A received topic packet: counted per origin, its records into the pool with their age.
+// Out of line: its packet buffers stay off ns_mesh_tick's frame, which the deepest tick
+// path (blobs -> session crypto) carries (the front end's 15 KB meshtick stack bound).
+#[inline(never)]
 pub(crate) fn rx(m: &mut Mesh, now_us: i64, origin: NodeId, body: &[u8]) {
     if origin == m.stack.me() {
         m.topics.rx_self += 1;
@@ -189,6 +212,8 @@ fn note_seen(seen: &mut [Seen; SEEN], name: &[u8], width: usize, origin: NodeId,
 }
 
 /// This member's publications: one packet per due pacer slot.
+// Out of line: its packet buffers stay off ns_mesh_tick's frame (see `Topics::inbox`).
+#[inline(never)]
 pub(crate) fn tx(m: &mut Mesh, now_us: i64) {
     if !m.topics.pacer.slot_open(now_us) || !m.stack.membership.is_member() {
         return;
@@ -272,6 +297,8 @@ pub(crate) fn tx(m: &mut Mesh, now_us: i64) {
 }
 
 /// The neighbour topics (`mesh/peers`, `mesh/nearest`), posted locally.
+// Out of line: its packet buffers stay off ns_mesh_tick's frame (see `Topics::inbox`).
+#[inline(never)]
 pub(crate) fn neighbours(m: &mut Mesh, now_us: i64) {
     if now_us < m.topics.topo_next_us {
         return;
