@@ -810,17 +810,36 @@ pub unsafe extern "C" fn ns_mesh_tick_staged(m: *mut Mesh) {
 /// They rotate every minute and the last four are honoured, as within one block; a reboot
 /// (RAM lost) starts afresh.
 /// A few slots, by node id: a device has one; host tests run several meshes at once.
-static mut KEPT_NONCES: [Option<(splanc_mesh::NodeId, splanc_mesh::discovery::Nonces)>; 4] = [None; 4];
+type KeptNonces = [Option<(splanc_mesh::NodeId, splanc_mesh::discovery::Nonces)>; 4];
+#[cfg(not(test))]
+static mut KEPT_NONCES: KeptNonces = [None; 4];
+
+#[cfg(not(test))]
+unsafe fn with_kept<R>(f: impl FnOnce(&mut KeptNonces) -> R) -> R {
+    f(&mut *core::ptr::addr_of_mut!(KEPT_NONCES))
+}
+
+// Host tests run in parallel: one table per test thread (a shared one raced, and a full
+// one evicted another test's slot between its MESH OFF and MESH ON).
+#[cfg(test)]
+std::thread_local! {
+    static KEPT_NONCES: core::cell::RefCell<KeptNonces> = const { core::cell::RefCell::new([None; 4]) };
+}
+
+#[cfg(test)]
+unsafe fn with_kept<R>(f: impl FnOnce(&mut KeptNonces) -> R) -> R {
+    KEPT_NONCES.with(|k| f(&mut k.borrow_mut()))
+}
 
 unsafe fn keep_nonces(id: splanc_mesh::NodeId, n: splanc_mesh::discovery::Nonces) {
-    let k = &mut *core::ptr::addr_of_mut!(KEPT_NONCES);
-    let i = k.iter().position(|s| s.is_none_or(|(x, _)| x == id)).unwrap_or(0);
-    k[i] = Some((id, n));
+    with_kept(|k| {
+        let i = k.iter().position(|s| s.is_none_or(|(x, _)| x == id)).unwrap_or(0);
+        k[i] = Some((id, n));
+    })
 }
 
 unsafe fn kept_nonces(id: splanc_mesh::NodeId) -> Option<splanc_mesh::discovery::Nonces> {
-    let k = &mut *core::ptr::addr_of_mut!(KEPT_NONCES);
-    k.iter_mut().find(|s| s.is_some_and(|(x, _)| x == id)).and_then(|s| s.take()).map(|(_, n)| n)
+    with_kept(|k| k.iter_mut().find(|s| s.is_some_and(|(x, _)| x == id)).and_then(|s| s.take()).map(|(_, n)| n))
 }
 
 /// The raw block to free after [`ns_mesh_destroy`].
