@@ -3472,3 +3472,31 @@ py_binary(
     tags = ["manual"],
     deps = [":p4_mesh_member_lib"],
 )
+
+# Mesh clock sync and control fights (hitl_mesh_sync_fight.py): a gateway and >= 3 members
+# of one rig (one a P4 + C6 at 1620 LEDs) as one gang; phase agreement from the rig AP's
+# beacons and the renderers' effect time, re-convergence after reboots / radio loss / a
+# gateway change / a partition, who wins when control fights, and a 30 min driven soak.
+py_library(
+    name = "mesh_sync_fight_lib",
+    srcs = [
+        "hitl_mesh_sync_fight.py",
+        "mesh_sync_fight_core.py",
+    ],
+    imports = ["."],
+    deps = [":p4_mesh_member_lib"],
+)
+
+py_binary(
+    name = "mesh_sync_fight",
+    srcs = ["hitl_mesh_sync_fight.py"],
+    data = [
+        "//firmware/mesh:mesh_admin_tool",
+        "//fx_compiler:fx_compile",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    imports = ["."],
+    main = "hitl_mesh_sync_fight.py",
+    tags = ["manual"],
+    deps = [":mesh_sync_fight_lib"],
+)

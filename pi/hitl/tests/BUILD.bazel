@@ -217,3 +217,35 @@ py_test(
         requirement("websockets"),
     ],
 )
+
+# The mesh sync / fight gate's whole flow against a fake mesh of four boards in logical
+# time (a 30 min soak in about a second): a healthy mesh passes every phase, each injected
+# firmware bug fails the phase meant to catch it, and every exit path leaves the mesh.
+py_test(
+    name = "mesh_sync_fight_test",
+    size = "medium",
+    srcs = ["test_mesh_sync_fight.py"],
+    main = "test_mesh_sync_fight.py",
+    deps = [
+        "//pi/hitl/harness:mesh_sync_fight_lib",
+        "//pi/server",
+        requirement("websockets"),
+    ],
+)
+
+# PR-50: the fight half, on the same fake mesh.
+py_test(
+    name = "mesh_fight_test",
+    size = "medium",
+    srcs = [
+        "test_mesh_fight.py",
+        "test_mesh_sync_fight.py",
+    ],
+    imports = ["."],
+    main = "test_mesh_fight.py",
+    deps = [
+        "//pi/hitl/harness:mesh_sync_fight_lib",
+        "//pi/server",
+        requirement("websockets"),
+    ],
+)

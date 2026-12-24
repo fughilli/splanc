@@ -52,7 +52,12 @@ SECRET_SCOPES = {
     "SPLANC_IO_DISPATCH_TOKEN": {"release.yaml"},
     "TPLINK_PASS": {"hitl.yaml"},
     "TPLINK_USER": {"hitl.yaml"},
-    "TS_AUTHKEY": {"hitl.yaml", "hitl-capacity-recommend.yaml", "hitl-ctrl-soak.yaml"},
+    "TS_AUTHKEY": {
+        "hitl.yaml",
+        "hitl-capacity-recommend.yaml",
+        "hitl-ctrl-soak.yaml",
+        "hitl-mesh-sync-fight.yaml",
+    },
     "WIN_CSC_KEY_PASSWORD": {"pi-bridge-image.yml"},
     "WIN_CSC_LINK": {"pi-bridge-image.yml"},
 }

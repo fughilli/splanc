@@ -61,7 +61,8 @@ class Clock:
         with self.cond:
             settled = self.cond.wait_for(
                 lambda: all(
-                    r.finished or r.port is not None or r.seen == self.tick for r in FakeRes.made
+                    r.finished or r.port is not None or r.seen == self.tick or not r.asking
+                    for r in FakeRes.made
                 ),
                 timeout=30,
             )
@@ -87,6 +88,7 @@ class FakeRes:
         self.released = []
         self.seen = -1  # the clock tick at which the gate last said no
         self.finished = False
+        self.asking = False  # acquire() has started (a gang's `last` member starts late)
         FakeRes.made.append(self)
 
     @property
@@ -102,6 +104,7 @@ class FakeRes:
         c = FakeRes.clock
         try:
             with c.cond:
+                self.asking = True
                 while not self._abort.is_set():
                     if FakeRes.gate(self):
                         self.port = 2222
@@ -170,3 +173,34 @@ def test_hard_error_is_raised(fake):
     fake.gate = gate
     with ExitStack() as st, pytest.raises(ReserveError, match="gone"):
         mesh_gang.acquire_gang(st, [None, "c6-x"], log=lambda m: None)
+
+
+def test_last_members_queue_only_once_the_rest_are_active(fake):
+    # The P4 (last) must not be held while the C6s wait in the queue.
+    first_ask: dict = {}
+
+    def gate(r):
+        first_ask.setdefault(fake.made.index(r), fake.clock.tick)
+        return fake.made.index(r) == 2 or fake.clock.tick >= 3
+
+    fake.gate = gate
+    with ExitStack() as st:
+        got = mesh_gang.acquire_gang(
+            st, [None, None, "p4-c"], last=[False, False, True], log=lambda m: None
+        )
+    assert [r.port for r in got] == [2222] * 3
+    assert first_ask[0] == first_ask[1] == 0
+    assert first_ask[2] >= 3  # asked only after both C6s were active
+
+
+def test_a_last_member_never_queued_is_not_waited_for(fake):
+    # Round 1: one C6 never activates, so the P4 never queues; the gang lets go and retries.
+    fake.gate = lambda r: fake.made.index(r) != 1 or len(fake.made) > 3
+    with ExitStack() as st:
+        got = mesh_gang.acquire_gang(
+            st, [None, None, "p4-c"], last=[False, False, True], gather_s=5.0, log=lambda m: None
+        )
+    first = fake.made[:3]
+    assert first[0].released == ["cancelled"]
+    assert first[2].port is None and first[2].aborted
+    assert got == fake.made[3:6]

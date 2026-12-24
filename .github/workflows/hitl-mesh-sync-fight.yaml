@@ -1,0 +1,130 @@
+name: HITL mesh sync + fighting
+
+# The mesh clock-sync and fighting gate (//pi/hitl/harness:mesh_sync_fight, PR-49/PR-50) on
+# rig-4: a gateway, two C6 members and a P4 + C6 member at 1620 LEDs. It checks phase
+# agreement measured on the AP beacon, the clock through reboot / rejoin, gateway change,
+# RF loss and a quorum split, the fights (catch-up vs a local load, two clients, a direct
+# load during a live session) and a 30 min soak of a dt-integrating effect. Every member's
+# serial log and results.json are uploaded.
+#
+# NOT a PR gate: it holds four boards for about 75 min, so it runs once a day at a quiet
+# hour and on demand. A failed phase fails this workflow, and so does a rig that is down
+# or never grants (no skip). Reservations use the dev class, so CI's gating runs go first.
+
+on:
+  schedule:
+    # 10:50 UTC = 02:50 Pacific: after the overnight merge trains and the 09:40 ctrl soak.
+    # GitHub may delay or drop a scheduled run; dispatch it by hand when it matters.
+    - cron: '50 10 * * *'
+  workflow_dispatch:
+    inputs:
+      phases:
+        description: 'Phases after form/synced/phase (comma list)'
+        required: false
+        default: 'reboot,rf,gateway,split,fight-local,fight-two,soak'
+      soak_min:
+        description: 'Soak minutes (>= 30 for the gate)'
+        required: false
+        default: '30'
+      server:
+        description: 'Rig daemon'
+        required: false
+        default: 'http://hitl-rig-4:8087'
+
+# The job reads the repo and uploads an artifact; the token needs nothing more.
+permissions:
+  contents: read
+
+concurrency:
+  group: hitl-mesh-sync-fight
+  cancel-in-progress: false
+
+jobs:
+  mesh_sync_fight:
+    # Never on a fork, and never for pull-request code (it joins the tailnet with TS_AUTHKEY).
+    if: github.repository == 'fughilli/splanc' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    environment: HITL
+    permissions:
+      contents: read
+    env:
+      HITL_PRIORITY: dev
+      HITL_OWNER: mesh-sync-fight-ci
+      HITL_BACKOFF: '0'
+      HITL_GANG_GATHER_S: '3600'
+      PHASES: ${{ github.event.inputs.phases || 'reboot,rf,gateway,split,fight-local,fight-two,soak' }}
+      SOAK_MIN: ${{ github.event.inputs.soak_min || '30' }}
+      SERVER: ${{ github.event.inputs.server || 'http://hitl-rig-4:8087' }}
+    steps:
+      - name: Setup repository
+        uses: actions/checkout@v4
+
+      - name: Free runner disk space
+        uses: justinthelaw/maximize-github-runner-space@v0.10.0
+
+      - name: Install Nix
+        uses: ./.github/actions/install-nix
+
+      - name: Cache /nix store
+        uses: nix-community/cache-nix-action@v6
+        with:
+          primary-key: nix-${{ runner.os }}-firmware-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-firmware-
+          gc-max-store-size-linux: 5G
+          save: false # restore-only: test.yaml's firmware job saves it on main pushes
+
+      - name: Setup Bazel
+        uses: bazel-contrib/setup-bazel@0.15.0
+        with:
+          bazelisk-cache: true
+          repository-cache: true
+
+      # Restore-only, from test.yaml's firmware job (main pushes save it; see test.yaml).
+      - name: Restore Bazel disk cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/bazel-disk
+          key: bazel-disk-fw-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            bazel-disk-fw-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}-
+            bazel-disk-fw-${{ runner.os }}-
+
+      - name: Build the firmware bundles, tools and harness
+        run: |
+          bazel build -c opt --disk_cache="$HOME/.cache/bazel-disk" \
+            --experimental_worker_for_repo_fetching=off --loading_phase_threads=1 \
+            //firmware/player_app:esp32c6_netstack_flashbundle \
+            //firmware/player_app:esp32p4_player_c6_flashbundle \
+            //fx_compiler:fx_compile //firmware/mesh:mesh_admin_tool \
+            //pi/hitl/harness:mesh_sync_fight
+
+      - name: Join the tailnet
+        uses: tailscale/github-action@v3
+        with:
+          authkey: ${{ secrets.TS_AUTHKEY }}
+          args: --accept-routes
+
+      - name: Mesh sync + fighting
+        run: |
+          out="$RUNNER_TEMP/mesh-sync-fight"
+          mkdir -p "$out"
+          bin="$(bazel info -c opt bazel-bin)"
+          bazel run -c opt --disk_cache="$HOME/.cache/bazel-disk" \
+            --experimental_worker_for_repo_fetching=off --loading_phase_threads=1 \
+            //pi/hitl/harness:mesh_sync_fight -- \
+            --server "$SERVER" --c6 any any any --p4 p4-c \
+            --c6-tar "$bin/firmware/player_app/esp32c6_netstack_flashbundle.tar" \
+            --p4-tar "$bin/firmware/player_app/esp32p4_player_c6_flashbundle.tar" \
+            --fx-compile "$bin/fx_compiler/fx_compile" \
+            --mesh-admin-tool "$bin/firmware/mesh/mesh_admin_tool" \
+            --phases "$PHASES" --soak-min "$SOAK_MIN" \
+            --log-dir "$out"
+
+      - name: Upload the evidence (serial logs, results.json)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mesh-sync-fight-${{ github.run_id }}
+          path: ${{ runner.temp }}/mesh-sync-fight
+          retention-days: 30
