@@ -640,6 +640,9 @@ archive_override(
         # 0x2000 bootloader .bin, and @esp32c5_sdk: the C5 prebuilt IDF v5.5.4 SDK from
         # the same libs zip, IDF-only (no Arduino core). Upstream next.
         "//patches:embedded-esp32c5.patch",
+        # mbedtls-trim: every device is a TLS 1.2 server with an EC P-256 identity, so no
+        # TLS client, no RSA, and no camellia/aria/EC J-PAKE/PKCS#5/#12 (-45 KB C6 app).
+        "//patches:embedded-mbedtls-trim.patch",
     ],
     strip_prefix = "embedded-ef9ba302d1c2def669eed62e42664945e7514cf2",
     urls = ["https://github.com/fughilli/embedded/archive/ef9ba302d1c2def669eed62e42664945e7514cf2.tar.gz"],
