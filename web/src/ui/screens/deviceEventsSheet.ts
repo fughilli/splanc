@@ -73,7 +73,7 @@ export function deviceSectionSummary(r: FeedbackReport, id: DeviceSectionId): st
 export function eventTitle(e: DeviceEvent): string {
   switch (e.kind) {
     case "restart":
-      return {
+      return (e.member ? `${e.member.name}: ` : "") + {
         crash: "Crashed and restarted",
         watchdog: "Stopped responding and restarted",
         brownout: "Power dipped and it restarted",
