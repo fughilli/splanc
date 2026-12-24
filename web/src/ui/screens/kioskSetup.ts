@@ -197,7 +197,11 @@ export function KioskSetup(opts: KioskSetupOpts): { el: HTMLElement; destroy: ()
     render();
     // In the sheet: back to its top (title and close stay in view); on a page: the flow.
     const sheet = el.closest?.(".k-sheet") as HTMLElement | null;
-    if (sheet) sheet.scrollTop = 0;
+    if (sheet) {
+      sheet.scrollTop = 0; // compact (keyboard) mode scrolls the whole sheet
+      const body = el.closest?.(".k-sheet > :nth-child(2)") as HTMLElement | null;
+      if (body) body.scrollTop = 0;
+    }
     else el.scrollIntoView?.({ block: "start" });
   }
   function next(label = "Next", disabled = false): HTMLButtonElement {

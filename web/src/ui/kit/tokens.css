@@ -560,8 +560,10 @@ html:not([data-ime-resized]) :is(.k-sheet-layer, [data-keyboard-surface])[data-i
   right: 0;
   bottom: 0;
   max-height: min(85vh, calc(100% - max(8px, env(safe-area-inset-top, 0px))));
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  /* Only the body scrolls (below): the head with Close stays out of the scroller. */
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   background: var(--surface);
   border-top-left-radius: var(--r-card);
   border-top-right-radius: var(--r-card);
@@ -573,6 +575,30 @@ html:not([data-ime-resized]) :is(.k-sheet-layer, [data-keyboard-surface])[data-i
 }
 .k-sheet:focus {
   outline: none;
+}
+/* The body (the sheet's second child: screens set its class) is the sheet's one
+   scroller, so rows never pass under the head's Close; the footer stays in reach. It
+   runs to the sheet's edges (the scrollbar too) and pads its content back in. */
+.k-sheet > .k-sheet-head,
+.k-sheet > .k-sheet-footer {
+  flex: none;
+}
+.k-sheet > :nth-child(2) {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin-inline: calc(-1 * var(--sp-4));
+  padding-inline: var(--sp-4);
+}
+/* Compact (the keyboard leaves little room): the old single scroll, so the head
+   scrolls away and the field and its action fit (revealField). */
+.k-sheet.k-sheet--compact {
+  display: block;
+  overflow-y: auto;
+}
+.k-sheet.k-sheet--compact > :nth-child(2) {
+  overflow: visible;
 }
 .k-sheet.k-sheet--in {
   transform: none;
