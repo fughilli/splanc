@@ -9,20 +9,20 @@
     "user_needs": 10,
     "user_needs_validated": 2,
     "requirements": 49,
-    "requirements_verified": 18,
-    "requirements_under_verified": 23,
+    "requirements_verified": 22,
+    "requirements_under_verified": 19,
     "requirements_partial": 0,
     "requirements_failed": 0,
     "requirements_unverified": 6,
     "requirements_incomplete": 2,
     "requirements_invalid": 0,
     "risks": 16,
-    "risks_mitigated": 5,
+    "risks_mitigated": 7,
     "mitigations": 16,
-    "mitigations_verified": 5,
-    "test_cases": 5250,
-    "test_cases_owned": 1004,
-    "test_cases_unowned": 4246,
+    "mitigations_verified": 7,
+    "test_cases": 5313,
+    "test_cases_owned": 1065,
+    "test_cases_unowned": 4248,
     "test_cases_quarantined": 0,
     "gaps": 84
   },
@@ -2291,6 +2291,16 @@
         "synthetic": true,
         "ran": true
       },
+      "//pi/hitl/ci:hitl_verdict": {
+        "cases": 62,
+        "owned": 61,
+        "quarantined": 0,
+        "owners": [
+          "PR-36"
+        ],
+        "synthetic": false,
+        "ran": true
+      },
       "//pi/hitl/harness:ble_capture_e2e_netstack": {
         "cases": 1,
         "owned": 0,
@@ -2548,6 +2558,14 @@
         "ran": true
       },
       "//pi/hitl/harness:mdns_rename": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//pi/hitl/harness:mesh_app_e2e": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -6255,7 +6273,7 @@
       "owned_by_literal": 31,
       "owned_by_pattern": 0,
       "owned_by_whole": 371,
-      "owned_by_tag": 602,
+      "owned_by_tag": 663,
       "coarse_claims": 35
     }
   },
@@ -16871,6 +16889,810 @@
       "synthetic": true
     },
     {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ble_capture_e2e_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:ble_capture_e2e_netstack",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ble_player_e2e_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:ble_player_e2e_netstack",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ble_rename",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:ble_rename",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:clock_app_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:clock_app_netstack",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:clock_rtc_absent_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:clock_rtc_absent_netstack",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:clock_sntp_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:clock_sntp_netstack",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:connect_render_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:connect_render_netstack",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:e2e_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:e2e_netstack",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:effect_store_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:effect_store_netstack",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fast_rejoin",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:fast_rejoin",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:flash_render_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:flash_render_netstack",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fpga_ws281x_led-mapper-pi",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:fpga_ws281x_led-mapper-pi",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_bench_groups_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:fx_bench_groups_netstack",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_bench_jit_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:fx_bench_jit_netstack",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_bench_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:fx_bench_netstack",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_debug_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:fx_debug_netstack",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:heavy_effect_reachability",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:heavy_effect_reachability",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:identify_blink",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:identify_blink",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:improv_e2e_led-mapper-pi",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:improv_e2e_led-mapper-pi",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:improv_fresh_join",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:improv_fresh_join",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:improv_wrong_password",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:improv_wrong_password",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:kiosk_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:kiosk_netstack",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:kiosk_visitor_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:kiosk_visitor_netstack",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:lamp_power_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:lamp_power_netstack",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:led_capture_jit_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:led_capture_jit_netstack",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:led_capture_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:led_capture_netstack",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:led_groups_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:led_groups_netstack",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:live_latency_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:live_latency_netstack",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:loaded_tls_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:loaded_tls_netstack",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:loop_fire_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:loop_fire_netstack",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:map_upload_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:map_upload_netstack",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mdns_rename",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mdns_rename",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_app_e2e",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_app_e2e",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_apply_at_skew",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_apply_at_skew",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_clock_schedule",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_clock_schedule",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_gateway",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_gateway",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_gateway_absent",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_gateway_absent",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_host_member",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_host_member",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_invite",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_invite",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_join_admin",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_join_admin",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_lone_gateway",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_lone_gateway",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_range",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_range",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_smoke",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_smoke",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_spike",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_spike",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_txpower",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_txpower",
+      "owner": null,
+      "via": null,
+      "status": "failed",
+      "level": "hitl",
+      "declared": [],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:netstack_examples",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:netstack_examples",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:no_reboot_no_park",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:no_reboot_no_park",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:osc_deck_follow",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:osc_deck_follow",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ota_gate",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:ota_gate",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:p4_eth_runtime",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:p4_eth_runtime",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:preconnect_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:preconnect_netstack",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:rejoin_loop",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:rejoin_loop",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:rig_isolation",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:rig_isolation",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:schedule_fire_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:schedule_fire_netstack",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:stable_identity",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:stable_identity",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:tls_badmac_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:tls_badmac_netstack",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:tls_churn_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:tls_churn_netstack",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:upgrade_keeps_wifi",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:upgrade_keeps_wifi",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:video_latency_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:video_latency_netstack",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:video_stream_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:video_stream_netstack",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:wide_uniforms_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:wide_uniforms_netstack",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:wifi_cadence",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:wifi_cadence",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
       "case": "//pi/hitl/harness:ble_capture_e2e_netstack#[target]",
       "target": "//pi/hitl/harness:ble_capture_e2e_netstack",
       "path": "[target]",
@@ -17313,6 +18135,16 @@
       "synthetic": true
     },
     {
+      "case": "//pi/hitl/harness:mesh_app_e2e#[target]",
+      "target": "//pi/hitl/harness:mesh_app_e2e",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//pi/hitl/harness:mesh_apply_at_skew#[target]",
       "target": "//pi/hitl/harness:mesh_apply_at_skew",
       "path": "[target]",
@@ -17429,7 +18261,7 @@
       "path": "[target]",
       "owner": null,
       "via": null,
-      "status": "passed",
+      "status": "error",
       "declared": [],
       "synthetic": true
     },
@@ -67752,7 +68584,7 @@
     {
       "id": "PR-13",
       "title": "Browser provisioning, rename, discovery, LAN and direct connection",
-      "status": "UNDER-VERIFIED",
+      "status": "VERIFIED",
       "description": "The browser experience shall support device provisioning, rename, discovery, LAN connection, and direct connection by available connection modes.",
       "basis": "own",
       "set": {
@@ -67865,8 +68697,7 @@
           "via": "tag",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "stale": true
+          "level": "hitl"
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.improv_provision::provisioned",
@@ -67875,8 +68706,7 @@
           "via": "tag",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "stale": true
+          "level": "hitl"
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::agent_manifest",
@@ -67885,8 +68715,7 @@
           "via": "tag",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "stale": true
+          "level": "hitl"
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::cert_page",
@@ -67895,8 +68724,7 @@
           "via": "tag",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "stale": true
+          "level": "hitl"
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::rename",
@@ -67905,8 +68733,7 @@
           "via": "tag",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "stale": true
+          "level": "hitl"
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::time_sync",
@@ -67915,8 +68742,7 @@
           "via": "tag",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "stale": true
+          "level": "hitl"
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::ws_connect",
@@ -67925,8 +68751,7 @@
           "via": "tag",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "stale": true
+          "level": "hitl"
         },
         {
           "case": "//pi/server:server_test#pi.server.tests.test_handler::test_hello_returns_welcome",
@@ -68336,50 +69161,43 @@
           "name": "hitl_e2e.flash_boot::ble_advertising",
           "status": "passed",
           "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack",
-          "stale": true
+          "target": "//pi/hitl/harness:e2e_netstack"
         },
         {
           "name": "hitl_e2e.improv_provision::provisioned",
           "status": "passed",
           "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack",
-          "stale": true
+          "target": "//pi/hitl/harness:e2e_netstack"
         },
         {
           "name": "hitl_e2e.websocket_checks::agent_manifest",
           "status": "passed",
           "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack",
-          "stale": true
+          "target": "//pi/hitl/harness:e2e_netstack"
         },
         {
           "name": "hitl_e2e.websocket_checks::cert_page",
           "status": "passed",
           "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack",
-          "stale": true
+          "target": "//pi/hitl/harness:e2e_netstack"
         },
         {
           "name": "hitl_e2e.websocket_checks::rename",
           "status": "passed",
           "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack",
-          "stale": true
+          "target": "//pi/hitl/harness:e2e_netstack"
         },
         {
           "name": "hitl_e2e.websocket_checks::time_sync",
           "status": "passed",
           "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack",
-          "stale": true
+          "target": "//pi/hitl/harness:e2e_netstack"
         },
         {
           "name": "hitl_e2e.websocket_checks::ws_connect",
           "status": "passed",
           "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack",
-          "stale": true
+          "target": "//pi/hitl/harness:e2e_netstack"
         },
         {
           "name": "pi.server.tests.test_handler::test_hello_returns_welcome",
@@ -68624,7 +69442,6 @@
         "pi/hitl",
         "web"
       ],
-      "stale": true,
       "implemented_in": [
         {
           "ids": [
@@ -71192,7 +72009,7 @@
     {
       "id": "PR-23",
       "title": "HITL + CI infrastructure validates representative operational flows",
-      "status": "UNDER-VERIFIED",
+      "status": "VERIFIED",
       "description": "HITL and CI infrastructure shall validate provisioning, flashing, connectivity, mapping, and representative operational flows.",
       "basis": "own",
       "set": {
@@ -71215,8 +72032,7 @@
           "via": "tag",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "stale": true
+          "level": "hitl"
         },
         {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_e2e_phases::test_a_device_stop_between_steps_fails_the_checks_that_never_ran",
@@ -71638,8 +72454,7 @@
           "name": "hitl_e2e.run::completed",
           "status": "passed",
           "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack",
-          "stale": true
+          "target": "//pi/hitl/harness:e2e_netstack"
         },
         {
           "name": "pi.hitl.tests.test_e2e_phases::test_a_device_stop_between_steps_fails_the_checks_that_never_ran",
@@ -71930,7 +72745,6 @@
         "pi/hitl",
         "requirements"
       ],
-      "stale": true,
       "implemented_in": [
         {
           "ids": [
@@ -77195,7 +78009,7 @@
     {
       "id": "PR-35",
       "title": "Reconcile device identity on stable attributes",
-      "status": "UNDER-VERIFIED",
+      "status": "VERIFIED",
       "description": "Reconcile identity on stable hardware attributes where possible, keep naming surfaces consistent, and refresh network-facing identity correctly after changes so IP/hostname/AP/device-record confusion is avoided.",
       "category": "risk-control",
       "basis": "own",
@@ -77219,8 +78033,7 @@
           "via": "tag",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "stale": true
+          "level": "hitl"
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::build_info",
@@ -77229,8 +78042,7 @@
           "via": "tag",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "stale": true
+          "level": "hitl"
         },
         {
           "case": "//web:deviceIdentity_test#deviceIdentity::a Bluetooth connect whose first GATT attempt fails finishes connecting on the retry",
@@ -77355,15 +78167,13 @@
           "name": "hitl_e2e.websocket_checks::board_caps",
           "status": "passed",
           "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack",
-          "stale": true
+          "target": "//pi/hitl/harness:e2e_netstack"
         },
         {
           "name": "hitl_e2e.websocket_checks::build_info",
           "status": "passed",
           "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack",
-          "stale": true
+          "target": "//pi/hitl/harness:e2e_netstack"
         },
         {
           "name": "deviceIdentity::a Bluetooth connect whose first GATT attempt fails finishes connecting on the retry",
@@ -77458,7 +78268,6 @@
         "firmware",
         "web"
       ],
-      "stale": true,
       "implemented_in": [
         {
           "ids": [
@@ -77520,14 +78329,14 @@
     {
       "id": "PR-36",
       "title": "Readiness-aware HITL/CI orchestration with contention control",
-      "status": "UNDER-VERIFIED",
+      "status": "VERIFIED",
       "description": "Replace timing assumptions with readiness-aware orchestration, control shared-resource contention, manage runner storage, and enforce cleaner quality gates so HITL/CI flakiness does not erode trust in results.",
       "category": "risk-control",
       "basis": "own",
       "set": {
         "complete": true,
-        "members": 56,
-        "passed": 56,
+        "members": 117,
+        "passed": 117,
         "failed": 0,
         "error": 0,
         "skipped": 0,
@@ -77537,6 +78346,555 @@
         "quarantined": 0
       },
       "members": [
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ble_capture_e2e_netstack",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ble_player_e2e_netstack",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ble_rename",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:clock_app_netstack",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:clock_rtc_absent_netstack",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:clock_sntp_netstack",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:connect_render_netstack",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:e2e_netstack",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:effect_store_netstack",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fast_rejoin",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:flash_render_netstack",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fpga_ws281x_led-mapper-pi",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_bench_groups_netstack",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_bench_jit_netstack",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_bench_netstack",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_debug_netstack",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:heavy_effect_reachability",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:identify_blink",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:improv_e2e_led-mapper-pi",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:improv_fresh_join",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:improv_wrong_password",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:kiosk_netstack",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:kiosk_visitor_netstack",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:lamp_power_netstack",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:led_capture_jit_netstack",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:led_capture_netstack",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:led_groups_netstack",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:live_latency_netstack",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:loaded_tls_netstack",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:loop_fire_netstack",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:map_upload_netstack",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mdns_rename",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_app_e2e",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_apply_at_skew",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_clock_schedule",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_gateway",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_gateway_absent",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_host_member",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_invite",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_join_admin",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_lone_gateway",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_range",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_smoke",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_spike",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:netstack_examples",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:no_reboot_no_park",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:osc_deck_follow",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ota_gate",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:p4_eth_runtime",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:preconnect_netstack",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:rejoin_loop",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:rig_isolation",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:schedule_fire_netstack",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:stable_identity",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:tls_badmac_netstack",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:tls_churn_netstack",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:upgrade_keeps_wifi",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:video_latency_netstack",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:video_stream_netstack",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:wide_uniforms_netstack",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:wifi_cadence",
+          "target": "//pi/hitl/ci:hitl_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
         {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_new_push_supersedes_its_own_in_flight_run",
           "target": "//pi/hitl/tests:hitl_test",
@@ -78044,6 +79402,372 @@
       ],
       "evidence": [
         {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:ble_capture_e2e_netstack",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:ble_player_e2e_netstack",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:ble_rename",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:clock_app_netstack",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:clock_rtc_absent_netstack",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:clock_sntp_netstack",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:connect_render_netstack",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:e2e_netstack",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:effect_store_netstack",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:fast_rejoin",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:flash_render_netstack",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:fpga_ws281x_led-mapper-pi",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:fx_bench_groups_netstack",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:fx_bench_jit_netstack",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:fx_bench_netstack",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:fx_debug_netstack",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:heavy_effect_reachability",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:identify_blink",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:improv_e2e_led-mapper-pi",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:improv_fresh_join",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:improv_wrong_password",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:kiosk_netstack",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:kiosk_visitor_netstack",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:lamp_power_netstack",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:led_capture_jit_netstack",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:led_capture_netstack",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:led_groups_netstack",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:live_latency_netstack",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:loaded_tls_netstack",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:loop_fire_netstack",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:map_upload_netstack",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:mdns_rename",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:mesh_app_e2e",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:mesh_apply_at_skew",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:mesh_clock_schedule",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:mesh_gateway",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:mesh_gateway_absent",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:mesh_host_member",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:mesh_invite",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:mesh_join_admin",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:mesh_lone_gateway",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:mesh_range",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:mesh_smoke",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:mesh_spike",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:netstack_examples",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:no_reboot_no_park",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:osc_deck_follow",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:ota_gate",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:p4_eth_runtime",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:preconnect_netstack",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:rejoin_loop",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:rig_isolation",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:schedule_fire_netstack",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:stable_identity",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:tls_badmac_netstack",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:tls_churn_netstack",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:upgrade_keeps_wifi",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:video_latency_netstack",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:video_stream_netstack",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:wide_uniforms_netstack",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:wifi_cadence",
+          "status": "passed",
+          "level": "hitl",
+          "target": "//pi/hitl/ci:hitl_verdict"
+        },
+        {
           "name": "pi.hitl.tests.test_ci_orchestration::test_a_new_push_supersedes_its_own_in_flight_run",
           "status": "passed",
           "level": "simulation",
@@ -78381,7 +80105,7 @@
         }
       ],
       "demanded_level": "hitl",
-      "provided_level": "simulation",
+      "provided_level": "hitl",
       "satisfies": [
         "UN-8"
       ],
@@ -81093,7 +82817,7 @@
     {
       "id": "MIT-10",
       "title": "Reconcile device identity on stable attributes",
-      "status": "PARTIAL",
+      "status": "VERIFIED",
       "description": "Risk control for RISK-10 (Device identity inconsistencies across IP/hostname/AP/records); FUG-88 prose mitigation, specified as PR-35.",
       "basis": "derived",
       "derived_from": [
@@ -81125,7 +82849,7 @@
     {
       "id": "MIT-11",
       "title": "Readiness-aware HITL/CI orchestration with contention control",
-      "status": "PARTIAL",
+      "status": "VERIFIED",
       "description": "Risk control for RISK-11 (HITL and CI infrastructure flakiness reduces trust in validation); FUG-88 prose mitigation, specified as PR-36.",
       "basis": "derived",
       "derived_from": [
@@ -81483,7 +83207,7 @@
     {
       "id": "RISK-10",
       "title": "Device identity inconsistencies across IP/hostname/AP/records",
-      "status": "PARTIAL",
+      "status": "MITIGATED",
       "description": "Cause connection confusion, harming UN-5.",
       "basis": "derived",
       "derived_from": [
@@ -81500,7 +83224,7 @@
     {
       "id": "RISK-11",
       "title": "HITL and CI infrastructure flakiness reduces trust in validation",
-      "status": "PARTIAL",
+      "status": "MITIGATED",
       "description": "Harms UN-8 through unreliable validation results.",
       "basis": "derived",
       "derived_from": [
@@ -81620,7 +83344,7 @@
     "pi/provisioning": "PARTIAL",
     "pi/reconstruction": "PARTIAL",
     "pi/server": "PARTIAL",
-    "requirements": "PARTIAL",
+    "requirements": "VERIFIED",
     "shared/protocol": "VERIFIED",
     "shared/simulator": "VERIFIED",
     "solver": "VERIFIED",
@@ -81653,14 +83377,6 @@
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "simulation"
-    },
-    {
-      "kind": "stale",
-      "entity": "PR-13",
-      "message": "passing evidence recorded against another build than the current one: hitl_e2e.flash_boot::ble_advertising, hitl_e2e.improv_provision::provisioned, hitl_e2e.websocket_checks::agent_manifest, hitl_e2e.websocket_checks::cert_page, hitl_e2e.websocket_checks::rename, hitl_e2e.websocket_checks::time_sync, hitl_e2e.websocket_checks::ws_connect",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
     },
     {
       "kind": "under-verified",
@@ -81717,14 +83433,6 @@
       "demanded_level": "simulation"
     },
     {
-      "kind": "stale",
-      "entity": "PR-23",
-      "message": "passing evidence recorded against another build than the current one: hitl_e2e.run::completed",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
-    },
-    {
       "kind": "under-verified",
       "entity": "PR-24",
       "message": "demands hitl, best passing evidence is simulation",
@@ -81767,22 +83475,6 @@
     {
       "kind": "under-verified",
       "entity": "PR-31",
-      "message": "demands hitl, best passing evidence is simulation",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "simulation"
-    },
-    {
-      "kind": "stale",
-      "entity": "PR-35",
-      "message": "passing evidence recorded against another build than the current one: hitl_e2e.websocket_checks::board_caps, hitl_e2e.websocket_checks::build_info",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
-    },
-    {
-      "kind": "under-verified",
-      "entity": "PR-36",
       "message": "demands hitl, best passing evidence is simulation",
       "route": "human-gate",
       "demanded_level": "hitl",
@@ -81944,6 +83636,30 @@
       "kind": "no-implementation",
       "entity": "PR-49",
       "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/ci:hitl_verdict",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_txpower failed and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "//pi/hitl/ci:hitl_verdict",
+      "message": "//pi/hitl/ci:hitl_verdict hitl_lane_verdict:://pi/hitl/harness:mesh_txpower failed and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/harness:mesh_txpower",
+      "message": "//pi/hitl/harness:mesh_txpower#[target] error and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:mesh_txpower",
+      "message": "//pi/hitl/harness:mesh_txpower pi/hitl/harness/mesh_txpower error and traces to no requirement",
       "route": "autonomous"
     },
     {
