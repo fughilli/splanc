@@ -3,7 +3,7 @@
  * the meshes this app administers (pure: no DOM, unit-tested).
  */
 
-import { isBridgeFirmware, meshModeName, meshPeers, type MeshMemberInfo, type MeshModeName, type MeshNearbyInfo, type MeshPendingInfo, type MeshStateInfo } from "../../net/mesh";
+import { isBridgeFirmware, memberLanUrl, meshModeName, meshPeers, type MeshMemberInfo, type MeshModeName, type MeshNearbyInfo, type MeshPendingInfo, type MeshStateInfo } from "../../net/mesh";
 import { canInvite, isMemberOf } from "../../net/meshAdmin";
 import type { MeshRecord } from "../../store/meshStore";
 
@@ -28,6 +28,9 @@ export interface MeshMemberRow {
   synced: boolean;
   /** Its device-key hash when this app knows it (what removing it needs). */
   keyHash: string | null;
+  /** Its own app server, from the address it told the mesh (null: none said; the
+   * connected fixture itself). */
+  lanUrl: string | null;
 }
 
 export interface MeshSectionModel {
@@ -164,6 +167,7 @@ export function meshSectionModel(s: MeshStateInfo | null, rec: MeshRecord | unde
       detail: memberDetail(m, self),
       synced: m.sync === 2,
       keyHash: r?.keyHash ?? null,
+      lanUrl: self ? null : memberLanUrl(m),
     };
   });
   const n = rows.length;

@@ -1437,7 +1437,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         if !sent_status && self.membership.is_member() && self.node.net.mesh.can_send() {
             if let Some(c) = self.caps_local {
                 if self.next_caps_us.is_none_or(|t| now_us >= t) || self.caps_sent != Some(c) {
-                    let mut b = [0u8; CapsMsg::LEN];
+                    let mut b = [0u8; CapsMsg::MAX_LEN];
                     if let Some(n) = c.encode(&mut b) {
                         if self.node.net.send(BROADCAST, Port::Status as u8, &b[..n], false).is_some() {
                             self.caps_sent = Some(c);

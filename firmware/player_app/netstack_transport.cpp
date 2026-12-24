@@ -2606,6 +2606,12 @@ extern "C" int64_t lm_mesh_visitor_return(uint32_t group, uint32_t lead_ms) {
 }
 // Whether this fixture is in a mesh right now (the kiosk advert's mesh bit).
 extern "C" bool lm_mesh_on() { return g_mesh != nullptr; }
+// Our leased address (the mesh's caps broadcast: the app reaches a member it never saved).
+extern "C" bool lm_lan_ipv4(uint8_t out[4]) {
+  if (!g_leased) return false;
+  memcpy(out, g_offer_ip, 4);
+  return true;
+}
 extern "C" void lm_mesh_app_done(uint32_t status) {
   if (!g_mesh) return;
   lm_mesh::BelowRender below;  // completes the op: pushes its result to the members (seals)
