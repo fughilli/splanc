@@ -60,7 +60,9 @@ pub use sensor_ffi::*;
 // uniforms by name (docs/design/sensor-core.md).
 mod uniform_pool;
 // A member's IMU over the mesh (mesh_ffi.rs drives these; host tests too).
-pub use uniform_pool::{lm_topic_forget_mesh, lm_topic_imu_sample, lm_topic_local, lm_topic_mb_stats, lm_topic_post, lm_topic_reads};
+pub use uniform_pool::{lm_topic_forget_mesh, lm_topic_imu_sample, lm_topic_local, lm_topic_mb_stats, lm_topic_post, lm_topic_pub, lm_topic_reads};
+// The member records (DEVICE_LOG_MEMBER; the mesh crate shares the layout): lm_member_row.
+pub mod member_record;
 // The driver VM host (FUG-107): one `.fxb` I2C driver, exports into the pool.
 mod driver_ffi;
 pub use driver_ffi::*;
@@ -2239,6 +2241,14 @@ pub unsafe extern "C" fn lm_player_handle(
             handle_set_jit(frame);
             return 0;
         }
+        // A topic value or this member's publication settings (mesh-messaging.md §5; no
+        // reply): the pool's subscription entry, never published on from here.
+        Some(ARM_SET_TOPIC) => {
+            if let Some(CArm::SetTopic(m)) = client_arm(frame) {
+                uniform_pool::set_topic(m.as_bytes());
+            }
+            return 0;
+        }
         // A mesh catch-up's `shared state` (no reply).
         Some(ARM_SET_FX_STATE) => {
             handle_set_fx_state(frame);
@@ -3806,6 +3816,93 @@ const ARM_GET_PERF_REPORT: u32 = 26;
 const ARM_SET_TEXTURE: u32 = 28;
 const ARM_SET_JIT: u32 = 32;
 const ARM_SET_FX_STATE: u32 = 102;
+const ARM_SET_TOPIC: u32 = 170;
+
+/// Row `k` of this fixture's member records (member_record.rs; DEVICE_LOG_MEMBER) into
+/// `out` (40 bytes): IDENT, VERSION, the program on each deck and the driver, then each topic
+/// an effect here subscribes to. The mesh's rows follow (mesh_ffi.rs `ns_mesh_member_row`).
+/// Returns 1 with a row written, 0 past the last. `caps` adds the C++'s capability bits
+/// (mesh on, a P4) to what the player knows (an IMU running, a driver, decks, topics).
+///
+/// # Safety
+/// Loop task (the devlog server). `name`/`version` point at their lengths; `out` at 40 bytes.
+#[no_mangle]
+pub unsafe extern "C" fn lm_member_row(
+    k: u32,
+    name: *const u8,
+    name_len: u32,
+    version: *const u8,
+    version_len: u32,
+    leds: u32,
+    firmware: u32,
+    caps: u32,
+    out: *mut u8,
+) -> u32 {
+    use member_record as mr;
+    if out.is_null() {
+        return 0;
+    }
+    let bytes = |p: *const u8, n: u32| if p.is_null() { &[][..] } else { core::slice::from_raw_parts(p, n as usize) };
+    let mut drv_name = [0u8; 32];
+    let drv = driver_ffi::program(&mut drv_name);
+    let rec = match k {
+        0 => {
+            let mut c = caps as u8 | mr::CAP_DECKS | mr::CAP_TOPICS;
+            if sensor_ffi::running_snapshot().is_some() {
+                c |= mr::CAP_IMU;
+            }
+            if drv.is_some() {
+                c |= mr::CAP_DRIVER;
+            }
+            Some(mr::ident(c, leds.min(u32::from(u16::MAX)) as u16, firmware, bytes(name, name_len)))
+        }
+        1 => Some(mr::version(bytes(version, version_len))),
+        _ => {
+            let mix = (FX_XF_POS.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+            let mut i = k as usize - 2;
+            let mut row = None;
+            for d in [DECK_A_IDX, DECK_B_IDX] {
+                let Some(p) = deck(d).filter(|&p| (*p).loaded()) else { continue };
+                if i == 0 {
+                    let slot = if d == DECK_A_IDX { mr::SLOT_DECK_A } else { mr::SLOT_DECK_B };
+                    row = Some(mr::program(slot, (*p).renders(), mix, (*p).hash, (*p).effect_id().as_bytes()));
+                    break;
+                }
+                i -= 1;
+            }
+            if row.is_none() {
+                if let Some((n, hash)) = drv {
+                    if i == 0 {
+                        row = Some(mr::program(mr::SLOT_DRIVER, true, 0, hash, &drv_name[..n as usize]));
+                    } else {
+                        i -= 1;
+                    }
+                }
+            }
+            if row.is_none() {
+                row = uniform_pool::subscription(i).map(|s| {
+                    mr::topic(&mr::Topic {
+                        role: mr::ROLE_SUBSCRIBED,
+                        width: s.width,
+                        flags: s.decks << 4,
+                        origin: s.origin,
+                        age_ms: s.age_us.map(|a| (a / 1000).min(i64::from(u32::MAX - 1)) as u32),
+                        name: &s.name[..s.name_len as usize],
+                        ..mr::Topic::default()
+                    })
+                });
+            }
+            row
+        }
+    };
+    match rec {
+        Some(r) => {
+            core::ptr::copy_nonoverlapping(r.as_ptr(), out, mr::SIZE);
+            1
+        }
+        None => 0,
+    }
+}
 const ARM_LIST_EFFECTS: u32 = 36;
 const ARM_SAVE_KEYPOINT: u32 = 40;
 const ARM_DELETE_KEYPOINT: u32 = 41;
@@ -3947,8 +4044,11 @@ pub const FEATURES: &[&str] = features!();
 /// member answers a refusal with its store code; older gateways load it on a deck instead.
 /// "mesh_invite": a gateway takes `mesh_admin.nearby` / `.invite` and lists
 /// `MeshState.nearby` (docs/design/mesh-discovery-invite.md).
+/// "mesh_topics": topics and the agent's mesh tools (docs/design/mesh-messaging.md §5): the
+/// device log's DEVICE_LOG_MEMBER records, `set_topic` (also relayed), and a gateway shares
+/// `mesh_send{inner: submit_driver}` to the named members.
 #[cfg(all(lm_mesh, not(lm_ota_inapp)))]
-pub const FEATURES: &[&str] = features!("mesh", "mesh_cue", "fx_hold", "mesh_store", "mesh_invite");
+pub const FEATURES: &[&str] = features!("mesh", "mesh_cue", "fx_hold", "mesh_store", "mesh_invite", "mesh_topics");
 /// The ESP32-P4 player (docs/design/p4-c6-split.md §5.1) takes its update in the app
 /// itself, through the C6 front end: no restart into a loader before the transfer.
 ///

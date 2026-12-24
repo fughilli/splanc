@@ -108,6 +108,7 @@ import { hostPosixTz } from "./hostTz";
 import { clockView, timeFromInput, zoneFromInput } from "./wallclock";
 import { applyAtOf, type Scheduled } from "./schedule";
 import { BRIDGE_FIRMWARE, MESH_INNER_MAX, MESH_LEAD_MS, meshResultError, type MeshResultInfo } from "../../web/src/net/mesh";
+import { fnv1a } from "../../web/src/net/meshMember";
 import { deviceHasMeshCue, type MeshShareOptions } from "../../web/src/net/meshEffect";
 import {
   readSchedule,
@@ -1680,15 +1681,43 @@ export class DeviceSession {
   /** The driver compiler (the bundled host compiler; a test may stub it). */
   driverCompile: (source: string) => Promise<CompileOutcome> = (source) => compile(source);
 
-  async deployDriver(source: string, intervalMs: number, feedImu: boolean): Promise<Record<string, unknown>> {
+  async deployDriver(source: string, intervalMs: number, feedImu: boolean, name?: string): Promise<Record<string, unknown>> {
     this.requireDrivers();
     const c = await this.driverCompile(source);
     if (!c.ok) throw new ToolError(`driver doesn't compile: ${JSON.stringify(c.diagnostics)}`);
     const r = await this.rpc<DriverStateReply>(
-      { type: "submit_driver", fxb: c.fxb, pollIntervalMs: intervalMs, feedImu },
+      // `name` (a library id) is what the member records report (older firmware ignores it).
+      { type: "submit_driver", fxb: c.fxb, pollIntervalMs: intervalMs, feedImu, ...(name ? { name } : {}) },
       "driver_state",
     );
     return DeviceSession.driverView(r);
+  }
+
+  /** Load a driver on mesh members through this fixture, the gateway (feature
+   * "mesh_topics"; docs/design/mesh-messaging.md §5): compiled here, shared to `nodes` (not
+   * the gateway itself), each loading it on arrival. Resolves with their answers. */
+  async meshDeployDriver(
+    source: string,
+    d: { intervalMs: number; feedImu: boolean; name?: string },
+    nodes: number[],
+    timeoutMs = 12_000,
+  ): Promise<{ fxbBytes: number; hash: number; result: MeshResultInfo }> {
+    this.requireDrivers();
+    if (!this.has("mesh_topics")) {
+      throw new ToolError(`the gateway's firmware (${this.fwVersion}) can't load drivers on mesh members (it needs mesh_topics)`);
+    }
+    const c = await this.driverCompile(source);
+    if (!c.ok) throw new ToolError(`driver doesn't compile: ${JSON.stringify(c.diagnostics)}`);
+    const result = await this.run(() =>
+      this.client.meshShareDriver(
+        c.fxb,
+        { pollIntervalMs: d.intervalMs, ...(d.feedImu ? { feedImu: true } : {}), ...(d.name ? { name: d.name } : {}) },
+        { nodes, skipGateway: true, timeoutMs },
+      ),
+    );
+    const err = meshResultError(result);
+    if (err) throw new ToolError(`the mesh gateway: ${err}`);
+    return { fxbBytes: c.fxb.length, hash: fnv1a(c.fxb), result };
   }
 
   async driverState(): Promise<Record<string, unknown>> {

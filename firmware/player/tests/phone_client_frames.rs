@@ -98,6 +98,7 @@ fn reply_allowed(req: &CMsg, reply: &Option<SMsg>) -> bool {
         | CMsg::CalibrateSensors(_)
         | CMsg::ScanI2C(_)
         | CMsg::SubmitDriver(_)
+        | CMsg::SetTopic(_)
         | CMsg::RemoveDriver(_)
         | CMsg::GetDriverState(_)
         | CMsg::DriverBlob(_)
@@ -260,6 +261,7 @@ fn arm_name(req: &CMsg) -> &'static str {
         CMsg::LoopControl(_) => "loop_control",
         CMsg::KioskVisitorHello(_) => "kiosk_visitor_hello",
         CMsg::GetDeviceLog(_) => "get_device_log",
+        CMsg::SetTopic(_) => "set_topic",
         CMsg::OtaBegin(_) => "ota_begin",
         CMsg::OtaChunk(_) => "ota_chunk",
         CMsg::OtaFinish(_) => "ota_finish",

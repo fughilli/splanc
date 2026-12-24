@@ -20,7 +20,7 @@ constexpr uint32_t kArmGetDeviceLog = 161;  // ClientMessage.get_device_log
 constexpr uint32_t kArmDeviceLog = 77;      // ServerMessage.device_log
 
 // kPartTelemetry (#1424): one fixed-size binary record (telemetry_record.h).
-enum Part : uint32_t { kPartText = 0, kPartCloses = 1, kPartIncidents = 2, kPartTelemetry = 3 };
+enum Part : uint32_t { kPartText = 0, kPartCloses = 1, kPartIncidents = 2, kPartTelemetry = 3, kPartMember = 4 };
 
 // The largest data a wss reply carries (the device caps GetDeviceLog.max_bytes to it).
 constexpr uint32_t kMaxBytesWss = 1024;

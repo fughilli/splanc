@@ -132,6 +132,17 @@ export function meshModuleMessage(fxm: Uint8Array): ClientMessage {
   return { type: "submit_module", fxm } as unknown as ClientMessage;
 }
 
+/** The `submit_driver` a driver share carries (docs/design/mesh-messaging.md §5). */
+export function meshDriverMessage(fxb: Uint8Array, d: { name?: string; pollIntervalMs?: number; feedImu?: boolean } = {}): ClientMessage {
+  return {
+    type: "submit_driver",
+    fxb,
+    ...(d.pollIntervalMs ? { pollIntervalMs: d.pollIntervalMs } : {}),
+    ...(d.feedImu ? { feedImu: true } : {}),
+    ...(d.name ? { name: d.name } : {}),
+  } as unknown as ClientMessage;
+}
+
 /** Options of a module send ({@link LedMapperClient.meshShareModule}). */
 export interface MeshModuleOptions {
   /** The member nodes that take this module (at most 8; byte-identical modules go together). */

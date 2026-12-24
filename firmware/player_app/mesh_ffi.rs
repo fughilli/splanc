@@ -66,6 +66,8 @@ pub mod mesh_disc;
 pub mod mesh_gw;
 pub mod mesh_heap;
 pub mod mesh_topic;
+/// The member records' layout (DEVICE_LOG_MEMBER), shared with the player crate.
+pub mod member_record;
 
 /// The 802.11 mesh payload (§5.2).
 const P: usize = 200;
@@ -1969,6 +1971,8 @@ mod test_topics {
         pub static POSTS: RefCell<Vec<(String, Vec<f32>, u16)>> = const { RefCell::new(Vec::new()) };
         /// What lm_topic_reads answers (the loaded effects' topic reads).
         pub static READS: core::cell::Cell<u32> = const { core::cell::Cell::new(0) };
+        /// What lm_topic_pub answers: (generation, hz, mesh scope, prefix).
+        pub static PUB: RefCell<(u32, u32, bool, Vec<u8>)> = const { RefCell::new((0, 0, false, Vec::new())) };
     }
 }
 
@@ -2123,6 +2127,17 @@ mod stubs {
     #[no_mangle]
     extern "C" fn lm_topic_reads() -> u32 {
         crate::test_topics::READS.with(|r| r.get())
+    }
+    #[no_mangle]
+    unsafe extern "C" fn lm_topic_pub(hz: *mut u32, mesh: *mut bool, prefix: *mut u8, n: *mut u8) -> u32 {
+        crate::test_topics::PUB.with(|p| {
+            let p = p.borrow();
+            *hz = p.1;
+            *mesh = p.2;
+            core::ptr::copy_nonoverlapping(p.3.as_ptr(), prefix, p.3.len());
+            *n = p.3.len() as u8;
+            p.0
+        })
     }
     #[no_mangle]
     extern "C" fn ns_mac_send_p2p(_: *const u8, _: u32, _: u32, _: u32, _: u32, _: u32) -> u32 {
@@ -2322,6 +2337,43 @@ mod tests {
             assert!(tx > 0, "{l}");
             let bytes: u32 = l.split("bytes=").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
             assert_eq!(bytes, 158 * tx, "the IMU's seven topics per packet: {l}");
+            // The member records' mesh rows (DEVICE_LOG_MEMBER): the publisher row, then the
+            // seven IMU topics it sends, one hop; nothing heard.
+            let row = |m: *mut Mesh, k: u32, t: i64| {
+                let mut r = [0u8; member_record::SIZE];
+                (mesh_gw::ns_mesh_member_row(m, k, t, r.as_mut_ptr()) == 1).then_some(r)
+            };
+            let p = row(m, 0, t).expect("publisher row");
+            assert_eq!(&p[..4], &[member_record::K_PUBLISHER, 2, 20, 0], "20 Hz, one hop, synthetic");
+            let q = row(m, 1, t).expect("imu/quat row");
+            assert_eq!(&q[..4], &[member_record::K_TOPIC, member_record::ROLE_PUBLISHES, 4, 0]);
+            assert_eq!((q[16], &q[17..25]), (8, &b"imu/quat"[..]));
+            assert!(row(m, 7, t).is_some() && row(m, 8, t).is_none(), "seven published, none heard");
+            // set_topic{publish} (the pool's settings, read each tick): 10 Hz, flooded, under
+            // a prefix; a prefix still fits the seven topics in one packet up to 4 bytes.
+            crate::test_topics::PUB.with(|p| *p.borrow_mut() = (1, 10, true, b"r/".to_vec()));
+            for _ in 0..100 {
+                t += 5_000;
+                ns_mesh_tick(m, t, 1, 1);
+            }
+            let p = row(m, 0, t).expect("publisher row");
+            assert_eq!(&p[..4], &[member_record::K_PUBLISHER, 3, 10, 0]);
+            assert_eq!((p[12], &p[13..15]), (2, &b"r/"[..]));
+            let q = row(m, 1, t).expect("r/imu/quat row");
+            assert_eq!((q[3], q[16], &q[17..27]), (1, 10, &b"r/imu/quat"[..]));
+            assert!(tx_line(m, t).starts_with("[mesh] topic tx hz=10 scope=mesh "), "{}", tx_line(m, t));
+            // A longer prefix pushes the IMU's last topics out of the packet: the rows say so.
+            crate::test_topics::PUB.with(|p| *p.borrow_mut() = (2, 10, false, b"rock/".to_vec()));
+            for _ in 0..100 {
+                t += 5_000;
+                ns_mesh_tick(m, t, 1, 1);
+            }
+            assert!(row(m, 6, t).is_some() && row(m, 7, t).is_none(), "six of seven fit with rock/");
+            crate::test_topics::PUB.with(|p| *p.borrow_mut() = (3, 20, false, std::vec::Vec::new()));
+            for _ in 0..10 {
+                t += 5_000;
+                ns_mesh_tick(m, t, 1, 1);
+            }
             assert_eq!(ns_mesh_set(m, 40, 0), 1);
             let n = ns_mesh_report(m, 8, 1, out.as_mut_ptr(), out.len() as u32, t);
             assert!(core::str::from_utf8(&out[..n as usize]).unwrap().starts_with("[mesh] topic rx k=0 n=0 "));

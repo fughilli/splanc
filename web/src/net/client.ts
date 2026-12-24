@@ -79,7 +79,7 @@ import {
 } from "./proto";
 import type { ColorBlock } from "@ledmapper/protocol";
 import { bestSample, ServerClock, syncSample, type SyncSample } from "./clocksync";
-import { decodeServer, encodeClient, type KioskStatusMessage, type SetKioskConfigMessage } from "./proto";
+import { decodeServer, encodeClient, type KioskStatusMessage, type SetKioskConfigMessage, type SetTopicMessage } from "./proto";
 import {
   flatPowerState,
   type PowerState,
@@ -134,7 +134,7 @@ import {
   type MeshResultInfo,
   type MeshStateInfo,
 } from "./mesh";
-import { meshEffectMessage, meshModuleMessage, meshShareMessage, type MeshModuleOptions, type MeshShareOptions } from "./meshEffect";
+import { meshDriverMessage, meshEffectMessage, meshModuleMessage, meshShareMessage, type MeshModuleOptions, type MeshShareOptions } from "./meshEffect";
 export type { MeshShareOptions } from "./meshEffect";
 
 /** {@link LedMapperClient.pullStoredMap}'s result: the bundle plus the device's
@@ -1162,6 +1162,13 @@ export class LedMapperClient {
     this.send({ type: "exposure_report", report });
   }
 
+  /** set_topic on this device alone (feature "mesh_topics"; net/proto.ts SetTopicMessage):
+   * a topic's value and/or how it publishes. No reply; false when not connected. Over the
+   * mesh it goes as a mesh_send instead. */
+  setTopic(m: Omit<SetTopicMessage, "type">): boolean {
+    return this.send({ type: "set_topic", ...m } as unknown as ClientMessage);
+  }
+
   /**
    * Fire-and-forget inertial batch (§7.1 imu_batch, WebXR-free path). A
    * batch lost to a reconnect leaves a dead-reckoning gap the solver bridges
@@ -1395,8 +1402,26 @@ export class LedMapperClient {
    * an effect share). Resolves with the members' answers (the pushed mesh.result: a member
    * whose groups changed answers code 0xb020, meshEffect.ts MESH_MEMBER_STALE_MODULE). */
   async meshShareModule(fxm: Uint8Array, o: MeshModuleOptions): Promise<MeshResultInfo> {
+    return this.meshShareToNodes(meshModuleMessage(fxm), o);
+  }
+
+  /** Load a sensor driver on mesh members (docs/design/mesh-messaging.md §5; members with
+   * feature "mesh_topics"): like {@link meshShareModule}, a blob to `o.nodes` that each
+   * loads on arrival (the gateway skipped by default: load its own directly). `name` (a
+   * library id) is what the members' records report for it. Resolves with the members'
+   * answers (a load error is a member's FAILED answer). */
+  async meshShareDriver(
+    fxb: Uint8Array,
+    d: { name?: string; pollIntervalMs?: number; feedImu?: boolean },
+    o: MeshModuleOptions,
+  ): Promise<MeshResultInfo> {
+    return this.meshShareToNodes(meshDriverMessage(fxb, d), o);
+  }
+
+  /** One program for named members only (a group module or a driver): relayed as one
+   * mesh_send when it fits a mesh packet, else as a sharded blob share. */
+  private async meshShareToNodes(innerMsg: ClientMessage, o: MeshModuleOptions): Promise<MeshResultInfo> {
     if (this.gatewayless()) throw this.noGatewayRefusal();
-    const innerMsg = meshModuleMessage(fxm);
     const inner = encodeClient(innerMsg);
     const skipGateway = o.skipGateway ?? true;
     if (inner.length <= MESH_INNER_MAX) {
@@ -1409,7 +1434,7 @@ export class LedMapperClient {
     const result = new Promise<MeshResultInfo>((resolve, reject) => {
       timer = setTimeout(() => {
         off();
-        reject(new Error(`no mesh result for module op ${opId} in ${wait} ms`));
+        reject(new Error(`no mesh result for op ${opId} in ${wait} ms`));
       }, wait);
       off = this.onMeshResult((r) => {
         if ((r.opId ?? 0) >>> 0 !== opId && meshResultError(r) === null) return;
