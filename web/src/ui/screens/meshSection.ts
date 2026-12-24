@@ -579,9 +579,9 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
           },
         }));
         body.append(own);
-      } else {
-        body.append(h("div", "mesh-row-hint", "This app has no address for it. Add it under Devices (over Bluetooth) to connect to it on its own."));
       }
+      // No address for it: nothing here. A member with no Wi-Fi link of its own (invited,
+      // camping) is reached through this gateway (its relayed controls below).
     }
     // Its health and device log, read through this gateway at the mesh's lowest priority (L3).
     if (!row.self && client.getDeviceLog && deviceHasLog(client.welcome as never)) {
