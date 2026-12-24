@@ -30,6 +30,13 @@
 // The P4 player (Waveshare ESP32-P4-WIFI6): GPIO14 is SDIO D0 to the on-board C6 there.
 // GPIO21 has no on-board duty (board_caps_p4.textproto).
 #define LED_DATA_PIN_2 21
+#elif defined(LM_CHIP_ESP32C3)
+// The ESP32-C3: GPIO12-17 are its SPI flash pins (wired to the in-package flash on the
+// C3FH4/FN4), and GPIO14 is the flash's chip select (SPICS0). Driving it from RMT at
+// boot cuts the CPU off from flash: the next cache miss fetches garbage, faults, and
+// the device boot-loops on the interrupt watchdog. GPIO10 has no strapping, flash or
+// USB duty on the C3.
+#define LED_DATA_PIN_2 10
 #else
 #define LED_DATA_PIN_2 14
 #endif
