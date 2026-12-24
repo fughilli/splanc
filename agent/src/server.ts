@@ -581,10 +581,15 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
         "The Splanc mesh, as a meshed fixture on this network reports it (the gateway: `gateway` names one, else " +
         "the first connected member): its members (kind fixture or bridge), each one's radio neighbours with RSSI " +
         "(dBm), unicast delivery (tx_ok_pct) and ranges where measured, hops, time sync, and fixtures waiting to " +
-        "be admitted. On a Pi bridge it also gives the bridge's own membership (`bridge`). Read-only.",
-      inputSchema: { gateway: z.string().optional() },
+        "be admitted. On a Pi bridge it also gives the bridge's own membership (`bridge`). With telemetry: true, " +
+        "each fixture's health as its firmware reports it (read one after the other through the gateway, behind " +
+        "its controls, so it takes about a second per fixture): mesh time against its peers (sync, offset_us and " +
+        "err_us, steps), what loaded its effect and when (load_source, load_age_s), its measured frame rate, late " +
+        "frames, loop stalls and effect reloads, and its last reset (reset, boot_count, incident). A P4 lamp " +
+        "reports its C6 and its P4. Read-only.",
+      inputSchema: { gateway: z.string().optional(), telemetry: z.boolean().optional() },
     },
-    ({ gateway }) => guard(async () => ok(await meshView(hub, opts.mesh ?? null, gateway))),
+    ({ gateway, telemetry }) => guard(async () => ok(await meshView(hub, opts.mesh ?? null, gateway, { telemetry: !!telemetry }))),
   );
   server.registerTool(
     "mesh_send",

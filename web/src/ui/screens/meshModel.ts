@@ -106,7 +106,8 @@ export function meshModeLine(mode: MeshModeName): string {
   }
 }
 
-const SYNC = ["time not synced yet", "syncing time", "time synced"];
+// 3: synced, but no quorum of peers for 5 s (#1424; older firmware never reports it).
+const SYNC = ["time not synced yet", "syncing time", "time synced", "time sync degraded"];
 
 export function nodeLabel(node: number): string {
   return `Fixture ${node.toString(16).toUpperCase().padStart(4, "0")}`;
@@ -123,7 +124,7 @@ export function pendingLabel(p: MeshPendingInfo): string {
 function memberDetail(m: MeshMemberInfo, self: boolean): string {
   const parts: string[] = isBridgeFirmware(m.firmware) ? ["Bridge"] : [];
   const sync = m.sync ?? 0;
-  parts.push(sync >= 2 ? "Time synced" : sync === 1 ? "Syncing time" : "Not synced yet");
+  parts.push(sync === 3 ? "Time sync degraded" : sync === 2 ? "Time synced" : sync === 1 ? "Syncing time" : "Not synced yet");
   if (self) parts.push("connected to this phone");
   else if (m.rssi) parts.push(`${m.rssi} dBm`);
   else parts.push("via another fixture");
@@ -161,7 +162,7 @@ export function meshSectionModel(s: MeshStateInfo | null, rec: MeshRecord | unde
       name: self ? selfName : r?.label || (isBridgeFirmware(m.firmware) ? BRIDGE_LABEL : nodeLabel(m.node)),
       self,
       detail: memberDetail(m, self),
-      synced: (m.sync ?? 0) >= 2,
+      synced: m.sync === 2,
       keyHash: r?.keyHash ?? null,
     };
   });
