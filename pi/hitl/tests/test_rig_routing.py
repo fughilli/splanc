@@ -298,6 +298,106 @@ def test_rebalance_can_be_disabled(monkeypatch, clock):
     assert "http://hitl-rig-1:8087/reserve" not in d.posts
 
 
+# --- shaped (mesh gang) work stealing --------------------------------------------
+# 2026-12-24: seven 3-board gangs queued on rig-2 (2 of 5 C6s free) for 45+ min
+# while rig-4 and rig-5 had all 4 C6s idle: a shaped gang was pinned to the rig it
+# first queued on, and the steal rule only asked for room for ONE unit.
+
+
+def test_rebalance_targets_need_room_for_every_member():
+    r1 = hitl_client.HostSlot("rig-1", admit=2, ahead=0, capacity=4, cordoned=False)
+    r4 = hitl_client.HostSlot("rig-4", admit=4, ahead=0, capacity=4, cordoned=False)
+    r9 = hitl_client.HostSlot("rig-9", admit=4, ahead=0, capacity=4, cordoned=True)
+    small = hitl_client.HostSlot("rig-x", admit=2, ahead=0, capacity=2, cordoned=False)
+    assert [s.base for s in hitl_client.rebalance_targets([r1, r4, r9, small], 3)] == ["rig-4"]
+    assert [s.base for s in hitl_client.rebalance_targets([r1, r4, r9, small], 1)] == [
+        "rig-1",
+        "rig-4",
+        "rig-x",
+    ]
+
+
+class _GangDaemons:
+    """rig-2 keeps a 3-board gang queued; rig-1 has 2 C6s free (too few); rig-4 has 4."""
+
+    def __init__(self):
+        self.posts = []
+        ap = {"provisioning": {"ssid": "ap"}}
+        self.statuses = {
+            "hitl-rig-1": dict(_status(4, 2, class_cap={"esp32c6": 4}), **ap),
+            "hitl-rig-2": dict(_status(5, 3, class_cap={"esp32c6": 5}, queued=6), **ap),
+            "hitl-rig-4": dict(_status(4, 0, class_cap={"esp32c6": 4}), **ap),
+        }
+
+    def get(self, url, timeout=10.0):
+        for h, st in self.statuses.items():
+            if url == f"http://{h}:8087/status":
+                return st
+            if url == f"http://{h}:8087/queue":
+                return _queue(st["queue_length"])
+        if url == "http://hitl-rig-2:8087/reservation/old":
+            return {"state": "queued", "position": 1, "priority": "pr-ci"}
+        if url == "http://hitl-rig-4:8087/reservation/new":
+            return {
+                "state": "active",
+                "unit": "c6-0",
+                "units": ["c6-0", "c6-1", "c6-2"],
+                "endpoint": {"port": 2222, "user": "agent"},
+                "endpoints": [{"port": 2222 + i, "user": "agent"} for i in range(3)],
+                "size": 3,
+            }
+        raise AssertionError(url)
+
+    def post(self, url, body=None, timeout=15.0):
+        self.posts.append(url)
+        if url == "http://hitl-rig-4:8087/reserve":
+            assert len(body["shape"]["members"]) == 3
+            return {"id": "new", "state": "queued", "size": 3}
+        if url == "http://hitl-rig-1:8087/reserve":
+            raise AssertionError("rig-1 has room for 2 of the gang's 3 boards")
+        return {}
+
+
+def _gang_queued_on_rig2(monkeypatch, d, pinned):
+    monkeypatch.setenv("HITL_HOSTS", "hitl-rig-1 hitl-rig-2 hitl-rig-4")
+    monkeypatch.delenv("HITL_SERVER", raising=False)
+    monkeypatch.setattr(hitl_client, "_get", d.get)
+    monkeypatch.setattr(hitl_client, "_post", d.post)
+    r = Reservation(server="http://hitl-rig-2:8087", sku="esp32c6", shape=[None] * 3, pinned=pinned)
+    r.id = "old"
+    r._reserve_body = {"owner": "t"}
+    r._reserve_body.update(hitl_client.shape_body([None] * 3, "esp32c6", None, "rf"))
+    return r
+
+
+def test_queued_gang_moves_to_a_rig_with_room_for_all_of_it(monkeypatch, clock):
+    d = _GangDaemons()
+    r = _gang_queued_on_rig2(monkeypatch, d, pinned=False)
+    r._await_active(timeout=600)
+    assert (r.server, r.id) == ("http://hitl-rig-4:8087", "new")
+    assert [m._unit for m in r.members] == ["c6-0", "c6-1", "c6-2"]
+    assert [m.host for m in r.members] == ["hitl-rig-4"] * 3
+    assert "http://hitl-rig-2:8087/reservation/old/release" in d.posts
+    assert clock[0] - 1000.0 < 60  # within ~one rebalance interval
+
+
+def test_gang_waits_when_no_rig_has_room_for_all_of_it(monkeypatch, clock):
+    d = _GangDaemons()
+    d.statuses["hitl-rig-4"] = dict(d.statuses["hitl-rig-4"], **_status(4, 2))
+    r = _gang_queued_on_rig2(monkeypatch, d, pinned=False)
+    with pytest.raises(hitl_client.ReserveError):
+        r._await_active(timeout=100)
+    assert not any(u.endswith("/reserve") for u in d.posts)  # never probed rig-1 or rig-4
+
+
+def test_pinned_gang_never_moves(monkeypatch, clock):
+    d = _GangDaemons()
+    r = _gang_queued_on_rig2(monkeypatch, d, pinned=True)
+    with pytest.raises(hitl_client.ReserveError):
+        r._await_active(timeout=100)
+    assert "http://hitl-rig-4:8087/reserve" not in d.posts
+
+
 # --- unit health (hitl-reserve health checks) ------------------------------------
 
 

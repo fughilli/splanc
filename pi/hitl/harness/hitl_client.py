@@ -638,6 +638,13 @@ def host_slot(base: str, st: dict, queue: dict | None, matches, priority: str = 
     return HostSlot(base, admit, ahead, capacity, bool(st.get("cordoned")))
 
 
+def rebalance_targets(slots: list[HostSlot], need: int = 1) -> list[HostSlot]:
+    """The hosts a queued request of `need` units may move to (pure): not cordoned,
+    able to run all `need` at once (capacity after caps), with room for all of them
+    now. A plain request has need 1; a shaped one, its member count."""
+    return [s for s in slots if not s.cordoned and s.capacity >= need and s.room >= need]
+
+
 def serves_ap(status: dict) -> bool:
     """True if a rig's /status advertises a provisioning AP (ssid) for its DUTs."""
     p = status.get("provisioning") or {}
@@ -684,11 +691,15 @@ class Reservation:
         needs_ap: bool | None = None,
         shape: list[str | None] | None = None,
         colocate: str | None = "rf",
+        pinned: bool | None = None,
     ) -> None:
         # $HITL_SERVER pins a specific rig for every script (the old CLI honored it on
         # every subcommand); an explicit arg still wins.
         self.server = server or os.environ.get("HITL_SERVER") or None
-        self._pinned_server = bool(self.server)  # pinned => never migrate off it
+        # pinned => never migrate off the server. A server is a pin unless the caller
+        # says it is only where to START (pinned=False: mesh_gang picked the rig from
+        # the pool, and the gang may still move to another rig that can start it).
+        self._pinned_server = bool(self.server) if pinned is None else bool(pinned and self.server)
         # Scheduling class on a priority-aware daemon: CI sets $HITL_PRIORITY from the
         # GitHub event (merge-queue / pr-ci); humans and agents default to dev.
         self.priority = _priority()
@@ -1222,6 +1233,11 @@ class Reservation:
     # It never gives up its place blindly: it reserves there first, keeps the old
     # slot until the new one is ACTIVE, and drops the new one if it queues instead
     # (someone else got the unit first).
+    #
+    # A SHAPED reservation (a mesh gang) moves the same way, but only to a host with
+    # room for ALL its members now (2026-12-24: seven 3-board gangs sat 45+ min on
+    # one rig with 2 boards free while two other rigs had all 4 C6s idle, because a
+    # gang used to be pinned to the rig it first queued on).
     _REBALANCE_PROBE_S = 12.0
 
     def _rebalance_due(self, now: float) -> bool:
@@ -1245,7 +1261,7 @@ class Reservation:
             slots, _, _ = self._survey(others)
         except Exception:  # noqa: BLE001
             return False
-        free = [s for s in slots if not s.cordoned and s.room > 0]
+        free = rebalance_targets(slots, len(self.shape or [None]))
         if not free:
             return False
         target = random.choices([s.base for s in free], weights=[s.room for s in free])[0]
@@ -1257,7 +1273,8 @@ class Reservation:
         if not new_id:
             return False
         state = res.get("state")
-        give_up = time.time() + self._REBALANCE_PROBE_S
+        # A gang starts one container per member before it reports active.
+        give_up = time.time() + self._REBALANCE_PROBE_S * max(1, len(self.shape or []))
         while state != "active" and time.time() < give_up:
             time.sleep(2)
             try:
