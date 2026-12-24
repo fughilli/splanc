@@ -1,6 +1,16 @@
 """Unit tests for mesh_txpower_core (HITL T7, D-906)."""
 
-from mesh_txpower_core import Pair, Phase, Result, attempt_rate, link, paired_gap, verdict
+from mesh_txpower_core import (
+    Pair,
+    Phase,
+    Result,
+    attempt_rate,
+    link,
+    markdown,
+    notes,
+    paired_gap,
+    verdict,
+)
 
 NB = (
     "[mesh] nb id=1130 mac=02:00:00:00:11:30 rssi=-41 rssi_avg=-42 age_ms=12 first_ms=900 "
@@ -43,35 +53,86 @@ def test_verdict_passes_a_lossy_board_that_settles_clean():
     assert ok, why
 
 
+def _clean() -> Result:
+    """A strong, clean link: 0x14 delivers 0.96 and the loop settles at the floor."""
+    return Result(
+        fixed=Phase("fixed", 0.96, 560, 0x14),
+        converge=Phase("converge", 0.96, 450, 0x08, 12),
+        held=Phase("held", 0.962, 850, 0x08, 0),
+        ref=Phase("ref", 0.96, 840, 0x14),
+        pairs=_pairs([96, 97, 96, 96, 95, 97, 96, 96], [96, 96, 95, 97, 96, 96, 96, 96]),
+        render_fixed={"fps_median": 80},
+        render_adaptive={"fps_median": 80},
+        resets={"a": [], "b": []},
+        rssi=-40,
+    )
+
+
 def test_verdict_fails_each_way():
-    r = _ok()
+    assert verdict(_clean())[0], verdict(_clean())[1]
+    r = _clean()
     r.converge.pwr_end = 0x14
     assert "never left the top" in " ".join(verdict(r)[1])
-    r = _ok()
-    r.held.rate = 0.85
-    assert not verdict(r)[0]
-    r = _ok()
+    r = _clean()
     r.held.pwr_end = 0x13
     assert not verdict(r)[0]
-    r = _ok()
+    r = _clean()
     r.held.rate, r.ref.rate = 0.90, 0.96
     r.pairs = _pairs([90, 91, 89, 90, 90, 91, 89, 90], [96, 95, 97, 96, 96, 95, 97, 96])
     assert "worse than fixed" in " ".join(verdict(r)[1])
-    r = _ok()
+    r = _clean()
     r.ref, r.pairs = None, []
     assert "no interleaved" in " ".join(verdict(r)[1])
-    r = _ok()
+    r = _clean()
     r.held.changes = 9
     assert "flapping" in " ".join(verdict(r)[1])
-    r = _ok()
+    r = _clean()
     r.render_adaptive = {"fps_median": 40}
     assert "render" in " ".join(verdict(r)[1])
-    r = _ok()
+    r = _clean()
     r.resets["a"] = ["rst:0xc (SW_CPU_RESET)"]
     assert not verdict(r)[0]
-    r = _ok()
+    r = _clean()
     r.held = None
     assert not verdict(r)[0]
+    # A lossy board whose loss the loop escapes: held is judged against the reference only.
+    r = _ok()
+    r.held.rate = 0.85
+    assert not verdict(r)[0]
+
+
+def test_a_lossy_link_fails_ungraded_never_skips():
+    """Train 1224-336 (rig-5): 0x14 itself delivered 0.72-0.76 per block, held the same, the
+    loop searched (13 changes). The run can't grade the loop: it FAILS as ungraded with the
+    channel evidence (D-648), and the flapping is a note, not a failure of the loop."""
+    r = _clean()
+    r.fixed.rate = 0.733
+    r.converge = Phase("converge", 0.695, 599, 0x0E, 14)
+    r.held = Phase("held", 0.735, 1121, 0x12, 13)
+    r.ref = Phase("ref", 0.723, 1146, 0x14)
+    r.pairs = _pairs([73, 75, 72, 74, 73, 74, 72, 75], [72, 73, 71, 74, 72, 73, 72, 72])
+    r.rssi = -43
+    ok, why = verdict(r)
+    assert not ok and len(why) == 1 and why[0].startswith("ungraded:"), why
+    assert "0.723" in why[0] and "rssi -43 dBm" in why[0] and "ref blocks 0.710..0.740" in why[0]
+    assert "SKIP" not in markdown(r, ok, why)
+    assert any("13 level changes" in n for n in notes(r))
+    # The loop doing worse than fixed on that channel is still the loop's failure.
+    r.pairs = _pairs([60, 62, 61, 60, 61, 62, 60, 61], [72, 73, 71, 74, 72, 73, 72, 72])
+    r.held.rate = 0.61
+    why = verdict(r)[1]
+    assert any("worse than fixed" in w for w in why) and any(w.startswith("ungraded:") for w in why)
+
+
+def test_loop_checks_are_notes_on_a_marginal_channel():
+    """Between TARGET and CLEAN_REF the loop may rightly keep searching: reported, not gated."""
+    r = _clean()
+    r.ref.rate, r.held.rate = 0.915, 0.912
+    r.pairs = _pairs([91, 92, 91, 91, 90, 92, 91, 92], [91, 92, 92, 91, 91, 92, 91, 92])
+    r.held.changes, r.held.pwr_end, r.converge.pwr_end = 9, 0x14, 0x14
+    ok, why = verdict(r)
+    assert ok, why
+    assert len(notes(r)) == 3
 
 
 def test_paired_gap():
