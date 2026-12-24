@@ -60,51 +60,8 @@ let
   # measured on rig-4's p4-c/p4-d; 5.6 connects and flashes). Shipped as `esptool5`
   # only, beside the default esptool, so the C6 fleet keeps the flasher it is proven
   # on; hitl-flash picks it for chip esp32p4.
-  espPylib = p.python3Packages.buildPythonPackage rec {
-    pname = "esp_pylib";
-    version = "1.2.0";
-    format = "wheel";
-    src = p.fetchPypi {
-      inherit pname version format;
-      dist = "py3";
-      python = "py3";
-      hash = "sha256-WB/THrINtLgFGf6IPq6s9bPGosC3zONTp9Mmrny9T18=";
-    };
-    dependencies = with p.python3Packages; [ rich click rich-click pyserial websockets ];
-    doCheck = false;
-  };
-  esptool5Pkg = p.python3Packages.buildPythonApplication rec {
-    pname = "esptool";
-    version = "5.6.0";
-    pyproject = true;
-    src = p.fetchPypi {
-      inherit pname version;
-      hash = "sha256-hscknpzDqCTgMu3puiCrrQV6LEniMUGMxPArF3uzb0I=";
-    };
-    build-system = with p.python3Packages; [ setuptools ];
-    dependencies = with p.python3Packages; [
-      bitstring
-      cryptography
-      ecdsa
-      intelhex
-      pyserial
-      pyyaml
-      reedsolo
-      click
-      rich-click
-      espPylib
-    ];
-    pythonRelaxDeps = true;
-    doCheck = false;
-    pythonImportsCheck = [ "esptool" ];
-    # 5.x also installs esptool.py/espefuse.py/espsecure.py shims into bin/, which is
-    # sys.path[0] for the wrapped entry points, so `import esptool` found the shim.
-    postFixup = "rm -f $out/bin/*.py $out/bin/.*.py-wrapped";
-  };
-  esptool5 = p.runCommand "esptool5" { } ''
-    mkdir -p $out/bin
-    ln -s ${esptool5Pkg}/bin/esptool $out/bin/esptool5
-  '';
+  # Defined in esptool5.nix (shared with the Mac benches, hitl-darwin.nix).
+  esptool5 = import ./esptool5.nix { inherit p; };
 
   # Python with pyserial + bleak + websockets actually importable (listing them
   # separately does NOT put them on sys.path). bleak = BLE central via the host
