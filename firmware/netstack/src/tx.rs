@@ -569,7 +569,7 @@ pub fn txq_unsticks() -> (u32, u32) {
 
 /// Take hardware queue `queue` out of a hung state, the vendor's TX-timeout service
 /// (libpp `lmacProcessTxTimeout`): `lmacDisableTransmit` (hold the TX engine with the CCA
-/// override, `delay` ~16 us, invalidate the queue's PLCP0, release, and disable the queue
+/// override, `delay` ~16 us, invalidate the queue's PLCP0, restore the override, and disable the queue
 /// if it was still armed), then `hal_mac_clr_txq_state(1, queue)` and our completed bit.
 /// The next [`TxRing::arm_ex`] / [`TxRing::arm`] re-enables the queue with a fresh PLCP0.
 ///
@@ -585,13 +585,15 @@ pub unsafe fn txq_unstick(queue: usize, delay: impl FnOnce()) {
     if queue >= 4 {
         return;
     }
-    let cca = mmio::read32(mac::TX_CCA) & 0x3fff_ffff;
+    let cca = mmio::read32(mac::TX_CCA);
     mmio::write32(mac::TX_CCA, cca | 0xc000_0000);
     delay();
     let plcp = mac::txq_reg(mac::TXQ_PLCP0_BASE, queue, mac::TXQ_STRIDE);
     let v = mmio::read32(plcp);
     mmio::write32(plcp, v & !PLCP0_VALID);
-    mmio::write32(mac::TX_CCA, mmio::read32(mac::TX_CCA) & 0x3fff_ffff);
+    // The vendor releases to 0, its only setting; put back whatever was there (0 in
+    // service), so an override someone else holds (the dev image's WIFI TXHOLD) stays.
+    mmio::write32(mac::TX_CCA, cca);
     if v & PLCP0_VALID != 0 {
         mmio::write32(plcp, mmio::read32(plcp) & !PLCP0_ARM);
     }
@@ -749,6 +751,10 @@ mod tests {
             assert_eq!(mmio::test_get(mac::TX_CCA).unwrap(), 0x0000_5a5a, "override released, rest kept");
             assert_eq!(mmio::test_get(mac::TXQ_COMPLETE_CLR).unwrap(), 1 << (16 + q));
             assert_eq!(mmio::test_get(mac::TXQ_CLR_STATE_B).unwrap() & (1 << q), 1 << q);
+            // An override that was already on before the recovery is left on.
+            mmio::test_seed(mac::TX_CCA, 0xc000_0001);
+            unsafe { txq_unstick(q, || ()) };
+            assert_eq!(mmio::test_get(mac::TX_CCA).unwrap(), 0xc000_0001);
             // A fresh arm re-enables the queue.
             let mut ring: TxRing<2> = TxRing::new();
             let i = ring.load_frame_next(&[0xd0; 40], q).unwrap();
