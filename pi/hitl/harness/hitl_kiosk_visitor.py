@@ -55,20 +55,32 @@ SECRET_FX = """void update() {}
 vec3 shade(Led led) { return vec3(1.0, 1.0, 0.0); }
 """
 
-# Rig-side: the DUT's (argv --address) scan response, manufacturer data included.
+# Rig-side: the DUT's (argv --address) adverts and scan responses, manufacturer data
+# included: every report in the window ("reports", oldest first), not the snapshot at its
+# end. The advert's mesh beacon and the scan response's kiosk marker share company id
+# 0xFFFF and BlueZ keeps one entry per id, so the snapshot holds whichever came last
+# (kiosk_visitor_core.kiosk_adv_reports).
 ADV_SCAN = """
 import asyncio, json, sys
 from bleak import BleakScanner
 from hitl_improv import _adapter_kwargs
 want = sys.argv[sys.argv.index("--address") + 1].lower()
 async def main():
+    reports, name, seen = [], None, False
+    def on_report(dev, a):
+        nonlocal name, seen
+        if dev.address.lower() != want:
+            return
+        seen, name = True, dev.name or name
+        md = {str(k): bytes(v).hex() for k, v in (a.manufacturer_data or {}).items()}
+        if md and (not reports or reports[-1] != md):
+            reports.append(md)
     for _ in range(4):
-        found = await BleakScanner.discover(timeout=6, return_adv=True, **_adapter_kwargs())
-        for addr, (dev, a) in found.items():
-            if addr.lower() == want:
-                md = {str(k): bytes(v).hex() for k, v in (a.manufacturer_data or {}).items()}
-                if md or _ == 3:
-                    return {"ok": True, "seen": True, "mfr": md, "name": dev.name}
+        async with BleakScanner(detection_callback=on_report, **_adapter_kwargs()):
+            await asyncio.sleep(6)
+        if reports or (_ == 3 and seen):
+            return {"ok": True, "seen": True, "mfr": reports[-1] if reports else {},
+                    "reports": reports, "name": name}
     return {"ok": False, "seen": False, "error": "DUT not seen in 4 scans"}
 print(json.dumps(asyncio.run(main())))
 """
@@ -396,7 +408,10 @@ async def phase_main(
             if not a.get("seen"):
                 run.skip(P, f"adv scan ({a.get('error')})")
             else:
-                flags = core.kiosk_adv(a.get("mfr") or {})
+                flags = core.kiosk_adv_reports(a.get("reports") or [a.get("mfr") or {}])
+                _log(
+                    f"[kiosk_visitor] adv: {len(a.get('reports') or [])} report(s) {a.get('reports')}"
+                )
                 run.check(
                     P,
                     "kiosk_marker",
