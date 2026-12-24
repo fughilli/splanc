@@ -50,7 +50,8 @@ let
   # the discovery pool ([sshPort+discoverMaxDuts .. +networkMaxDuts)), so a
   # hot-plugged board can never steal one. Keep this in sync with the daemon's
   # --network-max-duts below and open the range in the firewall.
-  networkMaxDuts = 4;
+  # 6: rig-1 seeds its 3 network DUTs plus 2 P4 + C6 boards (= catalog seeded_max).
+  networkMaxDuts = 6;
 
   # Run reservation containers UNprivileged so each is confined to its own DUT's
   # tty (mounted as /dev/ttyACM0) plus the USB bus — a privileged container
@@ -287,13 +288,16 @@ let
     options.hitl.maxConcurrent = lib.mkOption {
       type = lib.types.ints.unsigned;
       default =
-        if config.networking.hostName == "hitl-rig-1" then 6
+        # rig-1: 4 C6s + 2 led-mapper Pis, plus its 2 seeded P4 + C6 boards (2026-12-23),
+        # so a P4 reservation doesn't wait behind a full C6 queue (as on rig-4).
+        if config.networking.hostName == "hitl-rig-1" then 8
         else if config.networking.hostName == "hitl-rig-2" then 5
         # rig-4: its 4 C6s plus the 2 seeded P4 + C6 boards (esp32p4-c6, on their own
         # CH343 ports). At 4, a busy C6 queue held every slot and a P4 reservation
         # waited behind it with both P4 boards free.
         else if config.networking.hostName == "hitl-rig-4" then 6
-        else if config.networking.hostName == "hitl-rig-5" then 4
+        # rig-5: 4 C6s plus its 2 seeded P4 + C6 boards, same shape as rig-4.
+        else if config.networking.hostName == "hitl-rig-5" then 6
         else 2;
       description = "Host-wide cap on concurrently-active reservations (0 = unlimited).";
     };
@@ -305,6 +309,8 @@ let
           esp32c6 = 4;
           # ... and the 2 network led-mapper Pis, the "current 2" they used to share.
           "led-mapper-pi" = 2;
+          # The two P4 + C6 boards on its bus-3 hub (seeded units).
+          "esp32p4-c6" = 2;
         } else if config.networking.hostName == "hitl-rig-2" then {
           # Its 2 analyzer-tapped C6s on root ports + 3 on the powered USB hub (a 5th
           # board was plugged in 2026-11-19). Was 4: with 5 boards that left one C6
@@ -322,8 +328,8 @@ let
           # the two separate USB2 ports (buses 5-8). So no bus carries more than
           # rig-1's 4-behind-one-hub, and each rig has one C6 per AP-lock contender.
           esp32c6 = 4;
-        } // lib.optionalAttrs (config.networking.hostName == "hitl-rig-4") {
-          # The two P4 + C6 boards (seeded units, pi/hitl/reserve/README.md).
+        } // lib.optionalAttrs (lib.elem config.networking.hostName [ "hitl-rig-4" "hitl-rig-5" ]) {
+          # Each has two P4 + C6 boards (seeded units, pi/hitl/reserve/README.md).
           "esp32p4-c6" = 2;
         } else { };
       example = { esp32c6 = 2; "led-mapper-pi" = 2; };
