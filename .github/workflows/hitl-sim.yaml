@@ -40,6 +40,9 @@ env:
   SHARDS: '6'
 jobs:
   gate:
+    # Never for a fork PR (it gets no secrets anyway): the sim job needs this one, so
+    # it is skipped too (tools/ci_policy/test_workflow_secrets.py).
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     outputs:
       enabled: ${{ steps.check.outputs.enabled }}
