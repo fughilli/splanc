@@ -23,7 +23,14 @@ _FLASHED = re.compile(r"^=== FLASHED rc=(-?\d+)", re.M)
 _PENDING_BOOT = re.compile(r"\[ota\] layout=loader\+app\b.*\bpending=1\b")
 _HEALTHY = re.compile(r"\[ota\] healthy after \d+ ms: marked valid")
 _ROLLED_BACK = re.compile(r"\[loader\] (recovery: reason=rolled_back|status reason=rolled_back)")
-_CRASH = re.compile(r"Guru Meditation|abort\(\) was called|\[loader\] app boot died")
+# A crash. The loader's "[loader] app boot died at step N ... pc_from=<src>" is its
+# record of the previous boot ending early; only pc_from=panic is a crash. The port
+# reset this gate sends shows up as "reset=11 ... exc=0 pc_from=rom" followed by the
+# one retry ("rolled back by a power cut ... retrying it once"), which is the expected
+# path (train 1224-345, c6-107950 and two other C6s).
+_CRASH = re.compile(
+    r"Guru Meditation|abort\(\) was called|\[loader\] app boot died\b[^\n]*\bpc_from=panic\b"
+)
 _RESTART = "restarting to apply"
 
 

@@ -13,6 +13,9 @@ BOOT1 = (
 )
 RETRY_BOOT = (
     "rst:0x15 (USB_UART_HPSYS),boot:0x1e (SPI_FAST_FLASH_BOOT)\n"
+    # The loader's record of the boot the port reset cut short (not a crash: pc_from=rom).
+    "[t=343] [loader] app boot died at step 18 (loop) reset=11 pc=0x4080bee4 exc=0 boots=102 "
+    "fw=5298231e pc_from=rom\n"
     "[t=356] [loader] app rolled back by a power cut during its verify window: retrying it once\n"
     "[t=641] [loader] booting the app (set_boot_partition=0)\n"
     "[ota] layout=loader+app slot=app pending=1 net_required=0 crash_count=0 last=\n"
@@ -104,6 +107,20 @@ def test_crash_applying_board_fails():
         "applied (saved for the next boot)\nGuru Meditation Error\n",
     )
     assert verdict(text)[0] == "FAIL"
+
+
+def test_a_panic_recorded_by_the_loader_after_the_reset_fails():
+    text = GOOD.replace("pc_from=rom", "pc_from=panic").replace("exc=0", "exc=4")
+    status, why = verdict(text)
+    assert status == "FAIL"
+    assert "crashed" in why
+
+
+def test_the_port_reset_record_is_not_a_crash():
+    # train 1224-345: the loader reported the interrupted verify boot, retried, and the
+    # app came up healthy with the board kept; the gate called that a crash.
+    assert "pc_from=rom" in GOOD
+    assert verdict(GOOD) == ("PASS", verdict(GOOD)[1])
 
 
 def test_result_line():
