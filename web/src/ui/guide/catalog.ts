@@ -957,6 +957,114 @@ export const GUIDE_TOPICS: GuideTopic[] = [
     ],
   },
   {
+    id: "osc",
+    title: "OSC & TouchOSC",
+    icon: "midi",
+    tab: "settings",
+    route: "/settings/midi",
+    summary: "Drive an effect's sliders from TouchOSC, or any OSC app, over Wi-Fi.",
+    sections: [
+      {
+        body: [
+          "Every Splanc lamp listens for OSC on UDP port 9000. Each OSC message sets one of " +
+            "the running effect's uniforms (the values you see as sliders) by its name. " +
+            "Nothing to set up on the lamp, and no bridge or computer in between.",
+        ],
+      },
+      {
+        heading: "1. Find the lamp's IP address",
+        bullets: [
+          "In the app: Devices ▸ tap the lamp ▸ **Open device details** ▸ **Device " +
+            "information** shows its LAN address (for example `192.168.1.42`).",
+          "Or look it up in your router's list of connected devices.",
+          "Give the lamp a fixed address (a DHCP reservation in your router), so TouchOSC " +
+            "still finds it after the lamp or the router restarts.",
+        ],
+      },
+      {
+        heading: "2. Point TouchOSC at the lamp",
+        bullets: [
+          "In TouchOSC, open **Connections** ▸ **OSC** and set a connection to **UDP**.",
+          "**Host**: the lamp's IP address. **Send port**: `9000`. The receive port does not " +
+            "matter.",
+          "The phone, tablet or computer running TouchOSC must be on the same network as the " +
+            "lamp.",
+        ],
+      },
+      {
+        heading: "3. Give each control an address",
+        body: [
+          "A control's OSC address is `/` followed by the uniform's name. The lamp writes " +
+            "the numbers exactly as they arrive and does not rescale them. TouchOSC sends 0 " +
+            "to 1 by default, so set each control's value range to the uniform's range.",
+        ],
+        bullets: [
+          "`/speed` with one number sets a float uniform called `speed`.",
+          "`/center` with two numbers sets a `vec2` (or the first two parts of a `vec3` or " +
+            "`vec4`).",
+          "`/center/x`, `/center/y`, `/tint/z`, `/tint/w` set one part and leave the others " +
+            "alone.",
+          "`/pose/12` with three numbers sets parts 12 to 14 (counted from 0), for matrices.",
+          "Whole numbers and true/false work too: true is 1, false is 0.",
+        ],
+      },
+      {
+        heading: "Worked examples",
+        bullets: [
+          "**A fader to a float.** The effect declares " +
+            "`uniform float speed : 0.0 .. 4.0 = 1.0;`. Add a fader, set its address to " +
+            "`/speed` and its range to 0 to 4. Moving it sends `/speed` with one number, " +
+            "such as 2.5.",
+          "**An XY pad to a vec2.** The effect declares " +
+            "`uniform vec2 center : -1.0 .. 1.0 = 0.0, 0.0;`. Add an XY pad with the address " +
+            "`/center` and both axes ranged -1 to 1. It sends both numbers in one message, " +
+            "like `/center -0.3 0.6`. If your pad sends each axis on its own, use " +
+            "`/center/x` and `/center/y`.",
+          "**A button.** The effect declares `uniform bool strobe = false;`. Add a button " +
+            "with the address `/strobe`. A momentary button sends 1 when pressed and 0 when " +
+            "released, so the strobe runs while you hold it; a toggle button flips it on and " +
+            "off.",
+        ],
+      },
+      {
+        heading: "Finding an effect's uniform names",
+        bullets: [
+          "In the app, open the effect in the effect editor. Each `uniform` line in the " +
+            "source names one: `uniform float speed ...` is `/speed`. The Uniforms pane shows " +
+            "a slider for each.",
+          "With an AI agent connected to your lamps, ask it to list the effect's uniforms " +
+            "(its `list_uniforms` tool gives each name, size and range).",
+          "Names are case-sensitive. A message for a name the effect doesn't have is ignored.",
+          "OSC drives the effect that is showing. During a crossfade it follows the effect " +
+            "you are fading to.",
+        ],
+      },
+      {
+        heading: "Gotchas",
+        bullets: [
+          "**Same network.** TouchOSC and the lamp must be on the same Wi-Fi or LAN. Guest " +
+            "networks and \"client isolation\" settings block it. The lamp listens only while " +
+            "it is on Wi-Fi, not when it is connected over Bluetooth alone.",
+          "**Send to the lamp's own address.** Broadcast addresses (ending in `.255`) and " +
+            "multicast addresses are not a supported way to reach a lamp: Wi-Fi delivers them " +
+            "slowly and unreliably, and some routers drop them. To control several lamps, add " +
+            "one connection per lamp.",
+          "**Rate.** The lamp applies OSC once per frame, and the newest value wins, so a " +
+            "fast fader never queues up. It was measured with 4 controls each sending 100 " +
+            "messages a second. On a light effect a change was on the LEDs in about 20 ms " +
+            "(under 30 ms for 99 % of changes); on a heavy effect running at 15 frames a " +
+            "second, it took about two frames. Sending faster than the effect's frame rate " +
+            "(at most 60 a second) gains nothing.",
+          "**About 12 at once.** Between two frames a lamp keeps the newest value of about " +
+            "12 controls (32 on an ESP32-P4 lamp; a big matrix counts as several). Moving more " +
+            "controls than that in the same instant can drop some changes.",
+          "**Live only.** OSC changes are not saved on the lamp. After a restart, or when the " +
+            "effect changes, the uniforms go back to their saved values.",
+        ],
+      },
+    ],
+  },
+  {
     id: "appearance",
     title: "Appearance & behavior",
     icon: "settings",
