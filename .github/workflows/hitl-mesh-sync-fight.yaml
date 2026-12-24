@@ -31,13 +31,18 @@ on:
         required: false
         default: 'http://hitl-rig-4:8087'
 
+# The job reads the repo and uploads an artifact; the token needs nothing more.
+permissions:
+  contents: read
+
 concurrency:
   group: hitl-mesh-sync-fight
   cancel-in-progress: false
 
 jobs:
   mesh_sync_fight:
-    if: github.repository == 'fughilli/splanc'
+    # Never on a fork, and never for pull-request code (it joins the tailnet with TS_AUTHKEY).
+    if: github.repository == 'fughilli/splanc' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 300
     environment: HITL
