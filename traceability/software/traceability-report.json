@@ -20,9 +20,9 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5173,
+    "test_cases": 5178,
     "test_cases_owned": 989,
-    "test_cases_unowned": 4184,
+    "test_cases_unowned": 4189,
     "test_cases_quarantined": 0,
     "gaps": 86
   },
@@ -1085,6 +1085,14 @@
         "quarantined": 0,
         "owners": [],
         "synthetic": true,
+        "ran": true
+      },
+      "//firmware/player_app:board_id_test": {
+        "cases": 5,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
         "ran": true
       },
       "//firmware/player_app:boot_heap_budget_test": {
@@ -7608,6 +7616,51 @@
       "status": "passed",
       "declared": [],
       "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:board_id_test#board_id::boot_pins_respects_capacity",
+      "target": "//firmware/player_app:board_id_test",
+      "path": "board_id::boot_pins_respects_capacity",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:board_id_test#board_id::default_board_drives_nothing_and_reserves_nothing",
+      "target": "//firmware/player_app:board_id_test",
+      "path": "board_id::default_board_drives_nothing_and_reserves_nothing",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:board_id_test#board_id::parse_names",
+      "target": "//firmware/player_app:board_id_test",
+      "path": "board_id::parse_names",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:board_id_test#board_id::xiao_drives_rf_switch_then_ceramic_antenna",
+      "target": "//firmware/player_app:board_id_test",
+      "path": "board_id::xiao_drives_rf_switch_then_ceramic_antenna",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:board_id_test#board_id::xiao_reserves_its_pins_and_moves_led_channel_1",
+      "target": "//firmware/player_app:board_id_test",
+      "path": "board_id::xiao_reserves_its_pins_and_moves_led_channel_1",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
     },
     {
       "case": "//firmware/player_app:boot_heap_budget_test#[target]",
