@@ -31,6 +31,7 @@ py_test(
         "test_ble_lock_core.py",
         "test_ble_player.py",
         "test_ble_rename_core.py",
+        "test_board_apply_core.py",
         "test_board_caps.py",
         "test_bridge_mesh_join_core.py",
         "test_bridge_recovery.py",
