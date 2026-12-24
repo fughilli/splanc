@@ -541,6 +541,33 @@
     min-height: var(--desktop-bar-height);
     margin-inline: 0;
   }
+  /* An open panel: only its body scrolls. The head (title, Close) sits outside the
+     scroller, so content never slides under Close (layout guard: Close overlapped the
+     scrolled rows), and the footer stays in reach. */
+  /* Outranks the column's own `display: block; overflow: hidden auto` above (0,4,0). */
+  .shell--desktop-nav .desktop-details:has(> .desktop-details-selection > .desktop-detail-panel) {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .desktop-details-selection:has(> .desktop-detail-panel),
+  .desktop-detail-panel {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+  .desktop-detail-panel > .k-sheet-head,
+  .desktop-detail-panel > .k-sheet-footer {
+    flex: none;
+  }
+  .desktop-detail-panel > :nth-child(2) {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
   @container (width < 18rem) {
     .desktop-detail-panel .k-sheet-controls {
       display: contents;
