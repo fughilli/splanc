@@ -32,6 +32,8 @@ import { join } from "node:path";
 
 import { BRIDGE_FIRMWARE, deviceHasMesh, MESH_RELAY_TYPES, meshResultError, type MeshResultInfo, type MeshStateInfo } from "../../../web/src/net/mesh";
 import { isMemberOf, unlockFixture } from "../../../web/src/net/meshAdmin";
+import { getMeshTelemetry, type MeshTelemetry } from "../../../web/src/net/meshTelemetry";
+import { deviceHasLog } from "../../../web/src/net/deviceLog";
 import { decodeDelegation, fromHex, toHex, webCryptoSigner, type MeshAdminSigner } from "../../../web/src/net/meshKeys";
 import type { Hub } from "../hub";
 import type { DeviceSession } from "../session";
@@ -387,7 +389,12 @@ export async function pickGateway(hub: Hub, name?: string): Promise<{ session: D
 }
 
 /** The mesh's topology through a gateway, with this bridge's own membership. */
-export async function meshView(hub: Hub, mesh: BridgeMesh | null, gateway?: string): Promise<Record<string, unknown>> {
+export async function meshView(
+  hub: Hub,
+  mesh: BridgeMesh | null,
+  gateway?: string,
+  opts: { telemetry?: boolean; readTelemetry?: (node: number, source: number) => Promise<MeshTelemetry> } = {},
+): Promise<Record<string, unknown>> {
   const bridge = mesh ? mesh.summary() : null;
   const g = await pickGateway(hub, gateway);
   const state = await g.session.run(() => g.session.client.getMeshTopology());
@@ -401,7 +408,27 @@ export async function meshView(hub: Hub, mesh: BridgeMesh | null, gateway?: stri
     sync: m.sync ?? 0,
     hops: m.hops ?? 0,
     neighbours: (m.neighbours ?? []).map((n) => ({ node: n.node, rssi: n.rssi ?? 0, ...(n.txOkPct !== undefined ? { tx_ok_pct: n.txOkPct } : {}), ...(n.rangeM !== undefined ? { range_m: n.rangeM } : {}) })),
-  }));
+  })) as Record<string, unknown>[];
+  // Each fixture's health (#1424): read one after the other through the gateway, behind
+  // its controls (a busy gateway is waited out, up to the read's budget).
+  if (opts.telemetry) {
+    const client = g.session.client as unknown as Parameters<typeof getMeshTelemetry>[0] & { welcome?: unknown };
+    const can = deviceHasLog(client.welcome as never);
+    const read = opts.readTelemetry ?? ((node: number, source: number) => g.session.run(() => getMeshTelemetry(client, node, { source })));
+    for (const m of members) {
+      if (m["kind"] !== "fixture") continue;
+      if (!can) {
+        m["telemetry"] = { error: "the gateway's firmware can't read members' telemetry" };
+        continue;
+      }
+      try {
+        const t = await read(m["node"] as number, 0);
+        m["telemetry"] = t.p4 ? { c6: t, p4: await read(m["node"] as number, 1).catch((e: Error) => ({ error: e.message })) } : t;
+      } catch (e) {
+        m["telemetry"] = { error: (e as Error).message };
+      }
+    }
+  }
   return {
     gateway: g.name,
     mesh_id: state.meshId ?? 0,

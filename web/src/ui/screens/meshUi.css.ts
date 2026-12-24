@@ -69,6 +69,9 @@ const CSS = `
 
 .mesh-kv { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 0.9375rem; }
 .mesh-kv > span:first-child { color: var(--text-dim); }
+.mesh-kv > span:last-child { text-align: right; }
+.mesh-kv--warn > span:last-child { color: var(--warn); font-weight: 600; }
+.mesh-health-chip { font-size: 0.8125rem; font-weight: 600; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.04em; margin: 16px 0 4px; }
 .mesh-sheet { display: flex; flex-direction: column; gap: 16px; padding-bottom: 8px; }
 .share-code { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--border); border-radius: var(--r-ctrl); background: var(--surface); }
 .share-code[hidden] { display: none; }

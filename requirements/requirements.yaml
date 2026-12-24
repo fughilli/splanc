@@ -772,10 +772,12 @@ requirements:
       with no control dropped (#1424).
     satisfies: [UN-7, UN-5, UN-9]
     method: hitl
-    modules: [firmware, web]
+    modules: [firmware, web, agent]
     verified_by:
       - '//firmware/player_app:telemetry_test'
       - '//firmware/player_app:telemetry_record_test'
+      - '//web:meshTelemetry_test'
+      - '//agent:mesh_telemetry_test'
 
 # --------------------------------------------------------------------------- #
 # Risks (FUG-88 RISK-1..12)                                                   #
