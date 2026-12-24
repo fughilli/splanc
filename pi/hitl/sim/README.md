@@ -28,8 +28,8 @@ four-line hook at the bottom of `hitl_client.py`) and answers the same calls.
 2. `git clone https://github.com/simantic-dev/examples` for three Python peers
    (`peers/ble/host_central.py`, `peers/ble/host_central_client.py`, `peers/led/ws2812.py`):
    `PYRITE_PEERS=<path>` (`PYRITE_WS2812` overrides the decoder path).
-3. esptool (`HITL_PYRITE_ESPTOOL`, default
-   `~/.espressif/python_env/idf6.1_py3.15_env/bin/python -m esptool`).
+3. esptool: set `HITL_PYRITE_ESPTOOL` to the command that runs it, e.g. `python -m esptool`.
+   (The default, `~/.espressif/python_env/idf6.1_py3.15_env/bin/python -m esptool`, fits one setup.)
 4. Python deps: `pip install protobuf grpcio-tools websockets fastapi pydantic numpy scipy`,
    generate `ledmapper_pb2`
    (`python -m grpc_tools.protoc -Ishared/protocol/proto --python_out=<gen> shared/protocol/proto/ledmapper.proto`),
@@ -66,6 +66,8 @@ rustc --edition 2021 -O fx_compiler/bin/compile_main.rs --extern ledmapper_fx_co
 
 ## Differences from the rig, on purpose
 
+- **A test's own ssh command runs on your machine:** the simulated rig is this host, so a command built
+  from `_ssh_base()` runs here, as you.
 - **hitl-flash restarts the sim** with the merged image instead of running esptool over RFC 2217. A
   flash is a cold boot (an erased filesystem with `--erase-fs`), and so is `--reset` without
   `HITL_PYRITE_RFC2217=1` (for `sim` 0.11.9 and older, whose scenarios have no `bridge: rfc2217:`),

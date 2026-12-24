@@ -232,7 +232,8 @@ class PyriteReservation(Reservation):
 
     def _serve_status(self) -> str:
         """The rig daemon's HTTP face the LED test reads directly: /status (a logic analyzer is present) and the
-        analyzer broker's `capture` op, answered by the WS2812 decoder peer. Other broker ops are 501.
+        analyzer broker's `capture` op, answered by the WS2812 decoder peer. Other broker
+        ops are 400: hitl_client retries a 5xx as a restarting daemon.
         """
         import http.server
 
@@ -271,7 +272,7 @@ class PyriteReservation(Reservation):
                 )
                 if body.get("op") != "capture":
                     return self._send(
-                        501,
+                        400,
                         {
                             "error": f"pyrite backend serves analyzer op 'capture' only, not {body.get('op')!r}"
                         },
