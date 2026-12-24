@@ -174,4 +174,10 @@ const CSS = `
 .vset-line { margin: var(--sp-2) 0 0; color: var(--text-dim); font-size: var(--f-caption); }
 .vset-actions { display: flex; flex-wrap: wrap; gap: var(--sp-3); margin-top: var(--sp-3); }
 .vset-actions[hidden] { display: none; }
+.vset-pause { margin-top: var(--sp-4); padding-top: var(--sp-4); border-top: 1px solid var(--border); }
+.vset-pause .k-slider { margin-bottom: var(--sp-1); }
+.vset-pause .k-slider-head { font-size: inherit; color: var(--text); font-weight: 600; margin-bottom: var(--sp-2); }
+.vset-pause .k-slider-val { font-weight: 600; }
+.vset-pause input[type="range"] { min-height: 32px; }
+.vset-pause-ends { display: flex; justify-content: space-between; gap: var(--sp-3); color: var(--text-dim); font-size: var(--f-caption); }
 `;
