@@ -87,6 +87,15 @@
 #include "firmware/player_app/mesh_grid.h"
 #include "firmware/player_app/improv_codec.h"
 #include "firmware/player_app/board_caps_res.h"  // board_caps_binaryproto[] / _len
+#include "firmware/player_app/board_id.h"  // which board: the XIAO C6's RF switch (BOARD)
+#if defined(LM_NETSTACK) && defined(CONFIG_IDF_TARGET_ESP32C6) && !defined(LM_LINK)
+// A C6 player with its own radio: the board setting (board_id.h) applies.
+#define LM_BOARD_ID 1
+#include "driver/gpio.h"
+#include "nvs.h"
+#include "nvs_flash.h"
+#include "firmware/player_app/board_caps_xiao_res.h"  // board_caps_xiao_binaryproto[] / _len
+#endif
 #include "firmware/player_app/led_config.h"
 #include "firmware/player_app/ota_app.h"
 #include "firmware/player_app/player_ffi.h"
@@ -1321,6 +1330,56 @@ static uint32_t pdm_frame_min_frac() {
 static uint32_t g_hw_gen = 0;
 static int g_hw_gpio0 = LED_DATA_PIN;
 static int g_hw_gpio1 = LED_DATA_PIN_2;
+
+// The board this player runs on (board_id.h): NVS "board", set by the console's
+// "BOARD <name>" and read by board_begin() before the LEDs and the radio come up.
+static lm_board::Board g_board = lm_board::Board::kDefault;
+// For sensor_bus.cpp (weak there): a pin the board itself owns (the XIAO's RF switch).
+extern "C" bool lm_board_gpio_reserved(int pin) { return lm_board::gpio_reserved(g_board, pin); }
+
+#if defined(LM_BOARD_ID)
+// Drive the board's own pins (the XIAO's RF switch power + antenna select). Level first,
+// then output, so the pin never glitches the other way.
+static void board_drive_pins() {
+  lm_board::PinLevel pins[4];
+  size_t n = lm_board::boot_pins(g_board, pins, 4);
+  for (size_t i = 0; i < n; i++) {
+    const gpio_num_t g = (gpio_num_t)pins[i].gpio;
+    gpio_reset_pin(g);
+    gpio_set_pull_mode(g, GPIO_FLOATING);
+    gpio_set_level(g, (uint32_t)pins[i].level);
+    gpio_set_direction(g, GPIO_MODE_OUTPUT);
+  }
+}
+
+// Boot: which board (NVS "board"; absent = the default SuperMini wiring) and its pins, before
+// the LED driver claims GPIOs and before BLE/Wi-Fi start. Reads NVS through its own read-only
+// handle (setup() opens `prefs` later); a fresh chip has no namespace yet, which is quiet here.
+static void board_begin() {
+  nvs_handle_t h;
+  esp_err_t e = nvs_open("ledmapper", NVS_READONLY, &h);
+  if (e == ESP_ERR_NVS_NOT_INITIALIZED && nvs_flash_init() == ESP_OK) {
+    e = nvs_open("ledmapper", NVS_READONLY, &h);
+  }
+  if (e == ESP_OK) {
+    char b[16] = {0};
+    size_t n = sizeof b;
+    lm_board::Board parsed;
+    if (nvs_get_str(h, "board", b, &n) == ESP_OK && lm_board::parse(b, strlen(b), &parsed)) {
+      g_board = parsed;
+    }
+    nvs_close(h);
+  }
+  g_hw_gpio0 = lm_board::led_gpio(g_board, LED_DATA_PIN, LED_DATA_PIN);
+  g_hw_gpio1 = lm_board::led_gpio(g_board, LED_DATA_PIN_2, LED_DATA_PIN_2);
+  if (g_board == lm_board::Board::kDefault) return;
+  board_drive_pins();
+  Log().printf("[board] %s: RF switch on (GPIO%d low), ceramic antenna (GPIO%d low), LED ch1 "
+               "default GPIO%d\n",
+               lm_board::name(g_board), lm_board::kXiaoRfSwitchPowerGpio,
+               lm_board::kXiaoAntennaSelectGpio, g_hw_gpio1);
+}
+#endif
 // A GPIO change can't touch the RMT channels from the message task without
 // racing the transmit task (the sole RMT owner). The poll stages the request
 // here; the transmit task performs the reconfigure just before its next push.
@@ -1594,6 +1653,18 @@ static void poll_capture_profile() {
 static void hardware_config_begin() {
   int g0 = prefs.getInt("hw_gpio0", LED_DATA_PIN);
   int g1 = prefs.getInt("hw_gpio1", LED_DATA_PIN_2);
+  // A stored pin the board owns (GPIO14 = the XIAO's antenna select) moves to the board's
+  // default for that channel; the stored value is left for a move back to another board.
+  {
+    const int b0 = lm_board::led_gpio(g_board, g0, LED_DATA_PIN);
+    const int b1 = lm_board::led_gpio(g_board, g1, LED_DATA_PIN_2);
+    if (b0 != g0 || b1 != g1) {
+      Log().printf("[board] %s owns GPIO%d/%d: LED gpio %d/%d -> %d/%d\n", lm_board::name(g_board),
+                   lm_board::kXiaoRfSwitchPowerGpio, lm_board::kXiaoAntennaSelectGpio, g0, g1, b0, b1);
+      g0 = b0;
+      g1 = b1;
+    }
+  }
   String o0 = prefs.getString("hw_ord0", "GRB");
   String o1 = prefs.getString("hw_ord1", "GRB");
   int n0 = prefs.getInt("hw_len0", 0);
@@ -6552,6 +6623,35 @@ void netstack_console_hook(const char *line, size_t len) {
     Serial.printf("%s\n", k < 0 ? "[power] console: POWER ON|OFF|TOGGLE|STATUS [INSTANT]" : pr);
     return;
   }
+#if defined(LM_BOARD_ID)
+  // "BOARD [xiao-c6|default]": which board this is (board_id.h), persisted in NVS. A change
+  // powers a XIAO's RF switch at once, then restarts so the LED pins, the board descriptor
+  // and the radio all come up for the new board. The HITL rig sends it after each flash
+  // (hitl-flash, like WIFI TXATTEN) to the units its catalog marks as XIAOs.
+  if (len >= 5 && strncasecmp(line, "BOARD", 5) == 0 &&
+      (len == 5 || line[5] == ' ' || line[5] == '\r')) {
+    lm_board::Board want = g_board;
+    if (len > 6 && !lm_board::parse(line + 6, len - 6, &want)) {
+      Serial.printf("[board] console: BOARD [xiao-c6|default] (now %s)\n", lm_board::name(g_board));
+      return;
+    }
+    if (want == g_board) {
+      Serial.printf("[board] %s (active)\n", lm_board::name(g_board));
+      return;
+    }
+    if (want == lm_board::Board::kDefault) {
+      prefs.remove("board");
+    } else {
+      prefs.putString("board", lm_board::name(want));
+    }
+    g_board = want;
+    board_drive_pins();  // the XIAO's RF switch on now; a reset puts the pins back otherwise
+    Serial.printf("[board] %s saved, restarting to apply\n", lm_board::name(want));
+    Serial.flush();
+    netstack_prepare_restart();  // a planned restart: leave the AP first (join_guard.h)
+    esp_restart();
+  }
+#endif
   // "WIFI TXATTEN [<dB>]": the TX power cap, persisted (kTxAttenPath), "0" = full power.
   if (len >= 12 && strncasecmp(line, "WIFI TXATTEN", 12) == 0) {
 #if defined(LM_LINK)
@@ -6768,7 +6868,10 @@ void setup() {
   lm_fxdbg_bind_output(reinterpret_cast<const uint8_t *>(leds), g_led_cap,
                        reinterpret_cast<const uint8_t *const *>(&g_lut), &g_brightness);
   boot_step(lm_bootmark::kLedInit);
-  if (!ws2812_init(LED_DATA_PIN, LED_DATA_PIN_2, g_led_dma)) {
+#if defined(LM_BOARD_ID)
+  board_begin();  // before the LED driver claims GPIO14 and before the radio starts
+#endif
+  if (!ws2812_init(g_hw_gpio0, g_hw_gpio1, g_led_dma)) {
     Log().printf("[led] ws2812 RMT init FAILED (backend=%s)\n", ws2812_backend());
   }
   // No global hardware dimming. Output brightness is owned by the software
@@ -6812,7 +6915,12 @@ void setup() {
   // modes), compiled from board_caps.textproto and embedded in the image, so the
   // app's Hardware Setup pin picker reflects THIS board. Ignored if it can't
   // decode — the app falls back to a built-in catalog.
-  lm_set_board_caps((const uint8_t *)board_caps_binaryproto, board_caps_binaryproto_len);
+#if defined(LM_BOARD_ID)
+  if (g_board == lm_board::Board::kXiaoC6) {
+    lm_set_board_caps((const uint8_t *)board_caps_xiao_binaryproto, board_caps_xiao_binaryproto_len);
+  } else
+#endif
+    lm_set_board_caps((const uint8_t *)board_caps_binaryproto, board_caps_binaryproto_len);
 #ifdef LM_OSC_BENCH
   // Bench image: measure on-device, log, and halt — never brings up the radios.
   run_osc_bench();
