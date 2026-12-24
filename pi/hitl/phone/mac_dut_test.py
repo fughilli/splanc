@@ -46,6 +46,29 @@ class EsptoolCmdTests(unittest.TestCase):
             self.assertIn(want, cmd)
         self.assertNotIn("write_flash", cmd)
 
+    def test_p4_uses_esptool5_and_the_classic_reset(self) -> None:
+        p4 = dict(MANIFEST, chip="esp32p4")
+        cmd = mac_dut.esptool_cmd(p4, "/w", "/dev/cu.usbmodem5C94008577", "5.6.0")
+        self.assertEqual(cmd[:3], ["esptool5", "--chip", "esp32p4"])
+        self.assertEqual(cmd[cmd.index("--before") + 1], "default-reset")  # CH343 DTR/RTS
+        self.assertEqual(cmd[cmd.index("--after") + 1], "hard-reset")
+        self.assertIn("write-flash", cmd)
+        self.assertIn("--erase-all", cmd)
+        self.assertEqual(mac_dut.esptool_tool(MANIFEST), "esptool.py")
+
+    def test_is_p4_by_bundle_chip_or_unit_env(self) -> None:
+        old = os.environ.pop("HITL_CHIP", None)
+        try:
+            self.assertTrue(mac_dut.is_p4("esp32p4"))
+            self.assertFalse(mac_dut.is_p4("esp32c6"))
+            self.assertFalse(mac_dut.is_p4())
+            os.environ["HITL_CHIP"] = "esp32p4"
+            self.assertTrue(mac_dut.is_p4())
+        finally:
+            os.environ.pop("HITL_CHIP", None)
+            if old is not None:
+                os.environ["HITL_CHIP"] = old
+
 
 class BootTests(unittest.TestCase):
     def test_rom_line_or_app_banner_proves_the_boot(self) -> None:
