@@ -1,0 +1,44 @@
+# The single-C6 HITL tests the optional sim lane (.github/workflows/hitl-sim.yaml) runs
+# under HITL_BACKEND=pyrite: the ones RESULTS.md reports passing on the simulator.
+# Longest first: the lane deals them round-robin onto its shards, so this order
+# spreads the long ones. One label per line; `#` starts a comment.
+//pi/hitl/harness:heavy_effect_reachability
+//pi/hitl/harness:wifi_cadence
+//pi/hitl/harness:rejoin_loop
+//pi/hitl/harness:no_reboot_no_park
+//pi/hitl/harness:live_latency_netstack
+//pi/hitl/harness:fx_bench_netstack
+//pi/hitl/harness:fx_bench_jit_netstack
+//pi/hitl/harness:fx_bench_groups_netstack
+//pi/hitl/harness:ble_rename
+//pi/hitl/harness:improv_wrong_password
+//pi/hitl/harness:improv_fresh_join
+//pi/hitl/harness:upgrade_keeps_wifi
+//pi/hitl/harness:schedule_fire_netstack
+//pi/hitl/harness:identify_blink
+//pi/hitl/harness:loaded_tls_netstack
+//pi/hitl/harness:effect_store_netstack
+//pi/hitl/harness:clock_app_netstack
+//pi/hitl/harness:clock_rtc_absent_netstack
+//pi/hitl/harness:clock_sntp_netstack
+//pi/hitl/harness:connect_render_netstack
+//pi/hitl/harness:stable_identity
+//pi/hitl/harness:osc_deck_follow
+//pi/hitl/harness:wide_uniforms_netstack
+//pi/hitl/harness:preconnect_netstack
+//pi/hitl/harness:map_upload_netstack
+//pi/hitl/harness:ble_capture_e2e_netstack
+//pi/hitl/harness:ble_player_e2e_netstack
+//pi/hitl/harness:kiosk_netstack
+//pi/hitl/harness:lamp_power_netstack
+//pi/hitl/harness:video_stream_netstack
+//pi/hitl/harness:fx_debug_netstack
+//pi/hitl/harness:led_capture_netstack
+//pi/hitl/harness:led_capture_jit_netstack
+//pi/hitl/harness:led_groups_netstack
+//pi/hitl/harness:flash_render_netstack
+//pi/hitl/harness:tls_churn_netstack
+//pi/hitl/harness:tls_badmac_netstack
+//pi/hitl/harness:mdns_rename
+//pi/hitl/harness:e2e_netstack
+//pi/hitl/harness:rig_isolation
