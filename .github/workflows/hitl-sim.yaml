@@ -159,7 +159,7 @@ jobs:
         with:
           mode: wait
 
-      # This shard's tests: every SHARDS-th label of ci_tests.txt (longest first), run one
+      # This shard's tests: every SHARDS-th label of ci_tests.txt (ordered to even out the shards), run one
       # at a time (each holds a whole sim). Bazel builds each test's firmware from this
       # commit, as the real-rig lane does. TestRunner=local so the tests reach the sim
       # binary and ~/.sim_id outside the sandbox. The verdict is the real-rig lane's own
