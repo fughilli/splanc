@@ -7,7 +7,9 @@ collects every visible interactive element and fails when
 
   * two interactive elements overlap,
   * two interactive elements sit closer than ``MIN_GAP_PX`` (8 px), or
-  * an interactive element runs off the side of the viewport (a squeezed row).
+  * an interactive element runs off the side of the viewport (a squeezed row), or
+  * an interactive element spills out of the card it sits in (its nearest bordered or
+    filled box): a row too wide for its card, drawn over the card's edge.
 
 Controls that are deliberately joined (a segmented control's segments, a
 password field's show/hide eye) are exempt among themselves: mark the
@@ -83,6 +85,22 @@ COLLECT_JS = r"""
       // A visually-hidden native control (custom checkbox / radio skins).
       if (r.width <= 2 && r.height <= 2) continue;
       const joined = el.parentElement && el.parentElement.closest(joinedSel);
+      // The card it sits in: the nearest ancestor drawn as a box (a border or a fill),
+      // not itself a control. A control wider than its card spills over the card's edge.
+      let box = null;
+      for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+        if (p.matches(sel)) continue;
+        const ps = getComputedStyle(p);
+        if (ps.display === 'inline' || ps.display === 'contents') continue;
+        const bordered = ['Top', 'Right', 'Bottom', 'Left'].some(
+          (k) => parseFloat(ps['border' + k + 'Width']) > 0 && ps['border' + k + 'Style'] !== 'none');
+        const filled = ps.backgroundColor !== 'rgba(0, 0, 0, 0)' && ps.backgroundColor !== 'transparent';
+        if (!bordered && !filled) continue;
+        const c = p.getBoundingClientRect();
+        box = { x: c.left, y: c.top, w: c.width, h: c.height,
+                label: (p.className || p.tagName).toString().trim().split(/\s+/)[0].slice(0, 32) };
+        break;
+      }
       if (!el.dataset.layoutId) el.dataset.layoutId = String(++id);
       out.push({
         id: el.dataset.layoutId,
@@ -91,6 +109,7 @@ COLLECT_JS = r"""
         label: (el.getAttribute('aria-label') || el.innerText || el.value || el.placeholder || el.className || '')
           .toString().trim().replace(/\s+/g, ' ').slice(0, 48),
         joined: joined ? (joined.dataset.layoutGroup || (joined.dataset.layoutGroup = 'g' + (++id))) : null,
+        box,
         // ancestors that are themselves interactive (a control nested in a card button)
         ancestors: (() => {
           const a = [];
@@ -109,7 +128,7 @@ COLLECT_JS = r"""
 
 @dataclasses.dataclass(frozen=True)
 class Violation:
-    kind: str  # "overlap" | "gap" | "offscreen"
+    kind: str  # "overlap" | "gap" | "offscreen" | "spill"
     a: str
     b: str
     detail: str
@@ -150,6 +169,20 @@ def find_violations(
                         a["label"],
                         "",
                         f"x={a['x']:.0f}..{a['x'] + a['w']:.0f} of {viewport_w:.0f}px",
+                    )
+                )
+        box = a.get("box")
+        if box:
+            over = max(
+                box["x"] - a["x"],
+                box["y"] - a["y"],
+                a["x"] + a["w"] - (box["x"] + box["w"]),
+                a["y"] + a["h"] - (box["y"] + box["h"]),
+            )
+            if over > EPS:
+                out.append(
+                    Violation(
+                        "spill", a["label"], box["label"], f"{over:.0f}px past its card's edge"
                     )
                 )
         for b in elements[i + 1 :]:

@@ -1,0 +1,35 @@
+"""Layout-guard scenarios: Show mode (#/show).
+
+On the app's `?demo=device` seam (a connected "Living Room" lamp with an effect library;
+`device,loops` adds keypoints):
+the two deck cards, the crossfader and the effect list. On a phone the decks used to sit
+side by side at half width, too narrow for a deck's controls: "Cue selected" and the
+keypoint strip's Save ran past the card's edge (the guard's "spill" check).
+"""
+
+from __future__ import annotations
+
+from layout_guard import Scenario
+
+DEMO = "?demo=device"
+# A lamp whose firmware has keypoints (the loops demo adds the feature): the strip shows.
+KEYPOINTS = "?demo=device,loops"
+
+SCENARIOS = [
+    Scenario(
+        "showmode-decks",
+        "#/show",
+        search=DEMO,
+        steps=[("wait_for", ".show-deck[data-deck='1']", 15000)],
+        expect=".show-decks",
+    ),
+    # Keypoints on the lamp: each deck's keypoint strip (Keypoints, jump, Save) under its
+    # controls.
+    Scenario(
+        "showmode-decks-keypoints",
+        "#/show",
+        search=KEYPOINTS,
+        steps=[("wait_for", ".show-deck[data-deck='1'] .kp-head", 15000)],
+        expect=".show-deck[data-deck='0'] .kp-head",
+    ),
+]
