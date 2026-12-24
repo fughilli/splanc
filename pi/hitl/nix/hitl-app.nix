@@ -359,6 +359,7 @@ in
   imports = [
     concurrencyOptions
     ./hitl-planner.nix
+    ./hitl-dev-yield.nix
     ./build-profile.nix
     # Automatic, fleet-coordinated AP channel selection (apChannel above is its boot
     # default); see nix/hitl-autochan.nix.
@@ -1069,6 +1070,10 @@ in
           "--max-concurrent ${toString cfgConc.maxConcurrent}"
           # Planner mode, per rig (nix/hitl-planner.nix; default off).
           "--planner ${config.hitl.planner}"
+          # Dev work yields to waiting CI, per rig (nix/hitl-dev-yield.nix): no dev
+          # backfill onto boards a queued CI request needs, and the dev hold limit.
+          "--backfill-guard=${lib.escapeShellArg config.hitl.backfillGuard}"
+          "--dev-hold-limit=${config.hitl.devHoldLimit}"
         ] ++ classCapArgs ++ [
           # Per-station AP link stats (`iw station dump`) for a reservation's own DUT
           # stations: GET/POST /reservation/{id}/wifi (hitl_client.wifi_stations). The

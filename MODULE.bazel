@@ -496,7 +496,14 @@ git_override(
 bazel_dep(name = "hitl_reserve", version = "0.0.0")
 git_override(
     module_name = "hitl_reserve",
-    # 7821cc8 (main): #41 a rig-level provisioning-AP check: when booked DUTs
+    # 8c1dd08 (main): #43 dev work yields to waiting CI. A dev request never
+    # backfills onto a unit an earlier, higher-class waiter could use
+    # (--backfill-guard, default dev; 2026-12-24 a dev soak's singles took 3 of
+    # rig-2's 5 C6s ahead of seven queued CI 3-board gangs for ~55 min), and the
+    # opt-in --dev-hold-limit releases an over-limit dev hold when CI that has
+    # queued 10 min could start on its units (hitl_dev_yields_total). Both set
+    # per rig in pi/hitl/nix/hitl-dev-yield.nix (30m on the four pool rigs).
+    # Prior 7821cc8 (main): #41 a rig-level provisioning-AP check: when booked DUTs
     # stop joining the rig's AP (matched by their own MACs), requests that need
     # it fail at once as rig-down (/status + /health "ap", hitl_ap_down); #40 the
     # USB probe reads bcdDevice and suspends a board whose descriptor rules out
@@ -564,7 +571,7 @@ git_override(
     # nix/hitl-app.nix passes 2 fleet-wide), PR #4 (--net-host), PR #3 (--mount dbus).
     # Backward-compatible. Keep in lockstep with the hitl-reserve rev in
     # pi/hitl/flake.nix / flake.lock (bump all three together).
-    commit = "7821cc8c2d0bd641788b6b5badf6aeaf23ffa5dd",
+    commit = "8c1dd0831177e25c3c79d7962b2048a710ba972e",
     remote = "https://github.com/fughilli/hitl-reserve.git",
 )
 

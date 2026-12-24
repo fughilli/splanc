@@ -38,7 +38,10 @@
     # The generalized reservation system. Not a flake (plain Go module source);
     # buildGoModule consumes it in nix/packages.nix. Kept in lockstep with the
     # @hitl_reserve git_override in //MODULE.bazel — bump both together. Now
-    # 7821cc8 (hitl-reserve main: #41 provisioning-AP health check, a rig whose AP
+    # 8c1dd08 (hitl-reserve main: #43 dev work yields to waiting CI: no dev
+    # backfill onto boards a queued CI request needs (--backfill-guard, default
+    # dev) and the opt-in --dev-hold-limit, set per rig in nix/hitl-dev-yield.nix;
+    # on 7821cc8: #41 provisioning-AP health check, a rig whose AP
     # stops admitting its booked DUTs is rig-down; #40 a board whose USB descriptor
     # rules out its catalog chip is suspended (wrong-chip); #39 adb probe never starts a server; #38 unit health checks: idle units are probed
     # and broken ones suspended, a request only they could serve is rig-down;
@@ -48,7 +51,7 @@
     # until a catalog opts in), #31 runtime limits + restarts re-adopt running
     # reservations, #30 board identity, on #23-#29; see the MODULE.bazel comment).
     hitl-reserve = {
-      url = "github:fughilli/hitl-reserve/7821cc8c2d0bd641788b6b5badf6aeaf23ffa5dd";
+      url = "github:fughilli/hitl-reserve/8c1dd0831177e25c3c79d7962b2048a710ba972e";
       flake = false;
     };
   };
