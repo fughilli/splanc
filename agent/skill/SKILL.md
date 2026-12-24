@@ -168,6 +168,20 @@ effect:
   `imu_shake` (0..1), `imu_tap` / `imu_shake_count` (counters: react when the
   value changes, in `update()`). Without a sensor they are plain knobs, so the
   effect previews and can be driven by hand. See `examples/imu_tilt.fx`.
+- Make the rock drive the lamps (a "magic rock" is a small Splanc with an IMU,
+  in the same mesh; it publishes its IMU as topics, nothing to set up): deploy
+  an effect on the lamps that should react, not on the rock, subscribing with
+  `topic "..."` after the uniform's range:
+  `uniform vec3 g : topic "imu/gravity" = 0.0, -1.0, 0.0;`,
+  `uniform float s : 0.0 .. 1.0 topic "imu/shake" = 0.0;` (also `imu/quat`,
+  `imu/gyro`, `imu/lin_accel`, `imu/tap`, `imu/shake_count`), plus
+  `uniform float age : 0.0 .. 1000000.0 topic "imu/gravity" age = 0.0;`
+  (seconds since the newest value: dim or fall back past ~1 s). A lamp with its
+  own IMU reads its own. Rates: ≤ 20 Hz while the rock moves, 2 Hz at rest, one
+  hop by default. Any driver can publish too (`export float x : topic
+"name";`), and every member has `mesh/peers` (count of neighbours) and
+  `mesh/nearest` (vec4: direction in the fixture frame, distance in m, -1 when
+  unknown). Topic names: lowercase `a/b`, ≤ 23 chars.
 - `calibrate_sensors level` when the user says "this is upright"; `gyro_bias`
   after the fixture has sat still a few seconds. Both need it held still: ask
   first.
