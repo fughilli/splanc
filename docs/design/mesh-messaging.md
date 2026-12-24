@@ -321,6 +321,15 @@ Measured (hitl-rig-1, two C6s one hop apart on the rig AP's channel, meshdev ima
 | Test | Rate at the subscriber | Loss | Latency on mesh time (p50 / p95 / p99 / max) | Airtime | Effect reads |
 |---|---|---|---|---|---|
 | `mesh_imu_share` (20 Hz, local scope, 30 s) | 19.3 Hz (607 of 607) | 0 | 9 / 15 / 22 / 71 ms | 1.0 % | 93 of 93 fresh (age ≤ 71 ms); age 2.5 s after the publisher stopped |
+| `mesh_topic_pub` (a driver's `test/count`, 50 ms polls) | 19.3 Hz (603) | 0 | 9 / 15 / 22 / 42 ms | 0.7 % (25 B packets) | 93 of 93 fresh, counts in order; age 2.6 s after the driver was removed |
+
+`mesh_neighbour` (three C6s, a fake IMU on one, 20 s per phase): one-hop packets reached
+both neighbours (387 of 387 each), and each relayed 9 packets in the phase against 6
+in a quiet phase with nothing published (background floods), so the topic packets were not
+relayed. Flooded, each relayed 312-325 of the 387 and received 385-386. Airtime by the
+model: 2.1 % one hop and 6.2 % flooded for three nodes, matching §2.6's 1.8 % and 5.4 %.
+The subscriber's effect read `mesh/peers` = 2 and `mesh/nearest` = (0, 0, 0, -1): no
+poses or ranges were set on the rig.
 
 Latency runs from the read on the publisher to the subscriber's mesh tick; add up to one
 frame before an effect's `update()` sees it. Airtime is the model in
