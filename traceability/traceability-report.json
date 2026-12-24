@@ -20,9 +20,9 @@
     "risks_mitigated": 5,
     "mitigations": 16,
     "mitigations_verified": 5,
-    "test_cases": 5302,
+    "test_cases": 5308,
     "test_cases_owned": 1066,
-    "test_cases_unowned": 4236,
+    "test_cases_unowned": 4242,
     "test_cases_quarantined": 0,
     "gaps": 84
   },
@@ -2964,7 +2964,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1241,
+        "cases": 1247,
         "owned": 183,
         "quarantined": 0,
         "owners": [
@@ -25083,6 +25083,16 @@
       "file": "pi/hitl/tests/test_hitl_verdict.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_the_verdict_names_a_rig_whose_ap_is_down",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_verdict::test_the_verdict_names_a_rig_whose_ap_is_down",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_verdict.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_the_verdict_names_every_suspended_unit",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_hitl_verdict::test_the_verdict_names_every_suspended_unit",
@@ -30678,6 +30688,16 @@
       "file": "pi/hitl/tests/test_rig_lost.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_routing::test_a_down_ap_leaves_units_that_do_not_need_it",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_routing::test_a_down_ap_leaves_units_that_do_not_need_it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_routing.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_routing::test_a_higher_class_does_not_count_lower_class_waiters_as_ahead",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_rig_routing::test_a_higher_class_does_not_count_lower_class_waiters_as_ahead",
@@ -30701,6 +30721,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_routing::test_a_rig_that_stays_unreachable_still_fails_after_the_restart_window",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_rig_routing::test_a_rig_that_stays_unreachable_still_fails_after_the_restart_window",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_routing.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_routing::test_a_rig_whose_ap_is_down_is_routed_around",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_routing::test_a_rig_whose_ap_is_down_is_routed_around",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -30758,6 +30788,16 @@
       "file": "pi/hitl/tests/test_rig_routing.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_routing::test_fleet_health_reports_a_down_ap",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_routing::test_fleet_health_reports_a_down_ap",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_routing.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_routing::test_free_unit_behind_the_class_cap_is_not_admittable",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_rig_routing::test_free_unit_behind_the_class_cap_is_not_admittable",
@@ -30791,6 +30831,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_routing::test_lost_race_keeps_the_original_place",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_rig_routing::test_lost_race_keeps_the_original_place",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_routing.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_routing::test_only_ap_down_rigs_is_rig_down_naming_the_ap",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_routing::test_only_ap_down_rigs_is_rig_down_naming_the_ap",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -30851,6 +30901,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_routing::test_uncapped_host_counts_every_free_unit",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_rig_routing::test_uncapped_host_counts_every_free_unit",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_routing.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_routing::test_with_ap_health_leaves_a_healthy_rig_alone",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_routing::test_with_ap_health_leaves_a_healthy_rig_alone",
       "owner": null,
       "via": null,
       "status": "passed",
