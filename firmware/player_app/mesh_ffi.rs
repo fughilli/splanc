@@ -357,6 +357,9 @@ pub struct Mesh {
     disc_scan: u16,
     /// The BLE scan duty's ceiling (permille; console `MESH SCAN`, diagnostics): u16::MAX none.
     disc_scan_cap: u16,
+    /// The lamp has a touch sensor bound (mesh_glue.h, from lamp power's toggle trigger): a
+    /// touch confirms a held invite (HELLO_TOUCH).
+    touch: bool,
 }
 
 /// Bytes of the provisioner token (D-324).
@@ -492,6 +495,7 @@ pub unsafe extern "C" fn ns_mesh_create(block: *mut u8, len: u32, mac: *const u8
     put(f!((*p).bs), mesh_blob::BlobState::new);
     put(f!((*p).disc_scan), || 0);
     put(f!((*p).disc_scan_cap), || u16::MAX);
+    put(f!((*p).touch), || false);
     // The pairing window (design §6.4) runs from power-on: now_us is uptime.
     (*p).stack.invite_rx.window_until_us = splanc_mesh::invite::PAIRING_WINDOW_US;
     p
@@ -1468,6 +1472,8 @@ pub unsafe extern "C" fn ns_mesh_set(m: *mut Mesh, what: u32, v: u32) -> u32 {
         16 if v <= 7 => m.stack.disco.kind = splanc_mesh::discovery::Kind::from_u8(v as u8),
         // 20: the BLE scan duty's ceiling (permille; >= 1000: none). Diagnostics (T7 A/B).
         20 => m.disc_scan_cap = if v >= 1000 { u16::MAX } else { v as u16 },
+        // 21: a touch sensor is bound (a touch confirms a held invite).
+        21 => m.touch = v != 0,
         _ => return 0,
     }
     1

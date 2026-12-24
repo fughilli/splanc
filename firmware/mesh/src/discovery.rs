@@ -171,6 +171,8 @@ impl Beacon {
 pub const HELLO_INVITABLE: u8 = 1;
 pub const HELLO_BUSY: u8 = 2;
 pub const HELLO_LINKABLE: u8 = 4;
+/// It has a touch sensor: a held invite is confirmed by a touch (otherwise by a power cycle).
+pub const HELLO_TOUCH: u8 = 8;
 
 /// The Wi-Fi presence hello (design §5.2): plain, broadcast, one hop, never answered.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

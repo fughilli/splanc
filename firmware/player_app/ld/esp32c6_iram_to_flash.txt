@@ -83,6 +83,16 @@ flash-first: .text._ZN20ledmapper_player_ffi12uniform_pool11apply_frame* .text._
 # ...and the cache lock's per-frame hooks (#920, main.cpp fx_cache_lock_*): render_task asks
 # for the render generation and runs the lock policy around every frame.
 flash-first: .text.lm_fx_render_gen .text._ZL16fx_cache_lock_doN13lm_cache_lock6Prober6ActionE .text._ZL17fx_cache_lock_all* .text._ZN13lm_cache_lock*
+# ...and fx_vm's own functions that LLVM emits as `.text.unlikely.*`, which the
+# `.text._ZN15ledmapper_fx_vm[0-9]*` glob above does not match. Called by symbol from
+# another crate (`.hidden` in the image), they land with the cold code at the END of the
+# app: link::live_word (the per-LED live run of a group import in a helper, which the memo
+# skips), Program::import_default_word (an unbound import slot) and Vm::prep_if_stale (each
+# frame's prep check). #1160 put +264 B of unrelated app code in front of them, which moved
+# fx_bench_groups' G2 grp_helper from 2209 to 2411-2419 cycles per LED (limit ~2346) with
+# nothing changed on the group path. Their own line, last, so no pinned address above
+# moves.
+flash-first: .text.unlikely._ZN15ledmapper_fx_vm[0-9]*
 
 # RTC no-init: the OTA loader keeps only the first boot_mark.h kKeepBytes (2 KB) of the app's
 # .rtc_noinit out of its heap; everything past it is overwritten on every loader boot (an

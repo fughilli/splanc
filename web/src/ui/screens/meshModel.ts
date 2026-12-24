@@ -59,6 +59,8 @@ export interface MeshNearbyRow {
   canJoin: boolean;
   /** Why not, when it can't (one sentence), or what will happen. */
   hint: string;
+  /** After Join, the fixture waits for a touch on it (its pairing window is closed). */
+  needsTouch: boolean;
   info: MeshNearbyInfo;
 }
 
@@ -75,17 +77,20 @@ export function nearbyRows(list: MeshNearbyInfo[] | undefined, name: (node: numb
     const who = `${KIND_NAME[n.kind ?? 0] ?? KIND_NAME[0]} ${n.node.toString(16).toUpperCase().padStart(4, "0")}`;
     const parts = [signalWord(n.rssi), n.via === 2 ? "over Bluetooth" : "over Wi-Fi", n.heardBy ? `heard by ${name(n.heardBy)}` : ""].filter(Boolean);
     const known = canInvite(n);
-    // Outside its pairing window a fixture would hold the invite for a touch it has no way to
-    // ask for yet: say how to open the window instead of sending one that lapses.
-    const canJoin = known && !n.busy && !!n.invitable;
+    // Outside its pairing window a fixture holds the invite for a minute, for a touch on it.
+    // One without a touch sensor can't be touched: say how to open the window instead.
+    const needsTouch = !n.invitable && !!n.touch;
+    const canJoin = known && !n.busy && (!!n.invitable || needsTouch);
     const hint = !known
       ? "Still finding out what it is. It can be added in a moment."
       : n.busy
         ? "Someone is using it from their phone right now."
         : n.invitable
           ? "Ready to join. It joins by itself when you press Join."
-          : "Switched on more than 10 minutes ago. Turn it off and on again, then press Join.";
-    return { node: n.node, title: who, detail: parts.join(" · "), canJoin, hint, info: n };
+          : needsTouch
+            ? "Press Join, then touch the lamp within a minute to confirm."
+            : "Switched on more than 10 minutes ago. Turn it off and on again, then press Join.";
+    return { node: n.node, title: who, detail: parts.join(" · "), canJoin, hint, needsTouch, info: n };
   });
 }
 
