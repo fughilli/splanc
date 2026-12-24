@@ -1,6 +1,6 @@
 """Unit tests for mesh_txpower_core (HITL T7, D-906)."""
 
-from mesh_txpower_core import Phase, Result, attempt_rate, link, verdict
+from mesh_txpower_core import Pair, Phase, Result, attempt_rate, link, paired_gap, verdict
 
 NB = (
     "[mesh] nb id=1130 mac=02:00:00:00:11:30 rssi=-41 rssi_avg=-42 age_ms=12 first_ms=900 "
@@ -21,11 +21,17 @@ def test_link_and_attempt_rate():
     assert link([old], "1130").pwr == -1
 
 
+def _pairs(held: list[int], ref: list[int], n: int = 100) -> list[Pair]:
+    return [Pair(h, n, r, n) for h, r in zip(held, ref)]
+
+
 def _ok() -> Result:
     return Result(
         fixed=Phase("fixed", 0.86, 580, 0x14),
         converge=Phase("converge", 0.93, 900, 0x11, 4),
-        held=Phase("held", 0.995, 510, 0x0F, 1),
+        held=Phase("held", 0.995, 800, 0x0F, 1),
+        ref=Phase("ref", 0.86, 800, 0x14),
+        pairs=_pairs([99, 100, 99, 100, 99, 100, 99, 100], [86, 85, 87, 86, 86, 85, 87, 86]),
         render_fixed={"fps_median": 60},
         render_adaptive={"fps_median": 60},
         resets={"a": [], "b": []},
@@ -48,8 +54,12 @@ def test_verdict_fails_each_way():
     r.held.pwr_end = 0x13
     assert not verdict(r)[0]
     r = _ok()
-    r.fixed.rate, r.held.rate = 0.999, 0.97
+    r.held.rate, r.ref.rate = 0.90, 0.96
+    r.pairs = _pairs([90, 91, 89, 90, 90, 91, 89, 90], [96, 95, 97, 96, 96, 95, 97, 96])
     assert "worse than fixed" in " ".join(verdict(r)[1])
+    r = _ok()
+    r.ref, r.pairs = None, []
+    assert "no interleaved" in " ".join(verdict(r)[1])
     r = _ok()
     r.held.changes = 9
     assert "flapping" in " ".join(verdict(r)[1])
@@ -62,3 +72,34 @@ def test_verdict_fails_each_way():
     r = _ok()
     r.held = None
     assert not verdict(r)[0]
+
+
+def test_paired_gap():
+    gap, se, t = paired_gap(_pairs([90, 92, 94], [96, 96, 96]))
+    assert abs(gap - 0.04) < 1e-9 and abs(se - 0.02 / 3**0.5) < 1e-9 and abs(t - 0.04 / se) < 1e-9
+    assert paired_gap([]) == (0.0, 0.0, 0.0)
+    assert paired_gap(_pairs([95], [96]))[2] == 0.0
+    assert paired_gap(_pairs([95, 95], [96, 96]))[2] == float("inf")
+    # A side without attempts is left out.
+    assert paired_gap([Pair(0, 0, 50, 50), Pair(95, 100, 96, 100)])[0] == 0.96 - 0.95
+
+
+def test_the_gate_judges_the_same_channel_not_a_drifting_one():
+    """main 5b661cbf (2026-12-24): the held phase read 0.910-0.940 against a baseline of
+    0.958-0.964 measured a minute earlier, 3 of 3 attempts, and the same pair interleaved
+    0x08 against 0x14 differed by 0.6 +- 0.8 points. Noisy blocks around one rate pass..."""
+    r = _ok()
+    r.held.rate, r.ref.rate = 0.955, 0.962
+    r.pairs = _pairs([95, 98, 93, 96, 97, 94, 95, 96], [97, 95, 96, 98, 94, 97, 96, 97])
+    ok, why = verdict(r)
+    assert ok, why
+    # ...a 3-point gap that is mostly one bad block is noise, not a verdict...
+    r.pairs = _pairs([96, 96, 96, 72, 96, 96, 96, 96], [96, 96, 96, 96, 96, 96, 96, 96])
+    ok, why = verdict(r)
+    assert ok, why
+    # ...and a consistent 3-point gap fails.
+    r.pairs = _pairs([93, 94, 93, 92, 93, 94, 93, 92], [96, 97, 96, 95, 96, 97, 96, 95])
+    assert "worse than fixed" in " ".join(verdict(r)[1])
+    # Within SLACK is never a failure, however consistent.
+    r.pairs = _pairs([95, 95, 95, 95, 95, 95, 95, 95], [96, 96, 96, 96, 96, 96, 96, 96])
+    assert verdict(r)[0]
