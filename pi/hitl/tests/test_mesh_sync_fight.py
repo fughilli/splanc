@@ -66,7 +66,7 @@ class FNode:
         self.writes = 0
         self.wall: tuple[int, int, int, float] | None = None  # (origin, gen, err, at)
         self.capture_from = -math.inf  # the rig's capture of this unit starts then (true time)
-        self.txatten = 0  # WIFI TXATTEN (dB)
+        self.txatten = 20  # WIFI TXATTEN (dB): the bench rigs cap every DUT at 20
         self.txp_fixed = False  # MESH TXP fixed
 
     def say(self, t: float, text: str, chip: str = "mesh") -> None:
@@ -397,13 +397,14 @@ class FakeMesh:
 
     def weak_gone(self, x: FNode) -> bool:
         """weak_drop: a capped member drops off the gateway's list 40 s of every 120 s."""
-        return "weak_drop" in self.faults and x.txatten > 0 and self.T % 120 < 40
+        return "weak_drop" in self.faults and x.txatten > 20 and self.T % 120 < 40
 
     def console_one(self, n: FNode, line: str) -> str:
         if line.startswith("WIFI TXATTEN"):
             if "txatten_mute" in self.faults:
                 return ""
-            n.txatten = int(line.split()[-1])
+            if line.split()[-1].isdigit():
+                n.txatten = int(line.split()[-1])
             return (
                 f"[wifi] TXATTEN {n.txatten} dB (power byte 0x{max(0, 80 - 4 * n.txatten):02x})\n"
             )
@@ -688,7 +689,7 @@ class Cleanup(unittest.TestCase):
         self.assertEqual(m["health"]["members"]["m2"]["gw_drops"], 0)
         self.assertEqual(set(m["rssi_start"]["gw"]), {"0101", "0102", "0103"})
         self.assertEqual(gate.metrics["form"]["joined_s"].keys(), {"m1", "m2", "p4a"})
-        self.assertEqual(mesh.nodes[2].txatten, 0)  # undone on the way out
+        self.assertEqual(mesh.nodes[2].txatten, 20)  # undone on the way out
 
     def test_a_weak_member_dropping_out_fails_its_check(self):
         gate, rc, mesh = run_flow({"weak_drop"}, phases="soak", soak_min=5, weak="m2")
@@ -699,7 +700,7 @@ class Cleanup(unittest.TestCase):
         self.assertGreater(h["m2"]["gw_unlisted_s"], 60)
         self.assertEqual(h["m1"]["gw_drops"], 0)
         self.assertEqual(verdicts(gate).get("soak"), "PASS")  # the strong soak before it
-        self.assertEqual(mesh.nodes[2].txatten, 0)
+        self.assertEqual(mesh.nodes[2].txatten, 20)
 
     def test_pinned_mesh_power_is_set_and_undone(self):
         gate, rc, mesh = run_flow(phases="soak", soak_min=2, weak="m2", weak_pwr=0)
@@ -707,7 +708,7 @@ class Cleanup(unittest.TestCase):
         ph = next(p for p in gate.phases if p.name == "weak-soak")
         self.assertIn("weak_pwr_pinned", [w for w, ok, _ in ph.checks if ok])
         self.assertFalse(mesh.nodes[2].txp_fixed)  # back to adaptive on the way out
-        self.assertEqual(mesh.nodes[2].txatten, 0)
+        self.assertEqual(mesh.nodes[2].txatten, 20)
 
     def test_an_unconfirmed_cap_is_reported_and_not_soaked(self):
         gate, rc, _ = run_flow({"txatten_mute"}, phases="soak", soak_min=1, weak="m2")

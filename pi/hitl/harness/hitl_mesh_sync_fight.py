@@ -245,6 +245,7 @@ class SyncFight:
         self.seq = 0
         self.node_of: dict[str, int] = {}  # member label -> its mesh node id (form)
         self.weak_on = False  # a member's TX is capped (weak-soak); undone on every exit
+        self.weak_base = 0  # its TXATTEN before (the rig's own cap): what weak_off restores
         for n in nodes:
             n.now = clock.stamp  # every unit's capture on the harness clock's one time scale
 
@@ -971,21 +972,26 @@ class SyncFight:
         ph = Phase("weak-soak")
         a = self.args
         n = self.node(a.weak)
-        out = await n.console_line(f"\r\nWIFI TXATTEN {a.weak_db}")
+        # The rig caps every DUT at flash time (container.nix: TXATTEN 20 on the bench
+        # rigs, near-field), so read that first: it is what weak_off puts back, and the
+        # weak member is only (weak_db - base) dB weaker than the others.
+        out = await n.console_line(f"\r\nWIFI TXATTEN\r\nWIFI TXATTEN {a.weak_db}")
         n.save("console-weak-on.log", out)
-        m = WEAK_RE.search(out)
+        got = [int(x) for x in WEAK_RE.findall(out)]
+        if len(got) >= 2:
+            self.weak_base = got[0]
         self.weak_on = True  # set before the check: a lost reply may still have applied it
-        ph.check(
-            "weak_applied",
-            bool(m) and int(m.group(1)) == a.weak_db,
-            (m.group(0) if m else out[-200:]),
-        )
-        if not m:
+        ok = len(got) >= 2 and got[-1] == a.weak_db
+        ph.check("weak_applied", ok, f"TXATTEN {got} (base, cap)" if got else out[-200:])
+        if not ok:
             return ph
-        ph.note(f"{n.label}: TX capped {a.weak_db} dB below full power")
+        ph.note(
+            f"{n.label}: TX capped {a.weak_db} dB below full power; the others stay at the"
+            f" rig's {self.weak_base} dB, so it is {a.weak_db - self.weak_base} dB weaker"
+        )
         if a.weak_pwr >= 0:
-            # The adaptive mesh TX power (D-906) climbs back under the cap (run 1: a 25 dB
-            # cap cost the links 4-5 dB); pinned, every mesh frame goes at this power byte.
+            # TXATTEN tops out at 25 dB, 5 dB over the rig's own cap; pinning the mesh TX
+            # power (adaptive loop off, D-906) at a low byte makes the mesh links weaker still.
             out = await n.console_line(f"\r\nMESH TXP fixed\r\nMESH PWR {a.weak_pwr}")
             n.save("console-weak-pwr.log", out)
             ok = "[mesh] ok txp" in out and "[mesh] ok pwr" in out
@@ -998,7 +1004,9 @@ class SyncFight:
                 return ph
             ph.note(f"{n.label}: mesh TX power pinned at byte {a.weak_pwr} (adaptive loop off)")
         await self.clock.sleep(a.settle_s)
-        return await self.soak_run(ph)
+        ph = await self.soak_run(ph)
+        self.metrics.setdefault(ph.name, {})["weak_db"] = {"base": self.weak_base, "cap": a.weak_db}
+        return ph
 
     async def weak_off(self) -> bool:
         if not self.weak_on:
@@ -1006,17 +1014,20 @@ class SyncFight:
         n = self.node(self.args.weak)
         try:
             undo = "\r\nMESH TXP auto" if self.args.weak_pwr >= 0 else ""
-            out = await n.console_line(undo + "\r\nWIFI TXATTEN 0")
+            out = await n.console_line(undo + f"\r\nWIFI TXATTEN {self.weak_base}")
         except Exception as e:  # noqa: BLE001
             log(f"[weak] {n.label}: console unreachable: {type(e).__name__}: {e}")
             return False
         n.save("console-weak-off.log", out)
         m = WEAK_RE.search(out)
-        ok = bool(m) and int(m.group(1)) == 0
+        ok = bool(m) and int(m.group(1)) == self.weak_base
         if ok:
             self.weak_on = False
         else:
-            log(f"[weak] {n.label}: TXATTEN 0 not confirmed: NEEDS a manual 'WIFI TXATTEN 0'")
+            log(
+                f"[weak] {n.label}: TXATTEN {self.weak_base} not confirmed:"
+                f" NEEDS a manual 'WIFI TXATTEN {self.weak_base}'"
+            )
         return ok
 
     async def links(self, tag: str) -> dict:
@@ -1224,7 +1235,11 @@ class SyncFight:
         finally:
             if not await self.weak_off():
                 ph = Phase("cleanup-weak")
-                ph.check(f"{self.args.weak}_txatten_0", False, "WIFI TXATTEN 0 not confirmed")
+                ph.check(
+                    f"{self.args.weak}_txatten_restored",
+                    False,
+                    f"WIFI TXATTEN {self.weak_base} not confirmed",
+                )
                 self.phases.append(ph)
             try:
                 self.phases.append(await self.leave())
