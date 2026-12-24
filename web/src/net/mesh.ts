@@ -502,7 +502,8 @@ export function meshPeers(s: MeshStateInfo | null | undefined): MeshMemberInfo[]
   return (s.members ?? []).filter((m) => m.node !== s.node);
 }
 
-const SYNC_TEXT = ["time not synced yet", "syncing time", "time synced"];
+// 3: synced, but no quorum of peers for 5 s (#1424; older firmware never reports it).
+const SYNC_TEXT = ["time not synced yet", "syncing time", "time synced", "time sync degraded"];
 
 /** One line for the device card: "Meshed with 2 fixtures · time synced", or null. A bridge
  * in the mesh is named apart ("and the bridge"): it has no lights. */

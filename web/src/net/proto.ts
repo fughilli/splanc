@@ -1506,7 +1506,7 @@ export interface SubmitModuleMessage {
 // -- Device log (docs/design/device-log.md; firmware feature "device_log") ----
 
 /** proto DeviceLogPart, as its JSON name. */
-export type DeviceLogPart = "DEVICE_LOG_TEXT" | "DEVICE_LOG_CLOSES" | "DEVICE_LOG_INCIDENTS";
+export type DeviceLogPart = "DEVICE_LOG_TEXT" | "DEVICE_LOG_CLOSES" | "DEVICE_LOG_INCIDENTS" | "DEVICE_LOG_TELEMETRY";
 
 /** Read part of a device's retained diagnostics (proto GetDeviceLog). Reply: device_log.
  * Page by asking again from the reply's `next`. uint64 fields go as decimal strings (or
