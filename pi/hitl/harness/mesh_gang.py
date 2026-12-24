@@ -12,7 +12,8 @@ by one, as the mesh scripts used to, has two failure modes once the suites run i
 So a gang:
 1. picks ONE rig that can ever run all n reservations at once (matching units, class and
    host caps, a provisioning AP), by its free room (choose_gang_host, pure);
-2. queues all n reservations at once on that rig (pinned: none migrates off it);
+2. queues all n reservations at once on that rig (pinned: none migrates off it; the
+   shaped path below is not pinned);
 3. once the first is active, gives the rest `gather_s` to activate; if they don't, it lets
    go of every unit it holds or has queued, waits a random back-off and tries again. A
    gang never holds part of a rig indefinitely, so two gangs can't deadlock: one of them
@@ -22,7 +23,10 @@ On a rig whose daemon serves shaped reservations (/status "features" has "shape"
 hitl-reserve #26), the gang is instead ONE shaped request: the daemon grants all n
 units together or none, inside one RF domain, so nothing is ever held idle and there
 is no gather/back-off loop. Where daemons run the planner ("quote"), the rig is
-picked by the earliest planned start (POST /quote) rather than by free room. Older
+picked by the earliest planned start (POST /quote) rather than by free room. Unless
+the caller pinned a rig ($HITL_SERVER / server=) or named units (which live on one
+rig), the shaped request is not pinned to that first pick: while it waits it moves
+to any rig that can start the whole gang at once (hitl_client work stealing). Older
 daemons keep the gather/back-off protocol below, so mixed fleets work.
 
 The run's queue ceiling ($HITL_DEADLINE, set by CI) bounds the retries; past it the gang
@@ -173,17 +177,30 @@ def _pick_once(
     return base, supports({"features": probe.features.get(base)}, "shape"), "", False
 
 
+def gang_pinned(server: str | None, units: list[str | None]) -> bool:
+    """Whether a gang must stay on the rig it queues on (pure): the caller pinned one
+    (server= or $HITL_SERVER), or it names units, which only that rig holds."""
+    return bool(server or os.environ.get("HITL_SERVER")) or any(units)
+
+
 def _acquire_shaped(
-    stack: ExitStack, base: str, units: list[str | None], owner: str | None, sku: str, log
+    stack: ExitStack,
+    base: str,
+    units: list[str | None],
+    owner: str | None,
+    sku: str,
+    log,
+    pinned: bool = True,
 ) -> list[Reservation]:
-    """The whole gang as one shaped reservation on `base` (all members or none)."""
-    r = Reservation(server=base, owner=owner, sku=sku, shape=units, colocate="rf")
+    """The whole gang as one shaped reservation on `base` (all members or none). An
+    unpinned one may move, while queued, to another rig that can start it now."""
+    r = Reservation(server=base, owner=owner, sku=sku, shape=units, colocate="rf", pinned=pinned)
     r.acquire()  # waits under the usual WaitPolicy; raises ReserveError "(rig <url>)"
     # Released last (it ends the lease for every member); release() fetches the
     # other members' serial logs first.
     stack.callback(r.release)
     log(
-        f"[gang] {len(units)} DUTs on {base} (one shaped reservation {r.id}): "
+        f"[gang] {len(units)} DUTs on {r.server} (one shaped reservation {r.id}): "
         + ", ".join(m._unit or "?" for m in r.members)
     )
     return r.members
@@ -210,7 +227,9 @@ def acquire_gang(
         attempt += 1
         base, shaped = _pick(n, server, sku, units)
         if shaped and os.environ.get("HITL_GANG_SHAPED", "1") != "0":
-            return _acquire_shaped(stack, base, units, owner, sku, log)
+            return _acquire_shaped(
+                stack, base, units, owner, sku, log, pinned=gang_pinned(server, units)
+            )
         res = [Reservation(server=base, owner=owner, device=u, sku=sku) for u in units]
         errors: list[BaseException | None] = [None] * n
         done = [False] * n
