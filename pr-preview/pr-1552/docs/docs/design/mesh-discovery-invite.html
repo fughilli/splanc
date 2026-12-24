@@ -388,7 +388,7 @@ session.</p></li>
 <td><p>Both carry <strong>the same Splanc mesh frame bytes</strong>: the 802.11 Public Action frame of mesh.md §4.1, which the IP leg already carries over UDP. A BLE link is one more <em>leg</em> under the one <code class="docutils literal notranslate"><span class="pre">Backhaul</span></code> the stack sees, next to the air and the IP leg. Flooding, membership, envelope, signing, sessions, time beacons, effect sharing and log fetch run unchanged over any mix of legs.</p></td>
 </tr>
 <tr class="row-odd"><td><p>What is the only difference?</p></td>
-<td><p>Capacity. Each leg reports its capacity and cost. A BLE leg has a byte budget (about 2 KB/s sustained). Its queue serves control, time, membership and status first, and paces bulk (blob pages) to the budget. The gateway’s admission refuses textures and live video to members reachable only over BLE (<code class="docutils literal notranslate"><span class="pre">TOO_SLOW</span></code>). Large effects reach them slower.</p></td>
+<td><p>Capacity. Each leg reports its capacity and cost. A BLE leg has a byte budget (about 4 KB/s sustained). Its queue serves control, time, membership and status first, keeps room for them that bulk cannot take, and paces bulk (blob pages) to the budget. Each mesh packet crosses a link once. The gateway’s admission refuses textures and live video to members reachable only over BLE (<code class="docutils literal notranslate"><span class="pre">TOO_SLOW</span></code>). A 3 KB effect reaches them in about 1.4 s.</p></td>
 </tr>
 <tr class="row-even"><td><p>What do BLE links look like?</p></td>
 <td><p>A GATT connection between two lamps. It uses the player transport’s existing RX (write) and TX (notify) characteristics, with a flag bit marking mesh frames. The lamp already in the mesh is the central; the lamp it serves is the peripheral. There is one BLE connection per lamp, at a 50 ms interval. The gateway and lamps with control sessions never hold one.</p></td>
@@ -476,9 +476,9 @@ the owner asked for links that are identical apart from bandwidth.</p>
 <td><p>1–10 ms</p></td>
 <td><p>1</p></td>
 </tr>
-<tr class="row-even"><td><p>ble (GATT, 50 ms interval, 2–4 packets per event)</p></td>
+<tr class="row-even"><td><p>ble (GATT on PR #1156’s transport: DLE, 2M PHY, credit window; 50 ms interval idle)</p></td>
 <td><p>250 B, fragmented into ≤ 244 B ATT writes</p></td>
-<td><p>~2 KB/s budgeted (raw ~5–10 KB/s)</p></td>
+<td><p>~4 KB/s budgeted (#1156 measured 14–25 KB/s raw)</p></td>
 <td><p>50–100 ms</p></td>
 <td><p>4</p></td>
 </tr>
@@ -492,18 +492,49 @@ the owner asked for links that are identical apart from bandwidth.</p>
 <li><p><code class="docutils literal notranslate"><span class="pre">BULK</span></code> (blob pages, catch-up) and the device-log lane (§12), paced to what is left of
 the budget.</p></li>
 </ol>
-<p>Live uniform streams coalesce: only the newest live frame per origin waits. When the queue
-is full, the lowest class drops first.</p>
+<p>Live uniform streams coalesce: only the newest live frame per origin waits.</p>
+<p><strong>As built</strong> (<code class="docutils literal notranslate"><span class="pre">ble_leg.rs</span></code>; owner: effect sends are fast, control never loses to mesh
+traffic):</p>
+<ul class="simple">
+<li><p><strong>Classes.</strong> A mesh packet’s class is the swarm’s relay class of its port (high ports and
+acks; normal; <code class="docutils literal notranslate"><span class="pre">BULK</span></code>), a time beacon and discovery are high. Bulk holds at most 2 of the 4
+queue slots, and a higher class takes the newest lower frame’s slot, so control and time
+are never dropped for an effect. Drops are counted per class.</p></li>
+<li><p><strong>Pacing.</strong> A token bucket (4 KB/s, 2.4 KB burst) on top of the link’s credit window
+(#1156). A lamp holds its own bulk back while its link’s bulk share is full
+(<code class="docutils literal notranslate"><span class="pre">Backhaul::bulk_room</span></code>, in <code class="docutils literal notranslate"><span class="pre">bulk_clear_to_send</span></code>), so blob chunks go at the link’s pace
+instead of being dropped and asked for again.</p></li>
+<li><p><strong>Once per link.</strong> Each mesh packet (origin, id, attempt) crosses a link at most once: a
+copy that came over the link is never relayed back over it, and one already sent is not
+sent again (the last 24 per link).</p></li>
+<li><p><strong>Blobs from the parent.</strong> A member that reaches the scene’s origin only through its BLE
+link asks its link peer for the blob (one hop) rather than pulling every chunk across the
+mesh; the peer serves it once it holds it.</p></li>
+</ul>
+<p>meshsim (<code class="docutils literal notranslate"><span class="pre">a_ble_only_lamp_is_listed_invited_and_joins_over_ble</span></code>): a 3 KB effect shared while
+the gateway sends control every 150 ms. The BLE-only member holds it 1.4 s after the share,
+every member applies it on the same show-clock instant 1.6 s after the share, control
+during it arrives in ≤ 50 ms, and no time or control frame is dropped (2 bulk frames are,
+and asked for again). Before: 279 frames dropped (most of them relays sent back over the
+link they came from) and the effect took 7 s.</p>
 <p><strong>Admission at the gateway.</strong> The gateway’s topology knows each member’s path
 (<code class="docutils literal notranslate"><span class="pre">topo::Link.leg</span></code>). It refuses mesh-wide textures and video to members reachable only over a
-BLE leg (<code class="docutils literal notranslate"><span class="pre">MeshResult</span></code> per-member status <code class="docutils literal notranslate"><span class="pre">TOO_SLOW</span></code>), and it lets effect blobs through, just
-slower (the page protocol’s want-ack pacing already adapts). The app shows “over Bluetooth”
+BLE leg (<code class="docutils literal notranslate"><span class="pre">MeshResult</span></code> per-member status <code class="docutils literal notranslate"><span class="pre">TOO_SLOW</span></code>), and it lets effect blobs through, paced to the leg (above). The app shows “over Bluetooth”
 on those members.</p>
-<p><strong>Time sync over BLE.</strong> The same time beacons cross a BLE leg. Their receive stamps are the
-host’s arrival time, not a hardware RX stamp: a GATT notification lands somewhere in the
-peer’s connection event. So a BLE-only member’s clock fit is noisier. Like an IP member’s,
-it carries an <code class="docutils literal notranslate"><span class="pre">err_us</span></code> of about ±1.5 ms. <code class="docutils literal notranslate"><span class="pre">apply_at</span></code> budgets already allow 5 ms (mesh.md
-§6.1). HITL measures the skew (§13, T5).</p>
+<p><strong>Time sync over BLE (as built).</strong> The air’s time beacon does not cross the link: its
+two-step stamp is the air completion, and the BLE copy waits 0–50 ms for the next
+connection event, so pairing the two gave 37–83 ms of skew in meshsim. Instead, a lamp
+whose link peer has no other path sends that peer its own time beacon each period
+(<code class="docutils literal notranslate"><span class="pre">MeshTime::link_beacon</span></code>, unicast over the link only). That beacon’s completion stamp is the
+link’s: when the frame goes over the air at the connection event
+(<code class="docutils literal notranslate"><span class="pre">BleTx::departs_us</span></code>: the firmware predicts it from the connection anchor its coex already
+tracks; meshsim knows it). The link beacon’s <code class="docutils literal notranslate"><span class="pre">prev</span></code> names the previous link beacon, so the
+peer pairs stamps with its own RX times as on the air. The link’s constant latency
+(about 11 ms in meshsim: the frame’s bytes at the link rate) cancels in the two-way
+exchange. A lamp with one neighbour (a BLE leaf) never has a quorum to correct its clock,
+so a <em>forming</em> clock now adopts a synced neighbourhood whenever it is measurably apart
+(more than twice its error, at least 1 ms), not only beyond the 50 ms step threshold.
+meshsim: a BLE-only member stays within 0.4 ms of the gateway. HITL measures it (§13, T5).</p>
 <p><strong>Adaptive TX power per link (owner decision D-906: “It should do this dynamically”).</strong>
 Some C6 radios were reported to lose 11–16 % of mesh frames at the old fixed power code
 0x14 and almost none at 0x12 and below. So the air leg no longer sends at one fixed power. Each Wi-Fi
@@ -782,8 +813,8 @@ to another lamp.</p></li>
      my state was lost) — never a different mesh                         (foreign: refused)
  else if I hold a &quot;former mesh&quot; record (ejected/left, §6.5) with this admin key:  accept
  else (factory-fresh):
-     accept if my pairing window is open (§6.4); otherwise keep it as pending, blink the
-     &quot;invite&quot; pattern for 60 s, and accept on a touch/button confirmation
+     accept if my pairing window is open (§6.4); otherwise hold it for 60 s and accept
+     on a touch confirmation (below)
 </pre></div>
 </div>
 <p>On acceptance X provisions itself like an approval join: <code class="docutils literal notranslate"><span class="pre">ProvisionSource::Invited</span></code>, mesh
@@ -791,6 +822,15 @@ id, channel, mode and admin key, but no site secret. It then sends its <code cla
 <code class="docutils literal notranslate"><span class="pre">invited</span> <span class="pre">=</span> <span class="pre">SHA-256(invite)[..8]</span></code> in place of a proof. A member admits a proof-less request
 when that hash matches an <code class="docutils literal notranslate"><span class="pre">Invite</span></code> command it holds. So an invite is an <code class="docutils literal notranslate"><span class="pre">Admit</span></code> that also
 carries the mesh’s coordinates to a lamp that did not have them.</p>
+<p><strong>The confirmation, as built.</strong> A lamp with a touch sensor bound (lamp power’s toggle
+trigger, e.g. the TTP223 <code class="docutils literal notranslate"><span class="pre">touch_tap</span></code>) says so in its hello (<code class="docutils literal notranslate"><span class="pre">HELLO_TOUCH</span></code>), and the gateway’s
+Nearby list carries it (<code class="docutils literal notranslate"><span class="pre">MeshNearby.touch</span></code>). While it holds an invite (60 s), its next touch
+confirms the invite instead of toggling the lamp (<code class="docutils literal notranslate"><span class="pre">lm_power_claim_tap</span></code>, main.cpp
+<code class="docutils literal notranslate"><span class="pre">poll_power</span></code>). The effect keeps running throughout: there is no blink pattern yet. The app
+says “Press Join, then touch the lamp within a minute”. A lamp with no touch sensor can’t be
+confirmed in place, so the app does not send an invite that would lapse. It says to power
+the lamp off and on (which opens the 10-minute window) and press Join then. The console’s
+<code class="docutils literal notranslate"><span class="pre">MESH</span> <span class="pre">CONFIRM</span></code> does the same on the bench.</p>
 </section>
 <section id="trust-model">
 <h3>6.4 Trust model<a class="headerlink" href="#trust-model" title="Link to this heading">¶</a></h3>
@@ -934,6 +974,83 @@ links to it. A link with no mesh traffic for 5 minutes closes if the peer has an
 <code class="docutils literal notranslate"><span class="pre">coex_timer_cb</span></code> anchor math is unchanged. 50 ms gives Wi-Fi ~72 % on that lamp (mesh.md
 §4.3), and 100 ms gives ~86 %. Neither lamp holds a control session, by the rules above.</p></li>
 </ul>
+</section>
+<section id="a-the-link-planner-as-built">
+<h3>7.2a The link planner (as built)<a class="headerlink" href="#a-the-link-planner-as-built" title="Link to this heading">¶</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">MeshStack::plan_ble</span></code> runs once per discovery pass. A member with no control session and no
+link picks the first reason that applies:</p>
+<ol class="arabic simple">
+<li><p><strong>Deliver.</strong> It carries an invite whose target it hears only by beacon (no Wi-Fi hello in
+2 minutes) and that is still a lamp in no mesh.</p></li>
+<li><p><strong>Parent.</strong> This lamp is an <em>orphan</em>: a member that opened no mesh frame from the air
+for 30 s and holds no link. It links to the strongest member of its mesh it heard
+whose beacon is linkable and does not ask for a parent itself. The orphan is the one that
+scans (discovery duty, <code class="docutils literal notranslate"><span class="pre">Situation::orphan</span></code>): its radio carries nothing for the mesh
+meanwhile, and members never scan to look for orphans, so the members’ scan budget stays
+“only while the app asks”. On an orphan’s beacon the <em>invitable</em> bit means “wants a BLE
+parent” (informational, and it keeps orphans from choosing each other).
+A lamp still joining over Wi-Fi is no orphan, even though it opens no frame before it
+holds the key: while it searches, and while it joins a mesh it heard on the air, the
+parent scan waits, for up to 20 s (<code class="docutils literal notranslate"><span class="pre">WIFI_JOIN_US</span></code>). The scan would take the shared radio
+and the BLE controller’s heap from the join (HITL touch-r1). A search that heard no mesh
+on Wi-Fi has already failed, so a BLE-only lamp looks for a parent at once.</p></li>
+<li><p><strong>Discover.</strong> The app’s Nearby list is open, and a linkable lamp in no mesh is heard
+only by its beacon, so its key hash is unknown. The link reads its hello, then closes.</p></li>
+</ol>
+<p>For Deliver and Discover several members may hear the same lamp. Each waits a delay that
+grows as its RSSI weakens (0 at −40 dBm, 4 s at −80 dBm), so the strongest links first. The
+peripheral takes one connection, and a loser’s attempt times out. These attempts back off for
+2 minutes per (device, reason). An orphan tries the same parent again after 10 s, and a
+stronger one at once. A Deliver or Parent link stays while its peer has no other
+path (only the air or IP counts: the peer’s own frames over the link make it a neighbour
+too). It closes after 5 minutes with no traffic once the peer is reachable elsewhere. A
+discovery link closes once the hello is in, or after 12 s. A lamp that joined (its beacon
+names this mesh) leaves the nearby table and any pending delivery.</p>
+<p>Invites are delivered only to a target heard on Wi-Fi or over a live link. Previously, a
+beacon alone counted as “heard”, which spent the delivery’s tries on the air before a link
+existed.</p>
+<p><strong>Fixes the BLE scenarios exposed</strong> (they apply on the air too):</p>
+<ul class="simple">
+<li><p><strong>Blob serving rotates through the missing chunks.</strong> A requester that cannot hear the
+answers keeps asking for everything; lowest-first serving then resent chunks 0–13
+forever and starved 14–18 for every other fetcher.</p></li>
+<li><p><strong>A fetcher’s every fourth request after the first four goes to any neighbour holding
+the blob.</strong> This covers a lost HAVE, and a BLE leaf whose only neighbour is its parent.</p></li>
+<li><p><strong>A gateway list keeps a weaker reporter’s key hash.</strong> The member that linked may not
+be the one that hears the lamp best.</p></li>
+<li><p><strong>While asked, a newly learned key hash is reported at once.</strong></p></li>
+</ul>
+<p>meshsim (<code class="docutils literal notranslate"><span class="pre">a_ble_only_lamp_is_listed_invited_and_joins_over_ble</span></code>,
+<code class="docutils literal notranslate"><span class="pre">a_ble_member_finds_a_new_parent</span></code>):</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Step</p></th>
+<th class="head"><p>Result</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Listed with its key hash</p></td>
+<td><p>6.0 s</p></td>
+</tr>
+<tr class="row-odd"><td><p>Joined over BLE</p></td>
+<td><p>8.2 s</p></td>
+</tr>
+<tr class="row-even"><td><p>Control reaches it</p></td>
+<td><p>45 ms</p></td>
+</tr>
+<tr class="row-odd"><td><p>Worst time skew vs the gateway</p></td>
+<td><p>0.36 ms</p></td>
+</tr>
+<tr class="row-even"><td><p>3 KB effect applied everywhere</p></td>
+<td><p>7.0 s</p></td>
+</tr>
+<tr class="row-odd"><td><p>Re-parented after its link dropped (the orphan links to the strongest member)</p></td>
+<td><p>4.4 s</p></td>
+</tr>
+</tbody>
+</table>
+</div>
 </section>
 <section id="ble-heap-and-ram">
 <h3>7.3 BLE heap and RAM<a class="headerlink" href="#ble-heap-and-ram" title="Link to this heading">¶</a></h3>
@@ -1249,6 +1366,7 @@ the member’s render fps (effects keep running) and its mesh delivery.</p></li>
 <li><a class="reference internal" href="#ble-links">7. BLE links</a><ul>
 <li><a class="reference internal" href="#transport-choice">7.1 Transport choice</a></li>
 <li><a class="reference internal" href="#roles-and-limits">7.2 Roles and limits</a></li>
+<li><a class="reference internal" href="#a-the-link-planner-as-built">7.2a The link planner (as built)</a></li>
 <li><a class="reference internal" href="#ble-heap-and-ram">7.3 BLE heap and RAM</a></li>
 </ul>
 </li>
