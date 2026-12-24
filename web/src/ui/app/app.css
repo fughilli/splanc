@@ -1505,10 +1505,13 @@ body.is-locked {
 }
 .show-decks {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--sp-3);
 }
+/* Side by side when both fit their controls (desktop); stacked full width on a phone, where
+   half the screen is narrower than "Cue selected" + the keypoint strip's Save. */
 .show-deck {
-  flex: 1;
+  flex: 1 1 260px;
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);

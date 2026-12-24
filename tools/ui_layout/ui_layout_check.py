@@ -33,6 +33,7 @@ import mesh_scenarios  # noqa: E402
 import newfixture_scenarios  # noqa: E402
 import oobe_scenarios  # noqa: E402
 import shell_scenarios  # noqa: E402
+import showmode_scenarios  # noqa: E402
 import voice_scenarios  # noqa: E402
 
 SCENARIO_MODULES = [
@@ -48,6 +49,7 @@ SCENARIO_MODULES = [
     newfixture_scenarios,
     oobe_scenarios,
     shell_scenarios,
+    showmode_scenarios,
     voice_scenarios,
 ]
 
