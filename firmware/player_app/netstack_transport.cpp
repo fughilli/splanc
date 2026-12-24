@@ -82,7 +82,8 @@ uint32_t ns_mac_rx_shed(const uint8_t *own, const uint8_t *bssid, uint32_t keep_
                         uint32_t stalled);  // esp_timer task only
 uint32_t ns_mac_rx_shed_count(uint32_t *side);  // side: [moved aside, side queue full]
 void ns_mac_rx_head_kept(uint32_t *out);  // [data to us, AP group data, mgmt to us, action, other]
-void ns_mac_tx_unsticks(uint32_t *out);  // hung TX queue recoveries: [TX-timeout bit, arm never taken]
+void ns_mac_tx_unsticks(uint32_t *out);  // hung TX queue recoveries: [TX-timeout bit, arm never taken,
+                                         // recovery -> ACK last/max us, arm wait -> ACK last/max us]
 uint32_t ns_mac_send(const uint8_t *frame, uint32_t len, uint32_t queue);
 uint32_t ns_mac_send_sec(const uint8_t *frame, uint32_t len, uint32_t queue); // HW CCMP encrypt
 // ACK-expecting submit (mesh M3a's path; flags bit0 = expect ACK, bit1 = keep the sequence
@@ -871,6 +872,10 @@ uint32_t g_txr_retried = 0;    // ACKed after one or more retries
 uint32_t g_txr_failed = 0;     // every attempt went unACKed
 uint32_t g_txr_nocompl = 0;    // attempts with no completion reported in time
 uint32_t g_txr_max_us = 0;     // longest time spent on one frame, all attempts (since last stats)
+// The uplink's longest blip: the first attempt with no completion -> the next ACKed frame
+// (a hung queue, or the MAC holding frames back while BLE has the radio), last / max us.
+static uint32_t g_stall_since_us = 0;
+static uint32_t g_stall_us[2] = {0, 0};
 static void tx_send_acked(uint8_t *frame, uint32_t flen) {
   const uint32_t air = tx_airtime_1m_us(flen);
   // + ACK timeout, + up to ~10 ms the MAC can hold a frame back while BLE has the radio
@@ -912,11 +917,18 @@ static void tx_send_acked(uint8_t *frame, uint32_t flen) {
       // No completion in time: the MAC held the frame (BLE had the radio), which says
       // nothing about the rate, so it is not reported to the controller.
       g_txr_nocompl++;
+      if (g_stall_since_us == 0) g_stall_since_us = t0 | 1u;
       continue;
     }
     const bool ok = ns_p2p_tx_status(pmd) == 0;
     if (!g_tx_rate_fixed) g_rc.report(rate, ok);
     if (ok) {
+      if (g_stall_since_us != 0) {
+        const uint32_t blip = (uint32_t)esp_timer_get_time() - g_stall_since_us;
+        g_stall_us[0] = blip;
+        if (blip > g_stall_us[1]) g_stall_us[1] = blip;
+        g_stall_since_us = 0;
+      }
       acked = true;
       if (a == 1) g_txr_first++;
       else g_txr_retried++;
@@ -2668,11 +2680,11 @@ int netstack_net_stats(char *buf, size_t cap) {
   ns_mac_rx_head_kept(hk);
   uint32_t side[2] = {0, 0};
   const uint32_t shed = ns_mac_rx_shed_count(side);
-  uint32_t unstick[2] = {0, 0};
+  uint32_t unstick[6] = {0, 0, 0, 0, 0, 0};
   ns_mac_tx_unsticks(unstick);
   return snprintf(buf, cap,
                   "segs=%u ooo=%u dup=%u trunc=%u zwnd=%u rto=%u frx=%u csum=%u ring_hwm=%u ring_full=%u "
-                  "loop_gap_max=%uus txr=%u/%u/%u/%u/%u txr_max=%uus rate=%uk/%u%% shed=%u side=%u/%u head=%u/%u/%u/%u/%u hdr_hold=%u ack=%u/%u txq_unstick=%u/%u",
+                  "loop_gap_max=%uus txr=%u/%u/%u/%u/%u txr_max=%uus rate=%uk/%u%% shed=%u side=%u/%u head=%u/%u/%u/%u/%u hdr_hold=%u ack=%u/%u txq_unstick=%u/%u txq_rec_us=%u/%u txq_wait_us=%u/%u stall_us=%u/%u",
                   (unsigned)t[0], (unsigned)t[1], (unsigned)t[2], (unsigned)t[3], (unsigned)t[4],
                   (unsigned)t[5], (unsigned)t[6], (unsigned)t[7], (unsigned)r[0], (unsigned)r[1], (unsigned)gap,
                   (unsigned)g_txr_frames, (unsigned)g_txr_first, (unsigned)g_txr_retried,
@@ -2680,7 +2692,8 @@ int netstack_net_stats(char *buf, size_t cap) {
                   (unsigned)(g_tx_rate_fixed ? 0 : lm_rate::kRates[g_rc.last_best()].kbps),
                   (unsigned)(g_rc.prob(g_rc.last_best()) / 100), (unsigned)shed, (unsigned)side[0], (unsigned)side[1], (unsigned)hk[0], (unsigned)hk[1],
                   (unsigned)hk[2], (unsigned)hk[3], (unsigned)hk[4], (unsigned)g_bio_hdr_hold, (unsigned)t[8], (unsigned)t[9],
-                  (unsigned)unstick[0], (unsigned)unstick[1]);
+                  (unsigned)unstick[0], (unsigned)unstick[1], (unsigned)unstick[2], (unsigned)unstick[3],
+                  (unsigned)unstick[4], (unsigned)unstick[5], (unsigned)g_stall_us[0], (unsigned)g_stall_us[1]);
 }
 
 // Bring up the heapless WiFi transport. Call from the app's setup() AFTER the shared player
@@ -3706,8 +3719,8 @@ __attribute__((noinline)) static void sntp_service(bool up) {
 #if defined(LM_MESH_DEVKEY)
 // Test-only TX fault hooks (the dev image only; HITL txq_hang repro for the hung-queue
 // recovery, tx::txq_prepare): hold the TX engine off the air with the CCA override for a
-// while (WIFI TXHOLD <ms>), or arm queue 0 with a descriptor the MAC does not own
-// (WIFI TXWEDGE). WIFI TXQ prints queue 0's registers.
+// while (WIFI TXHOLD <ms>), or for a short stall inside one call with a frame armed
+// (WIFI TXWEDGE [ms]). WIFI TXQ prints queue 0's registers.
 static bool g_txhold = false;
 static uint32_t g_txhold_until = 0;
 static volatile uint32_t &txreg(uintptr_t a) { return *reinterpret_cast<volatile uint32_t *>(a); }
@@ -4179,17 +4192,27 @@ void netstack_loop() {
             g_txhold_until = nowc + ms;
             Console().printf("[t=%lu] [wifi] console: TX held off the air for %lu ms\n", (unsigned long)nowc,
                              (unsigned long)ms);
-          } else if (strcmp(arg, "TXWEDGE") == 0) {
-            // A descriptor without OWN, armed on queue 0 (ack expected).
-            static uint32_t desc[3] __attribute__((aligned(4)));
-            static uint8_t buf[64] __attribute__((aligned(4)));
-            desc[0] = (1u << 30) | (40u << 14) | 40u;
-            desc[1] = (uint32_t)(uintptr_t)buf;
-            desc[2] = 0;
-            txq_dump("wedge before");
-            txreg(0x600A4D6C) = (((uint32_t)(uintptr_t)desc - 0x40800000u) & 0x7ffffu) | 0x00600000u | 0xc0000000u;
-            delayMicroseconds(200);
+          } else if (strncmp(arg, "TXWEDGE", 7) == 0) {
+            // A short stall: a null-data frame to the AP (ACK expected) armed on queue 0 while the TX
+            // engine is held off the air for <ms> (default 20) inside this call, so nothing
+            // else arms meanwhile; then released. Long enough, the MAC's TX timeout fires
+            // and leaves the queue as train 336's was (state_a bit 16).
+            uint32_t ms = arg[7] == ' ' ? strtoul(arg + 8, nullptr, 10) : 20;
+            ms = ms < 1 ? 1 : ms > 5000 ? 5000 : ms;
+            uint8_t f[24] = {0x48, 0x01};
+            memcpy(f + 4, g_bssid, 6);
+            memcpy(f + 10, OUR_MAC, 6);
+            memcpy(f + 16, g_bssid, 6);
+            txreg(0x600A4C5C) = (txreg(0x600A4C5C) & 0x3fffffffu) | 0xc0000000u;
+            ns_mac_send_p2p(f, sizeof f, 0, 0x0B /* 6 Mb/s */, 0x14, 1 /* ACK expected */);
+            const int64_t until = esp_timer_get_time() + (int64_t)ms * 1000;
+            while (esp_timer_get_time() < until) {
+            }
+            txreg(0x600A4C5C) = txreg(0x600A4C5C) & 0x3fffffffu;
+            delayMicroseconds(500);
             txq_dump("wedge after");
+            Console().printf("[t=%lu] [wifi] console: TX wedge %lu ms, timeout=%u\n", (unsigned long)millis(),
+                             (unsigned long)ms, (unsigned)((txreg(0x600A4CB0) >> 16) & 1));
           } else if (strcmp(arg, "TXQ") == 0) {
             txq_dump("now");
 #endif
