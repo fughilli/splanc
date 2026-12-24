@@ -316,6 +316,17 @@ The user says: "Make the rock drive the lamps: tilt it and the room follows."
     counters unchanged; `mesh/peers` and `mesh/nearest` read back as expected.
   - Each reports airtime (TX packets x size x rate) next to the estimate in §2.6.
 
+Measured (hitl-rig-1, two C6s one hop apart on the rig AP's channel, meshdev image):
+
+| Test | Rate at the subscriber | Loss | Latency on mesh time (p50 / p95 / p99 / max) | Airtime | Effect reads |
+|---|---|---|---|---|---|
+| `mesh_imu_share` (20 Hz, local scope, 30 s) | 19.3 Hz (607 of 607) | 0 | 9 / 15 / 22 / 71 ms | 1.0 % | 93 of 93 fresh (age ≤ 71 ms); age 2.5 s after the publisher stopped |
+
+Latency runs from the read on the publisher to the subscriber's mesh tick; add up to one
+frame before an effect's `update()` sees it. Airtime is the model in
+`pi/hitl/harness/mesh_topics_core.py` (about 0.53 ms per acked 6 Mb/s copy of a 158 B
+packet), a little above §2.6's 0.45 ms.
+
 ## 8. Plan
 
 1. **(a) #1543:** this doc, topics, neighbours, IMU as the first publisher, the tests above.
