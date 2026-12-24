@@ -240,6 +240,9 @@ pub struct Situation {
     pub session: bool,
     /// It holds a BLE mesh link as central.
     pub linked: bool,
+    /// A member that hears no mesh on Wi-Fi and has no link (design §7.2): it scans for a
+    /// member to link to (its own radio carries nothing for the mesh meanwhile).
+    pub orphan: bool,
     /// The gateway asked for nearby reports (the app's Nearby list is open).
     pub asked: bool,
     /// It accepts an invite now (pairing window open, or it is a member).
@@ -265,7 +268,7 @@ pub struct Duties {
 pub fn duties(s: &Situation) -> Duties {
     let scan = if s.gateway || s.session {
         0
-    } else if s.in_mesh && !s.asked {
+    } else if s.in_mesh && !s.asked && !s.orphan {
         0
     } else {
         SCAN_DUTY_DEFAULT
@@ -431,6 +434,8 @@ mod tests {
     #[test]
     fn the_gateway_and_controlled_lamps_never_scan() {
         let g = |gateway, session, in_mesh, asked| duties(&Situation { in_mesh, gateway, session, asked, ..Situation::default() });
+        // An orphan member scans for a parent; members otherwise scan only while asked.
+        assert_eq!(duties(&Situation { in_mesh: true, orphan: true, ..Situation::default() }).scan_permille, SCAN_DUTY_DEFAULT);
         // The control-link rule.
         assert_eq!(g(true, true, true, true), Duties { beacon: false, busy: true, hello: false, scan_permille: 0 });
         assert_eq!(g(true, false, true, true).scan_permille, 0, "a gateway never scans");

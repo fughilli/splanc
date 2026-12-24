@@ -63,6 +63,15 @@ pub struct Device {
     pub rssi: i8,
     pub via: Via,
     pub last_us: i64,
+    /// Its last hello heard on Wi-Fi (a BLE leg's peer needs no link if it is heard there).
+    pub wifi_us: i64,
+}
+
+impl Device {
+    /// Its hellos were heard on Wi-Fi within `within_us` (a direct Wi-Fi path).
+    pub fn wifi_heard(&self, now_us: i64, within_us: i64) -> bool {
+        self.wifi_us != 0 && now_us - self.wifi_us < within_us
+    }
 }
 
 /// The lamps this one hears, at most `N`, strongest and freshest kept.
@@ -72,6 +81,8 @@ pub struct NearbyDevices<const N: usize> {
     new: bool,
     /// Anything was heard or learned since [`NearbyDevices::changed`].
     dirty: bool,
+    /// A device's key hash was learned (a hello, maybe over a BLE link) since the last report.
+    learned: bool,
     pub evicted: u32,
 }
 
@@ -83,7 +94,7 @@ impl<const N: usize> Default for NearbyDevices<N> {
 
 impl<const N: usize> NearbyDevices<N> {
     pub const fn new() -> Self {
-        NearbyDevices { e: [None; N], new: false, dirty: false, evicted: 0 }
+        NearbyDevices { e: [None; N], new: false, dirty: false, learned: false, evicted: 0 }
     }
 
     fn slot(&mut self, now_us: i64, node: NodeId, rssi: i8) -> Option<usize> {
@@ -110,7 +121,11 @@ impl<const N: usize> NearbyDevices<N> {
     /// A beacon heard over BLE from `addr`.
     pub fn hear_beacon(&mut self, now_us: i64, addr: [u8; 6], rssi: i8, b: &Beacon) {
         let Some(i) = self.slot(now_us, b.node, rssi) else { return };
-        let d = self.e[i].get_or_insert(Device { node: b.node, rssi, ..Device::default() });
+        let new = self.e[i].is_none_or(|d| d.node != b.node);
+        if new {
+            self.e[i] = Some(Device { node: b.node, rssi, via: Via::Ble, ..Device::default() });
+        }
+        let d = self.e[i].as_mut().unwrap();
         d.role = b.role;
         d.kind = b.kind;
         d.mesh_tag = b.mesh_tag;
@@ -133,6 +148,7 @@ impl<const N: usize> NearbyDevices<N> {
         d.mesh_tag = 0;
         d.kind = h.kind;
         d.firmware = h.firmware;
+        self.learned |= d.key_hash.is_none();
         d.key_hash = Some(h.key_hash);
         d.nonce = h.nonce;
         d.channel = h.channel;
@@ -144,12 +160,16 @@ impl<const N: usize> NearbyDevices<N> {
         d.via = via;
         d.rssi = rssi;
         d.last_us = now_us;
+        if via == Via::Wifi {
+            d.wifi_us = now_us;
+        }
     }
 
     /// Fill in what a link learned about `node` (its key hash and nonce, over BLE).
     pub fn learn(&mut self, node: NodeId, key_hash: KeyHash, nonce: u32, firmware: u32) {
         if let Some(d) = self.e.iter_mut().flatten().find(|d| d.node == node) {
             self.dirty = true;
+            self.learned |= d.key_hash.is_none();
             d.key_hash = Some(key_hash);
             d.nonce = nonce;
             d.firmware = firmware;
@@ -176,6 +196,11 @@ impl<const N: usize> NearbyDevices<N> {
     /// Whether anything was heard or learned since the last call (the gateway's merge).
     pub fn changed(&mut self) -> bool {
         core::mem::take(&mut self.dirty)
+    }
+
+    /// Whether a key hash was learned since the last call.
+    pub fn take_learned(&mut self) -> bool {
+        core::mem::take(&mut self.learned)
     }
 
     /// Whether a device not seen before was added since the last call.
@@ -479,12 +504,15 @@ impl Reporter {
         let asked = self.asked(now_us);
         let due = match self.due_us {
             Some(t) if asked && now_us >= t => true,
+            // Asked and answered, then a link read a device's hello: its key is news.
+            None if asked && self.answered_gen == self.ask_gen => mine.take_learned(),
             _ if !asked => mine.take_new() && self.last_quiet_us.is_none_or(|t| now_us - t >= QUIET_REPORT_US),
             _ => false,
         };
         if !due {
             return None;
         }
+        let _ = mine.take_learned();
         let mut rep = NearbyReport { gen: if asked { self.ask_gen } else { 0 }, ..NearbyReport::default() };
         let mut list: [Option<&Device>; N] = [None; N];
         let mut k = 0;
@@ -560,6 +588,13 @@ impl<const N: usize> GatewayNearby<N> {
                     e.firmware = l.e.firmware;
                 }
                 *l = Listed { e, heard_by: by, last_us: heard_us.max(l.last_us) };
+            } else if e.has_key && !l.e.has_key {
+                // A weaker reporter linked to it and read its hello: keep the stronger
+                // reporter, take the key hash (what an invite names).
+                l.e.key_hash = e.key_hash;
+                l.e.has_key = true;
+                l.e.nonce = e.nonce;
+                l.e.firmware = e.firmware;
             }
             return;
         }
