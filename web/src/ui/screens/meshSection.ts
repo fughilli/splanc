@@ -52,6 +52,9 @@ export interface MeshSectionOpts {
   onShown?: (shown: boolean) => void;
   /** Leave the sheet for a route (the flow). */
   navigate?: (hash: string) => void;
+  /** Switch the app to another saved fixture of this mesh (its own connection), by its
+   * saved-device id; null when that fixture is not saved here (no address to reach). */
+  connectTo?: (deviceId: string) => (() => void) | null;
 }
 
 /** How often the open section re-reads the mesh (joiners, sync, members). */
@@ -558,6 +561,28 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
       return r;
     };
     body.append(kv("Mesh", m.meshName), kv("Status", row.detail), kv("Mesh node", nodeLabel(row.node).replace("Fixture ", "")));
+    // Its own connection (field, 2026-12-23: "once in a mesh it wouldn't let me connect to
+    // them individually"): a member is a fixture like any other, and this sheet is where a
+    // user looks for it. A member this app saved connects here; the mesh keeps playing.
+    if (!row.self) {
+      const deviceId = rec?.members.find((x) => x.node === row.node)?.deviceId ?? "";
+      const connect = deviceId ? opts.connectTo?.(deviceId) ?? null : null;
+      const own = h("div", "mesh-actions");
+      if (connect) {
+        own.append(Button({
+          label: `Connect to ${row.name}`,
+          icon: "plug",
+          variant: "quiet",
+          onClick: () => {
+            sheet.close();
+            connect();
+          },
+        }));
+        body.append(own);
+      }
+      // No address for it: nothing here. A member with no Wi-Fi link of its own (invited,
+      // camping) is reached through this gateway (its relayed controls below).
+    }
     // Its health and device log, read through this gateway at the mesh's lowest priority (L3).
     if (!row.self && client.getDeviceLog && deviceHasLog(client.welcome as never)) {
       const logRow = h("div", "mesh-actions");

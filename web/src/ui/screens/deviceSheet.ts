@@ -250,9 +250,9 @@ function writeOpen(s: Set<string>): void {
   }
 }
 
-/** A collapsible section (collapsed until opened; remembered by `key`): a header button
- * with a chevron, a label and a count, over its body. */
-function collapsible(key: string, label: string, count: number, body: HTMLElement, cls: string): HTMLElement {
+/** A collapsible section (remembered by `key`): a header button with a chevron, a label and
+ * a count, over its body. Collapsed until opened, or with `startOpen` open until closed. */
+function collapsible(key: string, label: string, count: number, body: HTMLElement, cls: string, startOpen = false): HTMLElement {
   const wrap = document.createElement("div");
   wrap.className = `device-collapse ${cls}`;
   const header = document.createElement("button");
@@ -269,8 +269,9 @@ function collapsible(key: string, label: string, count: number, body: HTMLElemen
   n.textContent = String(count);
   header.append(chev, name, n);
   body.classList.add("device-collapse-body");
-  const open = readOpen();
-  let isOpen = open.has(key);
+  // The remembered choice: `key` opened, `-key` closed (a section that starts open).
+  const mark = startOpen ? `-${key}` : key;
+  let isOpen = readOpen().has(mark) !== startOpen;
   const apply = (): void => {
     header.classList.toggle("folder-header--collapsed", !isOpen);
     header.setAttribute("aria-expanded", String(isOpen));
@@ -280,8 +281,8 @@ function collapsible(key: string, label: string, count: number, body: HTMLElemen
   header.addEventListener("click", () => {
     isOpen = !isOpen;
     const s = readOpen();
-    if (isOpen) s.add(key);
-    else s.delete(key);
+    if (isOpen !== startOpen) s.add(mark);
+    else s.delete(mark);
     writeOpen(s);
     apply();
   });
@@ -424,8 +425,8 @@ function render(meshes: readonly MeshRecord[], actions: DeviceListActions, query
   const inactive = (dev: KnownDevice): boolean =>
     dev.id !== activeId && !reachable(dev.id) && !isBleUrl(dev.wssUrl) && deviceProber.hasProbed(dev.id);
 
-  // Mesh members sit under their gateway's row; a group whose gateway is inactive is
-  // inactive as a whole.
+  // Mesh members sit under their gateway's row, shown (each connects on its own; the field
+  // missed them folded away); a group whose gateway is inactive is inactive as a whole.
   const groups = query ? [] : meshGroups(devices, meshes, activeId, reachable);
   const groupOf = new Map(groups.map((g) => [g.gateway.id, g] as const));
   const inGroup = new Set(groups.flatMap((g) => g.members.map((m) => m.id)));
@@ -438,7 +439,7 @@ function render(meshes: readonly MeshRecord[], actions: DeviceListActions, query
     members.className = "device-mesh-members";
     for (const m of g.members) members.append(rowOf(m));
     const label = g.mesh.name ? `Mesh members · ${g.mesh.name}` : "Mesh members";
-    box.append(rowOf(dev), collapsible(`mesh:${g.mesh.meshId}`, label, g.members.length, members, "device-mesh-group"));
+    box.append(rowOf(dev), collapsible(`mesh:${g.mesh.meshId}`, label, g.members.length, members, "device-mesh-group", true));
     return box;
   };
   const saved = actions.close ? wrap : document.createElement("div");
@@ -779,10 +780,13 @@ function openDeviceSummary(dev: KnownDevice, actions: DeviceListActions): void {
       return;
     }
     const bluetooth = isBleUrl(record.wssUrl);
-    const url = found?.url ?? (bluetooth ? record.lanUrl : reachable ? record.wssUrl : undefined);
+    // A Wi-Fi fixture not heard lately still gets a way in: the background probe can miss a
+    // busy or just-restarted fixture, and a summary with nothing to tap was a dead end
+    // (field, 2026-12-23: a mesh member that "wouldn't let me connect").
+    const url = found?.url ?? (bluetooth ? record.lanUrl : record.wssUrl);
     if (url) {
       connectionActions.append(Button({
-        label: bluetooth ? "Connect over Wi-Fi" : "Connect",
+        label: bluetooth ? "Connect over Wi-Fi" : reachable ? "Connect" : "Try to connect",
         icon: "plug",
         variant: "quiet",
         onClick: () => {
@@ -992,6 +996,16 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
         deviceName: cur.label,
         ...(actions.refresh ? { onChange: actions.refresh } : {}),
         navigate,
+        connectTo: (id) => {
+          const d = deviceStore.list().find((x) => x.id === id);
+          if (!d || d.id === cur.id) return null;
+          const url = isBleUrl(d.wssUrl) ? d.lanUrl ?? d.wssUrl : d.wssUrl;
+          return () => {
+            sheet.close();
+            actions.close?.();
+            appState.connect(url, d.label);
+          };
+        },
       }));
     }
     if (deviceHasEffectStore(w)) extras.append(StoredEffectsSection(client));

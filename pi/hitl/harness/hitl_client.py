@@ -1953,8 +1953,9 @@ class Reservation:
         )
 
     @contextmanager
-    def forward(self, remote_host: str, remote_port: int):
-        """Local-forward a fresh localhost port to remote_host:remote_port via the rig.
+    def forward(self, remote_host: str, remote_port: int, local_port: int | None = None):
+        """Local-forward a localhost port (`local_port`, else a fresh one) to
+        remote_host:remote_port via the rig.
 
         The tunnel's far end is dialed FROM the reservation's container (the -L
         target is resolved on the ssh server side), so the rig reaches the device;
@@ -1965,7 +1966,8 @@ class Reservation:
         association into a clear error rather than a downstream socket timeout.
         """
         self.assert_reachable(remote_host, ports=(remote_port, 80, 81, 443))
-        local_port = _free_local_port()
+        if local_port is None:
+            local_port = _free_local_port()
         # ExitOnForwardFailure so ssh dies (rather than sitting with no tunnel) if the
         # local bind fails — otherwise the caller would burn its retry budget dialing a
         # port nothing listens on.
