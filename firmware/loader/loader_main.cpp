@@ -779,6 +779,8 @@ void setup() {
   g_app = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_0, nullptr);
   g_app_version = g_ota.getUInt("app_ver", 0);
   if (g_ota.getUInt("ldr_ver", 0) != g_loader_version) g_ota.putUInt("ldr_ver", g_loader_version);
+  // What it can do (ota_ffi.h OTA_LDR_FEAT_*): the app offers a mesh update only with it.
+  if (g_ota.getUInt("ldr_feat", 0) != OTA_LDR_FEATURES) g_ota.putUInt("ldr_feat", OTA_LDR_FEATURES);
   g_ota.getString("last", g_last, sizeof g_last);
 
   // Before anything else: the filesystem (and its one-time move from the legacy
