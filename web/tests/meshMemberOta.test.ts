@@ -190,6 +190,17 @@ test("a member the gateway can't reach directly is refused up front, nothing sen
   assert.equal(gw.messages.length, 0);
 });
 
+test("a member whose loader predates mesh updates is refused up front, nothing sent", async () => {
+  const gw = new FakeGateway();
+  gw.refuseHandoff = "MESH_ADMIN_MEMBER_TOO_OLD";
+  await assert.rejects(updateMeshMember(gw, NODE, pkg(new Uint8Array(100), 7), fast), (e: unknown) => {
+    assert.ok(e instanceof OtaError);
+    assert.match(e.message, /bootloader is too old.*only over USB/);
+    return true;
+  });
+  assert.equal(gw.messages.length, 0);
+});
+
 test("a fixture not on the mesh is refused", async () => {
   const gw = new FakeGateway();
   await assert.rejects(updateMeshMember(gw, 0x7777, pkg(new Uint8Array(100), 8), fast), /isn't on the mesh/);
