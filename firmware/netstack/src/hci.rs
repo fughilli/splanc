@@ -26,6 +26,12 @@ const OP_LE_READ_LOCAL_FEAT: u16 = 0x2003;
 const OP_LE_SET_RANDOM_ADDR: u16 = 0x2005;
 const OP_LE_SET_SCAN_PARAMS: u16 = 0x200B;
 const OP_LE_SET_SCAN_ENABLE: u16 = 0x200C;
+const OP_LE_CREATE_CONN: u16 = 0x200D;
+const OP_LE_CREATE_CONN_CANCEL: u16 = 0x200E;
+/// A mesh link's connection interval (1.25 ms units): 50 ms (mesh-discovery-invite.md §7).
+pub const MESH_CONN_INTERVAL: u16 = 40;
+/// A mesh link's supervision timeout (10 ms units): 4 s.
+pub const MESH_SUPERVISION: u16 = 400;
 const OP_LE_SET_DATA_LEN: u16 = 0x2022;
 const OP_LE_SET_PHY: u16 = 0x2032;
 
@@ -89,6 +95,10 @@ pub enum HostState {
     AdvEnableSent,
     Advertising,
     Connected(u16),
+    /// A mesh link as central (mesh-discovery-invite.md §7): advertising stopped for it,
+    /// then LE Create Connection outstanding.
+    AdvOffForConnect,
+    Connecting,
 }
 
 pub struct BleHost {
@@ -145,6 +155,16 @@ pub struct BleHost {
     link_cmd_inflight: bool,
     /// The last link-upgrade command's outcome: (LINK_* bit << 8) | HCI status. Telemetry.
     link_status: u16,
+    /// A mesh link to make as central (the advertiser's address), not yet commanded.
+    connect_to: Option<[u8; 6]>,
+    /// Cancel the outstanding LE Create Connection.
+    cancel: bool,
+    /// This lamp is the central of the current (or attempted) connection.
+    central: bool,
+    /// The current connection's peer address.
+    peer: [u8; 6],
+    /// Connection attempts that ended without a link (refused, failed or cancelled).
+    pub connect_failed: u32,
 }
 
 impl BleHost {
@@ -173,6 +193,11 @@ impl BleHost {
             link_cmds: 0,
             link_cmd_inflight: false,
             link_status: 0,
+            connect_to: None,
+            cancel: false,
+            central: false,
+            peer: [0; 6],
+            connect_failed: 0,
         }
     }
 
@@ -259,6 +284,39 @@ impl BleHost {
         self.scan_want = scan_interval(permille);
     }
 
+    /// Connect to `addr` (an advertiser's static random address, as its reports carry it) as
+    /// central, for a mesh link. Advertising stops first (one connection per lamp). Ignored
+    /// unless advertising.
+    pub fn connect(&mut self, addr: [u8; 6]) -> bool {
+        if self.state != HostState::Advertising || self.connect_to.is_some() {
+            return false;
+        }
+        self.connect_to = Some(addr);
+        true
+    }
+
+    /// Give up a connection attempt (or one not yet commanded).
+    pub fn cancel_connect(&mut self) {
+        if self.connect_to.take().is_none() && self.state == HostState::Connecting {
+            self.cancel = true;
+        }
+    }
+
+    /// A connection attempt is pending or in progress.
+    pub fn connecting(&self) -> bool {
+        self.connect_to.is_some() || matches!(self.state, HostState::AdvOffForConnect | HostState::Connecting)
+    }
+
+    /// This lamp is the central of the current connection (a mesh link it made).
+    pub fn is_central(&self) -> bool {
+        self.central && matches!(self.state, HostState::Connected(_))
+    }
+
+    /// The current connection's peer address.
+    pub fn peer(&self) -> [u8; 6] {
+        self.peer
+    }
+
     /// Whether the controller is scanning (as last commanded).
     pub fn scanning(&self) -> bool {
         self.scan_on
@@ -343,9 +401,48 @@ impl BleHost {
                     cmd(OP_LE_SET_PHY, &[hb[0], hb[1], 0x00, 0x02, 0x02, 0x00, 0x00], out)
                 }
             }
+            HostState::Advertising if self.connect_to.is_some() => {
+                if self.scan_on {
+                    // Not scanning while initiating (the controller may refuse both).
+                    self.scan_on = false;
+                    self.scan_inflight = true;
+                    return cmd(OP_LE_SET_SCAN_ENABLE, &[0x00, 0x00], out);
+                }
+                self.state = HostState::AdvOffForConnect;
+                cmd(OP_LE_SET_ADV_ENABLE, &[0x00], out)
+            }
+            HostState::Connecting if self.cancel => {
+                self.cancel = false;
+                cmd(OP_LE_CREATE_CONN_CANCEL, &[], out)
+            }
             HostState::Advertising | HostState::Connected(_) => self.poll_scan(out),
             _ => 0,
         }
+    }
+
+    /// LE Create Connection to `addr`: the initiator scans 30 ms of every 30 ms, random peer
+    /// and own addresses, the mesh link's interval and supervision timeout.
+    fn create_conn(addr: [u8; 6], out: &mut Buf<64>) -> usize {
+        let mut p = [0u8; 25];
+        p[0..2].copy_from_slice(&SCAN_WINDOW.to_le_bytes());
+        p[2..4].copy_from_slice(&SCAN_WINDOW.to_le_bytes());
+        p[4] = 0x00; // no filter accept list
+        p[5] = 0x01; // peer: random address
+        p[6..12].copy_from_slice(&addr);
+        p[12] = 0x01; // own: random address
+        p[13..15].copy_from_slice(&MESH_CONN_INTERVAL.to_le_bytes());
+        p[15..17].copy_from_slice(&MESH_CONN_INTERVAL.to_le_bytes());
+        // latency 0 (p[17..19]); supervision; CE lengths 0.
+        p[19..21].copy_from_slice(&MESH_SUPERVISION.to_le_bytes());
+        cmd(OP_LE_CREATE_CONN, &p, out)
+    }
+
+    /// A connection attempt ended without a link: advertise again.
+    fn connect_ended(&mut self, out: &mut Buf<64>) -> usize {
+        self.connect_failed += 1;
+        self.central = false;
+        self.state = HostState::AdvEnableSent;
+        cmd(OP_LE_SET_ADV_ENABLE, &[0x01], out)
     }
 
     /// One LE scan command toward what the mesh wants: stop; or new parameters (stopped
@@ -416,6 +513,10 @@ impl BleHost {
             // Complete event follows when the LL procedure ends).
             EV_CMD_STATUS if params.len() >= 4 => {
                 let op = u16::from_le_bytes([params[2], params[3]]);
+                if op == OP_LE_CREATE_CONN && params[0] != 0 && self.state == HostState::Connecting {
+                    // Refused: it never completes. Advertise again.
+                    return self.connect_ended(out);
+                }
                 if op == OP_LE_SET_DATA_LEN || op == OP_LE_SET_PHY {
                     self.link_cmd_inflight = false;
                     let which = if op == OP_LE_SET_DATA_LEN { LINK_DLE } else { LINK_2M };
@@ -425,7 +526,19 @@ impl BleHost {
             }
             EV_CMD_STATUS => 0,
             EV_LE_META if !params.is_empty() && params[0] == LE_CONN_COMPLETE && params.len() >= 4 => {
+                if params[1] != 0 {
+                    // Failed or cancelled (0x02): only an attempt of ours completes this way.
+                    return if self.state == HostState::Connecting { self.connect_ended(out) } else { 0 };
+                }
                 let handle = u16::from_le_bytes([params[2], params[3]]) & 0x0fff;
+                // A phone may connect between our advertising-off and the create: the attempt
+                // is moot (one connection per lamp).
+                self.connect_to = None;
+                self.cancel = false;
+                self.central = params.len() >= 5 && params[4] == 0x00;
+                if params.len() >= 12 {
+                    self.peer.copy_from_slice(&params[6..12]);
+                }
                 self.state = HostState::Connected(handle);
                 // Capture the negotiated connection interval (params[12..14], 1.25 ms units) so the
                 // coex arbiter can predict connection-event anchors and yield the radio to BLE only
@@ -491,6 +604,7 @@ impl BleHost {
                 (self.dle_tx, self.dle_rx, self.phy_tx, self.phy_rx) = (0, 0, 0, 0);
                 self.link_cmds = 0;
                 self.link_cmd_inflight = false;
+                self.central = false;
                 if self.scan_rsp_dirty {
                     // Renamed while connected: load the new scan response first, then
                     // the bring-up tail (ScanRspSent -> Adv Enable) resumes advertising.
@@ -570,6 +684,19 @@ impl BleHost {
                 self.state = HostState::Advertising;
                 0
             }
+            (HostState::AdvOffForConnect, OP_LE_SET_ADV_ENABLE) => match self.connect_to.take() {
+                Some(addr) => {
+                    self.state = HostState::Connecting;
+                    self.central = true;
+                    Self::create_conn(addr, out)
+                }
+                None => {
+                    // Cancelled before it was sent: advertise again.
+                    self.state = HostState::AdvEnableSent;
+                    cmd(OP_LE_SET_ADV_ENABLE, &[0x01], out)
+                }
+            },
+            (HostState::Connecting, OP_LE_CREATE_CONN_CANCEL) => 0, // LE Connection Complete 0x02 follows
             _ => 0,
         }
     }
@@ -934,6 +1061,62 @@ mod tests {
         let disc = [H4_EVT, EV_DISCONN, 0x04, 0x00, 0x40, 0x00, 0x13];
         h.on_event(&disc, &mut out);
         assert_eq!((h.conn_interval(), h.conn_supervision()), (0, 0));
+    }
+
+    #[test]
+    fn a_mesh_link_is_made_as_central_and_advertising_resumes_after() {
+        let mut h = BleHost::new();
+        bring_up(&mut h);
+        let mut out: Buf<64> = Buf::new();
+        let peer = [1, 2, 3, 4, 5, 0xc6];
+        assert!(h.connect(peer));
+        assert!(!h.connect(peer), "one attempt at a time");
+        // Advertising stops first (one connection per lamp), then the create goes.
+        assert_eq!(opcode_of(&mut h, &mut out), Some(OP_LE_SET_ADV_ENABLE));
+        assert_eq!(out.as_slice()[4], 0x00);
+        assert_eq!(h.on_event(&complete_ok(OP_LE_SET_ADV_ENABLE), &mut out) > 0, true);
+        assert_eq!(opcode(&out), OP_LE_CREATE_CONN);
+        let p = &out.as_slice()[4..];
+        assert_eq!((&p[6..12], p[5], p[12]), (&peer[..], 1, 1));
+        assert_eq!((u16::from_le_bytes([p[13], p[14]]), u16::from_le_bytes([p[19], p[20]])), (MESH_CONN_INTERVAL, MESH_SUPERVISION));
+        assert!(h.connecting());
+        // Connected as central (role 0): the peer's address is kept.
+        let mut conn = [0u8; 22];
+        conn[..10].copy_from_slice(&[H4_EVT, EV_LE_META, 0x13, LE_CONN_COMPLETE, 0x00, 0x43, 0x00, 0x00, 0x01, 0]);
+        conn[9..15].copy_from_slice(&peer);
+        h.on_event(&conn, &mut out);
+        assert!(h.is_central() && !h.connecting());
+        assert_eq!((h.conn_handle(), h.peer()), (Some(0x43), peer));
+        // The link's DLE goes as on any connection; on disconnect, advertising resumes.
+        assert_eq!(opcode_of(&mut h, &mut out), Some(OP_LE_SET_DATA_LEN));
+        h.on_event(&complete_ok(OP_LE_SET_DATA_LEN), &mut out);
+        h.on_event(&[H4_EVT, EV_DISCONN, 0x04, 0x00, 0x43, 0x00, 0x13], &mut out);
+        assert_eq!(opcode(&out), OP_LE_SET_ADV_ENABLE);
+        assert!(!h.is_central());
+    }
+
+    #[test]
+    fn a_failed_or_cancelled_attempt_advertises_again() {
+        let mut h = BleHost::new();
+        bring_up(&mut h);
+        let mut out: Buf<64> = Buf::new();
+        h.connect([9; 6]);
+        h.poll_cmd(&mut out);
+        h.on_event(&complete_ok(OP_LE_SET_ADV_ENABLE), &mut out);
+        h.cancel_connect();
+        assert_eq!(opcode_of(&mut h, &mut out), Some(OP_LE_CREATE_CONN_CANCEL));
+        h.on_event(&complete_ok(OP_LE_CREATE_CONN_CANCEL), &mut out);
+        let failed = [H4_EVT, EV_LE_META, 0x13, LE_CONN_COMPLETE, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        assert!(h.on_event(&failed, &mut out) > 0);
+        assert_eq!(opcode(&out), OP_LE_SET_ADV_ENABLE);
+        assert_eq!((h.connect_failed, h.connecting()), (1, false));
+        // Refused outright (a command status error): the same.
+        h.on_event(&complete_ok(OP_LE_SET_ADV_ENABLE), &mut out);
+        h.connect([9; 6]);
+        h.poll_cmd(&mut out);
+        h.on_event(&complete_ok(OP_LE_SET_ADV_ENABLE), &mut out);
+        assert!(h.on_event(&[H4_EVT, EV_CMD_STATUS, 0x04, 0x0c, 0x01, 0x0d, 0x20], &mut out) > 0);
+        assert_eq!((h.connect_failed, h.state), (2, HostState::AdvEnableSent));
     }
 
     #[test]

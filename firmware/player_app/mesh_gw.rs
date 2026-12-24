@@ -494,8 +494,14 @@ fn write_links(w: &mut Pb<'_>, f: u32, links: &[Link]) {
         w.msg(f, |e| {
             e.u(1, l.node.into());
             e.s(2, l.rssi.into());
-            if l.tx_pct != TX_UNKNOWN {
-                e.opt(3, Some(l.tx_pct.min(100).into()));
+            // A BLE link's tx_pct is BLE_TX_BASE + pct (or BLE_TX_UNKNOWN): the leg, then the pct.
+            let ble = l.tx_pct >= splanc_mesh::ble_leg::BLE_TX_BASE && l.tx_pct != TX_UNKNOWN;
+            let pct = if ble { l.tx_pct - splanc_mesh::ble_leg::BLE_TX_BASE } else { l.tx_pct };
+            if l.tx_pct != TX_UNKNOWN && l.tx_pct != splanc_mesh::ble_leg::BLE_TX_UNKNOWN {
+                e.opt(3, Some(pct.min(100).into()));
+            }
+            if ble {
+                e.u(9, 1);
             }
             // Link ranging (docs/design/mesh-ftm.md): uncalibrated unless range_calibrated.
             if let Some(r) = l.range {
