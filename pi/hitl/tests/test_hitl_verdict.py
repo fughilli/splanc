@@ -281,6 +281,25 @@ def test_a_failure_marker_beats_a_rig_line():
 # --- BEP -> verdict --------------------------------------------------------
 
 
+# Train 1224-321 (2026-12-24), //pi/hitl/harness:mesh_gateway_absent: attempt 1 reached
+# rig-4 and failed on its own (two DUTs left in the update loader); the retries ran out of
+# CI time queueing on rig-1 and rig-5.
+UPDATE_LOADER = """\
+queued: position 1 class=pr-ci eta~0s (no queue progress for 6m09s)
+reserved: id=512df5f18ea8fdbc on http://hitl-rig-4:8087 unit=c6-70d350 class=pr-ci waited=13679s
+[gang] 3 DUTs on http://hitl-rig-4:8087: c6-70d350, c6-86ff9c, c6-877188
+[drive] 60-LED map + effect latched
+released held=95s
+[drive] device error: {'type': 'error', 'code': 'unsupported', 'message': 'the device is in its update loader'}
+"""
+CI_DEADLINE = """\
+released
+Traceback (most recent call last):
+hitl_client.ReserveError: reservation 773d3780241ed2ff did not activate before the CI deadline \
+(HITL_DEADLINE; waited 0s) (rig http://hitl-rig-1:8087)
+"""
+
+
 def _bep(*events):
     lines = []
     for label, attempts, overall in events:
@@ -316,6 +335,8 @@ LOGS = {
     "/l/amd": AMD_RIG_DOWN,
     "/l/ssh": RIG_SSH,
     "/l/ok": "reserved: id=1\nPASS\n",
+    "/l/loader": UPDATE_LOADER,
+    "/l/deadline": CI_DEADLINE,
 }
 
 
@@ -357,6 +378,28 @@ def test_a_rig_down_beats_a_test_failure_in_the_same_target():
     run = _bep((FX, [("FAILED", "/l/margin"), ("FAILED", "/l/amd")], "FAILED"))
     v = _v([run], requested=(FX,))
     assert v[FX].verdict == vc.RIG_DOWN and "amd-rig" in v[FX].why
+
+
+def test_a_rig_down_that_also_failed_on_its_own_names_the_test_failure():
+    # Still RIG_DOWN (the outage shows), but the why carries attempt 1's own failure, so
+    # a consumer (the merge train) never re-runs it as infra.
+    run = _bep((FX, [("FAILED", "/l/loader"), ("FAILED", "/l/deadline")], "FAILED"))
+    v = _v([run], requested=(FX,))
+    assert v[FX].verdict == vc.RIG_DOWN
+    assert v[FX].why == (
+        "rig availability failure: ci_deadline on hitl-rig-1; test failure (attempt 1: failed)"
+    )
+    assert vc.TEST_FAILURE_WHY in v[FX].why
+    # Across invocations too: the test failure in the first, the outage in the second.
+    first = _bep((FX, [("FAILED", "/l/loader")], "FAILED"))
+    second = _bep((FX, [("FAILED", "/l/deadline")], "FAILED"))
+    v = _v([first, second], requested=(FX,))
+    assert v[FX].verdict == vc.RIG_DOWN and vc.TEST_FAILURE_WHY in v[FX].why
+    # A pass after them is no real failure: no test-failure note.
+    passed = _bep(
+        (FX, [("FAILED", "/l/loader"), ("FAILED", "/l/deadline"), ("PASSED", "/l/ok")], "FLAKY")
+    )
+    assert vc.TEST_FAILURE_WHY not in _v([passed], requested=(FX,))[FX].why
 
 
 def test_a_rig_down_in_any_invocation_counts():
