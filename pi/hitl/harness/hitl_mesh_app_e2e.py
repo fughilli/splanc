@@ -541,7 +541,7 @@ def run(args: argparse.Namespace) -> int:
         browser = _chromium(pw)
         stack.callback(browser.close)
         ctx = browser.new_context(viewport=DESKTOP, device_scale_factor=2, ignore_https_errors=True)
-        ctx.add_init_script(lg.seed_js(seed, "light"))
+        ctx.add_init_script(lg.seed_js(seed, args.theme))
         # Diagnostics: who opens each wss (the stack, in the browser console log).
         ctx.add_init_script(
             "(() => { const W = window.WebSocket; window.WebSocket = new Proxy(W, {"
@@ -1142,7 +1142,7 @@ def run(args: argparse.Namespace) -> int:
                 ctx2 = browser.new_context(
                     viewport=DESKTOP, device_scale_factor=2, ignore_https_errors=True
                 )
-                ctx2.add_init_script(lg.seed_js(seed, "light"))
+                ctx2.add_init_script(lg.seed_js(seed, args.theme))
                 page2 = ctx2.new_page()
                 app2 = App(page2, shots, args.out, lg, "browser-console-phone2.log")
                 app2.n = app.n
@@ -1288,6 +1288,9 @@ def main() -> int:
     ap.add_argument("--strict-late", action="store_true", help="any late frame outside boot fails")
     ap.add_argument("--strict-layout", action="store_true", help="a layout violation fails")
     ap.add_argument("--shots", default=None, help="screenshot dir (default <out>/shots)")
+    ap.add_argument(
+        "--theme", choices=("light", "dark"), default="light", help="the app's theme for the shots"
+    )
     ap.add_argument(
         "--out", default=os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR", "/tmp/mesh_app_e2e")
     )
