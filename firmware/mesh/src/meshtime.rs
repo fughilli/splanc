@@ -481,6 +481,8 @@ impl Peer {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TimeStats {
     pub beacons_tx: u32,
+    /// Time beacons sent to a BLE link's peer (their own stamp path).
+    pub link_beacons_tx: u32,
     pub beacons_rx: u32,
     pub stamps: u32,
     pub stamps_coarse: u32,
@@ -511,6 +513,10 @@ pub struct MeshTime {
     /// The beacon awaiting its completion stamp, and the newest stamp not yet sent.
     pending: Option<u16>,
     stamp: Option<Stamp>,
+    /// The same for the time beacon sent over a BLE link (its own path: the next link
+    /// beacon carries the link stamp, so the peer pairs it with its own RX time).
+    link_pending: Option<u16>,
+    link_stamp: Option<Stamp>,
     pub peers: [Option<Peer>; PEERS],
     last_update_us: Option<i64>,
     pub epoch: Option<ShowEpoch>,
@@ -544,6 +550,8 @@ impl MeshTime {
             seq: 0,
             pending: None,
             stamp: None,
+            link_pending: None,
+            link_stamp: None,
             peers: [None; PEERS],
             last_update_us: None,
             epoch: None,
@@ -594,6 +602,32 @@ impl MeshTime {
     /// The beacon built last was not queued: no stamp will come for it.
     pub fn cancel_pending(&mut self) {
         self.pending = None;
+    }
+
+    /// The beacon for a BLE link (design §4: time over BLE): as [`MeshTime::beacon`], but
+    /// its `prev` is the link's own stamp, and its completion is the link's
+    /// ([`MeshTime::on_link_stamp`]). Call after [`MeshTime::beacon`] in the same pass.
+    pub fn link_beacon(&mut self, now_us: i64) -> TimeBeacon {
+        let air_pending = self.pending;
+        let air_stamp = self.stamp.take();
+        self.stamp = self.link_stamp.take();
+        let b = self.beacon(now_us);
+        self.link_pending = self.pending;
+        self.pending = air_pending;
+        self.stamp = air_stamp;
+        self.stats.beacons_tx -= 1;
+        self.stats.link_beacons_tx += 1;
+        b
+    }
+
+    /// The link beacon's departure, stamped by the BLE leg.
+    pub fn on_link_stamp(&mut self, done_us: i64, err_us: i64) {
+        let Some(seq) = self.link_pending.take() else { return };
+        self.link_stamp = Some(Stamp { seq, done_us, err_us: err_us.clamp(0, u16::MAX as i64) as u16 });
+    }
+
+    pub fn cancel_link_pending(&mut self) {
+        self.link_pending = None;
     }
 
     /// Mesh time at local instant `local_us` (meaningful once not Unsynced).
@@ -890,11 +924,14 @@ impl MeshTime {
                 }
                 let mut adj = None;
                 if self.state == SyncState::Forming {
-                    // A synced neighbourhood wins; among forming ones, the latest.
+                    // A synced neighbourhood wins (adopted whenever it is measurably apart: a
+                    // forming clock has no vote, and a lamp with one neighbour, a BLE leaf,
+                    // would otherwise never get a quorum to correct it); among forming ones,
+                    // the latest.
                     let n = self.sources(now_us, SyncState::Synced, &mut s);
                     if n > 0 {
                         let e = combine(&s[..n], (n - 1) / 2);
-                        if (e.offset_us - self.clock.offset_us).abs() > STEP_US {
+                        if (e.offset_us - self.clock.offset_us).abs() > (2 * e.err_us).max(1_000) {
                             self.last_est = Some(e);
                             adj = Some(self.step_to(now_us, e.offset_us, SyncState::Forming));
                         }

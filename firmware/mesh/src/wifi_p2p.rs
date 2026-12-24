@@ -602,6 +602,12 @@ impl WifiP2p {
         self.neighbours.iter().flatten().find(|n| n.id == id)
     }
 
+    /// `id` was heard on the air within [`LIVE_US`] (a neighbour slot outlives that: a
+    /// lamp that left the channel keeps its slot until another takes it).
+    pub fn hears(&self, id: NodeId, now_us: i64) -> bool {
+        self.neighbour(id).is_some_and(|n| now_us - n.last_us < LIVE_US)
+    }
+
     /// Frames waiting to go out (the one in flight included).
     pub fn tx_pending(&self) -> usize {
         self.tx_len
@@ -1241,6 +1247,15 @@ mod tests {
             w.pump(t, r);
         }
         t
+    }
+
+    #[test]
+    fn a_neighbour_is_heard_only_while_live() {
+        let mut w = WifiP2p::new(P2pConfig::new(A), 1);
+        let b = node_id_from_mac(&B);
+        hear(&mut w, 1_000, B, b);
+        assert!(w.hears(b, 1_000 + LIVE_US - 1));
+        assert!(w.neighbour(b).is_some() && !w.hears(b, 1_000 + LIVE_US), "the slot stays; the hearing is stale");
     }
 
     #[test]

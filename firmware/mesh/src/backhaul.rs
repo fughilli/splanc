@@ -43,6 +43,21 @@ pub struct TxStamp {
     pub err_us: i64,
 }
 
+/// Which mesh packet a frame carries, for a leg that must send each packet once
+/// ([`crate::ble_leg`]): `key` names the copy (`origin`, `id`, `attempt`), `prio` is the
+/// swarm's relay class (`swarm_net::mesh::PRIO_*`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Flood {
+    pub key: u64,
+    pub prio: usize,
+}
+
+impl Flood {
+    pub fn of(h: &swarm_net::mesh::Header, prio: usize) -> Flood {
+        Flood { key: (h.origin as u64) << 24 | (h.id as u64) << 8 | h.attempt as u64, prio }
+    }
+}
+
 /// Back-pressure: the backhaul cannot queue the frame now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Busy;
@@ -76,6 +91,12 @@ pub trait Backhaul {
     fn send_class(&mut self, frame: &[u8], dst: Option<NodeId>, class: TxClass) -> Result<(), Busy> {
         let _ = class;
         self.send(frame, dst)
+    }
+    /// [`Backhaul::send_class`] of a frame that carries a mesh packet. Backhauls that send
+    /// every copy keep this default.
+    fn send_flood(&mut self, frame: &[u8], dst: Option<NodeId>, class: TxClass, flood: Flood) -> Result<(), Busy> {
+        let _ = flood;
+        self.send_class(frame, dst, class)
     }
     /// The completion of the last [`TxClass::Time`] frame (taken once), for the two-step
     /// stamp. Backhauls that cannot tell when a frame went out keep the default.
@@ -116,4 +137,20 @@ pub trait Backhaul {
     /// Whether this node may transmit now (its TDMA slot on UWB; on 802.11 whenever the TX
     /// queue has room).
     fn may_send(&self, now_us: i64) -> bool;
+    /// Whether a unicast to `node` reaches it without the BLE leg (it is heard on the air or
+    /// over IP). Backhauls that cannot tell keep the default.
+    fn reaches_directly(&self, node: NodeId, now_us: i64) -> bool {
+        let _ = (node, now_us);
+        false
+    }
+    /// Whether a bulk frame this node originates would be carried now (the BLE leg paces
+    /// bulk to its link). Backhauls that take bulk whenever they take frames keep the default.
+    fn bulk_room(&self) -> bool {
+        true
+    }
+    /// The BLE leg beside this backhaul ([`crate::ble_leg::WithBle`]), for the stack's link
+    /// planning. Backhauls without one keep the default.
+    fn ble_leg(&mut self) -> Option<&mut crate::ble_leg::BleLeg> {
+        None
+    }
 }

@@ -174,7 +174,7 @@ impl IpLeg {
         self.peers.iter().flatten().any(|p| Self::live(p, now_us))
     }
 
-    fn peer_of(&self, id: NodeId, now_us: i64) -> Option<usize> {
+    pub(crate) fn peer_of(&self, id: NodeId, now_us: i64) -> Option<usize> {
         self.peers.iter().position(|p| p.is_some_and(|p| p.confirmed && p.id == id && Self::live(&p, now_us)))
     }
 

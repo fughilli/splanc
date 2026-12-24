@@ -398,9 +398,8 @@ def run(args: argparse.Namespace) -> int:
             for cond, bl in blocks.items():
                 p[cond] = t3_summary(bl)
                 p[cond].pop("samples", None)
-            for bl in blocks.values():
-                for x in bl:
-                    x.pop("samples", None)
+            # The blocks keep their samples (results.json): a p99 is a block's second-worst
+            # ping, so a failing T3 needs them to tell one air stall from a shift.
             p["blocks"] = blocks
 
         # ---- T1b: the invite ------------------------------------------------------------
@@ -550,7 +549,7 @@ def run(args: argparse.Namespace) -> int:
             json.dump(record, f, indent=1, default=str)
         lines = ["# mesh_invite", "", f"**{'PASS' if ok else 'FAIL'}** {why}", ""]
         for name, p in phases.items():
-            q = {k: v for k, v in p.items() if k not in ("render", "nearby_meshes")}
+            q = {k: v for k, v in p.items() if k not in ("render", "nearby_meshes", "blocks")}
             lines.append(f"- **{name}**: `{json.dumps(q, default=str)}`")
         with open(os.path.join(args.out, "results.md"), "w") as f:
             f.write("\n".join(lines) + "\n")
