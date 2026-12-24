@@ -74,6 +74,21 @@ static void test_boot_pins_respects_capacity() {
   assert(lm_board::boot_pins(Board::kXiaoC6, p, 1) == 0);
 }
 
+static void test_live_change_releases_only_pins_the_new_board_leaves() {
+  int out[4];
+  // XIAO -> default: GPIO3 (RF switch power) goes back to reset; GPIO14 is LED channel 1's
+  // pin on the default board, so the LED driver takes it instead.
+  size_t n = lm_board::release_pins(Board::kXiaoC6, Board::kDefault, 20, 14, out, 4);
+  assert(n == 1 && out[0] == lm_board::kXiaoRfSwitchPowerGpio);
+  // With LED channel 1 elsewhere, both XIAO pins are released.
+  n = lm_board::release_pins(Board::kXiaoC6, Board::kDefault, 20, 21, out, 4);
+  assert(n == 2 && out[0] == 3 && out[1] == 14);
+  // Default -> XIAO and XIAO -> XIAO release nothing (the XIAO drives its own pins).
+  assert(lm_board::release_pins(Board::kDefault, Board::kXiaoC6, 20, 1, out, 4) == 0);
+  assert(lm_board::release_pins(Board::kXiaoC6, Board::kXiaoC6, 20, 1, out, 4) == 0);
+  assert(lm_board::release_pins(Board::kXiaoC6, Board::kDefault, 20, 21, out, 1) == 1);
+}
+
 int main(int argc, char **argv) {
   return rr::RunCases(
       argc, argv, "board_id",
@@ -86,5 +101,7 @@ int main(int argc, char **argv) {
           {"xiao_reserves_its_pins_and_moves_led_channel_1",
            test_xiao_reserves_its_pins_and_moves_led_channel_1},
           {"boot_pins_respects_capacity", test_boot_pins_respects_capacity},
+          {"live_change_releases_only_pins_the_new_board_leaves",
+           test_live_change_releases_only_pins_the_new_board_leaves},
       });
 }
