@@ -82,6 +82,7 @@ uint32_t ns_mac_rx_shed(const uint8_t *own, const uint8_t *bssid, uint32_t keep_
                         uint32_t stalled);  // esp_timer task only
 uint32_t ns_mac_rx_shed_count(uint32_t *side);  // side: [moved aside, side queue full]
 void ns_mac_rx_head_kept(uint32_t *out);  // [data to us, AP group data, mgmt to us, action, other]
+void ns_mac_tx_unsticks(uint32_t *out);  // hung TX queue recoveries: [TX-timeout bit, arm never taken]
 uint32_t ns_mac_send(const uint8_t *frame, uint32_t len, uint32_t queue);
 uint32_t ns_mac_send_sec(const uint8_t *frame, uint32_t len, uint32_t queue); // HW CCMP encrypt
 // ACK-expecting submit (mesh M3a's path; flags bit0 = expect ACK, bit1 = keep the sequence
@@ -2667,16 +2668,19 @@ int netstack_net_stats(char *buf, size_t cap) {
   ns_mac_rx_head_kept(hk);
   uint32_t side[2] = {0, 0};
   const uint32_t shed = ns_mac_rx_shed_count(side);
+  uint32_t unstick[2] = {0, 0};
+  ns_mac_tx_unsticks(unstick);
   return snprintf(buf, cap,
                   "segs=%u ooo=%u dup=%u trunc=%u zwnd=%u rto=%u frx=%u csum=%u ring_hwm=%u ring_full=%u "
-                  "loop_gap_max=%uus txr=%u/%u/%u/%u/%u txr_max=%uus rate=%uk/%u%% shed=%u side=%u/%u head=%u/%u/%u/%u/%u hdr_hold=%u ack=%u/%u",
+                  "loop_gap_max=%uus txr=%u/%u/%u/%u/%u txr_max=%uus rate=%uk/%u%% shed=%u side=%u/%u head=%u/%u/%u/%u/%u hdr_hold=%u ack=%u/%u txq_unstick=%u/%u",
                   (unsigned)t[0], (unsigned)t[1], (unsigned)t[2], (unsigned)t[3], (unsigned)t[4],
                   (unsigned)t[5], (unsigned)t[6], (unsigned)t[7], (unsigned)r[0], (unsigned)r[1], (unsigned)gap,
                   (unsigned)g_txr_frames, (unsigned)g_txr_first, (unsigned)g_txr_retried,
                   (unsigned)g_txr_failed, (unsigned)g_txr_nocompl, (unsigned)txr_max,
                   (unsigned)(g_tx_rate_fixed ? 0 : lm_rate::kRates[g_rc.last_best()].kbps),
                   (unsigned)(g_rc.prob(g_rc.last_best()) / 100), (unsigned)shed, (unsigned)side[0], (unsigned)side[1], (unsigned)hk[0], (unsigned)hk[1],
-                  (unsigned)hk[2], (unsigned)hk[3], (unsigned)hk[4], (unsigned)g_bio_hdr_hold, (unsigned)t[8], (unsigned)t[9]);
+                  (unsigned)hk[2], (unsigned)hk[3], (unsigned)hk[4], (unsigned)g_bio_hdr_hold, (unsigned)t[8], (unsigned)t[9],
+                  (unsigned)unstick[0], (unsigned)unstick[1]);
 }
 
 // Bring up the heapless WiFi transport. Call from the app's setup() AFTER the shared player

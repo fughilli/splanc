@@ -783,10 +783,34 @@ pub extern "C" fn ns_mac_recv(out: *mut u8, cap: u32) -> u32 {
 }
 
 /// Bound on the wait for the queue's previous arm to be taken (`TxRing::arm_pending`),
-/// in MMIO polls (~10 ms at 160 MHz). The MAC takes an armed descriptor within one
-/// frame's airtime unless the medium is busy; past the bound we arm anyway (the old,
-/// unconditional behaviour) rather than wedge loopTask on a stuck queue.
+/// in MMIO polls (~3.4 ms on a C6: train 336's hung queue spent 162 ms on a 7-attempt
+/// frame, 7 x (this + the 13.2 ms completion wait) + 45 ms of backoff). The MAC takes an
+/// armed descriptor within one frame's airtime unless the medium is busy; past the bound
+/// the queue is recovered (`tx::txq_prepare`) rather than armed over, which left a queue
+/// in the TX-timeout state hung until a reset.
 const ARM_WAIT_POLLS: u32 = 200_000;
+
+extern "C" {
+    fn ets_delay_us(us: u32);
+}
+
+/// Ready queue `q` for its next arm: wait out its previous arm, recovering a hung queue.
+unsafe fn txq_ready(q: usize) {
+    tx::txq_prepare(q, ARM_WAIT_POLLS, || ets_delay_us(16));
+}
+
+/// [`tx::txq_unsticks`] for the status line: `out[0]` recoveries that found the queue in
+/// the TX-timeout state, `out[1]` ones that found its previous arm never taken.
+#[no_mangle]
+pub extern "C" fn ns_mac_tx_unsticks(out: *mut u32) {
+    let (t, p) = tx::txq_unsticks();
+    if !out.is_null() {
+        unsafe {
+            *out = t;
+            *out.add(1) = p;
+        }
+    }
+}
 
 /// Submit `frame` on `queue`: the next round-robin slot (never the buffer of a frame that
 /// may still be on air — the MAC DMAs it during transmission and reports no completion we
@@ -800,10 +824,7 @@ unsafe fn submit(frame: *const u8, len: u32, queue: u32, secure: bool) -> u32 {
     let q = queue as usize;
     match TX.load_frame_next(f, q) {
         Ok(idx) => {
-            let mut polls = 0u32;
-            while TxRing::<4>::arm_pending(q) && polls < ARM_WAIT_POLLS {
-                polls += 1;
-            }
+            txq_ready(q);
             if secure {
                 TX.mark_secure(idx);
             }
@@ -939,10 +960,7 @@ pub extern "C" fn ns_mac_send_p2p(frame: *const u8, len: u32, queue: u32, rate: 
         let q = queue as usize;
         match TX.load_frame_next(f, q) {
             Ok(idx) => {
-                let mut polls = 0u32;
-                while TxRing::<4>::arm_pending(q) && polls < ARM_WAIT_POLLS {
-                    polls += 1;
-                }
+                txq_ready(q);
                 TX.set_rate_ex(idx, rate as u8, pwr as u8);
                 TX.arm_ex(idx, flags & P2P_ACK != 0);
                 1

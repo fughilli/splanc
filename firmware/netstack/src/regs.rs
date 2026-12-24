@@ -125,6 +125,9 @@ pub mod mac {
     // TX state machine (okhsunrog/esp32c6-open-mac, `hal_mac_get_txq_state` /
     // `hal_mac_clr_txq_state`): STATE_B bits 0-3 = the completed-queue bitmap
     // `lmacProcessTxComplete` reads; a queue's bit is cleared by setting it in CLR_STATE_B.
+    // STATE_A bits 0-10 = `hal_mac_get_txq_state(0, ..)`; bits 16-19 = state 1, the
+    // per-queue TX-timeout bitmap (libpp `lmacProcessTxTimeout`), cleared by writing
+    // `1 << (16 + queue)` to TXQ_COMPLETE_CLR (`hal_mac_clr_txq_state(1, queue)`).
     pub const TXQ_STATE_A: usize = 0x600A_4CB0;
     pub const TXQ_STATE_B: usize = 0x600A_4CB8;
     pub const TXQ_CLR_STATE_B: usize = TXQ_ERR_STATE;
@@ -147,6 +150,9 @@ pub mod mac {
     pub const TX_CONF0: usize = 0x600A_40F8; // &0xffff | 0x0500_0000
     pub const TX_CONF1: usize = 0x600A_40FC; // &0xffff | 0x0500_0000
     pub const TXQ_ENABLE: usize = 0x600A_4110; // |0x11
+    // TX CCA override, bits[31:30] (`hal_mac_tx_set_cca`): 3 holds the TX engine off the
+    // air while a queue is invalidated (libpp `lmacDisableTransmit`), 0 releases it.
+    pub const TX_CCA: usize = 0x600A_4C5C;
 
     /// Address of per-queue register `base - queue*stride` (TX blocks stride down).
     #[inline(always)]
