@@ -471,8 +471,10 @@ pub const CAPS_EVERY_US: i64 = 60_000_000;
 /// What a member can hold, for the gateway's member list (`MeshMember.fx_max`): its own small
 /// message, so an older gateway still decodes the 27-byte status (and ignores this tag).
 /// Also where it is on the LAN (`MeshMember.lan_host`), so the app can reach a member it has
-/// never saved (one added over the mesh: a browser can't discover it). Appended fields: an
-/// older gateway reads the first five bytes and ignores the rest.
+/// never saved (one added over the mesh: a browser can't discover it), and what else it can
+/// do (`flags`). Appended fields, in version order: tag + `fx_max` (5 bytes), + `ipv4` (9),
+/// + `flags` (10). An older gateway reads what it knows and ignores the rest; a shorter
+/// record says no address / no flags.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CapsMsg {
     /// The biggest `.fxb` it holds (the firmware's FX_MAX_BYTES; 0 = it doesn't say).
@@ -480,34 +482,50 @@ pub struct CapsMsg {
     /// Its leased IPv4 address on the AP's network, network order ([0; 4] = none: not leased,
     /// a camping member, or older firmware). Its app server is `wss://<it>/ws`.
     pub ipv4: [u8; 4],
+    /// What else it can do ([`CAP_MESH_OTA`]); 0 from firmware that sends a shorter record.
+    pub flags: u8,
 }
+
+/// [`CapsMsg::flags`]: its loader takes an update over the mesh (design
+/// mesh-discovery-invite.md §19; the loader's `OTA_LDR_FEAT_MESH_HANDOFF`). Loaders update
+/// only over USB, so a lamp updated over the air from 1.19.x runs new firmware on an old
+/// loader and says 0: the gateway refuses to hand it an update.
+pub const CAP_MESH_OTA: u8 = 1;
 
 impl CapsMsg {
     /// The shortest caps message (the first version: the tag and `fx_max`).
     pub const LEN: usize = 1 + 4;
-    /// This version's: + `ipv4`.
-    pub const MAX_LEN: usize = Self::LEN + 4;
+    /// This version's: + `ipv4` + `flags`.
+    pub const MAX_LEN: usize = Self::LEN + 4 + 1;
 
     pub fn encode(&self, out: &mut [u8]) -> Option<usize> {
         let o = out.get_mut(..Self::MAX_LEN)?;
         o[0] = T_CAPS;
         o[1..5].copy_from_slice(&self.fx_max.to_be_bytes());
         o[5..9].copy_from_slice(&self.ipv4);
+        o[9] = self.flags;
         Some(Self::MAX_LEN)
     }
 
-    /// Later versions may append fields: ignored. The first version's five bytes say no address.
+    /// Later versions may append fields: ignored. The first version's five bytes say no
+    /// address; firmware before `flags` (9 bytes) says none.
     pub fn decode(b: &[u8]) -> Option<CapsMsg> {
         if b.len() < Self::LEN || b[0] != T_CAPS {
             return None;
         }
         let ipv4 = b.get(5..9).and_then(|x| x.try_into().ok()).unwrap_or([0; 4]);
-        Some(CapsMsg { fx_max: u32::from_be_bytes([b[1], b[2], b[3], b[4]]), ipv4 })
+        let flags = b.get(9).copied().unwrap_or(0);
+        Some(CapsMsg { fx_max: u32::from_be_bytes([b[1], b[2], b[3], b[4]]), ipv4, flags })
     }
 
     /// Its address, if it said one.
     pub fn host(&self) -> Option<[u8; 4]> {
         (self.ipv4 != [0; 4]).then_some(self.ipv4)
+    }
+
+    /// Its loader takes an update over the mesh ([`CAP_MESH_OTA`]).
+    pub fn mesh_ota(&self) -> bool {
+        self.flags & CAP_MESH_OTA != 0
     }
 }
 
@@ -1078,17 +1096,22 @@ mod tests {
 
     #[test]
     fn caps_roundtrip_and_a_longer_one_still_decodes() {
-        let c = CapsMsg { fx_max: 4096, ipv4: [10, 42, 0, 16] };
+        let c = CapsMsg { fx_max: 4096, ipv4: [10, 42, 0, 16], flags: CAP_MESH_OTA };
         let mut b = [0u8; 16];
         let n = c.encode(&mut b).unwrap();
         assert_eq!(n, CapsMsg::MAX_LEN);
         assert_eq!(CapsMsg::decode(&b[..n]), Some(c));
         assert_eq!(c.host(), Some([10, 42, 0, 16]));
+        assert!(c.mesh_ota());
         // A later version's appended fields are ignored; a short or other-tagged one is not caps.
         assert_eq!(CapsMsg::decode(&b[..n + 3]), Some(c));
-        // The first version's five bytes: no address (an older gateway reads just those).
+        // Firmware before `flags` (9 bytes): its address, no mesh update (its loader may be old).
+        let v2 = CapsMsg::decode(&b[..n - 1]).unwrap();
+        assert_eq!(v2, CapsMsg { flags: 0, ..c });
+        assert!(!v2.mesh_ota());
+        // The first version's five bytes: no address, no flags (an older gateway reads just those).
         let old = CapsMsg::decode(&b[..CapsMsg::LEN]).unwrap();
-        assert_eq!((old.fx_max, old.host()), (4096, None));
+        assert_eq!((old.fx_max, old.host(), old.mesh_ota()), (4096, None, false));
         assert_eq!(CapsMsg::decode(&b[..CapsMsg::LEN - 1]), None);
         assert_eq!(StatusMsg::decode(&b[..n]), None);
         let mut f = Fanout::<4>::new();

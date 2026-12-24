@@ -136,7 +136,7 @@ uint32_t ns_mesh_take_control(void *m, uint8_t *out, uint32_t cap, uint32_t *op)
 void ns_mesh_control_done(void *m, uint32_t status, uint32_t code) __attribute__((weak));
 void ns_mesh_status(void *m, uint32_t fps, uint32_t heap_free, uint32_t heap_min, uint32_t brightness,
                     uint32_t uptime_s, uint32_t firmware) __attribute__((weak));
-void ns_mesh_caps(void *m, uint32_t fx_max, const uint8_t *ipv4) __attribute__((weak));
+void ns_mesh_caps(void *m, uint32_t fx_max, const uint8_t *ipv4, uint32_t flags) __attribute__((weak));
 // Our leased IPv4 address (network order) into out[4]: true while leased (netstack_transport.cpp).
 bool lm_lan_ipv4(uint8_t out[4]) __attribute__((weak));
 uint32_t ns_mesh_dev_ctl(void *m, const uint8_t *inner, uint32_t len, int64_t now_us) __attribute__((weak));
@@ -237,6 +237,8 @@ void lm_mesh_status_fill(uint32_t *fps, uint32_t *brightness, uint32_t *firmware
 // The biggest .fxb this player loads (main.cpp: LM_FX_MAX_BYTES), for the mesh's member list
 // (ns_mesh_caps). Absent (the P4 front end's relay): the member doesn't say.
 uint32_t lm_fx_max_bytes(void) __attribute__((weak));
+// ota_app.cpp: this loader takes an update over the mesh (NVS ldr_feat, OTA_LDR_FEAT_MESH_HANDOFF).
+bool lm_ota_mesh_capable() __attribute__((weak));
 // The fixture's room pose for the mesh topology (the app's mesh map; later effects'
 // peer_pos), asked at the same 1 Hz point on loopTask: -1 = no pose source (nothing is
 // reported), 0 = unposed, 1 = posed: t[3] translation (m), q[4] rotation (x, y, z, w), the room
@@ -782,11 +784,12 @@ void service(bool assoc) {
     ns_mesh_status(g_mesh, fps, (uint32_t)esp_get_free_heap_size(), (uint32_t)esp_get_minimum_free_heap_size(), bright,
                    (uint32_t)(snow / 1000000), fw);
     if (lm_incident_busy_total) lm_incident_busy_total(ns_mesh_get(g_mesh, 15));  // a BUSY storm: a record
+    // ... where we are on the LAN, so the app can reach us without having saved us, and
+    // flags bit 0: this loader takes an update over the mesh (§19; ota_app.cpp, NVS ldr_feat).
     if (ns_mesh_caps && lm_fx_max_bytes) {
-      // ... and where we are on the LAN, so the app can reach us without having saved us.
       uint8_t ip[4] = {0, 0, 0, 0};
       if (!lm_lan_ipv4 || !lm_lan_ipv4(ip)) memset(ip, 0, sizeof ip);
-      ns_mesh_caps(g_mesh, lm_fx_max_bytes(), ip);
+      ns_mesh_caps(g_mesh, lm_fx_max_bytes(), ip, lm_ota_mesh_capable && lm_ota_mesh_capable() ? 1u : 0u);
     }
     // ... and the room pose for the topology (no pose source: none is reported).
     if (ns_mesh_pose && lm_mesh_pose_fill) {
