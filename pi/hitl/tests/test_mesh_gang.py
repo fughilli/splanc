@@ -222,8 +222,11 @@ def test_gang_takes_the_shaped_path(fake, monkeypatch):
     calls = []
 
     class Shaped:
-        def __init__(self, server=None, owner=None, sku=None, shape=None, colocate=None):
-            calls.append((server, shape, colocate))
+        def __init__(
+            self, server=None, owner=None, sku=None, shape=None, colocate=None, pinned=None
+        ):
+            calls.append((server, shape, colocate, pinned))
+            self.server = server
             self.id = "g1"
             self.released = []
             self.members = [self, types.SimpleNamespace(_unit="c6-b")]
@@ -240,7 +243,8 @@ def test_gang_takes_the_shaped_path(fake, monkeypatch):
     with ExitStack() as st:
         got = mesh_gang.acquire_gang(st, [None, None], log=lambda m: None)
         assert [m._unit for m in got] == ["c6-a", "c6-b"]
-    assert calls == [("rig-1", [None, None], "rf")]
+    # Picked from the pool, so not pinned: it may move to a rig that can start it.
+    assert calls == [("rig-1", [None, None], "rf", False)]
     assert got[0].released == [None]  # one release for the whole gang
     # HITL_GANG_SHAPED=0 forces the legacy gather protocol even on a shaped daemon.
     monkeypatch.setenv("HITL_GANG_SHAPED", "0")
@@ -249,6 +253,15 @@ def test_gang_takes_the_shaped_path(fake, monkeypatch):
     with ExitStack() as st:
         got = mesh_gang.acquire_gang(st, [None, None], log=lambda m: None)
         assert all(isinstance(r, FakeRes) for r in got)
+
+
+def test_gang_pinned(monkeypatch):
+    monkeypatch.delenv("HITL_SERVER", raising=False)
+    assert not mesh_gang.gang_pinned(None, [None, None, None])  # any rig may serve it
+    assert mesh_gang.gang_pinned("http://hitl-rig-2:8087", [None, None])  # caller's pin
+    assert mesh_gang.gang_pinned(None, ["c6-la", None])  # named units live on one rig
+    monkeypatch.setenv("HITL_SERVER", "http://hitl-rig-2:8087")
+    assert mesh_gang.gang_pinned(None, [None, None])
 
 
 class FakeDaemon:
