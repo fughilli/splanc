@@ -1727,6 +1727,10 @@ message MeshMember {
   // wss://<a.b.c.d>/ws: the app connects to a member it has never saved (one added over the
   // mesh; a browser can't discover it).
   bytes lan_ipv4 = 22;
+  // Its loader takes a firmware update over the mesh (docs/design/mesh-discovery-invite.md
+  // §19). False from older firmware, and from a lamp updated over the air from 1.19.x: it
+  // keeps its old loader (loaders update only over USB). The app offers "Update" only with it.
+  bool mesh_ota = 23;
 }
 
 message MeshState {
@@ -2024,6 +2028,8 @@ enum MeshAdminError {
   MESH_ADMIN_NO_MEMORY = 10;
   // Only the mesh's owner (the admin key's own grant) may do this; a delegate may not.
   MESH_ADMIN_ADMIN_ONLY = 11;
+  // The member's loader can't take an update over the mesh (MeshMember.mesh_ota false).
+  MESH_ADMIN_MEMBER_TOO_OLD = 12;
 }
 
 message MeshAdminResult {

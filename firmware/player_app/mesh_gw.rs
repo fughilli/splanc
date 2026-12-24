@@ -631,6 +631,11 @@ fn encode_state_page(m: &Mesh, conn: usize, now_us: i64, out: &mut [u8], topo: O
                     if let Some(ip) = mb.caps.and_then(|c| c.host()) {
                         e.bytes(22, &ip);
                     }
+                    // Its loader takes an update over the mesh (§19): the app offers "Update"
+                    // only then (absent: older firmware, or an old loader it can't replace).
+                    if mb.caps.is_some_and(|c| c.mesh_ota()) {
+                        e.u(23, 1);
+                    }
                     if with_topo {
                         write_member_topo(e, &mb.topo, now_us);
                     }
@@ -989,6 +994,9 @@ pub mod aerr {
     pub const UNSUPPORTED: u32 = 9;
     pub const NO_MEMORY: u32 = 10;
     pub const ADMIN_ONLY: u32 = 11;
+    /// The member's loader can't take an update over the mesh (older than the mesh-handoff
+    /// mode; loaders update only over USB). Update it directly, or by USB.
+    pub const MEMBER_TOO_OLD: u32 = 12;
 }
 
 /// A parsed `MeshAdmin`: its op, and the op's fields by number (varints in `v`, bytes in
@@ -1100,6 +1108,14 @@ pub fn encode_admin_field(out: &mut [u8], op: u32, error: u32, value: u32, bytes
 
 // ---- member firmware updates over the mesh (design §19) ----
 
+/// Member `node`'s loader takes an update over the mesh: it said so in its capability
+/// broadcast ([`gateway::CAP_MESH_OTA`]). An old loader would ignore the handoff and the
+/// update would time out, so a member that never said (older firmware, or caps not yet
+/// heard) counts as old.
+fn mesh_ota_capable(m: &Mesh, node: NodeId, now_us: i64) -> bool {
+    m.stack.fanout.member(now_us, node).and_then(|mb| mb.caps).is_some_and(|c| c.mesh_ota())
+}
+
 /// `MeshOtaHandoff{node 1, manifest 2}`: hand member `node` its update. v1 proxies only a
 /// member this gateway hears directly on Wi-Fi; one update at a time.
 fn ota_handoff(m: &mut Mesh, conn: usize, a: &Admin<'_>, now_us: i64) -> (u32, u32) {
@@ -1109,6 +1125,9 @@ fn ota_handoff(m: &mut Mesh, conn: usize, a: &Admin<'_>, now_us: i64) -> (u32, u
     let Some(manifest) = a.by[2].and_then(|b| <[u8; MANIFEST_LEN]>::try_from(b).ok()) else { return (aerr::BAD_REQUEST, 0) };
     if !m.stack.signing_session(conn) {
         return (aerr::ADMIN_ONLY, 0);
+    }
+    if !mesh_ota_capable(m, node, now_us) {
+        return (aerr::MEMBER_TOO_OLD, 0);
     }
     if m.proxy.as_ref().is_some_and(|p| p.node != node || p.state() == crate::mesh_proxy::state::SENDING) {
         return (aerr::BUSY, 0);
@@ -1951,11 +1970,13 @@ pub unsafe extern "C" fn ns_mesh_status(m: *mut Mesh, fps: u32, heap_free: u32, 
 
 /// What this device can hold, for its capability broadcasts (`CapsMsg`): `fx_max` = the
 /// biggest `.fxb` it loads (FX_MAX_BYTES), `ipv4` its leased address (network order, null
-/// or 0.0.0.0: none). Cheap: an unchanged value is a compare; a new address goes out at once.
+/// or 0.0.0.0: none), `flags` = [`gateway::CAP_MESH_OTA`] when its loader takes an update over
+/// the mesh (ota_app.cpp, the loader's NVS ldr_feat). Cheap: an unchanged value is a compare;
+/// a new address goes out at once.
 #[no_mangle]
-pub unsafe extern "C" fn ns_mesh_caps(m: *mut Mesh, fx_max: u32, ipv4: *const u8) {
+pub unsafe extern "C" fn ns_mesh_caps(m: *mut Mesh, fx_max: u32, ipv4: *const u8, flags: u32) {
     let ipv4 = if ipv4.is_null() { [0; 4] } else { *(ipv4 as *const [u8; 4]) };
-    (*m).stack.set_caps(CapsMsg { fx_max, ipv4 });
+    (*m).stack.set_caps(CapsMsg { fx_max, ipv4, flags: flags as u8 });
 }
 
 /// The mesh half of the member telemetry record (#1424 M2, telemetry_record.h): mesh time
@@ -2498,7 +2519,7 @@ mod tests {
             let mb = m.stack.fanout.touch(t, 0x4000 + i).expect("never forgotten");
             mb.status = Some(StatusMsg { firmware: 0xdead_beef, uptime_s: 3600, heap_free: 52_000, heap_min: 31_000, fps: 80, brightness: 255, sync: 2, time_err_us: 40, last_error: 0, last_error_op: 0 });
             // Member 0 is older firmware: it says no fx_max.
-            mb.caps = (i != 0).then_some(CapsMsg { fx_max: 4096, ipv4: [10, 42, 0, i as u8] });
+            mb.caps = (i != 0).then_some(CapsMsg { fx_max: 4096, ipv4: [10, 42, 0, i as u8], flags: if i == 1 { gateway::CAP_MESH_OTA } else { 0 } });
             let mut tp = base;
             tp.n = topo::NEIGHBOURS as u8;
             for (k, l) in tp.links.iter_mut().enumerate() {
@@ -2531,6 +2552,11 @@ mod tests {
         assert!(plain.members[0].lan_ipv4.is_empty());
         assert_eq!(&plain.members[1].lan_ipv4[..], &[10, 42, 0, 1]);
         assert_eq!(&plain.members[14].lan_ipv4[..], &[10, 42, 0, 14]);
+        // Only member 1's loader takes an update over the mesh (MeshMember.mesh_ota), so it
+        // alone can be handed one; 0 says nothing (older firmware) and the rest have old loaders.
+        assert_eq!(plain.members.iter().map(|x| x.mesh_ota).collect::<std::vec::Vec<_>>(), [false, true].into_iter().chain([false; 13]).collect::<std::vec::Vec<_>>());
+        assert_eq!((0..15u16).map(|i| mesh_ota_capable(m, 0x4000 + i, t)).collect::<std::vec::Vec<_>>(), [false, true].into_iter().chain([false; 13]).collect::<std::vec::Vec<_>>());
+        assert!(!mesh_ota_capable(m, 0x4fff, t), "an unknown node is not capable");
         assert!(plain.neighbours.is_empty() && plain.topology_next == 0);
         let mut from = 0usize;
         let mut got = std::vec::Vec::new();
