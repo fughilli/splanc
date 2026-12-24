@@ -11,9 +11,15 @@
    "prerelease": false,
    "body": [
     {
+     "t": "h1",
+     "c": [
+      "Firmware 1.19.4"
+     ]
+    },
+    {
      "t": "h2",
      "c": [
-      "What's Changed"
+      "Fixed"
      ]
     },
     {
@@ -22,722 +28,29 @@
       {
        "t": "li",
        "c": [
-        "netstack: fast rejoin after a reset (seq that reaches the air, ACKed goodbye, 3 s MAC ladder) + HITL fast_rejoin gate by ",
         {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
+         "t": "strong",
          "c": [
-          "@fughilli"
+          "A mesh lamp keeps the effect you load on it directly."
          ]
         },
-        " in ",
+        " Before this release, a lamp in a mesh could lose an",
         {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1173"
-         },
-         "c": [
-          "#1173"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "FUG-89 S6: pin rules_requirements v0.3.0, split the shared web targets by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
+         "t": "br"
         },
-        " in ",
+        "\neffect you loaded on that one lamp (not shared to the whole mesh): the next time any app connected to the",
         {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1251"
-         },
-         "c": [
-          "#1251"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "player: raise the mapping cap to 32768 ids so Splanc MAX can be mapped (D-431) by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
+         "t": "br"
         },
-        " in ",
+        "\ngateway lamp, or the lamp restarted, it went back to the mesh's shared effect and stored that instead. It now",
         {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1269"
-         },
-         "c": [
-          "#1269"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "netstack DHCP: every other try asks for a unicast reply (rejoin_loop flake on c6-003f08) by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
+         "t": "br"
         },
-        " in ",
+        "\nkeeps your newer effect. A newer effect shared to the whole mesh still replaces it, as before.",
         {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1288"
-         },
-         "c": [
-          "#1288"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "netstack: a boot scan that missed the stored network sweeps at once (rejoin_loop +6 s on c6-003f08) by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
+         "t": "br"
         },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1294"
-         },
-         "c": [
-          "#1294"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "firmware: lock the effect frame's working set in the C6 flash cache by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/920"
-         },
-         "c": [
-          "#920"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "An effect too big for the lamp is refused, never left uploading by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1218"
-         },
-         "c": [
-          "#1218"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "firmware: littlefs writes off loopTask (writer task + latest-wins queue) by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1234"
-         },
-         "c": [
-          "#1234"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "hitl: planner shadow on rig-1 and rig-2 by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1331"
-         },
-         "c": [
-          "#1331"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "observability: feature work, landing ETAs and HITL planner dashboard by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1335"
-         },
-         "c": [
-          "#1335"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "ci_policy: allow hitl-landing.yaml to use the Grafana secrets (fix main red) by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1371"
-         },
-         "c": [
-          "#1371"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "HITL amd-rig: key C6 DUTs by USB port (hitl-reserve ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/30"
-         },
-         "c": [
-          "#30"
-         ]
-        },
-        ": live serial in /status, match_serial, {usb_serial}) by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1231"
-         },
-         "c": [
-          "#1231"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "hitl: pin hitl-reserve a58f5bc (",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/37"
-         },
-         "c": [
-          "#37"
-         ]
-        },
-        ": redeploys no longer leak a netavark forward) by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1338"
-         },
-         "c": [
-          "#1338"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "RAM refactor R0: per-step boot heap, log ring evidence, worst-state HITL check (D-940) by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1343"
-         },
-         "c": [
-          "#1343"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "ci: nix-build shim clears a stale .tmp file too (fetchurl outputs) by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1316"
-         },
-         "c": [
-          "#1316"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "agent tests: deploy_sync \"same instant\" allows the hub's measured skew (flake) by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1318"
-         },
-         "c": [
-          "#1318"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "HITL: run the report-only web-OTA lane beside the pool, not after it by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1246"
-         },
-         "c": [
-          "#1246"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "docs: netstack port plan for the ESP32-C5 (D-929) by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1317"
-         },
-         "c": [
-          "#1317"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "CI macOS: create /nix ourselves, with a bounded Spotlight retry by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1359"
-         },
-         "c": [
-          "#1359"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "mesh: invitations delivered by the mesh (signed, pairing window, foreign refusal) by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1149"
-         },
-         "c": [
-          "#1149"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "firmware: incident (\"traceback\") ring, device log L2 by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1139"
-         },
-         "c": [
-          "#1139"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "firmware: build the C6 player FFI for size (-63 KB app image) + per-PR flash drift report (D-941) by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1328"
-         },
-         "c": [
-          "#1328"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "RAM refactor C5: CCMP-protect the software TX path in place (-1,696 B .bss, D-940) by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1345"
-         },
-         "c": [
-          "#1345"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "firmware: color-correction commit + rename persistence off loopTask (~400 ms loop stalls) + loop-gap gate by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1295"
-         },
-         "c": [
-          "#1295"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "docs: RAM refactor plan, one player on the C6 and the C5 (D-940) by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1334"
-         },
-         "c": [
-          "#1334"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "hitl: multi-channel logic-analyzer timing captures at 24 MHz (shared request builder) by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1276"
-         },
-         "c": [
-          "#1276"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "hitl: advisory automatic concurrency cap (D-935): pin hitl-reserve ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/36"
-         },
-         "c": [
-          "#36"
-         ]
-        },
-        " + Grafana live-vs-suggested row by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1322"
-         },
-         "c": [
-          "#1322"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "mesh: a catch-up leaves a member's newer local load showing (ordered by mesh time) by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
+        "\n(",
         {
          "t": "a",
          "a": {
@@ -746,173 +59,8 @@
          "c": [
           "#1416"
          ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "RAM refactor C3: TLS small region 10 -> 9 KB from measured peaks (-1,024 B, D-940) by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
         },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1347"
-         },
-         "c": [
-          "#1347"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "mesh ranging: settle the RX vector's ACK stamps before reading them (mesh_range flake) by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1419"
-         },
-         "c": [
-          "#1419"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "hitl: lane verdict writes per-case JUnit as PR-36 hitl evidence (D-938 T9) by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1429"
-         },
-         "c": [
-          "#1429"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "mesh: a commit overtaken on the air by a newer control is not lost (ctrldrop C12) by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1233"
-         },
-         "c": [
-          "#1233"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "firmware: map persist off loopTask; attribute the remaining 50-100 ms loopTask passes by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1296"
-         },
-         "c": [
-          "#1296"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "loop: xf_done reports the glide to the frame it ended on, not when the loop task noticed (loop_fire_netstack flake) by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1443"
-         },
-         "c": [
-          "#1443"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "mesh: a member's catch-up sees its real fx.pb (same-size loads, P4 boot) by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
+        ", ",
         {
          "t": "a",
          "a": {
@@ -921,488 +69,38 @@
          "c": [
           "#1439"
          ]
-        }
+        },
+        "; on P4 lamps the fix needs ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1439"
+         },
+         "c": [
+          "#1439"
+         ]
+        },
+        ".)"
        ]
       },
       {
        "t": "li",
        "c": [
-        "mesh: members report fx_max; the app refuses a share no member can hold by ",
         {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
+         "t": "strong",
          "c": [
-          "@fughilli"
+          "Sending a lamp its own map again keeps its LED groups."
          ]
         },
-        " in ",
+        " Before this release, any map upload deleted the",
         {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1379"
-         },
-         "c": [
-          "#1379"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "mesh: honest time-sync numbers and always-on render-health counters (",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/issues/1424"
-         },
-         "c": [
-          "#1424"
-         ]
+         "t": "br"
         },
-        " M1) by ",
+        "\nlamp's LED groups and topology, even when it was the same map. Now the same map (same map, LED count and LED",
         {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
+         "t": "br"
         },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1457"
-         },
-         "c": [
-          "#1457"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "mesh: a member keeps one wall-clock origin when two gateways send by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1467"
-         },
-         "c": [
-          "#1467"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "hitl phone: only tap the chooser's Pair once it is enabled (",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/issues/1450"
-         },
-         "c": [
-          "#1450"
-         ]
-        },
-        ") by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1451"
-         },
-         "c": [
-          "#1451"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "hitl/reserve: restart_survival_test, the PR-45 acceptance test for a rig deploy (D-938 T5) by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1431"
-         },
-         "c": [
-          "#1431"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "ci_policy: rig_deploy_keys_test, which key deploys each HITL rig (D-938 T3) by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1432"
-         },
-         "c": [
-          "#1432"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "web: a pulled stored bundle re-encodes without hand-stripping groupsHash by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1455"
-         },
-         "c": [
-          "#1455"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "RAM refactor C1: vendor task stacks from measurement (+6,656 B boot heap, -5,120 B peak, D-940) by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1351"
-         },
-         "c": [
-          "#1351"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "mesh: gateway arms for Nearby and invites (mesh_admin 9/10) by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1151"
-         },
-         "c": [
-          "#1151"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "mesh: an absent member never holds the gateway's ops or fan-out (ctrldrop C11) by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1195"
-         },
-         "c": [
-          "#1195"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "hitl: rig_isolation reads the reserved DUT's chip MAC and checks it against the catalog (D-938 T6) by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1430"
-         },
-         "c": [
-          "#1430"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "bridge display_test: hold the sim clock while asserting the boot logo (fixmain) by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1496"
-         },
-         "c": [
-          "#1496"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "hitl lane: back on the tree under test after target-determinator (train 1222-283 \"no such target\") by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1487"
-         },
-         "c": [
-          "#1487"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "MODULE.bazel.lock: record the firmware nix_pkg repos idf_src and esp32c5_sdk by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1490"
-         },
-         "c": [
-          "#1490"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "crate_universe: pin crates/host_crates/player_crates (Cargo.lock + lockfile), stop MODULE.bazel.lock churn by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1491"
-         },
-         "c": [
-          "#1491"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "RAM refactor C2: kRuntimeHeapReserve 62 -> 59 KB from the measured worst state, gated (D-940) by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1356"
-         },
-         "c": [
-          "#1356"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "mesh: discovery keeps the heap floor through a first provisioning (",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/issues/1360"
-         },
-         "c": [
-          "#1360"
-         ]
-        },
-        ") by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/pull/1367"
-         },
-         "c": [
-          "#1367"
-         ]
-        }
-       ]
-      },
-      {
-       "t": "li",
-       "c": [
-        "firmware: re-uploading the stored map keeps LED groups and topology (",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli/splanc/issues/1453"
-         },
-         "c": [
-          "#1453"
-         ]
-        },
-        ") by ",
-        {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
-         "c": [
-          "@fughilli"
-         ]
-        },
-        " in ",
+        "\npositions) keeps them; a different map still clears them. (",
         {
          "t": "a",
          "a": {
@@ -1411,23 +109,36 @@
          "c": [
           "#1459"
          ]
-        }
+        },
+        ")"
        ]
       },
       {
        "t": "li",
        "c": [
-        "P4: stop the DMA users before the OTA hand-off restart by ",
         {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
+         "t": "strong",
          "c": [
-          "@fughilli"
+          "A P4 lamp stops its LED output and Ethernet before it restarts into an update."
          ]
         },
-        " in ",
+        " Until now the restart at",
+        {
+         "t": "br"
+        },
+        "\nthe end of an update ran while the lamp was still rendering and sending, and a lamp could crash on the way",
+        {
+         "t": "br"
+        },
+        "\ninto the new firmware. From this release on, the lamp parks rendering, the LED output, DDP and Ethernet first",
+        {
+         "t": "br"
+        },
+        "\n(about 10-20 ms), then restarts. This protects every update from this release to the next one; it can't",
+        {
+         "t": "br"
+        },
+        "\nchange the restart in 1.19.3 itself (see Known issues). (",
         {
          "t": "a",
          "a": {
@@ -1436,23 +147,24 @@
          "c": [
           "#1493"
          ]
-        }
+        },
+        ")"
        ]
       },
       {
        "t": "li",
        "c": [
-        "firmware: a shared effect load starts at its apply instant on idle lamps by ",
         {
-         "t": "a",
-         "a": {
-          "href": "https://github.com/fughilli"
-         },
+         "t": "strong",
          "c": [
-          "@fughilli"
+          "The first shared effect on idle mesh lamps starts at the same moment on every lamp."
          ]
         },
-        " in ",
+        " Before, lamps that",
+        {
+         "t": "br"
+        },
+        "\nwere showing nothing could start a shared effect up to about 56 ms apart. (",
         {
          "t": "a",
          "a": {
@@ -1461,7 +173,245 @@
          "c": [
           "#1482"
          ]
+        },
+        ")"
+       ]
+      }
+     ]
+    },
+    {
+     "t": "h2",
+     "c": [
+      "Upgrading a mesh"
+     ]
+    },
+    {
+     "t": "ul",
+     "c": [
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "Update every lamp in a mesh before you rely on that fix."
+         ]
+        },
+        " It only works when both the gateway lamp and the",
+        {
+         "t": "br"
+        },
+        "\nlamp you load the effect on run this release. Updating the gateway lamp first is not enough, and neither is",
+        {
+         "t": "br"
+        },
+        "\nupdating the other lamps first: while a mesh mixes old and new lamps, a lamp can still go back to the mesh's",
+        {
+         "t": "br"
+        },
+        "\neffect."
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "Until then, use the workaround:"
+         ]
+        },
+        " to show a different effect on one lamp, load just the effect on that lamp",
+        {
+         "t": "br"
+        },
+        "\n(submit_effect on deck A, activated, or load_stored_effect). Don't re-send the map: it doesn't help, and on",
+        {
+         "t": "br"
+        },
+        "\nolder releases it deletes the lamp's LED groups and topology. The effect also becomes the lamp's boot effect.",
+        {
+         "t": "br"
+        },
+        "\nOn an older lamp the mesh can still put its own effect back when the app opens a new session to the gateway",
+        {
+         "t": "br"
+        },
+        "\nlamp or the lamp reboots. If that happens, load the effect again, or reboot the gateway lamp to stop it."
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "Updating a whole mesh in one session, members first (for example all six lamps)."
+         ]
+        },
+        " While you update, the",
+        {
+         "t": "br"
+        },
+        "\nmesh is mixed, so the old rule applies:\n",
+        {
+         "t": "ul",
+         "c": [
+          {
+           "t": "li",
+           "c": [
+            "Each lamp restarts after its update and rejoins the mesh, and the gateway lamp then sends it the mesh's",
+            {
+             "t": "br"
+            },
+            "\neffect. Until the gateway lamp is updated, any effect you loaded on one lamp is replaced by the mesh's",
+            {
+             "t": "br"
+            },
+            "\neffect when that lamp restarts, or when the app opens a new session to the gateway lamp."
+           ]
+          },
+          {
+           "t": "li",
+           "c": [
+            "The gateway lamp's own update restarts it last. After that, the mesh doesn't send its effect to the lamps",
+            {
+             "t": "br"
+            },
+            "\nagain until the next effect you share to the whole mesh."
+           ]
+          },
+          {
+           "t": "li",
+           "c": [
+            "So: update all the lamps first, check that every lamp shows the mesh's effect, and only then load effects on",
+            {
+             "t": "br"
+            },
+            "\nsingle lamps. From then on they keep them."
+           ]
+          }
+         ]
         }
+       ]
+      }
+     ]
+    },
+    {
+     "t": "p",
+     "c": [
+      "(Mixed-mesh behaviour measured on rig hardware with a C6 player standing in for the older release; the field",
+      {
+       "t": "br"
+      },
+      "\nlamps are P4s. The one-session, members-first case is derived from those two-lamp runs, not measured with six",
+      {
+       "t": "br"
+      },
+      "\nlamps.)"
+     ]
+    },
+    {
+     "t": "h2",
+     "c": [
+      "Known issues"
+     ]
+    },
+    {
+     "t": "ul",
+     "c": [
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "Updating a P4 lamp from 1.19.3 can show one crash on the way."
+         ]
+        },
+        " In about 1 of 16 rig updates from 1.19.3,",
+        {
+         "t": "br"
+        },
+        "\nthe old firmware crashed (a cache-register fault) while restarting into the new one. The lamp then started the",
+        {
+         "t": "br"
+        },
+        "\nnew firmware normally, kept its settings and effect, and the update completed. It happens at most once per lamp,",
+        {
+         "t": "br"
+        },
+        "\nin the old firmware, so this release can't remove it; the crash report in the lamp's log can be ignored."
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "A P4 lamp that goes back to 1.19.3 keeps the newer C6 firmware."
+         ]
+        },
+        " If an update is rolled back, or you",
+        {
+         "t": "br"
+        },
+        "\ninstall 1.19.3 again on purpose, the lamp runs 1.19.3 on its main processor, but 1.19.3 can't rewrite the C6",
+        {
+         "t": "br"
+        },
+        "\nradio chip's newer firmware. What you'd see: the lamp works normally (LED setup, effect and DDP output all",
+        {
+         "t": "br"
+        },
+        "\nkept on rig hardware), but each time it starts, it spends about half a second failing to update the C6, and",
+        {
+         "t": "br"
+        },
+        "\nits update status says the C6 is out of date. Installing this release again fixes it. This combination has not",
+        {
+         "t": "br"
+        },
+        "\nbeen tested with the exact parts a 1.19.3 lamp ships with (the rig can't hold that setup yet); the rig test",
+        {
+         "t": "br"
+        },
+        "\nused 1.19.3 on a C6 that already had the newer firmware."
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "DDP output can briefly fail to send during an update."
+         ]
+        },
+        " On rig hardware, a P4 lamp sending DDP failed some",
+        {
+         "t": "br"
+        },
+        "\nsends (\"out of memory\", 87 in 4 short bursts) in the last few seconds of receiving an update. Output recovers",
+        {
+         "t": "br"
+        },
+        "\non its own. The cause is still open. A diagnostic that records the lamp's memory state when it happens comes",
+        {
+         "t": "br"
+        },
+        "\nin the next release (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1481"
+         },
+         "c": [
+          "#1481"
+         ]
+        },
+        ")."
        ]
       }
      ]
@@ -1479,10 +429,10 @@
       {
        "t": "a",
        "a": {
-        "href": "https://github.com/fughilli/splanc/compare/landing-data...firmware-v1.19.4"
+        "href": "https://github.com/fughilli/splanc/compare/firmware-v1.19.3...firmware-v1.19.4"
        },
        "c": [
-        "landing-data...firmware-v1.19.4"
+        "firmware-v1.19.3...firmware-v1.19.4"
        ]
       }
      ]
