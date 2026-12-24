@@ -130,6 +130,28 @@ SCENARIOS += [
     ),
 ]
 
+# The device panel scrolled to its foot. On desktop only the panel's body scrolls: the
+# head with Close stays clear of the rows (it overlapped "Control the whole mesh" and the
+# fixture rows once scrolled). On desktop the root is the whole panel, head included. The
+# phone bottom sheet keeps its sticky head over the scrolled rows (the kit's Sheet, a
+# separate change), so on phone the root is the sheet's body.
+LAST_IN_PANEL = ":is(.desktop-detail-panel, .k-sheet) button >> nth=-1"
+SCENARIOS += [
+    Scenario(
+        "mesh-31-device-panel-scrolled",
+        "#/maps",
+        search="?demo=device,meshall,meshp4",
+        steps=[
+            *DEVICE_DETAILS,
+            ("wait_for", NO_GW, 15000),
+            ("hover", LAST_IN_PANEL),
+            ("wait", 300),
+        ],
+        root=".desktop-detail-panel, .k-sheet > :nth-child(2)",
+        expect=NO_GW,
+    ),
+]
+
 # "Add bridge to mesh" (desk D-629): `?demo=device,meshjoinbridge` is the admin demo mesh
 # (Living Room, Kitchen, Porch Arch) plus a paired Splanc bridge in no mesh; the flow runs
 # end to end on the simulated bridge and gateway. `-noradio`: the bridge's software has no
