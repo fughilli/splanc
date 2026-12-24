@@ -345,6 +345,13 @@ impl PortTable {
 /// is skipped — the uniform is then still reachable by slot index.
 pub fn parse_manifest(json: &[u8]) -> PortTable {
     let mut table = PortTable::empty();
+    for_each_object(json, |obj| parse_object(obj, &mut table));
+    table
+}
+
+/// Call `f` with each top-level `{...}` object span of a manifest array (string, escape and
+/// brace aware, so nested `ui`/`default` objects and quoted braces don't confuse it).
+fn for_each_object<'a>(json: &'a [u8], mut f: impl FnMut(&'a [u8])) {
     let mut depth = 0i32;
     let mut in_string = false;
     let mut escape = false;
@@ -371,13 +378,38 @@ pub fn parse_manifest(json: &[u8]) -> PortTable {
             b'}' => {
                 depth -= 1;
                 if depth == 0 {
-                    parse_object(&json[obj_start..=i], &mut table);
+                    f(&json[obj_start..=i]);
                 }
             }
             _ => {}
         }
     }
-    table
+}
+
+/// A uniform bound to a mesh/pool topic (`uniform vec4 q : topic "imu/quat";`,
+/// docs/design/mesh-messaging.md §2.3): the manifest's `"topic"` field, and `"topic_age":1`
+/// when the uniform reads the topic's age (seconds) instead of its value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TopicPort<'a> {
+    pub slot: u16,
+    pub width: u8,
+    pub topic: &'a str,
+    pub age: bool,
+}
+
+/// Call `f` for each manifest entry with a `"topic"` field. Older compilers emit none; older
+/// firmware never looks, so a topic-bound uniform there keeps its default (D-955).
+pub fn for_each_topic<'a>(json: &'a [u8], mut f: impl FnMut(TopicPort<'a>)) {
+    for_each_object(json, |obj| {
+        // The field sits before `ui`, `default` and `doc` (the compiler's order), so the
+        // first match is the key, never text inside a doc string.
+        let (Some(topic), Some(slot)) = (find_str_value(obj, b"\"topic\""), find_uint_value(obj, b"\"slot\"")) else {
+            return;
+        };
+        let width = find_uint_value(obj, b"\"width\"").unwrap_or(1).clamp(1, MAX_WIDTH as u32) as u8;
+        let age = find_uint_value(obj, b"\"topic_age\"") == Some(1);
+        f(TopicPort { slot: slot as u16, width, topic, age });
+    });
 }
 
 fn parse_object(obj: &[u8], table: &mut PortTable) {
