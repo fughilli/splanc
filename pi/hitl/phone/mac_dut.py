@@ -43,12 +43,21 @@ def _log(msg: str) -> None:
     print(f"[mac-dut] {msg}", flush=True)
 
 
+def is_p4(chip: str | None = None) -> bool:
+    """An ESP32-P4 + C6 board (behind a CH343 bridge), by the flash bundle's chip or the
+    unit's HITL_CHIP (catalog-mac.json p4-i)."""
+    return (chip or os.environ.get("HITL_CHIP") or "").strip().lower() == "esp32p4"
+
+
 def resolve_port() -> str:
-    """The reserved board's port, by its MAC (HITL_ADAPTER_SERIAL)."""
+    """The reserved board's port, by its USB serial (HITL_ADAPTER_SERIAL): a C6's MAC on
+    Espressif's native USB, or, for a P4 board, its CH343 bridge's serial on any vendor."""
     import serial_discovery
 
     want = os.environ.get("HITL_ADAPTER_SERIAL") or None
     fallback = os.environ.get("HITL_ESP_PORT") or None
+    if is_p4() and want:
+        return serial_discovery.select_port(want, vid=None, fallback=fallback).device
     return serial_discovery.select_port(want, fallback=fallback).device
 
 
@@ -112,15 +121,23 @@ class Console:
             pass
 
 
+def esptool_tool(manifest: dict) -> str:
+    """The flasher for a bundle: esptool 5 (`esptool5`, hitl-darwin.nix) for the ESP32-P4,
+    whose ROM esptool 4.x cannot sync with (as hitl-flash on the rigs); else esptool.py."""
+    return "esptool5" if is_p4(manifest.get("chip")) else "esptool.py"
+
+
 def esptool_cmd(manifest: dict, image_dir: str, port: str, version: str) -> list[str]:
     """esptool argv for a flash bundle's flash.json, with a full-chip erase first (the
     HITL clean slate, as hitl-flash --erase-fs). esptool v5 spells subcommands and
     options with dashes; this bench's 4.x with underscores. --before usb_reset: the
-    bench C6 is a native USB-Serial-JTAG board, never left to esptool's auto-detect."""
+    bench C6 is a native USB-Serial-JTAG board, never left to esptool's auto-detect.
+    A P4 board sits behind a CH343, so it gets the classic DTR/RTS default_reset."""
     v5 = version.split(".", 1)[0].isdigit() and int(version.split(".", 1)[0]) >= 5
     sub = (lambda s: s.replace("_", "-")) if v5 else (lambda s: s)
-    cmd = ["esptool.py", "--chip", manifest["chip"], "--port", port, "--baud", "460800"]
-    cmd += ["--before", sub("usb_reset"), "--after", sub("hard_reset"), sub("write_flash")]
+    before = "default_reset" if is_p4(manifest.get("chip")) else "usb_reset"
+    cmd = [esptool_tool(manifest), "--chip", manifest["chip"], "--port", port, "--baud", "460800"]
+    cmd += ["--before", sub(before), "--after", sub("hard_reset"), sub("write_flash")]
     for opt, key in (("--flash_mode", "flash_mode"), ("--flash_freq", "flash_freq")):
         cmd += [sub(opt), manifest.get(key, "keep")]
     cmd += [sub("--flash_size"), manifest.get("flash_size", "keep"), sub("--erase-all")]
@@ -129,8 +146,8 @@ def esptool_cmd(manifest: dict, image_dir: str, port: str, version: str) -> list
     return cmd
 
 
-def _esptool_version() -> str:
-    out = subprocess.run(["esptool.py", "version"], capture_output=True, text=True).stdout
+def _esptool_version(tool: str = "esptool.py") -> str:
+    out = subprocess.run([tool, "version"], capture_output=True, text=True).stdout
     m = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?", out)
     return m.group(0) if m else "4"
 
@@ -230,8 +247,6 @@ def free_port(port: str) -> None:
 
 
 def cmd_flash(a: argparse.Namespace) -> int:
-    port = resolve_port()
-    _log(f"C6 port {port}")
     work = tempfile.mkdtemp(prefix="mac-dut-flash-", dir=a.workdir or None)
     with tarfile.open(a.bundle) as t:
         if hasattr(tarfile, "data_filter"):  # 3.12+: plain files only, no metadata games
@@ -240,7 +255,12 @@ def cmd_flash(a: argparse.Namespace) -> int:
             t.extractall(work)
     with open(os.path.join(work, "flash.json")) as f:
         manifest = json.load(f)
-    cmd = esptool_cmd(manifest, work, port, _esptool_version())
+    if is_p4(manifest.get("chip")):
+        os.environ.setdefault("HITL_CHIP", "esp32p4")  # resolve_port/open_port: any vendor
+    port = resolve_port()
+    _log(f"board port {port} ({manifest.get('chip')})")
+    tool = esptool_tool(manifest)
+    cmd = esptool_cmd(manifest, work, port, _esptool_version(tool))
     free_port(port)
     print("+ " + " ".join(cmd), flush=True)
     rc = subprocess.call(cmd)
@@ -269,7 +289,7 @@ def cmd_flash(a: argparse.Namespace) -> int:
         finally:
             con.close()
         if booted("\n".join(seen)):
-            _log("the C6 booted the flashed app")
+            _log("the board booted the flashed app")
             return 0
     _log(f"the board did not boot the app (no {BOOT_MARKER!r} / app banner in its console)")
     return 3
