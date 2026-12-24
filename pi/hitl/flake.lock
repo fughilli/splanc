@@ -34,17 +34,17 @@
     "hitl-reserve": {
       "flake": false,
       "locked": {
-        "lastModified": 1797963266,
-        "narHash": "sha256-ng7LrK5e0EXFVIEEhqzdfRkrQIhikdLBHHJtjcNyK80=",
+        "lastModified": 1798082857,
+        "narHash": "sha256-ql6x4lA+gJGhenhAyoGadaWrOMSKNDigpQhnYjjBEEs=",
         "owner": "fughilli",
         "repo": "hitl-reserve",
-        "rev": "fee937508e1a3027d3319bf38c3498da2d2e68df",
+        "rev": "7821cc8c2d0bd641788b6b5badf6aeaf23ffa5dd",
         "type": "github"
       },
       "original": {
         "owner": "fughilli",
         "repo": "hitl-reserve",
-        "rev": "fee937508e1a3027d3319bf38c3498da2d2e68df",
+        "rev": "7821cc8c2d0bd641788b6b5badf6aeaf23ffa5dd",
         "type": "github"
       }
     },

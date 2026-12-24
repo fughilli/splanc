@@ -496,7 +496,12 @@ git_override(
 bazel_dep(name = "hitl_reserve", version = "0.0.0")
 git_override(
     module_name = "hitl_reserve",
-    # fee9375 (main): #39 the adb probe asks the running adb server (never
+    # 7821cc8 (main): #41 a rig-level provisioning-AP check: when booked DUTs
+    # stop joining the rig's AP (matched by their own MACs), requests that need
+    # it fail at once as rig-down (/status + /health "ap", hitl_ap_down); #40 the
+    # USB probe reads bcdDevice and suspends a board whose descriptor rules out
+    # its catalog chip ("wrong-chip", e.g. a C3 typed esp32c6). Prior fee9375:
+    # #39 the adb probe asks the running adb server (never
     # starts one); #38 each rig probes its idle units (adb, USB port + tty,
     # darwin USB tree) and suspends broken ones; a request only suspended units
     # could serve fails at once as rig-down (GET /health, /status health,
@@ -559,7 +564,7 @@ git_override(
     # nix/hitl-app.nix passes 2 fleet-wide), PR #4 (--net-host), PR #3 (--mount dbus).
     # Backward-compatible. Keep in lockstep with the hitl-reserve rev in
     # pi/hitl/flake.nix / flake.lock (bump all three together).
-    commit = "fee937508e1a3027d3319bf38c3498da2d2e68df",
+    commit = "7821cc8c2d0bd641788b6b5badf6aeaf23ffa5dd",
     remote = "https://github.com/fughilli/hitl-reserve.git",
 )
 
