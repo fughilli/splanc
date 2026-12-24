@@ -262,3 +262,34 @@ HITL soak of the lock (C6 netstack, lock enabled, ROM-call version):
 | loaded_tls_netstack | TLS under load | PASS |
 | ble_player_e2e_netstack | BLE transport | PASS |
 | wifi_cadence --gate | Wi-Fi scans and rejoins under a heavy effect | cadence PASS; the policy step's offline-boot evidence line was dropped by a direct Serial write (#954), the radio stayed off |
+
+### The frame's rodata
+
+The text pins and the cache lock left the frame's read-only data to link order. The fx_vm
+interpreter reads its jump table (`run`'s match, 804 B) once per opcode and the SIN/EXP LUTs
+per call, for every LED of every frame, and they sat behind every other object's rodata.
+#1543 (mesh topics) added 2.5 KB of rodata ahead of them (console strings, topic tables) and
+moved the jump table by 968 B. No new code ran on the frame. On two rig-5 C6s
+flash_render_netstack then dropped frames in the long littlefs writes (a 0.5-0.9 s
+compaction) in every run, and the cache lock held a worse working set. The last column is
+the lock probe's locked frame during the writes, in cycles:
+
+| image | runs failed | worst render interval | lock probe in a write |
+| --- | --- | --- | --- |
+| main (471f90d29) | 0 of 2 | 15.5-17.5 ms | 344 k, kept |
+| #1543 as built | 5 of 5 (3 CI, 2 bench) | 20.1-33.0 ms | 353-448 k, retried or rejected |
+| #1543, cold paths moved out of `publish` | 4 of 4 | 22.1-29.7 ms | 353-409 k |
+| #1543, text block at main's addresses | 3 of 4 | 16.0-23.5 ms | 344-397 k |
+| #1543 + fx_vm rodata pinned first | 0 of 6 | 15.0-16.3 ms | 336-341 k, kept |
+| main + fx_vm rodata pinned first | 0 of 2 | 15.0-15.2 ms | 338 k, kept |
+
+The bench runs used c6-ca3a70 and c6-70c6bc (rig-5), each image on both boards.
+
+At 80 fps a frame is late past 18.75 ms. With the text block back at main's addresses the
+gate still failed on c6-70c6bc. Once the rodata was pinned too, both images behaved like main
+and kept the lock at the first probe. `esp32c6_iram_to_flash.txt` therefore has a
+`rodata-first:` rule: the fx_vm object's rodata opens `.flash.rodata`, so its address no
+longer depends on the app. The same change pins `uniform_pool::apply_frame` and
+`fx_advance_morph`. LLVM emits both as `.text.unlikely.*`, and `lm_fx_update` reaches them
+with a far call (auipc + jalr) that `frame_path_pinned_test` cannot see, so they floated with
+the cold code. `apply_frame` runs every frame, even if all it does is return.
