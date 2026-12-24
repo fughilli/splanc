@@ -1244,7 +1244,7 @@ every failure):</p>
 </tr>
 <tr class="row-even"><td><p>T7 adaptive TX power (D-906, <code class="docutils literal notranslate"><span class="pre">//pi/hitl/harness:mesh_txpower</span></code>)</p></td>
 <td><p>rig-2: c6-71226c (the board that loses frames at 0x14) and a peer, mesh formed, effect running, 500 ACKed unicasts a → b per phase</p></td>
-<td><p>fixed 0x14 baseline measured; adaptive from 0x14: leaves the top, settles ≤ 0x12, per-attempt ACK rate ≥ 90 % and no worse than the baseline − 2 points, ≤ 4 level changes while held, no resets, render fps not down &gt; 10 %</p></td>
+<td><p>fixed 0x14 baseline measured; adaptive from 0x14: leaves the top, settles ≤ 0x12, per-attempt ACK rate ≥ 90 % and no worse than fixed 0x14 measured in blocks interleaved with the held phase’s (a gap over 2 points that the 8 block pairs show beyond noise, one-sided t at 1 %), ≤ 4 level changes while held, no resets, render fps not down &gt; 10 %</p></td>
 </tr>
 <tr class="row-odd"><td><p>T6 member-delivered invite</p></td>
 <td><p>the gateway cannot hear c (c off-channel), b can over BLE</p></td>
