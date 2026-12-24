@@ -1829,19 +1829,26 @@ mod tests {
         }
         assert!(got[2].contains(&(node_id_from_mac(&B), Port::Reply, b"APP!ucast".to_vec())));
         assert!(!got[0].iter().any(|g| g.2 == b"APP!ucast"));
-        // A shared IMU sample (crate::sensor) from C reaches both others on SENSOR.
-        let mut smp = [0u8; crate::sensor::SAMPLE_LEN];
-        let sample = crate::sensor::Sample { flags: 0, seq: 1, stamp: 0, vals: crate::sensor::fake_vals(1) };
-        sample.encode(&mut smp).unwrap();
-        nodes[2].send(ALL, Port::Sensor, &smp, false).unwrap();
+        // A topic packet (crate::topic) from C, local scope (one hop), reaches both neighbours.
+        let mut tb = [0u8; 64];
+        let mut w = crate::topic::Writer::new(&mut tb, crate::topic::Header::new(1, None, crate::topic::Scope::Local, true)).unwrap();
+        assert!(w.push(b"imu/gyro", &[1.0, 2.0, 3.0]));
+        let tn = w.len();
+        let relayed0: Vec<u32> = nodes.iter().map(|n| n.node.net.mesh.stats.relayed).collect();
+        nodes[2].send_local(Port::Topic, &tb[..tn]).unwrap();
         let end = t + 1_000_000;
         while t < end {
             t += 1_000;
             step(&mut nodes, t, &mut got);
         }
         for i in [0, 1] {
-            let s = got[i].iter().find(|g| g.1 == Port::Sensor).map(|g| crate::sensor::Sample::decode(&g.2));
-            assert_eq!(s, Some(Some(sample)), "node {i}");
+            let g = got[i].iter().find(|g| g.1 == Port::Topic).expect("topic delivered");
+            let mut seen = Vec::new();
+            crate::topic::decode(&g.2, |n, v| seen.push((n.to_vec(), v.to_vec()))).unwrap();
+            assert_eq!(seen, vec![(b"imu/gyro".to_vec(), vec![1.0, 2.0, 3.0])], "node {i}");
+        }
+        for (i, n) in nodes.iter().enumerate() {
+            assert_eq!(n.node.net.mesh.stats.relayed, relayed0[i], "node {i}: a local-scope packet is never relayed");
         }
         // Topology (crate::topo): A and B report a pose, C none (unposed); within one period
         // every member holds both peers' poses and their neighbour lists (not only a gateway).
