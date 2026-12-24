@@ -99,3 +99,11 @@ exports_files([
     "overrides.toml",
     "quarantine.toml",
 ])
+
+# The optional sim lane's report (.github/workflows/hitl-sim.yaml): simulator verdicts
+# next to the real rig's for the same commit.
+py_library(
+    name = "sim_compare_lib",
+    srcs = ["sim_compare.py"],
+    imports = ["."],
+)
