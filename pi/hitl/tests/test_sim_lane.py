@@ -98,6 +98,17 @@ def test_plan_cli_lists_the_run_once_tests(tmp_path):
     assert out.read_text() == "//a:x\n//a:y\n" and once.read_text() == "//a:y\n"
 
 
+def test_named_tests_run_once_whatever_their_mark(tmp_path):
+    (tmp_path / "t").write_text("//a:x 9\n//a:y 8\n//a:z 7 not-run: r\n")
+    out, once = tmp_path / "out", tmp_path / "once"
+    args = ["--tests", str(tmp_path / "t"), "--shards", "3", "--jobs", "2"]
+    args += ["--shard", "0", "--out", str(out)]
+    sim_plan.main([*args, "--once", str(once), "--only", "z x"])
+    assert out.read_text() == once.read_text() == "//a:x\n//a:z\n"
+    with pytest.raises(SystemExit, match="nope"):
+        sim_plan.main([*args, "--only", "nope"])
+
+
 def test_report_shows_known_failures_as_failing_and_calls_out_a_pass():
     tests = [T("//a:k", 1, "known-fail", "gap"), T("//a:n", 1, "not-run", "rig only")]
     md = sim_compare.markdown(sim_compare.compare(tests, {"//a:k": "FAIL"}, None))
@@ -189,7 +200,7 @@ def test_the_lane_never_crowds_out_gating_runs():
     paths = re.findall(r"- '([^']+)'", on_pr)
     assert paths == ["pi/hitl/sim/**", ".github/workflows/hitl-sim.yaml"]
     n = int(re.search(r"SHARDS: '(\d+)'", wf)[1])
-    assert n <= 3 and f"shard: {list(range(n))}" in wf
+    assert n <= 3 and f"'{list(range(n))}'" in wf
 
 
 def test_a_join_timeout_is_sim_seconds(tmp_path):

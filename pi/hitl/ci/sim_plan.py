@@ -8,6 +8,7 @@ ci_tests.txt has one test per line: `label seconds [known-fail|not-run: reason]`
   known-fail  it fails on the simulator for the reason given: run once, never retried
               (--once lists these), and a PASS is called out in the report so the entry goes
   not-run     left out (its failure is known and too long to repeat); the report says so
+--only "name ..." picks those tests instead, marked or not: once each, all on one shard.
 Stdlib only, so the workflow runs it with the runner's python3.
 """
 
@@ -63,17 +64,29 @@ def finish(shard: list[Test], jobs: int) -> float:
     return first + sum(t.seconds for t in shard[jobs:]) / jobs
 
 
+def only(tests: list[Test], names: list[str]) -> list[Test]:
+    """The named tests, longest first, each to be run once. An unknown name is an error."""
+    by_name = {t.label.rsplit(":", 1)[-1]: t for t in tests}
+    if missing := [n for n in names if n not in by_name]:
+        raise SystemExit(f"not in ci_tests.txt: {' '.join(missing)}")
+    picked = [dataclasses.replace(by_name[n], mark=KNOWN_FAIL) for n in names]
+    return sorted(picked, key=lambda t: -t.seconds)
+
+
 def main(argv=None) -> None:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--tests", required=True)
     p.add_argument("--shards", type=int, required=True)
     p.add_argument("--jobs", type=int, required=True, help="tests a shard runs at a time")
     p.add_argument("--shard", type=int, required=True)
+    p.add_argument("--only", default="", help="just these tests, by name")
     p.add_argument("--out", required=True, help="this shard's labels, one per line")
     p.add_argument("--once", help="the labels among them that must not be retried")
     a = p.parse_args(argv)
     with open(a.tests) as f:
-        mine = shards(parse(f.read()), a.shards, a.jobs)[a.shard]
+        tests = parse(f.read())
+    names = a.only.split()
+    mine = only(tests, names) if names else shards(tests, a.shards, a.jobs)[a.shard]
     with open(a.out, "w") as f:
         f.writelines(t.label + "\n" for t in mine)
     if a.once:
