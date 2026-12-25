@@ -2,8 +2,17 @@
 //
 // Discovery (an open-mesh listener, mesh.md §7.3a) holds the 53 KB mesh block. With it on, a
 // fresh lamp's first Improv provisioning dipped under the player's 24 KB heap floor, so while
-// a BLE central is connected a mesh that is only listening is turned off, and when the central
-// has gone discovery is tried again. A member (in a mesh, not just listening) never pauses.
+// a BLE central is setting the lamp up a mesh that is only listening is turned off, and when
+// the central has gone discovery is tried again. A member (in a mesh, not just listening)
+// never pauses.
+//
+// What pauses is the central's first use, not its connecting: an Improv RPC write or a
+// player-service frame (improv_ble_phone_used), or a TLS client arriving while it is connected
+// (a phone that connects and goes on over wss). Those are where the heap goes; the connection
+// itself is budgeted (kBleConnect). A central that only connects keeps the block: freeing it
+// for nothing could lose it for good, because the heap the central leaves behind need not hold
+// it in one piece again (train 1225-415: free 93,432 B, the largest block 53,236 B against
+// 54,112 B; another lamp's mesh BLE link, #1200, which never writes Improv or player frames).
 #pragma once
 
 #include <cstdint>
@@ -43,12 +52,19 @@ constexpr uint32_t retry_delay_ms(uint32_t tries) {
 
 enum class Act { kNone, kPause, kResume };
 
-// One loop pass. `central`: a BLE central is connected. `listening`: the mesh is on and only
-// listening for an open mesh (discovery). `paused`: discovery was paused for a central and
-// not resumed yet.
-constexpr Act step(bool central, bool listening, bool paused) {
-  if (central) return listening && !paused ? Act::kPause : Act::kNone;
+// One loop pass. `central`: a BLE central is connected. `setup`: it is setting the lamp up
+// (an Improv write or a player frame on this connection), or a TLS client is there.
+// `listening`: the mesh is on and only listening for an open mesh (discovery). `paused`:
+// discovery was paused for a central and not resumed yet.
+constexpr Act step(bool central, bool setup, bool listening, bool paused) {
+  if (central) return setup && listening && !paused ? Act::kPause : Act::kNone;
   return paused ? Act::kResume : Act::kNone;
+}
+
+// A declined discovery's cause, for its log line: the heap holds the block's bytes in total
+// but not in one piece (what a freed block coming back fragmented looks like).
+constexpr bool fragmented(uint32_t free_now, uint32_t largest, uint32_t block) {
+  return largest < block && free_now >= block;
 }
 
 }  // namespace lm_mesh_disc_pause

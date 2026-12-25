@@ -816,10 +816,12 @@ void discover(const char *why) {
     w.block = block;
     w.need_free = block + kDiscoverHeadroom;
     w.short_block = largest < block;
-    Console().printf("[mesh] discovery: off (%s; largest free block %lu, free %lu; needs %lu and %lu); retry %lu in %lu s\n",
+    // "fragmented": the bytes are free but not in one piece (mesh_disc_pause.h fragmented).
+    Console().printf("[mesh] discovery: off (%s; largest free block %lu, free %lu; needs %lu and %lu); retry %lu in %lu s%s\n",
                   why, (unsigned long)largest, (unsigned long)free_now, (unsigned long)block,
                   (unsigned long)(block + kDiscoverHeadroom), (unsigned long)(w.tries + 1),
-                  (unsigned long)(wait_ms / 1000));
+                  (unsigned long)(wait_ms / 1000),
+                  lm_mesh_disc_pause::fragmented(free_now, largest, block) ? " (fragmented)" : "");
     return;
   }
   if (!on()) return;  // on() logs why (fail on: ...); the retry stays scheduled
@@ -865,18 +867,20 @@ void print_disc_state() {
   }
 }
 
-// Discovery pauses while a BLE central (Improv provisioning, the BLE player transport) is
-// connected (#1360): the 53 KB block goes back to the player for the provisioning that
-// follows (the join, the first TLS handshakes), which kDiscoverHeadroom doesn't budget.
+// Discovery pauses while a BLE central sets the lamp up (#1360): an Improv write or a player
+// frame on this connection, or a TLS client while it is connected (mesh_disc_pause.h). The
+// 53 KB block goes back to the player for the provisioning that follows (the join, the first
+// TLS handshakes), which kDiscoverHeadroom doesn't budget. A central that only connects (the
+// connection is budgeted) leaves it alone.
 // Paused, the mesh is turned off and its block FREED (not kept in g_spare, which would hold
 // the same bytes); when the central has gone, discovery starts again if the heap still has
 // room (discover() checks, and logs "discovery: off" if not). A member is
 // never paused: only a mesh that is just listening (ns_mesh_get 10). The policy is
 // mesh_disc_pause.h, host-tested. (g_disc_paused: above, with the retry.)
 
-void discovery_central(bool central) {
+void discovery_central(bool central, bool setup) {
   const bool listening = g_mesh != nullptr && ns_mesh_get(g_mesh, 10) != 0;
-  switch (lm_mesh_disc_pause::step(central, listening, g_disc_paused)) {
+  switch (lm_mesh_disc_pause::step(central, setup, listening, g_disc_paused)) {
     case lm_mesh_disc_pause::Act::kPause: {
       off();
       if (g_spare) {

@@ -509,6 +509,11 @@ impl ImprovService {
         self.sync();
     }
 
+    /// Value handle of the RPC-command characteristic (Improv provisioning writes).
+    pub fn rpc_command_handle(&self) -> u16 {
+        self.h_rpc_cmd
+    }
+
     /// Value handle of the player-transport RX characteristic (app->device write).
     pub fn player_rx_handle(&self) -> u16 {
         self.h_player_rx
