@@ -44,6 +44,10 @@ GATE_MAX_SIGMA_M = 0.50
 # initiated, at 4 ppm of drift (whose correction moves an RTT by 0.1 m at most): a per-device
 # stamp term, not drift, which only the two-way mean removes.
 GATE_MAX_AB_BA_M = 0.60
+# The one-way values still have a bound, so a broken stamp path fails: per-device role terms
+# put them up to 1.17 m apart in CI (rig-2 c6-...ffcc/...226c, 2026-12-24; rig-1 0.88 m),
+# a garbage stamp is metres off. Or GATE_AB_BA_Z standard errors, whichever is wider.
+GATE_MAX_ONEWAY_ASYM_M = 1.5
 # ... or within this many standard errors of the difference, whichever is wider. On rig-5
 # (30 runs, 2026-12-17) A->B minus B->A had a 0.29 m spread, matching the firmware's own
 # sigmas (0.12-0.29 m each): a flat 0.6 m is ~2 sigma, so ~1 run in 20 failed a pair that
@@ -183,6 +187,14 @@ def verdict(r: GateResult) -> tuple[bool, list[str]]:
         limit = ab_ba_limit_m(r.ab, r.ba)
         if abs(r.ab.range_m - r.ba.range_m) > limit:
             why.append(f"A->B {r.ab.range_m} m vs B->A {r.ba.range_m} m differ > {limit:.3f}")
+        oa, ob = r.ab.oneway_m, r.ba.oneway_m
+        if oa is not None and ob is not None:
+            lim = max(
+                GATE_MAX_ONEWAY_ASYM_M,
+                GATE_AB_BA_Z * math.hypot(r.ab.sigma_m or 0.0, r.ba.sigma_m or 0.0),
+            )
+            if abs(oa - ob) > lim:
+                why.append(f"one-way A->B {oa} m vs B->A {ob} m differ > {lim:.3f}")
         # Each side's own state is the other's peer state.
         if (r.ab.phase_self, r.ab.phase_peer) != (r.ba.phase_peer, r.ba.phase_self):
             why.append(

@@ -176,3 +176,6 @@ def test_two_way_lines():
     ok, why = verdict(_gate(ab, ba.replace("two_way=1", "two_way=0")))
     assert not ok and any("one-way only" in w for w in why)
     assert verdict(_gate(PEER, BA))[0]
+    # One-way values metres apart (a broken stamp) still fail.
+    ok, why = verdict(_gate(ab.replace("oneway_mm=819", "oneway_mm=2400"), ba))
+    assert not ok and any("one-way" in w and "> 1.500" in w for w in why)
