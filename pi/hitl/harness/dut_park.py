@@ -11,7 +11,21 @@ The park: `esptool --before usb_reset --after no_reset chip_id` resets the chip 
 ROM download loop and leaves it there ("Staying in bootloader"). App and radio are
 stopped, so the AP ages the station out. Flash is untouched; the next reservation's
 flash (or any reset) boots the app again. Only DUTs that esptool_reset resolves to the
-native USB-Serial-JTAG reset are parked: a UART-bridge board (P4, CH343) is left alone.
+native USB-Serial-JTAG reset are parked this way.
+
+A P4 (`esp32p4*` unit, a UART-bridge board: CH343, no USB reset into the ROM loop) is
+parked on its console instead: `WIFI MODE offline`, which the P4 forwards to its C6
+front end (the radio's owner). The C6 says goodbye to the AP, keeps the radio off and
+persists the mode (docs/design/wifi-rejoin-policy.md). The next reservation's Improv or
+wired provision switches it back to `auto` ("provisioned while offline -> mode auto"),
+and every P4 test provisions. rig-1's AP took 8 stations, and two idle P4s held two of
+them for a day (2026-12-25: 662 minutes at the cap, a join refused).
+
+Not parked here: the led-mapper Pis (network DUTs). Tests reach them over the LAN (their
+`.local` name), and only improv_e2e puts them on the rig AP, where they then stay. A
+release can't reach their shell (CI has no credential for them), so dropping that link
+belongs on the rig side (`nmcli device disconnect wlan0` on the Pi; Improv's own
+`connection up` rejoins it).
 
 Opt out with HITL_PARK_ON_RELEASE=0 in the client's environment (a dev loop that
 reuses a running board with --no-flash / --device-ws across reservations), or per DUT
@@ -120,6 +134,83 @@ for n in sorted(want):
 """
 
 
+# P4 units (UART bridge): parked on the console, see the module docstring.
+P4_TYPE_PREFIX = "esp32p4"
+CONSOLE_PARK_LINE = "WIFI MODE offline"
+# The C6 front end's confirmation (it prints its policy after the change). The P4's own
+# "[wifi] policy -> offline" line is NOT it: two readers share UART0, and a copy the
+# player's console hook reads never reaches the C6.
+CONSOLE_PARKED = "[c6] [wifi] mode=offline"
+CONSOLE_TRIES = 8
+CONSOLE_WAIT_S = 4
+
+
+def console_park_indexes(unit_env: Mapping[str, str], unit_name: str = "") -> list[int]:
+    """The DUTs to park on the console: DUT 0 of a P4 unit (HITL_UNIT_TYPE esp32p4*)
+    that is not native USB. Never a fixture, never a DUT whose catalog env opts out."""
+    if is_fixture(unit_env, unit_name):
+        return []
+    utype = (unit_env.get("HITL_UNIT_TYPE") or "").strip().lower()
+    if not utype.startswith(P4_TYPE_PREFIX):
+        return []
+    if esptool_reset.before_mode(unit_env, 0) == esptool_reset.USB_RESET:
+        return []
+    if not enabled({ENV_OPT_OUT: unit_env.get(ENV_OPT_OUT, "")}):
+        return []
+    return [0]
+
+
+# The in-reservation console parker: same port resolution as REMOTE_PARKER. Opens the
+# port with DTR/RTS released (the auto-reset pair stays idle: no reset), sends the line
+# until the C6 confirms, and prints one `park:` line per DUT.
+REMOTE_CONSOLE_PARKER = r"""
+import sys, time
+
+ns = {"__name__": "hitl_serial_logger"}
+exec(compile(LOGGER, "logger", "exec"), ns)
+want = {int(a) for a in sys.argv[1:]}
+
+
+def offline(port):
+    try:
+        import serial
+    except ImportError:
+        return "no pyserial"
+    s = serial.Serial()
+    s.port, s.baudrate, s.timeout = port, 115200, 0.2
+    s.dtr = False
+    s.rts = False
+    try:
+        s.open()
+    except Exception as e:
+        return "open failed: %s" % str(e)[:120]
+    buf = b""
+    try:
+        for _ in range(TRIES):
+            s.write((LINE + "\n").encode())
+            s.flush()
+            end = time.monotonic() + WAIT
+            while time.monotonic() < end:
+                buf += s.read(4096)
+                while b"\n" in buf:
+                    raw, buf = buf.split(b"\n", 1)
+                    t = raw.decode("utf-8", "replace")
+                    if CONFIRM in t:
+                        return "offline"
+                    if t.startswith("[c6] [wifi]") and "refused:" in t:
+                        return "refused: " + t.strip()[:120]
+        return "no confirmation"
+    finally:
+        s.close()
+
+
+found = dict(ns["ports"]())
+for n in sorted(want):
+    port = found.get(n)
+    print("park: dut%d %s %s" % (n, port or "-", offline(port) if port else "no port"), flush=True)
+"""
+
+
 def remote_script() -> str:
     """REMOTE_PARKER with the logger's port resolution and the timeout inlined."""
     return (
@@ -128,10 +219,30 @@ def remote_script() -> str:
     )
 
 
+def console_script() -> str:
+    """REMOTE_CONSOLE_PARKER with the logger's port resolution and its knobs inlined."""
+    return (
+        f"LOGGER = {serial_capture.REMOTE_LOGGER!r}\n"
+        f"LINE = {CONSOLE_PARK_LINE!r}\n"
+        f"CONFIRM = {CONSOLE_PARKED!r}\n"
+        f"TRIES = {CONSOLE_TRIES}\n"
+        f"WAIT = {CONSOLE_WAIT_S}\n" + REMOTE_CONSOLE_PARKER
+    )
+
+
+def console_park_cmd(indexes: list[int]) -> str:
+    """Shell command that parks P4 DUTs `indexes` on the console (see park_cmd)."""
+    return _cmd(console_script(), indexes)
+
+
 def park_cmd(indexes: list[int]) -> str:
     """Shell command that parks DUTs `indexes` and prints one `park:` line per DUT.
     Uses the python3 the serial logger uses (the one that imports pyserial)."""
-    b64 = base64.b64encode(remote_script().encode()).decode()
+    return _cmd(remote_script(), indexes)
+
+
+def _cmd(script: str, indexes: list[int]) -> str:
+    b64 = base64.b64encode(script.encode()).decode()
     run = "import base64,sys;exec(base64.b64decode(sys.argv.pop(1)))"
     args = " ".join(str(int(n)) for n in indexes)
     return (
