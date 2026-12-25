@@ -6481,6 +6481,11 @@ static void led_store_begin() {
   uint32_t longest = c0 > c1 ? c0 : c1;
   uint32_t dma = 2 * longest > cap ? 2 * longest : cap;
   if (dma > kMaxLeds) dma = kMaxLeds;
+#if CONFIG_IDF_TARGET_ESP32P4
+  // p4_internal_ram_budget.json's calibration (the heap figures below count PSRAM).
+  Log().printf("[ram] DMA heap %u B before the LED buffers\n",
+               (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+#endif
   leds = static_cast<Rgb *>(heap_caps_malloc(cap * sizeof(Rgb), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
   size_t store_bytes = lm_led_store_bytes(cap);
   uint8_t *store = led_store_alloc(store_bytes);
@@ -7753,6 +7758,11 @@ void loop() {
                  stk_free("esp_timer"), stk_free("wifi"), stk_free("ble_ll_task"),
                  stk_free("Tmr Svc"), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+#if CONFIG_IDF_TARGET_ESP32P4
+    Log().printf("[ram] DMA heap free=%u min=%u\n",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),
+                 (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+#endif
 #if defined(LM_CONSOLE_TX_WATCH)
     // A console TX stall the drain task's watchdog cleared since the last status line
     // (console_watch.h, D-754): the USB-Serial-JTAG FIFO was stuck while the host polled.
