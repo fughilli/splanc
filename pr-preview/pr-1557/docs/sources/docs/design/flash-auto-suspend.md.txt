@@ -262,3 +262,95 @@ HITL soak of the lock (C6 netstack, lock enabled, ROM-call version):
 | loaded_tls_netstack | TLS under load | PASS |
 | ble_player_e2e_netstack | BLE transport | PASS |
 | wifi_cadence --gate | Wi-Fi scans and rejoins under a heavy effect | cadence PASS; the policy step's offline-boot evidence line was dropped by a direct Serial write (#954), the radio stayed off |
+
+### The frame's rodata
+
+The text pins and the cache lock left the frame's read-only data to link order. The fx_vm
+interpreter reads its jump table (`run`'s match, 804 B) once per opcode and the SIN/EXP LUTs
+per call, for every LED of every frame, and they sat behind every other object's rodata.
+#1543 (mesh topics) added 2.5 KB of rodata ahead of them (console strings, topic tables) and
+moved the jump table by 968 B. No new code ran on the frame. On two rig-5 C6s
+flash_render_netstack then dropped frames in the long littlefs writes (a 0.5-0.9 s
+compaction) in every run, and the cache lock held a worse working set. The last column is
+the lock probe's locked frame during the writes, in cycles:
+
+| image | runs failed | worst render interval | lock probe in a write |
+| --- | --- | --- | --- |
+| main (471f90d29) | 0 of 2 | 15.5-17.5 ms | 344 k, kept |
+| #1543 as built | 5 of 5 (3 CI, 2 bench) | 20.1-33.0 ms | 353-448 k, retried or rejected |
+| #1543, cold paths moved out of `publish` | 4 of 4 | 22.1-29.7 ms | 353-409 k |
+| #1543, text block at main's addresses | 3 of 4 | 16.0-23.5 ms | 344-397 k |
+| #1543 + fx_vm rodata pinned first | 0 of 6 | 15.0-16.3 ms | 336-341 k, kept |
+| main + fx_vm rodata pinned first | 0 of 2 | 15.0-15.2 ms | 338 k, kept |
+
+The bench runs used c6-ca3a70 and c6-70c6bc (rig-5), each image on both boards.
+
+At 80 fps a frame is late past 18.75 ms. With the text block back at main's addresses the
+gate still failed on c6-70c6bc. Once the rodata was pinned too, both images behaved like main
+and kept the lock at the first probe. `esp32c6_iram_to_flash.txt` therefore has a
+`rodata-first:` rule: the fx_vm object's rodata opens `.flash.rodata`, so its address no
+longer depends on the app. The same change pins `uniform_pool::apply_frame` and
+`fx_advance_morph`. LLVM emits both as `.text.unlikely.*`, and `lm_fx_update` reaches them
+with a far call (auipc + jalr) that `frame_path_pinned_test` cannot see, so they floated with
+the cold code. `apply_frame` runs every frame, even if all it does is return.
+
+### Layout-independent lock
+
+Pinning the frame's rodata did not end it. After #1543 merged (ada75c45), main failed
+flash_render_netstack in about half of its CI attempts: trains 1225-363 and 1225-364 failed
+their first attempt, and 1225-365 (#1557 alone) failed all three. It was always the
+effect-store phase. In every failed run the lock had held a worse working set. The first
+probe of the run kept a lock whose locked frame cost 153-156 k cycles, against 131 k in
+every passing run:
+
+| train | board | first lock `l` | result |
+| --- | --- | --- | --- |
+| 1225-363 | c6-86ff9c | 155,976 | FAIL (27.9 ms) |
+| 1225-363 | c6-877188 | 131,233 | PASS |
+| 1225-364 | c6-11f914 | 156,334 | FAIL (27.7 ms) |
+| 1225-364 | c6-711130 | 131,169 | PASS |
+| 1225-365 | c6-711f48 | 153,044 | FAIL (30.8 ms) |
+| 1225-365 | c6-70c6bc | 152,872 | FAIL (24.8 ms) |
+| 1225-365 | c6-70c6bc | 153,096 | FAIL (32.4 ms) |
+
+The image was not the cause. #1557 moved nothing the frame uses: main (e555db3c) and main +
+#1557 have every pinned function and the pinned rodata at the same addresses, and #1557 only
+adds 530 B of text elsewhere. Nor was the board: c6-70c6bc failed twice in CI with the bad
+lock and passed on the bench with the good one, and the same main image kept the good lock
+on some runs and the bad one on others. The difference is what shared the CPU with the
+relock frame. While a wss client is connected, the loop task runs at render's priority and
+the two round-robin on every tick (`loop_priority_follow_data_plane`). Mid-frame the loop runs
+the netstack whenever its RX ring has work. When such a pass landed inside the relock frame,
+the frame's lines were evicted by the netstack's lines, and the lock kept the netstack's
+lines instead. That lock still beat the unlocked frame (`l <= u`), so the probe kept it. In
+the long littlefs writes, each frame then missed the lines the lock had lost, and frames
+came late. A bench run of main with the relock frame's cycles logged showed the same thing:
+`l=159430 r=204547`, FAIL. Two runs of the same image with the good lock (131,107) passed.
+
+The fix has two parts.
+
+1. **The relock frame runs above every task** (`fx_cache_lock_begin`/`_end`: priority
+   `configMAX_PRIORITIES - 1` for that one frame, about 1.3 ms per render generation;
+   interrupts still run). The lock then holds what one frame touches and nothing else,
+   whatever the network is doing. `[cachelock]` also logs the relock frame's cycles (`r=`).
+2. **Everything the locked frame touches is pinned**, so the set of lines the lock holds,
+   and the cache sets they fall in, do not depend on the rest of the image:
+   - `iram_to_flash.py` adds a derived `rodata-first` statement: the jump and switch tables
+     of every function pinned `flash-first` (`.rodata.<fn>`, `.rodata.unlikely.<fn>`,
+     `.rodata..Lswitch.table.<fn>`). Pinning a function's code now pins its tables;
+     `fx_vm::comp_store_num`'s and `uniform_pool::apply_frame`'s had floated.
+   - The strip encoder's tables (`kSamples`, `kSpread`: 1.5 KB read per LED byte) are pinned
+     too, and so is `core::slice::copy_from_slice`, a far call from fx_vm's compound stores.
+   - `frame_path_pinned_test` now follows far calls (auipc + jalr), and checks the frame's
+     rodata. Any table a pinned function indexes must lie before `_lm_rodata_pinned_end`,
+     the marker the linker script now emits after the pins. Strings, panic Locations and data
+     that only feeds a COLD call are not tables. On main it fails, with the two
+     `copy_from_slice` callees and the unpinned tables; with this change it passes.
+
+Main's own merge run on e555db3c then failed flash_render_netstack on all three attempts
+(c6-877188 twice, c6-fa0324; effect_store 2, 3 and 2 late frames, worst 25.5, 26.0 and
+33.4 ms).
+
+Hardware comparison of this change against main on those two boards (flash_render_netstack,
+3 runs each, interleaved): still running when this was written. The results go here and on
+the PR.

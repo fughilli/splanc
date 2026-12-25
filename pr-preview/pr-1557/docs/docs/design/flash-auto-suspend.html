@@ -746,6 +746,168 @@ go.</p>
 </table>
 </div>
 </section>
+<section id="the-frame-s-rodata">
+<h3>The frame’s rodata<a class="headerlink" href="#the-frame-s-rodata" title="Link to this heading">¶</a></h3>
+<p>The text pins and the cache lock left the frame’s read-only data to link order. The fx_vm
+interpreter reads its jump table (<code class="docutils literal notranslate"><span class="pre">run</span></code>’s match, 804 B) once per opcode and the SIN/EXP LUTs
+per call, for every LED of every frame, and they sat behind every other object’s rodata.
+#1543 (mesh topics) added 2.5 KB of rodata ahead of them (console strings, topic tables) and
+moved the jump table by 968 B. No new code ran on the frame. On two rig-5 C6s
+flash_render_netstack then dropped frames in the long littlefs writes (a 0.5-0.9 s
+compaction) in every run, and the cache lock held a worse working set. The last column is
+the lock probe’s locked frame during the writes, in cycles:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>image</p></th>
+<th class="head"><p>runs failed</p></th>
+<th class="head"><p>worst render interval</p></th>
+<th class="head"><p>lock probe in a write</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>main (471f90d29)</p></td>
+<td><p>0 of 2</p></td>
+<td><p>15.5-17.5 ms</p></td>
+<td><p>344 k, kept</p></td>
+</tr>
+<tr class="row-odd"><td><p>#1543 as built</p></td>
+<td><p>5 of 5 (3 CI, 2 bench)</p></td>
+<td><p>20.1-33.0 ms</p></td>
+<td><p>353-448 k, retried or rejected</p></td>
+</tr>
+<tr class="row-even"><td><p>#1543, cold paths moved out of <code class="docutils literal notranslate"><span class="pre">publish</span></code></p></td>
+<td><p>4 of 4</p></td>
+<td><p>22.1-29.7 ms</p></td>
+<td><p>353-409 k</p></td>
+</tr>
+<tr class="row-odd"><td><p>#1543, text block at main’s addresses</p></td>
+<td><p>3 of 4</p></td>
+<td><p>16.0-23.5 ms</p></td>
+<td><p>344-397 k</p></td>
+</tr>
+<tr class="row-even"><td><p>#1543 + fx_vm rodata pinned first</p></td>
+<td><p>0 of 6</p></td>
+<td><p>15.0-16.3 ms</p></td>
+<td><p>336-341 k, kept</p></td>
+</tr>
+<tr class="row-odd"><td><p>main + fx_vm rodata pinned first</p></td>
+<td><p>0 of 2</p></td>
+<td><p>15.0-15.2 ms</p></td>
+<td><p>338 k, kept</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The bench runs used c6-ca3a70 and c6-70c6bc (rig-5), each image on both boards.</p>
+<p>At 80 fps a frame is late past 18.75 ms. With the text block back at main’s addresses the
+gate still failed on c6-70c6bc. Once the rodata was pinned too, both images behaved like main
+and kept the lock at the first probe. <code class="docutils literal notranslate"><span class="pre">esp32c6_iram_to_flash.txt</span></code> therefore has a
+<code class="docutils literal notranslate"><span class="pre">rodata-first:</span></code> rule: the fx_vm object’s rodata opens <code class="docutils literal notranslate"><span class="pre">.flash.rodata</span></code>, so its address no
+longer depends on the app. The same change pins <code class="docutils literal notranslate"><span class="pre">uniform_pool::apply_frame</span></code> and
+<code class="docutils literal notranslate"><span class="pre">fx_advance_morph</span></code>. LLVM emits both as <code class="docutils literal notranslate"><span class="pre">.text.unlikely.*</span></code>, and <code class="docutils literal notranslate"><span class="pre">lm_fx_update</span></code> reaches them
+with a far call (auipc + jalr) that <code class="docutils literal notranslate"><span class="pre">frame_path_pinned_test</span></code> cannot see, so they floated with
+the cold code. <code class="docutils literal notranslate"><span class="pre">apply_frame</span></code> runs every frame, even if all it does is return.</p>
+</section>
+<section id="layout-independent-lock">
+<h3>Layout-independent lock<a class="headerlink" href="#layout-independent-lock" title="Link to this heading">¶</a></h3>
+<p>Pinning the frame’s rodata did not end it. After #1543 merged (ada75c45), main failed
+flash_render_netstack in about half of its CI attempts: trains 1225-363 and 1225-364 failed
+their first attempt, and 1225-365 (#1557 alone) failed all three. It was always the
+effect-store phase. In every failed run the lock had held a worse working set. The first
+probe of the run kept a lock whose locked frame cost 153-156 k cycles, against 131 k in
+every passing run:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>train</p></th>
+<th class="head"><p>board</p></th>
+<th class="head"><p>first lock <code class="docutils literal notranslate"><span class="pre">l</span></code></p></th>
+<th class="head"><p>result</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>1225-363</p></td>
+<td><p>c6-86ff9c</p></td>
+<td><p>155,976</p></td>
+<td><p>FAIL (27.9 ms)</p></td>
+</tr>
+<tr class="row-odd"><td><p>1225-363</p></td>
+<td><p>c6-877188</p></td>
+<td><p>131,233</p></td>
+<td><p>PASS</p></td>
+</tr>
+<tr class="row-even"><td><p>1225-364</p></td>
+<td><p>c6-11f914</p></td>
+<td><p>156,334</p></td>
+<td><p>FAIL (27.7 ms)</p></td>
+</tr>
+<tr class="row-odd"><td><p>1225-364</p></td>
+<td><p>c6-711130</p></td>
+<td><p>131,169</p></td>
+<td><p>PASS</p></td>
+</tr>
+<tr class="row-even"><td><p>1225-365</p></td>
+<td><p>c6-711f48</p></td>
+<td><p>153,044</p></td>
+<td><p>FAIL (30.8 ms)</p></td>
+</tr>
+<tr class="row-odd"><td><p>1225-365</p></td>
+<td><p>c6-70c6bc</p></td>
+<td><p>152,872</p></td>
+<td><p>FAIL (24.8 ms)</p></td>
+</tr>
+<tr class="row-even"><td><p>1225-365</p></td>
+<td><p>c6-70c6bc</p></td>
+<td><p>153,096</p></td>
+<td><p>FAIL (32.4 ms)</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The image was not the cause. #1557 moved nothing the frame uses: main (e555db3c) and main +
+#1557 have every pinned function and the pinned rodata at the same addresses, and #1557 only
+adds 530 B of text elsewhere. Nor was the board: c6-70c6bc failed twice in CI with the bad
+lock and passed on the bench with the good one, and the same main image kept the good lock
+on some runs and the bad one on others. The difference is what shared the CPU with the
+relock frame. While a wss client is connected, the loop task runs at render’s priority and
+the two round-robin on every tick (<code class="docutils literal notranslate"><span class="pre">loop_priority_follow_data_plane</span></code>). Mid-frame the loop runs
+the netstack whenever its RX ring has work. When such a pass landed inside the relock frame,
+the frame’s lines were evicted by the netstack’s lines, and the lock kept the netstack’s
+lines instead. That lock still beat the unlocked frame (<code class="docutils literal notranslate"><span class="pre">l</span> <span class="pre">&lt;=</span> <span class="pre">u</span></code>), so the probe kept it. In
+the long littlefs writes, each frame then missed the lines the lock had lost, and frames
+came late. A bench run of main with the relock frame’s cycles logged showed the same thing:
+<code class="docutils literal notranslate"><span class="pre">l=159430</span> <span class="pre">r=204547</span></code>, FAIL. Two runs of the same image with the good lock (131,107) passed.</p>
+<p>The fix has two parts.</p>
+<ol class="arabic simple">
+<li><p><strong>The relock frame runs above every task</strong> (<code class="docutils literal notranslate"><span class="pre">fx_cache_lock_begin</span></code>/<code class="docutils literal notranslate"><span class="pre">_end</span></code>: priority
+<code class="docutils literal notranslate"><span class="pre">configMAX_PRIORITIES</span> <span class="pre">-</span> <span class="pre">1</span></code> for that one frame, about 1.3 ms per render generation;
+interrupts still run). The lock then holds what one frame touches and nothing else,
+whatever the network is doing. <code class="docutils literal notranslate"><span class="pre">[cachelock]</span></code> also logs the relock frame’s cycles (<code class="docutils literal notranslate"><span class="pre">r=</span></code>).</p></li>
+<li><p><strong>Everything the locked frame touches is pinned</strong>, so the set of lines the lock holds,
+and the cache sets they fall in, do not depend on the rest of the image:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">iram_to_flash.py</span></code> adds a derived <code class="docutils literal notranslate"><span class="pre">rodata-first</span></code> statement: the jump and switch tables
+of every function pinned <code class="docutils literal notranslate"><span class="pre">flash-first</span></code> (<code class="docutils literal notranslate"><span class="pre">.rodata.&lt;fn&gt;</span></code>, <code class="docutils literal notranslate"><span class="pre">.rodata.unlikely.&lt;fn&gt;</span></code>,
+<code class="docutils literal notranslate"><span class="pre">.rodata..Lswitch.table.&lt;fn&gt;</span></code>). Pinning a function’s code now pins its tables;
+<code class="docutils literal notranslate"><span class="pre">fx_vm::comp_store_num</span></code>’s and <code class="docutils literal notranslate"><span class="pre">uniform_pool::apply_frame</span></code>’s had floated.</p></li>
+<li><p>The strip encoder’s tables (<code class="docutils literal notranslate"><span class="pre">kSamples</span></code>, <code class="docutils literal notranslate"><span class="pre">kSpread</span></code>: 1.5 KB read per LED byte) are pinned
+too, and so is <code class="docutils literal notranslate"><span class="pre">core::slice::copy_from_slice</span></code>, a far call from fx_vm’s compound stores.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">frame_path_pinned_test</span></code> now follows far calls (auipc + jalr), and checks the frame’s
+rodata. Any table a pinned function indexes must lie before <code class="docutils literal notranslate"><span class="pre">_lm_rodata_pinned_end</span></code>,
+the marker the linker script now emits after the pins. Strings, panic Locations and data
+that only feeds a COLD call are not tables. On main it fails, with the two
+<code class="docutils literal notranslate"><span class="pre">copy_from_slice</span></code> callees and the unpinned tables; with this change it passes.</p></li>
+</ul>
+</li>
+</ol>
+<p>Main’s own merge run on e555db3c then failed flash_render_netstack on all three attempts
+(c6-877188 twice, c6-fa0324; effect_store 2, 3 and 2 late frames, worst 25.5, 26.0 and
+33.4 ms).</p>
+<p>Hardware comparison of this change against main on those two boards (flash_render_netstack,
+3 runs each, interleaved): still running when this was written. The results go here and on
+the PR.</p>
+</section>
 </section>
 </section>
 
@@ -798,6 +960,8 @@ go.</p>
 <li><a class="reference internal" href="#code-layout">Code layout</a><ul>
 <li><a class="reference internal" href="#pinning-is-not-enough-the-pad-test">Pinning is not enough: the pad test</a></li>
 <li><a class="reference internal" href="#cache-lock">Cache lock</a></li>
+<li><a class="reference internal" href="#the-frame-s-rodata">The frame’s rodata</a></li>
+<li><a class="reference internal" href="#layout-independent-lock">Layout-independent lock</a></li>
 </ul>
 </li>
 </ul>
