@@ -57,6 +57,16 @@ static void test_headroom_keeps_floor() {
   assert(block + 16 * 1024 - block - kAfterOn - 9736u < kHeapFloor);
 }
 
+// A declined discovery is retried on a bounded backoff that never gives up.
+static void test_retry_backoff_bounded_never_gives_up() {
+  using namespace lm_mesh_disc_pause;
+  assert(retry_delay_ms(0) == 2000 && retry_delay_ms(1) == 4000 && retry_delay_ms(4) == 32000);
+  for (uint32_t t = 5; t < 100000; t = t * 3 + 1) assert(retry_delay_ms(t) == kRetryMaxMs);
+  uint64_t waited = 0;
+  for (uint32_t t = 0; t < 10; t++) waited += retry_delay_ms(t);
+  assert(waited == 362000);  // ten tries: 2+4+8+16+32 s, then a minute each
+}
+
 int main(int argc, char **argv) {
   return rr::RunCases(argc, argv, "mesh_disc_pause",
                       {
@@ -65,5 +75,6 @@ int main(int argc, char **argv) {
                           {"resumes_after_central", test_resumes_after_central},
                           {"sequence", test_sequence},
                           {"headroom_keeps_floor", test_headroom_keeps_floor},
+                          {"retry_backoff_bounded_never_gives_up", test_retry_backoff_bounded_never_gives_up},
                       });
 }

@@ -3254,6 +3254,53 @@ py_test(
     ],
 )
 
+# MESH ON on a fragmented heap after a BLE central freed the mesh's block (#1360 pause):
+# one C6 in no mesh, a large effect over wss; per cycle a real BLE central (the rig's
+# adapter) holds the link while wss sessions cut up the freed hole, then the fresh MESH ON
+# and kept-block MESH OFF/ON pairs. Logs the largest free block before each fresh ON and
+# the margin to the block + tick stack. Run main and a change on the same board (--units).
+#   bazel run //pi/hitl/harness:mesh_reform_heap -- --server http://hitl-rig-5:8087 --units c6-70c6bc
+py_test(
+    name = "mesh_reform_heap",
+    timeout = "eternal",
+    srcs = [
+        "hitl_led_capture.py",
+        "hitl_led_timing.py",
+        "hitl_mesh_reform_heap.py",
+        "hitl_mesh_smoke.py",
+        "hitl_mesh_spike.py",
+    ],
+    data = [
+        "hitl_improv.py",
+        "improv.py",
+        "mesh_ble_hold.py",
+        "mesh_serial_bridge.py",
+        ":heavy_session_fxb",
+        "//firmware/player_app:esp32c6_netstack_meshdev_flashbundle",
+    ],
+    env = {
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_SKU": "esp32c6",
+        "MESH_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_meshdev_flashbundle.tar",
+        "MESH_FXB_RUNFILE": "_main/pi/hitl/harness/heavySession.fxb",
+    },
+    imports = ["."],
+    main = "hitl_mesh_reform_heap.py",
+    # `hitl_manual`, not `hitl`: out of the CI pool (hitl.yaml's `\bhitl\b` query), run by
+    # hand only. Its cycles depend on BLE reconnect timing (30-40 min); the follow-up to
+    # #1650 makes them deterministic and restores `hitl`, path-gated in trains.
+    tags = [
+        "hitl_manual",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
 py_binary(
     name = "time_base_skew",
     srcs = [
