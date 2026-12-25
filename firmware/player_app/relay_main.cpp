@@ -697,6 +697,13 @@ extern "C" uint32_t lm_clock_mesh_zone(const uint8_t *, uint32_t, const uint8_t 
   return 0;
 }
 extern "C" void lm_clock_mesh_clear() {}
+// Topics (uniform_pool.rs on the players, docs/design/mesh-messaging.md): the front end has
+// no IMU and renders nothing itself; carrying topics to the P4 over the link is a follow-up.
+extern "C" uint32_t lm_topic_imu_sample(float *, uint32_t) { return 0; }
+extern "C" bool lm_topic_post(const uint8_t *, size_t, const float *, size_t, uint16_t, int64_t) { return true; }
+extern "C" void lm_topic_forget_mesh() {}
+extern "C" uint32_t lm_topic_local(uint32_t, uint8_t *, uint8_t *, float *, uint32_t *) { return 0; }
+extern "C" void lm_topic_mb_stats(uint32_t *, uint32_t *) {}
 
 namespace {
 

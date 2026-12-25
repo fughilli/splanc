@@ -635,3 +635,22 @@ fn splanc_touch_driver_survives_hotplug() {
     step(&mut vm, &mut bus);
     assert_eq!(get(&vm, "touch_tap"), before);
 }
+
+/// A driver export published as a topic (docs/design/mesh-messaging.md §2.2): the export
+/// table names it by its topic, so the driver host's pool entry (and the mesh) use the topic.
+#[test]
+fn export_topic_names_the_export_table() {
+    let src = r#"
+export vec3 spin : topic "rock/spin";
+export float raw "counts";
+state float t;
+void poll() { t = t + 1.0; spin = vec3(t, 0.0, 0.0); raw = t; }
+"#;
+    let c = compile(src).expect("driver compiles");
+    let prog = Program::parse(&c.fxb).unwrap();
+    let m = std::str::from_utf8(prog.manifest).unwrap();
+    assert!(m.contains(r#""name":"rock/spin","slot":0,"width":3"#), "{m}");
+    assert!(m.contains(r#""name":"raw""#), "{m}");
+    assert_eq!(c.exports[0].name, "spin", "the program still writes it by its identifier");
+    assert!(compile("export float x : 0..1;\nvoid poll() { x = 1.0; }\n").is_err(), "only `: topic` on an export");
+}

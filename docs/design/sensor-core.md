@@ -421,7 +421,7 @@ uniform float imu_tap   : 0.0 .. 1000.0 = 0.0;
 - Each frame, before `update()`, the render task runs `apply_frame()`. It reads
   the snapshot once if any binding is a sensor entry, computes only the bound
   entries, and writes them with `fx_set_uniform`.
-- Both decks are supported, with up to 12 bindings per deck; the pool holds the 9 sensor entries plus 8 dynamic ones (driver exports, §8).
+- Both decks are supported, with up to 12 bindings per deck; the pool holds the 9 sensor entries, the 4 clock and the 8 mesh entries (§6.1), plus 8 dynamic ones (driver exports, §8).
 - Euler angles cost 3 `atan2`s per frame, and only when `imu_euler` is bound.
 
 **Frames.** The sensor core works in a z-up fixture frame: the sensor axes after
@@ -445,6 +445,47 @@ as any knob. The per-frame pool write is ~4 float stores per binding. Effects
 that call `atan2` on `imu_quat` per LED pay soft-float per LED. The skill doc
 points them to `imu_gravity` (dot products) and `imu_euler`, which are
 precomputed once per frame.
+
+### 6.1 Sharing a sensor over the mesh (the "magic rock")
+
+The rock is just a Splanc that publishes its IMU as mesh topics; any effect on
+any member subscribes. The general mechanism (topics, scopes, rates, the wire,
+neighbour primitives) is docs/design/mesh-messaging.md; this section is the IMU
+part of it.
+
+```glsl
+uniform vec3  grav : topic "imu/gravity" = 0.0, -1.0, 0.0;   // the rock's DOWN vector, its map frame
+uniform float shake : 0.0 .. 1.0 topic "imu/shake" = 0.0;
+uniform float age : 0.0 .. 1000000.0 topic "imu/gravity" age = 0.0; // s since the newest value
+```
+
+| Topic | Width | Meaning |
+|---|---|---|
+| `imu/quat`, `imu/gravity`, `imu/lin_accel`, `imu/gyro`, `imu/shake`, `imu/tap`, `imu/shake_count` | as the local `imu_*` | the publisher's values, in ITS map frame, same units |
+| any of them with `age` | 1 | seconds since the newest value was read on the publisher, on this lamp's clock (via mesh time); 10⁶ with none since the mesh came on |
+
+- **Publisher**: every member with a running IMU publishes the seven topics in
+  one packet (158 B) on port `TOPIC` (29), at most 20 Hz while the IMU moves
+  (gyro > 0.15 rad/s, linear accel > 0.04 g, any shake, a new tap or shake
+  episode), one every 500 ms at rest. `MESH TOPIC hz <n>` changes the rate (0 =
+  never, 50 at most). Scope is one hop (neighbours) unless `MESH TOPIC scope
+  mesh` floods it (mesh-messaging.md §2.6 for the airtime).
+- **Own sensor first**: a lamp that has a running IMU itself reads its own
+  sensor for `topic "imu/..."`; the mesh's copy drives lamps without one.
+- **Latest wins**: with two rocks, the newest value of either drives the
+  uniforms. When the mesh goes off the age reads 10⁶ and the values hold their
+  last ones (as the local `imu_*` do when a sensor stops): effects should fade
+  on age.
+- **Older firmware** ignores the `topic` clause: the uniform stays a plain knob.
+- **Console** (`MESH TOPICS`): `[mesh] topic tx ...` (rate, scope, packets,
+  bytes), one `[mesh] topic rx k= ...` line per publisher heard (count, losses,
+  rate, mesh-time latency min/avg/max µs and p50/p95/p99 ms), then one line per
+  topic heard. `MESH TOPIC fake on|off` publishes synthetic IMU values (the
+  HITL's IMU: no rig DUT has one wired); `MESH TOPIC reset` clears the RX
+  counters.
+- **Measured**: mesh-messaging.md §7 (HITL `//pi/hitl/harness:mesh_imu_share`).
+- **Not yet**: room-frame orientation (`fixture_pose ∘ q` of the publisher)
+  and the P4 (its C6 front end does not carry topics over the link).
 
 ## 7. IMU-to-fixture extrinsic calibration (post-mapping step + "Calibrate IMU")
 
@@ -984,9 +1025,9 @@ handler stacks does not grow; `envelope_size_test` passes unchanged.
   (`set_fixture_pose`) already places fixtures in a shared world, so the
   orientation can be expressed in room coordinates (`fixture_pose ∘ R_fi ∘ q`).
   The agent, or the relay, can fan one fixture's sensor out to other fixtures'
-  uniforms ("shake lamp A, ripple the room"). That is an agent-side binding
-  today (`read_sensors` → `set_uniforms`) and a relay-side subscription once the
-  push stream exists.
+  uniforms ("shake lamp A, ripple the room"). Over a mesh that is built in
+  (§6.1, the `imu/*` topics); without one it is an agent-side binding
+  (`read_sensors` → `set_uniforms`).
 - **Sync.** Samples carry device time, and the player already has
   `set_time_base` and time-sync ping. Stamping pushed samples in the shared
   time base lets the relay align several fixtures' sensors.
