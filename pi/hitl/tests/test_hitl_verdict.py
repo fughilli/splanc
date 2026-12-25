@@ -735,7 +735,9 @@ def test_workflow_publishes_the_lane_junit_as_hitl_evidence():
     )
     assert "hitl-traceability-evidence/pi/hitl/ci/hitl_verdict/test.xml" in wf
     # The HITL report reads the collected evidence, which holds the lane's cases.
-    assert '--evidence "$GITHUB_WORKSPACE/hitl-traceability-evidence/**/test.xml"' in wf
+    # rr reads a test's target only from a path under a directory named testlogs.
+    assert 'ln -sfn "$GITHUB_WORKSPACE/hitl-traceability-evidence" "$RUNNER_TEMP/testlogs"' in wf
+    assert '--evidence "$RUNNER_TEMP/testlogs"' in wf
 
 
 # --- quarantine list -------------------------------------------------------

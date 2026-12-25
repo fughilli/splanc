@@ -866,7 +866,11 @@ jobs:
           echo "HITL_TESTLOGS=$testlogs" >> "$GITHUB_ENV"
           rm -rf "$GITHUB_WORKSPACE/hitl-traceability-evidence"  # this run's evidence only
           cd "$testlogs"
-          find . -name test.xml -exec install -D -m 0644 {} "$GITHUB_WORKSPACE/hitl-traceability-evidence/{}" \;
+          # test.xml is each test's final attempt; test_attempts/attempt_N.xml are the
+          # earlier ones (rr merges them: a retry-recovered pass reads flaky; rig
+          # trouble is recorded as skipped by CheckPlan and never counts as flaky).
+          find . \( -name test.xml -o -path '*/test_attempts/attempt_*.xml' \) \
+            -exec install -D -m 0644 {} "$GITHUB_WORKSPACE/hitl-traceability-evidence/{}" \;
           # The lane's own per-test verdict (rig down = fail, flake classified, quarantine
           # applied), one case per requested test claiming PR-36 (D-938 T9). Next to the
           # testlogs, not in them (no Bazel test wrote it); read as //pi/hitl/ci:hitl_verdict.
@@ -982,21 +986,25 @@ jobs:
           if-no-files-found: warn
 
       # Requirements traceability of the on-hardware run (FUG-89): the HITL
-      # harness records each phase as a JUnit case tagged with the PRs it verifies
-      # (level hitl) and stamped with the firmware bundle + DUT commit
-      # (GITHUB_SHA, forwarded above). Only each test's final attempt counts here
-      # (`**/test.xml`): a --flaky_test_attempts retry that passed is what gated.
-      # Read from the collected evidence (the testlogs' test.xml plus the lane's
-      # own verdict cases), the same files the published combined report gets.
+      # harness records each check as a JUnit case verifying one PR (level hitl),
+      # stamped with the firmware bundle + DUT commit (GITHUB_SHA, forwarded
+      # above). Read from the collected evidence (final attempts plus the earlier
+      # attempts of retried tests, merged by rr, and the lane's own verdict cases),
+      # the same files the published combined report gets. `--lane hitl`: members
+      # of software targets read "out of lane" here, not missing.
       # The software-suite report comes from test.yaml's traceability-report job.
       - name: HITL traceability report
         if: always() && env.HITL_TESTLOGS != ''
         run: |
+          bazel query 'attr(tags, "\bhitl\b", tests(//...))' > "$RUNNER_TEMP/hitl-lane.txt"
+          # rr reads the target from a path under a directory named testlogs
+          ln -sfn "$GITHUB_WORKSPACE/hitl-traceability-evidence" "$RUNNER_TEMP/testlogs"
           bazel run @rules_requirements//python:rr \
             --disk_cache="$HOME/.cache/bazel-disk" -- report \
             --model "$GITHUB_WORKSPACE/requirements" \
-            --evidence "$GITHUB_WORKSPACE/hitl-traceability-evidence/**/test.xml" \
+            --evidence "$RUNNER_TEMP/testlogs" \
             --current-build dut_git_sha="$GITHUB_SHA" \
+            --lane hitl --lane-targets "$RUNNER_TEMP/hitl-lane.txt" \
             --title "splanc HITL traceability" \
             --queue-out "$GITHUB_WORKSPACE/hitl-traceability-queue.json" \
             --json "$GITHUB_WORKSPACE/hitl-traceability-report.json" \

@@ -497,6 +497,16 @@ jobs:
           bazel test //... --disk_cache="$HOME/.cache/bazel-disk" \
             --test_output=errors || true
 
+      # The targets this (software) lane runs: a verification-set member in a
+      # HITL target reads "out of lane" in this report instead of missing.
+      - name: List the software lane's targets
+        run: |
+          bazel query 'tests(//...)' > "$RUNNER_TEMP/targets.txt"
+          bazel query 'tests(//...) except attr(tags, "\bmanual\b", tests(//...))' \
+            > "$RUNNER_TEMP/lane.txt"
+
+      # Exits 3 (after writing the reports) if any test case is quarantined: one
+      # case naming two requirements, or selected by two claims (FUG-89).
       - name: Aggregate JUnit XML into the traceability report
         run: |
           bazel run @rules_requirements//python:rr \
@@ -504,6 +514,7 @@ jobs:
             --model "$GITHUB_WORKSPACE/requirements" \
             --evidence "$(readlink -f bazel-testlogs)" \
             --current-build dut_git_sha="$GITHUB_SHA" \
+            --lane software --lane-targets "$RUNNER_TEMP/lane.txt" \
             --scan --root "$GITHUB_WORKSPACE" \
             --queue-out "$GITHUB_WORKSPACE/traceability-queue.json" \
             --json "$GITHUB_WORKSPACE/traceability-report.json" \
@@ -512,6 +523,7 @@ jobs:
           cat "$GITHUB_WORKSPACE/traceability-report.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload traceability report
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: traceability-report
@@ -526,17 +538,57 @@ jobs:
       # the published combined report (software + the HITL run's hardware
       # evidence) from it.
       - name: Collect JUnit evidence
+        if: always()
         run: |
           cd "$(readlink -f bazel-testlogs)"
-          find . -name test.xml -exec install -D -m 0644 {} "$GITHUB_WORKSPACE/traceability-evidence/{}" \;
+          # test.xml is each test's final attempt; test_attempts/attempt_N.xml are the
+          # earlier ones a --flaky_test_attempts retry kept (rr merges them, so a
+          # retry-recovered pass reads flaky rather than clean; FUG-89 S9).
+          find . \( -name test.xml -o -path '*/test_attempts/attempt_*.xml' \) \
+            -exec install -D -m 0644 {} "$GITHUB_WORKSPACE/traceability-evidence/{}" \;
 
       - name: Upload JUnit evidence
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: traceability-evidence
           path: traceability-evidence
           retention-days: 14
           if-no-files-found: error
+
+      # One test case, one requirement (FUG-89): the published JSON re-proves that
+      # no case has two owners (always a failure), every claim names a real target,
+      # and the verification sets match the lock (requirements/verification.rrlock).
+      #
+      # Lock drift (a claimed test renamed or deleted, a new case joining a
+      # `cases: ['*']` set, a claimed target removed) is fixed by re-locking, not by
+      # the test author's code. It never turns main red: main red pauses the merge
+      # queue for every PR. On pull requests it fails this (non-required) job so the
+      # author sees it, except during the adoption grace period below, when it only
+      # warns everywhere (in-flight PRs that add tests were written before the lock).
+      - name: Attribution checks (one test case, one requirement)
+        env:
+          RR_LOCK_GRACE_UNTIL: '2027-01-04' # FUG-89 S7 adoption grace (UTC date, inclusive)
+        run: |
+          rr() { bazel run @rules_requirements//python:rr --disk_cache="$HOME/.cache/bazel-disk" -- "$@"; }
+          rr check-report "$GITHUB_WORKSPACE/traceability-report.json"
+          drift=0
+          rr validate "$GITHUB_WORKSPACE/requirements" --known-targets "$RUNNER_TEMP/targets.txt" \
+            > "$RUNNER_TEMP/validate.txt" 2>&1 || drift=1
+          rr sets check --model "$GITHUB_WORKSPACE/requirements" \
+            --evidence "$(readlink -f bazel-testlogs)" > "$RUNNER_TEMP/sets.txt" 2>&1 || drift=1
+          cat "$RUNNER_TEMP/validate.txt" "$RUNNER_TEMP/sets.txt"
+          [ "$drift" = 0 ] && exit 0
+          {
+            echo "### Verification-set drift (re-lock needed)"
+            echo '```'; cat "$RUNNER_TEMP/validate.txt" "$RUNNER_TEMP/sets.txt" | tail -40; echo '```'
+            echo "Re-lock: docs/requirements-driven-development.md (One test case, one requirement)."
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$(date -u +%F)" \> "$RR_LOCK_GRACE_UNTIL" ]; then
+            echo "::error::the verification sets drifted from requirements/verification.rrlock; re-lock (see the job summary)"
+            exit 1
+          fi
+          echo "::warning::the verification sets drifted from requirements/verification.rrlock; re-lock (see the job summary)"
 
   # ---------------------------------------------------------------------------
   # Deploy the PWA to GitHub Pages (FUG-26).

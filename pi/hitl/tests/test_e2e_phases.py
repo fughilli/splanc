@@ -8,7 +8,8 @@ setup trouble fails nothing (an untagged ``rig`` case plus skipped checks), so
 the requirements those checks verify read neither VERIFIED nor FAILED. Checked
 on e2e_phases directly and by driving hitl_e2e.run() with a fake rig, through
 rules_requirements' own ingestion and verdicts, as the HITL workflow uses them.
-The verdict assertions hold under rules_requirements 0.2 and 0.3.
+The fixture model owns each check by name (`attribution: model`, as splanc's
+model does), so a check's single tag is only a cross-check.
 """
 
 import os
@@ -33,25 +34,41 @@ PRS = sorted(set(TAGS.values()))
 NEITHER = {"VERIFIED", "FAILED"}  # rig trouble: a requirement reads neither
 
 
+def _claims(pr):
+    """PR's claim on the checks it owns: JUnit outside a testlogs tree is the
+    `suite:` pseudo-target."""
+    owned = sorted(f"hitl_e2e.{key.replace('.', '::', 1)}" for key, v in TAGS.items() if v == pr)
+    return [{"target": "suite:hitl_e2e", "cases": owned}]
+
+
 def verdicts(xml_path):
-    """Requirement verdicts for a run's JUnit, as the HITL report computes them."""
+    """Requirement verdicts for a run's JUnit, as the HITL report computes them,
+    and the number of failed or errored cases that verify nothing (rig trouble,
+    harness bugs)."""
     model, _ = parse_documents(
         [
             (
                 "model.yaml",
                 {
-                    "config": {"prefixes": {"requirement": "PR"}},
+                    "config": {"prefixes": {"requirement": "PR"}, "attribution": "model"},
                     "user_needs": [{"id": "UN-1", "title": "n"}],
                     "requirements": [
-                        {"id": pr, "title": pr, "satisfies": ["UN-1"], "method": "hitl"}
+                        {
+                            "id": pr,
+                            "title": pr,
+                            "satisfies": ["UN-1"],
+                            "method": "hitl",
+                            "verified_by": _claims(pr),
+                        }
                         for pr in PRS
                     ],
                 },
             )
         ]
     )
-    matrix = build_matrix(model, collect([xml_path]))
-    untraced = [g for g in matrix.gaps if g.kind == "untraced-failure"]
+    evidence = collect([xml_path])
+    matrix = build_matrix(model, evidence)
+    untraced = [c for c in evidence.cases if c.status in ("failed", "error") and not c.declared]
     return {pr: matrix.status(pr) for pr in PRS}, len(untraced)
 
 
@@ -136,7 +153,7 @@ def test_a_full_run_verifies_every_requirement(tmp_path):
         run_steps(plan, None)
     status, untraced = written(report, tmp_path)
     assert set(status.values()) == {"VERIFIED"} and untraced == 0
-    assert all(len(c.requirements) == 1 for c in report.cases)
+    assert all(c.requirement for c in report.cases)
     assert len(report.cases) == len(TAGS)
 
 
