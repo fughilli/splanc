@@ -115,6 +115,19 @@ impl<const N: usize> RxRing<N> {
         mmio::write32(mac::INT_CLEAR, 0xffff_ffff);
     }
 
+    /// Address of descriptor `i` (what the MAC's descriptor pointer registers name).
+    /// A chip port uses it to splice the ring into a live descriptor chain.
+    pub fn desc_addr(&self, i: usize) -> u32 {
+        addr_of!(self.descs[i % N]) as u32
+    }
+
+    /// The whole buffer of slot `idx` (all `MAX_FRAME` bytes, not just the DMA length).
+    /// The C5's descriptor length stops short of the MPDU the RX vector reports, so a
+    /// port reads the frame length from the vector and the bytes from here.
+    pub fn slot_buf(&self, idx: usize) -> &[u8] {
+        &self.slots[idx % N].buf
+    }
+
     /// Diagnostic: volatile-read descriptor `i`'s word0 (OWN bit + filled length).
     ///
     /// # Safety

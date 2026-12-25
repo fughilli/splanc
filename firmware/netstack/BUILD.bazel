@@ -641,3 +641,68 @@ flash_bundle(
     flash = ":mesh_frame_probe_flash",
     tags = ["manual"],
 )
+
+# ---- ESP32-C5 port (docs/design/netstack-c5-port.md) --------------------------------------
+# The C5 has no Arduino core in-tree: plain ESP-IDF apps (app_main) over the prebuilt C5
+# SDK (patches/embedded-esp32c5.patch), with the same netstack crate.
+_C5 = select({
+    "@embedded//platforms:is_esp32c5": [],
+    "//conditions:default": ["@platforms//:incompatible"],
+})
+
+# The SDK's own C flags (the toolchain adds -march and -Os), as //firmware/c5mesh:c5raw.
+_C5_COPTS = [
+    "-std=gnu17",
+    "-ffunction-sections",
+    "-fdata-sections",
+    "-fstrict-volatile-bitfields",
+    "-fno-jump-tables",
+    "-fno-tree-switch-conversion",
+    "-Wno-old-style-declaration",
+]
+
+# M1: 802.11 RX into our heapless MAC ring on C5 silicon (2.4 GHz), checked against a
+# vendor promiscuous reference. HITL: //pi/hitl/harness:netstack_c5_rx_sniff.
+rust_static_library(
+    name = "c5_rx_ffi",
+    srcs = ["examples/c5_rx_ffi.rs"],
+    crate_name = "c5_rx_ffi",
+    edition = "2021",
+    target_compatible_with = _C5,
+    deps = [":netstack"],
+)
+
+cc_binary(
+    name = "c5_rx_sniff",
+    srcs = ["examples/c5_rx_sniff.c"],
+    copts = _C5_COPTS,
+    tags = ["manual"],
+    target_compatible_with = _C5,
+    deps = [
+        ":c5_rx_ffi",
+        "@embedded//libs/board:esp32c5_sdk",
+    ],
+)
+
+firmware_binary(
+    name = "c5_rx_sniff_esp32c5",
+    binary = ":c5_rx_sniff",
+    board = "esp32c5",
+    opt_mode = "opt",
+    tags = ["manual"],
+)
+
+esptool_flash(
+    name = "c5_rx_sniff_flash",
+    app = ":c5_rx_sniff_esp32c5",
+    bootloader = "@embedded//libs/board:esp32c5_bootloader_bin",
+    bootloader_offset = "0x2000",
+    chip = "esp32c5",
+    tags = ["manual"],
+)
+
+flash_bundle(
+    name = "c5_rx_sniff_flashbundle",
+    flash = ":c5_rx_sniff_flash",
+    tags = ["manual"],
+)
