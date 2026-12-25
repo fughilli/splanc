@@ -39,7 +39,7 @@ exports_files([
 py_binary(
     name = "capture_user_guide",
     srcs = ["capture_user_guide.py"],
-    data = ["//web:dist"],
+    data = ["//web:ios_payload"],
     main = "capture_user_guide.py",
     deps = [requirement("playwright")],
 )
@@ -54,7 +54,7 @@ py_binary(
         "capture_user_guide.py",
     ],
     data = [
-        "//web:dist",
+        "//web:ios_payload",
         "//web:gen_user_guide",
     ],
     main = "build_user_guide.py",
