@@ -148,6 +148,7 @@ then drops the association before the same MAC comes back.
 | `net` | loader | the loader had a lease when it booted the app |
 | `last` | both | `installed` → `ok` / `rolled_back` / `verify_failed` |
 | `ldr_ver` | loader | the loader's version, so the app can report it |
+| `ldr_feat` | loader | what the loader can do (`OTA_LDR_FEAT_*`, bit 0 = the mesh-handoff mode); absent from older loaders, so the app offers a mesh update only with bit 0 |
 | `kepoch`, `krevoked` | loader | accepted key epoch and revoked key ids, never lowered ("Key rotation") |
 | `sfloor` | loader | security-version floor, raised at every install |
 
