@@ -64,6 +64,7 @@ use swarm_net::update::Flash;
 pub mod mesh_blob;
 pub mod mesh_disc;
 pub mod mesh_gw;
+pub mod mesh_heap;
 pub mod mesh_topic;
 
 /// The 802.11 mesh payload (§5.2).
@@ -362,7 +363,8 @@ pub struct Mesh {
     /// touch confirms a held invite (HELLO_TOUCH).
     touch: bool,
     // ---- topics (mesh_topic.rs, docs/design/mesh-messaging.md) ----
-    pub(crate) topics: mesh_topic::Topics,
+    /// The topic state: its own allocation, made on first use (not in this block).
+    pub(crate) topics: mesh_topic::TopicSlot,
 }
 
 /// Bytes of the provisioner token (D-324).
@@ -410,6 +412,22 @@ const ALIGN: usize = core::mem::align_of::<Mesh>();
 pub extern "C" fn ns_mesh_size() -> u32 {
     (core::mem::size_of::<Mesh>() + ALIGN) as u32
 }
+
+/// The most MESH ON's block may be on the riscv32 players: `ns_mesh_size()` rounded to 16
+/// (mesh_glue.h's block_len), without the tick stack. The block is the allocation a re-form
+/// fails on: after MESH OFF it must come fresh from a fragmented heap. In the mesh_invite
+/// failure of train 1224-336 the largest free block was 56,308 B against 54,800 B then
+/// (40,464 + the 14 KiB tick stack): ~1.5 KB of margin, and every byte here spends it. State
+/// the mesh does not need all the time is an allocation of its own (mesh_heap.rs `HeapBox`),
+/// as the topic state is (mesh_topic.rs `TopicSlot`).
+/// Grow it only in the PR that grows the block, with its cost on a ledger line:
+/// - 40,464: main with the topic state (1,968 B) on its own allocation, only on a lamp that
+///   uses topics; the block keeps an 8 B slot (ns_mesh_size 40,464). #1543 had put the state
+///   in the block (42,448: 476 B over 1224-336's hole); this is ~1.5 KB of margin again.
+#[cfg(target_arch = "riscv32")]
+const BLOCK_MAX: usize = 40_464;
+#[cfg(target_arch = "riscv32")]
+const _: () = assert!((core::mem::size_of::<Mesh>() + ALIGN + 15) & !15 <= BLOCK_MAX, "MESH ON's block grew: see BLOCK_MAX");
 
 /// Build the mesh in `block` (`ns_mesh_size()` bytes, any alignment) for this node's `mac`
 /// on channel `channel`; `counter_mark` is the persisted frame-counter mark (0 if none).
@@ -499,7 +517,7 @@ pub unsafe extern "C" fn ns_mesh_create(block: *mut u8, len: u32, mac: *const u8
     put(f!((*p).disc_scan), || 0);
     put(f!((*p).disc_scan_cap), || u16::MAX);
     put(f!((*p).touch), || false);
-    mesh_topic::Topics::init_in_place(f!((*p).topics));
+    put(f!((*p).topics), mesh_topic::TopicSlot::default);
     // The pairing window (design §6.4) runs from power-on: now_us is uptime.
     (*p).stack.invite_rx.window_until_us = splanc_mesh::invite::PAIRING_WINDOW_US;
     p
@@ -1165,7 +1183,11 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
             }
             Event::Packet { origin, port: Port::Topic, body, .. } => {
                 pkt += 1;
-                mesh_topic::stash(&mut topics.inbox, origin, body);
+                // No state yet: dropped, and the state is made after the tick (the next keeps).
+                match topics.get_mut() {
+                    Some(t) => mesh_topic::stash(&mut t.inbox, origin, body),
+                    None => topics.want(),
+                }
             }
             Event::Packet { origin, port, body, .. } => {
                 pkt += 1;
@@ -1492,11 +1514,13 @@ pub unsafe extern "C" fn ns_mesh_set(m: *mut Mesh, what: u32, v: u32) -> u32 {
         // Topics (mesh_topic.rs), keys 40..: 40 the publication rate (Hz, 0 = never send,
         // capped at MAX_HZ), 41 synthetic IMU values on/off (the HITL's injection), 42 reset
         // the RX counters.
-        40 => m.topics.pacer.set_hz(v),
-        41 => m.topics.fake = v != 0,
-        42 => m.topics.reset_rx(),
+        // A setting makes the topic state if it does not exist yet (refused if no room).
+        40..=43 if !mesh_topic::ensure(m) => return 0,
+        40 => m.topics.get_mut().map_or((), |t| t.pacer.set_hz(v)),
+        41 => m.topics.get_mut().map_or((), |t| t.fake = v != 0),
+        42 => m.topics.get_mut().map_or((), |t| t.reset_rx()),
         // 43: the scope of this member's topics (0 local: one hop; 1 mesh: flooded).
-        43 => m.topics.scope = if v != 0 { splanc_mesh::topic::Scope::Mesh } else { splanc_mesh::topic::Scope::Local },
+        43 => m.topics.get_mut().map_or((), |t| t.scope = if v != 0 { splanc_mesh::topic::Scope::Mesh } else { splanc_mesh::topic::Scope::Local }),
         _ => return 0,
     }
     1
@@ -1573,6 +1597,11 @@ pub unsafe extern "C" fn ns_mesh_replay(m: *mut Mesh, n: u32) -> u32 {
 /// and mesh stats, 4 = test receive counters.
 #[no_mangle]
 pub unsafe extern "C" fn ns_mesh_report(m: *mut Mesh, what: u32, idx: u32, out: *mut u8, cap: u32, now_us: i64) -> u32 {
+    if what == 8 && idx == 0 {
+        // `MESH TOPICS` (the console, the agent's list_topics) is a topic user: the topic
+        // state is made, and from now on records the publishers heard.
+        mesh_topic::ensure(&mut *m);
+    }
     let m = &*m;
     if cap == 0 {
         return 0;
@@ -1926,6 +1955,8 @@ mod test_topics {
     std::thread_local! {
         /// What lm_topic_post received: (topic, values, origin).
         pub static POSTS: RefCell<Vec<(String, Vec<f32>, u16)>> = const { RefCell::new(Vec::new()) };
+        /// What lm_topic_reads answers (the loaded effects' topic reads).
+        pub static READS: core::cell::Cell<u32> = const { core::cell::Cell::new(0) };
     }
 }
 
@@ -2078,6 +2109,10 @@ mod stubs {
     #[no_mangle]
     extern "C" fn lm_topic_mb_stats(_: *mut u32, _: *mut u32) {}
     #[no_mangle]
+    extern "C" fn lm_topic_reads() -> u32 {
+        crate::test_topics::READS.with(|r| r.get())
+    }
+    #[no_mangle]
     extern "C" fn ns_mac_send_p2p(_: *const u8, _: u32, _: u32, _: u32, _: u32, _: u32) -> u32 {
         1
     }
@@ -2093,10 +2128,18 @@ mod stubs {
     }
     #[no_mangle]
     extern "C" fn heap_caps_aligned_alloc(align: usize, size: usize, _: u32) -> *mut u8 {
+        if crate::tests::heap::take_failure() {
+            return core::ptr::null_mut();
+        }
         unsafe { std::alloc::alloc_zeroed(std::alloc::Layout::from_size_align(size, align).unwrap()) }
     }
     #[no_mangle]
-    extern "C" fn heap_caps_free(_: *mut u8) {} // tests leak it
+    extern "C" fn heap_caps_free(p: *mut u8) {
+        // Leaked (the size isn't known here); counted, per test thread.
+        if !p.is_null() {
+            crate::tests::heap::count_free();
+        }
+    }
     #[no_mangle]
     extern "C" fn lm_mesh_tx_idle() -> u32 {
         1
@@ -2145,6 +2188,34 @@ mod stubs {
 
 #[cfg(test)]
 mod tests {
+    /// The test heap (stubs' heap_caps_*): allocations that fail on purpose, and frees
+    /// counted. Per thread, as the tests run in parallel.
+    pub(crate) mod heap {
+        use std::cell::Cell;
+        std::thread_local! {
+            static FAIL: Cell<u32> = const { Cell::new(0) };
+            static FREES: Cell<u32> = const { Cell::new(0) };
+        }
+        /// The next `n` allocations on this thread fail.
+        pub fn fail_next(n: u32) {
+            FAIL.with(|f| f.set(n));
+        }
+        pub fn take_failure() -> bool {
+            FAIL.with(|f| {
+                let n = f.get();
+                f.set(n.saturating_sub(1));
+                n > 0
+            })
+        }
+        pub fn count_free() {
+            FREES.with(|f| f.set(f.get() + 1));
+        }
+        /// Frees so far on this thread.
+        pub fn frees() -> u32 {
+            FREES.with(|f| f.get())
+        }
+    }
+
     use super::*;
 
     /// Create, provision with the dev key, tick to membership, report, destroy: the FFI
@@ -2213,7 +2284,15 @@ mod tests {
                 ns_mesh_tick(m, t, 1, 1);
             }
             assert!(tx_line(m, t).starts_with("[mesh] topic tx hz=20 scope=local fake=0 tx=0 "), "{}", tx_line(m, t));
-            // The neighbour topics are posted locally every 250 ms: no neighbours, no distance.
+            // The neighbour topics are posted locally every 250 ms while an effect reads them:
+            // none so far; then a reader, no neighbours, no distance.
+            assert!(!crate::test_topics::POSTS.with(|p| p.borrow().iter().any(|p| p.0.starts_with("mesh/"))), "nobody reads them");
+            crate::test_topics::READS.with(|r| r.set(mesh_topic::READS_PEERS | mesh_topic::READS_NEAREST));
+            for _ in 0..60 {
+                t += 5_000;
+                ns_mesh_tick(m, t, 1, 1);
+            }
+            crate::test_topics::READS.with(|r| r.set(0));
             let posts = crate::test_topics::POSTS.with(|p| p.borrow().clone());
             let peers = posts.iter().rev().find(|p| p.0 == "mesh/peers").expect("mesh/peers posted");
             assert_eq!((peers.1.as_slice(), peers.2), (&[0.0f32][..], 0));
@@ -2237,6 +2316,108 @@ mod tests {
             assert_eq!(ns_mesh_set(m, 43, 1), 1, "scope mesh");
             assert_eq!(ns_mesh_report(m, 8, 1 + 4, out.as_mut_ptr(), out.len() as u32, t), 0, "no topics heard");
             assert_eq!(ns_mesh_destroy(m), raw);
+        }
+    }
+
+    /// The topic state is an allocation of its own, not part of MESH ON's block (the block a
+    /// re-form must find in one piece), and only a lamp that uses topics has one: a mesh with
+    /// no topic users never makes it (no publication, no subscriber, no query; a topic packet
+    /// from another member is dropped). A subscriber makes it when a packet comes; it is freed
+    /// at MESH OFF and made again after the re-form, where topics are published and received
+    /// as before. With no room for it, topics are unavailable (logged, `MESH TOPIC` settings
+    /// refused, `MESH TOPICS` says so) and the mesh goes on.
+    #[test]
+    fn topic_state_only_for_topic_users_and_off_the_block() {
+        use splanc_mesh::topic::{Header, Scope, Writer};
+        let mut block = vec![0u8; ns_mesh_size() as usize + 3];
+        let raw = unsafe { block.as_mut_ptr().add(3) };
+        let mac = [0x8c, 0xfd, 0x49, 0x12, 0x31, 0x70];
+        let line = |m: *mut Mesh, idx: u32, t: i64| -> std::string::String {
+            let mut out = [0u8; 600];
+            let n = unsafe { ns_mesh_report(m, 8, idx, out.as_mut_ptr(), out.len() as u32, t) };
+            std::string::String::from_utf8(out[..n as usize].to_vec()).unwrap()
+        };
+        let tx_count = |l: &str| -> u32 { l.split(" tx=").nth(1).map_or(0, |x| x.split(' ').next().unwrap().parse().unwrap()) };
+        let packet = |seq: u16| {
+            let mut b = [0u8; P];
+            let mut w = Writer::new(&mut b, Header::new(seq, None, Scope::Local, false)).unwrap();
+            assert!(w.push(b"rock/spin", &[1.0, 2.0, 3.0]));
+            let n = w.len();
+            (b, n)
+        };
+        crate::test_topics::READS.with(|r| r.set(0));
+        unsafe {
+            // 1. No topic users: a member for 30 s, packets from a publisher arriving, and no
+            // topic state ever; no neighbour topics posted either.
+            let m = ns_mesh_create(raw, ns_mesh_size(), mac.as_ptr(), 1, 0, 0);
+            ns_mesh_dev_provision(m, 0x5350_4C33, [7u8; 32].as_ptr(), 1, 0);
+            let posts_before = crate::test_topics::POSTS.with(|p| p.borrow().len());
+            let mut t = 0;
+            while t < 30_000_000 {
+                t += 5_000;
+                if t % 500_000 == 0 {
+                    (*m).topics.want(); // the tick's receive saw a topic packet
+                }
+                ns_mesh_tick(m, t, 1, 1);
+            }
+            assert!((*m).stack.membership.is_member());
+            assert!((*m).topics.get().is_none() && !(*m).topics.failed(), "no topic user, no topic state");
+            assert_eq!(crate::test_topics::POSTS.with(|p| p.borrow().len()), posts_before, "nothing posted");
+            // 2. A loaded effect subscribes: the next packet makes the state (after the tick),
+            // and the one after is received.
+            crate::test_topics::READS.with(|r| r.set(mesh_topic::READS_MESH));
+            (*m).topics.want();
+            mesh_topic::drain_inbox(&mut *m, t);
+            assert!((*m).topics.get().is_some(), "a subscriber makes it");
+            let (b, n) = packet(1);
+            mesh_topic::rx(&mut *m, t, 0x4b1d, &b[..n]);
+            assert!(line(m, 1, t).starts_with("[mesh] topic rx k=0 n=1 from=4b1d "), "{}", line(m, 1, t));
+            crate::test_topics::READS.with(|r| r.set(0));
+            // 3. MESH OFF frees it (one free: the topic state); MESH ON again in the same block.
+            let frees = crate::tests::heap::frees();
+            assert_eq!(ns_mesh_destroy(m), raw);
+            assert_eq!(crate::tests::heap::frees(), frees + 1, "the topic state freed with the mesh");
+            let m = ns_mesh_create(raw, ns_mesh_size(), mac.as_ptr(), 1, 0, 0);
+            assert!((*m).topics.get().is_none(), "the re-formed mesh starts without it");
+            ns_mesh_dev_provision(m, 0x5350_4C33, [7u8; 32].as_ptr(), 1, 0);
+            // 4. After the re-form: a setting (synthetic IMU values) makes it; topics go out at
+            // 20 Hz; a query lists what is heard.
+            assert_eq!(ns_mesh_set(m, 41, 1), 1);
+            let mut t = 0;
+            while t < 7_000_000 {
+                t += 5_000;
+                ns_mesh_tick(m, t, 1, 1);
+            }
+            let l = line(m, 0, t);
+            assert!(l.starts_with("[mesh] topic tx hz=20 scope=local fake=1 ") && tx_count(&l) > 0, "{l}");
+            let (b, n) = packet(1);
+            mesh_topic::rx(&mut *m, t, 0x4b1d, &b[..n]);
+            let k = 1 + splanc_mesh::topic::ORIGINS as u32;
+            assert!(line(m, k, t).starts_with("[mesh] topic name=rock/spin width=3 from=4b1d"), "{}", line(m, k, t));
+            assert_eq!(ns_mesh_destroy(m), raw);
+            // 5. No room: the mesh forms and ticks; topics say no_memory, settings are refused,
+            // no retry until the next MESH ON.
+            let m = ns_mesh_create(raw, ns_mesh_size(), mac.as_ptr(), 1, 0, 0);
+            ns_mesh_dev_provision(m, 0x5350_4C33, [7u8; 32].as_ptr(), 1, 0);
+            crate::tests::heap::fail_next(1);
+            assert_eq!(ns_mesh_set(m, 41, 1), 0, "no room: refused");
+            assert!((*m).topics.failed());
+            let mut t = 0;
+            while t < 6_000_000 {
+                t += 5_000;
+                ns_mesh_tick(m, t, 1, 1);
+            }
+            assert!((*m).stack.membership.is_member(), "the mesh does not need topics");
+            assert!(line(m, 0, t).starts_with("[mesh] topic state=no_memory peers=0 nearest_milli=0,0,0,-1000"), "{}", line(m, 0, t));
+            assert_eq!(ns_mesh_set(m, 41, 1), 0);
+            assert!((*m).topics.get().is_none(), "no retry");
+            let mut log = [0u8; LOG];
+            let n = ns_mesh_take_log(m, log.as_mut_ptr(), LOG as u32) as usize;
+            let log = core::str::from_utf8(&log[..n]).unwrap();
+            assert!(log.contains("[mesh] topics: no room for their state"), "{log}");
+            let frees = crate::tests::heap::frees();
+            assert_eq!(ns_mesh_destroy(m), raw);
+            assert_eq!(crate::tests::heap::frees(), frees, "nothing to free");
         }
     }
 
