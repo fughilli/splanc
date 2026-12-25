@@ -250,7 +250,13 @@ pub struct UniformInfo {
     /// scalar range (which applies to every component). The `ui` slider then
     /// carries the envelope (min of mins .. max of maxs).
     pub comp_range: Option<(Vec<f32>, Vec<f32>)>,
+    /// The mesh/pool topic this uniform follows (`: topic "imu/quat"`, optionally `age`:
+    /// the topic's age in seconds instead of its value). docs/design/mesh-messaging.md §2.3.
+    pub topic: Option<(String, bool)>,
 }
+
+/// Longest topic name (firmware/mesh `topic::NAME_MAX`: fits the pool's 24-byte names).
+pub const TOPIC_NAME_MAX: usize = 23;
 
 /// The newest `.fxb` format version the compiler emits (the header's version
 /// byte). Must equal `fx_vm::FORMAT_VERSION` (a test pins it): the device
@@ -374,6 +380,8 @@ pub struct ExportInfo {
     pub ty: Ty,
     pub slot: u16,
     pub unit: String,
+    /// Published under this topic instead of `name` (`export ... : topic "rock/spin"`).
+    pub topic: Option<String>,
 }
 
 impl ExportInfo {
@@ -1268,6 +1276,16 @@ impl Compiler {
             self.advance();
             unit = s;
         }
+        // `export vec3 spin : topic "rock/spin";`: published under the topic (the pool entry,
+        // and the mesh, docs/design/mesh-messaging.md §2.2) instead of the bare name.
+        let mut topic = None;
+        if *self.cur() == Tok::Sym(':') {
+            self.advance();
+            topic = self.parse_topic_clause(false)?.map(|(t, _)| t);
+            if topic.is_none() {
+                return self.err("an export's annotation is `: topic \"name\"`");
+            }
+        }
         self.expect_sym(';')?;
         if is_trigger && unit.is_empty() {
             unit = "trigger".to_string();
@@ -1275,8 +1293,41 @@ impl Compiler {
         let slot = self.alloc_state(ty.width())?;
         self.note_sym("state", &name, slot, ty.width());
         self.syms.insert(name.clone(), Sym { kind: SymKind::State, slot, ty });
-        self.exports.push(ExportInfo { name, ty, slot, unit });
+        self.exports.push(ExportInfo { name, ty, slot, unit, topic });
         Ok(())
+    }
+
+    fn at_ident(&self, k: &str) -> bool {
+        matches!(self.cur(), Tok::Ident(i) if i == k)
+    }
+
+    /// An optional `topic "name"` clause (docs/design/mesh-messaging.md §2.3), with a
+    /// trailing `age` where `allow_age` (a uniform reading the topic's age in seconds).
+    fn parse_topic_clause(&mut self, allow_age: bool) -> Result<Option<(String, bool)>, Diagnostic> {
+        if !self.at_ident("topic") {
+            return Ok(None);
+        }
+        self.advance();
+        let Tok::Str(name) = self.cur().clone() else {
+            return self.err("`topic` takes a quoted name: `topic \"imu/quat\"`");
+        };
+        self.advance();
+        let b = name.as_bytes();
+        let ok = !b.is_empty()
+            && b.len() <= TOPIC_NAME_MAX
+            && b[0] != b'/'
+            && b[b.len() - 1] != b'/'
+            && b.iter().all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'/');
+        if !ok {
+            return self.err(format!(
+                "topic names are 1-{TOPIC_NAME_MAX} characters of a-z, 0-9, _ and / (not starting or ending in /)"
+            ));
+        }
+        let age = allow_age && self.at_ident("age");
+        if age {
+            self.advance();
+        }
+        Ok(Some((name, age)))
     }
 
     // uniform float speed : 0..5 = 1.0;   uniform vec3 tint : color = vec3(..);
@@ -1300,16 +1351,21 @@ impl Compiler {
         let mut ui = default_ui(ty);
         let mut unit = String::new();
         let mut comp_range = None;
+        let mut topic = None;
         if *self.cur() == Tok::Sym(':') {
             self.advance();
-            let (u, cr) = self.parse_ui_annotation(ty)?;
-            ui = u;
-            comp_range = cr;
-            // Optional unit string: `: 0..5 "m/s"` (or just `: "m/s"`).
-            if let Tok::Str(u) = self.cur().clone() {
-                self.advance();
-                unit = u;
+            // `: topic "name" [age]` alone, or after the UI annotation and unit.
+            if !self.at_ident("topic") {
+                let (u, cr) = self.parse_ui_annotation(ty)?;
+                ui = u;
+                comp_range = cr;
+                // Optional unit string: `: 0..5 "m/s"` (or just `: "m/s"`).
+                if let Tok::Str(u) = self.cur().clone() {
+                    self.advance();
+                    unit = u;
+                }
             }
+            topic = self.parse_topic_clause(true)?;
         }
         // default (optional for a matrix: identity)
         let mut default = if ty.is_mat() && *self.cur() == Tok::Sym(';') {
@@ -1344,7 +1400,7 @@ impl Compiler {
             name.clone(),
             Sym { kind: SymKind::Uniform, slot, ty },
         );
-        self.uniforms.push(UniformInfo { name, ty, slot, ui, default, doc, unit, comp_range });
+        self.uniforms.push(UniformInfo { name, ty, slot, ui, default, doc, unit, comp_range, topic });
         Ok(())
     }
 
@@ -1380,6 +1436,7 @@ impl Compiler {
             doc,
             unit,
             comp_range: None,
+            topic: None,
         });
         Ok(())
     }
@@ -5388,7 +5445,9 @@ pub fn exports_manifest_json(exports: &[ExportInfo]) -> String {
         let _ = write!(
             s,
             "{{\"name\":\"{}\",\"slot\":{},\"width\":{},\"unit\":{}}}",
-            e.name,
+            // The driver host publishes an export under its manifest name: a topic export
+            // goes out as its topic (osc names allow `/`).
+            e.topic.as_deref().unwrap_or(&e.name),
             e.slot,
             e.ty.width(),
             json_str(&e.unit, MAX_UNIFORM_DOC)
@@ -5482,9 +5541,15 @@ pub fn manifest_json(uniforms: &[UniformInfo]) -> String {
             UiKind::Trigger => (0.0, 16_777_216.0),
             UiKind::Dropdown(o) => (0.0, o.len().saturating_sub(1) as f32),
         };
+        // The topic sits right after the width, before `ui`/`default`/`doc`: the device's
+        // tolerant scanner (osc::for_each_topic) takes the first "topic" key it meets.
+        let topic = match &u.topic {
+            Some((t, age)) => format!(",\"topic\":\"{t}\"{}", if *age { ",\"topic_age\":1" } else { "" }),
+            None => String::new(),
+        };
         let _ = write!(
             s,
-            "{{\"name\":\"{}\",\"slot\":{},\"width\":{},\"ui\":{ui},\"default\":[{}],\"min\":{min},\"max\":{max}",
+            "{{\"name\":\"{}\",\"slot\":{},\"width\":{}{topic},\"ui\":{ui},\"default\":[{}],\"min\":{min},\"max\":{max}",
             u.name,
             u.slot,
             u.ty.width(),

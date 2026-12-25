@@ -64,6 +64,7 @@ use swarm_net::update::Flash;
 pub mod mesh_blob;
 pub mod mesh_disc;
 pub mod mesh_gw;
+pub mod mesh_topic;
 
 /// The 802.11 mesh payload (§5.2).
 const P: usize = 200;
@@ -360,6 +361,8 @@ pub struct Mesh {
     /// The lamp has a touch sensor bound (mesh_glue.h, from lamp power's toggle trigger): a
     /// touch confirms a held invite (HELLO_TOUCH).
     touch: bool,
+    // ---- topics (mesh_topic.rs, docs/design/mesh-messaging.md) ----
+    pub(crate) topics: mesh_topic::Topics,
 }
 
 /// Bytes of the provisioner token (D-324).
@@ -496,6 +499,7 @@ pub unsafe extern "C" fn ns_mesh_create(block: *mut u8, len: u32, mac: *const u8
     put(f!((*p).disc_scan), || 0);
     put(f!((*p).disc_scan_cap), || u16::MAX);
     put(f!((*p).touch), || false);
+    mesh_topic::Topics::init_in_place(f!((*p).topics));
     // The pairing window (design §6.4) runs from power-on: now_us is uptime.
     (*p).stack.invite_rx.window_until_us = splanc_mesh::invite::PAIRING_WINDOW_US;
     p
@@ -724,6 +728,8 @@ pub unsafe extern "C" fn ns_mesh_destroy(m: *mut Mesh) -> *mut u8 {
     if (*m).wall_linked {
         lm_clock_mesh_clear();
     }
+    // No mesh topics any more: their ages read "none" (the uniforms hold their last values).
+    mesh_topic::forget();
     // The transport took back any staged frame first (lm_fx_stage_cancel).
     (*m).blobs.free_all();
     range_enable(&mut *m, false);
@@ -1144,7 +1150,8 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
     let mut discovered: Option<u32> = None;
     let mut lost: Option<u32> = None;
     {
-        let Mesh { stack, scratch, test_rx, blobs, bs, gw, .. } = m;
+        // Topic packets go to `topics.inbox` (mesh_topic.rs), applied after the tick.
+        let Mesh { stack, scratch, test_rx, blobs, bs, gw, topics, .. } = m;
         blobs.now_us = now_us;
         stack.tick_blobs(now_us, &mut NoFlash, blobs, scratch, &mut |e| match e {
             Event::Control { origin, header, inner } => {
@@ -1155,6 +1162,10 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
                     b[..n].copy_from_slice(&inner[..n]);
                     *slot = Some((origin, header.op_id, header.flags, n as u8, b));
                 }
+            }
+            Event::Packet { origin, port: Port::Topic, body, .. } => {
+                pkt += 1;
+                mesh_topic::stash(&mut topics.inbox, origin, body);
             }
             Event::Packet { origin, port, body, .. } => {
                 pkt += 1;
@@ -1271,6 +1282,10 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
         lm_clock_mesh_clear();
     }
     time_log(m, now_us, adj_before);
+    // Topics: members' values into the uniform pool, this member's out, the neighbour topics.
+    mesh_topic::drain_inbox(m, now_us);
+    mesh_topic::tx(m, now_us);
+    mesh_topic::neighbours(m, now_us);
     // TX: a few frames per pass (one in flight at a time; the transport spins on
     // `ns_mesh_pump` only when the STA path needs the queue).
     if m.pause_since.is_none() {
@@ -1474,6 +1489,14 @@ pub unsafe extern "C" fn ns_mesh_set(m: *mut Mesh, what: u32, v: u32) -> u32 {
         20 => m.disc_scan_cap = if v >= 1000 { u16::MAX } else { v as u16 },
         // 21: a touch sensor is bound (a touch confirms a held invite).
         21 => m.touch = v != 0,
+        // Topics (mesh_topic.rs), keys 40..: 40 the publication rate (Hz, 0 = never send,
+        // capped at MAX_HZ), 41 synthetic IMU values on/off (the HITL's injection), 42 reset
+        // the RX counters.
+        40 => m.topics.pacer.set_hz(v),
+        41 => m.topics.fake = v != 0,
+        42 => m.topics.reset_rx(),
+        // 43: the scope of this member's topics (0 local: one hop; 1 mesh: flooded).
+        43 => m.topics.scope = if v != 0 { splanc_mesh::topic::Scope::Mesh } else { splanc_mesh::topic::Scope::Local },
         _ => return 0,
     }
     1
@@ -1584,7 +1607,7 @@ pub const REPORT_MAX_LINES: u32 = 16;
 const _: () = assert!(INFO_IP_PEER0 + splanc_mesh::ip_leg::PEERS as u32 <= REPORT_MAX_LINES);
 
 // One console line of report group `what` (mesh_glue.h's MESH commands), line `idx`. Groups:
-// 0 INFO, 1 NB, 2+3 STATS, 4 TESTRX, 5+6 TIME, 7 RANGE. Each group's arms must not catch
+// 0 INFO, 1 NB, 2+3 STATS, 4 TESTRX, 5+6 TIME, 7 RANGE, 8 IMU. Each group's arms must not catch
 // another's (an earlier `(g, i)` arm shadows every later `(g, n)`).
 fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
     let s = &m.stack;
@@ -1843,6 +1866,11 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
             let Some(r) = m.test_rx.iter().flatten().nth(i as usize) else { return false };
             write!(w, "[mesh] testrx from={:04x} tag={} port={} uniq={} dups={} max_seq={} sent_here={}", r.origin, r.tag, r.port, r.uniq, r.dups, r.max_seq, m.test.sent)
         }
+        // MESH TOPICS (mesh_topic.rs): what this member publishes, its publishers, its topics.
+        (8, i) => match mesh_topic::report(m, i, now, w) {
+            Some(r) => r,
+            None => return false,
+        },
         _ => return false,
     };
     r.is_ok()
@@ -1887,6 +1915,17 @@ pub(crate) mod test_fx {
         FILE.with(|f| *f.borrow_mut() = bytes.to_vec());
         GEN.with(|g| g.set(g.get() + 1));
         KNOWN.with(|k| k.set(known));
+    }
+}
+
+#[cfg(test)]
+mod test_topics {
+    use core::cell::RefCell;
+    use std::string::String;
+    use std::vec::Vec;
+    std::thread_local! {
+        /// What lm_topic_post received: (topic, values, origin).
+        pub static POSTS: RefCell<Vec<(String, Vec<f32>, u16)>> = const { RefCell::new(Vec::new()) };
     }
 }
 
@@ -2018,6 +2057,26 @@ mod stubs {
     }
     #[no_mangle]
     extern "C" fn lm_clock_mesh_clear() {}
+    // uniform_pool.rs: the player's, absent here. Posts are recorded (crate::test_topics).
+    #[no_mangle]
+    extern "C" fn lm_topic_imu_sample(_: *mut f32, _: u32) -> u32 {
+        0
+    }
+    #[no_mangle]
+    unsafe extern "C" fn lm_topic_post(name: *const u8, len: usize, vals: *const f32, n: usize, origin: u16, _: i64) -> bool {
+        let name = std::string::String::from_utf8(core::slice::from_raw_parts(name, len).to_vec()).unwrap();
+        let v = core::slice::from_raw_parts(vals, n).to_vec();
+        crate::test_topics::POSTS.with(|p| p.borrow_mut().push((name, v, origin)));
+        true
+    }
+    #[no_mangle]
+    extern "C" fn lm_topic_forget_mesh() {}
+    #[no_mangle]
+    extern "C" fn lm_topic_local(_: u32, _: *mut u8, _: *mut u8, _: *mut f32, _: *mut u32) -> u32 {
+        0
+    }
+    #[no_mangle]
+    extern "C" fn lm_topic_mb_stats(_: *mut u32, _: *mut u32) {}
     #[no_mangle]
     extern "C" fn ns_mac_send_p2p(_: *const u8, _: u32, _: u32, _: u32, _: u32, _: u32) -> u32 {
         1
@@ -2141,6 +2200,42 @@ mod tests {
             assert_eq!(ns_mesh_set(m, 1, 0x55), 0, "not a rate code");
             assert_eq!(ns_mesh_test(m, 0xFFFF, 16, 1, 1000, 20, 0, 1, t), 0, "CONTROL is admin-class");
             assert_eq!(ns_mesh_test(m, 0xFFFF, 18, 3, 1000, 20, 0, 1, t), 1);
+            // Topics (MESH TOPICS): no sensor and no driver here (the stubs), nothing goes out;
+            // synthetic IMU values go at the pacer's 20 Hz, one hop.
+            let tx_line = |m: *mut Mesh, t: i64| {
+                let mut out = [0u8; 600];
+                let n = ns_mesh_report(m, 8, 0, out.as_mut_ptr(), out.len() as u32, t);
+                std::string::String::from_utf8(out[..n as usize].to_vec()).unwrap()
+            };
+            let mut t = t;
+            for _ in 0..200 {
+                t += 5_000;
+                ns_mesh_tick(m, t, 1, 1);
+            }
+            assert!(tx_line(m, t).starts_with("[mesh] topic tx hz=20 scope=local fake=0 tx=0 "), "{}", tx_line(m, t));
+            // The neighbour topics are posted locally every 250 ms: no neighbours, no distance.
+            let posts = crate::test_topics::POSTS.with(|p| p.borrow().clone());
+            let peers = posts.iter().rev().find(|p| p.0 == "mesh/peers").expect("mesh/peers posted");
+            assert_eq!((peers.1.as_slice(), peers.2), (&[0.0f32][..], 0));
+            let near = posts.iter().rev().find(|p| p.0 == "mesh/nearest").expect("mesh/nearest posted");
+            assert_eq!(near.1, std::vec![0.0, 0.0, 0.0, -1.0]);
+            assert_eq!(ns_mesh_set(m, 41, 1), 1);
+            for _ in 0..200 {
+                t += 5_000;
+                ns_mesh_tick(m, t, 1, 1);
+            }
+            let l = tx_line(m, t);
+            let tx: u32 = l.split(" tx=").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
+            let refused: u32 = l.split("refused=").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
+            assert!(tx + refused >= 19 && tx + refused <= 21, "1 s at 20 Hz: {l}");
+            assert!(tx > 0, "{l}");
+            let bytes: u32 = l.split("bytes=").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
+            assert_eq!(bytes, 158 * tx, "the IMU's seven topics per packet: {l}");
+            assert_eq!(ns_mesh_set(m, 40, 0), 1);
+            let n = ns_mesh_report(m, 8, 1, out.as_mut_ptr(), out.len() as u32, t);
+            assert!(core::str::from_utf8(&out[..n as usize]).unwrap().starts_with("[mesh] topic rx k=0 n=0 "));
+            assert_eq!(ns_mesh_set(m, 43, 1), 1, "scope mesh");
+            assert_eq!(ns_mesh_report(m, 8, 1 + 4, out.as_mut_ptr(), out.len() as u32, t), 0, "no topics heard");
             assert_eq!(ns_mesh_destroy(m), raw);
         }
     }
