@@ -43,6 +43,13 @@ vec3 shade(Led led) {
 MIN_VERDICTS = 80
 # A kept lock more than 1/BAD_FRACTION above the reference is a bad (disturbed) lock.
 BAD_FRACTION = 25
+# A probe at u >= U_WRITE ran during a flash write (the effect store), not a plain deck-B frame:
+# it is skipped.
+U_WRITE = 250000
+# The deck-B (two-deck) frame's unlocked cost: ~196 k cycles on main (train 1225-409). When most
+# probes are over this, the frame itself got slower; train 410 read that as "only 13 kept locks"
+# (u ~257 k, so the U_WRITE cut skipped them), which hid a +31 % two-deck frame behind a count.
+U_DECK_B_MAX = 225000
 
 LINE = re.compile(
     r"\[cachelock\] gen=(\d+) (keep-last|keep|retry|reject) u=(\d+) l=(\d+)"
@@ -122,8 +129,19 @@ def verdicts(text: str) -> list[dict]:
 
 def judge(rows: list[dict]) -> tuple[str, str, dict]:
     """The verdict over the deck-B generations (the first two verdicts are the setup
-    effect's, a different program). Probes during a flash write (u >= 250k) are skipped."""
-    rows = [x for x in rows[2:] if x["u"] < 250000]
+    effect's, a different program). A deck-B frame over U_DECK_B_MAX fails as such; probes during
+    a flash write (u >= U_WRITE) are skipped."""
+    deck_b = rows[2:]
+    us = sorted(x["u"] for x in deck_b)
+    if us and us[len(us) // 2] > U_DECK_B_MAX:
+        return (
+            "FAIL",
+            f"the deck-B (two-deck) frame costs u={us[len(us) // 2]} cycles unlocked (median of "
+            f"{len(us)} probes), over its {U_DECK_B_MAX} limit: the frame got slower (compare "
+            "this image's two-deck path, fx_shade_decks, with main's)",
+            {"u_median": us[len(us) // 2], "probes": len(us)},
+        )
+    rows = [x for x in deck_b if x["u"] < U_WRITE]
     kept = [x for x in rows if x["v"].startswith("keep")]
     if len(kept) < MIN_VERDICTS:
         return "FAIL", f"only {len(kept)} kept locks (< {MIN_VERDICTS})", {}
