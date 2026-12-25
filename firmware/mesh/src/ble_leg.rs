@@ -35,6 +35,15 @@
 //! to be the parent of a member that hears no mesh on Wi-Fi. A lamp holds one BLE
 //! connection, so a linked lamp is neither linkable nor connectable for phones.
 //!
+//! **Proof** (1225-415 mesh_neighbour: a lamp of another mesh counted in `mesh/peers`).
+//! Anyone in range can connect, so a link proves nothing. Like the air's receive queue, the
+//! leg takes only plain frames (hellos, invites, joins) and sealed frames of the mesh the
+//! stack holds a key for ([`crate::backhaul::Readable`]). The peer is a neighbour (in
+//! [`Backhaul::links`]: `mesh/peers`, the topology, relay choices), and a peripheral learns
+//! its id, only once the stack has opened one of its frames ([`BleLeg::opened_from_link`]). A
+//! member closes a mesh link whose peer sent nothing of its mesh within [`PROVE_US`], so a
+//! stranger never holds the connection a member needs.
+//!
 //! **RAM.** The leg's state is small ([`BleLeg`], ~0.3 KB), and the firmware keeps it out of
 //! the mesh's heap block ([`WithBle`] holds it by reference there), so the block is the
 //! size it was without the leg. The [`TXQ`]-frame TX ring and the [`SEEN`] keys
@@ -88,6 +97,13 @@ pub const PARENT_DELAY_MAX_US: i64 = 4_000_000;
 pub const PARENT_RETRY_US: i64 = 10_000_000;
 /// A parent candidate's beacon counts this long.
 pub const PARENT_HEARD_US: i64 = 10_000_000;
+/// How long a member keeps a mesh link (`Child`, `Parent`) whose peer has sent no sealed frame
+/// of this mesh: a lamp of another mesh (or anything that is not a member) is closed then, so
+/// it never holds the one BLE connection a member of this mesh needs. A member's link
+/// carries one within a time beacon ([`crate::meshtime::BEACON_US`], 0.5 s) and its
+/// topology and discovery traffic; this leaves room for a peer still restoring its counter
+/// reservation after a boot.
+pub const PROVE_US: i64 = 10_000_000;
 /// Data frames this long or longer are bulk (blob pages and catch-up fill a frame; control,
 /// status and replies are small).
 pub const BULK_MIN: usize = 180;
@@ -164,7 +180,9 @@ pub struct BleLink {
     pub role: LinkRole,
     pub why: Why,
     pub addr: [u8; 6],
-    /// The peer's node id: from its beacon (central), or its first frame (peripheral).
+    /// The peer's node id: the one this lamp chose (central), or, as peripheral, the sender
+    /// of the first frame the stack opened ([`BleLeg::opened_from_link`]): a peer that
+    /// only claims an id is no one's neighbour.
     pub node: Option<NodeId>,
     /// The peer's link address (the frames' source), bound by its first frame.
     pub mac: Option<[u8; 6]>,
@@ -174,6 +192,16 @@ pub struct BleLink {
     pub last_tx_us: i64,
     pub rx: u32,
     pub tx: u32,
+    /// A sealed frame of this lamp's mesh came over the link (the stack may still fail to
+    /// open it: a stale epoch, a counter it has not synced).
+    pub ours: bool,
+    /// Since when this lamp could tell: the link coming up, or this lamp becoming a member
+    /// (of this mesh) while it was up (an invite delivered over the link). [`PROVE_US`]
+    /// counts from here.
+    pub wait_from_us: i64,
+    /// When the stack first opened a frame from the link: only then is the peer counted as
+    /// a neighbour ([`Backhaul::links`]).
+    pub proven_us: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -183,6 +211,8 @@ pub struct BleStats {
     pub rx_no_link: u32,
     pub rx_not_splanc: u32,
     pub rx_bad_src: u32,
+    /// Sealed frames of a mesh this lamp cannot open (another mesh): never queued.
+    pub rx_other_mesh: u32,
     pub rx_limited: u32,
     pub rx_full: u32,
     pub tx: u32,
@@ -198,6 +228,11 @@ pub struct BleStats {
     pub links_up: u32,
     pub links_down: u32,
     pub closed_idle: u32,
+    /// Mesh links closed because the peer sent nothing of this mesh within [`PROVE_US`].
+    pub closed_foreign: u32,
+    /// Link up to the first opened frame, ms: the last and the longest.
+    pub prove_ms: u32,
+    pub prove_ms_max: u32,
 }
 
 /// Sends one link frame (the firmware's GATT write or notify, meshsim's link model).
@@ -294,6 +329,8 @@ pub struct BleLeg {
     refill_us: i64,
     rx_tokens_m: u32,
     rx_refill_us: i64,
+    /// The sealed frames the stack can open (its guard's, like the air's receive queue).
+    readable: crate::backhaul::Readable,
 }
 
 impl Default for BleLeg {
@@ -306,7 +343,7 @@ impl BleLeg {
     pub const fn new() -> BleLeg {
         BleLeg {
             enabled: true,
-            stats: BleStats { rx: 0, rx_taken: 0, rx_no_link: 0, rx_not_splanc: 0, rx_bad_src: 0, rx_limited: 0, rx_full: 0, tx: 0, tx_err: 0, tx_dropped: 0, dropped: [0; 3], tx_once: 0, connects: 0, connect_timeouts: 0, links_up: 0, links_down: 0, closed_idle: 0 },
+            stats: BleStats { rx: 0, rx_taken: 0, rx_no_link: 0, rx_not_splanc: 0, rx_bad_src: 0, rx_other_mesh: 0, rx_limited: 0, rx_full: 0, tx: 0, tx_err: 0, tx_dropped: 0, dropped: [0; 3], tx_once: 0, connects: 0, connect_timeouts: 0, links_up: 0, links_down: 0, closed_idle: 0, closed_foreign: 0, prove_ms: 0, prove_ms_max: 0 },
             link: None,
             connecting: None,
             order: None,
@@ -321,12 +358,37 @@ impl BleLeg {
             refill_us: 0,
             rx_tokens_m: RX_BURST * 1000,
             rx_refill_us: 0,
+            readable: crate::backhaul::Readable::Any,
         }
     }
 
-    /// The link's peer, once known.
+    /// The link's peer, once known: the lamp this one linked to, or (as peripheral) the
+    /// sender the stack has opened a frame of.
     pub fn peer(&self) -> Option<NodeId> {
         self.link.and_then(|l| l.node)
+    }
+
+    /// The link's peer, once the stack has opened a frame from it: a neighbour (counted in
+    /// `mesh/peers`, the topology, relay choices).
+    pub fn proven_peer(&self) -> Option<NodeId> {
+        self.link.filter(|l| l.proven_us.is_some()).and_then(|l| l.node)
+    }
+
+    /// The stack opened a frame that came over the link (sealed with this mesh's key): the
+    /// peer is a member of this mesh. A peripheral learns its peer's node id here.
+    pub fn opened_from_link(&mut self, now_us: i64) {
+        let Some(l) = self.link.as_mut() else { return };
+        if l.proven_us.is_some() {
+            return;
+        }
+        l.proven_us = Some(now_us);
+        l.ours = true;
+        if let Some(mac) = l.mac {
+            l.node.get_or_insert(node_id_from_mac(&mac));
+        }
+        let ms = ((now_us - l.wait_from_us).max(0) / 1000).min(u32::MAX as i64) as u32;
+        self.stats.prove_ms = ms;
+        self.stats.prove_ms_max = self.stats.prove_ms_max.max(ms);
     }
 
     /// The firmware lends the link's memory (when a link comes up). Emptied here.
@@ -415,7 +477,7 @@ impl BleLeg {
             (LinkRole::Peripheral, _) => (Why::Child, None),
         };
         self.order = None;
-        self.link = Some(BleLink { role, why, addr, node, mac: None, rssi, up_us: now_us, last_rx_us: now_us, last_tx_us: now_us, rx: 0, tx: 0 });
+        self.link = Some(BleLink { role, why, addr, node, mac: None, rssi, up_us: now_us, last_rx_us: now_us, last_tx_us: now_us, rx: 0, tx: 0, ours: false, wait_from_us: now_us, proven_us: None });
         self.tokens = BURST_B;
         self.refill_us = now_us;
         if let Some(m) = self.mem.as_deref_mut() {
@@ -476,7 +538,19 @@ impl BleLeg {
             }
         }
         let Some(l) = self.link else { return };
-        if l.role != LinkRole::Central || self.order.is_some() {
+        if self.order.is_some() {
+            return;
+        }
+        // A mesh link of a member that carried nothing of its mesh: a lamp of another mesh
+        // (it may have linked to this one as its parent, or been chosen by a colliding
+        // beacon tag). Closed, so it never keeps this mesh's members off the connection.
+        let member = matches!(self.readable, crate::backhaul::Readable::Mesh(_));
+        if member && matches!(l.why, Why::Child | Why::Parent) && !l.ours && now_us - l.wait_from_us > PROVE_US {
+            self.order = Some(Order::Disconnect);
+            self.stats.closed_foreign += 1;
+            return;
+        }
+        if l.role != LinkRole::Central {
             return;
         }
         let idle = now_us - l.last_rx_us.max(l.last_tx_us) > IDLE_CLOSE_US;
@@ -620,8 +694,14 @@ impl<B: Backhaul + LegHost, L: BorrowMut<BleLeg>> WithBle<B, L> {
             b.stats.rx_not_splanc += 1;
             return false;
         };
-        if Header::decode(p.payload).is_err() {
+        let Ok(h) = Header::decode(p.payload) else {
             b.stats.rx_not_splanc += 1;
+            return false;
+        };
+        // What the air queues: plain frames (hellos, invites, joins), and sealed frames of
+        // the mesh the stack holds a key for. Another mesh's frames never reach the stack.
+        if !b.readable.takes(&h) {
+            b.stats.rx_other_mesh += 1;
             return false;
         }
         let me = self.inner.own_mac();
@@ -635,7 +715,9 @@ impl<B: Backhaul + LegHost, L: BorrowMut<BleLeg>> WithBle<B, L> {
         }
         let l = b.link.as_mut().unwrap();
         l.mac = Some(p.sa);
-        l.node.get_or_insert(node_id_from_mac(&p.sa));
+        // A sealed frame of this mesh keeps the link past PROVE_US; the peer counts as a
+        // neighbour (and a peripheral learns its id) only once the stack opens one.
+        l.ours |= h.epoch != crate::envelope::EPOCH_PLAIN && matches!(b.readable, crate::backhaul::Readable::Mesh(id) if id == h.mesh_id);
         l.last_rx_us = now_us;
         l.rx += 1;
         let meta = RxMeta { len: p.payload.len(), rssi_dbm: l.rssi, rx_us: now_us, src_mac: p.sa, backhaul: BLE_BACKHAUL };
@@ -764,7 +846,9 @@ impl<B: Backhaul + LegHost, L: BorrowMut<BleLeg>> Backhaul for WithBle<B, L> {
     fn links(&self, now_us: i64, out: &mut [Link]) -> usize {
         let mut n = self.inner.links(now_us, out);
         let leg: &BleLeg = self.ble.borrow();
-        let Some((l, node)) = leg.link.and_then(|l| l.node.map(|n| (l, n))) else { return n };
+        // Only a peer the stack has opened a frame of: a lamp of another mesh (or one that
+        // only claims an id) is no neighbour.
+        let Some((l, node)) = leg.link.filter(|l| l.proven_us.is_some()).and_then(|l| l.node.map(|n| (l, n))) else { return n };
         let tx_pct = match Link::tx_pct_of(l.tx, leg.stats.tx_err) {
             crate::topo::TX_UNKNOWN => BLE_TX_UNKNOWN,
             p => BLE_TX_BASE + p,
@@ -817,6 +901,16 @@ impl<B: Backhaul + LegHost, L: BorrowMut<BleLeg>> Backhaul for WithBle<B, L> {
     }
 
     fn set_readable(&mut self, r: crate::backhaul::Readable) {
+        let b: &mut BleLeg = self.ble.borrow_mut();
+        if b.readable != r {
+            // A key for another mesh (or a first one): what proved the peer before does not.
+            let now = b.now_us;
+            if let Some(l) = b.link.as_mut().filter(|l| l.proven_us.is_none()) {
+                l.ours = false;
+                l.wait_from_us = l.wait_from_us.max(now);
+            }
+        }
+        b.readable = r;
         self.inner.set_readable(r);
     }
 }
@@ -989,6 +1083,8 @@ mod tests {
         let mut s = Sent::default();
         assert_eq!(a.flush_ble(2_000, &mut s), 1);
         assert!(b.on_ble(2_100, &s.0[0]));
+        assert_eq!(b.ble.peer(), None, "not before the stack opened a frame from it");
+        b.ble.opened_from_link(2_200);
         assert_eq!(b.ble.peer(), Some(0x1001));
         let mut buf = [0u8; MTU];
         let m = b.recv(&mut buf).unwrap();
@@ -1009,8 +1105,10 @@ mod tests {
         // Ranging never crosses.
         a.send_class(&sealed(0x1001, 30), None, TxClass::Range).unwrap();
         assert_eq!(a.ble.tx_pending(), 0);
-        // The topology shows the link as BLE.
+        // The topology shows the link as BLE, once the stack opened a frame from it.
         let mut out = [Link::EMPTY; 4];
+        assert_eq!(a.links(4_000, &mut out), 0, "no neighbour before");
+        a.ble.opened_from_link(3_100);
         let n = a.links(4_000, &mut out);
         assert_eq!(n, 1);
         assert_eq!((out[0].node, out[0].tx_pct), (0x2002, BLE_TX_BASE + 100));
@@ -1173,5 +1271,110 @@ mod tests {
         assert!(!a.ble.orphan(t + ORPHAN_US, true));
         assert!(a.ble.orphan(t + ORPHAN_US + 1, true));
         assert!(!a.ble.orphan(t + ORPHAN_US + 1, false));
+    }
+
+    /// A frame of mesh `mesh`, sealed (epoch 1) unless `plain`, from `sa` over the link.
+    fn link_frame(sa: &[u8; 6], mesh: u32, plain: bool) -> Vec<u8> {
+        let h = Header { mesh_id: mesh, epoch: if plain { 0 } else { 1 }, src: node_id_from_mac(sa), counter: 9, long: true };
+        let mut body = h.encode().to_vec();
+        body.resize(40, 0xCD);
+        let mut f = [0u8; FRAME_MAX];
+        let n = p2p::encode(&p2p::BROADCAST, sa, 1, p2p::KIND_MESH_V1, &body, &mut f).unwrap();
+        f[..n].to_vec()
+    }
+
+    /// A member (it holds this mesh's key) as a peripheral.
+    fn member_peripheral(t: i64) -> WithBle<WifiP2p> {
+        let mut b = lamp(B);
+        b.set_readable(crate::backhaul::Readable::Mesh(MESH));
+        b.ble.link_up(t, LinkRole::Peripheral, [7; 6], -45);
+        b
+    }
+
+    fn counted(b: &WithBle<WifiP2p>, t: i64) -> usize {
+        let mut out = [Link::default(); 4];
+        b.links(t, &mut out)
+    }
+
+    /// 1225-415 mesh_neighbour (`mesh/peers` = 3, want 2): a lamp of another mesh linked to
+    /// a member as its central. Its sealed frames never reach the stack, it is never a
+    /// neighbour (nor does the member learn an id from it), and the member closes the link
+    /// after PROVE_US, so it cannot keep a member of this mesh off the one connection.
+    #[test]
+    fn a_lamp_of_another_mesh_is_no_neighbour_and_loses_the_link() {
+        const STRANGER: [u8; 6] = [0x02, 0, 0, 0, 0x40, 0x04];
+        let t = 1_000_000;
+        let mut b = member_peripheral(t);
+        let mut buf = [0u8; MTU];
+        for k in 0..20 {
+            assert!(!b.on_ble(t + k * 100_000, &link_frame(&STRANGER, 0x0BAD_0BAD, false)));
+        }
+        assert_eq!(b.ble.stats.rx_other_mesh, 20);
+        assert!(b.recv(&mut buf).is_none(), "nothing of another mesh is queued for the stack");
+        assert_eq!((b.ble.peer(), b.ble.proven_peer(), counted(&b, t + 2_000_000)), (None, None, 0));
+        // Its plain frames (a hello, an invite) still go up, as on the air: never counted.
+        assert!(b.on_ble(t + 2_100_000, &link_frame(&STRANGER, 0x0BAD_0BAD, true)));
+        assert!(b.recv(&mut buf).is_some());
+        assert_eq!(counted(&b, t + 2_200_000), 0);
+        b.ble.poll(t + PROVE_US, false, false);
+        assert_eq!(b.ble.take_order(), None, "kept until PROVE_US");
+        b.ble.poll(t + PROVE_US + 1, false, false);
+        assert_eq!(b.ble.take_order(), Some(Order::Disconnect));
+        assert_eq!(b.ble.stats.closed_foreign, 1);
+        b.ble.link_down(t + PROVE_US + 50_000);
+        assert!(b.ble.linkable(), "free for this mesh's members again");
+    }
+
+    /// A member whose first frames the stack cannot open yet (just booted: no counter
+    /// reservation, a short header before a long one, a stale epoch) keeps its link once it
+    /// sent one sealed frame of this mesh, even just before PROVE_US; it counts as a
+    /// neighbour, and the peripheral learns its id, when the stack opens one.
+    #[test]
+    fn a_slow_member_keeps_its_link_and_counts_once_opened() {
+        let t = 1_000_000;
+        let mut b = member_peripheral(t);
+        let mut buf = [0u8; MTU];
+        assert!(b.on_ble(t + PROVE_US - 1, &link_frame(&A, MESH, false)));
+        assert!(b.recv(&mut buf).is_some(), "this mesh's sealed frames go to the stack");
+        assert_eq!((b.ble.peer(), counted(&b, t + PROVE_US)), (None, 0), "not opened yet");
+        for k in 1..=30 {
+            b.ble.poll(t + k * 1_000_000, false, false);
+            assert_eq!(b.ble.take_order(), None, "kept at {k} s");
+        }
+        b.ble.opened_from_link(t + 25_000_000);
+        assert_eq!((b.ble.peer(), b.ble.proven_peer()), (Some(0x1001), Some(0x1001)));
+        assert_eq!(counted(&b, t + 25_000_000), 1);
+        assert_eq!((b.ble.stats.prove_ms, b.ble.stats.prove_ms_max, b.ble.stats.closed_foreign), (25_000, 25_000, 0));
+    }
+
+    /// A lamp that joins over its link (an invite delivered by the central) waits for proof
+    /// from then, not from the link coming up long before.
+    #[test]
+    fn joining_over_the_link_restarts_the_wait() {
+        let t = 1_000_000;
+        let mut b = lamp(B);
+        b.set_readable(crate::backhaul::Readable::Plain);
+        b.ble.link_up(t, LinkRole::Peripheral, [7; 6], -45);
+        b.ble.poll(t + 2 * PROVE_US, false, false);
+        b.set_readable(crate::backhaul::Readable::Mesh(MESH));
+        b.ble.poll(t + 2 * PROVE_US + 100_000, false, false);
+        assert_eq!(b.ble.take_order(), None, "just joined: the wait starts now");
+        assert!(b.on_ble(t + 2 * PROVE_US + 600_000, &link_frame(&A, MESH, false)));
+        b.ble.opened_from_link(t + 2 * PROVE_US + 600_000);
+        assert_eq!(b.ble.stats.prove_ms, 600);
+    }
+
+    /// A lamp that is in no mesh is linked by members to read its hello or deliver an
+    /// invite: only plain frames cross, and it never closes that link for want of proof.
+    #[test]
+    fn a_lamp_in_no_mesh_keeps_a_discovery_link() {
+        let t = 1_000_000;
+        let mut b = lamp(B);
+        b.set_readable(crate::backhaul::Readable::Plain);
+        b.ble.link_up(t, LinkRole::Peripheral, [7; 6], -45);
+        assert!(b.on_ble(t + 100_000, &link_frame(&A, MESH, true)));
+        assert!(!b.on_ble(t + 200_000, &link_frame(&A, MESH, false)), "sealed: no key");
+        b.ble.poll(t + 3 * PROVE_US, false, false);
+        assert_eq!(b.ble.take_order(), None);
     }
 }

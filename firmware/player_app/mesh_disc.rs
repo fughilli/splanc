@@ -173,14 +173,15 @@ pub(crate) fn report_ble(m: &Mesh, now: i64, w: &mut Buf<'_>) -> bool {
     let link = b.link.map(|l| (l.role, l.why, l.node.unwrap_or(0), l.rssi, (now - l.up_us) / 1000, l.rx, l.tx));
     write!(
         w,
-        "[ble] on={} air={} orphan={} link={:?} pending={} rx={} taken={} no_link={} not_splanc={} bad_src={} limited={} full={} tx={} tx_err={} dropped={} drops={}/{}/{} once={} connects={} timeouts={} up={} down={} closed={} link_beacons={}",
+        "[ble] on={} air={} orphan={} link={:?} pending={} rx={} taken={} no_link={} not_splanc={} bad_src={} other_mesh={} limited={} full={} tx={} tx_err={} dropped={} drops={}/{}/{} once={} connects={} timeouts={} up={} down={} closed={} foreign={} prove_ms={}/{} link_beacons={}",
         b.enabled as u8,
         !m.radio.air_cut as u8,
         b.orphan(now, m.stack.may_orphan(now, m.conns != 0)) as u8,
         link,
         b.tx_pending(),
-        st.rx, st.rx_taken, st.rx_no_link, st.rx_not_splanc, st.rx_bad_src, st.rx_limited, st.rx_full,
+        st.rx, st.rx_taken, st.rx_no_link, st.rx_not_splanc, st.rx_bad_src, st.rx_other_mesh, st.rx_limited, st.rx_full,
         st.tx, st.tx_err, st.tx_dropped, st.dropped[0], st.dropped[1], st.dropped[2], st.tx_once, st.connects, st.connect_timeouts, st.links_up, st.links_down, st.closed_idle,
+        st.closed_foreign, st.prove_ms, st.prove_ms_max,
         ts.link_beacons_tx,
     )
     .is_ok()

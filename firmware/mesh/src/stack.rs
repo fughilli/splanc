@@ -1179,7 +1179,15 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         self.node.backhaul.set_readable(readable);
         loop {
             let before = self.node.guard.stats;
-            match self.node.poll_rx(now_us, flash, scratch) {
+            let rx = self.node.poll_rx(now_us, flash, scratch);
+            // A frame the guard opened that came over the BLE link (a mesh frame or a time
+            // beacon): its peer is a member of this mesh, and only now a neighbour.
+            if self.node.guard.stats.opened > before.opened && self.node.last_backhaul == BLE_BACKHAUL {
+                if let Some(b) = self.node.backhaul.ble_leg() {
+                    b.opened_from_link(now_us);
+                }
+            }
+            match rx {
                 Rx::Idle => break,
                 Rx::Handled => {
                     let after = self.node.guard.stats;
