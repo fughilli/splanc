@@ -10,7 +10,7 @@
 #
 # It must never hold up what does gate: on every PR and merge train it once held about half
 # of the repo's Actions slots (2026-12-25). So it runs on main and on request, and on a PR
-# only when the lane itself changes, on 3 runners for about 40 min. A new push to main
+# only when the lane itself changes, on 4 runners for about 40 min. A new push to main
 # waits for the running one (GitHub keeps the newest pending), so runs finish.
 #
 # Needs two repository secrets (Settings -> Secrets and variables -> Actions):
@@ -43,7 +43,7 @@ env:
   # the backend's scenario loads (stdlib-only Python).
   PYRITE_EXAMPLES_SHA: 64d6d0c21c64ccc8119cfc17d016c93846759d44
   # Runners, and sims at a time on each.
-  SHARDS: '3'
+  SHARDS: '4'
   JOBS: '2'
 jobs:
   gate:
@@ -53,7 +53,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       enabled: ${{ steps.check.outputs.enabled }}
-      shards: ${{ inputs.tests && '[0]' || '[0, 1, 2]' }}
+      shards: ${{ inputs.tests && '[0]' || '[0, 1, 2, 3]' }}
     steps:
       - name: Is the Simantic CI secret set?
         id: check
