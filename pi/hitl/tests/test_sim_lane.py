@@ -6,14 +6,20 @@ without its secret and never gates; the report puts each simulator verdict next 
 real rig's and only calls a difference where both ran.
 """
 
+import asyncio
+import importlib.util
 import os
 import re
+import socket
 import sys
+import threading
 from pathlib import Path
 
 import hitl_client
+import provision
 import pytest
 import sim_compare
+import sim_plan
 
 
 def _repo_file(relpath):
@@ -33,6 +39,22 @@ def _repo_file(relpath):
     pytest.skip(f"{relpath} not found")
 
 
+T = sim_plan.Test
+
+
+def _ci_tests():
+    return _repo_file("pi/hitl/sim/ci_tests.txt").read_text()
+
+
+def _backend_module():
+    """pyrite_backend, imported under another name (see test_backend_is_off_by_default)."""
+    path = _repo_file("pi/hitl/harness/pyrite_backend.py")
+    spec = importlib.util.spec_from_file_location("pyrite_backend_under_test", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def test_backend_is_off_by_default():
     assert os.environ.get("HITL_BACKEND") != "pyrite"
     assert hitl_client.Reservation.__module__ == "hitl_client"
@@ -41,47 +63,93 @@ def test_backend_is_off_by_default():
 
 
 def test_ci_test_list_parses_to_harness_labels():
-    tests = sim_compare.read_tests(_repo_file("pi/hitl/sim/ci_tests.txt").read_text())
-    assert tests and len(tests) == len(set(tests))
-    assert all(re.fullmatch(r"//pi/hitl/harness:\w+", t) for t in tests)
+    labels = [t.label for t in sim_plan.parse(_ci_tests())]
+    assert labels and len(labels) == len(set(labels))
+    assert all(re.fullmatch(r"//pi/hitl/harness:\w+", x) for x in labels)
 
 
-def test_read_tests_skips_comments_and_blanks():
-    assert sim_compare.read_tests("# c\n\n//a:b  # long\n//a:c\n") == ["//a:b", "//a:c"]
+def test_plan_parses_marks_and_rejects_a_mark_without_a_reason():
+    got = sim_plan.parse("# c\n\n//a:b 60\n//a:c 5 known-fail: why: so\n//a:d 9 not-run: long\n")
+    assert got == [
+        T("//a:b", 60),
+        T("//a:c", 5, "known-fail", "why: so"),
+        T("//a:d", 9, "not-run", "long"),
+    ]
+    for bad in ("//a:b", "//a:b 5 known-fail", "//a:b 5 known-fail:", "//a:b 5 skip: x"):
+        with pytest.raises(ValueError, match="line 1"):
+            sim_plan.parse(bad)
+
+
+def test_shards_are_balanced_by_time_and_lose_nothing_but_not_run():
+    tests = [T(f"//a:t{i}", s) for i, s in enumerate((9, 70, 2, 100, 60, 90, 3, 10))]
+    got = sim_plan.shards([*tests, T("//a:out", 50, "not-run", "r")], 2, 2)
+    assert sorted(t.seconds for s in got for t in s) == sorted(t.seconds for t in tests)
+    # the longest pair on one shard, the next on the other, which also gets the short ones
+    assert [[t.seconds for t in s] for s in got] == [[100, 90], [70, 60, 10, 9, 3, 2]]
+    ci = [t for t in sim_plan.parse(_ci_tests()) if t.mark != "not-run"]
+    assert sorted(t.label for s in sim_plan.shards(ci, 4, 2) for t in s) == sorted(
+        t.label for t in ci
+    )
+
+
+def test_plan_cli_lists_the_run_once_tests(tmp_path):
+    (tmp_path / "t").write_text("//a:x 9\n//a:y 8 known-fail: r\n//a:z 7 not-run: r\n")
+    out, once = tmp_path / "out", tmp_path / "once"
+    args = ["--tests", str(tmp_path / "t"), "--shards", "1", "--jobs", "2", "--shard", "0"]
+    sim_plan.main([*args, "--out", str(out), "--once", str(once)])
+    assert out.read_text() == "//a:x\n//a:y\n" and once.read_text() == "//a:y\n"
+
+
+def test_named_tests_run_once_whatever_their_mark(tmp_path):
+    (tmp_path / "t").write_text("//a:x 9\n//a:y 8\n//a:z 7 not-run: r\n")
+    out, once = tmp_path / "out", tmp_path / "once"
+    args = ["--tests", str(tmp_path / "t"), "--shards", "3", "--jobs", "2"]
+    args += ["--shard", "0", "--out", str(out)]
+    sim_plan.main([*args, "--once", str(once), "--only", "z x"])
+    assert out.read_text() == once.read_text() == "//a:x\n//a:z\n"
+    with pytest.raises(SystemExit, match="nope"):
+        sim_plan.main([*args, "--only", "nope"])
+
+
+def test_report_shows_known_failures_as_failing_and_calls_out_a_pass():
+    tests = [T("//a:k", 1, "known-fail", "gap"), T("//a:n", 1, "not-run", "rig only")]
+    md = sim_compare.markdown(sim_compare.compare(tests, {"//a:k": "FAIL"}, None))
+    assert "0 of 2 pass" in md and "1 are left out" in md and "unexpectedly" not in md
+    assert "| `k` | FAIL | NO_RUN |  | gap |" in md
+    assert "| `n` | NOT_RUN | NO_RUN |  | rig only |" in md
+    rows = sim_compare.compare(tests, {"//a:k": "PASS"}, None)
+    assert sim_compare.unexpected_passes(rows) == ["k"]
+    assert "Passed unexpectedly: `k`" in sim_compare.markdown(rows)
 
 
 def test_compare_calls_a_difference_only_where_both_ran():
-    tests = ["//a:pass", "//a:diff", "//a:flaky", "//a:rig_skipped", "//a:sim_missing"]
+    names = ["//a:pass", "//a:diff", "//a:flaky", "//a:rig_skipped", "//a:sim_missing"]
+    tests = [T(x, 1) for x in names]
     sim = {"//a:pass": "PASS", "//a:diff": "FAIL", "//a:flaky": "FLAKY", "//a:rig_skipped": "PASS"}
     rig = {"//a:pass": "PASS", "//a:diff": "PASS", "//a:flaky": "PASS", "//a:sim_missing": "FAIL"}
     rows = {r["label"]: r for r in sim_compare.compare(tests, sim, rig)}
     assert rows["//a:pass"]["agree"] == "yes"
     assert rows["//a:diff"]["agree"] == "NO"
     assert rows["//a:flaky"]["agree"] == "yes"
-    assert rows["//a:rig_skipped"] == {
-        "label": "//a:rig_skipped",
-        "sim": "PASS",
-        "rig": "NOT_SELECTED",
-        "agree": "",
-    }
+    skipped = rows["//a:rig_skipped"]
+    assert (skipped["sim"], skipped["rig"], skipped["agree"]) == ("PASS", "NOT_SELECTED", "")
     assert rows["//a:sim_missing"]["sim"] == "NOT_RUN" and rows["//a:sim_missing"]["agree"] == ""
 
 
 def test_compare_without_a_rig_run():
-    rows = sim_compare.compare(["//a:x"], {"//a:x": "PASS"}, None)
-    assert rows == [{"label": "//a:x", "sim": "PASS", "rig": "NO_RUN", "agree": ""}]
+    rows = sim_compare.compare([T("//a:x", 1)], {"//a:x": "PASS"}, None)
+    assert [(r["sim"], r["rig"], r["agree"]) for r in rows] == [("PASS", "NO_RUN", "")]
     md = sim_compare.markdown(rows)
-    assert "1 of 1 pass" in md and "never gates" in md and "| `x` | PASS | NO_RUN |  |" in md
+    assert "1 of 1 pass" in md and "never gates" in md and "| `x` | PASS | NO_RUN |  |  |" in md
 
 
 def test_rig_column_names_where_the_verdict_came_from():
-    rows = sim_compare.compare(["//a:x"], {"//a:x": "PASS"}, {"//a:x": "FAIL"})
+    rows = sim_compare.compare([T("//a:x", 1)], {"//a:x": "PASS"}, {"//a:x": "FAIL"})
     md = sim_compare.markdown(rows, "https://example.invalid/run/1", "real rig (main @ abc1234)")
     assert (
-        "| test | simulator | [real rig (main @ abc1234)](https://example.invalid/run/1) | agree |"
-        in md
+        "| simulator | [real rig (main @ abc1234)](https://example.invalid/run/1) | agree |" in md
     )
-    assert "| `x` | PASS | FAIL | NO |" in md
+    assert "| `x` | PASS | FAIL | NO |  |" in md
 
 
 def test_workflow_falls_back_to_mains_newest_rig_verdict():
@@ -92,7 +160,7 @@ def test_workflow_falls_back_to_mains_newest_rig_verdict():
 
 def test_main_always_exits_zero(tmp_path):
     tests = tmp_path / "t.txt"
-    tests.write_text("//a:x\n")
+    tests.write_text("//a:x 1\n")
     summary = tmp_path / "s.md"
     assert (
         sim_compare.main(
@@ -133,4 +201,97 @@ def test_the_lane_never_crowds_out_gating_runs():
     on_pr = wf.split("  pull_request:\n", 1)[1].split("  push:\n", 1)[0]
     paths = re.findall(r"- '([^']+)'", on_pr)
     assert paths == ["pi/hitl/sim/**", ".github/workflows/hitl-sim.yaml"]
-    assert "max-parallel: 2" in wf
+    n = int(re.search(r"SHARDS: '(\d+)'", wf)[1])
+    assert n <= 4 and f"'{list(range(n))}'" in wf
+
+
+def _clock(tmp_path):
+    """A sim clock that stands still until its virtual microseconds (`_q[1]`) are moved."""
+    path = _repo_file("pi/hitl/sim/shims/python/vtime.py")
+    spec = importlib.util.spec_from_file_location("vtime", path)
+    vtime = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(vtime)
+    clock = vtime.Clock(str(tmp_path / "vtime"), create=True)
+    clock.sim_started()
+    return clock
+
+
+def test_a_join_timeout_is_sim_seconds(tmp_path):
+    # Under virtual time a console window of N sim seconds runs on a thread that the test
+    # joins for N + a margin: in host time a slow sim's window outlives it (the log is lost).
+    clock = _clock(tmp_path)
+    done = threading.Event()
+    th = threading.Thread(target=done.wait, daemon=True)
+    th.start()
+    joiner = threading.Thread(target=clock.join, args=(th, 1.0), daemon=True)
+    joiner.start()
+    joiner.join(0.1)
+    assert joiner.is_alive()  # host time passing does not end it
+    clock._q[1] = 1_000_000  # one sim second later it gives up, the thread still running
+    joiner.join(10)
+    assert not joiner.is_alive() and th.is_alive()
+    done.set()
+    clock.join(th, 1.0)
+    assert not th.is_alive()
+
+
+def test_a_sims_ports_are_distinct_free_and_outside_the_ephemeral_range():
+    # One run failed because its BLE and UART bridges were given the same port.
+    mod = _backend_module()
+    ports = mod._free_port_block(7)
+    assert len(set(ports)) == 7 and all(20000 <= p < 32768 for p in ports)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", ports[3]))
+        assert ports[3] not in mod._free_port_block(7)
+
+
+def _backend(tmp_path):
+    """A pyrite Reservation with no sim behind it."""
+    res = _backend_module().PyriteReservation(server=None)
+    res._dir = str(tmp_path)
+    return res
+
+
+def test_backend_serves_the_pid_file_commands_of_a_console_window(tmp_path):
+    res = _backend(tmp_path)
+    pid = tmp_path / "w" / "c.pid"
+    res.ssh("mkdir -p /tmp/w; rm -f /tmp/w/c.pid")
+    assert pid.parent.is_dir() and not pid.exists()
+    assert res.ssh("test -s /tmp/w/c.pid").returncode == 1
+    pid.write_text("1\n")
+    assert res.ssh("test -s /tmp/w/c.pid").returncode == 0
+    res.ssh("kill $(cat /tmp/w/c.pid) 2>/dev/null; rm -f /tmp/w/c.pid")
+    assert not pid.exists()
+
+
+def test_backend_runs_a_monitor_wrapped_in_stop_on_match(tmp_path):
+    res = _backend(tmp_path)
+    got = {}
+    res._hitl_monitor = lambda args, stop: got.update(args=args, stop=stop) or "log"
+    p = res.ssh(
+        provision.stop_on_match("hitl-monitor --reset --seconds 40", "LEASE", 2, arm="BOOT")
+    )
+    assert p.stdout == "log" and got["args"] == ["--reset", "--seconds", "40"]
+    seen, grace = got["stop"]
+    assert grace == 2.0
+    assert not seen("LEASE\nBOOT") and seen("BOOT\nLEASE")
+
+
+def test_a_wait_for_timeout_is_sim_seconds(tmp_path):
+    # kiosk waited 30 host s for a push the DUT sends after 15 of its own: on a sim at a
+    # third of real time it gave up 5 device seconds early, every run.
+    clock = _clock(tmp_path)
+
+    async def go():
+        pushed = asyncio.get_running_loop().create_future()
+        waiting = asyncio.ensure_future(clock.wait_for(pushed, 1.0))
+        assert not (await asyncio.wait({waiting}, timeout=0.1))[0]  # host time does not end it
+        pushed.set_result("push")
+        assert await waiting == "push"
+        never = asyncio.ensure_future(clock.wait_for(asyncio.Event().wait(), 1.0))
+        await asyncio.sleep(0)
+        clock._q[1] = 1_000_000  # one sim second later it does
+        with pytest.raises(asyncio.TimeoutError):
+            await never
+
+    asyncio.run(go())
