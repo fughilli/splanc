@@ -5,7 +5,9 @@ Skip it when a merge train already ran the suite on this exact tree: the commit'
 the head tree of a `mergetrain/*` PR of this repo whose newest `hitl_tests` check passed. The
 github-actions bot's data refreshes (pi/hitl/observability/*/data/) may land under a train while
 it runs; no HITL test reads them, so a difference in those files alone is still the same tree.
-A `nohitl` train ran no suite, so its merge runs it here.
+A `nohitl` train ran no suite, so its merge runs it here, but in the rigs' pr-ci class
+(`class=pr-ci`): nothing waits for that run, and in the top class it slowed the trains that do gate
+merges. Any other run, and any doubt, keeps the top class. The run still turns main red if it fails.
 
 A train selects its tests against the commit it was built on (train_base.py), so it only covers
 its own changes. It vouches for the whole tree only if that commit is covered too: the commit's
@@ -30,6 +32,7 @@ import sys
 from train_base import fetch, named_base
 
 MAX_TRAINS = 30  # newest train PRs to compare; the one that just merged is at the top
+TOP_CLASS = "merge-queue"
 MAX_CHAIN = 10  # trains built on trains; the runner never has more than 5
 BOT_DATA = re.compile(r"^pi/hitl/observability/[^/]+/data/")  # = mergetrain.py's BENIGN_PATH
 SKIP_CI = re.compile(r"\[(skip ci|ci skip|no ci|skip actions|actions skip)\]", re.I)
@@ -49,6 +52,7 @@ def train_prs(pulls: list[dict], repo: str) -> list[dict]:
                     "sha": head["sha"],
                     "ref": head["ref"],
                     "base": named_base(p.get("body")),
+                    "nohitl": "hitl" not in {x["name"] for x in p.get("labels") or []},
                 }
             )
     return out[:MAX_TRAINS]
@@ -86,6 +90,8 @@ class Trains:
     def __init__(self, repo: str, sha: str, trains: list[dict], api, git):
         self.repo, self.sha, self.trains, self.api, self.git = repo, sha, trains, api, git
         self.notes: list[str] = []
+        self.same: list[dict] = []  # trains whose tree is main's
+        self.unsure = False  # a train could not be checked
         self._passed: dict[int, bool] = {}
 
     def passed(self, t: dict) -> bool:
@@ -106,6 +112,8 @@ class Trains:
                 changed = self.git.changed(t["sha"], commit)
                 if not same_tree(changed):
                     continue
+                if depth == 0:
+                    self.same.append(t)
                 if not self.passed(t):
                     self.notes.append(
                         f"{name} has the tree of {commit[:10]} but no passing hitl_tests"
@@ -115,8 +123,14 @@ class Trains:
                     return t, len(changed)
                 self.notes.append(f"{name} was built on {t['base'][:10]}, which no train covers")
             except Exception as e:  # noqa: BLE001 - any doubt runs the suite
+                self.unsure = True
                 self.notes.append(f"could not check {name} ({e})")
         return None
+
+    def rig_class(self) -> str:
+        """The class for main's own run: pr-ci if only nohitl trains tested this tree."""
+        spare = self.same and not self.unsure and all(t["nohitl"] for t in self.same)
+        return "pr-ci" if spare else TOP_CLASS
 
     def base_covered(self, t: dict, depth: int) -> bool:
         base = t["base"]
@@ -133,9 +147,9 @@ class Trains:
         return self.vouching(base, depth + 1) is not None
 
 
-def decide(sha: str, repo: str, api, git) -> tuple[bool, str]:
-    """(run the suite?, why). api(path) -> parsed JSON; git: see Git. Both may raise: that counts
-    against skipping."""
+def decide(sha: str, repo: str, api, git) -> tuple[bool, str, str]:
+    """(run the suite?, why, the rigs' class for that run). api(path) -> parsed JSON; git: see Git.
+    Both may raise: that counts against skipping."""
     notes, trains = [], []
     try:
         trains = train_prs(
@@ -150,19 +164,21 @@ def decide(sha: str, repo: str, api, git) -> tuple[bool, str]:
         t, data = got
         apart = f", apart from {data} bot data file(s)" if data else ""
         on = f", on top of {t['base'][:10]}, which is covered too" if t["base"] else ""
-        return False, (
-            f"Skipped: merge train #{t['number']} ({t['ref']}) passed the HITL tests for this tree{apart}{on}."
-        )
+        name = f"#{t['number']} ({t['ref']})"
+        why = f"Skipped: merge train {name} passed the HITL tests for this tree{apart}{on}."
+        return False, why, TOP_CLASS
     try:
         head = api(f"repos/{repo}/commits/main")
         if head["sha"] != sha:
             status = api(f"repos/{repo}/compare/{sha}...{head['sha']}")["status"]
             if superseded(sha, head, status):
-                return False, f"Skipped: main moved on to {head['sha']}; that push's run decides."
+                why = f"Skipped: main moved on to {head['sha']}; that push's run decides."
+                return False, why, TOP_CLASS
     except Exception as e:  # noqa: BLE001
         notes.append(f"could not read main ({e})")
     why = "; ".join(notes) or f"no merge train tested it ({len(trains)} compared)"
-    return True, f"Running the suite on {sha}: {why}."
+    cls = known.rig_class()
+    return True, f"Running the suite on {sha} in the {cls} class: {why}.", cls
 
 
 def _run(*cmd: str) -> str:
@@ -207,12 +223,12 @@ class Git:
 def main() -> int:
     sha, repo = os.environ["SHA"], os.environ["REPO"]
     try:
-        run, why = decide(sha, repo, gh_api, Git(sha))
+        run, why, cls = decide(sha, repo, gh_api, Git(sha))
     except Exception as e:  # noqa: BLE001 - any doubt runs the suite
-        run, why = True, f"Running the suite on {sha}: the gate failed ({e})."
+        run, why, cls = True, f"Running the suite on {sha}: the gate failed ({e}).", TOP_CLASS
     print(why)
     with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-        f.write(f"run={'true' if run else 'false'}\n")
+        f.write(f"run={'true' if run else 'false'}\nclass={cls}\n")
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
         f.write(f"### Merge-train gate\n{why}\n")
     return 0

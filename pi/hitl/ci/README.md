@@ -96,6 +96,12 @@ instead of trusting the runner. T vouches for main's tree only if the tree is T'
 tree and, unless the base has landed, that train's base is covered in turn. A train whose base never
 passed vouches for nothing, and the suite runs. So does any error.
 
+**After a `nohitl` train** main runs the suite itself, since no train tried that tree on hardware. That
+run reserves boards in the `pr-ci` class, so it uses spare capacity instead of slowing the trains; a
+failure is still main's and pauses merges. The next push to main cancels it if it is still going
+(all pushes share one concurrency group). Nothing is lost: the next hardware train's base stays
+behind the `nohitl` change (3. above), so its selection covers it, and any other push runs the suite.
+
 **What this does not catch.** An input the selection can't see (that is what `overrides.toml` is
 for), and a flaky failure that happened to pass. The full run on main every 6 hours is the backstop
 for both; it always runs every test.
