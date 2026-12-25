@@ -54,8 +54,8 @@ py_binary(
         "capture_user_guide.py",
     ],
     data = [
-        "//web:ios_payload",
         "//web:gen_user_guide",
+        "//web:ios_payload",
     ],
     main = "build_user_guide.py",
     deps = [requirement("playwright")],
