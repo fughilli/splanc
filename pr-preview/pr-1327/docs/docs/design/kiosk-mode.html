@@ -282,6 +282,7 @@
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../requirements-driven-development.html">Requirements-driven development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../infra-risk-analysis.html">Infrastructure risk analysis</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">Meta</span></p>
 <ul>
@@ -526,7 +527,15 @@ bit2 a visitor is connected, bit3 visitors control the mesh group (set only whil
 fixture is in a mesh). The primary
 advertisement (the Improv service UUID phones filter on) is unchanged. Advertising
 stops while a central is connected, so “busy” is seen only by a scanner that caught
-the last advertisement.</p></li>
+the last advertisement. Since the mesh presence beacon (firmware-v1.19.4,
+mesh-discovery-invite.md §5.1) the primary advertisement also carries company id
+0xFFFF (‘P’). A scanner that keeps one manufacturer entry per company id (BlueZ, so
+bleak and Chrome on Linux) holds whichever of the two arrived last, so a scanner
+must look at every report in its window, not a snapshot at the end. The apps do:
+the native scan keeps a fixture’s marker once any report showed it
+(<code class="docutils literal notranslate"><span class="pre">nativeBlePlayer.ts</span></code>), and Chrome’s chooser lists a device once any report matched
+the ‘K’ filter. Android merges the advertisement and its scan response into one
+record, in which the scan response’s ‘K’ comes last and wins.</p></li>
 <li><p><strong>The mesh group (D-720).</strong> With <code class="docutils literal notranslate"><span class="pre">visitor_mesh</span></code> (default on), a visitor’s <code class="docutils literal notranslate"><span class="pre">mesh_send</span></code>
 plays the whole group (<code class="docutils literal notranslate"><span class="pre">visitor_mesh_group</span></code>, 0 = every member):</p>
 <ul>

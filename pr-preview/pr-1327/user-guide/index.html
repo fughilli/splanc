@@ -138,7 +138,7 @@
 <div class="nav-group"><div class="nav-head">Maps</div><a href="#maps-library">The maps library</a><a href="#calibrate-imu">Calibrating a fixture's motion sensor</a><a href="#capture">Mapping a fixture with the camera</a><a href="#map-workspace">The mapping workspace</a><a href="#led-groups">LED groups</a></div>
 <div class="nav-group"><div class="nav-head">Effects</div><a href="#effects-library">The effects library</a><a href="#effect-editor">The effect editor</a><a href="#show-mode">Show Mode &amp; the mixing deck</a></div>
 <div class="nav-group"><div class="nav-head">Devices</div><a href="#connect-device">Connecting a device</a><a href="#device-management">Managing devices</a><a href="#mesh">Meshing fixtures</a><a href="#flashing">Flashing firmware</a><a href="#color-correction">Color correction</a><a href="#performance">Performance &amp; calibration</a></div>
-<div class="nav-group"><div class="nav-head">Settings &amp; help</div><a href="#midi">MIDI controllers</a><a href="#appearance">Appearance &amp; behavior</a><a href="#debug-bundles">Debug mode &amp; capture bundles</a><a href="#help">Help, tutorial &amp; about</a></div>
+<div class="nav-group"><div class="nav-head">Settings &amp; help</div><a href="#midi">MIDI controllers</a><a href="#osc">OSC &amp; TouchOSC</a><a href="#appearance">Appearance &amp; behavior</a><a href="#debug-bundles">Debug mode &amp; capture bundles</a><a href="#help">Help, tutorial &amp; about</a></div>
       </nav>
       <main>
 <section class="tab-section">
@@ -455,6 +455,56 @@
 <p>Those names are global, so any effect with a matching uniform can bind to them. The per-effect binding itself lives in the effect editor's Uniforms pane.</p>
 <h4>Endless encoders</h4>
 <p>Show Mode's MIDI map binds encoders to browse the effects list, in absolute or relative mode (see Show Mode &amp; the mixing deck). <strong>Set up Midi Fighter Twister</strong> switches a Twister's encoders to relative mode from here.</p>
+</div>
+</article>
+<article class="topic" id="osc">
+<div class="topic-figure"><svg viewBox="0 0 340 600" role="img" aria-label="OSC &amp; TouchOSC screen" class="figure-svg" xmlns="http://www.w3.org/2000/svg"><rect x="8" y="8" width="324" height="584" rx="28" fill="var(--fig-bg)" stroke="var(--fig-border)" stroke-width="2" /><text x="28" y="52" font-size="17" font-weight="700" fill="var(--fig-text)">Splanc</text><rect x="232" y="36" width="80" height="22" rx="11" fill="var(--fig-panel)" /><text x="272" y="51" text-anchor="middle" font-size="11" fill="var(--fig-dim)">Device</text><line x1="20" y1="72" x2="320" y2="72" stroke="var(--fig-border)" /><text x="28" y="112" font-size="16" font-weight="700" fill="var(--fig-accent)">OSC &amp; TouchOSC</text><text x="28" y="140" font-size="12" fill="var(--fig-dim)">Drive an effect's sliders from TouchOSC,</text><text x="28" y="160" font-size="12" fill="var(--fig-dim)">or any OSC app, over Wi-Fi.</text><line x1="20" y1="520" x2="320" y2="520" stroke="var(--fig-border)" /><circle cx="70.0" cy="545" r="5" fill="var(--fig-dim)" /><text x="70.0" y="565" text-anchor="middle" font-size="11" fill="var(--fig-dim)">Maps</text><circle cx="170.0" cy="545" r="5" fill="var(--fig-dim)" /><text x="170.0" y="565" text-anchor="middle" font-size="11" fill="var(--fig-dim)">Effects</text><circle cx="270.0" cy="545" r="5" fill="var(--fig-dim)" /><text x="270.0" y="565" text-anchor="middle" font-size="11" fill="var(--fig-dim)">Device</text></svg></div>
+<div class="topic-body">
+<h3>OSC &amp; TouchOSC</h3>
+<p class="summary">Drive an effect's sliders from TouchOSC, or any OSC app, over Wi-Fi.</p>
+<p>Every Splanc lamp listens for OSC on UDP port 9000. Each OSC message sets one of the running effect's uniforms (the values you see as sliders) by its name. Nothing to set up on the lamp, and no bridge or computer in between.</p>
+<h4>1. Find the lamp's IP address</h4>
+<ul>
+<li>In the app: Devices ▸ tap the lamp ▸ <strong>Open device details</strong> ▸ <strong>Device information</strong> shows its LAN address (for example <code>192.168.1.42</code>).</li>
+<li>Or look it up in your router's list of connected devices.</li>
+<li>Give the lamp a fixed address (a DHCP reservation in your router), so TouchOSC still finds it after the lamp or the router restarts.</li>
+</ul>
+<h4>2. Point TouchOSC at the lamp</h4>
+<ul>
+<li>In TouchOSC, open <strong>Connections</strong> ▸ <strong>OSC</strong> and set a connection to <strong>UDP</strong>.</li>
+<li><strong>Host</strong>: the lamp's IP address. <strong>Send port</strong>: <code>9000</code>. The receive port does not matter.</li>
+<li>The phone, tablet or computer running TouchOSC must be on the same network as the lamp.</li>
+</ul>
+<h4>3. Give each control an address</h4>
+<p>A control's OSC address is <code>/</code> followed by the uniform's name. The lamp writes the numbers exactly as they arrive and does not rescale them. TouchOSC sends 0 to 1 by default, so set each control's value range to the uniform's range.</p>
+<ul>
+<li><code>/speed</code> with one number sets a float uniform called <code>speed</code>.</li>
+<li><code>/center</code> with two numbers sets a <code>vec2</code> (or the first two parts of a <code>vec3</code> or <code>vec4</code>).</li>
+<li><code>/center/x</code>, <code>/center/y</code>, <code>/tint/z</code>, <code>/tint/w</code> set one part and leave the others alone.</li>
+<li><code>/pose/12</code> with three numbers sets parts 12 to 14 (counted from 0), for matrices.</li>
+<li>Whole numbers and true/false work too: true is 1, false is 0.</li>
+</ul>
+<h4>Worked examples</h4>
+<ul>
+<li><strong>A fader to a float.</strong> The effect declares <code>uniform float speed : 0.0 .. 4.0 = 1.0;</code>. Add a fader, set its address to <code>/speed</code> and its range to 0 to 4. Moving it sends <code>/speed</code> with one number, such as 2.5.</li>
+<li><strong>An XY pad to a vec2.</strong> The effect declares <code>uniform vec2 center : -1.0 .. 1.0 = 0.0, 0.0;</code>. Add an XY pad with the address <code>/center</code> and both axes ranged -1 to 1. It sends both numbers in one message, like <code>/center -0.3 0.6</code>. If your pad sends each axis on its own, use <code>/center/x</code> and <code>/center/y</code>.</li>
+<li><strong>A button.</strong> The effect declares <code>uniform bool strobe = false;</code>. Add a button with the address <code>/strobe</code>. A momentary button sends 1 when pressed and 0 when released, so the strobe runs while you hold it; a toggle button flips it on and off.</li>
+</ul>
+<h4>Finding an effect's uniform names</h4>
+<ul>
+<li>In the app, open the effect in the effect editor. Each <code>uniform</code> line in the source names one: <code>uniform float speed ...</code> is <code>/speed</code>. The Uniforms pane shows a slider for each.</li>
+<li>With an AI agent connected to your lamps, ask it to list the effect's uniforms (its <code>list_uniforms</code> tool gives each name, size and range).</li>
+<li>Names are case-sensitive. A message for a name the effect doesn't have is ignored.</li>
+<li>OSC drives the effect that is showing. During a crossfade it follows the effect you are fading to.</li>
+</ul>
+<h4>Gotchas</h4>
+<ul>
+<li><strong>Same network.</strong> TouchOSC and the lamp must be on the same Wi-Fi or LAN. Guest networks and &quot;client isolation&quot; settings block it. The lamp listens only while it is on Wi-Fi, not when it is connected over Bluetooth alone.</li>
+<li><strong>Send to the lamp's own address.</strong> Broadcast addresses (ending in <code>.255</code>) and multicast addresses are not a supported way to reach a lamp: Wi-Fi delivers them slowly and unreliably, and some routers drop them. To control several lamps, add one connection per lamp.</li>
+<li><strong>Rate.</strong> The lamp applies OSC once per frame, and the newest value wins, so a fast fader never queues up. It was measured with 4 controls each sending 100 messages a second. On a light effect a change was on the LEDs in about 20 ms (under 30 ms for 99 % of changes); on a heavy effect running at 15 frames a second, it took about two frames. Sending faster than the effect's frame rate (at most 60 a second) gains nothing.</li>
+<li><strong>About 12 at once.</strong> Between two frames a lamp keeps the newest value of about 12 controls (32 on an ESP32-P4 lamp; a big matrix counts as several). Moving more controls than that in the same instant can drop some changes.</li>
+<li><strong>Live only.</strong> OSC changes are not saved on the lamp. After a restart, or when the effect changes, the uniforms go back to their saved values.</li>
+</ul>
 </div>
 </article>
 <article class="topic" id="appearance">

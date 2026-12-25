@@ -282,6 +282,7 @@
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../requirements-driven-development.html">Requirements-driven development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../infra-risk-analysis.html">Infrastructure risk analysis</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">Meta</span></p>
 <ul>
@@ -613,9 +614,11 @@ accepted, persisted even as a preview, answered <code class="docutils literal no
 into buffers sized for it (<code class="docutils literal notranslate"><span class="pre">HardwareConfigState.led_capacity</span></code> reports the
 current size). <code class="docutils literal notranslate"><span class="pre">board.max_leds</span></code> is computed at boot as the largest total whose
 buffers still leave a <strong>24 KB floor</strong> after the running board’s own heap use
-(<code class="docutils literal notranslate"><span class="pre">kRuntimeHeapReserve</span></code> = 62 KB, measured: 155,200 B free before the buffers −
-63,800 B of buffers at 2048 − 29,676 B loaded minimum = 61,724 B); a total past
-it is refused (<code class="docutils literal notranslate"><span class="pre">led_count</span> <span class="pre">exceeds</span> <span class="pre">the</span> <span class="pre">board's</span> <span class="pre">max_leds</span></code>). On this image every
+(<code class="docutils literal notranslate"><span class="pre">kRuntimeHeapReserve</span></code> = 59 KB: the heaviest measured state, an Improv
+re-provision at 2048, draws 167,804 B free before the buffers − 63,800 B of
+buffers − 45,184 B minimum = 58,820 B, + 1 KB; <code class="docutils literal notranslate"><span class="pre">boot_heap_budget_test</span></code> holds the
+reserve to that measurement, ram-refactor.md C2. It was 62 KB from a loaded
+61,724 B before the vendor task stacks were sized, C1); a total past it is refused (<code class="docutils literal notranslate"><span class="pre">led_count</span> <span class="pre">exceeds</span> <span class="pre">the</span> <span class="pre">board's</span> <span class="pre">max_leds</span></code>). On this image every
 config up to the 2048 cap fits.</p>
 <p>Measured on HITL rig-2 (c6-fa0324, <code class="docutils literal notranslate"><span class="pre">//pi/hitl/harness:led_capacity</span> <span class="pre">--improv</span></code>:
 ImprovBLE provisioning, a 2 × per-channel map + 12-segment topology, the plasma
