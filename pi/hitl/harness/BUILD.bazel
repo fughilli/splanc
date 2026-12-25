@@ -3118,9 +3118,11 @@ py_test(
         "hitl_mesh_invite.py",
         "hitl_mesh_smoke.py",
         "hitl_mesh_spike.py",
+        "rig_relay.py",
     ],
     data = [
         "mesh_serial_bridge.py",
+        "rig_record_relay.py",
         ":mesh_gateway_fxbs",
         "//firmware/mesh:mesh_admin_tool",
         "//firmware/player_app:esp32c6_netstack_meshdev_flashbundle",

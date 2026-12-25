@@ -113,6 +113,47 @@ def t3_summary(blocks: list[dict]) -> dict:
     return s
 
 
+def _mode(xs: list[int]) -> int | None:
+    return max(set(xs), key=xs.count) if xs else None
+
+
+def near_rtts(records: list[tuple[int, str, int]]) -> dict:
+    """A T3 block's round trips timed at the rig (rig_record_relay.py's `R` lines: (t_us,
+    dir, len) for the gateway's wss, in arrival order).
+
+    In a block the harness sends nothing but time_sync_pings, one at a time, so the upstream
+    records are the pings (all one length; a websockets keepalive, if one lands, has another)
+    and each is answered by one pong record (also one length). A ping's rig RTT is from its
+    record to the first pong-length record after it: rig -> AP -> lamp -> AP -> rig, with the
+    runner's tunnel left out. Returns {samples_ms, at_us (each sample's ping, rig clock: lines
+    up with the gateway's console stamps), up_len, down_len, unpaired}."""
+    ups = [r for r in records if r[1] == "u"]
+    downs = [r for r in records if r[1] == "d"]
+    up_len, down_len = _mode([r[2] for r in ups]), _mode([r[2] for r in downs])
+    pings = [r[0] for r in ups if r[2] == up_len]
+    pongs = [r[0] for r in downs if r[2] == down_len]
+    out, at, j, unpaired = [], [], 0, 0
+    for k, t in enumerate(pings):
+        nxt = pings[k + 1] if k + 1 < len(pings) else None
+        while j < len(pongs) and pongs[j] <= t:
+            j += 1
+        # The answer must come before the next ping: the harness sends one only after the
+        # previous pong (or its 2 s timeout, a drop: no sample).
+        if j < len(pongs) and (nxt is None or pongs[j] < nxt):
+            out.append((pongs[j] - t) / 1000.0)
+            at.append(t)
+            j += 1
+        else:
+            unpaired += 1
+    return {
+        "samples_ms": out,
+        "at_us": at,
+        "up_len": up_len,
+        "down_len": down_len,
+        "unpaired": unpaired,
+    }
+
+
 def rtt_summary(samples_ms: list[float], drops: int, busy: int) -> dict:
     return {
         "n": len(samples_ms),
@@ -187,6 +228,17 @@ def verdict(
             b["drops"] == 0 and q["drops"] == 0, f"T3 drops quiet={q['drops']} busy={b['drops']}"
         )
         g.need(b["busy"] == 0, f"T3 BUSY replies: {b['busy']}")
+        # The conditions are timed at the rig (rig_record_relay.py); every ping the runner
+        # got an answer to must have its rig stamps too, or the rig numbers are not the same
+        # pings.
+        tun = t3.get("tunnel") or {}
+        for cond, s in (("quiet", q), ("busy", b)):
+            want = (tun.get(cond) or {}).get("n")
+            if want is not None:
+                g.need(
+                    s.get("n", 0) >= want - 2,
+                    f"T3 {cond}: rig stamps for {s.get('n', 0)} of the {want} answered pings",
+                )
     return not g.reasons, g.reasons
 
 

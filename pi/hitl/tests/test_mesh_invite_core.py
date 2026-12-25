@@ -7,6 +7,7 @@ from mesh_invite_core import (
     inv_stats,
     invitable,
     mesh_info,
+    near_rtts,
     nearby_entry,
     rtt_summary,
     stat_delta,
@@ -107,3 +108,36 @@ def test_forge_parts_fit_the_console_line():
     )
     assert "".join(x.split(" ")[-1] for x in lines) == frame
     assert forge_parts("ab" * 10) == ["MESH FORGE INV " + "ab" * 10]
+
+
+def test_near_rtts():
+    # Pings (u, 40 B) every 50 ms answered by pongs (d, 58 B) 12 ms later; a push (d, 200 B)
+    # and a websockets keepalive (u, 23 B) in between are not pings or pongs; the last ping's
+    # pong never came (a drop).
+    recs = []
+    for i in range(5):
+        t = 1_000_000 + i * 50_000
+        recs.append((t, "u", 40))
+        if i < 4:
+            recs.append((t + 12_000 + i * 1000, "d", 58))
+        if i == 1:
+            recs += [(t + 3_000, "d", 200), (t + 20_000, "u", 23)]
+    recs.sort()
+    r = near_rtts(recs)
+    assert r["samples_ms"] == [12.0, 13.0, 14.0, 15.0] and r["unpaired"] == 1
+    assert (r["up_len"], r["down_len"]) == (40, 58)
+    # A pong that arrives after the next ping belongs to no ping (the harness waited no
+    # longer): unpaired, not a late sample.
+    r = near_rtts([(0, "u", 40), (60_000, "u", 40), (70_000, "d", 58)])
+    assert r["samples_ms"] == [10.0] and r["unpaired"] == 1
+
+
+def test_verdict_rig_stamps():
+    # The gate compares the rig-timed conditions; the tunnel's are context, but a rig count
+    # short of the pings the runner got answers to means the stamps are not the same pings.
+    tun = {"quiet": {"n": 150}, "busy": {"n": 150}}
+    ok, why = verdict(_phases(t3={"tunnel": tun}), {}, {})
+    assert ok, why
+    tun = {"quiet": {"n": 150}, "busy": {"n": 160}}
+    ok, why = verdict(_phases(t3={"tunnel": tun}), {}, {})
+    assert not ok and any("rig stamps" in w for w in why)
