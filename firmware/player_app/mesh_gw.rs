@@ -24,6 +24,7 @@
 //! core's by-value structs never carry them (shared/protocol/rust gen_main.rs skips them in
 //! the firmware profile).
 
+use core::sync::atomic::{AtomicU32, Ordering};
 use splanc_mesh::admin::{Delegation, SessionMsg, UnlockError};
 use splanc_mesh::crypto::{ct_eq, DeviceKey};
 use splanc_mesh::devlog::{self, Ask, InFlight};
@@ -919,11 +920,38 @@ pub unsafe extern "C" fn ns_mesh_admin_refuse(frame: *const u8, len: u32, out: *
     }
 }
 
+/// Why this fixture, with the mesh off, is or isn't listening for an open mesh (MeshListen:
+/// state, free, needs, too_many_leds, leds, max_leds), as the transport last set it
+/// ([`ns_mesh_listen_set`]); state 0 = never set (encoded as nothing).
+static LISTEN: [AtomicU32; 6] = [const { AtomicU32::new(0) }; 6];
+
+/// The transport's view of discovery for `get_mesh` with the mesh off (mesh_glue.h
+/// push_listen, before each mesh-off answer).
+#[no_mangle]
+pub extern "C" fn ns_mesh_listen_set(state: u32, free: u32, needs: u32, too_many_leds: bool, leds: u32, max_leds: u32) {
+    for (a, v) in LISTEN.iter().zip([state, free, needs, too_many_leds as u32, leds, max_leds]) {
+        a.store(v, Ordering::Relaxed);
+    }
+}
+
+/// MeshState.listen (field 38; 37 is camp, #1217) from [`LISTEN`]; nothing before it was set.
+fn encode_listen(st: &mut Pb<'_>) {
+    let v: [u32; 6] = core::array::from_fn(|i| LISTEN[i].load(Ordering::Relaxed));
+    if v[0] == 0 {
+        return;
+    }
+    st.msg(38, |l| {
+        for (f, x) in (1u32..).zip(v) {
+            l.u(f, u64::from(x));
+        }
+    });
+}
+
 fn app_off(frame: &[u8], out: &mut [u8]) -> i32 {
     match client_arm(frame) {
         Some((gateway::arm::GET_MESH, _)) => {
             let mut w = Pb::new(out);
-            w.msg(SMSG_MESH, |i| i.msg(2, |_| {}));
+            w.msg(SMSG_MESH, |i| i.msg(2, encode_listen));
             if w.ok {
                 w.n as i32
             } else {
@@ -2282,6 +2310,19 @@ mod tests {
         assert!(body.windows(2).any(|w| w == [0x10, err::NO_MESH as u8]), "NO_MESH: {body:02x?}");
         // Anything else is not the mesh's.
         assert_eq!(app_off(&[0x0a, 0x00], &mut out), -2);
+        // (One test: LISTEN is global.) Why it isn't listening: waiting for memory, too
+        // many LEDs (1024 configured, about 560 would listen).
+        ns_mesh_listen_set(3, 74604, 97760, true, 1024, 560);
+        let n = app_off(&[0xa2, 0x06, 0x00], &mut out) as usize;
+        let st = &out[5..n]; // ServerMessage{mesh(55){state(2){listen(38){...}}}}
+        assert_eq!(&st[..2], &[0xb2, 0x02], "MeshState.listen = 38: {st:02x?}");
+        let body = &st[3..];
+        assert_eq!(body[..2], [0x08, 3], "state");
+        assert!(body.windows(2).any(|w| w == [0x20, 1]), "too_many_leds: {body:02x?}");
+        assert!(body.windows(3).any(|w| w == [0x28, 0x80, 0x08]), "leds 1024: {body:02x?}");
+        ns_mesh_listen_set(0, 0, 0, false, 0, 0);
+        let n = app_off(&[0xa2, 0x06, 0x00], &mut out);
+        assert_eq!(&out[..n as usize], &[0xba, 0x03, 0x02, 0x12, 0x00], "unset: as before");
     }
 
     #[test]
