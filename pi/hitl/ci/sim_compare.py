@@ -17,17 +17,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 
-
-def read_tests(text: str) -> list[str]:
-    """Labels from ci_tests.txt: one per line, `#` comments and blank lines skipped."""
-    out = []
-    for line in text.splitlines():
-        line = line.split("#", 1)[0].strip()
-        if line:
-            out.append(line)
-    return out
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sim_plan  # noqa: E402
 
 
 def verdicts(records: list[dict]) -> dict[str, str]:
@@ -43,15 +37,29 @@ def _passed(v: str) -> bool | None:
     return None  # not run, quarantined, unknown: no comparison
 
 
-def compare(tests: list[str], sim: dict[str, str], rig: dict[str, str] | None) -> list[dict]:
+def compare(
+    tests: list[sim_plan.Test], sim: dict[str, str], rig: dict[str, str] | None
+) -> list[dict]:
     rows = []
-    for label in tests:
+    for t in tests:
+        label = t.label
         s = sim.get(label, "NOT_RUN")
         r = rig.get(label, "NOT_SELECTED") if rig is not None else "NO_RUN"
         ps, pr = _passed(s), _passed(r)
         agree = "" if ps is None or pr is None else ("yes" if ps == pr else "NO")
-        rows.append({"label": label, "sim": s, "rig": r, "agree": agree})
+        rows.append(
+            {"label": label, "sim": s, "rig": r, "agree": agree, "mark": t.mark, "reason": t.reason}
+        )
     return rows
+
+
+def unexpected_passes(rows: list[dict]) -> list[str]:
+    """Tests marked known-fail that passed: their mark in ci_tests.txt should go."""
+    return [_name(r) for r in rows if r["mark"] and _passed(r["sim"])]
+
+
+def _name(row: dict) -> str:
+    return row["label"].rsplit(":", 1)[-1]
 
 
 def markdown(rows: list[dict], rig_url: str = "", rig_label: str = "real rig") -> str:
@@ -60,19 +68,22 @@ def markdown(rows: list[dict], rig_url: str = "", rig_label: str = "real rig") -
     both = [r for r in rows if r["agree"]]
     differ = [r for r in rows if r["agree"] == "NO"]
     rig = f"[{rig_label}]({rig_url})" if rig_url else rig_label
+    out = [r for r in rows if r["mark"] == sim_plan.NOT_RUN]
     lines = [
         "## HITL on the simulator (informational)",
         "",
-        f"{sim_pass} of {n} pass on the simulated ESP32-C6. "
+        f"{sim_pass} of {n} pass on the simulated ESP32-C6; {len(out)} are left out. "
         f"{len(both)} also have a {rig} verdict; "
         f"{len(differ)} of those disagree. This lane never gates.",
         "",
-        f"| test | simulator | {rig} | agree |",
-        "| --- | --- | --- | --- |",
+        f"| test | simulator | {rig} | agree | known failure on the simulator |",
+        "| --- | --- | --- | --- | --- |",
     ]
     for r in rows:
-        name = r["label"].rsplit(":", 1)[-1]
-        lines.append(f"| `{name}` | {r['sim']} | {r['rig']} | {r['agree']} |")
+        lines.append(f"| `{_name(r)}` | {r['sim']} | {r['rig']} | {r['agree']} | {r['reason']} |")
+    if surprise := unexpected_passes(rows):
+        names = ", ".join(f"`{x}`" for x in surprise)
+        lines[2:2] = [f"**Passed unexpectedly: {names}.** Drop the mark in ci_tests.txt.", ""]
     return "\n".join(lines) + "\n"
 
 
@@ -87,7 +98,7 @@ def main(argv=None) -> int:
     p.add_argument("--json-out")
     a = p.parse_args(argv)
     with open(a.tests) as f:
-        tests = read_tests(f.read())
+        tests = sim_plan.parse(f.read())
     sim: dict[str, str] = {}
     for path in a.sim:
         try:
@@ -105,6 +116,8 @@ def main(argv=None) -> int:
     rows = compare(tests, sim, rig)
     md = markdown(rows, a.rig_url if rig is not None else "", a.rig_label or "real rig")
     print(md)
+    for name in unexpected_passes(rows):
+        print(f"::warning title=HITL sim: {name} passes now::drop its mark in ci_tests.txt")
     if a.summary:
         with open(a.summary, "a") as f:
             f.write(md)
