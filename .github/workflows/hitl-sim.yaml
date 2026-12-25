@@ -8,10 +8,9 @@
 # anything is decided about gating. It gates nothing: the sim job is continue-on-error
 # and no branch protection requires it.
 #
-# It must never hold up what does gate. A full run is 6 shards of up to ~3 h, and on every
-# PR and merge train it held about half of the repo's Actions slots (12 of 26 running jobs
-# on 2026-12-25, with 83 runs queued behind). So it runs on main and on request, and
-# on a PR only when the lane itself changes, at most 2 shards at a time. A new push to main
+# It must never hold up what does gate: on every PR and merge train it once held about half
+# of the repo's Actions slots (2026-12-25). So it runs on main and on request, and on a PR
+# only when the lane itself changes, on 4 runners for about 40 min. A new push to main
 # waits for the running one (GitHub keeps the newest pending), so runs finish.
 #
 # Needs two repository secrets (Settings -> Secrets and variables -> Actions):
@@ -30,6 +29,10 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      tests:
+        description: 'Only these tests, once each, on one runner (names from pi/hitl/sim/ci_tests.txt, space separated)'
+        default: ''
 concurrency:
   group: hitl-sim-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -39,7 +42,9 @@ env:
   # simantic-dev/examples at a pinned commit: the BLE central and WS2812 decoder peers
   # the backend's scenario loads (stdlib-only Python).
   PYRITE_EXAMPLES_SHA: 64d6d0c21c64ccc8119cfc17d016c93846759d44
-  SHARDS: '6'
+  # Runners, and sims at a time on each.
+  SHARDS: '4'
+  JOBS: '2'
 jobs:
   gate:
     # Never for a fork PR (it gets no secrets anyway): the sim job needs this one, so
@@ -48,6 +53,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       enabled: ${{ steps.check.outputs.enabled }}
+      shards: ${{ inputs.tests && '[0]' || '[0, 1, 2, 3]' }}
     steps:
       - name: Is the Simantic CI secret set?
         id: check
@@ -68,12 +74,11 @@ jobs:
     runs-on: ubuntu-24.04
     # Informational: a failing or broken sim run never fails the workflow.
     continue-on-error: true
-    timeout-minutes: 330
+    timeout-minutes: 120
     strategy:
       fail-fast: false
-      max-parallel: 2
       matrix:
-        shard: [0, 1, 2, 3, 4, 5]
+        shard: ${{ fromJSON(needs.gate.outputs.shards) }}
     env:
       HITL_PYRITE_LOGDIR: ${{ github.workspace }}/hitl-sim-logs
       # The tests' clock follows the sim's, and chip resets are in place (sim 0.11.10+).
@@ -162,43 +167,56 @@ jobs:
         with:
           mode: wait
 
-      # This shard's tests: every SHARDS-th label of ci_tests.txt (longest first), run one
-      # at a time (each holds a whole sim). Bazel builds each test's firmware from this
-      # commit, as the real-rig lane does. TestRunner=local so the tests reach the sim
-      # binary and ~/.sim_id outside the sandbox. The verdict is the real-rig lane's own
-      # (pi/hitl/ci/hitl_verdict.py), written per shard for the report job.
+      # This shard's tests (pi/hitl/ci/sim_plan.py: balanced by measured time), the
+      # longest JOBS of them first; each holds a whole sim, and the runner has 4 vCPUs. A test known to fail here runs
+      # once (its FAIL is still reported); any other gets one retry. Bazel builds each test's
+      # firmware from this commit, as the real-rig lane does. TestRunner=local so the tests
+      # reach the sim binary and ~/.sim_id outside the sandbox. A test may take 65 min: the
+      # backend stops a sim after 60, so its own message comes first. The verdict is the
+      # real-rig lane's own (pi/hitl/ci/hitl_verdict.py), written per shard for the report job.
       - name: Run this shard on the simulator
         run: |
           t="$RUNNER_TEMP"
-          sed 's/#.*//' pi/hitl/sim/ci_tests.txt | awk 'NF { if ((n++ % ENVIRON["SHARDS"]) == ENVIRON["SHARD"]) print $1 }' > "$t/shard.txt"
-          echo "shard ${SHARD}: $(wc -l < "$t/shard.txt") tests"; cat "$t/shard.txt"
-          e=0
-          bazel test $(cat "$t/shard.txt") \
-            -c opt \
-            --experimental_worker_for_repo_fetching=off \
-            --loading_phase_threads=1 \
-            --disk_cache="$HOME/.cache/bazel-disk" \
-            --test_output=errors \
-            --local_test_jobs=1 \
-            --flaky_test_attempts=2 \
-            --test_timeout=-1,-1,-1,10800 \
-            --strategy=TestRunner=local \
-            --test_env=HITL_BACKEND=pyrite \
-            --test_env=HOME \
-            --test_env=PYRITE_SIM \
-            --test_env=PYRITE_PEERS \
-            --test_env=HITL_PYRITE_ESPTOOL \
-            --test_env=HITL_PYRITE_LOGDIR \
-            --test_env=HITL_PYRITE_VTIME \
-            --test_env=HITL_PYRITE_RFC2217 \
-            --test_env=HITL_PYRITE_TIME_SCALE \
-            --test_env=SIM_NO_UPDATE_CHECK \
-            --test_env=GITHUB_SHA \
-            --build_event_json_file="$t/bep.json" || e=$?
-          python3 pi/hitl/ci/hitl_verdict.py --targets "$t/shard.txt" --bep "$t/bep.json" --bazel-exit "$e" \
+          python3 pi/hitl/ci/sim_plan.py --tests pi/hitl/sim/ci_tests.txt \
+            --shards "$SHARDS" --jobs "$JOBS" --shard "$SHARD" --only "$TESTS" \
+            --out "$t/shard.txt" --once "$t/once.txt"
+          once=()
+          while read -r l; do once+=("--flaky_test_attempts=^$l\$@1"); done < "$t/once.txt"
+          head -n "$JOBS" "$t/shard.txt" > "$t/group-1.txt"
+          tail -n "+$((JOBS + 1))" "$t/shard.txt" > "$t/group-2.txt"
+          args=()
+          for g in 1 2; do
+            [ -s "$t/group-$g.txt" ] || continue
+            e=0
+            bazel test $(cat "$t/group-$g.txt") \
+              -c opt \
+              --experimental_worker_for_repo_fetching=off \
+              --loading_phase_threads=1 \
+              --disk_cache="$HOME/.cache/bazel-disk" \
+              --test_output=errors \
+              --local_test_jobs="$JOBS" \
+              --flaky_test_attempts=2 "${once[@]}" \
+              --test_timeout=-1,-1,-1,3900 \
+              --strategy=TestRunner=local \
+              --test_env=HITL_BACKEND=pyrite \
+              --test_env=HOME \
+              --test_env=PYRITE_SIM \
+              --test_env=PYRITE_PEERS \
+              --test_env=HITL_PYRITE_ESPTOOL \
+              --test_env=HITL_PYRITE_LOGDIR \
+              --test_env=HITL_PYRITE_VTIME \
+              --test_env=HITL_PYRITE_RFC2217 \
+              --test_env=HITL_PYRITE_TIME_SCALE \
+              --test_env=SIM_NO_UPDATE_CHECK \
+              --test_env=GITHUB_SHA \
+              --build_event_json_file="$t/bep-$g.json" || e=$?
+            args+=(--bep "$t/bep-$g.json" --bazel-exit "$e")
+          done
+          python3 pi/hitl/ci/hitl_verdict.py --targets "$t/shard.txt" "${args[@]}" \
             --json-out "$t/sim-verdict-${SHARD}.json" --summary "$GITHUB_STEP_SUMMARY" || true
         env:
           SHARD: ${{ matrix.shard }}
+          TESTS: ${{ inputs.tests }}
 
       - name: Upload this shard's verdict and serial logs
         if: always()
