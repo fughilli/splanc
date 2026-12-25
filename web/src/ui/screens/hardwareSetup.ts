@@ -51,6 +51,7 @@ import type { ColorBlock } from "@ledmapper/protocol";
 import { installHardwareSetupStyles } from "./hardwareSetup.css";
 import { deviceHasPower } from "../../power/power";
 import { wireFpsCeiling } from "../../net/ledWire";
+import { ledRoomNotice } from "../../net/ledRoom";
 import { openCurtainLayoutSheet } from "../../halloween/layoutSheet";
 import { busyPins, capsFromWire, describeOutput, type EthernetCaps, type EthernetState } from "../../net/ethernet";
 import {
@@ -248,6 +249,10 @@ export function HardwareSetupScreen(_router: Router): Screen {
   // The board's reported capabilities (pin catalog + LED modes), captured from
   // hardware_config_state; null until hydrated or on firmware that reports none.
   let boardCaps: BoardCapabilitiesFlat | null = null;
+  // LEDs the lamp's buffers hold this boot (0 = not reported), and whether it is about to
+  // restart to resize them (the counts are ahead of the buffers until then).
+  let ledCapacity = 0;
+  let resizing = false;
   // Outcome of the last get_hardware_config round-trip, so the empty-state note
   // can tell apart (a) not connected, (b) the firmware answered but reports no
   // channels, and (c) the firmware never answered — the tell-tale of firmware too
@@ -328,6 +333,8 @@ export function HardwareSetupScreen(_router: Router): Screen {
       const st = await c.getHardwareConfig();
       channels = st.channels.map((x) => ({ ...x }));
       boardCaps = st.board ?? null;
+      ledCapacity = st.ledCapacity ?? 0;
+      resizing = false;
       configState = channels.length > 0 ? "ok" : "empty";
       render();
       if (ethCaps()) {
@@ -376,6 +383,8 @@ export function HardwareSetupScreen(_router: Router): Screen {
       const st = await c.setHardwareConfig({ channel: ch, ledCount, commit: true });
       channels = st.channels.map((x) => ({ ...x }));
       if (st.board) boardCaps = st.board;
+      ledCapacity = st.ledCapacity ?? ledCapacity;
+      resizing = st.rebootRequired === true;
       // The next "New map" should cover every channel's LEDs.
       const total = totalLeds();
       if (total > 0) prefs.setCaptureLedCount(total);
@@ -518,6 +527,8 @@ export function HardwareSetupScreen(_router: Router): Screen {
     if (channels.length === 0) parts.push(emptyNote());
     else {
       const net = netDeps();
+      const room = resizing ? null : ledRoomNotice(totalLeds(), ledCapacity);
+      if (room) parts.push(roomGroup(room));
       parts.push(outputsGroup(net));
       for (const x of channels.filter((c) => !isNet(c))) {
         const folded =
@@ -538,6 +549,17 @@ export function HardwareSetupScreen(_router: Router): Screen {
     const sg = strideGroup();
     if (sg) parts.push(sg);
     body.replaceChildren(...parts);
+  }
+
+  /** The lamp started with fewer LEDs than configured (net/ledRoom.ts). */
+  function roomGroup(text: string): HTMLElement {
+    const g = group("Not every LED fits");
+    const note = document.createElement("div");
+    note.className = "hw-hint hw-room";
+    note.setAttribute("role", "status");
+    note.textContent = text;
+    g.append(note);
+    return g;
   }
 
   /** A way to the Sensors page (lamp power: a touch sensor toggles the lamp). */

@@ -216,6 +216,7 @@ py_library(
         "no_reboot_no_park_core.py",
         "osc_deck_follow_core.py",
         "ota_core.py",
+        "p4_big_lamp_core.py",
         "p4_eth_runtime_core.py",
         "phase_timer.py",
         "poe_switch.py",
@@ -1478,6 +1479,40 @@ py_test(
     },
     imports = ["."],
     main = "hitl_p4_eth_runtime.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# The P4 stays reachable at its largest configuration (hitl_p4_big_lamp.py): 1024+1024 LEDs,
+# then Ethernet saved too and a restart. Its link to the C6 used to get what the LED buffers
+# and Ethernet left. Seeded esp32p4-c6 unit with the `ethernet` cap. Pure verdict in
+# p4_big_lamp_core.py (//pi/hitl/tests:hitl_test).
+py_test(
+    name = "p4_big_lamp",
+    timeout = "eternal",
+    srcs = [
+        "hitl_map_upload.py",
+        "hitl_p4_big_lamp.py",
+        "hitl_p4_eth_runtime.py",
+    ],
+    data = [
+        "//firmware/player_app:esp32p4_player_c6_flashbundle",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32p4_player_c6_flashbundle.tar",
+        "HITL_SKU": "esp32p4-c6",
+    },
+    imports = ["."],
+    main = "hitl_p4_big_lamp.py",
     tags = [
         "hitl",
         "manual",
