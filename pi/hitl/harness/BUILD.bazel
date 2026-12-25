@@ -154,6 +154,7 @@ py_library(
         "bridge_mesh_join_core.py",
         "bridge_recovery.py",
         "bridge_recovery_freshness.py",
+        "c3_boot_core.py",
         "clock_app_core.py",
         "clock_rtc_absent_core.py",
         "clock_sntp_core.py",
@@ -1479,6 +1480,41 @@ py_test(
     },
     imports = ["."],
     main = "hitl_p4_eth_runtime.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# The ESP32-C3 image boots and advertises over Bluetooth on a real board (hitl_c3_boot.py): it
+# was build-only and crash-looped unnoticed. Needs a free esp32c3 unit (rig-1 has two). Pure
+# verdict in c3_boot_core.py.
+py_test(
+    name = "c3_boot",
+    timeout = "eternal",
+    srcs = [
+        "hitl_c3_boot.py",
+        "hitl_p4_eth_runtime.py",
+    ],
+    data = [
+        "ble_name_watch.py",
+        "hitl_improv.py",
+        "improv.py",
+        "//firmware/player_app:esp32c3_netstack_flashbundle",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c3_netstack_flashbundle.tar",
+        "HITL_SKU": "esp32c3",
+    },
+    imports = ["."],
+    main = "hitl_c3_boot.py",
     tags = [
         "hitl",
         "manual",

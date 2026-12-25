@@ -35,6 +35,7 @@ py_test(
         "test_bridge_mesh_join_core.py",
         "test_bridge_recovery.py",
         "test_bridge_recovery_freshness.py",
+        "test_c3_boot_core.py",
         "test_catalog_multidut_isolation.py",
         "test_catalog_stable_identity.py",
         "test_ci_orchestration.py",
