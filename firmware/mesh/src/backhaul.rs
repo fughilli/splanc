@@ -13,6 +13,33 @@ pub type NodeId = u16;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct BackhaulId(pub u8);
 
+/// Which sealed frames this node can open (its guard's key, [`crate::security`]): a backhaul
+/// with a bounded receive queue leaves the others out of it, so frames of meshes the node
+/// holds no key for cannot crowd out the plain frames it waits for (an invite, an advert).
+/// Plain frames ([`crate::envelope::EPOCH_PLAIN`]) are always taken.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Readable {
+    /// Every frame (no guard state given yet; tests that drive a backhaul alone).
+    #[default]
+    Any,
+    /// Plain frames only: no key.
+    Plain,
+    /// Plain frames, and sealed frames of this mesh.
+    Mesh(u32),
+}
+
+impl Readable {
+    /// Whether a frame with this envelope header is worth queueing.
+    pub fn takes(self, h: &crate::envelope::Header) -> bool {
+        match self {
+            Readable::Any => true,
+            _ if h.epoch == crate::envelope::EPOCH_PLAIN => true,
+            Readable::Plain => false,
+            Readable::Mesh(id) => h.mesh_id == id,
+        }
+    }
+}
+
 /// What a frame is for, so a backhaul can pick how to carry it (M3, design §4.1/§4.3): on
 /// 802.11, discovery (beacons, adverts, joins) always goes out as one broadcast, where a lost
 /// frame costs nothing (the next one comes within a second); data can go as unicasts with
@@ -113,6 +140,9 @@ pub trait Backhaul {
     }
     /// Next received frame, copied into `buf` (at least `mtu()` bytes), with its metadata.
     fn recv(&mut self, buf: &mut [u8]) -> Option<RxMeta>;
+    /// The sealed frames this node can open now (the stack says so every tick). Backhauls
+    /// that queue every frame keep the default.
+    fn set_readable(&mut self, _r: Readable) {}
     /// Whether this node may transmit now (its TDMA slot on UWB; on 802.11 whenever the TX
     /// queue has room).
     fn may_send(&self, now_us: i64) -> bool;
