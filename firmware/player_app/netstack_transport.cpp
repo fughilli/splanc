@@ -4035,6 +4035,7 @@ void netstack_loop() {
   // Discovery steps aside while a BLE central is connected (#1360): before the pass, so a
   // paused mesh isn't serviced.
   lm_mesh::discovery_central(improv_ble_central_connected());
+  lm_mesh::discovery_retry();  // a discovery that found no room tries again (bounded backoff)
   if (g_mesh) lm_mesh::service(st == DONE);
   probe.mark(kSegMesh);
 
