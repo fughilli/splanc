@@ -8,6 +8,12 @@
 # anything is decided about gating. It gates nothing: the sim job is continue-on-error
 # and no branch protection requires it.
 #
+# It must never hold up what does gate. A full run is 6 shards of up to ~3 h, and on every
+# PR and merge train it held about half of the repo's Actions slots (12 of 26 running jobs
+# on 2026-12-25, with 83 runs queued behind). So it runs on main and on request, and
+# on a PR only when the lane itself changes, at most 2 shards at a time. A new push to main
+# waits for the running one (GitHub keeps the newest pending), so runs finish.
+#
 # Needs two repository secrets (Settings -> Secrets and variables -> Actions):
 #   SIMANTIC_TOKEN  a Simantic API key for CI
 #   SIMANTIC_EMAIL  the email of the Simantic account that key belongs to (sim's
@@ -18,11 +24,7 @@ name: HITL on simulator
 on:
   pull_request:
     paths:
-      - 'firmware/**'
-      - 'pi/hitl/**'
-      - 'shared/protocol/**'
-      - 'MODULE.bazel'
-      - 'MODULE.bazel.lock'
+      - 'pi/hitl/sim/**'
       - '.github/workflows/hitl-sim.yaml'
   push:
     branches:
@@ -30,7 +32,7 @@ on:
   workflow_dispatch:
 concurrency:
   group: hitl-sim-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 env:
@@ -69,6 +71,7 @@ jobs:
     timeout-minutes: 330
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         shard: [0, 1, 2, 3, 4, 5]
     env:
