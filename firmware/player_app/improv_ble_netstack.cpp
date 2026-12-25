@@ -51,6 +51,7 @@ void ns_ble_player_notify(const uint8_t *data, uint32_t len);
 uint32_t ns_ble_player_poll_notify(uint8_t *out, uint32_t cap);
 uint32_t ns_ble_take_wifi(uint8_t *ssid, uint32_t ssid_cap, uint8_t *pass, uint32_t pass_cap);
 uint32_t ns_ble_take_identify();
+uint32_t ns_ble_improv_used();
 void ns_ble_provision_result(uint32_t ok, const uint8_t *url, uint32_t url_len);
 void ns_ble_provision_fail(uint32_t reason);
 void ns_ble_report_delivered();
@@ -598,6 +599,10 @@ bool player_ble_notify_hold(uint32_t now_ms, uint32_t cap_ms) {
 }
 
 bool improv_ble_player_used() { return g_player_used; }
+
+bool improv_ble_phone_used() {
+  return improv_ble_central_connected() && (g_player_used || ns_ble_improv_used() != 0);
+}
 
 void player_ble_poll() {
   player_notify_track();

@@ -3,9 +3,10 @@
 One C6 in no mesh, wire-provisioned onto the rig's AP, a large effect loaded over wss. Each
 cycle:
 
-  pause    a BLE central connects (mesh_ble_hold.py, the rig's real BLE adapter): a lamp
-           that is only listening turns its mesh off and FREES the block (mesh_glue.h
-           discovery_central; g_spare too). While the central holds the link, a wss session
+  pause    a BLE central connects (mesh_ble_hold.py, the rig's real BLE adapter) and a wss
+           session arrives while it holds the link: a lamp that is only listening turns its
+           mesh off and FREES the block (mesh_glue.h discovery_central; g_spare too; a central
+           that only connects no longer pauses, mesh_disc_pause.h). Meanwhile a wss session
            loads the large effect again, then an app session opens and stays open (busy
            pings) until the lamp listens again: its TLS buffers sit in the hole the block
            left, the way a phone that provisioned over BLE and stays on wss leaves them
@@ -187,11 +188,13 @@ def run(args: argparse.Namespace) -> int:
             out: list = []
             th = threading.Thread(target=_ble_hold, args=(r, ble, args.hold_s, out))
             th.start()
+            # The central only connects (no Improv write): discovery pauses when the wss
+            # session below arrives while it is connected (mesh_disc_pause.h), not at the
+            # connect. Wait for the link, then let the session trigger the pause.
             try:
-                d.wait_raw(r"discovery: paused while a BLE central", 90, start)
-                cyc["paused"] = True
+                d.wait_raw(r"\[ble\] link state=7 connected=1", 90, start)
             except TimeoutError:
-                cyc["paused"] = False
+                pass
             # Held: a wss session loads the large effect again, then the app's session stays
             # open (busy pings) across the central going and the fresh MESH ON: its TLS
             # buffers, allocated while the block is freed, sit in the hole (the field case:
@@ -201,6 +204,11 @@ def run(args: argparse.Namespace) -> int:
                     asyncio.run(_load_effect(url, fxb, args.leds))
                 except Exception as e:  # noqa: BLE001 — recorded; the heap is what's measured
                     cyc.setdefault("session_errors", []).append(f"{type(e).__name__}: {e}")
+            try:
+                d.wait_raw(r"discovery: paused while a BLE central", 30, start)
+                cyc["paused"] = True
+            except TimeoutError:
+                cyc["paused"] = False
             stop = threading.Event()
             stats: dict = {}
 
