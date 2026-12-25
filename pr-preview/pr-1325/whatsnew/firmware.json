@@ -3,6 +3,444 @@
  "product": "firmware",
  "releases": [
   {
+   "version": "1.19.4",
+   "tag": "firmware-v1.19.4",
+   "name": "firmware-v1.19.4",
+   "date": "2026-12-23T20:03:47Z",
+   "url": "https://github.com/fughilli/splanc/releases/tag/firmware-v1.19.4",
+   "prerelease": false,
+   "body": [
+    {
+     "t": "h1",
+     "c": [
+      "Firmware 1.19.4"
+     ]
+    },
+    {
+     "t": "h2",
+     "c": [
+      "Fixed"
+     ]
+    },
+    {
+     "t": "ul",
+     "c": [
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "A mesh lamp keeps the effect you load on it directly."
+         ]
+        },
+        " Before this release, a lamp in a mesh could lose an",
+        {
+         "t": "br"
+        },
+        "\neffect you loaded on that one lamp (not shared to the whole mesh): the next time any app connected to the",
+        {
+         "t": "br"
+        },
+        "\ngateway lamp, or the lamp restarted, it went back to the mesh's shared effect and stored that instead. It now",
+        {
+         "t": "br"
+        },
+        "\nkeeps your newer effect. A newer effect shared to the whole mesh still replaces it, as before.",
+        {
+         "t": "br"
+        },
+        "\n(",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1416"
+         },
+         "c": [
+          "#1416"
+         ]
+        },
+        ", ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1439"
+         },
+         "c": [
+          "#1439"
+         ]
+        },
+        "; on P4 lamps the fix needs ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1439"
+         },
+         "c": [
+          "#1439"
+         ]
+        },
+        ".)"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "Sending a lamp its own map again keeps its LED groups."
+         ]
+        },
+        " Before this release, any map upload deleted the",
+        {
+         "t": "br"
+        },
+        "\nlamp's LED groups and topology, even when it was the same map. Now the same map (same map, LED count and LED",
+        {
+         "t": "br"
+        },
+        "\npositions) keeps them; a different map still clears them. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1459"
+         },
+         "c": [
+          "#1459"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "A P4 lamp stops its LED output and Ethernet before it restarts into an update."
+         ]
+        },
+        " Until now the restart at",
+        {
+         "t": "br"
+        },
+        "\nthe end of an update ran while the lamp was still rendering and sending, and a lamp could crash on the way",
+        {
+         "t": "br"
+        },
+        "\ninto the new firmware. From this release on, the lamp parks rendering, the LED output, DDP and Ethernet first",
+        {
+         "t": "br"
+        },
+        "\n(about 10-20 ms), then restarts. This protects every update from this release to the next one; it can't",
+        {
+         "t": "br"
+        },
+        "\nchange the restart in 1.19.3 itself (see Known issues). (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1493"
+         },
+         "c": [
+          "#1493"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "The first shared effect on idle mesh lamps starts at the same moment on every lamp."
+         ]
+        },
+        " Before, lamps that",
+        {
+         "t": "br"
+        },
+        "\nwere showing nothing could start a shared effect up to about 56 ms apart. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1482"
+         },
+         "c": [
+          "#1482"
+         ]
+        },
+        ")"
+       ]
+      }
+     ]
+    },
+    {
+     "t": "h2",
+     "c": [
+      "Upgrading a mesh"
+     ]
+    },
+    {
+     "t": "ul",
+     "c": [
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "Update every lamp in a mesh before you rely on that fix."
+         ]
+        },
+        " It only works when both the gateway lamp and the",
+        {
+         "t": "br"
+        },
+        "\nlamp you load the effect on run this release. Updating the gateway lamp first is not enough, and neither is",
+        {
+         "t": "br"
+        },
+        "\nupdating the other lamps first: while a mesh mixes old and new lamps, a lamp can still go back to the mesh's",
+        {
+         "t": "br"
+        },
+        "\neffect."
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "Until then, use the workaround:"
+         ]
+        },
+        " to show a different effect on one lamp, load just the effect on that lamp",
+        {
+         "t": "br"
+        },
+        "\n(submit_effect on deck A, activated, or load_stored_effect). Don't re-send the map: it doesn't help, and on",
+        {
+         "t": "br"
+        },
+        "\nolder releases it deletes the lamp's LED groups and topology. The effect also becomes the lamp's boot effect.",
+        {
+         "t": "br"
+        },
+        "\nOn an older lamp the mesh can still put its own effect back when the app opens a new session to the gateway",
+        {
+         "t": "br"
+        },
+        "\nlamp or the lamp reboots. If that happens, load the effect again, or reboot the gateway lamp to stop it."
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "Updating a whole mesh in one session, members first (for example all six lamps)."
+         ]
+        },
+        " While you update, the",
+        {
+         "t": "br"
+        },
+        "\nmesh is mixed, so the old rule applies:\n",
+        {
+         "t": "ul",
+         "c": [
+          {
+           "t": "li",
+           "c": [
+            "Each lamp restarts after its update and rejoins the mesh, and the gateway lamp then sends it the mesh's",
+            {
+             "t": "br"
+            },
+            "\neffect. Until the gateway lamp is updated, any effect you loaded on one lamp is replaced by the mesh's",
+            {
+             "t": "br"
+            },
+            "\neffect when that lamp restarts, or when the app opens a new session to the gateway lamp."
+           ]
+          },
+          {
+           "t": "li",
+           "c": [
+            "The gateway lamp's own update restarts it last. After that, the mesh doesn't send its effect to the lamps",
+            {
+             "t": "br"
+            },
+            "\nagain until the next effect you share to the whole mesh."
+           ]
+          },
+          {
+           "t": "li",
+           "c": [
+            "So: update all the lamps first, check that every lamp shows the mesh's effect, and only then load effects on",
+            {
+             "t": "br"
+            },
+            "\nsingle lamps. From then on they keep them."
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "t": "p",
+     "c": [
+      "(Mixed-mesh behaviour measured on rig hardware with a C6 player standing in for the older release; the field",
+      {
+       "t": "br"
+      },
+      "\nlamps are P4s. The one-session, members-first case is derived from those two-lamp runs, not measured with six",
+      {
+       "t": "br"
+      },
+      "\nlamps.)"
+     ]
+    },
+    {
+     "t": "h2",
+     "c": [
+      "Known issues"
+     ]
+    },
+    {
+     "t": "ul",
+     "c": [
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "Updating a P4 lamp from 1.19.3 can show one crash on the way."
+         ]
+        },
+        " In about 1 of 16 rig updates from 1.19.3,",
+        {
+         "t": "br"
+        },
+        "\nthe old firmware crashed (a cache-register fault) while restarting into the new one. The lamp then started the",
+        {
+         "t": "br"
+        },
+        "\nnew firmware normally, kept its settings and effect, and the update completed. It happens at most once per lamp,",
+        {
+         "t": "br"
+        },
+        "\nin the old firmware, so this release can't remove it; the crash report in the lamp's log can be ignored."
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "A P4 lamp that goes back to 1.19.3 keeps the newer C6 firmware."
+         ]
+        },
+        " If an update is rolled back, or you",
+        {
+         "t": "br"
+        },
+        "\ninstall 1.19.3 again on purpose, the lamp runs 1.19.3 on its main processor, but 1.19.3 can't rewrite the C6",
+        {
+         "t": "br"
+        },
+        "\nradio chip's newer firmware. What you'd see: the lamp works normally (LED setup, effect and DDP output all",
+        {
+         "t": "br"
+        },
+        "\nkept on rig hardware), but each time it starts, it spends about half a second failing to update the C6, and",
+        {
+         "t": "br"
+        },
+        "\nits update status says the C6 is out of date. Installing this release again fixes it. This combination has not",
+        {
+         "t": "br"
+        },
+        "\nbeen tested with the exact parts a 1.19.3 lamp ships with (the rig can't hold that setup yet); the rig test",
+        {
+         "t": "br"
+        },
+        "\nused 1.19.3 on a C6 that already had the newer firmware."
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "DDP output can briefly fail to send during an update."
+         ]
+        },
+        " On rig hardware, a P4 lamp sending DDP failed some",
+        {
+         "t": "br"
+        },
+        "\nsends (\"out of memory\", 87 in 4 short bursts) in the last few seconds of receiving an update. Output recovers",
+        {
+         "t": "br"
+        },
+        "\non its own. The cause is still open. A diagnostic that records the lamp's memory state when it happens comes",
+        {
+         "t": "br"
+        },
+        "\nin the next release (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1481"
+         },
+         "c": [
+          "#1481"
+         ]
+        },
+        ")."
+       ]
+      }
+     ]
+    },
+    {
+     "t": "p",
+     "c": [
+      {
+       "t": "strong",
+       "c": [
+        "Full Changelog"
+       ]
+      },
+      ": ",
+      {
+       "t": "a",
+       "a": {
+        "href": "https://github.com/fughilli/splanc/compare/firmware-v1.19.3...firmware-v1.19.4"
+       },
+       "c": [
+        "firmware-v1.19.3...firmware-v1.19.4"
+       ]
+      }
+     ]
+    }
+   ],
+   "media": []
+  },
+  {
    "version": "1.19.3",
    "tag": "firmware-v1.19.3",
    "name": "firmware-v1.19.3",

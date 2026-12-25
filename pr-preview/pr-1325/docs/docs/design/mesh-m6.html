@@ -282,6 +282,7 @@
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../requirements-driven-development.html">Requirements-driven development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../infra-risk-analysis.html">Infrastructure risk analysis</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">Meta</span></p>
 <ul>
@@ -480,6 +481,16 @@ current look (deck A’s uniform values, brightness, crossfade: <code class="doc
 at once. A member whose persisted effect is that blob (the rebooted one) finds it there by
 hash: no fetch and no reload; the state frames still apply. A member that answered a share’s
 second phase with anything but OK gets a catch-up too.</p>
+<p><strong>Ordering: a newer local load stays.</strong> A catch-up carries when the gateway’s look last
+changed (its <code class="docutils literal notranslate"><span class="pre">apply_at</span></code>, unused with <code class="docutils literal notranslate"><span class="pre">NOW</span></code>: mesh seconds + 1 on synced mesh time, 0 unknown).
+Each member keeps a record of its deck-A effect (<code class="docutils literal notranslate"><span class="pre">/lfs/mesh_look.bin</span></code> on the chip that runs
+the mesh; on a P4 + C6 board, the C6): its hash, whether it came from the mesh or was loaded
+on this fixture (an app’s direct <code class="docutils literal notranslate"><span class="pre">submit_effect</span></code> / <code class="docutils literal notranslate"><span class="pre">load_stored_effect</span></code>), and when it first
+saw it. A catch-up leaves the member’s look alone (effect, deck B and state) when its effect
+was loaded locally at or after that change; a member that missed a newer mesh-wide change
+still takes it. The record survives a reboot (a re-read of the same fx.pb keeps it), so a
+rebooted member no longer reverts to the gateway’s look over its own newer one. Unknown
+times (an older gateway, mesh time not synced at either end) keep the old rule: it applies.</p>
 </section>
 <section id="firmware-firmware-player-app-mesh-blob-rs">
 <h3>Firmware (firmware/player_app/mesh_blob.rs)<a class="headerlink" href="#firmware-firmware-player-app-mesh-blob-rs" title="Link to this heading">¶</a></h3>
