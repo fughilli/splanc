@@ -2,7 +2,15 @@
 
 The serial lines are the firmware's, as logged on rig-5 (c6-70c6bc) in #1650's A/B."""
 
-from mesh_reform_core import BARE_PAUSED, NOT_RESUMED, events, grade_cycle, needed_bytes
+from mesh_reform_core import (
+    BARE_PAUSED,
+    FLOOR,
+    NOT_RESUMED,
+    events,
+    grade_cycle,
+    heap_floor_check,
+    needed_bytes,
+)
 
 PAUSE = "338012 [mesh] discovery: paused while a BLE central is connected (free 88704)"
 CONNECTED = "338012 [t=351008] [ble] link state=7 connected=1 leased=1 disc=0x16"
@@ -128,3 +136,27 @@ def test_kiosk_cycle_resumed_while_held_fails():
 def test_session_must_be_open():
     g = grade_cycle("field", events([PAUSE, LAMP_DROP, ON_GONE]), False, "")
     assert "the app's wss session did not open" in g["problems"]
+
+
+PN = "{ms} [player-netstack] map=300 leds heap={h} max=83956 min={m} rekeys=0 tls=1/2 slots=0/1"
+
+
+def test_heap_floor_check_reads_the_lamps_minimum():
+    setup = [PN.format(ms=1000, h=99000, m=28680)]
+    cycles = [
+        PN.format(ms=2000, h=89000, m=27000),
+        "3000 [mesh] heap after_on free=42388 min=27000",
+    ]
+    r = heap_floor_check(setup, cycles)
+    assert r["min_ever_start"] == 28680 and r["min_ever_end"] == 27000
+    assert r["lowest_free_seen"] == 42388 and not r["floor_breached"]
+
+
+def test_heap_floor_breached_only_by_a_dip_during_the_cycles():
+    # A dip under the floor in setup (an upload's borrow) is not the cycles'.
+    setup = [PN.format(ms=1000, h=99000, m=21000)]
+    assert not heap_floor_check(setup, [PN.format(ms=2000, h=90000, m=21000)])["floor_breached"]
+    r = heap_floor_check(
+        [PN.format(ms=1000, h=99000, m=28000)], [PN.format(ms=2000, h=90000, m=FLOOR - 1)]
+    )
+    assert r["floor_breached"]

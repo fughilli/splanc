@@ -51,7 +51,7 @@ from contextlib import ExitStack
 from hitl_led_timing import _hold as _ws_hold
 from hitl_mesh_smoke import MeshDut, _load_effect, _wait_lease
 from hitl_mesh_spike import _flash, _runfile
-from mesh_reform_core import NOT_RESUMED, events, grade_cycle, needed_bytes
+from mesh_reform_core import FLOOR, NOT_RESUMED, events, grade_cycle, heap_floor_check, needed_bytes
 from mesh_smoke_core import is_reset
 from provision import _BLE_MAC_RE, ble_advertising
 
@@ -117,15 +117,19 @@ def run(args: argparse.Namespace) -> int:
         d.send("MESH DISCOVER on")  # a fresh boot listens already (#721); this makes sure
         d.wait_raw(r"\[mesh\] discovery on", 10, m0)
         m0 = d.mark()
-        d.send("MESH INFO")  # needs the mesh on (listening)
-        state_bytes = int(
-            re.search(
-                r"state_bytes=(\d+)", d.wait_raw(r"\[mesh\] info .*state_bytes=", 10, m0)
-            ).group(1)
-        )
-        need = needed_bytes(state_bytes)
+        d.send("MESH INFO")  # listening: the mesh's size; else why it isn't listening
+        line = d.wait_raw(r"\[mesh\] (info .*state_bytes=|discovery: )", 10, m0)
+        if m := re.search(r"state_bytes=(\d+)", line):
+            state_bytes = int(m.group(1))
+            need = needed_bytes(state_bytes)
+        else:  # waiting for room: what it needs is in the line
+            state_bytes = None
+            m = re.search(r"needs (\d+) and", line)
+            need = int(m.group(1)) if m else None
+            _log(f"not listening at setup: {line.strip()}")
         results.update(unit=r._unit, ble=ble, state_bytes=state_bytes, needed=need)
         _log(f"state_bytes={state_bytes}: MESH ON needs one {need}-byte block")
+        cycles_mark = d.mark()
 
         hello_b64 = _player_hello_b64()
         plan = ["field"] * args.field + ["kiosk"] * args.kiosk
@@ -145,6 +149,10 @@ def run(args: argparse.Namespace) -> int:
                     break
         resets = [t for t in d.since(setup_mark) if is_reset(t)]
         results["resets"] = resets[:5]
+        # The lowest free heap: the lamp's own minimum (esp_get_minimum_free_heap_size, in
+        # its periodic [player-netstack] line) before and after the cycles, and the lowest
+        # free heap any of its lines showed during them.
+        results.update(heap_floor_check(d.since(0)[:cycles_mark], d.since(cycles_mark)))
 
     judged = [c for c in results["cycles"] if "infra" not in c]
     problems = []
@@ -157,6 +165,11 @@ def run(args: argparse.Namespace) -> int:
             problems += [f"cycle {n} ({kind}): {p}" for p in c["problems"]]
     if results.get("resets"):
         problems.append(f"the DUT reset: {results['resets'][0]}")
+    if results.get("floor_breached"):
+        problems.append(
+            f"the free heap went under the {FLOOR} B floor during the cycles "
+            f"(lamp minimum {results['min_ever_end']})"
+        )
     results["declines"] = sum(1 for c in judged if c.get("declined"))
     results["resume_s_max"] = max(
         (c["resume_s"] for c in judged if c.get("resume_s") is not None), default=None
@@ -167,7 +180,9 @@ def run(args: argparse.Namespace) -> int:
         json.dump(results, f, indent=1)
     _log(
         f"RESULT {results['verdict']} needed={results['needed']} cycles={len(judged)} "
-        f"declines={results['declines']} resume_s_max={results['resume_s_max']} {problems}"
+        f"declines={results['declines']} resume_s_max={results['resume_s_max']} "
+        f"min_ever={results.get('min_ever_start')}->{results.get('min_ever_end')} "
+        f"lowest_seen={results.get('lowest_free_seen')} {problems}"
     )
     return 0 if not problems else 1
 
