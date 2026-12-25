@@ -150,6 +150,7 @@ py_library(
         "ble_link_core.py",
         "ble_lock_core.py",
         "ble_rename_core.py",
+        "board_apply_core.py",
         "board_caps.py",
         "bridge_mesh_join_core.py",
         "bridge_recovery.py",
@@ -793,7 +794,12 @@ py_test(
 # re-run locals must match the host's, and a paused engine must auto-resume on a
 # lapsed hold and on a disconnect. Pure verdict: fx_debug_core.
 # fx_compiler's init_test pins the state slots hitl_fx_debug.py checks.
-exports_files(["ab_demo/dbgInit.fx"])
+exports_files([
+    "ab_demo/dbgInit.fx",
+    # test_ci_orchestration: every pool test has the eternal timeout.
+    "BUILD.bazel",
+    "hitl_test.bzl",
+])
 
 genrule(
     name = "fxdebug_fxbs",
@@ -3783,6 +3789,41 @@ py_binary(
     deps = [
         ":harness",
         "//pi/server",
+        "@rules_python//python/runfiles",
+    ],
+)
+
+# A console BOARD change on a fresh install must not cost it its verify window (rig-4's XIAO
+# C6s, 2026-12-24: firmware that restarted to apply BOARD, followed by the port reset of
+# hitl-flash's next console step, left them in the loader's recovery after every full-erase
+# flash of a loader-layout bundle). Full-erase flash of the loader-layout bundle, BOARD on
+# probation, one USB port reset, then the install must prove healthy with the board kept.
+# Any C6 serves; the DUT script restores the unit's own board setting. Pure verdict:
+# board_apply_core (tests/test_board_apply_core.py).
+py_test(
+    name = "board_apply_gate",
+    # "eternal", like every pool test: CI gives only that size its 5 h ceiling, and
+    # the wait for a board counts against it ("long" = 900 s killed this test while
+    # queued in train 1224-359). hitl_client's HITL_DEADLINE bounds the wait itself.
+    timeout = "eternal",
+    srcs = ["hitl_board_apply.py"],
+    data = [
+        "board_apply_dut.py",
+        "//firmware/player_app:esp32c6_ota_testkey_flashbundle",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_ota_testkey_flashbundle.tar",
+        "HITL_SKU": "esp32c6",
+    },
+    imports = ["."],
+    main = "hitl_board_apply.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
         "@rules_python//python/runfiles",
     ],
 )

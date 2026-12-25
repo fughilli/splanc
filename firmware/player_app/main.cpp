@@ -1400,6 +1400,45 @@ static volatile bool g_hw_reconfig_req = false;
 static volatile int g_hw_reconfig_done_gpio0 = 0, g_hw_reconfig_done_gpio1 = 0;
 static volatile int8_t g_hw_reconfig_result = 0;
 
+#if defined(LM_BOARD_ID)
+// Console "BOARD <name>" applies a board change live, with no restart: the restart it used
+// to take landed inside a fresh install's verify window, and with the port reset the rig's
+// next console step makes, it used up the loader's one power-loss retry and rolled the
+// install back into recovery (rig-4's XIAOs, 2026-12-24). Here, in order: release the pins
+// only the old board drove, drive the new board's pins (the XIAO's RF switch takes effect
+// at once), move the LED channels off any pin the new board owns (staged for the transmit
+// task, which owns the LED peripheral; loop() re-drives the board pins once it has run),
+// and install the new board's descriptor. The caller persists the setting for later boots.
+static void board_apply_live(lm_board::Board want) {
+  const lm_board::Board was = g_board;
+  const int s0 = prefs.getInt("hw_gpio0", LED_DATA_PIN);
+  const int s1 = prefs.getInt("hw_gpio1", LED_DATA_PIN_2);
+  const int g0 = lm_board::led_gpio(want, s0, LED_DATA_PIN);
+  const int g1 = lm_board::led_gpio(want, s1, LED_DATA_PIN_2);
+  int rel[4];
+  const size_t nrel = lm_board::release_pins(was, want, g0, g1, rel, 4);
+  for (size_t i = 0; i < nrel; i++) gpio_reset_pin((gpio_num_t)rel[i]);
+  g_board = want;
+  board_drive_pins();
+  String o0 = prefs.getString("hw_ord0", "GRB");
+  String o1 = prefs.getString("hw_ord1", "GRB");
+  xSemaphoreTake(player_mutex, portMAX_DELAY);
+  lm_hw_seed(0, g0, reinterpret_cast<const uint8_t *>(o0.c_str()), o0.length());
+  lm_hw_seed(1, g1, reinterpret_cast<const uint8_t *>(o1.c_str()), o1.length());
+  if (want == lm_board::Board::kXiaoC6) {
+    lm_set_board_caps((const uint8_t *)board_caps_xiao_binaryproto, board_caps_xiao_binaryproto_len);
+  } else {
+    lm_set_board_caps((const uint8_t *)board_caps_binaryproto, board_caps_binaryproto_len);
+  }
+  xSemaphoreGive(player_mutex);
+  if (g0 != g_hw_gpio0 || g1 != g_hw_gpio1) {
+    g_hw_req_gpio0 = g0;
+    g_hw_req_gpio1 = g1;
+    g_hw_reconfig_req = true;  // written last — see the globals' note
+  }
+}
+#endif
+
 static uint32_t lut_crc(const LutRecord *r) {
   return esp_rom_crc32_le(0, reinterpret_cast<const uint8_t *>(r),
                           offsetof(LutRecord, crc));
@@ -6853,10 +6892,10 @@ void netstack_console_hook(const char *line, size_t len) {
     return;
   }
 #if defined(LM_BOARD_ID)
-  // "BOARD [xiao-c6|default]": which board this is (board_id.h), persisted in NVS. A change
-  // powers a XIAO's RF switch at once, then restarts so the LED pins, the board descriptor
-  // and the radio all come up for the new board. The HITL rig sends it after each flash
-  // (hitl-flash, like WIFI TXATTEN) to the units its catalog marks as XIAOs.
+  // "BOARD [xiao-c6|default]": which board this is (board_id.h), persisted in NVS and
+  // applied at once without a restart (board_apply_live): a XIAO's RF switch, the LED pins
+  // and the board descriptor. The HITL rig sends it after each flash (hitl-flash, like
+  // WIFI TXATTEN) to the units its catalog marks as XIAOs.
   if (len >= 5 && strncasecmp(line, "BOARD", 5) == 0 &&
       (len == 5 || line[5] == ' ' || line[5] == '\r')) {
     lm_board::Board want = g_board;
@@ -6873,12 +6912,9 @@ void netstack_console_hook(const char *line, size_t len) {
     } else {
       prefs.putString("board", lm_board::name(want));
     }
-    g_board = want;
-    board_drive_pins();  // the XIAO's RF switch on now; a reset puts the pins back otherwise
-    Serial.printf("[board] %s saved, restarting to apply\n", lm_board::name(want));
-    Serial.flush();
-    netstack_prepare_restart();  // a planned restart: leave the AP first (join_guard.h)
-    esp_restart();
+    board_apply_live(want);
+    Serial.printf("[board] %s applied (saved for the next boot)\n", lm_board::name(want));
+    return;
   }
 #endif
   // "WIFI TXATTEN [<dB> [temp]]": the TX power cap, persisted (kTxAttenPath), "0" = full
@@ -7664,6 +7700,11 @@ void loop() {
     Log().printf(r > 0 ? "[hw] RMT reconfigured to gpio=%d/%d\n"
                        : "[hw] RMT reconfigure to gpio=%d/%d FAILED\n",
                  g_hw_reconfig_done_gpio0, g_hw_reconfig_done_gpio1);
+#if defined(LM_BOARD_ID)
+    // The LED driver parks the pins it leaves; a board's own pins (the XIAO's antenna
+    // select was LED channel 1's GPIO14) go back to the levels the board needs.
+    board_drive_pins();
+#endif
   }
   if (g_reboot_at_ms && (int32_t)(millis() - g_reboot_at_ms) >= 0) {
     Log().printf("[led] restarting to resize the LED buffers\n");
