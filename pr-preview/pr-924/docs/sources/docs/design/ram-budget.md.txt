@@ -234,37 +234,3 @@ frame through two small DMA buffers instead of encoding it whole (−18 KB at
 cache-safe, so a flash write mid-frame would stall the refill and glitch the
 wire (the Bug A failure class the whole-frame DMA fixed), unless flash writes
 are gated to the inter-frame gap.
-
-## The ESP32-P4's internal DMA heap
-
-The P4 has 32 MB of PSRAM, but the LED buffers, the SDIO link to its C6 and the Ethernet
-driver need internal, DMA-capable RAM, and static RAM comes straight out of it.
-`//firmware/player_app:p4_internal_ram_budget_test` predicts what each configuration leaves
-from the ELF and measured line items (`p4_internal_ram_budget.json`). Each must keep 16 KB. On 2026-12-25:
-
-| Configuration | Left over |
-| --- | ---: |
-| 1024 + 1024 LEDs, C6 link | 70,644 |
-| 512 + 512 LEDs, C6 link, Ethernet | 49,064 |
-| 512 + 512 LEDs, C6 link, Vive tracker | 45,548 |
-| 1024 + 1024 LEDs, C6 link, Ethernet | 27,560 |
-
-The released image has the tracker module's statics too, 5.9 KB less in every row.
-
-**What is not in this heap.** The per-LED store (positions and topology, 19 B per LED) is in
-PSRAM: it is read in order as a frame is shaded, and frames cost the same as with it in
-internal RAM. The firmware update's 31 KB of buffers exist only while an update runs, the
-16 KB output buffer in PSRAM.
-
-**Who gets it first.** The link to the C6 is the only way to reach the lamp, so its buffers are
-taken before anything else (`link_reserve_buffers`). The LED buffers come next: `max_leds` is
-what fits in the DMA heap less `kP4DmaReserve` (what the rest of the boot needs, plus 8 KB).
-Ethernet starts last, after the link, and only if its driver fits with 8 KB to spare. Up to
-firmware 1.19.4 the order was LEDs, Ethernet, link, and `max_leds` counted PSRAM: a lamp with
-1024 + 1024 LEDs that had Ethernet switched on came back from its next restart without a
-link, and only a USB erase recovered it (`//pi/hitl/harness:p4_big_lamp`).
-
-**When the stored LED counts don't fit**, the lamp starts with as many as do, keeps the counts,
-reports both (`hardware_config_state.led_capacity`; Hardware Setup shows a notice) and takes
-an incident record. If the P4 doesn't come up at all for 60 s, the C6 answers
-`error{player_failed}` instead of "retry in a moment".
