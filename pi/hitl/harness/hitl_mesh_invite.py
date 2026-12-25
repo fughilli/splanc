@@ -14,8 +14,14 @@ Three C6s on one rig (`:esp32c6_netstack_meshdev`; the dev console's `MESH FORGE
   t3         control RTT on a's wss (time_sync_ping at 20 Hz), quiet (BLE scans capped to 0,
              Nearby off) vs busy (members scanning, Nearby watched, an invite in flight), in
              interleaved blocks so the shared AP's own hiccups (a TCP retransmission timeout)
-             land on both: p50 within 2 ms, the median block p99 within 10 ms, no drops
-  invite     (T1b) the owner signs an invite for c; the members that hear c deliver it; c joins
+             land on both: p50 within 2 ms, the median block p99 within 10 ms, no drops.
+             Timed at the rig: a's wss runs through rig_record_relay.py in a's reservation
+             container, which stamps each ping and pong record on the rig's clock, so the
+             runner's ssh tunnel (+100..+210 ms tails on a hosted runner, quiet and busy
+             alike) is not in the comparison; the runner's own timings are kept as `tunnel`.
+             --t3-inject-stall-ms N holds a's loopTask N ms every second in busy blocks only
+             (fault injection: the gate must fail)
+  invite    (T1b) the owner signs an invite for c; the members that hear c deliver it; c joins
              by itself, then answers mesh_send
   foreign    (T2) a second admin's mesh F invites c (now in A): refused as foreign, c stays
   held       (T2) c leaves; with its pairing window closed, A's invite is held, not taken;
@@ -53,6 +59,7 @@ from mesh_invite_core import (
     inv_stats,
     invitable,
     mesh_info,
+    near_rtts,
     nearby_entry,
     rtt_summary,
     stat_delta,
@@ -62,6 +69,7 @@ from mesh_invite_core import (
 from mesh_join_admin_core import admin_error, member_status, membership
 from mesh_smoke_core import is_reset, render
 from provision import ble_advertising
+from rig_relay import RigRelay
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 LABELS = "abc"
@@ -148,7 +156,7 @@ def run(args: argparse.Namespace) -> int:
     tool = Tool(tool_path)
     with open(_runfile(args.fxb), "rb") as fh:
         fxb = fh.read()
-    shipped = [os.path.join(_HERE, "mesh_serial_bridge.py")]
+    shipped = [os.path.join(_HERE, n) for n in ("mesh_serial_bridge.py", "rig_record_relay.py")]
     record: dict = {"args": dict(vars(args)), "units": {}, "mesh_id": tool.new["mesh_id"]}
     phases: dict[str, dict] = {}
     errors: dict[str, str] = {}
@@ -222,13 +230,24 @@ def run(args: argparse.Namespace) -> int:
             d.start(args.bridge_seconds)
 
         fwd: dict[str, ExitStack] = {}
+        relay: dict[str, RigRelay] = {}
 
         def lease(d: TimeDut, since: int) -> None:
             d.ip = _wait_lease(d, since, args.lease_timeout)
             if d.label in fwd:
                 fwd.pop(d.label).close()
             es = ExitStack()
-            port = es.enter_context(d.res.forward(d.ip, 443))
+            if d is a:
+                # The gateway's wss goes through a relay in a's reservation container, which
+                # stamps every TLS record on the rig's clock: T3 times control there, not
+                # across the runner's tunnel (rig_record_relay.py).
+                if "a" in relay:
+                    relay.pop("a").close()
+                relay["a"] = RigRelay(d.res, f"{d.ip}:443", args.bridge_seconds)
+                es.callback(relay["a"].close)
+                port = es.enter_context(d.res.forward("127.0.0.1", relay["a"].port))
+            else:
+                port = es.enter_context(d.res.forward(d.ip, 443))
             fwd[d.label] = es
             stack.callback(es.close)
             d.url = f"wss://localhost:{port}/ws"
@@ -314,10 +333,24 @@ def run(args: argparse.Namespace) -> int:
                     return int(m.group(1))
             return 0
 
-        async def rtt_block(n: int) -> dict:
+        async def stall_injector(ms: int, every: float) -> None:
+            """Fault injection for proving the gate (--t3-inject-stall-ms): hold a's
+            loopTask `ms` every `every` s, as a busy-only slowdown of control would."""
+            while True:
+                a.send(f"STALL {ms}")
+                await asyncio.sleep(every)
+
+        async def rtt_block(n: int, cond: str) -> dict:
             gw: Gw = st["gw"]
             samples, drops, busy = [], 0, 0
             r0 = gw_rto()
+            rl = relay["a"]
+            k0 = rl.mark()
+            inj = None
+            if cond == "busy" and args.t3_inject_stall_ms > 0:
+                inj = asyncio.create_task(
+                    stall_injector(args.t3_inject_stall_ms, args.t3_inject_every_s)
+                )
             for _ in range(n):
                 t0 = time.monotonic()
                 try:
@@ -329,10 +362,22 @@ def run(args: argparse.Namespace) -> int:
                 except asyncio.TimeoutError:
                     drops += 1
                 await asyncio.sleep(max(0.0, 0.05 - (time.monotonic() - t0)))
-            await asyncio.sleep(5.5)  # the next [net] line (every 5 s) covers the block
+            if inj is not None:
+                inj.cancel()
+            await asyncio.sleep(1.0)  # the last records' lines are on their way from the rig
+            near = near_rtts(rl.since(k0))
+            await asyncio.sleep(4.5)  # the next [net] line (every 5 s) covers the block
+            ns = near["samples_ms"]
             return {
-                **rtt_summary(samples, drops, busy),
-                "samples": [round(x, 2) for x in samples],
+                **rtt_summary(ns, drops, busy),
+                "samples": [round(x, 2) for x in ns],
+                "at_us": near["at_us"],
+                "unpaired": near["unpaired"],
+                "rec_len": [near["up_len"], near["down_len"]],
+                "tunnel": {
+                    **rtt_summary(samples, drops, busy),
+                    "samples": [round(x, 2) for x in samples],
+                },
                 "rto": gw_rto() - r0,
             }
 
@@ -394,10 +439,17 @@ def run(args: argparse.Namespace) -> int:
                         )
                         p["decoy_error"] = admin_error(rep)
                     await asyncio.sleep(2.0)
-                    blocks[cond].append(await rtt_block(n))
+                    blocks[cond].append(await rtt_block(n, cond))
+            # quiet/busy: the round trips timed at the rig (what the gate compares); tunnel:
+            # the same pings timed on the runner, across its ssh tunnel (context only: its
+            # jitter is the tunnel's, in quiet and busy blocks alike).
+            p["tunnel"] = {}
             for cond, bl in blocks.items():
                 p[cond] = t3_summary(bl)
                 p[cond].pop("samples", None)
+                p["tunnel"][cond] = t3_summary([{**b["tunnel"], "rto": 0} for b in bl])
+                p["tunnel"][cond].pop("samples", None)
+                p["tunnel"][cond].pop("rto", None)
             # The blocks keep their samples (results.json): a p99 is a block's second-worst
             # ping, so a failing T3 needs them to tell one air stall from a shift.
             p["blocks"] = blocks
@@ -587,6 +639,13 @@ def main() -> int:
     ap.add_argument("--held-wait", type=float, default=8.0)
     ap.add_argument("--rtt-n", type=int, default=300, help="T3 pings per condition")
     ap.add_argument("--t3-blocks", type=int, default=3, help="T3 blocks per condition")
+    ap.add_argument(
+        "--t3-inject-stall-ms",
+        type=int,
+        default=0,
+        help="fault injection: STALL a's loopTask this long in busy T3 blocks (proves the gate)",
+    )
+    ap.add_argument("--t3-inject-every-s", type=float, default=1.0)
     ap.add_argument("--rounds", type=int, default=8)
     ap.add_argument("--lease-timeout", type=float, default=90.0)
     ap.add_argument("--settle", type=float, default=4.0)
