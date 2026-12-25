@@ -1462,6 +1462,154 @@ requirements:
           reason: 'a plain js_test: one Bazel result',
         }
 
+  # ------------------------------------------------------------------------- #
+  # Fixtures in a mesh, and P4 Ethernet. The bounds are the ones the HITL     #
+  # gates measure. PR-50 and PR-51 are left for #1464 (staying in phase,      #
+  # conflicting control).                                                     #
+  # ------------------------------------------------------------------------- #
+  - id: PR-52
+    title: A mesh changes together
+    description: >-
+      When a change is sent to a whole mesh (an effect, a slider, brightness
+      or a scheduled rule), every member present shall start it within 10 ms
+      of the others, on the same frame of the show clock. This shall hold
+      while a member serves a Bluetooth client, after a member rejoins Wi-Fi
+      and after one restarts. A member that joins or restarts later shall
+      catch up with the current effect and its settings within 60 s. Verified
+      on HITL against the access point's beacons, never against a member's own
+      error estimate.
+    satisfies: [UN-6]
+    method: hitl
+    modules: [firmware, pi/hitl]
+    verified_by:
+      - {
+          target: //pi/hitl/harness:mesh_apply_at_skew,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:mesh_effect,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:mesh_clock_schedule,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+
+  - id: PR-53
+    title: One connection controls the whole mesh
+    description: >-
+      Through a Wi-Fi or Bluetooth connection to one member, the user shall
+      control every member of the mesh. With all members present, at least 90%
+      of the changes shall be applied and confirmed by every one of them, a
+      slider drag included. When a member is away (off, or updating), the
+      connection shall stay open, no change shall be refused as busy, each
+      result shall say truthfully which members applied the change, and the
+      away member shall be controlled again once it is back. A lamp alone in
+      its mesh shall still obey. Members shall refuse relayed commands that
+      are the owner's alone, such as rename, firmware update and Wi-Fi
+      settings.
+    satisfies: [UN-5, UN-7]
+    method: hitl
+    modules: [firmware, web, pi/hitl]
+    verified_by:
+      - {
+          target: //pi/hitl/harness:mesh_gateway,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:mesh_gateway_absent,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:mesh_lone_gateway,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:mesh_app_e2e,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:mesh_txpower,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:mesh_agent_tools,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+
+  - id: PR-54
+    title: Members join, leave and rejoin without disturbing the mesh
+    description: >-
+      A fixture shall join a mesh only when the owner invites or approves it,
+      and another mesh shall not be able to take a member. Members that hold
+      the mesh's key shall form it within 15 s, and a member that rejoins
+      Wi-Fi shall be back in the mesh within 45 s, after which at least 99% of
+      acknowledged messages arrive. With the mesh on, a fixture shall render
+      at 95% or more of its frame rate with the mesh off, and no fixture shall
+      restart because another joins or leaves. While members are discovered
+      and invited, the round trip of the open control connection shall grow by
+      at most 2 ms at the median and 10 ms at the 99th percentile.
+    satisfies: [UN-5, UN-7, UN-9]
+    method: hitl
+    modules: [firmware, pi/hitl, pi/mesh_radio]
+    verified_by:
+      - {
+          target: //pi/hitl/harness:mesh_smoke,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:mesh_invite,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:mesh_host_member,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+
+  - id: PR-55
+    title: Ethernet can be switched on without losing the fixture
+    description: >-
+      On a fixture with Ethernet (an ESP32-P4 board with an ESP32-C6 for its
+      radio), switching Ethernet off or on from the app shall take effect
+      while the fixture runs. The fixture shall answer every request on the
+      open connection throughout, and its link to the radio chip shall stay
+      up. Ethernet shall then get a DHCP address that answers on the local
+      network.
+    satisfies: [UN-5, UN-7]
+    method: hitl
+    modules: [firmware, web, pi/hitl]
+    verified_by:
+      - {
+          target: //pi/hitl/harness:p4_eth_runtime,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+
 # --------------------------------------------------------------------------- #
 # Risks (FUG-88 RISK-1..12)                                                   #
 # --------------------------------------------------------------------------- #
