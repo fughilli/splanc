@@ -551,7 +551,19 @@
     {
       "kind": "coarse-claim",
       "entity": "PR-49",
-      "message": "PR-49: the legacy whole-target reference of //firmware/player_app:telemetry_test claims 4 per-case result(s) at once (requirements/requirements.yaml:759); claim them as {target: //firmware/player_app:telemetry_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "message": "PR-49: the legacy whole-target reference of //firmware/player_app:telemetry_test claims 4 per-case result(s) at once (requirements/requirements.yaml:761); claim them as {target: //firmware/player_app:telemetry_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "route": "autonomous"
+    },
+    {
+      "kind": "coarse-claim",
+      "entity": "PR-49",
+      "message": "PR-49: the legacy whole-target reference of //firmware/player_app:telemetry_record_test claims 3 per-case result(s) at once (requirements/requirements.yaml:761); claim them as {target: //firmware/player_app:telemetry_record_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "route": "autonomous"
+    },
+    {
+      "kind": "coarse-claim",
+      "entity": "PR-49",
+      "message": "PR-49: the legacy whole-target reference of //web:meshTelemetry_test claims 7 per-case result(s) at once (requirements/requirements.yaml:761); claim them as {target: //web:meshTelemetry_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
       "route": "autonomous"
     },
     {
