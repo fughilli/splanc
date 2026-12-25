@@ -36,7 +36,7 @@
 //! length-dependent PHY SIGNAL/rate encoding for ARBITRARY frames is the
 //! remaining piece (M1b); the proof reused a captured rate-register set.
 
-use core::sync::atomic::{AtomicU8, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 
 use crate::regs::{mac, mmio};
 use crate::rx::{Buf, Overflow, MAX_FRAME};
@@ -549,6 +549,87 @@ pub unsafe fn txq_clear(queue: usize) {
     }
 }
 
+/// Whether queue `queue` is in the MAC's TX-timeout state (`hal_mac_get_txq_state(1, ..)`:
+/// `TXQ_STATE_A` bit `16 + queue`, queues 0-3).
+///
+/// # Safety
+/// MMIO; the MAC must be initialized.
+pub unsafe fn txq_timed_out(queue: usize) -> bool {
+    queue < 4 && mmio::read32(mac::TXQ_STATE_A) & (1 << (16 + queue)) != 0
+}
+
+/// Queue recoveries by [`txq_prepare`]: `[0]` found the TX-timeout bit set, `[1]` found the
+/// previous arm never taken.
+static TXQ_UNSTICKS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+
+/// [`txq_prepare`]'s recovery counts: (TX-timeout bit set, previous arm never taken).
+pub fn txq_unsticks() -> (u32, u32) {
+    (TXQ_UNSTICKS[0].load(Ordering::Relaxed), TXQ_UNSTICKS[1].load(Ordering::Relaxed))
+}
+
+/// Take hardware queue `queue` out of a hung state, the vendor's TX-timeout service
+/// (libpp `lmacProcessTxTimeout`): `lmacDisableTransmit` (hold the TX engine with the CCA
+/// override, `delay` ~16 us, invalidate the queue's PLCP0, restore the override, and disable the queue
+/// if it was still armed), then `hal_mac_clr_txq_state(1, queue)` and our completed bit.
+/// The next [`TxRing::arm_ex`] / [`TxRing::arm`] re-enables the queue with a fresh PLCP0.
+///
+/// The vendor runs this from the MAC interrupt. This driver polls and never did, so a
+/// queue that hit a TX timeout stayed in that state: PLCP0's valid bit never cleared,
+/// nothing armed afterwards was ever taken, and the STA uplink and the mesh both went
+/// silent until a reset (c6-711f48 in train 336, txr ok frozen with every attempt
+/// reporting no completion).
+///
+/// # Safety
+/// MMIO; the MAC must be initialized.
+pub unsafe fn txq_unstick(queue: usize, delay: impl FnOnce()) {
+    if queue >= 4 {
+        return;
+    }
+    let cca = mmio::read32(mac::TX_CCA);
+    mmio::write32(mac::TX_CCA, cca | 0xc000_0000);
+    delay();
+    let plcp = mac::txq_reg(mac::TXQ_PLCP0_BASE, queue, mac::TXQ_STRIDE);
+    let v = mmio::read32(plcp);
+    mmio::write32(plcp, v & !PLCP0_VALID);
+    // The vendor releases to 0, its only setting; put back whatever was there (0 in
+    // service), so an override someone else holds (the dev image's WIFI TXHOLD) stays.
+    mmio::write32(mac::TX_CCA, cca);
+    if v & PLCP0_VALID != 0 {
+        mmio::write32(plcp, mmio::read32(plcp) & !PLCP0_ARM);
+    }
+    mmio::write32(mac::TXQ_COMPLETE_CLR, 1 << (16 + queue));
+    txq_clear(queue);
+}
+
+/// Get queue `queue` ready for its next arm: wait up to `max_polls` for its previous arm
+/// to be taken ([`TxRing::arm_pending`]); if the queue is in the TX-timeout state, or the
+/// previous arm is still not taken, recover it with [`txq_unstick`]. True if it did.
+///
+/// A previous arm still pending after the bound used to be armed over, which left a hung
+/// queue hung. The MAC takes an armed descriptor within one frame's airtime unless the
+/// medium or the coexistence arbiter holds it off; past the bound that frame is dropped
+/// either way, and invalidating it first is the vendor's way to do so.
+///
+/// # Safety
+/// MMIO; the MAC must be initialized.
+pub unsafe fn txq_prepare(queue: usize, max_polls: u32, delay: impl FnOnce()) -> bool {
+    let which = if txq_timed_out(queue) {
+        0
+    } else {
+        let mut polls = 0u32;
+        while TxRing::<1>::arm_pending(queue) && polls < max_polls {
+            polls += 1;
+        }
+        if !TxRing::<1>::arm_pending(queue) {
+            return false;
+        }
+        1
+    };
+    txq_unstick(queue, delay);
+    TXQ_UNSTICKS[which].fetch_add(1, Ordering::Relaxed);
+    true
+}
+
 /// Compose the transmit frame for a management PDU into a bounded buffer: the
 /// MLME builders already emit into a `Buf`; this just re-exports the pattern so
 /// a caller can hand the bytes to [`TxRing::enqueue`] with zero allocation.
@@ -644,6 +725,78 @@ mod tests {
         assert_eq!(mmio::test_get(plcp).unwrap(), no_ack | crate::p2p::PLCP0_ACK_NORMAL);
         // arm_ex clears the queue's completed bit first (hal_mac_clr_txq_state(2, q)).
         assert_eq!(mmio::test_get(mac::TXQ_CLR_STATE_B).unwrap() & 1, 1);
+    }
+
+    #[test]
+    fn txq_unstick_replays_the_vendor_tx_timeout_service() {
+        // Regression (c6-711f48, train 336): queue 0 hit a TX timeout and stayed there,
+        // PLCP0 valid never cleared, so no later arm was taken. The recovery must hold the
+        // TX engine (CCA override 3) while it invalidates the queue, release it, disable
+        // the still-armed queue, and clear the queue's timeout and completed state.
+        for q in [0usize, 1] {
+            mmio::test_reset();
+            let plcp = mac::txq_reg(mac::TXQ_PLCP0_BASE, q, mac::TXQ_STRIDE);
+            mmio::test_seed(plcp, PLCP0_MARKER | PLCP0_ARM | 0x1234);
+            mmio::test_seed(mac::TX_CCA, 0x0000_5a5a);
+            mmio::test_seed(mac::TXQ_STATE_A, 1 << (16 + q));
+            assert!(unsafe { txq_timed_out(q) });
+            let mut held = false;
+            unsafe {
+                txq_unstick(q, || {
+                    held = mmio::read32(mac::TX_CCA) >> 30 == 3 && mmio::read32(plcp) & PLCP0_VALID != 0;
+                })
+            };
+            assert!(held, "the delay runs with the CCA override on, before the invalidate");
+            assert_eq!(mmio::test_get(plcp).unwrap(), PLCP0_MARKER | 0x1234, "queue {q}: invalid + disabled");
+            assert_eq!(mmio::test_get(mac::TX_CCA).unwrap(), 0x0000_5a5a, "override released, rest kept");
+            assert_eq!(mmio::test_get(mac::TXQ_COMPLETE_CLR).unwrap(), 1 << (16 + q));
+            assert_eq!(mmio::test_get(mac::TXQ_CLR_STATE_B).unwrap() & (1 << q), 1 << q);
+            // An override that was already on before the recovery is left on.
+            mmio::test_seed(mac::TX_CCA, 0xc000_0001);
+            unsafe { txq_unstick(q, || ()) };
+            assert_eq!(mmio::test_get(mac::TX_CCA).unwrap(), 0xc000_0001);
+            // A fresh arm re-enables the queue.
+            let mut ring: TxRing<2> = TxRing::new();
+            let i = ring.load_frame_next(&[0xd0; 40], q).unwrap();
+            unsafe { ring.arm_ex(i, true) };
+            assert_eq!(mmio::test_get(plcp).unwrap() & PLCP0_ARM, PLCP0_ARM);
+        }
+    }
+
+    #[test]
+    fn txq_prepare_recovers_a_hung_queue_and_leaves_a_healthy_one() {
+        let plcp = mac::txq_reg(mac::TXQ_PLCP0_BASE, 0, mac::TXQ_STRIDE);
+        // Healthy: the previous arm was taken (valid clear), no timeout: nothing written.
+        mmio::test_reset();
+        mmio::test_seed(plcp, PLCP0_MARKER | 0x8000_0000);
+        let before = txq_unsticks();
+        assert!(!unsafe { txq_prepare(0, 1000, || panic!("no recovery on a healthy queue")) });
+        assert_eq!(mmio::test_get(mac::TXQ_COMPLETE_CLR), None);
+        assert_eq!(mmio::test_get(plcp).unwrap(), PLCP0_MARKER | 0x8000_0000);
+
+        // The previous arm never taken (the stall's signature): recovered after the bound.
+        mmio::test_reset();
+        mmio::test_seed(plcp, PLCP0_MARKER | PLCP0_ARM);
+        let mut delayed = 0;
+        assert!(unsafe { txq_prepare(0, 1000, || delayed += 1) });
+        assert_eq!(delayed, 1);
+        assert_eq!(mmio::test_get(plcp).unwrap() & PLCP0_ARM, 0);
+        assert!(txq_unsticks().1 > before.1);
+
+        // The TX-timeout bit set: recovered at once, whatever PLCP0 says.
+        mmio::test_reset();
+        mmio::test_seed(plcp, PLCP0_MARKER | 0x8000_0000);
+        mmio::test_seed(mac::TXQ_STATE_A, 1 << 16);
+        assert!(unsafe { txq_prepare(0, 0, || ()) });
+        assert_eq!(mmio::test_get(mac::TXQ_COMPLETE_CLR).unwrap(), 1 << 16);
+        assert!(txq_unsticks().0 > before.0);
+
+        // Another queue's timeout bit is not this queue's.
+        mmio::test_reset();
+        mmio::test_seed(mac::TXQ_STATE_A, 1 << 17);
+        assert!(!unsafe { txq_timed_out(0) });
+        assert!(unsafe { txq_timed_out(1) });
+        assert!(!unsafe { txq_timed_out(4) });
     }
 
     #[test]
