@@ -280,9 +280,9 @@ def run(args: argparse.Namespace) -> int:
             # After the resume: MESH OFF keeps the block (g_spare), so these ONs reuse it.
             ends = max((i for i, e in enumerate(ev) if e.get("heap") == "after_off"), default=0)
             cyc["spare_ons"] = [o for o in fresh_ons(ev[ends:])] if args.offon else []
-            cyc["valid"] = bool(
-                cyc["paused"] and cyc["app_session_open_while_held"] and cyc["fresh_on"]
-            )
+            # A cycle counts when the central paused discovery while the app session was open:
+            # not on a fresh ON (a lamp that never listens again, the bug, has none).
+            cyc["valid"] = bool(cyc["paused"] and cyc["app_session_open_while_held"])
             valid += cyc["valid"]
             results["cycles"].append(cyc)
             fo, dc = cyc["fresh_on"], cyc["declined"]
