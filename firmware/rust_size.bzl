@@ -9,11 +9,17 @@ system-mode tracker, the mesh and swarm_net layers) build for size instead (abou
 keypoint, sensor, fps, view) keep O3.
 Host and wasm builds are unaffected (the select only matches the ESP RISC-V
 platforms). A target's rustc_flags come last on rustc's command line, so this
-overrides the compilation mode's -Copt-level."""
+overrides the compilation mode's -Copt-level.
+
+On the C6 they also build as one codegen unit (-Ccodegen-units=1): rustc then sees the
+whole crate when it inlines and drops duplicate monomorphizations, and the C6 app image
+is about 18 KB smaller with ledmapper_player_ffi included (its OTA slot keeps 64 KiB
+free: //firmware/loader:layout_test). It inlines more, so a large callee can land in a
+deep caller's frame: stack_bound_test catches it; keep such a callee #[inline(never)]."""
 
 COLD_CRATE_RUSTC_FLAGS = select({
     "@embedded//platforms:is_esp32c3": ["-Copt-level=s"],
-    "@embedded//platforms:is_esp32c6": ["-Copt-level=s"],
+    "@embedded//platforms:is_esp32c6": ["-Copt-level=s", "-Ccodegen-units=1"],
     "@embedded//platforms:is_esp32p4": ["-Copt-level=s"],
     "//conditions:default": [],
 })

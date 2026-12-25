@@ -1622,7 +1622,10 @@ impl Vm {
     }
 
     /// Each `shared state` word in footer order (what [`Vm::snapshot_shared`] copies),
-    /// for a writer that streams it out (no buffer).
+    /// for a writer that streams it out (no buffer). Never inlined: a cold path whose
+    /// copy in the player's crate sits in the pinned frame path's link order (see
+    /// led_elem_ranges).
+    #[inline(never)]
     pub fn each_shared_word(&self, prog: &Program, mut f: impl FnMut(u32)) {
         for (s, w) in prog.shared_state() {
             for i in s..s + w {
@@ -4943,6 +4946,12 @@ pub mod dbg {
     /// The debugger saves + restores them around a re-run, so re-running a LED
     /// (to read its locals, or to compare the JIT with the interpreter) neither
     /// perturbs the paused state nor sees its own previous write.
+    ///
+    /// Never inlined (debugger only, cold): its copies in the player's crate sit in
+    /// the pinned frame path ahead of the interpreter (player_app/ld
+    /// esp32c6_iram_to_flash.txt, the fx_vm glob). Inlined into their callers they
+    /// left, and the interpreter and the group path moved 702 B (fx_bench_groups G2).
+    #[inline(never)]
     pub fn led_elem_ranges(
         prog: &Program,
         led_count: usize,
