@@ -106,6 +106,7 @@ py_test(
         "test_mesh_topics_core.py",
         "test_mesh_txpower_core.py",
         "test_netstack_c5_rx_sniff_core.py",
+        "test_netstack_c5_sta_core.py",
         "test_netstack_c5_txrx_core.py",
         "test_no_reboot_no_park_core.py",
         "test_osc_deck_follow_core.py",
