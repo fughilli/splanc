@@ -69,3 +69,12 @@ export function nativePluginAvailable(name: string): boolean {
 export function isIosNative(): boolean {
   return isNativePlatform() && nativePlatform() === "ios";
 }
+
+/**
+ * The iPhone app, as opposed to the iPad's. Unfolded upright, an iPhone Duo shows
+ * its clock and status icons in the top right corner only, but reports a top
+ * safe-area inset across the whole width; an iPad uses both corners.
+ */
+export function isIphoneNative(): boolean {
+  return isIosNative() && /\biPhone\b/.test(navigator.userAgent);
+}

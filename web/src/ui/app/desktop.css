@@ -79,6 +79,16 @@
     padding-right: 0;
   }
 
+  /* Status icons only in the top right corner (native.ts isIphoneNative): what is
+     under them moves down, the columns beside them reach the top. */
+  .shell--status-corner.shell--desktop-nav:is(.shell--details, :has(.desktop-details-selection:not(:empty)))
+    .shell-page-content {
+    padding-top: 0;
+  }
+  .shell--status-corner.shell--desktop-nav .desktop-rail {
+    border-top-width: 0;
+  }
+
   .shell--desktop-nav .desktop-rail {
     /* The open rail's inset narrows toward the collapsed one as it closes, so an
        icon stays put while the rail is swiped or animates between the two. */

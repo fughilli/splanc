@@ -10,6 +10,7 @@ import { isAiConfigured } from "../../effects/ai/provider";
 import { clearDetails, WIDE_NAV_QUERY } from "../kit/details";
 import { AI_SETUP_ROUTE, AI_SETUP_TITLE } from "./aiSetupRoute";
 import { installMenuItem, onInstallChange } from "./pwa";
+import { isIphoneNative } from "../../net/native";
 import { appState } from "./state";
 import { deviceStore } from "../../store/deviceStore";
 import { subscribeTabMenu, type TabMenuItem } from "./tabMenu";
@@ -575,6 +576,7 @@ export class Shell {
     this.appBar.classList.toggle("app-bar--desktop-context", subpage && Boolean(this.desktopParent));
     this.syncBackLabel();
     this.bottomDock.hidden = !tab;
+    this.root.classList.toggle("shell--status-corner", isIphoneNative());
     this.root.classList.toggle("shell--overlay", opts.view === "immersive");
     this.root.classList.toggle("shell--workspace", workspace);
     this.root.classList.toggle("shell--desktop-nav", tab || subpage);
