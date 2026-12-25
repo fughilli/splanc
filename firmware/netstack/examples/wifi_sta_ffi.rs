@@ -777,10 +777,59 @@ pub extern "C" fn ns_mac_recv(out: *mut u8, cap: u32) -> u32 {
 }
 
 /// Bound on the wait for the queue's previous arm to be taken (`TxRing::arm_pending`),
-/// in MMIO polls (~10 ms at 160 MHz). The MAC takes an armed descriptor within one
-/// frame's airtime unless the medium is busy; past the bound we arm anyway (the old,
-/// unconditional behaviour) rather than wedge loopTask on a stuck queue.
+/// in MMIO polls (~3.4 ms on a C6: train 336's hung queue spent 162 ms on a 7-attempt
+/// frame, 7 x (this + the 13.2 ms completion wait) + 45 ms of backoff). The MAC takes an
+/// armed descriptor within one frame's airtime unless the medium is busy; past the bound
+/// the queue is recovered (`tx::txq_prepare`) rather than armed over, which left a queue
+/// in the TX-timeout state hung until a reset.
 const ARM_WAIT_POLLS: u32 = 200_000;
+
+extern "C" {
+    fn ets_delay_us(us: u32);
+}
+
+/// Recovery timing (MAC µs clock, `lmac::mac_us`): the arm wait that ended in a recovery
+/// began at `[0]` and the recovery fired at `[1]`; `[2]` = 1 while the first ACKed completion
+/// after it is still to come. `REC_US` = (last, max) recovery fired -> that completion, and
+/// `WAIT_US` the same from the start of the arm wait.
+static mut REC_AT: [u32; 3] = [0; 3];
+static mut REC_US: [u32; 2] = [0; 2];
+static mut WAIT_US: [u32; 2] = [0; 2];
+
+/// Ready queue `q` for its next arm: wait out its previous arm, recovering a hung queue.
+unsafe fn txq_ready(q: usize) {
+    let t0 = lmac::mac_us();
+    if tx::txq_prepare(q, ARM_WAIT_POLLS, || ets_delay_us(16)) {
+        REC_AT = [t0, lmac::mac_us(), 1];
+    }
+}
+
+/// The first ACKed completion after a recovery: record how long it took.
+unsafe fn rec_done() {
+    if REC_AT[2] == 0 {
+        return;
+    }
+    REC_AT[2] = 0;
+    let now = lmac::mac_us();
+    let (rec, wait) = (now.wrapping_sub(REC_AT[1]), now.wrapping_sub(REC_AT[0]));
+    REC_US = [rec, REC_US[1].max(rec)];
+    WAIT_US = [wait, WAIT_US[1].max(wait)];
+}
+
+/// [`tx::txq_unsticks`] and their timing for the status line: `out[0]` recoveries that
+/// found the queue in the TX-timeout state, `out[1]` ones that found its previous arm never
+/// taken; `out[2..4]` the last/max µs from a recovery to the next ACKed frame, `out[4..6]`
+/// the same from the start of the arm wait that ended in it.
+#[no_mangle]
+pub extern "C" fn ns_mac_tx_unsticks(out: *mut u32) {
+    let (t, p) = tx::txq_unsticks();
+    if !out.is_null() {
+        unsafe {
+            let v = [t, p, REC_US[0], REC_US[1], WAIT_US[0], WAIT_US[1]];
+            core::ptr::copy_nonoverlapping(v.as_ptr(), out, 6);
+        }
+    }
+}
 
 /// Submit `frame` on `queue`: the next round-robin slot (never the buffer of a frame that
 /// may still be on air — the MAC DMAs it during transmission and reports no completion we
@@ -794,10 +843,7 @@ unsafe fn submit(frame: *const u8, len: u32, queue: u32, secure: bool) -> u32 {
     let q = queue as usize;
     match TX.load_frame_next(f, q) {
         Ok(idx) => {
-            let mut polls = 0u32;
-            while TxRing::<4>::arm_pending(q) && polls < ARM_WAIT_POLLS {
-                polls += 1;
-            }
+            txq_ready(q);
             if secure {
                 TX.mark_secure(idx);
             }
@@ -925,10 +971,7 @@ pub extern "C" fn ns_mac_send_p2p(frame: *const u8, len: u32, queue: u32, rate: 
         let q = queue as usize;
         match TX.load_frame_next(f, q) {
             Ok(idx) => {
-                let mut polls = 0u32;
-                while TxRing::<4>::arm_pending(q) && polls < ARM_WAIT_POLLS {
-                    polls += 1;
-                }
+                txq_ready(q);
                 TX.set_rate_ex(idx, rate as u8, pwr as u8);
                 TX.arm_ex(idx, flags & P2P_ACK != 0);
                 1
@@ -965,8 +1008,12 @@ pub extern "C" fn ns_mac_tsf(which: u32) -> u32 {
 pub extern "C" fn ns_mac_tx_done(queue: u32, pmd: *mut u32) -> u32 {
     unsafe {
         let done = tx::txq_completed(queue as usize);
+        let r = tx::txq_result(queue as usize);
         if !pmd.is_null() {
-            *pmd = tx::txq_result(queue as usize);
+            *pmd = r;
+        }
+        if done && p2p::tx_status(r) == p2p::TxStatus::Ok {
+            rec_done();
         }
         done as u32
     }
