@@ -6,6 +6,8 @@
 //pi/hitl/harness:live_latency_netstack 1336
 //pi/hitl/harness:no_reboot_no_park 1276
 //pi/hitl/harness:rejoin_loop 598
+//pi/hitl/harness:fx_bench_netstack 597
+//pi/hitl/harness:fx_bench_jit_netstack 596
 //pi/hitl/harness:improv_wrong_password 532
 //pi/hitl/harness:improv_fresh_join 427
 //pi/hitl/harness:connect_render_netstack 378
@@ -39,7 +41,5 @@
 //pi/hitl/harness:ble_player_e2e_netstack 58
 
 # Left out.
-//pi/hitl/harness:fx_bench_netstack 597 not-run: sim 0.11.10 does not model the flash-cache line lock, so 2 of 72 effects run too long
-//pi/hitl/harness:fx_bench_jit_netstack 596 not-run: as fx_bench_netstack
 //pi/hitl/harness:schedule_fire_netstack 427 not-run: it grades the rules a boot catches up on as late (a rig's console drops those lines)
 //pi/hitl/harness:rig_isolation 1 not-run: it checks the rig (its container, USB and esptool), which the simulator does not have
