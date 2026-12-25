@@ -74,10 +74,11 @@ rustc --edition 2021 -O fx_compiler/bin/compile_main.rs --extern ledmapper_fx_co
   0.11.10 or later, else the run fails saying so): the test code's clock is the simulator's, so a
   clock or latency gate does not depend on how fast the host runs the sim. No test file, limit or
   assertion changes, and the device's own clock is never the reference.
-  - Virtual: `time.time`, `time.time_ns`, `time.monotonic`, `time.monotonic_ns`, `time.sleep` and
-    `asyncio.sleep`, **when called from a file in `pi/hitl/harness/`** (not `pyrite_backend.py`) or,
-    in rig-side scripts, from a shipped script or `-c` code; the serial line stamps; and the NTP
-    time the gateway answers (no real time server is asked).
+  - Virtual: `time.time`, `time.time_ns`, `time.monotonic`, `time.monotonic_ns`, `time.sleep`,
+    `asyncio.sleep` and the timeout of `Thread.join`, **when called from a file in
+    `pi/hitl/harness/`** (not `pyrite_backend.py`) or, in rig-side scripts, from a shipped script
+    or `-c` code; the serial line stamps; and the NTP time the gateway answers (no real time
+    server is asked).
   - Host time, as before: everything called from the standard library or third-party code (the event
     loop's own timers, `asyncio.wait_for`/`wait` timeouts, socket, websocket and `subprocess`
     timeouts), `time.gmtime`/`localtime`/`strftime` with no time argument, `perf_counter`,
@@ -109,12 +110,15 @@ rustc --edition 2021 -O fx_compiler/bin/compile_main.rs --extern ledmapper_fx_co
 
 ## Status
 
-See `RESULTS.md`.
+See `RESULTS.md`, and for CI the marks in `ci_tests.txt` (each test's measured time, and why it is
+known to fail or left out) and the lane's report. When a marked test passes the report says so:
+delete its mark.
 
 ## Not served (raises NotImplementedError, or fails with the reason)
 
 - AP station stats (`wifi_stations`), analyzer channel maps and the second analyzer channel
-  (`--two-channel`), a second DUT in one reservation.
+  (`--two-channel`), a second DUT in one reservation. Analyzer ops other than `capture` get a 400,
+  and the test grades without the analyzer (`wifi_cadence`: from the firmware's `[ft]` lines).
 - Rig shell commands other than the ones above (iperf, tc, mount, `lan_relay.py`, the mesh RF
   controller).
 - BLE pairing, multicast mDNS groups (the gateway answers queries; it does not show the device's

@@ -38,7 +38,7 @@ from contextlib import contextmanager
 from string import Template
 
 import hitl_client
-from hitl_client import Reservation, ReserveError, _free_local_port
+from hitl_client import Reservation, ReserveError
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _SIM_DIR = os.path.join(_HERE, "..", "sim")
@@ -125,6 +125,27 @@ def _dilate_timeouts() -> None:
 _CURRENT: "PyriteReservation | None" = None
 
 
+def _free_port_block(n: int) -> list[int]:
+    """n free localhost ports for this process's sim, which binds them only when it boots. They come from a block
+    of its own (by pid) below the range the kernel picks ports from: asking the kernel for one free port at a time
+    gave the same port twice, and another test's socket could take one before the boot."""
+    for i in range(1000):
+        base = 20000 + (os.getpid() + i) % 1000 * 10
+        socks = []
+        try:
+            for port in range(base, base + n):
+                for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM):
+                    socks.append(socket.socket(socket.AF_INET, kind))
+                    socks[-1].bind(("127.0.0.1", port))
+            return list(range(base, base + n))
+        except OSError:
+            continue
+        finally:
+            for s in socks:
+                s.close()
+    raise ReserveError("no free block of localhost ports")
+
+
 def _stamp(t: float) -> str:  # serial_capture.py's line prefix, which the gates' parsers expect
     return time.strftime("%H:%M:%S", time.gmtime(t)) + ".%03dZ " % int((t % 1) * 1000)
 
@@ -197,13 +218,10 @@ class PyriteReservation(Reservation):
         self._dir = tempfile.mkdtemp(prefix="hitl-pyrite-")
         self.id, self.host, self._unit = "pyrite", "127.0.0.1", _UNIT
         self.server = self._serve_status()
-        self._ports = {p: _free_local_port() for p in (443, 80, 81)}
-        self._osc_port = _free_local_port()  # the gateway's UDP forward to the DUT's OSC port 9000
-        self._ble_port, self._mdns_port, self._usj_port = (
-            _free_local_port(),
-            _free_local_port(),
-            _free_local_port(),
-        )
+        ports = _free_port_block(7)
+        self._ports = dict(zip((443, 80, 81), ports))
+        # _osc_port: the gateway's UDP forward to the DUT's OSC port 9000
+        self._osc_port, self._ble_port, self._mdns_port, self._usj_port = ports[3:]
         os.makedirs(os.path.join(self._dir, "lock"))
         if _vtime() and not self._clock:
             vtime = _load_vtime()
@@ -232,7 +250,9 @@ class PyriteReservation(Reservation):
 
     def _serve_status(self) -> str:
         """The rig daemon's HTTP face the LED test reads directly: /status (a logic analyzer is present) and the
-        analyzer broker's `capture` op, answered by the WS2812 decoder peer. Other broker ops are 501.
+        analyzer broker's `capture` op, answered by the WS2812 decoder peer. Any other op is a 400 (the caller then
+        grades without the analyzer), never a 5xx: hitl_client.daemon_call takes that for a restarting daemon and
+        retries it for 180 s.
         """
         import http.server
 
@@ -271,7 +291,7 @@ class PyriteReservation(Reservation):
                 )
                 if body.get("op") != "capture":
                     return self._send(
-                        501,
+                        400,
                         {
                             "error": f"pyrite backend serves analyzer op 'capture' only, not {body.get('op')!r}"
                         },
