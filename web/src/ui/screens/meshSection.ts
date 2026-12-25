@@ -20,7 +20,7 @@ import { deviceCanGateway, isBridgeFirmware, MESH_GATEWAY_LAMPS, type MeshAdminO
 import { admitPending, ejectMember, ensureUnlocked, inviteNearby, leaveMesh, revokeMembers, setMeshMode, watchNearby, MeshAdminFailure } from "../../net/meshAdmin";
 import { keepRevoked, meshStore, type MeshRecord } from "../../store/meshStore";
 import { lastMeshResult, meshSignerLookup, onMeshResults, rememberMeshAll } from "../../store/meshSession";
-import { meshModeLine, meshResultSummary, meshSectionModel, nodeLabel, pendingLabel, type MeshMemberRow, type MeshResultSummary, type MeshSectionModel } from "./meshModel";
+import { meshModeLine, meshResultSummary, meshSectionModel, nodeLabel, pendingLabel, type MeshListenNote, type MeshMemberRow, type MeshResultSummary, type MeshSectionModel } from "./meshModel";
 import { installMeshStyles } from "./meshUi.css";
 import { toHex } from "../../net/meshKeys";
 import { openShareMeshSheet } from "./shareMeshSheet";
@@ -50,6 +50,8 @@ export interface MeshSectionOpts {
   deviceName: string;
   onChange?: (on: boolean) => void;
   onShown?: (shown: boolean) => void;
+  /** Why it can't join a mesh by itself (null: nothing in the way), for the lamp's details. */
+  onListenNote?: (note: MeshListenNote | null) => void;
   /** Leave the sheet for a route (the flow). */
   navigate?: (hash: string) => void;
   /** Switch the app to another saved fixture of this mesh (its own connection), by its
@@ -70,6 +72,15 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: st
   if (cls) e.className = cls;
   if (text !== undefined) e.textContent = text;
   return e;
+}
+
+/** Why this lamp can't join a mesh by itself, and what to do (meshListenNote). */
+export function meshListenNoteEl(n: MeshListenNote): HTMLElement {
+  installMeshStyles();
+  const box = h("div", `mesh-listen-note mesh-listen-note--${n.tone}`);
+  box.setAttribute("role", n.tone === "warn" ? "alert" : "status");
+  box.append(h("div", "mesh-listen-note-title", n.title), h("div", "mesh-listen-note-body", n.body));
+  return box;
 }
 
 export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): HTMLElement {
@@ -99,6 +110,8 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
     opts.onShown?.(true);
     el.append(h("div", "device-detail-cap", m.kind === "none" ? "Mesh" : m.meshName));
     el.append(h("div", "mesh-status-line", m.status));
+    if (m.listenNote) el.append(meshListenNoteEl(m.listenNote));
+    opts.onListenNote?.(m.listenNote);
 
     if (m.kind === "none") {
       const actions = h("div", "mesh-actions");

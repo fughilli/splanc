@@ -234,6 +234,22 @@ export interface MeshStateInfo {
   /** Nearby (docs/design/mesh-discovery-invite.md §5.4; while `mesh_admin.nearby{on}`). */
   nearby?: MeshNearbyInfo[];
   nearbyMeshes?: MeshNearbyMeshInfo[];
+  /** With the mesh off: whether it listens for an open mesh and, if not, why. */
+  listen?: MeshListenInfo;
+}
+
+/** MeshListen: why a fixture in no mesh is or isn't listening for an open mesh to join. */
+export interface MeshListenInfo {
+  /** 1 listening, 2 paused (a phone on Bluetooth), 3 waiting for memory, 4 turned off,
+   * 5 in a mesh that can't turn on (memory), 6 not started. */
+  state?: number;
+  free?: number;
+  needs?: number;
+  /** Never room at this LED count, even idle. */
+  tooManyLeds?: boolean;
+  leds?: number;
+  /** About the most LEDs at which it would have room (0: unknown). */
+  maxLeds?: number;
 }
 
 /** A fixture in no mesh this mesh hears (MeshNearby). */

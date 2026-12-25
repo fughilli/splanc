@@ -37,7 +37,7 @@ import {
   unlockedSession,
   waitForMember,
 } from "../src/net/meshAdmin";
-import { meshModeLine, meshSectionModel, nodeLabel } from "../src/ui/screens/meshModel";
+import { meshListenNote, meshModeLine, meshSectionModel, nodeLabel } from "../src/ui/screens/meshModel";
 import { flowSteps, provisionFailureText } from "../src/ui/screens/meshFlowModel";
 
 // Reference vectors from `mesh_admin_tool` (firmware/mesh/tool/main.rs) with a throwaway
@@ -519,4 +519,21 @@ test("unlock on connect: one subscription per client, an unlock on every (re)con
   assert.equal(reads, 2, "each (re)connect checks the session again");
   for (const fn of fns) fn({ opId: 7, members: [{ node: 2, latencyMs: 30 }] });
   assert.equal(lastMeshResult(c)?.opId, 7);
+});
+
+test("the Mesh section says why a lamp isn't listening (MeshState.listen)", () => {
+  const many = meshSectionModel({ on: false, listen: { state: 3, free: 74604, needs: 97760, tooManyLeds: true, leds: 1024, maxLeds: 560 } }, undefined, "Desk");
+  assert.equal(many.kind, "none");
+  assert.equal(many.listenNote?.tone, "warn");
+  assert.equal(many.listenNote?.title, "Too many LEDs to join a mesh by itself");
+  assert.match(many.listenNote?.body ?? "", /1024 LEDs/);
+  assert.match(many.listenNote?.body ?? "", /about 560 or fewer LEDs in Hardware Setup/);
+  // Waiting, not for LEDs: it retries by itself.
+  assert.equal(meshSectionModel({ on: false, listen: { state: 3 } }, undefined, "Desk").listenNote?.tone, "info");
+  assert.equal(meshListenNote({ state: 2 })?.title, "Paused while a phone is connected over Bluetooth");
+  // Listening, or older firmware: nothing to say.
+  assert.equal(meshListenNote({ state: 1 }), null);
+  assert.equal(meshListenNote(undefined), null);
+  assert.equal(meshSectionModel({ on: false }, undefined, "Desk").listenNote, null);
+  assert.equal(meshListenNote({ state: 3, tooManyLeds: true })?.body.includes("set fewer LEDs"), true);
 });

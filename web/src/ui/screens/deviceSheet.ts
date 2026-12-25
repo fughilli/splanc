@@ -43,7 +43,7 @@ import { deviceImuAvailability, deviceSupportsImuCalibration, knownImuAvailabili
 import { inLoader } from "../../net/otaUpdate";
 import { WifiPolicySection } from "./wifiPolicySection";
 import { KioskSection } from "./kioskSection";
-import { MeshSection } from "./meshSection";
+import { MeshSection, meshListenNoteEl } from "./meshSection";
 import { deviceHasMesh, meshPeers } from "../../net/mesh";
 import { StoredEffectsSection } from "./storedEffectsSection";
 import { deviceHasEffectStore } from "../../net/effectStore";
@@ -844,7 +844,10 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
   infoTitle.textContent = "Device information";
   const facts = document.createElement("div");
   facts.className = "sheet-stack";
-  info.append(infoTitle, facts);
+  // Why this lamp can't join a mesh by itself (MeshSection's last state): with its facts.
+  const meshNote = document.createElement("div");
+  meshNote.className = "sheet-stack";
+  info.append(infoTitle, facts, meshNote);
   // What happened to this lamp (restarts and why), with Report on anything
   // abnormal (deviceEventsSheet.ts). Kept on the phone, so offline lamps have it too.
   const history = document.createElement("div");
@@ -994,6 +997,10 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
       extras.append(MeshSection(client, {
         deviceId: cur.id,
         deviceName: cur.label,
+        onListenNote: (n) => {
+          meshNote.replaceChildren(...(n ? [meshListenNoteEl(n)] : []));
+          if (n?.tone === "warn") info.open = true;
+        },
         ...(actions.refresh ? { onChange: actions.refresh } : {}),
         navigate,
         connectTo: (id) => {
