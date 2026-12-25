@@ -17,6 +17,10 @@ export function installMeshStyles(): void {
 const CSS = `
 .mesh-section { display: flex; flex-direction: column; gap: 12px; }
 .mesh-status-line { font-size: 0.875rem; color: var(--text-dim); line-height: 1.45; }
+.mesh-listen-note { border: 1px solid var(--border); border-left: 3px solid var(--text-dim); border-radius: var(--r-ctrl); padding: var(--sp-2) var(--sp-3); display: flex; flex-direction: column; gap: 2px; }
+.mesh-listen-note--warn { border-left-color: var(--warn); }
+.mesh-listen-note-title { font-weight: 600; font-size: 0.9375rem; }
+.mesh-listen-note-body { font-size: 0.875rem; color: var(--text-dim); line-height: 1.45; }
 .mesh-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .mesh-row-text { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
 .mesh-row-title { font-size: 0.9375rem; }

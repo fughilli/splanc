@@ -130,6 +130,33 @@ SCENARIOS += [
     ),
 ]
 
+# A lamp with too many LEDs to join a mesh by itself (`meshleds`, MeshState.listen): the
+# Mesh section and Device information say so and what to do.
+TOO_MANY = '.mesh-section .mesh-listen-note:has-text("Too many LEDs")'
+SCENARIOS += [
+    Scenario(
+        "mesh-32-too-many-leds",
+        "#/maps",
+        search="?demo=device,meshleds",
+        steps=[*DEVICE_DETAILS, ("wait_for", TOO_MANY, 15000), ("hover", TOO_MANY), ("wait", 300)],
+        root=".device-detail",
+        expect=TOO_MANY,
+    ),
+    Scenario(
+        "mesh-33-too-many-leds-details",
+        "#/maps",
+        search="?demo=device,meshleds",
+        steps=[
+            *DEVICE_DETAILS,
+            ("wait_for", TOO_MANY, 15000),
+            ("hover", ".sheet-details .mesh-listen-note"),
+            ("wait", 300),
+        ],
+        root=".device-detail",
+        expect=".sheet-details .mesh-listen-note",
+    ),
+]
+
 # The device panel scrolled to its foot. On desktop only the panel's body scrolls: the
 # head with Close stays clear of the rows (it overlapped "Control the whole mesh" and the
 # fixture rows once scrolled). The root is the whole panel or bottom sheet, head included:
