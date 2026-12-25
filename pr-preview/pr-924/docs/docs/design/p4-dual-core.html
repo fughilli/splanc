@@ -412,22 +412,22 @@ Repeat runs agree within 1 %.</p>
 </thead>
 <tbody>
 <tr class="row-even"><td><p>60</p></td>
-<td><p>×1.57 (×1.15 to ×1.75)</p></td>
-<td><p>×1.00 to ×1.01</p></td>
+<td><p>×1.58 (×1.17 to ×1.77)</p></td>
+<td><p>×0.99 to ×1.01</p></td>
 <td><p>0.34 → 0.19 ms</p></td>
 <td><p>0.42 → 0.24 ms</p></td>
 </tr>
 <tr class="row-odd"><td><p>300</p></td>
-<td><p>×1.74 (×1.47 to ×1.83)</p></td>
+<td><p>×1.76 (×1.48 to ×1.84)</p></td>
 <td><p>×1.00 to ×1.01</p></td>
-<td><p>1.55 → 0.85 ms</p></td>
-<td><p>1.94 → 1.07 ms</p></td>
+<td><p>1.55 → 0.84 ms</p></td>
+<td><p>1.94 → 1.06 ms</p></td>
 </tr>
 <tr class="row-even"><td><p>1024</p></td>
-<td><p>×1.83 (×1.65 to ×1.91)</p></td>
+<td><p>×1.84 (×1.67 to ×1.91)</p></td>
 <td><p>×0.99 to ×1.02</p></td>
 <td><p>5.24 → 2.74 ms</p></td>
-<td><p>6.55 → 3.43 ms</p></td>
+<td><p>6.55 → 3.42 ms</p></td>
 </tr>
 </tbody>
 </table>
@@ -477,14 +477,13 @@ keeps both cores busy. Even then, the loop task gets core 1 during update, colou
 correction and encode.</p>
 <p><strong>Stack.</strong> The core-1 worker’s stack peaked at 2,704 bytes across the whole bench, which
 runs the same lanes and scalar-fallback path. The player gives it 6,144.</p>
-<p><strong>Internal RAM.</strong> The P4 player is short of it: the C6 link’s DMA buffers, Ethernet and TLS
-all need internal heap. The first version kept 89 KB of per-core state in static RAM, and on a
-board the link’s 20 KB buffer then failed to allocate and the C6 stayed unreachable. Now
-core 0 uses the single-core path’s lane scratch (a frame is either split or not), and the
-scalar fallback’s four VM copies are in PSRAM. What is left in internal RAM is mainly core
-1’s lane scratch and its stack: with the C6 link up, 55.6 KB of internal heap is free
-(largest block 24.6 KB), against 95.6 KB (65.5 KB) without this feature. Without PSRAM the
-player renders on one core.</p>
+<p><strong>Internal RAM.</strong> The C6 link, Ethernet and the LED output share the P4’s internal DMA heap
+(<a class="reference internal" href="ram-budget.html"><span class="std std-doc">ram-budget.md</span></a>). The first version kept 89 KB of per-core state in static RAM,
+and on a board the link then had no memory and the C6 stayed unreachable. Now core 0 uses the
+single-core path’s lane scratch and LEDs (a frame is either split or not), and the scalar
+fallback’s four VM copies and the purity scan’s bits are in PSRAM. What is left is core 1’s
+lane scratch and LEDs and its stack, 33 KB. The update buffers and the per-LED store gave back
+more than that. Without PSRAM the player renders on one core.</p>
 </section>
 <section id="the-os-bug">
 <h2>3. The <code class="docutils literal notranslate"><span class="pre">-Os</span></code> bug<a class="headerlink" href="#the-os-bug" title="Link to this heading">¶</a></h2>
