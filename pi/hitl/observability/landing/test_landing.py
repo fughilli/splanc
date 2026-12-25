@@ -284,5 +284,39 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(publish.queue_state(None)[0], "not queued")
 
 
+class InflatedWindowTest(unittest.TestCase):
+    """Trains slowed by something outside the queue do not set the duration samples."""
+
+    def setUp(self):
+        self.start, pr = model.INFLATED[0]
+        self.end = self.start + timedelta(hours=12)
+        self.landed = [runlog.Event(t=self.end, kind="merged", text="", pr=pr)]
+        self.trains = {}
+        for name, after_h, dur_h in (
+            ("before", -9, 1),
+            ("into", -1, 4),
+            ("in", 1, 3),
+            ("after", 13, 2),
+        ):
+            built = self.start + timedelta(hours=after_h)
+            done = built + timedelta(hours=dur_h)
+            self.trains[name] = runlog.Train(name, 1, built, [1], True, done, "green", done, done)
+
+    def fit(self, events, names=("before", "into", "in", "after")):
+        trains = {n: self.trains[n] for n in names}
+        return model.fit(trains, events, self.end + timedelta(hours=9), "pooled")
+
+    def test_the_window_ends_when_its_pr_merges(self):
+        p = self.fit(self.landed)
+        self.assertEqual(sorted(p.dur), [60.0, 120.0])
+        self.assertEqual(p.n_trains, 4)  # their outcomes still count
+
+    def test_the_window_is_open_until_then(self):
+        self.assertEqual(self.fit([]).dur, [60.0])
+
+    def test_inflated_samples_are_used_when_there_are_no_others(self):
+        self.assertEqual(sorted(self.fit(self.landed, ("into", "in")).dur), [180.0, 240.0])
+
+
 if __name__ == "__main__":
     unittest.main()
