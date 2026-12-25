@@ -1524,7 +1524,7 @@ body.is-locked {
 .show-offline {
   padding: var(--sp-2) var(--sp-3);
   border-radius: var(--radius);
-  background: color-mix(in srgb, var(--alert, #e0533d) 15%, transparent);
+  background: var(--surface-2);
   color: var(--text-dim);
   font-size: 0.85em;
 }
@@ -1532,6 +1532,131 @@ body.is-locked {
   display: flex;
   flex-wrap: wrap;
   gap: var(--sp-3);
+}
+/* Who is in the show, each with what it shows through the crossfader. One line, like the
+   decks' previews; swipe sideways for more. */
+.show-fixtures {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+.show-fixtures-row,
+.show-deck-previews {
+  display: flex;
+  gap: var(--sp-2);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.show-fixtures-row::-webkit-scrollbar,
+.show-deck-previews::-webkit-scrollbar {
+  display: none;
+}
+/* A deck's previews over its controls, or beside them when there is one to show. */
+.show-deck-title {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.show-deck-label {
+  flex: none;
+}
+.show-deck-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.show-decks--one .show-deck-body {
+  flex-direction: row;
+}
+.show-decks--one .show-deck-controls {
+  margin-block: auto;
+}
+.show-decks--one .show-deck-previews .show-preview-name {
+  display: none;
+}
+.show-deck-previews--paused {
+  opacity: 0.4;
+}
+.show-preview,
+.show-fixture {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 72px;
+  min-width: 0;
+}
+.show-fixture {
+  position: relative;
+  box-sizing: content-box;
+  padding: var(--sp-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.show-fixture[aria-pressed="true"] {
+  border-color: var(--accent);
+}
+.show-fixture[aria-pressed="false"] .show-preview-name {
+  color: var(--text-dim);
+}
+.show-fixture:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.show-preview-tile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 72px;
+  height: 72px;
+  overflow: hidden;
+  border-radius: var(--r-ctrl);
+  background: #000;
+  color: var(--text-dim);
+  font-size: var(--f-caption);
+}
+.show-fixture[aria-pressed="false"] .show-preview-tile {
+  background: var(--surface-2);
+}
+.show-preview-tile canvas {
+  width: 100%;
+  height: 100%;
+}
+.show-preview-name,
+.show-fixture-sub {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--f-caption);
+}
+.show-fixture-sub {
+  color: var(--text-dim);
+}
+.show-fixture-tick {
+  position: absolute;
+  top: calc(var(--sp-1) + 4px);
+  right: calc(var(--sp-1) + 4px);
+  display: flex;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent, #fff);
+}
+.show-fixture-tick svg {
+  width: 12px;
+  height: 12px;
+}
+.show-fixture[aria-pressed="false"] .show-fixture-tick {
+  display: none;
 }
 /* Side by side when both fit their controls (desktop); stacked full width on a phone, where
    half the screen is narrower than "Cue selected" + the keypoint strip's Save. */
@@ -1577,7 +1702,7 @@ body.is-locked {
 }
 .show-xfader {
   display: flex;
-  flex-direction: column;
+  align-items: center;
   gap: var(--sp-2);
   padding: var(--sp-3);
   border: 1px solid var(--border);
@@ -1599,8 +1724,10 @@ body.is-locked {
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
-  margin: calc(-1 * var(--sp-3)) calc(-1 * var(--sp-3)) 0;
-  padding: var(--sp-3) var(--sp-3) 0;
+  flex: 1;
+  min-width: 0;
+  margin: calc(-1 * var(--sp-3)) 0 calc(-1 * var(--sp-3)) calc(-1 * var(--sp-3));
+  padding: var(--sp-3);
   cursor: grab;
   touch-action: none;
   user-select: none;
@@ -1660,7 +1787,7 @@ body.is-locked {
   outline-offset: 1px;
 }
 .show-mode-btn {
-  align-self: flex-end;
+  flex: none;
 }
 .show-list-wrap {
   display: flex;
