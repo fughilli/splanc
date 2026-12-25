@@ -29,6 +29,10 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      tests:
+        description: 'Only these tests, once each, on one runner (names from pi/hitl/sim/ci_tests.txt, space separated)'
+        default: ''
 concurrency:
   group: hitl-sim-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -49,6 +53,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       enabled: ${{ steps.check.outputs.enabled }}
+      shards: ${{ inputs.tests && '[0]' || '[0, 1, 2]' }}
     steps:
       - name: Is the Simantic CI secret set?
         id: check
@@ -73,7 +78,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2]
+        shard: ${{ fromJSON(needs.gate.outputs.shards) }}
     env:
       HITL_PYRITE_LOGDIR: ${{ github.workspace }}/hitl-sim-logs
       # The tests' clock follows the sim's, and chip resets are in place (sim 0.11.10+).
@@ -173,7 +178,8 @@ jobs:
         run: |
           t="$RUNNER_TEMP"
           python3 pi/hitl/ci/sim_plan.py --tests pi/hitl/sim/ci_tests.txt \
-            --shards "$SHARDS" --jobs "$JOBS" --shard "$SHARD" --out "$t/shard.txt" --once "$t/once.txt"
+            --shards "$SHARDS" --jobs "$JOBS" --shard "$SHARD" --only "$TESTS" \
+            --out "$t/shard.txt" --once "$t/once.txt"
           once=()
           while read -r l; do once+=("--flaky_test_attempts=^$l\$@1"); done < "$t/once.txt"
           head -n "$JOBS" "$t/shard.txt" > "$t/group-1.txt"
@@ -210,6 +216,7 @@ jobs:
             --json-out "$t/sim-verdict-${SHARD}.json" --summary "$GITHUB_STEP_SUMMARY" || true
         env:
           SHARD: ${{ matrix.shard }}
+          TESTS: ${{ inputs.tests }}
 
       - name: Upload this shard's verdict and serial logs
         if: always()
