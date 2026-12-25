@@ -6,7 +6,14 @@ fx_bench's sweep16 by a constant 5-9 k cycles per frame with nothing changed on 
 path). This checks the rules still cover the frame: every flash function a pinned function
 calls directly must itself sit in the pinned block, unless it is listed as off the per-frame
 path in COLD below (error/panic paths, effect loading, periodic diagnostics). A new per-frame
-callee fails here until it is pinned (or listed, with why).
+callee fails here until it is pinned (or listed, with why). Calls include far calls
+(auipc + jalr), which LLVM emits to `.text.unlikely.*` copies and distant callees.
+
+The frame's read-only tables too: every jump table or lookup table a pinned function indexes
+must sit in the pinned head of .flash.rodata (before `_lm_rodata_pinned_end`), not with link
+order. Strings and panic Locations are not tables, and data that only feeds a COLD call (a
+log format) is skipped. So a frame that reads anything placed by the rest of the image fails
+here, before hardware (docs/design/flash-auto-suspend.md, "Layout-independent lock").
 """
 
 import fnmatch
@@ -56,6 +63,35 @@ COLD = [
     r"lm_mesh_on_tick_stack",
     r"Morph7advance",
     r"Rules5rules",  # mesh/morph: own paths
+    # Far calls (auipc + jalr), checked since the general frame-lock fix: each runs only when
+    # the effect or the device uses the feature, never on a plain effect's frame.
+    r"ledmapper_osc",
+    r"from_utf8",
+    r"trim_matches",
+    r"starts_with",
+    r"FnMut",  # OSC input (lm_osc_drain)
+    r"osc_bind_deck",
+    r"slice3cmp",  # OSC targets
+    r"ledmapper_view",
+    r"client_arm",
+    r"apply_set_(effect|uniforms)",
+    r"note_xf_toward",
+    r"start_xf_ramp",
+    r"set_crossfade",
+    r"power_ffi7request",  # schedule / loop steps (sched_apply_frame acts on a due step only)
+    r"uniform_pool(10entry_name|11out_publish|11publish_new|13dynamic_value)",
+    r"fx_set_uniform",
+    r"sensor_ffi8snapshot",
+    r"to_euler",
+    r"memchr",  # bound or published uniforms (uniform_pool: an effect with bindings)
+    r"ledmapper_clock",
+    r"clock_ffi8mono_now",  # clock-bound uniforms (pool_refresh, once a second)
+    r"ApplyQueue",  # a queued apply_at only
+    r"xf_key",  # a crossfade only
+    r"fx_clear",  # power off only
+    r"IntoIter",  # Vm::each_shared_word: the mesh shared-state writer
+    r"^esp_log$",  # driver error logs (parlio_tx_unit_transmit)
+    r"dbg15led_elem_ranges",  # the FX debugger
 ]
 
 
@@ -84,10 +120,94 @@ def calls(objdump, elf):
         if m:
             cur = m.group(1)
             continue
-        m = re.search(r"\s(?:jal|j|call|tail)\s.*?<([^>+]+)(?:\+0x[0-9a-f]+)?>", line)
+        m = re.search(r"\s(?:jalr|jal|j|call|tail)\s.*?<([^>+]+)(?:\+0x[0-9a-f]+)?>", line)
         if m and cur:
             g.setdefault(cur, set()).add(m.group(1))
     return g
+
+
+def section(objdump, elf, name):
+    """(address, bytes) of an ELF section."""
+    out = subprocess.run(
+        [objdump, "-s", "-j", name, elf], capture_output=True, text=True, check=True
+    ).stdout
+    base, data = None, bytearray()
+    for line in out.splitlines():
+        m = re.match(r"^ ([0-9a-f]{8}) ((?:[0-9a-f]{2,8} ){1,4})", line)
+        if m:
+            if base is None:
+                base = int(m.group(1), 16)
+            data += bytes.fromhex(m.group(2).replace(" ", ""))
+    return base, bytes(data)
+
+
+def symbol(objdump, elf, name):
+    out = subprocess.run([objdump, "-t", elf], capture_output=True, text=True, check=True).stdout
+    for line in out.splitlines():
+        f = line.split()
+        if f and f[-1] == name:
+            return int(f[0], 16)
+    return None
+
+
+def data_refs(objdump, elf, start, end, cold):
+    """{function: {rodata address}} for each address a function in [start, end) forms
+    (auipc/lui + addi or a load, which objdump annotates `# <addr>`), except one that only
+    feeds a call to a COLD function (a panic's Location, a log format)."""
+    out = subprocess.run(
+        [
+            objdump,
+            "-d",
+            "--no-show-raw-insn",
+            f"--start-address={start:#x}",
+            f"--stop-address={end:#x}",
+            "-j",
+            ".flash.text",
+            elf,
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    refs, cur, pend = {}, None, []
+    for line in out.splitlines():
+        m = re.match(r"^[0-9a-f]+ <([^>+]+)(?:\+0x[0-9a-f]+)?>:", line)
+        if m:
+            cur, pend = m.group(1), []
+            continue
+        m = re.search(r"\s(?:jalr|jal|call|tail)\s.*?<([^>+]+)", line)
+        if m:
+            if not cold.search(m.group(1)) and cur:
+                refs.setdefault(cur, set()).update(pend)
+            pend = []
+            continue
+        if re.search(r"\s(?:ret|j|b[a-z]+)(?:\s|$)", line):
+            if cur:
+                refs.setdefault(cur, set()).update(pend)
+            pend = []
+            continue
+        m = re.search(r"#\s*([0-9a-f]{8})", line)
+        if m:
+            pend.append(int(m.group(1), 16))
+    return refs
+
+
+def is_table(rodata, addr):
+    """Data the frame indexes (a jump table, a LUT), not a string or a panic Location."""
+    base, data = rodata
+    o = addr - base
+    head = data[o : o + 64]
+    if not head or head[0] == 0:
+        return False  # an empty string / a zero-length slice's dangling pointer
+    nul = head.find(0)
+    text = head[: nul if nul > 0 else 16]
+    if all(32 <= c < 127 or c in (9, 10, 13) for c in text):
+        return False  # a string (log text, a name; Rust's are not NUL-terminated)
+    if len(head) >= 12:
+        w0, w1, w2 = (int.from_bytes(head[i : i + 4], "little") for i in (0, 4, 8))
+        if base <= w0 < base + len(data) and w1 < 4096 and 0 < w2 < 1_000_000:
+            return False  # core::panic::Location { file, line, col }
+    return True
 
 
 def pin_globs(rules_text):
@@ -124,6 +244,22 @@ def check(objdump, elf, rules_text):
     for n in sorted(syms):
         if n.startswith("_ZN15ledmapper_fx_vm") and syms[n][0] >= end and not cold.search(n):
             bad.setdefault(n, "(fx_vm crate)")
+    # The frame's read-only tables too: a jump table or LUT a pinned function indexes must lie
+    # in the pinned head of .flash.rodata (`rodata-first:` rules, up to _lm_rodata_pinned_end).
+    # Left to link order, any app change moves it through the flash cache's sets.
+    rodata = section(objdump, elf, ".flash.rodata")
+    ro_end = symbol(objdump, elf, "_lm_rodata_pinned_end")
+    if ro_end is None:
+        bad["_lm_rodata_pinned_end"] = (
+            "(missing: ld/iram_to_flash.py emits it after the rodata pins)"
+        )
+        return bad, end
+    for fn, addrs in data_refs(objdump, elf, start, end, cold).items():
+        if fn not in block or cold.search(fn):
+            continue
+        for a in sorted(addrs):
+            if ro_end <= a < rodata[0] + len(rodata[1]) and is_table(rodata, a):
+                bad.setdefault(f"rodata {a:#x}", fn)
     return bad, end
 
 

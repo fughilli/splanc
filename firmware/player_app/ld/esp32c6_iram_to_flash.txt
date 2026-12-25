@@ -99,6 +99,8 @@ flash-first: .text.unlikely._ZN15ledmapper_fx_vm[0-9]*
 # a far call (auipc + jalr), which frame_path_pinned_test did not see, so they sat with the cold
 # code at the end of the app and moved with it. Last again: nothing pinned above moves.
 flash-first: .text.unlikely._ZN20ledmapper_player_ffi12uniform_pool11apply_frame* .text.unlikely._ZN20ledmapper_player_ffi16fx_advance_morph*
+# fx_vm's compound stores copy through core's slice copy (a far call the old check missed).
+flash-first: .text._ZN4core5slice29_$LT$impl$u20$$u5b$T$u5d$$GT$15copy_from_slice*
 
 # --- the frame's read-only data, pinned FIRST in .flash.rodata ---------------------------------
 # The fx_vm interpreter reads its jump table (`run`'s match, 804 B) per opcode and the
@@ -113,6 +115,12 @@ flash-first: .text.unlikely._ZN20ledmapper_player_ffi12uniform_pool11apply_frame
 # (docs/design/flash-auto-suspend.md, "The frame's rodata"). At the start of .flash.rodata
 # their addresses no longer depend on the app.
 rodata-first: *libledmapper_player_ffi.a:ledmapper_fx_vm*(.rodata .rodata.* .srodata .srodata.*)
+# The strip encoder's lookup tables (ws2812_parlio.cpp: kSamples 1 KB, kSpread 512 B), read for
+# every LED byte of every frame by ws2812_stage / encode_lane.
+rodata-first: .rodata._ZN12_GLOBAL__N_1L8kSamplesE .rodata._ZN12_GLOBAL__N_1L7kSpreadE
+# After these, iram_to_flash.py adds the rodata of every function pinned flash-first above (its
+# jump and switch tables) and the `_lm_rodata_pinned_end` marker frame_path_pinned_test checks
+# the frame's tables against.
 
 # RTC no-init: the OTA loader keeps only the first boot_mark.h kKeepBytes (2 KB) of the app's
 # .rtc_noinit out of its heap; everything past it is overwritten on every loader boot (an

@@ -133,6 +133,30 @@ class RewriteTest(unittest.TestCase):
         start = lines.index("_flash_rodata_start = ABSOLUTE(.);")
         for k, (_, secs) in enumerate(pins):
             self.assertEqual(lines[start + 1 + k], iram_to_flash.rodata_statement(secs).strip())
+        # ...then the pinned functions' own tables, and the marker frame_path_pinned_test reads
+        # the pinned block's end from.
+        derived = iram_to_flash.frame_rodata_statement(self.rules)
+        self.assertIn(".rodata._ZL11render_taskPv", derived)
+        self.assertEqual(lines[start + 1 + len(pins)], derived.strip())
+        self.assertEqual(lines[start + 2 + len(pins)], iram_to_flash.RODATA_PINNED_END.strip())
+
+    def test_frame_rodata_follows_the_text_pins(self):
+        rules = [
+            ("flash-first:", (".text.lm_fx_update", ".text.unlikely._ZN3foo*")),
+            ("iram:", (".text.x",)),
+        ]
+        st = iram_to_flash.frame_rodata_statement(rules)
+        for g in (
+            ".rodata.lm_fx_update",
+            ".rodata.unlikely.lm_fx_update",
+            ".rodata..Lswitch.table.lm_fx_update",
+            ".rodata..Lswitch.table.lm_fx_update.*",
+            ".rodata._ZN3foo*",
+            ".rodata..Lswitch.table._ZN3foo*",
+        ):
+            self.assertIn(g + " ", st.replace(")", " )"))
+        self.assertNotIn(".rodata.x", st)
+        self.assertIsNone(iram_to_flash.frame_rodata_statement([("iram:", (".text.x",))]))
 
 
 if __name__ == "__main__":

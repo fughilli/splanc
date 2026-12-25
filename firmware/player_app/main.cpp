@@ -5005,14 +5005,37 @@ static void fx_cache_lock_do(lm_cache_lock::Prober::Action a) {
   if (a == P::kUnlockInvalidate) Cache_Invalidate_ICache_All();
   if (a == P::kLock) fx_cache_lock_all(false);
 }
-static void fx_cache_lock_begin() { fx_cache_lock_do(s_fxl.begin(lm_fx_render_gen())); }
+// The relock frame runs above every other task, so what it leaves resident (and the lock
+// keeps) is the frame's own lines, not whatever a preempting task touched in between. While a
+// wss client is connected the loop task runs AT render's priority and the two round-robin
+// every tick; a relock frame that shared the CPU with a netstack pass locked the netstack's
+// lines and lost some of the frame's, and the probe kept it (l <= u: 153-159 k cycles
+// against 131 k). That lock dropped frames in long littlefs writes: flash_render_netstack
+// failed in half of the CI attempts on main (trains 1225-363..365), on every board, never
+// with the good lock (docs/design/flash-auto-suspend.md, "Layout-independent lock"). The
+// boost lasts one frame per render generation (about 1.3 ms); interrupts still run.
+static UBaseType_t s_fxl_prio = 0;
+static bool s_fxl_boosted = false;
+static void fx_cache_lock_begin() {
+  const lm_cache_lock::Prober::Action a = s_fxl.begin(lm_fx_render_gen());
+  if (a == lm_cache_lock::Prober::kUnlockInvalidate && !s_fxl_boosted) {
+    s_fxl_prio = uxTaskPriorityGet(nullptr);
+    vTaskPrioritySet(nullptr, configMAX_PRIORITIES - 1);
+    s_fxl_boosted = true;
+  }
+  fx_cache_lock_do(a);
+}
 static void fx_cache_lock_end(uint32_t c) {
   lm_cache_lock::Prober::Verdict v;
   fx_cache_lock_do(s_fxl.end(c, &v));
+  if (s_fxl_boosted) {
+    s_fxl_boosted = false;
+    vTaskPrioritySet(nullptr, s_fxl_prio);
+  }
   if (v.decided) {
-    Log().printf("[cachelock] gen=%u %s u=%u l=%u try=%u kept=%u rejected=%u reprobed=%u\n",
+    Log().printf("[cachelock] gen=%u %s u=%u l=%u r=%u try=%u kept=%u rejected=%u reprobed=%u\n",
                  (unsigned)s_fxl.gen(), v.keep ? "keep" : v.retry ? "retry" : "reject",
-                 (unsigned)s_fxl.u(), (unsigned)s_fxl.l(), (unsigned)s_fxl.tries(),
+                 (unsigned)s_fxl.u(), (unsigned)s_fxl.l(), (unsigned)s_fxl.r(), (unsigned)s_fxl.tries(),
                  (unsigned)s_fxl.kept(), (unsigned)s_fxl.rejected(), (unsigned)s_fxl.reprobed());
   }
 }
