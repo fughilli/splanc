@@ -107,9 +107,32 @@ def applies(lines: list[Line]) -> list[Apply]:
     return out
 
 
-def to_ap_time(pairs: list[ApPair], local_us: int) -> float | None:
+def same_boot(pairs: list[ApPair], host_us: int) -> list[ApPair]:
+    """The pairs of the boot that was running at host time `host_us`. A member's clock
+    (`rx`) restarts at 0 when it reboots, so two boots' pairs overlap in `rx`; mapping a
+    local instant through pairs of the other boot puts it a whole uptime off (a member
+    rebooted after ~300 s of mesh showed a 244 s "skew"). Pairs in log (host) order; a boot
+    starts where `rx` goes backwards; the boot is the last one started by `host_us`."""
+    ps = sorted(pairs, key=lambda p: p.host_us)
+    boots: list[list[ApPair]] = []
+    for p in ps:
+        if not boots or p.rx < boots[-1][-1].rx:
+            boots.append([])
+        boots[-1].append(p)
+    pick: list[ApPair] = boots[0] if boots else []
+    for b in boots:
+        if b[0].host_us <= host_us:
+            pick = b
+    return pick
+
+
+def to_ap_time(pairs: list[ApPair], local_us: int, host_us: int | None = None) -> float | None:
     """A member's local instant on the AP's TSF: interpolate (extrapolate at the ends) over
-    the two pairs that bracket it; None if no pair is within 5 s."""
+    the two pairs that bracket it; None if no pair is within 5 s. `host_us` (the host time
+    the instant was logged at) keeps the mapping to that boot's pairs (see same_boot);
+    every caller with a reboot in its window must pass it."""
+    if host_us is not None:
+        pairs = same_boot(pairs, host_us)
     if len(pairs) < 2:
         return None
     ps = sorted(pairs, key=lambda p: p.rx)
@@ -247,7 +270,7 @@ def rounds(
         for k, v in apps.items():
             a = next((x for x in v if s <= x.at() < s + window_us), None)
             got[k] = a
-            ap[k] = to_ap_time(pairs.get(k, []), a.us) if a else None
+            ap[k] = to_ap_time(pairs.get(k, []), a.us, a.host_us) if a else None
         out.append(Round(s, got, ap))
     return out
 
