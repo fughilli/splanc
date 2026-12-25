@@ -182,6 +182,23 @@ effect:
 "name";`), and every member has `mesh/peers` (count of neighbours) and
   `mesh/nearest` (vec4: direction in the fixture frame, distance in m, -1 when
   unknown). Topic names: lowercase `a/b`, ≤ 23 chars.
+- The mesh, end to end (firmware with `mesh_topics`; through one meshed lamp, the
+  gateway, also for lamps only the mesh reaches):
+  1. `get_mesh`: every member's `node`, `name`, `capabilities` (`imu`, `driver`,
+     ...), `programs` (deck A/B effect ids, the driver) and `topics`. The rock is
+     the member with `imu`.
+  2. `deploy_driver` with `nodes: [<rock node>]` and a `name` for a derived value
+     (`export float spin : topic "rock/spin";`); `deploy_effect` with `nodes:
+[<lamp nodes>]` for the subscriber effect. No `players` needed.
+  3. `publish_topic` with `nodes: [<rock node>]`: `scope: "mesh"` when a lamp is
+     more than one hop away, `hz` (≤ 50; 0 stops it), `prefix` (≤ 4 bytes keeps
+     all seven IMU topics in one packet; subscribers then name `"rock/imu/..."`).
+     Settings not given go back to the defaults (20 Hz, one hop, no prefix).
+     `publish_topic` with `name` and `values` sets a topic on every lamp by hand
+     (a cue for effects that follow it; a real publisher overwrites it).
+  4. `list_topics`: per topic its publishers, the lamps whose effect binds it
+     (deck, effect, age) and where it is heard (rate, loss, latency). A
+     subscriber with "none yet" hears no publisher: check scope and the name.
 - `calibrate_sensors level` when the user says "this is upright"; `gyro_bias`
   after the fixture has sat still a few seconds. Both need it held still: ask
   first.

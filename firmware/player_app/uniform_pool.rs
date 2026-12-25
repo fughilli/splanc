@@ -493,12 +493,25 @@ unsafe fn out_publish(name: &[u8], vals: &[f32]) {
     OUT_SEQ.store(seq.wrapping_add(2), Ordering::Release);
 }
 
-/// Drop every dynamic entry (driver removed) and rebind.
+/// The driver went (removed, or replaced by another): drop its exports and rebind. A topic
+/// subscription stays, with the value the mesh or a control (set_topic) gave it: replacing
+/// the driver used to wipe it, so a subscriber showed its UI value until the next set.
+/// A value this fixture's old driver published is no longer live.
 ///
 /// # Safety
 /// Loop task, under the player mutex.
 pub(crate) unsafe fn clear_dynamic() {
-    DYN_LEN = 0;
+    let dyn_ = &mut *addr_of_mut!(DYN);
+    for e in dyn_[..DYN_LEN].iter_mut() {
+        if !e.sub {
+            *e = EMPTY;
+        } else if e.origin == 0 {
+            e.live = false;
+        }
+    }
+    while DYN_LEN > 0 && dyn_[DYN_LEN - 1].name_len == 0 {
+        DYN_LEN -= 1;
+    }
     let seq = OUT_SEQ.load(Ordering::Relaxed);
     OUT_SEQ.store(seq.wrapping_add(1), Ordering::Relaxed);
     fence(Ordering::Release);
@@ -769,4 +782,238 @@ pub unsafe extern "C" fn lm_pool_publish(name: *const u8, name_len: usize, vals:
         return false;
     }
     publish(core::slice::from_raw_parts(name, name_len), core::slice::from_raw_parts(vals, n))
+}
+
+// -- set_topic (docs/design/mesh-messaging.md §5; the agent's publish_topic) -------------
+
+/// The origin a value set by a control carries (set_topic from the app or the agent, here or
+/// relayed by the mesh): never a mesh node id (those stop at 0xfffe).
+pub const ORIGIN_CONTROL: u16 = 0xffff;
+/// Longest publication prefix (`rock/`): a prefixed IMU name still fits a topic name.
+pub const PREFIX_MAX: usize = 11;
+
+/// This member's publication settings from set_topic{publish}: written by the message
+/// handler and read by the mesh tick (mesh_topic.rs), both on the loop task; the tick applies
+/// them when the generation moves. Console `MESH TOPIC hz|scope` still sets the mesh's own copy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PubSettings {
+    pub gen: u32,
+    pub hz: u32,
+    pub mesh_scope: bool,
+    pub prefix: [u8; PREFIX_MAX],
+    pub prefix_len: u8,
+}
+static mut PUB: PubSettings = PubSettings { gen: 0, hz: 0, mesh_scope: false, prefix: [0; PREFIX_MAX], prefix_len: 0 };
+
+/// The publication settings set_topic last gave (gen 0: never).
+pub(crate) fn pub_settings() -> PubSettings {
+    // SAFETY: written and read on the loop task only.
+    unsafe { *addr_of!(PUB) }
+}
+
+/// C ABI over [`pub_settings`] for the mesh tick (mesh_topic.rs): the rate, scope and prefix
+/// (`prefix` holds [`PREFIX_MAX`] bytes) set_topic last gave; returns the generation (0: none).
+///
+/// # Safety
+/// Loop task; four writable out-params.
+#[no_mangle]
+pub unsafe extern "C" fn lm_topic_pub(hz: *mut u32, mesh_scope: *mut bool, prefix: *mut u8, prefix_len: *mut u8) -> u32 {
+    let p = pub_settings();
+    if hz.is_null() || mesh_scope.is_null() || prefix.is_null() || prefix_len.is_null() {
+        return 0;
+    }
+    *hz = p.hz;
+    *mesh_scope = p.mesh_scope;
+    core::ptr::copy_nonoverlapping(p.prefix.as_ptr(), prefix, PREFIX_MAX);
+    *prefix_len = p.prefix_len;
+    p.gen
+}
+
+/// A topic name: `[a-z0-9_/]`, 1..=23 bytes (splanc_mesh::topic::valid_name).
+fn topic_name_ok(n: &[u8]) -> bool {
+    (1..=23).contains(&n.len()) && n.iter().all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'/')
+}
+
+fn pb_varint(b: &[u8], o: &mut usize) -> Option<u64> {
+    let mut v = 0u64;
+    for sh in (0..64).step_by(7) {
+        let x = *b.get(*o)?;
+        *o += 1;
+        v |= u64::from(x & 0x7f) << sh;
+        if x & 0x80 == 0 {
+            return Some(v);
+        }
+    }
+    None
+}
+
+/// Walk a message body: `f(field, wire, varint, bytes)` per field. None: malformed.
+fn pb_fields<'a>(b: &'a [u8], mut f: impl FnMut(u32, u8, u64, &'a [u8])) -> Option<()> {
+    let mut o = 0;
+    while o < b.len() {
+        let key = pb_varint(b, &mut o)?;
+        let (field, wire) = ((key >> 3) as u32, (key & 7) as u8);
+        match wire {
+            0 => f(field, 0, pb_varint(b, &mut o)?, &[]),
+            1 => o = o.checked_add(8).filter(|&e| e <= b.len())?,
+            2 => {
+                let n = pb_varint(b, &mut o)? as usize;
+                let e = o.checked_add(n).filter(|&e| e <= b.len())?;
+                f(field, 2, 0, &b[o..e]);
+                o = e;
+            }
+            5 => {
+                let e = o.checked_add(4).filter(|&e| e <= b.len())?;
+                f(field, 5, 0, &b[o..e]);
+                o = e;
+            }
+            _ => return None,
+        }
+    }
+    Some(())
+}
+
+/// What a set_topic body asks (parsed in place: the firmware profile drops its values).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SetTopic<'a> {
+    pub name: &'a [u8],
+    pub vals: [f32; VALS_MAX],
+    pub n: usize,
+    /// Publication settings (set = true): hz, mesh scope, prefix.
+    pub publish: Option<(u32, bool, &'a [u8])>,
+}
+
+/// Parse a SetTopic message body. None: malformed, a bad name or prefix, more than 16 values
+/// or a value that isn't finite.
+pub fn parse_set_topic(body: &[u8]) -> Option<SetTopic<'_>> {
+    let mut t = SetTopic { name: &[], vals: [0.0; VALS_MAX], n: 0, publish: None };
+    let mut bad = false;
+    let mut pubmsg: Option<&[u8]> = None;
+    pb_fields(body, |f, w, _, b| match (f, w) {
+        (1, 2) => t.name = b,
+        // Packed (proto3's default) or one float per field.
+        (2, 2) | (2, 5) => {
+            for c in b.chunks(4) {
+                if c.len() != 4 || t.n >= VALS_MAX {
+                    bad = true;
+                    return;
+                }
+                t.vals[t.n] = f32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+                t.n += 1;
+            }
+        }
+        (3, 2) => pubmsg = Some(b),
+        _ => {}
+    })?;
+    if bad || t.vals[..t.n].iter().any(|v| !v.is_finite()) {
+        return None;
+    }
+    if !t.name.is_empty() && !topic_name_ok(t.name) {
+        return None;
+    }
+    if t.n > 0 && t.name.is_empty() {
+        return None;
+    }
+    if let Some(pm) = pubmsg {
+        let (mut set, mut hz, mut mesh, mut prefix) = (false, 0u32, false, &[][..]);
+        pb_fields(pm, |f, w, v, b| match (f, w) {
+            (1, 0) => set = v != 0,
+            (2, 0) => hz = v.min(u64::from(u32::MAX)) as u32,
+            (3, 0) => mesh = v != 0,
+            (4, 2) => prefix = b,
+            _ => {}
+        })?;
+        if prefix.len() > PREFIX_MAX || (!prefix.is_empty() && !topic_name_ok(prefix)) {
+            return None;
+        }
+        if set {
+            t.publish = Some((hz, mesh, prefix));
+        }
+    }
+    Some(t)
+}
+
+/// set_topic (a ClientMessage body): the value goes into this fixture's subscription entry
+/// for the topic, as a value heard from the mesh would (origin [`ORIGIN_CONTROL`]), and is
+/// never published on from here; `publish` replaces the publication settings. A topic no
+/// loaded effect subscribes to has no entry: the value is dropped, as a mesh value would be.
+/// Returns whether the message was well formed.
+///
+/// # Safety
+/// Loop task, under the player mutex (the render task drains topics under it too).
+pub(crate) unsafe fn set_topic(body: &[u8]) -> bool {
+    let Some(t) = parse_set_topic(body) else { return false };
+    let now_us = clock_ffi::raw_mono_us();
+    if t.n > 0 {
+        let dyn_ = &mut *addr_of_mut!(DYN);
+        if let Some(e) = dyn_[..DYN_LEN].iter_mut().find(|e| e.name_len != 0 && &e.name[..e.name_len as usize] == t.name) {
+            e.vals[..t.n].copy_from_slice(&t.vals[..t.n]);
+            e.width = e.width.max(t.n as u8);
+            e.live = true;
+            e.at_us = now_us;
+            e.origin = ORIGIN_CONTROL;
+        }
+    }
+    if let Some((hz, mesh, prefix)) = t.publish {
+        let p = &mut *addr_of_mut!(PUB);
+        p.gen = p.gen.wrapping_add(1).max(1);
+        p.hz = hz.min(50);
+        p.mesh_scope = mesh;
+        p.prefix = [0; PREFIX_MAX];
+        p.prefix[..prefix.len()].copy_from_slice(prefix);
+        p.prefix_len = prefix.len() as u8;
+    }
+    true
+}
+
+/// One topic an effect on this fixture subscribes to (the member records' "subscribed" rows).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sub {
+    pub name: [u8; NAME_MAX],
+    pub name_len: u8,
+    pub width: u8,
+    /// Who set the value last: 0 this fixture, a mesh node, or [`ORIGIN_CONTROL`].
+    pub origin: u16,
+    /// Microseconds since the value was produced (None: no value yet).
+    pub age_us: Option<i64>,
+    /// Bit d: deck d binds it.
+    pub decks: u8,
+}
+
+/// The `k`th topic subscription on this fixture (a dynamic entry some deck binds by topic),
+/// or None past the last. A deck that reads this fixture's own running IMU by topic (`imu/*`)
+/// binds the sensor's entry and is not listed.
+///
+/// # Safety
+/// Loop task (the entries change only there, under the player mutex).
+pub(crate) unsafe fn subscription(k: usize) -> Option<Sub> {
+    let now_us = clock_ffi::raw_mono_us();
+    let mut seen = 0usize;
+    for i in FIXED..entries() {
+        let e = &(*addr_of!(DYN))[i - FIXED];
+        if !e.sub || e.name_len == 0 {
+            continue;
+        }
+        let mut decks = 0u8;
+        for d in 0..N_DECKS {
+            if (*addr_of!(BINDS))[d][..(*addr_of!(BIND_N))[d] as usize].iter().any(|b| b.entry as usize == i) {
+                decks |= 1 << d;
+            }
+        }
+        if decks == 0 {
+            continue;
+        }
+        if seen == k {
+            return Some(Sub {
+                name: e.name,
+                name_len: e.name_len,
+                width: e.width,
+                origin: e.origin,
+                age_us: e.live.then(|| now_us.saturating_sub(e.at_us).max(0)),
+                decks,
+            });
+        }
+        seen += 1;
+    }
+    None
 }

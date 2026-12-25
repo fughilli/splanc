@@ -227,6 +227,29 @@ struct ImuSample {
 }
 
 static mut DRV: *mut Driver = core::ptr::null_mut();
+/// The loaded driver's name (SubmitDriver.name, a library id; may be empty) and the FNV-1a of
+/// its program: the member records' driver row (member_record.rs).
+static mut DRV_NAME: [u8; 32] = [0; 32];
+static mut DRV_NAME_LEN: u8 = 0;
+static mut DRV_HASH: u32 = 0;
+
+/// The loaded driver for the member records: (name length, program hash) with its name in
+/// `name`; None with no driver.
+///
+/// # Safety
+/// Loop task.
+pub(crate) unsafe fn program(name: &mut [u8; 32]) -> Option<(u8, u32)> {
+    if DRV.is_null() {
+        return None;
+    }
+    *name = *addr_of!(DRV_NAME);
+    Some((DRV_NAME_LEN, DRV_HASH))
+}
+
+/// FNV-1a over `b` (a program's identity in the member records).
+pub(crate) fn fnv1a(b: &[u8]) -> u32 {
+    b.iter().fold(0x811c_9dc5u32, |h, &x| (h ^ u32::from(x)).wrapping_mul(0x0100_0193))
+}
 
 /// Install the host callbacks (once, at boot).
 ///
@@ -806,6 +829,12 @@ pub(crate) unsafe fn handle_submit_driver(frame: &[u8], out: *mut u8, out_cap: u
         if let Err((code, message)) = load(m.fxb(), m.poll_interval_ms(), m.feed_imu()) {
             return super::encode_reply(&fx_error(code, message), out, out_cap);
         }
+        let name = m.name().as_bytes();
+        let n = name.len().min(32);
+        *addr_of_mut!(DRV_NAME) = [0; 32];
+        (*addr_of_mut!(DRV_NAME))[..n].copy_from_slice(&name[..n]);
+        DRV_NAME_LEN = n as u8;
+        DRV_HASH = fnv1a(m.fxb());
         if let Some(f) = (*addr_of!(HOST)).started {
             f();
         }

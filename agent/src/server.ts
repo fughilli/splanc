@@ -33,7 +33,7 @@ import type { Pose } from "./config";
 import { lintWarnings, renderPng, preview, type CompileOutcome } from "./fxhost";
 import { CONTROL_DEADLINE_MS, Hub, SCHEDULE_OPEN_MS, shape, type EachOptions, type PlayerResult, type Selector } from "./hub";
 import { localBugOptions, registerFileBug, type BugFilingOptions } from "./bugs";
-import { meshRelay, meshView, type BridgeMesh } from "./bridge/mesh";
+import { MESH_SEND_TYPES, meshRelay, meshTopics, meshView, setTopicMessage, TOPIC_NAME_RE, type BridgeMesh } from "./bridge/mesh";
 import { DEPLOY_LIBRARY_SHAPE, registerLibraryTools } from "./libraryLocal";
 import { agentPathOf, withCompileTelemetry, type CompileTelemetry } from "./compileTelemetry";
 import { progress, withCancel, withProgress, type ProgressSink } from "./progress";
@@ -61,7 +61,7 @@ import {
   type MeshRollback,
   type TextureSource,
 } from "./session";
-import { groupByMesh, memberOutcome, type MeshPlan } from "./meshDeploy";
+import { deployDriverToNodes, deployEffectToNodes, groupByMesh, memberOutcome, type MeshPlan } from "./meshDeploy";
 import { MESH_DIRECT_FALLBACK, type MeshResultInfo } from "../../web/src/net/mesh";
 import { MeshSendRefused } from "../../web/src/net/client";
 import type { UniformValueFlat } from "../../web/src/net/proto";
@@ -87,6 +87,12 @@ import {
   type Scheduled,
   type SchedulePlan,
 } from "./schedule";
+
+/** Mesh members by node id (get_mesh), reached through a gateway: deploy_effect's. */
+const MESH_NODES_SHAPE = {
+  nodes: z.array(z.number().int().min(1).max(0xfffe)).min(1).max(9).optional(),
+  gateway: z.string().optional(),
+};
 
 export const VERSION = "0.2.0";
 
@@ -586,22 +592,81 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
         "its controls, so it takes about a second per fixture): mesh time against its peers (sync, offset_us and " +
         "err_us, steps), what loaded its effect and when (load_source, load_age_s), its measured frame rate, late " +
         "frames, loop stalls and effect reloads, and its last reset (reset, boot_count, incident). A P4 lamp " +
-        "reports its C6 and its P4. Read-only.",
-      inputSchema: { gateway: z.string().optional(), telemetry: z.boolean().optional() },
+        "reports its C6 and its P4. Every member also gives its firmware word and room pose (where set), and, " +
+        "unless details: false (firmware with mesh_topics; a few pages per fixture through the gateway, so " +
+        "about a second each), its name, version, LED count, capabilities (imu, driver, decks, topics, mesh, " +
+        "p4), the programs it runs (deck_a / deck_b effect ids, the driver's name and hash) and its topics " +
+        "(published, subscribed, heard; list_topics has the detail); gateway_info is the gateway's own. Use a " +
+        "member's `node` in deploy_effect / deploy_driver / publish_topic `nodes` to reach a lamp that only the " +
+        "mesh can reach. Read-only.",
+      inputSchema: { gateway: z.string().optional(), telemetry: z.boolean().optional(), details: z.boolean().optional() },
     },
-    ({ gateway, telemetry }) => guard(async () => ok(await meshView(hub, opts.mesh ?? null, gateway, { telemetry: !!telemetry }))),
+    ({ gateway, telemetry, details }) =>
+      guard(async () => ok(await meshView(hub, opts.mesh ?? null, gateway, { telemetry: !!telemetry, details: details ?? true }))),
+  );
+  server.registerTool(
+    "list_topics",
+    {
+      description:
+        "The mesh's topics (docs: a driver's `export ... : topic \"name\"` publishes one; an effect's `uniform ... : " +
+        "topic \"name\"` follows it): per topic its publishers (node, name, rate_hz, scope), its subscribers (which " +
+        "member's deck A/B effect binds it, who set the value last and how long ago; none yet = the effect's " +
+        "default) and where it is heard (from whom, rate_hz, lost packets, latency_p50_ms); and each publishing " +
+        "member's settings (hz, scope, prefix, sent). Read one member after the other through the gateway " +
+        "(firmware with mesh_topics), about a second each. Read-only.",
+      inputSchema: { gateway: z.string().optional() },
+    },
+    ({ gateway }) => guard(async () => ok(await meshTopics(hub, gateway))),
+  );
+  server.registerTool(
+    "publish_topic",
+    {
+      description:
+        "Topics on mesh members (firmware with mesh_topics), through the gateway. values sets topic `name` on the " +
+        "targeted members as if a publisher had sent it (subscribed effects follow it at once; it is never " +
+        "re-published from there, and a real publisher's next value replaces it): a cue for every lamp whose effect " +
+        "follows the topic. hz / scope / prefix change how the targeted members publish their own topics (a " +
+        "driver's exports and the IMU): hz 0 stops it (1..50 packets a second while values change), scope " +
+        "neighbours (one hop) or mesh (flooded), prefix (at most 11 bytes; keep it to 4 so all seven IMU topics " +
+        "fit one packet) goes before each name, e.g. \"rock/\" makes imu/quat rock/imu/quat; the three go together, " +
+        "one not given goes back to its default (20 Hz, neighbours, no prefix). nodes (get_mesh " +
+        "node ids) narrows it: only those members, the gateway included only if its own node is named; without " +
+        "nodes, every member and the gateway. Returns each member's answer.",
+      inputSchema: {
+        name: z.string().regex(TOPIC_NAME_RE).optional(),
+        values: z.array(z.number()).min(1).max(16).optional(),
+        hz: z.number().int().min(0).max(50).optional(),
+        scope: z.enum(["neighbours", "mesh"]).optional(),
+        prefix: z.string().max(11).optional(),
+        nodes: z.array(z.number().int().min(1).max(0xfffe)).max(8).optional(),
+        gateway: z.string().optional(),
+        lead_ms: z.number().int().min(0).max(10_000).optional(),
+      },
+    },
+    ({ name, values, hz, scope, prefix, nodes, gateway, lead_ms }) =>
+      guard(async () =>
+        ok(
+          await meshRelay(hub, opts.mesh ?? null, setTopicMessage({ name, values, hz, scope, prefix }), {
+            ...(gateway ? { gateway } : {}),
+            ...(nodes ? { nodes, onlyNodes: true } : {}),
+            ...(lead_ms !== undefined ? { leadMs: lead_ms } : {}),
+          }),
+        ),
+      ),
   );
   server.registerTool(
     "mesh_send",
     {
       description:
         "Send one change to every mesh member at once through a meshed fixture (the gateway), scheduled on the " +
-        "mesh's show clock so they apply it on the same frame: `message` is a ClientMessage of type set_brightness " +
-        "{brightness 0..1}, set_effect {effectId}, set_uniforms {values, commit?}, set_crossfade {position 0..1} or " +
-        "blend_keypoints, with camelCase fields. `deck` (A or B) picks the FX deck for set_effect, set_uniforms and " +
+        "mesh's show clock so they apply it on the same frame: `message` is a ClientMessage, with camelCase fields, " +
+        "of a type every member relays: " + MESH_SEND_TYPES.join(", ") + " (e.g. set_brightness {brightness 0..1}, " +
+        "set_effect {effectId}, set_uniforms {values, commit?}, set_crossfade {position 0..1}; set_topic is easier " +
+        "with publish_topic, schedules with set_schedule). `deck` (A or B) picks the FX deck for set_effect, set_uniforms and " +
         "blend_keypoints, so an effect cued on deck B of every member (crossfade_to does that) can be selected, tuned " +
         "and crossfaded to. A message with applyAtMs (ms on the shared time base) lands then and lead_ms is not " +
-        "added. `nodes` (mesh node ids) or `group` narrows it. Returns each member's answer. On a mesh with an admin " +
+        "added. `nodes` (mesh node ids) or `group` narrows which members apply it (the gateway always does too). " +
+        "Returns each member's answer. On a mesh with an admin " +
         "key this needs the bridge's delegation from the app. deploy_effect and crossfade_to already go through the " +
         "gateway for meshed lamps.",
       inputSchema: {
@@ -1581,16 +1646,37 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
         "register; for feed_imu also export imu_raw_*_1/_2 and imu_fifo = (count, period s)). Measured on an " +
         "MPU-6050: 2 samples per 20 ms poll held 35 fps where 10 ms polls often fell to 30 and cost ~1 point " +
         "less frame time, but samples reach the fusion +5 ms later on average (+10 ms worst) and it updates at " +
-        "50 Hz, not 100. Default interval_ms 10.",
+        "50 Hz, not 100. Default interval_ms 10. `export float spin : topic \"rock/spin\";` also publishes the export " +
+        "to the mesh (subscribers: an effect's `uniform float spin : topic \"rock/spin\";`), paced by the member's " +
+        "publish settings (publish_topic; by default 20 Hz while it changes, one hop). name (a library id) is what get_mesh shows " +
+        "for it. nodes (get_mesh node ids) loads it on those mesh members instead of `players`, through the " +
+        "gateway (firmware with mesh_topics; the gateway's own node loads it directly): members the bridge has no " +
+        "connection to included.",
       inputSchema: {
         source: z.string().min(1),
         interval_ms: z.number().int().min(5).max(10000).optional(),
         feed_imu: z.boolean().optional(),
+        name: z.string().min(1).max(32).optional(),
+        nodes: z.array(z.number().int().min(1).max(0xfffe)).min(1).max(9).optional(),
+        gateway: z.string().optional(),
         players,
       },
     },
-    ({ source, interval_ms, feed_imu, players: sel }) =>
-      guard(async () => ok(await fan(sel, (s) => s.deployDriver(source, interval_ms ?? 10, feed_imu ?? false)))),
+    ({ source, interval_ms, feed_imu, name, nodes, gateway, players: sel }) =>
+      guard(async () =>
+        ok(
+          nodes
+            ? await deployDriverToNodes(hub, opts.mesh ?? null, {
+                source,
+                intervalMs: interval_ms ?? 10,
+                feedImu: feed_imu ?? false,
+                ...(name ? { name } : {}),
+                nodes,
+                ...(gateway ? { gateway } : {}),
+              })
+            : await fan(sel, (s) => s.deployDriver(source, interval_ms ?? 10, feed_imu ?? false, name)),
+        ),
+      ),
   );
   server.registerTool(
     "driver_state",
@@ -1951,7 +2037,9 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
         "scheduled frame of their shared clock (`start` in the result says who was scheduled, timed from the hub, " +
         "started on arrival on older firmware, or failed; the rest still start together). An effect with state " +
         "then keeps running on FX deck B (no JIT) until the next deploy; each result's deck and note say so. force " +
-        "is accepted and ignored (kept for older callers). The previous effect is remembered for rollback_effect." +
+        "is accepted and ignored (kept for older callers). The previous effect is remembered for rollback_effect. " +
+        "nodes (get_mesh node ids) deploys to those mesh members instead of `players`, through the gateway " +
+        "(compiled once by it; they switch together; members the bridge has no connection to included)." +
         (library
           ? " Pass library_id to deploy a library entry (search_effects) instead of source. Successful deploys " +
             "are kept in the effects library: give name, description and tags."
@@ -1964,6 +2052,7 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
             activate: z.boolean().optional(),
             force: z.boolean().optional(),
             players,
+            ...MESH_NODES_SHAPE,
           }
         : {
             effect_id: z.string().min(1).max(32),
@@ -1971,6 +2060,7 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
             activate: z.boolean().optional(),
             force: z.boolean().optional(),
             players,
+            ...MESH_NODES_SHAPE,
           },
     },
     (args: {
@@ -1983,6 +2073,8 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
       activate?: boolean | undefined;
       force?: boolean | undefined;
       players?: string | string[] | undefined;
+      nodes?: number[] | undefined;
+      gateway?: string | undefined;
     }) =>
       guard(async () => {
         let { effect_id, source } = args;
@@ -1993,7 +2085,17 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
         }
         if (!source) throw new ToolError("pass `source` (or `library_id`, a library entry from search_effects)");
         effect_id ??= slugEffectId(args.name ?? "", "effect");
-        const out = await deploy(effect_id, source, args.activate, args.force, args.players);
+        const out = args.nodes
+          ? ok(
+              await deployEffectToNodes(hub, opts.mesh ?? null, {
+                effectId: effect_id,
+                source,
+                activate: args.activate ?? true,
+                nodes: args.nodes,
+                ...(args.gateway ? { gateway: args.gateway } : {}),
+              }),
+            )
+          : await deploy(effect_id, source, args.activate, args.force, args.players);
         // Lints ride last (after the library note), for an agent that skipped compile_effect.
         const lint = await lintNote(source);
         const withLint = <T extends { content: unknown[] }>(r: T): T =>

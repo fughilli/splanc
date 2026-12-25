@@ -182,6 +182,7 @@ void ns_mesh_dispatch_done(void *m, uint32_t status, uint32_t code) __attribute_
 // is (a share 3 / a catch-up 4, and its apply_at), and the record's mesh half (TmMesh).
 uint32_t ns_mesh_dispatch_kind(void *m, uint32_t *apply_at) __attribute__((weak));
 uint32_t ns_mesh_telemetry(void *m, int64_t now_us, int64_t sample_local_us, void *out) __attribute__((weak));
+uint32_t ns_mesh_member_row(void *m, uint32_t k, int64_t now_us, uint8_t *out) __attribute__((weak));
 // main.cpp: the load source of the next lm_mesh_member_dispatch.
 void lm_tm_mesh_ctx(uint32_t source, uint32_t apply_at_ms) __attribute__((weak));
 // main.cpp: a staged shared effect forgotten before the mesh frees it.
@@ -756,6 +757,12 @@ extern "C" void lm_mesh_note_arm(uint32_t arm) {
 extern "C" uint32_t lm_mesh_telemetry(int64_t sample_local_us, void *out) {
   if (g_mesh == nullptr || !ns_mesh_telemetry) return 0;
   return ns_mesh_telemetry(g_mesh, esp_timer_get_time(), sample_local_us, out);
+}
+// Row `k` of the mesh's member records (DEVICE_LOG_MEMBER, mesh_topic.rs member_row) for
+// main.cpp's member_serve: 0 past the last, or while the mesh is off. Loop task.
+extern "C" uint32_t lm_mesh_member_row(uint32_t k, uint8_t *out) {
+  if (g_mesh == nullptr || !ns_mesh_member_row) return 0;
+  return ns_mesh_member_row(g_mesh, k, esp_timer_get_time(), out);
 }
 extern "C" uint32_t lm_mesh_on_now() { return g_mesh != nullptr && !ns_mesh_get(g_mesh, 10); }
 
