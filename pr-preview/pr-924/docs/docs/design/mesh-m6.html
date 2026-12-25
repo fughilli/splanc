@@ -207,6 +207,7 @@
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../quickstart.html">Quickstart</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../manifesto.html">The manifesto</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../whats-new.html">What's new</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../architecture.html">Architecture</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../../subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -276,10 +277,12 @@
 <li class="toctree-l2"><a class="reference internal" href="ios-support.html">iOS support</a></li>
 <li class="toctree-l2"><a class="reference internal" href="on-device-models.html">On-device models</a></li>
 <li class="toctree-l2"><a class="reference internal" href="effects-demo.html">Effects demo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../requirements-driven-development.html">Requirements-driven development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../infra-risk-analysis.html">Infrastructure risk analysis</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">Meta</span></p>
 <ul>
@@ -478,6 +481,16 @@ current look (deck A’s uniform values, brightness, crossfade: <code class="doc
 at once. A member whose persisted effect is that blob (the rebooted one) finds it there by
 hash: no fetch and no reload; the state frames still apply. A member that answered a share’s
 second phase with anything but OK gets a catch-up too.</p>
+<p><strong>Ordering: a newer local load stays.</strong> A catch-up carries when the gateway’s look last
+changed (its <code class="docutils literal notranslate"><span class="pre">apply_at</span></code>, unused with <code class="docutils literal notranslate"><span class="pre">NOW</span></code>: mesh seconds + 1 on synced mesh time, 0 unknown).
+Each member keeps a record of its deck-A effect (<code class="docutils literal notranslate"><span class="pre">/lfs/mesh_look.bin</span></code> on the chip that runs
+the mesh; on a P4 + C6 board, the C6): its hash, whether it came from the mesh or was loaded
+on this fixture (an app’s direct <code class="docutils literal notranslate"><span class="pre">submit_effect</span></code> / <code class="docutils literal notranslate"><span class="pre">load_stored_effect</span></code>), and when it first
+saw it. A catch-up leaves the member’s look alone (effect, deck B and state) when its effect
+was loaded locally at or after that change; a member that missed a newer mesh-wide change
+still takes it. The record survives a reboot (a re-read of the same fx.pb keeps it), so a
+rebooted member no longer reverts to the gateway’s look over its own newer one. Unknown
+times (an older gateway, mesh time not synced at either end) keep the old rule: it applies.</p>
 </section>
 <section id="firmware-firmware-player-app-mesh-blob-rs">
 <h3>Firmware (firmware/player_app/mesh_blob.rs)<a class="headerlink" href="#firmware-firmware-player-app-mesh-blob-rs" title="Link to this heading">¶</a></h3>
@@ -488,6 +501,10 @@ use, freed after 20 s idle; <code class="docutils literal notranslate"><span cla
 task, PR-40); applying scenes (staging, dispatching state frames, the catch-up’s reads) in
 <code class="docutils literal notranslate"><span class="pre">ns_mesh_scenes</span></code> on loopTask’s stack after the tick; the effect load itself on the render
 task at its frame (the only way to switch on one frame).</p></li>
+<li><p><strong>Into every store</strong> (<code class="docutils literal notranslate"><span class="pre">mesh_store</span></code>, loop mode: docs/design/loop-mode.md “On a mesh”): a
+share whose <code class="docutils literal notranslate"><span class="pre">submit_effect</span></code> has <code class="docutils literal notranslate"><span class="pre">store</span></code> is dispatched on loopTask like a state frame, which
+writes the member’s effect store; it is never staged, cued or timed, and the gateway stores
+its own copy when it starts the share. A refusing store answers 0xb030..0xb032.</p></li>
 </ul>
 </section>
 <section id="cue-then-switch-at-a-given-time-mesh-cue-synced-show-md-deploys">

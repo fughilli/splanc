@@ -737,7 +737,17 @@ Live sensor values reach effects as **uniforms bound by name** (the uniform
 pool, docs/design/sensor-core.md §6): declare `uniform vec3 imu_gravity = 0.0,
 -1.0, 0.0;` (or `imu_quat`, `imu_euler`, `imu_shake`, `imu_tap`, ...) and the
 firmware writes it every frame while a sensor runs; otherwise it is an ordinary
-knob. The wall clock lands in the same pool (docs/design/wall-clock.md):
+knob. Values from other mesh members arrive as **topics**: `uniform vec3 g :
+topic "imu/gravity" = 0.0, -1.0, 0.0;` follows the newest `imu/gravity` any
+member publishes (a hand-held "magic rock" that is itself a Splanc publishes
+`imu/quat`, `imu/gravity`, `imu/lin_accel`, `imu/gyro`, `imu/shake`, `imu/tap`,
+`imu/shake_count`), and `uniform float a : 0.0 .. 1000000.0 topic "imu/gravity"
+age = 0.0;` reads the seconds since its newest value (10⁶ with none: fade out
+past ~1 s). A driver publishes with `export float x : topic "name";`; every
+member computes `mesh/peers` and `mesh/nearest` (vec4 direction, distance m;
+-1 when unknown). Older firmware ignores the clause (the uniform stays a knob):
+docs/design/mesh-messaging.md, docs/design/sensor-core.md §6.1. The wall clock
+lands in the same pool (docs/design/wall-clock.md):
 `clock` (vec4 hour, minute, second, weekday), `clock_day` (0..1 over the local
 day), `clock_date` (vec3 year, month, day) and `clock_valid`, in the lamp's
 local time, written only while its clock is set. Sensor **drivers** (FUG-107)

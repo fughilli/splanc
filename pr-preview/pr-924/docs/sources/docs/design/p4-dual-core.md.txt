@@ -3,7 +3,7 @@
 Status: implemented. Engine: `firmware/fx_vm/src/smp.rs` and `lanes.rs`
 (`run_shade_lanes_ro`). Player: `firmware/player_app/fx_smp.rs` and the render loop in
 `main.cpp`. Bench: `firmware/fx_perf_bench` (`fx_periph_bench_esp32p4`, `periph_*`). The
-toolchain fix is #923 (`patches/embedded-p4-os.patch`). Measured on an ESP32-P4 rev 3.2 at
+toolchain fix is #923, on main. Measured on an ESP32-P4 rev 3.2 at
 400 MHz, stacked on the lane executor, PIE and lane state-write work in
 [p4-pie-simd.md](p4-pie-simd.md) (#909, #912, #922).
 
@@ -27,6 +27,21 @@ encode.
 | CORDIC | The P4 has none (`soc_caps.h`). | n/a |
 | JPEG, H.264, ISP | These decode images and video into textures. They don't make `shade()` faster; they matter only for texture streaming. | n/a for render speed |
 | PPA | Covered in [p4-pie-simd.md](p4-pie-simd.md) §6 (blend not bit-exact; fill slower at LED sizes). | — |
+
+**Whole frame in the player, against main (2026-12-25).** The table above is the bench. This
+is the player's own render loop on a rig P4 + C6 board: update, shade, gamma and the
+dithering pass (#977), without the wire encode, which is the same on both (62 cycles/LED).
+Each build rendered the same 120 frames of 20 effects and a crossfade, at the same times.
+Repeat runs agree within 1 %.
+
+| LEDs | 16 effects that split: median (range) | 4 that don't, and the crossfade | plasma | noise |
+|---|---|---|---|---|
+| 60 | ×1.57 (×1.15 to ×1.75) | ×1.00 to ×1.01 | 0.34 → 0.19 ms | 0.42 → 0.24 ms |
+| 300 | ×1.74 (×1.47 to ×1.83) | ×1.00 to ×1.01 | 1.55 → 0.85 ms | 1.94 → 1.07 ms |
+| 1024 | ×1.83 (×1.65 to ×1.91) | ×0.99 to ×1.02 | 5.24 → 2.74 ms | 6.55 → 3.43 ms |
+
+The bench figures hold too: shade ×1.98 median on the 198 (all effects 2008 → 1168
+cycles/LED), 234/234 digests equal.
 
 ## 2. Two cores, one frame
 
@@ -75,6 +90,15 @@ correction and encode.
 **Stack.** The core-1 worker's stack peaked at 2,704 bytes across the whole bench, which
 runs the same lanes and scalar-fallback path. The player gives it 6,144.
 
+**Internal RAM.** The P4 player is short of it: the C6 link's DMA buffers, Ethernet and TLS
+all need internal heap. The first version kept 89 KB of per-core state in static RAM, and on a
+board the link's 20 KB buffer then failed to allocate and the C6 stayed unreachable. Now
+core 0 uses the single-core path's lane scratch (a frame is either split or not), and the
+scalar fallback's four VM copies are in PSRAM. What is left in internal RAM is mainly core
+1's lane scratch and its stack: with the C6 link up, 55.6 KB of internal heap is free
+(largest block 24.6 KB), against 95.6 KB (65.5 KB) without this feature. Without PSRAM the
+player renders on one core.
+
 ## 3. The `-Os` bug
 
 The esp32c6 and esp32c3 cc toolchains got `-Os` in `embedded-toolchain-os.patch`, and
@@ -83,8 +107,7 @@ the P4 Arduino core were added later and missed both. As a result, every C and C
 in the P4 image compiled at `-O0`: the render loop, `cc_apply`, the PARLIO encode, the
 link transport and the Arduino core.
 
-`embedded-p4-os.patch` (#923) adds the same `-Os` to both. Rust code was not affected, since it
-has its own `opt-level`.
+#923 added the same `-Os` to both. Rust code was not affected, since it has its own `opt-level`.
 
 ## 4. Bench
 
@@ -105,7 +128,6 @@ Two lessons from bringing it up:
 
 ## 5. Not yet done
 
-- An LED-backed run of the player's dual-core path. The bench covers the engine on the
-  device, and `shade_smp_test` covers the player's split on the host, including
-  crossfades, the memo cache and stateful effects. The board used here had no map, so
-  its render loop never shaded. The player did boot cleanly with the worker running.
+- A look at real LEDs. The rig's P4 has no strip attached. The player's split path is checked
+  there by digest (the `LM_FXDG` test image: 540/540 frames equal the host, two of its
+  four effects split), and on the host by `shade_smp_test`.

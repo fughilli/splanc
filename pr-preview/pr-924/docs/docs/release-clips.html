@@ -207,6 +207,7 @@
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="quickstart.html">Quickstart</a></li>
 <li class="toctree-l1"><a class="reference internal" href="manifesto.html">The manifesto</a></li>
+<li class="toctree-l1"><a class="reference internal" href="CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="whats-new.html">What's new</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../architecture.html">Architecture</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -276,10 +277,12 @@
 <li class="toctree-l2"><a class="reference internal" href="design/ios-support.html">iOS support</a></li>
 <li class="toctree-l2"><a class="reference internal" href="design/on-device-models.html">On-device models</a></li>
 <li class="toctree-l2"><a class="reference internal" href="design/effects-demo.html">Effects demo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="design/fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="decisions.html">Decision log</a></li>
 <li class="toctree-l1"><a class="reference internal" href="requirements-driven-development.html">Requirements-driven development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="infra-risk-analysis.html">Infrastructure risk analysis</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">Meta</span></p>
 <ul>
@@ -464,7 +467,7 @@ Every recording starts from a fresh browser profile.</p></li>
 <span class="w">  </span><span class="nt">&quot;fixtures&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{},</span>
 <span class="w">  </span><span class="nt">&quot;setup&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">[],</span>
 <span class="w">  </span><span class="nt">&quot;steps&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
-<span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="nt">&quot;click&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;.appbar-menu-wrap button[title=&#39;More&#39;]&quot;</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;wait&quot;</span><span class="p">:</span><span class="w"> </span><span class="mi">650</span><span class="w"> </span><span class="p">},</span>
+<span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="nt">&quot;click&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;.app-bar-leading button[aria-controls=&#39;appbar-menu&#39;]&quot;</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;wait&quot;</span><span class="p">:</span><span class="w"> </span><span class="mi">650</span><span class="w"> </span><span class="p">},</span>
 <span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="nt">&quot;click&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;.appbar-menu-item:has-text(&#39;Settings&#39;)&quot;</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;wait&quot;</span><span class="p">:</span><span class="w"> </span><span class="mi">900</span><span class="w"> </span><span class="p">},</span>
 <span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="nt">&quot;click&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;.settings-tab:has-text(&#39;AI&#39;)&quot;</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;wait&quot;</span><span class="p">:</span><span class="w"> </span><span class="mi">1100</span><span class="w"> </span><span class="p">}</span>
 <span class="w">  </span><span class="p">]</span>

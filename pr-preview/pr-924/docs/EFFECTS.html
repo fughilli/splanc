@@ -207,6 +207,7 @@
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="docs/quickstart.html">Quickstart</a></li>
 <li class="toctree-l1"><a class="reference internal" href="docs/manifesto.html">The manifesto</a></li>
+<li class="toctree-l1"><a class="reference internal" href="docs/CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="docs/whats-new.html">What's new</a></li>
 <li class="toctree-l1"><a class="reference internal" href="architecture.html">Architecture</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -276,10 +277,12 @@
 <li class="toctree-l2"><a class="reference internal" href="docs/design/ios-support.html">iOS support</a></li>
 <li class="toctree-l2"><a class="reference internal" href="docs/design/on-device-models.html">On-device models</a></li>
 <li class="toctree-l2"><a class="reference internal" href="docs/design/effects-demo.html">Effects demo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="docs/design/fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="docs/decisions.html">Decision log</a></li>
 <li class="toctree-l1"><a class="reference internal" href="docs/requirements-driven-development.html">Requirements-driven development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="docs/infra-risk-analysis.html">Infrastructure risk analysis</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">Meta</span></p>
 <ul>
@@ -1381,7 +1384,15 @@ hand-written effect takes.</p>
 <p>Live sensor values reach effects as <strong>uniforms bound by name</strong> (the uniform
 pool, docs/design/sensor-core.md §6): declare <code class="docutils literal notranslate"><span class="pre">uniform</span> <span class="pre">vec3</span> <span class="pre">imu_gravity</span> <span class="pre">=</span> <span class="pre">0.0,</span> <span class="pre">-1.0,</span> <span class="pre">0.0;</span></code> (or <code class="docutils literal notranslate"><span class="pre">imu_quat</span></code>, <code class="docutils literal notranslate"><span class="pre">imu_euler</span></code>, <code class="docutils literal notranslate"><span class="pre">imu_shake</span></code>, <code class="docutils literal notranslate"><span class="pre">imu_tap</span></code>, …) and the
 firmware writes it every frame while a sensor runs; otherwise it is an ordinary
-knob. The wall clock lands in the same pool (docs/design/wall-clock.md):
+knob. Values from other mesh members arrive as <strong>topics</strong>: <code class="docutils literal notranslate"><span class="pre">uniform</span> <span class="pre">vec3</span> <span class="pre">g</span> <span class="pre">:</span> <span class="pre">topic</span> <span class="pre">&quot;imu/gravity&quot;</span> <span class="pre">=</span> <span class="pre">0.0,</span> <span class="pre">-1.0,</span> <span class="pre">0.0;</span></code> follows the newest <code class="docutils literal notranslate"><span class="pre">imu/gravity</span></code> any
+member publishes (a hand-held “magic rock” that is itself a Splanc publishes
+<code class="docutils literal notranslate"><span class="pre">imu/quat</span></code>, <code class="docutils literal notranslate"><span class="pre">imu/gravity</span></code>, <code class="docutils literal notranslate"><span class="pre">imu/lin_accel</span></code>, <code class="docutils literal notranslate"><span class="pre">imu/gyro</span></code>, <code class="docutils literal notranslate"><span class="pre">imu/shake</span></code>, <code class="docutils literal notranslate"><span class="pre">imu/tap</span></code>,
+<code class="docutils literal notranslate"><span class="pre">imu/shake_count</span></code>), and <code class="docutils literal notranslate"><span class="pre">uniform</span> <span class="pre">float</span> <span class="pre">a</span> <span class="pre">:</span> <span class="pre">0.0</span> <span class="pre">..</span> <span class="pre">1000000.0</span> <span class="pre">topic</span> <span class="pre">&quot;imu/gravity&quot;</span> <span class="pre">age</span> <span class="pre">=</span> <span class="pre">0.0;</span></code> reads the seconds since its newest value (10⁶ with none: fade out
+past ~1 s). A driver publishes with <code class="docutils literal notranslate"><span class="pre">export</span> <span class="pre">float</span> <span class="pre">x</span> <span class="pre">:</span> <span class="pre">topic</span> <span class="pre">&quot;name&quot;;</span></code>; every
+member computes <code class="docutils literal notranslate"><span class="pre">mesh/peers</span></code> and <code class="docutils literal notranslate"><span class="pre">mesh/nearest</span></code> (vec4 direction, distance m;
+-1 when unknown). Older firmware ignores the clause (the uniform stays a knob):
+docs/design/mesh-messaging.md, docs/design/sensor-core.md §6.1. The wall clock
+lands in the same pool (docs/design/wall-clock.md):
 <code class="docutils literal notranslate"><span class="pre">clock</span></code> (vec4 hour, minute, second, weekday), <code class="docutils literal notranslate"><span class="pre">clock_day</span></code> (0..1 over the local
 day), <code class="docutils literal notranslate"><span class="pre">clock_date</span></code> (vec3 year, month, day) and <code class="docutils literal notranslate"><span class="pre">clock_valid</span></code>, in the lamp’s
 local time, written only while its clock is set. Sensor <strong>drivers</strong> (FUG-107)

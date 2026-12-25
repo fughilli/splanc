@@ -207,6 +207,7 @@
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../quickstart.html">Quickstart</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../manifesto.html">The manifesto</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../whats-new.html">What's new</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../architecture.html">Architecture</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../../subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -276,10 +277,12 @@
 <li class="toctree-l2"><a class="reference internal" href="ios-support.html">iOS support</a></li>
 <li class="toctree-l2"><a class="reference internal" href="on-device-models.html">On-device models</a></li>
 <li class="toctree-l2"><a class="reference internal" href="effects-demo.html">Effects demo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../requirements-driven-development.html">Requirements-driven development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../infra-risk-analysis.html">Infrastructure risk analysis</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">Meta</span></p>
 <ul>
@@ -331,7 +334,7 @@
 <p>Status: implemented. Engine: <code class="docutils literal notranslate"><span class="pre">firmware/fx_vm/src/smp.rs</span></code> and <code class="docutils literal notranslate"><span class="pre">lanes.rs</span></code>
 (<code class="docutils literal notranslate"><span class="pre">run_shade_lanes_ro</span></code>). Player: <code class="docutils literal notranslate"><span class="pre">firmware/player_app/fx_smp.rs</span></code> and the render loop in
 <code class="docutils literal notranslate"><span class="pre">main.cpp</span></code>. Bench: <code class="docutils literal notranslate"><span class="pre">firmware/fx_perf_bench</span></code> (<code class="docutils literal notranslate"><span class="pre">fx_periph_bench_esp32p4</span></code>, <code class="docutils literal notranslate"><span class="pre">periph_*</span></code>). The
-toolchain fix is #923 (<code class="docutils literal notranslate"><span class="pre">patches/embedded-p4-os.patch</span></code>). Measured on an ESP32-P4 rev 3.2 at
+toolchain fix is #923, on main. Measured on an ESP32-P4 rev 3.2 at
 400 MHz, stacked on the lane executor, PIE and lane state-write work in
 <a class="reference internal" href="p4-pie-simd.html"><span class="std std-doc">p4-pie-simd.md</span></a> (#909, #912, #922).</p>
 <p>The rule is unchanged: the P4 gives the same RGB as the host and the C6, bit for bit.</p>
@@ -392,6 +395,45 @@ encode.</p>
 </tbody>
 </table>
 </div>
+<p><strong>Whole frame in the player, against main (2026-12-25).</strong> The table above is the bench. This
+is the player’s own render loop on a rig P4 + C6 board: update, shade, gamma and the
+dithering pass (#977), without the wire encode, which is the same on both (62 cycles/LED).
+Each build rendered the same 120 frames of 20 effects and a crossfade, at the same times.
+Repeat runs agree within 1 %.</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>LEDs</p></th>
+<th class="head"><p>16 effects that split: median (range)</p></th>
+<th class="head"><p>4 that don’t, and the crossfade</p></th>
+<th class="head"><p>plasma</p></th>
+<th class="head"><p>noise</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>60</p></td>
+<td><p>×1.57 (×1.15 to ×1.75)</p></td>
+<td><p>×1.00 to ×1.01</p></td>
+<td><p>0.34 → 0.19 ms</p></td>
+<td><p>0.42 → 0.24 ms</p></td>
+</tr>
+<tr class="row-odd"><td><p>300</p></td>
+<td><p>×1.74 (×1.47 to ×1.83)</p></td>
+<td><p>×1.00 to ×1.01</p></td>
+<td><p>1.55 → 0.85 ms</p></td>
+<td><p>1.94 → 1.07 ms</p></td>
+</tr>
+<tr class="row-even"><td><p>1024</p></td>
+<td><p>×1.83 (×1.65 to ×1.91)</p></td>
+<td><p>×0.99 to ×1.02</p></td>
+<td><p>5.24 → 2.74 ms</p></td>
+<td><p>6.55 → 3.43 ms</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The bench figures hold too: shade ×1.98 median on the 198 (all effects 2008 → 1168
+cycles/LED), 234/234 digests equal.</p>
 </section>
 <section id="two-cores-one-frame">
 <h2>2. Two cores, one frame<a class="headerlink" href="#two-cores-one-frame" title="Link to this heading">¶</a></h2>
@@ -435,6 +477,14 @@ keeps both cores busy. Even then, the loop task gets core 1 during update, colou
 correction and encode.</p>
 <p><strong>Stack.</strong> The core-1 worker’s stack peaked at 2,704 bytes across the whole bench, which
 runs the same lanes and scalar-fallback path. The player gives it 6,144.</p>
+<p><strong>Internal RAM.</strong> The P4 player is short of it: the C6 link’s DMA buffers, Ethernet and TLS
+all need internal heap. The first version kept 89 KB of per-core state in static RAM, and on a
+board the link’s 20 KB buffer then failed to allocate and the C6 stayed unreachable. Now
+core 0 uses the single-core path’s lane scratch (a frame is either split or not), and the
+scalar fallback’s four VM copies are in PSRAM. What is left in internal RAM is mainly core
+1’s lane scratch and its stack: with the C6 link up, 55.6 KB of internal heap is free
+(largest block 24.6 KB), against 95.6 KB (65.5 KB) without this feature. Without PSRAM the
+player renders on one core.</p>
 </section>
 <section id="the-os-bug">
 <h2>3. The <code class="docutils literal notranslate"><span class="pre">-Os</span></code> bug<a class="headerlink" href="#the-os-bug" title="Link to this heading">¶</a></h2>
@@ -443,8 +493,7 @@ their Arduino cores got it in <code class="docutils literal notranslate"><span c
 the P4 Arduino core were added later and missed both. As a result, every C and C++ file
 in the P4 image compiled at <code class="docutils literal notranslate"><span class="pre">-O0</span></code>: the render loop, <code class="docutils literal notranslate"><span class="pre">cc_apply</span></code>, the PARLIO encode, the
 link transport and the Arduino core.</p>
-<p><code class="docutils literal notranslate"><span class="pre">embedded-p4-os.patch</span></code> (#923) adds the same <code class="docutils literal notranslate"><span class="pre">-Os</span></code> to both. Rust code was not affected, since it
-has its own <code class="docutils literal notranslate"><span class="pre">opt-level</span></code>.</p>
+<p>#923 added the same <code class="docutils literal notranslate"><span class="pre">-Os</span></code> to both. Rust code was not affected, since it has its own <code class="docutils literal notranslate"><span class="pre">opt-level</span></code>.</p>
 </section>
 <section id="bench">
 <h2>4. Bench<a class="headerlink" href="#bench" title="Link to this heading">¶</a></h2>
@@ -466,10 +515,9 @@ player copy it in place instead.</p></li>
 <section id="not-yet-done">
 <h2>5. Not yet done<a class="headerlink" href="#not-yet-done" title="Link to this heading">¶</a></h2>
 <ul class="simple">
-<li><p>An LED-backed run of the player’s dual-core path. The bench covers the engine on the
-device, and <code class="docutils literal notranslate"><span class="pre">shade_smp_test</span></code> covers the player’s split on the host, including
-crossfades, the memo cache and stateful effects. The board used here had no map, so
-its render loop never shaded. The player did boot cleanly with the worker running.</p></li>
+<li><p>A look at real LEDs. The rig’s P4 has no strip attached. The player’s split path is checked
+there by digest (the <code class="docutils literal notranslate"><span class="pre">LM_FXDG</span></code> test image: 540/540 frames equal the host, two of its
+four effects split), and on the host by <code class="docutils literal notranslate"><span class="pre">shade_smp_test</span></code>.</p></li>
 </ul>
 </section>
 </section>

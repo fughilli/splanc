@@ -207,6 +207,7 @@
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="quickstart.html">Quickstart</a></li>
 <li class="toctree-l1"><a class="reference internal" href="manifesto.html">The manifesto</a></li>
+<li class="toctree-l1"><a class="reference internal" href="CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="whats-new.html">What's new</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../architecture.html">Architecture</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -276,10 +277,12 @@
 <li class="toctree-l2"><a class="reference internal" href="design/ios-support.html">iOS support</a></li>
 <li class="toctree-l2"><a class="reference internal" href="design/on-device-models.html">On-device models</a></li>
 <li class="toctree-l2"><a class="reference internal" href="design/effects-demo.html">Effects demo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="design/fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="decisions.html">Decision log</a></li>
 <li class="toctree-l1"><a class="reference internal" href="requirements-driven-development.html">Requirements-driven development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="infra-risk-analysis.html">Infrastructure risk analysis</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">Meta</span></p>
 <ul>
@@ -391,6 +394,8 @@ calibrate a device’s cost model.</p></li>
 <li><p><strong>Settings &amp; help</strong></p>
 <ul>
 <li><p><a class="reference internal" href="#midi-controllers">MIDI controllers</a> — Name physical knobs and bind them to effect parameters.</p></li>
+<li><p><a class="reference internal" href="#osc-touchosc">OSC &amp; TouchOSC</a> — Drive an effect’s sliders from TouchOSC, or any OSC app, over
+Wi-Fi.</p></li>
 <li><p><a class="reference internal" href="#appearance-behavior">Appearance &amp; behavior</a> — Theme the app, pick fonts, and tune the 3D view
 and capture defaults.</p></li>
 <li><p><a class="reference internal" href="#debug-mode-capture-bundles">Debug mode &amp; capture bundles</a> — Turn on debug mode to save and
@@ -416,11 +421,11 @@ and the app works fully offline once loaded. It is an installable PWA, so you ca
 home screen and launch it like a native app.</p>
 <section id="the-three-tabs">
 <h4>The three tabs<a class="headerlink" href="#the-three-tabs" title="Link to this heading">¶</a></h4>
-<p>The bottom bar is the whole app in miniature:</p>
+<p>Use the bottom dock on phones and the sidebar on wider screens.</p>
 <ul class="simple">
 <li><p><strong>Maps</strong> — your library of captured fixtures and the 3D mapping workspace.</p></li>
 <li><p><strong>Effects</strong> — the effect library and the in-app shader editor.</p></li>
-<li><p><strong>Device</strong> — connect to, name, flash, and tune the physical controllers.</p></li>
+<li><p><strong>Devices</strong> — connect to, name, flash, and tune the physical controllers.</p></li>
 </ul>
 </section>
 </section>
@@ -437,26 +442,28 @@ installations.</p>
 <section id="managing-the-library">
 <h4>Managing the library<a class="headerlink" href="#managing-the-library" title="Link to this heading">¶</a></h4>
 <ul class="simple">
-<li><p>Tap a map to open its <strong>mapping workspace</strong> (the 3D solve + topology tools).</p></li>
-<li><p>The <strong>+ New</strong> button starts a fresh camera capture.</p></li>
-<li><p>A row’s ⋯ menu renames, tags, moves to a folder, duplicates, or deletes.</p></li>
-<li><p>The tab’s ⋯ menu <strong>imports and exports</strong> the whole library as a bundle, so you can move maps
-between phones or back them up.</p></li>
+<li><p>Tap a map for its summary, then choose <strong>Open map details</strong> for the 3D solve and topology tools.</p></li>
+<li><p><strong>New map</strong> starts a fresh camera capture. Use the bottom <strong>+</strong> button on phones or <strong>New map</strong> in
+the details column.</p></li>
+<li><p>Rename, duplicate, and delete from the header. Tap <strong>Folder</strong> or <strong>Tags</strong> to organize the map.</p></li>
+<li><p>The app menu on phones and the details column on wider screens <strong>import and export</strong> the whole
+library as a bundle, so you can move maps between phones or back them up.</p></li>
 </ul>
 </section>
 <section id="the-map-on-your-connected-device">
 <h4>The map on your connected device<a class="headerlink" href="#the-map-on-your-connected-device" title="Link to this heading">¶</a></h4>
-<p>While a device is connected, a card at the top of the tab shows the map stored <strong>on the device</strong>:
-its LED count, how many LEDs were mapped versus interpolated, and when it was mapped (when the
-device knows). A fresh install, or a second phone, starts with an empty library, but the fixture
-still has its map. Use this card to copy it here.</p>
+<p>While a device is connected, a card in Maps shows the map stored <strong>on the device</strong>: its LED count,
+how many LEDs were mapped versus interpolated, and when it was mapped (when the device knows). A
+fresh install, or a second phone, starts with an empty library, but the fixture still has its map.
+Use this card to copy it here.</p>
 <ul class="simple">
-<li><p><strong>Saved on this phone</strong>: the library already has this map (it was captured or saved here).
-<strong>Open</strong> goes to it.</p></li>
-<li><p><strong>Not on this phone</strong>: <strong>Save to this phone</strong> copies the map into the library and opens it.
-<strong>Preview</strong> loads it without saving, so you can look at it in 3D or export it first.</p></li>
+<li><p><strong>Saved in library</strong>: the library already has this map (it was captured or saved here). <strong>Open</strong>
+goes to it.</p></li>
+<li><p><strong>Not in library</strong>: <strong>Save to library</strong> copies the map into the library and opens it. <strong>Preview</strong>
+loads it without saving, so you can look at it in 3D or export it first.</p></li>
 <li><p><strong>Calibrate IMU</strong> appears when the device’s motion sensor is running. It copies the map first if
-needed, then opens the calibration. It’s also in the device’s detail sheet (Device tab ▸ ⋯).</p></li>
+needed, then opens the calibration. It’s also in the device’s detail sheet. Tap the fixture in
+<strong>Devices</strong>, then choose <strong>Open device details</strong>.</p></li>
 <li><p><strong>No map on this device yet</strong>: map the fixture with <strong>+</strong>, or open a map and <strong>Push</strong> it.</p></li>
 <li><p>Large maps show a short summary first. The whole map is only downloaded when you save or preview
 it.</p></li>
@@ -470,7 +477,7 @@ directly to copy it.</p></li>
 <p><em>Tell a fixture with an IMU which way its LED map is up, so tilt effects follow it.</em></p>
 <p><img alt="Calibrating a fixture's motion sensor — Splanc app screen" src="docs/user-guide/img/calibrate-imu.png" /></p>
 <p>A fixture with a motion sensor (an MPU-6050 on its I2C pins) learns its tilt automatically when you
-map it. To also fix its heading, open the map and tap Calibrate IMU: the LEDs play the mapping code
+map it. To also fix its heading, open the map and tap <strong>Calibrate</strong>. The LEDs play the mapping code
 and the camera locks onto the known map. There are no buttons to press. Each time the map registers
 and the fixture and phone hold still, a pose is taken, and the screen asks for the next one: first
 the normal position, then tilted about 45° to one side, then about 45° toward or away from you. A
@@ -524,15 +531,15 @@ refine and use the map.</p>
 <li><p><strong>Edit topology</strong> — the skeleton graph that says which LEDs are neighbors. A single Cleanup knob
 handles most fixtures; a Fine-tune disclosure exposes the full extraction options.</p></li>
 <li><p><strong>Push to a device</strong> so the fixture gets this map and its topology. To copy a device’s map into
-your library, use <strong>Save to this phone</strong> on the device card at the top of the Maps tab.</p></li>
+your library, use <strong>Save to library</strong> on its card in Maps.</p></li>
 <li><p><strong>Digital twin</strong> imports an OBJ or STL mesh of the fixture so you can align it with the LEDs as a
 gray overlay. It never moves the LEDs.</p></li>
-<li><p><strong>Supplement</strong> re-scans part of the fixture and merges the new scan into the map, to fill gaps or
+<li><p><strong>Add scan</strong> re-scans part of the fixture and merges the new scan into the map, to fill gaps or
 improve weak LEDs. If the map kept its raw capture data, weak LEDs are re-solved from both
 captures. A map without that data (copied from a device, imported, or captured before it was kept)
 still works: the new scan is aligned to the stored positions and averaged with them.</p></li>
-<li><p><strong>Calibrate IMU</strong> (when the connected device’s motion sensor is running) aligns the sensor to this
-map. A map copied from the device works too.</p></li>
+<li><p>When the connected device’s motion sensor is running, <strong>Calibrate</strong> aligns it to this map. Use
+<strong>Recalibrate</strong> to repeat the process. A map copied from the device works too.</p></li>
 <li><p><strong>Jump to Effects</strong> to start animating this fixture.</p></li>
 <li><p><strong>Export</strong> the LED map for other show software — a CSV for TouchDesigner or a Chromatik (LX
 Studio) fixture file. See below.</p></li>
@@ -625,8 +632,8 @@ and the app warns which fixtures lack it.</p>
 <p><img alt="The effects library — Splanc app screen" src="docs/user-guide/img/effects-library.png" /></p>
 <p>The Effects tab is the app’s home: a card on top says which fixture is connected and what it’s
 playing, then the library: Starters, Examples and your own effects. Tap one to play it on your
-fixture and adjust its sliders and colours; Open in editor changes its code. The + button creates a
-new effect.</p>
+fixture and adjust its sliders and colours. In the effect details, tap <strong>Open</strong> for a built-in
+effect or <strong>Edit</strong> for your own effect. The + button creates a new effect.</p>
 <section id="in-the-library">
 <h4>In the library<a class="headerlink" href="#in-the-library" title="Link to this heading">¶</a></h4>
 <ul class="simple">
@@ -635,7 +642,6 @@ new effect.</p>
 they’re heavy on mobile).</p></li>
 <li><p><strong>AI key</strong> — a discoverable affordance to bring your own API key for the editor’s AI assistant
 (optional; see the effect editor).</p></li>
-<li><p>The tab’s ⋯ menu can <strong>send the whole library to a debug server</strong>.</p></li>
 </ul>
 </section>
 </section>
@@ -674,9 +680,9 @@ fixture, not just estimate it.</p></li>
 <h3>Show Mode &amp; the mixing deck<a class="headerlink" href="#show-mode-the-mixing-deck" title="Link to this heading">¶</a></h3>
 <p><em>Cue effects onto two decks, crossfade live, and browse with a MIDI encoder.</em></p>
 <p><img alt="Show Mode &amp; the mixing deck — Splanc app screen" src="docs/user-guide/img/show-mode.png" /></p>
-<p>Show Mode (<strong>Effects ▸ ⋯ ▸ Show mode</strong>) is the live mixing deck: cue an effect onto Deck A or Deck B
-and crossfade between them on the device, which runs both at once and blends their output per LED.
-Each deck carries its effect’s keypoint pads and morph fader.</p>
+<p>Open <strong>Show mode</strong> from the sidebar or from the Effects menu on phones. Cue an effect onto Deck A or
+Deck B and crossfade between them on the device, which runs both at once and blends their output per
+LED. Each deck carries its effect’s keypoint pads and morph fader.</p>
 <p>The effects list is its own scroll area: it scrolls inside the panel (touch, wheel or keys) without
 moving the rest of the page. Tap it, then use ↑/↓, Page Up/Down and Home/End to move the highlight;
 <strong>Enter</strong> loads the highlighted effect onto the deck that was browsing, <strong>A</strong>/<strong>B</strong> load it onto
@@ -740,11 +746,11 @@ pick (Improv). Shown where the browser supports it.</p></li>
 <li><p><strong>Manual address</strong> — type a device’s LAN address directly if you already know it.</p></li>
 <li><p><strong>Flash a blank board</strong> — commission a brand-new board over USB (see Flashing firmware), then
 provision it.</p></li>
-<li><p><strong>Skip / go offline</strong> — explore maps and effects with no hardware; connect later from the Device
+<li><p><strong>Skip / go offline</strong> — explore maps and effects with no hardware; connect later from the Devices
 tab.</p></li>
 </ul>
-<p>Once linked, the connection status shows in the app-bar pill at the top of every screen. Tap it (or
-the Device tab) any time to reopen the device sheet.</p>
+<p>Select the header dot or sidebar status to see the connection state, connect a fixture, or flash a
+new device.</p>
 </section>
 <section id="the-device-s-security-certificate">
 <h4>The device’s security certificate<a class="headerlink" href="#the-device-s-security-certificate" title="Link to this heading">¶</a></h4>
@@ -763,17 +769,16 @@ the app switches to it without a warning.</p></li>
 <h3>Managing devices<a class="headerlink" href="#managing-devices" title="Link to this heading">¶</a></h3>
 <p><em>Connect, rename, re-discover, and forget the controllers you know.</em></p>
 <p><img alt="Managing devices — Splanc app screen" src="docs/user-guide/img/device-management.png" /></p>
-<p>The device sheet — reachable from the app-bar pill and the Device tab on every screen — lists the
-controllers you’ve added, each with a live reachability indicator probed over the same WebSocket the
-app uses.</p>
+<p>Open Devices to see which controllers are reachable. Tap a saved device for connection controls.</p>
 <section id="per-device-actions">
 <h4>Per-device actions<a class="headerlink" href="#per-device-actions" title="Link to this heading">¶</a></h4>
 <ul class="simple">
 <li><p><strong>Connect</strong> to a reachable device to make it the active target for maps and effects.</p></li>
 <li><p><strong>Re-discover over Bluetooth</strong> when a device has moved networks or gone unreachable.</p></li>
-<li><p><strong>Rename</strong> — the display name is reflected to the device itself.</p></li>
-<li><p>A row’s ⋮ menu shows the recorded LAN address, MAC, and Bluetooth name, and can <strong>forget</strong> the
-device.</p></li>
+<li><p>Use the header icons to <strong>rename</strong>, <strong>share</strong>, or <strong>forget</strong> a device. Renaming also updates its
+Bluetooth name.</p></li>
+<li><p>Choose <strong>Open device details</strong> for fixture settings and <strong>Device information</strong>, which shows the
+recorded LAN address, MAC address, and firmware.</p></li>
 <li><p><strong>Wi-Fi rejoin</strong> (device settings) picks how a board finds its network again: <strong>Auto</strong> (the
 default) retries quickly, then once a minute for as long as it takes; <strong>Fixed</strong>, <strong>Manual</strong>, or
 <strong>Offline</strong> for a unit that will never see its network again. To save airtime when an Auto board’s
@@ -850,7 +855,7 @@ actually shows.</p>
 <h3>Performance &amp; calibration<a class="headerlink" href="#performance-calibration" title="Link to this heading">¶</a></h3>
 <p><em>Watch the live frame budget and calibrate a device’s cost model.</em></p>
 <p><img alt="Performance &amp; calibration — Splanc app screen" src="docs/user-guide/img/performance.png" /></p>
-<p>Effects have to fit inside the device’s per-frame time budget. The Performance panel (from the ⋯
+<p>Effects have to fit inside the device’s per-frame time budget. The Performance panel (from the app
 menu) shows the running effect’s frame budget live when a device is connected: a
 frame-time-vs-budget graph, a per-phase breakdown (update / shade / show), and a headroom gauge.</p>
 <section id="calibration">
@@ -902,6 +907,91 @@ binding itself lives in the effect editor’s Uniforms pane.</p>
 <p>Show Mode’s MIDI map binds encoders to browse the effects list, in absolute or relative mode (see
 Show Mode &amp; the mixing deck). <strong>Set up Midi Fighter Twister</strong> switches a Twister’s encoders to
 relative mode from here.</p>
+</section>
+</section>
+<section id="osc-touchosc">
+<h3>OSC &amp; TouchOSC<a class="headerlink" href="#osc-touchosc" title="Link to this heading">¶</a></h3>
+<p><em>Drive an effect’s sliders from TouchOSC, or any OSC app, over Wi-Fi.</em></p>
+<p>Every Splanc lamp listens for OSC on UDP port 9000. Each OSC message sets one of the running
+effect’s uniforms (the values you see as sliders) by its name. Nothing to set up on the lamp, and no
+bridge or computer in between.</p>
+<section id="find-the-lamp-s-ip-address">
+<h4>1. Find the lamp’s IP address<a class="headerlink" href="#find-the-lamp-s-ip-address" title="Link to this heading">¶</a></h4>
+<ul class="simple">
+<li><p>In the app: Devices ▸ tap the lamp ▸ <strong>Open device details</strong> ▸ <strong>Device information</strong> shows its
+LAN address (for example <code class="docutils literal notranslate"><span class="pre">192.168.1.42</span></code>).</p></li>
+<li><p>Or look it up in your router’s list of connected devices.</p></li>
+<li><p>Give the lamp a fixed address (a DHCP reservation in your router), so TouchOSC still finds it
+after the lamp or the router restarts.</p></li>
+</ul>
+</section>
+<section id="point-touchosc-at-the-lamp">
+<h4>2. Point TouchOSC at the lamp<a class="headerlink" href="#point-touchosc-at-the-lamp" title="Link to this heading">¶</a></h4>
+<ul class="simple">
+<li><p>In TouchOSC, open <strong>Connections</strong> ▸ <strong>OSC</strong> and set a connection to <strong>UDP</strong>.</p></li>
+<li><p><strong>Host</strong>: the lamp’s IP address. <strong>Send port</strong>: <code class="docutils literal notranslate"><span class="pre">9000</span></code>. The receive port does not matter.</p></li>
+<li><p>The phone, tablet or computer running TouchOSC must be on the same network as the lamp.</p></li>
+</ul>
+</section>
+<section id="give-each-control-an-address">
+<h4>3. Give each control an address<a class="headerlink" href="#give-each-control-an-address" title="Link to this heading">¶</a></h4>
+<p>A control’s OSC address is <code class="docutils literal notranslate"><span class="pre">/</span></code> followed by the uniform’s name. The lamp writes the numbers exactly
+as they arrive and does not rescale them. TouchOSC sends 0 to 1 by default, so set each control’s
+value range to the uniform’s range.</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">/speed</span></code> with one number sets a float uniform called <code class="docutils literal notranslate"><span class="pre">speed</span></code>.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">/center</span></code> with two numbers sets a <code class="docutils literal notranslate"><span class="pre">vec2</span></code> (or the first two parts of a <code class="docutils literal notranslate"><span class="pre">vec3</span></code> or <code class="docutils literal notranslate"><span class="pre">vec4</span></code>).</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">/center/x</span></code>, <code class="docutils literal notranslate"><span class="pre">/center/y</span></code>, <code class="docutils literal notranslate"><span class="pre">/tint/z</span></code>, <code class="docutils literal notranslate"><span class="pre">/tint/w</span></code> set one part and leave the others alone.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">/pose/12</span></code> with three numbers sets parts 12 to 14 (counted from 0), for matrices.</p></li>
+<li><p>Whole numbers and true/false work too: true is 1, false is 0.</p></li>
+</ul>
+</section>
+<section id="worked-examples">
+<h4>Worked examples<a class="headerlink" href="#worked-examples" title="Link to this heading">¶</a></h4>
+<ul class="simple">
+<li><p><strong>A fader to a float.</strong> The effect declares <code class="docutils literal notranslate"><span class="pre">uniform</span> <span class="pre">float</span> <span class="pre">speed</span> <span class="pre">:</span> <span class="pre">0.0</span> <span class="pre">..</span> <span class="pre">4.0</span> <span class="pre">=</span> <span class="pre">1.0;</span></code>. Add a
+fader, set its address to <code class="docutils literal notranslate"><span class="pre">/speed</span></code> and its range to 0 to 4. Moving it sends <code class="docutils literal notranslate"><span class="pre">/speed</span></code> with one
+number, such as 2.5.</p></li>
+<li><p><strong>An XY pad to a vec2.</strong> The effect declares <code class="docutils literal notranslate"><span class="pre">uniform</span> <span class="pre">vec2</span> <span class="pre">center</span> <span class="pre">:</span> <span class="pre">-1.0</span> <span class="pre">..</span> <span class="pre">1.0</span> <span class="pre">=</span> <span class="pre">0.0,</span> <span class="pre">0.0;</span></code>. Add
+an XY pad with the address <code class="docutils literal notranslate"><span class="pre">/center</span></code> and both axes ranged -1 to 1. It sends both numbers in one
+message, like <code class="docutils literal notranslate"><span class="pre">/center</span> <span class="pre">-0.3</span> <span class="pre">0.6</span></code>. If your pad sends each axis on its own, use <code class="docutils literal notranslate"><span class="pre">/center/x</span></code> and
+<code class="docutils literal notranslate"><span class="pre">/center/y</span></code>.</p></li>
+<li><p><strong>A button.</strong> The effect declares <code class="docutils literal notranslate"><span class="pre">uniform</span> <span class="pre">bool</span> <span class="pre">strobe</span> <span class="pre">=</span> <span class="pre">false;</span></code>. Add a button with the address
+<code class="docutils literal notranslate"><span class="pre">/strobe</span></code>. A momentary button sends 1 when pressed and 0 when released, so the strobe runs while
+you hold it; a toggle button flips it on and off.</p></li>
+</ul>
+</section>
+<section id="finding-an-effect-s-uniform-names">
+<h4>Finding an effect’s uniform names<a class="headerlink" href="#finding-an-effect-s-uniform-names" title="Link to this heading">¶</a></h4>
+<ul class="simple">
+<li><p>In the app, open the effect in the effect editor. Each <code class="docutils literal notranslate"><span class="pre">uniform</span></code> line in the source names one:
+<code class="docutils literal notranslate"><span class="pre">uniform</span> <span class="pre">float</span> <span class="pre">speed</span> <span class="pre">...</span></code> is <code class="docutils literal notranslate"><span class="pre">/speed</span></code>. The Uniforms pane shows a slider for each.</p></li>
+<li><p>With an AI agent connected to your lamps, ask it to list the effect’s uniforms (its
+<code class="docutils literal notranslate"><span class="pre">list_uniforms</span></code> tool gives each name, size and range).</p></li>
+<li><p>Names are case-sensitive. A message for a name the effect doesn’t have is ignored.</p></li>
+<li><p>OSC drives the effect that is showing. During a crossfade it follows the effect you are fading to.</p></li>
+</ul>
+</section>
+<section id="gotchas">
+<h4>Gotchas<a class="headerlink" href="#gotchas" title="Link to this heading">¶</a></h4>
+<ul class="simple">
+<li><p><strong>Same network.</strong> TouchOSC and the lamp must be on the same Wi-Fi or LAN. Guest networks and
+“client isolation” settings block it. The lamp listens only while it is on Wi-Fi, not when it is
+connected over Bluetooth alone.</p></li>
+<li><p><strong>Send to the lamp’s own address.</strong> Broadcast addresses (ending in <code class="docutils literal notranslate"><span class="pre">.255</span></code>) and multicast addresses
+are not a supported way to reach a lamp: Wi-Fi delivers them slowly and unreliably, and some
+routers drop them. To control several lamps, add one connection per lamp.</p></li>
+<li><p><strong>Rate.</strong> The lamp applies OSC once per frame, and the newest value wins, so a fast fader never
+queues up. It was measured with 4 controls each sending 100 messages a second. On a light effect a
+change was on the LEDs in about 20 ms (under 30 ms for 99 % of changes); on a heavy effect running
+at 15 frames a second, it took about two frames. Sending faster than the effect’s frame rate (at
+most 60 a second) gains nothing.</p></li>
+<li><p><strong>About 12 at once.</strong> Between two frames a lamp keeps the newest value of about 12 controls (32 on
+an ESP32-P4 lamp; a big matrix counts as several). Moving more controls than that in the same
+instant can drop some changes.</p></li>
+<li><p><strong>Live only.</strong> OSC changes are not saved on the lamp. After a restart, or when the effect changes,
+the uniforms go back to their saved values.</p></li>
+</ul>
 </section>
 </section>
 <section id="appearance-behavior">
@@ -970,8 +1060,8 @@ and your fixture’s name, nothing from the camera unless you turn on camera fra
 <p>The interactive tutorial you can launch in the app is dismissible — once you skip or finish it, it
 won’t nag you again. You can restart it any time from <strong>Settings ▸ Help &amp; tutorial</strong>, which also
 links back to this documentation.</p>
-<p>The <strong>About</strong> page (⋯ menu) describes the project, states the license and copyright, links to the
-source, and lists the open-source components the app ships.</p>
+<p>The <strong>About</strong> page (from the app menu) describes the project, states the license and copyright,
+links to the source, and lists the open-source components the app ships.</p>
 </section>
 </section>
 </section>
@@ -1093,6 +1183,15 @@ source, and lists the open-source components the app ships.</p>
 <li><a class="reference internal" href="#settings-help">Settings &amp; help</a><ul>
 <li><a class="reference internal" href="#midi-controllers">MIDI controllers</a><ul>
 <li><a class="reference internal" href="#endless-encoders">Endless encoders</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#osc-touchosc">OSC &amp; TouchOSC</a><ul>
+<li><a class="reference internal" href="#find-the-lamp-s-ip-address">1. Find the lamp’s IP address</a></li>
+<li><a class="reference internal" href="#point-touchosc-at-the-lamp">2. Point TouchOSC at the lamp</a></li>
+<li><a class="reference internal" href="#give-each-control-an-address">3. Give each control an address</a></li>
+<li><a class="reference internal" href="#worked-examples">Worked examples</a></li>
+<li><a class="reference internal" href="#finding-an-effect-s-uniform-names">Finding an effect’s uniform names</a></li>
+<li><a class="reference internal" href="#gotchas">Gotchas</a></li>
 </ul>
 </li>
 <li><a class="reference internal" href="#appearance-behavior">Appearance &amp; behavior</a><ul>
