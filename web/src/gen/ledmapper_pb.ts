@@ -5597,7 +5597,10 @@ export type MeshListen = Message<"ledmapper.v1.MeshListen"> & {
   /**
    * 0 unknown, 1 listening, 2 paused while a phone is connected over Bluetooth, 3 waiting
    * for memory (it retries by itself), 4 turned off (MESH DISCOVER off), 5 in a mesh but
-   * the mesh can't turn on (not enough memory), 6 not started.
+   * the mesh can't turn on (not enough memory), 6 not started, 7 in its mesh and on, but
+   * with less free memory than the player keeps (many LEDs: a stored membership rejoins,
+   * warned; `free` is what was left, `needs` the floor). States 1-6 come with the mesh off,
+   * 7 with it on.
    *
    * @generated from field: uint32 state = 1;
    */

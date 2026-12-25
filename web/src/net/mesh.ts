@@ -241,7 +241,8 @@ export interface MeshStateInfo {
 /** MeshListen: why a fixture in no mesh is or isn't listening for an open mesh to join. */
 export interface MeshListenInfo {
   /** 1 listening, 2 paused (a phone on Bluetooth), 3 waiting for memory, 4 turned off,
-   * 5 in a mesh that can't turn on (memory), 6 not started. */
+   * 5 in a mesh that can't turn on (memory), 6 not started, 7 in its mesh but short of
+   * memory (many LEDs; with the mesh on). */
   state?: number;
   free?: number;
   needs?: number;

@@ -593,6 +593,7 @@ fn encode_state_page(m: &Mesh, conn: usize, now_us: i64, out: &mut [u8], topo: O
             st.u(8, sync_code(t, now_us));
             st.u(9, time_err(t).clamp(0, u32::MAX as i64) as u64);
             st.u(10, t.epoch.map_or(0, |e| e.gen).into());
+            encode_low(st);
             let mut next = 0usize;
             for (k, mb) in s.fanout.live(now_us).filter(|mb| mb.node != s.me()).enumerate() {
                 let with_topo = topo.is_some_and(|(from, max)| k >= from && k < from + max);
@@ -945,6 +946,14 @@ fn encode_listen(st: &mut Pb<'_>) {
             l.u(f, u64::from(x));
         }
     });
+}
+
+/// MeshState.listen with the mesh on: only state 7 (it runs under the heap floor: a stored
+/// membership with many LEDs rejoined, warned; mesh_glue.h push_low).
+fn encode_low(st: &mut Pb<'_>) {
+    if LISTEN[0].load(Ordering::Relaxed) == 7 {
+        encode_listen(st);
+    }
 }
 
 fn app_off(frame: &[u8], out: &mut [u8]) -> i32 {
@@ -2320,6 +2329,19 @@ mod tests {
         assert_eq!(body[..2], [0x08, 3], "state");
         assert!(body.windows(2).any(|w| w == [0x20, 1]), "too_many_leds: {body:02x?}");
         assert!(body.windows(3).any(|w| w == [0x28, 0x80, 0x08]), "leds 1024: {body:02x?}");
+        // With the mesh on, only state 7 is said: a member of 1024 LEDs that rejoined its
+        // mesh under the heap floor (19,768 B left; about 900 LEDs would leave the floor).
+        let low = |out: &mut [u8]| {
+            let mut w = Pb::new(out);
+            w.msg(2, encode_low);
+            w.n
+        };
+        let n = low(&mut out); // state 3 (mesh off only): nothing
+        assert_eq!(&out[..n], &[0x12, 0x00], "state 3 isn't said with the mesh on");
+        ns_mesh_listen_set(7, 19768, 24576, true, 1024, 900);
+        let n = low(&mut out);
+        assert_eq!(&out[2..4], &[0xb2, 0x02], "MeshState.listen = 38: {:02x?}", &out[..n]);
+        assert_eq!(out[5..7], [0x08, 7], "state 7");
         ns_mesh_listen_set(0, 0, 0, false, 0, 0);
         let n = app_off(&[0xa2, 0x06, 0x00], &mut out);
         assert_eq!(&out[..n as usize], &[0xba, 0x03, 0x02, 0x12, 0x00], "unset: as before");

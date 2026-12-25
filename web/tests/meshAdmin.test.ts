@@ -537,3 +537,17 @@ test("the Mesh section says why a lamp isn't listening (MeshState.listen)", () =
   assert.equal(meshSectionModel({ on: false }, undefined, "Desk").listenNote, null);
   assert.equal(meshListenNote({ state: 3, tooManyLeds: true })?.body.includes("set fewer LEDs"), true);
 });
+
+test("a member that rejoined its mesh with many LEDs stays a member and says it's short of memory (listen state 7)", () => {
+  // 1024 LEDs, in a mesh before the update: the firmware rejoins (warned), never refuses.
+  const s: MeshStateInfo = { on: true, member: true, node: 1, meshId: 9, adminKey: false, listen: { state: 7, free: 19768, needs: 24576, tooManyLeds: true, leds: 1024, maxLeds: 900 } };
+  const m = meshSectionModel(s, undefined, "Desk");
+  assert.equal(m.kind, "dev", "still in its mesh");
+  assert.equal(m.listenNote?.tone, "warn");
+  assert.equal(m.listenNote?.title, "Low on memory with this many LEDs");
+  assert.match(m.listenNote?.body ?? "", /stays in its mesh/);
+  assert.match(m.listenNote?.body ?? "", /about 900 or fewer LEDs in Hardware Setup/);
+  // A member with room: no note.
+  const roomy: MeshStateInfo = { on: true, member: true, node: 1, meshId: 9, adminKey: false };
+  assert.equal(meshSectionModel(roomy, undefined, "Desk").listenNote, null);
+});

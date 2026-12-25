@@ -169,6 +169,14 @@ export function meshListenNote(l: MeshListenInfo | undefined): MeshListenNote | 
       return { tone: "info", title: "Not listening for a mesh", body: "Listening was turned off on this lamp (MESH DISCOVER off). Add it to a mesh from here instead." };
     case 5:
       return { tone: "warn", title: "Its mesh can't turn on", body: "It doesn't have enough free memory for the mesh right now. Restart it; if it keeps happening, set fewer LEDs in Hardware Setup." };
+    case 7:
+      return {
+        tone: "warn",
+        title: "Low on memory with this many LEDs",
+        body:
+          `This lamp stays in its mesh, but with ${leds ? `${leds} LEDs` : "this many LEDs"} it has less free memory than it should, so a phone or the app may not always connect to it. ` +
+          `To give it room, set ${fewer} LEDs in Hardware Setup and restart it.`,
+      };
     default:
       return null;
   }
@@ -226,7 +234,8 @@ export function meshSectionModel(s: MeshStateInfo | null, rec: MeshRecord | unde
     // Inviting is the owner's alone (a delegate's gateway refuses it).
     nearby: kind === "admin" && rec?.role === "admin" ? nearbyRows(s.nearby, (n) => rows.find((r) => r.node === n)?.name ?? nodeLabel(n)) : [],
     nearbyMeshes: kind === "admin" ? (s.nearbyMeshes ?? []).length : 0,
-    listenNote: null,
+    // A member that rejoined its mesh short of memory (many LEDs) says so (listen state 7).
+    listenNote: s.listen?.state === 7 ? meshListenNote(s.listen) : null,
   };
 }
 
