@@ -1499,15 +1499,27 @@ body.is-locked {
     height: 60dvh;
   }
 }
-.show-header {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-}
-.show-title {
-  font-size: 1.1em;
-  font-weight: 600;
-  flex: 1;
+/* On a phone the app bar has room for the icon, next to the connection dot. */
+@media (width < 600px) {
+  .app-bar:has(.show-midi-btn) {
+    grid-template-columns:
+      calc(2 * var(--app-bar-button-size) + var(--sp-2)) minmax(0, 1fr) calc(2 * var(--app-bar-button-size) + var(--sp-2));
+  }
+  .app-bar-trailing:has(.show-midi-btn) {
+    gap: var(--sp-2);
+  }
+  .show-midi-btn.k-btn {
+    order: -1;
+    width: var(--app-bar-button-size);
+    min-width: 0;
+    padding: 0;
+    justify-content: center;
+    background: transparent;
+    border-color: transparent;
+  }
+  .show-midi-btn span {
+    display: none;
+  }
 }
 .show-offline {
   padding: var(--sp-2) var(--sp-3);

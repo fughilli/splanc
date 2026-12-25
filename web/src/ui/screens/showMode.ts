@@ -68,7 +68,7 @@ interface DeckState {
   playing: boolean;
 }
 
-export function ShowModeScreen(_router: Router): Screen {
+export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement } {
   const el = document.createElement("div");
   el.className = "screen show-screen";
 
@@ -312,13 +312,10 @@ export function ShowModeScreen(_router: Router): Screen {
 
   // -- DOM ------------------------------------------------------------------
 
-  const header = document.createElement("div");
-  header.className = "show-header";
-  const title = document.createElement("div");
-  title.className = "show-title";
-  title.textContent = "Show mode";
+  // In the app bar, beside the screen's title.
   const midiBtn = Button({ label: "MIDI map", icon: "midi", variant: "quiet", onClick: openMidiSheet });
-  header.append(title, midiBtn);
+  midiBtn.classList.add("show-midi-btn");
+  midiBtn.setAttribute("aria-label", "MIDI map");
 
   const offlineHint = document.createElement("div");
   offlineHint.className = "show-offline";
@@ -547,7 +544,7 @@ export function ShowModeScreen(_router: Router): Screen {
     decksRow.replaceChildren(deckCard(0), deckCard(1));
   }
 
-  el.append(header, offlineHint, decksRow, xfWrap, listWrap);
+  el.append(offlineHint, decksRow, xfWrap, listWrap);
 
   // -- MIDI mapping sheet ---------------------------------------------------
 
@@ -778,6 +775,7 @@ export function ShowModeScreen(_router: Router): Screen {
 
   return {
     el,
+    action: midiBtn,
     onMount: () => {
       mounted = true;
       reduceMotion?.addEventListener("change", syncTileMotion);

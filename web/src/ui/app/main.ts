@@ -269,8 +269,9 @@ async function main(): Promise<void> {
     })
     .addLazy("/show", () => import("../screens/showMode"), ({ ShowModeScreen }) => {
       // Live performance workspace (FUG-110): cue two decks + crossfade.
-      shell.setChrome({ title: "Show mode", view: "subpage", desktopParent: effectsParent });
-      return ShowModeScreen(router);
+      const screen = ShowModeScreen(router);
+      shell.setChrome({ title: "Show mode", view: "subpage", desktopParent: effectsParent, action: screen.action });
+      return screen;
     })
     .addLazy("/bridge/setup", () => import("../screens/bridgeSetup"), ({ BridgeSetupScreen }) => {
       // Set up a bridge (#698): Wi-Fi over Bluetooth, online in four checked stages, pair.
