@@ -28,6 +28,12 @@
 #include "esp_timer.h"
 #include "firmware/player_app/serial_log.h"
 
+// Arduino's startup (initArduino) gives the BLE controller's memory to the heap unless this
+// says BLE is in use. Its own default only knows Arduino's BLE library, which we don't link.
+// On the ESP32-C3 that memory includes the controller variables in ROM RAM: the heap wrote
+// over them and every boot crashed in esp_bt_controller_init.
+extern "C" bool bleInUse(void) { return true; }
+
 extern "C" {
 // Heapless BLE host FFI (firmware/blehost/ble_ffi.rs).
 void ns_ble_setup();
@@ -67,54 +73,88 @@ void ns_ble_scan(uint32_t permille);
 uint32_t ns_ble_scanning();
 uint32_t ns_ble_beacon_of_report(const uint8_t *params, uint32_t len, uint8_t *out);
 
-// Vendor controller low-level HCI transport (the NimBLE ble_hci_trans API). The
-// controller owns only the radio link. The exact symbol names differ per SoC:
-//   ESP32-C6: the controller lives in ROM and exports the transport UNDER r_-prefixed
-//             names (r_ble_hci_trans_* / r_os_mbuf_*) from libble_app.a.
-//   ESP32-C3: the controller ships in libbt.a and exports the SAME NimBLE transport
-//             ABI UN-prefixed (ble_hci_trans_* / os_mbuf_*), and replaces the flat
-//             per-type buf_alloc/free with the newer ble_transport_alloc_cmd/free pool.
-// The state machine below is written against the r_-prefixed C6 names; for the C3 we
-// declare the un-prefixed controller symbols and present them under the r_ names via
-// thin inline shims, so the call sites are chip-agnostic. LM_CHIP_ESP32C3 is defined
-// by the BUILD for the esp32c3 firmware target.
+// Vendor controller low-level HCI transport. The controller owns only the radio link. It
+// differs per SoC:
+//   ESP32-C6: the controller lives in ROM and exports the NimBLE ble_hci_trans API under
+//             r_-prefixed names (r_ble_hci_trans_* / r_os_mbuf_*) from libble_app.a.
+//   ESP32-C3: the controller's host interface is VHCI (esp_bt.h esp_vhci_host_*), flat H4
+//             packets. libbt.a also has un-prefixed ble_hci_trans_* symbols, but those are
+//             the NimBLE HOST's side: they need its memory pools, which only nimble_port_init
+//             makes, and their cfg_hs does nothing.
+// The state machine below is written against the r_-prefixed C6 names; the C3 gets the few
+// it uses on top of VHCI. LM_CHIP_ESP32C3 is defined by the BUILD for the esp32c3 target.
 typedef int ble_hci_trans_rx_cmd_fn(uint8_t *cmd, void *arg);
 typedef int ble_hci_trans_rx_acl_fn(void *om, void *arg);
 #if defined(LM_CHIP_ESP32C3)
-// C3 controller (libbt.a): stock NimBLE transport ABI, un-prefixed.
-void ble_hci_trans_cfg_hs(ble_hci_trans_rx_cmd_fn *cmd_cb, void *cmd_arg,
-                          ble_hci_trans_rx_acl_fn *acl_cb, void *acl_arg);
-int ble_hci_trans_hs_cmd_tx(uint8_t *cmd);
-int ble_hci_trans_hs_acl_tx(void *om);
-void *ble_transport_alloc_cmd(void);  // returns a command flat-buffer from the pool
-void ble_transport_free(void *buf);   // MP_RUNTIME_ALLOC=0 -> single-arg free
-void *os_msys_get_pkthdr(uint16_t dlen, uint16_t user_hdr_len);
-int os_mbuf_append(void *om, const void *data, uint16_t len);
-int os_mbuf_copydata(const void *om, int off, int len, void *dst);
-void os_mbuf_free_chain(void *om);
 }  // extern "C"
 
-// r_-prefixed facade over the C3 transport so the code below stays chip-agnostic.
-static inline void r_ble_hci_trans_cfg_hs(ble_hci_trans_rx_cmd_fn *cmd_cb, void *cmd_arg,
-                                          ble_hci_trans_rx_acl_fn *acl_cb, void *acl_arg) {
-  ble_hci_trans_cfg_hs(cmd_cb, cmd_arg, acl_cb, acl_arg);
+namespace vhci {
+// An HCI packet without its H4 type byte: what the code below knows as an "mbuf".
+struct Pkt {
+  uint8_t *data;
+  uint32_t len, cap;
+};
+// One packet to the controller at a time, [H4 type][packet]. Only the app loop sends.
+constexpr uint32_t kTxCap = 268;  // the largest packet hci_send is given
+uint8_t tx_buf[1 + kTxCap];
+Pkt tx_acl = {tx_buf + 1, 0, kTxCap};
+ble_hci_trans_rx_cmd_fn *evt_cb = nullptr;
+ble_hci_trans_rx_acl_fn *acl_cb = nullptr;
+
+// The controller takes the next packet once it has read the last one (well under a
+// millisecond). Nonzero: it never did, the packet is dropped.
+int send(uint8_t type, uint32_t len) {
+  for (int i = 0; !esp_vhci_host_check_send_available(); i++) {
+    if (i == 50) return -1;
+    delay(1);
+  }
+  tx_buf[0] = type;
+  esp_vhci_host_send_packet(tx_buf, (uint16_t)(len + 1));
+  return 0;
 }
-static inline int r_ble_hci_trans_hs_cmd_tx(uint8_t *cmd) { return ble_hci_trans_hs_cmd_tx(cmd); }
-static inline int r_ble_hci_trans_hs_acl_tx(void *om) { return ble_hci_trans_hs_acl_tx(om); }
-static inline uint8_t *r_ble_hci_trans_buf_alloc(int /*type*/) {
-  return static_cast<uint8_t *>(ble_transport_alloc_cmd());
+void on_send_available() {}
+// From the controller's task. `d` is the controller's own buffer, good until this returns.
+int on_recv(uint8_t *d, uint16_t len) {
+  if (len >= 3 && d[0] == 0x04 && len >= 3 + d[2]) return evt_cb(d + 1, nullptr);
+  if (len >= 5 && d[0] == 0x02) {
+    Pkt p = {d + 1, len - 1u, len - 1u};
+    return acl_cb(&p, nullptr);
+  }
+  return 0;
 }
-static inline void r_ble_hci_trans_buf_free(uint8_t *buf) { ble_transport_free(buf); }
-static inline void *r_os_msys_get_pkthdr(uint16_t dlen, uint16_t user_hdr_len) {
-  return os_msys_get_pkthdr(dlen, user_hdr_len);
+const esp_vhci_host_callback_t kCallbacks = {on_send_available, on_recv};
+}  // namespace vhci
+
+static inline void r_ble_hci_trans_cfg_hs(ble_hci_trans_rx_cmd_fn *cmd_cb, void *,
+                                          ble_hci_trans_rx_acl_fn *acl_cb, void *) {
+  vhci::evt_cb = cmd_cb;
+  vhci::acl_cb = acl_cb;
+  esp_vhci_host_register_callback(&vhci::kCallbacks);
+}
+static inline uint8_t *r_ble_hci_trans_buf_alloc(int /*type*/) { return vhci::tx_buf + 1; }
+static inline void r_ble_hci_trans_buf_free(uint8_t *) {}
+static inline int r_ble_hci_trans_hs_cmd_tx(uint8_t *cmd) { return vhci::send(0x01, 3u + cmd[2]); }
+static inline int r_ble_hci_trans_hs_acl_tx(void *om) {
+  return vhci::send(0x02, static_cast<vhci::Pkt *>(om)->len);
+}
+static inline void *r_os_msys_get_pkthdr(uint16_t, uint16_t) {
+  vhci::tx_acl.len = 0;
+  return &vhci::tx_acl;
 }
 static inline int r_os_mbuf_append(void *om, const void *data, uint16_t len) {
-  return os_mbuf_append(om, data, len);
+  auto *p = static_cast<vhci::Pkt *>(om);
+  if (len > p->cap - p->len) return -1;
+  memcpy(p->data + p->len, data, len);
+  p->len += len;
+  return 0;
 }
 static inline int r_os_mbuf_copydata(const void *om, int off, int len, void *dst) {
-  return os_mbuf_copydata(om, off, len, dst);
+  auto *p = static_cast<const vhci::Pkt *>(om);
+  if ((uint32_t)(off + len) > p->len) return -1;
+  memcpy(dst, p->data + off, len);
+  return 0;
 }
-static inline void r_os_mbuf_free_chain(void *om) { os_mbuf_free_chain(om); }
+static inline void r_os_mbuf_free_chain(void *) {}
 #else
 // C6 ROM controller (libble_app.a): r_-prefixed native HCI transport.
 void r_ble_hci_trans_cfg_hs(ble_hci_trans_rx_cmd_fn *cmd_cb, void *cmd_arg,
