@@ -303,6 +303,9 @@ struct Station {
     /// The 802.11 channel the radio is on (0: every channel, the default single-channel
     /// world). A frame reaches only stations on its sender's channel.
     chan: u8,
+    /// The mesh this node is a member of (its stack's membership; the Wi-Fi leg's
+    /// `P2pConfig::mesh_id`), kept current by [`World`] each tick.
+    mesh: Option<u32>,
 }
 
 struct Medium {
@@ -621,7 +624,7 @@ impl Air {
     fn add(&self, id: NodeId, place: Placement) -> usize {
         let mut m = self.0.borrow_mut();
         let i = m.st.len();
-        m.st.push(Station { place, id, online: false, queue: VecDeque::new(), attempt_us: None, stamp: None, rx: VecDeque::new(), last_tx_us: None, ctl: RateCtl::default(), chan: 0 });
+        m.st.push(Station { place, id, online: false, queue: VecDeque::new(), attempt_us: None, stamp: None, rx: VecDeque::new(), last_tx_us: None, ctl: RateCtl::default(), chan: 0, mesh: None });
         for row in m.shadow.iter_mut() {
             row.push((0.0, 0));
         }
@@ -748,13 +751,16 @@ impl Backhaul for SimPort {
     }
 
     /// The stations this radio hears (on its channel, above its rate's sensitivity), as the
-    /// Wi-Fi leg's neighbour table reports them for the topology: strongest first.
+    /// Wi-Fi leg's neighbour table reports them for the topology: strongest first. As
+    /// `WifiP2p` learns a neighbour only from an envelope naming its own mesh, a member
+    /// lists only stations of its mesh (a node in no mesh lists every station).
     fn links(&self, _now_us: i64, out: &mut [splanc_mesh::topo::Link]) -> usize {
         let m = self.air.0.borrow();
         let me = self.index;
         let mut v: Vec<(NodeId, f64)> = (0..m.st.len())
             .filter(|&j| j != me && m.st[j].online)
             .filter(|&j| m.st[me].chan == 0 || m.st[j].chan == 0 || m.st[j].chan == m.st[me].chan)
+            .filter(|&j| m.st[me].mesh.is_none_or(|mine| m.st[j].mesh == Some(mine)))
             .filter_map(|j| m.rssi(j, me).filter(|&r| r >= m.m.rate.sensitivity_dbm()).map(|r| (m.st[j].id, r)))
             .collect();
         v.sort_by(|a, b| b.1.total_cmp(&a.1));
@@ -1460,6 +1466,7 @@ impl World {
                     if a.st[i].chan != ch {
                         a.st[i].chan = ch;
                     }
+                    a.st[i].mesh = n.stack.membership.mesh_id();
                 }
                 let mut evs = Vec::new();
                 n.stack.tick_blobs(local, &mut n.flash, &mut n.blobs, &mut self.scratch, &mut |e| evs.push((now, Ev::from(e))));
