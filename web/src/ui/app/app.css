@@ -63,6 +63,12 @@ body.is-locked {
   background: var(--bg);
   transition: opacity var(--motion-screen) var(--appbar-menu-ease);
 }
+/* The camera preview is behind the page: a <video> under it in a browser, a native
+   layer under the whole web view on iOS. */
+.shell--overlay > .shell-page,
+.shell--overlay .shell-page-content {
+  background: transparent;
+}
 .shell:has(> .appbar-menu-layer--open) {
   z-index: 130;
 }
