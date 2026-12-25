@@ -1,0 +1,15 @@
+{
+  "revision": "4f3f7542e",
+  "builtAt": null,
+  "entries": [
+    {
+      "id": "esp32c6_netstack",
+      "label": "LED Mapper player \u2014 ESP32-C6 (netstack)",
+      "chip": "esp32c6",
+      "family": "esp",
+      "manifest": "flash.json"
+    }
+  ],
+  "version": "1.19.4-51-g4f3f7542e",
+  "commit": "4f3f7542e5cabe7aed562f7ff1760759777492be"
+}
