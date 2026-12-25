@@ -613,6 +613,9 @@ never fill the shared 8 × 268 B event/ACL ring: about 200 B static.
 - **Measured, not assumed.** HITL T3 runs the phone's control RTT on the gateway with
   discovery off, then with every member scanning (Nearby list open)
   (`NearbyAsk` in force) and an invite in flight. It gates on p50/p99 and on no drop (§13).
+  The round trips are timed at the rig (a relay in the gateway's reservation container stamps
+  each ping and pong record), not on the CI runner: the runner's ssh tunnel adds tails of
+  +100..+210 ms in both conditions, ten times the 10 ms the gate resolves.
 
 ## 9. Scale
 
@@ -706,7 +709,7 @@ every failure):
 | T1 invite from the gateway, lamp with no Wi-Fi | a = gateway (wss), b = member; c factory-fresh (mesh state erased, no Wi-Fi creds: reachable only over BLE/console) | c appears in a's `nearby` (via b, leg ble); `invite` → c joined via a BLE link from b; c renders the mesh scene; c reachable by `mesh_send` |
 | T1b invite from the gateway, on-channel | c on the rig AP, no mesh | c in `nearby` via a (wifi); invite delivered by a; joined |
 | T2 foreign mesh can't adopt | a second admin key forms mesh F on b′ (a 4th DUT, or b after leaving); c is a member of mesh A | F's invite to c (signed by F's admin, valid nonce) → refused (`[inv] refused foreign`), c stays in A; a fresh c outside its window → held for confirm, refused at timeout |
-| T3 control link unaffected | a gateway with a wss client | control RTT (500 × `get_status`, 20 Hz) with discovery off vs. members scanning + `NearbyAsk` + an invite in flight: p50 Δ ≤ 2 ms, p99 Δ ≤ 10 ms, 0 drops, 0 BUSY |
+| T3 control link unaffected | a gateway with a wss client | control RTT timed at the rig (`time_sync_ping`, 20 Hz, 3 interleaved blocks of 100 per condition) with discovery off vs. members scanning + `NearbyAsk` + an invite in flight: p50 Δ ≤ 2 ms, median-block p99 Δ ≤ 10 ms, 0 drops, 0 BUSY |
 | T4 mixed Wi-Fi + BLE mesh | b on Wi-Fi, c BLE-only via b | `mesh_send{set_brightness}` to all: b and c OK in 8/8; topology shows c's leg as ble |
 | T5 BLE member's time | as T4 | `apply_at` skew c vs. a over the BLE leg: report; gate ≤ 5 ms |
 | T7 adaptive TX power (D-906, `//pi/hitl/harness:mesh_txpower`) | rig-2: c6-71226c (the board that loses frames at 0x14) and a peer, mesh formed, effect running, the rig's DUT TX cap lifted for the test (`WIFI TXATTEN 0 temp`, restored on exit; under the cap every level goes out at 0x04), 500 ACKed unicasts a → b per phase | held no worse than fixed 0x14 measured in blocks interleaved with the held phase's (a gap over 2 points that the 8 block pairs show beyond noise, one-sided t at 1 %), no resets, render fps not down > 10 %; where 0x14 delivers ≥ 93 % per attempt, the loop also leaves the top, settles ≤ 0x12 and makes ≤ 4 level changes while held (below that they are notes: no level holds the target, so the loop rightly searches); when neither 0x14 nor held reaches 90 %, the run FAILS as ungraded with the channel evidence, never a SKIP (D-648) |
