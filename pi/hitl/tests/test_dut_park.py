@@ -4,6 +4,7 @@ esptool on PATH; no hardware."""
 
 from __future__ import annotations
 
+import json
 import os
 import shlex
 import stat
@@ -29,6 +30,20 @@ class WhichDutsTests(unittest.TestCase):
     def test_uart_bridge_boards_are_left_alone(self) -> None:
         p4 = {"HITL_UNIT_TYPE": "esp32p4", "HITL_ADAPTER_SERIAL": "5A7B012345"}
         self.assertEqual(dut_park.park_indexes(p4), [])
+
+    def test_p4_units_are_parked_on_the_console(self) -> None:
+        for utype in ("esp32p4", "esp32p4-c6"):
+            p4 = {"HITL_UNIT_TYPE": utype, "HITL_ADAPTER_SERIAL": "5A7B012345"}
+            self.assertEqual(dut_park.console_park_indexes(p4, "p4-e"), [0], utype)
+            self.assertEqual(dut_park.park_indexes(p4, "p4-e"), [], utype)  # no esptool park
+        # A C6, a network Pi, an opted-out P4 and a P4 fixture are not.
+        self.assertEqual(dut_park.console_park_indexes({"HITL_UNIT_TYPE": "esp32c6"}), [])
+        pi = {"HITL_UNIT_TYPE": "led-mapper-pi", "HITL_DUT_ADDR": "splanc-max-1.local"}
+        self.assertEqual(dut_park.console_park_indexes(pi, "pi-ledmapper-1"), [])
+        off = {"HITL_UNIT_TYPE": "esp32p4-c6", "HITL_PARK_ON_RELEASE": "0"}
+        self.assertEqual(dut_park.console_park_indexes(off, "p4-a"), [])
+        fx = {"HITL_UNIT_TYPE": "esp32p4-c6", "HITL_FIXTURE_IMAGE": "/x/lamp.bin"}
+        self.assertEqual(dut_park.console_park_indexes(fx, "p4-a"), [])
 
     def test_mixed_unit_parks_only_its_native_usb_duts(self) -> None:
         env = {
@@ -139,6 +154,102 @@ class ParkerTests(unittest.TestCase):
         self.assertEqual(argv, [])
 
 
+# A stand-in pyserial for the console parker: logs every write and the DTR/RTS state at
+# open, and answers from SCRIPT (one entry per write: the lines the board prints back).
+FAKE_SERIAL = r"""
+import json, os
+LOG = os.environ["FAKE_SERIAL_LOG"]
+SCRIPT = json.loads(os.environ["FAKE_SERIAL_SCRIPT"])
+
+
+class Serial:
+    def __init__(self):
+        self.port = None
+        self.baudrate = None
+        self.timeout = None
+        self.dtr = True
+        self.rts = True
+        self._out = b""
+        self._n = 0
+
+    def _log(self, what):
+        with open(LOG, "a") as f:
+            f.write(json.dumps(what) + "\n")
+
+    def open(self):
+        self._log({"open": self.port, "dtr": self.dtr, "rts": self.rts})
+
+    def write(self, data):
+        self._log({"write": data.decode()})
+        reply = SCRIPT[self._n] if self._n < len(SCRIPT) else []
+        self._n += 1
+        self._out += "".join(l + "\n" for l in reply).encode()
+
+    def flush(self):
+        pass
+
+    def read(self, n):
+        out, self._out = self._out[:n], self._out[n:]
+        return out
+
+    def close(self):
+        pass
+"""
+
+
+class ConsoleParkerTests(unittest.TestCase):
+    """The shipped console parker end to end against a fake pyserial."""
+
+    def _run(self, script: list[list[str]], tries: int = 3):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "serial.py"), "w") as f:
+                f.write(FAKE_SERIAL)
+            log = os.path.join(d, "log")
+            env = {
+                "PATH": os.environ.get("PATH", ""),
+                "HITL_TTY": "/dev/ttyFAKE0",
+                "PYTHONPATH": os.pathsep.join([d] + sys.path),
+                "FAKE_SERIAL_LOG": log,
+                "FAKE_SERIAL_SCRIPT": json.dumps(script),
+            }
+            with (
+                mock.patch.object(dut_park.serial_capture, "PY_SELECT", PY),
+                mock.patch.object(dut_park, "CONSOLE_TRIES", tries),
+                mock.patch.object(dut_park, "CONSOLE_WAIT_S", 0.3),
+            ):
+                cmd = dut_park.console_park_cmd([0])
+            p = subprocess.run(
+                ["sh", "-c", cmd], env=env, capture_output=True, text=True, timeout=60
+            )
+            events = []
+            if os.path.exists(log):
+                with open(log) as f:
+                    events = [json.loads(x) for x in f.read().splitlines()]
+        return p, dut_park.parse(p.stdout), events
+
+    def test_sends_until_the_c6_confirms_without_resetting_the_board(self) -> None:
+        # The first copy lands in the P4's own console hook (not the C6): sent again.
+        p, lines, events = self._run(
+            [["[wifi] policy -> offline (saved)"], ["[c6] [wifi] mode=offline cap=60s state=6"]]
+        )
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(lines, ["park: dut0 /dev/ttyFAKE0 offline"])
+        self.assertEqual(events[0], {"open": "/dev/ttyFAKE0", "dtr": False, "rts": False})
+        self.assertEqual([e.get("write") for e in events[1:]], ["WIFI MODE offline\n"] * 2)
+
+    def test_no_confirmation_is_reported_after_the_last_try(self) -> None:
+        # Stats lines that merely contain the words never count.
+        noise = ["[c6] [mesh] gw sends=0 send_refused=0", "[c6] [mesh] info policy=ucast"]
+        _, lines, events = self._run([noise, noise, noise], tries=3)
+        self.assertEqual(lines, ["park: dut0 /dev/ttyFAKE0 no confirmation"])
+        self.assertEqual(len([e for e in events if "write" in e]), 3)
+
+    def test_a_refusal_is_reported(self) -> None:
+        _, lines, _ = self._run([["[c6] [wifi] refused: an update is unconfirmed"]])
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith("park: dut0 /dev/ttyFAKE0 refused:"), lines)
+
+
 class ReleaseTests(unittest.TestCase):
     """Reservation.release parks before the POST, and never lets the park fail it."""
 
@@ -170,7 +281,11 @@ class ReleaseTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"HITL_PARK_ON_RELEASE": "0"}):
             r._park_duts()
         self.assertEqual(r.cmds, [])
-        r = self._res({"HITL_UNIT_TYPE": "esp32p4"})
+        r = self._res({"HITL_UNIT_TYPE": "esp32p4-c6"})
+        with mock.patch.dict(os.environ, {"HITL_PARK_ON_RELEASE": "0"}):
+            r._park_duts()
+        self.assertEqual(r.cmds, [])
+        r = self._res({"HITL_UNIT_TYPE": "led-mapper-pi"})
         r._park_duts()
         self.assertEqual(r.cmds, [])
         r = self._res({"HITL_UNIT_TYPE": "esp32c6", "HITL_ADAPTER_SERIAL": "98:88:E0:71:5F:C8"})
@@ -180,6 +295,18 @@ class ReleaseTests(unittest.TestCase):
         r = self._res(None)  # the acquire-time probe never ran
         r._park_duts()
         self.assertEqual(r.cmds, [])
+
+    def test_parks_p4_units_on_the_console(self) -> None:
+        r = self._res({"HITL_UNIT_TYPE": "esp32p4-c6", "HITL_ADAPTER_SERIAL": "5A7B012345"})
+        r._unit = "p4-e"
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("HITL_PARK_ON_RELEASE", None)
+            r._park_duts()
+        self.assertEqual(len(r.cmds), 1)
+        cmd, timeout, raw = r.cmds[0]
+        self.assertEqual(cmd, dut_park.console_park_cmd([0]))
+        self.assertTrue(raw)
+        self.assertEqual(timeout, dut_park.REMOTE_TIMEOUT)
 
     def test_a_dead_ssh_never_raises(self) -> None:
         r = self._res({"HITL_UNIT_TYPE": "esp32c6"})
