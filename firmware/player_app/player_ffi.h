@@ -504,6 +504,20 @@ void lm_fx_xfade_cpu(const uint8_t *a, const uint8_t *b, uint8_t *out);
 // TEST IMAGES ONLY (LM_FXDG): a synthetic n-LED map; deck B + crossfade setup.
 uint32_t lm_fxdg_map(uint32_t n);
 bool lm_fxdg_deck_b(const uint8_t *fxb, size_t len, float pos, bool ppa);
+// Dual-core frames (docs/design/p4-dual-core.md). After lm_fx_update, on the
+// render task: 1 = this frame's shade may be split across both HP cores, then
+// each core shades its LEDs with lm_fx_smp_batch(core, ...) (lm_fx_shade_batch's
+// contract, per core) until the render task has joined the worker; 0 = shade on
+// this core alone as before (an effect whose shade() writes shared state, perf
+// FULL, lanes or smp off).
+uint32_t lm_fx_smp_begin(void);
+uint32_t lm_fx_smp_batch(uint32_t core, uint32_t idx0, uint32_t n, const float *xyz, uint8_t *rgb);
+// Memory for the scalar fallback's VM copies (PSRAM), bound once before the render task
+// starts; unbound, lm_fx_smp_begin always says 0.
+size_t lm_fx_smp_bytes(void);
+bool lm_fx_smp_bind(uint8_t *mem, size_t len);
+// Second-core switch: on = 1/0, < 0 report only; status line to out.
+size_t lm_fx_smp(int32_t on, char *out, size_t cap);
 #endif
 // Copy deck A's uniform manifest into out (cap bytes). Returns the
 // length written, -1 when no effect is loaded, -2 when it doesn't fit cap.

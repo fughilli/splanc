@@ -320,3 +320,68 @@ firmware_binary(
     opt_mode = "opt",
     tags = ["manual"],
 )
+
+# --- ESP32-P4: the peripheral bench (docs/design/p4-dual-core.md) ------------------
+# Shading on one HP core vs both (fx_vm::smp), per effect: cycles per LED and an
+# FNV-1a digest of every LED of every frame (`fxpb ...` lines); plus the output
+# encoder's cost (periph_main.cpp). The frames and fixture are simd_bench's, so the
+# digests equal its `fxsb` ones.
+PERIPH_SRCS = [
+    "src/periph_lib.rs",
+    "src/periph_bench.rs",
+    "src/fixture.rs",
+    ":effects_gen",
+]
+
+rust_static_library(
+    name = "fx_periph_bench_ffi",
+    srcs = PERIPH_SRCS,
+    crate_name = "fx_periph_bench",
+    crate_root = "src/periph_lib.rs",
+    edition = "2021",
+    rustc_flags = [
+        "--check-cfg=cfg(fx_fixture_1024)",
+        "--cfg=fx_fixture_1024",
+    ],
+    target_compatible_with = select({
+        "@embedded//platforms:is_esp32p4": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = ["//firmware/fx_vm"],
+)
+
+rust_test(
+    name = "periph_digest_test",
+    srcs = PERIPH_SRCS + ["src/periph_host_test.rs"],
+    args = ["--nocapture"],
+    crate_root = "src/periph_lib.rs",
+    edition = "2021",
+    rustc_flags = [
+        "--check-cfg=cfg(fx_fixture_1024)",
+        "--cfg=fx_fixture_1024",
+    ],
+    deps = ["//firmware/fx_vm"],
+)
+
+cc_binary(
+    name = "fx_periph_bench",
+    srcs = ["periph_main.cpp"],
+    copts = ["-fno-rtti"],
+    target_compatible_with = select({
+        "@embedded//platforms:is_esp32p4": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = [
+        ":fx_periph_bench_ffi",
+        "@embedded//libs/board:arduino_core",
+    ],
+)
+
+firmware_binary(
+    name = "fx_periph_bench_esp32p4",
+    binary = ":fx_periph_bench",
+    board = "esp32p4",
+    flash_size = "16MB",
+    opt_mode = "opt",
+    tags = ["manual"],
+)

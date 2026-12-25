@@ -16,6 +16,11 @@
       "reserved_from": ["firmware/player_app/main.cpp", "kRenderTaskStackP4 = (\\d+);", 1]
     },
     {
+      "name": "fxsmp",
+      "symbol": "smp_worker_task(void*)",
+      "reserved_from": ["firmware/player_app/main.cpp", "kSmpTaskStack = (\\d+);", 1]
+    },
+    {
       "name": "xmit",
       "symbol": "xmit_task(void*)",
       "reserved_from": ["firmware/player_app/main.cpp", "kXmitTaskStackP4 = (\\d+);", 1]
