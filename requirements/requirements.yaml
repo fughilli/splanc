@@ -328,6 +328,9 @@ requirements:
     satisfies: [UN-4]
     modules: [pi/reconstruction, pi/server, pi/led_driver, solver, shared/simulator, web]
     verified_by:
+      - target: //web:largeInstallation_test
+        cases:
+          - "largeInstallation::a pulled stored bundle (with the device's groupsHash) edits and re-encodes without hand-stripping"
       - { target: //solver:solver_test, cases: ['*'] }
       - { target: //web:mapBundle_test, cases: ['*'] }
       - target: //web:pinhole_test
@@ -567,6 +570,29 @@ requirements:
           - estimationInputs::texture sizes come from the buffer table, including dimensions above 255 px
           - estimationInputs::the estimator reads code past the manifest and const pool, entries relative to the code
           - estimationInputs::the estimator rejects short, foreign and wrong-version containers like the VM
+      - {
+          target: //pi/hitl/harness:mesh_topic_pub,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:mesh_neighbour,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:mesh_imu_share,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //firmware/player_app:topic_pool_test,
+          whole: true,
+          reason: 'a plain rust_test: one Bazel result',
+        }
 
   - id: PR-18
     title: Performance visibility against device budget
@@ -668,6 +694,12 @@ requirements:
           reason: 'a HITL harness script that writes no JUnit: one Bazel result',
         }
       - { target: //firmware/player_app:memory_workloads_test, cases: ['*'] }
+      - {
+          target: //pi/hitl/harness:p4_big_lamp,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
 
   - id: PR-22
     title: Preserve user work across transient disconnects
@@ -940,6 +972,12 @@ requirements:
         cases:
           - deviceIdentity::once a dropped device's cert stops passing the handshake, warm reconnects stop and ask to re-trust that device
       - { target: //web:improvProvisionHardening_test, cases: ['*'] }
+      - {
+          target: //pi/hitl/harness:fast_rejoin,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
 
   - id: PR-30
     title: Isolate per-DUT USB/serial/debug by stable physical identity
@@ -954,11 +992,30 @@ requirements:
     verified_by:
       - target: //pi/hitl/tests:hitl_test
         cases:
-          - pi.hitl.tests.test_catalog_stable_identity::test_esp_duts_address_boards_by_stable_byid_symlink
+          - pi.hitl.tests.test_catalog_stable_identity::test_esp_duts_address_boards_by_stable_identity
           - pi.hitl.tests.test_catalog_stable_identity::test_jtag_adapter_serial_matches_the_serial_ttys_board
           - pi.hitl.tests.test_catalog_stable_identity::test_multi_dut_env_keys_follow_the_per_dut_suffix_convention
           - pi.hitl.tests.test_catalog_stable_identity::test_no_two_duts_on_one_host_share_a_physical_identity
           - pi.hitl.tests.test_catalog_stable_identity::test_usb_discovery_keys_on_stable_byid_identity_not_a_port_slot
+          - 'pi.hitl.tests.test_rig_isolation_core::test_a_board_swapped_on_a_keyed_port_keeps_the_ports_name'
+          - 'pi.hitl.tests.test_rig_isolation_core::test_a_container_that_reaches_another_reservations_board_fails'
+          - 'pi.hitl.tests.test_rig_isolation_core::test_a_container_that_reaches_only_its_own_board_passes'
+          - 'pi.hitl.tests.test_rig_isolation_core::test_a_container_with_no_serial_tty_fails'
+          - 'pi.hitl.tests.test_rig_isolation_core::test_a_missing_adapter_serial_or_status_serial_fails'
+          - 'pi.hitl.tests.test_rig_isolation_core::test_a_pinned_serial_must_be_the_chip'
+          - 'pi.hitl.tests.test_rig_isolation_core::test_a_unit_on_a_port_the_catalog_gives_another_name_fails'
+          - 'pi.hitl.tests.test_rig_isolation_core::test_an_unkeyed_port_needs_a_name_derived_from_the_chip_mac'
+          - 'pi.hitl.tests.test_rig_isolation_core::test_an_unresolved_rig_name_matches_on_the_catalog_port'
+          - 'pi.hitl.tests.test_rig_isolation_core::test_jtag_selecting_another_board_fails'
+          - 'pi.hitl.tests.test_rig_isolation_core::test_no_chip_mac_or_unknown_unit_fails'
+          - 'pi.hitl.tests.test_rig_isolation_core::test_read_mac_parses_the_chips_base_mac[*]'
+          - 'pi.hitl.tests.test_rig_isolation_core::test_the_catalog_name_linked_to_the_host_kernel_tty_is_one_device'
+          - 'pi.hitl.tests.test_rig_isolation_core::test_the_port_reaching_another_reservations_board_fails'
+          - 'pi.hitl.tests.test_rig_isolation_core::test_the_reserved_board_matching_status_env_and_catalog_passes'
+      - target: //pi/hitl/harness:rig_isolation
+        cases:
+          - 'hitl_rig_isolation::no_other_board_reachable_from_the_reservation'
+          - 'hitl_rig_isolation::reserved_board_is_the_catalog_unit'
 
   - id: PR-31
     title: Recover mapping from large or interrupted captures
@@ -1093,6 +1150,13 @@ requirements:
           - 'pi.hitl.tests.test_reservation_queue_priority::*'
           - 'pi.hitl.tests.test_reservation_readiness::*'
           - 'pi.hitl.tests.test_wifi_stations::*'
+          - 'pi.hitl.tests.test_hitl_verdict::test_cli_writes_the_lane_junit'
+          - 'pi.hitl.tests.test_hitl_verdict::test_lane_junit_applies_quarantine_but_never_hides_a_down_rig'
+          - 'pi.hitl.tests.test_hitl_verdict::test_lane_junit_is_read_by_rules_requirements'
+          - 'pi.hitl.tests.test_hitl_verdict::test_lane_junit_one_case_per_requested_test_rig_down_fails_flake_classified'
+      # Not claimed: //pi/hitl/ci:hitl_verdict (the lane's own verdict, tagged PR-36). It
+      # has one case per requested test, so its set differs from run to run and a product
+      # test's failure would count against this requirement. It needs one fixed case first.
 
   - id: PR-37
     title: UI regression coverage for state, visibility and layout
@@ -1229,6 +1293,17 @@ requirements:
       - target: //pi/hitl/tests:hitl_test
         cases:
           - 'pi.hitl.tests.test_flash_render_core.FlashRenderTest::*'
+      - {
+          target: //firmware/player_app:fs_write_queue_test,
+          whole: true,
+          reason: 'a plain cc_test: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:relock_force_netstack,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
 
   - id: PR-42
     title: Render leaves a reserved slice and lowers its rate to keep it
@@ -1309,6 +1384,8 @@ requirements:
     satisfies: [UN-8]
     method: hitl
     modules: [pi/hitl]
+    verified_by:
+      - { target: //pi/hitl/reserve:restart_survival_test, cases: ['*'] }
 
   - id: PR-46
     title: One workload class per host
@@ -1337,6 +1414,8 @@ requirements:
     satisfies: [UN-10]
     method: inspection
     modules: [pi/hitl, pi/provisioning]
+    verified_by:
+      - { target: //tools/ci_policy:rig_deploy_keys_test, cases: ['*'] }
 
   - id: PR-48
     title: Infrastructure capacity scales by adding hosts
@@ -1368,10 +1447,14 @@ requirements:
     method: hitl
     modules: [firmware, web, agent]
     verified_by:
-      - '//firmware/player_app:telemetry_test'
-      - '//firmware/player_app:telemetry_record_test'
-      - '//web:meshTelemetry_test'
-      - '//agent:mesh_telemetry_test'
+      - { target: //firmware/player_app:telemetry_test, cases: ['*'] }
+      - { target: //firmware/player_app:telemetry_record_test, cases: ['*'] }
+      - { target: //web:meshTelemetry_test, cases: ['*'] }
+      - {
+          target: //agent:mesh_telemetry_test,
+          whole: true,
+          reason: 'a plain js_test: one Bazel result',
+        }
 
 # --------------------------------------------------------------------------- #
 # Risks (FUG-88 RISK-1..12)                                                   #

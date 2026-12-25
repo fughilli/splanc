@@ -3,6 +3,8 @@ schema: rules_requirements/verification-lock/v1
 cases:
   //agent:firmware_test:
     "[target]": PR-39
+  //agent:mesh_telemetry_test:
+    "[target]": PR-49
   //firmware/fps:fps_test:
     "[target]": PR-42
   //firmware/loader:layout_test:
@@ -66,6 +68,8 @@ cases:
     "embedded_types_test::narrow_integer_buffers_keep_per_led_counters_across_frames": PR-17
   //firmware/player_app:ffi_test:
     "ffi_test::full_device_flow_through_the_c_abi": PR-17
+  //firmware/player_app:fs_write_queue_test:
+    "[target]": PR-41
   //firmware/player_app:improv_codec_test:
     "improv_codec::bad_packets": PR-13
     "improv_codec::open_network": PR-13
@@ -84,6 +88,7 @@ cases:
     "memory_workloads_test::a_group_effect_at_the_cap_links_lanes_out_of_the_fx_arena": PR-21
     "memory_workloads_test::a_map_at_the_full_led_cap_uploads_in_small_windows_and_decodes_off_flash": PR-21
     "memory_workloads_test::a_realistic_scan_topology_is_stored_beside_its_map_and_plays": PR-21
+    "memory_workloads_test::an_effect_past_the_buffer_is_refused_with_effect_too_large": PR-21
     "memory_workloads_test::an_effect_with_per_led_state_renders_every_led_at_the_cap": PR-21
   //firmware/player_app:perf_cost_counters_test:
     "perf_cost_counters_test::basic_perf_reports_cycle_spans_without_paying_for_opcode_counting": PR-27
@@ -95,6 +100,17 @@ cases:
     "starvation_guard_test::each_runaway_shade_call_is_cut_off_within_the_per_invocation_instruction_budget": PR-28
     "starvation_guard_test::frames_over_the_frame_budget_are_counted_once_and_reported_to_the_app": PR-28
     "starvation_guard_test::the_app_can_switch_a_runaway_effect_off": PR-28
+  //firmware/player_app:telemetry_record_test:
+    "telemetry_record::decode_inverts_encode": PR-49
+    "telemetry_record::layout_1_matches_the_golden": PR-49
+    "telemetry_record::sections_fill_from_their_sources": PR-49
+  //firmware/player_app:telemetry_test:
+    "telemetry::a_window_is_latched_whole": PR-49
+    "telemetry::late_means_over_one_and_a_half_periods": PR-49
+    "telemetry::loop_stalls_are_counted_and_the_window_max_handed_over": PR-49
+    "telemetry::the_rung_rides_next_to_the_measured_rate_and_reloads": PR-49
+  //firmware/player_app:topic_pool_test:
+    "[target]": PR-17
   //firmware/player_app:ws_codec_test:
     "ws_codec::accept_key_rfc_vector": PR-13
     "ws_codec::find_key": PR-13
@@ -121,6 +137,8 @@ cases:
     "hitl_e2e.websocket_checks::ws_connect": PR-13
   //pi/hitl/harness:effect_store_netstack:
     "[target]": PR-26
+  //pi/hitl/harness:fast_rejoin:
+    "[target]": PR-29
   //pi/hitl/harness:flash_render_netstack:
     "[target]": PR-41
   //pi/hitl/harness:fx_bench_groups_netstack:
@@ -149,18 +167,31 @@ cases:
     "[target]": PR-12
   //pi/hitl/harness:mdns_rename:
     "[target]": PR-14
+  //pi/hitl/harness:mesh_imu_share:
+    "[target]": PR-17
   //pi/hitl/harness:mesh_join_admin:
     "[target]": PR-40
+  //pi/hitl/harness:mesh_neighbour:
+    "[target]": PR-17
+  //pi/hitl/harness:mesh_topic_pub:
+    "[target]": PR-17
   //pi/hitl/harness:no_reboot_no_park:
     "[target]": PR-19
   //pi/hitl/harness:osc_deck_follow:
     "[target]": PR-10
   //pi/hitl/harness:ota_gate:
     "[target]": PR-39
+  //pi/hitl/harness:p4_big_lamp:
+    "[target]": PR-21
   //pi/hitl/harness:preconnect_netstack:
     "[target]": PR-21
   //pi/hitl/harness:rejoin_loop:
     "[target]": PR-29
+  //pi/hitl/harness:relock_force_netstack:
+    "[target]": PR-41
+  //pi/hitl/harness:rig_isolation:
+    "hitl_rig_isolation::no_other_board_reachable_from_the_reservation": PR-30
+    "hitl_rig_isolation::reserved_board_is_the_catalog_unit": PR-30
   //pi/hitl/harness:stable_identity:
     "[target]": PR-14
   //pi/hitl/harness:tls_badmac_netstack:
@@ -171,11 +202,13 @@ cases:
     "[target]": PR-29
   //pi/hitl/harness:video_stream_netstack:
     "[target]": PR-10
+  //pi/hitl/reserve:restart_survival_test:
+    "pi.hitl.reserve.restart_survival_test::test_a_daemon_restart_keeps_the_running_and_the_queued_reservation": PR-45
   //pi/hitl/tests:hitl_test:
     "pi.hitl.tests.test_catalog_multidut_isolation::test_caps_only_requests_still_reach_an_everyday_unit": PR-24
     "pi.hitl.tests.test_catalog_multidut_isolation::test_no_physical_device_is_shared_between_two_units_on_one_host": PR-24
     "pi.hitl.tests.test_catalog_multidut_isolation::test_pin_only_units_are_unreachable_by_a_caps_only_request": PR-24
-    "pi.hitl.tests.test_catalog_stable_identity::test_esp_duts_address_boards_by_stable_byid_symlink": PR-30
+    "pi.hitl.tests.test_catalog_stable_identity::test_esp_duts_address_boards_by_stable_identity": PR-30
     "pi.hitl.tests.test_catalog_stable_identity::test_jtag_adapter_serial_matches_the_serial_ttys_board": PR-30
     "pi.hitl.tests.test_catalog_stable_identity::test_multi_dut_env_keys_follow_the_per_dut_suffix_convention": PR-30
     "pi.hitl.tests.test_catalog_stable_identity::test_no_two_duts_on_one_host_share_a_physical_identity": PR-30
@@ -183,7 +216,9 @@ cases:
     "pi.hitl.tests.test_ci_orchestration::test_a_new_push_supersedes_its_own_in_flight_run": PR-36
     "pi.hitl.tests.test_ci_orchestration::test_ci_reserves_with_a_priority_class_from_the_event": PR-36
     "pi.hitl.tests.test_ci_orchestration::test_concurrency_group_is_scoped_per_ref_not_global": PR-36
+    "pi.hitl.tests.test_ci_orchestration::test_merge_train_prs_reserve_in_the_merge_queue_class": PR-36
     "pi.hitl.tests.test_ci_orchestration::test_poe_switch_login_reaches_the_tests_by_name_only": PR-36
+    "pi.hitl.tests.test_ci_orchestration::test_post_merge_suite_is_gated_on_the_merge_train_and_fails_safe": PR-36
     "pi.hitl.tests.test_ci_orchestration::test_queue_waits_have_a_job_ceiling_not_a_fixed_timeout": PR-36
     "pi.hitl.tests.test_ci_orchestration::test_runner_disk_is_freed_before_the_heavy_build": PR-36
     "pi.hitl.tests.test_ci_orchestration::test_suite_runs_with_flaky_attempts_so_a_transient_wedge_recovers": PR-36
@@ -232,6 +267,7 @@ cases:
     "pi.hitl.tests.test_e2e_phases::test_what_counts_as_rig_trouble[exc7-True]": PR-23
     "pi.hitl.tests.test_e2e_phases::test_what_counts_as_rig_trouble[exc8-False]": PR-23
     "pi.hitl.tests.test_e2e_phases::test_what_counts_as_rig_trouble[exc9-False]": PR-23
+    "pi.hitl.tests.test_flash_render_core.FlashRenderTest::test_loop_gap": PR-41
     "pi.hitl.tests.test_flash_render_core.FlashRenderTest::test_report": PR-41
     "pi.hitl.tests.test_flash_render_core.FlashRenderTest::test_verdict": PR-41
     "pi.hitl.tests.test_fx_bench::test_assemble_bundle_omits_absent_optionals": PR-27
@@ -267,6 +303,10 @@ cases:
     "pi.hitl.tests.test_fx_bench::test_stable_cycles_frame_falls_back_to_mean_without_min": PR-27
     "pi.hitl.tests.test_fx_bench::test_stable_cycles_prefers_frame_window_min": PR-27
     "pi.hitl.tests.test_fx_bench::test_sweep16_beyond_floor_still_fails": PR-27
+    "pi.hitl.tests.test_hitl_verdict::test_cli_writes_the_lane_junit": PR-36
+    "pi.hitl.tests.test_hitl_verdict::test_lane_junit_applies_quarantine_but_never_hides_a_down_rig": PR-36
+    "pi.hitl.tests.test_hitl_verdict::test_lane_junit_is_read_by_rules_requirements": PR-36
+    "pi.hitl.tests.test_hitl_verdict::test_lane_junit_one_case_per_requested_test_rig_down_fails_flake_classified": PR-36
     "pi.hitl.tests.test_mesh_join_admin_core.LateFramesTest::test_attribution": PR-40
     "pi.hitl.tests.test_mesh_join_admin_core.LateFramesTest::test_gate": PR-40
     "pi.hitl.tests.test_reach_preflight::test_an_unresolved_mdns_name_is_the_rigs_mdns_not_the_dut": PR-23
@@ -312,6 +352,26 @@ cases:
     "pi.hitl.tests.test_reservation_readiness::test_pick_rejects_c6_analyzer_request_when_only_pi_has_tap": PR-36
     "pi.hitl.tests.test_reservation_readiness::test_pick_skips_a_cordoned_host_even_though_its_units_look_free": PR-36
     "pi.hitl.tests.test_reservation_readiness::test_serial_noise_does_not_destroy_captured_diagnostics": PR-36
+    "pi.hitl.tests.test_rig_isolation_core::test_a_board_swapped_on_a_keyed_port_keeps_the_ports_name": PR-30
+    "pi.hitl.tests.test_rig_isolation_core::test_a_container_that_reaches_another_reservations_board_fails": PR-30
+    "pi.hitl.tests.test_rig_isolation_core::test_a_container_that_reaches_only_its_own_board_passes": PR-30
+    "pi.hitl.tests.test_rig_isolation_core::test_a_container_with_no_serial_tty_fails": PR-30
+    "pi.hitl.tests.test_rig_isolation_core::test_a_missing_adapter_serial_or_status_serial_fails": PR-30
+    "pi.hitl.tests.test_rig_isolation_core::test_a_pinned_serial_must_be_the_chip": PR-30
+    "pi.hitl.tests.test_rig_isolation_core::test_a_unit_on_a_port_the_catalog_gives_another_name_fails": PR-30
+    "pi.hitl.tests.test_rig_isolation_core::test_an_unkeyed_port_needs_a_name_derived_from_the_chip_mac": PR-30
+    "pi.hitl.tests.test_rig_isolation_core::test_an_unresolved_rig_name_matches_on_the_catalog_port": PR-30
+    "pi.hitl.tests.test_rig_isolation_core::test_jtag_selecting_another_board_fails": PR-30
+    "pi.hitl.tests.test_rig_isolation_core::test_no_chip_mac_or_unknown_unit_fails": PR-30
+    "pi.hitl.tests.test_rig_isolation_core::test_read_mac_parses_the_chips_base_mac[-]": PR-30
+    "pi.hitl.tests.test_rig_isolation_core::test_read_mac_parses_the_chips_base_mac[A fatal error occurred: Failed to connect to ESP32-C6: No serial data received.\\n-]": PR-30
+    "pi.hitl.tests.test_rig_isolation_core::test_read_mac_parses_the_chips_base_mac[MAC: 02:00:00:00:0b:b2\\n-020000000bb2]": PR-30
+    "pi.hitl.tests.test_rig_isolation_core::test_read_mac_parses_the_chips_base_mac[MAC: 02:00:00:ff:fe:00:0c:c3\\n-020000000cc3]": PR-30
+    "pi.hitl.tests.test_rig_isolation_core::test_read_mac_parses_the_chips_base_mac[esptool v5.0.0\\nConnected to ESP32-C6 on /dev/ttyACM0:\\nMAC:                02:00:00:ff:fe:00:0a:a1\\nBASE MAC:           02:00:00:00:0a:a1\\nMAC_EXT:            ff:fe\\nHard resetting via RTS pin...\\n-020000000aa1]": PR-30
+    "pi.hitl.tests.test_rig_isolation_core::test_read_mac_parses_the_chips_base_mac[esptool.py v4.8.1\\nSerial port /dev/ttyACM0\\nConnecting...\\nChip is ESP32-C6 (QFN40) (revision v0.1)\\nMAC: 02:00:00:ff:fe:00:0a:a1\\nBASE MAC: 02:00:00:00:0a:a1\\nMAC_EXT: ff:fe\\nHard resetting via RTS pin...\\n-020000000aa1]": PR-30
+    "pi.hitl.tests.test_rig_isolation_core::test_the_catalog_name_linked_to_the_host_kernel_tty_is_one_device": PR-30
+    "pi.hitl.tests.test_rig_isolation_core::test_the_port_reaching_another_reservations_board_fails": PR-30
+    "pi.hitl.tests.test_rig_isolation_core::test_the_reserved_board_matching_status_env_and_catalog_passes": PR-30
     "pi.hitl.tests.test_video_latency::test_a_device_clock_step_back_fails_naming_the_step_not_fake_latencies": PR-10
     "pi.hitl.tests.test_video_latency::test_a_step_outside_the_stream_or_a_small_one_is_still_named": PR-10
     "pi.hitl.tests.test_video_latency::test_an_impossible_fitted_drift_fails_as_an_inconsistent_clock": PR-10
@@ -559,6 +619,12 @@ cases:
     "vio::tests::reanchor_uses_the_estimated_biases": PR-11
     "vio::tests::the_scale_floor_leaves_a_well_scaled_solve_alone": PR-11
     "vio::tests::the_scale_floor_stops_a_collapse_and_keeps_the_shape": PR-11
+  //tools/ci_policy:rig_deploy_keys_test:
+    "tools.ci_policy.test_rig_deploy_keys::test_every_rig_host_has_a_deploy_key": PR-47
+    "tools.ci_policy.test_rig_deploy_keys::test_no_deploy_key_deploys_two_rig_hosts": PR-47
+    "tools.ci_policy.test_rig_deploy_keys::test_reader_finds_one_shared_key_for_a_shared_flake": PR-47
+    "tools.ci_policy.test_rig_deploy_keys::test_reader_sees_a_per_host_key_rule": PR-47
+    "tools.ci_policy.test_rig_deploy_keys::test_the_rig_inventory_is_found": PR-47
   //tools/touchdesigner/stream_bench:stream_bench_test:
     "tests::bars_are_vertical_binary_and_sized": PR-10
     "tests::bars_scroll_with_phase": PR-10
@@ -815,6 +881,7 @@ cases:
   //web:fec_test:
     "fec::EVERY double bit error is detected, never miscorrected": PR-34
     "fec::EVERY single bit error is corrected to the right id": PR-34
+    "fec::Splanc MAX code books (D-431: cap 32768) decode at the widest word": PR-34
     "fec::a legacy fec-less code-book still uses the raw Gray word": PR-34
     "fec::clean cycles decode without correction (both alphabets)": PR-34
     "fec::code sizes": PR-34
@@ -935,6 +1002,7 @@ cases:
     "largeInstallation::a design-scale map uploads as bounded MAP windows that reassemble to the exact submit_map frame": PR-12
     "largeInstallation::a design-scale topology uploads as TOPOLOGY windows that reassemble to the exact frame": PR-12
     "largeInstallation::a large-map extraction superseded mid-run aborts with no result": PR-2
+    "largeInstallation::a pulled stored bundle (with the device's groupsHash) edits and re-encodes without hand-stripping": PR-11
     "largeInstallation::back-to-back large uploads (map, then topology) each use their own upload id": PR-12
     "largeInstallation::extracting a large map's topology yields to the event loop instead of freezing the page": PR-12
     "largeInstallation::only one upload window is in flight: the next goes out only after its chunk_ack": PR-12
@@ -961,6 +1029,14 @@ cases:
     "mapTransform::rotate about the up (Y) axis by 90° maps +X to -Z": PR-11
     "mapTransform::scale about a pivot scales distances and length-valued topology fields": PR-11
     "mapTransform::translate shifts points and leaves topology lengths invariant": PR-11
+  //web:meshTelemetry_test:
+    "meshTelemetry::a member's restart is an Events entry of the lamp it was read through, apart from the lamp's own": PR-49
+    "meshTelemetry::a reboot is a higher boot count, or uptime going back": PR-49
+    "meshTelemetry::one member's telemetry waits out a busy gateway": PR-49
+    "meshTelemetry::reset reasons map onto the app's reset kinds": PR-49
+    "meshTelemetry::the Health view lists the member's rows and flags degraded sync": PR-49
+    "meshTelemetry::the record decodes as the firmware packs it": PR-49
+    "meshTelemetry::the subscription reads every member in turn, reports a reboot once, skips old firmware": PR-49
   //web:midiRemapFeedback_test:
     "midiRemapFeedback::Remap shows a busy spinner for the whole AI turn, then a completion flash, then idle": PR-6
     "midiRemapFeedback::a remap started during the completion flash keeps its busy state until it finishes": PR-6

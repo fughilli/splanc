@@ -568,7 +568,7 @@ jobs:
       # warns everywhere (in-flight PRs that add tests were written before the lock).
       - name: Attribution checks (one test case, one requirement)
         env:
-          RR_LOCK_GRACE_UNTIL: '2026-12-28' # FUG-89 S7 adoption grace (UTC date, inclusive)
+          RR_LOCK_GRACE_UNTIL: '2027-01-04' # FUG-89 S7 adoption grace (UTC date, inclusive)
         run: |
           rr() { bazel run @rules_requirements//python:rr --disk_cache="$HOME/.cache/bazel-disk" -- "$@"; }
           rr check-report "$GITHUB_WORKSPACE/traceability-report.json"

@@ -997,10 +997,12 @@ jobs:
         if: always() && env.HITL_TESTLOGS != ''
         run: |
           bazel query 'attr(tags, "\bhitl\b", tests(//...))' > "$RUNNER_TEMP/hitl-lane.txt"
+          # rr reads the target from a path under a directory named testlogs
+          ln -sfn "$GITHUB_WORKSPACE/hitl-traceability-evidence" "$RUNNER_TEMP/testlogs"
           bazel run @rules_requirements//python:rr \
             --disk_cache="$HOME/.cache/bazel-disk" -- report \
             --model "$GITHUB_WORKSPACE/requirements" \
-            --evidence "$GITHUB_WORKSPACE/hitl-traceability-evidence" \
+            --evidence "$RUNNER_TEMP/testlogs" \
             --current-build dut_git_sha="$GITHUB_SHA" \
             --lane hitl --lane-targets "$RUNNER_TEMP/hitl-lane.txt" \
             --title "splanc HITL traceability" \
