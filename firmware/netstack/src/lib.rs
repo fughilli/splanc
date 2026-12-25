@@ -50,6 +50,7 @@ pub mod sta;
 pub mod ap;
 pub mod gatt;
 pub mod hci;
+pub mod blemesh;
 pub mod improv;
 pub mod stack;
 pub mod mlme;
