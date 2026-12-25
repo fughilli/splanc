@@ -1017,6 +1017,13 @@ def run(args: argparse.Namespace) -> int:
                 summary = ":is(.k-sheet, .desktop-detail-panel) .connection-sheet-actions"
                 b_row = f".screen--devices-lib button.device-row:has-text('{label('b')}')"
 
+                def exact_button(sel: str, text: str):
+                    """The visible buttons under `sel` whose whole label is `text`. Not
+                    `button:text-is(...)`: that matches nothing for this app's buttons (an
+                    icon plus a label span), so a click on it was never made."""
+                    pat = re.compile(rf"^\s*{re.escape(text)}\s*$")
+                    return page.locator(f"{sel} button >> visible=true").filter(has_text=pat)
+
                 def buttons(sel: str) -> list[str]:
                     return page.evaluate(
                         "(s) => [...document.querySelectorAll(s)].map(b => b.textContent.trim())",
@@ -1068,7 +1075,7 @@ def run(args: argparse.Namespace) -> int:
                     )
                     app.shot("member-summary")
                     if any(x == "Connect" for x in s["summary_buttons"]):
-                        app.click(f"{summary} button:text-is('Connect')")
+                        exact_button(summary, "Connect").first.click()
                         clicked = True
                 if clicked:
                     end = time.monotonic() + args.connect_timeout
@@ -1111,9 +1118,11 @@ def run(args: argparse.Namespace) -> int:
                 app.shot("member-back-to-a")
                 t_back = time.monotonic()
                 # Exact labels ("Disconnect" contains "Connect": a connected a offers that).
+                # (The old `button:text-is('Connect')` matched nothing, so it never clicked.)
                 for lbl in ("Connect", "Try to connect"):
-                    if app.visible(f"{summary} button:text-is('{lbl}')"):
-                        app.click(f"{summary} button:text-is('{lbl}')")
+                    btn = exact_button(summary, lbl)
+                    if btn.count():
+                        btn.first.click()
                         back["clicked"] = lbl
                         break
                 back["seconds"] = None
