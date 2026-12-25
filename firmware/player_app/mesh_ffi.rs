@@ -452,6 +452,8 @@ pub extern "C" fn ns_mesh_size() -> u32 {
 ///   240 B on riscv32). Room under the limit: 196 B.
 /// - 40,760: main 767501c0 after #1568 (+8 B there, under the 64 B rule, not recorded then).
 ///   Room under the limit: 188 B.
+/// - 40,832: mesh-only members (camp, #1217) on #1200 (40,776: its BLE liveness, +16 B): the
+///   stack's camp state, +56 B. Room under the limit: 116 B.
 #[cfg(target_arch = "riscv32")]
 const BLOCK_HOLE: usize = 56_308;
 /// Kept free in that hole: the largest block moves by a few hundred bytes between runs.
