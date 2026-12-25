@@ -921,6 +921,14 @@ pub unsafe extern "C" fn ns_mesh_admin_refuse(frame: *const u8, len: u32, out: *
     }
 }
 
+/// Whether `frame` is a `mesh_admin` provision that asks to join even under the heap floor
+/// (MeshProvision.force): the transport turns the mesh on with MESH ON force for it.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_admin_force(frame: *const u8, len: u32) -> bool {
+    let frame = core::slice::from_raw_parts(frame, len as usize);
+    parse_admin(frame).is_some_and(|a| a.op == op::PROVISION && a.force)
+}
+
 /// Why this fixture, with the mesh off, is or isn't listening for an open mesh (MeshListen:
 /// state, free, needs, too_many_leds, leds, max_leds), as the transport last set it
 /// ([`ns_mesh_listen_set`]); state 0 = never set (encoded as nothing).
@@ -1025,6 +1033,9 @@ pub struct Admin<'a> {
     pub by: [Option<&'a [u8]>; 8],
     pub list: [u32; 8],
     pub n_list: usize,
+    /// MeshProvision.force (8): join even under the player's heap floor (the app's "Join
+    /// anyway", after it said what may happen).
+    pub force: bool,
 }
 
 /// The repeated uint32 field of each op (groups, exclude).
@@ -1058,6 +1069,7 @@ fn parse_op<'a>(b: &'a [u8], a: &mut Admin<'a>) -> Option<()> {
                     a.n_list += 1;
                 }
             }
+            0 if a.op == op::PROVISION && f == 8 => a.force = varint(b, &mut o)? != 0,
             0 if (f as usize) < 8 => a.v[f as usize] = varint(b, &mut o)?,
             2 if (f as usize) < 8 => {
                 let n = varint(b, &mut o)? as usize;
@@ -2205,6 +2217,14 @@ mod tests {
         assert_eq!((a.op, a.v[1], a.v[4], a.n_list, &a.list[..2]), (op::PROVISION, 0x1234, 1, 2, &[3, 9][..]));
         assert_eq!(a.by[2].map(|b| b.len()), Some(32));
         assert_eq!(a.by[3].map(|b| (b.len(), b[1])), Some((65, 9)));
+        assert!(!a.force && unsafe { !ns_mesh_admin_force(frame.as_ptr(), frame.len() as u32) });
+        // The app's "Join anyway": provision{mesh_id 0x1234, force true}; force on another op
+        // (leave{8: 1}) is not a provision's.
+        let anyway = [0xaa, 0x06, 7, 0x0a, 5, 0x08, 0xb4, 0x24, 0x40, 1];
+        assert!(parse_admin(&anyway).is_some_and(|a| a.op == op::PROVISION && a.force && a.v[1] == 0x1234));
+        assert!(unsafe { ns_mesh_admin_force(anyway.as_ptr(), anyway.len() as u32) });
+        let leave = [0xaa, 0x06, 4, 0x2a, 2, 0x40, 1];
+        assert!(unsafe { !ns_mesh_admin_force(leave.as_ptr(), leave.len() as u32) });
         // groups(6){node 5, groups 4 (unpacked)}: field 2 is the list here, not bytes.
         let g = [0xaa, 0x06, 6, 0x32, 4, 0x08, 5, 0x10, 4];
         let a = parse_admin(&g).unwrap();

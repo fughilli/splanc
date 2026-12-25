@@ -130,6 +130,31 @@ SCENARIOS += [
     ),
 ]
 
+# "Create a mesh" on the simulated fixtures (`meshsim`) where Porch Arch has too many LEDs
+# to join with room to spare (`meshjoinlow`): the flow stops on it with what may happen and
+# "Join anyway" (MeshProvision.force).
+SIM_LAMPS = ["Kitchen", "Porch Arch", "Stair Rail"]
+ANYWAY = btn("Join anyway")
+SCENARIOS += [
+    Scenario(
+        "mesh-36-join-anyway",
+        "#/mesh/new",
+        search="?demo=device,meshsim,meshjoinlow",
+        steps=[
+            ("wait", 1500),
+            ("click", btn("Get started")),
+            ("wait_for", title("Which fixtures?")),
+            *[("check", f".mf-pick-row:has-text('{n}') input") for n in SIM_LAMPS],
+            ("click", btn("Continue")),
+            ("wait_for", title("Name your mesh")),
+            ("click", btn("Create mesh")),
+            ("wait_for", ANYWAY, 60000),
+            ("wait", 300),
+        ],
+        expect=".mf-anyway-note",
+    ),
+]
+
 # A lamp with too many LEDs to join a mesh by itself (`meshleds`, MeshState.listen): the
 # Mesh section and Device information say so and what to do.
 TOO_MANY = '.mesh-section .mesh-listen-note:has-text("Too many LEDs")'
