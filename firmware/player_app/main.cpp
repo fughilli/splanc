@@ -2150,6 +2150,24 @@ static size_t upload_refill(void *ctx, uint8_t *buf, size_t cap) {
   return fread(buf, 1, cap, static_cast<FILE *>(ctx));
 }
 
+// Refill for a MAP upload's decode, called with player_mutex held: lets the render go while
+// the block is read off flash. The read is the decode's whole cost (~14 ms per 512-B block on
+// the C6, 0.86 ms per LED: 98 % of the 440 ms a 512-LED map held the lock, measured), and the
+// render takes player_mutex every frame, so holding it across the reads froze the effect for
+// the whole decode. handle_map_upload keeps the current map's LED count, groups, topology and
+// caches until the decode ends and writes each new position in place, so a frame between
+// blocks plays the current map with the LEDs decoded so far already moved (memory stays fixed
+// size: no staging copy, which would need ~12 B per LED). Messages are dispatched one at a
+// time by the task running this decode, so no second upload starts meanwhile; the tasks that
+// may take the lock between blocks (render, mesh staging, OSC) don't touch the map. Not for
+// topology: its decode rebuilds the arena the render reads.
+static size_t upload_refill_map(void *ctx, uint8_t *buf, size_t cap) {
+  xSemaphoreGive(player_mutex);
+  const size_t n = fread(buf, 1, cap, static_cast<FILE *>(ctx));
+  xSemaphoreTake(player_mutex, portMAX_DELAY);
+  return n;
+}
+
 // Rewind callback: back to the frame's first byte (a topology decodes in two
 // passes over the file).
 static void upload_rewind(void *ctx) { fseek(static_cast<FILE *>(ctx), 0, SEEK_SET); }
@@ -2861,7 +2879,8 @@ static __attribute__((noinline)) int32_t process_upload_chunk_(const LmUploadChu
   const int32_t arm = (upload_kind == 1) ? kArmSubmitTopology : kArmSubmitMap;
   int64_t now = (int64_t)millis();
   xSemaphoreTake(player_mutex, portMAX_DELAY);
-  int32_t n = lm_decode_upload_stream(arm, upload_refill, upload_rewind, f, upload_total, tx, sizeof tx);
+  int32_t n = lm_decode_upload_stream(arm, upload_kind == 1 ? upload_refill : upload_refill_map, upload_rewind, f,
+                                      upload_total, tx, sizeof tx);
   xSemaphoreGive(player_mutex);
   fclose(f);
   poll_device_rename();
