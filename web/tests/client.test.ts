@@ -1385,3 +1385,63 @@ test("a P4 lamp whose player failed to start: said once, and asked again until i
   assert.equal(s.allSent().filter((m) => m.type === "hello").length, 2, "hello again on the same session");
   assert.equal(sockets.length, 1);
 });
+
+test("a mesh_admin sent while a get_mesh waits for its answer is queued and sent, not refused", async () => {
+  // Regression (mesh_app_e2e eject, train 1225-409): the Mesh section polls get_mesh every
+  // 3 s, and a `mesh` reply carries no request id, so the client allowed one such request
+  // at a time and REFUSED (never sent) a second: a Remove confirmed while the poll waited
+  // for its answer failed with "request already pending for mesh" and the fixture stayed
+  // in the mesh. Now they take turns.
+  const { client, sockets } = makeClient();
+  void client.connect();
+  const s = sockets[0]!;
+  s.open();
+  s.receive({ type: "welcome", sessionId: "s-1", codeParams: CODE_PARAMS, solverBenchMs: null });
+  const sentOf = (type: string) => s.allSent().filter((m) => m.type === type);
+
+  const flush = () => new Promise((r) => setImmediate(r));
+  const poll = client.getMesh();
+  await flush();
+  assert.equal(sentOf("get_mesh").length, 1);
+  const eject = client.meshAdmin({ eject: { node: 0xf54c, keyHash: new Uint8Array(8).fill(7) } });
+  const after = client.getMesh();
+  await flush();
+  // Queued, not refused: nothing more on the wire until the poll is answered.
+  assert.equal(sentOf("mesh_admin").length, 0);
+
+  s.receive({ type: "mesh", state: { on: true, member: true, node: 1 } });
+  assert.equal((await poll).node, 1);
+  await new Promise((r) => setImmediate(r));
+  const admin = sentOf("mesh_admin");
+  assert.equal(admin.length, 1, "the eject reaches the fixture once the poll is answered");
+  assert.equal(((admin[0] as unknown as { eject: { node: number } }).eject).node, 0xf54c);
+  assert.equal(sentOf("get_mesh").length, 1, "the next poll waits for the eject's answer");
+
+  // Each answer goes to the request it belongs to, in order.
+  s.receive({ type: "mesh", admin: { value: 5 } });
+  assert.equal((await eject).value, 5);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(sentOf("get_mesh").length, 2);
+  s.receive({ type: "mesh", state: { on: true, member: true, node: 2 } });
+  assert.equal((await after).node, 2);
+});
+
+test("a queued mesh request still goes out after the one before it times out", async () => {
+  const { client, sockets, scheduled } = makeClient();
+  void client.connect();
+  const s = sockets[0]!;
+  s.open();
+  s.receive({ type: "welcome", sessionId: "s-1", codeParams: CODE_PARAMS, solverBenchMs: null });
+
+  const poll = client.getMesh(5000);
+  const eject = client.meshAdmin({ eject: { node: 3, keyHash: new Uint8Array(8) } });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(s.allSent().filter((m) => m.type === "mesh_admin").length, 0);
+  // The poll's answer never comes: its timeout fires (logical time, no wall clock).
+  for (const fn of scheduled.splice(0)) fn();
+  await assert.rejects(poll);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(s.allSent().filter((m) => m.type === "mesh_admin").length, 1);
+  s.receive({ type: "mesh", admin: { value: 6 } });
+  assert.equal((await eject).value, 6);
+});
