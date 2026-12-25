@@ -956,7 +956,7 @@ Owner rule: a mesh member never needs the router. The backhaul is raw 802.11 fra
 
 1. **App → gateway.** `mesh_ota_begin{node, manifest}` is a new gateway-only arm, never in `RELAYED`. It is the 108-byte signed manifest. The gateway refuses with BUSY if:
    - another member update is running (one at a time per mesh);
-   - the target is not heard directly on Wi-Fi (v1; see §19.4);
+   - no lamp hears the target on Wi-Fi: neither the gateway nor, through the topology, a member that could relay (§19.7);
    - the target is the gateway itself (that is the normal OTA).
 2. **Gateway → member.** The gateway sends a sealed admin command, `OtaHandoff{manifest, proxy MAC, channel, session key K (16 random bytes), deadline}`. It goes over the mesh as ACKed Data, like any control.
    - The member's app checks the offer, as `ota_check_offer` does today: shape, board, size and version order.
@@ -1000,7 +1000,7 @@ End to end: about 1–2 minutes. The HITL test measures it.
 
 ### 19.4 Not in v1 (desk decision)
 
-- **Members two or more hops away.** A member that hears the target directly becomes the proxy. The gateway streams it 4 KB pages over the mesh as bulk (§9 budgets) and the proxy runs the tunnel.
+- **Members two or more hops away** are in v1 (D-921): see §19.7.
 - **BLE-only members.** The loader has no BLE host; adding the #1156 host to the loader is its own project. Until then, a BLE-only member is updated by first bringing it into 802.11 range.
 
 ### 19.5 Tests
@@ -1028,3 +1028,31 @@ End to end: about 1–2 minutes. The HITL test measures it.
 5. **Loader mesh-handoff mode:** the tunnel receiver.
 6. **Gateway proxy, `OtaHandoff`, proto arms**, meshsim scenario, HITL `mesh_member_ota`.
 7. **App:** "Update" on a member in the mesh screen.
+8. **Relay (§19.7):** `ota_relay` crate module, firmware relay and gateway paths, `MESH DEAF`, meshsim and HITL multi-hop. The app's "Update" button waits for `mesh_member_relay`.
+
+### 19.7 Through a relay member (D-921)
+
+A member the gateway does not hear on Wi-Fi is updated through a member that does. That member, the **relay**, runs the §19.2 tunnel to the target's loader. The gateway carries each OTA message to the relay over the mesh (`splanc_mesh::ota_relay`). The app's flow and wire are unchanged; it only learns one more tunnel state.
+
+1. **Pick.** The gateway picks the relay from the topology: a live member whose links list the target, with TX success ≥ 50 % or unknown, strongest RSSI first (`MeshStack::ota_relay_for`).
+2. **Arm.** The gateway sends the admin-only sealed command `OtaRelay{relay, target, tag, K}` (T 0x18, port Membership).
+   - The relay checks it hears the target on its own radio and arms its proxy for it.
+   - It answers `READY{ok, its MAC}` to the gateway (a bulk-port unicast, `T_BACK` seq 0xFFFF).
+   - No answer within 4 s: the gateway sends the command again. After 15 s without one, or on READY not-ok, the update ends **unreachable**.
+3. **Handoff.** On READY, the gateway sends the target `OtaHandoff` with `proxy` = the relay's MAC. The target's loader takes tunnel frames only from that MAC.
+4. **Messages.** Each OTA message (≤ 4 KB) goes gateway → relay in pieces of up to 188 B (`T_SEG`).
+   - Pieces are unicast, end-to-end acked, on the Bulk port, behind the bulk gate (§9): control and time go first on every hop.
+   - The relay reassembles the message straight into its proxy's 4 KB buffer, and the proxy sends it through the tunnel.
+   - The loader's `ota_status` comes back the same way (`T_BACK` pieces).
+5. **Loss.** No reply within 6 s: the gateway sends the whole message again, up to 5 tries.
+   - Each resend before the loader's first answer repeats the handoff too. The handoff is a sealed broadcast without an ack, and a target already in its loader is off the mesh, so a repeat costs nothing.
+   - The relay answers a message it already handed again with its reply, or sends it again if its proxy gave up on it (the handoff came late).
+6. **One at a time.** The gateway runs either a direct proxy or a relayed update, never both. A relay runs one proxy, its own or for the gateway.
+
+The app sees the same `ota_tunnel` values plus **4 = unreachable**. It then ends with "the fixture carrying the update stopped answering". The firmware feature `mesh_member_relay` marks a gateway that can do this. The app offers member updates only with it, so a gateway that can update just the members it hears is never offered (D-921: nothing ships half-done).
+
+**Cost.** A 4 KB message is 22 pieces (about 4.7 KB/s on the meshsim air model, under 60 Hz control on the relay). A 2.16 MB image takes about 8 minutes, against 1–2 minutes direct. The relay keeps rendering; only the target's render stops.
+
+**Tests.**
+- meshsim `a_member_out_of_the_gateways_range_is_updated_through_a_relay_member`: the gateway and member 2 can't hear each other. 16 messages arrive in order through member 1 while it takes 60 Hz controls, with 0 BUSY.
+- HITL `mesh_invite --member-ota --multihop`: three C6s. `MESH DEAF` (console, RAM only) makes a and c drop each other's frames, so a reaches c only through b.

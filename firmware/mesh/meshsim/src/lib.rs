@@ -241,6 +241,8 @@ pub struct Sniffed {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AirStats {
+    /// Aux frames queued (member-update tunnel, design §19.2).
+    pub aux_frames: u64,
     pub frames: u64,
     pub receptions: u64,
     pub collided: u64,
@@ -695,6 +697,31 @@ impl Air {
     }
 
     /// Put a captured frame back on the air from station `from` (a replay attacker there).
+    /// The backhaul's aux slot (member updates, design §19.2): a frame (the 802.11 header is
+    /// not modelled; `bytes` its body) queued only when the station has no mesh frame queued
+    /// or waiting for the medium. Mesh frames queued meanwhile go after it. False: busy.
+    pub fn aux_send(&self, from: usize, dst: NodeId, body: &[u8]) -> bool {
+        let bytes = [AUX_PREFIX, body].concat();
+        let mut m = self.0.borrow_mut();
+        if !m.st[from].queue.is_empty() || m.st[from].attempt_us.is_some() {
+            return false;
+        }
+        let (now, b) = (m.now, m.backoff());
+        m.st[from].queue.push_back((bytes, Some(dst), false));
+        m.st[from].attempt_us = Some(now + b);
+        m.stats.aux_frames += 1;
+        true
+    }
+
+    /// The next aux frame's body received at station `i` (for the tunnel; the mesh stack
+    /// never sees one), if one has arrived.
+    pub fn take_aux(&self, i: usize) -> Option<Vec<u8>> {
+        let mut m = self.0.borrow_mut();
+        let now = m.now;
+        let k = m.st[i].rx.iter().position(|(at, b, _)| *at <= now && b.starts_with(AUX_PREFIX))?;
+        m.st[i].rx.remove(k).map(|(_, b, _)| b[AUX_PREFIX.len()..].to_vec())
+    }
+
     pub fn inject(&self, from: usize, bytes: Vec<u8>) {
         let mut m = self.0.borrow_mut();
         let now = m.now;
@@ -705,6 +732,10 @@ impl Air {
     }
 }
 
+/// Marks an aux frame on the simulated air (the firmware: a Splanc action frame of kind 0x02,
+/// which the mesh's receive path hands to the tunnel, never to the mesh).
+const AUX_PREFIX: &[u8] = &[0x7f, 0x5c, 0x02, 0xa5];
+
 /// A node's end of the [`Air`].
 pub struct SimPort {
     air: Air,
@@ -714,6 +745,24 @@ pub struct SimPort {
 impl Backhaul for SimPort {
     fn mtu(&self) -> usize {
         MTU
+    }
+
+    /// The stations this radio hears (on its channel, above its rate's sensitivity), as the
+    /// Wi-Fi leg's neighbour table reports them for the topology: strongest first.
+    fn links(&self, _now_us: i64, out: &mut [splanc_mesh::topo::Link]) -> usize {
+        let m = self.air.0.borrow();
+        let me = self.index;
+        let mut v: Vec<(NodeId, f64)> = (0..m.st.len())
+            .filter(|&j| j != me && m.st[j].online)
+            .filter(|&j| m.st[me].chan == 0 || m.st[j].chan == 0 || m.st[j].chan == m.st[me].chan)
+            .filter_map(|j| m.rssi(j, me).filter(|&r| r >= m.m.rate.sensitivity_dbm()).map(|r| (m.st[j].id, r)))
+            .collect();
+        v.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let n = v.len().min(out.len());
+        for (o, (id, r)) in out.iter_mut().zip(v) {
+            *o = splanc_mesh::topo::Link { node: id, rssi: r.clamp(-128.0, 0.0) as i8, tx_pct: splanc_mesh::topo::TX_UNKNOWN, range: None };
+        }
+        n
     }
 
     fn send(&mut self, frame: &[u8], dst: Option<NodeId>) -> Result<(), Busy> {
@@ -750,10 +799,9 @@ impl Backhaul for SimPort {
         let mut m = self.air.0.borrow_mut();
         let now = m.now;
         let s = &mut m.st[self.index];
-        if s.rx.front().is_none_or(|(at, _, _)| *at > now) {
-            return None;
-        }
-        let (_, bytes, meta) = s.rx.pop_front()?;
+        // Aux frames (the member-update tunnel) are left for the tunnel.
+        let k = s.rx.iter().take_while(|(at, _, _)| *at <= now).position(|(_, b, _)| !b.starts_with(AUX_PREFIX))?;
+        let (_, bytes, meta) = s.rx.remove(k)?;
         let n = bytes.len().min(buf.len());
         buf[..n].copy_from_slice(&bytes[..n]);
         Some(RxMeta { len: n, ..meta })
@@ -826,6 +874,11 @@ pub enum Ev {
     ShowEpoch(splanc_mesh::meshtime::ShowEpoch),
     WallClock { gen: u32, origin: NodeId },
     Ejected,
+    OtaHandoff(Vec<u8>),
+    /// §19.7: the admin's relay command for this node, from the gateway `origin`.
+    OtaRelay { origin: NodeId, body: Vec<u8> },
+    /// §19.7: a relayed member update's piece (`T_SEG` / `T_BACK`).
+    OtaRelayData { origin: NodeId, body: Vec<u8> },
     Scene { origin: NodeId, msg: SceneMsg },
     SceneFailed { origin: NodeId, op_id: u32, code: u16 },
     Blob(BlobDone),
@@ -851,6 +904,9 @@ impl From<Event<'_>> for Ev {
             Event::ShowEpoch(e) => Ev::ShowEpoch(e),
             Event::WallClock { gen, origin } => Ev::WallClock { gen, origin },
             Event::Ejected => Ev::Ejected,
+            Event::OtaHandoff { body } => Ev::OtaHandoff(body.to_vec()),
+            Event::OtaRelay { origin, body } => Ev::OtaRelay { origin, body: body.to_vec() },
+            Event::OtaRelayData { origin, body } => Ev::OtaRelayData { origin, body: body.to_vec() },
             Event::Scene { origin, msg } => Ev::Scene { origin, msg },
             Event::SceneFailed { origin, op_id, code } => Ev::SceneFailed { origin, op_id, code },
             Event::Blob(d) => Ev::Blob(d),
@@ -1023,6 +1079,9 @@ pub struct World {
     pub admin: AdminSigner,
     pub mesh_id: u32,
     pub ble: BleSim,
+    /// Stations whose stack does not run (a member in its loader, taking an update over the
+    /// tunnel, design §19): the radio stays on its channel and the air still reaches it.
+    pub halted: Vec<usize>,
 }
 
 /// The BLE side of the world (design §7): who hears whose adverts, and the links.
@@ -1261,6 +1320,7 @@ impl World {
             admin: AdminSigner::from_secret(admin_secret, mesh_id),
             mesh_id,
             ble: BleSim::default(),
+            halted: Vec::new(),
         }
     }
 
@@ -1374,7 +1434,7 @@ impl World {
             self.air.0.borrow_mut().advance(self.now);
             for k in 0..self.nodes.len() {
                 let i = self.nodes[k].index;
-                if !self.air.0.borrow().st[i].online {
+                if !self.air.0.borrow().st[i].online || self.halted.contains(&i) {
                     continue;
                 }
                 let local = self.local(i);

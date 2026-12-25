@@ -1570,6 +1570,8 @@ rust_static_library(
         "mesh_ffi.rs",
         "mesh_gw.rs",
         "mesh_heap.rs",
+        "mesh_proxy.rs",
+        "mesh_relay.rs",
         "mesh_topic.rs",
     ],
     crate_name = "mesh_ffi",
@@ -1585,6 +1587,7 @@ rust_static_library(
         "//firmware/mesh:mesh_fw",
         "//firmware/mesh/swarm:swarm_net_fw",
         "//firmware/netstack",
+        "//firmware/ota",
     ],
 )
 
@@ -1597,6 +1600,8 @@ rust_test(
         "mesh_ffi.rs",
         "mesh_gw.rs",
         "mesh_heap.rs",
+        "mesh_proxy.rs",
+        "mesh_relay.rs",
         "mesh_topic.rs",
     ],
     crate_name = "mesh_ffi",
@@ -1606,6 +1611,7 @@ rust_test(
         "//firmware/mesh",
         "//firmware/mesh/swarm:swarm_net",
         "//firmware/netstack",
+        "//firmware/ota",
         # The topology test decodes get_mesh pages with the host profile.
         "//shared/protocol/rust:ledmapper_pb",
         "@crates//:micropb",

@@ -15,8 +15,8 @@
  *  - A dev mesh (no admin key): the M5 status + switch, as before.
  */
 
-import { Button, Sheet, Switch, confirmDialog, toast } from "../kit";
-import { deviceCanGateway, isBridgeFirmware, MESH_GATEWAY_LAMPS, type MeshAdminOp, type MeshAdminResultInfo, type MeshStateInfo } from "../../net/mesh";
+import { Button, Sheet, Slider, Switch, confirmDialog, toast } from "../kit";
+import { deviceCanGateway, isBridgeFirmware, MESH_GATEWAY_LAMPS, setMemberBrightness, type MemberRelayClient, type MeshAdminOp, type MeshAdminResultInfo, type MeshStateInfo } from "../../net/mesh";
 import { admitPending, ejectMember, ensureUnlocked, inviteNearby, leaveMesh, revokeMembers, setMeshMode, watchNearby, MeshAdminFailure } from "../../net/meshAdmin";
 import { keepRevoked, meshStore, type MeshRecord } from "../../store/meshStore";
 import { lastMeshResult, meshSignerLookup, onMeshResults, rememberMeshAll } from "../../store/meshSession";
@@ -42,6 +42,9 @@ export interface MeshSectionClient {
   /** A member's device log, read through this gateway (net/deviceLog.ts; feature
    * "device_log"). Absent: no "Device log" in a member's sheet. */
   getDeviceLog?: DeviceLogClient["getDeviceLog"];
+  /** A change relayed to chosen members through this gateway (net/client.ts). Absent: a
+   * member's sheet has no controls of its own. */
+  meshSend?: MemberRelayClient["meshSend"];
 }
 
 export interface MeshSectionOpts {
@@ -58,6 +61,9 @@ export interface MeshSectionOpts {
   /** Connect to a member this app never saved, at the address it told the mesh (it is
    * saved on connecting). */
   connectUrl?: (url: string, name: string) => () => void;
+  /** Update a member's firmware through this fixture, over the mesh (design §19.1): the
+   * owner's member sheet offers it. */
+  updateMember?: (node: number, name: string) => void;
 }
 
 /** How often the open section re-reads the mesh (joiners, sync, members). */
@@ -590,6 +596,29 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
       // No address for it: nothing here. A member with no Wi-Fi link of its own (invited,
       // camping) is reached through this gateway (its relayed controls below).
     }
+    // Its own brightness, relayed through this gateway to it alone. A member that joined by
+    // invite has no IP address, so this app has no direct connection to it: the gateway is
+    // how the app reaches it (needs this connection's admin session: m.canControl).
+    if (!row.self && row.brightness !== null && m.canControl && client.meshSend && deviceCanGateway(client.welcome)) {
+      let sending: Promise<void> = Promise.resolve();
+      const slider = Slider({
+        label: "Brightness",
+        min: 0,
+        max: 1,
+        step: 0.01,
+        value: row.brightness,
+        format: (v) => `${Math.round(v * 100)}%`,
+        // On release only: each change is one mesh packet to this member.
+        onChange: (v) => {
+          sending = sending.then(() =>
+            setMemberBrightness(client as MemberRelayClient, row.node, v).catch((e: Error) =>
+              toast(`Couldn't change ${row.name}: ${e.message}`, { error: true }),
+            ),
+          );
+        },
+      });
+      body.append(slider.el, h("div", "mesh-row-hint", `Sent through ${opts.deviceName}, the lamp this app is connected to.`));
+    }
     // Its health and device log, read through this gateway at the mesh's lowest priority (L3).
     if (!row.self && client.getDeviceLog && deviceHasLog(client.welcome as never)) {
       const logRow = h("div", "mesh-actions");
@@ -664,6 +693,28 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
           });
         })(),
     });
+    // "mesh_member_relay": the gateway reaches every member it can update, also through a
+    // member near it (D-921: multi-hop in v1). A gateway that only proxies members it hears
+    // itself ("mesh_member_ota" alone) gets no button: it would fail for the rest.
+    const canRelayUpdate = !row.self && rec.role === "admin" && !!opts.updateMember && !!client.welcome?.features?.includes("mesh_member_relay");
+    // Only a member whose loader takes it (its capability broadcast): an older bootloader
+    // ignores the handoff and the update would time out. Bootloaders update only over USB.
+    if (canRelayUpdate && !row.meshOta) {
+      body.append(h("div", "mesh-row-hint", "Firmware updates over the mesh need a newer bootloader than this lamp has, and a bootloader updates only over USB. Update it once over USB; after that it updates over the mesh."));
+    }
+    if (canRelayUpdate && row.meshOta) {
+      // Before the removal buttons: the everyday action first, the destructive ones after.
+      actions.append(
+        Button({
+          label: "Update firmware…",
+          variant: "quiet",
+          onClick: () => {
+            sheet.close();
+            opts.updateMember!(row.node, row.name);
+          },
+        }),
+      );
+    }
     actions.append(remove);
     if (!row.self && row.keyHash !== null && rec.role === "admin") {
       const block = Button({

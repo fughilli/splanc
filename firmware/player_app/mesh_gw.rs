@@ -631,6 +631,11 @@ fn encode_state_page(m: &Mesh, conn: usize, now_us: i64, out: &mut [u8], topo: O
                     if let Some(ip) = mb.caps.and_then(|c| c.host()) {
                         e.bytes(22, &ip);
                     }
+                    // Its loader takes an update over the mesh (§19): the app offers "Update"
+                    // only then (absent: older firmware, or an old loader it can't replace).
+                    if mb.caps.is_some_and(|c| c.mesh_ota()) {
+                        e.u(23, 1);
+                    }
                     if with_topo {
                         write_member_topo(e, &mb.topo, now_us);
                     }
@@ -790,6 +795,9 @@ pub unsafe extern "C" fn ns_mesh_app(m: *mut Mesh, conn: u32, frame: *const u8, 
             let Some(a) = parse_admin(frame) else {
                 return encode_admin(out, 0, aerr::BAD_REQUEST, 0, None) as i32;
             };
+            if a.op == op::OTA_TUNNEL {
+                return ota_tunnel(m, conn, &a, now_us, out);
+            }
             // Below render (PR-40): unlock verifies the admin's grant, revoke the rotation order.
             let (e, v) = crate::below_render(|| admin(m, conn, &a, now_us));
             // A provision answers with the provisioner token (D-324), to that connection only.
@@ -963,6 +971,11 @@ pub mod op {
     pub const INVITE: u32 = 9;
     /// MeshNearbyWatch: the app's Nearby list open or closed (§5.6).
     pub const NEARBY: u32 = 10;
+    /// MeshOtaHandoff: hand a member its firmware update (design §19.1; admin only).
+    pub const OTA_HANDOFF: u32 = 11;
+    /// MeshOtaTunnel: one OTA message for that member's loader, or (no frame) a poll for
+    /// its reply (§19.1 step 4).
+    pub const OTA_TUNNEL: u32 = 12;
 }
 
 /// `MeshAdminError` values.
@@ -979,6 +992,9 @@ pub mod aerr {
     pub const UNSUPPORTED: u32 = 9;
     pub const NO_MEMORY: u32 = 10;
     pub const ADMIN_ONLY: u32 = 11;
+    /// The member's loader can't take an update over the mesh (older than the mesh-handoff
+    /// mode; loaders update only over USB). Update it directly, or by USB.
+    pub const MEMBER_TOO_OLD: u32 = 12;
 }
 
 /// A parsed `MeshAdmin`: its op, and the op's fields by number (varints in `v`, bytes in
@@ -1048,7 +1064,7 @@ pub fn parse_admin(frame: &[u8]) -> Option<Admin<'_>> {
     while o < b.len() {
         let key = varint(b, &mut o)?;
         let (f, w) = ((key >> 3) as u32, key & 7);
-        if w == 2 && (op::PROVISION..=op::NEARBY).contains(&f) {
+        if w == 2 && (op::PROVISION..=op::OTA_TUNNEL).contains(&f) {
             let n = varint(b, &mut o)? as usize;
             let end = o.checked_add(n).filter(|&e| e <= b.len())?;
             // A oneof: the last op wins.
@@ -1064,14 +1080,20 @@ pub fn parse_admin(frame: &[u8]) -> Option<Admin<'_>> {
 
 /// `ServerMessage{mesh{admin{op, error, value, provisioner_token}}}` into `out`.
 pub fn encode_admin(out: &mut [u8], op: u32, error: u32, value: u32, token: Option<&[u8]>) -> usize {
+    encode_admin_field(out, op, error, value, token.map(|t| (4, t)))
+}
+
+/// As [`encode_admin`], with one bytes field (4: the provisioner token, 5: the loader's
+/// reply through the member-update tunnel).
+pub fn encode_admin_field(out: &mut [u8], op: u32, error: u32, value: u32, bytes: Option<(u32, &[u8])>) -> usize {
     let mut w = Pb::new(out);
     w.msg(SMSG_MESH, |i| {
         i.msg(3, |r| {
             r.u(1, op.into());
             r.u(2, error.into());
             r.u(3, value.into());
-            if let Some(t) = token {
-                r.bytes(4, t);
+            if let Some((f, t)) = bytes {
+                r.bytes(f, t);
             }
         })
     });
@@ -1079,6 +1101,197 @@ pub fn encode_admin(out: &mut [u8], op: u32, error: u32, value: u32, token: Opti
         w.n
     } else {
         0
+    }
+}
+
+// ---- member firmware updates over the mesh (design §19) ----
+
+/// Member `node`'s loader takes an update over the mesh: it said so in its capability
+/// broadcast ([`gateway::CAP_MESH_OTA`]). An old loader would ignore the handoff and the
+/// update would time out, so a member that never said (older firmware, or caps not yet
+/// heard) counts as old.
+fn mesh_ota_capable(m: &Mesh, node: NodeId, now_us: i64) -> bool {
+    m.stack.fanout.member(now_us, node).and_then(|mb| mb.caps).is_some_and(|c| c.mesh_ota())
+}
+
+/// The proxy for one member update, on the heap (outside MESH ON's block) until the update
+/// ends (mesh_ffi proxy_pass: idle). None: no memory (the admin gets NO_MEMORY).
+pub(crate) fn new_proxy(node: NodeId, mac: [u8; 6], s: splanc_ota::tunnel::Session, now_us: i64) -> Option<crate::mesh_heap::HeapBox<crate::mesh_proxy::Proxy>> {
+    crate::mesh_proxy::Proxy::new(node, mac, s, now_us).and_then(crate::mesh_heap::HeapBox::new)
+}
+
+/// A relayed update's gateway state (§19.7), on the heap until it ends (relay_out_pass:
+/// idle). None: no memory (the admin gets NO_MEMORY).
+pub(crate) fn new_relay_out(cmd: splanc_mesh::member_ota::OtaRelay, conn: usize, manifest: [u8; 108], channel: u8, now_us: i64) -> Option<crate::mesh_heap::HeapBox<crate::mesh_relay::RelayOut>> {
+    crate::mesh_relay::RelayOut::new(cmd, conn, manifest, channel, now_us).and_then(crate::mesh_heap::HeapBox::new)
+}
+
+/// `MeshOtaHandoff{node 1, manifest 2}`: hand member `node` its update; one update at a time.
+/// A member this gateway hears on Wi-Fi gets this gateway as its proxy (§19.1); any other
+/// one, a member that hears it (from the topology) as a relay (§19.7, D-921), whose ready
+/// report then sends the handoff ([`relay_action`]). No member hears it: UNSUPPORTED.
+#[inline(never)]
+fn ota_handoff(m: &mut Mesh, conn: usize, a: &Admin<'_>, now_us: i64) -> (u32, u32) {
+    use splanc_mesh::crypto::Entropy;
+    use splanc_mesh::member_ota::{OtaHandoff, MANIFEST_LEN};
+    let node = a.v[1] as NodeId;
+    let Some(manifest) = a.by[2].and_then(|b| <[u8; MANIFEST_LEN]>::try_from(b).ok()) else { return (aerr::BAD_REQUEST, 0) };
+    if !m.stack.signing_session(conn) {
+        return (aerr::ADMIN_ONLY, 0);
+    }
+    if !mesh_ota_capable(m, node, now_us) {
+        return (aerr::MEMBER_TOO_OLD, 0);
+    }
+    if m.proxy.as_ref().is_some_and(|p| p.node != node || p.state() == crate::mesh_proxy::state::SENDING) {
+        return (aerr::BUSY, 0);
+    }
+    if m.relay_out.as_ref().is_some_and(|r| r.target() != node || r.out.state == splanc_mesh::ota_relay::OutState::Sending) {
+        return (aerr::BUSY, 0);
+    }
+    let bh = &m.stack.node.backhaul;
+    let direct = bh.neighbour(node).filter(|_| bh.hears(node, now_us)).map(|n| n.mac);
+    let (own, channel) = (bh.cfg.mac, bh.channel());
+    let mut key = [0u8; 16];
+    m.stack.rng.fill(&mut key);
+    let tag = m.stack.rng.u32();
+    let Some(mac) = direct else {
+        // Through a member that hears it (§19.7).
+        let Some(relay) = m.stack.ota_relay_for(now_us, node) else {
+            return (aerr::UNSUPPORTED, 0); // no member hears it on Wi-Fi (BLE-only: §19.4)
+        };
+        let cmd = splanc_mesh::member_ota::OtaRelay { node: relay, target: node, tag, key };
+        return relay_start(m, conn, cmd, manifest, channel, now_us);
+    };
+    let h = OtaHandoff { node, manifest, proxy: own, channel, tag, key };
+    m.proxy = None;
+    m.relay_out = None;
+    let Some(p) = new_proxy(node, mac, splanc_ota::tunnel::Session { key, tag }, now_us) else {
+        return (aerr::NO_MEMORY, 0);
+    };
+    match m.stack.ota_handoff(now_us, conn, &h) {
+        Ok(n) => {
+            m.proxy = Some(p);
+            m.log(format_args!("[mesh] ota proxy: handoff to {node:04x} ch {channel}"));
+            (aerr::OK, n as u32)
+        }
+        Err(e) => (admin_err(e), 0),
+    }
+}
+
+/// `MeshOtaTunnel{node 1, frame 2}`: one OTA message for the member's loader (answered at
+/// once: value = the proxy's state); without a frame, a poll: value = the state, and the
+/// loader's reply (field 5) once it came.
+#[inline(never)]
+fn ota_tunnel(m: &mut Mesh, conn: usize, a: &Admin<'_>, now_us: i64, out: &mut [u8]) -> i32 {
+    use crate::mesh_proxy::state;
+    let node = a.v[1] as NodeId;
+    let enc = |out: &mut [u8], e: u32, v: u32, b: Option<&[u8]>| encode_admin_field(out, op::OTA_TUNNEL, e, v, b.map(|b| (5, b))) as i32;
+    if !m.stack.signing_session(conn) {
+        return enc(out, aerr::ADMIN_ONLY, 0, None);
+    }
+    if m.relay_out.as_ref().is_some_and(|r| r.target() == node) {
+        let size = splanc_mesh::ota_relay::piece_size(m.stack.node.max_payload());
+        let r = m.relay_out.as_mut().unwrap();
+        return match a.by[2] {
+            Some(f) if !f.is_empty() => {
+                if !r.send(f, size, now_us) {
+                    return enc(out, aerr::BUSY, r.out.value(), None);
+                }
+                enc(out, aerr::OK, r.out.value(), None)
+            }
+            _ => enc(out, aerr::OK, r.out.value(), r.out.reply()),
+        };
+    }
+    let Some(p) = m.proxy.as_mut().filter(|p| p.node == node) else {
+        return enc(out, aerr::NO_MEMBERS, 0, None);
+    };
+    match a.by[2] {
+        Some(f) if !f.is_empty() => {
+            if !p.send(f, now_us) {
+                return enc(out, aerr::BUSY, p.state(), None);
+            }
+            enc(out, aerr::OK, state::SENDING, None)
+        }
+        _ => {
+            let st = p.state();
+            let r = p.reply().map(|r| {
+                let mut b = [0u8; splanc_ota::tunnel::MAX_REPLY];
+                b[..r.len()].copy_from_slice(r);
+                (b, r.len())
+            });
+            match r {
+                Some((b, n)) => enc(out, aerr::OK, st, Some(&b[..n])),
+                None => enc(out, aerr::OK, st, None),
+            }
+        }
+    }
+}
+
+/// Start a member update through `cmd.node` (§19.7): the relay command, and the state that
+/// waits for its report. Kept out of [`admin`]'s frame (loopTask's stack bound).
+#[inline(never)]
+fn relay_start(m: &mut Mesh, conn: usize, cmd: splanc_mesh::member_ota::OtaRelay, manifest: [u8; 108], channel: u8, now_us: i64) -> (u32, u32) {
+    m.proxy = None;
+    m.relay_out = None;
+    let Some(r) = new_relay_out(cmd, conn, manifest, channel, now_us) else {
+        return (aerr::NO_MEMORY, 0);
+    };
+    m.relay_out = Some(r);
+    match m.stack.ota_relay(now_us, conn, &cmd) {
+        Ok(n) => {
+            m.log(format_args!("[mesh] ota relay: {:04x} through {:04x} ch {channel}", cmd.target, cmd.node));
+            (aerr::OK, n as u32)
+        }
+        Err(e) => {
+            m.relay_out = None;
+            (admin_err(e), 0)
+        }
+    }
+}
+
+/// The relay's report (§19.7): ready, so the target gets its handoff naming the relay as
+/// its proxy; or the relay command again.
+pub(crate) fn relay_action(m: &mut Mesh, a: splanc_mesh::ota_relay::OutAction, now_us: i64) {
+    use splanc_mesh::ota_relay::OutAction;
+    let Some(r) = m.relay_out.as_ref() else { return };
+    let (conn, cmd) = (r.conn, r.cmd);
+    match a {
+        OutAction::Handoff(proxy) => {
+            let h = splanc_mesh::member_ota::OtaHandoff { node: cmd.target, manifest: r.manifest, proxy, channel: r.channel, tag: cmd.tag, key: cmd.key };
+            let sent = m.stack.ota_handoff(now_us, conn, &h);
+            m.log(format_args!("[mesh] ota relay: {:04x} ready; handoff to {:04x}: {}", cmd.node, cmd.target, if sent.is_ok() { "sent" } else { "refused" }));
+        }
+        OutAction::Rearm => {
+            let _ = m.stack.ota_relay(now_us, conn, &cmd);
+        }
+    }
+}
+
+/// The gateway's relayed update (§19.7), once a pass: its timers, its next piece to the
+/// relay (bulk-paced: control and time first), and its end when the app went quiet.
+pub(crate) fn relay_out_pass(m: &mut Mesh, now_us: i64, _size: usize) {
+    use splanc_mesh::ota_relay::OutState;
+    let Some(r) = m.relay_out.as_mut() else { return };
+    if now_us - r.out.last_us > crate::mesh_proxy::IDLE_US {
+        let (target, st) = (r.target(), r.out.stats);
+        m.relay_out = None;
+        m.log(format_args!("[mesh] ota relay: {target:04x} idle: closed (messages={} pieces={} resends={})", st.messages, st.pieces, st.resends));
+        return;
+    }
+    if let Some(a) = r.out.tick(now_us) {
+        relay_action(m, a, now_us);
+    }
+    let Some(r) = m.relay_out.as_mut() else { return };
+    if r.out.state != OutState::Sending {
+        return;
+    }
+    let mut b = [0u8; 256];
+    let Some(n) = r.piece(&mut b) else { return };
+    let relay = r.out.relay;
+    if m.stack.send_bulk_to(now_us, relay, &b[..n]).is_ok() {
+        if let Some(r) = m.relay_out.as_mut() {
+            r.out.sent(now_us);
+        }
     }
 }
 
@@ -1245,6 +1458,7 @@ fn admin(m: &mut Mesh, conn: usize, a: &Admin<'_>, now_us: i64) -> (u32, u32) {
                     Some(key_hash) => m.stack.eject(now_us, conn, node, key_hash),
                     None => return (aerr::BAD_REQUEST, 0),
                 },
+                op::OTA_HANDOFF => return ota_handoff(m, conn, &a, now_us),
                 op::INVITE => {
                     let sig: Option<[u8; 64]> = a.by[5].and_then(|b| b.try_into().ok());
                     let (Some(key_hash), Some(sig)) = (key8(a.by[2]), sig) else { return (aerr::BAD_REQUEST, 0) };
@@ -1861,11 +2075,13 @@ pub unsafe extern "C" fn ns_mesh_status(m: *mut Mesh, fps: u32, heap_free: u32, 
 
 /// What this device can hold, for its capability broadcasts (`CapsMsg`): `fx_max` = the
 /// biggest `.fxb` it loads (FX_MAX_BYTES), `ipv4` its leased address (network order, null
-/// or 0.0.0.0: none). Cheap: an unchanged value is a compare; a new address goes out at once.
+/// or 0.0.0.0: none), `flags` = [`gateway::CAP_MESH_OTA`] when its loader takes an update over
+/// the mesh (ota_app.cpp, the loader's NVS ldr_feat). Cheap: an unchanged value is a compare;
+/// a new address goes out at once.
 #[no_mangle]
-pub unsafe extern "C" fn ns_mesh_caps(m: *mut Mesh, fx_max: u32, ipv4: *const u8) {
+pub unsafe extern "C" fn ns_mesh_caps(m: *mut Mesh, fx_max: u32, ipv4: *const u8, flags: u32) {
     let ipv4 = if ipv4.is_null() { [0; 4] } else { *(ipv4 as *const [u8; 4]) };
-    (*m).stack.set_caps(CapsMsg { fx_max, ipv4 });
+    (*m).stack.set_caps(CapsMsg { fx_max, ipv4, flags: flags as u8 });
 }
 
 /// The mesh half of the member telemetry record (#1424 M2, telemetry_record.h): mesh time
@@ -2386,7 +2602,7 @@ mod tests {
             let mb = m.stack.fanout.touch(t, 0x4000 + i).expect("never forgotten");
             mb.status = Some(StatusMsg { firmware: 0xdead_beef, uptime_s: 3600, heap_free: 52_000, heap_min: 31_000, fps: 80, brightness: 255, sync: 2, time_err_us: 40, last_error: 0, last_error_op: 0 });
             // Member 0 is older firmware: it says no fx_max.
-            mb.caps = (i != 0).then_some(CapsMsg { fx_max: 4096, ipv4: [10, 42, 0, i as u8] });
+            mb.caps = (i != 0).then_some(CapsMsg { fx_max: 4096, ipv4: [10, 42, 0, i as u8], flags: if i == 1 { gateway::CAP_MESH_OTA } else { 0 } });
             let mut tp = base;
             tp.n = topo::NEIGHBOURS as u8;
             for (k, l) in tp.links.iter_mut().enumerate() {
@@ -2419,6 +2635,11 @@ mod tests {
         assert!(plain.members[0].lan_ipv4.is_empty());
         assert_eq!(&plain.members[1].lan_ipv4[..], &[10, 42, 0, 1]);
         assert_eq!(&plain.members[14].lan_ipv4[..], &[10, 42, 0, 14]);
+        // Only member 1's loader takes an update over the mesh (MeshMember.mesh_ota), so it
+        // alone can be handed one; 0 says nothing (older firmware) and the rest have old loaders.
+        assert_eq!(plain.members.iter().map(|x| x.mesh_ota).collect::<std::vec::Vec<_>>(), [false, true].into_iter().chain([false; 13]).collect::<std::vec::Vec<_>>());
+        assert_eq!((0..15u16).map(|i| mesh_ota_capable(m, 0x4000 + i, t)).collect::<std::vec::Vec<_>>(), [false, true].into_iter().chain([false; 13]).collect::<std::vec::Vec<_>>());
+        assert!(!mesh_ota_capable(m, 0x4fff, t), "an unknown node is not capable");
         assert!(plain.neighbours.is_empty() && plain.topology_next == 0);
         let mut from = 0usize;
         let mut got = std::vec::Vec::new();

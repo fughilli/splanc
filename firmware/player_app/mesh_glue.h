@@ -50,6 +50,8 @@
 //   MESH TSF 0|1|2  MESH TB <ms>  TSF read mode (floor / raw / latched) / time beacon period (0 off)
 //   MESH CLK                      probe the TSF counter against esp_timer
 //   MESH REG <addr> <n>           (dev image) MAC registers that advance like a µs counter
+//   MESH DEAF <node hex>|clear    drop that node's Wi-Fi frames, as if out of range (RAM only)
+//                                 (tests: a member the gateway can't hear, §19.7)
 //   MESH CTL <hex>                (dev image) relay one encoded ClientMessage to every member
 //                                 WITHOUT the gateway's allow-list check, collecting answers
 //                                 (the HITL's proof that members refuse what it leaves out)
@@ -106,6 +108,7 @@ uint32_t ns_mesh_test(void *m, uint16_t dst, uint8_t port, uint32_t n, uint32_t 
 void ns_mesh_test_reset(void *m) __attribute__((weak));
 uint32_t ns_mesh_time_step(void *m, int64_t now_us, int64_t delta_us) __attribute__((weak));
 uint32_t ns_mesh_replay(void *m, uint32_t n) __attribute__((weak));
+uint32_t ns_mesh_deaf(void *m, uint32_t node) __attribute__((weak));
 uint32_t ns_mesh_report(void *m, uint32_t what, uint32_t idx, uint8_t *out, uint32_t cap, int64_t now_us)
     __attribute__((weak));
 // The most lines a report group prints: mesh_ffi.rs REPORT_MAX_LINES (keep equal; the Rust side
@@ -119,6 +122,8 @@ uint32_t ns_mesh_epoch(void *m, int64_t delta_ms, uint32_t clear, int64_t now_us
 uintptr_t *ns_mesh_aux(void *m) __attribute__((weak));
 void ns_mesh_stage(void *m, int64_t now_us, uint8_t radio_ch, uint8_t ap_ch) __attribute__((weak));
 void ns_mesh_tick_staged(void *m) __attribute__((weak));
+// A member's update over the mesh (design §19.1): the admin's handoff, once.
+uint32_t ns_mesh_take_ota_handoff(void *m, uint8_t *manifest, uint8_t *record) __attribute__((weak));
 // The gateway and relayed control (M5, mesh_gw.rs).
 int32_t ns_mesh_app(void *m, uint32_t conn, const uint8_t *frame, uint32_t len, int64_t now_us, uint8_t *out,
                     uint32_t cap, const uint8_t **inner, uint32_t *inner_len) __attribute__((weak));
@@ -134,7 +139,7 @@ uint32_t ns_mesh_take_control(void *m, uint8_t *out, uint32_t cap, uint32_t *op)
 void ns_mesh_control_done(void *m, uint32_t status, uint32_t code) __attribute__((weak));
 void ns_mesh_status(void *m, uint32_t fps, uint32_t heap_free, uint32_t heap_min, uint32_t brightness,
                     uint32_t uptime_s, uint32_t firmware) __attribute__((weak));
-void ns_mesh_caps(void *m, uint32_t fx_max, const uint8_t *ipv4) __attribute__((weak));
+void ns_mesh_caps(void *m, uint32_t fx_max, const uint8_t *ipv4, uint32_t flags) __attribute__((weak));
 // Our leased IPv4 address (network order) into out[4]: true while leased (netstack_transport.cpp).
 bool lm_lan_ipv4(uint8_t out[4]) __attribute__((weak));
 uint32_t ns_mesh_dev_ctl(void *m, const uint8_t *inner, uint32_t len, int64_t now_us) __attribute__((weak));
@@ -183,6 +188,10 @@ void lm_ble_mesh_addr(uint8_t *out) __attribute__((weak));
 uint32_t lm_mesh_kind() __attribute__((weak));
 uint32_t lm_mesh_state_load(uint8_t *buf, uint32_t cap) __attribute__((weak));
 uint32_t lm_mesh_state_store(const uint8_t *buf, uint32_t len) __attribute__((weak));
+// ota_app.cpp: a member's update handoff (design §19.1): the offer checks of ota_begin, the
+// loader's tunnel record, the restart. nullptr: handed off; else the refusal code.
+const char *lm_mesh_ota_handoff(const uint8_t *manifest, uint32_t len, const uint8_t *record, uint32_t rlen)
+    __attribute__((weak));
 // main.cpp: drop the calling task (loopTask) strictly below the render task for a span of
 // mesh work, returning its priority for lm_prio_restore. Crypto never blocks render (PR-40):
 // loopTask shares render's priority while a client is on a settled link (#371), and a
@@ -231,6 +240,8 @@ void lm_mesh_status_fill(uint32_t *fps, uint32_t *brightness, uint32_t *firmware
 // The biggest .fxb this player loads (main.cpp: LM_FX_MAX_BYTES), for the mesh's member list
 // (ns_mesh_caps). Absent (the P4 front end's relay): the member doesn't say.
 uint32_t lm_fx_max_bytes(void) __attribute__((weak));
+// ota_app.cpp: this loader takes an update over the mesh (NVS ldr_feat, OTA_LDR_FEAT_MESH_HANDOFF).
+bool lm_ota_mesh_capable() __attribute__((weak));
 // The fixture's room pose for the mesh topology (the app's mesh map; later effects'
 // peer_pos), asked at the same 1 Hz point on loopTask: -1 = no pose source (nothing is
 // reported), 0 = unposed, 1 = posed: t[3] translation (m), q[4] rotation (x, y, z, w), the room
@@ -694,6 +705,16 @@ void service(bool assoc) {
   uint8_t radio = g_hop.active() ? 0 : g_chan;  // a background sweep has the radio elsewhere
   ns_mesh_stage(g_mesh, now, radio, assoc ? g_chan : 0);
   esp_execute_shared_stack_function(tick_lock(), tick_stack(), kTickStack, tick_on_stack);
+  // A member's update over the mesh (§19.1): check the offer, leave the loader its tunnel
+  // record, restart into it (ota_app.cpp).
+  if (ns_mesh_take_ota_handoff && lm_mesh_ota_handoff) {
+    uint8_t man[108], rec[30];
+    if (ns_mesh_take_ota_handoff(g_mesh, man, rec)) {
+      const char *e = lm_mesh_ota_handoff(man, sizeof man, rec, sizeof rec);
+      memset(rec, 0, sizeof rec);
+      Console().printf("[mesh] ota handoff %s%s\n", e ? "refused: " : "ok: restarting into the loader", e ? e : "");
+    }
+  }
   // Mesh-only (§18): the tick says where a camped radio belongs (0: not camping).
   {
     const uint8_t camp = static_cast<uint8_t>(ns_mesh_get(g_mesh, 16));
@@ -766,11 +787,12 @@ void service(bool assoc) {
     ns_mesh_status(g_mesh, fps, (uint32_t)esp_get_free_heap_size(), (uint32_t)esp_get_minimum_free_heap_size(), bright,
                    (uint32_t)(snow / 1000000), fw);
     if (lm_incident_busy_total) lm_incident_busy_total(ns_mesh_get(g_mesh, 15));  // a BUSY storm: a record
+    // ... where we are on the LAN, so the app can reach us without having saved us, and
+    // flags bit 0: this loader takes an update over the mesh (§19; ota_app.cpp, NVS ldr_feat).
     if (ns_mesh_caps && lm_fx_max_bytes) {
-      // ... and where we are on the LAN, so the app can reach us without having saved us.
       uint8_t ip[4] = {0, 0, 0, 0};
       if (!lm_lan_ipv4 || !lm_lan_ipv4(ip)) memset(ip, 0, sizeof ip);
-      ns_mesh_caps(g_mesh, lm_fx_max_bytes(), ip);
+      ns_mesh_caps(g_mesh, lm_fx_max_bytes(), ip, lm_ota_mesh_capable && lm_ota_mesh_capable() ? 1u : 0u);
     }
     // ... and the room pose for the topology (no pose source: none is reported).
     if (ns_mesh_pose && lm_mesh_pose_fill) {
@@ -1306,6 +1328,13 @@ bool console(const char *line) {
   } else if (!strncmp(a, "REPLAY ", 7)) {
     uint32_t k = ns_mesh_replay(g_mesh, strtoul(a + 7, nullptr, 0));
     Console().printf("[mesh] ok replay queued=%lu\n", (unsigned long)k);
+  } else if (!strncmp(a, "DEAF ", 5) && ns_mesh_deaf) {
+    // MESH DEAF <node hex>|clear: this radio drops that node's frames, as if out of range
+    // (tests). USB console only, RAM only: a restart clears it. In every image, like AIR
+    // and SCAN: the member-update test runs the release-like test-key image.
+    const char *v = a + 5;
+    uint32_t n = ns_mesh_deaf(g_mesh, strcmp(v, "clear") ? strtoul(v, nullptr, 16) : 0);
+    Console().printf("[mesh] ok deaf %s n=%lu\n", v, (unsigned long)n);
   } else {
     Console().printf("[mesh] ? %s\n", a);
   }
@@ -1359,6 +1388,16 @@ static uint32_t link_recv(uint8_t *out, uint32_t cap) {
     return 0;
   }
 #endif
+  if (!g_mesh && lm_tunnel_frame) {
+    // The loader in mesh-handoff mode (§19): tunnel frames from the proxy go to it.
+    for (int i = 0; i < 16; i++) {
+      uint32_t n = ns_mac_recv(out, cap);
+      if (n == 0) return 0;
+      const bool tunnel = n > 30 && out[0] == 0xd0 && out[24] == 4 && out[25] == 9 && out[29] == 0x02;
+      if (!tunnel || !lm_tunnel_frame(out, n)) return rx_stamped(n, nullptr);
+    }
+    return 0;
+  }
   if (!g_mesh) {
     // While an NTP request is out, keep each frame's RX vector (the reply's arrival time).
     if (g_sntp_stamp) return rx_stamped(ns_mac_recv_rxv(out, cap, g_sntp_rxv), g_sntp_rxv);

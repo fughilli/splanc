@@ -68,6 +68,8 @@ pub mod mesh_blob;
 pub mod mesh_disc;
 pub mod mesh_gw;
 pub mod mesh_heap;
+pub mod mesh_proxy;
+pub mod mesh_relay;
 pub mod mesh_topic;
 
 /// The 802.11 mesh payload (§5.2).
@@ -313,7 +315,23 @@ pub struct Mesh {
     /// Mesh-only (design §18): the channel the camped radio belongs on (0: not camping);
     /// the transport tunes there and never associates while it is set.
     camp_ch: u8,
-    log: [u8; LOG],
+    /// The admin's update handoff for this member (design §19.1), until the transport takes it.
+    ota_handoff: Option<mesh_heap::HeapBox<splanc_mesh::member_ota::OtaHandoff>>,
+    /// Gateway: the member update it proxies (design §19), while one runs. A relay member
+    /// (§19.7): the tunnel it runs for the gateway. On the heap while it runs (mesh_heap).
+    pub(crate) proxy: Option<mesh_heap::HeapBox<mesh_proxy::Proxy>>,
+    /// Gateway (§19.7): the member update it sends through a relay member, while one runs
+    /// (on the heap).
+    pub(crate) relay_out: Option<mesh_heap::HeapBox<mesh_relay::RelayOut>>,
+    /// Relay member (§19.7): the gateway and session it relays for, its ready report still
+    /// to send (to, ok), and the loader's reply going back.
+    relay_in: Option<splanc_mesh::ota_relay::In>,
+    relay_ready: Option<(NodeId, bool)>,
+    relay_reply: Option<mesh_relay::ReplyBack>,
+    /// The session tag of the last relay command (the ready report names it).
+    relay_tag: u32,
+    /// On the heap, not in the block (see BLOCK_MAX): 1 KB in its own allocation.
+    log: mesh_heap::HeapBox<[u8; LOG]>,
     log_len: usize,
     /// The transport's own words (the tick stack's mutex), and the staged tick arguments
     /// (the tick runs on a stack in this block via a no-argument function).
@@ -404,7 +422,7 @@ pub(crate) fn random_token() -> [u8; OWNER_TOKEN_LEN] {
 
 impl Mesh {
     fn log(&mut self, args: core::fmt::Arguments<'_>) {
-        let mut w = Buf { b: &mut self.log, n: self.log_len };
+        let mut w = Buf { b: &mut self.log[..], n: self.log_len };
         if w.write_fmt(args).is_ok() && w.write_str("\n").is_ok() {
             self.log_len = w.n;
         }
@@ -450,6 +468,13 @@ pub extern "C" fn ns_mesh_size() -> u32 {
 ///   (42,448: 476 B over 1224-336's hole). Room under the limit: 452 B.
 /// - 40,560: mesh-only members (camp, #1217): the stack's camp state, +64 B. Room under
 ///   the limit: 388 B.
+/// - 39,712: member updates (#1221). The aux frame slot and the handoff's crate state stay
+///   (+56 B); the gateway's proxy (352 B) and the member's handoff (144 B) live on the heap
+///   only while an update runs (`HeapBox`); the 1 KB event log is its own allocation. Each
+///   member's caps carry the loader flag. 784 B under main: room under the limit 1,236 B.
+/// - 39,776: relayed member updates (#1221): the relay member's small state stays (+64 B:
+///   relay_in/ready/reply/tag and the crate's); the gateway's relayed update and the relay's
+///   proxy live on the heap while they run. Room under the limit: 1,172 B.
 #[cfg(target_arch = "riscv32")]
 const BLOCK_HOLE: usize = 56_308;
 /// Kept free in that hole: the largest block moves by a few hundred bytes between runs.
@@ -548,7 +573,18 @@ pub unsafe extern "C" fn ns_mesh_create(block: *mut u8, len: u32, mac: *const u8
     put(f!((*p).counter_fail), || 0);
     put(f!((*p).camp_reported), || 0);
     put(f!((*p).camp_ch), || 0);
-    f!((*p).log).write_bytes(0, 1);
+    put(f!((*p).ota_handoff), || None);
+    put(f!((*p).proxy), || None);
+    put(f!((*p).relay_out), || None);
+    put(f!((*p).relay_in), || None);
+    put(f!((*p).relay_ready), || None);
+    put(f!((*p).relay_reply), || None);
+    put(f!((*p).relay_tag), || 0);
+    let Some(log) = mesh_heap::HeapBox::zeroed() else {
+        core::ptr::drop_in_place(core::ptr::addr_of_mut!((*p).stack));
+        return core::ptr::null_mut();
+    };
+    put(f!((*p).log), || log);
     put(f!((*p).log_len), || 0);
     put(f!((*p).aux), || [0; 2]);
     put(f!((*p).staged), || (0, 0, 0));
@@ -882,6 +918,13 @@ pub unsafe extern "C" fn ns_mesh_rx(m: *mut Mesh, frame: *const u8, len: u32, ha
             0
         }
         RxVerdict::Taken => 1,
+        RxVerdict::OtherKind(ledmapper_netstack::p2p::KIND_OTA_TUNNEL) => {
+            // A member loader's tunnel frame for the update this gateway proxies (§19).
+            if let (Some(p), Some(f)) = (m.proxy.as_mut(), ledmapper_netstack::p2p::parse(f)) {
+                p.on_frame(&f.sa, f.payload, reap_us);
+            }
+            2
+        }
         RxVerdict::OtherKind(_) => 2,
     }
 }
@@ -942,6 +985,35 @@ fn camp_pass(m: &mut Mesh, now_us: i64) {
     } else if was == 0 {
         m.log(format_args!("[mesh] camp: on ch {} (mesh-only: no AP)", step.channel));
     }
+}
+
+/// Keep the admin's handoff for loopTask (ns_mesh_take_ota_handoff: NVS, restart), in an
+/// allocation of its own. None to be had: the update is refused here, said in the log; the
+/// gateway's proxy closes when the member's loader never answers (mesh_proxy IDLE_US).
+fn stash_handoff(m: &mut Mesh, h: splanc_mesh::member_ota::OtaHandoff) {
+    let (p, ch) = (h.proxy, h.channel);
+    match mesh_heap::HeapBox::new(h) {
+        Some(b) => {
+            m.ota_handoff = Some(b);
+            m.log(format_args!("[mesh] ota handoff: proxy {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} ch {}", p[0], p[1], p[2], p[3], p[4], p[5], ch));
+        }
+        None => m.log(format_args!(
+            "[mesh] ota handoff: refused, no memory ({} B): not updating",
+            core::mem::size_of::<splanc_mesh::member_ota::OtaHandoff>()
+        )),
+    }
+}
+
+/// The admin's update handoff for this member (design §19.1), once: the OTA manifest
+/// (108 B) and the loader's tunnel record (30 B). 1 if there was one.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_take_ota_handoff(m: *mut Mesh, manifest: *mut u8, record: *mut u8) -> u32 {
+    let m = &mut *m;
+    let Some(h) = m.ota_handoff.take().map(mesh_heap::HeapBox::into_inner) else { return 0 };
+    core::ptr::copy_nonoverlapping(h.manifest.as_ptr(), manifest, h.manifest.len());
+    let r = h.loader_record();
+    core::ptr::copy_nonoverlapping(r.as_ptr(), record, r.len());
+    1
 }
 
 /// Read a setting: 5 = the TSF read mode, 6 = mesh time synced (1/0), 7 = the mesh wants
@@ -1215,8 +1287,106 @@ pub unsafe extern "C" fn ns_mesh_pump(m: *mut Mesh, now_us: i64) -> u32 {
     let m = &mut *m;
     if m.pause_since.is_none() {
         m.stack.node.backhaul.pump(now_us, &mut m.radio);
+        proxy_pass(m, now_us);
     }
     m.stack.node.backhaul.inflight() as u32
+}
+
+/// The member-update proxy (§19): its next tunnel frame as the backhaul's aux frame
+/// (only between mesh frames), and its end when the update has gone quiet.
+fn proxy_pass(m: &mut Mesh, now_us: i64) {
+    let Some(p) = m.proxy.as_mut() else { return };
+    if now_us - p.last_us > mesh_proxy::IDLE_US {
+        let (node, st) = (p.node, p.stats);
+        m.proxy = None;
+        m.log(format_args!("[mesh] ota proxy: node {node:04x} idle: closed (messages={} frames={})", st.messages, st.frames));
+        return;
+    }
+    let bh = &mut m.stack.node.backhaul;
+    let _ = bh.aux_take();
+    let own = bh.cfg.mac;
+    let radio = &mut m.radio;
+    p.pass(now_us, &own, &mut |f| bh.aux_arm(now_us, radio, f));
+}
+
+/// A relay command from the gateway `origin` (§19.7): arm this member's proxy for the target
+/// if its radio hears it, and report READY either way (a repeat of the same command only
+/// reports again).
+fn relay_command(m: &mut Mesh, origin: NodeId, c: &splanc_mesh::member_ota::OtaRelay, now_us: i64) {
+    if m.relay_in.is_some_and(|r| r.tag == c.tag && r.gateway == origin) {
+        m.relay_ready = Some((origin, true));
+        return;
+    }
+    let bh = &m.stack.node.backhaul;
+    let mac = bh.neighbour(c.target).filter(|_| bh.hears(c.target, now_us)).map(|n| n.mac);
+    let mut why = "can't hear it";
+    let ok = match mac {
+        // The relay's proxy is on the heap while the update runs (mesh_heap).
+        Some(mac) if m.proxy.is_none() => match mesh_gw::new_proxy(c.target, mac, splanc_ota::tunnel::Session { key: c.key, tag: c.tag }, now_us) {
+            Some(p) => {
+                m.proxy = Some(p);
+                m.relay_in = Some(splanc_mesh::ota_relay::In::new(origin, c.target, c.tag));
+                m.relay_reply = None;
+                true
+            }
+            None => {
+                why = "no memory";
+                false
+            }
+        },
+        Some(_) => {
+            why = "busy";
+            false
+        }
+        None => false,
+    };
+    // Kept for the report only (no proxy: nothing else is relayed).
+    if !ok {
+        m.relay_in = None;
+    }
+    m.relay_ready = Some((origin, ok));
+    m.relay_tag = c.tag;
+    m.log(format_args!("[mesh] ota relay: for {origin:04x} to {:04x}: {}", c.target, if ok { "ready" } else { why }));
+}
+
+/// Member updates through a relay (§19.7), once a pass: the relay's report and the
+/// loader's reply back to the gateway, the gateway's timers and its next piece.
+fn relay_pass(m: &mut Mesh, now_us: i64) {
+    use splanc_mesh::ota_relay::{piece_size, write_ready};
+    let size = piece_size(m.stack.node.max_payload());
+    let mut b = [0u8; P];
+    // Relay: its ready report (tiny, unpaced, want-ack).
+    if let Some((to, ok)) = m.relay_ready {
+        let mac = m.stack.node.backhaul.cfg.mac;
+        if let Some(n) = write_ready(m.relay_tag, ok, &mac, &mut b) {
+            if m.stack.send(to, splanc_mesh::ports::Port::Bulk, &b[..n], true).is_ok() {
+                m.relay_ready = None;
+            }
+        }
+    }
+    // Relay: the proxy closed (idle): so does the relay.
+    if m.proxy.is_none() {
+        m.relay_in = None;
+        m.relay_reply = None;
+    }
+    if let Some(r) = m.relay_in {
+        // The loader answered the message we handed: its reply goes back, in pieces.
+        if m.relay_reply.is_none() {
+            if let (Some(seq), Some(p)) = (r.handed, m.proxy.as_ref()) {
+                if p.reply().is_some() {
+                    m.relay_reply = Some(mesh_relay::ReplyBack { seq, next: 0 });
+                }
+            }
+        }
+        if let (Some(back), Some(p)) = (m.relay_reply, m.proxy.as_ref()) {
+            if let Some(n) = p.reply().and_then(|reply| mesh_relay::reply_piece(r.tag, &back, reply, size, &mut b)) {
+                if m.stack.send_bulk_to(now_us, r.gateway, &b[..n]).is_ok() {
+                    m.relay_reply = Some(mesh_relay::ReplyBack { next: back.next + 1, ..back });
+                }
+            }
+        }
+    }
+    mesh_gw::relay_out_pass(m, now_us, size);
 }
 
 /// Relayed control copied out of the tick (M5): (origin, op, flags, len, body).
@@ -1296,6 +1466,10 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
     // Membership (M7): what changed, logged and persisted after the tick.
     let mut changed = false;
     let mut ejected = false;
+    let mut handoff = None;
+    // Member updates through a relay (§19.7): a relay command for us, a gateway's next step.
+    let mut relay_cmd: Option<(NodeId, splanc_mesh::member_ota::OtaRelay)> = None;
+    let mut relay_action: Option<splanc_mesh::ota_relay::OutAction> = None;
     let mut joined: Option<u8> = None;
     let mut rekeyed: Option<u8> = None;
     let mut pending: Option<splanc_mesh::msg::PendingJoin> = None;
@@ -1307,7 +1481,7 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
     let mut lost: Option<u32> = None;
     {
         // Topic packets go to `topics.inbox` (mesh_topic.rs), applied after the tick.
-        let Mesh { stack, scratch, test_rx, blobs, bs, gw, topics, .. } = m;
+        let Mesh { stack, scratch, test_rx, blobs, bs, gw, topics, proxy, relay_in, relay_out, relay_reply, .. } = m;
         blobs.now_us = now_us;
         stack.tick_blobs(now_us, &mut NoFlash, blobs, scratch, &mut |e| match e {
             Event::Control { origin, header, inner } => {
@@ -1351,6 +1525,39 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
             }
             Event::StateChanged => changed = true,
             Event::Ejected => ejected = true,
+            Event::OtaHandoff { body } => handoff = splanc_mesh::member_ota::OtaHandoff::decode(body),
+            Event::OtaRelay { origin, body } => relay_cmd = splanc_mesh::member_ota::OtaRelay::decode(body).map(|c| (origin, c)),
+            Event::OtaRelayData { origin, body } => match body.first() {
+                // The relay: the gateway's piece, put together in the proxy's buffer.
+                Some(&splanc_mesh::ota_relay::T_SEG) => {
+                    if let (Some(r), Some(p)) = (relay_in.as_mut(), proxy.as_mut()) {
+                        let (busy, failed) = (p.state() == mesh_proxy::state::SENDING, p.state() == mesh_proxy::state::FAILED);
+                        match r.on_seg(origin, body, p.msg_buf(), busy, failed) {
+                            // New, or one the loader did not answer (its handoff came late).
+                            splanc_mesh::ota_relay::Got::Whole { len, .. } | splanc_mesh::ota_relay::Got::Resend { len, .. } => {
+                                p.send_in_place(len, now_us);
+                                *relay_reply = None;
+                            }
+                            // The gateway missed our reply: send it again.
+                            splanc_mesh::ota_relay::Got::Again { seq } => {
+                                if let Some(b) = relay_reply.as_mut().filter(|b| b.seq == seq) {
+                                    b.next = 0;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                // The gateway: its relay's report, or a piece of the loader's reply.
+                Some(&splanc_mesh::ota_relay::T_BACK) => {
+                    if let Some(o) = relay_out.as_mut() {
+                        if let Some(a) = o.out.on_back(origin, body) {
+                            relay_action = Some(a);
+                        }
+                    }
+                }
+                _ => {}
+            },
             Event::Pending(p) => pending = Some(p),
             Event::SessionSynced { session, gateway } => synced = Some((session, gateway)),
             Event::GrantRenewalDue { session, not_after } => renew = Some((session, not_after)),
@@ -1383,6 +1590,16 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
         m.log(format_args!("[mesh] discovery: heard open mesh {id:08x}; asking to join"));
     }
     m.dirty |= changed || ejected;
+    if let Some((origin, c)) = relay_cmd {
+        relay_command(m, origin, &c, now_us);
+    }
+    if let Some(a) = relay_action {
+        mesh_gw::relay_action(m, a, now_us);
+    }
+    relay_pass(m, now_us);
+    if let Some(h) = handoff {
+        stash_handoff(m, h);
+    }
     if ejected {
         m.want_off = true;
         m.log(format_args!("[mesh] ejected by the admin: left the mesh"));
@@ -1762,6 +1979,25 @@ pub unsafe extern "C" fn ns_mesh_time_step(m: *mut Mesh, now_us: i64, delta_us: 
 #[no_mangle]
 pub unsafe extern "C" fn ns_mesh_test_reset(m: *mut Mesh) {
     (*m).test_rx = [None; TEST_PEERS];
+}
+
+/// Console `MESH DEAF`: this radio drops `node`'s frames from now on, as if out of range
+/// (tests, §19.7); 0 clears the list. Returns how many nodes it is deaf to.
+///
+/// # Safety
+/// `m` is the mesh.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_deaf(m: *mut Mesh, node: u32) -> u32 {
+    let d = &mut (*m).stack.node.backhaul.deaf;
+    let node = node as NodeId;
+    if node == 0 {
+        *d = [0; 4];
+    } else if !d.contains(&node) {
+        if let Some(s) = d.iter_mut().find(|s| **s == 0) {
+            *s = node;
+        }
+    }
+    d.iter().filter(|s| **s != 0).count() as u32
 }
 
 /// Re-send the last data frame verbatim `n` times (the envelope's replay check, HITL).
@@ -2424,6 +2660,112 @@ mod tests {
             assert!(!invited_unsaved(&*m));
             ns_mesh_destroy(m);
         }
+    }
+
+    fn log_text(m: &Mesh) -> std::string::String {
+        std::string::String::from_utf8_lossy(&m.log[..m.log_len]).into_owned()
+    }
+
+    /// MESH ON's block holds the update state only as pointers: the gateway's proxy is on the
+    /// heap while an update runs, refused with NO_MEMORY when there is none, and freed when
+    /// the update ends; the event log is a separate allocation too.
+    #[test]
+    fn a_member_update_proxy_lives_on_the_heap_while_the_update_runs() {
+        let mut block = vec![0u8; ns_mesh_size() as usize];
+        let mac = [0x8c, 0xfd, 0x49, 0x12, 0x31, 0x73];
+        let m = unsafe { ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 6, 0, 0) };
+        assert!(!m.is_null());
+        let m = unsafe { &mut *m };
+        let in_block = |p: usize| p >= block.as_ptr() as usize && p < block.as_ptr() as usize + block.len();
+        assert!(!in_block(m.log.as_ptr() as usize), "the log is not in the block");
+        let s = splanc_ota::tunnel::Session { key: [3; 16], tag: 9 };
+        heap::fail_next(1);
+        assert!(mesh_gw::new_proxy(0x0042, [2; 6], s, 0).is_none(), "no memory: refused (the admin gets NO_MEMORY)");
+        let p = mesh_gw::new_proxy(0x0042, [2; 6], s, 1_000).expect("allocated");
+        assert!(!in_block(&*p as *const _ as usize), "the proxy is not in the block");
+        m.proxy = Some(p);
+        proxy_pass(m, 2_000);
+        assert!(m.proxy.is_some(), "running");
+        let frees = heap::frees();
+        proxy_pass(m, 1_000 + mesh_proxy::IDLE_US + 1);
+        assert!(m.proxy.is_none(), "the update ended (idle)");
+        assert_eq!(heap::frees(), frees + 1, "its allocation freed");
+        assert!(log_text(m).contains("ota proxy: node 0042 idle: closed"));
+        unsafe { ns_mesh_destroy(m) };
+    }
+
+    /// A member keeps the admin's handoff on the heap until loopTask takes it; with no memory
+    /// it refuses the update, and says so.
+    #[test]
+    fn a_member_stashes_its_handoff_on_the_heap_or_refuses_it() {
+        let mut block = vec![0u8; ns_mesh_size() as usize];
+        let mac = [0x8c, 0xfd, 0x49, 0x12, 0x31, 0x74];
+        let m = unsafe { ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 6, 0, 0) };
+        let m = unsafe { &mut *m };
+        let h = splanc_mesh::member_ota::OtaHandoff { node: 0x3174, manifest: [5; 108], proxy: [2; 6], channel: 6, tag: 9, key: [3; 16] };
+        heap::fail_next(1);
+        stash_handoff(m, h);
+        assert!(m.ota_handoff.is_none());
+        assert!(log_text(m).contains("ota handoff: refused, no memory"), "{}", log_text(m));
+        stash_handoff(m, h);
+        assert!(m.ota_handoff.is_some());
+        let (mut manifest, mut record) = ([0u8; 108], [0u8; 64]);
+        let frees = heap::frees();
+        assert_eq!(unsafe { ns_mesh_take_ota_handoff(m, manifest.as_mut_ptr(), record.as_mut_ptr()) }, 1);
+        assert_eq!((manifest, heap::frees()), ([5; 108], frees + 1), "taken once, and freed");
+        assert_eq!(unsafe { ns_mesh_take_ota_handoff(m, manifest.as_mut_ptr(), record.as_mut_ptr()) }, 0);
+        unsafe { ns_mesh_destroy(m) };
+    }
+
+    /// A gateway's relayed update (§19.7) is on the heap while it runs: refused with
+    /// NO_MEMORY when there is none, freed when it goes idle.
+    #[test]
+    fn a_relayed_update_lives_on_the_heap_while_it_runs() {
+        let mut block = vec![0u8; ns_mesh_size() as usize];
+        let mac = [0x8c, 0xfd, 0x49, 0x12, 0x31, 0x75];
+        let m = unsafe { &mut *ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 6, 0, 0) };
+        let cmd = splanc_mesh::member_ota::OtaRelay { node: 0x0042, target: 0x0043, tag: 9, key: [3; 16] };
+        heap::fail_next(1);
+        assert!(mesh_gw::new_relay_out(cmd, 0, [5; 108], 6, 0).is_none(), "no memory: refused (NO_MEMORY)");
+        let r = mesh_gw::new_relay_out(cmd, 0, [5; 108], 6, 1_000).expect("allocated");
+        let at = &*r as *const _ as usize;
+        assert!(at < block.as_ptr() as usize || at >= block.as_ptr() as usize + block.len(), "not in the block");
+        m.relay_out = Some(r);
+        let frees = heap::frees();
+        mesh_gw::relay_out_pass(m, 1_000 + mesh_proxy::IDLE_US + 1, 64);
+        assert!(m.relay_out.is_none(), "idle: ended");
+        assert_eq!(heap::frees(), frees + 1, "freed");
+        unsafe { ns_mesh_destroy(m) };
+    }
+
+    /// A relay member arms its proxy on the heap; with no memory it reports not ready and
+    /// says why.
+    #[test]
+    fn a_relay_member_with_no_memory_reports_not_ready() {
+        use ledmapper_netstack::p2p;
+        use splanc_mesh::envelope::{seal, Header, MicLen};
+        let mut block = vec![0u8; ns_mesh_size() as usize];
+        let mac = [0x8c, 0xfd, 0x49, 0x12, 0x31, 0x76];
+        let m = unsafe { &mut *ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 6, 0, 0) };
+        // The target is heard on the air.
+        let target_mac = [0x02, 0, 0, 0, 0x00, 0x43];
+        let h = Header { mesh_id: 5, epoch: 1, src: 0x0043, counter: 7, long: true };
+        let mut body = [0u8; 64];
+        let n = seal(&[9; 16], MicLen::M8, &h, b"hello", &mut body).unwrap();
+        let mut f = [0u8; 300];
+        let len = p2p::encode(&p2p::BROADCAST, &target_mac, 1, p2p::KIND_MESH_V1, &body[..n], &mut f).unwrap();
+        m.stack.node.backhaul.inner.air.on_frame(1_000, &f[..len], None);
+        assert!(m.stack.node.backhaul.hears(0x0043, 1_000));
+        let c = splanc_mesh::member_ota::OtaRelay { node: 0x3176, target: 0x0043, tag: 9, key: [3; 16] };
+        heap::fail_next(1);
+        relay_command(m, 0x0001, &c, 2_000);
+        assert!(m.proxy.is_none() && m.relay_in.is_none());
+        assert_eq!(m.relay_ready, Some((0x0001, false)));
+        assert!(log_text(m).contains("ota relay: for 0001 to 0043: no memory"), "{}", log_text(m));
+        relay_command(m, 0x0001, &splanc_mesh::member_ota::OtaRelay { tag: 10, ..c }, 3_000);
+        assert!(m.proxy.is_some() && m.relay_in.is_some(), "with memory: armed");
+        assert_eq!(m.relay_ready, Some((0x0001, true)));
+        unsafe { ns_mesh_destroy(m) };
     }
 
     #[test]
