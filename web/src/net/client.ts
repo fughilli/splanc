@@ -439,6 +439,9 @@ export interface ClientEvents {
    * The client does NOT reconnect by itself — that would take the session straight back
    * and the two would fight. A fresh {@link LedMapperClient.connect} resumes. */
   onTakenOver?: (reason: string) => void;
+  /** A P4 lamp's front end answered that its player did not start (error player_failed). The
+   * client keeps asking; `message` says what the user can do. At most once per socket. */
+  onPlayerFailed?: (message: string) => void;
   /** Every socket this client loses, with why (net/closeReason.ts): the close code,
    * reason and wasClean, who closed it and on which path, the timeout that fired, how
    * long the session was up, what was sent last and still awaited, and what the client
@@ -855,6 +858,7 @@ export class LedMapperClient {
       // the first: while it keeps answering, the session is alive (HELLO_RETRY_MS).
       let answeredAt = -1;
       let firstAnsweredAt = -1;
+      let failedSeen = false; // onPlayerFailed fired for this socket
       const onConnectTimeout = (): void => {
         if (
           !welcomed &&
@@ -926,8 +930,13 @@ export class LedMapperClient {
           }
           return;
         }
-        if (!welcomed && msg.type === "error" && msg.code === "player_unavailable") {
-          // A P4 lamp's front end, its P4 not up yet: keep this session, ask again.
+        if (!welcomed && msg.type === "error" && (msg.code === "player_unavailable" || msg.code === "player_failed")) {
+          // A P4 lamp's front end, its P4 not up yet: keep this session, ask again. (Also when
+          // it says the P4 failed to start: a power cycle of the P4 alone may bring it back.)
+          if (msg.code === "player_failed" && !failedSeen) {
+            failedSeen = true;
+            this.events.onPlayerFailed?.(msg.message ?? "");
+          }
           const now = this.now();
           if (firstAnsweredAt < 0) firstAnsweredAt = now;
           answeredAt = now;

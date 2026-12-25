@@ -82,6 +82,8 @@ int frontend_mesh_effect_file(uint8_t *out, size_t cap);
 bool frontend_take_staged(uint32_t *id, uint8_t *r);
 // How many times the P4 has come up (a new value: it restarted, and lost what it staged).
 uint32_t frontend_p4_ups();
+// The P4 has not been heard from for far longer than a boot takes: it failed to (re)start.
+bool frontend_p4_failed();
 // The P4's count of /lfs/fx.pb writes (its HEARTBEAT). False while down or unknown.
 bool frontend_p4_fx_gen(uint32_t *gen);
 // One "[link] mt ..." line: the clock offset and the time-base mirror.

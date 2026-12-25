@@ -889,6 +889,39 @@ fn growing_past_the_boot_capacity_asks_for_a_reboot() {
     assert!(!player.take_reboot_request());
 }
 
+/// A stored configuration this boot has no room for (firmware 1.19.5 on the P4 starts with
+/// fewer LEDs and keeps the counts): it is reported as is, and each channel can be lowered on
+/// its own, though the total still doesn't fit; no restart is asked for, it wouldn't help.
+#[test]
+fn a_configuration_that_no_longer_fits_can_be_lowered() {
+    let mut player = Player::new("esp32-0001", 64);
+    player.set_hw_defaults(0, 20, ledmapper_player::DEFAULT_COLOR_ORDER);
+    player.set_hw_defaults(1, 14, ledmapper_player::DEFAULT_COLOR_ORDER);
+    player.set_output_caps(2, 900);
+    player.set_channel_cap(1024);
+    player.set_led_capacity(900);
+    player.seed_led_count(0, 1024);
+    player.seed_led_count(1, 1024);
+    assert_eq!((player.led_count(0), player.led_count(1)), (Some(1024), Some(1024)));
+    assert_eq!(get_hw(&mut player).r#led_capacity, 900);
+    let hw = |ch: i32, n: i32| {
+        let mut cfg = pb::SetHardwareConfig::default();
+        cfg.set_channel(ch);
+        cfg.set_led_count(n);
+        cfg.set_commit(true);
+        CMsg::SetHardwareConfig(cfg)
+    };
+    for (ch, n) in [(0, 600), (1, 1024), (1, 300)] {
+        let Some(SMsg::HardwareConfigState(st)) = send(&mut player, hw(ch, n), 1.0) else {
+            panic!("channel {ch} = {n} refused");
+        };
+        assert!(!st.r#reboot_required, "channel {ch} = {n}");
+        assert!(!player.take_reboot_request());
+    }
+    // It fits now; growing past it is still refused.
+    expect_error(send(&mut player, hw(1, 301), 2.0), "bad_message");
+}
+
 /// Start a group capture: `led_count` physical LEDs at `offset` in a shared
 /// `space`-id code book, epoch pinned in the player's clock.
 fn start_group(player: &mut Player, led_count: u32, offset: i32, space: i32, epoch: f64, now: f64) -> Option<SMsg> {

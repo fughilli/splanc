@@ -32,6 +32,10 @@ volatile bool s_link = false;
 volatile uint32_t s_speed = 0;
 volatile bool s_full_duplex = false;
 const char *s_error = "";
+// What a bring-up takes of the internal DMA heap at its peak, less this task's own stack
+// (43,084 B measured with it), and what must stay.
+constexpr size_t kDmaNeed = 37 * 1024;
+constexpr size_t kDmaKeep = 8 * 1024;
 
 // Held by the bring-up task while it changes the driver and netif (seconds: the PHY
 // reset, the driver install), and by readers for a moment. A reader never waits on a
@@ -148,6 +152,15 @@ const char *apply_now(const NetoutEthConfig &cfg) {
   if (!cfg.enabled) {
     Log().printf("[eth] off\n");
     return nullptr;
+  }
+  // The driver's buffers come from the internal DMA heap that the C6 link and the LED output
+  // live on. Started without room for them it failed half way (emac_init) and left the rest
+  // of the player 1-2 KB.
+  const size_t room = heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+  if (room < kDmaNeed + kDmaKeep) {
+    Log().printf("[eth] not started: %u B of internal DMA memory free, it needs %u\n", (unsigned)room,
+                 (unsigned)(kDmaNeed + kDmaKeep));
+    return s_error = "no_memory";
   }
   if (!ensure_stack()) return s_error = "netif";
 
