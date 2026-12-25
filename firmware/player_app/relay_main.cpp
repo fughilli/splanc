@@ -704,6 +704,7 @@ extern "C" bool lm_topic_post(const uint8_t *, size_t, const float *, size_t, ui
 extern "C" void lm_topic_forget_mesh() {}
 extern "C" uint32_t lm_topic_local(uint32_t, uint8_t *, uint8_t *, float *, uint32_t *) { return 0; }
 extern "C" void lm_topic_mb_stats(uint32_t *, uint32_t *) {}
+extern "C" uint32_t lm_topic_reads() { return 0; }
 
 namespace {
 
