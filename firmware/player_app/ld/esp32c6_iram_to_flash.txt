@@ -59,19 +59,8 @@ iram: .text.lm_fx_shade .text._ZN15ledmapper_fx_vm7Program5parse* .text._ZN15led
 # the Rust player: #366's ~1.8 KB of new app code shifted `run` and moved fx_bench's
 # sweep16 by ~+6 k cycles (+18 %) with no change on the frame path. `fx_vm[0-9]*`
 # pins the whole fx_vm crate (every item path starts with a length digit).
-flash-first: .text._ZL11render_oncev .text._ZL8cc_applyPKh .text.lm_fx_update .text.lm_fx_last_update_outcome .text.lm_map_len .text.lm_map_led .text.lm_time_base .text._ZN20ledmapper_player_ffi16fx_advance_morph* .text._ZN15ledmapper_fx_vm2Vm* .text._ZN15ledmapper_fx_vm[0-9]*
-# ...and the rest of each frame, right behind it. render_once is inlined into render_task
-# (-O2, one caller), so `.text._ZL11render_oncev` above names no section and the frame's
-# ~4 KB body floated with main.cpp's link order. #674 (schedules) grew main.cpp ahead of it
-# by 556 B and the render task then stalled 37-44 ms on two rig C6s (c6-71226c, c6-711f48)
-# during every littlefs compaction (flash_render_netstack 3/3 FAIL in CI and on the bench),
-# with nothing else changed: on the same boards a 402 B dead pad behind render_task passed
-# and an 8186 B one (the same phase in the 8 KB-per-way cache) failed again. Under flash
-# auto-suspend a cache miss during an erase waits for a suspend + resume, so a cache-set
-# collision that is harmless otherwise becomes a dropped frame (docs/design/
-# flash-auto-suspend.md, "Code layout"). Pinned here with its per-frame callees.
-flash-first: .text._ZL11render_taskPv .text._ZL9xmit_taskPv .text._ZN5lm_tm7Cadence3addEx .text._ZL8fill_rgbP3RgbmS_ .text._ZL15poll_brightnessv .text._Z12ws2812_stagePKhmmS0_ .text._Z11ws2812_showPKhmmS0_ .text.lm_clock_observe .text.lm_tex_present .text.lm_live_drain .text.lm_sched_apply .text.lm_power_frame .text.lm_led_count .text.lm_fx_clock .text.lm_fx_active .text.lm_osc_drain .text.lm_perf_mode .text.lm_fps_on_frame .text.lm_fps_net_share_ms .text.lm_fps_current_fps .text.lm_fps_budget_cycles .text.lm_fxdbg_hold .text.lm_fxdbg_step
-# ...and what THOSE call every frame. The two lines above pinned the frame's own bodies,
+flash-first: .text._ZL11render_oncev .text.lm_fx_update .text.lm_fx_last_update_outcome .text.lm_map_len .text.lm_map_led .text.lm_time_base .text._ZN20ledmapper_player_ffi16fx_advance_morph* .text._ZN15ledmapper_fx_vm2Vm* .text._ZN15ledmapper_fx_vm[0-9]*
+# ...and what the frame calls every frame. The line above and render_task's below pin the frame's own bodies,
 # but their per-frame callees (uniform pool, power machine, brightness, schedule ramps,
 # crossfade, clock pool, OSC drain, the per-LED room lookup, the wire-out helpers, the
 # u128 division lm_fx_clock uses, micros/millis, fminf/fmaxf) still floated with link
@@ -80,9 +69,6 @@ flash-first: .text._ZL11render_taskPv .text._ZL9xmit_taskPv .text._ZN5lm_tm7Cade
 # with nothing changed on the frame path, and main itself crept 40.0 -> 42.7 k between
 # runs as unrelated code landed. Pinned here they no longer move with the app code.
 flash-first: .text._ZN20ledmapper_player_ffi12uniform_pool11apply_frame* .text._ZN20ledmapper_player_ffi12uniform_pool7publish* .text._ZN15ledmapper_power7Machine5frame* .text._ZN15ledmapper_power8envelope* .text.lm_brightness_gen .text.lm_brightness_u8 .text.lm_power_note_brightness .text._ZN16ledmapper_player6Player21set_output_brightness* .text._ZN20ledmapper_player_ffi17sched_apply_frame* .text.lm_sched_ramping .text._ZN20ledmapper_player_ffi9sched_ffi11ramps_frame* .text._ZN20ledmapper_player_ffi9sched_ffi10ramp_value* .text._ZN16ledmapper_player11apply_queue23ApplyQueue*7pop_due* .text.lm_fx_direct_pending .text.lm_fx_xf_frame .text.lm_fps_held .text._ZN13ledmapper_fps13FpsController8rung_fps* .text.lm_pattern_timing .text.lm_pattern_expire .text.lm_pattern_frame_shown .text.lm_counting_len .text._ZN16ledmapper_player6Player14pattern_timing* .text._ZN20ledmapper_player_ffi7room_of* .text._ZN20ledmapper_player_ffi9clock_ffi10pool_frame* .text._ZN20ledmapper_player_ffi9clock_ffi12pool_refresh* .text._ZN15ledmapper_clock10discipline9WallClock6now_us* .text._ZN15ledmapper_clock10discipline9WallClock8residual* .text._ZN15ledmapper_clock5guard9StepGuard7observe* .text._ZN16ledmapper_player6Player15shift_time_base* .text._ZN16ledmapper_player6Player9led_count* .text.lm_drv_publish .text._ZN13ledmapper_osc16Mailbox*5drain* .text._ZN20ledmapper_player_ffi11osc_targets* .text._ZN20ledmapper_player_ffi9osc_write* .text._ZN12_GLOBAL__N_111encode_laneEPhPKhmS2_ .text._ZN12_GLOBAL__N_19pad_blockEPhj .text._ZN12_GLOBAL__N_15routeEi .text._ZN12_GLOBAL__N_18transmitEPKhj .text._Z11ws2812_sendv .text.parlio_tx_unit_transmit .text.__udivti3 .text.__divti3 .text._ZN17compiler_builtins3int19specialized_div_rem12u128_div_rem* .text.micros .text.millis .text.fminf .text.fmaxf
-# ...and the cache lock's per-frame hooks (#920, main.cpp fx_cache_lock_*): render_task asks
-# for the render generation and runs the lock policy around every frame.
-flash-first: .text.lm_fx_render_gen .text._ZL16fx_cache_lock_doN13lm_cache_lock6Prober6ActionE .text._ZL17fx_cache_lock_all* .text._ZN13lm_cache_lock*
 # ...and fx_vm's own functions that LLVM emits as `.text.unlikely.*`, which the
 # `.text._ZN15ledmapper_fx_vm[0-9]*` glob above does not match. Called by symbol from
 # another crate (`.hidden` in the image), they land with the cold code at the END of the
@@ -90,17 +76,42 @@ flash-first: .text.lm_fx_render_gen .text._ZL16fx_cache_lock_doN13lm_cache_lock6
 # skips), Program::import_default_word (an unbound import slot) and Vm::prep_if_stale (each
 # frame's prep check). #1160 put +264 B of unrelated app code in front of them, which moved
 # fx_bench_groups' G2 grp_helper from 2209 to 2411-2419 cycles per LED (limit ~2346) with
-# nothing changed on the group path. Their own line, last, so no pinned address above
-# moves.
+# nothing changed on the group path. Their own line, so no pinned address above moves.
 flash-first: .text.unlikely._ZN15ledmapper_fx_vm[0-9]*
 # ...and the two per-frame player FFI functions LLVM also emits as `.text.unlikely.*`:
 # uniform_pool::apply_frame (lm_fx_update calls it every frame: the uniform pool's values into
 # the decks, a return when nothing is bound) and fx_advance_morph. lm_fx_update reaches them by
 # a far call (auipc + jalr), which frame_path_pinned_test did not see, so they sat with the cold
-# code at the end of the app and moved with it. Last again: nothing pinned above moves.
+# code at the end of the app and moved with it. Their own line again: nothing pinned above moves.
 flash-first: .text.unlikely._ZN20ledmapper_player_ffi12uniform_pool11apply_frame* .text.unlikely._ZN20ledmapper_player_ffi16fx_advance_morph*
 # fx_vm's compound stores copy through core's slice copy (a far call the old check missed).
 flash-first: .text._ZN4core5slice29_$LT$impl$u20$$u5b$T$u5d$$GT$15copy_from_slice*
+# The rest of render_task's per-frame callees outside main.cpp (the strip encoder, the
+# player FFI's per-frame calls, the render generation the cache lock reads): ahead of main.cpp's
+# own frame code below, so they do not move when it grows.
+flash-first: .text._Z12ws2812_stagePKhmmS0_ .text._Z11ws2812_showPKhmmS0_ .text.lm_clock_observe .text.lm_tex_present .text.lm_live_drain .text.lm_sched_apply .text.lm_power_frame .text.lm_led_count .text.lm_fx_clock .text.lm_fx_active .text.lm_osc_drain .text.lm_perf_mode .text.lm_fps_on_frame .text.lm_fps_net_share_ms .text.lm_fps_current_fps .text.lm_fps_budget_cycles .text.lm_fxdbg_hold .text.lm_fxdbg_step .text.lm_fx_render_gen
+# --- main.cpp's own frame code, LAST in the pinned block -----------------------------------
+# main.cpp changes in most firmware PRs, and its frame functions (render_task, cc_apply, the
+# cache lock hooks) grow with it. Pinned ahead of the lines above they shifted every one of them:
+# #1638 (+90 B) and #1649 (+148 B) grew render_task, which moved the group path's
+# `.text.unlikely` fx_vm functions (link::live_word, Vm::prep_if_stale) and the uniform pool by
+# +238 B and fx_bench_groups' G2 grp_helper from 2168 to 2320-2389 cycles per LED (limit ~2291),
+# 3 of 3 on main, with nothing changed on the group path. Here, behind everything else, their
+# growth moves nothing that is pinned. Keep new main.cpp frame code in these two lines, and code from elsewhere above them.
+# The cache lock's per-frame hooks (#920, main.cpp fx_cache_lock_*): render_task runs the lock
+# policy around every frame.
+flash-first: .text._ZL16fx_cache_lock_doN13lm_cache_lock6Prober6ActionE .text._ZL17fx_cache_lock_all* .text._ZN13lm_cache_lock*
+# ...and the rest of each frame. render_once is inlined into render_task
+# (-O2, one caller), so `.text._ZL11render_oncev` above names no section and the frame's
+# ~4 KB body floated with main.cpp's link order. #674 (schedules) grew main.cpp ahead of it
+# by 556 B and the render task then stalled 37-44 ms on two rig C6s (c6-71226c, c6-711f48)
+# during every littlefs compaction (flash_render_netstack 3/3 FAIL in CI and on the bench),
+# with nothing else changed: on the same boards a 402 B dead pad behind render_task passed
+# and an 8186 B one (the same phase in the 8 KB-per-way cache) failed again. Under flash
+# auto-suspend a cache miss during an erase waits for a suspend + resume, so a cache-set
+# collision that is harmless otherwise becomes a dropped frame (docs/design/
+# flash-auto-suspend.md, "Code layout"). Pinned here; its callees outside main.cpp are above.
+flash-first: .text._ZL11render_taskPv .text._ZL8cc_applyPKh .text._ZL9xmit_taskPv .text._ZN5lm_tm7Cadence3addEx .text._ZL8fill_rgbP3RgbmS_ .text._ZL15poll_brightnessv
 
 # --- the frame's read-only data, pinned FIRST in .flash.rodata ---------------------------------
 # The fx_vm interpreter reads its jump table (`run`'s match, 804 B) per opcode and the

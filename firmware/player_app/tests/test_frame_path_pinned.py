@@ -220,6 +220,38 @@ def pin_globs(rules_text):
     return globs
 
 
+# The header line in ld/esp32c6_iram_to_flash.txt that opens main.cpp's own frame code: the
+# `flash-first:` lines after it must be the block's last. main.cpp grows in most firmware PRs,
+# and anything pinned behind its frame code moved with it: #1638 and #1649 grew render_task by
+# 238 B, which moved the group path's fx_vm functions and fx_bench_groups' G2 rose ~7%.
+MAIN_GROUP = "# --- main.cpp's own frame code, LAST"
+
+
+def main_group_globs(rules_text):
+    """The pin globs after MAIN_GROUP (None if the header is missing)."""
+    i = rules_text.find(MAIN_GROUP)
+    if i < 0:
+        return None
+    return pin_globs(rules_text[i:])
+
+
+def main_group_last(syms, block, rules_text):
+    """Pinned functions outside main.cpp's group that sit after its first function: each moves
+    whenever main.cpp's frame code grows. Returns {name: why}."""
+    globs = main_group_globs(rules_text)
+    if globs is None:
+        return {"(rules)": f"missing the {MAIN_GROUP!r} header in ld/esp32c6_iram_to_flash.txt"}
+    group = {n for n in block if any(fnmatch.fnmatchcase(n, g) for g in globs)}
+    if not group:
+        return {"(rules)": "main.cpp's group pins nothing (render_task renamed?)"}
+    first = min(syms[n][0] for n in group)
+    return {
+        n: f"pinned after main.cpp's frame code (starts {first:#x}): move its rule above the group"
+        for n in block - group
+        if syms[n][0] >= first
+    }
+
+
 def check(objdump, elf, rules_text):
     syms = symbols(objdump, elf)
     globs = pin_globs(rules_text)
@@ -231,7 +263,7 @@ def check(objdump, elf, rules_text):
     end = max(syms[n][0] + syms[n][1] for n in block)
     cold = re.compile("|".join(COLD))
     g = calls(objdump, elf)
-    bad = {}
+    bad = main_group_last(syms, block, rules_text)
     for n in sorted(block):
         for c in g.get(n, ()):
             if c in syms and syms[c][0] >= end and not cold.search(c):
