@@ -1,7 +1,21 @@
 //! Topics on the netstack player (docs/design/mesh-messaging.md §2-3): this member's
 //! publications out, other members' topics into the uniform pool, and the neighbour topics.
-//! A submodule of mesh_ffi.rs: everything lives in its heap block, allocated only while the
-//! mesh is on.
+//! A submodule of mesh_ffi.rs. The topic state ([`Topics`], ~2 KB) is a heap allocation of
+//! its own ([`TopicSlot`]), not part of MESH ON's block: the block is what a re-form after
+//! MESH OFF must find in one piece (mesh_ffi.rs `BLOCK_MAX`). It exists only on a lamp that
+//! uses topics, made after the tick (loopTask; never on the frame path or in the stack's
+//! receive) when the first of these happens:
+//! - this member has something to publish (a running IMU, a local driver export, `MESH
+//!   TOPIC fake on`), checked every [`TOPO_EVERY_US`];
+//! - a topic packet arrives while a loaded effect subscribes to a topic from the mesh (the
+//!   pool says so: `lm_topic_reads`). Without a subscriber the packet is dropped: nothing
+//!   here would use its value;
+//! - a `MESH TOPIC` setting, or a `MESH TOPICS` query (the console, the agent's
+//!   list_topics): from then on this lamp records the publishers it hears.
+//! It is freed with the mesh. If the heap has no room, topics stay unavailable until the next
+//! MESH ON (logged once); the mesh itself is unaffected. The neighbour topics need none of
+//! it: they are posted only while a loaded effect reads them, and `MESH TOPICS` works them
+//! out when asked.
 //!
 //! - **Out.** One packet per pacer slot on [`Port::Topic`] carries the native IMU's `imu/*`
 //!   (when a sensor runs, or `MESH TOPIC fake on`) and the topics local drivers export
@@ -20,10 +34,17 @@ use splanc_mesh::topic::{self, imu, Header, Origins, Pacer, Scope, Writer};
 use splanc_mesh::topo::{self, Link, PoseKnown, NEIGHBOURS};
 use splanc_mesh::NodeId;
 
+use crate::mesh_heap::HeapBox;
 use crate::{Buf, Mesh, P};
+
+/// What the loaded effects' topic-bound uniforms read (uniform_pool.rs `lm_topic_reads`).
+pub const READS_MESH: u32 = 1;
+pub const READS_PEERS: u32 = 2;
+pub const READS_NEAREST: u32 = 4;
 
 extern "C" {
     // uniform_pool.rs (docs/design/mesh-messaging.md §2.5).
+    fn lm_topic_reads() -> u32;
     fn lm_topic_imu_sample(out: *mut f32, cap: u32) -> u32;
     fn lm_topic_post(name: *const u8, name_len: usize, vals: *const f32, n: usize, origin: u16, at_us: i64) -> bool;
     fn lm_topic_forget_mesh();
@@ -50,7 +71,85 @@ pub(crate) struct Seen {
     last_us: i64,
 }
 
-/// A member's topic state (console `MESH TOPIC ...`, `MESH TOPICS`).
+/// Where MESH ON's block keeps the topic state: a pointer to its allocation (none until the
+/// first use), and one word: the neighbour topics' last period and two flags. 8 B on the
+/// riscv32 players, which puts MESH ON's block back where it was before topics (BLOCK_MAX).
+/// All-zero bytes are the empty slot (the block is built zeroed).
+#[derive(Default)]
+pub(crate) struct TopicSlot {
+    st: Option<HeapBox<Topics>>,
+    /// [`SLOT_FAILED`], [`SLOT_WANTED`], and the low bits: the last [`TOPO_EVERY_US`] period
+    /// the neighbour topics / publisher check ran in (uptime / period, wrapping in ~8 years).
+    bits: u32,
+}
+
+/// The allocation failed: topics stay unavailable until the next MESH ON.
+const SLOT_FAILED: u32 = 1 << 31;
+/// A topic packet arrived before the state existed (dropped: the next one is kept).
+const SLOT_WANTED: u32 = 1 << 30;
+const SLOT_PERIOD: u32 = SLOT_WANTED - 1;
+
+impl TopicSlot {
+    pub(crate) fn get(&self) -> Option<&Topics> {
+        self.st.as_deref()
+    }
+
+    pub(crate) fn get_mut(&mut self) -> Option<&mut Topics> {
+        self.st.as_deref_mut()
+    }
+
+    pub(crate) fn failed(&self) -> bool {
+        self.bits & SLOT_FAILED != 0
+    }
+
+    /// The tick's receive saw a topic packet with no state to stash it in.
+    pub(crate) fn want(&mut self) {
+        self.bits |= SLOT_WANTED;
+    }
+
+    fn take_wanted(&mut self) -> bool {
+        let w = self.bits & SLOT_WANTED != 0;
+        self.bits &= !SLOT_WANTED;
+        w
+    }
+
+    /// True once per [`TOPO_EVERY_US`] period.
+    fn new_period(&mut self, now_us: i64) -> bool {
+        let p = (now_us / TOPO_EVERY_US) as u32 & SLOT_PERIOD;
+        if p == self.bits & SLOT_PERIOD {
+            return false;
+        }
+        self.bits = (self.bits & !SLOT_PERIOD) | p;
+        true
+    }
+}
+
+/// The topic state, allocated on first use (after the tick: loopTask, below render). False if
+/// it does not exist and cannot be made.
+pub(crate) fn ensure(m: &mut Mesh) -> bool {
+    if m.topics.st.is_some() {
+        return true;
+    }
+    if m.topics.failed() {
+        return false;
+    }
+    // SAFETY: init_in_place writes a whole Topics into the fresh allocation.
+    match unsafe { HeapBox::new_in_place(Topics::init_in_place) } {
+        Some(b) => {
+            m.topics.st = Some(b);
+            true
+        }
+        None => {
+            m.topics.bits |= SLOT_FAILED;
+            let n = core::mem::size_of::<Topics>();
+            m.log(format_args!("[mesh] topics: no room for their state ({n} B): unavailable until the next MESH ON"));
+            false
+        }
+    }
+}
+
+/// A member's topic state (console `MESH TOPIC ...`, `MESH TOPICS`): on the heap, in its
+/// [`TopicSlot`].
 pub(crate) struct Topics {
     pub(crate) pacer: Pacer,
     pub(crate) scope: Scope,
@@ -71,9 +170,6 @@ pub(crate) struct Topics {
     /// Records the pool's mailbox was too busy to take.
     pub(crate) post_busy: u32,
     pub(crate) seen: [Seen; SEEN],
-    topo_next_us: i64,
-    pub(crate) peers: u8,
-    pub(crate) nearest: [f32; 4],
     /// Topic packets copied out of the stack's tick, applied after it ([`drain_inbox`]).
     /// Here rather than in `ns_mesh_tick`'s frame: that frame is the base of the deepest
     /// tick path (blobs -> session crypto), which the front end's 15 KB meshtick stack
@@ -98,9 +194,6 @@ impl Default for Topics {
             rx_self: 0,
             post_busy: 0,
             seen: [Seen::default(); SEEN],
-            topo_next_us: 0,
-            peers: 0,
-            nearest: [0.0, 0.0, 0.0, NO_DISTANCE],
             inbox: [None; 4],
         }
     }
@@ -118,7 +211,6 @@ impl Topics {
         f!((*p).pacer).write(Pacer::default());
         f!((*p).scope).write(Scope::Local);
         f!((*p).fake).write(false);
-        f!((*p).nearest).write([0.0, 0.0, 0.0, NO_DISTANCE]);
         for i in 0..4 {
             f!((*p).inbox[i]).write(None);
         }
@@ -131,6 +223,16 @@ impl Topics {
         self.post_busy = 0;
         self.seen = [Seen::default(); SEEN];
     }
+}
+
+/// The topic state, or return: every function below runs only once it exists.
+macro_rules! st {
+    ($m:expr) => {
+        match $m.topics.st.as_deref_mut() {
+            Some(t) => t,
+            None => return,
+        }
+    };
 }
 
 /// Copy a received topic packet out of the tick (the tick borrows the stack): up to 4 per tick,
@@ -152,10 +254,13 @@ pub(crate) fn stash(inb: &mut [Option<Inbound>; 4], origin: NodeId, body: &[u8])
 // Out of line, like rx / tx / neighbours: what it copies stays off ns_mesh_tick's frame.
 #[inline(never)]
 pub(crate) fn drain_inbox(m: &mut Mesh, now_us: i64) {
-    for i in 0..m.topics.inbox.len() {
-        if let Some((origin, n, b)) = m.topics.inbox[i].take() {
-            rx(m, now_us, origin, &b[..n as usize]);
-        }
+    // A packet came with no state to keep it: worth one only if a loaded effect subscribes.
+    if m.topics.take_wanted() && reads() & READS_MESH != 0 {
+        ensure(m);
+    }
+    for i in 0..4 {
+        let Some((origin, n, b)) = m.topics.get_mut().and_then(|t| t.inbox[i].take()) else { continue };
+        rx(m, now_us, origin, &b[..n as usize]);
     }
 }
 
@@ -164,19 +269,22 @@ pub(crate) fn drain_inbox(m: &mut Mesh, now_us: i64) {
 // path (blobs -> session crypto) carries (the front end's 15 KB meshtick stack bound).
 #[inline(never)]
 pub(crate) fn rx(m: &mut Mesh, now_us: i64, origin: NodeId, body: &[u8]) {
+    if m.topics.get().is_none() {
+        return;
+    }
     if origin == m.stack.me() {
-        m.topics.rx_self += 1;
+        st!(m).rx_self += 1;
         return;
     }
     let mesh_now = m.stack.time.synced().then(|| m.stack.time.mesh_us(now_us));
     // Validate first (decode delivers nothing from a bad packet), then accept by sequence.
     let Some((h, _)) = topic::decode(body, |_, _| {}) else {
-        m.topics.rx.bad += 1;
+        st!(m).rx.bad += 1;
         return;
     };
     let lat = mesh_now.and_then(|t| h.latency_us(t));
-    let first = m.topics.rx.o.iter().all(|s| s.rx == 0 || s.origin != origin);
-    if !m.topics.rx.slot(origin).accept(origin, h.seq, now_us, lat) {
+    let first = st!(m).rx.o.iter().all(|s| s.rx == 0 || s.origin != origin);
+    if !st!(m).rx.slot(origin).accept(origin, h.seq, now_us, lat) {
         return;
     }
     if first {
@@ -184,7 +292,7 @@ pub(crate) fn rx(m: &mut Mesh, now_us: i64, origin: NodeId, body: &[u8]) {
     }
     // A negative latency (a clock step) or none: produced now.
     let at = now_us - lat.unwrap_or(0).max(0) as i64;
-    let t = &mut m.topics;
+    let t = st!(m);
     let mut busy = 0;
     topic::decode(body, |name, vals| {
         // SAFETY: loop task (the pool's one poster); pointers valid for the call.
@@ -215,12 +323,12 @@ fn note_seen(seen: &mut [Seen; SEEN], name: &[u8], width: usize, origin: NodeId,
 // Out of line: its packet buffers stay off ns_mesh_tick's frame (see `Topics::inbox`).
 #[inline(never)]
 pub(crate) fn tx(m: &mut Mesh, now_us: i64) {
-    if !m.topics.pacer.slot_open(now_us) || !m.stack.membership.is_member() {
+    if !st!(m).pacer.slot_open(now_us) || !m.stack.membership.is_member() {
         return;
     }
     // The IMU (or synthetic values).
-    let imu_vals = if m.topics.fake {
-        Some(imu::fake_vals(m.topics.seq))
+    let imu_vals = if st!(m).fake {
+        Some(imu::fake_vals(st!(m).seq))
     } else {
         let mut v = [0.0f32; imu::N_VALS];
         // SAFETY: v holds N_VALS floats.
@@ -243,20 +351,20 @@ pub(crate) fn tx(m: &mut Mesh, now_us: i64) {
         *w = width as u8;
         n_local += 1;
     }
-    let changed_local = local[..n_local].iter().enumerate().any(|(k, l)| l.4 != m.topics.local_gen[k]);
-    let changed_imu = imu_vals.is_some_and(|v| {
-        m.topics.fake || imu::moving(&v) || [v[imu::EVENTS[0]], v[imu::EVENTS[1]]] != m.topics.events
-    });
+    let local_gen = st!(m).local_gen;
+    let changed_local = local[..n_local].iter().enumerate().any(|(k, l)| l.4 != local_gen[k]);
+    let (fake, events) = (st!(m).fake, st!(m).events);
+    let changed_imu = imu_vals.is_some_and(|v| fake || imu::moving(&v) || [v[imu::EVENTS[0]], v[imu::EVENTS[1]]] != events);
     if imu_vals.is_none() && n_local == 0 {
         return;
     }
-    if !m.topics.pacer.due(now_us, changed_imu || changed_local) {
+    if !st!(m).pacer.due(now_us, changed_imu || changed_local) {
         return;
     }
     let stamp = m.stack.time.synced().then(|| m.stack.time.mesh_us(now_us));
     let mut b = [0u8; P];
     let cap = m.stack.node.max_payload().min(P);
-    let Some(mut w) = Writer::new(&mut b[..cap], Header::new(m.topics.seq, stamp, m.topics.scope, m.topics.fake)) else {
+    let Some(mut w) = Writer::new(&mut b[..cap], Header::new(st!(m).seq, stamp, st!(m).scope, st!(m).fake)) else {
         return;
     };
     if let Some(v) = imu_vals {
@@ -264,7 +372,7 @@ pub(crate) fn tx(m: &mut Mesh, now_us: i64) {
             w.push(name.as_bytes(), &v[i..i + n]);
         }
     }
-    let mut sent_gen = m.topics.local_gen;
+    let mut sent_gen = st!(m).local_gen;
     for (k, (name, nl, vals, width, gen)) in local[..n_local].iter().enumerate() {
         if w.push(&name[..*nl as usize], &vals[..*width as usize]) {
             sent_gen[k] = *gen;
@@ -275,14 +383,14 @@ pub(crate) fn tx(m: &mut Mesh, now_us: i64) {
     }
     let (len, records) = (w.len(), w.records());
     // A refusal (outbox full) waits for the next slot: the next values replace these.
-    m.topics.pacer.sent(now_us);
-    let r = match m.topics.scope {
+    st!(m).pacer.sent(now_us);
+    let r = match st!(m).scope {
         Scope::Local => m.stack.send_local(Port::Topic, &b[..len]),
         Scope::Mesh => m.stack.send(swarm_net::mesh::BROADCAST, Port::Topic, &b[..len], false),
     };
     match r {
         Ok(_) => {
-            let t = &mut m.topics;
+            let t = st!(m);
             t.tx += 1;
             t.tx_bytes = t.tx_bytes.wrapping_add(len as u32);
             t.tx_records = t.tx_records.wrapping_add(records as u32);
@@ -292,18 +400,32 @@ pub(crate) fn tx(m: &mut Mesh, now_us: i64) {
                 t.events = [v[imu::EVENTS[0]], v[imu::EVENTS[1]]];
             }
         }
-        Err(_) => m.topics.tx_refused += 1,
+        Err(_) => st!(m).tx_refused += 1,
     }
 }
 
-/// The neighbour topics (`mesh/peers`, `mesh/nearest`), posted locally.
-// Out of line: its packet buffers stay off ns_mesh_tick's frame (see `Topics::inbox`).
-#[inline(never)]
-pub(crate) fn neighbours(m: &mut Mesh, now_us: i64) {
-    if now_us < m.topics.topo_next_us {
-        return;
+/// What the loaded effects read from the mesh's topics (uniform_pool.rs).
+fn reads() -> u32 {
+    // SAFETY: a plain read of the pool's per-deck flags (loop task, where binds happen).
+    unsafe { lm_topic_reads() }
+}
+
+/// Whether this member has a topic to publish: a running IMU (or synthetic values asked for:
+/// they need the state already), or a local driver export.
+fn has_publication() -> bool {
+    let mut v = [0.0f32; imu::N_VALS];
+    let (mut name, mut nl, mut vals, mut gen) = ([0u8; topic::NAME_MAX + 1], 0u8, [0.0f32; topic::VALS_MAX], 0u32);
+    // SAFETY: the buffers hold N_VALS floats / NAME_MAX + 1 bytes / VALS_MAX floats / a u32.
+    unsafe {
+        lm_topic_imu_sample(v.as_mut_ptr(), v.len() as u32) as usize == v.len()
+            || lm_topic_local(0, name.as_mut_ptr(), &mut nl, vals.as_mut_ptr(), &mut gen) != 0
     }
-    m.topics.topo_next_us = now_us + TOPO_EVERY_US;
+}
+
+/// This member's one-hop neighbours and the nearest one: (peers, [direction in this
+/// fixture's frame, distance m]): the FTM range when ranged, else the room poses; distance
+/// [`NO_DISTANCE`] with neither.
+pub(crate) fn nearest(m: &Mesh, now_us: i64) -> (u8, [f32; 4]) {
     let mut links = [Link::default(); NEIGHBOURS];
     let n = m.stack.links(now_us, &mut links);
     let own = match m.stack.topo.pose {
@@ -334,13 +456,35 @@ pub(crate) fn neighbours(m: &mut Mesh, now_us: i64) {
         Some((d, r)) => [d[0], d[1], d[2], r],
         None => [0.0, 0.0, 0.0, NO_DISTANCE],
     };
-    m.topics.peers = n as u8;
-    m.topics.nearest = nearest;
+    (n as u8, nearest)
+}
+
+/// Every [`TOPO_EVERY_US`]: the topic state made for a member that has something to publish,
+/// and the neighbour topics (`mesh/peers`, `mesh/nearest`) posted locally, each only while a
+/// loaded effect reads it (they need no topic state).
+// Out of line: its buffers stay off ns_mesh_tick's frame (see `Topics::inbox`).
+#[inline(never)]
+pub(crate) fn neighbours(m: &mut Mesh, now_us: i64) {
+    if !m.topics.new_period(now_us) {
+        return;
+    }
+    if m.topics.st.is_none() && !m.topics.failed() && m.stack.membership.is_member() && has_publication() {
+        ensure(m);
+    }
+    let r = reads();
+    if r & (READS_PEERS | READS_NEAREST) == 0 {
+        return;
+    }
+    let (n, near) = nearest(m, now_us);
     // SAFETY: loop task; the arrays outlive the calls.
     unsafe {
-        let peers = [n as f32];
-        lm_topic_post(b"mesh/peers".as_ptr(), 10, peers.as_ptr(), 1, 0, now_us);
-        lm_topic_post(b"mesh/nearest".as_ptr(), 12, nearest.as_ptr(), 4, 0, now_us);
+        if r & READS_PEERS != 0 {
+            let peers = [n as f32];
+            lm_topic_post(b"mesh/peers".as_ptr(), 10, peers.as_ptr(), 1, 0, now_us);
+        }
+        if r & READS_NEAREST != 0 {
+            lm_topic_post(b"mesh/nearest".as_ptr(), 12, near.as_ptr(), 4, 0, now_us);
+        }
     }
 }
 
@@ -358,12 +502,19 @@ pub(crate) fn forget() {
 /// publishers heard, then one line per topic heard.
 pub(crate) fn report(m: &Mesh, idx: u32, now: i64, w: &mut Buf<'_>) -> Option<core::fmt::Result> {
     use core::fmt::Write;
-    let t = &m.topics;
     let idx = idx as usize;
+    let Some(t) = m.topics.get() else {
+        // No room for it (a `MESH TOPICS` query makes it otherwise).
+        let (peers, near) = nearest(m, now);
+        return (idx == 0).then(|| {
+            write!(w, "[mesh] topic state={} peers={peers} nearest_milli={},{},{},{}", if m.topics.failed() { "no_memory" } else { "none" }, milli(near[0]), milli(near[1]), milli(near[2]), milli(near[3]))
+        });
+    };
     if idx == 0 {
         let (mut posted, mut full) = (0u32, 0u32);
         // SAFETY: two out-params.
         unsafe { lm_topic_mb_stats(&mut posted, &mut full) };
+        let (peers, nearest) = nearest(m, now);
         return Some(write!(
             w,
             "[mesh] topic tx hz={} scope={} fake={} tx={} refused={} bytes={} records={} seq={} peers={} nearest_milli={},{},{},{} mb_posted={} mb_full={} post_busy={}",
@@ -375,12 +526,12 @@ pub(crate) fn report(m: &Mesh, idx: u32, now: i64, w: &mut Buf<'_>) -> Option<co
             t.tx_bytes,
             t.tx_records,
             t.seq,
-            t.peers,
+            peers,
             // Thousandths as integers: float formatting would pull ~15 KB of flash in.
-            milli(t.nearest[0]),
-            milli(t.nearest[1]),
-            milli(t.nearest[2]),
-            milli(t.nearest[3]),
+            milli(nearest[0]),
+            milli(nearest[1]),
+            milli(nearest[2]),
+            milli(nearest[3]),
             posted,
             full,
             t.post_busy,
