@@ -20,9 +20,9 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5240,
+    "test_cases": 5264,
     "test_cases_owned": 989,
-    "test_cases_unowned": 4251,
+    "test_cases_unowned": 4275,
     "test_cases_quarantined": 0,
     "gaps": 86
   },
@@ -2486,7 +2486,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1284,
+        "cases": 1308,
         "owned": 183,
         "quarantined": 0,
         "owners": [
@@ -18719,9 +18719,9 @@
       "file": "pi/hitl/tests/test_ci_orchestration.py"
     },
     {
-      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_post_merge_suite_is_gated_on_the_merge_train_status_and_fails_safe",
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_post_merge_suite_is_gated_on_the_merge_train_and_fails_safe",
       "target": "//pi/hitl/tests:hitl_test",
-      "path": "pi.hitl.tests.test_ci_orchestration::test_post_merge_suite_is_gated_on_the_merge_train_status_and_fails_safe",
+      "path": "pi.hitl.tests.test_ci_orchestration::test_post_merge_suite_is_gated_on_the_merge_train_and_fails_safe",
       "owner": "PR-36",
       "via": "tag",
       "status": "passed",
@@ -26136,6 +26136,16 @@
       "file": "pi/hitl/tests/test_mesh_invite_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_invite_core::test_near_rtts",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_invite_core::test_near_rtts",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_invite_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_invite_core::test_nearby_entry",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_invite_core::test_nearby_entry",
@@ -26149,6 +26159,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_invite_core::test_verdict",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_invite_core::test_verdict",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_invite_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_invite_core::test_verdict_rig_stamps",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_invite_core::test_verdict_rig_stamps",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -30329,6 +30349,226 @@
       "status": "passed",
       "declared": [],
       "file": "pi/hitl/tests/test_tls_churn.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_a_rerun_that_passed_and_the_skipped_label_runs_count_as_passed",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_train_gate::test_a_rerun_that_passed_and_the_skipped_label_runs_count_as_passed",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_train_gate.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_a_train_whose_newest_suite_did_not_pass_runs[checks0]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_train_gate::test_a_train_whose_newest_suite_did_not_pass_runs[checks0]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_train_gate.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_a_train_whose_newest_suite_did_not_pass_runs[checks1]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_train_gate::test_a_train_whose_newest_suite_did_not_pass_runs[checks1]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_train_gate.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_a_train_whose_newest_suite_did_not_pass_runs[checks2]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_train_gate::test_a_train_whose_newest_suite_did_not_pass_runs[checks2]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_train_gate.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_a_train_whose_newest_suite_did_not_pass_runs[checks3]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_train_gate::test_a_train_whose_newest_suite_did_not_pass_runs[checks3]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_train_gate.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_a_train_whose_newest_suite_did_not_pass_runs[checks4]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_train_gate::test_a_train_whose_newest_suite_did_not_pass_runs[checks4]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_train_gate.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_a_train_whose_newest_suite_did_not_pass_runs[checks5]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_train_gate::test_a_train_whose_newest_suite_did_not_pass_runs[checks5]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_train_gate.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_a_train_whose_newest_suite_did_not_pass_runs[checks6]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_train_gate::test_a_train_whose_newest_suite_did_not_pass_runs[checks6]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_train_gate.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_a_train_whose_newest_suite_did_not_pass_runs[checks7]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_train_gate::test_a_train_whose_newest_suite_did_not_pass_runs[checks7]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_train_gate.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_a_train_whose_newest_suite_did_not_pass_runs[checks8]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_train_gate::test_a_train_whose_newest_suite_did_not_pass_runs[checks8]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_train_gate.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_a_train_whose_newest_suite_did_not_pass_runs[checks9]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_train_gate::test_a_train_whose_newest_suite_did_not_pass_runs[checks9]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_train_gate.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_an_error_on_one_train_does_not_hide_the_one_that_matches",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_train_gate::test_an_error_on_one_train_does_not_hide_the_one_that_matches",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_train_gate.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_any_other_difference_runs[changed0]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_train_gate::test_any_other_difference_runs[changed0]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_train_gate.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_any_other_difference_runs[changed1]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_train_gate::test_any_other_difference_runs[changed1]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_train_gate.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_any_other_difference_runs[changed2]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_train_gate::test_any_other_difference_runs[changed2]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_train_gate.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_every_error_runs_the_suite_and_says_so",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_train_gate::test_every_error_runs_the_suite_and_says_so",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_train_gate.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_main_moved_on_skips_only_if_that_push_runs_the_gate",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_train_gate::test_main_moved_on_skips_only_if_that_push_runs_the_gate",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_train_gate.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_main_writes_the_decision",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_train_gate::test_main_writes_the_decision",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_train_gate.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_only_this_repos_train_prs_count",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_train_gate::test_only_this_repos_train_prs_count",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_train_gate.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_skips_when_a_train_passed_on_this_tree",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_train_gate::test_skips_when_a_train_passed_on_this_tree",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_train_gate.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_skips_when_only_the_bots_data_refresh_differs",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_train_gate::test_skips_when_only_the_bots_data_refresh_differs",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_train_gate.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_the_matching_train_is_found_among_others",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_train_gate::test_the_matching_train_is_found_among_others",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_train_gate.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_uniform_bench::test_clean_run_is_zero_drop_and_passes",
@@ -76804,7 +77044,7 @@
           "level": "simulation"
         },
         {
-          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_post_merge_suite_is_gated_on_the_merge_train_status_and_fails_safe",
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_post_merge_suite_is_gated_on_the_merge_train_and_fails_safe",
           "target": "//pi/hitl/tests:hitl_test",
           "selector": "tag",
           "via": "tag",
@@ -77295,7 +77535,7 @@
           "target": "//pi/hitl/tests:hitl_test"
         },
         {
-          "name": "pi.hitl.tests.test_ci_orchestration::test_post_merge_suite_is_gated_on_the_merge_train_status_and_fails_safe",
+          "name": "pi.hitl.tests.test_ci_orchestration::test_post_merge_suite_is_gated_on_the_merge_train_and_fails_safe",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/hitl/tests:hitl_test"
