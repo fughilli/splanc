@@ -16,8 +16,11 @@ other.
 """
 
 load("@pypi//:requirements.bzl", "requirement")
-load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
+load("@rules_python//python:defs.bzl", "py_binary", "py_library")
 load(":hitl_test.bzl", "hitl_test")
+
+# py_test: rules_python's, plus a `<name>_imports` check (no rig) for each hitl test.
+load(":import_check.bzl", "py_test")
 
 package(default_visibility = ["//visibility:public"])
 
