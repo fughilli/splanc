@@ -6361,6 +6361,15 @@ static void run_fx_jit_bench() {
 }
 #endif  // LM_FX_JIT_BENCH
 
+// The per-LED store (positions, topology). On the P4 in PSRAM: 19 B per LED, read in order as
+// the frame is shaded, so the caches hide it, and internal RAM goes to what needs it.
+static uint8_t *led_store_alloc(size_t bytes) {
+#if CONFIG_IDF_TARGET_ESP32P4
+  if (void *p = heap_caps_aligned_alloc(4, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)) return static_cast<uint8_t *>(p);
+#endif
+  return static_cast<uint8_t *>(heap_caps_aligned_alloc(4, bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+}
+
 // Size + allocate the per-LED buffers ONCE, for the persisted channel counts
 // (hw_len0/1; kDefaultLedCapacity when none), before anything else takes heap:
 // the render buffer `leds`, the player's per-LED store (bound to the Rust core),
@@ -6370,8 +6379,12 @@ static void run_fx_jit_bench() {
 // kHeapFloor free after the running board's kRuntimeHeapReserve.
 static uint32_t led_buffer_bytes(uint32_t leds_n, uint32_t dma_n) {
   const uint32_t kBlock = 16;  // TLSF block header + alignment, per allocation
+#if CONFIG_IDF_TARGET_ESP32P4
+  return leds_n * sizeof(Rgb) + (uint32_t)ws2812_buffer_bytes(dma_n) + 2 * kBlock;  // the store: led_store_alloc
+#else
   return leds_n * sizeof(Rgb) + (uint32_t)ws2812_buffer_bytes(dma_n) +
          (uint32_t)lm_led_store_bytes(leds_n) + 3 * kBlock;
+#endif
 }
 
 // ...and the dithering buffers with them (g_hp, g_pdm_err): what `leds_n` LEDs take in all.
@@ -6451,8 +6464,7 @@ static void led_store_begin() {
   if (dma > kMaxLeds) dma = kMaxLeds;
   leds = static_cast<Rgb *>(heap_caps_malloc(cap * sizeof(Rgb), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
   size_t store_bytes = lm_led_store_bytes(cap);
-  uint8_t *store = static_cast<uint8_t *>(
-      heap_caps_aligned_alloc(4, store_bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+  uint8_t *store = led_store_alloc(store_bytes);
   if (!leds || !store || !lm_led_store_bind(store, store_bytes, cap)) {
     // Can't happen at boot with the floor above; never run without a buffer.
     Log().printf("[led] LED buffers for %u LEDs FAILED; falling back to 64\n", (unsigned)cap);
@@ -6461,7 +6473,7 @@ static void led_store_begin() {
     cap = dma = 64;
     leds = static_cast<Rgb *>(heap_caps_malloc(cap * sizeof(Rgb), MALLOC_CAP_INTERNAL));
     store_bytes = lm_led_store_bytes(cap);
-    store = static_cast<uint8_t *>(heap_caps_aligned_alloc(4, store_bytes, MALLOC_CAP_INTERNAL));
+    store = led_store_alloc(store_bytes);
     lm_led_store_bind(store, store_bytes, cap);
   }
   g_led_cap = cap;
