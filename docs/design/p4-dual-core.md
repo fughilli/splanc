@@ -28,13 +28,20 @@ encode.
 | JPEG, H.264, ISP | These decode images and video into textures. They don't make `shade()` faster; they matter only for texture streaming. | n/a for render speed |
 | PPA | Covered in [p4-pie-simd.md](p4-pie-simd.md) §6 (blend not bit-exact; fill slower at LED sizes). | — |
 
-**Since these measurements (rebased 2026-12-25).** `-Os` is on main (#923), so only the
-second core is still to gain. Low-brightness dithering (#977) added a pass that runs on
-one core, `pdm::quantize`: about 35 instructions per channel in the P4 image, so roughly
-100–150 cycles/LED (estimated from the disassembly, not measured). The split itself covers
-the new 16-bit frame and the straight-line default layout. The ×2 on `shade()` doesn't
-depend on either change; on the averages above (2059 → 1182 cycles/LED) the whole frame
-comes to about ×1.6 instead of ×1.7. The device numbers have not been re-measured.
+**Whole frame in the player, against main (2026-12-25).** The table above is the bench. This
+is the player's own render loop on a rig P4 + C6 board: update, shade, gamma and the
+dithering pass (#977), without the wire encode, which is the same on both (62 cycles/LED).
+Each build rendered the same 120 frames of 20 effects and a crossfade, at the same times.
+Repeat runs agree within 1 %.
+
+| LEDs | 16 effects that split: median (range) | 4 that don't, and the crossfade | plasma | noise |
+|---|---|---|---|---|
+| 60 | ×1.58 (×1.17 to ×1.77) | ×0.99 to ×1.01 | 0.34 → 0.19 ms | 0.42 → 0.24 ms |
+| 300 | ×1.76 (×1.48 to ×1.84) | ×1.00 to ×1.01 | 1.55 → 0.84 ms | 1.94 → 1.06 ms |
+| 1024 | ×1.84 (×1.67 to ×1.91) | ×0.99 to ×1.02 | 5.24 → 2.74 ms | 6.55 → 3.42 ms |
+
+The bench figures hold too: shade ×1.98 median on the 198 (all effects 2008 → 1168
+cycles/LED), 234/234 digests equal.
 
 ## 2. Two cores, one frame
 
@@ -83,6 +90,14 @@ correction and encode.
 **Stack.** The core-1 worker's stack peaked at 2,704 bytes across the whole bench, which
 runs the same lanes and scalar-fallback path. The player gives it 6,144.
 
+**Internal RAM.** The C6 link, Ethernet and the LED output share the P4's internal DMA heap
+([ram-budget.md](ram-budget.md)). The first version kept 89 KB of per-core state in static RAM,
+and on a board the link then had no memory and the C6 stayed unreachable. Now core 0 uses the
+single-core path's lane scratch and LEDs (a frame is either split or not), and the scalar
+fallback's four VM copies and the purity scan's bits are in PSRAM. What is left is core 1's
+lane scratch and LEDs and its stack, 33 KB. The update buffers and the per-LED store gave back
+more than that. Without PSRAM the player renders on one core.
+
 ## 3. The `-Os` bug
 
 The esp32c6 and esp32c3 cc toolchains got `-Os` in `embedded-toolchain-os.patch`, and
@@ -112,9 +127,6 @@ Two lessons from bringing it up:
 
 ## 5. Not yet done
 
-- An LED-backed run of the player's dual-core path. The bench covers the engine on the
-  device, and `shade_smp_test` covers the player's split on the host, including
-  crossfades, the memo cache and stateful effects. The board used here had no map, so
-  its render loop never shaded. The `LM_FXDG` test image now digests split frames too, in LED
-  order, so its check against the host (p4-pie-simd.md) covers this path once it is run.
-  The player did boot cleanly with the worker running.
+- A look at real LEDs. The rig's P4 has no strip attached. The player's split path is checked
+  there by digest (the `LM_FXDG` test image: 540/540 frames equal the host, two of its
+  four effects split), and on the host by `shade_smp_test`.

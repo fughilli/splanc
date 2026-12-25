@@ -792,6 +792,55 @@ fn import_word_direct(
     prog.import_default_word(slot)
 }
 
+/// `let $cx`: what a lane pass on `$vm` reads. A macro, so it borrows only the fields it
+/// names and the caller can lend `lane_w` alongside (copying that out and back per batch
+/// cost about 1 % of a one-core frame on the P4).
+macro_rules! lanes_cx {
+    ($cx:ident, $vm:ident, $prog:ident, $frame:ident, $leds:ident) => {
+        let arena: &[u8] = if $vm.arena_ptr.is_null() || $vm.arena_len == 0 {
+            &[]
+        } else {
+            // SAFETY: bound via set_arena; read-only during the pass (writes
+            // are deferred to the commit below).
+            unsafe { core::slice::from_raw_parts($vm.arena_ptr, $vm.arena_len) }
+        };
+        let memo = if $vm.memo_ptr.is_null() {
+            None
+        } else {
+            Some(Memo {
+                owner: core::ptr::null(),
+                ptr: $vm.memo_ptr,
+                len: led_cache_bytes($vm.memo_words, $vm.memo_leds),
+                words: $vm.memo_words,
+                leds: $vm.memo_leds,
+                link_ptr: $vm.link_ptr,
+                link_len: $vm.link_len,
+            })
+        };
+        let g = GraphRef {
+            n_seg: $vm.n_seg,
+            seg_len: &$vm.seg_len,
+            seg_node: &$vm.seg_node,
+            node_deg: &$vm.node_deg,
+            node_seg: &$vm.node_seg,
+            node_side: &$vm.node_side,
+        };
+        let $cx = Cx {
+            prog: $prog,
+            uniforms: &$vm.uniforms,
+            state: &$vm.state,
+            frame: $frame,
+            leds: $leds,
+            graph: &g,
+            dist: &$vm.dist_src,
+            arena,
+            memo,
+            link_ptr: $vm.link_ptr,
+            link_len: $vm.link_len,
+        };
+    };
+}
+
 impl Vm {
     /// What the lane executor learned about the loaded program (see [`LaneW`]).
     pub fn lane_w(&self) -> &LaneW {
@@ -814,11 +863,8 @@ impl Vm {
         out: &mut [Rgb; L],
     ) -> Result<(), Bail> {
         self.prep_frame(prog, frame, budget);
-        // The learned write set lives in the VM; lend it to the read-only pass.
-        let mut w = core::mem::replace(&mut self.lane_w, LaneW::new());
-        let r = self.lanes_pass(&mut w, prog, frame, leds, sc, budget, out);
-        self.lane_w = w;
-        r?;
+        lanes_cx!(cx, self, prog, frame, leds);
+        lanes_pass(&cx, &mut self.lane_w, sc, budget, out)?;
         // Commit the owned writes in lane order (a padded lane repeats its twin's
         // identical writes).
         if !self.lane_w.writes() {
@@ -870,95 +916,44 @@ impl Vm {
         budget: &Budget,
         out: &mut [Rgb; L],
     ) -> Result<(), Bail> {
-        self.lanes_pass(w, prog, frame, leds, sc, budget, out)?;
+        lanes_cx!(cx, self, prog, frame, leds);
+        lanes_pass(&cx, w, sc, budget, out)?;
         if w.writes() {
             return Err(Bail::Unsupported);
         }
         Ok(())
     }
+}
 
-    /// One lane pass with learning and retries; the writes stay in `sc`'s logs.
-    #[allow(clippy::too_many_arguments)]
-    fn lanes_pass(
-        &self,
-        w: &mut LaneW,
-        prog: &Program,
-        frame: &Frame,
-        leds: &[Led; L],
-        sc: &mut LaneScratch,
-        budget: &Budget,
-        out: &mut [Rgb; L],
-    ) -> Result<(), Bail> {
-        let key = (prog.code.as_ptr() as usize, prog.code.len());
-        if w.key != key {
-            *w = LaneW::new();
-            w.key = key;
-        }
-        let arena: &[u8] = if self.arena_ptr.is_null() || self.arena_len == 0 {
-            &[]
+/// One lane pass with learning and retries; the writes stay in `sc`'s logs.
+fn lanes_pass(cx: &Cx, w: &mut LaneW, sc: &mut LaneScratch, budget: &Budget, out: &mut [Rgb; L]) -> Result<(), Bail> {
+    let key = (cx.prog.code.as_ptr() as usize, cx.prog.code.len());
+    if w.key != key {
+        *w = LaneW::new();
+        w.key = key;
+    }
+    // A bail that taught `w` something (a newly written region, or the
+    // switch to SIMT) had no effects (writes commit only on success):
+    // rerun the batch with what it learned, so the caller's policy only
+    // sees real fallbacks. Bounded: each retry adds to `w`.
+    let mut tries = 0;
+    loop {
+        let before = w.gen;
+        let r = if w.simt {
+            run_lanes::<true>(cx, sc, w, budget, out)
         } else {
-            // SAFETY: bound via set_arena; read-only during the pass (writes
-            // are deferred to the commit below).
-            unsafe { core::slice::from_raw_parts(self.arena_ptr, self.arena_len) }
-        };
-        let memo = if self.memo_ptr.is_null() {
-            None
-        } else {
-            Some(Memo {
-                owner: core::ptr::null(),
-                ptr: self.memo_ptr,
-                len: led_cache_bytes(self.memo_words, self.memo_leds),
-                words: self.memo_words,
-                leds: self.memo_leds,
-                link_ptr: self.link_ptr,
-                link_len: self.link_len,
-            })
-        };
-        let g = GraphRef {
-            n_seg: self.n_seg,
-            seg_len: &self.seg_len,
-            seg_node: &self.seg_node,
-            node_deg: &self.node_deg,
-            node_seg: &self.node_seg,
-            node_side: &self.node_side,
-        };
-        let cx = Cx {
-            prog,
-            uniforms: &self.uniforms,
-            state: &self.state,
-            frame,
-            leds,
-            graph: &g,
-            dist: &self.dist_src,
-            arena,
-            memo,
-            link_ptr: self.link_ptr,
-            link_len: self.link_len,
-        };
-        // A bail that taught `w` something (a newly written region, or the
-        // switch to SIMT) had no effects (writes commit only on success):
-        // rerun the batch with what it learned, so the caller's policy only
-        // sees real fallbacks. Bounded: each retry adds to `w`.
-        let mut tries = 0;
-        let r = loop {
-            let before = w.gen;
-            let r = if w.simt {
-                run_lanes::<true>(&cx, sc, w, budget, out)
-            } else {
-                let r = run_lanes::<false>(&cx, sc, w, budget, out);
-                if r.is_ok() {
-                    w.streak = 0;
-                }
-                r
-            };
-            match r {
-                Err(Bail::Diverged) if tries < 8 && w.gen != before => {
-                    tries += 1;
-                }
-                r => break r,
+            let r = run_lanes::<false>(cx, sc, w, budget, out);
+            if r.is_ok() {
+                w.streak = 0;
             }
+            r
         };
-        r
+        match r {
+            Err(Bail::Diverged) if tries < 8 && w.gen != before => {
+                tries += 1;
+            }
+            r => break r,
+        }
     }
 }
 

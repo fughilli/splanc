@@ -512,6 +512,10 @@ bool lm_fxdg_deck_b(const uint8_t *fxb, size_t len, float pos, bool ppa);
 // FULL, lanes or smp off).
 uint32_t lm_fx_smp_begin(void);
 uint32_t lm_fx_smp_batch(uint32_t core, uint32_t idx0, uint32_t n, const float *xyz, uint8_t *rgb);
+// Memory for the scalar fallback's VM copies (PSRAM), bound once before the render task
+// starts; unbound, lm_fx_smp_begin always says 0.
+size_t lm_fx_smp_bytes(void);
+bool lm_fx_smp_bind(uint8_t *mem, size_t len);
 // Second-core switch: on = 1/0, < 0 report only; status line to out.
 size_t lm_fx_smp(int32_t on, char *out, size_t cap);
 #endif

@@ -1815,7 +1815,7 @@ struct P4Xfade {
 static ppa_client_handle_t s_xf_ppa = nullptr;
 static uint8_t *s_xf_buf[3] = {};
 static size_t s_xf_cap = 0;
-static uint8_t s_xf_flags[kMaxLeds];
+static uint8_t *s_xf_flags = nullptr;  // kMaxLeds, with the frame buffers
 static bool s_xf_unavailable = false;  // registration/allocation failed once: CPU only
 
 // True (and `xf` set up) when this frame is a PPA crossfade. First use registers the
@@ -1838,6 +1838,8 @@ __attribute__((noinline)) static bool p4_ppa_xfade_begin(uint32_t n, P4Xfade *xf
         p = static_cast<uint8_t *>(heap_caps_aligned_calloc(128, 1, s_xf_cap, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
       ok = p != nullptr;
     }
+    if (ok) s_xf_flags = static_cast<uint8_t *>(heap_caps_calloc(kMaxLeds, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!s_xf_flags) ok = false;
     if (!ok) {
       s_xf_unavailable = true;
       Log().printf("[fx] PPA crossfade unavailable (no PPA client or buffers): CPU blend\n");
@@ -3926,7 +3928,7 @@ static void fx_cache_lock_end(uint32_t frame_c);
 #if CONFIG_IDF_TARGET_ESP32P4
 // A shaded LED's colour to the output: LM_PDM: the 16-bit frame (g_hp) through the 16-bit
 // gamma LUT, dithered to leds[] once the frame is shaded; else leds[], colour-corrected.
-static inline void p4_put_led(uint32_t i, const uint8_t *rgb) {
+__attribute__((always_inline)) static inline void p4_put_led(uint32_t i, const uint8_t *rgb) {
 #if defined(LM_PDM)
   uint16_t *h = &g_hp[i * 3];
   h[0] = g_lut16[0][rgb[0]];
@@ -3937,7 +3939,7 @@ static inline void p4_put_led(uint32_t i, const uint8_t *rgb) {
 #endif
 }
 // An LED the stored map has no entry for goes black.
-static inline void p4_dark_led(uint32_t i) {
+__attribute__((always_inline)) static inline void p4_dark_led(uint32_t i) {
 #if defined(LM_PDM)
   g_hp[i * 3] = g_hp[i * 3 + 1] = g_hp[i * 3 + 2] = 0;
 #else
@@ -3959,7 +3961,7 @@ static bool s_smp_unmapped = false;  // no map stored: the straight-line default
 #ifdef LM_FXDG
 // The digest is over the frame in LED order, so a split frame's colours are kept until
 // both cores are done: {shaded, r, g, b} per LED (shaded: 0 no map entry, 1 yes, 2 cancelled).
-static uint8_t s_smp_dg[kMaxLeds][4];
+static uint8_t (*s_smp_dg)[4] = nullptr;  // kMaxLeds of them, PSRAM
 #endif
 static uint32_t s_smp_bad[2] = {0, 0};
 static constexpr uint32_t kSmpChunk = 16;
@@ -4036,6 +4038,18 @@ static uint32_t smp_shade_frame(uint32_t n, bool unmapped) {
 }
 
 static void smp_start() {
+  // Internal RAM is short (the link's DMA buffers, Ethernet and TLS need it), so what the
+  // hot path doesn't touch goes to PSRAM. Without it, frames stay on one core.
+  const size_t vm_bytes = lm_fx_smp_bytes();
+  auto *vms = static_cast<uint8_t *>(heap_caps_aligned_alloc(16, vm_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!lm_fx_smp_bind(vms, vm_bytes)) {
+    Log().printf("[smp] no PSRAM for %u B: one core\n", (unsigned)vm_bytes);
+    free(vms);
+    return;
+  }
+#ifdef LM_FXDG
+  s_smp_dg = static_cast<uint8_t(*)[4]>(heap_caps_malloc(kMaxLeds * 4, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+#endif
   static StackType_t stack[kSmpTaskStack / sizeof(StackType_t)];
   static StaticTask_t tcb;
   static StaticSemaphore_t done_buf;
@@ -4509,6 +4523,7 @@ static uint32_t render_once() {
       // undithered, and there is no 16-bit frame to hold (below).
       pdm_direct = ppa_xf;
 #endif
+      }
 #ifdef LM_FXDG
       if (g_fxdg_phase >= 0 && g_fxdg_phase < 6) {
         uint32_t tb, db;
@@ -4520,7 +4535,6 @@ static uint32_t render_once() {
                      (unsigned)g_fxdg_ppa_max);
       }
 #endif
-      }
       (void)rgb;
       (void)xyz;
 #else
@@ -4581,16 +4595,6 @@ static uint32_t render_once() {
         uint32_t oc = lm_fx_last_update_outcome();
         Log().printf("[fx] t=%.2f frame=%u update=%s shade_cancelled=%u/%u\n",
                      fx_time_s, this_seq, kOc[oc <= 3 ? oc : 0], shade_bad, n);
-#if CONFIG_IDF_TARGET_ESP32P4
-        // Every 10 s: how many frames used both cores (docs/design/p4-dual-core.md).
-        static uint32_t smp_log_n = 0;
-        if (++smp_log_n % 10 == 0) {
-          char sl[160];
-          size_t k = lm_fx_smp(-1, sl, sizeof sl - 1);
-          sl[k] = 0;
-          Log().printf("[smp] %s\n", sl);
-        }
-#endif
         ft_due = true;  // the cadence line goes out after the timed span (below)
       }
     } else {
@@ -4635,6 +4639,16 @@ static uint32_t render_once() {
                      (unsigned)(g_fx_delay_min == 0xffffffffu ? 0 : g_fx_delay_min),
                      (unsigned)g_fx_delay_max, (unsigned)tw.achieved_fps, (unsigned)tt.reloads,
                      (unsigned)tt.stalls, (unsigned)tt.stalls_long, (unsigned)tw.loop_max_ms);
+#if CONFIG_IDF_TARGET_ESP32P4
+        // Every 10 s: how many frames used both cores (docs/design/p4-dual-core.md).
+        static uint32_t smp_log_n = 0;
+        if (++smp_log_n % 10 == 0) {
+          char sl[160];
+          size_t k = lm_fx_smp(-1, sl, sizeof sl - 1);
+          sl[k] = 0;
+          Log().printf("[smp] %s\n", sl);
+        }
+#endif
         if (g_xf_hold_us != 0) {
           // The crossfade hold this window: the two decks' compute it paced for.
           Log().printf("[xf] hold_us=%u held=%d\n", (unsigned)g_xf_hold_us, (int)lm_fps_held());

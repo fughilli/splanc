@@ -11,7 +11,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ledmapper_pb::ledmapper_::v1_ as pb;
 use ledmapper_player_ffi::{
-    lm_fx_shade, lm_fx_smp, lm_fx_smp_batch, lm_fx_smp_begin, lm_fx_update, lm_player_handle, lm_player_init,
+    lm_fx_shade, lm_fx_smp, lm_fx_smp_batch, lm_fx_smp_begin, lm_fx_smp_bind, lm_fx_smp_bytes,
+    lm_fx_update, lm_player_handle, lm_player_init,
 };
 use micropb::{MessageDecode, MessageEncode, PbEncoder};
 use pb::ClientMessage_::Msg as CMsg;
@@ -214,6 +215,14 @@ fn split_frames_match_per_led_shade() {
     lm_player_init(N as u32);
     submit(0, "plasma", PLASMA);
     let mut f = 0;
+    // No memory for the VM copies (a P4 without PSRAM): one core.
+    assert!(!unsafe { lm_fx_smp_bind(std::ptr::null_mut(), lm_fx_smp_bytes()) });
+    check_frame(f, false, "unbound");
+    f += 1;
+    let mem = vec![0u64; lm_fx_smp_bytes().div_ceil(8)].leak();
+    let (p, len) = (mem.as_mut_ptr() as *mut u8, 8 * mem.len());
+    assert!(!unsafe { lm_fx_smp_bind(p, lm_fx_smp_bytes() - 1) });
+    assert!(unsafe { lm_fx_smp_bind(p, len) });
     for _ in 0..3 {
         check_frame(f, true, "one deck");
         f += 1;

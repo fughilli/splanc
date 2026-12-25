@@ -19,7 +19,6 @@
 //! lm_fx_shade_batch's. A program that isn't pure (or PERF_FULL, or lanes off)
 //! renders on core 0 alone, exactly as before.
 
-use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use ledmapper_fx_vm::lanes::{LanePolicy, LaneScratch, LaneW, L};
@@ -35,16 +34,14 @@ static mut ON: bool = true;
 /// and whether its shade() may run on both cores.
 static mut KNOWN: [bool; N_DECKS] = [false; N_DECKS];
 static mut SAFE: [bool; N_DECKS] = [false; N_DECKS];
-/// The purity scan's visited bits, one per code byte.
-static mut SEEN: [u32; FX_MAX_BYTES / 32 + 1] = [0; FX_MAX_BYTES / 32 + 1];
+/// Words of the purity scan's visited bits, one per code byte (in the bound memory).
+const SEEN_WORDS: usize = FX_MAX_BYTES / 32 + 1;
 
 /// Bumped by every split frame: per-core state from an older frame is stale.
 static EPOCH: AtomicU32 = AtomicU32::new(0);
 
 /// One core's scratch for split frames.
 struct Core {
-    sc: LaneScratch,
-    leds: [[FxLed; L]; N_DECKS],
     led: [FxLed; N_DECKS],
     pol: [LanePolicy; N_DECKS],
     /// This core's learned write set / SIMT switch, per deck (fx_vm keeps the
@@ -52,8 +49,7 @@ struct Core {
     w: [LaneW; N_DECKS],
     /// The epoch `pol[d]` last started a frame in.
     pol_epoch: [u32; N_DECKS],
-    /// The scalar fallback's VM copies, and the epoch each was taken in.
-    own: [MaybeUninit<FxVm>; N_DECKS],
+    /// The epoch this core's scalar-fallback VM copies ([`own_vm`]) were taken in.
     own_epoch: [u32; N_DECKS],
     lanes: u32,
     scalar: u32,
@@ -77,18 +73,53 @@ const LED0: FxLed = FxLed {
 };
 
 const CORE0: Core = Core {
-    sc: LaneScratch::new(),
-    leds: [[LED0; L]; N_DECKS],
     led: [LED0; N_DECKS],
     pol: [LanePolicy::new(); N_DECKS],
     w: [W0; N_DECKS],
     pol_epoch: [0; N_DECKS],
-    own: [MaybeUninit::zeroed(), MaybeUninit::zeroed()],
     own_epoch: [0; N_DECKS],
     lanes: 0,
     scalar: 0,
 };
 static mut CORE: [Core; CORES] = [CORE0, CORE0];
+/// Core 1's lane scratch. Core 0 uses fx_lanes' own: a frame is either split or not, so
+/// the two never run at once, and internal RAM is what the P4 is shortest of.
+static mut SC1: LaneScratch = LaneScratch::new();
+/// ...and its lane LEDs (core 0: fx_lanes' again).
+static mut LEDS1: [[FxLed; L]; N_DECKS] = [[LED0; L]; N_DECKS];
+/// The scalar fallback's VM copies, one per core and deck: `CORES * N_DECKS` FxVm in
+/// memory the player binds (PSRAM: ~32 KB, touched only by batches the lanes refuse).
+static mut OWN: *mut FxVm = core::ptr::null_mut();
+
+/// Bytes [`lm_fx_smp_bind`] wants.
+#[no_mangle]
+pub extern "C" fn lm_fx_smp_bytes() -> usize {
+    core::mem::size_of::<[FxVm; CORES * N_DECKS]>() + core::mem::size_of::<[u32; SEEN_WORDS]>()
+}
+
+/// Bind the VM copies' memory. Until this succeeds every frame renders on one core.
+///
+/// # Safety
+/// `mem` must be null or point to `len` writable bytes that stay valid for good; call
+/// before the render task starts.
+#[no_mangle]
+pub unsafe extern "C" fn lm_fx_smp_bind(mem: *mut u8, len: usize) -> bool {
+    let ok = !mem.is_null() && len >= lm_fx_smp_bytes() && mem as usize % core::mem::align_of::<FxVm>() == 0;
+    if ok {
+        OWN = mem as *mut FxVm;
+    }
+    ok
+}
+
+/// The purity scan's visited bits, behind the VM copies.
+unsafe fn seen() -> &'static mut [u32] {
+    core::slice::from_raw_parts_mut(OWN.add(CORES * N_DECKS) as *mut u32, SEEN_WORDS)
+}
+
+/// Core `c`'s copy of deck `d`'s VM.
+unsafe fn own_vm(c: usize, d: usize) -> *mut FxVm {
+    OWN.add(c * N_DECKS + d)
+}
 /// Frames split across the cores, and frames that could not be.
 static mut N_SPLIT: u32 = 0;
 static mut N_ONE: u32 = 0;
@@ -108,7 +139,7 @@ unsafe fn deck_safe(p: *mut DeckState, d: usize) -> bool {
     if !KNOWN[d] {
         KNOWN[d] = true;
         SAFE[d] = match (*p).prog.as_ref() {
-            Some(prog) => shade_parallel_safe(prog, &mut *addr_of_mut!(SEEN)),
+            Some(prog) => shade_parallel_safe(prog, seen()),
             None => false,
         };
     }
@@ -142,7 +173,7 @@ pub unsafe extern "C" fn lm_fx_smp_begin() -> u32 {
 }
 
 unsafe fn smp_begin() -> bool {
-    if !ON || !fx_lanes::ON || PERF_MODE == PERF_FULL || (*addr_of!(FX_SHADE_FRAME)).is_none() {
+    if !ON || OWN.is_null() || !fx_lanes::ON || PERF_MODE == PERF_FULL || (*addr_of!(FX_SHADE_FRAME)).is_none() {
         return false;
     }
     let (a, b) = live_decks();
@@ -195,7 +226,8 @@ unsafe fn shade_deck(c: usize, p: *mut DeckState, d: usize, idx0: u32, n: usize,
         core.pol[d].begin_frame(1);
     }
     if core.pol[d].want() && n > 0 {
-        let leds = &mut core.leds[d];
+        let sc = if c == 0 { &mut *addr_of_mut!(fx_lanes::SC) } else { &mut *addr_of_mut!(SC1) };
+        let leds = if c == 0 { &mut (*addr_of_mut!(fx_lanes::LEDS))[d] } else { &mut (*addr_of_mut!(LEDS1))[d] };
         // A short batch pads with its last LED (shaded twice, discarded).
         for (lane, led) in leds.iter_mut().enumerate() {
             let j = lane.min(n - 1);
@@ -203,7 +235,7 @@ unsafe fn shade_deck(c: usize, p: *mut DeckState, d: usize, idx0: u32, n: usize,
             fx_frame_led(u, led, idx0 + j as u32, *q, *q.add(1), *q.add(2));
         }
         let mut rgb: [Rgb8; L] = [(0, 0, 0); L];
-        let r = vm.run_shade_lanes_ro(&mut core.w[d], prog, f, leds, &mut core.sc, &fx_budget(), &mut rgb);
+        let r = vm.run_shade_lanes_ro(&mut core.w[d], prog, f, leds, sc, &fx_budget(), &mut rgb);
         core.pol[d].record(r);
         if r.is_ok() {
             core.lanes = core.lanes.wrapping_add(1);
@@ -218,7 +250,7 @@ unsafe fn shade_deck(c: usize, p: *mut DeckState, d: usize, idx0: u32, n: usize,
     // pure program writes only the VM's scratch, so the copy shades exactly as
     // the deck's VM would. Copied in place (a stack temporary of ~8 KB would not
     // fit the render task's stack).
-    let own = core.own[d].as_mut_ptr();
+    let own = own_vm(c, d);
     if core.own_epoch[d] != epoch {
         core::ptr::copy_nonoverlapping(vm as *const FxVm, own, 1);
         core.own_epoch[d] = epoch;
