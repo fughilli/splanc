@@ -970,7 +970,10 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             self.time.on_stamp(st.done_us, st.err_us);
         }
         // 1. Receive: link frames into the mesh, plain frames to membership, time beacons
-        // to mesh time.
+        // to mesh time. The backhaul queues only the sealed frames the guard can open (set
+        // again after the tick, for a key installed meanwhile).
+        let readable = self.node.guard.readable();
+        self.node.backhaul.set_readable(readable);
         loop {
             let before = self.node.guard.stats;
             match self.node.poll_rx(now_us, flash, scratch) {
@@ -1299,6 +1302,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                 on(Event::CatchUp { node });
             }
         }
+        // A key this tick installed (a join, a rotation): its frames are queued from now on.
+        let readable = self.node.guard.readable();
+        self.node.backhaul.set_readable(readable);
     }
 
     fn is_neighbour(&self, now_us: i64, id: NodeId) -> bool {

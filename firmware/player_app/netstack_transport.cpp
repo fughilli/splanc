@@ -82,6 +82,8 @@ uint32_t ns_mac_rx_shed(const uint8_t *own, const uint8_t *bssid, uint32_t keep_
                         uint32_t stalled);  // esp_timer task only
 uint32_t ns_mac_rx_shed_count(uint32_t *side);  // side: [moved aside, side queue full]
 void ns_mac_rx_head_kept(uint32_t *out);  // [data to us, AP group data, mgmt to us, action, other]
+void ns_mac_tx_unsticks(uint32_t *out);  // hung TX queue recoveries: [TX-timeout bit, arm never taken,
+                                         // recovery -> ACK last/max us, arm wait -> ACK last/max us]
 uint32_t ns_mac_send(const uint8_t *frame, uint32_t len, uint32_t queue);
 uint32_t ns_mac_send_sec(const uint8_t *frame, uint32_t len, uint32_t queue); // HW CCMP encrypt
 // ACK-expecting submit (mesh M3a's path; flags bit0 = expect ACK, bit1 = keep the sequence
@@ -870,6 +872,37 @@ uint32_t g_txr_retried = 0;    // ACKed after one or more retries
 uint32_t g_txr_failed = 0;     // every attempt went unACKed
 uint32_t g_txr_nocompl = 0;    // attempts with no completion reported in time
 uint32_t g_txr_max_us = 0;     // longest time spent on one frame, all attempts (since last stats)
+uint32_t g_txr_late = 0;       // completions first seen after the ACK wait's deadline (preempted poll)
+extern "C" uint32_t lm_prio_below_render() __attribute__((weak));
+extern "C" void lm_prio_restore(uint32_t prio) __attribute__((weak));
+// The first part of a frame's ACK wait that spins (see tx_send_acked): longer than an
+// attempt's airtime + ACK at 6 Mb/s and up.
+constexpr uint32_t kTxFastPollUs = 2000;
+// Poll queue 0 for the frame armed at `t0` until `limit_us` after it, spinning, or with
+// `nap` sleeping a tick between looks. The completion is checked BEFORE the deadline, every
+// pass: a poll that got the CPU back past its deadline still sees a frame that completed
+// meanwhile, instead of calling it lost and re-sending an MPDU the AP already ACKed.
+static bool tx_poll_done(uint32_t t0, uint32_t limit_us, uint32_t *pmd, bool nap = false) {
+  for (;;) {
+    if (ns_mac_tx_done(0, pmd)) return true;
+    if ((uint32_t)esp_timer_get_time() - t0 >= limit_us) return false;
+    if (nap) vTaskDelay(1);
+  }
+}
+// Sleep (ticks, rounded up) for a wait of `us`: the backoff between attempts.
+static void tx_nap_us(uint32_t us) {
+  const uint32_t until = (uint32_t)esp_timer_get_time() + us;
+  while ((int32_t)(until - (uint32_t)esp_timer_get_time()) > 0) vTaskDelay(1);
+}
+// tx_pace_before would wait longer than the fast window (or the mesh has a frame in flight).
+static bool tx_pace_long() {
+  if (g_mesh && ns_mesh_settle(g_mesh, esp_timer_get_time())) return true;
+  return (int32_t)(g_tx_busy_until_us - (uint32_t)esp_timer_get_time()) > (int32_t)kTxFastPollUs;
+}
+// The uplink's longest blip: the first attempt with no completion -> the next ACKed frame
+// (a hung queue, or the MAC holding frames back while BLE has the radio), last / max us.
+static uint32_t g_stall_since_us = 0;
+static uint32_t g_stall_us[2] = {0, 0};
 static void tx_send_acked(uint8_t *frame, uint32_t flen) {
   const uint32_t air = tx_airtime_1m_us(flen);
   // + ACK timeout, + up to ~10 ms the MAC can hold a frame back while BLE has the radio
@@ -890,37 +923,58 @@ static void tx_send_acked(uint8_t *frame, uint32_t flen) {
   } else {
     g_rc.plan(flen, chain, n);
   }
+  // CPU. The frame's first attempt (pacing, arm, and the first kTxFastPollUs of the ACK
+  // wait) spins at the caller's priority: an ACKed frame completes well inside it (sub-ms
+  // at the controller's rates), so render loses at most that much. Anything longer (a hold
+  // past the fast window: BLE has the radio, a slow rate; the retry backoffs; the retries'
+  // waits) SLEEPS a tick between looks, still at the caller's priority, so render keeps the
+  // CPU (#897: those waits spun at render's priority and made a heavy effect's frames late)
+  // and the frame's completion is seen within a tick. #897 had instead put the whole frame
+  // below render: under a heavy effect render (~75 % of the CPU) preempted the poll right
+  // after the arm, so each reply waited out a frame's compute (up to ~45 ms), often past
+  // the poll's deadline, and the ACKed frame was then counted lost and re-sent: the p99 of
+  // live_latency_netstack.
+  uint32_t prio = 0;
+  bool below = false;
   bool acked = false;
   for (int a = 1; a <= n && !acked; a++) {
     if (a > 1) {
-      const uint32_t until = (uint32_t)esp_timer_get_time() + 2000u * (a - 1) + (esp_random() % 1000u);
-      while ((int32_t)(until - (uint32_t)esp_timer_get_time()) > 0) {
-      }
+      tx_nap_us(2000u * (a - 1) + (esp_random() % 1000u));
       frame[1] |= 0x08;  // Retry bit
       flags |= 2u;       // keep the sequence number: the same MPDU
     }
+    if (!below && tx_pace_long() && lm_prio_below_render) prio = lm_prio_below_render(), below = true;
     tx_pace_before();
     const uint32_t t0 = (uint32_t)esp_timer_get_time();
     const uint8_t rate = chain[a - 1];
     if (!ns_mac_send_p2p(frame, flen, 0, rate, 0x14 /* set_rate's power */, flags)) break;
-    uint32_t pmd = 0, done = 0;
-    while ((uint32_t)esp_timer_get_time() - t0 < wait && !(done = ns_mac_tx_done(0, &pmd))) {
-    }
+    uint32_t pmd = 0;
+    bool done = tx_poll_done(t0, a == 1 && wait > kTxFastPollUs ? kTxFastPollUs : wait, &pmd, a > 1);
+    if (!done && a == 1 && wait > kTxFastPollUs) done = tx_poll_done(t0, wait, &pmd, true);
+    if (done && (uint32_t)esp_timer_get_time() - t0 > wait) g_txr_late++;
     g_tx_busy_until_us = (uint32_t)esp_timer_get_time() + (done ? 50u : air);
     if (!done) {
       // No completion in time: the MAC held the frame (BLE had the radio), which says
       // nothing about the rate, so it is not reported to the controller.
       g_txr_nocompl++;
+      if (g_stall_since_us == 0) g_stall_since_us = t0 | 1u;
       continue;
     }
     const bool ok = ns_p2p_tx_status(pmd) == 0;
     if (!g_tx_rate_fixed) g_rc.report(rate, ok);
     if (ok) {
+      if (g_stall_since_us != 0) {
+        const uint32_t blip = (uint32_t)esp_timer_get_time() - g_stall_since_us;
+        g_stall_us[0] = blip;
+        if (blip > g_stall_us[1]) g_stall_us[1] = blip;
+        g_stall_since_us = 0;
+      }
       acked = true;
       if (a == 1) g_txr_first++;
       else g_txr_retried++;
     }
   }
+  if (below && lm_prio_restore) lm_prio_restore(prio);
   if (!acked) g_txr_failed++;
   const uint32_t took = (uint32_t)esp_timer_get_time() - start;
   if (took > g_txr_max_us) g_txr_max_us = took;
@@ -941,10 +995,8 @@ static bool mgmt_send_acked(uint8_t *f, uint32_t n, int tries) {
     }
     const uint32_t t0 = (uint32_t)esp_timer_get_time();
     if (!ns_mac_send_p2p(f, n, 0, 0x00 /* 1 Mb/s */, 0x14 /* set_rate's power */, flags)) return false;
-    uint32_t pmd = 0, done = 0;
-    while ((uint32_t)esp_timer_get_time() - t0 < wait && !(done = ns_mac_tx_done(0, &pmd))) {
-    }
-    if (done && ns_p2p_tx_status(pmd) == 0) return true;
+    uint32_t pmd = 0;
+    if (tx_poll_done(t0, wait, &pmd) && ns_p2p_tx_status(pmd) == 0) return true;
   }
   return false;
 }
@@ -960,24 +1012,9 @@ static int send_goodbye() {
   return acked;
 }
 
-extern "C" uint32_t lm_prio_below_render() __attribute__((weak));
-extern "C" void lm_prio_restore(uint32_t prio) __attribute__((weak));
-static uint32_t tx_l2_(const uint8_t *hdr, const uint8_t *payload, int plen, const char *label);
-// Below the render task: a frame's CCMP encryption and, on the ACKed path, the attempts'
-// polls for the MAC's completion and the spin through the retry backoff (~0.3-12 ms a frame,
-// most of it waiting on the radio). At render's priority (loopTask's while a client is on a
-// settled link, #371) that took turns with frames: the mesh gateway, serving the app's wss,
-// lost 20-41 ms frames under a heavy effect (mesh_effect, #867), and a 2 kHz PC sampler over
-// 9 of them found loopTask in this path (tx_send_acked's polls: esp_timer reads,
-// ns_mac_tx_done; ccmp's HW-AES) for ~60 % of each late interval. Render now preempts it the
-// moment a frame is due; a poll only notices the completion later (the frame is on the air).
+// Transmit one frame, at the caller's priority: the encryption and a frame's first attempt
+// spin, the longer waits sleep (tx_send_acked).
 uint32_t tx_l2(const uint8_t *hdr, const uint8_t *payload, int plen, const char *label) {
-  const uint32_t prio = lm_prio_below_render ? lm_prio_below_render() : 0;
-  const uint32_t n = tx_l2_(hdr, payload, plen, label);
-  if (lm_prio_restore) lm_prio_restore(prio);
-  return n;
-}
-static uint32_t tx_l2_(const uint8_t *hdr, const uint8_t *payload, int plen, const char *label) {
   if (plen < 0 || plen > (int)(sizeof g_txf - kTxL2 - kTxMic)) return 0;
   if (payload != g_txf + kTxL2) memmove(g_txf + kTxL2, payload, plen);
   payload = g_txf + kTxL2;
@@ -2368,10 +2405,10 @@ __attribute__((noinline)) static void log_ws_close() {
 }
 
 __attribute__((noinline, cold)) static void ws_frame_slow_log(uint32_t fd0, uint32_t fd1, uint32_t fd2, uint32_t in,
-                                                              int out) {
-  Log().printf("[loop] slow ws %lu ms: in %u B dispatch %lu, reply %d B write %lu\n",
+                                                              int out, uint32_t prio) {
+  Log().printf("[loop] slow ws %lu ms: in %u B dispatch %lu, reply %d B write %lu prio %lu\n",
                (unsigned long)((fd2 - fd0) / 1000), (unsigned)in, (unsigned long)((fd1 - fd0) / 1000), out,
-               (unsigned long)((fd2 - fd1) / 1000));
+               (unsigned long)((fd2 - fd1) / 1000), (unsigned long)prio);
 }
 static bool ws_pump() {
   // Drain EVERY TLS record available this call, not one. mbedtls_ssl_read returns one record's
@@ -2484,6 +2521,7 @@ static bool ws_pump() {
         // paths. Returns the reply length; reply bytes are in *reply (the app's tx buffer).
         const uint8_t *reply = nullptr;
         const uint32_t fd0 = (uint32_t)esp_timer_get_time();
+        const uint32_t fprio = (uint32_t)uxTaskPriorityGet(nullptr);  // the slow-ws log's
         int tn = lm_ws_dispatch(payload, (size_t)h.payload_len, &reply);
         const uint32_t fd1 = (uint32_t)esp_timer_get_time();
         // < 0: the app asks to drop the session (netstack_transport.h): an upload window it
@@ -2512,7 +2550,7 @@ static bool ws_pump() {
         {
           // [loop] slow ws: a frame's dispatch or reply write over 50 ms (ctrldrop loopstall).
           const uint32_t fd2 = (uint32_t)esp_timer_get_time();
-          if (fd2 - fd0 >= 50000) ws_frame_slow_log(fd0, fd1, fd2, (uint32_t)h.payload_len, tn);
+          if (fd2 - fd0 >= 50000) ws_frame_slow_log(fd0, fd1, fd2, (uint32_t)h.payload_len, tn, fprio);
         }
         NS_TRACE(if (g_ns_reply_hook) g_ns_reply_hook(outcome));
         (void)outcome;
@@ -2667,16 +2705,20 @@ int netstack_net_stats(char *buf, size_t cap) {
   ns_mac_rx_head_kept(hk);
   uint32_t side[2] = {0, 0};
   const uint32_t shed = ns_mac_rx_shed_count(side);
+  uint32_t unstick[6] = {0, 0, 0, 0, 0, 0};
+  ns_mac_tx_unsticks(unstick);
   return snprintf(buf, cap,
                   "segs=%u ooo=%u dup=%u trunc=%u zwnd=%u rto=%u frx=%u csum=%u ring_hwm=%u ring_full=%u "
-                  "loop_gap_max=%uus txr=%u/%u/%u/%u/%u txr_max=%uus rate=%uk/%u%% shed=%u side=%u/%u head=%u/%u/%u/%u/%u hdr_hold=%u ack=%u/%u",
+                  "loop_gap_max=%uus txr=%u/%u/%u/%u/%u txr_max=%uus txr_late=%u rate=%uk/%u%% shed=%u side=%u/%u head=%u/%u/%u/%u/%u hdr_hold=%u ack=%u/%u txq_unstick=%u/%u txq_rec_us=%u/%u txq_wait_us=%u/%u stall_us=%u/%u",
                   (unsigned)t[0], (unsigned)t[1], (unsigned)t[2], (unsigned)t[3], (unsigned)t[4],
                   (unsigned)t[5], (unsigned)t[6], (unsigned)t[7], (unsigned)r[0], (unsigned)r[1], (unsigned)gap,
                   (unsigned)g_txr_frames, (unsigned)g_txr_first, (unsigned)g_txr_retried,
-                  (unsigned)g_txr_failed, (unsigned)g_txr_nocompl, (unsigned)txr_max,
+                  (unsigned)g_txr_failed, (unsigned)g_txr_nocompl, (unsigned)txr_max, (unsigned)g_txr_late,
                   (unsigned)(g_tx_rate_fixed ? 0 : lm_rate::kRates[g_rc.last_best()].kbps),
                   (unsigned)(g_rc.prob(g_rc.last_best()) / 100), (unsigned)shed, (unsigned)side[0], (unsigned)side[1], (unsigned)hk[0], (unsigned)hk[1],
-                  (unsigned)hk[2], (unsigned)hk[3], (unsigned)hk[4], (unsigned)g_bio_hdr_hold, (unsigned)t[8], (unsigned)t[9]);
+                  (unsigned)hk[2], (unsigned)hk[3], (unsigned)hk[4], (unsigned)g_bio_hdr_hold, (unsigned)t[8], (unsigned)t[9],
+                  (unsigned)unstick[0], (unsigned)unstick[1], (unsigned)unstick[2], (unsigned)unstick[3],
+                  (unsigned)unstick[4], (unsigned)unstick[5], (unsigned)g_stall_us[0], (unsigned)g_stall_us[1]);
 }
 
 // Bring up the heapless WiFi transport. Call from the app's setup() AFTER the shared player
@@ -3699,6 +3741,29 @@ __attribute__((noinline)) static void sntp_service(bool up) {
   }
 }
 
+#if defined(LM_MESH_DEVKEY)
+// Test-only TX fault hooks (the dev image only; HITL txq_hang repro for the hung-queue
+// recovery, tx::txq_prepare): hold the TX engine off the air with the CCA override for a
+// while (WIFI TXHOLD <ms>), or for a short stall inside one call with a frame armed
+// (WIFI TXWEDGE [ms]). WIFI TXQ prints queue 0's registers.
+static bool g_txhold = false;
+static uint32_t g_txhold_until = 0;
+static volatile uint32_t &txreg(uintptr_t a) { return *reinterpret_cast<volatile uint32_t *>(a); }
+static void txq_dump(const char *why) {
+  Console().printf("[txq] %s plcp0=%08x state_a=%08x state_b=%08x cca=%08x pmd=%08x\n", why,
+                   (unsigned)txreg(0x600A4D6C), (unsigned)txreg(0x600A4CB0), (unsigned)txreg(0x600A4CB8),
+                   (unsigned)txreg(0x600A4C5C), (unsigned)txreg(0x600A54E8));
+}
+static void txhold_poll() {
+  if (g_txhold && (int32_t)(millis() - g_txhold_until) >= 0) {
+    g_txhold = false;
+    txq_dump("hold end");
+    txreg(0x600A4C5C) = txreg(0x600A4C5C) & 0x3fffffffu;
+    Console().printf("[t=%lu] [wifi] console: TX hold released\n", (unsigned long)millis());
+  }
+}
+#endif
+
 void netstack_loop() {
   {
     uint32_t now_us = (uint32_t)micros();
@@ -3706,6 +3771,9 @@ void netstack_loop() {
       g_loop_gap_max_us = now_us - g_loop_last_us;
     g_loop_last_us = now_us;
   }
+#if defined(LM_MESH_DEVKEY)
+  txhold_poll();
+#endif
   NsPassProbe probe;
   static St st = AUTH;
   static uint32_t t = 0;
@@ -3986,6 +4054,7 @@ void netstack_loop() {
   // Discovery steps aside while a BLE central is connected (#1360): before the pass, so a
   // paused mesh isn't serviced.
   lm_mesh::discovery_central(improv_ble_central_connected());
+  lm_mesh::discovery_retry();  // a discovery that found no room tries again (bounded backoff)
   if (g_mesh) lm_mesh::service(st == DONE);
   probe.mark(kSegMesh);
 
@@ -4094,12 +4163,12 @@ void netstack_loop() {
           } else if (strcmp(arg, "TXRATE auto") == 0) {
             g_tx_rate_fixed = false;
             g_rc.reset();
-            g_txr_frames = g_txr_first = g_txr_retried = g_txr_failed = g_txr_nocompl = 0;
+            g_txr_frames = g_txr_first = g_txr_retried = g_txr_failed = g_txr_nocompl = g_txr_late = 0;
             Console().printf("[t=%lu] [wifi] console: data TX rate adaptive\n", (unsigned long)nowc);
           } else if (strncmp(arg, "TXRATE ", 7) == 0) {
             g_tx_rate = (uint8_t)strtoul(arg + 7, nullptr, 0);
             g_tx_rate_fixed = true;
-            g_txr_frames = g_txr_first = g_txr_retried = g_txr_failed = g_txr_nocompl = 0;
+            g_txr_frames = g_txr_first = g_txr_retried = g_txr_failed = g_txr_nocompl = g_txr_late = 0;
             Console().printf("[t=%lu] [wifi] console: data TX rate code 0x%x\n", (unsigned long)nowc,
                           (unsigned)g_tx_rate);
           } else if (strcmp(arg, "TXRC") == 0) {
@@ -4126,6 +4195,40 @@ void netstack_loop() {
             s_deaf_next_boot = kDeafMagic;
             Console().printf("[t=%lu] [wifi] console: the next boot ignores auth answers to the "
                              "factory MAC\n", (unsigned long)nowc);
+#if defined(LM_MESH_DEVKEY)
+          } else if (strncmp(arg, "TXHOLD ", 7) == 0) {
+            uint32_t ms = strtoul(arg + 7, nullptr, 10);
+            ms = ms < 1 ? 1 : ms > 60000 ? 60000 : ms;
+            txq_dump("hold start");
+            txreg(0x600A4C5C) = (txreg(0x600A4C5C) & 0x3fffffffu) | 0xc0000000u;
+            g_txhold = true;
+            g_txhold_until = nowc + ms;
+            Console().printf("[t=%lu] [wifi] console: TX held off the air for %lu ms\n", (unsigned long)nowc,
+                             (unsigned long)ms);
+          } else if (strncmp(arg, "TXWEDGE", 7) == 0) {
+            // A short stall: a null-data frame to the AP (ACK expected) armed on queue 0 while the TX
+            // engine is held off the air for <ms> (default 20) inside this call, so nothing
+            // else arms meanwhile; then released. Long enough, the MAC's TX timeout fires
+            // and leaves the queue as train 336's was (state_a bit 16).
+            uint32_t ms = arg[7] == ' ' ? strtoul(arg + 8, nullptr, 10) : 20;
+            ms = ms < 1 ? 1 : ms > 5000 ? 5000 : ms;
+            uint8_t f[24] = {0x48, 0x01};
+            memcpy(f + 4, g_bssid, 6);
+            memcpy(f + 10, OUR_MAC, 6);
+            memcpy(f + 16, g_bssid, 6);
+            txreg(0x600A4C5C) = (txreg(0x600A4C5C) & 0x3fffffffu) | 0xc0000000u;
+            ns_mac_send_p2p(f, sizeof f, 0, 0x0B /* 6 Mb/s */, 0x14, 1 /* ACK expected */);
+            const int64_t until = esp_timer_get_time() + (int64_t)ms * 1000;
+            while (esp_timer_get_time() < until) {
+            }
+            txreg(0x600A4C5C) = txreg(0x600A4C5C) & 0x3fffffffu;
+            delayMicroseconds(500);
+            txq_dump("wedge after");
+            Console().printf("[t=%lu] [wifi] console: TX wedge %lu ms, timeout=%u\n", (unsigned long)millis(),
+                             (unsigned long)ms, (unsigned)((txreg(0x600A4CB0) >> 16) & 1));
+          } else if (strcmp(arg, "TXQ") == 0) {
+            txq_dump("now");
+#endif
           } else if (strcmp(arg, "COLD") == 0) {
             g_seq_cold = true;
             s_seq_carry = 0;

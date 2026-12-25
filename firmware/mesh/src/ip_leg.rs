@@ -455,6 +455,10 @@ impl Backhaul for WithIp {
         self.air.peer_away(now_us, node);
     }
 
+    fn set_readable(&mut self, r: crate::backhaul::Readable) {
+        self.air.set_readable(r);
+    }
+
     fn links(&self, now_us: i64, out: &mut [Link]) -> usize {
         let mut n = self.air.links(now_us, out);
         for q in self.ip.live_peers(now_us) {
