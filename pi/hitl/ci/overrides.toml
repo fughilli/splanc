@@ -28,11 +28,12 @@ why = "the selection and verdict code and this map; not a dependency of any test
 paths = ["pi/hitl/ci/**"]
 pool = "all"
 
-[[rule]]
-id = "rig-catalogs"
-why = "the reservation catalogs the rig daemons serve route every test to a DUT; the tests reach them through the deployed daemon, not the build graph"
-paths = ["pi/hitl/reserve/**"]
-pool = "all"
+# No rule for the reservation catalogs (pi/hitl/reserve/): a rig serves the catalog baked into
+# its image, so a change to one reaches the tests when the rig is deployed, not when a CI run
+# checks it out. Running the pool on such a diff tested nothing of it, and could only fail for
+# other reasons (#1612, one board's type, was rejected over mesh_range). The one test that reads
+# the file, rig_isolation, has it in its data, so Bazel selects it. The phone catalogs keep their
+# lanes below.
 
 [[rule]]
 id = "bazel-version"

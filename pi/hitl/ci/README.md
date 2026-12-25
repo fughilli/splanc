@@ -69,6 +69,37 @@ A failure marker in the test's own output (`AssertionError`, `FAIL`, `verdict=FA
 `PROBLEM:`, `off-margin`) always makes the attempt a test failure, unless the line is
 itself the reserve error the harness reports.
 
+## Merge trains
+
+The merge runner tests PRs in trains, each built on the one ahead (`mergetrain/<id>` PRs).
+
+**What a train tests.** Its diff is taken against the commit it was built on, not main
+(`train_base.py`): the tip of the nearest train ahead that runs HITL, or, with none ahead, the
+last main commit such a train landed. The runner names it in the PR body (`Base-commit: <sha>`).
+Without a usable base the diff is taken against main, as for any PR.
+
+**Why that covers everything that reaches main.** Say main is covered up to commit B, and train T
+was built on B.
+
+1. A test T skipped has the same inputs on T's tree as on B's (that is what the selection
+   establishes), so its result on B's tree stands. T ran the others. So T passing covers T's tree.
+2. T merges only after the train that produced B has passed and merged. If that train fails, is
+   rebuilt or changes, the runner rebuilds T on something else and tests it again.
+3. A change that lands without HITL (a `nohitl` train, a merge by hand) covers nothing, so the base
+   stays behind it: the next train's diff includes it.
+
+By induction every change on main went through a selection that saw it.
+
+**Skipping main's repeat of the suite** (`train_gate.py`) rests on the same chain, and checks it
+instead of trusting the runner. T vouches for main's tree only if the tree is T's, T's own
+`hitl_tests` passed, and T's base is covered: some train that passed HITL was tested on the base's
+tree and, unless the base has landed, that train's base is covered in turn. A train whose base never
+passed vouches for nothing, and the suite runs. So does any error.
+
+**What this does not catch.** An input the selection can't see (that is what `overrides.toml` is
+for), and a flaky failure that happened to pass. The full run on main every 6 hours is the backstop
+for both; it always runs every test.
+
 ## Flakes
 
 A test that fails and then passes on a retry (`--flaky_test_attempts`) is **FLAKY**
