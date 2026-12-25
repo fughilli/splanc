@@ -217,6 +217,7 @@ py_library(
         "osc_deck_follow_core.py",
         "ota_core.py",
         "p4_big_lamp_core.py",
+        "p4_eth_ddp_core.py",
         "p4_eth_runtime_core.py",
         "phase_timer.py",
         "poe_switch.py",
@@ -1513,6 +1514,42 @@ py_test(
     },
     imports = ["."],
     main = "hitl_p4_big_lamp.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# Ethernet stays on, and its DDP frames keep going out, at the LED counts lamps use
+# (hitl_p4_eth_ddp.py): 343 + 1277 over DDP, 810+810 and 1024+1024 on the strips. Seeded
+# esp32p4-c6 unit with the `ethernet` cap. Pure verdict in p4_eth_ddp_core.py.
+py_test(
+    name = "p4_eth_ddp",
+    timeout = "eternal",
+    srcs = [
+        "hitl_map_upload.py",
+        "hitl_p4_eth_ddp.py",
+        "hitl_p4_eth_runtime.py",
+    ],
+    data = [
+        ":plasma_hue_fixed_fxb",
+        "//firmware/player_app:esp32p4_player_c6_flashbundle",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32p4_player_c6_flashbundle.tar",
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_FXB_RUNFILE": "_main/pi/hitl/harness/plasmaHueFixed.fxb",
+        "HITL_SKU": "esp32p4-c6",
+    },
+    imports = ["."],
+    main = "hitl_p4_eth_ddp.py",
     tags = [
         "hitl",
         "manual",
