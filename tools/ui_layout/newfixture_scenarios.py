@@ -61,4 +61,12 @@ SCENARIOS = [
         ],
         expect=".nf-actions",
     ),
+    # Hardware Setup on a lamp whose memory can't hold every configured LED (net/ledRoom.ts).
+    Scenario(
+        "hardware-led-room",
+        "#/settings/hardware",
+        search="?demo=device,ledroom",
+        steps=[("wait_for", ".hw-room", 15000)],
+        expect=".hw-room",
+    ),
 ]

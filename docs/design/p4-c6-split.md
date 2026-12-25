@@ -334,6 +334,22 @@ take about 500 KB. That is too much for L2MEM next to the PARLIO frame, so:
 Measure before tuning this. `board.max_leds` on the P4 comes from the same
 headroom-at-boot rule as on the C6.
 
+**Who gets internal RAM first.** The link to the C6, the LED buffers and the Ethernet driver
+all need internal, DMA-capable RAM; the PSRAM can't stand in for it. The link is the only way
+to reach the lamp, so its buffers are taken before anything else (`link_reserve_buffers`). The
+LED buffers come next: `board.max_leds` is what fits in the DMA heap less `kP4DmaReserve` (the
+16,772 B the rest of the boot and the link's driver were measured to take, plus 8 KB).
+Ethernet starts last, after the link, and only if its driver fits (43,084 B at its peak) with
+8 KB to spare; otherwise it reports `no_memory`. Up to firmware 1.19.4 the order was LEDs,
+Ethernet, link, and `max_leds` counted PSRAM: a lamp with 1024 + 1024 LEDs that had Ethernet
+switched on came back from its next restart without a link, and only a USB erase recovered it
+(`//pi/hitl/harness:p4_big_lamp`).
+
+**When the stored LED counts don't fit**, the lamp starts with as many as do, keeps the counts,
+reports both (`hardware_config_state.led_capacity`; Hardware Setup shows a notice) and takes
+an incident record. If the C6 hasn't heard from the P4 for 60 s, it answers
+`error{player_failed}` instead of "retry in a moment".
+
 ### 3.3 Temporary control path (no C6)
 
 Phase A needs the existing protocol and the existing HITL harnesses (`fx_bench`, `led_timing`,

@@ -11,6 +11,7 @@ import {
   certApprovalUrl,
   ConnectFailedError,
   GAVE_UP_RETRY_MS,
+  HELLO_RETRY_MS,
   LedMapperClient,
   MAX_COUNTING_BLOCKS,
   RequestTimeoutError,
@@ -1357,4 +1358,30 @@ test("a pipelined upload fails on an out-of-order ack and on a device error", as
   await tick();
   s.receive({ type: "error", code: "upload_failed", message: "no room" });
   await assert.rejects(b, /upload_failed/);
+});
+
+test("a P4 lamp whose player failed to start: said once, and asked again until it is up", async () => {
+  const sockets: FakeSocket[] = [];
+  const scheduled: Array<{ fn: () => void; ms: number }> = [];
+  const failed: string[] = [];
+  const c = new LedMapperClient("wss://lamp/ws", {
+    socketFactory: () => {
+      const s = new FakeSocket();
+      sockets.push(s);
+      return s;
+    },
+    now: () => 1000,
+    schedule: (fn, ms) => void scheduled.push({ fn, ms }),
+  });
+  c.events = { onPlayerFailed: (m) => void failed.push(m) };
+  void c.connect().catch(() => {});
+  const s = sockets[0]!;
+  s.open();
+  const down = { type: "error", code: "player_failed", message: "the player (P4) did not start" } as ServerMessage;
+  s.receive(down);
+  scheduled.find((x) => x.ms === HELLO_RETRY_MS)!.fn();
+  s.receive(down);
+  assert.deepEqual(failed, ["the player (P4) did not start"]);
+  assert.equal(s.allSent().filter((m) => m.type === "hello").length, 2, "hello again on the same session");
+  assert.equal(sockets.length, 1);
 });

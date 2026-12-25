@@ -20,6 +20,8 @@
 #include "netstack_transport.h"
 #include "player_ffi.h"
 
+bool g_no_dma_heap = false;  // fake_idf.h
+
 namespace {
 
 int64_t g_now = 1000 * 1000;  // starts past 0: the link code treats a 0 stamp as "never"
@@ -475,6 +477,15 @@ bool boot() {
   return up && frontend_p4_up();
 }
 
+bool boot_p4_out_of_dma() {
+  if (!frontend_link_begin()) return false;
+  g_no_dma_heap = true;
+  netstack_setup();
+  g_p4_up = true;
+  run_ms(50);
+  return true;
+}
+
 void run_ms(int ms) {
   for (int i = 0; i < ms; i++) {
     g_now += 1000;
@@ -483,6 +494,7 @@ void run_ms(int ms) {
   }
 }
 
+void set_p4_out_of_dma(bool out) { g_no_dma_heap = out; }
 void set_c6_runs_other_image(bool other) { g_c6_other = other; }
 void set_c6_board(const C6Board &b) { g_board = b; }
 void cut_power_in_next_rom_write() { g_cut_next_rom_write = true; }

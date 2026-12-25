@@ -1816,7 +1816,10 @@ impl Player {
         if ch < HW_CHANNELS && self.out_max_per_channel > 0 && n > self.out_max_per_channel {
             return Some("led_count exceeds the board's max_leds_per_channel");
         }
-        if self.out_max_leds > 0 && self.total_with(ch, n) > self.out_max_leds {
+        // Not for a count that doesn't grow: a stored configuration this firmware no longer
+        // has room for must stay editable, one channel at a time.
+        let grows = n > self.led_counts[ch].unwrap_or(0);
+        if grows && self.out_max_leds > 0 && self.total_with(ch, n) > self.out_max_leds {
             // The channels share one set of per-LED buffers: the SUM must fit
             // what this board's heap can buffer (board.max_leds).
             return Some(
@@ -1873,7 +1876,9 @@ impl Player {
     /// set) when the hardware total outgrew this boot's buffers.
     fn outgrew_capacity(&mut self) -> bool {
         let total = self.total_with(0, self.led_counts[0].unwrap_or(0));
-        if self.led_capacity == 0 || total <= self.led_capacity {
+        // Already as many as the heap can hold: a restart wouldn't make room.
+        let full = self.out_max_leds > 0 && self.led_capacity >= self.out_max_leds;
+        if self.led_capacity == 0 || total <= self.led_capacity || full {
             return false;
         }
         self.reboot_request = true;
