@@ -3329,6 +3329,35 @@ filegroup(
     output_group = "elf",
 )
 
+# The P4's internal DMA heap (PSRAM can't stand in for it) must hold the LED buffers, the
+# C6 link and Ethernet at once. Predicted from the ELF's static RAM and a measured
+# calibration, as boot_heap_budget_test is for the C6; the consumers are named line items in
+# p4_internal_ram_budget.json. test.yaml also runs it on the image as released (tracker).
+py_test(
+    name = "p4_internal_ram_budget_test",
+    srcs = [
+        "tests/test_boot_heap_budget.py",
+        "tests/test_p4_internal_ram_budget.py",
+    ],
+    data = [
+        "link_transport.cpp",
+        "p4_internal_ram_budget.json",
+        ":esp32p4_player_c6_elf",
+        "//firmware/p4/link:link_codec.h",
+    ],
+    env = {
+        "ELF": "$(rlocationpath :esp32p4_player_c6_elf)",
+        "LINK_CODEC_H": "$(rlocationpath //firmware/p4/link:link_codec.h)",
+        "LINK_TRANSPORT_CPP": "$(rlocationpath link_transport.cpp)",
+        "MANIFEST": "$(rlocationpath p4_internal_ram_budget.json)",
+    },
+    imports = ["tests"],
+    main = "tests/test_p4_internal_ram_budget.py",
+    # Builds the firmware image, like p4_stack_bound_test (Linux CI).
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
 # The P4 player's tasks over the same edges and allowances (stack_bound_p4.json: its
 # roots, the P4 mask ROM's frames, and the vendor code only it links).
 py_test(
