@@ -10,8 +10,13 @@ SHA = "a" * 40
 DATA = "pi/hitl/observability/fxbench/data/history.json"
 
 
-def pr(n, ref="mergetrain/1225-1", repo=REPO):
-    return {"number": n, "head": {"sha": f"{n:040d}", "ref": ref, "repo": {"full_name": repo}}}
+def pr(n, ref="mergetrain/1225-1", repo=REPO, base=None):
+    body = f"HITL tests are selected against:\nBase-commit: {base}\n" if base else "Merge train"
+    return {
+        "number": n,
+        "body": body,
+        "head": {"sha": f"{n:040d}", "ref": ref, "repo": {"full_name": repo}},
+    }
 
 
 def check(conclusion="success", status="completed", id=1, name="hitl_tests"):
@@ -46,8 +51,30 @@ class World:
             return {"status": self.compare}
         raise AssertionError(path)
 
+    # git: `changed` maps a train number to the files its tree differs from main's in, or
+    # (train number, other commit) for another commit; main holds the commits already landed.
+    main: tuple = ()
+
+    def fetch(self, t):
+        return True
+
+    def changed_files(self, a, b):
+        key = int(a) if b == SHA else (int(a), b)
+        return self.give(self.changed.get(key, ["other/tree"]) if b != SHA else self.changed[key])
+
+    def is_ancestor(self, a, b):
+        assert b == SHA
+        return a in self.main
+
     def run(self):
-        return g.decide(SHA, REPO, self.api, lambda t: self.give(self.changed[t["number"]]))
+        world = self
+
+        class Git:
+            fetch = staticmethod(world.fetch)
+            changed = staticmethod(world.changed_files)
+            is_ancestor = staticmethod(world.is_ancestor)
+
+        return g.decide(SHA, REPO, self.api, Git)
 
 
 def test_skips_when_a_train_passed_on_this_tree():
@@ -132,10 +159,86 @@ def test_main_moved_on_skips_only_if_that_push_runs_the_gate():
     assert World().run()[0]  # still the head
 
 
+def tip(n):
+    return f"{n:040d}"
+
+
+def chain(passed, landed=()):
+    """Train 9 (main's tree) built on 8, built on 7, built on main commit c0, which train 6 landed."""
+    c0 = "c" * 40
+    pulls = [pr(9, base=tip(8)), pr(8, base=tip(7)), pr(7, base=c0), pr(6)]
+    w = World(
+        pulls,
+        {n: [check()] if n in passed else [check("failure")] for n in (9, 8, 7, 6)},
+        {9: [], 8: ["a"], 7: ["a"], 6: ["a"], (8, tip(8)): [], (7, tip(7)): [], (6, c0): [DATA]},
+    )
+    w.main = (c0, *landed)
+    return w
+
+
+def test_a_train_vouches_through_the_trains_it_was_built_on():
+    run, why = chain({9, 8, 7, 6}).run()
+    assert not run
+    assert "on top of 0000000000, which is covered too" in why
+
+
+@pytest.mark.parametrize("missing", [9, 8, 7, 6])
+def test_one_train_below_that_never_passed_breaks_the_chain(missing):
+    assert chain({9, 8, 7, 6} - {missing}).run()[0]
+
+
+def test_a_base_that_landed_needs_the_train_that_landed_it_and_no_more():
+    assert not chain({9, 8}, landed=[tip(8)]).run()[0]
+    assert chain({9, 7, 6}, landed=[tip(8)]).run()[0]
+
+
+def test_a_landed_base_that_no_train_tested_covers_nothing():
+    # e.g. a nohitl merge: its own run on main may have been superseded by this push.
+    w = World([pr(9, base="d" * 40)], {9: [check()]}, {9: []})
+    w.main = ("d" * 40,)
+    run, why = w.run()
+    assert run
+    assert "built on dddddddddd, which no train covers" in why
+
+
+def test_a_base_nobody_knows_or_a_loop_covers_nothing():
+    assert World([pr(9, base="d" * 40)], {9: [check()]}, {9: []}).run()[0]
+    assert World([pr(9, base=tip(9))], {9: [check()]}, {9: []}).run()[0]
+    loop = World(
+        [pr(9, base=tip(8)), pr(8, base=tip(9))],
+        {9: [check()], 8: [check()]},
+        {9: [], 8: ["a"], (8, tip(8)): [], (9, tip(9)): []},
+    )
+    assert loop.run()[0]
+
+
+def test_an_error_below_runs_the_suite():
+    w = chain({9, 8, 7, 6})
+    w.checks[7] = RuntimeError("HTTP 502")
+    run, why = w.run()
+    assert run
+    assert "HTTP 502" in why
+
+
+def test_a_gate_that_cannot_start_runs_the_suite(monkeypatch, tmp_path):
+    out = tmp_path / "out"
+    env = dict(SHA=SHA, REPO=REPO, GITHUB_OUTPUT=out, GITHUB_STEP_SUMMARY=tmp_path / "s")
+    for k, v in env.items():
+        monkeypatch.setenv(k, str(v))
+
+    def boom(sha):
+        raise RuntimeError("git fetch: no")
+
+    monkeypatch.setattr(g, "Git", boom)
+    assert g.main() == 0
+    assert out.read_text() == "run=true\n"
+
+
 def test_main_writes_the_decision(monkeypatch, tmp_path):
     out, summary = tmp_path / "out", tmp_path / "summary"
     for k, v in dict(SHA=SHA, REPO=REPO, GITHUB_OUTPUT=out, GITHUB_STEP_SUMMARY=summary).items():
         monkeypatch.setenv(k, str(v))
+    monkeypatch.setattr(g, "Git", lambda sha: None)
     for run, text in ((True, "run=true\n"), (False, "run=true\nrun=false\n")):
         monkeypatch.setattr(g, "decide", lambda *a, run=run: (run, "why"))
         assert g.main() == 0

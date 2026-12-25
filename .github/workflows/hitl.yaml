@@ -56,7 +56,8 @@
 # catalogs, the path-selected phone and web-OTA lanes). If anything is unsure — no
 # diff, Target Determinator fails, the map doesn't parse — every test runs. A diff
 # that can't reach any HITL test runs none, and the job passes without touching the
-# bench. The step summary lists every test with why it ran or didn't. The five long
+# bench. A merge train's diff is taken against the train it was built on, which passes
+# and merges first (pi/hitl/ci/README.md, "Merge trains"). The step summary lists every test with why it ran or didn't. The five long
 # soak tests ([soak] in pi/hitl/ci/overrides.toml) additionally run on a PR / merge
 # train only when its diff touches the DUT image they flash (firmware/ and what Bazel
 # builds into it) or the soak itself; push and workflow_dispatch keep the full suite.
@@ -228,7 +229,7 @@ jobs:
 
       # The paths this run's change touched, for the test selection and the phone-lane
       # gates. pull_request: the merge commit vs its first parent (the base branch tip
-      # it merged onto). merge_group: the group's head vs its base_sha — the union of
+      # it merged onto), or for a merge train vs the train it was built on. merge_group: the group's head vs its base_sha — the union of
       # every PR in the group. push: before..sha. No list (e.g. a new branch, a failed
       # fetch) makes the selection fail safe and run everything.
       - name: Changed files
@@ -237,11 +238,18 @@ jobs:
           EVENT: ${{ github.event_name }}
           MG_BASE: ${{ github.event.merge_group.base_sha }}
           PUSH_BEFORE: ${{ github.event.before }}
+          # A merge train is compared with the train it was built on (train_base.py).
+          # Through the environment: the body is text, never part of the script.
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BODY: ${{ github.event.pull_request.body }}
         run: |
           out="$RUNNER_TEMP/hitl-changed.txt"
           base=""
           case "$EVENT" in
-            pull_request) base=$(git rev-parse HEAD^1 2>/dev/null || true) ;;
+            pull_request)
+              base=$(python3 pi/hitl/ci/train_base.py || true)
+              [ -n "$base" ] || base=$(git rev-parse HEAD^1 2>/dev/null || true) ;;
             merge_group) base="$MG_BASE" ;;
             push) base="$PUSH_BEFORE" ;;
           esac

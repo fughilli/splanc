@@ -253,3 +253,15 @@ def test_post_merge_suite_is_gated_on_the_merge_train_and_fails_safe():
     # skipped (non-push) or broken gate must run it.
     assert "!cancelled()" in hitl and "always()" not in hitl
     assert "needs.train_gate.result != 'success' || needs.train_gate.outputs.run != 'false'" in hitl
+
+
+def test_a_merge_train_is_compared_with_its_own_base_and_anything_else_with_main():
+    text = _text()
+    step = re.search(
+        r"(?ms)^      - name: Changed files\n(.*?)(?=^      - name: |^      # Free)", text
+    )[1]
+    assert "base=$(python3 pi/hitl/ci/train_base.py || true)" in step
+    assert '[ -n "$base" ] || base=$(git rev-parse HEAD^1' in step, "no base must mean main"
+    # The body is untrusted text: it reaches the script through the environment only.
+    script = step.split("run: |")[1]
+    assert "PR_BODY: ${{ github.event.pull_request.body }}" in step and "${{" not in script
