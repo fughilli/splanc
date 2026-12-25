@@ -28,11 +28,11 @@ extern "C" {
 // ---- rings ---------------------------------------------------------------------------
 
 /// Move the MAC's RX DMA onto our ring (RxRing::install_verified, M2). Returns the
-/// number of reload requests it took, 0 if it never took.
+/// number of reload requests it took (at most 400, 300 us apart: M2), 0 if it never took.
 #[no_mangle]
 pub extern "C" fn ns5_rx_handover() -> u32 {
     let wait = || unsafe { esp_rom_delay_us(300) };
-    unsafe { RX.install_verified(40, wait) }
+    unsafe { RX.install_verified(400, wait) }
 }
 
 /// Take the next received frame: copies the slot (RX vector + MPDU) into `out`
