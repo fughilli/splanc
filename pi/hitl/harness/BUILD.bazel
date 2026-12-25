@@ -172,6 +172,7 @@ py_library(
         "frontend_relay_core.py",
         "fx_bench_core.py",
         "fx_debug_core.py",
+        "gang_broker.py",
         "hardware_config_pattern.py",
         "heap_census.py",
         "heavy_effect_reachability_core.py",

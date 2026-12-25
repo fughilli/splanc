@@ -214,12 +214,33 @@ def acquire_gang(
     sku: str = "esp32c6",
     gather_s: float | None = None,
     log=print,
+    broker: bool = True,
 ) -> list[Reservation]:
     """Hold len(units) DUTs of one rig (each a unit name, or None for any free one).
 
     Returns the active reservations in `units` order; each is released when `stack`
-    unwinds (register DUT console callbacks after this call, so they close first)."""
+    unwinds (register DUT console callbacks after this call, so they close first).
+
+    With $HITL_GANG_BROKER set (CI runs a gang broker beside `bazel test`), an
+    unpinned gang is first borrowed from the broker, which may hand over boards it
+    already holds for another mesh test (see gang_broker); unwinding `stack` then
+    returns them to the broker. Anything the broker does not serve falls through to
+    reserving here as before."""
     n = len(units)
+    url = os.environ.get("HITL_GANG_BROKER", "").strip()
+    if broker and url and not gang_pinned(server, units):
+        import gang_broker
+
+        got = gang_broker.lease(url, n, sku, log=log, owner=owner)
+        if got is not None:
+            members, lease_id = got
+            stack.callback(members[0].release)
+            log(
+                f"[gang] {n} DUTs on {members[0].server} (shared reservation "
+                f"{members[0].id}, broker lease {lease_id}): "
+                + ", ".join(m._unit or "?" for m in members)
+            )
+            return members
     gather = GATHER_S if gather_s is None else gather_s
     deadline = _deadline()
     attempt = 0

@@ -212,6 +212,13 @@ jobs:
       # Minutes after the suite starts by which a test must have gotten its unit
       # (HITL_DEADLINE below); leaves the rest of the 360 min job for the body.
       HITL_QUEUE_BUDGET_MIN: '240'
+      # Mesh tests that may share one reserved gang (pi/hitl/harness/gang_broker.py):
+      # a broker beside the pool's `bazel test` holds a 3-board gang and lends it to
+      # these tests one after another, so they queue for boards once instead of once
+      # each. Each test keeps its own target, verdict, serial logs, full-erase flash
+      # and retry; a failing test or board gets a fresh gang. Same image (meshdev) and
+      # 3 plain C6s only. Empty = no broker (every test reserves its own, as before).
+      HITL_GANG_SHARE: //pi/hitl/harness:mesh_invite,//pi/hitl/harness:mesh_join_admin,//pi/hitl/harness:mesh_gateway
       # Optional Grafana Cloud Loki push of the run's pass/fail (FUG-117). Unset
       # in the HITL environment = the push step no-ops; see
       # pi/hitl/observability/README.md ("Reporting from GitHub").
@@ -610,6 +617,7 @@ jobs:
               --test_env=HITL_OWNER \
               --test_env=HITL_SERIAL_LOG_DIR \
               --test_env=HITL_EXCLUDE_HOSTS \
+              --test_env=HITL_GANG_BROKER \
               --test_env=TPLINK_USER \
               --test_env=TPLINK_PASS \
               --test_env=GITHUB_SHA \
@@ -806,7 +814,23 @@ jobs:
           echo "::group::HITL tests (GATING)"
           if [ -n "$all" ]; then
             echo "$all" | tr ' ' '\n' | sed '/^$/d' > "$t/hitl-targets.txt"
+            # The gang broker (HITL_GANG_SHARE above), only when 2+ of its tests run.
+            # Best effort: a test that cannot reach it reserves its own gang.
+            broker_pid=""; export HITL_GANG_BROKER=""
+            nshare=$(tr ',' '\n' <<<"$HITL_GANG_SHARE" | grep -cxFf - "$t/hitl-targets.txt" || true)
+            if [ "${nshare:-0}" -ge 2 ]; then
+              port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+              HITL_EXCLUDE_HOSTS="hitl-rig-3" python3 pi/hitl/harness/gang_broker.py \
+                --port "$port" > "$t/gang-broker.log" 2>&1 &
+              broker_pid=$!
+              HITL_GANG_BROKER="http://127.0.0.1:$port"
+              echo "gang broker at $HITL_GANG_BROKER for $nshare mesh tests"
+            fi
             BEP="$t/hitl-bep-1.json" HITL_EXCLUDE_HOSTS="hitl-rig-3" run_hitl_set "$all" && e1=0 || e1=$?
+            if [ -n "$broker_pid" ]; then
+              kill -TERM "$broker_pid" 2>/dev/null; wait "$broker_pid" 2>/dev/null || true
+              echo "::group::gang broker log"; cat "$t/gang-broker.log"; echo "::endgroup::"
+            fi
             verdict_args=(--targets "$t/hitl-targets.txt" --bep "$t/hitl-bep-1.json" --bazel-exit "$e1")
           else
             echo "No pool test can be affected by this change: none run (see the step summary)."
