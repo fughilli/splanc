@@ -42,6 +42,23 @@ MAX_HITL = 3
 MAX_CHAIN = 5
 HORIZON_H = 72.0
 VARIANTS = ("pooled", "recent", "congestion")
+# Windows in which something outside the queue slowed CI: (start, the PR whose merge ended it).
+# Trains that overlap one are left out of the duration samples; their outcomes (red,
+# cancelled) still count. A window stays open until the log shows its PR merged.
+INFLATED = [
+    # The informational simulator lane (#1538) held about 12 of 26 Actions jobs on PRs and
+    # trains. #1621 restricts it to main.
+    (datetime(2026, 12, 24, 16, 14, tzinfo=runlog.UTC), 1621),
+]
+
+
+def inflated(tr: runlog.Train, merged: dict[int, datetime]) -> bool:
+    """tr overlapped an INFLATED window; merged = runlog.merges(events)."""
+    end = tr.verdict or tr.ended
+    return any(
+        (end is None or end > start) and (pr not in merged or tr.built < merged[pr])
+        for start, pr in INFLATED
+    )
 
 
 @dataclass
@@ -140,14 +157,19 @@ def fit(
         and tr.built >= t - look
         and not tr.id.startswith("adopt-")
     ]
-    if variant == "recent" and sum(1 for tr in done if tr.verdict) < 6:
+    merged = {pr: at for pr, at in runlog.merges(events).items() if at <= t}
+    clean = [tr for tr in done if tr.verdict and not inflated(tr, merged)]
+    if variant == "recent" and len(clean) < 6:
         # Too few trains in 24 h to say anything: fall back to the week.
         p = fit(trains, events, t, "pooled", q_mean_during, q_now, k)
         p.variant = "recent"
         return p
     verd = [tr for tr in done if tr.verdict is not None and tr.outcome in ("green", "red")]
-    dur = [(tr.verdict - tr.built).total_seconds() / 60 for tr in verd if tr.hitl]
-    dur_n = [(tr.verdict - tr.built).total_seconds() / 60 for tr in verd if not tr.hitl]
+    timed = [tr for tr in verd if not inflated(tr, merged)]
+    if not any(tr.hitl for tr in timed):
+        timed = verd  # inflated samples beat none
+    dur = [(tr.verdict - tr.built).total_seconds() / 60 for tr in timed if tr.hitl]
+    dur_n = [(tr.verdict - tr.built).total_seconds() / 60 for tr in timed if not tr.hitl]
     if not dur:
         dur = [120.0]
     if len(dur_n) < 5:
@@ -230,7 +252,7 @@ def fit(
     )
     if variant == "congestion" and q_mean_during is not None and q_now is not None:
         xs, ys = [], []
-        for tr in verd:
+        for tr in timed:
             if not tr.hitl:
                 continue
             qd = q_mean_during(tr)
