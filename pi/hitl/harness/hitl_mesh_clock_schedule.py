@@ -324,7 +324,7 @@ async def _provision(url: str, tool) -> str | None:
 def setup_pair(
     args: argparse.Namespace, stack: ExitStack, record: dict, duts: list, tool=None
 ) -> dict:
-    """Two DUTs on one rig, flashed with the dev mesh image, wire-provisioned onto the rig's
+    """Two DUTs (or len(args.units)) on one rig, flashed with the dev mesh image, wire-provisioned onto the rig's
     AP, a map + an effect over wss, MESH ON with one run's dev site key, formed and mesh time
     synced. With `tool` (hitl_mesh_join_admin.Tool) the mesh is a closed one with this run's
     admin key instead (mesh_admin provision over wss, as the app does), both members: M6
@@ -348,11 +348,11 @@ def setup_pair(
         raise Skip(f"no DUT pair: {e}") from e
     for i, r in enumerate(gang):
         _log(f"reserved {r._unit} ({r.id})")
-        d = TimeDut(r, "ab"[i], args.out)
+        d = TimeDut(r, "abcdefgh"[i], args.out)
         d.url = ""
         stack.callback(d.close)
         duts.append(d)
-    a, b = duts
+    a = duts[0]
     wifi = a.res.wifi()
     if not wifi:
         raise Skip("the rig serves no AP")

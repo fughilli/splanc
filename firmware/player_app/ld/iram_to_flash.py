@@ -47,13 +47,21 @@ misses (the per-LED fx shade path):
      survive a loader stay (the boot mark, the incident ring, ...) is pinned there
      (tests/test_rtc_keep.py).
 
+  7. a `rodata-first:` rule adds one statement at the start of .flash.rodata, right after its
+     `_flash_rodata_start = ABSOLUTE(.);` (several rules: one statement each, in rule order): the
+     rule's text as written when it names its input files (`*lib.a:obj*(.rodata .rodata.*)`), else
+     `*(<globs>)`. The frame's read-only data (the fx_vm interpreter's jump table and LUTs, read
+     per opcode per LED) then sits at a fixed address too, instead of behind every other object's
+     rodata, where any app change moved it through the flash cache's sets.
+
 Nothing else changes; the link runs with --orphan-handling=warn, so a section
 that ends up placed nowhere is a loud warning, and the caller asserts every rule
 matched something.
 
 usage: iram_to_flash.py RULES IN_SECTIONS_LD OUT_SECTIONS_LD
 RULES lines: `<file>[ <section> ...]`, `iram: <section> ...`,
-`flash-first: <section> ...` or `rtc-first: <section> ...`, `#` comments.
+`flash-first: <section> ...`, `rtc-first: <section> ...` or `rodata-first: <statement or
+section> ...`, `#` comments.
 """
 
 import re
@@ -231,11 +239,51 @@ def rtc_first(src, rules, hits):
     raise SystemExit("iram_to_flash: no `_rtc_noinit_start` in a .rtc_noinit section")
 
 
+FLASH_RODATA = re.compile(r"^\s*\.flash\.rodata\s*:")
+FLASH_RODATA_START = re.compile(r"^\s*_flash_rodata_start\s*=\s*ABSOLUTE\(\.\)\s*;")
+
+
+def rodata_statement(secs):
+    """A `rodata-first:` rule's statement: as written when it names its input files (its text
+    has a `(`), else `*(<globs>)`."""
+    text = " ".join(secs)
+    return f"    {text}\n" if "(" in text else f"    *({text})\n"
+
+
+def rodata_first(src, rules, hits):
+    """Rule kind 7 (see the module doc): place input sections first in .flash.rodata, right
+    after its `_flash_rodata_start = ABSOLUTE(.);`, one statement per rule in rule order.
+    Idempotent, like flash_first."""
+    pins = [r for r in rules if r[0] == "rodata-first:"]
+    if not pins:
+        return src
+    lines = src.splitlines(keepends=True)
+    for i, line in enumerate(lines):
+        if FLASH_RODATA.match(line):
+            k = i + 1
+            while k < len(lines) and not lines[k].strip().startswith("}"):
+                if FLASH_RODATA_START.match(lines[k]):
+                    adds = []
+                    for r in pins:
+                        add = rodata_statement(r[1])
+                        hits[r] += 1
+                        if add not in lines and add not in adds:
+                            adds.append(add)
+                    lines[k + 1 : k + 1] = adds
+                    return "".join(lines)
+                k += 1
+            break
+    raise SystemExit("iram_to_flash: no `_flash_rodata_start` in a .flash.rodata section")
+
+
 def rewrite(src, rules):
     out, hits = [], {r: 0 for r in rules}
     src = to_iram(src, rules, hits)
     src = rtc_first(src, rules, hits)
-    rules_ram_to_flash = [r for r in rules if r[0] not in ("iram:", "flash-first:", "rtc-first:")]
+    src = rodata_first(src, rules, hits)
+    rules_ram_to_flash = [
+        r for r in rules if r[0] not in ("iram:", "flash-first:", "rtc-first:", "rodata-first:")
+    ]
     src = carve(src, rules_ram_to_flash, hits)
     # After carve: carve also inserts at the top of .flash.text, and these must lead.
     src = flash_first(src, rules, hits)
@@ -285,7 +333,7 @@ def rewrite(src, rules):
 def main():
     rules = parse_rules(open(sys.argv[1]).read())
     for r in rules:
-        if r[0] in ("iram:", "flash-first:", "rtc-first:") and not r[1]:
+        if r[0] in ("iram:", "flash-first:", "rtc-first:", "rodata-first:") and not r[1]:
             sys.exit(f"iram_to_flash: a `{r[0]}` rule needs at least one section")
     text, hits = rewrite(open(sys.argv[2]).read(), rules)
     dead = [r for r, n in hits.items() if n == 0]

@@ -1626,6 +1626,21 @@ pub static LANG: &[LangEntry] = &[
         ..E
     },
     LangEntry {
+        name: "topic",
+        kind: Kind::Annotation,
+        category: "uniform ui",
+        sigs: &[
+            "uniform float name : topic \"a/b\" = v;",
+            "uniform float name : lo .. hi topic \"a/b\" age = v;",
+            "export float name : topic \"a/b\";",
+        ],
+        summary: "follow (a uniform) or publish (a driver's export) a named mesh topic",
+        doc: "On a uniform, `topic \"name\"` makes it follow the topic's latest value, from a driver or the IMU on this lamp or, over the mesh, on another; `age` after the name reads the value's age in seconds instead. On a driver's `export`, `: topic \"name\"` publishes the export under that name instead of its own. Names are 1-23 characters of a-z, 0-9, _ and /, not starting or ending in /. Until a value arrives the uniform keeps its default. Older firmware ignores the clause.",
+        example: "uniform float level : 0.0 .. 1.0 topic \"show/level\" = 0.2;\nvec3 shade(Led led) { return vec3(level); }",
+        related: &["uniform", "export", "unit"],
+        ..E
+    },
+    LangEntry {
         name: "storage",
         kind: Kind::Annotation,
         category: "storage",

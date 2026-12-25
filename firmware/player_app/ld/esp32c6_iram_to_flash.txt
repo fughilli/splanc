@@ -93,6 +93,26 @@ flash-first: .text.lm_fx_render_gen .text._ZL16fx_cache_lock_doN13lm_cache_lock6
 # nothing changed on the group path. Their own line, last, so no pinned address above
 # moves.
 flash-first: .text.unlikely._ZN15ledmapper_fx_vm[0-9]*
+# ...and the two per-frame player FFI functions LLVM also emits as `.text.unlikely.*`:
+# uniform_pool::apply_frame (lm_fx_update calls it every frame: the uniform pool's values into
+# the decks, a return when nothing is bound) and fx_advance_morph. lm_fx_update reaches them by
+# a far call (auipc + jalr), which frame_path_pinned_test did not see, so they sat with the cold
+# code at the end of the app and moved with it. Last again: nothing pinned above moves.
+flash-first: .text.unlikely._ZN20ledmapper_player_ffi12uniform_pool11apply_frame* .text.unlikely._ZN20ledmapper_player_ffi16fx_advance_morph*
+
+# --- the frame's read-only data, pinned FIRST in .flash.rodata ---------------------------------
+# The fx_vm interpreter reads its jump table (`run`'s match, 804 B) per opcode and the
+# SIN/EXP LUTs per call, every LED of every frame. Left to link order they sat behind every
+# other object's rodata, so any app change moved them through the flash cache's sets: #1543's
+# +2.5 KB of rodata ahead of them (mesh console strings, topic tables) moved the jump table
+# +968 B, the frame's cache lock then held a worse working set (locked frame 393-408 k cycles
+# in a littlefs write against main's 336-344 k), and flash_render_netstack dropped frames in
+# the long writes on two rig-5 C6s (5 of 5 runs failed; main 0 late on the same boards).
+# Restoring the pinned text block alone did not fix it (3 of 4 still failed). Under flash
+# auto-suspend each line the frame keeps missing costs a suspend + resume during an erase
+# (docs/design/flash-auto-suspend.md, "The frame's rodata"). At the start of .flash.rodata
+# their addresses no longer depend on the app.
+rodata-first: *libledmapper_player_ffi.a:ledmapper_fx_vm*(.rodata .rodata.* .srodata .srodata.*)
 
 # RTC no-init: the OTA loader keeps only the first boot_mark.h kKeepBytes (2 KB) of the app's
 # .rtc_noinit out of its heap; everything past it is overwritten on every loader boot (an
