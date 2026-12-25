@@ -49,6 +49,27 @@ dangling reference, orphaned requirement, unsatisfied need or uncontrolled
 risk. It is also the evidence for PR-23 and PR-25 (the model and its coverage
 gate), which cite it in `verified_by`.
 
+## Design principles
+
+Principles are cross-cutting: no single requirement owns them. Requirements
+and reviews cite them, and each has measurable proxies tracked over time.
+
+- **Structural concision.** Prefer one mechanism per job, one role per host,
+  and the fewest distinct moving parts. A new mechanism for a job that
+  already has one has to replace the old one, not sit beside it. Proxies:
+
+  - **workload classes per host = 1** for every host (agents, validation and
+    an operator's personal stack never share a machine; PR-46);
+  - **distinct mechanisms per function** (for example, ways to land a PR,
+    deploy a rig or reclaim disk), counted per function. The count should only
+    go down.
+
+  The current baseline is in
+  [infra-risk-analysis.md](infra-risk-analysis.md#structural-concision-baseline).
+
+The infrastructure needs behind these (UN-10, RISK-13..16) are scored and
+ranked in [infra-risk-analysis.md](infra-risk-analysis.md).
+
 ## Annotating code and tests
 
 Each module's `BUILD.bazel` docstring names the PRs it implements with an
@@ -119,7 +140,8 @@ different requirements must be disjoint:
 
 ```yaml
 verified_by:
-  - '//web:flashUsb_test' # every case of the target (where per-case output exists, prefer a selector)
+  - { target: //web:flashUsb_test, cases: ['*'] } # every case of the target
+  - { target: //firmware/fps:fps_test, whole: true, reason: 'a plain rust_test: one Bazel result' }
   - target: //web:costModel_test # named cases only
     cases:
       - 'costModel::estimateFrameTime scales shade cost by led_count and reports a budget fraction'
@@ -127,6 +149,12 @@ verified_by:
   - target: //pi/hitl/harness:e2e_netstack
     cases: ['hitl_e2e.websocket_checks::*'] # '*' is the only wildcard; '\*' is a literal *
 ```
+
+A target with no per-case output (a plain `rust_test`, a HITL script that writes
+no JUnit) can only be claimed `whole: true`, with the reason; a bare label is an
+error (`bare-target-reference`). `config.variants` groups targets that run the
+same test code (fx_bench and led_capture with and without the JIT), so one case
+cannot get two owners across them.
 
 Case names are the paths `rr cases --evidence bazel-testlogs --target <label>`
 prints (`<module>::<test>` for pytest, `<file>::<title>` for node:test,
@@ -162,7 +190,7 @@ bazel run @rules_requirements//python:rr -- sets lock \
 Review the lock diff like a golden file. Lock drift never turns `main` red
 (that would pause the merge queue for every PR): on `main` the Test run's
 traceability-report job reports it as a warning and in its job summary, and on a
-pull request it fails that job, which is not a required check. Until 2026-12-28
+pull request it fails that job, which is not a required check. Until 2027-01-04
 (`RR_LOCK_GRACE_UNTIL` in test.yaml) it only warns everywhere, so PRs written
 before the lock existed are not flagged. HITL cases can only be re-locked from
 a HITL run's `hitl-traceability-evidence` (pass both evidence directories);
@@ -227,17 +255,26 @@ queue next to them. Hardware evidence stamped with a different commit than the
 published one counts as STALE there, so right after a push (the Test run lands
 before that commit's HITL run) requirements that only hardware verifies read
 under-verified until the HITL run for the same commit finishes; the banner says
-when this is the case.
+when this is the case. The combined report is the authoritative verdict: it is
+the only one that sees both lanes of a verification set. The site build runs
+`rr check-report` on it and flags a failure as a workflow warning (the site
+publishes; the Test run's report is the gate).
 
 HITL tests only run where the rigs are reachable, so the HITL workflow
 ([`.github/workflows/hitl.yaml`](../.github/workflows/hitl.yaml)) publishes its
 own `hitl-traceability-report` from the on-hardware run: each e2e check is a
 case verifying one PR at level `hitl`, stamped with the firmware bundle and DUT
-commit (`GITHUB_SHA`), and only each test's final attempt counts (a
-`--flaky_test_attempts` retry that passed is what gated).
+commit (`GITHUB_SHA`). It reports as the `hitl` lane (`--lane hitl`), so
+members of software targets read "out of lane" there. Both workflows' evidence
+artifacts keep the earlier attempts of retried tests
+(`test_attempts/attempt_N.xml`) beside the final `test.xml`: rr merges them, so
+a case that failed and then passed on a `--flaky_test_attempts` retry reads
+_flaky_ (UNDER-VERIFIED by the default `flaky: under-verify` policy) instead of
+clean. Rig trouble is recorded as skipped, never failed, so infrastructure
+retries do not count as flakiness.
 Read the two reports together: the software report carries the
 simulation-level evidence and the HITL report the `hitl`-level evidence, so a
-PR that is UNDER-VERIFIED in one can be VERIFIED by the other. Under v0.3 a
+PR that is UNDER-VERIFIED in one can be VERIFIED by the other. A
 requirement's verification set spans both lanes, so in either lane's own report
 it can read INCOMPLETE ("out of lane"); the combined report is the full
 verdict. HITL harness targets nobody claims (fx_bench, led_capture,

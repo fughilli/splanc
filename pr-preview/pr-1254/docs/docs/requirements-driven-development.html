@@ -3,7 +3,7 @@
   <head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
-<link rel="index" title="Index" href="../genindex.html"><link rel="search" title="Search" href="../search.html"><link rel="next" title="How these docs are built" href="../about-these-docs.html"><link rel="prev" title="Decision log" href="decisions.html">
+<link rel="index" title="Index" href="../genindex.html"><link rel="search" title="Search" href="../search.html"><link rel="next" title="Infrastructure risk analysis (UN-10)" href="infra-risk-analysis.html"><link rel="prev" title="Decision log" href="decisions.html">
         <link rel="prefetch" href="../static/splanc-icon.svg" as="image">
 
     <link rel="shortcut icon" href="../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
@@ -207,6 +207,7 @@
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="quickstart.html">Quickstart</a></li>
 <li class="toctree-l1"><a class="reference internal" href="manifesto.html">The manifesto</a></li>
+<li class="toctree-l1"><a class="reference internal" href="CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="whats-new.html">What's new</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../architecture.html">Architecture</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -281,6 +282,7 @@
 </li>
 <li class="toctree-l1"><a class="reference internal" href="decisions.html">Decision log</a></li>
 <li class="toctree-l1 current current-page"><a class="current reference internal" href="#">Requirements-driven development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="infra-risk-analysis.html">Infrastructure risk analysis</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">Meta</span></p>
 <ul>
@@ -399,6 +401,28 @@ dangling reference, orphaned requirement, unsatisfied need or uncontrolled
 risk. It is also the evidence for PR-23 and PR-25 (the model and its coverage
 gate), which cite it in <code class="docutils literal notranslate"><span class="pre">verified_by</span></code>.</p>
 </section>
+<section id="design-principles">
+<h2>Design principles<a class="headerlink" href="#design-principles" title="Link to this heading">¶</a></h2>
+<p>Principles are cross-cutting: no single requirement owns them. Requirements
+and reviews cite them, and each has measurable proxies tracked over time.</p>
+<ul>
+<li><p><strong>Structural concision.</strong> Prefer one mechanism per job, one role per host,
+and the fewest distinct moving parts. A new mechanism for a job that
+already has one has to replace the old one, not sit beside it. Proxies:</p>
+<ul class="simple">
+<li><p><strong>workload classes per host = 1</strong> for every host (agents, validation and
+an operator’s personal stack never share a machine; PR-46);</p></li>
+<li><p><strong>distinct mechanisms per function</strong> (for example, ways to land a PR,
+deploy a rig or reclaim disk), counted per function. The count should only
+go down.</p></li>
+</ul>
+<p>The current baseline is in
+<a class="reference internal" href="infra-risk-analysis.html#structural-concision-baseline"><span class="std std-ref">infra-risk-analysis.md</span></a>.</p>
+</li>
+</ul>
+<p>The infrastructure needs behind these (UN-10, RISK-13..16) are scored and
+ranked in <a class="reference internal" href="infra-risk-analysis.html"><span class="std std-doc">infra-risk-analysis.md</span></a>.</p>
+</section>
 <section id="annotating-code-and-tests">
 <h2>Annotating code and tests<a class="headerlink" href="#annotating-code-and-tests" title="Link to this heading">¶</a></h2>
 <p>Each module’s <code class="docutils literal notranslate"><span class="pre">BUILD.bazel</span></code> docstring names the PRs it implements with an
@@ -459,7 +483,8 @@ deliberate.</p>
 A requirement’s <code class="docutils literal notranslate"><span class="pre">verified_by</span></code> claims the test cases it owns, and the claims of
 different requirements must be disjoint:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">verified_by</span><span class="p">:</span>
-<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="s">&#39;//web:flashUsb_test&#39;</span><span class="w"> </span><span class="c1"># every case of the target (where per-case output exists, prefer a selector)</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt"> target</span><span class="p">:</span><span class="w"> </span><span class="nv">//web</span><span class="p p-Indicator">:</span><span class="nv">flashUsb_test</span><span class="p p-Indicator">,</span><span class="nt"> cases</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="s">&#39;*&#39;</span><span class="p p-Indicator">]</span><span class="w"> </span><span class="p p-Indicator">}</span><span class="w"> </span><span class="c1"># every case of the target</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt"> target</span><span class="p">:</span><span class="w"> </span><span class="nv">//firmware/fps</span><span class="p p-Indicator">:</span><span class="nv">fps_test</span><span class="p p-Indicator">,</span><span class="nt"> whole</span><span class="p">:</span><span class="w"> </span><span class="nv">true</span><span class="p p-Indicator">,</span><span class="nt"> reason</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;a</span><span class="nv"> </span><span class="s">plain</span><span class="nv"> </span><span class="s">rust_test:</span><span class="nv"> </span><span class="s">one</span><span class="nv"> </span><span class="s">Bazel</span><span class="nv"> </span><span class="s">result&#39;</span><span class="w"> </span><span class="p p-Indicator">}</span>
 <span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">target</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">//web:costModel_test</span><span class="w"> </span><span class="c1"># named cases only</span>
 <span class="w">    </span><span class="nt">cases</span><span class="p">:</span>
 <span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="s">&#39;costModel::estimateFrameTime</span><span class="nv"> </span><span class="s">scales</span><span class="nv"> </span><span class="s">shade</span><span class="nv"> </span><span class="s">cost</span><span class="nv"> </span><span class="s">by</span><span class="nv"> </span><span class="s">led_count</span><span class="nv"> </span><span class="s">and</span><span class="nv"> </span><span class="s">reports</span><span class="nv"> </span><span class="s">a</span><span class="nv"> </span><span class="s">budget</span><span class="nv"> </span><span class="s">fraction&#39;</span>
@@ -468,6 +493,11 @@ different requirements must be disjoint:</p>
 <span class="w">    </span><span class="nt">cases</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="s">&#39;hitl_e2e.websocket_checks::*&#39;</span><span class="p p-Indicator">]</span><span class="w"> </span><span class="c1"># &#39;*&#39; is the only wildcard; &#39;\*&#39; is a literal *</span>
 </pre></div>
 </div>
+<p>A target with no per-case output (a plain <code class="docutils literal notranslate"><span class="pre">rust_test</span></code>, a HITL script that writes
+no JUnit) can only be claimed <code class="docutils literal notranslate"><span class="pre">whole:</span> <span class="pre">true</span></code>, with the reason; a bare label is an
+error (<code class="docutils literal notranslate"><span class="pre">bare-target-reference</span></code>). <code class="docutils literal notranslate"><span class="pre">config.variants</span></code> groups targets that run the
+same test code (fx_bench and led_capture with and without the JIT), so one case
+cannot get two owners across them.</p>
 <p>Case names are the paths <code class="docutils literal notranslate"><span class="pre">rr</span> <span class="pre">cases</span> <span class="pre">--evidence</span> <span class="pre">bazel-testlogs</span> <span class="pre">--target</span> <span class="pre">&lt;label&gt;</span></code>
 prints (<code class="docutils literal notranslate"><span class="pre">&lt;module&gt;::&lt;test&gt;</span></code> for pytest, <code class="docutils literal notranslate"><span class="pre">&lt;file&gt;::&lt;title&gt;</span></code> for node:test,
 <code class="docutils literal notranslate"><span class="pre">&lt;suite&gt;.&lt;step&gt;::&lt;check&gt;</span></code> for the HITL CheckPlan). In-code tags (pytest
@@ -499,7 +529,7 @@ bazel<span class="w"> </span>run<span class="w"> </span>@rules_requirements//pyt
 <p>Review the lock diff like a golden file. Lock drift never turns <code class="docutils literal notranslate"><span class="pre">main</span></code> red
 (that would pause the merge queue for every PR): on <code class="docutils literal notranslate"><span class="pre">main</span></code> the Test run’s
 traceability-report job reports it as a warning and in its job summary, and on a
-pull request it fails that job, which is not a required check. Until 2026-12-28
+pull request it fails that job, which is not a required check. Until 2027-01-04
 (<code class="docutils literal notranslate"><span class="pre">RR_LOCK_GRACE_UNTIL</span></code> in test.yaml) it only warns everywhere, so PRs written
 before the lock existed are not flagged. HITL cases can only be re-locked from
 a HITL run’s <code class="docutils literal notranslate"><span class="pre">hitl-traceability-evidence</span></code> (pass both evidence directories);
@@ -559,16 +589,25 @@ queue next to them. Hardware evidence stamped with a different commit than the
 published one counts as STALE there, so right after a push (the Test run lands
 before that commit’s HITL run) requirements that only hardware verifies read
 under-verified until the HITL run for the same commit finishes; the banner says
-when this is the case.</p>
+when this is the case. The combined report is the authoritative verdict: it is
+the only one that sees both lanes of a verification set. The site build runs
+<code class="docutils literal notranslate"><span class="pre">rr</span> <span class="pre">check-report</span></code> on it and flags a failure as a workflow warning (the site
+publishes; the Test run’s report is the gate).</p>
 <p>HITL tests only run where the rigs are reachable, so the HITL workflow
 (<a class="reference internal" href="#../.github/workflows/hitl.yaml"><span class="xref myst"><code class="docutils literal notranslate"><span class="pre">.github/workflows/hitl.yaml</span></code></span></a>) publishes its
 own <code class="docutils literal notranslate"><span class="pre">hitl-traceability-report</span></code> from the on-hardware run: each e2e check is a
 case verifying one PR at level <code class="docutils literal notranslate"><span class="pre">hitl</span></code>, stamped with the firmware bundle and DUT
-commit (<code class="docutils literal notranslate"><span class="pre">GITHUB_SHA</span></code>), and only each test’s final attempt counts (a
-<code class="docutils literal notranslate"><span class="pre">--flaky_test_attempts</span></code> retry that passed is what gated).
+commit (<code class="docutils literal notranslate"><span class="pre">GITHUB_SHA</span></code>). It reports as the <code class="docutils literal notranslate"><span class="pre">hitl</span></code> lane (<code class="docutils literal notranslate"><span class="pre">--lane</span> <span class="pre">hitl</span></code>), so
+members of software targets read “out of lane” there. Both workflows’ evidence
+artifacts keep the earlier attempts of retried tests
+(<code class="docutils literal notranslate"><span class="pre">test_attempts/attempt_N.xml</span></code>) beside the final <code class="docutils literal notranslate"><span class="pre">test.xml</span></code>: rr merges them, so
+a case that failed and then passed on a <code class="docutils literal notranslate"><span class="pre">--flaky_test_attempts</span></code> retry reads
+<em>flaky</em> (UNDER-VERIFIED by the default <code class="docutils literal notranslate"><span class="pre">flaky:</span> <span class="pre">under-verify</span></code> policy) instead of
+clean. Rig trouble is recorded as skipped, never failed, so infrastructure
+retries do not count as flakiness.
 Read the two reports together: the software report carries the
 simulation-level evidence and the HITL report the <code class="docutils literal notranslate"><span class="pre">hitl</span></code>-level evidence, so a
-PR that is UNDER-VERIFIED in one can be VERIFIED by the other. Under v0.3 a
+PR that is UNDER-VERIFIED in one can be VERIFIED by the other. A
 requirement’s verification set spans both lanes, so in either lane’s own report
 it can read INCOMPLETE (“out of lane”); the combined report is the full
 verdict. HITL harness targets nobody claims (fx_bench, led_capture,
@@ -625,12 +664,12 @@ verify that PR.</p></li>
       <footer>
         
         <div class="related-pages">
-          <a class="next-page" href="../about-these-docs.html">
+          <a class="next-page" href="infra-risk-analysis.html">
               <div class="page-info">
                 <div class="context">
                   <span>Next</span>
                 </div>
-                <div class="title">How these docs are built</div>
+                <div class="title">Infrastructure risk analysis (UN-10)</div>
               </div>
               <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
             </a>
@@ -677,6 +716,7 @@ verify that PR.</p></li>
             <ul>
 <li><a class="reference internal" href="#">Requirements-driven development</a><ul>
 <li><a class="reference internal" href="#the-model">The model</a></li>
+<li><a class="reference internal" href="#design-principles">Design principles</a></li>
 <li><a class="reference internal" href="#annotating-code-and-tests">Annotating code and tests</a></li>
 <li><a class="reference internal" href="#one-test-case-one-requirement">One test case, one requirement</a></li>
 <li><a class="reference internal" href="#verification-rigor-staleness-cost-pyramid-work-queue">Verification rigor, staleness, cost pyramid, work queue</a></li>

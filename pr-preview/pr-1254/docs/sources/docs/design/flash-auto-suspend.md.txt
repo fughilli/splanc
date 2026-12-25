@@ -49,10 +49,50 @@ The render task holds the player mutex for each frame, and a message handler hol
 `lm_player_handle` runs. The keypoint and effect-store hooks write their files from inside
 it, so the render task waited out the whole littlefs write: flash auto-suspend keeps code
 running during an erase, but not a task blocked on a lock. Now those writes and removals
-are queued (data copied to the heap, in order, reads of a queued path served from the queue)
-and done right after the mutex is released, before the reply goes out. The store's space
-check reads littlefs usage measured after the last write (below render), not a filesystem
-walk under the mutex.
+are queued (data copied to the heap, reads of a queued path served from the queue) and done
+by the littlefs writer task (below). The store's space check reads littlefs usage measured
+after the last write and the map's size read ahead with the record headers, never a
+filesystem access under the mutex.
+
+## Writes off loopTask (ctrldrop C13)
+
+Auto-suspend keeps other tasks running while the flash erases, but the task doing a littlefs
+write does nothing else until it ends, and that was loopTask: the task that services the
+netstack, the wss session and the mesh. A write takes 15-40 ms, 110-230 ms when littlefs
+compacts a metadata pair (most of it littlefs reading the flash back: ~2,000-2,900 reads),
+and loopTask then ran the usage walk (`esp_littlefs_info`, another littlefs read-back) on
+the next message. Measured with `//pi/hitl/harness:flash_loopgap_netstack` (a 60 Hz
+app-style drag with effect changes and commit bursts; the firmware's 5 s `[net]
+loop_gap_max` windows), every window with an fx.pb / fx_sel.pb write had a loop gap of
+21-230 ms, half of them over 60 ms; windows without one stayed under ~40 ms.
+
+Now the control link's writes (`fs_write_async` / `fs_persist_effect`: fx.pb on any deck-A
+effect change, the coalesced fx_sel.pb, the keypoint and effect-store files) go to a queue
+(`fs_write_queue.h`, host-tested) that a writer task does:
+
+- latest wins per path, and ops reach the flash in the order of their last update (a new
+  fx.pb, then the old selection's removal);
+- a read of a queued path (`fs_open`) is served from the queue, so a get after a set sees the
+  set; with no heap for the copy the read fails rather than return the older file;
+- a synchronous write or removal of a queued path supersedes the queued op;
+- a planned reboot (`esp_restart`: OTA hand-off, rename, reboot request) drains the queue in a
+  shutdown handler; the color-correction save drains it too, because its LUT scan reads the
+  whole partition through the cache;
+- the writer runs at priority 2 (below loopTask and everything serving the network) and
+  exists only while there is something to write (a 3 KiB heap stack; static bound 2,096 B,
+  `stack_bound.json` "fsw"), and does the usage walk after its writes;
+- while the writer exists, loopTask stays one below render even with a wss session up (it
+  otherwise round-robins with render, #371). The erase or program the writer started stays
+  pending in the flash while it waits, and every cache miss suspends it: loopTask passes
+  taking turns with a frame (and evicting its code) stretched ~1.5 ms frames to 15-18 ms, a
+  late frame in every littlefs compaction (`flash_render_netstack`, 3/3 runs; one such
+  frame: render 8.3 ms of CPU, loopTask 4.1 ms, xmit 1.5 ms). Below render, a due frame
+  takes the CPU at once and loopTask serves the network in render's sleeps: no late frame
+  through 330-510 ms compactions, loop gaps unchanged;
+- static RAM: the old in-handler deferred queue (336 B) is gone: .bss -296 B.
+
+Other writers (the map, the TLS identity, mesh state and counters, kiosk, power, loops) stay
+synchronous: they are rare, or must be on the flash before they are used.
 
 ## Nothing read from flash under the lock
 
@@ -131,3 +171,186 @@ Rust per-frame entry points (`lm_sched_apply`, `lm_power_frame`, `lm_clock_obser
 the block starts after `_instruction_reserved_start` (the MMU driver's start of mapped text;
 the larger block placed ahead of it pushed that past the first 64 KB page and the image
 boot-looped on a cache error).
+
+### Pinning is not enough: the pad test
+
+Text pins keep the frame's own code at fixed addresses, but its cost still moves with link
+layout. #815 added 280 B of strings to main.cpp's rodata and 1.9 KB of text, and fx_bench's
+sweep16, empty and sweep256 each moved by a constant 4-6 k cycles per frame, while
+`lm_fx_update`, `lm_map_led`, `ledmapper_fx_vm::run` and `render_task` stayed at identical
+addresses in both images. A never-called pad of the same size (1,922 B text + 280 B rodata,
+appended to main.cpp) reproduces it on demand: on main it moves a 16-LED frame by 13 %.
+
+Pinning more did not fix it. The first version of #920 pinned the whole fx_vm crate's rodata
+(jump tables, LUTs) at the start of `.flash.rodata`; sweeps of that block's offset (0 to
+7 KB in 1 KB steps), and pinning the netstack and transmit path too (74 KB of text), still
+moved by 1-5 k cycles under the pad. The frame's lines are at fixed addresses; what moves
+is everything else, and that decides which of them survive the 33 ms between frames
+(netstack, Wi-Fi, BLE and the loop task run there and evict them).
+
+### Cache lock
+
+So the render task locks the frame's working set into the cache instead (`cache_lock.h`,
+`main.cpp` `fx_cache_lock_*`, C6 netstack player; `-DLM_NO_FX_CACHE_LOCK` turns it off).
+After each change to what renders (an effect load, a clear, a JIT toggle: the autoscaler's
+`FPS_GEN`, read through `lm_fx_render_gen`):
+
+1. 8 frames run unlocked; their minimum cycle count is `u`.
+2. The next frame starts with `Cache_Invalidate_ICache_All` and ends by locking every line
+   of `.flash.text` and `.flash.rodata`. The hardware only locks resident lines, so the lock
+   holds exactly what that one frame touched, wherever the linker put it. The two passes
+   cost about 110 k cycles (0.7 ms), once per load.
+3. 8 frames run locked; their minimum is `l`. The lock stays if `l <= u`. Otherwise the
+   task unlocks and tries again, up to 3 times, then runs unlocked until the next load. A
+   kept lock is re-probed if frames run at more than 1.5x `l` for 8 frames in a row.
+
+The probe is not optional. The first prototype locked blindly every 64 frames, and when a
+higher-priority task (Wi-Fi) preempted the relock frame its lines were locked too, whole
+cache sets filled up, and sweep256 rose from 315 k to 388 k and sinM from 3.0 M to 7.3 M
+cycles. The probe catches that; sinM (a 19 ms frame) is the effect it still often declines,
+at no cost (it then runs exactly as unlocked). A narrower lock of only the frame's own
+pinned block (64 KB of text, 16 KB of rodata) did not help: the pad still moved sweep16 by
+10 %.
+
+**The lock registers.** ESP-IDF has no cache-lock API on the C6; the ROM's
+`Cache_Lock_Addr` / `Cache_Unlock_Addr` exist but the header says not to call them, so
+`cache_lock.h` does what they do, from the rev0 ROM's disassembly (`Cache_Lock_Addr` →
+`Cache_Op_Addr` → `Cache_Lock_ICache_Items`), on EXTMEM (0x600C8000):
+
+| step | register | value |
+| --- | --- | --- |
+| 1 | `L1_CACHE_LOCK_ADDR` (0x90) | start address (line-aligned) |
+| 2 | `L1_CACHE_LOCK_MAP` (0x8C) | 0x3f (every cache level; bit 4 is the L1) |
+| 3 | `L1_CACHE_LOCK_SIZE` (0x94) | bytes, low 16 bits (upper half kept) |
+| 4 | `L1_CACHE_LOCK_CTRL` (0x88) | `|= LOCK_ENA` (bit 0), or `UNLOCK_ENA` (bit 1) to unlock |
+| 5 | `L1_CACHE_LOCK_CTRL` | spin until `LOCK_DONE` (bit 2) reads 1 |
+
+`Cache_Op_Addr` splits a range at 1 MB boundaries and the size field is 16 bits, so the ROM
+call silently truncates any piece over 64 KB; `cache_lock.h` issues 32 KB pieces. The
+ROM also rejects ranges outside cache-mapped flash (0x42000000 + 16 MB at 64 KB pages), and
+so does `lock_range`. `cache_lock_test` checks the register sequence against a fake EXTMEM,
+the line alignment and splitting, and the probe policy. On hardware the copy behaves as the
+ROM call did: sweep16 20,729 against 21,305, both pad-stable (table below).
+
+**Measured.** All options on one board (c6-86ff9c, rig-4), each image with and without the
+pad, fx_bench window minima (interpreter / JIT):
+
+| option | sweep16 | + pad | pad shift | empty | sweep256 | memory |
+| --- | --- | --- | --- | --- | --- | --- |
+| main (df6b6d1eb) | 37,488 / 37,526 | 42,185 / 42,591 | +12.5 / +13.5 % | 147.4 k | 331.4 k | - |
+| fx_vm rodata pinned (#920's first version) | 37,432 / 37,852 | 42,361 / 42,459 | +13.2 / +12.2 % | - | - | 0 |
+| frame + netstack/xmit pinned | 36,159 / 36,159 | 40,364 / 40,192 | +11.6 / +11.2 % | 146.0 k | 331.1 k | 0 |
+| frame path in IRAM (render task, lm_fx_update, map, VM frame entry points) | 24,966 / 24,966 | 25,904 / 25,508 | +3.8 / +2.2 % | 133.4 k | 314.6 k | 9,856 B IRAM (boot heap) |
+| ...plus the interpreter (`run`) | 19,919 / 19,806 | - | - | 130.1 k | 311.6 k | 44,272 B IRAM |
+| cache lock, ROM call | 21,305 / 21,177 | 21,594 / 21,594 | +1.4 / +2.0 % | 131.7 k | 314.8 k | 0 |
+| cache lock, `cache_lock.h` (this design) | 21,319 / 21,055 | 21,037 / 21,456 | -1.3 / +1.9 % | 131.6 k | 314.6 k | 0 |
+
+The lock is also what makes the frame fast: about 40 % of a short frame's cost was
+re-fetching its own lines after the between-frame code evicted them. IRAM gets most of the
+same effect, but every byte comes out of the boot heap (34 KB free at boot; 31 B per LED of
+capacity), and the interpreter alone is 34 KB. IRAM is the fallback if the lock ever has to
+go.
+
+HITL soak of the lock (C6 netstack, lock enabled, ROM-call version):
+
+| gate | what it exercises | result |
+| --- | --- | --- |
+| flash_render_netstack | littlefs saves while rendering | PASS |
+| effect_store_netstack | effect store writes | PASS |
+| ota_gate | OTA download, verify, switch, rollback | PASS |
+| led_capture_jit_netstack | JIT code in IRAM + icache sync; LED output bit-identical to the interpreter | PASS |
+| loaded_tls_netstack | TLS under load | PASS |
+| ble_player_e2e_netstack | BLE transport | PASS |
+| wifi_cadence --gate | Wi-Fi scans and rejoins under a heavy effect | cadence PASS; the policy step's offline-boot evidence line was dropped by a direct Serial write (#954), the radio stayed off |
+
+### The frame's rodata
+
+The text pins and the cache lock left the frame's read-only data to link order. The fx_vm
+interpreter reads its jump table (`run`'s match, 804 B) once per opcode and the SIN/EXP LUTs
+per call, for every LED of every frame, and they sat behind every other object's rodata.
+#1543 (mesh topics) added 2.5 KB of rodata ahead of them (console strings, topic tables) and
+moved the jump table by 968 B. No new code ran on the frame. On two rig-5 C6s
+flash_render_netstack then dropped frames in the long littlefs writes (a 0.5-0.9 s
+compaction) in every run, and the cache lock held a worse working set. The last column is
+the lock probe's locked frame during the writes, in cycles:
+
+| image | runs failed | worst render interval | lock probe in a write |
+| --- | --- | --- | --- |
+| main (471f90d29) | 0 of 2 | 15.5-17.5 ms | 344 k, kept |
+| #1543 as built | 5 of 5 (3 CI, 2 bench) | 20.1-33.0 ms | 353-448 k, retried or rejected |
+| #1543, cold paths moved out of `publish` | 4 of 4 | 22.1-29.7 ms | 353-409 k |
+| #1543, text block at main's addresses | 3 of 4 | 16.0-23.5 ms | 344-397 k |
+| #1543 + fx_vm rodata pinned first | 0 of 6 | 15.0-16.3 ms | 336-341 k, kept |
+| main + fx_vm rodata pinned first | 0 of 2 | 15.0-15.2 ms | 338 k, kept |
+
+The bench runs used c6-ca3a70 and c6-70c6bc (rig-5), each image on both boards.
+
+At 80 fps a frame is late past 18.75 ms. With the text block back at main's addresses the
+gate still failed on c6-70c6bc. Once the rodata was pinned too, both images behaved like main
+and kept the lock at the first probe. `esp32c6_iram_to_flash.txt` therefore has a
+`rodata-first:` rule: the fx_vm object's rodata opens `.flash.rodata`, so its address no
+longer depends on the app. The same change pins `uniform_pool::apply_frame` and
+`fx_advance_morph`. LLVM emits both as `.text.unlikely.*`, and `lm_fx_update` reaches them
+with a far call (auipc + jalr) that `frame_path_pinned_test` cannot see, so they floated with
+the cold code. `apply_frame` runs every frame, even if all it does is return.
+
+### Layout-independent lock
+
+Pinning the frame's rodata did not end it. After #1543 merged (ada75c45), main failed
+flash_render_netstack in about half of its CI attempts: trains 1225-363 and 1225-364 failed
+their first attempt, and 1225-365 (#1557 alone) failed all three. It was always the
+effect-store phase. In every failed run the lock had held a worse working set. The first
+probe of the run kept a lock whose locked frame cost 153-156 k cycles, against 131 k in
+every passing run:
+
+| train | board | first lock `l` | result |
+| --- | --- | --- | --- |
+| 1225-363 | c6-86ff9c | 155,976 | FAIL (27.9 ms) |
+| 1225-363 | c6-877188 | 131,233 | PASS |
+| 1225-364 | c6-11f914 | 156,334 | FAIL (27.7 ms) |
+| 1225-364 | c6-711130 | 131,169 | PASS |
+| 1225-365 | c6-711f48 | 153,044 | FAIL (30.8 ms) |
+| 1225-365 | c6-70c6bc | 152,872 | FAIL (24.8 ms) |
+| 1225-365 | c6-70c6bc | 153,096 | FAIL (32.4 ms) |
+
+The image was not the cause. #1557 moved nothing the frame uses: main (e555db3c) and main +
+#1557 have every pinned function and the pinned rodata at the same addresses, and #1557 only
+adds 530 B of text elsewhere. Nor was the board: c6-70c6bc failed twice in CI with the bad
+lock and passed on the bench with the good one, and the same main image kept the good lock
+on some runs and the bad one on others. The difference is what shared the CPU with the
+relock frame. While a wss client is connected, the loop task runs at render's priority and
+the two round-robin on every tick (`loop_priority_follow_data_plane`). Mid-frame the loop runs
+the netstack whenever its RX ring has work. When such a pass landed inside the relock frame,
+the frame's lines were evicted by the netstack's lines, and the lock kept the netstack's
+lines instead. That lock still beat the unlocked frame (`l <= u`), so the probe kept it. In
+the long littlefs writes, each frame then missed the lines the lock had lost, and frames
+came late. A bench run of main with the relock frame's cycles logged showed the same thing:
+`l=159430 r=204547`, FAIL. Two runs of the same image with the good lock (131,107) passed.
+
+The fix has two parts.
+
+1. **The relock frame runs above every task** (`fx_cache_lock_begin`/`_end`: priority
+   `configMAX_PRIORITIES - 1` for that one frame, about 1.3 ms per render generation;
+   interrupts still run). The lock then holds what one frame touches and nothing else,
+   whatever the network is doing. `[cachelock]` also logs the relock frame's cycles (`r=`).
+2. **Everything the locked frame touches is pinned**, so the set of lines the lock holds,
+   and the cache sets they fall in, do not depend on the rest of the image:
+   - `iram_to_flash.py` adds a derived `rodata-first` statement: the jump and switch tables
+     of every function pinned `flash-first` (`.rodata.<fn>`, `.rodata.unlikely.<fn>`,
+     `.rodata..Lswitch.table.<fn>`). Pinning a function's code now pins its tables;
+     `fx_vm::comp_store_num`'s and `uniform_pool::apply_frame`'s had floated.
+   - The strip encoder's tables (`kSamples`, `kSpread`: 1.5 KB read per LED byte) are pinned
+     too, and so is `core::slice::copy_from_slice`, a far call from fx_vm's compound stores.
+   - `frame_path_pinned_test` now follows far calls (auipc + jalr), and checks the frame's
+     rodata. Any table a pinned function indexes must lie before `_lm_rodata_pinned_end`,
+     the marker the linker script now emits after the pins. Strings, panic Locations and data
+     that only feeds a COLD call are not tables. On main it fails, with the two
+     `copy_from_slice` callees and the unpinned tables; with this change it passes.
+
+Main's own merge run on e555db3c then failed flash_render_netstack on all three attempts
+(c6-877188 twice, c6-fa0324; effect_store 2, 3 and 2 late frames, worst 25.5, 26.0 and
+33.4 ms).
+
+Hardware comparison of this change against main on those two boards (flash_render_netstack,
+3 runs each, interleaved): still running when this was written. The results go here and on
+the PR.
