@@ -20,9 +20,9 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5239,
+    "test_cases": 5240,
     "test_cases_owned": 989,
-    "test_cases_unowned": 4250,
+    "test_cases_unowned": 4251,
     "test_cases_quarantined": 0,
     "gaps": 86
   },
@@ -2486,7 +2486,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1283,
+        "cases": 1284,
         "owned": 183,
         "quarantined": 0,
         "owners": [
@@ -29714,6 +29714,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_sim_lane::test_rig_column_names_where_the_verdict_came_from",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_sim_lane::test_rig_column_names_where_the_verdict_came_from",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_sim_lane.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_sim_lane::test_the_lane_never_crowds_out_gating_runs",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_sim_lane::test_the_lane_never_crowds_out_gating_runs",
       "owner": null,
       "via": null,
       "status": "passed",
