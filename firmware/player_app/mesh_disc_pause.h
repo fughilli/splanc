@@ -27,6 +27,20 @@ constexpr uint32_t kAfterOn = 6 * 1024;
 constexpr uint32_t kHeadroom = kHeapFloor + kBleConnect + kAfterOn;
 static_assert(kHeadroom == 40 * 1024, "discovery headroom (mesh_glue.h kDiscoverHeadroom)");
 
+// A discovery that found no room (the block's one piece, or the headroom) is tried again
+// on later loop passes, never given up on: the heap comes back (a TLS session's buffers
+// move, an upload ends). Measured (#1650, a phone on wss after a BLE provisioning): every
+// resume at the central's going declined on headroom (~94 KB free against 96-98 KB), and a
+// MESH ON seconds later found an 84 KB hole every time. Before, one decline stopped
+// discovery until the next boot (released 1.19.4 too): the lamp didn't listen, so it never
+// showed up to be invited. The wait before retry `tries` (0 = the first retry): 2 s,
+// doubling, at most a minute.
+constexpr uint32_t kRetryFirstMs = 2000;
+constexpr uint32_t kRetryMaxMs = 60000;
+constexpr uint32_t retry_delay_ms(uint32_t tries) {
+  return tries >= 5 ? kRetryMaxMs : (kRetryFirstMs << tries < kRetryMaxMs ? kRetryFirstMs << tries : kRetryMaxMs);
+}
+
 enum class Act { kNone, kPause, kResume };
 
 // One loop pass. `central`: a BLE central is connected. `listening`: the mesh is on and only
