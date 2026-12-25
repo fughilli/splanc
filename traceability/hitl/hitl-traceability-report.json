@@ -20,11 +20,11 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 135,
-    "test_cases_owned": 74,
-    "test_cases_unowned": 61,
+    "test_cases": 141,
+    "test_cases_owned": 76,
+    "test_cases_unowned": 65,
     "test_cases_quarantined": 0,
-    "gaps": 121
+    "gaps": 128
   },
   "attribution": {
     "mode": "hybrid",
@@ -422,8 +422,8 @@
         "ran": true
       },
       "suite:hitl_lane_verdict": {
-        "cases": 62,
-        "owned": 62,
+        "cases": 65,
+        "owned": 64,
         "quarantined": 0,
         "owners": [
           "PR-36"
@@ -737,6 +737,14 @@
         "synthetic": true,
         "ran": true
       },
+      "suite:pi/hitl/harness/mesh_imu_share": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
       "suite:pi/hitl/harness/mesh_invite": {
         "cases": 1,
         "owned": 0,
@@ -761,6 +769,14 @@
         "synthetic": true,
         "ran": true
       },
+      "suite:pi/hitl/harness/mesh_neighbour": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
       "suite:pi/hitl/harness/mesh_range": {
         "cases": 1,
         "owned": 0,
@@ -778,6 +794,14 @@
         "ran": true
       },
       "suite:pi/hitl/harness/mesh_spike": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "suite:pi/hitl/harness/mesh_topic_pub": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -1167,6 +1191,12 @@
       {
         "code": "unscoped-evidence",
         "severity": "warning",
+        "message": "suite:pi/hitl/harness/mesh_imu_share: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/mesh_imu_share or pass the report under its target's bazel-testlogs path",
+        "target": "suite:pi/hitl/harness/mesh_imu_share"
+      },
+      {
+        "code": "unscoped-evidence",
+        "severity": "warning",
         "message": "suite:pi/hitl/harness/mesh_invite: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/mesh_invite or pass the report under its target's bazel-testlogs path",
         "target": "suite:pi/hitl/harness/mesh_invite"
       },
@@ -1185,6 +1215,12 @@
       {
         "code": "unscoped-evidence",
         "severity": "warning",
+        "message": "suite:pi/hitl/harness/mesh_neighbour: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/mesh_neighbour or pass the report under its target's bazel-testlogs path",
+        "target": "suite:pi/hitl/harness/mesh_neighbour"
+      },
+      {
+        "code": "unscoped-evidence",
+        "severity": "warning",
         "message": "suite:pi/hitl/harness/mesh_range: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/mesh_range or pass the report under its target's bazel-testlogs path",
         "target": "suite:pi/hitl/harness/mesh_range"
       },
@@ -1199,6 +1235,12 @@
         "severity": "warning",
         "message": "suite:pi/hitl/harness/mesh_spike: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/mesh_spike or pass the report under its target's bazel-testlogs path",
         "target": "suite:pi/hitl/harness/mesh_spike"
+      },
+      {
+        "code": "unscoped-evidence",
+        "severity": "warning",
+        "message": "suite:pi/hitl/harness/mesh_topic_pub: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/mesh_topic_pub or pass the report under its target's bazel-testlogs path",
+        "target": "suite:pi/hitl/harness/mesh_topic_pub"
       },
       {
         "code": "unscoped-evidence",
@@ -1307,7 +1349,7 @@
       "owned_by_literal": 0,
       "owned_by_pattern": 0,
       "owned_by_whole": 0,
-      "owned_by_tag": 74,
+      "owned_by_tag": 76,
       "coarse_claims": 0
     }
   },
@@ -1576,13 +1618,11 @@
       "case": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:flash_render_netstack",
       "target": "suite:hitl_lane_verdict",
       "path": "hitl_lane_verdict:://pi/hitl/harness:flash_render_netstack",
-      "owner": "PR-36",
-      "via": "tag",
-      "status": "passed",
+      "owner": null,
+      "via": null,
+      "status": "failed",
       "level": "hitl",
-      "declared": [
-        "PR-36"
-      ],
+      "declared": [],
       "file": "pi/hitl/ci/hitl_verdict.py"
     },
     {
@@ -1937,6 +1977,19 @@
       "file": "pi/hitl/ci/hitl_verdict.py"
     },
     {
+      "case": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_imu_share",
+      "target": "suite:hitl_lane_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_imu_share",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
       "case": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_invite",
       "target": "suite:hitl_lane_verdict",
       "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_invite",
@@ -1976,6 +2029,19 @@
       "file": "pi/hitl/ci/hitl_verdict.py"
     },
     {
+      "case": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_neighbour",
+      "target": "suite:hitl_lane_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_neighbour",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
       "case": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_range",
       "target": "suite:hitl_lane_verdict",
       "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_range",
@@ -2005,6 +2071,19 @@
       "case": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_spike",
       "target": "suite:hitl_lane_verdict",
       "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_spike",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_topic_pub",
+      "target": "suite:hitl_lane_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_topic_pub",
       "owner": "PR-36",
       "via": "tag",
       "status": "passed",
@@ -2381,7 +2460,7 @@
       "path": "[target]",
       "owner": null,
       "via": null,
-      "status": "passed",
+      "status": "error",
       "declared": [],
       "synthetic": true
     },
@@ -2656,6 +2735,16 @@
       "synthetic": true
     },
     {
+      "case": "suite:pi/hitl/harness/mesh_imu_share#[target]",
+      "target": "suite:pi/hitl/harness/mesh_imu_share",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "suite:pi/hitl/harness/mesh_invite#[target]",
       "target": "suite:pi/hitl/harness/mesh_invite",
       "path": "[target]",
@@ -2686,6 +2775,16 @@
       "synthetic": true
     },
     {
+      "case": "suite:pi/hitl/harness/mesh_neighbour#[target]",
+      "target": "suite:pi/hitl/harness/mesh_neighbour",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "suite:pi/hitl/harness/mesh_range#[target]",
       "target": "suite:pi/hitl/harness/mesh_range",
       "path": "[target]",
@@ -2708,6 +2807,16 @@
     {
       "case": "suite:pi/hitl/harness/mesh_spike#[target]",
       "target": "suite:pi/hitl/harness/mesh_spike",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "suite:pi/hitl/harness/mesh_topic_pub#[target]",
+      "target": "suite:pi/hitl/harness/mesh_topic_pub",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -5229,8 +5338,8 @@
       "basis": "own",
       "set": {
         "complete": true,
-        "members": 62,
-        "passed": 62,
+        "members": 64,
+        "passed": 64,
         "failed": 0,
         "error": 0,
         "skipped": 0,
@@ -5323,15 +5432,6 @@
         },
         {
           "case": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:fast_rejoin",
-          "target": "suite:hitl_lane_verdict",
-          "selector": "tag",
-          "via": "tag",
-          "state": "passed",
-          "owned": true,
-          "level": "hitl"
-        },
-        {
-          "case": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:flash_render_netstack",
           "target": "suite:hitl_lane_verdict",
           "selector": "tag",
           "via": "tag",
@@ -5583,6 +5683,15 @@
           "level": "hitl"
         },
         {
+          "case": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_imu_share",
+          "target": "suite:hitl_lane_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
           "case": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_invite",
           "target": "suite:hitl_lane_verdict",
           "selector": "tag",
@@ -5610,6 +5719,15 @@
           "level": "hitl"
         },
         {
+          "case": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_neighbour",
+          "target": "suite:hitl_lane_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
           "case": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_range",
           "target": "suite:hitl_lane_verdict",
           "selector": "tag",
@@ -5629,6 +5747,15 @@
         },
         {
           "case": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_spike",
+          "target": "suite:hitl_lane_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_topic_pub",
           "target": "suite:hitl_lane_verdict",
           "selector": "tag",
           "via": "tag",
@@ -5861,12 +5988,6 @@
           "target": "suite:hitl_lane_verdict"
         },
         {
-          "name": "hitl_lane_verdict:://pi/hitl/harness:flash_render_netstack",
-          "status": "passed",
-          "level": "hitl",
-          "target": "suite:hitl_lane_verdict"
-        },
-        {
           "name": "hitl_lane_verdict:://pi/hitl/harness:fpga_ws281x_led-mapper-pi",
           "status": "passed",
           "level": "hitl",
@@ -6029,6 +6150,12 @@
           "target": "suite:hitl_lane_verdict"
         },
         {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:mesh_imu_share",
+          "status": "passed",
+          "level": "hitl",
+          "target": "suite:hitl_lane_verdict"
+        },
+        {
           "name": "hitl_lane_verdict:://pi/hitl/harness:mesh_invite",
           "status": "passed",
           "level": "hitl",
@@ -6047,6 +6174,12 @@
           "target": "suite:hitl_lane_verdict"
         },
         {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:mesh_neighbour",
+          "status": "passed",
+          "level": "hitl",
+          "target": "suite:hitl_lane_verdict"
+        },
+        {
           "name": "hitl_lane_verdict:://pi/hitl/harness:mesh_range",
           "status": "passed",
           "level": "hitl",
@@ -6060,6 +6193,12 @@
         },
         {
           "name": "hitl_lane_verdict:://pi/hitl/harness:mesh_spike",
+          "status": "passed",
+          "level": "hitl",
+          "target": "suite:hitl_lane_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:mesh_topic_pub",
           "status": "passed",
           "level": "hitl",
           "target": "suite:hitl_lane_verdict"
@@ -7963,6 +8102,30 @@
       "demanded_level": "hitl"
     },
     {
+      "kind": "unattributed-failure",
+      "entity": "suite:hitl_lane_verdict",
+      "message": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:flash_render_netstack failed and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "suite:hitl_lane_verdict",
+      "message": "hitl_lane_verdict:://pi/hitl/harness:flash_render_netstack failed and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "suite:pi/hitl/harness/flash_render_netstack",
+      "message": "suite:pi/hitl/harness/flash_render_netstack#[target] error and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "suite:pi/hitl/harness/flash_render_netstack",
+      "message": "pi/hitl/harness/flash_render_netstack error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
       "kind": "unscoped-evidence",
       "entity": "suite:hitl_e2e",
       "message": "suite:hitl_e2e: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:hitl_e2e or pass the report under its target's bazel-testlogs path",
@@ -8204,6 +8367,12 @@
     },
     {
       "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/mesh_imu_share",
+      "message": "suite:pi/hitl/harness/mesh_imu_share: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/mesh_imu_share or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
       "entity": "suite:pi/hitl/harness/mesh_invite",
       "message": "suite:pi/hitl/harness/mesh_invite: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/mesh_invite or pass the report under its target's bazel-testlogs path",
       "route": "autonomous"
@@ -8222,6 +8391,12 @@
     },
     {
       "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/mesh_neighbour",
+      "message": "suite:pi/hitl/harness/mesh_neighbour: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/mesh_neighbour or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
       "entity": "suite:pi/hitl/harness/mesh_range",
       "message": "suite:pi/hitl/harness/mesh_range: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/mesh_range or pass the report under its target's bazel-testlogs path",
       "route": "autonomous"
@@ -8236,6 +8411,12 @@
       "kind": "unscoped-evidence",
       "entity": "suite:pi/hitl/harness/mesh_spike",
       "message": "suite:pi/hitl/harness/mesh_spike: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/mesh_spike or pass the report under its target's bazel-testlogs path",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unscoped-evidence",
+      "entity": "suite:pi/hitl/harness/mesh_topic_pub",
+      "message": "suite:pi/hitl/harness/mesh_topic_pub: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/mesh_topic_pub or pass the report under its target's bazel-testlogs path",
       "route": "autonomous"
     },
     {

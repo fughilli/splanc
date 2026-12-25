@@ -20,9 +20,9 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5233,
+    "test_cases": 5236,
     "test_cases_owned": 989,
-    "test_cases_unowned": 4244,
+    "test_cases_unowned": 4247,
     "test_cases_quarantined": 0,
     "gaps": 86
   },
@@ -2486,7 +2486,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1280,
+        "cases": 1283,
         "owned": 183,
         "quarantined": 0,
         "owners": [
@@ -24241,6 +24241,36 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_kiosk_visitor_core::test_kiosk_adv_reads_the_marker",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_kiosk_visitor_core::test_kiosk_adv_reads_the_marker",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_kiosk_visitor_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_kiosk_visitor_core::test_kiosk_adv_reports_finds_the_marker_in_either_order",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_kiosk_visitor_core::test_kiosk_adv_reports_finds_the_marker_in_either_order",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_kiosk_visitor_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_kiosk_visitor_core::test_kiosk_adv_reports_takes_the_latest_marker",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_kiosk_visitor_core::test_kiosk_adv_reports_takes_the_latest_marker",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_kiosk_visitor_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_kiosk_visitor_core::test_kiosk_adv_reports_without_the_marker",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_kiosk_visitor_core::test_kiosk_adv_reports_without_the_marker",
       "owner": null,
       "via": null,
       "status": "passed",
