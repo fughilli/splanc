@@ -351,6 +351,76 @@ Main's own merge run on e555db3c then failed flash_render_netstack on all three 
 (c6-877188 twice, c6-fa0324; effect_store 2, 3 and 2 late frames, worst 25.5, 26.0 and
 33.4 ms).
 
-Hardware comparison of this change against main on those two boards (flash_render_netstack,
-3 runs each, interleaved): still running when this was written. The results go here and on
-the PR.
+On those two boards, flash_render_netstack passed 4 of 4 runs of the fix and 4 of 4 of main.
+Every run kept a good lock (l about 131 k), so these runs could not tell the two builds apart.
+
+### Confirmed relocks
+
+flash_render meets a disturbed relock only by luck, so `relock_force_netstack` forces one. It
+loads an effect on deck B (runtime only, no flash write) to start a new render generation,
+which makes the Prober relock. In half the iterations it also floods the wss connection with
+small requests for 600 ms. Each kept lock is then read from the serial log. With deck B
+loaded, a good lock probes at about 143 k cycles. Bad locks, l above 150 k, per 61 kept locks
+on c6-877188:
+
+| image | flooded | quiet |
+| --- | --- | --- |
+| main (e555db3c) | 9 | 43 |
+| top-priority relock frame (#1628) | 1 | 1 |
+
+The boost removed most bad locks, but not all of them. The one left in each run had a slow
+relock frame (r about 237 k cycles against a median of 205 k) even at the top priority, so
+something still ran inside that frame: an interrupt, or a task at the same priority. A
+timing threshold such as "r above X" or "l above the best seen" depends on the program and
+the image, and it cannot judge the first relock of a generation. The Prober instead
+**confirms**: it keeps a lock only when a second relock in the same generation probes within
+1/40 (2.5%) of the best `l` so far. A relock frame locks that frame's own working set, which is a
+fixed size for a given program and image, so two undisturbed relocks agree closely: within 1.8% even with the netstack flooded, while
+the bad locks probed 7-20% slower.
+A disturbed relock holds fewer of the frame's lines and probes several % slower. A lock that
+does not agree is dropped and the Prober relocks again after the kProbe locked frames. That
+allows at most kTries = 4 relock frames per generation, each about 1.3-1.5 ms at the top
+priority and at least 8 frames apart: worst case about 6 ms of boosted time per generation,
+spread over at least 36 frames. Usually there are 2 relocks per generation. If the last try
+is faster than unlocked but never agreed, it is kept as before and logged `keep-last`. The
+log line also carries `best=` and `redone=` (locks relocked because they did not agree).
+
+**The boost is capped to light frames.** The serial logs from #1628's merge train showed
+that a heavy effect's relock frame holds the top priority for a whole heavy frame. The worst
+`r` per test was wifi_cadence 147.7 ms, fx_bench 122.5 ms, loaded_tls 66.9 ms and
+heavy_effect_reachability 51.9 ms, against 1.2-1.5 ms for an ordinary effect. During that
+frame only interrupts run, so the Wi-Fi and BLE tasks wait. The Prober therefore boosts a
+relock frame only when the unlocked frame took at most 3 ms (`kBoostMaxCycles`, 480 k
+cycles: any effect at 30 fps or faster). A heavier effect relocks at render's own priority,
+as before #1628, and the confirmation above still rejects a disturbed lock.
+
+Hardware results (forced relocks, `l` kept per generation):
+
+| image | board | test | generations | kept | bad kept |
+| --- | --- | --- | --- | --- | --- |
+| confirm, 1/64 tolerance | c6-877188 | flooded | 110 | 111 | 0 (6 keep-last) |
+| confirm, 1/40 | c6-fa0324 | relock_force gate, half flooded | 220 | 220 | 0 (1 keep-last) |
+| confirm, 1/40, capped | c6-877188 | flooded | 110 | 111 | 0 |
+| main | c6-877188 / c6-fa0324 | control-message runs | 2 x 30 | 62 | 38 |
+
+Time at the top priority, capped image: 2.16 relock frames per generation on average,
+median 1.28 ms and worst 1.50 ms each, so about 2.8 ms per effect change and at most
+4 x 1.5 = 6 ms. No single frame is boosted for longer than one relock frame. The cap bounds
+that frame at a 3 ms unlocked frame plus its cold misses (about 3.4 ms).
+
+A heavier effect (4.4 ms per frame, 40-50 fps, flooded, with a 2 KB effect stored every
+5 loads) relocks unboosted. In 60 generations: 0 late frames on both images. Kept locks
+more than 4% above the run's 10th percentile: 1 in 61 with this change, 10 in 57 on main.
+
+Control messages sent during an effect change, against the same messages with no change,
+measured on the same board for each image (round trip, ms):
+
+| board | image | change p50 / p99 / max | idle p50 / p99 / max |
+| --- | --- | --- | --- |
+| c6-877188 | main | 19.1 / 77.3 / 118.4 | 19.5 / 46.5 / 290.5 |
+| c6-877188 | capped confirm | 19.8 / 80.9 / 159.7 | 19.1 / 43.8 / 141.7 |
+| c6-fa0324 | main | 11.5 / 61.7 / 79.4 | 11.3 / 33.0 / 197.7 |
+| c6-fa0324 | capped confirm | 12.1 / 59.0 / 77.3 | 11.9 / 26.9 / 72.7 |
+
+An effect change costs control messages the same with and without the boost. Its p99 rises
+by 30-35 ms on both images; that is the load itself, not the relock.
