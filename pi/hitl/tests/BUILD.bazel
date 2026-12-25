@@ -31,6 +31,7 @@ py_test(
         "test_ble_lock_core.py",
         "test_ble_player.py",
         "test_ble_rename_core.py",
+        "test_board_apply_core.py",
         "test_board_caps.py",
         "test_bridge_mesh_join_core.py",
         "test_bridge_recovery.py",
@@ -156,7 +157,10 @@ py_test(
         "//pi/hitl:nix/container.nix",  # test_esptool_reset: toolbox/harness parity
         "//pi/hitl:nix/hitl-darwin.nix",  # test_darwin_session_env: Mac session PATH
         "//pi/hitl:scripts/seed-bridge-recovery.sh",  # test_bridge_recovery_freshness
+        "//pi/hitl/harness:BUILD.bazel",  # test_ci_orchestration: pool test timeouts
+        "//pi/hitl/harness:hitl_test.bzl",
         "//pi/hitl/harness:py_sources",
+        "//pi/hitl/phone:BUILD.bazel",
         "//pi/hitl/phone:py_sources",
         "//pi/hitl/reserve:catalog.json",
         "//pi/hitl/reserve:catalog-mac.json",

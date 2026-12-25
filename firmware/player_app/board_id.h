@@ -97,4 +97,22 @@ inline size_t boot_pins(Board b, PinLevel *out, size_t cap) {
   return 2;
 }
 
+// A live board change (console "BOARD", applied without a restart): the pins board `from`
+// drove that board `to` doesn't, minus the LED data pins `to` will use (`led0`/`led1`, which
+// the LED driver claims instead). The firmware returns these to their reset state. Returns
+// how many were written to `out`.
+inline size_t release_pins(Board from, Board to, int led0, int led1, int *out, size_t cap) {
+  PinLevel was[4], now[4];
+  const size_t nw = boot_pins(from, was, 4);
+  const size_t nn = boot_pins(to, now, 4);
+  size_t n = 0;
+  for (size_t i = 0; i < nw && n < cap; i++) {
+    const int g = was[i].gpio;
+    bool keep = g == led0 || g == led1;
+    for (size_t j = 0; j < nn && !keep; j++) keep = now[j].gpio == g;
+    if (!keep) out[n++] = g;
+  }
+  return n;
+}
+
 }  // namespace lm_board
