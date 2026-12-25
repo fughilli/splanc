@@ -57,13 +57,15 @@ extern "C" {
 }
 
 /// The fixed hand-over (`RxRing::install_verified`): stop RX, point `RX_DSCR_BASE` at
-/// ring `which`, re-arm, then reload until `RX_DSCR_NEXT` is in the ring: at most 40
-/// reloads 300 us apart (12 ms, a 1500-byte frame at 1 Mb/s). Returns the reload that
+/// ring `which`, re-arm, then reload until `RX_DSCR_NEXT` is in the ring: at most 400
+/// reloads 300 us apart (120 ms). A busy channel drops reloads for much longer than one
+/// frame: next to an AP at -20 dBm, 400 hand-overs needed up to 88 reloads (26 ms), and
+/// 40 were not enough for 5 % of them. Returns the reload that
 /// took, 0 if none did.
 #[no_mangle]
 pub extern "C" fn ns5_rx_handover(which: u32) -> u32 {
     let wait = || unsafe { esp_rom_delay_us(300) };
-    unsafe { with_ring!(which, r => r.install_verified(40, wait)) }
+    unsafe { with_ring!(which, r => r.install_verified(400, wait)) }
 }
 
 /// Re-link ring `which` (every descriptor to the hardware, driver back at slot 0)

@@ -58,8 +58,11 @@ uint32_t ns5_rd(uint32_t addr);
 #define BUF_CAP 1700
 #define N_TX 20
 #define RX_WIN_MS 80
-#define TX_DONE_MS 30
+// Arm -> completed includes the wait for a free channel: a 40-byte probe averages up
+// to 20 ms next to a busy AP at -20 dBm, and one took over 30 ms.
+#define TX_DONE_MS 250
 #define STUDY_TRIALS 30
+#define NS5_HANDOVER_TRIES 400  // ns5_rx_handover's bound (c5_txrx_ffi.rs)
 #define STUDY_POLL_US 3000
 
 static inline uint32_t rd(uint32_t a) { return *(volatile uint32_t *)a; }
@@ -192,7 +195,7 @@ typedef struct {
 // 4 = stop RX, BASE, re-arm, THEN reload, 5 = the production sequence twice,
 // 6 = the fix (ns5_rx_handover: 4, with the reload repeated until NEXT is ours).
 #define N_VARIANTS 7
-static uint32_t g_fix_tries[42];
+static uint32_t g_fix_tries[NS5_HANDOVER_TRIES + 1];
 static trace_t trial(uint32_t which, int variant) {
     trace_t t = {0};
     t.pre_ctrl = rd(RX_CTRL);
@@ -201,7 +204,7 @@ static trace_t trial(uint32_t which, int variant) {
     if (variant == 6) {
         t0 = now_us();
         uint32_t n = ns5_rx_handover(which);
-        g_fix_tries[n < 42 ? n : 0]++;
+        g_fix_tries[n <= NS5_HANDOVER_TRIES ? n : 0]++;
     } else if (variant == 0 || variant == 5) {
         t0 = now_us();
         ns5_rx_install(which);
@@ -283,7 +286,7 @@ static void study(void) {
                v, names[v], STUDY_TRIALS, ok_now, ok_late, never, max_take);
     }
     uint32_t more = 0;
-    for (int i = 4; i < 42; i++) more += g_fix_tries[i];
+    for (int i = 4; i <= NS5_HANDOVER_TRIES; i++) more += g_fix_tries[i];
     printf("STUDY_FIX reloads: 1=%" PRIu32 " 2=%" PRIu32 " 3=%" PRIu32 " 4+=%" PRIu32
            " none=%" PRIu32 "\n",
            g_fix_tries[1], g_fix_tries[2], g_fix_tries[3], more, g_fix_tries[0]);

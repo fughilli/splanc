@@ -138,8 +138,8 @@ impl<const N: usize> RxRing<N> {
     /// is being received is dropped (the engine walks on in the old ring), so the
     /// reload is repeated until NEXT is ours. Back-to-back reloads all land inside the
     /// same frame (8 in a row missed in 2 of 30 trials), so `wait` must space them by
-    /// a good part of a frame's airtime (the C5 shim waits 300 us; 40 tries cover a
-    /// 1500-byte frame at 1 Mb/s).
+    /// a good part of a frame's airtime (the C5 shims wait 300 us; a busy channel needs up to
+    /// 88 tries, so they allow 400).
     ///
     /// # Safety
     /// As [`install`](Self::install); the MAC is initialized.
