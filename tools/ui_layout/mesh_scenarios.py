@@ -133,6 +133,7 @@ SCENARIOS += [
 # A lamp with too many LEDs to join a mesh by itself (`meshleds`, MeshState.listen): the
 # Mesh section and Device information say so and what to do.
 TOO_MANY = '.mesh-section .mesh-listen-note:has-text("Too many LEDs")'
+LOW_MEMORY = '.mesh-section .mesh-listen-note:has-text("Low on memory")'
 SCENARIOS += [
     Scenario(
         "mesh-32-too-many-leds",
@@ -149,6 +150,32 @@ SCENARIOS += [
         steps=[
             *DEVICE_DETAILS,
             ("wait_for", TOO_MANY, 15000),
+            ("hover", ".sheet-details .mesh-listen-note"),
+            ("wait", 300),
+        ],
+        root=".device-detail",
+        expect=".sheet-details .mesh-listen-note",
+    ),
+    Scenario(
+        "mesh-34-member-low-memory",
+        "#/maps",
+        search="?demo=device,meshlow",
+        steps=[
+            *DEVICE_DETAILS,
+            ("wait_for", LOW_MEMORY, 15000),
+            ("hover", LOW_MEMORY),
+            ("wait", 300),
+        ],
+        root=".device-detail",
+        expect=LOW_MEMORY,
+    ),
+    Scenario(
+        "mesh-35-member-low-memory-details",
+        "#/maps",
+        search="?demo=device,meshlow",
+        steps=[
+            *DEVICE_DETAILS,
+            ("wait_for", LOW_MEMORY, 15000),
             ("hover", ".sheet-details .mesh-listen-note"),
             ("wait", 300),
         ],

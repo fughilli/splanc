@@ -2638,6 +2638,7 @@ extern "C" int32_t lm_mesh_app(uint32_t conn, const uint8_t *in, size_t len, uin
   // late (mesh_effect deck_b, #867: one 21 ms frame as the gateway sent the crossfade's op).
   // No deadline: the app's mesh_send waits on its reply, not on a handshake timer. A mesh_send's
   // inner (-3) is dispatched by the caller after this returns, at loopTask's own priority.
+  lm_mesh::push_low();  // get_mesh says when it runs under the heap floor (listen state 7)
   lm_mesh::BelowRender below;
   return ns_mesh_app(g_mesh, conn, in, (uint32_t)len, esp_timer_get_time(), out, (uint32_t)cap, inner, inner_len);
 }
