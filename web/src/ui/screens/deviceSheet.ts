@@ -1006,6 +1006,11 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
             appState.connect(url, d.label);
           };
         },
+        connectUrl: (url, name) => () => {
+          sheet.close();
+          actions.close?.();
+          appState.connect(url, name);
+        },
       }));
     }
     if (deviceHasEffectStore(w)) extras.append(StoredEffectsSection(client));
