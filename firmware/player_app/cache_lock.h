@@ -73,16 +73,30 @@ int lock_range(Regs &r, uint32_t start, uint32_t end, bool unlock) {
 
 // The lock policy, per render generation (an effect load, clear, JIT toggle...). The lock is
 // earned, not assumed: kProbe frames unlocked (min cycles u), one relock frame, kProbe frames
-// locked (min l). It stays only if l <= u; otherwise it is dropped and retried (a relock
-// frame preempted by Wi-Fi can lock that task's lines too and fill whole cache sets), up to
-// kTries, then the generation runs unlocked. main.cpp runs the relock frame above every task:
-// a preempted relock frame also passed `l <= u` with a worse lock (the loop task round-robins
-// with render while a client is connected), and that lock dropped frames in littlefs writes. A kept lock is re-probed if kProbe frames in a
-// row run at more than 3/2 of l.
+// locked (min l). main.cpp runs the relock frame above every task: a preempted relock frame
+// locks the other task's lines too (the loop task round-robins with render while a client is
+// connected) and the worse lock it leaves still passes `l <= u`, then drops frames in littlefs
+// writes. Interrupts still run during the relock frame, so one relock can still be disturbed.
+// Hence a lock is kept only when it is faster than unlocked (l <= u) AND a second relock in
+// the same generation agrees with it: |l - best| <= best / kAgree (2.5%), where best is the lowest l
+// probed so far in this generation. One relock frame's lock is the frame's own working set, a
+// fixed size for a given program and image, so two undisturbed relocks agree within ~2%;
+// a disturbed one holds fewer of the frame's lines and probes several % slower. This needs no
+// earlier "good" value, so the first relock of a generation is checked like every other. A
+// lock that is slower than unlocked, or that does not agree, is dropped and relocked after
+// the kProbe locked frames, up to kTries relock frames per generation (each ~1.3-1.5 ms at the
+// top priority, at least kProbe frames apart). If the last try is faster than unlocked but
+// never agreed, it is kept anyway (the old policy); slower, the generation runs unlocked. A
+// kept lock is re-probed if kProbe frames in a row run at more than 3/2 of l.
 class Prober {
  public:
   static constexpr uint32_t kProbe = 8;
-  static constexpr uint32_t kTries = 3;
+  static constexpr uint32_t kTries = 4;   // relock frames per generation, at most
+  static constexpr uint32_t kAgree = 40;  // two locks agree within 1/kAgree of the best
+  // Raise the relock frame above every task only if the unlocked frame is this light (3 ms
+  // at 160 MHz: any 30+ fps effect). A heavy effect's relock frame (fx_bench, wifi_cadence:
+  // up to ~150 ms) would hold Wi-Fi and BLE off for the whole frame; it relocks unboosted.
+  static constexpr uint32_t kBoostMaxCycles = 480000;
   enum State : uint8_t { kProbeU, kRelock, kProbeL, kKeep, kOff };
   enum Action : uint8_t {
     kNone,
@@ -94,6 +108,7 @@ class Prober {
     bool decided = false;  // a probe just ended (log it)
     bool keep = false;
     bool retry = false;
+    bool agreed = false;  // kept because two relocks agreed (not the last-try fallback)
   };
 
   // Before the frame: what to do given the render generation.
@@ -123,6 +138,7 @@ class Prober {
         return kNone;
       case kRelock:
         r_ = cycles;
+        tries_++;
         locked_ = true;
         state_ = kProbeL, k_ = 0, l_ = UINT32_MAX;
         return kLock;
@@ -130,14 +146,22 @@ class Prober {
         if (cycles < l_) l_ = cycles;
         if (++k_ < kProbe) return kNone;
         v->decided = true;
-        v->keep = l_ <= u_;
-        v->retry = !v->keep && ++tries_ < kTries;
+        const bool fast = l_ <= u_;
+        const uint32_t tol = best_ == UINT32_MAX ? 0 : best_ / kAgree;
+        v->agreed = fast && best_ != UINT32_MAX && l_ + tol >= best_ && l_ <= best_ + tol;
+        if (l_ < best_) best_ = l_;
+        v->keep = v->agreed || (fast && tries_ >= kTries);
+        v->retry = !v->keep && tries_ < kTries;
         if (v->keep) {
           kept_++;
           state_ = kKeep, bad_ = 0;
           return kNone;
         }
-        rejected_++;
+        if (fast) {
+          redone_++;  // faster than unlocked but not confirmed: relock again
+        } else {
+          rejected_++;
+        }
         locked_ = false;
         state_ = v->retry ? kRelock : kOff;
         return kUnlock;
@@ -156,24 +180,29 @@ class Prober {
   }
 
   State state() const { return state_; }
+  // After begin(): this frame is a relock frame light enough to run above every task.
+  bool boost_relock() const { return state_ == kRelock && u_ <= kBoostMaxCycles; }
   bool locked() const { return locked_; }
   uint32_t gen() const { return gen_; }
   uint32_t u() const { return u_; }
   uint32_t l() const { return l_; }
   uint32_t r() const { return r_; }  // the last relock frame's cycles
-  uint32_t tries() const { return tries_; }
+  uint32_t tries() const { return tries_; }  // relock frames this generation
+  uint32_t best() const { return best_; }    // the lowest l probed this generation
+  uint32_t redone() const { return redone_; }  // fast locks relocked for not agreeing
   uint32_t kept() const { return kept_; }
   uint32_t rejected() const { return rejected_; }
   uint32_t reprobed() const { return reprobed_; }
 
  private:
-  void start_probe() { state_ = kProbeU, k_ = 0, u_ = UINT32_MAX, tries_ = 0; }
+  void start_probe() { state_ = kProbeU, k_ = 0, u_ = UINT32_MAX, tries_ = 0, best_ = UINT32_MAX; }
 
   State state_ = kOff;
   bool started_ = false;
   bool locked_ = false;
   uint32_t gen_ = 0, k_ = 0, u_ = UINT32_MAX, l_ = UINT32_MAX, bad_ = 0, tries_ = 0, r_ = 0;
-  uint32_t kept_ = 0, rejected_ = 0, reprobed_ = 0;
+  uint32_t best_ = UINT32_MAX;
+  uint32_t kept_ = 0, rejected_ = 0, reprobed_ = 0, redone_ = 0;
 };
 
 }  // namespace lm_cache_lock

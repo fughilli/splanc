@@ -642,11 +642,13 @@ requirements:
       while it writes the flash. Verified on HITL: no late frame (a
       render-start interval over 1.5 frame periods) while those writers run
       (//pi/hitl/harness:flash_render_netstack, mesh_join_admin). Desk D-459,
-      2026-11-22.
+      2026-11-22. The render task's flash-cache lock, which keeps those frames
+      on time, never keeps a disturbed relock (relock_force_netstack).
     satisfies: [UN-9, UN-6]
     method: hitl
     modules: [firmware, pi/hitl]
-    verified_by: ['//pi/hitl/harness:flash_render_netstack']
+    verified_by:
+      ['//pi/hitl/harness:flash_render_netstack', '//pi/hitl/harness:relock_force_netstack']
 
   - id: PR-42
     title: Render leaves a reserved slice and lowers its rate to keep it

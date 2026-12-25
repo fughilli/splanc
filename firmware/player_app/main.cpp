@@ -5023,7 +5023,7 @@ static UBaseType_t s_fxl_prio = 0;
 static bool s_fxl_boosted = false;
 static void fx_cache_lock_begin() {
   const lm_cache_lock::Prober::Action a = s_fxl.begin(lm_fx_render_gen());
-  if (a == lm_cache_lock::Prober::kUnlockInvalidate && !s_fxl_boosted) {
+  if (a == lm_cache_lock::Prober::kUnlockInvalidate && s_fxl.boost_relock() && !s_fxl_boosted) {
     s_fxl_prio = uxTaskPriorityGet(nullptr);
     vTaskPrioritySet(nullptr, configMAX_PRIORITIES - 1);
     s_fxl_boosted = true;
@@ -5038,10 +5038,13 @@ static void fx_cache_lock_end(uint32_t c) {
     vTaskPrioritySet(nullptr, s_fxl_prio);
   }
   if (v.decided) {
-    Log().printf("[cachelock] gen=%u %s u=%u l=%u r=%u try=%u kept=%u rejected=%u reprobed=%u\n",
-                 (unsigned)s_fxl.gen(), v.keep ? "keep" : v.retry ? "retry" : "reject",
-                 (unsigned)s_fxl.u(), (unsigned)s_fxl.l(), (unsigned)s_fxl.r(), (unsigned)s_fxl.tries(),
-                 (unsigned)s_fxl.kept(), (unsigned)s_fxl.rejected(), (unsigned)s_fxl.reprobed());
+    // keep = two relocks agreed; keep-last = the last try, faster than unlocked but unconfirmed.
+    Log().printf(
+        "[cachelock] gen=%u %s u=%u l=%u best=%u r=%u try=%u kept=%u rejected=%u redone=%u reprobed=%u\n",
+        (unsigned)s_fxl.gen(), v.keep ? (v.agreed ? "keep" : "keep-last") : v.retry ? "retry" : "reject",
+        (unsigned)s_fxl.u(), (unsigned)s_fxl.l(), (unsigned)s_fxl.best(), (unsigned)s_fxl.r(),
+        (unsigned)s_fxl.tries(), (unsigned)s_fxl.kept(), (unsigned)s_fxl.rejected(), (unsigned)s_fxl.redone(),
+        (unsigned)s_fxl.reprobed());
   }
 }
 #endif
