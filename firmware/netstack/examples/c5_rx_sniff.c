@@ -160,8 +160,9 @@ static __attribute__((unused)) uint32_t probe_ring(uint32_t ms) {
 // took: RX_DSCR_NEXT must now name our descriptor 0. On the C5 the first attempt does
 // not always take (M1 runs: missed on 2 of 3 boots, the second attempt took every time;
 // the C6 player also installs twice, before and after its STA-vif ioctl), so retry,
-// bounded. Returns the attempt that took, 0 if none did.
-#define HANDOVER_TRIES 4
+// bounded: 100 ms, since a busy channel (this test picks the busiest) drops a reload for
+// up to 26 ms (M2). Returns the attempt that took, 0 if none did.
+#define HANDOVER_TRIES 200
 static int hand_over(void) {
     dump_regs("PRE");
     dump_desc("PRE next", rd(RX_DSCR_NEXT));
@@ -171,9 +172,10 @@ static int hand_over(void) {
         uint32_t d[8];
         ns5_rx_diag(d);
         bool took = in_ring(d[2], d);
-        printf("HANDOVER attempt=%d took=%d RX_CTRL=%08" PRIx32 " BASE=%08" PRIx32
-               " NEXT=%08" PRIx32 "\n",
-               i, took, d[0], d[1], d[2]);
+        if (took || i <= 4 || i == HANDOVER_TRIES)
+            printf("HANDOVER attempt=%d took=%d RX_CTRL=%08" PRIx32 " BASE=%08" PRIx32
+                   " NEXT=%08" PRIx32 "\n",
+                   i, took, d[0], d[1], d[2]);
         if (took) return i;
         esp_rom_delay_us(500);
     }
