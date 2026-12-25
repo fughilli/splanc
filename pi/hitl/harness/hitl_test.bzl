@@ -12,6 +12,7 @@ test (`requires = ["improv"]`) fans to esp32c6 + led-mapper-pi + any future SKU 
 
 load("@rules_python//python:defs.bzl", "py_test")
 load("//pi/hitl:skus.bzl", "hitl_skus_with")
+load(":import_check.bzl", "hitl_import_check")
 
 def hitl_test(name, srcs, main, requires, data = [], deps = [], args = [], exclude_skus = [], **kwargs):
     """Emit one `hitl`+`manual`-tagged py_test per SKU whose caps ⊇ `requires`.
@@ -47,3 +48,4 @@ def hitl_test(name, srcs, main, requires, data = [], deps = [], args = [], exclu
             tags = ["hitl", "manual"],
             **kwargs
         )
+    hitl_import_check(name, srcs, main, deps, ["."])
