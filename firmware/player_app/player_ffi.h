@@ -26,6 +26,10 @@ void lm_player_init(uint32_t default_led_count);
 // persisted and answered reboot_required; lm_take_reboot_request() then reads
 // true — restart once the reply has gone out.
 void lm_set_led_limits(uint32_t capacity, uint32_t max_leds);
+// After lm_set_led_limits: the longest channel the transmit buffer sends in parallel with
+// the other (0 = no limit). Two channels configured past it are answered reboot_required
+// too, like a count past `capacity`.
+void lm_set_led_parallel(uint32_t leds);
 bool lm_take_reboot_request(void);
 
 // Set the player's hardware identity (factory MAC + current display name),

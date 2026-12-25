@@ -356,6 +356,8 @@ void ws2812_show(const uint8_t *rgb, uint32_t count0, uint32_t count1,
 
 size_t ws2812_buffer_bytes(uint32_t max_leds) { return buf_bytes(max_leds); }
 
+uint32_t ws2812_parallel_leds(void) { return g_max_parallel_leds; }
+
 int ws2812_channels(void) { return g_n_chan; }
 int ws2812_last_error(int ch) {
   return (ch >= 0 && ch < kMaxChannels) ? static_cast<int>(g_last_tx[ch]) : -1;

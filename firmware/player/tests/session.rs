@@ -922,6 +922,46 @@ fn a_configuration_that_no_longer_fits_can_be_lowered() {
     expect_error(send(&mut player, hw(1, 301), 2.0), "bad_message");
 }
 
+/// A single-channel lamp's transmit buffer holds just its LEDs (set_led_parallel: half of
+/// it goes out in parallel): a second channel the parallel layout can't fit asks for the
+/// reboot that resizes it, even within the boot capacity; one that fits doesn't.
+#[test]
+fn a_second_channel_past_the_parallel_layout_asks_for_a_reboot() {
+    let mut player = Player::new("esp32-0001", 64);
+    player.set_hw_defaults(0, 20, ledmapper_player::DEFAULT_COLOR_ORDER);
+    player.set_hw_defaults(1, 14, ledmapper_player::DEFAULT_COLOR_ORDER);
+    player.set_output_caps(2, 1600);
+    player.set_channel_cap(1024);
+    player.set_led_capacity(600); // booted 600+0: the buffer holds 600, 300 in parallel
+    player.set_led_parallel(300);
+    player.seed_led_count(0, 600);
+    let count = |ch: i32, n: i32| {
+        let mut m = pb::SetLedCount { r#led_count: n, ..Default::default() };
+        m.set_channel(ch);
+        CMsg::SetLedCount(m)
+    };
+    // 300+300: within the capacity and the parallel layout.
+    for (t, (ch, n)) in [(0, 300), (1, 300)].into_iter().enumerate() {
+        let Some(SMsg::LedCountState(s)) = send(&mut player, count(ch, n), 1.0 + t as f64) else {
+            panic!("led_count_state");
+        };
+        assert!(!s.r#reboot_required, "{ch}={n}");
+    }
+    assert!(!player.take_reboot_request());
+    // 400+200: still 600, but the longer channel is past the parallel layout.
+    let Some(SMsg::LedCountState(s)) = send(&mut player, count(0, 400), 3.0) else {
+        panic!("led_count_state");
+    };
+    assert!(s.r#reboot_required);
+    assert!(player.take_reboot_request());
+    // Back to one channel: nothing to send in parallel.
+    let Some(SMsg::LedCountState(s)) = send(&mut player, count(1, 0), 4.0) else {
+        panic!("led_count_state");
+    };
+    assert!(!s.r#reboot_required);
+    assert!(!player.take_reboot_request());
+}
+
 /// Start a group capture: `led_count` physical LEDs at `offset` in a shared
 /// `space`-id code book, epoch pinned in the player's clock.
 fn start_group(player: &mut Player, led_count: u32, offset: i32, space: i32, epoch: f64, now: f64) -> Option<SMsg> {
