@@ -79,7 +79,10 @@ int lock_range(Regs &r, uint32_t start, uint32_t end, bool unlock) {
 // writes. Interrupts still run during the relock frame, so one relock can still be disturbed.
 // Hence a lock is kept only when it is faster than unlocked (l <= u) AND a second relock in
 // the same generation agrees with it: |l - best| <= best / kAgree (2.5%), where best is the lowest l
-// probed so far in this generation. One relock frame's lock is the frame's own working set, a
+// probed so far in this generation, or with the relock just before it, within the same
+// tolerance. The second case is for a best that came from lighter frames, not a better lock
+// (relock_force, gen 87: l=139.9k beside u=173k; the next two relocks agreed at 145.7k
+// but neither agreed with that best, and the last-try fallback kept a disturbed 150.8k). One relock frame's lock is the frame's own working set, a
 // fixed size for a given program and image, so two undisturbed relocks agree within ~2%;
 // a disturbed one holds fewer of the frame's lines and probes several % slower. This needs no
 // earlier "good" value, so the first relock of a generation is checked like every other. A
@@ -148,8 +151,12 @@ class Prober {
         v->decided = true;
         const bool fast = l_ <= u_;
         const uint32_t tol = best_ == UINT32_MAX ? 0 : best_ / kAgree;
-        v->agreed = fast && best_ != UINT32_MAX && l_ + tol >= best_ && l_ <= best_ + tol;
+        const auto near = [&](uint32_t x) {
+          return x != UINT32_MAX && l_ + tol >= x && l_ <= x + tol;
+        };
+        v->agreed = fast && (near(best_) || near(prev_));
         if (l_ < best_) best_ = l_;
+        prev_ = l_;
         v->keep = v->agreed || (fast && tries_ >= kTries);
         v->retry = !v->keep && tries_ < kTries;
         if (v->keep) {
@@ -195,13 +202,15 @@ class Prober {
   uint32_t reprobed() const { return reprobed_; }
 
  private:
-  void start_probe() { state_ = kProbeU, k_ = 0, u_ = UINT32_MAX, tries_ = 0, best_ = UINT32_MAX; }
+  void start_probe() {
+    state_ = kProbeU, k_ = 0, u_ = UINT32_MAX, tries_ = 0, best_ = UINT32_MAX, prev_ = UINT32_MAX;
+  }
 
   State state_ = kOff;
   bool started_ = false;
   bool locked_ = false;
   uint32_t gen_ = 0, k_ = 0, u_ = UINT32_MAX, l_ = UINT32_MAX, bad_ = 0, tries_ = 0, r_ = 0;
-  uint32_t best_ = UINT32_MAX;
+  uint32_t best_ = UINT32_MAX, prev_ = UINT32_MAX;  // prev_: the last relock's l this generation
   uint32_t kept_ = 0, rejected_ = 0, reprobed_ = 0, redone_ = 0;
 };
 
