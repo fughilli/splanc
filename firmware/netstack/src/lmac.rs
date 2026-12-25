@@ -213,26 +213,45 @@ pub unsafe fn init(retention_mask: u32) {
     datapath::txrx_init();
 }
 
-/// The MAC's free-running 1 MHz counter at `0x600A_D000`: the clock the RX vector stamps
-/// frames with (bytes 12-15). Found on silicon by mesh M4 (`MESH REG` scan, run r2): it
-/// advances 1 µs per µs and runs a constant ~0.688 s behind `esp_timer` (the MAC's start),
-/// exactly the RX stamps' offset. `0x600A_D020` (below) reads frozen on our netstack.
+/// The MAC's free-running 1 MHz counter at `0x600A_D000` (C5: `0x600A_D800`): the clock the
+/// RX vector stamps frames with (bytes 12-15). Found on silicon by mesh M4 (`MESH REG`
+/// scan, run r2): it advances 1 µs per µs and runs a constant ~0.688 s behind `esp_timer`
+/// (the MAC's start), exactly the RX stamps' offset. `0x600A_D020` (below) reads frozen on
+/// our netstack.
 ///
 /// # Safety
 /// MMIO; the MAC must be initialized.
 pub unsafe fn mac_us() -> u32 {
-    mmio::read32(0x600A_D000)
+    mmio::read32(crate::regs::mac::TIMER_BASE)
 }
 
-/// Read the TSF timer (`0x600A_D014` latch control + `0x600A_D020` counter).
+/// Read the TSF timer (`mac::TIMER_BASE` + 0x14 latch control, + 0x20 counter).
 ///
 /// # Safety
 /// MMIO; the MAC must be initialized.
 pub unsafe fn tsf_now() -> u32 {
-    const TSF_CTRL: usize = 0x600A_D014;
-    const TSF_COUNT: usize = 0x600A_D020;
+    const TSF_CTRL: usize = crate::regs::mac::TIMER_BASE + 0x14;
+    const TSF_COUNT: usize = crate::regs::mac::TIMER_BASE + 0x20;
     let c = mmio::read32(TSF_CTRL); // hal_mac_tsf_get_time toggles latch bits
     mmio::write32(TSF_CTRL, c & !0x2);
     mmio::write32(TSF_CTRL, c & !0x4);
     mmio::read32(TSF_COUNT)
+}
+
+#[cfg(test)]
+mod timer_tests {
+    use super::*;
+
+    #[test]
+    fn mac_clock_and_tsf_read_this_chips_timer_block() {
+        // The TX queue recovery times itself with mac_us: on the C5 the C6's address is
+        // another block, so its counters would read garbage.
+        let base = if cfg!(esp32c5) { 0x600A_D800 } else { 0x600A_D000 };
+        mmio::test_reset();
+        mmio::test_seed(base, 0x1234_5678);
+        mmio::test_seed(base + 0x20, 0x0bad_cafe);
+        assert_eq!(unsafe { mac_us() }, 0x1234_5678);
+        assert_eq!(unsafe { tsf_now() }, 0x0bad_cafe);
+        assert!(mmio::test_get(base + 0x14).is_some());
+    }
 }

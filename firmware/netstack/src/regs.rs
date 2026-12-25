@@ -188,6 +188,15 @@ pub mod mac {
     // address on the C5, as are the TXQ state/clear words above and PLCP0 (both libpp).
     pub const TX_CCA: usize = 0x600A_4C5C;
 
+    // MAC timer block: +0x0 the free-running 1 MHz counter, +0x14 the TSF latch control,
+    // +0x20 the latched TSF. The C5 has it 0x800 higher: the 20 libpp functions that read
+    // the counter (`hal_now`, `lmacSetTxFrame`, ..) are the same on both chips, as are
+    // `hal_mac_tsf_get_time`'s two words.
+    #[cfg(not(esp32c5))]
+    pub const TIMER_BASE: usize = 0x600A_D000;
+    #[cfg(esp32c5)]
+    pub const TIMER_BASE: usize = 0x600A_D800;
+
     /// Address of per-queue register `base - queue*stride` (TX blocks stride down).
     #[inline(always)]
     pub const fn txq_reg(base: usize, queue: usize, stride: usize) -> usize {
