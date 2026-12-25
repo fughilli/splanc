@@ -425,6 +425,8 @@ pub extern "C" fn ns_mesh_size() -> u32 {
 /// - 40,496: main 7b3667ef (#1619) with the topic state (1,968 B) on its own allocation, only
 ///   on a lamp that uses topics (ns_mesh_size 40,488). #1543 had put the state in the block
 ///   (42,448: 476 B over 1224-336's hole). Room under the limit: 452 B.
+/// - 40,736: the gateway's control resend (#955: one 192 B slot holding the latest awaited
+///   command, stack.rs `RESENDS`). Room under the limit: 212 B.
 #[cfg(target_arch = "riscv32")]
 const BLOCK_HOLE: usize = 56_308;
 /// Kept free in that hole: the largest block moves by a few hundred bytes between runs.

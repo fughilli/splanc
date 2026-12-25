@@ -1981,7 +1981,7 @@ pub(crate) fn report(m: &Mesh, w: &mut crate::Buf<'_>) -> core::fmt::Result {
     let r = &m.stack.router.stats;
     write!(
         w,
-        "[mesh] gw sends={} send_refused={} send_failed={} results={} opened={} sessions={} ops={} complete={} timed_out={} replies_in={} stray={} statuses={} ctl_in={} ctl_refused={} ctl_busy={} ctl_ok={} ctl_failed={} replies={} reply_fail={} envelope={} untrusted={} not_targeted={} epochs_refused={} members={} max_payload={} live_sent={} live_coalesced={} live_dropped={} away={} left={} silent={} settled={}",
+        "[mesh] gw sends={} send_refused={} send_failed={} results={} opened={} sessions={} ops={} complete={} timed_out={} replies_in={} stray={} statuses={} ctl_in={} ctl_refused={} ctl_busy={} ctl_ok={} ctl_failed={} replies={} reply_fail={} envelope={} untrusted={} not_targeted={} epochs_refused={} members={} max_payload={} live_sent={} live_coalesced={} live_dropped={} away={} left={} silent={} settled={} resent={} resend_dropped={}",
         g.sends,
         g.send_refused,
         g.send_failed,
@@ -2014,6 +2014,8 @@ pub(crate) fn report(m: &Mesh, w: &mut crate::Buf<'_>) -> core::fmt::Result {
         f.leaving,
         f.silent,
         f.settled_away,
+        f.resent,
+        f.resend_dropped,
     )
 }
 
