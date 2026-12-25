@@ -1784,6 +1784,9 @@ message MeshState {
   // and other meshes in range.
   repeated MeshNearby nearby = 35;
   repeated MeshNearbyMesh nearby_meshes = 36;
+  // Mesh-only (docs/design/mesh-discovery-invite.md §18): this fixture never joins an AP;
+  // its radio camps on the mesh channel (an invited fixture's default).
+  bool camp = 37;
 }
 
 // The mesh gateway's replies: `result` answers mesh_send (and is pushed when its member

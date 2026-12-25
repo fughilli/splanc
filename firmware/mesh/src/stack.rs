@@ -472,6 +472,8 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     pub nearby_meshes: NearbyMeshes<NEARBY_MESHES>,
     pub reporter: Reporter,
     pub gw_nearby: GatewayNearby<GATEWAY_NEARBY>,
+    /// Mesh-only members (design §18): where a camped member's radio belongs.
+    pub camp: crate::camp::Camp,
 }
 
 impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> MeshStack<B, P, K, E, R> {
@@ -622,6 +624,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(nearby_meshes, NearbyMeshes::new());
         w!(reporter, Reporter::new());
         w!(gw_nearby, GatewayNearby::new());
+        w!(camp, crate::camp::Camp::default());
         Ok(())
     }
 
@@ -1095,6 +1098,23 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     /// The channel the freshest advert of our mesh announces (§4.2), if any in 10 s.
     pub fn heard_channel(&self, now_us: i64) -> Option<u8> {
         self.neighbours.iter().flatten().filter(|n| now_us - n.last_us < 10_000_000).max_by_key(|n| n.last_us).map(|n| n.channel)
+    }
+
+    /// Mesh-only members (design §18): the channel a camped member's radio belongs on now
+    /// (home, the channel our mesh's adverts announce, or a sweep's), or None when this lamp
+    /// does not camp. A new home is set in the state (`.home`: the caller persists it).
+    /// Call once per pass, before the tick.
+    pub fn camp_step(&mut self, now_us: i64) -> Option<crate::camp::CampStep> {
+        let Some(s) = self.membership.state.filter(|s| s.camp) else {
+            self.camp.reset();
+            return None;
+        };
+        let heard = self.neighbours.iter().flatten().map(|n| n.last_us).max();
+        let step = self.camp.step(now_us, s.channel, heard, self.heard_channel(now_us));
+        if let Some(h) = step.home {
+            self.set_channel(h);
+        }
+        Some(step)
     }
 
     /// Set the channel this member's adverts announce (AP-anchored: the AP's, §4.2).

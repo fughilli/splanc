@@ -9,8 +9,10 @@
 //!
 //! **AP-anchored** (desk #66): fixtures stay on the AP and send mesh frames on its channel;
 //! the channel rule follows the AP on a move or a rejoin (§4.2) and pauses mesh TX while a
-//! background sweep has the radio elsewhere. Mesh-only mode (`kModeMesh`) is the next PR: it
-//! acts on [`ChannelAction::Camp`], which this build only reports.
+//! background sweep has the radio elsewhere. **Mesh-only members** (design §18): an invited
+//! member camps instead — it never associates, its radio sits on the mesh channel, follows
+//! our mesh's adverts to a new one and sweeps for the mesh when it hears nothing
+//! (`MeshStack::camp_step`, read by the transport as `ns_mesh_get(12)`).
 //!
 //! **Membership** (M7, mesh_gw.rs `mesh_admin`): the app provisions a fixture into a closed
 //! mesh (the mesh id, the site secret or none for an approval join, the admin public key);
@@ -308,6 +310,9 @@ pub struct Mesh {
     counter_writes: u32,
     counter_fail: u32,
     camp_reported: u8,
+    /// Mesh-only (design §18): the channel the camped radio belongs on (0: not camping);
+    /// the transport tunes there and never associates while it is set.
+    camp_ch: u8,
     log: [u8; LOG],
     log_len: usize,
     /// The transport's own words (the tick stack's mutex), and the staged tick arguments
@@ -443,6 +448,8 @@ pub extern "C" fn ns_mesh_size() -> u32 {
 /// - 40,496: main 7b3667ef (#1619) with the topic state (1,968 B) on its own allocation, only
 ///   on a lamp that uses topics (ns_mesh_size 40,488). #1543 had put the state in the block
 ///   (42,448: 476 B over 1224-336's hole). Room under the limit: 452 B.
+/// - 40,560: mesh-only members (camp, #1217): the stack's camp state, +64 B. Room under
+///   the limit: 388 B.
 #[cfg(target_arch = "riscv32")]
 const BLOCK_HOLE: usize = 56_308;
 /// Kept free in that hole: the largest block moves by a few hundred bytes between runs.
@@ -540,6 +547,7 @@ pub unsafe extern "C" fn ns_mesh_create(block: *mut u8, len: u32, mac: *const u8
     put(f!((*p).counter_writes), || 0);
     put(f!((*p).counter_fail), || 0);
     put(f!((*p).camp_reported), || 0);
+    put(f!((*p).camp_ch), || 0);
     f!((*p).log).write_bytes(0, 1);
     put(f!((*p).log_len), || 0);
     put(f!((*p).aux), || [0; 2]);
@@ -793,17 +801,36 @@ pub unsafe extern "C" fn ns_mesh_tick_staged(m: *mut Mesh) {
 /// They rotate every minute and the last four are honoured, as within one block; a reboot
 /// (RAM lost) starts afresh.
 /// A few slots, by node id: a device has one; host tests run several meshes at once.
-static mut KEPT_NONCES: [Option<(splanc_mesh::NodeId, splanc_mesh::discovery::Nonces)>; 4] = [None; 4];
+type KeptNonces = [Option<(splanc_mesh::NodeId, splanc_mesh::discovery::Nonces)>; 4];
+#[cfg(not(test))]
+static mut KEPT_NONCES: KeptNonces = [None; 4];
+
+#[cfg(not(test))]
+unsafe fn with_kept<R>(f: impl FnOnce(&mut KeptNonces) -> R) -> R {
+    f(&mut *core::ptr::addr_of_mut!(KEPT_NONCES))
+}
+
+// Host tests run in parallel: one table per test thread (a shared one raced, and a full
+// one evicted another test's slot between its MESH OFF and MESH ON).
+#[cfg(test)]
+std::thread_local! {
+    static KEPT_NONCES: core::cell::RefCell<KeptNonces> = const { core::cell::RefCell::new([None; 4]) };
+}
+
+#[cfg(test)]
+unsafe fn with_kept<R>(f: impl FnOnce(&mut KeptNonces) -> R) -> R {
+    KEPT_NONCES.with(|k| f(&mut k.borrow_mut()))
+}
 
 unsafe fn keep_nonces(id: splanc_mesh::NodeId, n: splanc_mesh::discovery::Nonces) {
-    let k = &mut *core::ptr::addr_of_mut!(KEPT_NONCES);
-    let i = k.iter().position(|s| s.is_none_or(|(x, _)| x == id)).unwrap_or(0);
-    k[i] = Some((id, n));
+    with_kept(|k| {
+        let i = k.iter().position(|s| s.is_none_or(|(x, _)| x == id)).unwrap_or(0);
+        k[i] = Some((id, n));
+    })
 }
 
 unsafe fn kept_nonces(id: splanc_mesh::NodeId) -> Option<splanc_mesh::discovery::Nonces> {
-    let k = &mut *core::ptr::addr_of_mut!(KEPT_NONCES);
-    k.iter_mut().find(|s| s.is_some_and(|(x, _)| x == id)).and_then(|s| s.take()).map(|(_, n)| n)
+    with_kept(|k| k.iter_mut().find(|s| s.is_some_and(|(x, _)| x == id)).and_then(|s| s.take()).map(|(_, n)| n))
 }
 
 /// The raw block to free after [`ns_mesh_destroy`].
@@ -894,9 +921,33 @@ pub unsafe extern "C" fn ns_mesh_set_ap(m: *mut Mesh, bssid: *const u8) {
     (*m).ap_bssid = *(bssid as *const [u8; 6]);
 }
 
+/// Mesh-only (design §18): where the camped radio belongs now, and a new home persisted.
+fn camp_pass(m: &mut Mesh, now_us: i64) {
+    let was = m.camp_ch;
+    let sweeping = m.stack.camp.sweeping();
+    let Some(step) = m.stack.camp_step(now_us) else {
+        if was != 0 {
+            m.camp_ch = 0;
+            m.log(format_args!("[mesh] camp: off"));
+        }
+        return;
+    };
+    m.camp_ch = step.channel;
+    if let Some(h) = step.home {
+        m.dirty = true;
+        let st = m.stack.camp.stats;
+        m.log(format_args!("[mesh] camp: home ch {h} ({}; sweeps={} found={} followed={})", if sweeping { "found by sweep" } else { "followed the mesh" }, st.sweeps, st.found, st.followed));
+    } else if !sweeping && m.stack.camp.sweeping() {
+        m.log(format_args!("[mesh] camp: no frame of the mesh for {} s: sweeping", splanc_mesh::camp::CAMP_LOST_US / 1_000_000));
+    } else if was == 0 {
+        m.log(format_args!("[mesh] camp: on ch {} (mesh-only: no AP)", step.channel));
+    }
+}
+
 /// Read a setting: 5 = the TSF read mode, 6 = mesh time synced (1/0), 7 = the mesh wants
 /// to be turned off (it left, or was ejected; M7), 8 = session crypto is waiting; 12..15:
-/// the incident ring's snapshot (role, neighbours, backhaul queue, BUSY refusals).
+/// the incident ring's snapshot (role, neighbours, backhaul queue, BUSY refusals); 16 = the
+/// camped radio's channel (mesh-only, §18).
 #[no_mangle]
 pub unsafe extern "C" fn ns_mesh_get(m: *mut Mesh, what: u32) -> u32 {
     let m = &*m;
@@ -925,6 +976,12 @@ pub unsafe extern "C" fn ns_mesh_get(m: *mut Mesh, what: u32) -> u32 {
         13 => m.stack.neighbours.iter().flatten().count() as u32,
         14 => m.stack.node.backhaul.air.tx_pending() as u32,
         15 => m.gw.stats.busy.wrapping_add(m.gw.stats.ctl_busy),
+        // Mesh-only (§18): the channel the camped radio belongs on, 0 when not camping (the
+        // stored home before the first tick, so a restored member never associates).
+        16 => match m.stack.membership.state {
+            Some(s) if s.camp => (if m.camp_ch != 0 { m.camp_ch } else { s.channel }) as u32,
+            _ => 0,
+        },
         // Link ranging is on (the transport settles RX-vector stamps then).
         17 => m.stack.node.backhaul.ranging.on() as u32,
         _ => 0,
@@ -1190,7 +1247,8 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
                 m.log(format_args!("[mesh] channel: followed the AP {from} -> {to} (moves={moves})"));
             }
             ChannelAction::Camp { to } => {
-                // kModeMesh (next PR) tunes here; AP-anchored only reports it, once per channel.
+                // A camped member tunes there (camp_step below); an AP-anchored one reports
+                // it, once per channel.
                 if m.camp_reported != to {
                     m.camp_reported = to;
                     m.log(format_args!("[mesh] channel: not associated; mesh adverts announce ch {to} (radio on {radio_ch})"));
@@ -1201,6 +1259,7 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
             m.stack.set_channel(ap_ch);
         }
     }
+    camp_pass(m, now_us);
     // Test traffic (one packet per pass at most, while the mesh can queue it).
     if m.test.active && now_us >= m.test.next_us && m.stack.node.net.mesh.can_send() {
         let j = &mut m.test;
@@ -1329,6 +1388,13 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
         m.log(format_args!("[mesh] ejected by the admin: left the mesh"));
     }
     if let Some(e) = joined {
+        // Invited (design §6): the membership is kept as an app-provisioned one is, or the
+        // lamp boots back into no mesh (camp-r1: an invited member came back on the saved
+        // AP after a restart). Joined: a member admitted it, the state now has its keys.
+        if invited_unsaved(m) {
+            m.persist = true;
+            m.provisioned_us.get_or_insert(now_us);
+        }
         m.log(format_args!("[mesh] joined epoch={e}"));
     }
     if let Some(e) = rekeyed {
@@ -1461,6 +1527,12 @@ pub unsafe extern "C" fn ns_mesh_dev_provision(m: *mut Mesh, mesh_id: u32, secre
     m.persist = false;
 }
 
+/// An invited membership not persisted yet (the forge/dev paths keep `persist` off on
+/// purpose; an invite is a real join and is kept).
+fn invited_unsaved(m: &Mesh) -> bool {
+    !m.persist && m.stack.membership.state.is_some_and(|s| s.source == ProvisionSource::Invited)
+}
+
 /// Leave the mesh from the console (`MESH LEAVE`, physical access: the recovery path when the
 /// app lost the admin secret, design §7.9): the state and its admin key are erased and the
 /// mesh turns off.
@@ -1588,6 +1660,27 @@ pub unsafe extern "C" fn ns_mesh_set(m: *mut Mesh, what: u32, v: u32) -> u32 {
         16 if v <= 7 => m.stack.disco.kind = splanc_mesh::discovery::Kind::from_u8(v as u8),
         // 20: the BLE scan duty's ceiling (permille; >= 1000: none). Diagnostics (T7 A/B).
         20 => m.disc_scan_cap = if v >= 1000 { u16::MAX } else { v as u16 },
+        // 30: mesh-only on/off (design §18: console `MESH CAMP`, new Wi-Fi credentials).
+        30 => {
+            if !m.stack.membership.set_camp(v != 0) {
+                return 0;
+            }
+            m.dirty = true;
+            m.log(format_args!("[mesh] camp: set {}", if v != 0 { "on" } else { "off" }));
+        }
+        // 31: a camped member's home channel (console `MESH CAMP ch <n>`: the HITL's way to
+        // lose the mesh without touching the AP; the sweep finds it again).
+        31 if (1..=13).contains(&v) => match m.stack.membership.state.as_mut() {
+            Some(s) if s.camp => {
+                s.channel = v as u8;
+                // As if the radio had just come up there: nothing of the mesh heard (a
+                // fresh advert would otherwise lead it straight back, never sweeping).
+                m.stack.neighbours = [None; splanc_mesh::stack::NEIGHBOURS];
+                m.dirty = true;
+                m.log(format_args!("[mesh] camp: home set to ch {v}"));
+            }
+            _ => return 0,
+        },
         // 21: a touch sensor is bound (a touch confirms a held invite).
         21 => m.touch = v != 0,
         // 23: the air cut (`MESH AIR off|on`, tests: a BLE-only lamp on a shared bench).
@@ -2311,6 +2404,72 @@ mod tests {
     }
 
     use super::*;
+
+    /// Mesh-only (design §18) over the FFI: `ns_mesh_get(12)` is where the transport camps
+    /// the radio (home, then a sweep when the mesh goes quiet); `ns_mesh_set(30)` turns it
+    /// off and on, and each change is persisted.
+    #[test]
+    fn an_invited_membership_is_kept_and_a_dev_one_is_not() {
+        let mut block = vec![0u8; ns_mesh_size() as usize];
+        let mac = [0x8c, 0xfd, 0x49, 0x12, 0x31, 0x72];
+        let m = unsafe { ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 6, 0, 0) };
+        unsafe {
+            ns_mesh_dev_provision(m, 0x5350_4C34, [7u8; 32].as_ptr(), 6, 0);
+            assert!(!invited_unsaved(&*m), "the dev key is never persisted (desk #67)");
+            let c = Credentials { mesh_id: 0x5350_4C35, channel: 6, mode: Mode::Closed, admin_key: Some([3; 65]), ..Default::default() };
+            (*m).stack.leave();
+            (*m).stack.provision(0, &c, ProvisionSource::Invited);
+            assert!(invited_unsaved(&*m), "an invited join is a real one: kept at Joined");
+            (*m).persist = true;
+            assert!(!invited_unsaved(&*m));
+            ns_mesh_destroy(m);
+        }
+    }
+
+    #[test]
+    fn a_camped_member_tells_the_transport_its_channel() {
+        let mut block = vec![0u8; ns_mesh_size() as usize];
+        let mac = [0x8c, 0xfd, 0x49, 0x12, 0x31, 0x71];
+        let m = unsafe { ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 6, 0, 0) };
+        assert!(!m.is_null());
+        unsafe {
+            assert_eq!(ns_mesh_get(m, 16), 0, "no mesh: no camp");
+            ns_mesh_dev_provision(m, 0x5350_4C34, [7u8; 32].as_ptr(), 6, 0);
+            assert_eq!(ns_mesh_get(m, 16), 0, "provisioned by the app: joins Wi-Fi");
+            (*m).dirty = false;
+            assert_eq!(ns_mesh_set(m, 30, 1), 1);
+            assert!((*m).dirty, "camp is persisted");
+            assert_eq!(ns_mesh_set(m, 30, 1), 0, "unchanged");
+            assert_eq!(ns_mesh_get(m, 16), 6, "camps on the mesh channel before any tick");
+            let mut t = 0;
+            while t < 3_000_000 {
+                t += 5_000;
+                ns_mesh_tick(m, t, 6, 0);
+            }
+            assert_eq!(ns_mesh_get(m, 16), 6);
+            // Nothing of the mesh heard for 8 s: the sweep starts on 1 (1/6/11 first, not home).
+            while t < splanc_mesh::camp::CAMP_LOST_US + 10_000 {
+                t += 5_000;
+                ns_mesh_tick(m, t, 6, 0);
+            }
+            assert_eq!(ns_mesh_get(m, 16), 1, "sweeping");
+            assert_eq!(ns_mesh_set(m, 30, 0), 1);
+            ns_mesh_tick(m, t + 5_000, 1, 0);
+            assert_eq!(ns_mesh_get(m, 16), 0, "camp off: the transport joins Wi-Fi again");
+            // The HITL's hook: a new home with nothing heard there sweeps at once.
+            assert_eq!(ns_mesh_set(m, 31, 13), 0, "not camping: no home to move");
+            ns_mesh_set(m, 30, 1);
+            assert_eq!(ns_mesh_set(m, 31, 13), 1);
+            assert_eq!((*m).stack.membership.state.unwrap().channel, 13);
+            // (Camp was just turned back on: its lost clock starts now.)
+            let t2 = t + 10_000 + splanc_mesh::camp::CAMP_LOST_US;
+            while t < t2 {
+                t += 5_000;
+                ns_mesh_tick(m, t, 13, 0);
+            }
+            assert_eq!(ns_mesh_get(m, 16), 1, "lost on 13: sweeping from 1");
+        }
+    }
 
     /// Create, provision with the dev key, tick to membership, report, destroy: the FFI
     /// surface the transport drives, on the host.
