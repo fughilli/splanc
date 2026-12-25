@@ -731,6 +731,10 @@ impl<B: Backhaul + LegHost> Backhaul for WithBle<B> {
     fn reaches_directly(&self, node: NodeId, now_us: i64) -> bool {
         self.inner.reaches(node, now_us)
     }
+
+    fn set_readable(&mut self, r: crate::backhaul::Readable) {
+        self.inner.set_readable(r);
+    }
 }
 
 impl LegHost for crate::wifi_p2p::WifiP2p {
