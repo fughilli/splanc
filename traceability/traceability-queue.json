@@ -18,14 +18,6 @@
     },
     {
       "kind": "under-verified",
-      "entity": "PR-13",
-      "message": "demands hitl, best passing evidence is simulation",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "simulation"
-    },
-    {
-      "kind": "under-verified",
       "entity": "PR-14",
       "message": "demands hil, best passing evidence is simulation",
       "route": "human-gate",
@@ -80,14 +72,6 @@
     },
     {
       "kind": "under-verified",
-      "entity": "PR-23",
-      "message": "demands hitl, best passing evidence is simulation",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "simulation"
-    },
-    {
-      "kind": "under-verified",
       "entity": "PR-24",
       "message": "demands hitl, best passing evidence is simulation",
       "route": "human-gate",
@@ -136,22 +120,6 @@
     },
     {
       "kind": "under-verified",
-      "entity": "PR-35",
-      "message": "demands hitl, best passing evidence is simulation",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "simulation"
-    },
-    {
-      "kind": "under-verified",
-      "entity": "PR-36",
-      "message": "demands hitl, best passing evidence is simulation",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "simulation"
-    },
-    {
-      "kind": "under-verified",
       "entity": "PR-38",
       "message": "demands hitl, best passing evidence is simulation",
       "route": "human-gate",
@@ -173,10 +141,10 @@
       "provided_level": "simulation"
     },
     {
-      "kind": "incomplete",
+      "kind": "under-verified",
       "entity": "PR-40",
-      "message": "2/3 passed; 1 not run (//pi/hitl/harness:mesh_join_admin)",
-      "route": "autonomous",
+      "message": "demands hitl, best passing evidence is simulation",
+      "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "simulation"
     },
@@ -187,10 +155,10 @@
       "route": "autonomous"
     },
     {
-      "kind": "incomplete",
+      "kind": "under-verified",
       "entity": "PR-41",
-      "message": "3/4 passed; 1 not run (//pi/hitl/harness:flash_render_netstack)",
-      "route": "autonomous",
+      "message": "demands hitl, best passing evidence is simulation",
+      "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "simulation"
     },

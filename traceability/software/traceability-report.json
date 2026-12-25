@@ -20,9 +20,9 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5236,
+    "test_cases": 5239,
     "test_cases_owned": 989,
-    "test_cases_unowned": 4247,
+    "test_cases_unowned": 4250,
     "test_cases_quarantined": 0,
     "gaps": 86
   },
@@ -4576,6 +4576,14 @@
         "ran": true
       },
       "//web:meshInvite_test": {
+        "cases": 3,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
+      "//web:meshMemberAddress_test": {
         "cases": 3,
         "owned": 0,
         "quarantined": 0,
@@ -51806,6 +51814,36 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/meshInvite.test.js"
+    },
+    {
+      "case": "//web:meshMemberAddress_test#meshMemberAddress::a member's broadcast address becomes its app server",
+      "target": "//web:meshMemberAddress_test",
+      "path": "meshMemberAddress::a member's broadcast address becomes its app server",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshMemberAddress.test.js"
+    },
+    {
+      "case": "//web:meshMemberAddress_test#meshMemberAddress::lan_ipv4 crosses the wire from the gateway's get_mesh reply",
+      "target": "//web:meshMemberAddress_test",
+      "path": "meshMemberAddress::lan_ipv4 crosses the wire from the gateway's get_mesh reply",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshMemberAddress.test.js"
+    },
+    {
+      "case": "//web:meshMemberAddress_test#meshMemberAddress::the member rows carry each member's own address (the connected fixture's: none)",
+      "target": "//web:meshMemberAddress_test",
+      "path": "meshMemberAddress::the member rows carry each member's own address (the connected fixture's: none)",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshMemberAddress.test.js"
     },
     {
       "case": "//web:meshNoGateway_test#meshNoGateway::a 1.19.1 P4: effects, sliders, brightness and crossfades go to it alone, and the user is told",
