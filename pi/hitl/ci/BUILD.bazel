@@ -107,3 +107,10 @@ py_library(
     srcs = ["sim_compare.py"],
     imports = ["."],
 )
+
+# hitl.yaml's post-merge gate: did a merge train already test this main commit's tree?
+py_library(
+    name = "train_gate_lib",
+    srcs = ["train_gate.py"],
+    imports = ["."],
+)
