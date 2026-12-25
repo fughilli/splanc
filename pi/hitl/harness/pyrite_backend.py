@@ -38,7 +38,8 @@ from contextlib import contextmanager
 from string import Template
 
 import hitl_client
-from hitl_client import Reservation, ReserveError, _free_local_port
+import provision
+from hitl_client import Reservation, ReserveError
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _SIM_DIR = os.path.join(_HERE, "..", "sim")
@@ -125,6 +126,37 @@ def _dilate_timeouts() -> None:
 _CURRENT: "PyriteReservation | None" = None
 
 
+def _free_port_block(n: int) -> list[int]:
+    """n free localhost ports for this process's sim, which binds them only when it boots. They come from a block
+    of its own (by pid) below the range the kernel picks ports from: asking the kernel for one free port at a time
+    gave the same port twice, and another test's socket could take one before the boot."""
+    for i in range(1000):
+        base = 20000 + (os.getpid() + i) % 1000 * 10
+        socks = []
+        try:
+            for port in range(base, base + n):
+                for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM):
+                    socks.append(socket.socket(socket.AF_INET, kind))
+                    socks[-1].bind(("127.0.0.1", port))
+            return list(range(base, base + n))
+        except OSError:
+            continue
+        finally:
+            for s in socks:
+                s.close()
+    raise ReserveError("no free block of localhost ports")
+
+
+def _seen(log: str, pattern: str, arm: str) -> bool:
+    """Whether a line matches `pattern`; with `arm`, only from the first line that matches it on."""
+    armed = not arm
+    for line in log.splitlines():
+        armed = armed or bool(re.search(arm, line))
+        if armed and re.search(pattern, line):
+            return True
+    return False
+
+
 def _stamp(t: float) -> str:  # serial_capture.py's line prefix, which the gates' parsers expect
     return time.strftime("%H:%M:%S", time.gmtime(t)) + ".%03dZ " % int((t % 1) * 1000)
 
@@ -197,13 +229,10 @@ class PyriteReservation(Reservation):
         self._dir = tempfile.mkdtemp(prefix="hitl-pyrite-")
         self.id, self.host, self._unit = "pyrite", "127.0.0.1", _UNIT
         self.server = self._serve_status()
-        self._ports = {p: _free_local_port() for p in (443, 80, 81)}
-        self._osc_port = _free_local_port()  # the gateway's UDP forward to the DUT's OSC port 9000
-        self._ble_port, self._mdns_port, self._usj_port = (
-            _free_local_port(),
-            _free_local_port(),
-            _free_local_port(),
-        )
+        ports = _free_port_block(7)
+        self._ports = dict(zip((443, 80, 81), ports))
+        # _osc_port: the gateway's UDP forward to the DUT's OSC port 9000
+        self._osc_port, self._ble_port, self._mdns_port, self._usj_port = ports[3:]
         os.makedirs(os.path.join(self._dir, "lock"))
         if _vtime() and not self._clock:
             vtime = _load_vtime()
@@ -232,7 +261,9 @@ class PyriteReservation(Reservation):
 
     def _serve_status(self) -> str:
         """The rig daemon's HTTP face the LED test reads directly: /status (a logic analyzer is present) and the
-        analyzer broker's `capture` op, answered by the WS2812 decoder peer. Other broker ops are 501.
+        analyzer broker's `capture` op, answered by the WS2812 decoder peer. Any other op is a 400 (the caller then
+        grades without the analyzer), never a 5xx: hitl_client.daemon_call takes that for a restarting daemon and
+        retries it for 180 s.
         """
         import http.server
 
@@ -271,7 +302,7 @@ class PyriteReservation(Reservation):
                 )
                 if body.get("op") != "capture":
                     return self._send(
-                        501,
+                        400,
                         {
                             "error": f"pyrite backend serves analyzer op 'capture' only, not {body.get('op')!r}"
                         },
@@ -405,15 +436,25 @@ class PyriteReservation(Reservation):
         self._wall.daemon = True
         self._wall.start()
 
+    def _sim_sleep(self, secs: float) -> None:
+        """`secs` of the sim's time (of the host's without HITL_PYRITE_VTIME)."""
+        self._clock.sleep(secs) if self._clock else time.sleep(secs)
+
     def _reset_chip(self) -> None:
         """A host's hard reset over RFC 2217 (DTR off, RTS on, RTS off): the chip reboots, while the sim's clock, AP
-        and BLE peers run on. Returns once the ROM banner of the new boot is in the serial log."""
+        and BLE peers run on. Returns once the ROM banner of the new boot is in the serial log. RTS is held for
+        100 sim ms, as esptool does. Sent in one packet, on and off reached the sim at the same instant, and in 4 of
+        39 CI runs of led_groups the chip never reset.
+        """
         with self._lock:
             mark = len(self._serial)
         end = time.monotonic() + 30 * _PATIENCE
         with socket.create_connection(("127.0.0.1", self._usj_port), timeout=30) as s:
             # IAC SB COM-PORT SET-CONTROL <DTR off | RTS on | RTS off> IAC SE
-            s.sendall(b"".join(bytes([255, 250, 44, 5, v, 255, 240]) for v in (9, 11, 12)))
+            dtr_off, rts_on, rts_off = (bytes([255, 250, 44, 5, v, 255, 240]) for v in (9, 11, 12))
+            s.sendall(dtr_off + rts_on)
+            self._sim_sleep(0.1)
+            s.sendall(rts_off)
             s.settimeout(0.2)
             while time.monotonic() < end and self._proc and self._proc.poll() is None:
                 try:
@@ -532,11 +573,22 @@ class PyriteReservation(Reservation):
             return self.ssh(shipped.group(3), capture=capture, timeout=timeout)
         if "/dev/ttyACM0" in str(remote_cmd):
             return self._tty(str(remote_cmd))
+        parts = [p.strip() for p in str(remote_cmd).split(";")]
+        if len(parts) > 1 and all(re.match(r"(mkdir|rm|kill) ", p) for p in parts):
+            for p in parts:
+                self.ssh(p)
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        stop = None
+        if argv[:2] == ["python3", "-c"] and argv[2] == provision._STOP_ON_MATCH_PY:
+            # provision.stop_on_match(cmd, pattern, grace, arm): end the capture early
+            pattern, grace, arm = argv[4], float(argv[5]), (argv[6:] or [""])[0]
+            stop = lambda log: _seen(log, pattern, arm), grace  # noqa: E731
+            argv = shlex.split(argv[3])
         tool = os.path.basename(argv[0])
         if tool == "hitl-flash":
             out = self._hitl_flash(argv[1:])
         elif tool == "hitl-monitor":
-            out = self._hitl_monitor(argv[1:])
+            out = self._hitl_monitor(argv[1:], stop)
         elif tool == "hitl-capture":
             out = self._hitl_capture(argv[1:])
         elif tool == "python3":
@@ -546,6 +598,16 @@ class PyriteReservation(Reservation):
         elif tool == "mkdir":
             for d in (a for a in argv[1:] if not a.startswith("-")):
                 os.makedirs(self._local(d), exist_ok=True)
+            out = ""
+        elif argv[:2] == ["test", "-s"]:
+            f = self._local(argv[2])
+            ok = os.path.isfile(f) and os.path.getsize(f) > 0
+            return subprocess.CompletedProcess(argv, 0 if ok else 1, "", "")
+        elif argv[:2] == ["rm", "-f"] or argv[:2] == ["kill", "$(cat"]:
+            # `kill $(cat F)`: F is a console window's pid file (_tty), which ends with it
+            for f in (a.rstrip(")") for a in argv[2:] if a.startswith("/")):
+                if os.path.exists(self._local(f)):
+                    os.remove(self._local(f))
             out = ""
         else:
             raise NotImplementedError(
@@ -613,7 +675,7 @@ class PyriteReservation(Reservation):
         self._watch(secs)
         return self._log()
 
-    def _hitl_monitor(self, args: list[str]) -> str:
+    def _hitl_monitor(self, args: list[str], stop=None) -> str:
         secs = float(args[args.index("--seconds") + 1]) if "--seconds" in args else 5.0
         if "--reset" in args:
             if not self._image:
@@ -623,16 +685,26 @@ class PyriteReservation(Reservation):
                 self._reset_chip()
             else:
                 self._start(keep_flash=True)
-        self._watch(secs)
+        self._watch(secs, stop)
         return self._log()
 
-    def _watch(self, secs: float) -> None:
+    def _watch(self, secs: float, stop=None) -> None:
         """The serial window: `secs` seconds of the sim's own time since boot (a rejoin or lease
         inside the window must show up
         in the text the test parses), and the BLE marker; bounded by _PATIENCE wall seconds per window second.
+        `stop` = (pred(log), grace): end it `grace` sim seconds after pred is true instead.
         """
+        matched = None
+
+        def stopped() -> bool:
+            nonlocal matched
+            if stop and matched is None and stop[0](self._log()):
+                matched = self._vt
+            return matched is not None and self._vt >= matched + stop[1]
+
         end = time.monotonic() + secs * _PATIENCE
-        self._wait(self._serial, lambda t: "[ble] advertising" in t, secs * _PATIENCE)
+        if not stop:
+            self._wait(self._serial, lambda t: "[ble] advertising" in t, secs * _PATIENCE)
         if (
             self._clock
             and self._proc
@@ -644,6 +716,7 @@ class PyriteReservation(Reservation):
             )
         while (
             self._vt < self._boot_vt + secs
+            and not stopped()
             and time.monotonic() < end
             and self._proc
             and self._proc.poll() is None
@@ -715,7 +788,15 @@ class PyriteReservation(Reservation):
         try:
             sock.sendall(data.replace(b"\xff", b"\xff\xff") if _rfc2217() else data)  # telnet IAC
             lease_vt = None
+            # `cat ... & echo $! > F`: the reader's pid file; the window ends when it is gone
+            pid = re.search(r"echo \$! > ([^\s;]+)", cmd)
+            pid = self._local(pid.group(1)) if pid else None
+            if pid:
+                with open(pid, "w") as f:
+                    f.write("1\n")
             while time.monotonic() < end_at and self._proc and self._proc.poll() is None:
+                if pid and not os.path.exists(pid):
+                    break
                 try:
                     sock.recv(65536)
                 except OSError:

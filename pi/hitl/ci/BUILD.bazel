@@ -100,11 +100,14 @@ exports_files([
     "quarantine.toml",
 ])
 
-# The optional sim lane's report (.github/workflows/hitl-sim.yaml): simulator verdicts
-# next to the real rig's for the same commit.
+# The optional sim lane's plan (which tests on which shard) and report (simulator
+# verdicts next to the real rig's for the same commit): .github/workflows/hitl-sim.yaml.
 py_library(
     name = "sim_compare_lib",
-    srcs = ["sim_compare.py"],
+    srcs = [
+        "sim_compare.py",
+        "sim_plan.py",
+    ],
     imports = ["."],
 )
 
