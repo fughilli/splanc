@@ -6,17 +6,19 @@ A 24-byte file shared by the sim, the harness and its rig-side scripts, as three
   [2] while no sim runs, the host monotonic time it stopped at (the clock then advances with the host); else 0
 The clock is never ahead of the sim and at most one virtual millisecond behind it.
 
-install() replaces time.time/time_ns/monotonic/monotonic_ns/sleep and asyncio.sleep for calls made from the given files
-only; the standard library and third-party code (event loop timers, wait_for, socket and websocket
-timeouts) stay on host time.
+install() replaces time.time/time_ns/monotonic/monotonic_ns/sleep, asyncio.sleep and the timeout of Thread.join for
+calls made from the given files only; the standard library and third-party code (event loop timers, wait_for, socket
+and websocket timeouts) stay on host time.
 """
 
 import asyncio
 import mmap
 import sys
+import threading
 import time
 
 _time, _mono, _sleep, _asleep = time.time, time.monotonic, time.sleep, asyncio.sleep
+_join = threading.Thread.join
 _POLL_S = 0.01
 
 
@@ -63,6 +65,16 @@ class Clock:
             await _asleep(min(max(left, 0.0005), _POLL_S))
         return result
 
+    def join(self, thread: threading.Thread, timeout: float | None = None) -> None:
+        """Thread.join, its timeout in sim seconds: a test runs a console window of N sim seconds on a thread and
+        joins it for N plus a margin, which in host seconds is over long before a slow sim's window is.
+        """
+        if timeout is None:
+            return _join(thread)
+        end = self.now() + timeout
+        while thread.is_alive() and self.now() < end:
+            _join(thread, _POLL_S)
+
 
 def install(clock: Clock, files: tuple[str, ...], exclude: tuple[str, ...] = ()) -> None:
     """Calls from code whose file name starts with one of `files` (and is not in `exclude`) see `clock`."""
@@ -85,3 +97,4 @@ def install(clock: Clock, files: tuple[str, ...], exclude: tuple[str, ...] = ())
     patch(time, "monotonic_ns", lambda: int((clock.now() - offset) * 1e9))
     patch(time, "sleep", clock.sleep)
     patch(asyncio, "sleep", clock.asleep)
+    patch(threading.Thread, "join", clock.join)

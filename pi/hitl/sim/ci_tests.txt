@@ -1,44 +1,47 @@
-# The single-C6 HITL tests the optional sim lane (.github/workflows/hitl-sim.yaml) runs
-# under HITL_BACKEND=pyrite: the ones RESULTS.md reports passing on the simulator.
-# Longest first: the lane deals them round-robin onto its shards, so this order
-# spreads the long ones. One label per line; `#` starts a comment.
-//pi/hitl/harness:heavy_effect_reachability
-//pi/hitl/harness:wifi_cadence
-//pi/hitl/harness:rejoin_loop
-//pi/hitl/harness:no_reboot_no_park
-//pi/hitl/harness:live_latency_netstack
-//pi/hitl/harness:fx_bench_netstack
-//pi/hitl/harness:fx_bench_jit_netstack
-//pi/hitl/harness:fx_bench_groups_netstack
-//pi/hitl/harness:ble_rename
-//pi/hitl/harness:improv_wrong_password
-//pi/hitl/harness:improv_fresh_join
-//pi/hitl/harness:upgrade_keeps_wifi
-//pi/hitl/harness:schedule_fire_netstack
-//pi/hitl/harness:identify_blink
-//pi/hitl/harness:loaded_tls_netstack
-//pi/hitl/harness:effect_store_netstack
-//pi/hitl/harness:clock_app_netstack
-//pi/hitl/harness:clock_rtc_absent_netstack
-//pi/hitl/harness:clock_sntp_netstack
-//pi/hitl/harness:connect_render_netstack
-//pi/hitl/harness:stable_identity
-//pi/hitl/harness:osc_deck_follow
-//pi/hitl/harness:wide_uniforms_netstack
-//pi/hitl/harness:preconnect_netstack
-//pi/hitl/harness:map_upload_netstack
-//pi/hitl/harness:ble_capture_e2e_netstack
-//pi/hitl/harness:ble_player_e2e_netstack
-//pi/hitl/harness:kiosk_netstack
-//pi/hitl/harness:lamp_power_netstack
-//pi/hitl/harness:video_stream_netstack
-//pi/hitl/harness:fx_debug_netstack
-//pi/hitl/harness:led_capture_netstack
-//pi/hitl/harness:led_capture_jit_netstack
-//pi/hitl/harness:led_groups_netstack
-//pi/hitl/harness:flash_render_netstack
-//pi/hitl/harness:tls_churn_netstack
-//pi/hitl/harness:tls_badmac_netstack
-//pi/hitl/harness:mdns_rename
-//pi/hitl/harness:e2e_netstack
-//pi/hitl/harness:rig_isolation
+# The single-C6 HITL tests of the optional sim lane (.github/workflows/hitl-sim.yaml, HITL_BACKEND=pyrite).
+# `label seconds [known-fail|not-run: reason]`, read by pi/hitl/ci/sim_plan.py, which explains the marks.
+# Seconds: one attempt on the CI runner, the median over the runs of 2026-12-24 and 25.
+//pi/hitl/harness:wifi_cadence 1993
+//pi/hitl/harness:live_latency_netstack 1336
+//pi/hitl/harness:no_reboot_no_park 1276
+//pi/hitl/harness:improv_wrong_password 532
+//pi/hitl/harness:improv_fresh_join 427
+//pi/hitl/harness:connect_render_netstack 378
+//pi/hitl/harness:identify_blink 266
+//pi/hitl/harness:upgrade_keeps_wifi 239
+//pi/hitl/harness:ble_rename 226
+//pi/hitl/harness:loaded_tls_netstack 210
+//pi/hitl/harness:mdns_rename 208
+//pi/hitl/harness:led_groups_netstack 202
+//pi/hitl/harness:clock_app_netstack 196
+//pi/hitl/harness:lamp_power_netstack 185
+//pi/hitl/harness:flash_render_netstack 171
+//pi/hitl/harness:effect_store_netstack 170
+//pi/hitl/harness:stable_identity 165
+//pi/hitl/harness:tls_badmac_netstack 162
+//pi/hitl/harness:fx_debug_netstack 125
+//pi/hitl/harness:clock_rtc_absent_netstack 116
+//pi/hitl/harness:preconnect_netstack 112
+//pi/hitl/harness:clock_sntp_netstack 96
+//pi/hitl/harness:map_upload_netstack 88
+//pi/hitl/harness:ble_capture_e2e_netstack 87
+//pi/hitl/harness:fx_bench_groups_netstack 81
+//pi/hitl/harness:tls_churn_netstack 79
+//pi/hitl/harness:wide_uniforms_netstack 77
+//pi/hitl/harness:video_stream_netstack 75
+//pi/hitl/harness:osc_deck_follow 75
+//pi/hitl/harness:e2e_netstack 70
+//pi/hitl/harness:led_capture_jit_netstack 68
+//pi/hitl/harness:led_capture_netstack 64
+//pi/hitl/harness:ble_player_e2e_netstack 58
+
+# Fail on the simulator, pass on the rig: run once. When the report shows a PASS, drop the mark.
+//pi/hitl/harness:kiosk_netstack 285 known-fail: it waits in host seconds for a push the device sends after 15 of its own
+//pi/hitl/harness:rejoin_loop 74 known-fail: the backend does not run the stop-on-match wrapper around hitl-monitor
+
+# Left out.
+//pi/hitl/harness:heavy_effect_reachability 1722 not-run: the backend does not serve its console windows' pid files, so it runs into the sim's 60 min limit
+//pi/hitl/harness:fx_bench_netstack 597 not-run: sim 0.11.10 does not model the flash-cache line lock, so 2 of 72 effects run too long
+//pi/hitl/harness:fx_bench_jit_netstack 596 not-run: as fx_bench_netstack
+//pi/hitl/harness:schedule_fire_netstack 427 not-run: it grades the rules a boot catches up on as late (a rig's console drops those lines)
+//pi/hitl/harness:rig_isolation 1 not-run: it checks the rig (its container, USB and esptool), which the simulator does not have
