@@ -73,6 +73,24 @@ export const MESH_LEAD_MS = 150;
  * session, control and protobuf headers). */
 export const MESH_INNER_MAX = 160;
 
+/** A member's app server (`wss://a.b.c.d/ws`) from the address it broadcasts on the mesh
+ * (`MeshMember.lan_ipv4`), or null: none said (not leased, a camping member, older
+ * firmware). Lets the app connect to a member it never saved (one added over the mesh: a
+ * browser can't discover it on the LAN). */
+export function memberLanUrl(m: { lanIpv4?: string }): string | null {
+  if (!m.lanIpv4) return null;
+  let raw: string;
+  try {
+    raw = atob(m.lanIpv4);
+  } catch {
+    return null;
+  }
+  if (raw.length !== 4) return null;
+  const q = [...raw].map((c) => c.charCodeAt(0));
+  if (q.every((x) => x === 0) || q[0] === 0 || q[0] === 255) return null;
+  return `wss://${q.join(".")}/ws`;
+}
+
 export interface MeshMemberInfo {
   node: number;
   rssi?: number;
@@ -89,6 +107,9 @@ export interface MeshMemberInfo {
   lastErrorOp?: number;
   /** The biggest effect (.fxb bytes) it holds (absent: older firmware, or not yet heard). */
   fxMax?: number;
+  /** Its leased IPv4 address, base64 of 4 bytes in network order (proto3 JSON `bytes`;
+   * empty: not leased, older firmware, or not yet heard). See [[memberLanUrl]]. */
+  lanIpv4?: string;
   // The topology (get_mesh{topology}; empty from older firmware).
   /** Mesh hops its status took to reach the connected fixture (1 = a direct neighbour). */
   hops?: number;

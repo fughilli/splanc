@@ -55,6 +55,9 @@ export interface MeshSectionOpts {
   /** Switch the app to another saved fixture of this mesh (its own connection), by its
    * saved-device id; null when that fixture is not saved here (no address to reach). */
   connectTo?: (deviceId: string) => (() => void) | null;
+  /** Connect to a member this app never saved, at the address it told the mesh (it is
+   * saved on connecting). */
+  connectUrl?: (url: string, name: string) => () => void;
 }
 
 /** How often the open section re-reads the mesh (joiners, sync, members). */
@@ -566,7 +569,11 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
     // user looks for it. A member this app saved connects here; the mesh keeps playing.
     if (!row.self) {
       const deviceId = rec?.members.find((x) => x.node === row.node)?.deviceId ?? "";
-      const connect = deviceId ? opts.connectTo?.(deviceId) ?? null : null;
+      // A member added over the mesh (Admit, Nearby, an invite) is not saved here, and a
+      // browser can't find it on the LAN: it tells the mesh its address (lan_ipv4).
+      const connect =
+        (deviceId ? opts.connectTo?.(deviceId) ?? null : null) ??
+        (row.lanUrl && opts.connectUrl ? opts.connectUrl(row.lanUrl, row.name) : null);
       const own = h("div", "mesh-actions");
       if (connect) {
         own.append(Button({

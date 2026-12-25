@@ -129,7 +129,9 @@ uint32_t ns_mesh_take_control(void *m, uint8_t *out, uint32_t cap, uint32_t *op)
 void ns_mesh_control_done(void *m, uint32_t status, uint32_t code) __attribute__((weak));
 void ns_mesh_status(void *m, uint32_t fps, uint32_t heap_free, uint32_t heap_min, uint32_t brightness,
                     uint32_t uptime_s, uint32_t firmware) __attribute__((weak));
-void ns_mesh_caps(void *m, uint32_t fx_max) __attribute__((weak));
+void ns_mesh_caps(void *m, uint32_t fx_max, const uint8_t *ipv4) __attribute__((weak));
+// Our leased IPv4 address (network order) into out[4]: true while leased (netstack_transport.cpp).
+bool lm_lan_ipv4(uint8_t out[4]) __attribute__((weak));
 uint32_t ns_mesh_dev_ctl(void *m, const uint8_t *inner, uint32_t len, int64_t now_us) __attribute__((weak));
 // The mesh topology (splanc_mesh::topo, mesh_gw.rs): this device's room pose (posed 0 = none;
 // q may be null = identity). An unchanged pose is a compare; a change goes out at once.
@@ -695,7 +697,12 @@ void service(bool assoc) {
     ns_mesh_status(g_mesh, fps, (uint32_t)esp_get_free_heap_size(), (uint32_t)esp_get_minimum_free_heap_size(), bright,
                    (uint32_t)(snow / 1000000), fw);
     if (lm_incident_busy_total) lm_incident_busy_total(ns_mesh_get(g_mesh, 15));  // a BUSY storm: a record
-    if (ns_mesh_caps && lm_fx_max_bytes) ns_mesh_caps(g_mesh, lm_fx_max_bytes());
+    if (ns_mesh_caps && lm_fx_max_bytes) {
+      // ... and where we are on the LAN, so the app can reach us without having saved us.
+      uint8_t ip[4] = {0, 0, 0, 0};
+      if (!lm_lan_ipv4 || !lm_lan_ipv4(ip)) memset(ip, 0, sizeof ip);
+      ns_mesh_caps(g_mesh, lm_fx_max_bytes(), ip);
+    }
     // ... and the room pose for the topology (no pose source: none is reported).
     if (ns_mesh_pose && lm_mesh_pose_fill) {
       float t[3] = {0, 0, 0}, q[4] = {0, 0, 0, 1};

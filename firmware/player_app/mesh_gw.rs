@@ -620,6 +620,11 @@ fn encode_state_page(m: &Mesh, conn: usize, now_us: i64, out: &mut [u8], topo: O
                     if let Some(c) = mb.caps.filter(|c| c.fx_max != 0) {
                         e.u(21, c.fx_max.into());
                     }
+                    // Where it is on the LAN (absent: not leased, or older firmware): the app
+                    // reaches a member it never saved at wss://<it>/ws.
+                    if let Some(ip) = mb.caps.and_then(|c| c.host()) {
+                        e.bytes(22, &ip);
+                    }
                     if with_topo {
                         write_member_topo(e, &mb.topo, now_us);
                     }
@@ -1845,10 +1850,12 @@ pub unsafe extern "C" fn ns_mesh_status(m: *mut Mesh, fps: u32, heap_free: u32, 
 }
 
 /// What this device can hold, for its capability broadcasts (`CapsMsg`): `fx_max` = the
-/// biggest `.fxb` it loads (FX_MAX_BYTES). Cheap: an unchanged value is a compare.
+/// biggest `.fxb` it loads (FX_MAX_BYTES), `ipv4` its leased address (network order, null
+/// or 0.0.0.0: none). Cheap: an unchanged value is a compare; a new address goes out at once.
 #[no_mangle]
-pub unsafe extern "C" fn ns_mesh_caps(m: *mut Mesh, fx_max: u32) {
-    (*m).stack.set_caps(CapsMsg { fx_max });
+pub unsafe extern "C" fn ns_mesh_caps(m: *mut Mesh, fx_max: u32, ipv4: *const u8) {
+    let ipv4 = if ipv4.is_null() { [0; 4] } else { *(ipv4 as *const [u8; 4]) };
+    (*m).stack.set_caps(CapsMsg { fx_max, ipv4 });
 }
 
 /// The mesh half of the member telemetry record (#1424 M2, telemetry_record.h): mesh time
@@ -2369,7 +2376,7 @@ mod tests {
             let mb = m.stack.fanout.touch(t, 0x4000 + i).expect("never forgotten");
             mb.status = Some(StatusMsg { firmware: 0xdead_beef, uptime_s: 3600, heap_free: 52_000, heap_min: 31_000, fps: 80, brightness: 255, sync: 2, time_err_us: 40, last_error: 0, last_error_op: 0 });
             // Member 0 is older firmware: it says no fx_max.
-            mb.caps = (i != 0).then_some(CapsMsg { fx_max: 4096 });
+            mb.caps = (i != 0).then_some(CapsMsg { fx_max: 4096, ipv4: [10, 42, 0, i as u8] });
             let mut tp = base;
             tp.n = topo::NEIGHBOURS as u8;
             for (k, l) in tp.links.iter_mut().enumerate() {
@@ -2398,6 +2405,10 @@ mod tests {
         assert!(plain.members.iter().all(|x| x.neighbours.is_empty() && x.hops == 0 && x.pose().is_none()));
         // What each member holds (MeshMember.fx_max): absent (0) from the one that doesn't say.
         assert_eq!(plain.members.iter().map(|x| x.fx_max).collect::<std::vec::Vec<_>>(), [0].into_iter().chain([4096; 14]).collect::<std::vec::Vec<_>>());
+        // Where each is on the LAN (MeshMember.lan_ipv4): absent from the one that doesn't say.
+        assert!(plain.members[0].lan_ipv4.is_empty());
+        assert_eq!(&plain.members[1].lan_ipv4[..], &[10, 42, 0, 1]);
+        assert_eq!(&plain.members[14].lan_ipv4[..], &[10, 42, 0, 14]);
         assert!(plain.neighbours.is_empty() && plain.topology_next == 0);
         let mut from = 0usize;
         let mut got = std::vec::Vec::new();
