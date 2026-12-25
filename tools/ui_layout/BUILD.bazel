@@ -29,6 +29,7 @@ py_binary(
         "newfixture_scenarios.py",
         "oobe_scenarios.py",
         "shell_scenarios.py",
+        "showmode_scenarios.py",
         "ui_layout_check.py",
         "voice_scenarios.py",
     ],

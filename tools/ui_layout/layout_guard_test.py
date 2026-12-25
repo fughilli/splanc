@@ -70,6 +70,21 @@ class FindViolations(unittest.TestCase):
     def test_subpixel_slack(self):
         self.assertEqual(find_violations([el(1, 0, 0, 100, 40), el(2, 107.6, 0, 100, 40)]), [])
 
+    def test_control_inside_its_card_passes(self):
+        card = {"x": 16, "y": 0, "w": 173, "h": 300, "label": "show-deck"}
+        self.assertEqual(find_violations([el(1, 28, 100, 140, 44, box=card)], 390), [])
+
+    def test_control_spilling_past_its_card_fails(self):
+        # Show mode on a phone: "Cue selected" wider than its half-width deck card.
+        card = {"x": 16, "y": 0, "w": 173, "h": 300, "label": "show-deck"}
+        v = find_violations([el(1, 80, 100, 137, 66, box=card)], 390)
+        self.assertEqual([x.kind for x in v], ["spill"])
+        self.assertIn("28px", v[0].detail)
+
+    def test_spill_within_subpixel_slack_passes(self):
+        card = {"x": 0, "y": 0, "w": 100, "h": 50, "label": "c"}
+        self.assertEqual(find_violations([el(1, 0, 0, 100.4, 50, box=card)]), [])
+
 
 class FakeTimeout(Exception):
     """Stands in for Playwright's TimeoutError (matched by name)."""
