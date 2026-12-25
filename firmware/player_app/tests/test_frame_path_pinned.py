@@ -126,6 +126,38 @@ def calls(objdump, elf):
     return g
 
 
+def iram_globs(rules_text):
+    globs = []
+    for line in rules_text.splitlines():
+        if line.startswith("iram:"):
+            globs += [
+                p[len(".text.") :] for p in line.split(":", 1)[1].split() if p.startswith(".text.")
+            ]
+    return globs
+
+
+def iram_calls(objdump, elf, globs):
+    """{iram function: flash callees} for the functions the `iram:` rules pin (the per-LED shade
+    entry), including tail calls (`jr`): lm_fx_shade hands a two-deck frame to fx_shade_decks
+    with one, which the flash-only call graph above never saw."""
+    out = subprocess.run(
+        [objdump, "-d", "--no-show-raw-insn", "-j", ".iram0.text", elf],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    g, cur = {}, None
+    for line in out.splitlines():
+        m = re.match(r"^[0-9a-f]+ <(.+)>:", line)
+        if m:
+            cur = m.group(1) if any(fnmatch.fnmatchcase(m.group(1), x) for x in globs) else None
+            continue
+        m = re.search(r"\s(?:jalr|jal|jr|j|call|tail)\s.*?<([^>+]+)(?:\+0x[0-9a-f]+)?>", line)
+        if m and cur:
+            g.setdefault(cur, set()).add(m.group(1))
+    return g
+
+
 def section(objdump, elf, name):
     """(address, bytes) of an ELF section."""
     out = subprocess.run(
@@ -266,6 +298,13 @@ def check(objdump, elf, rules_text):
     bad = main_group_last(syms, block, rules_text)
     for n in sorted(block):
         for c in g.get(n, ()):
+            if c in syms and syms[c][0] >= end and not cold.search(c):
+                bad.setdefault(c, n)
+    # ...and the flash functions the IRAM shade entry calls per LED (the two-deck frame's
+    # fx_shade_decks, a tail call from lm_fx_shade): #1568 moved it 4.7 KB with nothing changed
+    # on that path and relock_force's two-deck frame cost +31 %.
+    for n, cs in iram_calls(objdump, elf, iram_globs(rules_text)).items():
+        for c in cs:
             if c in syms and syms[c][0] >= end and not cold.search(c):
                 bad.setdefault(c, n)
     # The whole fx_vm crate (the interpreter, the memo, group imports) is frame code: none of it
