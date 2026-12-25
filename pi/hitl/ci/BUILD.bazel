@@ -108,9 +108,13 @@ py_library(
     imports = ["."],
 )
 
-# hitl.yaml's post-merge gate: did a merge train already test this main commit's tree?
+# Merge trains in hitl.yaml: what a train's diff is taken against, and the post-merge gate
+# (did a train already test this main commit's tree?).
 py_library(
     name = "train_gate_lib",
-    srcs = ["train_gate.py"],
+    srcs = [
+        "train_base.py",
+        "train_gate.py",
+    ],
     imports = ["."],
 )
