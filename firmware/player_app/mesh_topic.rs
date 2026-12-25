@@ -20,6 +20,7 @@ use splanc_mesh::topic::{self, imu, Header, Origins, Pacer, Scope, Writer};
 use splanc_mesh::topo::{self, Link, PoseKnown, NEIGHBOURS};
 use splanc_mesh::NodeId;
 
+use crate::member_record as mr;
 use crate::{Buf, Mesh, P};
 
 extern "C" {
@@ -29,6 +30,7 @@ extern "C" {
     fn lm_topic_forget_mesh();
     fn lm_topic_local(k: u32, name: *mut u8, name_len: *mut u8, vals: *mut f32, gen: *mut u32) -> u32;
     fn lm_topic_mb_stats(posted: *mut u32, full: *mut u32);
+    fn lm_topic_pub(hz: *mut u32, mesh_scope: *mut bool, prefix: *mut u8, prefix_len: *mut u8) -> u32;
 }
 
 /// Local driver topics tracked (uniform_pool.rs `OUT_CAP`).
@@ -79,7 +81,24 @@ pub(crate) struct Topics {
     /// tick path (blobs -> session crypto), which the front end's 15 KB meshtick stack
     /// carries (frontend_stack_bound_test).
     pub(crate) inbox: [Option<Inbound>; 4],
+    /// The set_topic{publish} generation applied (uniform_pool.rs `lm_topic_pub`).
+    pub_gen: u32,
+    /// Put before every published name (`rock/`): set_topic{publish}.
+    pub(crate) prefix: [u8; mr::PREFIX],
+    pub(crate) prefix_len: u8,
+    /// What the last packet carried: how many of the IMU's topics (a long prefix can push the
+    /// last ones out of the packet), and the local topics' count.
+    sent_imu: u8,
+    sent_local: u8,
+    pub(crate) last_tx_us: i64,
+    /// Packets sent in the current rate window, its start, and the last window's rate x10.
+    win_n: u32,
+    win_start_us: i64,
+    pub(crate) rate_x10: u16,
 }
+
+/// The publish rate's window.
+const RATE_WINDOW_US: i64 = 2_000_000;
 
 impl Default for Topics {
     fn default() -> Self {
@@ -102,6 +121,15 @@ impl Default for Topics {
             peers: 0,
             nearest: [0.0, 0.0, 0.0, NO_DISTANCE],
             inbox: [None; 4],
+            pub_gen: 0,
+            prefix: [0; mr::PREFIX],
+            prefix_len: 0,
+            sent_imu: 0,
+            sent_local: 0,
+            last_tx_us: 0,
+            win_n: 0,
+            win_start_us: 0,
+            rate_x10: 0,
         }
     }
 }
@@ -211,10 +239,38 @@ fn note_seen(seen: &mut [Seen; SEEN], name: &[u8], width: usize, origin: NodeId,
     s.last_us = now_us;
 }
 
+/// The publication settings set_topic{publish} gave (rate, scope, prefix), once per change.
+fn apply_settings(t: &mut Topics) {
+    let (mut hz, mut mesh, mut prefix, mut n) = (0u32, false, [0u8; mr::PREFIX], 0u8);
+    // SAFETY: four out-params; loop task (the settings' only writer and reader).
+    let gen = unsafe { lm_topic_pub(&mut hz, &mut mesh, prefix.as_mut_ptr(), &mut n) };
+    if gen == 0 || gen == t.pub_gen {
+        return;
+    }
+    t.pub_gen = gen;
+    t.pacer.set_hz(hz);
+    t.scope = if mesh { Scope::Mesh } else { Scope::Local };
+    t.prefix = prefix;
+    t.prefix_len = n.min(mr::PREFIX as u8);
+}
+
+/// `name` with this member's prefix into `buf`; None when the result is too long to publish.
+fn prefixed<'a>(t: &Topics, name: &[u8], buf: &'a mut [u8; topic::NAME_MAX]) -> Option<&'a [u8]> {
+    let p = t.prefix_len as usize;
+    let n = p + name.len();
+    if n > topic::NAME_MAX {
+        return None;
+    }
+    buf[..p].copy_from_slice(&t.prefix[..p]);
+    buf[p..n].copy_from_slice(name);
+    Some(&buf[..n])
+}
+
 /// This member's publications: one packet per due pacer slot.
 // Out of line: its packet buffers stay off ns_mesh_tick's frame (see `Topics::inbox`).
 #[inline(never)]
 pub(crate) fn tx(m: &mut Mesh, now_us: i64) {
+    apply_settings(&mut m.topics);
     if !m.topics.pacer.slot_open(now_us) || !m.stack.membership.is_member() {
         return;
     }
@@ -259,14 +315,20 @@ pub(crate) fn tx(m: &mut Mesh, now_us: i64) {
     let Some(mut w) = Writer::new(&mut b[..cap], Header::new(m.topics.seq, stamp, m.topics.scope, m.topics.fake)) else {
         return;
     };
+    let mut nb = [0u8; topic::NAME_MAX];
+    let mut imu_n = 0u8;
     if let Some(v) = imu_vals {
         for (name, i, n) in imu::TOPICS {
-            w.push(name.as_bytes(), &v[i..i + n]);
+            match prefixed(&m.topics, name.as_bytes(), &mut nb) {
+                Some(full) if w.push(full, &v[i..i + n]) => imu_n += 1,
+                _ => break,
+            }
         }
     }
     let mut sent_gen = m.topics.local_gen;
     for (k, (name, nl, vals, width, gen)) in local[..n_local].iter().enumerate() {
-        if w.push(&name[..*nl as usize], &vals[..*width as usize]) {
+        let Some(full) = prefixed(&m.topics, &name[..*nl as usize], &mut nb) else { continue };
+        if w.push(full, &vals[..*width as usize]) {
             sent_gen[k] = *gen;
         }
     }
@@ -288,6 +350,16 @@ pub(crate) fn tx(m: &mut Mesh, now_us: i64) {
             t.tx_records = t.tx_records.wrapping_add(records as u32);
             t.seq = t.seq.wrapping_add(1);
             t.local_gen = sent_gen;
+            t.sent_imu = imu_n;
+            t.sent_local = n_local as u8;
+            t.last_tx_us = now_us;
+            t.win_n += 1;
+            if now_us - t.win_start_us >= RATE_WINDOW_US {
+                let span = (now_us - t.win_start_us).max(1);
+                t.rate_x10 = if t.win_start_us == 0 { 0 } else { (i64::from(t.win_n) * 10_000_000 / span).min(i64::from(u16::MAX)) as u16 };
+                t.win_n = 0;
+                t.win_start_us = now_us;
+            }
             if let Some(v) = imu_vals {
                 t.events = [v[imu::EVENTS[0]], v[imu::EVENTS[1]]];
             }
@@ -342,6 +414,53 @@ pub(crate) fn neighbours(m: &mut Mesh, now_us: i64) {
         lm_topic_post(b"mesh/peers".as_ptr(), 10, peers.as_ptr(), 1, 0, now_us);
         lm_topic_post(b"mesh/nearest".as_ptr(), 12, nearest.as_ptr(), 4, 0, now_us);
     }
+}
+
+/// Row `k` of this member's mesh topic records (member_record.rs, after the player's rows):
+/// the PUBLISHER row, then each topic it publishes (the IMU's and its drivers', as sent last),
+/// then each topic it heard, with that publisher's rate, loss and latency. False past the last.
+pub(crate) fn member_row(m: &Mesh, k: usize, now_us: i64, out: &mut [u8; mr::SIZE]) -> bool {
+    let t = &m.topics;
+    if k == 0 {
+        let hz = if m.stack.membership.is_member() { u16::from(t.pacer.hz) } else { 0 };
+        *out = mr::publisher(hz, t.scope == Scope::Mesh, t.fake, t.tx, t.tx_refused, &t.prefix[..t.prefix_len as usize]);
+        return true;
+    }
+    let age = (t.last_tx_us != 0).then(|| ((now_us - t.last_tx_us).max(0) / 1000).min(i64::from(u32::MAX - 1)) as u32);
+    let scope = (t.scope == Scope::Mesh) as u8;
+    let mut i = k - 1;
+    let mut nb = [0u8; topic::NAME_MAX];
+    let imu_n = t.sent_imu as usize;
+    if i < imu_n {
+        let (name, _, n) = imu::TOPICS[i];
+        let Some(full) = prefixed(t, name.as_bytes(), &mut nb) else { return false };
+        *out = mr::topic(&mr::Topic { role: mr::ROLE_PUBLISHES, width: n as u8, flags: scope, rate_x10: t.rate_x10, age_ms: age, name: full, ..mr::Topic::default() });
+        return true;
+    }
+    i -= imu_n;
+    if i < t.sent_local as usize {
+        let (mut name, mut nl, mut vals, mut gen) = ([0u8; topic::NAME_MAX + 1], 0u8, [0.0f32; topic::VALS_MAX], 0u32);
+        // SAFETY: the buffers hold NAME_MAX + 1 bytes and VALS_MAX floats (see tx).
+        let width = unsafe { lm_topic_local(i as u32, name.as_mut_ptr(), &mut nl, vals.as_mut_ptr(), &mut gen) };
+        let Some(full) = prefixed(t, &name[..(nl as usize).min(topic::NAME_MAX)], &mut nb) else { return false };
+        *out = mr::topic(&mr::Topic { role: mr::ROLE_PUBLISHES, width: width as u8, flags: scope, rate_x10: t.rate_x10, age_ms: age, name: full, ..mr::Topic::default() });
+        return true;
+    }
+    i -= t.sent_local as usize;
+    let Some(s) = t.seen.iter().filter(|s| s.name_len != 0).nth(i) else { return false };
+    let r = t.rx.o.iter().find(|r| r.rx > 0 && r.origin == s.origin);
+    *out = mr::topic(&mr::Topic {
+        role: mr::ROLE_HEARD,
+        width: s.width,
+        flags: 0,
+        origin: s.origin,
+        rate_x10: r.map_or(0, |r| r.rate_x10().min(u32::from(u16::MAX)) as u16),
+        age_ms: Some(((now_us - s.last_us).max(0) / 1000).min(i64::from(u32::MAX - 1)) as u32),
+        lost: r.map_or(0, |r| r.lost.min(u32::from(u16::MAX)) as u16),
+        lat_p50_ms: r.and_then(|r| r.lat_pct_ms(50)).map(|v| v.min(u32::from(u16::MAX - 1)) as u16),
+        name: &s.name[..s.name_len as usize],
+    });
+    true
 }
 
 fn milli(v: f32) -> i32 {

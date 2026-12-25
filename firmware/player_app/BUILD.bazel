@@ -115,6 +115,7 @@ rust_static_library(
         "kiosk_ffi.rs",
         "live_move.rs",
         "loop_ffi.rs",
+        "member_record.rs",
         "power_ffi.rs",
         "rtc_ffi.rs",
         "sched_ffi.rs",
@@ -199,6 +200,7 @@ rust_library(
         "kiosk_ffi.rs",
         "live_move.rs",
         "loop_ffi.rs",
+        "member_record.rs",
         "power_ffi.rs",
         "rtc_ffi.rs",
         "sched_ffi.rs",
@@ -260,6 +262,7 @@ rust_library(
         "kiosk_ffi.rs",
         "live_move.rs",
         "loop_ffi.rs",
+        "member_record.rs",
         "power_ffi.rs",
         "rtc_ffi.rs",
         "sched_ffi.rs",
@@ -836,6 +839,23 @@ rust_test(
         ":player_ffi_host",
         "//firmware/sensor",
         "//fx_compiler",
+    ],
+)
+
+# The agent's view of a member (docs/design/mesh-messaging.md §5): set_topic and the member
+# records (DEVICE_LOG_MEMBER rows) through the C ABI. Own binary: process-global FFI state.
+rust_test(
+    name = "member_topics_test",
+    size = "small",
+    srcs = ["tests/member_topics.rs"],
+    crate_root = "tests/member_topics.rs",
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
     ],
 )
 
@@ -1564,6 +1584,7 @@ _MESH_FFI_SYMS = [
     "ns_mesh_take_dispatch",
     "ns_mesh_dispatch_kind",
     "ns_mesh_telemetry",
+    "ns_mesh_member_row",
     "ns_mesh_dispatch_done",
     # Discovery (docs/design/mesh-discovery-invite.md, mesh_disc.rs).
     "ns_mesh_discovery",
@@ -1579,6 +1600,7 @@ _MESH_FFI_SYMS = [
 rust_static_library(
     name = "mesh_ffi",
     srcs = [
+        "member_record.rs",
         "mesh_blob.rs",
         "mesh_disc.rs",
         "mesh_ffi.rs",
@@ -1605,6 +1627,7 @@ rust_test(
     name = "mesh_ffi_test",
     size = "small",
     srcs = [
+        "member_record.rs",
         "mesh_blob.rs",
         "mesh_disc.rs",
         "mesh_ffi.rs",

@@ -33,6 +33,11 @@ namespace lm_devlog {
 // its HEARTBEAT copy.
 int telemetry_serve(const Request &q, uint8_t *out, size_t cap) __attribute__((weak));
 
+// DEVICE_LOG_MEMBER (docs/design/mesh-messaging.md §5): this member's records (member_record.rs),
+// a page of at most `max` bytes from record q.offset (main.cpp; weak: absent from an image
+// without it).
+int member_serve(const Request &q, uint32_t max, uint8_t *out, size_t cap) __attribute__((weak));
+
 // The reply carrying one telemetry record (layout `layout`, `n` bytes): record 0 of 1.
 inline int encode_telemetry(const Request &q, const uint8_t *rec, size_t n, uint32_t layout, uint32_t boot_count,
                             uint8_t *out, size_t cap) {
@@ -163,6 +168,7 @@ inline int serve_local(const Request &q, uint8_t *out, size_t cap) {
   // DEVICE_LOG_INCIDENTS: the incident ring (incident.h; weak: absent from an image without it).
   if (q.part == kPartIncidents && lm_incident_serve) return lm_incident_serve(q, (uint32_t)max, out, cap);
   if (q.part == kPartTelemetry && telemetry_serve) return telemetry_serve(q, out, cap);
+  if (q.part == kPartMember && member_serve) return member_serve(q, (uint32_t)max, out, cap);
   return encode_error(q, "unsupported", out, cap);
 }
 

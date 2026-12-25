@@ -38,6 +38,9 @@ use crate::wallclock::ClockStatus;
 
 /// `ClientMessage` arm numbers (ledmapper.proto) the relay policy names.
 pub mod arm {
+    /// A sensor driver (docs/design/sensor-core.md §8): a blob to the named members, loaded
+    /// on arrival like a group module (docs/design/mesh-messaging.md §5).
+    pub const SUBMIT_DRIVER: u32 = 51;
     pub const SUBMIT_EFFECT: u32 = 21;
     pub const SET_EFFECT: u32 = 22;
     pub const SET_UNIFORMS: u32 = 23;
@@ -71,12 +74,15 @@ pub mod arm {
     /// A device's retained log (docs/design/device-log.md): read-only, never relayed as a
     /// control; a member answers it on the `DEVLOG` port ([`super::READ_ONLY`]).
     pub const GET_DEVICE_LOG: u32 = crate::devlog::GET_DEVICE_LOG;
+    /// A topic value and the member's publication settings (docs/design/mesh-messaging.md
+    /// §5): applied on this member only, never published on.
+    pub const SET_TOPIC: u32 = 170;
 }
 
 /// The arms a member dispatches from the mesh (module docs). Not `set_wall_clock`: wall time
 /// reaches members as the `CLOCK` record on mesh time ([`crate::wallclock`]), which a relayed
 /// control's arrival time (hops, retries) can't match.
-pub const RELAYED: [u32; 15] = [
+pub const RELAYED: [u32; 17] = [
     arm::SUBMIT_EFFECT,
     arm::SET_EFFECT,
     arm::SET_UNIFORMS,
@@ -92,6 +98,8 @@ pub const RELAYED: [u32; 15] = [
     arm::SET_LOOP,
     arm::DELETE_LOOP,
     arm::LOOP_CONTROL,
+    arm::SUBMIT_DRIVER,
+    arm::SET_TOPIC,
 ];
 
 /// The read-only arms a member answers from the mesh, on the `DEVLOG` port only
@@ -974,6 +982,11 @@ mod tests {
         assert_eq!(relay_arm(&[0xca, 0x09, 0]), Ok(arm::LOOP_CONTROL));
         assert_eq!(relay_arm(&[0xea, 0x08, 0]), Ok(arm::LOAD_STORED_EFFECT));
         assert_eq!(relay_arm(&[0xc2, 0x09, 0]), Err(Refuse::NotAllowed(152)));
+        // Topics and drivers (mesh-messaging.md §5): a topic value or publication setting
+        // (170: 0xd2 0x0a) and a driver (51: 0x9a 0x03); removing one is not relayed.
+        assert_eq!(relay_arm(&[0xd2, 0x0a, 0]), Ok(arm::SET_TOPIC));
+        assert_eq!(relay_arm(&[0x9a, 0x03, 0]), Ok(arm::SUBMIT_DRIVER));
+        assert_eq!(relay_arm(&[0xa2, 0x03, 0]), Err(Refuse::NotAllowed(52)));
         // A fixture's own map, topology and groups never ride the mesh: a member keeps what
         // was built on its map (#1453) whatever a gateway relays.
         assert_eq!(relay_arm(&[0x6a, 0]), Err(Refuse::NotAllowed(13)));
@@ -1004,6 +1017,24 @@ mod tests {
         for a in RELAYED {
             assert!(!READ_ONLY.contains(&a));
         }
+    }
+
+    /// The app's and the agent's copy of the relay list (web/src/net/mesh.ts
+    /// MESH_FIRMWARE_RELAYED, with each arm's field number) is this list.
+    #[test]
+    fn the_web_relay_list_is_this_one() {
+        let path = std::env::var("MESH_RELAY_TS").expect("MESH_RELAY_TS (the test's BUILD env)");
+        let ts = std::fs::read_to_string(path).expect("web/src/net/mesh.ts");
+        let start = ts.find("MESH_FIRMWARE_RELAYED").expect("the list");
+        let body = &ts[start..start + ts[start..].find("]);").expect("its end")];
+        let mut web: std::vec::Vec<u32> = body
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("[\"")?.split(", ").nth(1)?.trim_end_matches("],").parse().ok())
+            .collect();
+        web.sort_unstable();
+        let mut fw = RELAYED.to_vec();
+        fw.sort_unstable();
+        assert_eq!(web, fw, "web/src/net/mesh.ts MESH_FIRMWARE_RELAYED vs gateway.rs RELAYED");
     }
 
     #[test]
