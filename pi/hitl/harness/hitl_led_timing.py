@@ -15,6 +15,8 @@ Modes (each one capture of --duration-ms):
   idle      a client connected but silent
   busy      a client flooding time_sync_ping round-trips (RAM-only on the device)
   reconnect a fresh TLS connection every ~1.5 s (handshake load)
+  save      a client renaming the device every 0.5 s: each rename is an NVS write (a
+            flash op that masks non-IRAM interrupts); the name is restored afterwards
 
 Usage:
     bazel run //pi/hitl/harness:led_timing -- --server http://hitl-rig-2:8087 \\
@@ -159,8 +161,23 @@ async def _hold(ws_url: str, mode: str, stop: threading.Event, stats: dict) -> N
         return
     sock = await _connect_ws(ws_url, _ssl_ctx(ws_url))
     async with sock:
-        await _rpc(sock, {"type": "hello", "client": "led_timing", "app_version": "1"}, "welcome")
+        w = await _rpc(
+            sock, {"type": "hello", "client": "led_timing", "app_version": "1"}, "welcome"
+        )
         stats["connected"] = True
+        if mode == "save":
+            orig = w.get("deviceName") or ""
+            i = 0
+            try:
+                while not stop.is_set():
+                    name = f"{orig or 'led-timing'}-{i % 2}"
+                    await _rpc(sock, {"type": "set_device_name", "name": name}, "welcome")
+                    stats["saves"] = i = i + 1
+                    await asyncio.sleep(0.5)
+            finally:
+                if orig:
+                    await _rpc(sock, {"type": "set_device_name", "name": orig}, "welcome")
+            return
         while not stop.is_set():
             if mode == "busy":
                 await _rpc(sock, {"type": "time_sync_ping", "t0": time.time()}, "time_sync_pong")
@@ -302,7 +319,7 @@ def run(args: argparse.Namespace) -> int:
             for mode in args.modes.split(","):
                 stop, stats = threading.Event(), {}
                 holder = None
-                if mode in ("idle", "busy", "reconnect"):
+                if mode in ("idle", "busy", "reconnect", "save"):
                     holder = threading.Thread(
                         target=lambda m=mode: asyncio.run(_hold(ws_url, m, stop, stats)),
                         daemon=True,
@@ -330,7 +347,8 @@ def run(args: argparse.Namespace) -> int:
                         json.dump(result, fh)
                     _log(
                         f"[{tag}] wrote {path}"
-                        + (f" ({stats.get('pings', 0)} pings)" if stats else "")
+                        + (f" ({stats.get('pings', 0)} pings)" if "pings" in stats else "")
+                        + (f" ({stats.get('saves', 0)} flash saves)" if "saves" in stats else "")
                     )
                     summarize(tag, result)
                 stop.set()
