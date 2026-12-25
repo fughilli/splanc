@@ -37,10 +37,11 @@ volatile bool s_link = false;
 volatile uint32_t s_speed = 0;
 volatile bool s_full_duplex = false;
 const char *s_error = "";
-// What a bring-up takes of the internal DMA heap at its peak, less this task's own stack
-// (43,084 B measured with it), and what must stay.
-constexpr size_t kDmaNeed = 37 * 1024;
-constexpr size_t kDmaKeep = 8 * 1024;
+// The least internal DMA memory a bring-up starts with. Measured: it takes 31 KB at its peak
+// and 29 KB for good, started with 32,768 B free and failed at 30,664 B, giving all of it
+// back. Nothing is kept on top: the C6 link has its buffers by then, and link and output ran
+// on with 16 KB free in pieces under 1 KB.
+constexpr size_t kDmaNeed = 32 * 1024;
 
 // Held by the bring-up task while it changes the driver and netif (seconds: the PHY
 // reset, the driver install), and by readers for a moment. A reader never waits on a
@@ -52,6 +53,15 @@ SemaphoreHandle_t s_pend_mu = nullptr;
 NetoutEthConfig s_pending = {};
 bool s_has_pending = false;
 bool s_worker = false;
+// Too little memory isn't final (a C6 update holds some of it for its first minute): the
+// newest config again every kRetryUs until it has been applied.
+constexpr uint64_t kRetryUs = 10 * 1000 * 1000;
+constexpr const char *kNoMemory = "no_memory";
+constexpr uint32_t kTaskStack = 6144;
+NetoutEthConfig s_last = {};
+esp_timer_handle_t s_retry = nullptr;
+
+size_t dma_free() { return heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL); }
 
 // The netif's static address (static and DHCP-server modes), kept alive for
 // esp_netif_inherent_config_t.ip_info.
@@ -159,14 +169,13 @@ const char *apply_now(const NetoutEthConfig &cfg) {
     Log().printf("[eth] off\n");
     return nullptr;
   }
-  // The driver's buffers come from the internal DMA heap that the C6 link and the LED output
-  // live on. Started without room for them it failed half way (emac_init) and left the rest
-  // of the player 1-2 KB.
-  const size_t room = heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-  if (room < kDmaNeed + kDmaKeep) {
+  // The driver's buffers come from the internal DMA heap that the LED output lives on too:
+  // don't take the last of it for a start that will fail.
+  const size_t room = dma_free();
+  if (room < kDmaNeed) {
     Log().printf("[eth] not started: %u B of internal DMA memory free, it needs %u\n", (unsigned)room,
-                 (unsigned)(kDmaNeed + kDmaKeep));
-    return s_error = "no_memory";
+                 (unsigned)kDmaNeed);
+    return s_error = kNoMemory;
   }
   if (!ensure_stack()) return s_error = "netif";
 
@@ -202,9 +211,9 @@ const char *apply_now(const NetoutEthConfig &cfg) {
     emac.clock_config.rmii.clock_gpio = (emac_rmii_clock_gpio_t)50;
   }
   s_mac = esp_eth_mac_new_esp32(&emac, &mac_config);
-  if (!s_mac) {
+  if (!s_mac) {  // no block big enough for its buffers (the pins were checked before)
     stop();
-    return s_error = "emac_init";
+    return s_error = kNoMemory;
   }
   eth_phy_config_t phy_config = ETH_PHY_DEFAULT_CONFIG();
   phy_config.phy_addr = cfg.phy_addr < 0 ? ESP_ETH_PHY_ADDR_AUTO : cfg.phy_addr;
@@ -222,7 +231,7 @@ const char *apply_now(const NetoutEthConfig &cfg) {
     Log().printf("[eth] driver install failed: %s\n", esp_err_to_name(e));
     s_eth = nullptr;  // install frees nothing on failure; mac / phy still ours
     stop();
-    return s_error = "phy_not_found";
+    return s_error = e == ESP_ERR_NO_MEM ? kNoMemory : "phy_not_found";
   }
 
   esp_netif_inherent_config_t base = ESP_NETIF_INHERENT_DEFAULT_ETH();
@@ -259,13 +268,33 @@ const char *apply_now(const NetoutEthConfig &cfg) {
   if (e != ESP_OK) {
     Log().printf("[eth] start failed: %s\n", esp_err_to_name(e));
     stop();
-    return s_error = "emac_init";
+    return s_error = e == ESP_ERR_NO_MEM ? kNoMemory : "emac_init";
   }
   static const char *const kModes[] = {"dhcp client", "static", "dhcp server"};
   Log().printf("[eth] up: phy %u addr %d mdc %d mdio %d rst %d clk %s, %s " IPSTR "\n", cfg.phy,
          cfg.phy_addr, cfg.mdc, cfg.mdio, cfg.reset, cfg.clock == 1 ? "out" : "in",
          kModes[cfg.ip_mode < 3 ? cfg.ip_mode : 0], IP2STR(&s_ip_info.ip));
   return nullptr;
+}
+
+void retry(void *) {
+  if (s_error != kNoMemory) return;  // applied, or changed, since
+  if (dma_free() < kDmaNeed + kTaskStack) {
+    esp_timer_start_once(s_retry, kRetryUs);
+    return;
+  }
+  Log().printf("[eth] memory came free: trying again\n");
+  eth_p4_apply(s_last);
+}
+
+void retry_later() {
+  if (!s_retry) {
+    const esp_timer_create_args_t a = {.callback = retry, .arg = nullptr, .dispatch_method = ESP_TIMER_TASK,
+                                       .name = "eth_retry", .skip_unhandled_events = true};
+    if (esp_timer_create(&a, &s_retry) != ESP_OK) return;
+  }
+  esp_timer_stop(s_retry);  // an earlier config's
+  esp_timer_start_once(s_retry, kRetryUs);
 }
 
 // The bring-up task: applies the newest config until none is waiting, then ends (its
@@ -289,7 +318,10 @@ void bring_up_task(void *) {
     const int64_t ms = (esp_timer_get_time() - t0) / 1000;
     xSemaphoreGive(s_mu);
     s_busy = false;
-    if (cfg.enabled) Log().printf("[eth] bring-up took %lld ms\n", (long long)ms);
+    if (cfg.enabled) {
+      Log().printf("[eth] bring-up took %lld ms; %u B of internal DMA memory free\n", (long long)ms, (unsigned)dma_free());
+    }
+    if (s_error == kNoMemory) retry_later();
   }
 }
 
@@ -311,7 +343,7 @@ void eth_p4_apply(const NetoutEthConfig &cfg) {
     xSemaphoreGive(s_pend_mu);
     return;
   }
-  s_pending = cfg;
+  s_pending = s_last = cfg;
   s_has_pending = true;
   s_error = "";
   bool start = !s_worker;
@@ -319,13 +351,14 @@ void eth_p4_apply(const NetoutEthConfig &cfg) {
   xSemaphoreGive(s_pend_mu);
   if (!start) return;
   // Above the loop task (1), so a bring-up isn't starved by it; it mostly waits on the PHY.
-  if (xTaskCreatePinnedToCore(bring_up_task, "eth_up", 6144, nullptr, 2, nullptr, tskNO_AFFINITY) != pdPASS) {
+  if (xTaskCreatePinnedToCore(bring_up_task, "eth_up", kTaskStack, nullptr, 2, nullptr, tskNO_AFFINITY) != pdPASS) {
     xSemaphoreTake(s_pend_mu, portMAX_DELAY);
     s_worker = false;
     s_has_pending = false;
     xSemaphoreGive(s_pend_mu);
-    s_error = "emac_init";
+    s_error = kNoMemory;
     Log().printf("[eth] no memory for the bring-up task\n");
+    retry_later();
   }
 }
 
