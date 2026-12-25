@@ -790,20 +790,86 @@ bool has_state() {
   return any;
 }
 
+// Discovery is paused for a BLE central (discovery_central, below).
+bool g_disc_paused = false;
+
+// A discovery that found no room, waiting to try again (lm_mesh_disc_pause::retry_delay_ms:
+// bounded backoff, never given up). What it last saw, for the log and MESH INFO.
+struct DiscWait {
+  bool pending = false;
+  int64_t at_us = 0;
+  uint32_t tries = 0;
+  uint32_t largest = 0, free_now = 0, block = 0, need_free = 0;
+  bool short_block = false;  // no block in one piece (else: the headroom)
+};
+DiscWait g_disc_wait;
+
 void discover(const char *why) {
-  if (g_mesh || g_discover_off || !ns_mesh_size || !ns_mesh_set) return;
+  if (g_mesh || g_discover_off || !ns_mesh_size || !ns_mesh_set) {
+    g_disc_wait.pending = false;
+    return;
+  }
   const uint32_t block = block_len() + kTickStack;
   const uint32_t largest = (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
   const uint32_t free_now = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
   if (!g_spare && (largest < block || free_now < block + kDiscoverHeadroom)) {
-    Console().printf("[mesh] discovery: off (%s; largest free block %lu, free %lu; needs %lu and %lu)\n", why,
-                  (unsigned long)largest, (unsigned long)free_now, (unsigned long)block,
-                  (unsigned long)(block + kDiscoverHeadroom));
+    DiscWait &w = g_disc_wait;
+    w.tries = w.pending ? w.tries + 1 : 0;
+    w.pending = true;
+    const uint32_t wait_ms = lm_mesh_disc_pause::retry_delay_ms(w.tries);
+    w.at_us = esp_timer_get_time() + (int64_t)wait_ms * 1000;
+    w.largest = largest;
+    w.free_now = free_now;
+    w.block = block;
+    w.need_free = block + kDiscoverHeadroom;
+    w.short_block = largest < block;
+    Console().printf("[mesh] discovery: off (%s; largest free block %lu, free %lu; needs %lu and %lu); retry %lu in %lu s\n",
+                  why, (unsigned long)largest, (unsigned long)free_now, (unsigned long)block,
+                  (unsigned long)(block + kDiscoverHeadroom), (unsigned long)(w.tries + 1),
+                  (unsigned long)(wait_ms / 1000));
     return;
   }
-  if (!on()) return;
+  if (!on()) return;  // on() logs why (fail on: ...); the retry stays scheduled
   ns_mesh_set(g_mesh, 14, 1);
+  if (g_disc_wait.pending) {
+    Console().printf("[mesh] discovery: room again after %lu retries\n", (unsigned long)g_disc_wait.tries + 1);
+  }
+  g_disc_wait.pending = false;
   Console().printf("[mesh] discovery: in no mesh (%s); listening for an open mesh to join\n", why);
+}
+
+// Each loop pass: a declined discovery tries again when its wait is up. Cheap until then
+// (a compare); a lamp that meanwhile joined a mesh, turned discovery off, or is paused for a
+// central drops the wait (a resume tries afresh).
+void discovery_retry() {
+  DiscWait &w = g_disc_wait;
+  if (!w.pending || esp_timer_get_time() < w.at_us) return;
+  if (g_mesh || g_discover_off || g_disc_paused || has_state()) {
+    w.pending = false;
+    return;
+  }
+  discover("retry");
+}
+
+// Why this fixture isn't listening (MESH INFO / MESH DISCOVER with the mesh off).
+void print_disc_state() {
+  const DiscWait &w = g_disc_wait;
+  if (g_mesh) return;
+  if (g_discover_off) {
+    Console().printf("[mesh] discovery: off (MESH DISCOVER off)\n");
+  } else if (g_disc_paused) {
+    Console().printf("[mesh] discovery: paused while a BLE central is connected\n");
+  } else if (w.pending) {
+    const int64_t left_ms = (w.at_us - esp_timer_get_time()) / 1000;
+    Console().printf("[mesh] discovery: waiting for room (%s; largest free block %lu, free %lu; needs %lu and %lu); retry %lu in %ld ms\n",
+                  w.short_block ? "no block in one piece" : "headroom", (unsigned long)w.largest,
+                  (unsigned long)w.free_now, (unsigned long)w.block, (unsigned long)w.need_free,
+                  (unsigned long)w.tries + 1, (long)(left_ms > 0 ? left_ms : 0));
+  } else if (has_state()) {
+    Console().printf("[mesh] discovery: not needed (in a mesh; MESH ON)\n");
+  } else {
+    Console().printf("[mesh] discovery: off (not started)\n");
+  }
 }
 
 // Discovery pauses while a BLE central (Improv provisioning, the BLE player transport) is
@@ -813,8 +879,7 @@ void discover(const char *why) {
 // the same bytes); when the central has gone, discovery starts again if the heap still has
 // room (discover() checks, and logs "discovery: off" if not). A member is
 // never paused: only a mesh that is just listening (ns_mesh_get 10). The policy is
-// mesh_disc_pause.h, host-tested.
-bool g_disc_paused = false;
+// mesh_disc_pause.h, host-tested. (g_disc_paused: above, with the retry.)
 
 void discovery_central(bool central) {
   const bool listening = g_mesh != nullptr && ns_mesh_get(g_mesh, 10) != 0;
@@ -826,6 +891,7 @@ void discovery_central(bool central) {
         g_spare = nullptr;
       }
       g_disc_paused = true;
+      g_disc_wait.pending = false;  // the resume tries afresh
       Console().printf("[mesh] discovery: paused while a BLE central is connected (free %lu)\n",
                        (unsigned long)esp_get_free_heap_size());
       return;
@@ -912,6 +978,7 @@ bool console(const char *line) {
     }
     Console().printf("[mesh] discovery %s%s\n", g_discover_off ? "off" : "on",
                   g_mesh && ns_mesh_get(g_mesh, 10) ? " (listening)" : "");
+    print_disc_state();  // with the mesh off: why it isn't listening
     return true;
   }
   if (!strcmp(a, "LEAVE")) {
@@ -925,6 +992,7 @@ bool console(const char *line) {
   }
   if (!g_mesh) {
     Console().printf("[mesh] off (MESH ON first): %s\n", a);
+    if (!strcmp(a, "INFO")) print_disc_state();  // why it isn't listening
     return true;
   }
   int64_t now = esp_timer_get_time();
