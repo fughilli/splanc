@@ -22,10 +22,10 @@ bazel_dep(name = "rules_python", version = "2.0.3")
 
 # Requirements-driven development: model, traceability, reports (FUG-89).
 # https://github.com/Studio-Fug/rules_requirements
-bazel_dep(name = "rules_requirements", version = "0.3.0")
+bazel_dep(name = "rules_requirements", version = "0.4.0")
 git_override(
     module_name = "rules_requirements",
-    commit = "aabecadd6e8710a11e99ccb366e63d858d92f6c6",  # v0.3.0
+    commit = "6e9639fed7a7ea3e07538ef49bac610f5f3b511d",  # v0.4.0
     remote = "https://github.com/Studio-Fug/rules_requirements.git",
 )
 
