@@ -88,6 +88,16 @@
   .shell--status-corner.shell--desktop-nav .desktop-rail {
     border-top-width: 0;
   }
+  /* With no details column the content is under the icons too: a breadcrumb bar
+     shares their row, keeping its right end clear of them. */
+  .shell--status-corner.shell--desktop-nav .shell-page-content:has(> .app-bar--desktop-context) {
+    padding-top: 0;
+  }
+  .shell--status-corner.shell--desktop-nav:not(.shell--details, :has(.desktop-details-selection:not(:empty)))
+    .app-bar--desktop-context {
+    min-height: env(safe-area-inset-top, 0px);
+    padding-right: max(var(--sp-2), min(8.5rem, 10 * env(safe-area-inset-top, 0px)));
+  }
 
   .shell--desktop-nav .desktop-rail {
     /* The open rail's inset narrows toward the collapsed one as it closes, so an
