@@ -131,8 +131,8 @@ const CSS = `
 .gsel-top {
   position: absolute;
   top: calc(env(safe-area-inset-top, 0px) + var(--sp-2));
-  left: var(--sp-2);
-  right: var(--sp-2);
+  left: calc(env(safe-area-inset-left, 0px) + var(--sp-2));
+  right: calc(env(safe-area-inset-right, 0px) + var(--sp-2));
   display: flex;
   align-items: center;
   gap: var(--sp-3);
@@ -159,6 +159,8 @@ const CSS = `
   flex-direction: column;
   gap: var(--sp-2);
   padding: var(--sp-3);
+  padding-left: calc(env(safe-area-inset-left, 0px) + var(--sp-3));
+  padding-right: calc(env(safe-area-inset-right, 0px) + var(--sp-3));
   padding-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--sp-3));
   background: color-mix(in srgb, var(--surface) 92%, transparent);
   backdrop-filter: blur(10px);
