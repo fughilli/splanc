@@ -508,15 +508,23 @@ def run_scenarios(
 def shoot(page, path: Path, vp: dict) -> None:
     """Screenshot the whole screen: grow the viewport to the scrolled content
     so a review shot shows everything below the fold too."""
+    # What is still hidden: the page's scroller and an open sheet's (its body scrolls;
+    # in keyboard-compact mode the sheet itself). A sheet is a share of the viewport
+    # (85vh), so one step can fall short: grow until nothing is hidden (bounded).
+    hidden_js = (
+        "() => { const extra = (el) => el ? Math.max(0, el.scrollHeight - el.clientHeight) : 0;"
+        " const o = document.querySelector('.shell-outlet');"
+        " const sheets = [...document.querySelectorAll("
+        "'.k-sheet-layer .k-sheet, .k-sheet-layer .k-sheet > :nth-child(2)')];"
+        " return Math.max(extra(o), ...sheets.map(extra), 0); }"
+    )
     try:
-        h = page.evaluate(
-            "() => { const o = document.querySelector('.shell-outlet');"
-            " const s = document.querySelector('.k-sheet-body, .k-sheet');"
-            " const extra = (el) => el ? Math.max(0, el.scrollHeight - el.clientHeight) : 0;"
-            " return window.innerHeight + Math.max(extra(o), extra(s)); }"
-        )
-        h = int(min(max(h, vp["height"]), 3200))
-        if h > vp["height"]:
+        h = vp["height"]
+        for _ in range(4):
+            extra = page.evaluate(hidden_js)
+            if extra < 1 or h >= 3200:
+                break
+            h = int(min(h + extra / 0.85 + 1, 3200))
             page.set_viewport_size({"width": vp["width"], "height": h})
             page.wait_for_timeout(300)
         page.screenshot(path=str(path))

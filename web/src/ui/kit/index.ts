@@ -414,6 +414,11 @@ function detailsHost(own?: HTMLElement): HTMLElement | null {
  * breakpoint (a resize, a foldable opening or closing) moves the same element
  * between the details column and a bottom sheet, so its state (an in-progress
  * rename, a scroll position, focus) survives. */
+/** Does the sheet have more than it shows (its body, or itself when compact)? */
+function sheetOverflows(sheet: HTMLElement, body: HTMLElement): boolean {
+  return body.scrollHeight > body.clientHeight || sheet.scrollHeight > sheet.clientHeight;
+}
+
 export function Sheet(title: string, opts: { onClose?: () => void; desktop?: "details" } = {}): SheetHandle {
   const sheet = document.createElement("div");
   sheet.tabIndex = -1;
@@ -548,7 +553,7 @@ export function Sheet(title: string, opts: { onClose?: () => void; desktop?: "de
     const field = document.activeElement;
     if (mode !== "modal" || !layer.hasAttribute("data-ime-owner") ||
         !field?.matches("input, textarea, [contenteditable]") ||
-        !body.contains(field) || sheet.scrollHeight <= sheet.clientHeight) return;
+        !body.contains(field) || !sheetOverflows(sheet, body)) return;
     const fieldRect = field.getBoundingClientRect();
     const sheetRect = sheet.getBoundingClientRect();
     const gap = 8;
@@ -559,18 +564,21 @@ export function Sheet(title: string, opts: { onClose?: () => void; desktop?: "de
     const pinAction = compact && actionHeight > 0 && sheet.clientHeight >= fieldAndActionHeight;
     sheet.classList.toggle("k-sheet--compact", compact);
     sheet.classList.toggle("k-sheet--pin-action", pinAction);
-    if (sheet.scrollHeight <= sheet.clientHeight) return;
+    // Compact: the whole sheet scrolls (the head goes with it); else only the body.
+    const scroller = compact ? sheet : body;
+    if (scroller.scrollHeight <= scroller.clientHeight) return;
     const actionTop = pinAction && primaryAction ? primaryAction.getBoundingClientRect().top : sheetRect.bottom;
     const top = (compact ? sheetRect.top : head.getBoundingClientRect().bottom) + gap;
-    const bottom = Math.min(sheetRect.bottom - bottomInset, actionTop - gap);
+    const viewBottom = compact ? sheetRect.bottom - bottomInset : body.getBoundingClientRect().bottom;
+    const bottom = Math.min(viewBottom, actionTop - gap);
     // Keep a focus label in view when the compact sheet has room for both.
     const label = compact && (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)
       ? field.labels?.[0]
       : undefined;
     const labelTop = label?.getBoundingClientRect().top ?? fieldRect.top;
     const fieldTop = fieldRect.bottom - labelTop <= bottom - top ? Math.min(labelTop, fieldRect.top) : fieldRect.top;
-    if (fieldTop < top) sheet.scrollTop += fieldTop - top;
-    else if (fieldRect.bottom > bottom) sheet.scrollTop += Math.min(fieldRect.bottom - bottom, fieldTop - top);
+    if (fieldTop < top) scroller.scrollTop += fieldTop - top;
+    else if (fieldRect.bottom > bottom) scroller.scrollTop += Math.min(fieldRect.bottom - bottom, fieldTop - top);
   };
   if (typeof CSS !== "undefined" && CSS.supports("-webkit-touch-callout", "none")) {
     // Focus without scrolling before Safari's default pointer handling.

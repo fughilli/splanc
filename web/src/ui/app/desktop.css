@@ -986,11 +986,11 @@
 
 /* Touch and compact layouts keep their scrollports without visible tracks. */
 @media (width < 960px), (any-pointer: coarse) {
-  :is(.appbar-menu, .desktop-rail nav, .desktop-details, .detail-panel, .k-sheet) {
+  :is(.appbar-menu, .desktop-rail nav, .desktop-details, .detail-panel, .k-sheet, .k-sheet > :nth-child(2)) {
     scrollbar-width: none;
     scrollbar-gutter: auto;
   }
-  :is(.appbar-menu, .desktop-rail nav, .desktop-details, .detail-panel, .k-sheet)::-webkit-scrollbar {
+  :is(.appbar-menu, .desktop-rail nav, .desktop-details, .detail-panel, .k-sheet, .k-sheet > :nth-child(2))::-webkit-scrollbar {
     display: none;
   }
 }
