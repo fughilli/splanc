@@ -10,6 +10,7 @@
 //pi/hitl/harness:fx_bench_jit_netstack 596
 //pi/hitl/harness:improv_wrong_password 532
 //pi/hitl/harness:improv_fresh_join 427
+//pi/hitl/harness:schedule_fire_netstack 427
 //pi/hitl/harness:connect_render_netstack 378
 //pi/hitl/harness:kiosk_netstack 285
 //pi/hitl/harness:identify_blink 266
@@ -41,5 +42,4 @@
 //pi/hitl/harness:ble_player_e2e_netstack 58
 
 # Left out.
-//pi/hitl/harness:schedule_fire_netstack 427 not-run: it grades the rules a boot catches up on as late (a rig's console drops those lines)
 //pi/hitl/harness:rig_isolation 1 not-run: it checks the rig (its container, USB and esptool), which the simulator does not have
