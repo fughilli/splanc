@@ -335,6 +335,16 @@ jobs:
             bazel-bin/firmware/player_app/esp32p4_player_c6.bin firmware/p4/partitions_p4_ota.csv app0,app1 \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # The same image's internal RAM: the tracker module's statics come out of the DMA heap
+      # that the C6 link and Ethernet need (`bazel test //...` checks the default image).
+      - name: ESP32-P4 player image leaves the C6 link and Ethernet their RAM (as released)
+        run: |
+          bazel test -c opt --disk_cache="$HOME/.cache/bazel-disk" --test_output=all \
+            --//firmware/player_app:agent_bundle_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/firmware-v99.99.99/splanc-agent-99.99.99.tgz" \
+            --//firmware/player_app:agent_bundle_sha256="$(printf '0%.0s' $(seq 64))" \
+            --//firmware/p4:tracker \
+            //firmware/player_app:p4_internal_ram_budget_test
+
       # RAM attribution of this image (pi/hitl/observability/ram): its ELF and link inputs,
       # attributed to components/objects/symbols, for the RAM dashboard (ram-dashboard.yaml).
       # Report-only: a failure here never fails the job.
