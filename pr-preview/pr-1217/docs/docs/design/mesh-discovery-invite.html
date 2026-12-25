@@ -1560,7 +1560,7 @@ the chosen channel when <code class="docutils literal notranslate"><span class="
 <section id="firmware">
 <h3>18.3 Firmware<a class="headerlink" href="#firmware" title="Link to this heading">¶</a></h3>
 <ul class="simple">
-<li><p><strong>Transport gate</strong> (<code class="docutils literal notranslate"><span class="pre">netstack_transport.cpp</span></code>), polled each loop pass through <code class="docutils literal notranslate"><span class="pre">ns_mesh_camp(m)</span></code>, which returns the camp channel or 0:</p>
+<li><p><strong>Transport gate</strong> (<code class="docutils literal notranslate"><span class="pre">netstack_transport.cpp</span></code>), polled after each mesh tick through <code class="docutils literal notranslate"><span class="pre">ns_mesh_get(m,</span> <span class="pre">12)</span></code>, which returns the camp channel or 0:</p>
 <ul>
 <li><p>While camping, <code class="docutils literal notranslate"><span class="pre">autonomous()</span></code> is false: no background scans, no joins.</p></li>
 <li><p>An association that exists when camp turns on is dropped. The credentials are kept.</p></li>
@@ -1571,7 +1571,7 @@ the chosen channel when <code class="docutils literal notranslate"><span class="
 <li><p><strong>Reporting and control:</strong></p>
 <ul>
 <li><p><code class="docutils literal notranslate"><span class="pre">get_mesh</span></code> reports <code class="docutils literal notranslate"><span class="pre">camp</span></code> and the channel.</p></li>
-<li><p>The console has <code class="docutils literal notranslate"><span class="pre">MESH</span> <span class="pre">CAMP</span> <span class="pre">on|off</span></code>.</p></li>
+<li><p>The console has <code class="docutils literal notranslate"><span class="pre">MESH</span> <span class="pre">CAMP</span> <span class="pre">on|off|ch</span> <span class="pre">&lt;n&gt;</span></code> (<code class="docutils literal notranslate"><span class="pre">ch</span></code> moves the home: the HITL loses the mesh without touching the AP).</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">[wifi]</span></code> status says <code class="docutils literal notranslate"><span class="pre">mesh-only</span> <span class="pre">(camped</span> <span class="pre">on</span> <span class="pre">ch</span> <span class="pre">N)</span></code>.</p></li>
 </ul>
 </li>
@@ -1589,12 +1589,12 @@ the chosen channel when <code class="docutils literal notranslate"><span class="
 <li><p><code class="docutils literal notranslate"><span class="pre">set_camp</span></code> off and back on.</p></li>
 </ul>
 </li>
-<li><p><strong>HITL <code class="docutils literal notranslate"><span class="pre">mesh_camp</span></code></strong> (3 DUTs):</p>
+<li><p><strong>HITL <code class="docutils literal notranslate"><span class="pre">mesh_invite</span> <span class="pre">--camp</span></code></strong> (3 DUTs):</p>
 <ul>
-<li><p>The invited member never associates: no lease and no association lines, and a ping from the AP host fails.</p></li>
-<li><p>Relayed controls are 100 %, and an effect share applies.</p></li>
+<li><p>The invited member camps on the mesh channel and never associates afterwards: no lease and no association lines.</p></li>
+<li><p>Relayed controls reach it 100 % of the time, checked after each of the steps below.</p></li>
 <li><p>After a reboot it is back as a member with no association.</p></li>
-<li><p>In an AP-less mesh, the gateway is moved to another channel (<code class="docutils literal notranslate"><span class="pre">MESH</span> <span class="pre">CH</span></code>) and the member follows.</p></li>
+<li><p>Its home is moved to ch 13 (<code class="docutils literal notranslate"><span class="pre">MESH</span> <span class="pre">CAMP</span> <span class="pre">ch</span> <span class="pre">13</span></code>); it sweeps and finds the mesh again. (Moving the AP itself is off-limits: HITL changes DUTs only.)</p></li>
 </ul>
 </li>
 </ul>
@@ -1726,7 +1726,7 @@ the chosen channel when <code class="docutils literal notranslate"><span class="
 <ol class="arabic simple">
 <li><p>This design.</p></li>
 <li><p><strong>Camp:</strong> crate (<code class="docutils literal notranslate"><span class="pre">MeshState.camp</span></code>, the camp/sweep state machine) and meshsim channels and scenarios.</p></li>
-<li><p><strong>Camp:</strong> firmware (transport gate, <code class="docutils literal notranslate"><span class="pre">ns_mesh_camp</span></code>, console, <code class="docutils literal notranslate"><span class="pre">get_mesh</span></code>) and HITL <code class="docutils literal notranslate"><span class="pre">mesh_camp</span></code>.</p></li>
+<li><p><strong>Camp:</strong> firmware (transport gate, <code class="docutils literal notranslate"><span class="pre">ns_mesh_get(12)</span></code>, console, <code class="docutils literal notranslate"><span class="pre">get_mesh</span></code>) and HITL <code class="docutils literal notranslate"><span class="pre">mesh_invite</span> <span class="pre">--camp</span></code>.</p></li>
 <li><p><strong><code class="docutils literal notranslate"><span class="pre">ota_tunnel</span></code>:</strong> crate and host tests.</p></li>
 <li><p><strong>Loader mesh-handoff mode:</strong> the tunnel receiver.</p></li>
 <li><p><strong>Gateway proxy, <code class="docutils literal notranslate"><span class="pre">OtaHandoff</span></code>, proto arms</strong>, meshsim scenario, HITL <code class="docutils literal notranslate"><span class="pre">mesh_member_ota</span></code>.</p></li>

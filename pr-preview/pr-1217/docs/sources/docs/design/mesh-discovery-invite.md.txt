@@ -924,14 +924,14 @@ Owner rule: a mesh member never needs the router. The backhaul is raw 802.11 fra
 
 ### 18.3 Firmware
 
-- **Transport gate** (`netstack_transport.cpp`), polled each loop pass through `ns_mesh_camp(m)`, which returns the camp channel or 0:
+- **Transport gate** (`netstack_transport.cpp`), polled after each mesh tick through `ns_mesh_get(m, 12)`, which returns the camp channel or 0:
   - While camping, `autonomous()` is false: no background scans, no joins.
   - An association that exists when camp turns on is dropped. The credentials are kept.
   - The radio is tuned to the camp channel, and `g_chan` follows it so a cancelled sweep comes back there.
 - **The sweep** reuses the background-scan hop (`bgscan_tune`), but listens for our mesh's adverts instead of an SSID.
 - **Reporting and control:**
   - `get_mesh` reports `camp` and the channel.
-  - The console has `MESH CAMP on|off`.
+  - The console has `MESH CAMP on|off|ch <n>` (`ch` moves the home: the HITL loses the mesh without touching the AP).
   - `[wifi]` status says `mesh-only (camped on ch N)`.
 
 ### 18.4 Tests
@@ -942,11 +942,11 @@ Owner rule: a mesh member never needs the router. The backhaul is raw 802.11 fra
   - The gateway's AP moves 1 → 11: every member follows within 25 s, controls resume, and effects never stop.
   - A member held on a wrong channel finds the mesh by sweeping.
   - `set_camp` off and back on.
-- **HITL `mesh_camp`** (3 DUTs):
-  - The invited member never associates: no lease and no association lines, and a ping from the AP host fails.
-  - Relayed controls are 100 %, and an effect share applies.
+- **HITL `mesh_invite --camp`** (3 DUTs):
+  - The invited member camps on the mesh channel and never associates afterwards: no lease and no association lines.
+  - Relayed controls reach it 100 % of the time, checked after each of the steps below.
   - After a reboot it is back as a member with no association.
-  - In an AP-less mesh, the gateway is moved to another channel (`MESH CH`) and the member follows.
+  - Its home is moved to ch 13 (`MESH CAMP ch 13`); it sweeps and finds the mesh again. (Moving the AP itself is off-limits: HITL changes DUTs only.)
 
 ## 19. Member firmware updates over the mesh
 
@@ -1023,7 +1023,7 @@ End to end: about 1–2 minutes. The HITL test measures it.
 
 1. This design.
 2. **Camp:** crate (`MeshState.camp`, the camp/sweep state machine) and meshsim channels and scenarios.
-3. **Camp:** firmware (transport gate, `ns_mesh_camp`, console, `get_mesh`) and HITL `mesh_camp`.
+3. **Camp:** firmware (transport gate, `ns_mesh_get(12)`, console, `get_mesh`) and HITL `mesh_invite --camp`.
 4. **`ota_tunnel`:** crate and host tests.
 5. **Loader mesh-handoff mode:** the tunnel receiver.
 6. **Gateway proxy, `OtaHandoff`, proto arms**, meshsim scenario, HITL `mesh_member_ota`.
