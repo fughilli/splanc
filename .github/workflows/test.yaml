@@ -320,16 +320,17 @@ jobs:
       # bundle URL and hash of a release's length), against its A/B OTA slots: firmware-v1.19.2
       # shipped 1,744 B over and every P4 lamp refused it (too_large). Its own invocation, last in
       # the job: the tracker flag reconfigures the build (bazel-bin then points at it).
-      # REPORT-ONLY for now (--report-only: a warning annotation, never a failure): main is
-      # over the slot today; the PR that brings it back under drops the flag.
-      - name: ESP32-P4 player image fits its OTA slot (as released, report-only)
+      # Gating: an image over the slot fails the job (and annotates the PR); the headroom goes
+      # to the job summary either way.
+      - name: ESP32-P4 player image fits its OTA slot (as released)
         run: |
+          set -o pipefail
           bazel build -c opt --disk_cache="$HOME/.cache/bazel-disk" \
             --//firmware/player_app:agent_bundle_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/firmware-v99.99.99/splanc-agent-99.99.99.tgz" \
             --//firmware/player_app:agent_bundle_sha256="$(printf '0%.0s' $(seq 64))" \
             --//firmware/p4:tracker \
             //firmware/player_app:esp32p4_player_c6
-          python3 tools/image_slot_check.py --report-only \
+          python3 tools/image_slot_check.py \
             bazel-bin/firmware/player_app/esp32p4_player_c6.bin firmware/p4/partitions_p4_ota.csv app0,app1 \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
