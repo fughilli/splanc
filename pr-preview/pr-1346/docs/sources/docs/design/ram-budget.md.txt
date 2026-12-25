@@ -203,9 +203,11 @@ accepted, persisted even as a preview, answered `reboot_required = true`
 into buffers sized for it (`HardwareConfigState.led_capacity` reports the
 current size). `board.max_leds` is computed at boot as the largest total whose
 buffers still leave a **24 KB floor** after the running board's own heap use
-(`kRuntimeHeapReserve` = 62 KB, measured: 155,200 B free before the buffers −
-63,800 B of buffers at 2048 − 29,676 B loaded minimum = 61,724 B); a total past
-it is refused (`led_count exceeds the board's max_leds`). On this image every
+(`kRuntimeHeapReserve` = 59 KB: the heaviest measured state, an Improv
+re-provision at 2048, draws 167,804 B free before the buffers − 63,800 B of
+buffers − 45,184 B minimum = 58,820 B, + 1 KB; `boot_heap_budget_test` holds the
+reserve to that measurement, ram-refactor.md C2. It was 62 KB from a loaded
+61,724 B before the vendor task stacks were sized, C1); a total past it is refused (`led_count exceeds the board's max_leds`). On this image every
 config up to the 2048 cap fits.
 
 Measured on HITL rig-2 (c6-fa0324, `//pi/hitl/harness:led_capacity --improv`:

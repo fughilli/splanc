@@ -282,6 +282,7 @@
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../requirements-driven-development.html">Requirements-driven development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../infra-risk-analysis.html">Infrastructure risk analysis</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">Meta</span></p>
 <ul>
@@ -334,7 +335,7 @@
 closed. The app (or an agent) reads them over the control link with one protocol arm.
 Feature <code class="docutils literal notranslate"><span class="pre">device_log</span></code>.</p>
 <p>Status: L1 (this) serves the log text and the session closes on the C6 player, the P4’s
-C6 front end and the P4. The incident ring (L2) and mesh members (L3) come later.</p>
+C6 front end and the P4. L2 adds the incident ring (below). Mesh members (L3) come later.</p>
 <section id="protocol">
 <h2>Protocol<a class="headerlink" href="#protocol" title="Link to this heading">¶</a></h2>
 <p><code class="docutils literal notranslate"><span class="pre">ClientMessage.get_device_log</span> <span class="pre">=</span> <span class="pre">161</span></code> and <code class="docutils literal notranslate"><span class="pre">ServerMessage.device_log</span> <span class="pre">=</span> <span class="pre">77</span></code>
@@ -344,12 +345,12 @@ C6 front end and the P4. The incident ring (L2) and mesh members (L3) come later
 <ul>
 <li><p><code class="docutils literal notranslate"><span class="pre">DEVICE_LOG_TEXT</span></code>: the retained log text;</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">DEVICE_LOG_CLOSES</span></code>: session-close records and counters;</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">DEVICE_LOG_INCIDENTS</span></code>: the incident ring (L2; until then <code class="docutils literal notranslate"><span class="pre">error</span> <span class="pre">=</span> <span class="pre">&quot;unsupported&quot;</span></code>).</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">DEVICE_LOG_INCIDENTS</span></code>: the incident ring (“Incident ring (L2)” below).</p></li>
 </ul>
 </li>
 <li><p>Paging:</p>
 <ul>
-<li><p><code class="docutils literal notranslate"><span class="pre">offset</span></code> is a byte position (TEXT) or a record index (CLOSES).</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">offset</span></code> is a byte position (TEXT) or an absolute record index (CLOSES, INCIDENTS).</p></li>
 <li><p>The reply’s <code class="docutils literal notranslate"><span class="pre">next</span></code> is the offset to ask for next. The client is done when
 <code class="docutils literal notranslate"><span class="pre">next</span> <span class="pre">==</span> <span class="pre">end</span></code>.</p></li>
 <li><p>An offset below <code class="docutils literal notranslate"><span class="pre">start</span></code> (aged out of the ring) reads from <code class="docutils literal notranslate"><span class="pre">start</span></code>.</p></li>
@@ -574,17 +575,17 @@ and only the app’s <code class="docutils literal notranslate"><span class="pre
 <tr class="row-even"><td><p>C6 player (<code class="docutils literal notranslate"><span class="pre">main.cpp</span></code> <code class="docutils literal notranslate"><span class="pre">devlog_reply</span></code>, ahead of the player core)</p></td>
 <td><p>own ring</p></td>
 <td><p>own store</p></td>
-<td><p>unsupported (L2)</p></td>
+<td><p>own ring</p></td>
 </tr>
 <tr class="row-odd"><td><p>C6 front end (<code class="docutils literal notranslate"><span class="pre">relay_main.cpp</span></code> <code class="docutils literal notranslate"><span class="pre">devlog_reply</span></code>)</p></td>
 <td><p>source 0: own ring, P4 up or not; source 1: forwarded</p></td>
 <td><p>source 0: own store</p></td>
-<td><p>unsupported</p></td>
+<td><p>source 0: own ring</p></td>
 </tr>
 <tr class="row-even"><td><p>P4 (<code class="docutils literal notranslate"><span class="pre">main.cpp</span></code>, <code class="docutils literal notranslate"><span class="pre">LM_LINK</span></code>)</p></td>
 <td><p>own ring (source 0 or 1)</p></td>
 <td><p>unsupported (its sessions are the front end’s)</p></td>
-<td><p>unsupported</p></td>
+<td><p>own ring (source 0 or 1)</p></td>
 </tr>
 </tbody>
 </table>
@@ -628,6 +629,460 @@ on the player and the front end, and in the minimum free heap too.</p></li>
 <li><p>The keep ring’s size is <code class="docutils literal notranslate"><span class="pre">LM_DEVLOG_KEEP_BYTES</span></code> (devlog.h).</p></li>
 <li><p>The P4’s 8 KB comes out of its 32 KB LP SRAM.</p></li>
 </ul>
+</section>
+<section id="incident-ring-l2">
+<h2>Incident ring (L2)<a class="headerlink" href="#incident-ring-l2" title="Link to this heading">¶</a></h2>
+<section id="what-it-is">
+<h3>What it is<a class="headerlink" href="#what-it-is" title="Link to this heading">¶</a></h3>
+<p>A small ring of fixed-size records, each a snapshot of the device at the moment
+something went wrong. It survives a panic, a watchdog reset and <code class="docutils literal notranslate"><span class="pre">esp_restart</span></code>, and log
+spam can never evict it: only the triggers below write to it, and at most one record per
+trigger kind every 10 s. A power-on clears it.</p>
+<p>Code: <code class="docutils literal notranslate"><span class="pre">firmware/player_app/incident_ring.h</span></code> (the pure core: layout, CRCs, ring, rate
+limit, storm window), <code class="docutils literal notranslate"><span class="pre">incident_devlog.h</span></code> (the <code class="docutils literal notranslate"><span class="pre">get_device_log</span></code> part), <code class="docutils literal notranslate"><span class="pre">incident.cpp</span></code>
+(the firmware half: storage, snapshot, panic and shutdown hooks), <code class="docutils literal notranslate"><span class="pre">incident.h</span></code> (the C ABI
+the transports call through weak symbols, so the OTA loader links none of it).</p>
+</section>
+<section id="storage">
+<h3>Storage<a class="headerlink" href="#storage" title="Link to this heading">¶</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">RTC_NOINIT_ATTR</span></code>, 976 B: a 16 B header and 12 records of 80 B.</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Header field</p></th>
+<th class="head"><p>Type</p></th>
+<th class="head"><p>Meaning</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>magic</p></td>
+<td><p>u32</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">0x31434e49</span></code> (“INC1”)</p></td>
+</tr>
+<tr class="row-odd"><td><p>count</p></td>
+<td><p>u32</p></td>
+<td><p>records captured since the last power-on</p></td>
+</tr>
+<tr class="row-even"><td><p>head</p></td>
+<td><p>u16</p></td>
+<td><p>the slot the next record takes (<code class="docutils literal notranslate"><span class="pre">count</span> <span class="pre">%</span> <span class="pre">12</span></code>)</p></td>
+</tr>
+<tr class="row-odd"><td><p>boot_count</p></td>
+<td><p>u16</p></td>
+<td><p>boots since the last power-on (this ring’s own count)</p></td>
+</tr>
+<tr class="row-even"><td><p>crc32</p></td>
+<td><p>u32</p></td>
+<td><p>CRC-32 over the 12 bytes above</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>At boot:</p>
+<ul class="simple">
+<li><p><strong>Header valid</strong>: a soft reset. The records are kept and <code class="docutils literal notranslate"><span class="pre">boot_count</span></code> goes up.</p></li>
+<li><p><strong>Magic right, CRC wrong</strong>: a reset tore the header mid-update. <code class="docutils literal notranslate"><span class="pre">count</span></code> is rebuilt
+from the newest valid record’s <code class="docutils literal notranslate"><span class="pre">seq</span></code>.</p></li>
+<li><p><strong>Magic wrong</strong>: a power-on (random RAM). The ring is cleared.</p></li>
+</ul>
+<p>Each record carries a CRC-16/CCITT-FALSE over its first 78 bytes, written last. A reset
+in the middle of a record’s copy costs that record only. A zeroed slot never checks
+out.</p>
+</section>
+<section id="capture">
+<h3>Capture<a class="headerlink" href="#capture" title="Link to this heading">¶</a></h3>
+<p>A capture:</p>
+<ol class="arabic simple">
+<li><p>checks the rate limit for its kind (a panic skips it);</p></li>
+<li><p>builds the record on the caller’s stack, from the trigger and the snapshot sources;</p></li>
+<li><p>claims a slot with one atomic add on a counter in ordinary RAM;</p></li>
+<li><p>copies the record in, and writes its CRC last.</p></li>
+</ol>
+<p>It allocates nothing and takes no blocking lock, so it runs from any task, the shutdown
+handler and the panic handler. The claim counter is not in LP SRAM: atomic
+read-modify-write instructions on the C6’s LP SRAM are not something to rely on in the
+panic path. <code class="docutils literal notranslate"><span class="pre">incident_noalloc_test</span></code> counts malloc and <code class="docutils literal notranslate"><span class="pre">new</span></code> on the host across
+thousands of captures, page reads and reply encodings: zero.</p>
+<p>The snapshot sources:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Source</p></th>
+<th class="head"><p>Fields</p></th>
+<th class="head"><p>Where</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>heap</p></td>
+<td><p>free, largest block, minimum ever free (internal RAM)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">incident.cpp</span></code>. The largest-block walk takes the heap’s spinlock, so the panic path skips it (0).</p></td>
+</tr>
+<tr class="row-odd"><td><p>clock</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">wall_s</span></code> (0 while the wall clock is unsynced), <code class="docutils literal notranslate"><span class="pre">uptime_ms</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">lm_clock_wall_get</span></code> (players), <code class="docutils literal notranslate"><span class="pre">esp_timer</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p>firmware</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">fw</span></code> = major, minor, patch, first byte of the git hash</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">build_info.h</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p>loop</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">loop_stall_ms</span></code>: the longest loopTask gap since the previous record</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">lm_incident_loop_gap</span></code>, from <code class="docutils literal notranslate"><span class="pre">loop()</span></code> in <code class="docutils literal notranslate"><span class="pre">main.cpp</span></code> / <code class="docutils literal notranslate"><span class="pre">relay_main.cpp</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p>task</p></td>
+<td><p>the triggering task’s name (3 chars) and its stack high-water mark</p></td>
+<td><p>FreeRTOS</p></td>
+</tr>
+<tr class="row-odd"><td><p>wss sessions</p></td>
+<td><p>TLS record slots in use; per session: TCP state and flags, unacked bytes, ms since the peer last acknowledged</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">lm_incident_fill_net</span></code> (<code class="docutils literal notranslate"><span class="pre">netstack_transport.cpp</span></code>). <code class="docutils literal notranslate"><span class="pre">ns_tcp_slot_inflight</span></code> reads a slot without selecting it.</p></td>
+</tr>
+<tr class="row-even"><td><p>Wi-Fi</p></td>
+<td><p>RSSI, channel, BSSID bytes 4 and 5, ms since our AP’s last beacon and last frame</p></td>
+<td><p>the RX drain. RSSI is known only while frames are reaped with their RX vector (the mesh is on, or an NTP request is out); otherwise it is 0. Beacons the coex shedder frees before the drain sees them don’t count.</p></td>
+</tr>
+<tr class="row-odd"><td><p>mesh</p></td>
+<td><p>role (0 off, 1 listening, 2 member, 3 gateway), neighbours heard, backhaul frames waiting</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">ns_mesh_get</span></code> 12 to 14 (<code class="docutils literal notranslate"><span class="pre">mesh_ffi.rs</span></code>)</p></td>
+</tr>
+<tr class="row-even"><td><p>P4 link</p></td>
+<td><p>1 up / 2 down, ms since the P4 was last heard (front end only)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">lm_incident_fill_link</span></code> (<code class="docutils literal notranslate"><span class="pre">frontend_link.cpp</span></code>)</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="triggers">
+<h3>Triggers<a class="headerlink" href="#triggers" title="Link to this heading">¶</a></h3>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Kind</p></th>
+<th class="head"><p>Trigger</p></th>
+<th class="head"><p>code</p></th>
+<th class="head"><p>arg</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>1 session_close</p></td>
+<td><p>a session closed (<code class="docutils literal notranslate"><span class="pre">close_record</span></code>, with the close reasons above) with a reason the client didn’t choose: 2 tls read, 3 ws protocol, 4 reply write stall, 5 reply write error, 6 pong write, 8 peer gone, 10 handshake fail, 11 alloc fail, 16 record too big</p></td>
+<td><p>close reason</p></td>
+<td><p>the error</p></td>
+</tr>
+<tr class="row-odd"><td><p>2 panic</p></td>
+<td><p>a CPU exception or abort (<code class="docutils literal notranslate"><span class="pre">-Wl,--wrap=esp_panic_handler</span></code>)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">panic_exception_t</span></code></p></td>
+<td><p>PC</p></td>
+</tr>
+<tr class="row-even"><td><p>3 watchdog</p></td>
+<td><p>the task or interrupt watchdog (the same hook; the exception or the reset hint says which)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">panic_exception_t</span></code></p></td>
+<td><p>PC</p></td>
+</tr>
+<tr class="row-odd"><td><p>4 restart</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">esp_restart</span></code> (<code class="docutils literal notranslate"><span class="pre">esp_register_shutdown_handler</span></code>): an OTA, a rename, a reboot request</p></td>
+<td><p></p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-even"><td><p>5 alloc_fail</p></td>
+<td><p>an mbedtls allocation the heap refused (<code class="docutils literal notranslate"><span class="pre">tls_region.cpp</span></code>)</p></td>
+<td><p></p></td>
+<td><p>bytes</p></td>
+</tr>
+<tr class="row-odd"><td><p>6 p4_lost</p></td>
+<td><p>front end: the P4 went quiet on a link that was up</p></td>
+<td><p></p></td>
+<td><p>P4 up edges so far</p></td>
+</tr>
+<tr class="row-even"><td><p>7 gw_busy</p></td>
+<td><p>more than 8 BUSY refusals (gateway sends, shares, visitor plays, admin operations, relayed controls) within 10 s</p></td>
+<td><p></p></td>
+<td><p>refusals</p></td>
+</tr>
+<tr class="row-odd"><td><p>8 wifi_lost</p></td>
+<td><p>our AP deauthenticated or disassociated us while joined</p></td>
+<td><p>802.11 reason</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-even"><td><p>9 loop_stall</p></td>
+<td><p>one loopTask pass over 500 ms, unless excused (a TLS handshake’s ECDHE step runs that long by design)</p></td>
+<td><p></p></td>
+<td><p>ms</p></td>
+</tr>
+<tr class="row-odd"><td><p>10 boot_died</p></td>
+<td><p>the previous boot died before it finished (the boot mark, <code class="docutils literal notranslate"><span class="pre">boot_mark.h</span></code>): taken once, early in <code class="docutils literal notranslate"><span class="pre">setup()</span></code>; tag <code class="docutils literal notranslate"><span class="pre">boot&#64;&lt;step&gt;</span></code> (6 chars of the step name; the decoder restores it: “Boot died at <step>”)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">esp_reset_reason_t</span></code></p></td>
+<td><p>PC (the panic handler’s, or the ROM’s saved PC)</p></td>
+</tr>
+<tr class="row-even"><td><p>15 test</p></td>
+<td><p>the console’s <code class="docutils literal notranslate"><span class="pre">INCIDENT</span> <span class="pre">TEST</span></code></p></td>
+<td><p></p></td>
+<td><p></p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The panic hook runs in IRAM. It takes a record only if the flash cache is on, because
+the capture code runs from flash. It also needs 1 KB of headroom on the faulting task’s
+stack, so a stack overflow can’t fault again inside it. It fires once per boot, and then
+the real handler runs. Before the ring’s record it calls the boot mark’s hook
+(<code class="docutils literal notranslate"><span class="pre">lm_bootmark_on_panic</span></code>, <code class="docutils literal notranslate"><span class="pre">main.cpp</span></code>), so the next boot’s “died at” report carries the
+faulting PC and exception (<code class="docutils literal notranslate"><span class="pre">lm_incident::panic_dispatch</span></code>, host-tested).</p>
+</section>
+<section id="record-layout-v1-80-b-little-endian">
+<h3>Record layout v1 (80 B, little-endian)<a class="headerlink" href="#record-layout-v1-80-b-little-endian" title="Link to this heading">¶</a></h3>
+<p>The app decodes these records, so the layout is append-only. A new field goes into a new
+layout version.</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Offset</p></th>
+<th class="head"><p>Type</p></th>
+<th class="head"><p>Field</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>0</p></td>
+<td><p>u8</p></td>
+<td><p>kind (0 = empty)</p></td>
+</tr>
+<tr class="row-odd"><td><p>1</p></td>
+<td><p>char[11]</p></td>
+<td><p>tag (NUL-padded, not terminated): <code class="docutils literal notranslate"><span class="pre">close:8</span></code>, <code class="docutils literal notranslate"><span class="pre">deauth</span></code>, <code class="docutils literal notranslate"><span class="pre">task_wdt</span></code>, …</p></td>
+</tr>
+<tr class="row-even"><td><p>12</p></td>
+<td><p>u32</p></td>
+<td><p>uptime_ms</p></td>
+</tr>
+<tr class="row-odd"><td><p>16</p></td>
+<td><p>u32</p></td>
+<td><p>wall_s (unix seconds; 0 = unsynced)</p></td>
+</tr>
+<tr class="row-even"><td><p>20</p></td>
+<td><p>u32</p></td>
+<td><p>fw (major &lt;&lt; 24, minor &lt;&lt; 16, patch &lt;&lt; 8, the git hash’s first byte)</p></td>
+</tr>
+<tr class="row-odd"><td><p>24</p></td>
+<td><p>u32</p></td>
+<td><p>heap_free</p></td>
+</tr>
+<tr class="row-even"><td><p>28</p></td>
+<td><p>u32</p></td>
+<td><p>heap_largest (0 = not read: the panic path)</p></td>
+</tr>
+<tr class="row-odd"><td><p>32</p></td>
+<td><p>u32</p></td>
+<td><p>heap_min (minimum ever free)</p></td>
+</tr>
+<tr class="row-even"><td><p>36</p></td>
+<td><p>i32</p></td>
+<td><p>arg (per kind)</p></td>
+</tr>
+<tr class="row-odd"><td><p>40</p></td>
+<td><p>u16</p></td>
+<td><p>boot_count</p></td>
+</tr>
+<tr class="row-even"><td><p>42</p></td>
+<td><p>u16</p></td>
+<td><p>seq (the record’s absolute index, low 16 bits)</p></td>
+</tr>
+<tr class="row-odd"><td><p>44</p></td>
+<td><p>u16</p></td>
+<td><p>loop_stall_ms</p></td>
+</tr>
+<tr class="row-even"><td><p>46</p></td>
+<td><p>u16</p></td>
+<td><p>stack_wm (bytes)</p></td>
+</tr>
+<tr class="row-odd"><td><p>48</p></td>
+<td><p>u16</p></td>
+<td><p>s0_inflight (session 1: unacked bytes)</p></td>
+</tr>
+<tr class="row-even"><td><p>50</p></td>
+<td><p>u16</p></td>
+<td><p>s0_ms_since_ack</p></td>
+</tr>
+<tr class="row-odd"><td><p>52</p></td>
+<td><p>u16</p></td>
+<td><p>s1_inflight (session 2: the front end)</p></td>
+</tr>
+<tr class="row-even"><td><p>54</p></td>
+<td><p>u16</p></td>
+<td><p>s1_ms_since_ack</p></td>
+</tr>
+<tr class="row-odd"><td><p>56</p></td>
+<td><p>u16</p></td>
+<td><p>bssid_suffix (BSSID[4] &lt;&lt; 8, BSSID[5])</p></td>
+</tr>
+<tr class="row-even"><td><p>58</p></td>
+<td><p>u16</p></td>
+<td><p>ms_since_beacon</p></td>
+</tr>
+<tr class="row-odd"><td><p>60</p></td>
+<td><p>u16</p></td>
+<td><p>ms_since_rx</p></td>
+</tr>
+<tr class="row-even"><td><p>62</p></td>
+<td><p>u16</p></td>
+<td><p>ms_since_p4</p></td>
+</tr>
+<tr class="row-odd"><td><p>64</p></td>
+<td><p>i8</p></td>
+<td><p>rssi (dBm; 0 = unknown)</p></td>
+</tr>
+<tr class="row-even"><td><p>65</p></td>
+<td><p>u8</p></td>
+<td><p>channel</p></td>
+</tr>
+<tr class="row-odd"><td><p>66</p></td>
+<td><p>u8</p></td>
+<td><p>s0_state</p></td>
+</tr>
+<tr class="row-even"><td><p>67</p></td>
+<td><p>u8</p></td>
+<td><p>s1_state</p></td>
+</tr>
+<tr class="row-odd"><td><p>68</p></td>
+<td><p>u8</p></td>
+<td><p>tls_slots</p></td>
+</tr>
+<tr class="row-even"><td><p>69</p></td>
+<td><p>u8</p></td>
+<td><p>mesh_role</p></td>
+</tr>
+<tr class="row-odd"><td><p>70</p></td>
+<td><p>u8</p></td>
+<td><p>mesh_members</p></td>
+</tr>
+<tr class="row-even"><td><p>71</p></td>
+<td><p>u8</p></td>
+<td><p>mesh_queue</p></td>
+</tr>
+<tr class="row-odd"><td><p>72</p></td>
+<td><p>u8</p></td>
+<td><p>p4_link (0 n/a, 1 up, 2 down)</p></td>
+</tr>
+<tr class="row-even"><td><p>73</p></td>
+<td><p>u8</p></td>
+<td><p>code (per kind)</p></td>
+</tr>
+<tr class="row-odd"><td><p>74</p></td>
+<td><p>char[3]</p></td>
+<td><p>task</p></td>
+</tr>
+<tr class="row-even"><td><p>77</p></td>
+<td><p>u8</p></td>
+<td><p>flags: 1 panic path, 2 mesh on, 4 joined</p></td>
+</tr>
+<tr class="row-odd"><td><p>78</p></td>
+<td><p>u16</p></td>
+<td><p>crc16</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<ul class="simple">
+<li><p>Every ms field saturates at 0xFFFF, which means “65 s or more, or never”.</p></li>
+<li><p>The session state’s low 3 bits are the TCP state. Bit 4 is TLS up, bit 5 WS up, bit 6
+closing, and bit 7 serving a one-shot GET.</p></li>
+</ul>
+</section>
+<section id="reading-it">
+<h3>Reading it<a class="headerlink" href="#reading-it" title="Link to this heading">¶</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">get_device_log{part:</span> <span class="pre">DEVICE_LOG_INCIDENTS}</span></code> returns <code class="docutils literal notranslate"><span class="pre">device_log</span></code> with these fields:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">layout</span></code> 1 and <code class="docutils literal notranslate"><span class="pre">record_size</span></code> 80.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">boot_count</span></code>: the ring’s own count.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">data</span></code>: whole records, oldest first.</p></li>
+</ul>
+<p>Records are paged by absolute index, as <code class="docutils literal notranslate"><span class="pre">DEVICE_LOG_CLOSES</span></code> is. Record <code class="docutils literal notranslate"><span class="pre">n</span></code> is the n-th
+captured since the power-on, so <code class="docutils literal notranslate"><span class="pre">start</span></code> is the oldest kept and <code class="docutils literal notranslate"><span class="pre">end</span></code> is the count ever
+captured. An <code class="docutils literal notranslate"><span class="pre">offset</span></code> below <code class="docutils literal notranslate"><span class="pre">start</span></code> reads from <code class="docutils literal notranslate"><span class="pre">start</span></code>, and <code class="docutils literal notranslate"><span class="pre">next</span> <span class="pre">==</span> <span class="pre">end</span></code> means done. A
+new record that evicts the oldest never shifts a page under a slow reader. A torn
+record ends a page, and the next page skips it.</p>
+<p>On the USB console, <code class="docutils literal notranslate"><span class="pre">INCIDENT</span></code> (or <code class="docutils literal notranslate"><span class="pre">INCIDENT</span> <span class="pre">LIST</span></code>) prints every record kept, one line
+each. <code class="docutils literal notranslate"><span class="pre">INCIDENT</span> <span class="pre">TEST</span></code> takes a test record. <code class="docutils literal notranslate"><span class="pre">INCIDENT</span> <span class="pre">PANIC</span></code> aborts, which checks the
+panic hook on the bench.</p>
+</section>
+<section id="placement-inside-what-the-ota-loader-keeps">
+<h3>Placement: inside what the OTA loader keeps<a class="headerlink" href="#placement-inside-what-the-ota-loader-keeps" title="Link to this heading">¶</a></h3>
+<p>The OTA loader keeps only the first 2048 B of the app’s RTC no-init block out of its heap
+(<code class="docutils literal notranslate"><span class="pre">boot_mark.h</span></code> <code class="docutils literal notranslate"><span class="pre">kKeepBytes</span></code>). Anything past that is overwritten on every loader boot: an
+update, a crash-loop recovery, a rollback. The records that must survive one are therefore
+pinned at the start of <code class="docutils literal notranslate"><span class="pre">.rtc_noinit</span></code>, in this order, by an <code class="docutils literal notranslate"><span class="pre">.rtc_noinit.lm_kept.N</span></code> section
+and the <code class="docutils literal notranslate"><span class="pre">rtc-first:</span></code> rule in <code class="docutils literal notranslate"><span class="pre">firmware/player_app/ld/esp32c6_iram_to_flash.txt</span></code>:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Offset (C6 player)</p></th>
+<th class="head"><p>Object</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>0</p></td>
+<td><p>boot mark (24 B)</p></td>
+</tr>
+<tr class="row-odd"><td><p>24</p></td>
+<td><p>incident ring (976 B)</p></td>
+</tr>
+<tr class="row-even"><td><p>1000</p></td>
+<td><p>crash counter (8 B)</p></td>
+</tr>
+<tr class="row-odd"><td><p>1008</p></td>
+<td><p>clock carry (28 B)</p></td>
+</tr>
+<tr class="row-even"><td><p>1036</p></td>
+<td><p>close store (176 B)</p></td>
+</tr>
+<tr class="row-odd"><td><p>1216 .. 4312</p></td>
+<td><p>retained device log (3096 B): not kept across a loader stay</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The retained device log is too big for the kept prefix, so it comes back cold after a
+loader stay (its CRC rejects it). <code class="docutils literal notranslate"><span class="pre">//firmware/player_app:rtc_keep_test</span></code> reads the player
+and loader ELFs and fails if any other RTC no-init object ends past the prefix.</p>
+</section>
+<section id="id1">
+<h3>Cost<a class="headerlink" href="#id1" title="Link to this heading">¶</a></h3>
+<p>Measured on the <code class="docutils literal notranslate"><span class="pre">-c</span> <span class="pre">opt</span></code> ELFs, on top of L1:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p></p></th>
+<th class="head"><p>C6 player</p></th>
+<th class="head"><p>C6 front end</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>RTC no-init (LP SRAM)</p></td>
+<td><p>+976 B (3312 → 4288)</p></td>
+<td><p>+976 B (3280 → 4256)</p></td>
+</tr>
+<tr class="row-odd"><td><p>HP heap</p></td>
+<td><p>-976 B (the LP SRAM is HP heap, <code class="docutils literal notranslate"><span class="pre">lp-core.md</span></code>)</p></td>
+<td><p>-976 B</p></td>
+</tr>
+<tr class="row-even"><td><p>.bss</p></td>
+<td><p>about +120 B (rate limiter 68, storm window 20, counters and clocks; Session +8 B)</p></td>
+<td><p>about +128 B (two sessions)</p></td>
+</tr>
+<tr class="row-odd"><td><p>IRAM</p></td>
+<td><p>68 B (the panic wrapper)</p></td>
+<td><p>68 B</p></td>
+</tr>
+<tr class="row-even"><td><p>flash</p></td>
+<td><p>about 2.6 KB of code</p></td>
+<td><p>about 2.7 KB</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The P4 player links the same <code class="docutils literal notranslate"><span class="pre">:incident</span></code>. It has 32 KB of LP SRAM, and no netstack of its
+own, so its records carry the heap, the loop, the task and the clock.</p>
+</section>
 </section>
 </section>
 
@@ -674,6 +1129,17 @@ on the player and the front end, and in the minimum free heap too.</p></li>
 <li><a class="reference internal" href="#session-close-reasons">Session close reasons</a></li>
 <li><a class="reference internal" href="#where-it-is-served">Where it is served</a></li>
 <li><a class="reference internal" href="#cost">Cost</a></li>
+<li><a class="reference internal" href="#incident-ring-l2">Incident ring (L2)</a><ul>
+<li><a class="reference internal" href="#what-it-is">What it is</a></li>
+<li><a class="reference internal" href="#storage">Storage</a></li>
+<li><a class="reference internal" href="#capture">Capture</a></li>
+<li><a class="reference internal" href="#triggers">Triggers</a></li>
+<li><a class="reference internal" href="#record-layout-v1-80-b-little-endian">Record layout v1 (80 B, little-endian)</a></li>
+<li><a class="reference internal" href="#reading-it">Reading it</a></li>
+<li><a class="reference internal" href="#placement-inside-what-the-ota-loader-keeps">Placement: inside what the OTA loader keeps</a></li>
+<li><a class="reference internal" href="#id1">Cost</a></li>
+</ul>
+</li>
 </ul>
 </li>
 </ul>

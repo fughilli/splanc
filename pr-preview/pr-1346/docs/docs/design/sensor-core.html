@@ -282,6 +282,7 @@
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../requirements-driven-development.html">Requirements-driven development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../infra-risk-analysis.html">Infrastructure risk analysis</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">Meta</span></p>
 <ul>
@@ -907,7 +908,7 @@ manifest through <code class="docutils literal notranslate"><span class="pre">os
 <li><p>Each frame, before <code class="docutils literal notranslate"><span class="pre">update()</span></code>, the render task runs <code class="docutils literal notranslate"><span class="pre">apply_frame()</span></code>. It reads
 the snapshot once if any binding is a sensor entry, computes only the bound
 entries, and writes them with <code class="docutils literal notranslate"><span class="pre">fx_set_uniform</span></code>.</p></li>
-<li><p>Both decks are supported, with up to 12 bindings per deck; the pool holds the 9 sensor entries plus 8 dynamic ones (driver exports, §8).</p></li>
+<li><p>Both decks are supported, with up to 12 bindings per deck; the pool holds the 9 sensor entries, the 4 clock and the 8 mesh entries (§6.1), plus 8 dynamic ones (driver exports, §8).</p></li>
 <li><p>Euler angles cost 3 <code class="docutils literal notranslate"><span class="pre">atan2</span></code>s per frame, and only when <code class="docutils literal notranslate"><span class="pre">imu_euler</span></code> is bound.</p></li>
 </ul>
 <p><strong>Frames.</strong> The sensor core works in a z-up fixture frame: the sensor axes after
@@ -928,6 +929,61 @@ as any knob. The per-frame pool write is ~4 float stores per binding. Effects
 that call <code class="docutils literal notranslate"><span class="pre">atan2</span></code> on <code class="docutils literal notranslate"><span class="pre">imu_quat</span></code> per LED pay soft-float per LED. The skill doc
 points them to <code class="docutils literal notranslate"><span class="pre">imu_gravity</span></code> (dot products) and <code class="docutils literal notranslate"><span class="pre">imu_euler</span></code>, which are
 precomputed once per frame.</p>
+<section id="sharing-a-sensor-over-the-mesh-the-magic-rock">
+<h3>6.1 Sharing a sensor over the mesh (the “magic rock”)<a class="headerlink" href="#sharing-a-sensor-over-the-mesh-the-magic-rock" title="Link to this heading">¶</a></h3>
+<p>The rock is just a Splanc that publishes its IMU as mesh topics; any effect on
+any member subscribes. The general mechanism (topics, scopes, rates, the wire,
+neighbour primitives) is docs/design/mesh-messaging.md; this section is the IMU
+part of it.</p>
+<div class="highlight-glsl notranslate"><div class="highlight"><pre><span></span><span class="k">uniform</span><span class="w"> </span><span class="kt">vec3</span><span class="w">  </span><span class="n">grav</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">topic</span><span class="w"> </span><span class="err">&quot;</span><span class="n">imu</span><span class="o">/</span><span class="n">gravity</span><span class="err">&quot;</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.0</span><span class="p">,</span><span class="w"> </span><span class="o">-</span><span class="mf">1.0</span><span class="p">,</span><span class="w"> </span><span class="mf">0.0</span><span class="p">;</span><span class="w">   </span><span class="c1">// the rock&#39;s DOWN vector, its map frame</span>
+<span class="k">uniform</span><span class="w"> </span><span class="kt">float</span><span class="w"> </span><span class="n">shake</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="mf">0.0</span><span class="w"> </span><span class="p">..</span><span class="w"> </span><span class="mf">1.0</span><span class="w"> </span><span class="n">topic</span><span class="w"> </span><span class="err">&quot;</span><span class="n">imu</span><span class="o">/</span><span class="n">shake</span><span class="err">&quot;</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.0</span><span class="p">;</span>
+<span class="k">uniform</span><span class="w"> </span><span class="kt">float</span><span class="w"> </span><span class="n">age</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="mf">0.0</span><span class="w"> </span><span class="p">..</span><span class="w"> </span><span class="mf">1000000.0</span><span class="w"> </span><span class="n">topic</span><span class="w"> </span><span class="err">&quot;</span><span class="n">imu</span><span class="o">/</span><span class="n">gravity</span><span class="err">&quot;</span><span class="w"> </span><span class="n">age</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.0</span><span class="p">;</span><span class="w"> </span><span class="c1">// s since the newest value</span>
+</pre></div>
+</div>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Topic</p></th>
+<th class="head"><p>Width</p></th>
+<th class="head"><p>Meaning</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">imu/quat</span></code>, <code class="docutils literal notranslate"><span class="pre">imu/gravity</span></code>, <code class="docutils literal notranslate"><span class="pre">imu/lin_accel</span></code>, <code class="docutils literal notranslate"><span class="pre">imu/gyro</span></code>, <code class="docutils literal notranslate"><span class="pre">imu/shake</span></code>, <code class="docutils literal notranslate"><span class="pre">imu/tap</span></code>, <code class="docutils literal notranslate"><span class="pre">imu/shake_count</span></code></p></td>
+<td><p>as the local <code class="docutils literal notranslate"><span class="pre">imu_*</span></code></p></td>
+<td><p>the publisher’s values, in ITS map frame, same units</p></td>
+</tr>
+<tr class="row-odd"><td><p>any of them with <code class="docutils literal notranslate"><span class="pre">age</span></code></p></td>
+<td><p>1</p></td>
+<td><p>seconds since the newest value was read on the publisher, on this lamp’s clock (via mesh time); 10⁶ with none since the mesh came on</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<ul class="simple">
+<li><p><strong>Publisher</strong>: every member with a running IMU publishes the seven topics in
+one packet (158 B) on port <code class="docutils literal notranslate"><span class="pre">TOPIC</span></code> (29), at most 20 Hz while the IMU moves
+(gyro &gt; 0.15 rad/s, linear accel &gt; 0.04 g, any shake, a new tap or shake
+episode), one every 500 ms at rest. <code class="docutils literal notranslate"><span class="pre">MESH</span> <span class="pre">TOPIC</span> <span class="pre">hz</span> <span class="pre">&lt;n&gt;</span></code> changes the rate (0 =
+never, 50 at most). Scope is one hop (neighbours) unless <code class="docutils literal notranslate"><span class="pre">MESH</span> <span class="pre">TOPIC</span> <span class="pre">scope</span> <span class="pre">mesh</span></code> floods it (mesh-messaging.md §2.6 for the airtime).</p></li>
+<li><p><strong>Own sensor first</strong>: a lamp that has a running IMU itself reads its own
+sensor for <code class="docutils literal notranslate"><span class="pre">topic</span> <span class="pre">&quot;imu/...&quot;</span></code>; the mesh’s copy drives lamps without one.</p></li>
+<li><p><strong>Latest wins</strong>: with two rocks, the newest value of either drives the
+uniforms. When the mesh goes off the age reads 10⁶ and the values hold their
+last ones (as the local <code class="docutils literal notranslate"><span class="pre">imu_*</span></code> do when a sensor stops): effects should fade
+on age.</p></li>
+<li><p><strong>Older firmware</strong> ignores the <code class="docutils literal notranslate"><span class="pre">topic</span></code> clause: the uniform stays a plain knob.</p></li>
+<li><p><strong>Console</strong> (<code class="docutils literal notranslate"><span class="pre">MESH</span> <span class="pre">TOPICS</span></code>): <code class="docutils literal notranslate"><span class="pre">[mesh]</span> <span class="pre">topic</span> <span class="pre">tx</span> <span class="pre">...</span></code> (rate, scope, packets,
+bytes), one <code class="docutils literal notranslate"><span class="pre">[mesh]</span> <span class="pre">topic</span> <span class="pre">rx</span> <span class="pre">k=</span> <span class="pre">...</span></code> line per publisher heard (count, losses,
+rate, mesh-time latency min/avg/max µs and p50/p95/p99 ms), then one line per
+topic heard. <code class="docutils literal notranslate"><span class="pre">MESH</span> <span class="pre">TOPIC</span> <span class="pre">fake</span> <span class="pre">on|off</span></code> publishes synthetic IMU values (the
+HITL’s IMU: no rig DUT has one wired); <code class="docutils literal notranslate"><span class="pre">MESH</span> <span class="pre">TOPIC</span> <span class="pre">reset</span></code> clears the RX
+counters.</p></li>
+<li><p><strong>Measured</strong>: mesh-messaging.md §7 (HITL <code class="docutils literal notranslate"><span class="pre">//pi/hitl/harness:mesh_imu_share</span></code>).</p></li>
+<li><p><strong>Not yet</strong>: room-frame orientation (<code class="docutils literal notranslate"><span class="pre">fixture_pose</span> <span class="pre">∘</span> <span class="pre">q</span></code> of the publisher)
+and the P4 (its C6 front end does not carry topics over the link).</p></li>
+</ul>
+</section>
 </section>
 <section id="imu-to-fixture-extrinsic-calibration-post-mapping-step-calibrate-imu">
 <h2>7. IMU-to-fixture extrinsic calibration (post-mapping step + “Calibrate IMU”)<a class="headerlink" href="#imu-to-fixture-extrinsic-calibration-post-mapping-step-calibrate-imu" title="Link to this heading">¶</a></h2>
@@ -1643,9 +1699,9 @@ third way to resolve the §7 extrinsic, and it is where <code class="docutils li
 (<code class="docutils literal notranslate"><span class="pre">set_fixture_pose</span></code>) already places fixtures in a shared world, so the
 orientation can be expressed in room coordinates (<code class="docutils literal notranslate"><span class="pre">fixture_pose</span> <span class="pre">∘</span> <span class="pre">R_fi</span> <span class="pre">∘</span> <span class="pre">q</span></code>).
 The agent, or the relay, can fan one fixture’s sensor out to other fixtures’
-uniforms (“shake lamp A, ripple the room”). That is an agent-side binding
-today (<code class="docutils literal notranslate"><span class="pre">read_sensors</span></code> → <code class="docutils literal notranslate"><span class="pre">set_uniforms</span></code>) and a relay-side subscription once the
-push stream exists.</p></li>
+uniforms (“shake lamp A, ripple the room”). Over a mesh that is built in
+(§6.1, the <code class="docutils literal notranslate"><span class="pre">imu/*</span></code> topics); without one it is an agent-side binding
+(<code class="docutils literal notranslate"><span class="pre">read_sensors</span></code> → <code class="docutils literal notranslate"><span class="pre">set_uniforms</span></code>).</p></li>
 <li><p><strong>Sync.</strong> Samples carry device time, and the player already has
 <code class="docutils literal notranslate"><span class="pre">set_time_base</span></code> and time-sync ping. Stamping pushed samples in the shared
 time base lets the relay align several fixtures’ sensors.</p></li>
@@ -1751,7 +1807,10 @@ fake player; <code class="docutils literal notranslate"><span class="pre">imu_ti
 </ul>
 </li>
 <li><a class="reference internal" href="#budget-measured-on-the-netstack-image-size-a-nm-s-vs-main-2e7fbf68">5. Budget (measured on the netstack image, <code class="docutils literal notranslate"><span class="pre">size</span> <span class="pre">-A</span></code> / <code class="docutils literal notranslate"><span class="pre">nm</span> <span class="pre">-S</span></code>, vs main &#64; 2e7fbf68)</a></li>
-<li><a class="reference internal" href="#effects-the-uniform-pool">6. Effects: the uniform pool</a></li>
+<li><a class="reference internal" href="#effects-the-uniform-pool">6. Effects: the uniform pool</a><ul>
+<li><a class="reference internal" href="#sharing-a-sensor-over-the-mesh-the-magic-rock">6.1 Sharing a sensor over the mesh (the “magic rock”)</a></li>
+</ul>
+</li>
 <li><a class="reference internal" href="#imu-to-fixture-extrinsic-calibration-post-mapping-step-calibrate-imu">7. IMU-to-fixture extrinsic calibration (post-mapping step + “Calibrate IMU”)</a><ul>
 <li><a class="reference internal" href="#implementation-status">Implementation status</a></li>
 <li><a class="reference internal" href="#the-problem">7.1 The problem</a></li>
