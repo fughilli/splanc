@@ -9,14 +9,15 @@
  *   - a normalized value in 0..1 (CC / note-velocity / pitch-bend all fold to
  *     this single scale) so the mapping/router layer never sees raw MIDI bytes.
  *
- * This module is the ONLY place that touches the Web MIDI API. Everything is
- * guarded behind `navigator.requestMIDIAccess` existence so it degrades to a
- * no-op (and the unit tests, which import only the pure parser below, run under
+ * This module is the ONLY place that touches the Web MIDI API (or its stand-in
+ * in the iOS app, ./nativeMidi). Everything is guarded behind
+ * {@link midiSupported} so it degrades to a no-op (and the unit tests, which import only the pure parser below, run under
  * Node). Message PARSING is a pure function ({@link parseMidiMessage}) exported
  * for tests; the manager is the stateful event pump around it.
  */
 
 import { MidiDecoder } from "./decoder";
+import { nativeMidiSupported, requestNativeMidiAccess } from "./nativeMidi";
 
 /** The kind of physical control a message came from. `nrpn` is a
  * Non-Registered Parameter Number (CC 99/98 + data entry), detected by
@@ -87,9 +88,13 @@ type ControlListener = (e: MidiControlEvent) => void;
 type DevicesListener = (devices: MidiDeviceInfo[]) => void;
 type SysexListener = (data: Uint8Array, device: string) => void;
 
-/** True when this browser exposes the Web MIDI API. */
+/** True when this browser exposes the Web MIDI API, or in the iOS app. */
 export function midiSupported(): boolean {
-  return typeof navigator !== "undefined" && "requestMIDIAccess" in navigator;
+  return (typeof navigator !== "undefined" && "requestMIDIAccess" in navigator) || nativeMidiSupported();
+}
+
+function requestAccess(sysex: boolean): Promise<MIDIAccess> {
+  return nativeMidiSupported() ? requestNativeMidiAccess() : navigator.requestMIDIAccess({ sysex });
 }
 
 /**
@@ -122,7 +127,7 @@ export class MidiManager {
 
   /**
    * Upgrade to SysEx access (a second browser prompt: SysEx can reconfigure a
-   * device). Chrome/Edge (desktop + Android) support it; iOS has no Web MIDI.
+   * device). Chrome/Edge (desktop + Android) support it, and the iOS app always allows it.
    * Swaps the underlying MIDIAccess and rewires every input, so control
    * events keep flowing through the same listeners. Resolves false if denied.
    */
@@ -131,7 +136,7 @@ export class MidiManager {
     if (!midiSupported()) return false;
     if (this.enabling !== null) await this.enabling;
     try {
-      const access = await navigator.requestMIDIAccess({ sysex: true });
+      const access = await requestAccess(true);
       // Detach the old access's handlers so no message is delivered twice.
       this.access?.inputs.forEach((i) => {
         i.onmidimessage = null;
@@ -185,7 +190,7 @@ export class MidiManager {
     if (!midiSupported()) return false;
     this.enabling = (async () => {
       try {
-        const access = await navigator.requestMIDIAccess({ sysex: false });
+        const access = await requestAccess(false);
         this.access = access;
         access.onstatechange = () => this.rewire();
         this.rewire();

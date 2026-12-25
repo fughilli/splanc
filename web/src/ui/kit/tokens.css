@@ -568,7 +568,8 @@ html:not([data-ime-resized]) :is(.k-sheet-layer, [data-keyboard-surface])[data-i
   border-top-left-radius: var(--r-card);
   border-top-right-radius: var(--r-card);
   border-top: 1px solid var(--border);
-  padding: 0 var(--sp-4) calc(env(safe-area-inset-bottom, 0px) + var(--sp-4));
+  padding: 0 calc(var(--sp-4) + env(safe-area-inset-right, 0px)) calc(env(safe-area-inset-bottom, 0px) + var(--sp-4))
+    calc(var(--sp-4) + env(safe-area-inset-left, 0px));
   transform: translateY(100%);
   transition: transform var(--motion-sheet) var(--ease);
   pointer-events: auto;

@@ -33,6 +33,7 @@ interface CapacitorGlobal {
   // capacitor://localhost never resolves — this broke both the wss bridge and
   // Acid Mode voice until they stopped dynamically importing it).
   registerPlugin?: <T>(name: string) => T;
+  isPluginAvailable?: (name: string) => boolean;
 }
 
 function cap(): CapacitorGlobal | undefined {
@@ -58,6 +59,11 @@ export function isNativePlatform(): boolean {
 /** "ios" | "android" | "web" — "web" whenever not in the native wrapper. */
 export function nativePlatform(): string {
   return cap()?.getPlatform?.() ?? "web";
+}
+
+/** Whether the running native build includes this plugin. */
+export function nativePluginAvailable(name: string): boolean {
+  return cap()?.isPluginAvailable?.(name) ?? false;
 }
 
 export function isIosNative(): boolean {

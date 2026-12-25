@@ -63,6 +63,11 @@ body.is-locked {
   background: var(--bg);
   transition: opacity var(--motion-screen) var(--appbar-menu-ease);
 }
+/* The one place page content clears the side insets: a landscape notch, or the
+   iPhone Duo's vertical status bar. Everything inside pads as if they were 0. */
+.shell:not(.shell--overlay) .shell-page-content {
+  padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+}
 .shell:has(> .appbar-menu-layer--open) {
   z-index: 130;
 }
@@ -110,8 +115,7 @@ body.is-locked {
   align-items: center;
   gap: var(--sp-1);
   padding-block: var(--app-bar-safe-top) var(--sp-1);
-  padding-left: max(var(--sp-1), env(safe-area-inset-left, 0px));
-  padding-right: max(var(--sp-1), env(safe-area-inset-right, 0px));
+  padding-inline: var(--sp-1);
   background: var(--bg);
 }
 @media (width < 600px) {
@@ -833,8 +837,7 @@ body.is-locked {
   min-height: 0;
   container-type: size;
   padding-block: var(--sp-2) var(--dock-bottom-inset);
-  padding-inline: max(var(--sp-4), env(safe-area-inset-left, 0px))
-    max(var(--sp-4), env(safe-area-inset-right, 0px));
+  padding-inline: var(--sp-4);
 }
 .detail-stage {
   position: relative;
@@ -1775,8 +1778,7 @@ body.is-locked {
 }
 .screen--fxedit .fxlayout {
   position: absolute;
-  inset: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px)
-    env(safe-area-inset-left, 0px);
+  inset: 0 0 env(safe-area-inset-bottom, 0px);
   min-height: 0;
 }
 .screen--fxedit.fxedit-toolbar-hidden .fxlayout {
