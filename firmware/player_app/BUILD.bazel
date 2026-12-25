@@ -109,6 +109,7 @@ rust_static_library(
         "driver_ffi.rs",
         "effect_store.rs",
         "ffi.rs",
+        "fx_smp.rs",
         "fxdbg.rs",
         "gm.rs",
         "kiosk_ffi.rs",
@@ -192,6 +193,7 @@ rust_library(
         "driver_ffi.rs",
         "effect_store.rs",
         "ffi.rs",
+        "fx_smp.rs",
         "fxdbg.rs",
         "gm.rs",
         "kiosk_ffi.rs",
@@ -252,6 +254,7 @@ rust_library(
         "driver_ffi.rs",
         "effect_store.rs",
         "ffi.rs",
+        "fx_smp.rs",
         "fxdbg.rs",
         "gm.rs",
         "kiosk_ffi.rs",
@@ -585,6 +588,22 @@ rust_test(
 rust_test(
     name = "shade_batch_test",
     srcs = ["tests/shade_batch.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
+# The P4's dual-core frame (fx_smp.rs: lm_fx_smp_begin / lm_fx_smp_batch on two
+# threads) == lm_fx_shade, bit for bit; impure programs stay on one core
+# (docs/design/p4-dual-core.md). Own binary.
+rust_test(
+    name = "shade_smp_test",
+    srcs = ["tests/shade_smp.rs"],
     edition = "2021",
     env = {"RUST_MIN_STACK": "100663296"},
     deps = [

@@ -127,6 +127,10 @@ fn main() {
     for p in &phases {
         let cpl = if p.leds > 0 { p.cyc / p.leds } else { 0 };
         let ppa = if p.name.contains("(ppa)") { format!("{} ({})", p.ppa_off, p.ppa_max) } else { "-".into() };
+        if p.frames == 0 {
+            println!("no frames logged for {}", p.name);
+            bad += 1;
+        }
         println!("| {} | {}/{} | {} | {} | {} |", p.name, p.ok, p.frames, cpl, ppa, p.lanes);
     }
     if bad > 0 || phases.is_empty() {
