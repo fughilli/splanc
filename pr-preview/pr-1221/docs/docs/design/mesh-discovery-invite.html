@@ -1609,7 +1609,7 @@ the chosen channel when <code class="docutils literal notranslate"><span class="
 <li><p><strong>App → gateway.</strong> <code class="docutils literal notranslate"><span class="pre">mesh_ota_begin{node,</span> <span class="pre">manifest}</span></code> is a new gateway-only arm, never in <code class="docutils literal notranslate"><span class="pre">RELAYED</span></code>. It is the 108-byte signed manifest. The gateway refuses with BUSY if:</p>
 <ul class="simple">
 <li><p>another member update is running (one at a time per mesh);</p></li>
-<li><p>the target is not heard directly on Wi-Fi (v1; see §19.4);</p></li>
+<li><p>no lamp hears the target on Wi-Fi: neither the gateway nor, through the topology, a member that could relay (§19.7);</p></li>
 <li><p>the target is the gateway itself (that is the normal OTA).</p></li>
 </ul>
 </li>
@@ -1690,7 +1690,7 @@ the chosen channel when <code class="docutils literal notranslate"><span class="
 <section id="not-in-v1-desk-decision">
 <h3>19.4 Not in v1 (desk decision)<a class="headerlink" href="#not-in-v1-desk-decision" title="Link to this heading">¶</a></h3>
 <ul class="simple">
-<li><p><strong>Members two or more hops away.</strong> A member that hears the target directly becomes the proxy. The gateway streams it 4 KB pages over the mesh as bulk (§9 budgets) and the proxy runs the tunnel.</p></li>
+<li><p><strong>Members two or more hops away</strong> are in v1 (D-921): see §19.7.</p></li>
 <li><p><strong>BLE-only members.</strong> The loader has no BLE host; adding the #1156 host to the loader is its own project. Until then, a BLE-only member is updated by first bringing it into 802.11 range.</p></li>
 </ul>
 </section>
@@ -1731,7 +1731,44 @@ the chosen channel when <code class="docutils literal notranslate"><span class="
 <li><p><strong>Loader mesh-handoff mode:</strong> the tunnel receiver.</p></li>
 <li><p><strong>Gateway proxy, <code class="docutils literal notranslate"><span class="pre">OtaHandoff</span></code>, proto arms</strong>, meshsim scenario, HITL <code class="docutils literal notranslate"><span class="pre">mesh_member_ota</span></code>.</p></li>
 <li><p><strong>App:</strong> “Update” on a member in the mesh screen.</p></li>
+<li><p><strong>Relay (§19.7):</strong> <code class="docutils literal notranslate"><span class="pre">ota_relay</span></code> crate module, firmware relay and gateway paths, <code class="docutils literal notranslate"><span class="pre">MESH</span> <span class="pre">DEAF</span></code>, meshsim and HITL multi-hop. The app’s “Update” button waits for <code class="docutils literal notranslate"><span class="pre">mesh_member_relay</span></code>.</p></li>
 </ol>
+</section>
+<section id="through-a-relay-member-d-921">
+<h3>19.7 Through a relay member (D-921)<a class="headerlink" href="#through-a-relay-member-d-921" title="Link to this heading">¶</a></h3>
+<p>A member the gateway does not hear on Wi-Fi is updated through a member that does. That member, the <strong>relay</strong>, runs the §19.2 tunnel to the target’s loader. The gateway carries each OTA message to the relay over the mesh (<code class="docutils literal notranslate"><span class="pre">splanc_mesh::ota_relay</span></code>). The app’s flow and wire are unchanged; it only learns one more tunnel state.</p>
+<ol class="arabic simple">
+<li><p><strong>Pick.</strong> The gateway picks the relay from the topology: a live member whose links list the target, with TX success ≥ 50 % or unknown, strongest RSSI first (<code class="docutils literal notranslate"><span class="pre">MeshStack::ota_relay_for</span></code>).</p></li>
+<li><p><strong>Arm.</strong> The gateway sends the admin-only sealed command <code class="docutils literal notranslate"><span class="pre">OtaRelay{relay,</span> <span class="pre">target,</span> <span class="pre">tag,</span> <span class="pre">K}</span></code> (T 0x18, port Membership).</p>
+<ul class="simple">
+<li><p>The relay checks it hears the target on its own radio and arms its proxy for it.</p></li>
+<li><p>It answers <code class="docutils literal notranslate"><span class="pre">READY{ok,</span> <span class="pre">its</span> <span class="pre">MAC}</span></code> to the gateway (a bulk-port unicast, <code class="docutils literal notranslate"><span class="pre">T_BACK</span></code> seq 0xFFFF).</p></li>
+<li><p>No answer within 4 s: the gateway sends the command again. After 15 s without one, or on READY not-ok, the update ends <strong>unreachable</strong>.</p></li>
+</ul>
+</li>
+<li><p><strong>Handoff.</strong> On READY, the gateway sends the target <code class="docutils literal notranslate"><span class="pre">OtaHandoff</span></code> with <code class="docutils literal notranslate"><span class="pre">proxy</span></code> = the relay’s MAC. The target’s loader takes tunnel frames only from that MAC.</p></li>
+<li><p><strong>Messages.</strong> Each OTA message (≤ 4 KB) goes gateway → relay in pieces of up to 188 B (<code class="docutils literal notranslate"><span class="pre">T_SEG</span></code>).</p>
+<ul class="simple">
+<li><p>Pieces are unicast, end-to-end acked, on the Bulk port, behind the bulk gate (§9): control and time go first on every hop.</p></li>
+<li><p>The relay reassembles the message straight into its proxy’s 4 KB buffer, and the proxy sends it through the tunnel.</p></li>
+<li><p>The loader’s <code class="docutils literal notranslate"><span class="pre">ota_status</span></code> comes back the same way (<code class="docutils literal notranslate"><span class="pre">T_BACK</span></code> pieces).</p></li>
+</ul>
+</li>
+<li><p><strong>Loss.</strong> No reply within 6 s: the gateway sends the whole message again, up to 5 tries.</p>
+<ul class="simple">
+<li><p>Each resend before the loader’s first answer repeats the handoff too. The handoff is a sealed broadcast without an ack, and a target already in its loader is off the mesh, so a repeat costs nothing.</p></li>
+<li><p>The relay answers a message it already handed again with its reply, or sends it again if its proxy gave up on it (the handoff came late).</p></li>
+</ul>
+</li>
+<li><p><strong>One at a time.</strong> The gateway runs either a direct proxy or a relayed update, never both. A relay runs one proxy, its own or for the gateway.</p></li>
+</ol>
+<p>The app sees the same <code class="docutils literal notranslate"><span class="pre">ota_tunnel</span></code> values plus <strong>4 = unreachable</strong>. It then ends with “the fixture carrying the update stopped answering”. The firmware feature <code class="docutils literal notranslate"><span class="pre">mesh_member_relay</span></code> marks a gateway that can do this. The app offers member updates only with it, so a gateway that can update just the members it hears is never offered (D-921: nothing ships half-done).</p>
+<p><strong>Cost.</strong> A 4 KB message is 22 pieces (about 4.7 KB/s on the meshsim air model, under 60 Hz control on the relay). A 2.16 MB image takes about 8 minutes, against 1–2 minutes direct. The relay keeps rendering; only the target’s render stops.</p>
+<p><strong>Tests.</strong></p>
+<ul class="simple">
+<li><p>meshsim <code class="docutils literal notranslate"><span class="pre">a_member_out_of_the_gateways_range_is_updated_through_a_relay_member</span></code>: the gateway and member 2 can’t hear each other. 16 messages arrive in order through member 1 while it takes 60 Hz controls, with 0 BUSY.</p></li>
+<li><p>HITL <code class="docutils literal notranslate"><span class="pre">mesh_invite</span> <span class="pre">--member-ota</span> <span class="pre">--multihop</span></code>: three C6s. <code class="docutils literal notranslate"><span class="pre">MESH</span> <span class="pre">DEAF</span></code> (console, RAM only) makes a and c drop each other’s frames, so a reaches c only through b.</p></li>
+</ul>
 </section>
 </section>
 </section>
@@ -1835,6 +1872,7 @@ the chosen channel when <code class="docutils literal notranslate"><span class="
 <li><a class="reference internal" href="#not-in-v1-desk-decision">19.4 Not in v1 (desk decision)</a></li>
 <li><a class="reference internal" href="#id3">19.5 Tests</a></li>
 <li><a class="reference internal" href="#pr-plan-stacked-on-this-stack">19.6 PR plan (stacked on this stack)</a></li>
+<li><a class="reference internal" href="#through-a-relay-member-d-921">19.7 Through a relay member (D-921)</a></li>
 </ul>
 </li>
 </ul>

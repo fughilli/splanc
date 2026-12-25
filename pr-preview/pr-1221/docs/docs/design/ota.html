@@ -566,11 +566,15 @@ then drops the association before the same MAC comes back.</p>
 <td><p>loader</p></td>
 <td><p>the loader’s version, so the app can report it</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">kepoch</span></code>, <code class="docutils literal notranslate"><span class="pre">krevoked</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">ldr_feat</span></code></p></td>
+<td><p>loader</p></td>
+<td><p>what the loader can do (<code class="docutils literal notranslate"><span class="pre">OTA_LDR_FEAT_*</span></code>, bit 0 = the mesh-handoff mode); absent from older loaders, so the app offers a mesh update only with bit 0</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">kepoch</span></code>, <code class="docutils literal notranslate"><span class="pre">krevoked</span></code></p></td>
 <td><p>loader</p></td>
 <td><p>accepted key epoch and revoked key ids, never lowered (“Key rotation”)</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">sfloor</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">sfloor</span></code></p></td>
 <td><p>loader</p></td>
 <td><p>security-version floor, raised at every install</p></td>
 </tr>
