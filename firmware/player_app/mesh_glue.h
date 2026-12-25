@@ -510,6 +510,9 @@ void off() {
     Console().printf("[mesh] ok off (already)\n");
     return;
   }
+  // The mesh's BLE link closes with it: left up, the peer kept counting this lamp as its
+  // neighbour and held its one mesh connection (the forced-link HITL, #1200).
+  if (ns_ble_mesh_disconnect) ns_ble_mesh_disconnect();
   void *m = g_mesh;
   SemaphoreHandle_t lock = tick_lock();
   if (lm_mesh_staged_cancel) lm_mesh_staged_cancel();  // the render task drops our frame first (M6)

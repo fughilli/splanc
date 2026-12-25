@@ -42,7 +42,10 @@
 //! [`Backhaul::links`]: `mesh/peers`, the topology, relay choices), and a peripheral learns
 //! its id, only once the stack has opened one of its frames ([`BleLeg::opened_from_link`]). A
 //! member closes a mesh link whose peer sent nothing of its mesh within [`PROVE_US`], so a
-//! stranger never holds the connection a member needs.
+//! stranger never holds the connection a member needs. A proven peer counts while its frames
+//! keep opening: one silent for [`PROVE_US`] (its mesh went off, or it joined another, with
+//! the connection still up: the forced-link HITL saw a parent count such a peer for minutes)
+//! drops out of `mesh/peers` and its link is closed ([`BleLink::live`]).
 //!
 //! **RAM.** The leg's state is small ([`BleLeg`], ~0.3 KB), and the firmware keeps it out of
 //! the mesh's heap block ([`WithBle`] holds it by reference there), so the block is the
@@ -102,8 +105,12 @@ pub const PARENT_HEARD_US: i64 = 10_000_000;
 /// it never holds the one BLE connection a member of this mesh needs. A member's link
 /// carries one within a time beacon ([`crate::meshtime::BEACON_US`], 0.5 s) and its
 /// topology and discovery traffic; this leaves room for a peer still restoring its counter
-/// reservation after a boot.
+/// reservation after a boot. A proven link whose frames stop opening for this long (the
+/// peer's mesh went off, or it left this mesh, with the connection still up) stops counting
+/// and is closed the same way.
 pub const PROVE_US: i64 = 10_000_000;
+/// A link this lamp ordered closed that is still up is ordered closed again after this.
+pub const CLOSE_RETRY_US: i64 = 2_000_000;
 /// Data frames this long or longer are bulk (blob pages and catch-up fill a frame; control,
 /// status and replies are small).
 pub const BULK_MIN: usize = 180;
@@ -202,6 +209,20 @@ pub struct BleLink {
     /// When the stack first opened a frame from the link: only then is the peer counted as
     /// a neighbour ([`Backhaul::links`]).
     pub proven_us: Option<i64>,
+    /// When the stack last opened a frame from the link: a peer counts while this is within
+    /// [`PROVE_US`].
+    pub opened_us: i64,
+    /// When this lamp ordered the link closed ([`BleLeg::poll`]): the close is counted once,
+    /// and ordered again only every [`CLOSE_RETRY_US`] until the firmware reports it down.
+    pub closing: Option<i64>,
+}
+
+impl BleLink {
+    /// The peer counts as a neighbour: the stack has opened its frames, the last within
+    /// [`PROVE_US`].
+    pub fn live(&self, now_us: i64) -> bool {
+        self.proven_us.is_some() && now_us - self.opened_us <= PROVE_US
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -230,6 +251,8 @@ pub struct BleStats {
     pub closed_idle: u32,
     /// Mesh links closed because the peer sent nothing of this mesh within [`PROVE_US`].
     pub closed_foreign: u32,
+    /// Proven mesh links closed when their frames stopped opening for [`PROVE_US`].
+    pub closed_silent: u32,
     /// Link up to the first opened frame, ms: the last and the longest.
     pub prove_ms: u32,
     pub prove_ms_max: u32,
@@ -343,7 +366,7 @@ impl BleLeg {
     pub const fn new() -> BleLeg {
         BleLeg {
             enabled: true,
-            stats: BleStats { rx: 0, rx_taken: 0, rx_no_link: 0, rx_not_splanc: 0, rx_bad_src: 0, rx_other_mesh: 0, rx_limited: 0, rx_full: 0, tx: 0, tx_err: 0, tx_dropped: 0, dropped: [0; 3], tx_once: 0, connects: 0, connect_timeouts: 0, links_up: 0, links_down: 0, closed_idle: 0, closed_foreign: 0, prove_ms: 0, prove_ms_max: 0 },
+            stats: BleStats { rx: 0, rx_taken: 0, rx_no_link: 0, rx_not_splanc: 0, rx_bad_src: 0, rx_other_mesh: 0, rx_limited: 0, rx_full: 0, tx: 0, tx_err: 0, tx_dropped: 0, dropped: [0; 3], tx_once: 0, connects: 0, connect_timeouts: 0, links_up: 0, links_down: 0, closed_idle: 0, closed_foreign: 0, closed_silent: 0, prove_ms: 0, prove_ms_max: 0 },
             link: None,
             connecting: None,
             order: None,
@@ -371,13 +394,15 @@ impl BleLeg {
     /// The link's peer, once the stack has opened a frame from it: a neighbour (counted in
     /// `mesh/peers`, the topology, relay choices).
     pub fn proven_peer(&self) -> Option<NodeId> {
-        self.link.filter(|l| l.proven_us.is_some()).and_then(|l| l.node)
+        self.link.filter(|l| l.live(self.now_us)).and_then(|l| l.node)
     }
 
     /// The stack opened a frame that came over the link (sealed with this mesh's key): the
     /// peer is a member of this mesh. A peripheral learns its peer's node id here.
     pub fn opened_from_link(&mut self, now_us: i64) {
+        self.now_us = self.now_us.max(now_us);
         let Some(l) = self.link.as_mut() else { return };
+        l.opened_us = now_us;
         if l.proven_us.is_some() {
             return;
         }
@@ -477,7 +502,7 @@ impl BleLeg {
             (LinkRole::Peripheral, _) => (Why::Child, None),
         };
         self.order = None;
-        self.link = Some(BleLink { role, why, addr, node, mac: None, rssi, up_us: now_us, last_rx_us: now_us, last_tx_us: now_us, rx: 0, tx: 0, ours: false, wait_from_us: now_us, proven_us: None });
+        self.link = Some(BleLink { role, why, addr, node, mac: None, rssi, up_us: now_us, last_rx_us: now_us, last_tx_us: now_us, rx: 0, tx: 0, ours: false, wait_from_us: now_us, proven_us: None, opened_us: now_us, closing: None });
         self.tokens = BURST_B;
         self.refill_us = now_us;
         if let Some(m) = self.mem.as_deref_mut() {
@@ -541,13 +566,27 @@ impl BleLeg {
         if self.order.is_some() {
             return;
         }
+        if let Some(t) = l.closing {
+            if now_us - t > CLOSE_RETRY_US {
+                self.order_close();
+            }
+            return;
+        }
         // A mesh link of a member that carried nothing of its mesh: a lamp of another mesh
         // (it may have linked to this one as its parent, or been chosen by a colliding
         // beacon tag). Closed, so it never keeps this mesh's members off the connection.
         let member = matches!(self.readable, crate::backhaul::Readable::Mesh(_));
         if member && matches!(l.why, Why::Child | Why::Parent) && !l.ours && now_us - l.wait_from_us > PROVE_US {
-            self.order = Some(Order::Disconnect);
+            self.order_close();
             self.stats.closed_foreign += 1;
+            return;
+        }
+        // A proven mesh link whose frames stopped opening: the peer's mesh went off, or it
+        // left this mesh, and the connection stayed up. It no longer counts (BleLink::live);
+        // closed, so this member's one connection is free for a peer that talks.
+        if member && matches!(l.why, Why::Child | Why::Parent) && l.proven_us.is_some() && !l.live(now_us) {
+            self.order_close();
+            self.stats.closed_silent += 1;
             return;
         }
         if l.role != LinkRole::Central {
@@ -559,8 +598,17 @@ impl BleLeg {
             _ => peer_elsewhere && (idle || now_us - l.up_us > ORPHAN_US),
         };
         if done || (idle && peer_elsewhere) {
-            self.order = Some(Order::Disconnect);
+            self.order_close();
             self.stats.closed_idle += 1;
+        }
+    }
+
+    /// Order the link closed, once (see [`BleLink::closing`]).
+    fn order_close(&mut self) {
+        self.order = Some(Order::Disconnect);
+        let now = self.now_us;
+        if let Some(l) = self.link.as_mut() {
+            l.closing = Some(now);
         }
     }
 
@@ -846,9 +894,9 @@ impl<B: Backhaul + LegHost, L: BorrowMut<BleLeg>> Backhaul for WithBle<B, L> {
     fn links(&self, now_us: i64, out: &mut [Link]) -> usize {
         let mut n = self.inner.links(now_us, out);
         let leg: &BleLeg = self.ble.borrow();
-        // Only a peer the stack has opened a frame of: a lamp of another mesh (or one that
-        // only claims an id) is no neighbour.
-        let Some((l, node)) = leg.link.filter(|l| l.proven_us.is_some()).and_then(|l| l.node.map(|n| (l, n))) else { return n };
+        // Only a peer the stack opens frames of (BleLink::live): a lamp of another mesh, one
+        // that only claims an id, or one that went quiet is no neighbour.
+        let Some((l, node)) = leg.link.filter(|l| l.live(now_us)).and_then(|l| l.node.map(|n| (l, n))) else { return n };
         let tx_pct = match Link::tx_pct_of(l.tx, leg.stats.tx_err) {
             crate::topo::TX_UNKNOWN => BLE_TX_UNKNOWN,
             p => BLE_TX_BASE + p,
@@ -1345,6 +1393,49 @@ mod tests {
         assert_eq!((b.ble.peer(), b.ble.proven_peer()), (Some(0x1001), Some(0x1001)));
         assert_eq!(counted(&b, t + 25_000_000), 1);
         assert_eq!((b.ble.stats.prove_ms, b.ble.stats.prove_ms_max, b.ble.stats.closed_foreign), (25_000, 25_000, 0));
+    }
+
+    /// Forced-link HITL (#1200): a BLE-only member's mesh went off with its link up, and its
+    /// parent counted it in `mesh/peers` for minutes. A proven peer counts while its frames
+    /// keep opening; silent for PROVE_US, it drops out and the link is closed.
+    #[test]
+    fn a_proven_peer_that_goes_quiet_stops_counting_and_loses_the_link() {
+        let t = 1_000_000;
+        let mut b = member_peripheral(t);
+        let mut buf = [0u8; MTU];
+        assert!(b.on_ble(t + 100_000, &link_frame(&A, MESH, false)));
+        assert!(b.recv(&mut buf).is_some());
+        b.ble.opened_from_link(t + 100_000);
+        // Talking: a frame opened every second keeps it counted and linked, well past PROVE_US.
+        let mut last = t + 100_000;
+        for k in 1..=30 {
+            last = t + 100_000 + k * 1_000_000;
+            b.ble.opened_from_link(last);
+            b.ble.poll(last, false, false);
+            assert_eq!(b.ble.take_order(), None, "kept at {k} s");
+            assert_eq!(counted(&b, last), 1);
+        }
+        // Quiet from here (the connection stays up).
+        assert_eq!((counted(&b, last + PROVE_US), b.ble.proven_peer()), (1, Some(0x1001)));
+        b.ble.poll(last + PROVE_US, false, false);
+        assert_eq!(b.ble.take_order(), None, "kept until PROVE_US");
+        assert_eq!(counted(&b, last + PROVE_US + 1), 0, "no neighbour once quiet");
+        b.ble.poll(last + PROVE_US + 1, false, false);
+        assert_eq!(b.ble.proven_peer(), None);
+        assert_eq!(b.ble.take_order(), Some(Order::Disconnect));
+        assert_eq!((b.ble.stats.closed_silent, b.ble.stats.closed_foreign), (1, 0));
+        // Until the firmware reports it down: counted once, ordered again only now and then
+        // (the HITL saw closed_foreign climb by one each loop pass).
+        let closed = last + PROVE_US + 1;
+        for k in 1..=10 {
+            b.ble.poll(closed + k * 100_000, false, false);
+            assert_eq!(b.ble.take_order(), None, "not again at {k}00 ms");
+        }
+        b.ble.poll(closed + CLOSE_RETRY_US + 1, false, false);
+        assert_eq!(b.ble.take_order(), Some(Order::Disconnect), "again after CLOSE_RETRY_US");
+        assert_eq!(b.ble.stats.closed_silent, 1);
+        b.ble.link_down(closed + CLOSE_RETRY_US + 50_000);
+        assert!(b.ble.linkable());
     }
 
     /// A lamp that joins over its link (an invite delivered by the central) waits for proof
