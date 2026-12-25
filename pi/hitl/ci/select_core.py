@@ -86,7 +86,7 @@ def load_rules(text: str) -> list[Rule]:
         doc = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
         raise RulesError(f"overrides: {e}") from e
-    unknown_top = set(doc) - {"rule", "soak"}
+    unknown_top = set(doc) - {"rule", "soak", "gated"}
     if unknown_top:
         raise RulesError(f"overrides: unknown top-level keys {sorted(unknown_top)}")
     rules, seen = [], set()
@@ -218,6 +218,59 @@ def soak_stage(soak: Soak, image_files: Iterable[str] | None) -> Stage:
         return Drop(drop)
 
     return Stage("soak", narrow)
+
+
+# ---------------------------------------------------------------------------
+# Path gating: a test that only a narrow part of the tree can break (and that costs board
+# time) runs on a PR / merge train only if the diff touches one of its paths. push and
+# workflow_dispatch run the full suite (force_all skips every stage), so the periodic main
+# runs keep it. Narrower than the soak gating (the whole DUT image).
+
+
+@dataclasses.dataclass(frozen=True)
+class Gated:
+    why: str
+    tests: Mapping[str, tuple[str, ...]]  # label -> the paths (globs) that can affect it
+
+
+def load_gated(text: str) -> Gated | None:
+    """The [gated] table of overrides.toml (None when absent)."""
+    try:
+        doc = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        raise RulesError(f"overrides: {e}") from e
+    t = doc.get("gated")
+    if t is None:
+        return None
+    extra = set(t) - {"why", "tests"}
+    if extra:
+        raise RulesError(f"overrides [gated]: unknown keys {sorted(extra)}")
+    why, tests = t.get("why"), t.get("tests")
+    if not why or not tests:
+        raise RulesError("overrides [gated]: why and tests are required")
+    if any(not k.startswith("//") for k in tests):
+        raise RulesError("overrides [gated]: tests must be absolute labels")
+    if any(not v for v in tests.values()):
+        raise RulesError("overrides [gated]: every test needs at least one path")
+    return Gated(why, {k: tuple(v) for k, v in tests.items()})
+
+
+def gated_stage(gated: Gated) -> Stage:
+    """Drop each gated test unless the diff touches one of its paths."""
+
+    def narrow(cands: frozenset, ctx: Context):
+        files = list(ctx.changed_files)
+        drop = {}
+        for t, paths in gated.tests.items():
+            if t not in cands:
+                continue
+            rx = [glob_to_regex(p) for p in paths]
+            if any(r.match(f) for f in files for r in rx):
+                continue
+            drop[t] = f"{gated.why}; this diff touches none of its paths"
+        return Drop(drop)
+
+    return Stage("gated", narrow)
 
 
 # ---------------------------------------------------------------------------

@@ -28,6 +28,32 @@ static void test_resumes_after_central() {
   assert(step(false, true, false) == Act::kNone);
 }
 
+// A discovery waiting to retry (no room; the mesh off) pauses for a central too, and resumes
+// as it goes: the phone's link holds ~10 KB, so retries while it stays only fail.
+static void test_pauses_waiting_discovery() {
+  assert(step(true, false, false, true) == Act::kPause);
+  assert(step(true, false, true, false) == Act::kNone);  // paused: the wait is dropped
+  assert(step(false, false, true, false) == Act::kResume);
+  assert(step(false, false, false, true) == Act::kNone);  // no central: the retry runs
+}
+
+// The field sequence (#1650): the phone's provisioning link is dropped as its wss session
+// starts, discovery declines (the TLS buffers), the app's BLE link connects again, then
+// goes. One pause, one resume, at the central's going.
+static void test_decline_then_central_sequence() {
+  bool paused = false, waiting = true;  // declined at the first central's going
+  const bool central[] = {false, true, true, false, false};
+  int pauses = 0, resumes = 0, resumed_at = -1;
+  for (int i = 0; i < 5; i++) {
+    switch (step(central[i], false, paused, waiting)) {
+      case Act::kPause: pauses++; paused = true; waiting = false; break;
+      case Act::kResume: resumes++; paused = false; resumed_at = i; break;
+      case Act::kNone: break;
+    }
+  }
+  assert(pauses == 1 && resumes == 1 && resumed_at == 3 && !paused);
+}
+
 // The whole provisioning sequence, as the loop drives it.
 static void test_sequence() {
   bool paused = false, listening = true;
@@ -73,6 +99,8 @@ int main(int argc, char **argv) {
                           {"pauses_listening_mesh_once", test_pauses_listening_mesh_once},
                           {"never_pauses_member_or_off", test_never_pauses_member_or_off},
                           {"resumes_after_central", test_resumes_after_central},
+                          {"pauses_waiting_discovery", test_pauses_waiting_discovery},
+                          {"decline_then_central_sequence", test_decline_then_central_sequence},
                           {"sequence", test_sequence},
                           {"headroom_keeps_floor", test_headroom_keeps_floor},
                           {"retry_backoff_bounded_never_gives_up", test_retry_backoff_bounded_never_gives_up},

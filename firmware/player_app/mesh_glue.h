@@ -870,15 +870,17 @@ void print_disc_state() {
 // follows (the join, the first TLS handshakes), which kDiscoverHeadroom doesn't budget.
 // Paused, the mesh is turned off and its block FREED (not kept in g_spare, which would hold
 // the same bytes); when the central has gone, discovery starts again if the heap still has
-// room (discover() checks, and logs "discovery: off" if not). A member is
+// room (discover() checks, and logs "discovery: off" if not). A discovery waiting to retry
+// (no room) pauses the same way, so it tries again as the central goes. A member is
 // never paused: only a mesh that is just listening (ns_mesh_get 10). The policy is
 // mesh_disc_pause.h, host-tested. (g_disc_paused: above, with the retry.)
 
 void discovery_central(bool central) {
   const bool listening = g_mesh != nullptr && ns_mesh_get(g_mesh, 10) != 0;
-  switch (lm_mesh_disc_pause::step(central, listening, g_disc_paused)) {
+  const bool waiting = g_mesh == nullptr && g_disc_wait.pending;
+  switch (lm_mesh_disc_pause::step(central, listening, g_disc_paused, waiting)) {
     case lm_mesh_disc_pause::Act::kPause: {
-      off();
+      if (g_mesh) off();
       if (g_spare) {
         free(g_spare);
         g_spare = nullptr;
