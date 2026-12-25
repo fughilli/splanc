@@ -110,27 +110,83 @@ Prober::Verdict frames(Prober &p, uint32_t gen, int n, uint32_t cycles, std::vec
   return v;
 }
 
-void a_faster_lock_is_kept() {
+// One relock (the relock frame at `r`, then kProbe locked frames at `l`); the verdict.
+Prober::Verdict relock(Prober &p, uint32_t gen, uint32_t r, uint32_t l, std::vector<A> *acts) {
+  frames(p, gen, 1, r, acts);
+  return frames(p, gen, Prober::kProbe, l, acts);
+}
+
+void a_faster_lock_is_kept_once_a_second_relock_agrees() {
   Prober p;
   std::vector<A> acts;
   frames(p, 1, Prober::kProbe, 38000, &acts);
   assert(p.state() == Prober::kRelock && !p.locked());
   acts.clear();
+  assert(p.boost_relock() && "a light frame relocks above every task");
   frames(p, 1, 1, 60000, &acts);  // the relock frame (cold cache)
   assert(acts[0] == Prober::kUnlockInvalidate && acts[1] == Prober::kLock && p.locked());
+  assert(!p.boost_relock());
+  acts.clear();
   auto v = frames(p, 1, Prober::kProbe, 21000, &acts);
-  assert(v.decided && v.keep && p.state() == Prober::kKeep && p.locked());
-  assert(p.u() == 38000 && p.l() == 21000 && p.kept() == 1);
+  assert(v.decided && !v.keep && v.retry && "the first lock is not confirmed yet");
+  assert(acts.back() == Prober::kUnlock && !p.locked() && p.state() == Prober::kRelock);
+  assert(p.redone() == 1 && p.rejected() == 0 && p.best() == 21000);
+  acts.clear();
+  v = relock(p, 1, 60000, 21200, &acts);  // within best / kAgree
+  assert(acts[0] == Prober::kUnlockInvalidate && "the next relock invalidates again");
+  assert(v.decided && v.keep && v.agreed && p.state() == Prober::kKeep && p.locked());
+  assert(p.u() == 38000 && p.l() == 21200 && p.kept() == 1 && p.tries() == 2);
   assert(p.r() == 60000);  // the relock frame's cycles, logged as r=
   acts.clear();
   frames(p, 1, 100, 21500, &acts);
   for (A a : acts) assert(a == Prober::kNone && "a kept lock is left alone");
 }
 
+void a_disturbed_first_lock_is_never_kept() {
+  // The first relock was disturbed (an interrupt mid-frame): it locked fewer of the frame's
+  // lines, so it is slower than the next one, but still faster than unlocked.
+  Prober p;
+  std::vector<A> acts;
+  frames(p, 1, Prober::kProbe, 200000, &acts);
+  auto v = relock(p, 1, 238000, 172000, &acts);
+  assert(!v.keep && v.retry);
+  v = relock(p, 1, 205000, 143000, &acts);  // much better: the first one was off
+  assert(!v.keep && v.retry && p.best() == 143000 && "a new best needs its own confirmation");
+  v = relock(p, 1, 205000, 143400, &acts);
+  assert(v.keep && v.agreed && p.l() == 143400 && p.tries() == 3);
+}
+
+void a_disturbed_later_lock_is_dropped_for_the_agreeing_one() {
+  Prober p;
+  std::vector<A> acts;
+  frames(p, 1, Prober::kProbe, 200000, &acts);
+  auto v = relock(p, 1, 205000, 143000, &acts);
+  assert(!v.keep && v.retry);
+  v = relock(p, 1, 238000, 160000, &acts);  // disturbed: slower than best by more than 1/kAgree
+  assert(!v.keep && v.retry && p.best() == 143000);
+  v = relock(p, 1, 205000, 142900, &acts);
+  assert(v.keep && v.agreed && p.tries() == 3);
+}
+
+void locks_that_never_agree_keep_the_last_fast_one() {
+  Prober p;
+  std::vector<A> acts;
+  frames(p, 1, Prober::kProbe, 200000, &acts);
+  const uint32_t ls[] = {170000, 150000, 180000, 160000};
+  Prober::Verdict v;
+  for (uint32_t t = 0; t < Prober::kTries; t++) {
+    v = relock(p, 1, 230000, ls[t], &acts);
+    assert(v.decided && (t + 1 < Prober::kTries ? v.retry && !v.keep : v.keep));
+  }
+  assert(!v.agreed && p.state() == Prober::kKeep && p.locked() && p.tries() == Prober::kTries);
+  assert(p.redone() == Prober::kTries - 1 && "bounded: kTries relock frames per generation");
+}
+
 void a_slower_lock_is_retried_then_dropped() {
   Prober p;
   std::vector<A> acts;
   frames(p, 7, Prober::kProbe, 3000000, &acts);
+  assert(p.state() == Prober::kRelock && !p.boost_relock() && "a heavy frame relocks unboosted");
   for (uint32_t t = 1; t <= Prober::kTries; t++) {
     acts.clear();
     frames(p, 7, 1, 3100000, &acts);  // relock frame
@@ -154,7 +210,7 @@ void a_slower_lock_is_retried_then_dropped() {
 void a_new_generation_unlocks_and_probes_again() {
   Prober p;
   std::vector<A> acts;
-  frames(p, 1, Prober::kProbe + 1 + Prober::kProbe, 20000, &acts);
+  frames(p, 1, Prober::kProbe + 2 * (1 + Prober::kProbe), 20000, &acts);
   assert(p.state() == Prober::kKeep && p.locked());
   assert(p.begin(2) == Prober::kUnlock && !p.locked() && p.state() == Prober::kProbeU);
   Prober::Verdict v;
@@ -164,7 +220,7 @@ void a_new_generation_unlocks_and_probes_again() {
 void a_kept_lock_that_turns_slow_is_reprobed() {
   Prober p;
   std::vector<A> acts;
-  frames(p, 1, Prober::kProbe + 1 + Prober::kProbe, 20000, &acts);
+  frames(p, 1, Prober::kProbe + 2 * (1 + Prober::kProbe), 20000, &acts);
   assert(p.state() == Prober::kKeep);
   acts.clear();
   frames(p, 1, Prober::kProbe - 1, 31000, &acts);  // > 1.5 x 20000, one short of the limit
@@ -189,7 +245,10 @@ int main() {
   unlock_sets_the_unlock_bit();
   lock_range_is_line_aligned_and_chunked();
   lock_range_rejects_unmapped_addresses_like_the_rom();
-  a_faster_lock_is_kept();
+  a_faster_lock_is_kept_once_a_second_relock_agrees();
+  a_disturbed_first_lock_is_never_kept();
+  a_disturbed_later_lock_is_dropped_for_the_agreeing_one();
+  locks_that_never_agree_keep_the_last_fast_one();
   a_slower_lock_is_retried_then_dropped();
   a_new_generation_unlocks_and_probes_again();
   a_kept_lock_that_turns_slow_is_reprobed();
