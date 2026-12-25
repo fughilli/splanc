@@ -10,21 +10,21 @@
     "user_needs_validated": 2,
     "requirements": 49,
     "requirements_verified": 18,
-    "requirements_under_verified": 22,
+    "requirements_under_verified": 23,
     "requirements_partial": 0,
     "requirements_failed": 0,
     "requirements_unverified": 6,
-    "requirements_incomplete": 3,
+    "requirements_incomplete": 2,
     "requirements_invalid": 0,
     "risks": 16,
     "risks_mitigated": 5,
     "mitigations": 16,
     "mitigations_verified": 5,
-    "test_cases": 5366,
-    "test_cases_owned": 1068,
-    "test_cases_unowned": 4298,
+    "test_cases": 5358,
+    "test_cases_owned": 1066,
+    "test_cases_unowned": 4292,
     "test_cases_quarantined": 0,
-    "gaps": 86
+    "gaps": 84
   },
   "attribution": {
     "mode": "hybrid",
@@ -2292,8 +2292,8 @@
         "ran": true
       },
       "//pi/hitl/ci:hitl_verdict": {
-        "cases": 64,
-        "owned": 64,
+        "cases": 62,
+        "owned": 62,
         "quarantined": 0,
         "owners": [
           "PR-36"
@@ -2318,14 +2318,6 @@
         "ran": true
       },
       "//pi/hitl/harness:ble_rename": {
-        "cases": 1,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": true,
-        "ran": true
-      },
-      "//pi/hitl/harness:bridge_mesh_join": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -2597,14 +2589,6 @@
         "synthetic": true,
         "ran": true
       },
-      "//pi/hitl/harness:mesh_effect": {
-        "cases": 1,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": true,
-        "ran": true
-      },
       "//pi/hitl/harness:mesh_gateway": {
         "cases": 1,
         "owned": 0,
@@ -2841,14 +2825,6 @@
         "synthetic": false,
         "ran": true
       },
-      "//pi/hitl/phone:android_ble_perf": {
-        "cases": 1,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": true,
-        "ran": true
-      },
       "//pi/hitl/phone:android_ble_perf_test": {
         "cases": 1,
         "owned": 0,
@@ -2865,23 +2841,7 @@
         "synthetic": true,
         "ran": true
       },
-      "//pi/hitl/phone:android_journeys": {
-        "cases": 1,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": true,
-        "ran": true
-      },
       "//pi/hitl/phone:android_journeys_test": {
-        "cases": 1,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": true,
-        "ran": true
-      },
-      "//pi/hitl/phone:android_kiosk_journey": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -2938,14 +2898,6 @@
         "ran": true
       },
       "//pi/hitl/phone:fixture_restore_test": {
-        "cases": 1,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": true,
-        "ran": true
-      },
-      "//pi/hitl/phone:ios_journeys": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -6345,7 +6297,7 @@
       "owned_by_literal": 31,
       "owned_by_pattern": 0,
       "owned_by_whole": 371,
-      "owned_by_tag": 666,
+      "owned_by_tag": 664,
       "coarse_claims": 35
     }
   },
@@ -17000,19 +16952,6 @@
       "file": "pi/hitl/ci/hitl_verdict.py"
     },
     {
-      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:bridge_mesh_join",
-      "target": "//pi/hitl/ci:hitl_verdict",
-      "path": "hitl_lane_verdict:://pi/hitl/harness:bridge_mesh_join",
-      "owner": "PR-36",
-      "via": "tag",
-      "status": "skipped",
-      "level": "hitl",
-      "declared": [
-        "PR-36"
-      ],
-      "file": "pi/hitl/ci/hitl_verdict.py"
-    },
-    {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:clock_app_netstack",
       "target": "//pi/hitl/ci:hitl_verdict",
       "path": "hitl_lane_verdict:://pi/hitl/harness:clock_app_netstack",
@@ -17429,19 +17368,6 @@
       "file": "pi/hitl/ci/hitl_verdict.py"
     },
     {
-      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_effect",
-      "target": "//pi/hitl/ci:hitl_verdict",
-      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_effect",
-      "owner": "PR-36",
-      "via": "tag",
-      "status": "skipped",
-      "level": "hitl",
-      "declared": [
-        "PR-36"
-      ],
-      "file": "pi/hitl/ci/hitl_verdict.py"
-    },
-    {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_gateway",
       "target": "//pi/hitl/ci:hitl_verdict",
       "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_gateway",
@@ -17819,16 +17745,6 @@
       "owner": null,
       "via": null,
       "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
-      "case": "//pi/hitl/harness:bridge_mesh_join#[target]",
-      "target": "//pi/hitl/harness:bridge_mesh_join",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "error",
       "declared": [],
       "synthetic": true
     },
@@ -18267,16 +18183,6 @@
     {
       "case": "//pi/hitl/harness:mesh_clock_schedule#[target]",
       "target": "//pi/hitl/harness:mesh_clock_schedule",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
-      "case": "//pi/hitl/harness:mesh_effect#[target]",
-      "target": "//pi/hitl/harness:mesh_effect",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -19385,16 +19291,6 @@
       "declared": []
     },
     {
-      "case": "//pi/hitl/phone:android_ble_perf#[target]",
-      "target": "//pi/hitl/phone:android_ble_perf",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
       "case": "//pi/hitl/phone:android_ble_perf_test#[target]",
       "target": "//pi/hitl/phone:android_ble_perf_test",
       "path": "[target]",
@@ -19415,28 +19311,8 @@
       "synthetic": true
     },
     {
-      "case": "//pi/hitl/phone:android_journeys#[target]",
-      "target": "//pi/hitl/phone:android_journeys",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
       "case": "//pi/hitl/phone:android_journeys_test#[target]",
       "target": "//pi/hitl/phone:android_journeys_test",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
-      "case": "//pi/hitl/phone:android_kiosk_journey#[target]",
-      "target": "//pi/hitl/phone:android_kiosk_journey",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -19507,16 +19383,6 @@
     {
       "case": "//pi/hitl/phone:fixture_restore_test#[target]",
       "target": "//pi/hitl/phone:fixture_restore_test",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
-      "case": "//pi/hitl/phone:ios_journeys#[target]",
-      "target": "//pi/hitl/phone:ios_journeys",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -78962,17 +78828,17 @@
     {
       "id": "PR-36",
       "title": "Readiness-aware HITL/CI orchestration with contention control",
-      "status": "INCOMPLETE",
+      "status": "UNDER-VERIFIED",
       "description": "Replace timing assumptions with readiness-aware orchestration, control shared-resource contention, manage runner storage, and enforce cleaner quality gates so HITL/CI flakiness does not erode trust in results.",
       "category": "risk-control",
       "basis": "own",
       "set": {
-        "complete": false,
-        "members": 120,
+        "complete": true,
+        "members": 118,
         "passed": 118,
         "failed": 0,
         "error": 0,
-        "skipped": 2,
+        "skipped": 0,
         "missing": 0,
         "not_run": 0,
         "moved": 0,
@@ -79008,15 +78874,6 @@
           "owned": true,
           "level": "hitl",
           "stale": true
-        },
-        {
-          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:bridge_mesh_join",
-          "target": "//pi/hitl/ci:hitl_verdict",
-          "selector": "tag",
-          "via": "tag",
-          "state": "skipped",
-          "owned": true,
-          "level": "hitl"
         },
         {
           "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:clock_app_netstack",
@@ -79337,15 +79194,6 @@
           "owned": true,
           "level": "hitl",
           "stale": true
-        },
-        {
-          "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_effect",
-          "target": "//pi/hitl/ci:hitl_verdict",
-          "selector": "tag",
-          "via": "tag",
-          "state": "skipped",
-          "owned": true,
-          "level": "hitl"
         },
         {
           "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_gateway",
@@ -80145,12 +79993,6 @@
           "stale": true
         },
         {
-          "name": "hitl_lane_verdict:://pi/hitl/harness:bridge_mesh_join",
-          "status": "skipped",
-          "level": "hitl",
-          "target": "//pi/hitl/ci:hitl_verdict"
-        },
-        {
           "name": "hitl_lane_verdict:://pi/hitl/harness:clock_app_netstack",
           "status": "passed",
           "level": "hitl",
@@ -80373,12 +80215,6 @@
           "level": "hitl",
           "target": "//pi/hitl/ci:hitl_verdict",
           "stale": true
-        },
-        {
-          "name": "hitl_lane_verdict:://pi/hitl/harness:mesh_effect",
-          "status": "skipped",
-          "level": "hitl",
-          "target": "//pi/hitl/ci:hitl_verdict"
         },
         {
           "name": "hitl_lane_verdict:://pi/hitl/harness:mesh_gateway",
@@ -84308,9 +84144,9 @@
       "provided_level": "hitl"
     },
     {
-      "kind": "incomplete",
+      "kind": "stale",
       "entity": "PR-36",
-      "message": "118/120 passed; 2 skipped (//pi/hitl/ci:hitl_verdict)",
+      "message": "passing evidence recorded against another build than the current one: hitl_lane_verdict:://pi/hitl/harness:ble_capture_e2e_netstack, hitl_lane_verdict:://pi/hitl/harness:ble_player_e2e_netstack, hitl_lane_verdict:://pi/hitl/harness:ble_rename, hitl_lane_verdict:://pi/hitl/harness:clock_app_netstack, hitl_lane_verdict:://pi/hitl/harness:clock_rtc_absent_netstack, hitl_lane_verdict:://pi/hitl/harness:clock_sntp_netstack, hitl_lane_verdict:://pi/hitl/harness:connect_render_netstack, hitl_lane_verdict:://pi/hitl/harness:e2e_netstack, hitl_lane_verdict:://pi/hitl/harness:effect_store_netstack, hitl_lane_verdict:://pi/hitl/harness:fast_rejoin, hitl_lane_verdict:://pi/hitl/harness:flash_render_netstack, hitl_lane_verdict:://pi/hitl/harness:fpga_ws281x_led-mapper-pi, hitl_lane_verdict:://pi/hitl/harness:fx_bench_groups_netstack, hitl_lane_verdict:://pi/hitl/harness:fx_bench_jit_netstack, hitl_lane_verdict:://pi/hitl/harness:fx_bench_netstack, hitl_lane_verdict:://pi/hitl/harness:fx_debug_netstack, hitl_lane_verdict:://pi/hitl/harness:heavy_effect_reachability, hitl_lane_verdict:://pi/hitl/harness:identify_blink, hitl_lane_verdict:://pi/hitl/harness:improv_e2e_led-mapper-pi, hitl_lane_verdict:://pi/hitl/harness:improv_fresh_join, hitl_lane_verdict:://pi/hitl/harness:improv_wrong_password, hitl_lane_verdict:://pi/hitl/harness:kiosk_netstack, hitl_lane_verdict:://pi/hitl/harness:kiosk_visitor_netstack, hitl_lane_verdict:://pi/hitl/harness:lamp_power_netstack, hitl_lane_verdict:://pi/hitl/harness:led_capture_jit_netstack, hitl_lane_verdict:://pi/hitl/harness:led_capture_netstack, hitl_lane_verdict:://pi/hitl/harness:led_groups_netstack, hitl_lane_verdict:://pi/hitl/harness:live_latency_netstack, hitl_lane_verdict:://pi/hitl/harness:loaded_tls_netstack, hitl_lane_verdict:://pi/hitl/harness:loop_fire_netstack, hitl_lane_verdict:://pi/hitl/harness:map_upload_netstack, hitl_lane_verdict:://pi/hitl/harness:mdns_rename, hitl_lane_verdict:://pi/hitl/harness:mesh_app_e2e, hitl_lane_verdict:://pi/hitl/harness:mesh_apply_at_skew, hitl_lane_verdict:://pi/hitl/harness:mesh_clock_schedule, hitl_lane_verdict:://pi/hitl/harness:mesh_gateway, hitl_lane_verdict:://pi/hitl/harness:mesh_gateway_absent, hitl_lane_verdict:://pi/hitl/harness:mesh_host_member, hitl_lane_verdict:://pi/hitl/harness:mesh_invite, hitl_lane_verdict:://pi/hitl/harness:mesh_join_admin, hitl_lane_verdict:://pi/hitl/harness:mesh_lone_gateway, hitl_lane_verdict:://pi/hitl/harness:mesh_range, hitl_lane_verdict:://pi/hitl/harness:mesh_smoke, hitl_lane_verdict:://pi/hitl/harness:mesh_spike, hitl_lane_verdict:://pi/hitl/harness:mesh_txpower, hitl_lane_verdict:://pi/hitl/harness:netstack_examples, hitl_lane_verdict:://pi/hitl/harness:no_reboot_no_park, hitl_lane_verdict:://pi/hitl/harness:osc_deck_follow, hitl_lane_verdict:://pi/hitl/harness:ota_gate, hitl_lane_verdict:://pi/hitl/harness:p4_eth_runtime, hitl_lane_verdict:://pi/hitl/harness:preconnect_netstack, hitl_lane_verdict:://pi/hitl/harness:rejoin_loop, hitl_lane_verdict:://pi/hitl/harness:rig_isolation, hitl_lane_verdict:://pi/hitl/harness:schedule_fire_netstack, hitl_lane_verdict:://pi/hitl/harness:stable_identity, hitl_lane_verdict:://pi/hitl/harness:tls_badmac_netstack, hitl_lane_verdict:://pi/hitl/harness:tls_churn_netstack, hitl_lane_verdict:://pi/hitl/harness:upgrade_keeps_wifi, hitl_lane_verdict:://pi/hitl/harness:video_latency_netstack, hitl_lane_verdict:://pi/hitl/harness:video_stream_netstack, hitl_lane_verdict:://pi/hitl/harness:wide_uniforms_netstack, hitl_lane_verdict:://pi/hitl/harness:wifi_cadence",
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "hitl"
@@ -84471,18 +84307,6 @@
       "kind": "no-implementation",
       "entity": "PR-49",
       "message": "no source annotation implements it",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "//pi/hitl/harness:bridge_mesh_join",
-      "message": "//pi/hitl/harness:bridge_mesh_join#[target] error and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:bridge_mesh_join",
-      "message": "//pi/hitl/harness:bridge_mesh_join pi/hitl/harness/bridge_mesh_join error and traces to no requirement",
       "route": "autonomous"
     },
     {
