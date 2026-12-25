@@ -7,9 +7,14 @@ Firmware lines (mesh_ffi.rs report 5):
 
     [mesh] range self on=1 phase=41 votes=0/57/0 k_x16=22520 cal=0 period_ms=10000 rx_recs=..
     [mesh] range id=1f48 range_mm=312 sigma_mm=41 n=16 age_ms=900 phase_self=41 phase_peer=39 cal=0 ppb=48812
+        oneway_mm=540 two_way=1   (one line)
 
 `range_mm` is `(RTT - K) x 0.234 m` with K = k_x16 / 16 raw units, so the RTT a line stands
-for is `k_x16 / 16 + range_mm / M_PER_RAW / 1000` (what the calibration fits).
+for is `k_x16 / 16 + range_mm / M_PER_RAW / 1000` (what the calibration fits). With
+`two_way=1` the RTT is the mean of both directions (ranging.rs "Two-way"): A's and B's lines
+then carry the same value, and `oneway_mm` is the line's own direction alone. A device's
+one-way term does not cancel, so the one-way values may differ by up to ~1 m on some pairs
+(reported, not gated).
 """
 
 from __future__ import annotations
@@ -32,7 +37,13 @@ GATE_MIN_N = 8  # exchanges in each direction's estimate
 # 58.6 mm (a quarter raw unit / sqrt(16)): 0.468 is the highest step seen, 0.527 the next.
 # A broken ranging path (unmatched or garbage timestamps) is metres off, not this.
 GATE_MAX_SIGMA_M = 0.50
-GATE_MAX_AB_BA_M = 0.60  # A->B vs B->A, same pair of phase states (spike: 0.05 m) ...
+# A->B vs B->A, same pair of phase states (spike: 0.05 m) ... Since both ends report the
+# two-way mean, they differ only by the reports between their last refreshes. The one-way
+# values used to be gated: on hitl-rig-1's c6-...130/...f48 pair they read 0.47-0.88 m apart
+# in 6 of 6 runs (train 1225-389 failed 3 of 3), the same device always higher whichever end
+# initiated, at 4 ppm of drift (whose correction moves an RTT by 0.1 m at most): a per-device
+# stamp term, not drift, which only the two-way mean removes.
+GATE_MAX_AB_BA_M = 0.60
 # ... or within this many standard errors of the difference, whichever is wider. On rig-5
 # (30 runs, 2026-12-17) A->B minus B->A had a 0.29 m spread, matching the firmware's own
 # sigmas (0.12-0.29 m each): a flat 0.6 m is ~2 sigma, so ~1 run in 20 failed a pair that
@@ -70,6 +81,8 @@ class RangePeer:
     phase_peer: int
     cal: bool
     ppb: int | None
+    oneway_m: float | None = None  # this line's own direction (None: older firmware)
+    two_way: bool | None = None  # None: older firmware, no such field
 
     def rtt_raw(self, k_x16: int) -> float | None:
         if self.range_m is None:
@@ -106,6 +119,7 @@ def parse(lines: list[str]) -> tuple[RangeSelf | None, dict[str, RangePeer]]:
             try:
                 mm = int(kv["range_mm"])
                 ppb = int(kv.get("ppb", str(NONE_MM)))
+                ow = int(kv.get("oneway_mm", str(NONE_MM)))
                 peers[kv["id"]] = RangePeer(
                     node=kv["id"],
                     range_m=None if mm == NONE_MM else mm / 1000,
@@ -116,6 +130,8 @@ def parse(lines: list[str]) -> tuple[RangeSelf | None, dict[str, RangePeer]]:
                     phase_peer=int(kv.get("phase_peer", "0")),
                     cal=kv.get("cal") == "1",
                     ppb=None if ppb <= -(2**62) else ppb,
+                    oneway_m=None if ow == NONE_MM else ow / 1000,
+                    two_way=None if "two_way" not in kv else kv["two_way"] == "1",
                 )
             except (KeyError, ValueError):
                 continue
@@ -161,6 +177,8 @@ def verdict(r: GateResult) -> tuple[bool, list[str]]:
             why.append(f"{side}: phase states {p.phase_self}/{p.phase_peer} not 39/41")
         if p.cal:
             why.append(f"{side}: flagged calibrated, but nothing calibrated it")
+        if p.two_way is False:
+            why.append(f"{side}: one-way only (the neighbour's estimate never arrived)")
     if r.ab and r.ba and r.ab.range_m is not None and r.ba.range_m is not None:
         limit = ab_ba_limit_m(r.ab, r.ba)
         if abs(r.ab.range_m - r.ba.range_m) > limit:
@@ -297,6 +315,8 @@ def markdown_gate(r: GateResult) -> str:
         ("n", lambda p: p.n),
         ("phase self/peer", lambda p: f"{p.phase_self}/{p.phase_peer}"),
         ("drift (ppb)", lambda p: p.ppb),
+        ("one-way (m, this end's direction)", lambda p: p.oneway_m),
+        ("two-way", lambda p: p.two_way),
     ):
         rows.append(f"| {label} | {cell(r.ab, f)} | {cell(r.ba, f)} |")
     for d in sorted(set(r.render_off) | set(r.render_on)):

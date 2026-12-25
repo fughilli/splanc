@@ -127,6 +127,26 @@ Over these conditions, the drift-corrected RTT stays within ±0.15 m:
 Channel 1 reads about 0.3–0.4 m longer than channels 6 and 11, a small channel term like
 the vendor's.
 
+### One-way asymmetry on some pairs, and the two-way range
+
+The spike pair's two directions agreed to 0.05 m. Some rig pairs do not. On one hitl-rig-1
+pair, A→B read 0.47–0.88 m above B→A in 6 of 6 CI runs. Swapping the harness's A and B
+did not change which reads higher: it is always the direction one device initiates. Drift explains none of it: the pair is
+4 ppm apart, so the correction moves an RTT by under 0.5 raw (0.1 m). Pairs 34–41 ppm apart
+read symmetric.
+
+The likely mechanism: one direction's RTT is `2 tof + τ_ack(initiator) + τ_data(responder)`, where τ is a device's
+RX stamp latency for that kind of frame. A device whose data-RX and ACK-RX latencies differ
+makes the two directions differ by that amount. The mean of the two directions is
+`2 tof + Σ (τ_ack + τ_data) / 2` over both devices: a constant per pair, which calibration
+absorbs, and the same at both ends.
+
+So each report carries the sender's own one-way estimate of the link (7 bytes appended;
+older decoders ignore them). A node reports the two-way mean as the link's range while the
+neighbour's estimate is under `HIST_MAX_AGE_US` old, and keeps its own direction in
+`oneway_mm`. The HITL gate (`mesh_range`) compares the two ends' two-way values and only
+reports the one-way ones.
+
 ### The per-boot offset
 
 Across reboots, the pair's constant moved over 11 raw (2.6 m one-way). Within each boot,

@@ -539,7 +539,7 @@ mod tests {
     #[test]
     fn ranges_round_trip_and_degrade() {
         let mut l = links(3);
-        let r = RangeC::from_link(&LinkRange { range_mm: -1234, sigma_mm: 87, n: 16, age_ms: 5, phase_self: Phase::High, phase_peer: Phase::Low, calibrated: false });
+        let r = RangeC::from_link(&LinkRange { range_mm: -1234, sigma_mm: 87, n: 16, age_ms: 5, phase_self: Phase::High, phase_peer: Phase::Low, calibrated: false, ..Default::default() });
         assert_eq!(r, RangeC { range_cm: -123, sigma_cm: 9, flags: 2 | (1 << 2) });
         assert_eq!((r.phase_self(), r.phase_peer(), r.calibrated()), (Phase::High, Phase::Low, false));
         l[1].range = Some(r);
