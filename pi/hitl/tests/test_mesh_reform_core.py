@@ -1,0 +1,106 @@
+"""Unit tests for mesh_reform_core (the mesh_reform_heap HITL gate's cycle verdicts).
+
+The serial lines are the firmware's, as logged on rig-5 (c6-70c6bc) in #1650's A/B."""
+
+from mesh_reform_core import BARE_PAUSED, NOT_RESUMED, events, grade_cycle, needed_bytes
+
+PAUSE = "338012 [mesh] discovery: paused while a BLE central is connected (free 88704)"
+CONNECTED = "338012 [t=351008] [ble] link state=7 connected=1 leased=1 disc=0x16"
+LAMP_DROP = "341057 [t=353840] [ble] link state=6 connected=0 leased=1 disc=0x16"
+PHONE_LEFT = "408212 [t=421241] [ble] link state=6 connected=0 leased=1 disc=0x13"
+DECLINE = (
+    "341056 [mesh] discovery: off (central gone; largest free block 56308, free 99140; "
+    "needs 56800 and 97760); retry 1 in 2 s"
+)
+ROOM = "463296 [mesh] discovery: room again after 6 retries"
+ON = "463296 [mesh] discovery: in no mesh (retry); listening for an open mesh to join"
+ON_GONE = "19525 [mesh] discovery: in no mesh (central gone); listening for an open mesh to join"
+
+
+def test_needed_bytes():
+    assert needed_bytes(42448) == 56800  # (42,448 + 8) rounded to 16, + 14 KiB
+
+
+def test_events_parse_link_and_retries():
+    ev = events([PAUSE, LAMP_DROP, DECLINE, ROOM, ON])
+    assert ev[0] == {"paused_free": 88704}
+    assert ev[1] == {"ble_connected": False, "disc": 0x16}
+    assert ev[2]["discovery_off"] == "central gone" and ev[2]["largest"] == 56308
+    assert ev[3] == {"room_again_after": 6}
+    assert ev[4] == {"discovery_on": "retry"}
+
+
+def test_field_cycle_declined_then_retried_passes():
+    g = grade_cycle("field", events([PAUSE, CONNECTED, LAMP_DROP, DECLINE, ROOM, ON]), True, "")
+    assert g["dropped_by_lamp"] and g["resumed"] and g["retries"] == 6
+    assert g["declined"]["free"] == 99140
+    assert g["problems"] == []
+
+
+def test_field_cycle_never_retried_fails():  # released 1.19.4 / main before #1650
+    g = grade_cycle("field", events([PAUSE, LAMP_DROP, DECLINE]), True, "")
+    assert NOT_RESUMED in g["problems"]
+
+
+def test_field_cycle_needs_the_lamp_to_end_the_bare_link():
+    # The central left by itself (0x13): the set-up flow (#192's drop) was not exercised.
+    g = grade_cycle("field", events([PAUSE, PHONE_LEFT, ON_GONE]), True, "")
+    assert "the lamp did not end the bare BLE link at the wss handshake" in g["problems"]
+
+
+def test_judged_pause_is_the_last():
+    # bleak's connect retries: pause, resume, pause. Only the last pause counts.
+    lines = [PAUSE, ON_GONE, PAUSE, LAMP_DROP, DECLINE]
+    g = grade_cycle("field", events(lines), True, "")
+    assert not g["resumed"] and NOT_RESUMED in g["problems"]
+
+
+def test_no_link_is_infra_not_a_verdict():
+    g = grade_cycle("field", events([]), False, "", linked=False)
+    assert "infra" in g and "problems" not in g
+
+
+def test_kiosk_no_pause_is_infra_not_a_verdict():
+    g = grade_cycle("kiosk", events([ON_GONE]), False, "")
+    assert "infra" in g and "problems" not in g
+
+
+def test_field_bare_link_kept_the_block_passes():
+    # #1719: the bare link only connects (no pause); the lamp ends it at the handshake and
+    # never stopped listening.
+    g = grade_cycle("field", events([CONNECTED, LAMP_DROP]), True, "")
+    assert not g["paused"] and g["resumed"] and g["dropped_by_lamp"] and g["problems"] == []
+
+
+def test_field_bare_link_must_not_pause():
+    g = grade_cycle("field", events([CONNECTED, PAUSE, LAMP_DROP, ON]), True, "", bare_paused=True)
+    assert BARE_PAUSED in g["problems"]
+
+
+def test_field_never_paused_but_went_off_fails():
+    g = grade_cycle("field", events([CONNECTED, LAMP_DROP, DECLINE]), True, "")
+    assert NOT_RESUMED in g["problems"]
+
+
+def test_kiosk_cycle_kept_and_resumed_after_passes():
+    hold = "ble-hold: connected Led Widget\nble-hold: player used\nble-hold: done connected_s=30.1 dropped=0"
+    g = grade_cycle("kiosk", events([PAUSE, PHONE_LEFT, ON_GONE]), True, hold)
+    assert g["player_used"] and g["link_kept"] and not g["resumed_while_held"]
+    assert g["problems"] == []
+
+
+def test_kiosk_cycle_dropped_by_lamp_fails():
+    hold = "ble-hold: player used\nble-hold: done connected_s=0.6 dropped=1"
+    g = grade_cycle("kiosk", events([PAUSE, LAMP_DROP, ON_GONE]), True, hold)
+    assert "the lamp ended a live player session" in g["problems"]
+
+
+def test_kiosk_cycle_resumed_while_held_fails():
+    hold = "ble-hold: player used\nble-hold: done connected_s=30.1 dropped=0"
+    g = grade_cycle("kiosk", events([PAUSE, ON_GONE, PHONE_LEFT]), True, hold)
+    assert "discovery resumed while the central was connected" in g["problems"]
+
+
+def test_session_must_be_open():
+    g = grade_cycle("field", events([PAUSE, LAMP_DROP, ON_GONE]), False, "")
+    assert "the app's wss session did not open" in g["problems"]

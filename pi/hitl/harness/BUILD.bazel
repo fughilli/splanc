@@ -212,6 +212,7 @@ py_library(
         "mesh_lone_gateway_core.py",
         "mesh_loop_sync_core.py",
         "mesh_range_core.py",
+        "mesh_reform_core.py",
         "mesh_smoke_core.py",
         "mesh_spike_core.py",
         "mesh_topics_core.py",
@@ -3547,11 +3548,13 @@ py_test(
     ],
 )
 
-# MESH ON on a fragmented heap after a BLE central freed the mesh's block (#1360 pause):
-# one C6 in no mesh, a large effect over wss; per cycle a real BLE central (the rig's
-# adapter) holds the link while wss sessions cut up the freed hole, then the fresh MESH ON
-# and kept-block MESH OFF/ON pairs. Logs the largest free block before each fresh ON and
-# the margin to the block + tick stack. Run main and a change on the same board (--units).
+# A lamp in no mesh listens again after a phone's BLE link, the app on wss (#1650): one C6,
+# a large effect over wss. Field cycles: a bare BLE link (what Improv leaves) pauses
+# discovery, the app's wss session opens and the lamp ends the link at its handshake (#192),
+# then the lamp must listen again by itself with the session open. Kiosk cycles: a live
+# player session the lamp keeps; discovery stays paused until it goes. Deterministic (no
+# BLE reconnect timing), ~10-15 min. In trains only for the paths overrides.toml [gated]
+# lists; the periodic main runs always. Run main and a change on the same board (--units).
 #   bazel run //pi/hitl/harness:mesh_reform_heap -- --server http://hitl-rig-5:8087 --units c6-70c6bc
 py_test(
     name = "mesh_reform_heap",
@@ -3579,11 +3582,10 @@ py_test(
     },
     imports = ["."],
     main = "hitl_mesh_reform_heap.py",
-    # `hitl_manual`, not `hitl`: out of the CI pool (hitl.yaml's `\bhitl\b` query), run by
-    # hand only. Its cycles depend on BLE reconnect timing (30-40 min); the follow-up to
-    # #1650 makes them deterministic and restores `hitl`, path-gated in trains.
+    # In the CI pool again (deterministic cycles): trains run it only for overrides.toml
+    # [gated] paths; push and the periodic workflow_dispatch runs always do.
     tags = [
-        "hitl_manual",
+        "hitl",
         "manual",
     ],
     deps = [

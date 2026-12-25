@@ -100,6 +100,7 @@ py_test(
         "test_mesh_lone_gateway_core.py",
         "test_mesh_loop_sync_core.py",
         "test_mesh_range_core.py",
+        "test_mesh_reform_core.py",
         "test_mesh_smoke_core.py",
         "test_mesh_spike_core.py",
         "test_mesh_topics_core.py",
