@@ -17,7 +17,7 @@ use fake_mpu::{FakeBus, FakeMpu};
 use ledmapper_player_ffi::clock_ffi::lm_clock_test_set_mono_us;
 use ledmapper_player_ffi::{
     lm_fx_load, lm_fx_set_active, lm_fx_shade, lm_fx_update, lm_player_init, lm_sensor_begin, lm_sensor_poll,
-    lm_topic_forget_mesh, lm_topic_imu_sample, lm_topic_local, lm_topic_post, LmI2cOps,
+    lm_topic_forget_mesh, lm_topic_imu_sample, lm_topic_local, lm_topic_post, lm_topic_reads, LmI2cOps,
 };
 use ledmapper_sensor::{BusError, I2cBus};
 
@@ -113,6 +113,8 @@ fn load(src: &str) {
 fn topic_uniforms_follow_the_mesh_and_local_publishers() {
     lm_player_init(16);
     load(EFFECT);
+    // It reads topics from the mesh (no sensor here yet), none of the neighbour topics.
+    assert_eq!(lm_topic_reads(), 1);
 
     // Nothing yet: the UI values, and an age that says "none" (min(age, 1) = 1).
     let ui = [0.5, 0.5, 0.5, 0.5, 0.25, 0.5, 0.5, 1.0, 0.125];
@@ -194,4 +196,12 @@ fn topic_uniforms_follow_the_mesh_and_local_publishers() {
     post("imu/gravity", &[0.0, 1.0, 0.0], 0x3170, 12_000_000);
     let v = read(12_000_000);
     assert!(near(&v[6..7], &[0.5]), "own sensor first: {v:?}");
+    // What the loaded effect reads from the mesh (the mesh makes topic state and posts the
+    // neighbour topics only for a reader): `rock/spin` still; then the neighbour topics; then
+    // nothing.
+    assert_eq!(lm_topic_reads(), 1);
+    load("uniform float p : 0.0 .. 8.0 topic \"mesh/peers\" = 0.0;\nuniform vec4 n : topic \"mesh/nearest\" = 0.0, 0.0, 0.0, 0.0;\nvec3 shade(Led led) { return vec3(p / 8.0, n.w, 0.0); }\n");
+    assert_eq!(lm_topic_reads(), 2 | 4);
+    load("vec3 shade(Led led) { return vec3(0.5, 0.5, 0.5); }\n");
+    assert_eq!(lm_topic_reads(), 0);
 }

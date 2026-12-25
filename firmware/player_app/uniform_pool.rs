@@ -184,6 +184,8 @@ static mut MB_LEN: usize = 0;
 /// The mesh went off: drop its values at the next drain (age reads [`AGE_NONE`]).
 static FORGET_MESH: AtomicBool = AtomicBool::new(false);
 /// Mailbox counters (console `MESH TOPICS`): posted, replaced in place, dropped full.
+/// Per deck, what its topic-bound uniforms read from the mesh ([`lm_topic_reads`]).
+static TOPIC_READS: [AtomicU32; N_DECKS] = [const { AtomicU32::new(0) }; N_DECKS];
 static MB_POSTED: AtomicU32 = AtomicU32::new(0);
 static MB_FULL: AtomicU32 = AtomicU32::new(0);
 
@@ -275,12 +277,21 @@ pub(crate) unsafe fn bind(d: usize, manifest: &[u8]) {
     // running, else a dynamic entry of that name, created now if new (so a mesh value lands
     // in it without a rebind on the render task).
     let own_sensor = sensor_ffi::running_snapshot().is_some();
+    let mut reads = 0u32;
     osc::for_each_topic(manifest, |tp| {
         if n >= MAX_BIND {
             return;
         }
         let t = tp.topic.as_bytes();
         let fixed = SENSOR_TOPICS.iter().find(|(nm, _)| nm.as_bytes() == t).map(|&(_, i)| i);
+        // Read from the mesh (the own running sensor answers `imu/*` itself).
+        if !(fixed.is_some() && own_sensor) {
+            reads |= match t {
+                b"mesh/peers" => 2,
+                b"mesh/nearest" => 4,
+                _ => 1,
+            };
+        }
         let i = match fixed {
             Some(i) if own_sensor => Some(i),
             _ => dynamic_index(t).or_else(|| create_dynamic(t, if tp.age { 1 } else { tp.width })),
@@ -301,6 +312,7 @@ pub(crate) unsafe fn bind(d: usize, manifest: &[u8]) {
         sensor |= i < CLOCK0;
     });
     (*addr_of_mut!(BIND_N))[d] = n as u8;
+    TOPIC_READS[d].store(reads, Ordering::Relaxed);
     (*addr_of_mut!(BINDS_SENSOR))[d] = sensor;
     (*addr_of_mut!(BINDS_CLOCK))[d] = clock;
     if clock {
@@ -638,6 +650,15 @@ pub unsafe extern "C" fn lm_topic_post(name: *const u8, name_len: usize, vals: *
     }
     MB_LOCK.store(false, Ordering::Release);
     true
+}
+
+/// What the loaded effects read from the mesh (mesh_topic.rs: no topic state, and no
+/// neighbour topics, without a reader): bit 0 a mesh topic, bit 1 `mesh/peers`, bit 2
+/// `mesh/nearest` (the neighbour topics; local, never sent). The fixture's own running
+/// sensor answering `imu/*` is not a mesh read.
+#[no_mangle]
+pub extern "C" fn lm_topic_reads() -> u32 {
+    TOPIC_READS.iter().fold(0, |a, r| a | r.load(Ordering::Relaxed))
 }
 
 /// The mailbox's counters since boot (console `MESH TOPICS`): values posted, values dropped
