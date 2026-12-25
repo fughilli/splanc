@@ -33,6 +33,8 @@
  *   meshsim    — (with `device`) simulated closed-mesh fixtures (demo/meshSim.ts):
  *                Living Room, Kitchen, Porch Arch and Stair Rail on mesh firmware, in
  *                no mesh, so "Create a mesh" (#/mesh/new) runs end to end.
+ *   meshjoinlow — with `meshsim`: Porch Arch has too many LEDs to join with room to spare,
+ *                so "Create a mesh" stops on it and offers "Join anyway" with what may happen.
  *   meshadmin  — `meshsim` with Living Room, Kitchen and Porch Arch already in a mesh
  *                this app created, and Stair Rail asking to join (Admit, remove, block).
  *   meshall    — `meshadmin` without the joiner and with "Control the whole mesh" on: an
@@ -162,7 +164,7 @@ export function initDemoMode(scenarios: Set<string>): void {
   if (scenarios.has("meshsim") || scenarios.has("meshadmin") || scenarios.has("meshall") || scenarios.has("meshnearby") || joinBridge) {
     const admin = scenarios.has("meshadmin") || scenarios.has("meshall") || scenarios.has("meshnearby") || !!joinBridge;
     const bridge = joinBridge ? ((joinBridge.split("-")[1] ?? "ok") as "ok" | "noradio" | "deaf") : null;
-    void import("./meshSim").then((m) => m.setupMeshSim({ admin, all: scenarios.has("meshall"), bridge, p4: scenarios.has("meshp4"), nearby: scenarios.has("meshnearby") }));
+    void import("./meshSim").then((m) => m.setupMeshSim({ admin, all: scenarios.has("meshall"), bridge, p4: scenarios.has("meshp4"), nearby: scenarios.has("meshnearby"), lowMemory: scenarios.has("meshjoinlow") }));
   }
 }
 

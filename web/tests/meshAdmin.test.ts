@@ -38,7 +38,7 @@ import {
   waitForMember,
 } from "../src/net/meshAdmin";
 import { meshListenNote, meshModeLine, meshSectionModel, nodeLabel } from "../src/ui/screens/meshModel";
-import { flowSteps, provisionFailureText } from "../src/ui/screens/meshFlowModel";
+import { flowSteps, joinAnywayText, provisionFailureText } from "../src/ui/screens/meshFlowModel";
 
 // Reference vectors from `mesh_admin_tool` (firmware/mesh/tool/main.rs) with a throwaway
 // admin secret 000102…0f, mesh id 5e1f00d1:
@@ -242,7 +242,26 @@ test("provision, unlock on connect, and a refused re-provision", async () => {
   foreign.adminKey = new Uint8Array(65);
   await assert.rejects(provisionFixture(foreign, rec, site), (e: unknown) => e instanceof MeshAdminFailure && e.code === "MESH_ADMIN_LOCKED");
   assert.match(provisionFailureText("MESH_ADMIN_LOCKED", ""), /another phone/);
-  assert.match(provisionFailureText("MESH_ADMIN_NO_MEMORY", ""), /enough free memory/);
+  assert.match(provisionFailureText("MESH_ADMIN_NO_MEMORY", ""), /join it anyway/);
+});
+
+test("a fixture with too many LEDs refuses a new join; Join anyway sends force and says what may happen", async () => {
+  const store = new MeshStore();
+  store.setBackend(new MemoryMeshBackend());
+  const rec = await store.create("Home");
+  const site = await store.siteSecret(rec.meshId);
+  const fx = new FakeFixture();
+  fx.answer = { provision: { op: 1, error: "MESH_ADMIN_NO_MEMORY", value: 81376 } };
+  await assert.rejects(provisionFixture(fx, rec, site), (e: unknown) => e instanceof MeshAdminFailure && e.code === "MESH_ADMIN_NO_MEMORY");
+  assert.equal("provision" in fx.ops[0]! && fx.ops[0].provision.force, undefined, "no force by default");
+  fx.answer = {};
+  await provisionFixture(fx, rec, site, { force: true });
+  assert.equal("provision" in fx.ops[1]! && fx.ops[1].provision.force, true, "Join anyway: force");
+  const one = joinAnywayText(["Porch Arch"]);
+  assert.match(one, /^Porch Arch has so many LEDs/);
+  assert.match(one, /may stop answering/);
+  assert.match(one, /close the app or turn Bluetooth off on the phone, or restart the lamp/);
+  assert.match(joinAnywayText(["A", "B", "C"]), /^A, B and C have so many LEDs/);
 });
 
 test("waitForMember rides out a poll that times out while the mesh turns on", async () => {

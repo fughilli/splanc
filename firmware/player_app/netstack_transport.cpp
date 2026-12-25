@@ -2624,7 +2624,12 @@ extern "C" int32_t lm_mesh_app(uint32_t conn, const uint8_t *in, size_t len, uin
     // join persists the state; leave erases it and turns the mesh off again).
     if (r != -4) return r;
     lm_mesh::BelowRender below;  // building the mesh (PR-40)
-    if (!lm_mesh::on()) {
+    // A new join is refused under the heap floor unless the app asked to join anyway
+    // (MeshProvision.force, after saying what may happen): then it warns like MESH ON force.
+    lm_mesh::g_on_force = ns_mesh_admin_force && ns_mesh_admin_force(in, (uint32_t)len);
+    const bool up = lm_mesh::on();
+    lm_mesh::g_on_force = false;
+    if (!up) {
       // Say why (NO_MEMORY with the bytes it needed, or UNSUPPORTED), as a mesh_admin
       // result: falling through to the player core answered a bare error{unsupported}.
       return ns_mesh_admin_refuse ? ns_mesh_admin_refuse(in, (uint32_t)len, out, (uint32_t)cap,

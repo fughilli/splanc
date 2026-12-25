@@ -1862,6 +1862,12 @@ message MeshProvision {
   // The provisioner token this fixture issued when it was last provisioned (desk D-324):
   // re-provisions a fixture that holds an admin key without a grant.
   bytes provisioner_token = 7;
+  // Join even if the mesh would leave the fixture under its heap floor (many LEDs). The
+  // default answer there is error NO_MEMORY (value: the free bytes it needs); the app then
+  // says what may happen (the lamp can stop answering while a phone and the app are both
+  // connected) and offers to join anyway with this set. A fixture already in a mesh rejoins
+  // it without it.
+  bool force = 8;
 }
 
 // Unlock this fixture as the gateway: the admin's signed grant ("this fixture may command

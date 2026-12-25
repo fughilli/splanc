@@ -123,6 +123,8 @@ int32_t ns_mesh_app(void *m, uint32_t conn, const uint8_t *frame, uint32_t len, 
 int32_t ns_mesh_app_off(const uint8_t *frame, uint32_t len, uint8_t *out, uint32_t cap) __attribute__((weak));
 int32_t ns_mesh_admin_refuse(const uint8_t *frame, uint32_t len, uint8_t *out, uint32_t cap, uint32_t error, uint32_t value)
     __attribute__((weak));
+// A provision with MeshProvision.force: join even under the heap floor (mesh_gw.rs).
+bool ns_mesh_admin_force(const uint8_t *frame, uint32_t len) __attribute__((weak));
 // Why this fixture, with the mesh off, is or isn't listening (MeshState.listen; mesh_gw.rs).
 void ns_mesh_listen_set(uint32_t state, uint32_t free, uint32_t needs, bool too_many_leds, uint32_t leds,
                         uint32_t max_leds) __attribute__((weak));
