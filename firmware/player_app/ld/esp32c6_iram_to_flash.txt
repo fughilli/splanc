@@ -41,7 +41,7 @@ libhal.a:spi_flash_hal_gpspi
 # Flash-cache misses re-warming this path every frame cost fx_bench ~15% on
 # short sweeps (sweep16) and moved with unrelated layout changes; ~2.2 KB of
 # IRAM makes it layout-independent. The interpreter (`run`, 37 KB) stays in
-# flash, as do the two-deck blend and every cold path.
+# flash, as does every cold path; the two-deck blend is pinned flash-first below.
 iram: .text.lm_fx_shade .text._ZN15ledmapper_fx_vm7Program5parse* .text._ZN15ledmapper_fx_vm2Vm17run_shade_bounded*
 
 # --- the per-frame render path that stays in flash, pinned FIRST in .flash.text ---
@@ -90,6 +90,13 @@ flash-first: .text._ZN4core5slice29_$LT$impl$u20$$u5b$T$u5d$$GT$15copy_from_slic
 # player FFI's per-frame calls, the render generation the cache lock reads): ahead of main.cpp's
 # own frame code below, so they do not move when it grows.
 flash-first: .text._Z12ws2812_stagePKhmmS0_ .text._Z11ws2812_showPKhmmS0_ .text.lm_clock_observe .text.lm_tex_present .text.lm_live_drain .text.lm_sched_apply .text.lm_power_frame .text.lm_led_count .text.lm_fx_clock .text.lm_fx_active .text.lm_osc_drain .text.lm_perf_mode .text.lm_fps_on_frame .text.lm_fps_net_share_ms .text.lm_fps_current_fps .text.lm_fps_budget_cycles .text.lm_fxdbg_hold .text.lm_fxdbg_step .text.lm_fx_render_gen
+# The two-deck frame (deck 1 in use: a crossfade, a deck-B effect, a mesh share): lm_fx_shade
+# hands every LED to fx_shade_decks (4.6 KB) instead of its inlined single-deck path, and
+# keypoint::blend_rgb8 (with its HSV helpers) mixes the two decks' colours. They sat with the player FFI's code in
+# link order, so any change to that crate moved them: #1568's +4.7 KB ahead of them moved
+# fx_shade_decks by +4680 B and relock_force's deck-B frame went from ~196 k to ~257 k
+# cycles unlocked (+31 %) and ~143 k to ~168 k locked, on all three boards of train 410.
+flash-first: .text.unlikely._ZN20ledmapper_player_ffi14fx_shade_decks* .text._ZN18ledmapper_keypoint10blend_rgb8* .text._ZN18ledmapper_keypoint10rgb_to_hsv* .text._ZN18ledmapper_keypoint10hsv_to_rgb* .text._ZN18ledmapper_keypoint8hue_lerp*
 # --- main.cpp's own frame code, LAST in the pinned block -----------------------------------
 # main.cpp changes in most firmware PRs, and its frame functions (render_task, cc_apply, the
 # cache lock hooks) grow with it. Pinned ahead of the lines above they shifted every one of them:
