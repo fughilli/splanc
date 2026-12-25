@@ -418,6 +418,10 @@ class AppState {
         strayErrorToastAt = n.toastAt;
         if (n.toast) toast(n.toast, { error: true });
       },
+      onPlayerFailed: (msg) => {
+        logEvent("conn", `the lamp's player did not start: ${msg}`, { device: opaqueDeviceId(dev.id) });
+        this.setStatus({ state: "connecting", text: "lamp didn't start", error: playerFailedMessage(name()) });
+      },
       // The client gave up auto-retrying because the cert isn't trusted — show
       // the trust affordance and STOP hammering; the user's "Trust & connect"
       // does a fresh connect() once the cert is accepted.
@@ -1008,6 +1012,14 @@ function ageText(ms: number, at: number): string {
   if (s < 120) return `${s} s ago`;
   if (s < 7200) return `${Math.round(s / 60)} min ago`;
   return `${Math.round(s / 3600)} h ago`;
+}
+
+/** A P4 lamp whose radio chip answers but whose player never started (error player_failed). */
+export function playerFailedMessage(name: string): string {
+  return (
+    `${name} is on, but its player didn't start. Power-cycle the lamp. ` +
+    `If that doesn't help, install the firmware again over USB.`
+  );
 }
 
 /** Status detail while nothing answers a connect attempt (the client keeps retrying). */

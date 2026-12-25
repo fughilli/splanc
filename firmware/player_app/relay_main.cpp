@@ -163,6 +163,17 @@ int reply_error(const char *code, const char *msg) {
   return n > 0 ? (int)n : -1;
 }
 
+// The P4 isn't answering. One that hasn't for 60 s (a P4 boot takes under 20) failed to start, and saying "retry in a moment" for good hid it (a P4 out of
+// memory for its link, firmware 1.19.4): its own code, for the app to show.
+int reply_p4_down() {
+  if (frontend_p4_failed()) {
+    return reply_error("player_failed",
+                       "the player (P4) did not start. Power-cycle the lamp; if that doesn't help, "
+                       "install the firmware again over USB");
+  }
+  return reply_error("player_unavailable", "the player (P4) is not up yet; retry in a moment");
+}
+
 // get_device_log (devlog.h, docs/design/device-log.md): -2 = not that arm. source 0 is this
 // chip's log and session closes, answered here whether the P4 is up or not (like
 // get_tls_info); source 1 is the P4's own, forwarded (-3: forward it). Owner only on a
@@ -311,7 +322,7 @@ int mesh_send(uint16_t session, const uint8_t *msg, size_t len) {
   if (!frontend_p4_up()) {
     lm_mesh_app_done(1);
     g_stats.mesh_local_failed++;
-    return reply_error("player_unavailable", "the player (P4) is not up yet; retry in a moment");
+    return reply_p4_down();
   }
   // An effect load (a store share, or alone in the mesh) takes the P4 longer than a control.
   const int wait_ms = lm_envelope_arm(inner, inner_len) == kArmSubmitEffect ? 10000 : 1000;
@@ -806,7 +817,7 @@ int handle(uint16_t session, const uint8_t *msg, size_t len) {
     if (frontend_p4_up()) return reply_error("reply_too_large", "the player's reply did not fit");
   }
   g_stats.unavailable++;
-  return reply_error("player_unavailable", "the player (P4) is not up yet; retry in a moment");
+  return reply_p4_down();
 }
 
 // -- littlefs (the TLS identity lives there) -------------------------------------------

@@ -55,6 +55,8 @@
  *   newfixture — (with `device`) the controller answers the new-fixture flow's
  *                hardware reads/writes: two outputs (GPIO 20, 21), nothing
  *                counted, GRB, and accepts rename / probe / config nudges.
+ *   ledroom    — (with `device`) a controller that started with fewer LEDs than configured
+ *                (1024 + 1024 stored, room for 1650), for Hardware Setup's notice.
  *   bridge-<variant> — a scripted Splanc bridge for "Set up a bridge" (#698,
  *                #/bridge/setup): fresh, moved, browser, slow, joining, wrongpw,
  *                unreachable, relayblocked, notbridge, handoff (demo/bridgeSetupDemo.ts).
@@ -134,6 +136,7 @@ export function initDemoMode(scenarios: Set<string>): void {
   if (scenarios.has("stale")) void setupStale();
   if (scenarios.has("nousb")) setupNoUsb();
   if (scenarios.has("newfixture")) setupNewFixture();
+  if (scenarios.has("ledroom")) setupNewFixture([1024, 1024], 1650);
   if (scenarios.has("bridgelive")) setupBridgeLiveDemo();
   if (scenarios.has("groups") || scenarios.has("groups-device")) {
     const withDevice = scenarios.has("groups-device");
@@ -567,16 +570,16 @@ function setupNoUsb(): void {
 }
 
 /** The new-fixture flow's device calls (see the scenario list above). */
-function setupNewFixture(): void {
+function setupNewFixture(counts: [number, number] = [0, 0], ledCapacity = 0): void {
   const client = appState.client;
   if (!client) return;
   const c = client as unknown as Record<string, unknown>;
   const channels = [
-    { channel: 0, gpio: 20, ledType: "ws2812", colorOrder: "GRB", ledCount: 0 },
-    { channel: 1, gpio: 21, ledType: "ws2812", colorOrder: "GRB", ledCount: 0 },
+    { channel: 0, gpio: 20, ledType: "ws2812", colorOrder: "GRB", ledCount: counts[0] },
+    { channel: 1, gpio: 21, ledType: "ws2812", colorOrder: "GRB", ledCount: counts[1] },
   ];
-  const board = { maxLeds: 2048, maxLedsPerChannel: 1024 };
-  const state = () => ({ type: "hardware_config_state", channels: channels.map((x) => ({ ...x })), board });
+  const board = { maxLeds: ledCapacity || 2048, maxLedsPerChannel: 1024, gpioPins: [], ledModes: [] };
+  const state = () => ({ type: "hardware_config_state", channels: channels.map((x) => ({ ...x })), board, ledCapacity });
   c["getHardwareConfig"] = async () => state();
   c["setHardwareConfig"] = async (cfg: { channel?: number; ledCount?: number; colorOrder?: string }) => {
     const ch = channels.find((x) => x.channel === (cfg.channel ?? 0));

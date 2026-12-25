@@ -39,6 +39,7 @@
 #include "firmware/p4/link/link_codec.h"
 #include "firmware/p4/link/link_mesh.h"
 #include "netstack_transport.h"
+#include "firmware/player_app/incident.h"
 #include "p4_health.h"
 #include "player_ffi.h"
 
@@ -884,13 +885,26 @@ static bool c6_update_older(const uint8_t *want) {
 
 void netstack_prepare_restart(void) {}
 
+// The link's buffers. main.cpp calls it before the LED buffers: this link is the only way to
+// reach the lamp, so a configuration that doesn't fit costs LEDs, never the link. (Up to
+// firmware 1.19.4 the link came last: 1024+1024 LEDs with Ethernet saved on left it nothing,
+// and only a USB erase got such a lamp back.) What is missing is taken again on a later call.
+bool link_reserve_buffers(void) {
+  const auto take = [](uint8_t *&p, size_t n, uint32_t caps) {
+    if (!p) p = static_cast<uint8_t *>(heap_caps_malloc(n, caps));
+    return p != nullptr;
+  };
+  if (!g_tx_mux) g_tx_mux = xSemaphoreCreateMutex();
+  const bool tx = take(g_tx_wire, LK_HEADER + LK_MTU, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+  const bool rx = take(g_rx_wire, kStreamCap, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+  const bool msg = take(g_msg, kMsgCap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  return g_tx_mux && tx && rx && msg;
+}
+
 void netstack_setup(void) {
-  g_tx_mux = xSemaphoreCreateMutex();
-  g_tx_wire = static_cast<uint8_t *>(heap_caps_malloc(LK_HEADER + LK_MTU, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
-  g_rx_wire = static_cast<uint8_t *>(heap_caps_malloc(kStreamCap, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
-  g_msg = static_cast<uint8_t *>(heap_caps_malloc(kMsgCap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-  if (!g_tx_wire || !g_rx_wire || !g_msg) {
-    printf("[link] out of memory\n");
+  if (!link_reserve_buffers()) {
+    printf("[link] out of memory: the C6 can't be reached; trying again\n");
+    if (lm_incident_capture) lm_incident_capture(lm_incident::kAllocFail, "c6_link", (int32_t)kStreamCap, 0);
     return;
   }
   const C6Bundle bundle = {reinterpret_cast<const uint8_t *>(c6_bundle_bin), c6_bundle_bin_len};
@@ -1017,7 +1031,7 @@ static void sdio_retry() {
 }
 
 bool netstack_service_due(void) {
-  if (!g_up) return g_msg != nullptr;  // the retry below
+  if (!g_up) return true;  // the retry below
   const int64_t now = esp_timer_get_time();
   return now - g_polled_us >= 1000 || now - g_hb_sent_us >= kHeartbeatUs;
 }
@@ -1081,7 +1095,7 @@ static void poll_console() {
 void netstack_loop(void) {
   poll_console();
   if (!g_up) {
-    if (g_msg) sdio_retry();
+    if (link_reserve_buffers()) sdio_retry();
     return;
   }
   const int64_t now = esp_timer_get_time();
