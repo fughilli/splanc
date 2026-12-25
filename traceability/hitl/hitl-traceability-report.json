@@ -20,11 +20,11 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 145,
+    "test_cases": 141,
     "test_cases_owned": 77,
-    "test_cases_unowned": 68,
+    "test_cases_unowned": 64,
     "test_cases_quarantined": 0,
-    "gaps": 128
+    "gaps": 124
   },
   "attribution": {
     "mode": "hybrid",
@@ -929,14 +929,6 @@
         "synthetic": true,
         "ran": true
       },
-      "suite:pi/hitl/harness/web_ota_journey": {
-        "cases": 1,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": true,
-        "ran": true
-      },
       "suite:pi/hitl/harness/wide_uniforms_netstack": {
         "cases": 1,
         "owned": 0,
@@ -946,30 +938,6 @@
         "ran": true
       },
       "suite:pi/hitl/harness/wifi_cadence": {
-        "cases": 1,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": true,
-        "ran": true
-      },
-      "suite:pi/hitl/phone/android_ble_perf": {
-        "cases": 1,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": true,
-        "ran": true
-      },
-      "suite:pi/hitl/phone/android_journeys": {
-        "cases": 1,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": true,
-        "ran": true
-      },
-      "suite:pi/hitl/phone/android_kiosk_journey": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -1367,12 +1335,6 @@
       {
         "code": "unscoped-evidence",
         "severity": "warning",
-        "message": "suite:pi/hitl/harness/web_ota_journey: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/web_ota_journey or pass the report under its target's bazel-testlogs path",
-        "target": "suite:pi/hitl/harness/web_ota_journey"
-      },
-      {
-        "code": "unscoped-evidence",
-        "severity": "warning",
         "message": "suite:pi/hitl/harness/wide_uniforms_netstack: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/wide_uniforms_netstack or pass the report under its target's bazel-testlogs path",
         "target": "suite:pi/hitl/harness/wide_uniforms_netstack"
       },
@@ -1381,24 +1343,6 @@
         "severity": "warning",
         "message": "suite:pi/hitl/harness/wifi_cadence: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/wifi_cadence or pass the report under its target's bazel-testlogs path",
         "target": "suite:pi/hitl/harness/wifi_cadence"
-      },
-      {
-        "code": "unscoped-evidence",
-        "severity": "warning",
-        "message": "suite:pi/hitl/phone/android_ble_perf: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/phone/android_ble_perf or pass the report under its target's bazel-testlogs path",
-        "target": "suite:pi/hitl/phone/android_ble_perf"
-      },
-      {
-        "code": "unscoped-evidence",
-        "severity": "warning",
-        "message": "suite:pi/hitl/phone/android_journeys: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/phone/android_journeys or pass the report under its target's bazel-testlogs path",
-        "target": "suite:pi/hitl/phone/android_journeys"
-      },
-      {
-        "code": "unscoped-evidence",
-        "severity": "warning",
-        "message": "suite:pi/hitl/phone/android_kiosk_journey: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/phone/android_kiosk_journey or pass the report under its target's bazel-testlogs path",
-        "target": "suite:pi/hitl/phone/android_kiosk_journey"
       }
     ],
     "granularity": {
@@ -3033,16 +2977,6 @@
       "synthetic": true
     },
     {
-      "case": "suite:pi/hitl/harness/web_ota_journey#[target]",
-      "target": "suite:pi/hitl/harness/web_ota_journey",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
       "case": "suite:pi/hitl/harness/wide_uniforms_netstack#[target]",
       "target": "suite:pi/hitl/harness/wide_uniforms_netstack",
       "path": "[target]",
@@ -3055,36 +2989,6 @@
     {
       "case": "suite:pi/hitl/harness/wifi_cadence#[target]",
       "target": "suite:pi/hitl/harness/wifi_cadence",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
-      "case": "suite:pi/hitl/phone/android_ble_perf#[target]",
-      "target": "suite:pi/hitl/phone/android_ble_perf",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
-      "case": "suite:pi/hitl/phone/android_journeys#[target]",
-      "target": "suite:pi/hitl/phone/android_journeys",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
-      "case": "suite:pi/hitl/phone/android_kiosk_journey#[target]",
-      "target": "suite:pi/hitl/phone/android_kiosk_journey",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -8600,12 +8504,6 @@
     },
     {
       "kind": "unscoped-evidence",
-      "entity": "suite:pi/hitl/harness/web_ota_journey",
-      "message": "suite:pi/hitl/harness/web_ota_journey: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/web_ota_journey or pass the report under its target's bazel-testlogs path",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unscoped-evidence",
       "entity": "suite:pi/hitl/harness/wide_uniforms_netstack",
       "message": "suite:pi/hitl/harness/wide_uniforms_netstack: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/wide_uniforms_netstack or pass the report under its target's bazel-testlogs path",
       "route": "autonomous"
@@ -8614,24 +8512,6 @@
       "kind": "unscoped-evidence",
       "entity": "suite:pi/hitl/harness/wifi_cadence",
       "message": "suite:pi/hitl/harness/wifi_cadence: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/harness/wifi_cadence or pass the report under its target's bazel-testlogs path",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unscoped-evidence",
-      "entity": "suite:pi/hitl/phone/android_ble_perf",
-      "message": "suite:pi/hitl/phone/android_ble_perf: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/phone/android_ble_perf or pass the report under its target's bazel-testlogs path",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unscoped-evidence",
-      "entity": "suite:pi/hitl/phone/android_journeys",
-      "message": "suite:pi/hitl/phone/android_journeys: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/phone/android_journeys or pass the report under its target's bazel-testlogs path",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unscoped-evidence",
-      "entity": "suite:pi/hitl/phone/android_kiosk_journey",
-      "message": "suite:pi/hitl/phone/android_kiosk_journey: JUnit outside a testlogs tree cannot be pinned to a build target; claim its cases as suite:pi/hitl/phone/android_kiosk_journey or pass the report under its target's bazel-testlogs path",
       "route": "autonomous"
     },
     {
