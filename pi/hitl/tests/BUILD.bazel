@@ -134,6 +134,7 @@ py_test(
         "test_time_base_skew.py",
         "test_tls_badmac.py",
         "test_tls_churn.py",
+        "test_train_base.py",
         "test_train_gate.py",
         "test_uniform_bench.py",
         "test_upgrade_keeps_wifi_core.py",
