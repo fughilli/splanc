@@ -335,7 +335,7 @@ const ERRORS: Record<string, string> = {
   bad_channel: "That output channel doesn't exist on this player.",
   emac_init: "The Ethernet controller didn't start (check the RMII clock).",
   netif: "The network interface didn't start.",
-  no_memory: "Not enough memory for Ethernet with this many LEDs. Lower the LED counts, then restart the lamp.",
+  no_memory: "Not enough memory for Ethernet right now. The lamp keeps trying; if it stays off, lower the LED counts.",
   no_link: "No Ethernet link: check the cable.",
   no_ethernet: "This player has no Ethernet.",
   bad_message: "The player didn't understand the request.",
