@@ -128,12 +128,19 @@ def test_bazel_impacted_tests_run(rules):
 
 @pytest.mark.parametrize(
     "path",
-    [".github/workflows/hitl.yaml", "pi/hitl/ci/select_core.py", "pi/hitl/reserve/catalog.json"],
+    [".github/workflows/hitl.yaml", "pi/hitl/ci/select_core.py", ".bazelversion"],
 )
-def test_lane_selection_and_rig_config_run_everything(rules, path):
+def test_lane_selection_and_bazel_version_run_everything(rules, path):
     s = _sel([path], [], rules)
     assert s.mode == sc.ALL
     assert s.tests[POOL[0]]["why"][0]["stage"] == "override"
+
+
+def test_a_rig_catalog_change_runs_only_what_bazel_says_reads_it(rules):
+    # The rigs serve their deployed catalog, never the one under test.
+    reads_it = "//pi/hitl/harness:rig_isolation"
+    s = _sel(["pi/hitl/reserve/catalog.json"], [reads_it], rules)
+    assert s.pool == [reads_it] and not any(s.lanes.values())
 
 
 def test_web_ota_code_selects_the_web_ota_journey(rules):
