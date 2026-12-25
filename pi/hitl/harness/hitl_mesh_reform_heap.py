@@ -129,6 +129,12 @@ def run(args: argparse.Namespace) -> int:
             _log(f"not listening at setup: {line.strip()}")
         results.update(unit=r._unit, ble=ble, state_bytes=state_bytes, needed=need)
         _log(f"state_bytes={state_bytes}: MESH ON needs one {need}-byte block")
+        if args.probe_listen:  # (a lamp with too many LEDs) say why, and keep the floor
+            results.update(_probe_listen(d, url))
+            with open(os.path.join(args.out, "results.json"), "w") as f:
+                json.dump(results, f, indent=1)
+            _log(f"RESULT {results['verdict']} {results['probe']}")
+            return 0 if results["verdict"] == "PASS" else 1
         cycles_mark = d.mark()
 
         hello_b64 = _player_hello_b64()
@@ -185,6 +191,42 @@ def run(args: argparse.Namespace) -> int:
         f"lowest_seen={results.get('lowest_free_seen')} {problems}"
     )
     return 0 if not problems else 1
+
+
+def _probe_listen(d, url: str) -> dict:
+    """A lamp that never has room: the console says it has too many LEDs, MESH ON refuses
+    to go under the heap floor, and the app's get_mesh carries MeshState.listen."""
+    from hitl_led_timing import _connect_ws, _rpc, _ssl_ctx
+
+    m0 = d.mark()
+    d.send("MESH INFO")
+    why = d.wait_raw(r"\[mesh\] discovery: too many LEDs", 10, m0)
+    m0 = d.mark()
+    d.send("MESH ON")
+    on = d.wait_raw(r"\[mesh\] (fail on|ok on|warn on)", 10, m0)
+
+    async def get_mesh() -> dict:
+        sock = await _connect_ws(url, _ssl_ctx(url))
+        async with sock:
+            await _rpc(sock, {"type": "hello", "client": "reform", "app_version": "1"}, "welcome")
+            return await _rpc(sock, {"type": "get_mesh"}, "mesh")
+
+    st = asyncio.run(get_mesh()).get("state") or {}
+    listen = st.get("listen") or {}
+    probe = {
+        "too_many_line": why.strip(),
+        "mesh_on": on.strip(),
+        "listen": listen,
+        "on": bool(st.get("on")),
+    }
+    problems = []
+    if "fail on: would leave" not in on:
+        problems.append("MESH ON did not refuse at the heap floor")
+    if not listen.get("tooManyLeds"):
+        problems.append("get_mesh has no listen.too_many_leds")
+    if not listen.get("maxLeds"):
+        problems.append("get_mesh has no listen.max_leds")
+    return {"probe": probe, "problems": problems, "verdict": "FAIL" if problems else "PASS"}
 
 
 def _player_hello_b64() -> str:
@@ -292,6 +334,11 @@ def _cycle(d, r, url: str, ble: str, kind: str, hello_b64: str, args) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    ap.add_argument(
+        "--probe-listen",
+        action="store_true",
+        help="a lamp with too many LEDs: check why it isn't listening and MESH ON's floor, no cycles",
     )
     ap.add_argument("--server", default=os.environ.get("HITL_SERVER"))
     ap.add_argument("--owner", default=os.environ.get("HITL_OWNER"))
