@@ -57,6 +57,7 @@ import time
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
+import phase_timer
 from hitl_mesh_apply_at_skew import TimeDut
 from hitl_mesh_smoke import _load_effect, _wait_lease
 from hitl_mesh_spike import _flash, _runfile
@@ -362,6 +363,7 @@ def run(args: argparse.Namespace) -> int:
                 except Exception:  # noqa: BLE001
                     pass
         s["seconds"] = round(time.monotonic() - t0, 1)
+        phase_timer.record(f"step/{name}", t0, time.monotonic())  # never cut, unlike the JSON
         for d in duts:
             ls = d.since(marks[d.label])
             s.setdefault("resets", {})[d.label] = sum(1 for t in ls if is_reset(t))
@@ -490,14 +492,18 @@ def run(args: argparse.Namespace) -> int:
                     d.proc.kill()
             d.proc = None
 
+        t_prov = time.monotonic()
         for d in duts:
             m = d.mark()
             d.send(f"PROV {ssid} {psk}", secret=True)
             lease(d, m)
+        phase_timer.record("setup/lease", t_prov, time.monotonic())
+        t_fx = time.monotonic()
         for d in duts:
             asyncio.run(_load_effect(d.url, tint, args.leds))
             asyncio.run(_set_pose(d.url, POSES.get(d.label)))
         time.sleep(args.settle)  # the harness's own connections closed; slots re-listening
+        phase_timer.record("setup/effect", t_fx, time.monotonic())
         record["units"] = {d.label: {"unit": d.res._unit, "ip": d.ip} for d in duts}
 
         def app_url(d: TimeDut) -> str:
