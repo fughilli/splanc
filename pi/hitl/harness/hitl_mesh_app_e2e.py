@@ -58,7 +58,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 import phase_timer
-from hitl_mesh_apply_at_skew import TimeDut
+from hitl_mesh_apply_at_skew import TimeDut, lease_all
 from hitl_mesh_smoke import _load_effect, _wait_lease
 from hitl_mesh_spike import _flash, _runfile
 from mesh_app_e2e_core import (
@@ -80,6 +80,8 @@ from mesh_smoke_core import is_reset
 from provision import ble_advertising
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
+# Going back to a after the member step: a user taps a and connects (a few seconds).
+BACK_TO_A_S = 20.0
 LABELS = "abc"
 DESKTOP = {"width": 1280, "height": 800}
 PHONE = {"width": 390, "height": 844}
@@ -463,8 +465,8 @@ def run(args: argparse.Namespace) -> int:
         fwd: dict[str, ExitStack] = {}
         ports: dict[str, int] = {}
 
-        def lease(d: TimeDut, since: int) -> None:
-            d.ip = _wait_lease(d, since, args.lease_timeout)
+        def lease(d: TimeDut, since: int, ip: str | None = None) -> None:
+            d.ip = ip or _wait_lease(d, since, args.lease_timeout)
             if d.label in fwd:
                 fwd.pop(d.label).close()
             es = ExitStack()
@@ -493,10 +495,12 @@ def run(args: argparse.Namespace) -> int:
             d.proc = None
 
         t_prov = time.monotonic()
-        for d in duts:
-            m = d.mark()
-            d.send(f"PROV {ssid} {psk}", secret=True)
-            lease(d, m)
+        lease_all(
+            duts,
+            lambda d: d.send(f"PROV {ssid} {psk}", secret=True),
+            lambda d, m: _wait_lease(d, m, args.lease_timeout),
+            lease,
+        )
         phase_timer.record("setup/lease", t_prov, time.monotonic())
         t_fx = time.monotonic()
         for d in duts:
@@ -1093,21 +1097,51 @@ def run(args: argparse.Namespace) -> int:
                     app.shot("member-b-detail")
                 s["phase"] = {d.label: info(d).get("phase") for d in duts}
                 # Back to a (the steps after this one drive the mesh through a).
+                # What a user does to go back: a's row, its summary, connect. Recorded (and
+                # gated): this used to wait out --connect-timeout silently when it never
+                # switched, and the later steps then ran through b.
                 devices_with_b()
                 app.click(f".screen--devices-lib button.device-row:has-text('{label('a')}')")
                 page.wait_for_timeout(1500)
-                # Exactly "Connect" ("Disconnect" contains it: a connected a offers that).
-                if app.visible(f"{summary} button:text-is('Connect')"):
-                    app.click(f"{summary} button:text-is('Connect')")
-                end = time.monotonic() + args.connect_timeout
-                while (
-                    time.monotonic() < end
-                    and page.evaluate("() => localStorage.getItem('ledmapper.activeDevice')")
-                    != dev_ids["a"]
-                ):
+                back: dict = {
+                    "buttons": buttons(f"{summary} button"),
+                    "status": app.text(":is(.k-sheet, .desktop-detail-panel) .sheet-status"),
+                    "clicked": None,
+                }
+                app.shot("member-back-to-a")
+                t_back = time.monotonic()
+                # Exact labels ("Disconnect" contains "Connect": a connected a offers that).
+                for lbl in ("Connect", "Try to connect"):
+                    if app.visible(f"{summary} button:text-is('{lbl}')"):
+                        app.click(f"{summary} button:text-is('{lbl}')")
+                        back["clicked"] = lbl
+                        break
+                back["seconds"] = None
+                end = time.monotonic() + BACK_TO_A_S
+                while time.monotonic() < end:
+                    st_ = page.evaluate(
+                        "() => { const p = document.querySelector('.desktop-connection.k-pill');"
+                        " return [p ? p.dataset.state : '',"
+                        " localStorage.getItem('ledmapper.activeDevice')]; }"
+                    )
+                    back["pill"], back["active"] = st_[0], st_[1]
+                    if st_[0] == "connected" and st_[1] == dev_ids["a"]:
+                        back["seconds"] = round(time.monotonic() - t_back, 1)
+                        break
                     page.wait_for_timeout(500)
+                back["active_is"] = next(
+                    (k for k, v in dev_ids.items() if v == back.get("active")), back.get("active")
+                )
+                app.shot("member-back-to-a-after")
+                s["back_to_a"] = back
                 app.close_sheets()
                 fails = []
+                if back["seconds"] is None:
+                    fails.append(
+                        f"did not get back to a within {BACK_TO_A_S:.0f}s (clicked"
+                        f" {back['clicked']!r}; a's summary {back['buttons']}, {back['status']!r};"
+                        f" pill {back.get('pill')!r}, active {back['active_is']!r})"
+                    )
                 if not connected_b:
                     fails.append(
                         f"no direct connection to b (via {s['via']}; mesh sheet {s['mesh_sheet_buttons']},"
