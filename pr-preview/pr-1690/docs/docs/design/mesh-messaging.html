@@ -1,0 +1,915 @@
+<!doctype html>
+<html class="no-js" lang="en" data-content_root="../../">
+  <head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html">
+        <link rel="prefetch" href="../../static/splanc-icon.svg" as="image">
+
+    <link rel="shortcut icon" href="../../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
+        <title>Mesh messaging: topics, neighbours and scenes - splanc developer docs</title>
+      <link rel="stylesheet" type="text/css" href="../../static/pygments.css?v=d111a655" />
+    <link rel="stylesheet" type="text/css" href="../../static/styles/furo.css?v=7bdb33bb" />
+    <link rel="stylesheet" type="text/css" href="../../static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../../static/sphinx-design.min.css?v=95c83b7e" />
+    <link rel="stylesheet" type="text/css" href="../../static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../../static/custom.css?v=36188834" />
+    
+    
+
+
+<style>
+  body {
+    --color-code-background: #f2f2f2;
+  --color-code-foreground: #1e1e1e;
+  --color-brand-primary: #084de7;
+  --color-brand-content: #084de7;
+  
+  }
+  @media not print {
+    body[data-theme="dark"] {
+      --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  --color-brand-primary: #5b9bff;
+  --color-brand-content: #5b9bff;
+  
+    }
+    @media (prefers-color-scheme: dark) {
+      body:not([data-theme="light"]) {
+        --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  --color-brand-primary: #5b9bff;
+  --color-brand-content: #5b9bff;
+  
+      }
+    }
+  }
+</style></head>
+  <body>
+    
+    <script>
+      document.body.dataset.theme = localStorage.getItem("theme") || "auto";
+    </script>
+    
+
+<svg xmlns="http://www.w3.org/2000/svg" style="display: none;">
+  <symbol id="svg-toc" viewBox="0 0 24 24">
+    <title>Contents</title>
+    <svg stroke="currentColor" fill="currentColor" stroke-width="0" viewBox="0 0 1024 1024">
+      <path d="M408 442h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8zm-8 204c0 4.4 3.6 8 8 8h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56zm504-486H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zm0 632H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zM115.4 518.9L271.7 642c5.8 4.6 14.4.5 14.4-6.9V388.9c0-7.4-8.5-11.5-14.4-6.9L115.4 505.1a8.74 8.74 0 0 0 0 13.8z"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+    <title>Menu</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-menu">
+      <line x1="3" y1="12" x2="21" y2="12"></line>
+      <line x1="3" y1="6" x2="21" y2="6"></line>
+      <line x1="3" y1="18" x2="21" y2="18"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+    <title>Expand</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-chevron-right">
+      <polyline points="9 18 15 12 9 6"></polyline>
+    </svg>
+  </symbol>
+  <symbol id="svg-sun" viewBox="0 0 24 24">
+    <title>Light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="feather-sun">
+      <circle cx="12" cy="12" r="5"></circle>
+      <line x1="12" y1="1" x2="12" y2="3"></line>
+      <line x1="12" y1="21" x2="12" y2="23"></line>
+      <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+      <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+      <line x1="1" y1="12" x2="3" y2="12"></line>
+      <line x1="21" y1="12" x2="23" y2="12"></line>
+      <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+      <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon" viewBox="0 0 24 24">
+    <title>Dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-moon">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454z" />
+    </svg>
+  </symbol>
+  <symbol id="svg-sun-with-moon" viewBox="0 0 24 24">
+    <title>Auto light/dark, in light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path style="opacity: 50%" d="M 5.411 14.504 C 5.471 14.504 5.532 14.504 5.591 14.504 C 3.639 16.319 4.383 19.569 6.931 20.352 C 7.693 20.586 8.512 20.551 9.25 20.252 C 8.023 23.207 4.056 23.725 2.11 21.184 C 0.166 18.642 1.702 14.949 4.874 14.536 C 5.051 14.512 5.231 14.5 5.411 14.5 L 5.411 14.504 Z"/>
+      <line x1="14.5" y1="3.25" x2="14.5" y2="1.25"/>
+      <line x1="14.5" y1="15.85" x2="14.5" y2="17.85"/>
+      <line x1="10.044" y1="5.094" x2="8.63" y2="3.68"/>
+      <line x1="19" y1="14.05" x2="20.414" y2="15.464"/>
+      <line x1="8.2" y1="9.55" x2="6.2" y2="9.55"/>
+      <line x1="20.8" y1="9.55" x2="22.8" y2="9.55"/>
+      <line x1="10.044" y1="14.006" x2="8.63" y2="15.42"/>
+      <line x1="19" y1="5.05" x2="20.414" y2="3.636"/>
+      <circle cx="14.5" cy="9.55" r="3.6"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon-with-sun" viewBox="0 0 24 24">
+    <title>Auto light/dark, in dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path d="M 8.282 7.007 C 8.385 7.007 8.494 7.007 8.595 7.007 C 5.18 10.184 6.481 15.869 10.942 17.24 C 12.275 17.648 13.706 17.589 15 17.066 C 12.851 22.236 5.91 23.143 2.505 18.696 C -0.897 14.249 1.791 7.786 7.342 7.063 C 7.652 7.021 7.965 7 8.282 7 L 8.282 7.007 Z"/>
+      <line style="opacity: 50%" x1="18" y1="3.705" x2="18" y2="2.5"/>
+      <line style="opacity: 50%" x1="18" y1="11.295" x2="18" y2="12.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="4.816" x2="14.464" y2="3.964"/>
+      <line style="opacity: 50%" x1="20.711" y1="10.212" x2="21.563" y2="11.063"/>
+      <line style="opacity: 50%" x1="14.205" y1="7.5" x2="13.001" y2="7.5"/>
+      <line style="opacity: 50%" x1="21.795" y1="7.5" x2="23" y2="7.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="10.184" x2="14.464" y2="11.036"/>
+      <line style="opacity: 50%" x1="20.711" y1="4.789" x2="21.563" y2="3.937"/>
+      <circle style="opacity: 50%" cx="18" cy="7.5" r="2.169"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-pencil" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-pencil-code">
+      <path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4" />
+      <path d="M13.5 6.5l4 4" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+  <symbol id="svg-eye" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-eye-code">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0" />
+      <path
+        d="M11.11 17.958c-3.209 -.307 -5.91 -2.293 -8.11 -5.958c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6c-.21 .352 -.427 .688 -.647 1.008" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+</svg>
+
+<input type="checkbox" class="sidebar-toggle" name="__navigation" id="__navigation" aria-label="Toggle site navigation sidebar">
+<input type="checkbox" class="sidebar-toggle" name="__toc" id="__toc" aria-label="Toggle table of contents sidebar">
+<label class="overlay sidebar-overlay" for="__navigation"></label>
+<label class="overlay toc-overlay" for="__toc"></label>
+
+<a class="skip-to-content muted-link" href="#furo-main-content">Skip to content</a>
+
+
+
+<div class="page">
+  <header class="mobile-header">
+    <div class="header-left">
+      <label class="nav-overlay-icon" for="__navigation">
+        <span class="icon"><svg><use href="#svg-menu"></use></svg></span>
+      </label>
+    </div>
+    <div class="header-center">
+      <a href="../../index.html"><div class="brand">splanc developer docs</div></a>
+    </div>
+    <div class="header-right">
+      <div class="theme-toggle-container theme-toggle-header">
+        <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+          <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+          <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+          <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+          <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+        </button>
+      </div>
+      <label class="toc-overlay-icon toc-header-icon" for="__toc">
+        <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+      </label>
+    </div>
+  </header>
+  <aside class="sidebar-drawer">
+    <div class="sidebar-container">
+      
+      <div class="sidebar-sticky"><a class="sidebar-brand" href="../../index.html">
+  <div class="sidebar-logo-container">
+    <img class="sidebar-logo" src="../../static/splanc-icon.svg" alt="Logo"/>
+  </div>
+  
+  <span class="sidebar-brand-text">splanc developer docs</span>
+  
+</a><form class="sidebar-search-container" method="get" action="../../search.html" role="search">
+  <input class="sidebar-search" placeholder="Search" name="q" aria-label="Search">
+  <input type="hidden" name="check_keywords" value="yes">
+  <input type="hidden" name="area" value="default">
+</form>
+<div id="searchbox"></div><div class="sidebar-scroll"><div class="sidebar-tree">
+  <p class="caption" role="heading"><span class="caption-text">Overview</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../quickstart.html">Quickstart</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../manifesto.html">The manifesto</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../whats-new.html">What's new</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../architecture.html">Architecture</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../../subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/web.html">The PWA (<code class="docutils literal notranslate"><span class="pre">web/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/firmware.html">The firmware (<code class="docutils literal notranslate"><span class="pre">firmware/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/fx-compiler.html">The effects compiler (<code class="docutils literal notranslate"><span class="pre">fx_compiler/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/solver.html">The solver (<code class="docutils literal notranslate"><span class="pre">solver/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/reconstruction.html">Reconstruction (<code class="docutils literal notranslate"><span class="pre">pi/reconstruction/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/protocol.html">The wire protocol (<code class="docutils literal notranslate"><span class="pre">shared/protocol/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/simulator.html">The simulator (<code class="docutils literal notranslate"><span class="pre">shared/simulator/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/agent.html">The agent bridge (<code class="docutils literal notranslate"><span class="pre">agent/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/hitl.html">HITL &amp; tooling (<code class="docutils literal notranslate"><span class="pre">pi/hitl/</span></code>, <code class="docutils literal notranslate"><span class="pre">tools/</span></code>)</a></li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Guides</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../DEVELOPERS.html">Developing splanc</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html">Quickstart</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#ask-an-ai-agent">Ask an AI agent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#hardware">Hardware</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#how-it-works">How it works</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#learn-more">Learn more</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../pi-bridge.html">Raspberry Pi bridge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../host-player.html">Host player: WLED / DDP / Art-Net</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/cloud-agent.html">Use Splanc from a cloud agent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/home-assistant.html">Use Splanc lamps in Home Assistant</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/matter.html">Splanc lamps in Apple Home and other Matter apps</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/relay-tailscale.html">Run your own relay with Tailscale</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../runbook.html">Runbook</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../release-clips.html">Feature-preview clips</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../next_steps.html">APP</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#firmware">FIRMWARE</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#effects-compiler">EFFECTS COMPILER</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#performance-monitoring">PERFORMANCE MONITORING</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Effects</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../EFFECTS.html">The splanc effects engine</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../fx-vm-performance.html">FX-VM performance</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Reference</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../led-mapper-design.html">LED Mapper — Design Doc (Android-first)</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../../design/index.html">Design notes</a><input aria-label="Toggle navigation of Design notes" class="toctree-checkbox" id="toctree-checkbox-2" name="toctree-checkbox-2" role="switch" type="checkbox"/><label for="toctree-checkbox-2"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="effects-runtime.html">The effects runtime</a></li>
+<li class="toctree-l2"><a class="reference internal" href="effects-compiler.html">The effects compiler</a></li>
+<li class="toctree-l2"><a class="reference internal" href="perf-monitoring.html">Performance monitoring</a></li>
+<li class="toctree-l2"><a class="reference internal" href="uniform-keypoints.html">FX decks, crossfade &amp; uniform keypoints</a></li>
+<li class="toctree-l2"><a class="reference internal" href="fx-debugger.html">FX debugger: pause, inspect, replay</a></li>
+<li class="toctree-l2"><a class="reference internal" href="effect-store.html">On-device effect store</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../vio-exploration.html">VIO solver exploration</a></li>
+<li class="toctree-l2"><a class="reference internal" href="strided-capture.html">Strided (diffuse) capture</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../blob-detection-playbook.html">Blob-detection playbook</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../esp32-led-mapping-plan.html">ESP32 LED-mapping plan</a></li>
+<li class="toctree-l2"><a class="reference internal" href="ram-budget.html">RAM budget</a></li>
+<li class="toctree-l2"><a class="reference internal" href="memory-regions.html">Memory regions &amp; the mode model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="heap-census.html">Post-boot heap census</a></li>
+<li class="toctree-l2"><a class="reference internal" href="kani-bazel.html">Kani under Bazel</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mbedtls-dynamic-buffers.html">mbedtls dynamic buffers</a></li>
+<li class="toctree-l2"><a class="reference internal" href="p4-c6-split.html">ESP32-P4 + ESP32-C6 split player</a></li>
+<li class="toctree-l2"><a class="reference internal" href="agent-multi-fixture.html">Multi-fixture agent hub</a></li>
+<li class="toctree-l2"><a class="reference internal" href="cloud-relay.html">Cloud relay + LAN bridge</a></li>
+<li class="toctree-l2"><a class="reference internal" href="app-ux-overhaul.html">App UX overhaul</a></li>
+<li class="toctree-l2"><a class="reference internal" href="ai-tiers.html">AI tiers (free / paid / self-serve)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="ios-support.html">iOS support</a></li>
+<li class="toctree-l2"><a class="reference internal" href="on-device-models.html">On-device models</a></li>
+<li class="toctree-l2"><a class="reference internal" href="effects-demo.html">Effects demo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../requirements-driven-development.html">Requirements-driven development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../infra-risk-analysis.html">Infrastructure risk analysis</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Meta</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../about-these-docs.html">How these docs are built</a></li>
+</ul>
+
+</div>
+</div>
+
+      </div>
+      
+    </div>
+  </aside>
+  <div class="main">
+    <div class="content">
+      <div class="article-container">
+        <a href="#" class="back-to-top muted-link">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+            <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+          </svg>
+          <span>Back to top</span>
+        </a>
+        <div class="content-icon-container">
+          <div class="view-this-page">
+  <a class="muted-link" href="https://github.com/fughilli/splanc/blob/main/docs/_sphinx/docs/design/mesh-messaging.md?plain=true" title="View this page">
+    <svg><use href="#svg-eye"></use></svg>
+    <span class="visually-hidden">View this page</span>
+  </a>
+</div><div class="edit-this-page">
+  <a class="muted-link" href="https://github.com/fughilli/splanc/edit/main/docs/_sphinx/docs/design/mesh-messaging.md" rel="edit" title="Edit this page">
+    <svg><use href="#svg-pencil"></use></svg>
+    <span class="visually-hidden">Edit this page</span>
+  </a>
+</div><div class="theme-toggle-container theme-toggle-content">
+            <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+              <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+              <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+              <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+              <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+            </button>
+          </div>
+          <label class="toc-overlay-icon toc-content-icon" for="__toc">
+            <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+          </label>
+        </div>
+        <article role="main" id="furo-main-content">
+          <section id="mesh-messaging-topics-neighbours-and-scenes">
+<h1>Mesh messaging: topics, neighbours and scenes<a class="headerlink" href="#mesh-messaging-topics-neighbours-and-scenes" title="Link to this heading">¶</a></h1>
+<p>Status: design (2026-12-24). Part A (topics, neighbours, IMU as the first publisher) is
+implemented in #1543. Parts B (scenes) and C (agent tools) are proposals awaiting the
+owner’s review of their shape.</p>
+<p>The owner’s direction (2026-12-24): IMU-over-mesh should not be purpose-built. The mesh
+should carry <strong>generic publish/subscribe</strong> and <strong>topological primitives</strong> (send to or
+receive from a neighbour, a neighbour’s heading and distance). The “magic rock” is then
+just another Splanc that publishes its IMU, and the other lamps run effects that subscribe
+to it. All of it must be doable by talking to the agent. Different subsets of the mesh
+should be able to run different programs in sync, as a cue-able <strong>scene</strong>.</p>
+<p>This replaces the purpose-built <code class="docutils literal notranslate"><span class="pre">mesh_imu_*</span></code> sharing first drafted in #1543
+(<a class="reference internal" href="sensor-core.html"><span class="std std-doc">sensor-core.md</span></a> §6.1).</p>
+<section id="what-already-exists-and-what-this-reuses">
+<h2>1. What already exists (and what this reuses)<a class="headerlink" href="#what-already-exists-and-what-this-reuses" title="Link to this heading">¶</a></h2>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Piece</p></th>
+<th class="head"><p>Where</p></th>
+<th class="head"><p>Reused as</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Uniform pool: fixed sensor/clock entries plus 8 dynamic named entries, bound to an effect’s uniforms by name at load, written each frame before <code class="docutils literal notranslate"><span class="pre">update()</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">firmware/player_app/uniform_pool.rs</span></code></p></td>
+<td><p>The <strong>one local value store</strong>. A topic is a pool entry.</p></td>
+</tr>
+<tr class="row-odd"><td><p>Driver <code class="docutils literal notranslate"><span class="pre">export</span></code>s published into the pool</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">driver_ffi.rs</span></code> <code class="docutils literal notranslate"><span class="pre">lm_drv_publish</span></code></p></td>
+<td><p>How an <strong>fx program publishes</strong></p></td>
+</tr>
+<tr class="row-even"><td><p>OSC latest-value mailbox drained at the frame boundary</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">ffi.rs</span></code> <code class="docutils literal notranslate"><span class="pre">lm_osc_post</span></code>/<code class="docutils literal notranslate"><span class="pre">lm_osc_drain</span></code></p></td>
+<td><p>The pattern for mesh input</p></td>
+</tr>
+<tr class="row-odd"><td><p>Topology gossip: every member’s room pose, radio neighbours (RSSI, delivery %), measured ranges; every member keeps every peer’s copy</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">firmware/mesh/src/topo.rs</span></code>, <code class="docutils literal notranslate"><span class="pre">MeshStack::peer_topo</span></code></p></td>
+<td><p>Neighbour heading and distance</p></td>
+</tr>
+<tr class="row-even"><td><p>FTM link ranging, 16-RTT mean, sigma 0.06-0.23 m, per-boot offset up to 2.6 m, <strong>off by default</strong></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">ranging.rs</span></code>, <a class="reference internal" href="mesh-ftm.html"><span class="std std-doc">mesh-ftm.md</span></a></p></td>
+<td><p>Distance when present</p></td>
+</tr>
+<tr class="row-odd"><td><p>M6 scene message (deck A/B blobs, <code class="docutils literal notranslate"><span class="pre">apply_at</span></code>, catch-up)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">Port::Scene</span></code>, <code class="docutils literal notranslate"><span class="pre">mesh_blob.rs</span></code>, <a class="reference internal" href="mesh-m6.html"><span class="std std-doc">mesh-m6.md</span></a></p></td>
+<td><p>Carrier for scene cues (part B)</p></td>
+</tr>
+<tr class="row-even"><td><p>Mesh group ids (u8, up to 8 per member, persisted, unused by app and agent)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">firmware/mesh/src/groups.rs</span></code></p></td>
+<td><p>Scene targets (part B)</p></td>
+</tr>
+<tr class="row-odd"><td><p>Proposed <code class="docutils literal notranslate"><span class="pre">peer_*</span></code>, <code class="docutils literal notranslate"><span class="pre">send</span></code>, <code class="docutils literal notranslate"><span class="pre">receive()</span></code> built-ins</p></td>
+<td><p><a class="reference internal" href="fx-mesh-state-and-agents.html"><span class="std std-doc">fx-mesh-state-and-agents.md</span></a> Part 2</p></td>
+<td><p>Per-peer messaging (later; needs opcodes)</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="part-a-topics">
+<h2>2. Part A: topics<a class="headerlink" href="#part-a-topics" title="Link to this heading">¶</a></h2>
+<section id="model">
+<h3>2.1 Model<a class="headerlink" href="#model" title="Link to this heading">¶</a></h3>
+<ul class="simple">
+<li><p>A <strong>topic</strong> is a name and a value: 1 to 16 <code class="docutils literal notranslate"><span class="pre">f32</span></code>s. Every FX type maps onto it:
+float (1), <code class="docutils literal notranslate"><span class="pre">vecN</span></code> (N), quat (4), int and bool (1, as the VM holds them), <code class="docutils literal notranslate"><span class="pre">mat3</span></code>/<code class="docutils literal notranslate"><span class="pre">mat4</span></code>
+(9/16), small arrays (up to 16).</p></li>
+<li><p>Names are <code class="docutils literal notranslate"><span class="pre">[a-z0-9_/]</span></code>, 1-23 bytes (they fit the pool’s and OSC’s 24-byte name), for
+example <code class="docutils literal notranslate"><span class="pre">imu/quat</span></code>, <code class="docutils literal notranslate"><span class="pre">beat/bpm</span></code>, <code class="docutils literal notranslate"><span class="pre">rock/spin</span></code>.</p></li>
+<li><p><strong>Last-value semantics.</strong> A receiver keeps the newest value of each topic and its age.
+It never queues, the same as OSC and live moves. A stream is just a topic published
+often. Events (a tap) are counters: a subscriber sees the count step.</p></li>
+<li><p>A topic is <strong>time-stamped with mesh time</strong> at the publisher (M4; members agree to 90 us).
+The receiver computes the age (<code class="docutils literal notranslate"><span class="pre">now</span> <span class="pre">-</span> <span class="pre">stamp</span></code>) and the end-to-end latency from it.</p></li>
+<li><p><strong>One namespace, local first.</strong> A lamp’s own publisher of a topic (its native IMU, its
+driver) wins over the same topic heard on the mesh. A lamp with no IMU therefore
+follows the rock’s <code class="docutils literal notranslate"><span class="pre">imu/*</span></code>. To make a lamp that has its own IMU follow the rock, the
+rock publishes under a prefix (<code class="docutils literal notranslate"><span class="pre">rock/imu/quat</span></code>, the publisher’s <code class="docutils literal notranslate"><span class="pre">prefix</span></code> setting).</p></li>
+<li><p><strong>Several publishers of one topic:</strong> the newest sample wins (per origin, a sequence
+number drops stale or duplicate copies). <code class="docutils literal notranslate"><span class="pre">list_topics</span></code> shows every origin.</p></li>
+</ul>
+</section>
+<section id="who-publishes">
+<h3>2.2 Who publishes<a class="headerlink" href="#who-publishes" title="Link to this heading">¶</a></h3>
+<ol class="arabic simple">
+<li><p><strong>Firmware sources.</strong> The native IMU publishes <code class="docutils literal notranslate"><span class="pre">imu/quat</span></code>, <code class="docutils literal notranslate"><span class="pre">imu/gravity</span></code>,
+<code class="docutils literal notranslate"><span class="pre">imu/lin_accel</span></code>, <code class="docutils literal notranslate"><span class="pre">imu/gyro</span></code>, <code class="docutils literal notranslate"><span class="pre">imu/shake</span></code>, <code class="docutils literal notranslate"><span class="pre">imu/tap</span></code>, <code class="docutils literal notranslate"><span class="pre">imu/shake_count</span></code> (the existing
+<code class="docutils literal notranslate"><span class="pre">imu_*</span></code> pool entries under topic names). It is paced: 20 Hz while moving (50 Hz cap), a
+500 ms keepalive at rest, and a tap or shake goes at the next slot. Beat (#1477, see
+§2.8) and OSC input are the next sources.</p></li>
+<li><p><strong>FX programs.</strong> A driver <code class="docutils literal notranslate"><span class="pre">export</span></code> with a <code class="docutils literal notranslate"><span class="pre">topic</span></code> annotation is published:
+<code class="docutils literal notranslate"><span class="pre">export</span> <span class="pre">vec3</span> <span class="pre">spin</span> <span class="pre">:</span> <span class="pre">topic</span> <span class="pre">&quot;rock/spin&quot;;</span></code>. It is written in <code class="docutils literal notranslate"><span class="pre">poll()</span></code>. The host already
+copies exports into the pool after each poll, and the mesh sends what changed at the
+topic’s rate. Effects cannot <code class="docutils literal notranslate"><span class="pre">export</span></code> today; when they can, the same annotation
+applies (an effect export is written in <code class="docutils literal notranslate"><span class="pre">update()</span></code>, once per frame). This needs a
+manifest change that older firmware skips safely, so it is not in part A.</p></li>
+<li><p><strong>Topology</strong> (local only, never sent): <code class="docutils literal notranslate"><span class="pre">mesh/peers</span></code> and <code class="docutils literal notranslate"><span class="pre">mesh/nearest</span></code> (§3).</p></li>
+</ol>
+<p>What goes on air is chosen per member: <code class="docutils literal notranslate"><span class="pre">MESH</span> <span class="pre">TOPIC</span> <span class="pre">pub</span> <span class="pre">&lt;name|prefix*&gt;</span> <span class="pre">[hz]</span></code>, and from
+the agent in part C. Defaults: the native IMU publishes when the mesh is on and an IMU is
+present; a driver’s topic exports publish when the driver loads.</p>
+</section>
+<section id="how-an-effect-subscribes">
+<h3>2.3 How an effect subscribes<a class="headerlink" href="#how-an-effect-subscribes" title="Link to this heading">¶</a></h3>
+<p>A uniform annotation binds it to a topic:</p>
+<div class="highlight-glsl notranslate"><div class="highlight"><pre><span></span><span class="k">uniform</span><span class="w"> </span><span class="kt">vec4</span><span class="w">  </span><span class="n">q</span><span class="w">     </span><span class="o">:</span><span class="w"> </span><span class="n">topic</span><span class="w"> </span><span class="err">&quot;</span><span class="n">imu</span><span class="o">/</span><span class="n">quat</span><span class="err">&quot;</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mo">0</span><span class="p">,</span><span class="w"> </span><span class="mo">0</span><span class="p">,</span><span class="w"> </span><span class="mo">0</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span><span class="w">  </span><span class="c1">// the rock&#39;s orientation</span>
+<span class="k">uniform</span><span class="w"> </span><span class="kt">float</span><span class="w"> </span><span class="n">taps</span><span class="w">  </span><span class="o">:</span><span class="w"> </span><span class="n">topic</span><span class="w"> </span><span class="err">&quot;</span><span class="n">imu</span><span class="o">/</span><span class="n">tap</span><span class="err">&quot;</span><span class="p">;</span><span class="w">                </span><span class="c1">// steps on every tap</span>
+<span class="k">uniform</span><span class="w"> </span><span class="kt">float</span><span class="w"> </span><span class="n">age</span><span class="w">   </span><span class="o">:</span><span class="w"> </span><span class="n">topic</span><span class="w"> </span><span class="err">&quot;</span><span class="n">imu</span><span class="o">/</span><span class="n">quat</span><span class="err">&quot;</span><span class="w"> </span><span class="n">age</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="n">e6</span><span class="p">;</span><span class="w">     </span><span class="c1">// seconds since the last sample</span>
+<span class="k">uniform</span><span class="w"> </span><span class="kt">float</span><span class="w"> </span><span class="n">spin</span><span class="w">  </span><span class="o">:</span><span class="w"> </span><span class="o">-</span><span class="mi">10</span><span class="w"> </span><span class="p">..</span><span class="w"> </span><span class="mi">10</span><span class="w"> </span><span class="n">topic</span><span class="w"> </span><span class="err">&quot;</span><span class="n">rock</span><span class="o">/</span><span class="n">spin</span><span class="err">&quot;</span><span class="p">;</span><span class="w">    </span><span class="c1">// a range still makes a slider</span>
+</pre></div>
+</div>
+<p>Why a uniform annotation, not new syntax or built-ins (evidence from the compiler and VM):</p>
+<ul class="simple">
+<li><p><strong>No VM cost and no bytecode change.</strong> A bound uniform is one <code class="docutils literal notranslate"><span class="pre">LoadUniform</span></code> per read
+plus a few stores per frame (sensor-core.md §6 “Cost”). A built-in is a new opcode
+touching ~7 linked places (enum, decoder, VM, compiler, disassembler, <code class="docutils literal notranslate"><span class="pre">opt.rs</span></code>, JIT),
+and at ~54 cycles of dispatch per op it is no cheaper.</p></li>
+<li><p><strong>Older firmware degrades gracefully.</strong> The annotation is one <code class="docutils literal notranslate"><span class="pre">&quot;topic&quot;</span></code> field in the
+manifest JSON, which older firmware’s scanner ignores. The uniform then stays at its
+default (or its slider), so the effect still runs. No format bump; the same reasoning
+that chose named uniforms for sensors in sensor-core.md §6.</p></li>
+<li><p><strong>Previews and manual control keep working.</strong> The web preview runs the same VM; a
+topic-bound uniform previews at its default or slider value, and the editor can feed
+a fake source the way <code class="docutils literal notranslate"><span class="pre">clockUniforms.ts</span></code> feeds the clock. OSC can set it too.</p></li>
+<li><p><strong>The binding is already generic.</strong> The pool binds any dynamic name to a uniform of
+the same name. The only gap is that a uniform name must be an identifier, and topic
+names have <code class="docutils literal notranslate"><span class="pre">/</span></code>. The annotation maps the identifier to the topic.</p></li>
+</ul>
+<p>The old fixed names (<code class="docutils literal notranslate"><span class="pre">imu_quat</span></code>, <code class="docutils literal notranslate"><span class="pre">mesh_imu_*</span></code>) keep working: <code class="docutils literal notranslate"><span class="pre">imu_quat</span></code> is the local
+entry of topic <code class="docutils literal notranslate"><span class="pre">imu/quat</span></code>. The <code class="docutils literal notranslate"><span class="pre">mesh_imu_*</span></code> names from the first draft of #1543 are
+dropped (never released).</p>
+</section>
+<section id="wire-format-port-topic-29">
+<h3>2.4 Wire format (<code class="docutils literal notranslate"><span class="pre">Port::Topic</span> <span class="pre">=</span> <span class="pre">29</span></code>)<a class="headerlink" href="#wire-format-port-topic-29" title="Link to this heading">¶</a></h3>
+<p>The port first reserved for the IMU sample becomes the topic port. Big-endian, like the
+rest of the mesh layer:</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>0     version (1)
+1     flags: bit 0 stamped (mesh time valid), bit 1 synthetic (test injection),
+             bits 2-3 scope (0 local: one hop; 1 mesh: relayed)
+2     seq u16 (per publisher; loss and staleness)
+4     stamp u32 (mesh time, low 32 bits, us)
+8     n u8 (records), then n records, each:
+        name length u8 (1..=23), name bytes,
+        kind u8: high nibble type (0 = f32 values), low nibble count-1 (1..=16 values),
+        values (count x f32)
+</pre></div>
+</div>
+<ul class="simple">
+<li><p>A packet carries several topics from one publisher (the IMU’s seven topics are 158 B,
+under the 192 B app payload).</p></li>
+<li><p>Decoders reject NaN values and unknown versions or types, and accept trailing bytes.</p></li>
+<li><p>Names travel in full (no hash table to keep in sync). A receiver that has never heard
+of a topic can still store it, and <code class="docutils literal notranslate"><span class="pre">list_topics</span></code> shows real names.</p></li>
+</ul>
+</section>
+<section id="receive-path-and-limits-c6-ram">
+<h3>2.5 Receive path and limits (C6 RAM)<a class="headerlink" href="#receive-path-and-limits-c6-ram" title="Link to this heading">¶</a></h3>
+<ul class="simple">
+<li><p>The mesh tick decodes topic packets and posts each record into a <strong>topic mailbox</strong>
+(latest value per name, 8 entries, a lock-free try-lock). The render task drains it
+at the frame boundary into the pool, under the player mutex, the same place the OSC
+mailbox drains. A full mailbox keeps the newest values, and a busy one is retried on
+the next tick, so nothing blocks either task.</p></li>
+<li><p>The pool’s dynamic entries carry each topic’s value, width, stamp and origin. A
+subscriber’s <code class="docutils literal notranslate"><span class="pre">age</span></code> uniform reads the stamp. Capacity: 8 dynamic entries today. It grows
+to 16 only if the boot-heap gate allows (each entry is ~92 B static; the gate leaves
+~5 KB spare at the calibration image, c6-boot-heap-budget).</p></li>
+<li><p>Mesh-side state (publisher pacers, per-origin seq and stats) is inside the heap-allocated
+<code class="docutils literal notranslate"><span class="pre">Mesh</span></code>, allocated only while the mesh is on: no boot-heap cost.</p></li>
+<li><p>Per-deck bindings stay at 12 (<code class="docutils literal notranslate"><span class="pre">MAX_BIND</span></code>).</p></li>
+</ul>
+</section>
+<section id="rates-airtime-and-control-priority">
+<h3>2.6 Rates, airtime and control priority<a class="headerlink" href="#rates-airtime-and-control-priority" title="Link to this heading">¶</a></h3>
+<p>Topic traffic must never starve control (effect cues, live moves, membership):</p>
+<ul class="simple">
+<li><p>Port 29 is <strong>bulk class</strong> (ports &gt;= 23). Control ports are <code class="docutils literal notranslate"><span class="pre">HIGH_PRIORITY</span></code>: the outbox
+sends them first and evicts bulk first, live moves keep 2 outbox slots free, and bulk
+sends are at least 20 ms apart. That caps a member at 50 topic packets/s in total.</p></li>
+<li><p>Per topic: a rate (default 20 Hz, max 50 Hz) and on-change sending with a keepalive
+(500 ms), so an idle publisher costs about 2 packets/s.</p></li>
+<li><p><strong>Scope decides the airtime.</strong> The mesh floods: every member relays a mesh-scope packet
+once, to each of its live neighbours, as acked unicasts. So a relayed stream costs
+about N x (N - 1) transmissions per sample. A local-scope stream costs N - 1.</p></li>
+</ul>
+<p>Estimated airtime for one publisher at 20 Hz, ~200 B on air per copy, ~0.45 ms per acked
+6 Mb/s unicast (to be replaced by the rig measurement, §5):</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Nodes (all in range)</p></th>
+<th class="head"><p>Local scope (N-1 copies)</p></th>
+<th class="head"><p>Mesh scope, flooded (N(N-1) copies)</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>3</p></td>
+<td><p>1.8 %</p></td>
+<td><p>5.4 %</p></td>
+</tr>
+<tr class="row-odd"><td><p>6</p></td>
+<td><p>4.5 %</p></td>
+<td><p>27 %</p></td>
+</tr>
+<tr class="row-even"><td><p>10</p></td>
+<td><p>8 %</p></td>
+<td><p>81 %, unworkable</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>So <strong>local scope is the default</strong>: a stream goes one hop, hop limit 0, never relayed.
+In a room, the rock is in range of every lamp. Mesh scope is opt-in per topic, for a lamp
+out of range of the publisher. Relays then coalesce latest-wins per (origin, topic), the
+way the gateway coalesces live moves. Budget rule: all topic streams together stay under
+20 % of airtime on a 10-node mesh, for example 2 publishers at 20 Hz local scope, or 1 at
+50 Hz.</p>
+<p>The first draft of #1543 relayed the IMU sample mesh-wide. That was fine on a 3-node rig
+and would not scale, which is why local scope is the default.</p>
+</section>
+<section id="inspection">
+<h3>2.7 Inspection<a class="headerlink" href="#inspection" title="Link to this heading">¶</a></h3>
+<ul class="simple">
+<li><p>Console <code class="docutils literal notranslate"><span class="pre">MESH</span> <span class="pre">TOPICS</span></code>: one line per topic: name, width, origin, rate, age, received,
+lost, latency percentiles, and what this member publishes.</p></li>
+<li><p>The same rows, as member records (§5), back the agent’s <code class="docutils literal notranslate"><span class="pre">list_topics</span></code> through the gateway.</p></li>
+</ul>
+</section>
+<section id="beat-over-the-mesh-1477-as-a-publisher">
+<h3>2.8 Beat over the mesh (#1477) as a publisher<a class="headerlink" href="#beat-over-the-mesh-1477-as-a-publisher" title="Link to this heading">¶</a></h3>
+<p>#1477 pools beat tracking across fixtures with its own port (28) and gossip records
+(Onsets, Model) sent one hop at 4 Hz. Under this design:</p>
+<ul class="simple">
+<li><p>Its <strong>outputs</strong> become topics: <code class="docutils literal notranslate"><span class="pre">beat/bpm</span></code>, <code class="docutils literal notranslate"><span class="pre">beat/conf</span></code>, <code class="docutils literal notranslate"><span class="pre">beat/count</span></code>, and <code class="docutils literal notranslate"><span class="pre">beat/phase</span></code>.
+The phase should travel as an oscillator segment (anchor time, beat, period), not a
+sampled float, so receivers evaluate it at their frame time. That is one more value
+kind (type 1 = phase segment) in §2.4. Its four uniforms (<code class="docutils literal notranslate"><span class="pre">audio_bpm</span></code>,
+<code class="docutils literal notranslate"><span class="pre">audio_beat_phase</span></code>, …) become the local entries of those topics, as <code class="docutils literal notranslate"><span class="pre">imu_*</span></code> do.</p></li>
+<li><p>Its <strong>algorithm-internal gossip</strong> (per-neighbour onset hops, the consensus model) is not
+last-value state. It can stay a private payload on its own port, or become local-scope
+topics with per-origin merge. The coordinator decides with #1477’s author; #1477 is not
+edited here.</p></li>
+</ul>
+</section>
+</section>
+<section id="part-a-neighbours">
+<h2>3. Part A: neighbours<a class="headerlink" href="#part-a-neighbours" title="Link to this heading">¶</a></h2>
+<p>What a member knows about its neighbours, and how good it is:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Datum</p></th>
+<th class="head"><p>Source</p></th>
+<th class="head"><p>Measured or configured</p></th>
+<th class="head"><p>Accuracy</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Live one-hop neighbours (up to 8), RSSI, unicast delivery %</p></td>
+<td><p>Wi-Fi link table, topology gossip</p></td>
+<td><p>Measured</p></td>
+<td><p>RSSI is EWMA 1/8; live = heard in 5 s</p></td>
+</tr>
+<tr class="row-odd"><td><p>Distance to a neighbour</p></td>
+<td><p>FTM link ranging</p></td>
+<td><p>Measured, <strong>off by default</strong> (<code class="docutils literal notranslate"><span class="pre">MESH</span> <span class="pre">RANGE</span> <span class="pre">on</span></code>)</p></td>
+<td><p>sigma 0.06-0.23 m (16-RTT mean); per-boot offset up to 2.6 m, partly fixed by <code class="docutils literal notranslate"><span class="pre">force_phase</span></code>; uncalibrated; indoor multipath unmeasured</p></td>
+</tr>
+<tr class="row-even"><td><p>Position and heading of a neighbour</p></td>
+<td><p>Room poses set by the app/agent (<code class="docutils literal notranslate"><span class="pre">set_fixture_pose</span></code>), stored on each device, flooded in topology at cm resolution</p></td>
+<td><p>Configured</p></td>
+<td><p>As good as the localization (map error); only for posed fixtures in the same room</p></td>
+</tr>
+<tr class="row-odd"><td><p>Last hop of a received packet, routing table</p></td>
+<td><p>—</p></td>
+<td><p>Absent</p></td>
+<td><p>—</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Part A exposes this to effects as <strong>local topics</strong> (computed each tick from
+<code class="docutils literal notranslate"><span class="pre">peer_topo</span></code>, posted through the same mailbox, never sent on air):</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">mesh/peers</span></code> (float): live one-hop neighbours.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">mesh/nearest</span></code> (vec4): the nearest neighbour’s direction in this fixture’s frame
+(unit xyz) and its distance in metres. It uses the FTM range when ranged, else the
+pose distance. Without poses the direction is (0, 0, 0) and the distance falls back to
+the range alone; with neither, the distance is -1.</p></li>
+</ul>
+<p><strong>Send to all neighbours / receive from a neighbour</strong> is a local-scope topic: it reaches
+exactly the one-hop neighbours, and a subscriber gets the newest value from any of them.</p>
+<p><strong>Stubbed (needs the Part 2 built-ins in fx-mesh-state-and-agents.md):</strong> a send to one
+chosen peer, a <code class="docutils literal notranslate"><span class="pre">receive()</span></code> entry point with the sender’s id, and per-peer arrays
+(<code class="docutils literal notranslate"><span class="pre">peer_pos(i)</span></code>, <code class="docutils literal notranslate"><span class="pre">peer_id(i)</span></code>). These need new opcodes (a format bump), delivery
+guarantees (ACKed hand-off, D-509) and the entry-point fix in <code class="docutils literal notranslate"><span class="pre">opt.rs</span></code>. That is a
+separate PR; the topic port is the carrier they will use.</p>
+</section>
+<section id="part-b-scenes-proposal">
+<h2>4. Part B: scenes (proposal)<a class="headerlink" href="#part-b-scenes-proposal" title="Link to this heading">¶</a></h2>
+<p>A <strong>scene</strong> is a named, cue-able assignment of programs to fixtures, all on shared mesh
+time:</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>scene &quot;rock show&quot;
+  rock          -&gt; driver rockSpin.fxb, native IMU publishes imu/*   (prefix &quot;&quot;)
+  group 3 (all) -&gt; effect follow.fxb, uniforms {gain: 2}, keypoint &quot;warm&quot;
+  transition    crossfade 1.5 s
+</pre></div>
+</div>
+<ul class="simple">
+<li><p><strong>Targets</strong> are member node ids or <strong>mesh group ids</strong> (already on the wire, persisted
+on each member, unused today). The agent’s rooms map onto group ids, so “the living
+room” in a scene is a group.</p></li>
+<li><p><strong>Cue = one M6 scene message, extended</strong> (one mechanism, not a parallel one). Today a
+cue carries one look for all targets. It grows a list of (target -&gt; blob hashes,
+uniforms). Each member fetches only its own blobs (two-phase share), and everyone
+switches at one <code class="docutils literal notranslate"><span class="pre">apply_at</span></code> (measured 0.4-1.9 ms spread, same frame). Whole-mesh M6
+sharing becomes a scene with one entry targeting everyone.</p></li>
+<li><p><strong>Transitions</strong> use each member’s deck B: at <code class="docutils literal notranslate"><span class="pre">apply_at</span></code> every member starts
+<code class="docutils literal notranslate"><span class="pre">crossfade_to</span></code> its new program with the same duration, so the mesh fades as one.</p></li>
+<li><p><strong>Joining mid-scene.</strong> The gateway keeps the cued scene record (not just its own look).
+A member that joins or re-syncs gets <strong>its own</strong> entry, plus <code class="docutils literal notranslate"><span class="pre">shared</span> <span class="pre">state</span></code>. Today’s
+catch-up sends the gateway’s look to everyone, which would undo per-member assignments;
+this is the main firmware change.</p></li>
+<li><p><strong>Storage.</strong> Authoring and the library live in the app and the agent, next to effects.
+The cued scene is held by the gateway, and each member persists its own entry
+(<code class="docutils literal notranslate"><span class="pre">/lfs/mesh_look.bin</span></code>), so a reboot comes back in the scene.</p></li>
+<li><p><strong>Reconciled with what exists:</strong></p>
+<ul>
+<li><p>Keypoints stay the uniform presets inside an entry.</p></li>
+<li><p>Decks stay the per-member crossfade mechanism.</p></li>
+<li><p>Loops and schedules sequence scenes: a new entry or action kind, “cue scene X”. A
+scene cue made by a loop does not pause that loop; a manual cue pauses it as any
+manual change does today.</p></li>
+<li><p>“Group” already means LED groups, agent rooms and mesh group ids. Scenes use mesh
+group ids and say so in the UI (“fixture set”).</p></li>
+</ul>
+</li>
+<li><p><strong>Owner input needed</strong> before building: the app UX (where scenes are authored and cued;
+Show Mode’s DJ-style “cue” is deck loading, not a scene list), and whether scenes
+belong in the same library as effects.</p></li>
+</ul>
+</section>
+<section id="part-c-agent-tools">
+<h2>5. Part C: agent tools<a class="headerlink" href="#part-c-agent-tools" title="Link to this heading">¶</a></h2>
+<p>Built on two firmware pieces (feature <code class="docutils literal notranslate"><span class="pre">mesh_topics</span></code>):</p>
+<ul class="simple">
+<li><p><strong>Member records</strong>, a device-log part (<code class="docutils literal notranslate"><span class="pre">DEVICE_LOG_MEMBER</span> <span class="pre">=</span> <span class="pre">4</span></code>) read through the gateway
+like the member telemetry: fixed 40-byte records (firmware/player_app/member_record.rs,
+layout 1): IDENT (name, LED count, firmware word, capabilities), VERSION, one PROGRAM per
+loaded deck and the driver (effect id or driver name, hash), the PUBLISHER settings, and
+one TOPIC row per topic published, heard (rate, loss, latency median) or subscribed (the
+decks that bind it, who set it, its age). A member answers 3 records per mesh page, so a
+typical member is 2-4 pages (about a second through a gateway behind controls). The P4
+front end does not serve it yet (it answers <code class="docutils literal notranslate"><span class="pre">unsupported</span></code>).</p></li>
+<li><p><strong><code class="docutils literal notranslate"><span class="pre">set_topic</span></code></strong> (ClientMessage 170, relayed): <code class="docutils literal notranslate"><span class="pre">values</span></code> set a topic on the member as if
+heard (origin “control”, never re-published; the next real value replaces it); <code class="docutils literal notranslate"><span class="pre">publish</span></code>
+replaces the member’s publish settings (hz 0..50, scope, prefix ≤ 11 bytes; a prefix
+past 4 bytes pushes the IMU’s last topics out of its packet, and the records say which
+were sent). No reply.</p></li>
+<li><p>A gateway shares <code class="docutils literal notranslate"><span class="pre">mesh_send{inner:</span> <span class="pre">submit_driver}</span></code> to the named members as a blob, like
+a group module; each loads it on arrival and answers (<code class="docutils literal notranslate"><span class="pre">submit_driver.name</span></code> is what the
+records report).</p></li>
+</ul>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Tool</p></th>
+<th class="head"><p>New or changed</p></th>
+<th class="head"><p>What it does</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">get_mesh</span></code></p></td>
+<td><p>Changed</p></td>
+<td><p>Per member: firmware word and pose (topology), and with <code class="docutils literal notranslate"><span class="pre">details</span></code> (default) name, version, LEDs, capabilities, programs per deck and the driver, topics published/subscribed/heard and the publish settings; <code class="docutils literal notranslate"><span class="pre">gateway_info</span></code> for the gateway</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">list_topics</span></code></p></td>
+<td><p>New</p></td>
+<td><p>The live graph: per topic its publishers (node, rate, scope, age), subscribers (node, decks, effect ids, who set it, age) and where it is heard (from whom, rate, loss, latency)</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">publish_topic</span></code></p></td>
+<td><p>New</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">values</span></code>: set a topic on members; <code class="docutils literal notranslate"><span class="pre">hz</span></code> / <code class="docutils literal notranslate"><span class="pre">scope</span></code> / <code class="docutils literal notranslate"><span class="pre">prefix</span></code>: their publish settings. <code class="docutils literal notranslate"><span class="pre">nodes</span></code> names members (the gateway only if its own node is named)</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">deploy_driver</span></code></p></td>
+<td><p>Changed</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">nodes</span></code> (+ <code class="docutils literal notranslate"><span class="pre">gateway</span></code>): through the gateway to members by node id, compiled once; <code class="docutils literal notranslate"><span class="pre">name</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">deploy_effect</span></code></p></td>
+<td><p>Changed</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">nodes</span></code> (+ <code class="docutils literal notranslate"><span class="pre">gateway</span></code>): members by node id, also those the bridge has no connection to</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">save_scene</span></code>, <code class="docutils literal notranslate"><span class="pre">list_scenes</span></code>, <code class="docutils literal notranslate"><span class="pre">cue_scene</span></code></p></td>
+<td><p>New (with part B)</p></td>
+<td><p>Author, list and cue scenes; <code class="docutils literal notranslate"><span class="pre">cue_scene</span></code> takes a transition</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">mesh_send</span></code></p></td>
+<td><p>Changed</p></td>
+<td><p>Relays every arm the firmware relays (web/src/net/mesh.ts <code class="docutils literal notranslate"><span class="pre">MESH_FIRMWARE_RELAYED</span></code>, checked against gateway.rs <code class="docutils literal notranslate"><span class="pre">RELAYED</span></code> by mesh_test), less the ones with their own tool</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Skill text (agent/skill/SKILL.md): “the mesh, end to end” is the recipe: find the member
+with an IMU, deploy its driver and the subscriber effect by node, set its publication,
+then check <code class="docutils literal notranslate"><span class="pre">list_topics</span></code>.</p>
+</section>
+<section id="worked-example-the-rock-drives-the-lamps">
+<h2>6. Worked example: the rock drives the lamps<a class="headerlink" href="#worked-example-the-rock-drives-the-lamps" title="Link to this heading">¶</a></h2>
+<p>The user says: “Make the rock drive the lamps: tilt it and the room follows.”</p>
+<ol class="arabic">
+<li><p><code class="docutils literal notranslate"><span class="pre">get_mesh</span></code>: the agent finds the member that reports an IMU (“rock”) and the lamps.</p></li>
+<li><p>It searches the effects library for one with a <code class="docutils literal notranslate"><span class="pre">topic</span> <span class="pre">&quot;imu/gravity&quot;</span></code> uniform. If there
+is none, it writes one:</p>
+<div class="highlight-glsl notranslate"><div class="highlight"><pre><span></span><span class="k">uniform</span><span class="w"> </span><span class="kt">vec3</span><span class="w">  </span><span class="n">g</span><span class="w">   </span><span class="o">:</span><span class="w"> </span><span class="n">topic</span><span class="w"> </span><span class="err">&quot;</span><span class="n">imu</span><span class="o">/</span><span class="n">gravity</span><span class="err">&quot;</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mo">0</span><span class="p">,</span><span class="w"> </span><span class="o">-</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mo">0</span><span class="p">;</span><span class="w">  </span><span class="c1">// the rock&#39;s down, unit g</span>
+<span class="k">uniform</span><span class="w"> </span><span class="kt">float</span><span class="w"> </span><span class="n">age</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">topic</span><span class="w"> </span><span class="err">&quot;</span><span class="n">imu</span><span class="o">/</span><span class="n">gravity</span><span class="err">&quot;</span><span class="w"> </span><span class="n">age</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="n">e6</span><span class="p">;</span>
+<span class="kt">vec3</span><span class="w"> </span><span class="n">shade</span><span class="p">(</span><span class="n">Led</span><span class="w"> </span><span class="n">led</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">vec3</span><span class="w"> </span><span class="n">up</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">-</span><span class="n">normalize</span><span class="p">(</span><span class="n">g</span><span class="p">);</span><span class="w">                          </span><span class="c1">// tilt the rock, the light follows</span>
+<span class="w">  </span><span class="kt">float</span><span class="w"> </span><span class="n">lit</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">clamp</span><span class="p">(</span><span class="n">dot</span><span class="p">(</span><span class="n">normalize</span><span class="p">(</span><span class="n">led</span><span class="p">.</span><span class="n">room</span><span class="p">),</span><span class="w"> </span><span class="n">up</span><span class="p">),</span><span class="w"> </span><span class="mf">0.0</span><span class="p">,</span><span class="w"> </span><span class="mf">1.0</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">float</span><span class="w"> </span><span class="n">live</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">age</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mf">1.0</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="mf">1.0</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="mf">0.3</span><span class="p">;</span><span class="w">               </span><span class="c1">// dim when the rock goes quiet</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="kt">vec3</span><span class="p">(</span><span class="mf">1.0</span><span class="p">,</span><span class="w"> </span><span class="mf">0.5</span><span class="p">,</span><span class="w"> </span><span class="mf">0.2</span><span class="p">)</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">lit</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">live</span><span class="p">;</span>
+<span class="p">}</span>
+</pre></div>
+</div>
+</li>
+<li><p><code class="docutils literal notranslate"><span class="pre">deploy_effect</span></code> with <code class="docutils literal notranslate"><span class="pre">nodes</span></code> (the lamps). The rock’s native IMU already publishes
+<code class="docutils literal notranslate"><span class="pre">imu/*</span></code> at local scope (20 Hz while it moves); <code class="docutils literal notranslate"><span class="pre">publish_topic</span> <span class="pre">{nodes:</span> <span class="pre">[rock],</span> <span class="pre">scope:</span> <span class="pre">&quot;mesh&quot;}</span></code> floods it to lamps further away. Optionally <code class="docutils literal notranslate"><span class="pre">deploy_driver</span> <span class="pre">{nodes:</span> <span class="pre">[rock]}</span></code>
+with <code class="docutils literal notranslate"><span class="pre">export</span> <span class="pre">float</span> <span class="pre">spin</span> <span class="pre">:</span> <span class="pre">topic</span> <span class="pre">&quot;rock/spin&quot;;</span></code> for a derived value.</p></li>
+<li><p>With part B: <code class="docutils literal notranslate"><span class="pre">save_scene</span></code> “rock show” (rock -&gt; its driver, lamps -&gt; the effect), then
+<code class="docutils literal notranslate"><span class="pre">cue_scene</span></code>.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">list_topics</span></code>: <code class="docutils literal notranslate"><span class="pre">imu/gravity</span></code> from the rock at ~20 Hz, age under 100 ms on every lamp.</p></li>
+</ol>
+</section>
+<section id="tests">
+<h2>7. Tests<a class="headerlink" href="#tests" title="Link to this heading">¶</a></h2>
+<ul class="simple">
+<li><p>Host: topic codec, pacer, per-origin stats, mailbox, pool binding by topic, the
+compiler’s <code class="docutils literal notranslate"><span class="pre">topic</span></code> annotation, a 3-node <code class="docutils literal notranslate"><span class="pre">wifi_p2p</span></code> simulation that a local-scope topic
+reaches neighbours and is not relayed.</p></li>
+<li><p>HITL (rig, asserting, D-648):</p>
+<ul>
+<li><p><code class="docutils literal notranslate"><span class="pre">mesh_imu_share</span></code>, rewritten on topics: a synthetic IMU on one member, an effect
+with <code class="docutils literal notranslate"><span class="pre">topic</span> <span class="pre">&quot;imu/*&quot;</span></code> uniforms on another; rate, latency, loss, freshness, stale
+after stop.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">mesh_topic_pub</span></code>: a driver on one member publishes <code class="docutils literal notranslate"><span class="pre">test/count</span></code> from its <code class="docutils literal notranslate"><span class="pre">export</span></code>;
+an effect on the others subscribes. Asserts rate, latency, loss and in-order counts.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">mesh_neighbour</span></code>: a local-scope topic reaches the one-hop neighbours with relay
+counters unchanged; <code class="docutils literal notranslate"><span class="pre">mesh/peers</span></code> and <code class="docutils literal notranslate"><span class="pre">mesh/nearest</span></code> read back as expected.</p></li>
+<li><p>Each reports airtime (TX packets x size x rate) next to the estimate in §2.6.</p></li>
+</ul>
+</li>
+</ul>
+<p>Measured (hitl-rig-1, two C6s one hop apart on the rig AP’s channel, meshdev image):</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Test</p></th>
+<th class="head"><p>Rate at the subscriber</p></th>
+<th class="head"><p>Loss</p></th>
+<th class="head"><p>Latency on mesh time (p50 / p95 / p99 / max)</p></th>
+<th class="head"><p>Airtime</p></th>
+<th class="head"><p>Effect reads</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">mesh_imu_share</span></code> (20 Hz, local scope, 30 s)</p></td>
+<td><p>19.3 Hz (607 of 607)</p></td>
+<td><p>0</p></td>
+<td><p>9 / 15 / 22 / 71 ms</p></td>
+<td><p>1.0 %</p></td>
+<td><p>93 of 93 fresh (age ≤ 71 ms); age 2.5 s after the publisher stopped</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">mesh_topic_pub</span></code> (a driver’s <code class="docutils literal notranslate"><span class="pre">test/count</span></code>, 50 ms polls)</p></td>
+<td><p>19.3 Hz (603)</p></td>
+<td><p>0</p></td>
+<td><p>9 / 15 / 22 / 42 ms</p></td>
+<td><p>0.7 % (25 B packets)</p></td>
+<td><p>93 of 93 fresh, counts in order; age 2.6 s after the driver was removed</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">mesh_neighbour</span></code> (three C6s, a fake IMU on one, 20 s per phase): one-hop packets reached
+both neighbours (387 of 387 each), and each relayed 9 packets in the phase against 6
+in a quiet phase with nothing published (background floods), so the topic packets were not
+relayed. Flooded, each relayed 312-325 of the 387 and received 385-386. Airtime by the
+model: 2.1 % one hop and 6.2 % flooded for three nodes, matching §2.6’s 1.8 % and 5.4 %.
+The subscriber’s effect read <code class="docutils literal notranslate"><span class="pre">mesh/peers</span></code> = 2 and <code class="docutils literal notranslate"><span class="pre">mesh/nearest</span></code> = (0, 0, 0, -1): no
+poses or ranges were set on the rig.</p>
+<p>Latency runs from the read on the publisher to the subscriber’s mesh tick; add up to one
+frame before an effect’s <code class="docutils literal notranslate"><span class="pre">update()</span></code> sees it. Airtime is the model in
+<code class="docutils literal notranslate"><span class="pre">pi/hitl/harness/mesh_topics_core.py</span></code> (about 0.53 ms per acked 6 Mb/s copy of a 158 B
+packet), a little above §2.6’s 0.45 ms.</p>
+</section>
+<section id="plan">
+<h2>8. Plan<a class="headerlink" href="#plan" title="Link to this heading">¶</a></h2>
+<ol class="arabic simple">
+<li><p><strong>(a) #1543:</strong> this doc, topics, neighbours, IMU as the first publisher, the tests above.</p></li>
+<li><p><strong>(b) Scenes:</strong> after the owner reviews §4.</p></li>
+<li><p><strong>(c) Agent tools:</strong> §5, after (b)’s shape is agreed (<code class="docutils literal notranslate"><span class="pre">list_topics</span></code>, <code class="docutils literal notranslate"><span class="pre">publish_topic</span></code>
+and the <code class="docutils literal notranslate"><span class="pre">get_mesh</span></code> changes can land before scenes).</p></li>
+<li><p><strong>Later:</strong> effect <code class="docutils literal notranslate"><span class="pre">export</span></code>s, per-peer messaging built-ins (fx-mesh-state-and-agents.md
+Part 2), #1477’s outputs as topics, OSC input as a publisher.</p></li>
+</ol>
+</section>
+</section>
+
+        </article>
+      </div>
+      <footer>
+        
+        <div class="related-pages">
+          
+          
+        </div>
+        <div class="bottom-of-page">
+          <div class="left-details">
+            <div class="copyright">
+                Copyright &#169; Kevin Balke and the splanc contributors — AGPL-3.0-or-later
+            </div>
+            Made with <a href="https://www.sphinx-doc.org/">Sphinx</a> and <a class="muted-link" href="https://pradyunsg.me">@pradyunsg</a>'s
+            
+            <a href="https://github.com/pradyunsg/furo">Furo</a>
+            
+          </div>
+          <div class="right-details">
+            
+          </div>
+        </div>
+        
+      </footer>
+    </div>
+    <aside class="toc-drawer">
+      
+      
+      <div class="toc-sticky toc-scroll">
+        <div class="toc-title-container">
+          <span class="toc-title">
+            On this page
+          </span>
+        </div>
+        <div class="toc-tree-container">
+          <div class="toc-tree">
+            <ul>
+<li><a class="reference internal" href="#">Mesh messaging: topics, neighbours and scenes</a><ul>
+<li><a class="reference internal" href="#what-already-exists-and-what-this-reuses">1. What already exists (and what this reuses)</a></li>
+<li><a class="reference internal" href="#part-a-topics">2. Part A: topics</a><ul>
+<li><a class="reference internal" href="#model">2.1 Model</a></li>
+<li><a class="reference internal" href="#who-publishes">2.2 Who publishes</a></li>
+<li><a class="reference internal" href="#how-an-effect-subscribes">2.3 How an effect subscribes</a></li>
+<li><a class="reference internal" href="#wire-format-port-topic-29">2.4 Wire format (<code class="docutils literal notranslate"><span class="pre">Port::Topic</span> <span class="pre">=</span> <span class="pre">29</span></code>)</a></li>
+<li><a class="reference internal" href="#receive-path-and-limits-c6-ram">2.5 Receive path and limits (C6 RAM)</a></li>
+<li><a class="reference internal" href="#rates-airtime-and-control-priority">2.6 Rates, airtime and control priority</a></li>
+<li><a class="reference internal" href="#inspection">2.7 Inspection</a></li>
+<li><a class="reference internal" href="#beat-over-the-mesh-1477-as-a-publisher">2.8 Beat over the mesh (#1477) as a publisher</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#part-a-neighbours">3. Part A: neighbours</a></li>
+<li><a class="reference internal" href="#part-b-scenes-proposal">4. Part B: scenes (proposal)</a></li>
+<li><a class="reference internal" href="#part-c-agent-tools">5. Part C: agent tools</a></li>
+<li><a class="reference internal" href="#worked-example-the-rock-drives-the-lamps">6. Worked example: the rock drives the lamps</a></li>
+<li><a class="reference internal" href="#tests">7. Tests</a></li>
+<li><a class="reference internal" href="#plan">8. Plan</a></li>
+</ul>
+</li>
+</ul>
+
+          </div>
+        </div>
+      </div>
+      
+      
+    </aside>
+  </div>
+</div><script src="../../static/documentation_options.js?v=8a448e45"></script>
+    <script src="../../static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../../static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../../static/scripts/furo.js?v=46bd48cc"></script>
+    <script src="../../static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../../static/copybutton.js?v=fd10adb8"></script>
+    <script src="../../static/design-tabs.js?v=f930bc37"></script>
+    </body>
+</html>
