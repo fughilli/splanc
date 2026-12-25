@@ -1404,8 +1404,9 @@ class Reservation:
 
     # --- release-time DUT park (dut_park) ----------------------------------
     def _park_duts(self) -> None:
-        """Leave this reservation's native-USB C6/C3 DUTs in the ROM download loop so
-        they drop off the bench AP until the next flash or reset (see dut_park). Runs
+        """Leave this reservation's native-USB C6/C3 DUTs in the ROM download loop, and a
+        P4's C6 front end in Wi-Fi offline mode, so they drop off the bench AP until the
+        next flash, reset or provision (see dut_park). Runs
         after the serial capture has released the port. Never fails the test."""
         if not self.user or not self.id or self._unit_env is None:
             return
@@ -1415,21 +1416,21 @@ class Reservation:
         if dut_park.is_fixture(self._unit_env, self._unit or ""):
             print(f"[park] skipped: {self._unit} is a fixture (left running)", flush=True)
             return
+        cmds = []
         indexes = dut_park.park_indexes(self._unit_env, self._unit or "")
-        if not indexes:
-            return
-        try:
-            p = self.ssh(
-                dut_park.park_cmd(indexes),
-                capture=True,
-                timeout=dut_park.REMOTE_TIMEOUT,
-                _raw=True,
-            )
-            lines = dut_park.parse(p.stdout or "") or [f"park: rc={p.returncode}"]
-        except Exception as e:  # noqa: BLE001 — the park is hygiene, never the verdict
-            lines = [f"park: unavailable: {e}"]
-        for line in lines:
-            print(f"[{line.split(':', 1)[0]}]{line.split(':', 1)[1]}", flush=True)
+        if indexes:
+            cmds.append(dut_park.park_cmd(indexes))
+        console = dut_park.console_park_indexes(self._unit_env, self._unit or "")
+        if console:  # a P4: Wi-Fi offline on its console (dut_park)
+            cmds.append(dut_park.console_park_cmd(console))
+        for cmd in cmds:
+            try:
+                p = self.ssh(cmd, capture=True, timeout=dut_park.REMOTE_TIMEOUT, _raw=True)
+                lines = dut_park.parse(p.stdout or "") or [f"park: rc={p.returncode}"]
+            except Exception as e:  # noqa: BLE001 — the park is hygiene, never the verdict
+                lines = [f"park: unavailable: {e}"]
+            for line in lines:
+                print(f"[{line.split(':', 1)[0]}]{line.split(':', 1)[1]}", flush=True)
 
     # --- esptool reset selection (esptool_reset) ---------------------------
     def _esptool_setup(self) -> None:
