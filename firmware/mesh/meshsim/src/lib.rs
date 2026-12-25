@@ -1020,6 +1020,11 @@ pub struct BleSim {
     next_beacon: i64,
     next_plan: i64,
     rng: u64,
+    /// Share of link frames lost (a weak link, a congested leg): the connection stays up.
+    pub loss: f64,
+    /// Until this sim time no frame crosses any link, the connections staying up (a lamp's
+    /// loop stalled on a flash write or an update).
+    pub mute_until: i64,
     pub stats: BleSimStats,
 }
 
@@ -1031,6 +1036,8 @@ pub struct BleSimStats {
     pub links_closed: u32,
     pub frames: u32,
     pub bytes: u64,
+    /// Link frames lost to [`BleSim::loss`] or [`BleSim::mute_until`].
+    pub lost: u32,
 }
 
 /// The connection interval when idle, and the link's raw rate while busy (design §4: PR
@@ -1211,6 +1218,11 @@ impl World {
         let arrived: Vec<_> = self.ble.inflight.iter().filter(|f| f.0 <= now).cloned().collect();
         self.ble.inflight.retain(|f| f.0 > now);
         for (_, to, f) in arrived {
+            let lost = now < self.ble.mute_until || (self.ble.loss > 0.0 && (self.ble.rand() % 1_000_000) as f64 / 1e6 < self.ble.loss);
+            if lost {
+                self.ble.stats.lost += 1;
+                continue;
+            }
             let local = self.local(to);
             self.nodes[to].stack.node.backhaul.on_ble(local, &f);
         }
