@@ -215,6 +215,7 @@ py_library(
         "mesh_topics_core.py",
         "mesh_txpower_core.py",
         "netstack_c5_rx_sniff_core.py",
+        "netstack_c5_txrx_core.py",
         "no_reboot_no_park_core.py",
         "osc_deck_follow_core.py",
         "ota_core.py",
@@ -3849,6 +3850,31 @@ py_test(
     env = {"HITL_BUNDLE_RUNFILE": "_main/firmware/netstack/c5_rx_sniff_flashbundle.tar"},
     imports = ["."],
     main = "hitl_netstack_c5_rx_sniff.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "@rules_python//python/runfiles",
+    ],
+)
+
+# netstack ESP32-C5 port, M2: transmit from our TX ring through the C5's per-queue TX block
+# (probe responses to our MAC, ACK timeouts to a ghost station, AP ACK rate measured) + the
+# RX hand-over study and its fix. Verdict re-check is pure in netstack_c5_txrx_core.py
+# (unit-tested in //pi/hitl/tests:hitl_test).
+py_test(
+    name = "netstack_c5_txrx",
+    timeout = "eternal",  # may queue on the shared bench
+    srcs = [
+        "hitl_netstack_c5_rx_sniff.py",
+        "hitl_netstack_c5_txrx.py",
+    ],
+    data = ["//firmware/netstack:c5_txrx_probe_flashbundle"],
+    env = {"HITL_BUNDLE_RUNFILE": "_main/firmware/netstack/c5_txrx_probe_flashbundle.tar"},
+    imports = ["."],
+    main = "hitl_netstack_c5_txrx.py",
     tags = [
         "hitl",
         "manual",
