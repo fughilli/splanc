@@ -1582,8 +1582,70 @@ body.is-locked {
   color: var(--text-dim);
   font-weight: 400;
 }
+/* The whole strip drags the fader (crossfaderDrag.ts), out to the panel's edges. */
+.show-xfader-grab {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin: calc(-1 * var(--sp-3)) calc(-1 * var(--sp-3)) 0;
+  padding: var(--sp-3) var(--sp-3) 0;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.show-xfader-grab:active {
+  cursor: grabbing;
+}
 .show-xfader-input {
+  --xf-thumb-px: 48px;
+  --xf-track: linear-gradient(
+    to right,
+    color-mix(in srgb, var(--accent) 55%, var(--surface-2)),
+    color-mix(in srgb, var(--ok) 55%, var(--surface-2))
+  );
+  appearance: none;
+  -webkit-appearance: none;
   width: 100%;
+  height: 56px;
+  margin: 0;
+  background: transparent;
+  border-radius: var(--r-ctrl);
+  pointer-events: none;
+}
+.show-xfader-input::-webkit-slider-runnable-track {
+  height: 12px;
+  border-radius: 999px;
+  background: var(--xf-track);
+}
+.show-xfader-input::-moz-range-track {
+  height: 12px;
+  border-radius: 999px;
+  background: var(--xf-track);
+}
+/* A fader cap: a center line on a block tall enough for a thumb. */
+.show-xfader-input::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  box-sizing: border-box;
+  width: var(--xf-thumb-px);
+  height: 52px;
+  margin-top: -20px;
+  border: 2px solid var(--surface);
+  border-radius: var(--r-ctrl);
+  background: linear-gradient(to right, transparent calc(50% - 1.5px), var(--surface) 0 calc(50% + 1.5px), transparent 0), var(--text);
+}
+.show-xfader-input::-moz-range-thumb {
+  box-sizing: border-box;
+  width: var(--xf-thumb-px);
+  height: 52px;
+  border: 2px solid var(--surface);
+  border-radius: var(--r-ctrl);
+  background: linear-gradient(to right, transparent calc(50% - 1.5px), var(--surface) 0 calc(50% + 1.5px), transparent 0), var(--text);
+}
+.show-xfader-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 .show-mode-btn {
   align-self: flex-end;
@@ -1594,11 +1656,12 @@ body.is-locked {
   gap: var(--sp-2);
   flex: 1 1 0;
   /* Never squeeze the list below a few rows; past that the page scrolls. */
-  min-height: 13rem;
+  min-height: 20rem;
 }
 .show-list-head {
   display: flex;
-  justify-content: space-between;
+  align-items: center;
+  gap: var(--sp-2);
   font-size: 0.8em;
   font-weight: 600;
   color: var(--text-dim);
@@ -1607,6 +1670,32 @@ body.is-locked {
 }
 .show-list-count {
   font-weight: 400;
+}
+.show-move-btn {
+  margin-left: auto;
+}
+/* One line of folder tabs; swipe sideways for more. */
+.show-folders {
+  display: flex;
+  flex: none;
+  gap: var(--sp-2);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.show-folders[hidden] {
+  display: none;
+}
+.show-folders::-webkit-scrollbar {
+  display: none;
+}
+.show-folders .k-chip {
+  flex: none;
+  min-height: 40px;
+  padding-inline: var(--sp-3);
+}
+.show-folder-count {
+  opacity: 0.7;
 }
 /* The nested scroll view: its own scroller, no scroll chaining into the page
  * (overscroll-behavior), momentum touch scrolling on iOS, vertical pans only. */
@@ -1634,7 +1723,7 @@ body.is-locked {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
-  padding: var(--sp-2) var(--sp-3);
+  padding: var(--sp-1) var(--sp-2);
   border: 1px solid transparent;
   border-radius: var(--radius);
   cursor: pointer;
@@ -1650,6 +1739,10 @@ body.is-locked {
 .show-list[data-browse="1"] .show-row--focus {
   border-color: var(--ok);
   background: color-mix(in srgb, var(--ok) 12%, transparent);
+}
+.show-thumb {
+  width: 48px;
+  height: 48px;
 }
 .show-row-name {
   flex: 1;

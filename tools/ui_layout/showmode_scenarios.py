@@ -32,4 +32,18 @@ SCENARIOS = [
         steps=[("wait_for", ".show-deck[data-deck='1'] .kp-head", 15000)],
         expect=".show-deck[data-deck='0'] .kp-head",
     ),
+    # An effect moved to a folder from the list: the folder tabs, with that folder open.
+    Scenario(
+        "showmode-folder",
+        "#/show",
+        search=DEMO,
+        steps=[
+            ("wait_for", ".show-row", 15000),
+            ("click", ".show-move-btn"),
+            ("fill", ".folder-new input", "Friday set"),
+            ("click", ".folder-new button"),
+            ("click", ".show-folders .k-chip:has-text('Friday set')"),
+        ],
+        expect=".show-folders .k-chip--on:has-text('Friday set')",
+    ),
 ]

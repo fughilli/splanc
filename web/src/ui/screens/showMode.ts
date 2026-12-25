@@ -18,11 +18,12 @@
  * a relative encoder mode (midi/encoder.ts), so it scrolls indefinitely — and
  * the encoder's push loads the highlighted effect onto that deck: cue, or take
  * (load + crossfade to it). midi/twister.ts can set a Midi Fighter Twister up
- * for this over SysEx (twisterSetup.ts).
+ * for this over SysEx (twisterSetup.ts). Folder tabs narrow the list to one of
+ * the library's folders (showFolders.ts), so a set can be browsed on its own.
  */
 
 import { linkGroupsBeforeSend, toastGroupWarnings } from "../../fx/groupSend";
-import { Button, IconButton, Sheet, EmptyState, toast, icon } from "../kit";
+import { Button, Chip, IconButton, Sheet, EmptyState, toast, icon } from "../kit";
 import { effectStore, type StoredEffect } from "../../store/effectStore";
 import { deviceEffects } from "../../store/deviceEffects";
 import { deviceStore } from "../../store/deviceStore";
@@ -52,6 +53,12 @@ import {
 } from "../../midi/showRouter";
 import { FxCompilerWorker } from "../../effects/editor/compiler";
 import { KeypointStrip } from "./keypointStrip";
+import { attachCrossfaderDrag } from "./crossfaderDrag";
+import { EffectThumbnailLoops } from "./effectThumbnailLoops";
+import { openFolderPicker } from "./folders";
+import { folderTabs, inFolder, saveFolderView, savedFolderView, validView, type FolderTab, type FolderView } from "./showFolders";
+import { createThumbnailWorker } from "../../fx/thumbnailStartup";
+import { getAppearance, subscribeAppearance } from "../../store/appearance";
 import { appState } from "../app/state";
 import type { Router, Screen } from "../app/router";
 
@@ -71,7 +78,11 @@ export function ShowModeScreen(_router: Router): Screen {
     { effectId: null, name: "", playing: false },
     { effectId: null, name: "", playing: false },
   ];
+  let allEffects: StoredEffect[] = [];
+  /** The effects listed now: those in the open folder. */
   let library: StoredEffect[] = [];
+  let tabs: FolderTab[] = [];
+  let view: FolderView = "all";
   let focusIndex = 0;
   let crossfade = 0; // 0..1 (0 = all A, 1 = all B)
   let mode = 0; // 0 = linear RGB, 1 = linear HSV
@@ -258,6 +269,12 @@ export function ShowModeScreen(_router: Router): Screen {
       case "list.next":
         moveFocus(1);
         break;
+      case "folder.prev":
+        stepFolder(-1);
+        break;
+      case "folder.next":
+        stepFolder(1);
+        break;
       case "deckA.load":
         browseDeck = 0;
         void loadHighlighted(0);
@@ -365,10 +382,19 @@ export function ShowModeScreen(_router: Router): Screen {
   fader.className = "show-xfader-input";
   fader.setAttribute("aria-label", "Crossfade A to B");
   fader.addEventListener("input", () => setCrossfade(Number(fader.value), true));
+  // The labels and the fader are one drag target.
+  const grab = document.createElement("div");
+  grab.className = "show-xfader-grab";
+  grab.append(xfLabels, fader);
+  attachCrossfaderDrag(grab, fader, {
+    value: () => crossfade,
+    onGrab: () => cancelAnimationFrame(fadeRaf),
+    onMove: (v) => setCrossfade(v, true),
+  });
   const modeBtn = Button({ label: "RGB", variant: "quiet", onClick: toggleMode });
   modeBtn.classList.add("show-mode-btn");
   modeBtn.title = "Blend colour space: linear RGB vs linear HSV";
-  xfWrap.append(xfLabels, fader, modeBtn);
+  xfWrap.append(grab, modeBtn);
 
   // Effect picker list
   const listWrap = document.createElement("div");
@@ -380,7 +406,14 @@ export function ShowModeScreen(_router: Router): Screen {
   listTitle.textContent = "Effects";
   const listCount = document.createElement("span");
   listCount.className = "show-list-count metric";
-  listHead.append(listTitle, listCount);
+  const moveBtn = Button({ label: "Move to folder", icon: "folder", variant: "quiet", onClick: () => void moveHighlighted() });
+  moveBtn.classList.add("show-move-btn");
+  moveBtn.title = "Put the highlighted effect in a folder";
+  listHead.append(listTitle, listCount, moveBtn);
+  const folderRow = document.createElement("div");
+  folderRow.className = "show-folders";
+  folderRow.setAttribute("role", "group");
+  folderRow.setAttribute("aria-label", "Folders");
   const listEl = document.createElement("div");
   listEl.className = "show-list";
   // A listbox: focusable, arrow keys move the highlight; aria-activedescendant
@@ -400,8 +433,68 @@ export function ShowModeScreen(_router: Router): Screen {
   });
   let rowEls: HTMLElement[] = [];
 
+  const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+  const animateTiles = (): boolean => getAppearance().animateEffectThumbnails && !reduceMotion?.matches;
+  const liveTiles = (): boolean => getAppearance().effectPreviewQuality === "high";
+  const tiles = new EffectThumbnailLoops(animateTiles(), createThumbnailWorker, liveTiles());
+  const syncTileMotion = (): void => tiles.setAnimate(animateTiles(), liveTiles());
+
+  function renderFolders(): void {
+    const refocus = folderRow.contains(document.activeElement);
+    folderRow.hidden = tabs.length === 0;
+    folderRow.replaceChildren(
+      ...tabs.map((t) => {
+        const chip = Chip({ label: t.label, on: t.view === view, onClick: () => openFolder(t.view) });
+        chip.setAttribute("aria-pressed", String(t.view === view));
+        const count = document.createElement("span");
+        count.className = "show-folder-count metric";
+        count.textContent = String(t.count);
+        chip.append(count);
+        return chip;
+      }),
+    );
+    // Bring the open folder into view, scrolling only the row of tabs.
+    const on = folderRow.querySelector<HTMLElement>(".k-chip--on");
+    if (refocus) on?.focus({ preventScroll: true });
+    if (on) folderRow.scrollLeft = on.offsetLeft - folderRow.offsetLeft - (folderRow.clientWidth - on.offsetWidth) / 2;
+  }
+
+  /** List `next`'s effects, keeping the highlight on the same effect if it is there. */
+  function openFolder(next: FolderView): void {
+    const highlighted = library[focusIndex]?.id;
+    view = next;
+    saveFolderView(view);
+    library = inFolder(allEffects, view);
+    focusIndex = Math.max(0, library.findIndex((e) => e.id === highlighted));
+    renderFolders();
+    renderList();
+    listEl.scrollTop = 0;
+    setFocus(focusIndex);
+  }
+
+  function stepFolder(delta: number): void {
+    if (tabs.length === 0) return;
+    const at = tabs.findIndex((t) => t.view === view);
+    openFolder(tabs[stepIndex(at, delta, tabs.length, true)]!.view);
+  }
+
+  async function moveHighlighted(): Promise<void> {
+    const e = library[focusIndex];
+    if (!e) return;
+    const existing = await effectStore.folders();
+    openFolderPicker({
+      title: `Move “${e.name}” to folder`,
+      current: e.folder ?? "",
+      existing,
+      onPick: (folder) => void effectStore.setFolder(e.id, folder).then(loadLibrary)
+        .catch(() => toast("Couldn’t move the effect", { error: true })),
+    });
+  }
+
   function renderList(): void {
+    tiles.reset();
     listEl.replaceChildren();
+    moveBtn.disabled = library.length === 0;
     rowEls = [];
     listCount.textContent = library.length ? String(library.length) : "";
     if (library.length === 0) {
@@ -415,6 +508,9 @@ export function ShowModeScreen(_router: Router): Screen {
       r.setAttribute("role", "option");
       r.setAttribute("aria-selected", String(i === focusIndex));
       if (i === focusIndex) r.classList.add("show-row--focus");
+      const thumb = document.createElement("span");
+      thumb.className = "map-thumb show-thumb";
+      thumb.setAttribute("aria-hidden", "true");
       const nm = document.createElement("span");
       nm.className = "show-row-name";
       nm.textContent = e.name;
@@ -435,15 +531,16 @@ export function ShowModeScreen(_router: Router): Screen {
       cueA.tabIndex = -1;
       cueB.tabIndex = -1;
       r.addEventListener("click", () => setFocus(i));
-      r.append(nm, cueA, cueB);
+      r.append(thumb, nm, cueA, cueB);
       listEl.append(r);
+      tiles.observe(thumb, e.id, e.source, e.scene);
       rowEls.push(r);
     });
     listEl.dataset["browse"] = String(browseDeck);
     const row = rowEls[focusIndex];
     if (row) listEl.setAttribute("aria-activedescendant", row.id);
   }
-  listWrap.append(listHead, listEl);
+  listWrap.append(listHead, folderRow, listEl);
 
   function render(): void {
     offlineHint.style.display = connected() ? "none" : "";
@@ -668,17 +765,23 @@ export function ShowModeScreen(_router: Router): Screen {
 
   let midiUnsub: (() => void) | null = null;
   let stateUnsub: (() => void) | null = null;
+  let appearanceUnsub: (() => void) | null = null;
+  let mounted = false;
 
   async function loadLibrary(): Promise<void> {
-    library = await effectStore.list({ sort: "updated" });
-    if (focusIndex >= library.length) focusIndex = 0;
-    renderList();
-    setFocus(focusIndex);
+    const effects = await effectStore.list({ sort: "updated" });
+    if (!mounted) return;
+    allEffects = effects;
+    tabs = folderTabs(allEffects);
+    openFolder(validView(tabs, savedFolderView()));
   }
 
   return {
     el,
     onMount: () => {
+      mounted = true;
+      reduceMotion?.addEventListener("change", syncTileMotion);
+      appearanceUnsub = subscribeAppearance(syncTileMotion);
       render();
       void loadLibrary();
       // Route hardware MIDI into the show transport (no permission prompt here —
@@ -705,6 +808,11 @@ export function ShowModeScreen(_router: Router): Screen {
       void strips[1].refresh();
     },
     onUnmount: () => {
+      mounted = false;
+      reduceMotion?.removeEventListener("change", syncTileMotion);
+      appearanceUnsub?.();
+      appearanceUnsub = null;
+      tiles.dispose();
       midiUnsub?.();
       midiUnsub = null;
       stateUnsub?.();
