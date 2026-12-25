@@ -20,9 +20,9 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5220,
+    "test_cases": 5223,
     "test_cases_owned": 989,
-    "test_cases_unowned": 4231,
+    "test_cases_unowned": 4234,
     "test_cases_quarantined": 0,
     "gaps": 86
   },
@@ -2478,7 +2478,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1269,
+        "cases": 1271,
         "owned": 183,
         "quarantined": 0,
         "owners": [
@@ -4367,6 +4367,14 @@
         "quarantined": 0,
         "owners": [],
         "synthetic": false,
+        "ran": true
+      },
+      "//web:ledmapper_pb_ts_freshness_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
         "ran": true
       },
       "//web:libraryIme_test": {
@@ -26588,9 +26596,29 @@
       "file": "pi/hitl/tests/test_mesh_spike_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_txpower_core::test_a_lossy_link_fails_ungraded_never_skips",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_txpower_core::test_a_lossy_link_fails_ungraded_never_skips",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_txpower_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_txpower_core::test_link_and_attempt_rate",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_txpower_core::test_link_and_attempt_rate",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_txpower_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_txpower_core::test_loop_checks_are_notes_on_a_marginal_channel",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_txpower_core::test_loop_checks_are_notes_on_a_marginal_channel",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -49827,6 +49855,16 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/ledWire.test.js"
+    },
+    {
+      "case": "//web:ledmapper_pb_ts_freshness_test#[target]",
+      "target": "//web:ledmapper_pb_ts_freshness_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
     },
     {
       "case": "//web:libraryIme_test#libraryIme::a composing Enter cannot move a library item into a folder",
