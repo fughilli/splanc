@@ -1279,8 +1279,8 @@ every failure):</p>
 <td><p><code class="docutils literal notranslate"><span class="pre">apply_at</span></code> skew c vs. a over the BLE leg: report; gate ≤ 5 ms</p></td>
 </tr>
 <tr class="row-even"><td><p>T7 adaptive TX power (D-906, <code class="docutils literal notranslate"><span class="pre">//pi/hitl/harness:mesh_txpower</span></code>)</p></td>
-<td><p>rig-2: c6-71226c (the board that loses frames at 0x14) and a peer, mesh formed, effect running, 500 ACKed unicasts a → b per phase</p></td>
-<td><p>fixed 0x14 baseline measured; adaptive from 0x14: leaves the top, settles ≤ 0x12, per-attempt ACK rate ≥ 90 % and no worse than fixed 0x14 measured in blocks interleaved with the held phase’s (a gap over 2 points that the 8 block pairs show beyond noise, one-sided t at 1 %), ≤ 4 level changes while held, no resets, render fps not down &gt; 10 %</p></td>
+<td><p>rig-2: c6-71226c (the board that loses frames at 0x14) and a peer, mesh formed, effect running, the rig’s DUT TX cap lifted for the test (<code class="docutils literal notranslate"><span class="pre">WIFI</span> <span class="pre">TXATTEN</span> <span class="pre">0</span> <span class="pre">temp</span></code>, restored on exit; under the cap every level goes out at 0x04), 500 ACKed unicasts a → b per phase</p></td>
+<td><p>held no worse than fixed 0x14 measured in blocks interleaved with the held phase’s (a gap over 2 points that the 8 block pairs show beyond noise, one-sided t at 1 %), no resets, render fps not down &gt; 10 %; where 0x14 delivers ≥ 93 % per attempt, the loop also leaves the top, settles ≤ 0x12 and makes ≤ 4 level changes while held (below that they are notes: no level holds the target, so the loop rightly searches); when neither 0x14 nor held reaches 90 %, the run FAILS as ungraded with the channel evidence, never a SKIP (D-648)</p></td>
 </tr>
 <tr class="row-odd"><td><p>T6 member-delivered invite</p></td>
 <td><p>the gateway cannot hear c (c off-channel), b can over BLE</p></td>
