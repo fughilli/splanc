@@ -3468,8 +3468,11 @@ py_test(
     },
     imports = ["."],
     main = "hitl_mesh_reform_heap.py",
+    # `hitl_manual`, not `hitl`: out of the CI pool (hitl.yaml's `\bhitl\b` query), run by
+    # hand only. Its cycles depend on BLE reconnect timing (30-40 min); the follow-up to
+    # #1650 makes them deterministic and restores `hitl`, path-gated in trains.
     tags = [
-        "hitl",
+        "hitl_manual",
         "manual",
     ],
     deps = [
