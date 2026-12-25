@@ -237,13 +237,16 @@ def test_merge_train_prs_reserve_in_the_merge_queue_class():
     assert "startsWith(github.head_ref, 'mergetrain/')" in expr, expr
 
 
-def test_post_merge_suite_is_gated_on_the_merge_train_status_and_fails_safe():
+def test_post_merge_suite_is_gated_on_the_merge_train_and_fails_safe():
     text = _text()
     job = re.search(r"(?ms)^  train_gate:\n(.*?)(?=^  [a-z_]+:\n)", text)
     assert job, "no train_gate job"
     body = job.group(1)
     assert "if: github.event_name == 'push'" in body, "the gate must only run for push to main"
-    assert "mergetrain/verified" in body and "timeout-minutes:" in body
+    assert "run: python3 pi/hitl/ci/train_gate.py" in body and "timeout-minutes:" in body
+    for scope in ("contents: read", "pull-requests: read", "checks: read"):
+        assert scope in body, scope
+    assert "write" not in body.split("steps:")[0]
     hitl = re.search(r"(?ms)^  hitl_tests:\n(.*?)\n    runs-on:", text).group(1)
     assert "needs: [train_gate]" in hitl
     # !cancelled(), not always(): a cancelled run must not start the suite; and a

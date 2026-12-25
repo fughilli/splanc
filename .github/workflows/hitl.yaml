@@ -1047,63 +1047,33 @@ jobs:
           path: ~/.cache/target-determinator/results
           key: td-results-${{ github.sha }}
 
-  # Post-merge gate for push to main (merge trains, 2026-12-17). The merge-train
-  # runner (mergetrain.py) squash-merges a green train's member PRs one by one and posts
-  # a `mergetrain/verified` commit status on each resulting main commit: `pending` while
-  # more members follow, then `success` on the last one once main's tree equals the
-  # tree the train's own HITL run tested (target_url = the train PR), or `failure` if it
-  # doesn't. The suite already ran on that exact tree, so a `success` skips main's
-  # post-merge suite (each used to take a top-class bench slot and was cancelled by the
-  # next merge 22 times in 23). So does main having moved past this commit: the newer
-  # push decides. `failure`, no status after a short grace (a merge made outside the
-  # train runner), or a timeout run the suite. workflow_dispatch (the Mac's periodic
-  # main runs) never comes here and always runs everything.
+  # Post-merge gate for push to main (merge trains, D-932). The suite already ran on this
+  # exact tree if a merge train landed the commit, so repeating it only takes boards from
+  # the next trains. pi/hitl/ci/train_gate.py works that out from the train PRs themselves
+  # with this workflow's token (nothing has to post a status) and runs the suite on any
+  # doubt. workflow_dispatch (the Mac's periodic main runs) never comes here and always
+  # runs everything.
   train_gate:
     name: Merge-train gate
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     permissions:
       contents: read
-      statuses: read
+      pull-requests: read
+      checks: read
     outputs:
       run: ${{ steps.gate.outputs.run }}
     steps:
+      - name: Setup repository
+        uses: actions/checkout@v4
       - name: Did a merge train already test this tree?
         id: gate
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
-        run: |
-          decide() {
-            echo "run=$1" >> "$GITHUB_OUTPUT"
-            echo "$2"
-            { echo "### Merge-train gate"; echo "$2"; } >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          }
-          start=$(date +%s)
-          while :; do
-            elapsed=$(( $(date +%s) - start ))
-            st=$(gh api "repos/$REPO/commits/$SHA/statuses?per_page=100" \
-                   --jq '[.[] | select(.context == "mergetrain/verified")][0] // {} | [.state // "", .description // "", .target_url // ""] | @tsv' 2>/dev/null || echo "")
-            IFS=$'\t' read -r state desc url <<< "$st"
-            case "$state" in
-              success) decide false "Skipped: ${desc:-train verified} ${url}. The train's HITL run tested this exact tree." ;;
-              failure|error) decide true "Running the suite: the merge train's tree check failed (${desc}) ${url}" ;;
-            esac
-            head=$(gh api "repos/$REPO/commits/main" --jq .sha 2>/dev/null || echo "")
-            if [ -n "$head" ] && [ "$head" != "$SHA" ] && gh api "repos/$REPO/compare/$SHA...$head" --jq .status 2>/dev/null | grep -qx ahead; then
-              decide false "Skipped: main has moved past $SHA (to $head); that push's run decides."
-            fi
-            if [ -z "$state" ] && [ "$elapsed" -ge 240 ]; then
-              decide true "Running the suite: no mergetrain/verified status on $SHA (not merged by a train)."
-            fi
-            if [ "$elapsed" -ge 900 ]; then
-              decide true "Running the suite: the train's status stayed '${state}' for 15 min."
-            fi
-            sleep 20
-          done
+        run: python3 pi/hitl/ci/train_gate.py
 
   # (Kept AFTER hitl_tests: test_ci_orchestration parses the first job's steps.)
   # An unlabelled PR's marker: a ~5 s job whose check is named "HITL not requested",
