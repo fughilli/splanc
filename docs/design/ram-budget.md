@@ -234,3 +234,19 @@ frame through two small DMA buffers instead of encoding it whole (−18 KB at
 cache-safe, so a flash write mid-frame would stall the refill and glitch the
 wire (the Bug A failure class the whole-frame DMA fixed), unless flash writes
 are gated to the inter-frame gap.
+
+## The ESP32-P4's internal DMA heap
+
+The P4 has 32 MB of PSRAM, but the LED buffers, the SDIO link to its C6 and the Ethernet
+driver need internal, DMA-capable RAM, and static RAM comes straight out of it.
+`//firmware/player_app:p4_internal_ram_budget_test` predicts what each configuration leaves
+from the ELF and measured line items (`p4_internal_ram_budget.json`). On main, 2026-12-25:
+
+| Configuration | Left over | Gated |
+| --- | ---: | --- |
+| 1024 + 1024 LEDs, C6 link | 33,012 | yes, at least 16 KB |
+| 512 + 512 LEDs, C6 link, Ethernet | 31,016 | yes, at least 16 KB |
+| 1024 + 1024 LEDs, C6 link, Ethernet | -10,072 | no: Ethernet already fails here (`emac_init`) |
+
+`board.max_leds` can't protect these on the P4: `led_store_begin` sizes it from
+`esp_get_free_heap_size()`, which counts PSRAM, so it is always 2048.

@@ -1,0 +1,139 @@
+{
+  "_doc": "The P4 player's internal DMA heap and what needs it (tests/test_p4_internal_ram_budget.py). Bytes, measured as heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) before and after each step of a second boot, on a rig P4 + C6 board with Ethernet, main e555db3c0c, 2026-12-25.",
+  "calibration": {
+    "heap_start": "0x4ff8f140",
+    "dma_heap": 156664,
+    "source": "rig P4 + C6 board with Ethernet, main e555db3c0c, 2026-12-25"
+  },
+  "min_headroom": 16384,
+  "_min_headroom": "For what the items leave out: the first boot after a full erase has about 3 KB less, the released image adds the tracker module (5.8 KB of statics, plus the USB host's buffers, not measured), and fragmentation.",
+  "led_buffers": {
+    "1024": 31928,
+    "2048": 63800
+  },
+  "_led_buffers": "By configured LEDs, as the '[led] capacity' line logs them.",
+  "dither_bytes_per_led": 9,
+  "setup": {
+    "bytes": 14508,
+    "source": "Everything else from the LED buffers to netstack_setup: 12,964 at 1024 LEDs, 14,508 at 2048."
+  },
+  "link_driver": {
+    "bytes": 1480,
+    "source": "netstack_setup's draw (26,124) less its two buffers, which the test computes from the sources (24,648)."
+  },
+  "running": {
+    "bytes": 784,
+    "source": "From the link coming up to the low-water mark, Ethernet off."
+  },
+  "ethernet": {
+    "bytes": 43084,
+    "source": "The peak of eth_p4_apply: its 6 KB task, the EMAC's 30 x 512 B DMA buffers and descriptors, lwIP. 36,364 stay in use once it is up."
+  },
+  "profiles": [
+    {
+      "name": "1024+1024 LEDs, C6 link",
+      "leds": 2048,
+      "ethernet": false
+    },
+    {
+      "name": "512+512 LEDs, C6 link, Ethernet",
+      "leds": 1024,
+      "ethernet": true
+    },
+    {
+      "name": "1024+1024 LEDs, C6 link, Ethernet",
+      "leds": 2048,
+      "ethernet": true,
+      "known_gap": "Ethernet doesn't come up at this size on main either (emac_init); measured 2026-12-25."
+    }
+  ],
+  "observed": [
+    {
+      "image": "main e555db3c0c",
+      "heap_start": "0x4ff8f140",
+      "profile": "1024+1024 LEDs, C6 link",
+      "worked": true
+    },
+    {
+      "image": "main e555db3c0c",
+      "heap_start": "0x4ff8f140",
+      "profile": "512+512 LEDs, C6 link, Ethernet",
+      "worked": true
+    },
+    {
+      "image": "main e555db3c0c",
+      "heap_start": "0x4ff8f140",
+      "profile": "1024+1024 LEDs, C6 link, Ethernet",
+      "worked": false
+    },
+    {
+      "image": "#924 at 9662e62885 (40 KB more static RAM)",
+      "heap_start": "0x4ff98dc0",
+      "profile": "1024+1024 LEDs, C6 link",
+      "worked": false
+    },
+    {
+      "image": "#924 at 9662e62885 (40 KB more static RAM)",
+      "heap_start": "0x4ff98dc0",
+      "profile": "512+512 LEDs, C6 link, Ethernet",
+      "worked": false
+    },
+    {
+      "image": "#924 at 9662e62885 (40 KB more static RAM)",
+      "heap_start": "0x4ff98dc0",
+      "profile": "1024+1024 LEDs, C6 link, Ethernet",
+      "worked": false
+    }
+  ],
+  "reference": {
+    "source": "calibration image",
+    "sections": {
+      ".dram0.bss": 228088,
+      ".dram0.data": 16424,
+      ".dram0.heap_start": 8,
+      ".iram0.text": 79360,
+      ".rtc.text": 88,
+      ".rtc_noinit": 9248,
+      ".rtc_reserved": 40
+    },
+    "symbols": {
+      "_ZL10s_xf_flags": 2048,
+      "_ZL4g_tx": 2064,
+      "_ZL7g_lut16": 1536,
+      "_ZN12_GLOBAL__N_112g_jit_regionE": 2048,
+      "_ZN12_GLOBAL__N_17s_foundE": 1088,
+      "_ZN12_GLOBAL__N_1L10g_inflatedE": 16384,
+      "_ZN12_GLOBAL__N_1L14g_flash_bounceE": 4096,
+      "_ZN12_GLOBAL__N_1L7g_tinflE": 10992,
+      "_ZN20ledmapper_player_ffi13tex_comp_lut83LUT": 1024,
+      "_ZN20ledmapper_player_ffi5KP_IO": 1130,
+      "_ZN20ledmapper_player_ffi5SCHED": 2312,
+      "_ZN20ledmapper_player_ffi6DECK_A": 27128,
+      "_ZN20ledmapper_player_ffi6FX_AUX": 27128,
+      "_ZN20ledmapper_player_ffi6PLAYER": 2408,
+      "_ZN20ledmapper_player_ffi8FX_ARENA": 24576,
+      "_ZN20ledmapper_player_ffi8fx_lanes2SC": 24384,
+      "_ZN20ledmapper_player_ffi8fx_lanes4LEDS": 2944,
+      "_ZN20ledmapper_player_ffi9ARENA_MEM": 12288,
+      "_ZN9lm_devlogL12g_keep_storeE": 8216,
+      "_ZZ15log_drain_startvE5stack": 1536,
+      "_ZZ19netout_app_dispatchPKhjPhjiiE5found": 1088,
+      "_ZZ3LogvE8instance": 8488,
+      "_ZZ5setupvE10xmit_stack": 2048,
+      "_ZZ5setupvE12render_stack": 7168,
+      "_ZZN12_GLOBAL__N_110fetch_infoEmP16NetoutControllerE4body": 3072,
+      "_ZZN12_GLOBAL__N_110send_frameERKNS_5FrameERA6_K12NetoutTargetE3pkt": 1450,
+      "_ZZN12_GLOBAL__N_111ddp_rx_taskEPvE3buf": 1500,
+      "dns_table": 1184,
+      "esp_psram_impl_enable": 1512,
+      "packet.6": 1460,
+      "s_coredump_stack": 1892,
+      "s_retention": 2008,
+      "tlsf_free": 1174,
+      "tlsf_malloc": 1088,
+      "tlsf_memalign_offs": 1608,
+      "tlsf_realloc": 1282,
+      "xIsrStack": 4192
+    }
+  }
+}
