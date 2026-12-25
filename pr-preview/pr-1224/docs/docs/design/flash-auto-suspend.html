@@ -746,6 +746,69 @@ go.</p>
 </table>
 </div>
 </section>
+<section id="the-frame-s-rodata">
+<h3>The frame’s rodata<a class="headerlink" href="#the-frame-s-rodata" title="Link to this heading">¶</a></h3>
+<p>The text pins and the cache lock left the frame’s read-only data to link order. The fx_vm
+interpreter reads its jump table (<code class="docutils literal notranslate"><span class="pre">run</span></code>’s match, 804 B) once per opcode and the SIN/EXP LUTs
+per call, for every LED of every frame, and they sat behind every other object’s rodata.
+#1543 (mesh topics) added 2.5 KB of rodata ahead of them (console strings, topic tables) and
+moved the jump table by 968 B. No new code ran on the frame. On two rig-5 C6s
+flash_render_netstack then dropped frames in the long littlefs writes (a 0.5-0.9 s
+compaction) in every run, and the cache lock held a worse working set. The last column is
+the lock probe’s locked frame during the writes, in cycles:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>image</p></th>
+<th class="head"><p>runs failed</p></th>
+<th class="head"><p>worst render interval</p></th>
+<th class="head"><p>lock probe in a write</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>main (471f90d29)</p></td>
+<td><p>0 of 2</p></td>
+<td><p>15.5-17.5 ms</p></td>
+<td><p>344 k, kept</p></td>
+</tr>
+<tr class="row-odd"><td><p>#1543 as built</p></td>
+<td><p>5 of 5 (3 CI, 2 bench)</p></td>
+<td><p>20.1-33.0 ms</p></td>
+<td><p>353-448 k, retried or rejected</p></td>
+</tr>
+<tr class="row-even"><td><p>#1543, cold paths moved out of <code class="docutils literal notranslate"><span class="pre">publish</span></code></p></td>
+<td><p>4 of 4</p></td>
+<td><p>22.1-29.7 ms</p></td>
+<td><p>353-409 k</p></td>
+</tr>
+<tr class="row-odd"><td><p>#1543, text block at main’s addresses</p></td>
+<td><p>3 of 4</p></td>
+<td><p>16.0-23.5 ms</p></td>
+<td><p>344-397 k</p></td>
+</tr>
+<tr class="row-even"><td><p>#1543 + fx_vm rodata pinned first</p></td>
+<td><p>0 of 6</p></td>
+<td><p>15.0-16.3 ms</p></td>
+<td><p>336-341 k, kept</p></td>
+</tr>
+<tr class="row-odd"><td><p>main + fx_vm rodata pinned first</p></td>
+<td><p>0 of 2</p></td>
+<td><p>15.0-15.2 ms</p></td>
+<td><p>338 k, kept</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The bench runs used c6-ca3a70 and c6-70c6bc (rig-5), each image on both boards.</p>
+<p>At 80 fps a frame is late past 18.75 ms. With the text block back at main’s addresses the
+gate still failed on c6-70c6bc. Once the rodata was pinned too, both images behaved like main
+and kept the lock at the first probe. <code class="docutils literal notranslate"><span class="pre">esp32c6_iram_to_flash.txt</span></code> therefore has a
+<code class="docutils literal notranslate"><span class="pre">rodata-first:</span></code> rule: the fx_vm object’s rodata opens <code class="docutils literal notranslate"><span class="pre">.flash.rodata</span></code>, so its address no
+longer depends on the app. The same change pins <code class="docutils literal notranslate"><span class="pre">uniform_pool::apply_frame</span></code> and
+<code class="docutils literal notranslate"><span class="pre">fx_advance_morph</span></code>. LLVM emits both as <code class="docutils literal notranslate"><span class="pre">.text.unlikely.*</span></code>, and <code class="docutils literal notranslate"><span class="pre">lm_fx_update</span></code> reaches them
+with a far call (auipc + jalr) that <code class="docutils literal notranslate"><span class="pre">frame_path_pinned_test</span></code> cannot see, so they floated with
+the cold code. <code class="docutils literal notranslate"><span class="pre">apply_frame</span></code> runs every frame, even if all it does is return.</p>
+</section>
 </section>
 </section>
 
@@ -798,6 +861,7 @@ go.</p>
 <li><a class="reference internal" href="#code-layout">Code layout</a><ul>
 <li><a class="reference internal" href="#pinning-is-not-enough-the-pad-test">Pinning is not enough: the pad test</a></li>
 <li><a class="reference internal" href="#cache-lock">Cache lock</a></li>
+<li><a class="reference internal" href="#the-frame-s-rodata">The frame’s rodata</a></li>
 </ul>
 </li>
 </ul>
