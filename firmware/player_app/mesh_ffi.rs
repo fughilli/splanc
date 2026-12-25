@@ -55,6 +55,7 @@ use splanc_mesh::ports::{ControlHeader, Port};
 use splanc_mesh::meshtime::{ShowEpoch, SyncReport, SyncState};
 use splanc_mesh::stack::{EpochSource, Event, MeshStack, StackConfig};
 use splanc_mesh::timesync::Adjust;
+use splanc_mesh::ble_leg::{BleLeg, LinkMem, WithBle};
 use splanc_mesh::ip_leg::{IpAddr, IpLeg, IpLink, WithIp};
 use splanc_mesh::wallclock::{LocalWall, Zone};
 use splanc_mesh::wifi_p2p::{self, ChannelAction, ChannelRule, GroupPolicy, P2pConfig, Radio, RxVerdict, TxResult, WifiP2p};
@@ -69,8 +70,14 @@ pub mod mesh_topic;
 
 /// The 802.11 mesh payload (§5.2).
 const P: usize = 200;
-/// The air backhaul with the IP leg beside it (host members, `splanc_mesh::ip_leg`).
-type Stack = MeshStack<WithIp, P, DevKey, EspRng, 16>;
+/// The air backhaul with the IP leg beside it (host members, `splanc_mesh::ip_leg`) and the
+/// BLE leg around both (one GATT link to another lamp, `splanc_mesh::ble_leg`). The leg is
+/// held by reference: it lives in a small allocation of its own ([`alloc_leg`]), and the
+/// link's ring only while a link is up ([`lend_link_mem`]), so MESH ON's one big block
+/// (mesh + tick stack) is the size it was without the leg. That block is the allocation
+/// that fails first: a re-form after MESH OFF needs it fresh from a fragmented heap (the
+/// mesh_invite NO_MEMORY of train 1224-336: 172 B short with the leg in the block).
+type Stack = MeshStack<WithBle<WithIp, &'static mut BleLeg>, P, DevKey, EspRng, 16>;
 /// `MeshStack::tick` scratch (it needs `scratch_len()`, ~0.7 KB; checked at create).
 const SCRATCH: usize = 1024;
 /// Test traffic: senders tracked per receiver, seqs per sender (bitmap).
@@ -142,6 +149,10 @@ const P2P_KEEP_SEQ: u32 = 2;
 
 struct Mac {
     pwr: u8,
+    /// `MESH AIR off` (tests): the mesh neither hears nor sends on the air, so a bench lamp
+    /// is BLE-only (mesh-discovery-invite.md T4/T5). Sends complete at once, unheard.
+    air_cut: bool,
+    cut_done: Option<TxResult>,
 }
 
 impl Radio for Mac {
@@ -149,6 +160,10 @@ impl Radio for Mac {
         unsafe { lm_mesh_tx_idle() != 0 }
     }
     fn arm(&mut self, frame: &mut [u8], rate: u8, ack: bool, retry: bool) -> bool {
+        if self.air_cut {
+            self.cut_done = Some(if ack { TxResult::AckTimeout } else { TxResult::Ok });
+            return true;
+        }
         let flags = if ack { P2P_ACK } else { 0 } | if retry { P2P_KEEP_SEQ } else { 0 };
         unsafe { ns_mac_send_p2p(frame.as_ptr(), frame.len() as u32, QUEUE, rate as u32, self.pwr as u32, flags) != 0 }
     }
@@ -156,6 +171,9 @@ impl Radio for Mac {
         self.pwr = code;
     }
     fn tx_done(&mut self) -> Option<TxResult> {
+        if let Some(r) = self.cut_done.take() {
+            return Some(r);
+        }
         let mut pmd = 0u32;
         if unsafe { ns_mac_tx_done(QUEUE, &mut pmd) } == 0 {
             return None;
@@ -441,6 +459,38 @@ const _: () = assert!(
     "MESH ON's block + tick stack no longer fits the re-form hole with BLOCK_MARGIN: see BLOCK_MAX"
 );
 
+/// The BLE leg's own allocation (small: any hole serves it), made when the mesh is built.
+unsafe fn alloc_leg() -> Option<&'static mut BleLeg> {
+    let p = heap_caps_aligned_alloc(core::mem::align_of::<BleLeg>(), core::mem::size_of::<BleLeg>(), CAPS_INTERNAL) as *mut BleLeg;
+    if p.is_null() {
+        return None;
+    }
+    p.write(BleLeg::new());
+    Some(&mut *p)
+}
+
+/// A link came up: lend the leg its ring (~1.3 KB, freed when the link goes down). False if
+/// the heap has none: the caller closes the link.
+pub(crate) unsafe fn lend_link_mem(b: &mut BleLeg) -> bool {
+    if b.has_mem() {
+        return true;
+    }
+    let p = heap_caps_aligned_alloc(core::mem::align_of::<LinkMem>(), core::mem::size_of::<LinkMem>(), CAPS_INTERNAL) as *mut LinkMem;
+    if p.is_null() {
+        return false;
+    }
+    p.write(LinkMem::new());
+    b.lend(&mut *p);
+    true
+}
+
+/// The link is down: free its ring.
+pub(crate) unsafe fn free_link_mem(b: &mut BleLeg) {
+    if let Some(m) = b.reclaim() {
+        heap_caps_free(m as *mut LinkMem as *mut u8);
+    }
+}
+
 /// Build the mesh in `block` (`ns_mesh_size()` bytes, any alignment) for this node's `mac`
 /// on channel `channel`; `counter_mark` is the persisted frame-counter mark (0 if none).
 /// Returns the mesh, or null. Built in place, field by field, it needs ~10 KB of stack
@@ -468,7 +518,7 @@ pub unsafe extern "C" fn ns_mesh_create(block: *mut u8, len: u32, mac: *const u8
         (*p).stack.disco.nonces = n;
     }
     use core::ptr::addr_of_mut as f;
-    put(f!((*p).radio), || Mac { pwr: 0x14 });
+    put(f!((*p).radio), || Mac { pwr: 0x14, air_cut: false, cut_done: None });
     put(f!((*p).rule), ChannelRule::default);
     f!((*p).scratch).write_bytes(0, 1);
     f!((*p).rxv).write_bytes(0, 1);
@@ -540,7 +590,14 @@ pub unsafe extern "C" fn ns_mesh_create(block: *mut u8, len: u32, mac: *const u8
 #[inline(never)]
 unsafe fn build_stack(dst: *mut Stack, me: NodeId, mac: [u8; 6], channel: u8, counter_mark: u64) -> bool {
     let cfg = StackConfig { counter_mark, ..StackConfig::default() };
-    MeshStack::init_in_with(dst, me, mac, |p| put_backhaul(p, mac, channel), |p| put_devkey(p, &mac), EspRng, cfg).is_ok()
+    let Some(leg) = alloc_leg() else { return false };
+    let leg_p: *mut BleLeg = leg;
+    let mut leg = Some(leg);
+    let ok = MeshStack::init_in_with(dst, me, mac, |p| put_backhaul(p, mac, channel, leg.take().unwrap()), |p| put_devkey(p, &mac), EspRng, cfg).is_ok();
+    if !ok {
+        heap_caps_free(leg_p as *mut u8);
+    }
+    ok
 }
 
 /// `f()` into `dst` from a frame of its own (see `splanc_mesh::stack`'s `put`): the stack a
@@ -551,10 +608,12 @@ unsafe fn put<T>(dst: *mut T, f: impl FnOnce() -> T) {
 }
 
 #[inline(never)]
-unsafe fn put_backhaul(p: *mut WithIp, mac: [u8; 6], channel: u8) {
-    // Each half in its own frame (no by-value WithIp on the stack).
-    put(core::ptr::addr_of_mut!((*p).air), || WifiP2p::new(P2pConfig::new(mac), channel));
-    put(core::ptr::addr_of_mut!((*p).ip), IpLeg::new);
+unsafe fn put_backhaul(p: *mut WithBle<WithIp, &'static mut BleLeg>, mac: [u8; 6], channel: u8, leg: &'static mut BleLeg) {
+    // Each part in its own frame (no by-value backhaul on the stack).
+    let ip = core::ptr::addr_of_mut!((*p).inner);
+    put(core::ptr::addr_of_mut!((*ip).air), || WifiP2p::new(P2pConfig::new(mac), channel));
+    put(core::ptr::addr_of_mut!((*ip).ip), IpLeg::new);
+    put(core::ptr::addr_of_mut!((*p).ble), || leg);
 }
 
 /// The netstack's UDP send, for the IP leg's flush.
@@ -763,7 +822,12 @@ pub unsafe extern "C" fn ns_mesh_destroy(m: *mut Mesh) -> *mut u8 {
     // The transport took back any staged frame first (lm_fx_stage_cancel).
     (*m).blobs.free_all();
     range_enable(&mut *m, false);
+    // The BLE leg's allocations: the link's ring (if a link was up), then the leg.
+    let leg: *mut BleLeg = &mut *(*m).stack.node.backhaul.ble;
+    (*leg).link_down(0);
+    free_link_mem(&mut *leg);
     core::ptr::drop_in_place(m);
+    heap_caps_free(leg as *mut u8);
     b
 }
 
@@ -780,6 +844,9 @@ pub unsafe extern "C" fn ns_mesh_rx(m: *mut Mesh, frame: *const u8, len: u32, ha
     let m = &mut *m;
     let f = core::slice::from_raw_parts(frame, len as usize);
     let rxv = if have_rxv != 0 { Some(&m.rxv[..]) } else { None };
+    if m.radio.air_cut && ledmapper_netstack::p2p::parse(f).is_some_and(|p| p.kind == ledmapper_netstack::p2p::KIND_MESH_V1) {
+        return 1; // `MESH AIR off`: unheard
+    }
     match m.stack.node.backhaul.on_frame(reap_us, f, rxv) {
         RxVerdict::NotSplanc => {
             if have_rxv != 0 {
@@ -1523,6 +1590,19 @@ pub unsafe extern "C" fn ns_mesh_set(m: *mut Mesh, what: u32, v: u32) -> u32 {
         20 => m.disc_scan_cap = if v >= 1000 { u16::MAX } else { v as u16 },
         // 21: a touch sensor is bound (a touch confirms a held invite).
         21 => m.touch = v != 0,
+        // 23: the air cut (`MESH AIR off|on`, tests: a BLE-only lamp on a shared bench).
+        23 => {
+            m.radio.air_cut = v != 0;
+            m.radio.cut_done = None;
+        }
+        // 22: the BLE leg on or off (`MESH BLE on|off`; off closes the link).
+        22 => {
+            let b = &mut m.stack.node.backhaul.ble;
+            b.enabled = v != 0;
+            if !b.enabled {
+                b.close();
+            }
+        }
         // Topics (mesh_topic.rs), keys 40..: 40 the publication rate (Hz, 0 = never send,
         // capped at MAX_HZ), 41 synthetic IMU values on/off (the HITL's injection), 42 reset
         // the RX counters.
@@ -1642,7 +1722,8 @@ const INFO_DEVLOG: u32 = 5;
 const INFO_IP: u32 = 6;
 const INFO_DISC: u32 = 7;
 const INFO_INVITE: u32 = 8;
-const INFO_IP_PEER0: u32 = 9;
+const INFO_BLE: u32 = 9;
+const INFO_IP_PEER0: u32 = 10;
 /// The most lines any group prints (mesh_glue.h `report`, relay_main.cpp's MESH INFO copy).
 pub const REPORT_MAX_LINES: u32 = 16;
 const _: () = assert!(INFO_IP_PEER0 + splanc_mesh::ip_leg::PEERS as u32 <= REPORT_MAX_LINES);
@@ -1708,6 +1789,7 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
         }
         (0, INFO_DISC) => return mesh_disc::report(m, now, w),
         (0, INFO_INVITE) => return mesh_disc::report_invite(m, now, w),
+        (0, INFO_BLE) => return mesh_disc::report_ble(m, now, w),
         (0, i) if (INFO_IP_PEER0..INFO_IP_PEER0 + splanc_mesh::ip_leg::PEERS as u32).contains(&i) => {
             let Some(q) = b.ip.peers.iter().flatten().nth((i - INFO_IP_PEER0) as usize) else { return false };
             let a = q.addr.ip;
@@ -2359,6 +2441,13 @@ mod tests {
         };
         crate::test_topics::READS.with(|r| r.set(0));
         unsafe {
+            // What MESH OFF frees of its own (the mesh's small allocations: the BLE leg, the
+            // event log), without topic state: the counts below are on top of it.
+            let m = ns_mesh_create(raw, ns_mesh_size(), mac.as_ptr(), 1, 0, 0);
+            ns_mesh_dev_provision(m, 0x5350_4C33, [7u8; 32].as_ptr(), 1, 0);
+            let frees = crate::tests::heap::frees();
+            assert_eq!(ns_mesh_destroy(m), raw);
+            let own = crate::tests::heap::frees() - frees;
             // 1. No topic users: a member for 30 s, packets from a publisher arriving, and no
             // topic state ever; no neighbour topics posted either.
             let m = ns_mesh_create(raw, ns_mesh_size(), mac.as_ptr(), 1, 0, 0);
@@ -2385,10 +2474,11 @@ mod tests {
             mesh_topic::rx(&mut *m, t, 0x4b1d, &b[..n]);
             assert!(line(m, 1, t).starts_with("[mesh] topic rx k=0 n=1 from=4b1d "), "{}", line(m, 1, t));
             crate::test_topics::READS.with(|r| r.set(0));
-            // 3. MESH OFF frees it (one free: the topic state); MESH ON again in the same block.
+            // 3. MESH OFF frees it (one free past the mesh's own); MESH ON again in the same
+            // block.
             let frees = crate::tests::heap::frees();
             assert_eq!(ns_mesh_destroy(m), raw);
-            assert_eq!(crate::tests::heap::frees(), frees + 1, "the topic state freed with the mesh");
+            assert_eq!(crate::tests::heap::frees(), frees + own + 1, "the topic state freed with the mesh");
             let m = ns_mesh_create(raw, ns_mesh_size(), mac.as_ptr(), 1, 0, 0);
             assert!((*m).topics.get().is_none(), "the re-formed mesh starts without it");
             ns_mesh_dev_provision(m, 0x5350_4C33, [7u8; 32].as_ptr(), 1, 0);
@@ -2429,7 +2519,7 @@ mod tests {
             assert!(log.contains("[mesh] topics: no room for their state"), "{log}");
             let frees = crate::tests::heap::frees();
             assert_eq!(ns_mesh_destroy(m), raw);
-            assert_eq!(crate::tests::heap::frees(), frees, "nothing to free");
+            assert_eq!(crate::tests::heap::frees(), frees + own, "no topic state to free");
         }
     }
 

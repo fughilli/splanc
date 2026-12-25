@@ -33,7 +33,7 @@ use std::rc::Rc;
 
 use splanc_mesh::admin::Grant;
 use splanc_mesh::backhaul::{Backhaul, BackhaulId, Busy, NodeId, RxMeta, TxClass, TxStamp};
-use splanc_mesh::ble_leg::{BleTx, LegHost, LinkRole, Order, WithBle};
+use splanc_mesh::ble_leg::{BleTx, LegHost, LinkMem, LinkRole, Order, WithBle};
 use splanc_mesh::crypto::DeviceKey;
 use splanc_mesh::host_keys::{AdminSigner, HostKey, TestRng};
 use splanc_mesh::membership::{Credentials, MeshState, ProvisionSource};
@@ -1243,7 +1243,9 @@ impl World {
     }
 
     fn make_stack(&self, index: usize, id: NodeId, class: Class, counter_mark: u64) -> Stack {
-        let port = WithBle::new(SimPort { air: self.air.clone(), index });
+        let mut port = WithBle::new(SimPort { air: self.air.clone(), index });
+        // The firmware lends the link's memory per link; the sim keeps one lent.
+        port.ble.lend(Box::leak(Box::new(LinkMem::new())));
         let fw_key = swarm_net::crypto::signing::p256_public_key(&FW_SECRET);
         let cfg = StackConfig { firmware: 1, class, capacity_aware: self.capacity_aware, counter_mark, fw_key, hop_limit: self.hop_limit, adaptive_hops: self.adaptive_hops, ..StackConfig::default() };
         let mut mac = [0x02, 0x5c, 0, 0, 0, 0];

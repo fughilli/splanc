@@ -208,7 +208,9 @@ def verdict(
         "outside its pairing window c did not hold the invite for confirmation",
     )
     g.need(not h.get("joined_unconfirmed"), "c joined without confirmation outside its window")
-    g.need(bool(h.get("joined_confirmed")), "MESH CONFIRM did not let the held invite in")
+    g.need(bool(h.get("joined_confirmed")), "the confirmation did not let the held invite in")
+    if "touch_toggled" in h:
+        g.need(not h["touch_toggled"], "the confirming touch also toggled the lamp")
     t3 = phases.get("t3", {})
     q, b = t3.get("quiet", {}), t3.get("busy", {})
     if q.get("p50_ms") is None or b.get("p50_ms") is None:
@@ -239,6 +241,117 @@ def verdict(
                     s.get("n", 0) >= want - 2,
                     f"T3 {cond}: rig stamps for {s.get('n', 0)} of the {want} answered pings",
                 )
+    return not g.reasons, g.reasons
+
+
+# The BLE leg (design §13 T1/T4/T5/T6): c hears the mesh only over Bluetooth (`MESH AIR off`).
+VIA_BLE = 2
+GATE_BLE_SKEW_US = 5_000
+# Owner: effect sends are fast, and control never loses to mesh traffic. An effect shared
+# through the gateway reaches the Bluetooth-only member within this (s after the share).
+GATE_BLE_EFFECT_S = 2.0
+_DROPS = re.compile(r"drops=(\d+)/(\d+)/(\d+)")
+
+
+def ble_drops(line: str) -> tuple[int, int, int] | None:
+    """A `[ble]` MESH INFO line's frames dropped per class: (time, control, bulk)."""
+    m = _DROPS.search(line or "")
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else None
+
+
+def drops_delta(before: str, after: str) -> tuple[int, int, int] | None:
+    """Drops per class between two `[ble]` lines of one boot (None if either lacks them)."""
+    b, a = ble_drops(before), ble_drops(after)
+    if b is None or a is None:
+        return None
+    return tuple(max(0, x - y) for x, y in zip(a, b))  # type: ignore[return-value]
+
+
+def ble_links(state: dict, node: int) -> list[int]:
+    """The members whose topology reports a Bluetooth link to `node` (MeshState.members[]
+    .neighbours[].ble), and `node`'s own Bluetooth neighbours."""
+    out = []
+    for m in state.get("members", []) or []:
+        me = int(m.get("node", 0))
+        for n in m.get("neighbours", []) or []:
+            if not n.get("ble"):
+                continue
+            peer = int(n.get("node", 0))
+            if peer == node:
+                out.append(me)
+            elif me == node:
+                out.append(peer)
+    return sorted(set(out))
+
+
+def verdict_ble(
+    phases: dict, resets: dict[str, list[str]], errors: dict[str, str]
+) -> tuple[bool, list[str]]:
+    """The BLE run's gate: T1 (listed and invited over BLE, joined), T6 (delivered over the
+    link by the member that hears it, b, not the gateway), T4 (control 8/8, topology shows the BLE leg), the effect (the
+    BLE member applies a shared effect within GATE_BLE_EFFECT_S; control sent meanwhile
+    all reaches it; no time or control frame dropped on the link), T5 (mesh-time agreement
+    c vs a within GATE_BLE_SKEW_US)."""
+    g = Gate()
+    for k, v in errors.items():
+        g.reasons.append(f"phase {k} raised {v}")
+    for d, r in resets.items():
+        g.need(not r, f"{d} reset: {r[:2]}")
+    g.need(bool(phases.get("form", {}).get("formed")), "a and b did not form the mesh")
+    n = phases.get("nearby", {})
+    g.need(bool(n.get("listed")), "T1: c never appeared in the gateway's Nearby list")
+    e = n.get("entry") or {}
+    g.need(e.get("via") == VIA_BLE, f"T1: c listed via {e.get('via')}, not Bluetooth")
+    g.need(invitable(e), "T1: c's entry has no key hash / nonce (the discovery link)")
+    i = phases.get("invite", {})
+    g.need(i.get("error") == "MESH_ADMIN_OK", f"invite refused by the gateway: {i.get('error')}")
+    g.need(bool(i.get("joined")), "T1: c did not join after the invite")
+    g.need(i.get("c_mesh_id") == i.get("mesh_id"), "c joined another mesh")
+    by = i.get("delivered_by", {})
+    g.need(int(by.get("b", 0)) >= 1, f"T6: b did not deliver the invite (delivered_by {by})")
+    g.need(int(by.get("a", 0)) == 0, "T6: the gateway delivered it (it cannot hear c)")
+    # Who lists c: the strongest reporter (b, or the gateway when it hears c's beacon
+    # itself, as on a one-rack bench); never a lamp outside the mesh.
+    g.need(
+        i.get("heard_by") in (i.get("a_id"), i.get("b_id")),
+        f"T6: heard_by {i.get('heard_by')}, not a or b",
+    )
+    c = phases.get("control", {})
+    g.need(
+        c.get("ok", 0) == c.get("sent", -1) and c.get("sent", 0) > 0,
+        f"T4: control to c: {c.get('ok')}/{c.get('sent')}",
+    )
+    t = phases.get("topology", {})
+    g.need(bool(t.get("c_ble_links")), "T4: the topology shows no Bluetooth link to c")
+    fx = phases.get("effect", {})
+    g.need(
+        fx.get("c_applied_s") is not None, "effect: the BLE member never applied the shared effect"
+    )
+    if fx.get("c_applied_s") is not None:
+        g.need(
+            fx["c_applied_s"] <= GATE_BLE_EFFECT_S,
+            f"effect: the BLE member applied it {fx['c_applied_s']} s after the share > {GATE_BLE_EFFECT_S}",
+        )
+    g.need(
+        fx.get("ctl_ok", 0) == fx.get("ctl_sent", -1) and fx.get("ctl_sent", 0) > 0,
+        f"effect: control during the effect reached c {fx.get('ctl_ok')}/{fx.get('ctl_sent')}",
+    )
+    for x in ("b", "c"):
+        d = (fx.get("drops") or {}).get(x)
+        g.need(d is not None, f"effect: no [ble] drop counters from {x}")
+        if d is not None:
+            g.need(
+                d[0] == 0 and d[1] == 0, f"effect: {x} dropped time/control frames on the link {d}"
+            )
+    ts = phases.get("time", {}).get("agree", {})
+    c_ag = ts.get("c") or {}
+    if not ts.get("beacons"):
+        g.reasons.append("T5: no common AP beacons to compare c's mesh time against a's")
+    else:
+        g.need(
+            c_ag.get("p95_abs_us", 1e9) <= GATE_BLE_SKEW_US,
+            f"T5: c vs a mesh time p95 {c_ag.get('p95_abs_us')} us > {GATE_BLE_SKEW_US}",
+        )
     return not g.reasons, g.reasons
 
 

@@ -233,7 +233,9 @@ export function MeshTopologyScreen(router: Router, client: MeshTopologyClient | 
     hint.textContent = `Drag to turn the map, pinch or scroll to zoom, tap a fixture${b ? (b === 1 ? " or the bridge" : " or a bridge") : ""} for its details.`;
     status.textContent =
       `${n} fixture${n === 1 ? "" : "s"}${b ? (b === 1 ? " and the bridge" : ` and ${b} bridges`) : ""} · ` +
-      `${model.links.length} radio link${model.links.length === 1 ? "" : "s"} · ` +
+      `${model.links.length} radio link${model.links.length === 1 ? "" : "s"}` +
+      (model.links.some((l) => l.ble) ? ` (${model.links.filter((l) => l.ble).length} Bluetooth, dotted)` : "") +
+      " · " +
       (posed === n ? "all placed in the room" : posed === 0 ? "none placed in the room yet" : `${posed} of ${n} placed in the room`);
     const notes: string[] = [];
     if (model.noTopology > 0) {
