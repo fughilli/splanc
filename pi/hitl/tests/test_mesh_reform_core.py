@@ -15,6 +15,13 @@ DECLINE = (
 ROOM = "463296 [mesh] discovery: room again after 6 retries"
 ON = "463296 [mesh] discovery: in no mesh (retry); listening for an open mesh to join"
 ON_GONE = "19525 [mesh] discovery: in no mesh (central gone); listening for an open mesh to join"
+# A kiosk hold's end, as logged: "central gone" 405 ms before the link line.
+KIOSK_PAUSE = "362847 [mesh] discovery: paused while a BLE central is connected (free 86576)"
+KIOSK_ON = "396441 [mesh] discovery: in no mesh (central gone); listening for an open mesh to join"
+KIOSK_LEFT = "396846 [t=409610] [ble] link state=6 connected=0 leased=1 disc=0x13"
+KIOSK_EARLY_ON = (
+    "370000 [mesh] discovery: in no mesh (central gone); listening for an open mesh to join"
+)
 
 
 def test_needed_bytes():
@@ -23,11 +30,11 @@ def test_needed_bytes():
 
 def test_events_parse_link_and_retries():
     ev = events([PAUSE, LAMP_DROP, DECLINE, ROOM, ON])
-    assert ev[0] == {"paused_free": 88704}
-    assert ev[1] == {"ble_connected": False, "disc": 0x16}
+    assert ev[0] == {"paused_free": 88704, "ms": 338012}
+    assert ev[1] == {"ble_connected": False, "disc": 0x16, "ms": 341057}
     assert ev[2]["discovery_off"] == "central gone" and ev[2]["largest"] == 56308
-    assert ev[3] == {"room_again_after": 6}
-    assert ev[4] == {"discovery_on": "retry"}
+    assert ev[3] == {"room_again_after": 6, "ms": 463296}
+    assert ev[4] == {"discovery_on": "retry", "ms": 463296}
 
 
 def test_field_cycle_declined_then_retried_passes():
@@ -46,6 +53,22 @@ def test_field_cycle_needs_the_lamp_to_end_the_bare_link():
     # The central left by itself (0x13): the set-up flow (#192's drop) was not exercised.
     g = grade_cycle("field", events([PAUSE, PHONE_LEFT, ON_GONE]), True, "")
     assert "the lamp did not end the bare BLE link at the wss handshake" in g["problems"]
+
+
+def test_field_cycle_with_the_rigs_instant_reconnect_passes():
+    # follow-up HITL, cycle 1: the lamp ends the link at the handshake (0x16), the rig's
+    # BlueZ connects again in the same millisecond (pause), the hold ends (0x13), resume.
+    lines = [
+        "19905 [mesh] discovery: paused while a BLE central is connected (free 86584)",
+        "20510 [mesh] discovery: in no mesh (central gone); listening for an open mesh to join",
+        "20711 [t=33510] [ble] link state=6 connected=0 leased=1 disc=0x16",
+        "20712 [mesh] discovery: paused while a BLE central is connected (free 89480)",
+        "20712 [t=33726] [ble] link state=7 connected=1 leased=1 disc=0x16",
+        "116394 [mesh] discovery: in no mesh (central gone); listening for an open mesh to join",
+        "116797 [t=129640] [ble] link state=6 connected=0 leased=1 disc=0x13",
+    ]
+    g = grade_cycle("field", events(lines), True, "")
+    assert g["dropped_by_lamp"] and g["resumed"] and g["problems"] == []
 
 
 def test_judged_pause_is_the_last():
@@ -84,20 +107,21 @@ def test_field_never_paused_but_went_off_fails():
 
 def test_kiosk_cycle_kept_and_resumed_after_passes():
     hold = "ble-hold: connected Led Widget\nble-hold: player used\nble-hold: done connected_s=30.1 dropped=0"
-    g = grade_cycle("kiosk", events([PAUSE, PHONE_LEFT, ON_GONE]), True, hold)
+    g = grade_cycle("kiosk", events([KIOSK_PAUSE, KIOSK_ON, KIOSK_LEFT]), True, hold)
     assert g["player_used"] and g["link_kept"] and not g["resumed_while_held"]
     assert g["problems"] == []
 
 
 def test_kiosk_cycle_dropped_by_lamp_fails():
     hold = "ble-hold: player used\nble-hold: done connected_s=0.6 dropped=1"
-    g = grade_cycle("kiosk", events([PAUSE, LAMP_DROP, ON_GONE]), True, hold)
+    lines = [KIOSK_PAUSE, KIOSK_ON, KIOSK_LEFT.replace("disc=0x13", "disc=0x16")]
+    g = grade_cycle("kiosk", events(lines), True, hold)
     assert "the lamp ended a live player session" in g["problems"]
 
 
 def test_kiosk_cycle_resumed_while_held_fails():
     hold = "ble-hold: player used\nble-hold: done connected_s=30.1 dropped=0"
-    g = grade_cycle("kiosk", events([PAUSE, ON_GONE, PHONE_LEFT]), True, hold)
+    g = grade_cycle("kiosk", events([KIOSK_PAUSE, KIOSK_EARLY_ON, KIOSK_LEFT]), True, hold)
     assert "discovery resumed while the central was connected" in g["problems"]
 
 

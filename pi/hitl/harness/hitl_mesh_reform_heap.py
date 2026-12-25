@@ -202,7 +202,7 @@ def _hold_thread(res, address: str, seconds: float, hello_b64: str | None):
 def _cycle(d, r, url: str, ble: str, kind: str, hello_b64: str, args) -> dict:
     """One field or kiosk cycle (see the module doc); the lamp is listening at its end."""
     start = d.mark()
-    hold_s = args.hold_s if kind == "kiosk" else 90.0  # field: the lamp ends it much sooner
+    hold_s = args.hold_s if kind == "kiosk" else 20.0  # field: the lamp ends it in seconds
     th, out = _hold_thread(r, ble, hold_s, hello_b64 if kind == "kiosk" else None)
     bare_paused = False
     if kind == "field":
