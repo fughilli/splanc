@@ -2618,6 +2618,7 @@ extern "C" int32_t lm_mesh_app(uint32_t conn, const uint8_t *in, size_t len, uin
   // The mesh off (no block): this player still answers its own arms (get_mesh state{on: false},
   // mesh_send result{error: NO_MESH}; ns_mesh_app_off), so the app's mesh section stays hidden.
   if (!g_mesh || !ns_mesh_app) {
+    lm_mesh::push_listen();  // get_mesh says why it isn't listening (MeshState.listen)
     int32_t r = ns_mesh_app_off ? ns_mesh_app_off(in, (uint32_t)len, out, (uint32_t)cap) : -2;
     // -4: mesh_admin provision / leave (M7): the mesh comes on first, then handles it (a
     // join persists the state; leave erases it and turns the mesh off again).
