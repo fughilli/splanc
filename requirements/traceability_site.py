@@ -206,6 +206,17 @@ def main(argv: list[str] | None = None) -> int:
         ],
         check=True,
     )
+    # Re-prove from the published JSON alone that no test case counts for two
+    # requirements (FUG-89 S9). The site does not gate, so a failure is a
+    # workflow warning, not a missing page.
+    audit = subprocess.run(
+        ["rr", "check-report", os.path.join(out, "traceability-report.json")],
+        capture_output=True,
+        text=True,
+    )
+    if audit.returncode != 0:
+        detail = (audit.stdout + audit.stderr).strip().replace("\n", " | ")
+        print(f"::warning::rr check-report failed on the combined report: {detail}")
     _inject(os.path.join(out, "index.html"), _nav("", info, "combined"))
     if _copy_report(
         args.software_report, os.path.join(out, "software"), "traceability-report.html"
