@@ -78,6 +78,7 @@ py_test(
         "test_kiosk_visitor_core.py",
         "test_la_timing.py",
         "test_lan_relay.py",
+        "test_led_capture_core.py",
         "test_led_groups_core.py",
         "test_led_pattern.py",
         "test_live_latency.py",
