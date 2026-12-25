@@ -23,12 +23,18 @@
 #                          `implemented_by` requirements. A risk is MITIGATED
 #                          when its mitigations' requirements are verified.
 #
-# Traceability from a PR to its tests comes from per-testcase
-# `@pytest.mark.requirements("PR-…")` markers (JUnit properties) or the
-# `verified_by` Bazel target list (whole-target pass/fail, for suites without
-# per-case tags). Requirements for product areas not implemented in this
-# repository yet are intentionally left without tests and surface as
-# UNVERIFIED in the report.
+# One test case, one requirement (FUG-89): a test case verifies at most one
+# requirement, and a requirement is verified by the set of cases it owns. The
+# model owns attribution (`attribution: model` below): each `verified_by`
+# entry claims test cases, either a whole Bazel target or
+# `{target, cases: [...]}` (literal case paths; `*` is the only wildcard), and
+# no two requirements may claim the same case (`rr validate`: shared-case).
+# In-code tags (`@pytest.mark.requirements("PR-…")`, `[rr:PR-…]` in a node:test
+# title, `rr::verifies!`, `RR_VERIFIES`) name ONE id and are cross-checks. The
+# verification sets are pinned in verification.rrlock; after adding, renaming
+# or removing a claimed test, re-lock (docs/requirements-driven-development.md).
+# Requirements for product areas not implemented in this repository yet are
+# intentionally left without tests and surface as UNVERIFIED in the report.
 #
 # `method` declares the verification RIGOR a requirement demands, on the
 # ordered scale analysis < simulation < sil < hil < hitl (plus the unordered
@@ -41,6 +47,22 @@ config:
   # Splanc names product requirements PR-<n>.
   prefixes:
     requirement: PR
+  # One test case, one requirement (FUG-89): the claims below own the cases;
+  # in-code tags are single-id cross-checks. The verification sets are pinned
+  # in verification.rrlock (re-lock: docs/requirements-driven-development.md).
+  attribution: model
+  sets_lock: verification.rrlock
+  main_repo: splanc
+  # FUG-89 S8: every claim names its cases, or claims a target's single Bazel
+  # result with `whole: true` and the reason it has no per-case output.
+  rules:
+    bare-target-reference: error
+    whole-target-reference: error
+  # Targets that run the same test code under another configuration (the JIT
+  # builds): one case must have one owner across the group.
+  variants:
+    - [//pi/hitl/harness:fx_bench_netstack, //pi/hitl/harness:fx_bench_jit_netstack]
+    - [//pi/hitl/harness:led_capture_netstack, //pi/hitl/harness:led_capture_jit_netstack]
 
 project:
   name: splanc
@@ -134,6 +156,17 @@ requirements:
       types and views.
     satisfies: [UN-1]
     modules: [web]
+    verified_by:
+      - target: //web:displayScaling_test
+        cases:
+          - displayScaling::a saved UI scale is re-applied to the root at startup, before any screen renders
+          - displayScaling::committing the Settings UI-scale slider rescales the whole app from the root
+          - displayScaling::the 3D view renders at the display pixel ratio while keeping its geometry in CSS pixels
+          - displayScaling::the LED point-size setting rescales the LEDs in every open 3D view on its next frame
+          - displayScaling::the UI scale is applied once, as the root font-size every rem-sized control and view inherits
+          - displayScaling::the color-correction curve plot and palette bars also render at the display pixel ratio
+          - displayScaling::the perf-panel, shell (app.css) and video-texture stylesheets size text in rem, never fixed px
+          - displayScaling::the settings, colour-correction, AI-settings, about, hardware-setup, acid and MIDI stylesheets size text in rem, never fixed px
 
   - id: PR-2
     title: Immediate feedback with bounded expensive recompute during drag
@@ -143,6 +176,11 @@ requirements:
       drag interactions.
     satisfies: [UN-1]
     modules: [web]
+    verified_by:
+      - { target: //web:dragFeedback_test, cases: ['*'] }
+      - target: //web:largeInstallation_test
+        cases:
+          - largeInstallation::a large-map extraction superseded mid-run aborts with no result
 
   - id: PR-3
     title: Preserve per-view settings; defaults never override explicit settings
@@ -151,6 +189,7 @@ requirements:
       modes from overriding explicit user settings.
     satisfies: [UN-1]
     modules: [web]
+    verified_by: [{ target: //web:perViewSettings_test, cases: ['*'] }]
 
   - id: PR-4
     title: Efficient use of screen space on desktop and mobile
@@ -159,6 +198,22 @@ requirements:
       mobile, including 3D previews, panes, menus, and workspace controls.
     satisfies: [UN-1]
     modules: [web]
+    verified_by:
+      - target: //web:screenSpace_test
+        cases:
+          - screenSpace::Map Detail expands controls between the preview and the tool row
+          - screenSpace::Map Detail overlays its 3D-view toggles on the viewport instead of adding a control row
+          - screenSpace::Map Detail puts its panel tabs (Groups among them) and its actions in a row each, has no Pull, and activates one editor panel at a time
+          - screenSpace::a collapsed toolbar's expand control docks into an existing corner strip, not over panes
+          - screenSpace::a docked pane's title and controls live in its tab strip, with no second header row
+          - screenSpace::closed panes leave the workspace entirely but stay recallable from a list
+          - screenSpace::on a phone the preview sits on top and every other pane shares one tabbed bottom strip, uniforms first
+          - screenSpace::phones get a vertical dock stack and wider screens edge docks, switching at 720px
+          - screenSpace::subpages and immersive screens hide the dock while the main tabs restore it
+          - screenSpace::tab-specific actions fold into the app menu instead of taking screen space
+          - screenSpace::the 3D preview tracks its pane's box and frames the fixture to fill it
+          - screenSpace::the center pane takes exactly the space the docks leave, and empty docks reserve none
+          - screenSpace::the pane menu flips and clamps so it stays fully on screen at the viewport edges
 
   - id: PR-5
     title: Informational UI elements never obstruct primary workflows
@@ -168,6 +223,19 @@ requirements:
       appropriate.
     satisfies: [UN-1, UN-2]
     modules: [web]
+    verified_by:
+      - target: //web:informationalUi_test
+        cases:
+          - informationalUi::Escape dismisses a help tip and hands focus back to its trigger
+          - informationalUi::a control that stops event propagation cannot leave a help tip stuck open
+          - informationalUi::an open help tip closes on any press elsewhere without swallowing that press
+          - informationalUi::installed launches skip the web splash even when the saved setting is on
+          - informationalUi::reduced motion shows the finished frame instead of playing it
+          - informationalUi::skipping the tutorial removes its whole overlay and remembers the choice
+          - informationalUi::the Effects drawer and sidebar navigate to AI setup while it is needed
+          - informationalUi::the first-run tour hint shows once, and dismissing it stops it nagging
+          - informationalUi::the startup splash plays the samples at their own timing, then hands off
+          - informationalUi::toasts appear in their own layer and clear themselves after their display time
 
   - id: PR-6
     title: AI workflow surfaces render responses and progress clearly
@@ -177,6 +245,16 @@ requirements:
       to the user.
     satisfies: [UN-2]
     modules: [web]
+    verified_by:
+      - { target: //web:aiReplyMarkdown_test, cases: ['*'] }
+      - target: //web:aiTurnFeedback_test
+        cases:
+          - aiTurnFeedback::a provider that can't stream still shows its reply in the transcript and completes
+          - aiTurnFeedback::a reply cut off mid tool-call fails the turn with an actionable message and the chat stays usable
+          - aiTurnFeedback::a slow on-device CPU turn narrates prefill then generation progress until it completes
+          - aiTurnFeedback::an AI turn reports each round and its live status through the chat hooks, then resolves with the final reply
+          - 'aiTurnFeedback::the live model transcript traces every round: prompt in, tokens out, tool calls and results'
+      - { target: //web:midiRemapFeedback_test, cases: ['*'] }
 
   - id: PR-7
     title: Control remapping to semantic effect inputs without editing source
@@ -185,7 +263,8 @@ requirements:
       inputs without rewriting effect source code.
     satisfies: [UN-2]
     modules: [web]
-    verified_by: ['//web:midi_test', '//web:midiStore_test']
+    verified_by:
+      [{ target: //web:midi_test, cases: ['*'] }, { target: //web:midiStore_test, cases: ['*'] }]
 
   - id: PR-8
     title: Support local / on-device model workflows where documented
@@ -194,6 +273,16 @@ requirements:
       documented capabilities call for them.
     satisfies: [UN-2]
     modules: [web]
+    verified_by:
+      - target: //web:aiSettingsModels_test
+        cases:
+          - aiSettingsModels::any HuggingFace GGUF can be added to the CPU manager, and a model without tool-calling is flagged
+          - aiSettingsModels::local-server settings list the server's models and pull one into Ollama with a live progress bar
+          - aiSettingsModels::the WebGPU model browser starts on tool-capable models, and a browser without WebGPU is steered to the CPU option
+          - aiSettingsModels::the in-browser CPU model manager downloads, loads and selects a model with per-model progress
+      - { target: //web:inBrowserModels_test, cases: ['*'] }
+      - { target: //web:localServerModels_test, cases: ['*'] }
+      - { target: //web:modelDownloadResume_test, cases: ['*'] }
 
   - id: PR-9
     title: Preview effects from camera/video inputs without dedicated hardware
@@ -203,6 +292,7 @@ requirements:
       feasible.
     satisfies: [UN-3]
     modules: [web]
+    verified_by: [{ target: //web:videoPreviewNoHardware_test, cases: ['*'] }]
 
   - id: PR-10
     title: TouchDesigner texture/uniform-driven effect integration
@@ -211,7 +301,24 @@ requirements:
       uniform-driven effect workflows.
     satisfies: [UN-3]
     modules: [tools, web]
-    verified_by: ['//tools/touchdesigner/stream_bench:stream_bench_test']
+    verified_by:
+      # On-rig evidence (FUG-89 gap follow-up): this rig test asserts the requirement.
+      - {
+          target: //pi/hitl/harness:video_stream_netstack,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:osc_deck_follow,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - { target: //tools/touchdesigner/stream_bench:stream_bench_test, cases: ['*'] }
+      - target: //pi/hitl/tests:hitl_test
+        cases:
+          - 'pi.hitl.tests.test_video_latency::*'
 
   - id: PR-11
     title: Capture, reconstruct, upload, import/export and conflict handling
@@ -221,16 +328,68 @@ requirements:
     satisfies: [UN-4]
     modules: [pi/reconstruction, pi/server, pi/led_driver, solver, shared/simulator, web]
     verified_by:
-      - '//solver:solver_test'
-      - '//web:mapBundle_test'
-      # split per case (FUG-89 worksheet): cross-language goldens PR-34, rotation property PR-11
+      - target: //web:largeInstallation_test
+        cases:
+          - "largeInstallation::a pulled stored bundle (with the device's groupsHash) edits and re-encodes without hand-stripping"
+      - { target: //solver:solver_test, cases: ['*'] }
+      - { target: //web:mapBundle_test, cases: ['*'] }
       - target: //web:pinhole_test
         cases:
-          - 'pinhole::quatToRotMat is orthonormal with det +1'
-      - '//web:placement_test'
-      - '//web:exposure_test'
-      - '//web:intrinsics_test'
-      - '//web:mapTransform_test'
+          - pinhole::quatToRotMat is orthonormal with det +1
+      - { target: //web:placement_test, cases: ['*'] }
+      - { target: //web:exposure_test, cases: ['*'] }
+      - { target: //web:intrinsics_test, cases: ['*'] }
+      - { target: //web:mapTransform_test, cases: ['*'] }
+      - target: //pi/led_driver:led_driver_test
+        cases:
+          - 'pi.led_driver.tests.test_kernel_equivalence::*'
+      - target: //pi/reconstruction:reconstruct_test
+        cases:
+          - 'pi.reconstruction.tests.test_reconstruct::*'
+      - { target: //pi/reconstruction:rust_parity_test, cases: ['*'] }
+      - target: //pi/reconstruction:vio_test
+        cases:
+          - 'pi.reconstruction.tests.test_vio::*'
+      - target: //pi/server:server_integration_test
+        cases:
+          - pi.server.tests.test_app_integration::test_full_capture_flow
+      - target: //pi/server:server_test
+        cases:
+          - 'pi.server.tests.test_codebook::*'
+          - 'pi.server.tests.test_session::*'
+          - pi.server.tests.test_handler::test_configure_renegotiates_mid_capture
+          - pi.server.tests.test_handler::test_configure_without_session_errors
+          - pi.server.tests.test_handler::test_detections_require_active_session
+          - pi.server.tests.test_handler::test_exposure_reports_logged_with_session
+          - pi.server.tests.test_handler::test_get_live_map_idle_reports_inactive
+          - pi.server.tests.test_handler::test_get_live_map_resets_after_stop
+          - pi.server.tests.test_handler::test_get_live_map_solves_continuously_single_flight
+          - pi.server.tests.test_handler::test_get_live_map_survives_solve_failure
+          - pi.server.tests.test_handler::test_get_pattern_active_reports_session_epoch_and_led_count
+          - pi.server.tests.test_handler::test_get_pattern_after_stop_reports_inactive
+          - pi.server.tests.test_handler::test_get_pattern_idle_reports_inactive_with_default_codebook
+          - pi.server.tests.test_handler::test_get_solve_status_idle_and_running
+          - pi.server.tests.test_handler::test_imu_batches_and_poseless_records_persist_in_the_log
+          - pi.server.tests.test_handler::test_live_decimation_bounds_views_and_keeps_pose_spread
+          - pi.server.tests.test_handler::test_malformed_message_returns_error
+          - pi.server.tests.test_handler::test_second_capture_on_one_connection_gets_its_own_log
+          - pi.server.tests.test_handler::test_set_counting_pattern_empty_blocks_clears
+          - pi.server.tests.test_handler::test_set_counting_pattern_latches_and_acks
+          - pi.server.tests.test_handler::test_set_led_count_persists_and_defaults_channel_zero
+          - pi.server.tests.test_handler::test_snapshot_carries_imu_for_the_live_solver
+          - pi.server.tests.test_handler::test_start_mapping_adopts_client_symbols_and_rate
+          - pi.server.tests.test_handler::test_start_mapping_honours_a_requested_sync_pattern
+          - pi.server.tests.test_handler::test_start_mapping_uses_requested_led_count
+          - pi.server.tests.test_handler::test_start_mapping_without_options_uses_server_defaults
+          - pi.server.tests.test_handler::test_stop_triggers_reconstruction_and_result_ready
+          - pi.server.tests.test_handler::test_stop_without_host_solve_persists_but_skips_reconstruction
+          - pi.server.tests.test_handler::test_stop_without_session_errors
+          - pi.server.tests.test_handler::test_submit_map_persists_and_acks_result_ready
+          - pi.server.tests.test_handler::test_submit_map_without_store_errors
+          - pi.server.tests.test_handler::test_submit_topology_for_unknown_map_errors
+          - pi.server.tests.test_handler::test_submit_topology_persists_next_to_its_map
+          - pi.server.tests.test_handler::test_welcome_carries_solver_bench_score
+      - { target: //shared/simulator:sim_recon_roundtrip_test, cases: ['*'] }
 
   - id: PR-12
     title: Tolerate larger installations (batching, scale-aware, recovery)
@@ -241,6 +400,31 @@ requirements:
     satisfies: [UN-4, UN-7]
     method: hitl
     modules: [pi/server, web, pi/hitl]
+    verified_by:
+      # On-rig evidence (FUG-89 gap follow-up): this rig test asserts the requirement.
+      - {
+          target: //pi/hitl/harness:map_upload_netstack,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - target: //pi/reconstruction:reconstruct_test
+        cases:
+          - 'pi.reconstruction.tests.test_reconstruct_scale::*'
+      - target: //pi/server:server_test
+        cases:
+          - 'pi.server.tests.test_large_install_scale::*'
+      - target: //web:largeInstallation_test
+        cases:
+          - largeInstallation::a chunk_ack for the wrong window aborts the upload instead of streaming on
+          - largeInstallation::a design-scale map uploads as bounded MAP windows that reassemble to the exact submit_map frame
+          - largeInstallation::a design-scale topology uploads as TOPOLOGY windows that reassemble to the exact frame
+          - largeInstallation::back-to-back large uploads (map, then topology) each use their own upload id
+          - largeInstallation::extracting a large map's topology yields to the event loop instead of freezing the page
+          - 'largeInstallation::only one upload window is in flight: the next goes out only after its chunk_ack'
+          - largeInstallation::over BLE every window of a design-scale map fits the 1 KB reassembly budget
+          - largeInstallation::pullStoredMap reassembles a design-scale stored bundle from bounded windows with progress
+          - 'largeInstallation::upload is size-aware: a map that fits one window goes whole, one byte more shards'
 
   - id: PR-13
     title: Browser provisioning, rename, discovery, LAN and direct connection
@@ -252,15 +436,56 @@ requirements:
     method: hitl
     modules: [firmware, pi/server, pi/hitl, web]
     verified_by:
-      - '//firmware/player_app:improv_codec_test'
-      - '//firmware/player_app:ws_codec_test'
-      - '//web:clocksync_test'
-      - '//web:improv_test'
-      # split per case (FUG-89 worksheet): provisioning PR-13, the GATT-flake retry PR-29
+      # On-rig evidence (FUG-89 gap follow-up): this rig test asserts the requirement.
+      - {
+          target: //pi/hitl/harness:improv_e2e_led-mapper-pi,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      # Added on main after the worksheet (FUG-89 S7 follow-up): the LAN control
+      # session recycles a socket that stops answering, and keeps a slow one.
+      - { target: //web:replyWatchdog_test, cases: ['*'] }
+      - target: //pi/hitl/harness:e2e_netstack # the HITL e2e checks (CheckPlan, FUG-89 S5)
+        cases:
+          - hitl_e2e.flash_boot::ble_advertising
+          - hitl_e2e.improv_provision::provisioned
+          - hitl_e2e.websocket_checks::ws_connect
+          - hitl_e2e.websocket_checks::time_sync
+          - hitl_e2e.websocket_checks::rename
+          - hitl_e2e.websocket_checks::cert_page
+          - hitl_e2e.websocket_checks::agent_manifest
+      - { target: //firmware/player_app:improv_codec_test, cases: ['*'] }
+      - { target: //firmware/player_app:ws_codec_test, cases: ['*'] }
+      - { target: //web:clocksync_test, cases: ['*'] }
+      - { target: //web:improv_test, cases: ['*'] }
       - target: //web:improv_provision_test
         cases:
           - 'improv_provision::provisionViaBle: sends the correct wifi-settings wire and returns the redirect'
           - 'improv_provision::provisionViaBle: surfaces a device error notification as a rejection'
+      - target: //pi/server:server_test
+        cases:
+          - pi.server.tests.test_handler::test_hello_returns_welcome
+          - pi.server.tests.test_handler::test_time_sync_pong_timestamps
+      - target: //web:addDeviceFlow_test
+        cases:
+          - 'addDeviceFlow::a board that cannot join the network says why; the network is saved but nothing is connected'
+          - addDeviceFlow::adding a device by address connects to the typed address
+          - addDeviceFlow::adding a device over Bluetooth provisions it and connects to the address it reports
+          - addDeviceFlow::something that isn't an address is refused in the sheet without connecting
+          - addDeviceFlow::the native app provisions through the Capacitor Bluetooth plugin with the same Improv exchange
+      - { target: //web:bleDirectConnect_test, cases: ['*'] }
+      - target: //web:deviceDiscovery_test
+        cases:
+          - deviceDiscovery::Connect on a discovered device opens the LAN connection to its address
+          - deviceDiscovery::Find over Bluetooth on a Bluetooth-only device opens the Improv chooser
+          - deviceDiscovery::Set up Wi-Fi again on an unreachable device opens the Bluetooth set-up sheet (D-219)
+          - deviceDiscovery::a device the app disconnects from is re-probed at once and shown still on the network
+          - deviceDiscovery::a known device heard at a new address is shown there and connects there (D-72)
+          - deviceDiscovery::a known device that comes online later is discovered in the background
+          - deviceDiscovery::fixtures heard on the network appear by themselves, and Connect opens them (D-72)
+          - deviceDiscovery::the device list marks which known devices answer on this network
+      - { target: //web:deviceRename_test, cases: ['*'] }
 
   - id: PR-14
     title: Consistent device-visible identity across name/AP/hostname
@@ -270,6 +495,21 @@ requirements:
     satisfies: [UN-5]
     method: hil
     modules: [firmware]
+    verified_by:
+      # On-rig evidence (FUG-89 gap follow-up): this rig test asserts the requirement.
+      - {
+          target: //pi/hitl/harness:mdns_rename,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:stable_identity,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - { target: //firmware/player_app:device_identity_test, cases: ['*'] }
 
   - id: PR-15
     title: Browser firmware update detects hardware and flashes compatible image
@@ -278,7 +518,11 @@ requirements:
       and flash compatible firmware images for the detected target.
     satisfies: [UN-5]
     modules: [web]
-    verified_by: ['//web:flashManifest_test', '//web:flashUsb_test']
+    verified_by:
+      [
+        { target: //web:flashManifest_test, cases: ['*'] },
+        { target: //web:flashUsb_test, cases: ['*'] },
+      ]
 
   - id: PR-16
     title: Cross-platform browser flashing with safe fallback
@@ -305,9 +549,50 @@ requirements:
     method: hil
     modules: [firmware, fx_compiler]
     verified_by:
-      - '//firmware/player_app:ffi_test'
-      - '//web:fxTopology_test'
-      - '//web:fxbTextures_test'
+      # On-rig evidence (FUG-89 gap follow-up): this rig test asserts the requirement.
+      - {
+          target: //pi/hitl/harness:fx_debug_netstack,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - { target: //firmware/player_app:ffi_test, cases: ['*'] }
+      - { target: //web:fxTopology_test, cases: ['*'] }
+      - { target: //web:fxbTextures_test, cases: ['*'] }
+      - { target: //firmware/player_app:embedded_types_test, cases: ['*'] }
+      - target: //web:estimationInputs_test
+        cases:
+          - estimationInputs::a calibrated device profile reaches the estimator unchanged through export, import and storage
+          - estimationInputs::a swizzle's component bytes are stepped over, never decoded as opcodes
+          - estimationInputs::array and struct element access is costed at its lane width
+          - estimationInputs::integer and fixed-point effects are costed op by op to the end of shade()
+          - 'estimationInputs::loops are walked boundedly and flagged; a forward jump skips dead code'
+          - estimationInputs::texture sizes come from the buffer table, including dimensions above 255 px
+          - estimationInputs::the estimator reads code past the manifest and const pool, entries relative to the code
+          - estimationInputs::the estimator rejects short, foreign and wrong-version containers like the VM
+      - {
+          target: //pi/hitl/harness:mesh_topic_pub,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:mesh_neighbour,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:mesh_imu_share,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //firmware/player_app:topic_pool_test,
+          whole: true,
+          reason: 'a plain rust_test: one Bazel result',
+        }
 
   - id: PR-18
     title: Performance visibility against device budget
@@ -318,14 +603,22 @@ requirements:
     method: hil
     modules: [web, firmware]
     verified_by:
-      # split per case (FUG-89 worksheet): budget display PR-18, cost-model coverage PR-27
       - target: //web:costModel_test
         cases:
-          - 'costModel::confidenceOf colorizes by fit likelihood'
-          - 'costModel::estimateFrameTime scales shade cost by led_count and reports a budget fraction'
-      - '//web:budget_test'
-      - '//web:executionProfile_test'
-      - '//web:profileValidation_test'
+          - costModel::confidenceOf colorizes by fit likelihood
+          - costModel::estimateFrameTime scales shade cost by led_count and reports a budget fraction
+      - { target: //web:budget_test, cases: ['*'] }
+      - { target: //web:executionProfile_test, cases: ['*'] }
+      - { target: //web:profileValidation_test, cases: ['*'] }
+      - target: //web:perfBudgetVisibility_test
+        cases:
+          - perfBudgetVisibility::a fleet estimate names every device's budget share and flags the one that overruns
+          - perfBudgetVisibility::a live effect within budget shows its headroom, budget share and per-LED cost
+          - perfBudgetVisibility::an overrunning effect turns the gauge and bar red, flags the drops and toasts once
+          - perfBudgetVisibility::headroom is measured against the device's own frame budget, not a fixed 33 ms
+          - perfBudgetVisibility::the budget bar widget renders each budget band, overrun and starvation
+          - perfBudgetVisibility::the perf context states budget consumption for measured and predicted frames alike
+          - perfBudgetVisibility::with no device the panel says it is showing the offline model and its basis
 
   - id: PR-19
     title: Adapt playback/execution rate to preserve stability
@@ -335,6 +628,14 @@ requirements:
     satisfies: [UN-6, UN-7]
     method: hil
     modules: [firmware]
+    verified_by:
+      # On-rig evidence (FUG-89 gap follow-up): this rig test asserts the requirement.
+      - {
+          target: //pi/hitl/harness:no_reboot_no_park,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
 
   - id: PR-20
     title: Visual output calibration (color correction)
@@ -345,8 +646,23 @@ requirements:
     method: hil
     modules: [firmware, web]
     verified_by:
-      - '//firmware/player_app:color_correction_test'
-      - '//web:colorCorrection_test'
+      # On-rig evidence (FUG-89 gap follow-up): this rig test asserts the requirement.
+      - {
+          target: //pi/hitl/harness:led_capture_netstack,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:led_capture_jit_netstack,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - { target: //firmware/player_app:color_correction_test, cases: ['*'] }
+      - { target: //web:colorCorrection_test, cases: ['*'] }
+      - { target: //firmware/player_app:color_calibration_test, cases: ['*'] }
+      - { target: //web:colorCalibration_test, cases: ['*'] }
 
   - id: PR-21
     title: Careful device memory management for networking/control/effects
@@ -357,6 +673,33 @@ requirements:
     satisfies: [UN-7]
     method: hil
     modules: [firmware]
+    verified_by:
+      # On-rig evidence (FUG-89 gap follow-up): this rig test asserts the requirement.
+      - {
+          target: //pi/hitl/harness:tls_badmac_netstack,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:tls_churn_netstack,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:preconnect_netstack,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - { target: //firmware/player_app:memory_workloads_test, cases: ['*'] }
+      - {
+          target: //pi/hitl/harness:p4_big_lamp,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
 
   - id: PR-22
     title: Preserve user work across transient disconnects
@@ -365,6 +708,21 @@ requirements:
       or map data, across transient disconnects whenever practical.
     satisfies: [UN-4, UN-7]
     modules: [pi/server, web]
+    verified_by:
+      # Work kept across a drop (FUG-89 gap follow-up): a schedule draft and its
+      # Save, an IMU calibration write, an offline compile, an add-device draft.
+      - { target: //web:scheduleDisconnect_test, cases: ['*'] }
+      - target: //web:imuCalWriteback_test
+        cases:
+          - 'imuCalWriteback::disconnect after the device took it (reply lost): reconnect confirms without re-sending'
+          - 'imuCalWriteback::disconnect mid-write (before it reached the device): pending, pushed on reconnect'
+          - 'imuCalWriteback::pending store: per device, survives a reload, cleared only for the same solve'
+      - target: //web:autoPush_test
+        cases:
+          - "autoPush::a compile written while offline is pushed when the device connects (the 'not connected' set_script)"
+      - target: //web:addDeviceFlow_test
+        cases:
+          - 'addDeviceFlow::closing the sheet mid-join stops waiting, drops the link, and keeps the draft'
 
   - id: PR-23
     title: HITL + CI infrastructure validates representative operational flows
@@ -374,6 +732,13 @@ requirements:
     satisfies: [UN-8]
     method: hitl
     modules: [pi/hitl, requirements]
+    verified_by:
+      - target: //pi/hitl/harness:e2e_netstack # the HITL e2e run completed (CheckPlan, FUG-89 S5)
+        cases: ['hitl_e2e.run::completed']
+      - target: //pi/hitl/tests:hitl_test
+        cases:
+          - 'pi.hitl.tests.test_e2e_phases::*'
+          - 'pi.hitl.tests.test_reach_preflight::*'
     # FUG-89 S4: //requirements:model_test belongs to PR-25 (the CI quality
     # gate); PR-23's evidence is its own tagged HITL-harness cases.
 
@@ -385,6 +750,12 @@ requirements:
     satisfies: [UN-8]
     method: hitl
     modules: [pi/hitl]
+    verified_by:
+      - target: //pi/hitl/tests:hitl_test
+        cases:
+          - pi.hitl.tests.test_catalog_multidut_isolation::test_caps_only_requests_still_reach_an_everyday_unit
+          - pi.hitl.tests.test_catalog_multidut_isolation::test_no_physical_device_is_shared_between_two_units_on_one_host
+          - pi.hitl.tests.test_catalog_multidut_isolation::test_pin_only_units_are_unreachable_by_a_caps_only_request
 
   - id: PR-25
     title: CI enforces quality gates under routine infrastructure constraints
@@ -395,7 +766,7 @@ requirements:
     satisfies: [UN-8]
     modules: [requirements]
     # The model and coverage gate itself (was requirements_valid_test).
-    verified_by: ['//requirements:model_test']
+    verified_by: [{ target: //requirements:model_test, cases: ['*'] }]
 
   # ------------------------------------------------------------------------- #
   # Risk-control requirements (FUG-89): one per FUG-88 risk, each the         #
@@ -411,6 +782,21 @@ requirements:
     satisfies: [UN-7]
     method: hitl
     modules: [firmware]
+    verified_by:
+      # On-rig evidence (FUG-89 gap follow-up): this rig test asserts the requirement.
+      - {
+          target: //pi/hitl/harness:loaded_tls_netstack,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:effect_store_netstack,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - { target: //firmware/player_app:memory_bounds_test, cases: ['*'] }
 
   - id: PR-27
     title: Calibrate and cover the effect performance model
@@ -423,24 +809,80 @@ requirements:
     method: hil
     modules: [firmware, fx_compiler, web]
     verified_by:
-      # split per case (FUG-89 worksheet): budget display PR-18, cost-model coverage PR-27
+      # On-rig evidence (FUG-89 gap follow-up): this rig test asserts the requirement.
+      - {
+          target: //pi/hitl/harness:fx_bench_netstack,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:fx_bench_jit_netstack,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:fx_bench_groups_netstack,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
       - target: //web:costModel_test
         cases:
-          - "costModel::a user-function call is priced at its call site (the callee's body runs per LED)"
+          - costModel::a user-function call is priced at its call site (the callee's body runs per LED)
           - 'costModel::an early-return guard (`if (led.seg < 0) return black`) prices the continuation'
           - 'costModel::an equality-guarded arm (`if (i % 16 == slot)`) is weighted as rare in the point estimate'
           - 'costModel::costFor resolves sub-key -> family base -> fallback'
-          - 'costModel::dynamic shade histogram overrides the static walk'
-          - 'costModel::histCycles honors the family fallback for math sub-keys'
+          - costModel::dynamic shade histogram overrides the static walk
+          - costModel::histCycles honors the family fallback for math sub-keys
           - "costModel::histCycles sums count\\*cost with a fallback"
-          - 'costModel::mathFeature maps fn ids to sub-keys and other opcodes to themselves'
-          - 'costModel::parseFxb slices code + entries'
-          - 'costModel::texture samples and fixed-context reads carry their measured costs'
-          - 'costModel::walkEntry counts a straight-line shade with vector lane weights'
-          - 'costModel::walkEntry prices the R8 fused ops as the plain ops they replace'
-          - "costModel::walkEntry prices the init guard's steady state, not the one-time init arm"
-          - 'costModel::walkEntry produces a min/max band across a forward BrFalse'
-          - 'costModel::walkEntry sub-keys UnMath/BinMath by fn id'
+          - costModel::mathFeature maps fn ids to sub-keys and other opcodes to themselves
+          - costModel::parseFxb slices code + entries
+          - costModel::texture samples and fixed-context reads carry their measured costs
+          - costModel::walkEntry counts a straight-line shade with vector lane weights
+          - costModel::walkEntry prices the R8 fused ops as the plain ops they replace
+          - costModel::walkEntry prices the init guard's steady state, not the one-time init arm
+          - costModel::walkEntry produces a min/max band across a forward BrFalse
+          - costModel::walkEntry sub-keys UnMath/BinMath by fn id
+      - { target: //firmware/player_app:perf_cost_counters_test, cases: ['*'] }
+      - target: //pi/hitl/tests:hitl_test
+        cases:
+          - pi.hitl.tests.test_fx_bench::test_assemble_bundle_omits_absent_optionals
+          - pi.hitl.tests.test_fx_bench::test_assemble_bundle_schema
+          - pi.hitl.tests.test_fx_bench::test_bundle_to_golden_roundtrips
+          - 'pi.hitl.tests.test_fx_bench::test_committed_goldens_carry_the_floor[device-bench-esp32c6-jit.json]'
+          - 'pi.hitl.tests.test_fx_bench::test_committed_goldens_carry_the_floor[device-bench-esp32c6.json]'
+          - pi.hitl.tests.test_fx_bench::test_cpu_hz_default
+          - pi.hitl.tests.test_fx_bench::test_floor_defaults_when_golden_has_none
+          - pi.hitl.tests.test_fx_bench::test_floor_is_8000_cycles_50us_at_160mhz
+          - pi.hitl.tests.test_fx_bench::test_frame_gate_rule_prefers_margin_then_floor
+          - pi.hitl.tests.test_fx_bench::test_golden_default_margin_offender
+          - pi.hitl.tests.test_fx_bench::test_golden_margin_override
+          - pi.hitl.tests.test_fx_bench::test_golden_missing_label_fails
+          - pi.hitl.tests.test_fx_bench::test_golden_per_label_margin_is_looser_for_empty
+          - pi.hitl.tests.test_fx_bench::test_golden_within_margin_passes
+          - pi.hitl.tests.test_fx_bench::test_intended_led_count_default_when_absent
+          - pi.hitl.tests.test_fx_bench::test_intended_led_count_missing_file_is_default
+          - pi.hitl.tests.test_fx_bench::test_intended_led_count_parses_header
+          - 'pi.hitl.tests.test_fx_bench::test_pr382_sweep16_layout_shift_passes_by_floor[40623-interp]'
+          - 'pi.hitl.tests.test_fx_bench::test_pr382_sweep16_layout_shift_passes_by_floor[40623-jit]'
+          - 'pi.hitl.tests.test_fx_bench::test_pr382_sweep16_layout_shift_passes_by_floor[40800-interp]'
+          - 'pi.hitl.tests.test_fx_bench::test_pr382_sweep16_layout_shift_passes_by_floor[40800-jit]'
+          - 'pi.hitl.tests.test_fx_bench::test_pr382_sweep16_layout_shift_passes_by_floor[41041-interp]'
+          - 'pi.hitl.tests.test_fx_bench::test_pr382_sweep16_layout_shift_passes_by_floor[41041-jit]'
+          - pi.hitl.tests.test_fx_bench::test_pr382_sweep16_would_fail_without_floor
+          - pi.hitl.tests.test_fx_bench::test_real_regression_on_big_effect_still_fails
+          - pi.hitl.tests.test_fx_bench::test_report_lines_name_the_rule_and_stay_ingest_parseable
+          - pi.hitl.tests.test_fx_bench::test_sample_from_encodes_fxb_and_cycles
+          - pi.hitl.tests.test_fx_bench::test_sample_from_none_when_no_window
+          - pi.hitl.tests.test_fx_bench::test_stable_cycles_empty_report_is_none
+          - pi.hitl.tests.test_fx_bench::test_stable_cycles_falls_back_to_last_tick
+          - pi.hitl.tests.test_fx_bench::test_stable_cycles_frame_falls_back_to_mean_without_min
+          - pi.hitl.tests.test_fx_bench::test_stable_cycles_prefers_frame_window_min
+          - pi.hitl.tests.test_fx_bench::test_sweep16_beyond_floor_still_fails
+      - { target: //web:perfModelCalibration_test, cases: ['*'] }
+      - { target: //web:perfModelValidation_test, cases: ['*'] }
 
   - id: PR-28
     title: Autoscale frame rate and enforce headroom
@@ -452,6 +894,21 @@ requirements:
     satisfies: [UN-6, UN-7]
     method: hil
     modules: [firmware]
+    verified_by:
+      # On-rig evidence (FUG-89 gap follow-up): this rig test asserts the requirement.
+      - {
+          target: //pi/hitl/harness:heavy_effect_reachability,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - target: //firmware/player_app:starvation_guard_test
+        cases:
+          - starvation_guard_test::a_non_default_instruction_budget_is_enforced_per_invocation
+          - starvation_guard_test::a_runaway_update_is_cut_off_and_reported_while_the_frame_still_renders
+          - starvation_guard_test::each_runaway_shade_call_is_cut_off_within_the_per_invocation_instruction_budget
+          - starvation_guard_test::frames_over_the_frame_budget_are_counted_once_and_reported_to_the_app
+          - starvation_guard_test::the_app_can_switch_a_runaway_effect_off
 
   - id: PR-29
     title: Readiness-aware, reconnect-hardened provisioning
@@ -464,10 +921,63 @@ requirements:
     method: hitl
     modules: [firmware, pi/hitl, web]
     verified_by:
-      # split per case (FUG-89 worksheet): provisioning PR-13, the GATT-flake retry PR-29
+      # On-rig evidence (FUG-89 gap follow-up): this rig test asserts the requirement.
+      - {
+          target: //pi/hitl/harness:improv_fresh_join,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:improv_wrong_password,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:rejoin_loop,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:upgrade_keeps_wifi,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
       - target: //web:improv_provision_test
         cases:
           - "improv_provision::provisionViaBle: survives Android's first-attempt GATT flake via retry"
+      - target: //web:connectionHardening_test
+        cases:
+          - connectionHardening::a fresh connect to a device whose cert is not trusted stops after one attempt
+          - connectionHardening::a liveness probe waits out a warming device's slow handshake before calling it offline
+          - connectionHardening::a reload opens one connection to the remembered device, not a probe beside it
+          - connectionHardening::a remembered device saved under another record id is not probed beside its own connection
+          - connectionHardening::a retry that welcomes after the first connect attempt timed out still finishes connecting
+          - connectionHardening::a silent player's connect attempt is cut at the 10 s bound and retried with per-attempt progress
+          - 'connectionHardening::a slow but healthy handshake (welcome after ~8.3 s) is not cut off by the connect bound'
+          - connectionHardening::a trust confirmed before the settle elapses never re-navigates the popup
+          - connectionHardening::after trusting, a reconnect that lands on the still-lingering slot is retried over the backoff
+          - connectionHardening::an ordinary reboot (same cert) reconnects within the warm budget without asking to re-trust
+          - connectionHardening::on reload a remembered device is retried over the backoff, not dropped after one slow attempt
+          - connectionHardening::returning from the cert page reconnects after a settle and drops the trust listeners
+          - connectionHardening::switching devices probes the one it freed, never the one it connects to
+          - connectionHardening::the background prober probes lazily, backing off toward one probe per ten minutes
+          - connectionHardening::the cert-trust popup opens blank in the click and loads the device page only after a settle
+          - connectionHardening::the liveness prober never opens a second TLS session to the device the app is connected to
+          - connectionHardening::while the app's own handshake is in flight, a probe reports unknown instead of racing it
+      - target: //web:deviceIdentity_test
+        cases:
+          - deviceIdentity::once a dropped device's cert stops passing the handshake, warm reconnects stop and ask to re-trust that device
+      - { target: //web:improvProvisionHardening_test, cases: ['*'] }
+      - {
+          target: //pi/hitl/harness:fast_rejoin,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
 
   - id: PR-30
     title: Isolate per-DUT USB/serial/debug by stable physical identity
@@ -479,6 +989,33 @@ requirements:
     satisfies: [UN-8]
     method: hitl
     modules: [pi/hitl]
+    verified_by:
+      - target: //pi/hitl/tests:hitl_test
+        cases:
+          - pi.hitl.tests.test_catalog_stable_identity::test_esp_duts_address_boards_by_stable_identity
+          - pi.hitl.tests.test_catalog_stable_identity::test_jtag_adapter_serial_matches_the_serial_ttys_board
+          - pi.hitl.tests.test_catalog_stable_identity::test_multi_dut_env_keys_follow_the_per_dut_suffix_convention
+          - pi.hitl.tests.test_catalog_stable_identity::test_no_two_duts_on_one_host_share_a_physical_identity
+          - pi.hitl.tests.test_catalog_stable_identity::test_usb_discovery_keys_on_stable_byid_identity_not_a_port_slot
+          - 'pi.hitl.tests.test_rig_isolation_core::test_a_board_swapped_on_a_keyed_port_keeps_the_ports_name'
+          - 'pi.hitl.tests.test_rig_isolation_core::test_a_container_that_reaches_another_reservations_board_fails'
+          - 'pi.hitl.tests.test_rig_isolation_core::test_a_container_that_reaches_only_its_own_board_passes'
+          - 'pi.hitl.tests.test_rig_isolation_core::test_a_container_with_no_serial_tty_fails'
+          - 'pi.hitl.tests.test_rig_isolation_core::test_a_missing_adapter_serial_or_status_serial_fails'
+          - 'pi.hitl.tests.test_rig_isolation_core::test_a_pinned_serial_must_be_the_chip'
+          - 'pi.hitl.tests.test_rig_isolation_core::test_a_unit_on_a_port_the_catalog_gives_another_name_fails'
+          - 'pi.hitl.tests.test_rig_isolation_core::test_an_unkeyed_port_needs_a_name_derived_from_the_chip_mac'
+          - 'pi.hitl.tests.test_rig_isolation_core::test_an_unresolved_rig_name_matches_on_the_catalog_port'
+          - 'pi.hitl.tests.test_rig_isolation_core::test_jtag_selecting_another_board_fails'
+          - 'pi.hitl.tests.test_rig_isolation_core::test_no_chip_mac_or_unknown_unit_fails'
+          - 'pi.hitl.tests.test_rig_isolation_core::test_read_mac_parses_the_chips_base_mac[*]'
+          - 'pi.hitl.tests.test_rig_isolation_core::test_the_catalog_name_linked_to_the_host_kernel_tty_is_one_device'
+          - 'pi.hitl.tests.test_rig_isolation_core::test_the_port_reaching_another_reservations_board_fails'
+          - 'pi.hitl.tests.test_rig_isolation_core::test_the_reserved_board_matching_status_env_and_catalog_passes'
+      - target: //pi/hitl/harness:rig_isolation
+        cases:
+          - 'hitl_rig_isolation::no_other_board_reachable_from_the_reservation'
+          - 'hitl_rig_isolation::reserved_board_is_the_catalog_unit'
 
   - id: PR-31
     title: Recover mapping from large or interrupted captures
@@ -490,6 +1027,15 @@ requirements:
     satisfies: [UN-4, UN-7]
     method: hitl
     modules: [pi/reconstruction, pi/server, web, pi/hitl]
+    verified_by:
+      - target: //pi/reconstruction:vio_test
+        cases:
+          - 'pi.reconstruction.tests.test_interrupted_capture::*'
+      - target: //pi/server:server_integration_test
+        cases:
+          - 'pi.server.tests.test_capture_recovery::*'
+      - { target: //web:captureDeviceDrop_test, cases: ['*'] }
+      - { target: //web:detectionOutage_test, cases: ['*'] }
 
   - id: PR-32
     title: Detect flashing capability and provide fallback transports
@@ -519,6 +1065,17 @@ requirements:
     category: risk-control
     satisfies: [UN-1, UN-3, UN-6]
     modules: [web]
+    verified_by:
+      - { target: //web:previewCacheBounds_test, cases: ['*'] }
+      - target: //web:previewTileBudget_test
+        cases:
+          - previewTileBudget::a cached clip is replayed without compiling or running the VM
+          - previewTileBudget::a live preview redraws at most 30 times a second and caps its catch-up after a stall
+          - 'previewTileBudget::at most three previews render at once; the rest queue and a broken effect frees its slot'
+          - 'previewTileBudget::effect preview tiles render lazily: nothing renders until a tile scrolls into view'
+          - previewTileBudget::live preview tiles animate only while on screen
+          - previewTileBudget::rebuilding the list frees every preview VM and clip URL and drops queued renders
+      - { target: //web:videoPreviewBudget_test, cases: ['*'] }
 
   - id: PR-34
     title: Pin the wire schema with cross-language conformance tests
@@ -530,14 +1087,16 @@ requirements:
     satisfies: [UN-3, UN-4, UN-6, UN-7]
     modules: [shared/protocol, pi/server, pi/reconstruction, web, solver]
     verified_by:
-      - '//web:proto_test'
-      # split per case (FUG-89 worksheet): cross-language goldens PR-34, rotation property PR-11
+      - { target: //web:proto_test, cases: ['*'] }
       - target: //web:pinhole_test
         cases:
-          - 'pinhole::lookAtQuat matches camera.look_at_quat'
-          - 'pinhole::project matches camera.project (u, v, depth)'
-      - '//web:fec_test'
-      - '//web:gray_test'
+          - pinhole::lookAtQuat matches camera.look_at_quat
+          - pinhole::project matches camera.project (u, v, depth)
+      - { target: //web:fec_test, cases: ['*'] }
+      - { target: //web:gray_test, cases: ['*'] }
+      - target: //pi/server:server_test
+        cases:
+          - 'pi.server.tests.test_proto_wire::*'
 
   - id: PR-35
     title: Reconcile device identity on stable attributes
@@ -549,6 +1108,30 @@ requirements:
     satisfies: [UN-5]
     method: hitl
     modules: [firmware, web]
+    verified_by:
+      # Added on main after the worksheet (FUG-89 S7 follow-up): reconnecting to
+      # the same lamp keyed on its MAC/certificate, never another lamp at its address.
+      - { target: //web:deviceRedial_test, cases: ['*'] }
+      - { target: //web:keepChosenLamp_test, cases: ['*'] }
+      - target: //pi/hitl/harness:e2e_netstack # the HITL e2e run (CheckPlan, FUG-89 S5)
+        cases:
+          - hitl_e2e.websocket_checks::build_info
+          - hitl_e2e.websocket_checks::board_caps
+      - target: //web:deviceIdentity_test
+        cases:
+          - deviceIdentity::a Bluetooth connect whose first GATT attempt fails finishes connecting on the retry
+          - deviceIdentity::a Bluetooth device's record is keyed on its Bluetooth id, never its editable name
+          - deviceIdentity::a Bluetooth entry already identified by its MAC survives a failed reconnect
+          - deviceIdentity::a Bluetooth entry that never learned its MAC is dropped when its connection fails
+          - deviceIdentity::a player onboarded via mDNS then connected by IP stays one record, keyed by its MAC
+          - deviceIdentity::a rename queued offline converges the device's name and its record on reconnect
+          - deviceIdentity::a stale advertised Bluetooth name never overwrites the name the device reported
+          - deviceIdentity::a user-given name survives when its record is absorbed by an unnamed survivor
+          - deviceIdentity::every duplicate sharing the welcome MAC collapses at once, across BLE and URL spellings
+          - deviceIdentity::re-discovering a known device warns before provisioning a different physical device
+          - deviceIdentity::re-provisioning the same board onto a new IP refreshes its one record to that address
+          - deviceIdentity::the device list tells same-named devices apart by MAC suffix, never by name
+          - deviceIdentity::the liveness probe folds a device's changed name and firmware into its record
 
   - id: PR-36
     title: Readiness-aware HITL/CI orchestration with contention control
@@ -560,6 +1143,20 @@ requirements:
     satisfies: [UN-8]
     method: hitl
     modules: [pi/hitl, requirements]
+    verified_by:
+      - target: //pi/hitl/tests:hitl_test
+        cases:
+          - 'pi.hitl.tests.test_ci_orchestration::*'
+          - 'pi.hitl.tests.test_reservation_queue_priority::*'
+          - 'pi.hitl.tests.test_reservation_readiness::*'
+          - 'pi.hitl.tests.test_wifi_stations::*'
+          - 'pi.hitl.tests.test_hitl_verdict::test_cli_writes_the_lane_junit'
+          - 'pi.hitl.tests.test_hitl_verdict::test_lane_junit_applies_quarantine_but_never_hides_a_down_rig'
+          - 'pi.hitl.tests.test_hitl_verdict::test_lane_junit_is_read_by_rules_requirements'
+          - 'pi.hitl.tests.test_hitl_verdict::test_lane_junit_one_case_per_requested_test_rig_down_fails_flake_classified'
+      # Not claimed: //pi/hitl/ci:hitl_verdict (the lane's own verdict, tagged PR-36). It
+      # has one case per requested test, so its set differs from run to run and a product
+      # test's failure would count against this requirement. It needs one fixed case first.
 
   - id: PR-37
     title: UI regression coverage for state, visibility and layout
@@ -570,7 +1167,7 @@ requirements:
     category: risk-control
     satisfies: [UN-1, UN-2]
     modules: [web]
-    verified_by: ['//web:appearance_test']
+    verified_by: [{ target: //web:appearance_test, cases: ['*'] }]
 
   - id: PR-38
     title: BLE and Wi-Fi (wss) transports coexist
@@ -587,6 +1184,17 @@ requirements:
     satisfies: [UN-5, UN-7]
     method: hitl
     modules: [firmware]
+    verified_by:
+      # On-rig evidence (FUG-89 gap follow-up): this rig test asserts the requirement.
+      - {
+          target: //pi/hitl/harness:ble_rename,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - target: //firmware/sysmode:reachability_test
+        cases:
+          - reachability_test::ble_and_wss_coexist
 
   - id: PR-39
     title: Firmware updates over the air with a recoverable loader
@@ -605,13 +1213,32 @@ requirements:
     method: hitl
     modules: [firmware, web, agent, pi/hitl]
     verified_by:
-      - '//firmware/ota:ota_test'
-      - '//firmware/ota:wire_test'
-      - '//firmware/ota:sign_test'
-      - '//firmware/loader:layout_test'
-      - '//web:otaUpdate_test'
-      - '//web:partitionTable_test'
-      - '//agent:firmware_test'
+      # On-rig evidence (FUG-89 gap follow-up): this rig test asserts the requirement.
+      - {
+          target: //pi/hitl/harness:ota_gate,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - { target: //firmware/ota:ota_test, cases: ['*'] }
+      - { target: //firmware/ota:wire_test, cases: ['*'] }
+      - {
+          target: //firmware/ota:sign_test,
+          whole: true,
+          reason: 'a plain rust_test (not rr_rust_test): one Bazel result',
+        }
+      - {
+          target: //firmware/loader:layout_test,
+          whole: true,
+          reason: 'a unittest py_test without the rr runner: one Bazel result',
+        }
+      - { target: //web:otaUpdate_test, cases: ['*'] }
+      - { target: //web:partitionTable_test, cases: ['*'] }
+      - {
+          target: //agent:firmware_test,
+          whole: true,
+          reason: 'a plain js_test (node:test without the rr runner): one Bazel result',
+        }
 
   - id: PR-40
     title: Crypto and membership work never delay a rendered frame
@@ -629,7 +1256,16 @@ requirements:
     satisfies: [UN-9, UN-6]
     method: hitl
     modules: [firmware, pi/hitl]
-    verified_by: ['//pi/hitl/harness:mesh_join_admin']
+    verified_by:
+      - {
+          target: //pi/hitl/harness:mesh_join_admin,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - target: //pi/hitl/tests:hitl_test
+        cases:
+          - 'pi.hitl.tests.test_mesh_join_admin_core.LateFramesTest::*'
 
   - id: PR-41
     title: Flash writes never stall the render task
@@ -648,7 +1284,26 @@ requirements:
     method: hitl
     modules: [firmware, pi/hitl]
     verified_by:
-      ['//pi/hitl/harness:flash_render_netstack', '//pi/hitl/harness:relock_force_netstack']
+      - {
+          target: //pi/hitl/harness:flash_render_netstack,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - target: //pi/hitl/tests:hitl_test
+        cases:
+          - 'pi.hitl.tests.test_flash_render_core.FlashRenderTest::*'
+      - {
+          target: //firmware/player_app:fs_write_queue_test,
+          whole: true,
+          reason: 'a plain cc_test: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:relock_force_netstack,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
 
   - id: PR-42
     title: Render leaves a reserved slice and lowers its rate to keep it
@@ -669,8 +1324,20 @@ requirements:
     method: hitl
     modules: [firmware, pi/hitl]
     verified_by:
-      - '//firmware/fps:fps_test'
-      - '//pi/hitl/harness:connect_render_netstack'
+      - {
+          target: //firmware/fps:fps_test,
+          whole: true,
+          reason: 'a plain rust_test (not rr_rust_test): one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:connect_render_netstack,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - target: //pi/hitl/tests:hitl_test
+        cases:
+          - 'pi.hitl.tests.test_connect_render_core.ConnectRenderTest::*'
 
   # ------------------------------------------------------------------------- #
   # Development / validation / operations infrastructure (UN-8, UN-10).       #
@@ -717,6 +1384,8 @@ requirements:
     satisfies: [UN-8]
     method: hitl
     modules: [pi/hitl]
+    verified_by:
+      - { target: //pi/hitl/reserve:restart_survival_test, cases: ['*'] }
 
   - id: PR-46
     title: One workload class per host
@@ -745,6 +1414,8 @@ requirements:
     satisfies: [UN-10]
     method: inspection
     modules: [pi/hitl, pi/provisioning]
+    verified_by:
+      - { target: //tools/ci_policy:rig_deploy_keys_test, cases: ['*'] }
 
   - id: PR-48
     title: Infrastructure capacity scales by adding hosts
@@ -776,10 +1447,14 @@ requirements:
     method: hitl
     modules: [firmware, web, agent]
     verified_by:
-      - '//firmware/player_app:telemetry_test'
-      - '//firmware/player_app:telemetry_record_test'
-      - '//web:meshTelemetry_test'
-      - '//agent:mesh_telemetry_test'
+      - { target: //firmware/player_app:telemetry_test, cases: ['*'] }
+      - { target: //firmware/player_app:telemetry_record_test, cases: ['*'] }
+      - { target: //web:meshTelemetry_test, cases: ['*'] }
+      - {
+          target: //agent:mesh_telemetry_test,
+          whole: true,
+          reason: 'a plain js_test: one Bazel result',
+        }
 
 # --------------------------------------------------------------------------- #
 # Risks (FUG-88 RISK-1..12)                                                   #
