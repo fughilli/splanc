@@ -170,6 +170,15 @@ impl MeshSecurity {
         self.domain
     }
 
+    /// The sealed frames this guard can open: its mesh's, once it holds a key (member or
+    /// guest), else none ([`MeshSecurity::open`] drops the rest as foreign or keyless).
+    pub fn readable(&self) -> crate::backhaul::Readable {
+        match self.domain {
+            Domain::None => crate::backhaul::Readable::Plain,
+            _ => crate::backhaul::Readable::Mesh(self.mesh_id),
+        }
+    }
+
     pub fn epoch(&self) -> Option<u8> {
         self.current.map(|k| k.epoch)
     }
