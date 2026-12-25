@@ -11,6 +11,12 @@ import { PREVIEW_SIZE, PREVIEW_FPS } from "./previewGrid";
 /** Cap live redraws (multiple tiles animate at once; the VM tick is the cost). */
 const DRAW_FPS = 30;
 
+/** Shortest time between draws. At the full rate, allow for display timing jitter:
+ * a frame arriving a hair early must not be skipped. */
+function frameGap(fps: number): number {
+  return 1000 / fps - (fps >= PREVIEW_FPS ? 3 : 0);
+}
+
 export class LiveEffectPreview {
   private raf = 0;
   private running = false;
@@ -21,7 +27,7 @@ export class LiveEffectPreview {
   constructor(
     private readonly preview: FxPreview,
     private readonly draw: (frame: number, steps: number) => void,
-    private readonly drawFps = DRAW_FPS,
+    private readonly drawFps: () => number = () => DRAW_FPS,
   ) {}
 
   /**
@@ -65,7 +71,7 @@ export class LiveEffectPreview {
       if (this.lastDrawMs === 0) {
         this.lastDrawMs = now;
         this.step(1);
-      } else if (now - this.lastDrawMs >= 1000 / this.drawFps) {
+      } else if (now - this.lastDrawMs >= frameGap(this.drawFps())) {
         // Advance the VM by however many 60 fps steps really elapsed (capped so a
         // background stall doesn't cause a huge catch-up burst), draw the last.
         const steps = Math.min(4, Math.max(1, Math.round(((now - this.lastDrawMs) / 1000) * PREVIEW_FPS)));

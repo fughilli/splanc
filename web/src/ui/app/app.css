@@ -773,6 +773,10 @@ body.is-locked {
 .map-thumb .fx-thumb-video {
   image-rendering: pixelated;
 }
+/* Drawn at the tile's own resolution, or smoothly scaled when the device needs less. */
+.map-thumb .fx-thumb-live {
+  image-rendering: auto;
+}
 .map-thumb svg {
   width: 28px;
   height: 28px;

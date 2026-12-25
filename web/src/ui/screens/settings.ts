@@ -22,6 +22,7 @@ import {
   renderSettings,
   ACCENT_HEX,
   type AppearanceSettings,
+  type PreviewQuality,
   type ThemeMode,
   type FontChoice,
   type MonoChoice,
@@ -288,6 +289,19 @@ export function SettingsScreen(router: Router, initialTab: SettingsTab = "appear
           ],
           s.animateEffectThumbnails ? "on" : "off",
           (v) => set({ animateEffectThumbnails: v === "on" }),
+        ),
+      ),
+      row(
+        "Preview quality",
+        "High runs previews at full resolution and 60 frames per second, and lowers that by itself " +
+          "when this device can't keep up. Low plays small recordings and uses less battery.",
+        segmented<PreviewQuality>(
+          [
+            ["low", "Low"],
+            ["high", "High"],
+          ],
+          s.effectPreviewQuality,
+          (v) => set({ effectPreviewQuality: v }),
         ),
       ),
     );
