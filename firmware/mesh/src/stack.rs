@@ -116,6 +116,32 @@ pub enum EpochSource {
 /// Default time a gateway collects member answers to a relayed control.
 pub const REPLY_TIMEOUT_US: i64 = 2_000_000;
 
+/// Awaited commands a gateway keeps to send again (#955): a relayed control goes out as one
+/// unacked broadcast, delivered to each neighbour by a few link attempts within ~15 ms, so a
+/// member deaf for longer than that (measured: a Pi bridge, 1 to 9 % of controls) never got it
+/// and the operation timed out. While the operation still waits for a member, the gateway
+/// sends the same sealed command again after [`RESEND_US`], then after twice that. A member
+/// that already took it refuses the copy (its sequence is not new: `admin::Sessions`), so
+/// nothing is applied twice; one that missed it takes it and answers. Only commands under a
+/// granted session that fit one packet of up to [`RESEND_BYTES`] are kept (envelope trust has
+/// no sequence check; the uniforms, power and effect switches measured are 60 to 100 B). One
+/// slot, the latest command: the mesh block has no room for more (mesh_ffi.rs BLOCK_MAX).
+pub const RESENDS: usize = 1;
+pub const RESEND_US: i64 = 400_000;
+pub const RESEND_TRIES: u8 = 2;
+pub const RESEND_BYTES: usize = 192;
+
+#[derive(Clone, Copy)]
+struct Resend {
+    conn: usize,
+    op_id: u32,
+    port: u8,
+    due_us: i64,
+    left: u8,
+    len: u16,
+    buf: [u8; RESEND_BYTES],
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StackConfig {
     pub node: NodeConfig,
@@ -414,6 +440,10 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     next_time_us: Option<i64>,
     /// Gateway (M5): the member table and the relayed controls it collects answers for.
     pub fanout: Fanout<R>,
+    /// Awaited commands kept to send again to members that have not answered (#955), and
+    /// the operation the next `send_admin` belongs to (set by `send_control_collect`).
+    resend: [Option<Resend>; RESENDS],
+    keep_for: Option<(usize, u32)>,
     /// This device's status as the firmware last reported it, and what was last broadcast.
     status_local: Option<StatusMsg>,
     status_sent: Option<StatusMsg>,
@@ -588,6 +618,8 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(plain_tx, [0; PLAIN_MAX]);
         w!(plain_sealed, [0; PLAIN_MAX + 32]);
         w!(fanout, Fanout::new());
+        w!(resend, [None; RESENDS]);
+        w!(keep_for, None);
         w!(status_local, None);
         w!(status_sent, None);
         w!(next_status_us, None);
@@ -1452,6 +1484,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             }
         }
         self.fanout.poll(now_us);
+        self.resend_due(now_us);
         if let Some(read) = self.devlog.poll(now_us) {
             on(Event::DevLogTimeout { read });
         }
@@ -2278,6 +2311,11 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             let len = admin::seal_command(mesh_id, session, seq, port as u8, body, chunk, &mut buf).ok_or(SendError::TooBig)?;
             self.node.net.send(BROADCAST, port as u8, &buf[..len], false).ok_or(SendError::QueueFull)?;
             packets += 1;
+            if packets == 1 && n <= per && len <= RESEND_BYTES {
+                if let Some((conn, op_id)) = self.keep_for {
+                    self.keep_resend(now_us, conn, op_id, port as u8, &buf[..len]);
+                }
+            }
         }
         if port == Port::Membership {
             if let Some(c) = MemberCommand::decode(body) {
@@ -2286,6 +2324,50 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             }
         }
         Ok(packets)
+    }
+
+    /// Keep an awaited command to send again ([`RESEND_US`]): a free slot, else the oldest.
+    fn keep_resend(&mut self, now_us: i64, conn: usize, op_id: u32, port: u8, bytes: &[u8]) {
+        let i = self.resend.iter().position(|r| r.is_none()).unwrap_or_else(|| (0..RESENDS).min_by_key(|&i| self.resend[i].map_or(i64::MIN, |r| r.due_us)).unwrap_or(0));
+        let mut r = Resend { conn, op_id, port, due_us: now_us + RESEND_US, left: RESEND_TRIES, len: bytes.len() as u16, buf: [0; RESEND_BYTES] };
+        r.buf[..bytes.len()].copy_from_slice(bytes);
+        self.resend[i] = Some(r);
+    }
+
+    /// Send the kept commands that are due again while their operation still waits for a
+    /// member; forget those whose operation finished, ran out of tries or of time.
+    fn resend_due(&mut self, now_us: i64) {
+        for i in 0..RESENDS {
+            let Some(r) = self.resend[i].as_mut() else { continue };
+            let deadline = match self.fanout.still_waiting(r.conn, r.op_id) {
+                Some((waiting, d)) if waiting > 0 => d,
+                _ => {
+                    self.resend[i] = None;
+                    continue;
+                }
+            };
+            if now_us < r.due_us {
+                continue;
+            }
+            // A copy that could not arrive and be answered before the deadline is airtime spent
+            // for nothing.
+            if now_us + RESEND_US / 2 >= deadline {
+                self.resend[i] = None;
+                continue;
+            }
+            if self.node.net.send(BROADCAST, r.port, &r.buf[..r.len as usize], false).is_some() {
+                self.fanout.stats.resent += 1;
+                r.left -= 1;
+                r.due_us = now_us + 2 * RESEND_US;
+                if r.left == 0 {
+                    self.resend[i] = None;
+                }
+            } else {
+                // No outbox room now: try again shortly (counted once per refusal).
+                self.fanout.stats.resend_dropped += 1;
+                r.due_us = now_us + RESEND_US / 8;
+            }
+        }
     }
 
     /// Kiosk visitor play (D-720) from this gateway: `kind ‖ body` on the `VISITOR` port to
@@ -2372,7 +2454,10 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     #[allow(clippy::too_many_arguments)]
     pub fn send_control_collect(&mut self, now_us: i64, conn: usize, op_id: u32, targets: Targets, inner: &[u8], arm: u8, timeout_us: i64) -> Result<usize, SendError> {
         let h = ControlHeader { op_id, flags: ControlHeader::WANT_REPLY, targets };
-        self.send_control_with(now_us, conn, h, inner)?;
+        self.keep_for = Some((conn, op_id));
+        let sent = self.send_control_with(now_us, conn, h, inner);
+        self.keep_for = None;
+        sent?;
         let me = self.me();
         Ok(self.fanout.begin(now_us, conn, op_id, arm, &targets, timeout_us, me))
     }
