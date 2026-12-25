@@ -56,6 +56,7 @@ from hitl_client import (
     _get,
     _pool,
     choose_quoted_host,
+    queued_backlog,
     quote,
     shape_body,
     supports,
@@ -154,7 +155,8 @@ def _pick_once(
     slots, inventories, errs = probe._survey(_pool())
     # Planner quotes (only daemons that advertise "quote" are asked): the earliest
     # planned start for the whole shaped request wins; a host that says it can never
-    # fit it drops out.
+    # fit it drops out. A quote leaves out the host's young waiters (see
+    # schedule_backlog), so it is raised to at least the queued backlog ahead of us.
     body = {"owner": probe.owner, "priority": probe.priority, "ssh_public_key": "quote"}
     body.update(shape_body(units, sku, None, "rf"))
     quotes: dict[str, float] = {}
@@ -162,7 +164,7 @@ def _pick_once(
         if s.capacity >= n and supports({"features": probe.features.get(s.base)}, "quote"):
             t = quote(s.base, body)
             if t is not None:
-                quotes[s.base] = t
+                quotes[s.base] = max(t, queued_backlog(s.base, probe.priority, sku))
     base = choose_quoted_host(quotes, slots, n, random.Random())
     if base is None:
         base = choose_gang_host(slots, n, random.Random())
