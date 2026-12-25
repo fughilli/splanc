@@ -662,6 +662,9 @@ export class LedMapperClient {
   private meshSharing_ = 0;
   private meshOps_ = 0;
   private meshState_: MeshStateInfo | null = null;
+  /** The mesh requests' turn (meshRequest): settles when the last one queued does. */
+  private meshLane: Promise<unknown> = Promise.resolve();
+  private meshQueued = 0;
   // Lamp power: power_state replies AND the device's unsolicited pushes.
   private powerSubs = new Set<(s: PowerState) => void>();
 
@@ -1961,7 +1964,7 @@ export class LedMapperClient {
    * older than the mesh arms). On a dev
    * mesh this also opens the gateway session for this connection. */
   async getMesh(timeoutMs = 5000): Promise<MeshStateInfo> {
-    const r = (await this.request({ type: "get_mesh" } as unknown as ClientMessage, "mesh", timeoutMs)) as unknown as MeshInfoMessage;
+    const r = (await this.meshRequest({ type: "get_mesh" } as unknown as ClientMessage, timeoutMs)) as unknown as MeshInfoMessage;
     this.meshState_ = r.state ?? {};
     return this.meshState_;
   }
@@ -1971,7 +1974,7 @@ export class LedMapperClient {
    * firmware answers a plain state (no topology fields). */
   async getMeshTopology(timeoutMs = 5000): Promise<MeshStateInfo> {
     const s = await readMeshTopology(async (from) => {
-      const r = (await this.request(meshTopologyRequest(from), "mesh", timeoutMs)) as unknown as MeshInfoMessage;
+      const r = (await this.meshRequest(meshTopologyRequest(from), timeoutMs)) as unknown as MeshInfoMessage;
       return r.state ?? {};
     });
     this.meshState_ = s;
@@ -1982,8 +1985,27 @@ export class LedMapperClient {
    * it as the gateway with the admin's grant, admit, revoke, leave. Resolves with the
    * fixture's answer (check it with net/mesh.ts meshAdminError). */
   async meshAdmin(op: MeshAdminOp, timeoutMs = 8000): Promise<MeshAdminResultInfo> {
-    const r = (await this.request(meshAdminMessage(op), "mesh", timeoutMs)) as unknown as MeshInfoMessage;
+    const r = (await this.meshRequest(meshAdminMessage(op), timeoutMs)) as unknown as MeshInfoMessage;
     return r.admin ?? {};
+  }
+
+  /** A request answered by a `mesh` reply (get_mesh, its topology pages, mesh_admin). The
+   * reply carries no request id, so one is in flight at a time, and these take turns: a
+   * second one waits for the first to settle (reply, error or timeout) instead of being
+   * refused unsent. The Mesh section polls get_mesh every 3 s; a Remove, Admit, Join or
+   * mode switch confirmed while that poll waited for its answer used to fail with
+   * "request already pending for mesh" and never reach the fixture (mesh_app_e2e's
+   * eject, train 1225-409). Each request's own timeout starts when it is sent. */
+  private meshRequest(msg: ClientMessage, timeoutMs: number): Promise<ServerMessage> {
+    const go = () => this.request(msg, "mesh", timeoutMs);
+    // With none in flight it goes now (synchronously, as before); else after the last one.
+    const run = this.meshQueued === 0 ? go() : this.meshLane.then(go);
+    this.meshQueued++;
+    const settled = (): void => {
+      this.meshQueued--;
+    };
+    this.meshLane = run.then(settled, settled);
+    return run;
   }
 
   /** Relay one ClientMessage to this fixture's mesh (mesh_send, want_reply; the agent's
