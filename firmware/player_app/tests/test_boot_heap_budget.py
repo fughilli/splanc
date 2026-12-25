@@ -55,7 +55,7 @@ def runfile(rel):
     return p
 
 
-def read_elf(path):
+def read_elf(path, hp=SRAM, lp=LP_SRAM):
     f = open(path, "rb").read()
     assert f[:4] == b"\x7fELF" and f[4] == 1 and f[5] == 1, "not a 32-bit LE ELF"
     shoff = struct.unpack_from("<I", f, 0x20)[0]
@@ -71,7 +71,7 @@ def read_elf(path):
     sections = {}
     for s in named:
         name, flags, addr, size = s[0], s[3], s[4], s[6]
-        if flags & 0x2 and size and (SRAM[0] <= addr < SRAM[1] or LP_SRAM[0] <= addr < LP_SRAM[1]):
+        if flags & 0x2 and size and (hp[0] <= addr < hp[1] or lp[0] <= addr < lp[1]):
             sections[name] = size
     symtab = next(s for s in named if s[2] == 2)  # SHT_SYMTAB
     strtab = named[symtab[7]]
@@ -83,11 +83,7 @@ def read_elf(path):
             continue
         if shndx == 0xFFF1 or (info & 0xF) == 0:  # SHN_ABS or NOTYPE: linker symbols
             abs_syms[name] = value
-        if (
-            (info & 0xF) in (1, 2)
-            and size
-            and (SRAM[0] <= value < SRAM[1] or LP_SRAM[0] <= value < LP_SRAM[1])
-        ):
+        if (info & 0xF) in (1, 2) and size and (hp[0] <= value < hp[1] or lp[0] <= value < lp[1]):
             syms[name] = syms.get(name, 0) + size
     return sections, syms, abs_syms
 
@@ -99,13 +95,13 @@ def stable_name(name):
     return name
 
 
-def layout(path):
-    sections, syms, abs_syms = read_elf(path)
+def layout(path, hp=SRAM, lp=LP_SRAM):
+    sections, syms, abs_syms = read_elf(path, hp, lp)
     heap_start = abs_syms["_heap_start"]
     rtc_end = max(
         v
         for k, v in abs_syms.items()
-        if k.startswith("_rtc_") and k.endswith("_end") and LP_SRAM[0] <= v < LP_SRAM[1]
+        if k.startswith("_rtc_") and k.endswith("_end") and lp[0] <= v < lp[1]
     )
     merged = {}
     for k, v in syms.items():
