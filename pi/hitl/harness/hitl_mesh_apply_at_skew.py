@@ -56,6 +56,7 @@ import time
 import uuid
 from contextlib import ExitStack, contextmanager
 
+import phase_timer
 from hitl_mesh_smoke import MeshDut, _load_effect, _wait_lease
 from hitl_mesh_spike import _BLE_MAC_RE, _ble_hold, _flash, _runfile
 from mesh_apply_at_skew_core import (
@@ -280,6 +281,9 @@ def run(args: argparse.Namespace) -> int:
             record.setdefault("errors", {})[name] = repr(e)
             _log(f"{name}: FAILED {e!r}")
         p["seconds"] = round(time.monotonic() - t0, 1)
+        # Also as a `[phase]` line: the step's JSON log line is cut at 1500 chars, which
+        # drops "seconds" for the big steps.
+        phase_timer.record(f"step/{name}", t0, time.monotonic())
         p["resets"] = sum(1 for d in duts for t in d.since(marks[d.label]) if is_reset(t))
         p["render"] = {d.label: render(d.since(marks[d.label])) for d in duts}
         snap = {}
@@ -403,10 +407,13 @@ def run(args: argparse.Namespace) -> int:
             d.url = f"wss://localhost:{port}/ws"
             _log(f"{d.label} ({d.res._unit}) leased {d.ip} (wss {d.url})")
 
+        t_prov = time.monotonic()
         for d in duts:
             m = d.mark()
             d.send(f"PROV {ssid} {psk}", secret=True)
             lease(d, m)
+        phase_timer.record("setup/lease", t_prov, time.monotonic())
+        t_fx = time.monotonic()
         for d in duts:
             asyncio.run(_load_effect(d.url, fxb, args.leds))
             if not d.alive():  # resized its LED buffers: a reboot before any mesh state
@@ -421,6 +428,7 @@ def run(args: argparse.Namespace) -> int:
         record["discovery_at_entry"] = {d.label: d.discovery_off() for d in duts}
         _log(f"discovery at entry (now off): {record['discovery_at_entry']}")
         time.sleep(args.settle)
+        phase_timer.record("setup/effect", t_fx, time.monotonic())
         record["units"] = {
             d.label: {"unit": d.res._unit, "ip": d.ip, "ble": d.ble_mac} for d in duts
         }
