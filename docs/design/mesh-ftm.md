@@ -150,7 +150,11 @@ D ≠ 0. The mean contains no D at all, so it cancels the asymmetry rather than 
 what remains is `(S_A + S_B) / 2`, a sum of per-device constants of the same kind as the
 39/41 phase offset, which only ground truth can set (S2 calibration). A term that is in one
 direction only and belongs to no device (a rate or path used one way only) would survive
-as half its size; the triangle test (below) checks that the asymmetries add up per device.
+as half its size. That is not what rig-1 shows. Over 2026-12-25 triangle runs on three
+boards (each run a fresh flash), pairs without the odd board read symmetric (0.00, 0.00,
+0.06 m), and every asymmetry involved the same board. That board's term moved between
+boots (−0.18, −0.53, −0.88 m against one neighbour), so it cannot be calibrated as a
+constant per device. Within a boot it is a per-device term, which the mean removes.
 
 So each report carries the sender's own one-way estimate of the link (7 bytes appended;
 older decoders ignore them). A node reports the two-way mean as the link's range while the
