@@ -9,6 +9,9 @@ load("@rules_cc//cc:cc_test.bzl", "cc_test")
 
 package(default_visibility = ["//visibility:public"])
 
+# LK_HEADER / LK_MTU, for //firmware/player_app:p4_internal_ram_budget_test.
+exports_files(["link_codec.h"])
+
 cc_library(
     name = "link_codec",
     hdrs = ["link_codec.h"],
