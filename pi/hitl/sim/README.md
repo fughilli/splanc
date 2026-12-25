@@ -75,15 +75,14 @@ rustc --edition 2021 -O fx_compiler/bin/compile_main.rs --extern ledmapper_fx_co
   clock or latency gate does not depend on how fast the host runs the sim. No test file, limit or
   assertion changes, and the device's own clock is never the reference.
   - Virtual: `time.time`, `time.time_ns`, `time.monotonic`, `time.monotonic_ns`, `time.sleep`,
-    `asyncio.sleep` and the timeout of `Thread.join`, **when called from a file in
-    `pi/hitl/harness/`** (not `pyrite_backend.py`) or, in rig-side scripts, from a shipped script
-    or `-c` code; the serial line stamps; and the NTP time the gateway answers (no real time
-    server is asked).
+    `asyncio.sleep` and the timeouts of `Thread.join` and `asyncio.wait_for`, **when called from
+    a file in `pi/hitl/harness/`** (not `pyrite_backend.py`) or, in rig-side scripts, from a
+    shipped script or `-c` code; the serial line stamps; and the NTP time the gateway answers (no
+    real time server is asked).
   - Host time, as before: everything called from the standard library or third-party code (the event
-    loop's own timers, `asyncio.wait_for`/`wait` timeouts, socket, websocket and `subprocess`
+    loop's own timers, `asyncio.wait` timeouts, socket, websocket and `subprocess`
     timeouts), `time.gmtime`/`localtime`/`strftime` with no time argument, `perf_counter`,
-    `datetime`, the BLE shim, and the backend's own wall bounds. A `wait_for` timeout in a test is
-    therefore still wall seconds.
+    `datetime`, the BLE shim, and the backend's own wall bounds.
   - The clock starts at the host's UTC, is monotonic, is never ahead of the sim and at most 1
     virtual ms behind it (the BLE peer writes the sim's time to a shared file every virtual ms). It
     falls behind UTC by as much as the sim lags. While no sim runs it advances with the host. The

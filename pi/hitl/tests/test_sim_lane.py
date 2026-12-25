@@ -6,6 +6,7 @@ without its secret and never gates; the report puts each simulator verdict next 
 real rig's and only calls a difference where both ran.
 """
 
+import asyncio
 import importlib.util
 import os
 import re
@@ -15,6 +16,7 @@ import threading
 from pathlib import Path
 
 import hitl_client
+import provision
 import pytest
 import sim_compare
 import sim_plan
@@ -85,7 +87,7 @@ def test_shards_are_balanced_by_time_and_lose_nothing_but_not_run():
     # the longest pair on one shard, the next on the other, which also gets the short ones
     assert [[t.seconds for t in s] for s in got] == [[100, 90], [70, 60, 10, 9, 3, 2]]
     ci = [t for t in sim_plan.parse(_ci_tests()) if t.mark != "not-run"]
-    assert sorted(t.label for s in sim_plan.shards(ci, 3, 2) for t in s) == sorted(
+    assert sorted(t.label for s in sim_plan.shards(ci, 4, 2) for t in s) == sorted(
         t.label for t in ci
     )
 
@@ -200,18 +202,24 @@ def test_the_lane_never_crowds_out_gating_runs():
     paths = re.findall(r"- '([^']+)'", on_pr)
     assert paths == ["pi/hitl/sim/**", ".github/workflows/hitl-sim.yaml"]
     n = int(re.search(r"SHARDS: '(\d+)'", wf)[1])
-    assert n <= 3 and f"'{list(range(n))}'" in wf
+    assert n <= 4 and f"'{list(range(n))}'" in wf
 
 
-def test_a_join_timeout_is_sim_seconds(tmp_path):
-    # Under virtual time a console window of N sim seconds runs on a thread that the test
-    # joins for N + a margin: in host time a slow sim's window outlives it (the log is lost).
+def _clock(tmp_path):
+    """A sim clock that stands still until its virtual microseconds (`_q[1]`) are moved."""
     path = _repo_file("pi/hitl/sim/shims/python/vtime.py")
     spec = importlib.util.spec_from_file_location("vtime", path)
     vtime = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(vtime)
     clock = vtime.Clock(str(tmp_path / "vtime"), create=True)
-    clock.sim_started()  # no sim advances it: sim time stands still
+    clock.sim_started()
+    return clock
+
+
+def test_a_join_timeout_is_sim_seconds(tmp_path):
+    # Under virtual time a console window of N sim seconds runs on a thread that the test
+    # joins for N + a margin: in host time a slow sim's window outlives it (the log is lost).
+    clock = _clock(tmp_path)
     done = threading.Event()
     th = threading.Thread(target=done.wait, daemon=True)
     th.start()
@@ -235,3 +243,55 @@ def test_a_sims_ports_are_distinct_free_and_outside_the_ephemeral_range():
     with socket.socket() as s:
         s.bind(("127.0.0.1", ports[3]))
         assert ports[3] not in mod._free_port_block(7)
+
+
+def _backend(tmp_path):
+    """A pyrite Reservation with no sim behind it."""
+    res = _backend_module().PyriteReservation(server=None)
+    res._dir = str(tmp_path)
+    return res
+
+
+def test_backend_serves_the_pid_file_commands_of_a_console_window(tmp_path):
+    res = _backend(tmp_path)
+    pid = tmp_path / "w" / "c.pid"
+    res.ssh("mkdir -p /tmp/w; rm -f /tmp/w/c.pid")
+    assert pid.parent.is_dir() and not pid.exists()
+    assert res.ssh("test -s /tmp/w/c.pid").returncode == 1
+    pid.write_text("1\n")
+    assert res.ssh("test -s /tmp/w/c.pid").returncode == 0
+    res.ssh("kill $(cat /tmp/w/c.pid) 2>/dev/null; rm -f /tmp/w/c.pid")
+    assert not pid.exists()
+
+
+def test_backend_runs_a_monitor_wrapped_in_stop_on_match(tmp_path):
+    res = _backend(tmp_path)
+    got = {}
+    res._hitl_monitor = lambda args, stop: got.update(args=args, stop=stop) or "log"
+    p = res.ssh(
+        provision.stop_on_match("hitl-monitor --reset --seconds 40", "LEASE", 2, arm="BOOT")
+    )
+    assert p.stdout == "log" and got["args"] == ["--reset", "--seconds", "40"]
+    seen, grace = got["stop"]
+    assert grace == 2.0
+    assert not seen("LEASE\nBOOT") and seen("BOOT\nLEASE")
+
+
+def test_a_wait_for_timeout_is_sim_seconds(tmp_path):
+    # kiosk waited 30 host s for a push the DUT sends after 15 of its own: on a sim at a
+    # third of real time it gave up 5 device seconds early, every run.
+    clock = _clock(tmp_path)
+
+    async def go():
+        pushed = asyncio.get_running_loop().create_future()
+        waiting = asyncio.ensure_future(clock.wait_for(pushed, 1.0))
+        assert not (await asyncio.wait({waiting}, timeout=0.1))[0]  # host time does not end it
+        pushed.set_result("push")
+        assert await waiting == "push"
+        never = asyncio.ensure_future(clock.wait_for(asyncio.Event().wait(), 1.0))
+        await asyncio.sleep(0)
+        clock._q[1] = 1_000_000  # one sim second later it does
+        with pytest.raises(asyncio.TimeoutError):
+            await never
+
+    asyncio.run(go())

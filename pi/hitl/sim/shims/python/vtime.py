@@ -6,9 +6,9 @@ A 24-byte file shared by the sim, the harness and its rig-side scripts, as three
   [2] while no sim runs, the host monotonic time it stopped at (the clock then advances with the host); else 0
 The clock is never ahead of the sim and at most one virtual millisecond behind it.
 
-install() replaces time.time/time_ns/monotonic/monotonic_ns/sleep, asyncio.sleep and the timeout of Thread.join for
-calls made from the given files only; the standard library and third-party code (event loop timers, wait_for, socket
-and websocket timeouts) stay on host time.
+install() replaces time.time/time_ns/monotonic/monotonic_ns/sleep, asyncio.sleep and the timeouts of Thread.join
+and asyncio.wait_for for calls made from the given files only; the standard library and third-party code (event loop
+timers, socket and websocket timeouts) stay on host time.
 """
 
 import asyncio
@@ -18,7 +18,7 @@ import threading
 import time
 
 _time, _mono, _sleep, _asleep = time.time, time.monotonic, time.sleep, asyncio.sleep
-_join = threading.Thread.join
+_join, _wait_for = threading.Thread.join, asyncio.wait_for
 _POLL_S = 0.01
 
 
@@ -75,6 +75,23 @@ class Clock:
         while thread.is_alive() and self.now() < end:
             _join(thread, _POLL_S)
 
+    async def wait_for(self, fut, timeout: float | None):
+        """asyncio.wait_for, its timeout in sim seconds: on a slow sim, 30 host seconds of waiting for a push can be
+        less than the 15 device seconds the device waits before it sends it."""
+        if timeout is None or timeout <= 0:
+            return await _wait_for(fut, timeout)
+        task, end = asyncio.ensure_future(fut), self.now() + timeout
+        try:
+            while self.now() < end:
+                if (await asyncio.wait({task}, timeout=_POLL_S))[0]:
+                    return task.result()
+        except asyncio.CancelledError:
+            task.cancel()
+            raise
+        return await _wait_for(
+            task, 0
+        )  # cancels it and raises TimeoutError, or returns a result just in
+
 
 def install(clock: Clock, files: tuple[str, ...], exclude: tuple[str, ...] = ()) -> None:
     """Calls from code whose file name starts with one of `files` (and is not in `exclude`) see `clock`."""
@@ -98,3 +115,4 @@ def install(clock: Clock, files: tuple[str, ...], exclude: tuple[str, ...] = ())
     patch(time, "sleep", clock.sleep)
     patch(asyncio, "sleep", clock.asleep)
     patch(threading.Thread, "join", clock.join)
+    patch(asyncio, "wait_for", clock.wait_for)
