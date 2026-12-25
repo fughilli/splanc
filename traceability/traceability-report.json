@@ -10,19 +10,19 @@
     "user_needs_validated": 2,
     "requirements": 49,
     "requirements_verified": 18,
-    "requirements_under_verified": 23,
+    "requirements_under_verified": 22,
     "requirements_partial": 0,
     "requirements_failed": 0,
     "requirements_unverified": 6,
-    "requirements_incomplete": 2,
+    "requirements_incomplete": 3,
     "requirements_invalid": 0,
     "risks": 16,
     "risks_mitigated": 5,
     "mitigations": 16,
     "mitigations_verified": 5,
-    "test_cases": 5405,
+    "test_cases": 5414,
     "test_cases_owned": 1069,
-    "test_cases_unowned": 4336,
+    "test_cases_unowned": 4345,
     "test_cases_quarantined": 0,
     "gaps": 84
   },
@@ -1436,7 +1436,7 @@
         "ran": true
       },
       "//firmware/player_app:link_sim_test": {
-        "cases": 30,
+        "cases": 32,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -1488,7 +1488,7 @@
         "ran": true
       },
       "//firmware/player_app:mesh_disc_pause_test": {
-        "cases": 5,
+        "cases": 6,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -2759,6 +2759,14 @@
         "synthetic": true,
         "ran": true
       },
+      "//pi/hitl/harness:relock_force_netstack": {
+        "cases": 0,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": false
+      },
       "//pi/hitl/harness:rig_isolation": {
         "cases": 3,
         "owned": 2,
@@ -3004,7 +3012,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1308,
+        "cases": 1311,
         "owned": 183,
         "quarantined": 0,
         "owners": [
@@ -3898,7 +3906,7 @@
         "ran": true
       },
       "//web:client_test": {
-        "cases": 43,
+        "cases": 44,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -4873,6 +4881,14 @@
       },
       "//web:ledGroups_test": {
         "cases": 12,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
+      "//web:ledRoom_test": {
+        "cases": 2,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -6308,7 +6324,7 @@
       {
         "code": "coarse-claim",
         "severity": "warning",
-        "message": "PR-49: the legacy whole-target reference of //firmware/player_app:telemetry_test claims 4 per-case result(s) at once (requirements/requirements.yaml:759); claim them as {target: //firmware/player_app:telemetry_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+        "message": "PR-49: the legacy whole-target reference of //firmware/player_app:telemetry_test claims 4 per-case result(s) at once (requirements/requirements.yaml:761); claim them as {target: //firmware/player_app:telemetry_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
         "entities": [
           "PR-49"
         ],
@@ -6317,7 +6333,7 @@
       {
         "code": "coarse-claim",
         "severity": "warning",
-        "message": "PR-49: the legacy whole-target reference of //firmware/player_app:telemetry_record_test claims 3 per-case result(s) at once (requirements/requirements.yaml:759); claim them as {target: //firmware/player_app:telemetry_record_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+        "message": "PR-49: the legacy whole-target reference of //firmware/player_app:telemetry_record_test claims 3 per-case result(s) at once (requirements/requirements.yaml:761); claim them as {target: //firmware/player_app:telemetry_record_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
         "entities": [
           "PR-49"
         ],
@@ -6326,7 +6342,7 @@
       {
         "code": "coarse-claim",
         "severity": "warning",
-        "message": "PR-49: the legacy whole-target reference of //web:meshTelemetry_test claims 7 per-case result(s) at once (requirements/requirements.yaml:759); claim them as {target: //web:meshTelemetry_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+        "message": "PR-49: the legacy whole-target reference of //web:meshTelemetry_test claims 7 per-case result(s) at once (requirements/requirements.yaml:761); claim them as {target: //web:meshTelemetry_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
         "entities": [
           "PR-49"
         ],
@@ -9614,9 +9630,29 @@
       "file": "firmware/player_app/link_sim/link_sim_test.cc"
     },
     {
+      "case": "//firmware/player_app:link_sim_test#link_sim::p4_out_of_memory_for_the_link_is_reported_and_recovers",
+      "target": "//firmware/player_app:link_sim_test",
+      "path": "link_sim::p4_out_of_memory_for_the_link_is_reported_and_recovers",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/player_app/link_sim/link_sim_test.cc"
+    },
+    {
       "case": "//firmware/player_app:link_sim_test#link_sim::p4_refusal_is_an_error_reply_not_a_drop",
       "target": "//firmware/player_app:link_sim_test",
       "path": "link_sim::p4_refusal_is_an_error_reply_not_a_drop",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/player_app/link_sim/link_sim_test.cc"
+    },
+    {
+      "case": "//firmware/player_app:link_sim_test#link_sim::p4_that_does_not_come_back_is_reported",
+      "target": "//firmware/player_app:link_sim_test",
+      "path": "link_sim::p4_that_does_not_come_back_is_reported",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -9920,6 +9956,15 @@
       "case": "//firmware/player_app:mesh_disc_pause_test#mesh_disc_pause::resumes_after_central",
       "target": "//firmware/player_app:mesh_disc_pause_test",
       "path": "mesh_disc_pause::resumes_after_central",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:mesh_disc_pause_test#mesh_disc_pause::retry_backoff_bounded_never_gives_up",
+      "target": "//firmware/player_app:mesh_disc_pause_test",
+      "path": "mesh_disc_pause::retry_backoff_bounded_never_gives_up",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -29235,6 +29280,36 @@
       "file": "pi/hitl/tests/test_ota_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_big_lamp_core::test_lost_setting_silent_capacity_and_panic",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_p4_big_lamp_core::test_lost_setting_silent_capacity_and_panic",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_p4_big_lamp_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_big_lamp_core::test_pass_with_full_or_fewer_leds",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_p4_big_lamp_core::test_pass_with_full_or_fewer_leds",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_p4_big_lamp_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_big_lamp_core::test_unreachable_names_the_configuration",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_p4_big_lamp_core::test_unreachable_names_the_configuration",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_p4_big_lamp_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_eth_runtime_core::test_a_panic_or_an_eth_error_fail",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_p4_eth_runtime_core::test_a_panic_or_an_eth_error_fail",
@@ -41373,6 +41448,16 @@
       "file": "web/dist-test/tests/chatTurnOutcome.test.js"
     },
     {
+      "case": "//web:client_test#client::a P4 lamp whose player failed to start: said once, and asked again until it is up",
+      "target": "//web:client_test",
+      "path": "client::a P4 lamp whose player failed to start: said once, and asked again until it is up",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/client.test.js"
+    },
+    {
       "case": "//web:client_test#client::a cert-trust wss that never welcomes stops retrying (no cert-page starvation)",
       "target": "//web:client_test",
       "path": "client::a cert-trust wss that never welcomes stops retrying (no cert-page starvation)",
@@ -52334,6 +52419,26 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/ledGroups.test.js"
+    },
+    {
+      "case": "//web:ledRoom_test#ledRoom::a lamp whose memory holds fewer LEDs than configured",
+      "target": "//web:ledRoom_test",
+      "path": "ledRoom::a lamp whose memory holds fewer LEDs than configured",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/ledRoom.test.js"
+    },
+    {
+      "case": "//web:ledRoom_test#ledRoom::nothing to say when they fit, or the firmware reports no capacity",
+      "target": "//web:ledRoom_test",
+      "path": "ledRoom::nothing to say when they fit, or the firmware reports no capacity",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/ledRoom.test.js"
     },
     {
       "case": "//web:ledVariance_test#ledVariance::ledSpacingM is the median nearest-neighbour distance",
@@ -82832,18 +82937,18 @@
     {
       "id": "PR-41",
       "title": "Flash writes never stall the render task",
-      "status": "UNDER-VERIFIED",
-      "description": "Persisting state (membership, maps, effects and their uniforms, the effect store, keypoints, color correction, settings) shall not delay a rendered frame: on flash that supports it, erase and program operations are auto-suspended so code keeps running from flash while they proceed, and no message handler holds the lock the render task takes per frame while it writes the flash. Verified on HITL: no late frame (a render-start interval over 1.5 frame periods) while those writers run (//pi/hitl/harness:flash_render_netstack, mesh_join_admin). Desk D-459, 2026-11-22.",
+      "status": "INCOMPLETE",
+      "description": "Persisting state (membership, maps, effects and their uniforms, the effect store, keypoints, color correction, settings) shall not delay a rendered frame: on flash that supports it, erase and program operations are auto-suspended so code keeps running from flash while they proceed, and no message handler holds the lock the render task takes per frame while it writes the flash. Verified on HITL: no late frame (a render-start interval over 1.5 frame periods) while those writers run (//pi/hitl/harness:flash_render_netstack, mesh_join_admin). Desk D-459, 2026-11-22. The render task's flash-cache lock, which keeps those frames on time, never keeps a disturbed relock (relock_force_netstack).",
       "basis": "own",
       "set": {
-        "complete": true,
-        "members": 4,
+        "complete": false,
+        "members": 5,
         "passed": 4,
         "failed": 0,
         "error": 0,
         "skipped": 0,
         "missing": 0,
-        "not_run": 0,
+        "not_run": 1,
         "moved": 0,
         "quarantined": 0
       },
@@ -82856,6 +82961,16 @@
           "state": "passed",
           "owned": true,
           "level": "simulation"
+        },
+        {
+          "case": null,
+          "target": "//pi/hitl/harness:relock_force_netstack",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:relock_force_netstack has no evidence in this report"
         },
         {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_flash_render_core.FlashRenderTest::test_loop_gap",
@@ -84758,10 +84873,10 @@
       "route": "autonomous"
     },
     {
-      "kind": "under-verified",
+      "kind": "incomplete",
       "entity": "PR-41",
-      "message": "demands hitl, best passing evidence is simulation",
-      "route": "human-gate",
+      "message": "4/5 passed; 1 not run (//pi/hitl/harness:relock_force_netstack)",
+      "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "simulation"
     },
@@ -85074,19 +85189,19 @@
     {
       "kind": "coarse-claim",
       "entity": "PR-49",
-      "message": "PR-49: the legacy whole-target reference of //firmware/player_app:telemetry_test claims 4 per-case result(s) at once (requirements/requirements.yaml:759); claim them as {target: //firmware/player_app:telemetry_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "message": "PR-49: the legacy whole-target reference of //firmware/player_app:telemetry_test claims 4 per-case result(s) at once (requirements/requirements.yaml:761); claim them as {target: //firmware/player_app:telemetry_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
       "route": "autonomous"
     },
     {
       "kind": "coarse-claim",
       "entity": "PR-49",
-      "message": "PR-49: the legacy whole-target reference of //firmware/player_app:telemetry_record_test claims 3 per-case result(s) at once (requirements/requirements.yaml:759); claim them as {target: //firmware/player_app:telemetry_record_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "message": "PR-49: the legacy whole-target reference of //firmware/player_app:telemetry_record_test claims 3 per-case result(s) at once (requirements/requirements.yaml:761); claim them as {target: //firmware/player_app:telemetry_record_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
       "route": "autonomous"
     },
     {
       "kind": "coarse-claim",
       "entity": "PR-49",
-      "message": "PR-49: the legacy whole-target reference of //web:meshTelemetry_test claims 7 per-case result(s) at once (requirements/requirements.yaml:759); claim them as {target: //web:meshTelemetry_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "message": "PR-49: the legacy whole-target reference of //web:meshTelemetry_test claims 7 per-case result(s) at once (requirements/requirements.yaml:761); claim them as {target: //web:meshTelemetry_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
       "route": "autonomous"
     },
     {
