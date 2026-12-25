@@ -640,6 +640,9 @@ void service(bool assoc) {
       uint32_t code = 0;
       int32_t st = lm_mesh_member_dispatch(x, cn, &code);
       ns_mesh_control_done(g_mesh, st == 0 ? 0 : 1, code);
+#if defined(LM_MESH_DEVKEY)
+      Console().printf("[mesh] ctl applied op=%lu st=%ld\n", (unsigned long)op, (long)st);  // HITL latency stamp
+#endif
     }
   }
   // A device-log read for this member (L3): after its relayed controls, at most one per pass
