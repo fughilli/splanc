@@ -6634,7 +6634,7 @@ static void led_store_begin() {
   if (c0 > 0 && c1 > 0 && 2 * longest > dma) dma = 2 * longest;  // two: parallel
   if (dma > kMaxLeds) dma = kMaxLeds;
 #if CONFIG_IDF_TARGET_ESP32P4
-  // p4_internal_ram_budget.json's calibration (the heap figures below count PSRAM).
+  // p4_internal_ram_budget.json's calibration, after link_reserve_buffers.
   Log().printf("[ram] DMA heap %u B before the LED buffers\n",
                (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
 #endif
