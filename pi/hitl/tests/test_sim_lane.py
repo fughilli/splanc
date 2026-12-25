@@ -125,3 +125,12 @@ def test_workflow_skips_without_the_secret_and_never_gates():
 
 def test_real_rig_lane_never_selects_the_simulator():
     assert "pyrite" not in _repo_file(".github/workflows/hitl.yaml").read_text()
+
+
+def test_the_lane_never_crowds_out_gating_runs():
+    # On every PR and train it held half of the repo's Actions slots (2026-12-25).
+    wf = _repo_file(".github/workflows/hitl-sim.yaml").read_text()
+    on_pr = wf.split("  pull_request:\n", 1)[1].split("  push:\n", 1)[0]
+    paths = re.findall(r"- '([^']+)'", on_pr)
+    assert paths == ["pi/hitl/sim/**", ".github/workflows/hitl-sim.yaml"]
+    assert "max-parallel: 2" in wf
