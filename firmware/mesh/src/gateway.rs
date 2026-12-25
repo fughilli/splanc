@@ -589,6 +589,8 @@ pub struct FanoutStats {
     /// dropped unsent (no outbox room).
     pub resent: u32,
     pub resend_dropped: u32,
+    /// Copies sealed anew for members the command had no entry for (stack.rs RESEND_LATE).
+    pub resealed: u32,
 }
 
 /// The gateway's member table and pending operations (`N` members).
@@ -616,7 +618,7 @@ impl<const N: usize> Fanout<N> {
             ops: [None; OPS],
             done: [None; DONE],
             last: None,
-            stats: FanoutStats { ops: 0, complete: 0, timed_out: 0, replies: 0, stray_replies: 0, statuses: 0, evicted: 0, leaving: 0, silent: 0, settled_away: 0, resent: 0, resend_dropped: 0 },
+            stats: FanoutStats { ops: 0, complete: 0, timed_out: 0, replies: 0, stray_replies: 0, statuses: 0, evicted: 0, leaving: 0, silent: 0, settled_away: 0, resent: 0, resend_dropped: 0, resealed: 0 },
             gone: [None; GONE],
         }
     }
@@ -705,6 +707,24 @@ impl<const N: usize> Fanout<N> {
     pub fn still_waiting(&self, conn: usize, op_id: u32) -> Option<(usize, i64)> {
         let o = self.ops.iter().flatten().find(|o| o.op_id == op_id && o.conn == conn)?;
         Some((self.waiting(o), o.deadline_us))
+    }
+
+    /// Is operation `op_id` (open, from connection `conn`) still waiting for `node`?
+    pub fn waits_for(&self, conn: usize, op_id: u32, node: NodeId) -> bool {
+        self.ops.iter().flatten().find(|o| o.op_id == op_id && o.conn == conn).is_some_and(|o| (0..o.n).any(|k| o.nodes[k] == node && o.status[k] == Status::Missing && !self.is_away(node)))
+    }
+
+    /// The members operation `op_id` still waits for, into `out` (how many).
+    pub fn waiting_nodes(&self, conn: usize, op_id: u32, out: &mut [NodeId]) -> usize {
+        let Some(o) = self.ops.iter().flatten().find(|o| o.op_id == op_id && o.conn == conn) else { return 0 };
+        let mut n = 0;
+        for k in 0..o.n {
+            if n < out.len() && o.status[k] == Status::Missing && !self.is_away(o.nodes[k]) {
+                out[n] = o.nodes[k];
+                n += 1;
+            }
+        }
+        n
     }
 
     /// Members `o` still waits for: unanswered and not away.

@@ -427,6 +427,9 @@ pub extern "C" fn ns_mesh_size() -> u32 {
 ///   (42,448: 476 B over 1224-336's hole). Room under the limit: 452 B.
 /// - 40,736: the gateway's control resend (#955: one 192 B slot holding the latest awaited
 ///   command, stack.rs `RESENDS`). Room under the limit: 212 B.
+/// - 40,752: that slot also keeps the members it seals anew (1225-424: listed before their
+///   session handshake; stack.rs `RESEND_LATE`, their sequence and ids: Option<Resend> 224 to
+///   240 B on riscv32). Room under the limit: 196 B.
 #[cfg(target_arch = "riscv32")]
 const BLOCK_HOLE: usize = 56_308;
 /// Kept free in that hole: the largest block moves by a few hundred bytes between runs.
