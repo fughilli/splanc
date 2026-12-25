@@ -935,6 +935,21 @@ bool console(const char *line) {
     const long d = strtol(a + 9, nullptr, 0);
     const uint32_t ok = ns_mesh_time_step(g_mesh, now, d);
     Console().printf("[mesh] %s timestep %ld us\n", ok ? "ok" : "? (not synced)", d);
+  } else if (!strcmp(a, "TOPICS")) {
+    // MESH TOPICS (docs/design/mesh-messaging.md): what this member publishes, the publishers
+    // it hears, the topics it heard.
+    report(8);
+    Console().printf("[mesh] topicsend\n");
+  } else if (!strncmp(a, "TOPIC ", 6)) {
+    // MESH TOPIC hz <n> (0: never send; capped at 50) | fake on|off (synthetic IMU values: the
+    // HITL's IMU on a rig without one) | scope local|mesh | reset (the RX counters).
+    const char *v = a + 6;
+    uint32_t ok = 0;
+    if (!strncmp(v, "hz ", 3)) ok = ns_mesh_set(g_mesh, 40, strtoul(v + 3, nullptr, 0));
+    else if (!strcmp(v, "fake on") || !strcmp(v, "fake off")) ok = ns_mesh_set(g_mesh, 41, !strcmp(v, "fake on"));
+    else if (!strcmp(v, "reset")) ok = ns_mesh_set(g_mesh, 42, 0);
+    else if (!strcmp(v, "scope local") || !strcmp(v, "scope mesh")) ok = ns_mesh_set(g_mesh, 43, !strcmp(v, "scope mesh"));
+    Console().printf("[mesh] %s topic %s\n", ok ? "ok" : "?", v);
   } else if (!strcmp(a, "TESTRESET")) {
     ns_mesh_test_reset(g_mesh);
     Console().printf("[mesh] ok testreset\n");

@@ -148,3 +148,39 @@ vec3 shade(Led led) { return vec3(n * float(k) * c * p.x); }
     assert!(compile_err(&format!("uniform int x : 0..9 step 0.5 = 0;\n{shade}")).contains("whole number"));
     assert!(compile_err(&format!("uniform float x : 0..1 step = 0.0;\n{shade}")).contains("after `step`"));
 }
+
+/// Topic-bound uniforms (docs/design/mesh-messaging.md §2.3): `: topic "name"` alone or after
+/// a range, `age` for the topic's age; the manifest carries `topic` right after the width.
+#[test]
+fn topic_uniforms() {
+    let src = r#"
+uniform vec4  q    : topic "imu/quat" = 0, 0, 0, 1;
+uniform float age  : topic "imu/quat" age = 1000000.0;
+uniform float spin : -10 .. 10 "rad/s" topic "rock/spin" = 0.0;
+uniform float gain : 0 .. 2 = 1.0;
+vec3 shade(Led led) { return vec3(q.x * gain + spin, age, 0.0); }
+"#;
+    let m = manifest(src);
+    assert_eq!(by_name(&m, "q")["topic"], "imu/quat");
+    assert!(by_name(&m, "q").get("topic_age").is_none());
+    assert_eq!(by_name(&m, "age")["topic"], "imu/quat");
+    assert_eq!(by_name(&m, "age")["topic_age"], 1);
+    assert_eq!(by_name(&m, "spin")["topic"], "rock/spin");
+    assert_eq!(by_name(&m, "spin")["max"], 10.0, "a range still makes a slider");
+    assert_eq!(by_name(&m, "spin")["unit"], "rad/s");
+    assert!(by_name(&m, "gain").get("topic").is_none());
+    // Raw bytes: the topic precedes `ui` (the device's scanner takes the first match).
+    let c = compile(src).unwrap();
+    let raw = std::str::from_utf8(Program::parse(&c.fxb).unwrap().manifest).unwrap().to_string();
+    assert!(raw.contains(r#""name":"q","slot":0,"width":4,"topic":"imu/quat","ui":"#), "{raw}");
+    // No format bump: older firmware ignores the field (D-955).
+    assert_eq!(c.fxb[4], FXB_FORMAT_V1);
+}
+
+#[test]
+fn topic_names_are_checked() {
+    for bad in [r#""Imu/Quat""#, r#""/a""#, r#""a/""#, r#""a b""#, r#""abcdefghijklmnopqrstuvwx""#, "imu"] {
+        let src = format!("uniform float x : topic {bad} = 0.0;\nvec3 shade(Led led) {{ return vec3(x); }}\n");
+        assert!(compile(&src).is_err(), "{bad} must be refused");
+    }
+}
