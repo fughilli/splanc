@@ -299,7 +299,7 @@ def run(args: argparse.Namespace) -> int:
 
     vc = [c for c in results["cycles"] if c.get("valid")]
     fresh = [c["fresh_on"] for c in vc if c.get("fresh_on")]
-    seen = [c["fresh_on"]["largest"] for c in vc] + [
+    seen = [c["fresh_on"]["largest"] for c in vc if c.get("fresh_on")] + [
         c["declined"]["largest"] for c in vc if c.get("declined")
     ]
     spare = [o for c in results["cycles"] for o in c.get("spare_ons", []) if o["kept"]]
