@@ -3196,15 +3196,16 @@ unsafe fn handle_map_upload<R: PbRead<Error = Infallible>>(
 ) -> pb::ServerMessage {
     // What the new map is compared with at commit: the same map again keeps what was
     // built on it (#1453).
-    let prev = (*addr_of_mut!(MAP_META)).take().map(|(id, n)| (id, n, MAP_POS_HASH));
+    let prev = (*addr_of!(MAP_META)).clone().map(|(id, n)| (id, n, MAP_POS_HASH));
     MAP_SAME = false;
-    FX_MEMO_DIRTY = true; // pos/uv are rewritten below
-    FX_UV_READY = false; // positions changed → uv bounds stale
-    FX_ROOM_READY = false; // ...and so are the room-frame positions
-    // Nothing from a previous map may survive into this one.
-    // (Filled in place: a whole-array assignment would build the temporary on
-    // the task stack.)
-    pos_store().fill([F24::ZERO; 3]);
+    // The render keeps playing while this map decodes: a map uploaded in windows streams off
+    // flash, and main.cpp (upload_refill_map) lets the render run during each block read
+    // (~14 ms each on the C6; holding the player lock across them froze the render 0.86 ms
+    // per LED, 440 ms at 512 LEDs). So the map's id and LED count, the groups, topology and
+    // the caches' flags stay the current map's until the decode ends, and the new positions
+    // are written in place as they come (LEDs not reached yet keep theirs). A cache a frame
+    // rebuilds meanwhile is dropped again below. The mapped bits collect the LEDs this map
+    // names (their readers on the render path are the flag-gated rebuilds).
     mapped_store().fill(0);
     let mut pos_hash: u32 = 0x811c_9dc5;
     let res = decode_submit_map_streamed(reader, total, |_idx, led_count, led| {
@@ -3235,6 +3236,22 @@ unsafe fn handle_map_upload<R: PbRead<Error = Infallible>>(
         groups_forget();
         gm::groups_changed();
         reset_topo_cache();
+    }
+    FX_MEMO_DIRTY = true; // pos/uv were rewritten
+    FX_UV_READY = false; // positions changed → uv bounds stale
+    FX_ROOM_READY = false; // ...and so are the room-frame positions
+    // Nothing from the previous map may survive into this one: LEDs this map doesn't name
+    // go back to the origin (then fill_unmapped interpolates those within its LED count);
+    // a failed decode leaves no map at all.
+    let ok = res.is_ok();
+    for (i, p) in pos_store().iter_mut().enumerate() {
+        if !ok || mapped_store()[i / 32] & (1 << (i % 32)) == 0 {
+            *p = [F24::ZERO; 3];
+        }
+    }
+    if !ok {
+        mapped_store().fill(0);
+        *addr_of_mut!(MAP_META) = None;
     }
     match res {
         Ok((map_id, led_count)) => {

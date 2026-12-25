@@ -389,3 +389,73 @@ fn an_effect_past_the_buffer_is_refused_with_effect_too_large() {
     // The host tests build with the C6's 4 KiB (led_caps.bzl FX_MAX_BYTES).
     assert!(FEATURES.contains(&"fx_max=4096"), "{FEATURES:?}");
 }
+
+/// A map decoding off flash, as main.cpp's upload_refill_map reads it: on the third block
+/// read (the render runs during each read on the device) record what a frame would see.
+struct Probe<'a> {
+    f: Flash<'a>,
+    reads: u32,
+    mid: Option<(u32, Option<[f32; 3]>)>,
+}
+
+extern "C" fn refill_probe(ctx: *mut c_void, buf: *mut u8, cap: usize) -> usize {
+    let p = unsafe { &mut *(ctx as *mut Probe) };
+    p.reads += 1;
+    if p.reads == 3 {
+        let (mut id, mut xyz) = (0u32, [0f32; 3]);
+        let ok = unsafe { lm_map_led(150, &mut id, xyz.as_mut_ptr()) };
+        p.mid = Some((unsafe { lm_map_len() }, ok.then_some(xyz)));
+    }
+    refill(&mut p.f as *mut Flash as *mut c_void, buf, cap)
+}
+
+fn decode_probed(frame: &[u8]) -> (SMsg, Probe<'_>) {
+    let mut p = Probe { f: Flash { data: frame, pos: 0 }, reads: 0, mid: None };
+    let mut tx = [0u8; 2048];
+    let n = unsafe {
+        lm_decode_upload_stream(
+            ARM_SUBMIT_MAP,
+            refill_probe,
+            rewind,
+            &mut p as *mut Probe as *mut c_void,
+            frame.len(),
+            tx.as_mut_ptr(),
+            tx.len(),
+        )
+    };
+    assert!(n > 0, "the stream decode replies ({n})");
+    (decode_reply(&tx[..n as usize]), p)
+}
+
+/// The map-swap stall (main.cpp upload_refill_map): main.cpp no longer holds the player lock
+/// while a block of the new map is read off flash, so the render plays frames during the
+/// decode. They must be frames of the CURRENT map, whole: its LED count, and the positions of
+/// LEDs the new map hasn't reached (or doesn't have). Only the end of the decode swaps the map
+/// in; one that fails leaves no map, as before.
+#[test]
+fn the_current_map_stays_whole_while_a_new_one_decodes_off_flash() {
+    lm_player_init(64);
+    match upload_sharded(&submit_map_frame("m-a", 200), pb::UploadChunk_::Kind::Map, ARM_SUBMIT_MAP) {
+        SMsg::ResultReady(r) => assert_eq!(r.r#map_id.as_str(), "m-a"),
+        other => panic!("result_ready expected, got {other:?}"),
+    }
+    let b = submit_map_frame("m-b", 120);
+    let (reply, p) = decode_probed(&b);
+    assert!(p.reads > 3, "a multi-block decode ({} reads)", p.reads);
+    let (len, led150) = p.mid.expect("probed mid-decode");
+    assert_eq!(len, 200, "mid-decode, the render still sees the current map's LED count");
+    let x = led150.expect("LED 150 of the current map is still there")[0];
+    assert!((x - 0.45).abs() < 1e-4, "and keeps its position mid-decode: x = {x}");
+    match reply {
+        SMsg::ResultReady(r) => assert_eq!(r.r#map_id.as_str(), "m-b"),
+        other => panic!("result_ready expected, got {other:?}"),
+    }
+    assert_eq!(unsafe { lm_map_len() }, 120, "swapped in at the end");
+    let (mut id, mut xyz) = (0u32, [0f32; 3]);
+    assert!(!unsafe { lm_map_led(150, &mut id, xyz.as_mut_ptr()) });
+    assert!(unsafe { lm_map_led(119, &mut id, xyz.as_mut_ptr()) } && (xyz[0] - 0.357).abs() < 1e-4);
+    // A frame cut short fails at its end: no map at all (nothing of either survives).
+    let (reply, _) = decode_probed(&b[..b.len() / 2]);
+    assert!(!matches!(reply, SMsg::ResultReady(_)), "{reply:?}");
+    assert_eq!(unsafe { lm_map_len() }, 0);
+}
