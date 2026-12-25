@@ -75,7 +75,9 @@ int lock_range(Regs &r, uint32_t start, uint32_t end, bool unlock) {
 // earned, not assumed: kProbe frames unlocked (min cycles u), one relock frame, kProbe frames
 // locked (min l). It stays only if l <= u; otherwise it is dropped and retried (a relock
 // frame preempted by Wi-Fi can lock that task's lines too and fill whole cache sets), up to
-// kTries, then the generation runs unlocked. A kept lock is re-probed if kProbe frames in a
+// kTries, then the generation runs unlocked. main.cpp runs the relock frame above every task:
+// a preempted relock frame also passed `l <= u` with a worse lock (the loop task round-robins
+// with render while a client is connected), and that lock dropped frames in littlefs writes. A kept lock is re-probed if kProbe frames in a
 // row run at more than 3/2 of l.
 class Prober {
  public:
@@ -120,6 +122,7 @@ class Prober {
         if (++k_ >= kProbe) state_ = kRelock;
         return kNone;
       case kRelock:
+        r_ = cycles;
         locked_ = true;
         state_ = kProbeL, k_ = 0, l_ = UINT32_MAX;
         return kLock;
@@ -157,6 +160,7 @@ class Prober {
   uint32_t gen() const { return gen_; }
   uint32_t u() const { return u_; }
   uint32_t l() const { return l_; }
+  uint32_t r() const { return r_; }  // the last relock frame's cycles
   uint32_t tries() const { return tries_; }
   uint32_t kept() const { return kept_; }
   uint32_t rejected() const { return rejected_; }
@@ -168,7 +172,7 @@ class Prober {
   State state_ = kOff;
   bool started_ = false;
   bool locked_ = false;
-  uint32_t gen_ = 0, k_ = 0, u_ = UINT32_MAX, l_ = UINT32_MAX, bad_ = 0, tries_ = 0;
+  uint32_t gen_ = 0, k_ = 0, u_ = UINT32_MAX, l_ = UINT32_MAX, bad_ = 0, tries_ = 0, r_ = 0;
   uint32_t kept_ = 0, rejected_ = 0, reprobed_ = 0;
 };
 

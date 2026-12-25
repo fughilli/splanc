@@ -52,7 +52,10 @@ misses (the per-LED fx shade path):
      rule's text as written when it names its input files (`*lib.a:obj*(.rodata .rodata.*)`), else
      `*(<globs>)`. The frame's read-only data (the fx_vm interpreter's jump table and LUTs, read
      per opcode per LED) then sits at a fixed address too, instead of behind every other object's
-     rodata, where any app change moved it through the flash cache's sets.
+     rodata, where any app change moved it through the flash cache's sets. After the rules'
+     statements comes one derived from the `flash-first:` rules (frame_rodata_statement): the
+     pinned functions' own jump and switch tables, so pinning a function's code pins its
+     tables too. Then `_lm_rodata_pinned_end`, which frame_path_pinned_test reads.
 
 Nothing else changes; the link runs with --orphan-handling=warn, so a section
 that ends up placed nowhere is a loud warning, and the caller asserts every rule
@@ -243,6 +246,9 @@ FLASH_RODATA = re.compile(r"^\s*\.flash\.rodata\s*:")
 FLASH_RODATA_START = re.compile(r"^\s*_flash_rodata_start\s*=\s*ABSOLUTE\(\.\)\s*;")
 
 
+RODATA_PINNED_END = "    _lm_rodata_pinned_end = ABSOLUTE(.);\n"
+
+
 def rodata_statement(secs):
     """A `rodata-first:` rule's statement: as written when it names its input files (its text
     has a `(`), else `*(<globs>)`."""
@@ -250,12 +256,42 @@ def rodata_statement(secs):
     return f"    {text}\n" if "(" in text else f"    *({text})\n"
 
 
+def frame_rodata_statement(rules):
+    """The read-only data of every function a `flash-first:` rule pins (rule kind 7's derived
+    statement): LLVM and GCC put a function's jump tables (`match`/`switch`) and LLVM its
+    switch lookup tables in sections named after it, `.rodata.<fn>`,
+    `.rodata.unlikely.<fn>` and `.rodata..Lswitch.table.<fn>[.N]`. The frame indexes them
+    every frame, so they follow the frame's code to the pinned head of .flash.rodata instead
+    of floating with link order. None without flash-first rules."""
+    globs = []
+    for kind, secs in rules:
+        if kind != "flash-first:":
+            continue
+        for sec in secs:
+            for pre in (".text.unlikely.", ".text."):
+                if sec.startswith(pre):
+                    fn = sec[len(pre) :]
+                    break
+            else:
+                continue
+            for g in (
+                f".rodata.{fn}",
+                f".rodata.unlikely.{fn}",
+                f".rodata..Lswitch.table.{fn}",
+                f".rodata..Lswitch.table.{fn}.*",
+            ):
+                if g not in globs and not (fn.endswith("*") and g.endswith(".*")):
+                    globs.append(g)
+    return f"    *({' '.join(globs)})\n" if globs else None
+
+
 def rodata_first(src, rules, hits):
     """Rule kind 7 (see the module doc): place input sections first in .flash.rodata, right
     after its `_flash_rodata_start = ABSOLUTE(.);`, one statement per rule in rule order.
     Idempotent, like flash_first."""
     pins = [r for r in rules if r[0] == "rodata-first:"]
-    if not pins:
+    derived = frame_rodata_statement(rules)
+    if not pins and derived is None:
         return src
     lines = src.splitlines(keepends=True)
     for i, line in enumerate(lines):
@@ -269,6 +305,12 @@ def rodata_first(src, rules, hits):
                         hits[r] += 1
                         if add not in lines and add not in adds:
                             adds.append(add)
+                    if derived is not None and derived not in lines:
+                        adds.append(derived)
+                    # Where the pinned rodata ends: frame_path_pinned_test checks that the
+                    # frame's tables lie before it.
+                    if RODATA_PINNED_END not in lines:
+                        adds.append(RODATA_PINNED_END)
                     lines[k + 1 : k + 1] = adds
                     return "".join(lines)
                 k += 1

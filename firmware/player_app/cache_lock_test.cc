@@ -121,6 +121,7 @@ void a_faster_lock_is_kept() {
   auto v = frames(p, 1, Prober::kProbe, 21000, &acts);
   assert(v.decided && v.keep && p.state() == Prober::kKeep && p.locked());
   assert(p.u() == 38000 && p.l() == 21000 && p.kept() == 1);
+  assert(p.r() == 60000);  // the relock frame's cycles, logged as r=
   acts.clear();
   frames(p, 1, 100, 21500, &acts);
   for (A a : acts) assert(a == Prober::kNone && "a kept lock is left alone");
