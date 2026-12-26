@@ -48,6 +48,7 @@ import re
 import sys
 import urllib.error
 import urllib.request
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -215,6 +216,20 @@ def drop_incident_rows(rows: list[dict]) -> list[dict]:
         for r in rows
         if infra_incidents.match(r.get("dut") or "", r.get("rig") or "", r.get("time")) is None
     ]
+
+
+def drop_repeated_runs(rows: list[dict]) -> list[dict]:
+    """Undo runs that were ingested more than once: every row of such a run is there the same
+    number of times over. (Some rows of one run may well be equal: equal measurements.)"""
+    runs: dict[int, list[str]] = {}
+    for r in rows:
+        runs.setdefault(r["run_id"], []).append(json.dumps(r, sort_keys=True))
+    out: list[dict] = []
+    for keys in runs.values():
+        counts = Counter(keys)
+        times = math.gcd(*counts.values())
+        out.extend(json.loads(k) for k, n in counts.items() for _ in range(n // times))
+    return out
 
 
 def series_key(r: dict) -> str:
@@ -503,7 +518,10 @@ def main() -> int:
         digests = state.get("asset_digests", {})
         if not args.force:
             seen = set(state.get("ingested_run_ids", []))
-    rows = [] if args.force else load_jsonl(jsonl)
+    rows = [] if args.force else drop_repeated_runs(load_jsonl(jsonl))
+    # the published history, not the committed ledger, says what is in: a ledger whose push
+    # failed would have these runs added again
+    seen |= {r["run_id"] for r in rows}
 
     runs = _local_runs(args.log_dir) if args.log_dir else fxb.list_runs(token, args.max_pages)
     new_rows: list[dict] = []

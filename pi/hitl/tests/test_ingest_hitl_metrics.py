@@ -221,3 +221,13 @@ def test_series_rows_add_reference_lines():
     refs = [p for p in out if p["lane"] == "ref"]
     assert {(p["rig"], p["v"]) for p in refs} == {("limit", 5.0), ("p50", 2.0), ("p95", 2.9)}
     assert {p["t"] for p in refs} == {"2026-11-18T00:00:00Z", "2026-11-19T00:00:00Z"}
+
+
+def test_a_run_ingested_twice_is_counted_once():
+    # The ledger's push failed while the data was published, so the next ingest took the same
+    # runs again: 73 runs had every row twice (2026-12-26).
+    a, b = {"run_id": 1, "value": 5.0}, {"run_id": 1, "value": 7.0}
+    twice = [a, a, a, b] * 2  # three equal measurements are three measurements
+    other = [{"run_id": 2, "value": 5.0}]
+    got = ing.drop_repeated_runs(twice + other)
+    assert sorted((r["run_id"], r["value"]) for r in got) == [(1, 5.0)] * 3 + [(1, 7.0), (2, 5.0)]
