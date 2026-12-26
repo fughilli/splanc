@@ -76,9 +76,33 @@ def read_bundle(data: bytes) -> Bundle:
     return Bundle(manifest.get("chip", "?"), images, names, parse_table(images[TABLE_OFFSET]))
 
 
-def space_at(table: list[Partition], offset: int) -> tuple[str, int]:
+# The P4's front-end areas (firmware/p4/frontend_area/frontend_area.h, checked against it
+# by image_size_test): app slot offset -> the area after the partition table where that
+# slot's C6 front-end bundle lives, AREA_SIZE bytes each.
+P4_FRONTEND_AREAS = {0x010000: 0x700000, 0x400000: 0x900000}
+AREA_SIZE = 0x200000
+
+
+def areas_for(chip: str, table: list[Partition]) -> dict[int, tuple[str, int]]:
+    """The images outside the partition table a chip's layout has: offset -> (what, bytes).
+    Each must sit after every partition (a table entry there would be overwritten)."""
+    if chip != "esp32p4":
+        return {}
+    end = max((p.offset + p.size for p in table), default=0)
+    out = {}
+    for slot, area in P4_FRONTEND_AREAS.items():
+        label = next((p.label for p in table if p.offset == slot), None)
+        if label is None or area < end:
+            raise ValueError(f"front-end area {area:#x}: no slot at {slot:#x}, or inside the table")
+        out[area] = (f"{label}'s front-end area", AREA_SIZE)
+    return out
+
+
+def space_at(
+    table: list[Partition], offset: int, areas: dict[int, tuple[str, int]] | None = None
+) -> tuple[str, int]:
     """(what, bytes) an image written at `offset` may take: the partition starting there,
-    the table itself, or the room below the table."""
+    the table itself, the room below the table, or an area outside the table."""
     if offset == TABLE_OFFSET:
         return ("partition table", TABLE_MAX)
     if offset < TABLE_OFFSET:
@@ -86,7 +110,29 @@ def space_at(table: list[Partition], offset: int) -> tuple[str, int]:
     for p in table:
         if p.offset == offset:
             return (f"partition {p.label}", p.size)
+    if areas and offset in areas:
+        return areas[offset]
     raise ValueError(f"no partition starts at {offset:#x}")
+
+
+def image_len(app: bytes) -> int:
+    """An ESP app image's length from its headers (firmware/p4/frontend_area: the P4's
+    receiver routes what follows it into the slot's front-end area)."""
+    segments, hash_appended = app[1], app[23] == 1
+    pos = 24
+    for _ in range(segments):
+        (n,) = struct.unpack_from("<I", app, pos + 4)
+        pos += 8 + n
+    pos = (pos + 1 + 15) & ~15
+    return pos + (32 if hash_appended else 0)
+
+
+def split_payload(payload: bytes) -> tuple[bytes, bytes]:
+    """An update payload as (the image, what follows it: the front-end bundle, if any), the
+    bundle starting at the next 4 KB boundary (frontend_area.h: fe_area::bundle_offset)."""
+    n = image_len(payload)
+    at = (n + 0xFFF) & ~0xFFF
+    return payload[:n], payload[at:] if at < len(payload) else b""
 
 
 @dataclass(frozen=True)

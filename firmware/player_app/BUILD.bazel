@@ -22,6 +22,7 @@ load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_static_l
 load("//firmware:rust_size.bzl", "COLD_CRATE_RUSTC_FLAGS")
 load("//firmware/loader:ota_flash.bzl", "ota_flash", "ota_package")
 load("//firmware/p4:flash_baud.bzl", "P4_FLASH_BAUD")
+load("//firmware/p4:p4_flash.bzl", "p4_flash")
 load("//tools:flash_bundle.bzl", "flash_bundle")
 load("//tools:ram_chart.bzl", "ram_chart")
 load("//tools/build_info:build_info.bzl", "build_info_file")
@@ -1061,7 +1062,10 @@ cc_library(
         "link_transport.cpp",
         "p4_health.h",
     ],
-    hdrs = ["netstack_transport.h"],
+    hdrs = [
+        "carried_bundle.h",
+        "netstack_transport.h",
+    ],
     deps = [
         ":incident_ring",
         ":link_sim_fake_idf",
@@ -2501,6 +2505,8 @@ P4_PLAYER_MODULES = select({
     srcs = [
         "board_id.h",
         "boot_mark.h",
+        "carried_bundle.cpp",
+        "carried_bundle.h",
         "clock_watch.h",
         "console_watch.h",
         "device_cert.h",
@@ -2580,10 +2586,11 @@ P4_PLAYER_MODULES = select({
         "//firmware/netout:netout_ffi_hdr",
         "//firmware/ota:ota_ffi_hdr",
         "//firmware/ota:ota_key",
-        "//firmware/p4/c6flash:c6_bundle_frontend_res",
         "//firmware/p4/c6flash:c6_flasher",
         "//firmware/p4/c6flash:c6_sdio_ready",
         "//firmware/p4/c6flash:c6dfu_client",
+        "//firmware/p4/frontend_area",
+        "//firmware/p4/frontend_area:c6_bundle_id",
         "//firmware/p4/link:link_codec",
         "//firmware/p4/link:link_mesh",
         "@embedded//libs/board:arduino_core",
@@ -2656,19 +2663,19 @@ rust_binary(
     deps = [":player_ffi_host"],
 )
 
-esptool_flash(
+p4_flash(
     name = "flash_esp32p4_player_c6",
     app = ":esp32p4_player_c6",
     baud = P4_FLASH_BAUD,
-    bootloader = "@embedded//libs/board:esp32p4_bootloader_bin",
-    bootloader_offset = "0x2000",
-    chip = "esp32p4",
-    # The A/B layout (//firmware/p4:partitions_p4_ota.csv): two 3 MB app slots, each
-    # the P4 player plus the C6 bundle (~1.2 MB compressed). It keeps huge_app's slot 0,
-    # littlefs and NVS where they were, so flashing it onto a huge_app P4 (the one-time
-    # USB migration) keeps the map, the effects and the device name.
+    # The C6 front end this P4 carries, in app0's area (//firmware/p4/frontend_area): the
+    # app image no longer holds it.
+    extra_images = {"//firmware/p4/c6flash:c6_bundle_frontend": "0x700000"},
+    # The A/B layout (//firmware/p4:partitions_p4_ota.csv): two 3 MB app slots. It keeps
+    # huge_app's slot 0, littlefs and NVS where they were, so flashing it onto a huge_app
+    # P4 (the one-time USB migration) keeps the map, the effects and the device name.
     partitions = "//firmware/p4:partitions_p4_ota_bin",
     tags = ["manual"],
+    tool_from = ":flash_esp32c6_frontend",
 )
 
 # The same flash as a bundle (flash.json + bins), for the app's USB flasher and the
@@ -2691,15 +2698,32 @@ flash_bundle(
     tags = ["manual"],
 )
 
+# The P4 update payload (//firmware/p4/frontend_area): the app image, padded to 4 KB, then
+# the C6 front-end bundle. 1.19.x writes it all into its slot; later firmware writes the
+# bundle into the slot's area.
+genrule(
+    name = "esp32p4_player_c6_payload",
+    srcs = [
+        ":esp32p4_player_c6",
+        "//firmware/p4/c6flash:c6_bundle_frontend",
+    ],
+    outs = ["esp32p4_player_c6_payload.bin"],
+    cmd = ("$(execpath //firmware/p4/frontend_area:payload) " +
+           "$$(ls $(locations :esp32p4_player_c6) | grep '\\.bin$$') " +
+           "$(execpath //firmware/p4/c6flash:c6_bundle_frontend) $@"),
+    tags = ["manual"],
+    tools = ["//firmware/p4/frontend_area:payload"],
+)
+
 # The P4 player as an update (docs/design/p4-c6-split.md §5.1): `.ota` = the signed
-# manifest (board 16) + the P4 image, which carries the C6 front end's images too, so one
-# package updates both chips. Clients stream it through the C6 like a C6 update, without
+# manifest (board 16) + the payload above (the P4 image and the C6 front end's images),
+# so one package updates both chips. Clients stream it through the C6 like a C6 update, without
 # the loader handoff (welcome feature "ota_inapp"). Test-signed here, for HITL and the
 # bench; release packages are signed by the release workflow (tools/ota_release.py).
 #   bazel build -c opt --//firmware/p4:tracker //firmware/player_app:esp32p4_player_c6_ota_test
 ota_package(
     name = "esp32p4_player_c6_ota_test",
-    app = ":esp32p4_player_c6",
+    app = ":esp32p4_player_c6_payload",
     board = 16,
     manifest_key = "//firmware/ota:keys/test.key",
     tags = ["manual"],

@@ -19,7 +19,7 @@
 #include <freertos/task.h>
 #include <sdmmc_cmd.h>
 
-#include "firmware/p4/c6flash/c6_bundle_frontend_res.h"
+#include "carried_bundle.h"
 #include "firmware/p4/c6flash/c6_flasher.h"
 #include "firmware/p4/c6flash/c6_sdio_ready.h"
 #include "firmware/p4/c6flash/c6dfu_client.h"
@@ -668,7 +668,7 @@ void on_frame(const lk_header &h, const uint8_t *p) {
           lm_link_frontend_features(h.len > LK_HELLO_FEATURES_AT ? p[LK_HELLO_FEATURES_AT] : 0);
           if (!(g_c6_features & LK_FE_FLASHER)) {  // the flasher isn't a front end: not reported
             const uint8_t *want =
-                c6_bundle_app_sha({reinterpret_cast<const uint8_t *>(c6_bundle_bin), c6_bundle_bin_len});
+                c6_bundle_app_sha(carried_bundle());
             lm_link_frontend_image(g_c6_sha, want && memcmp(g_c6_sha, want, 32) == 0);
           }
         }
@@ -843,7 +843,11 @@ static void older_mark_tried(uint32_t key) {
 // The link is closed on return; 0 once the new front end has been booted.
 enum C6Via { C6_VIA_FLASHER, C6_VIA_COMMAND, C6_VIA_STRAP, C6_VIA_ROM };
 static int c6_update(C6Via via) {
-  const C6Bundle bundle = {reinterpret_cast<const uint8_t *>(c6_bundle_bin), c6_bundle_bin_len};
+  const C6Bundle bundle = carried_bundle();
+  if (!c6_bundle_app_sha(bundle)) {
+    printf("[link] no front end to install: this P4 doesn't hold the bundle it carries (see [c6] bundle)\n");
+    return -1;
+  }
   if (via == C6_VIA_ROM) {
     g_up = false;
     sdio_close();
@@ -939,7 +943,10 @@ void netstack_setup(void) {
     if (lm_incident_capture) lm_incident_capture(lm_incident::kAllocFail, "c6_link", (int32_t)kStreamCap, 0);
     return;
   }
-  const C6Bundle bundle = {reinterpret_cast<const uint8_t *>(c6_bundle_bin), c6_bundle_bin_len};
+  // The front end this P4 carries lives outside the app image (carried_bundle.h): find it
+  // once, here, before anything compares or flashes the C6.
+  carried_bundle_init();
+  const C6Bundle bundle = carried_bundle();
   const uint8_t *want = c6_bundle_app_sha(bundle);
   for (int attempt = 0; attempt < 2; attempt++) {
     // Every boot, any C6 (as main did): a front end that a previous P4 run (another image,
@@ -966,6 +973,17 @@ void netstack_setup(void) {
     const bool flasher = g_c6_sha_valid && (g_c6_features & LK_FE_FLASHER);
     const bool dfu_capable = g_c6_sha_valid && (g_c6_features & LK_FE_DFU);
     if (flasher || dfu_capable) c6_mark_ours();
+    if (!want) {
+      // No front end to install (carried_bundle logged why): use whatever answers.
+      if (g_c6_sha_valid && !flasher) {
+        g_up = true;
+        printf("[link] C6 front end up over SDIO, image %02x%02x%02x%02x; this P4 holds no front end to compare\n",
+               g_c6_sha[0], g_c6_sha[1], g_c6_sha[2], g_c6_sha[3]);
+        send_hello();
+        return;
+      }
+      break;
+    }
     if (g_c6_sha_valid && !flasher && want && memcmp(g_c6_sha, want, 32) == 0) {
       g_up = true;
       printf("[link] C6 front end up over SDIO, image %02x%02x%02x%02x (matches)\n", want[0], want[1], want[2],
@@ -1222,7 +1240,7 @@ extern "C" uint32_t lm_mesh_on_tick_stack(uint32_t (*fn)(void)) {
 // The OTA health check (ota_p4.cpp): the link is up to a front end running the image this
 // P4 carries: the ELF SHA-256 in the C6's HELLO.
 bool link_c6_current() {
-  const uint8_t *want = c6_bundle_app_sha({reinterpret_cast<const uint8_t *>(c6_bundle_bin), c6_bundle_bin_len});
+  const uint8_t *want = c6_bundle_app_sha(carried_bundle());
   return g_up && g_c6_sha_valid && want && memcmp(g_c6_sha, want, 32) == 0;
 }
 
@@ -1237,7 +1255,7 @@ p4h::LinkView link_c6_view() {
 // The front end's image (the first 4 bytes of its ELF SHA-256) and this P4's, for the logs
 // and the stats line. Zeros when it hasn't said.
 void link_c6_images(uint8_t running[4], uint8_t carried[4]) {
-  const uint8_t *want = c6_bundle_app_sha({reinterpret_cast<const uint8_t *>(c6_bundle_bin), c6_bundle_bin_len});
+  const uint8_t *want = c6_bundle_app_sha(carried_bundle());
   memset(running, 0, 4);
   memset(carried, 0, 4);
   if (g_c6_sha_valid) memcpy(running, g_c6_sha, 4);
