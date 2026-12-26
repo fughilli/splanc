@@ -436,7 +436,7 @@ export function MapBrowserScreen(router: Router): Screen & { search: HTMLElement
     onMount: () => {
       setTabMenuItems(tabMenuItems);
       deviceCard.refresh();
-      void refresh();
+      return refresh();
     },
     onUnmount: () => {
       deviceCard.dispose();

@@ -238,7 +238,7 @@ export function EffectsBrowserScreen(
 
   const listEl = document.createElement("div");
   listEl.className = "maps-list";
-  const view = libraryViewControl("effects", listEl, () => void refresh());
+  const view = libraryViewControl("effects", listEl, () => void refresh(), () => tiles.resize());
 
   const toolbar = librarySearch<Sort>({
     viewToggle: view.button,
@@ -411,7 +411,7 @@ export function EffectsBrowserScreen(
       unsubs.push(deviceEffects.subscribe(renderPlayback));
       unsubs.push(nowPlaying.subscribe(renderPlayback));
       syncConnection();
-      void refresh();
+      return refresh();
     },
     onUnmount: () => {
       refreshVersion++;

@@ -458,6 +458,16 @@ body.is-locked {
     transform: none;
   }
 }
+/* A page change blends the two pages as they are (pageTransition.ts). */
+::view-transition-group(root),
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 180ms;
+  animation-timing-function: var(--ease);
+}
+::view-transition {
+  pointer-events: none;
+}
 @media (prefers-reduced-motion: reduce) {
   .shell-outlet {
     /* The global 1ms transition must not animate the dock's scroll clearance. */
@@ -739,9 +749,10 @@ body.is-locked {
 /* Tile view: previews only. The name stays for screen readers, and as a tooltip. */
 .screen .maps-list.maps-list--tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(5.75rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(var(--tile-size, 5.75rem), 1fr));
   gap: var(--sp-2);
   align-content: start;
+  touch-action: pan-y; /* a pinch sizes the tiles (tilePinch.ts) */
 }
 .maps-list--tiles > .k-empty {
   grid-column: 1 / -1;
@@ -848,6 +859,16 @@ body.is-locked {
 /* Drawn at the tile's own resolution, or smoothly scaled when the device needs less. */
 .map-thumb .fx-thumb-live {
   image-rendering: auto;
+}
+.map-thumb:has(> .fx-thumb-over) {
+  position: relative;
+}
+.maps-list--tiles .map-thumb:has(> .fx-thumb-over) {
+  position: absolute;
+}
+.fx-thumb-over {
+  position: absolute;
+  inset: 0;
 }
 .map-thumb svg {
   width: 28px;
