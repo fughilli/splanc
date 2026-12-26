@@ -340,6 +340,17 @@ jobs:
     steps:
       - name: Setup repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # every commit, for the contributors below
+          filter: blob:none
+
+      # The About page's contributors as of this build (tools/about/gen_contributors.py).
+      # Best effort: without GitHub, the committed list ships.
+      - name: Refresh the contributors
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/about/gen_contributors.py
 
       - name: Install Nix
         uses: ./.github/actions/install-nix
