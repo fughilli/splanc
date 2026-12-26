@@ -92,9 +92,11 @@ By induction every change on main went through a selection that saw it.
 
 **Skipping main's repeat of the suite** (`train_gate.py`) rests on the same chain, and checks it
 instead of trusting the runner. T vouches for main's tree only if the tree is T's, T's own
-`hitl_tests` passed, and T's base is covered: some train that passed HITL was tested on the base's
-tree and, unless the base has landed, that train's base is covered in turn. A train whose base never
-passed vouches for nothing, and the suite runs. So does any error.
+`hitl_tests` passed, and T's base is covered: a train that passed HITL was tested on the base's tree,
+that train's base is covered in turn, and so on back through the train PRs the gate reads. Where they
+end, the last base must be a tree main has had. A train known not to have passed breaks the chain, and
+the suite runs. So does any error. Commits are compared by tree, not sha: a train is built on the
+runner's own copies of the commits ahead, which reach main as different (squash) commits.
 
 **After a `nohitl` train** main runs the suite itself, since no train tried that tree on hardware. That
 run reserves boards in the `pr-ci` class, so it uses spare capacity instead of slowing the trains; a
