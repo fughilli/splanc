@@ -20,9 +20,9 @@
     "risks_mitigated": 9,
     "mitigations": 16,
     "mitigations_verified": 9,
-    "test_cases": 5562,
+    "test_cases": 5563,
     "test_cases_owned": 1071,
-    "test_cases_unowned": 4491,
+    "test_cases_unowned": 4492,
     "test_cases_quarantined": 0,
     "gaps": 102
   },
@@ -3741,7 +3741,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1366,
+        "cases": 1367,
         "owned": 184,
         "quarantined": 0,
         "owners": [
@@ -30077,6 +30077,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_apply_at_skew_core::test_a_rebooted_device_must_report_synced_mesh_time",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_apply_at_skew_core::test_a_rebooted_device_must_report_synced_mesh_time",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_apply_at_skew_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_apply_at_skew_core::test_a_rebooted_member_maps_its_applies_through_its_own_boot",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_apply_at_skew_core::test_a_rebooted_member_maps_its_applies_through_its_own_boot",
       "owner": null,
       "via": null,
       "status": "passed",
