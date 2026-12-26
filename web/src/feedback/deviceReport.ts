@@ -79,6 +79,8 @@ export function eventSummary(e: DeviceEvent): string {
       return `Found at a new address (${e.to}, was ${e.from})`;
     case "incident":
       return e.line;
+    case "scene":
+      return `Scene ${e.sceneName || e.sceneId} ${e.action}: ${e.line}`;
   }
 }
 
@@ -150,7 +152,9 @@ export function buildDeviceReport(input: DeviceReportInput): FeedbackReport {
           ? "readdressed"
           : e.kind === "incident"
             ? e.incident.kindName
-            : e.close.cause,
+            : e.kind === "scene"
+              ? `scene_${e.action}`
+              : e.close.cause,
     flags: "",
     firmware: firmware ?? "none",
   };
@@ -172,7 +176,9 @@ export function buildDeviceReport(input: DeviceReportInput): FeedbackReport {
           ? { from: e.from, to: e.to, via: e.via }
           : e.kind === "incident"
             ? incidentFields(e)
-            : connectionFields(e)),
+            : e.kind === "scene"
+              ? { action: e.action, scene_id: e.sceneId, ok: e.ok, line: e.line, members: e.members ?? [] }
+              : connectionFields(e)),
       firmware_then: e.firmware ?? null,
       ...nearbyIncidents(e, input.related ?? []),
       // The firmware has no crash record to send (no core dump over the protocol).

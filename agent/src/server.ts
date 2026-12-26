@@ -16,6 +16,7 @@
  * recalibrates or re-maps a fixture (see FORBIDDEN_TYPES in session.ts).
  */
 
+import { cueScene, libraryBook, listScenes, memoryBook, saveScene, setLampSet } from "./meshScenes";
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
@@ -691,6 +692,88 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
       ),
   );
 
+  // -- scenes (docs/design/mesh-messaging.md §4; agent/src/meshScenes.ts) ---------------
+  const book = library ? libraryBook(library) : memoryBook();
+  const meshNodes = z.array(z.number().int().min(1).max(0xfffe)).max(8);
+  server.registerTool(
+    "set_lamp_set",
+    {
+      description:
+        "Name a set of mesh lamps (a lamp set: what a scene entry targets), by their get_mesh node ids, through " +
+        "the gateway; giving an existing name changes its members, nodes: [] removes it. A lamp can be in up to " +
+        "8 lamp sets; each member is told its sets (they are kept on the lamp, so a scene picks the right entry " +
+        "offline too). Returns each member's answer.",
+      inputSchema: { name: z.string().min(1).max(32), nodes: meshNodes, gateway: z.string().optional() },
+    },
+    ({ name, nodes, gateway }) =>
+      guard(async () => ok(await setLampSet(hub, opts.mesh ?? null, book, { name, nodes, ...(gateway ? { gateway } : {}) }))),
+  );
+  server.registerTool(
+    "save_scene",
+    {
+      description:
+        "Save a scene on every lamp of a mesh (firmware with mesh_scenes): a list of up to 6 entries, each saying " +
+        "what one lamp set (set_lamp_set), or named members (nodes), or everyone else (neither) shows: a library " +
+        "effect (library_id), a program (source), or an effect id already stored on every lamp; transition_ms is " +
+        "the crossfade to it (default 1500), brightness 0..1 optional. A lamp shows the first entry that names it " +
+        "(node, then its lamp sets, then an entry with neither), so put specific entries first; a lamp no entry " +
+        "names keeps what it shows. Each effect is stored on every member and the gateway, then the scene; the " +
+        "same name replaces that scene. A lamp keeps 8 scenes. Then cue_scene shows it. Returns each member's " +
+        "answer and which nodes each entry reaches.",
+      inputSchema: {
+        name: z.string().min(1).max(24),
+        id: z.string().max(24).optional().describe("default: from the name"),
+        description: z.string().max(400).optional(),
+        transition_ms: z.number().int().min(0).max(600_000).optional().describe("default for every entry"),
+        entries: z
+          .array(
+            z.object({
+              lamp_set: z.string().optional(),
+              nodes: meshNodes.optional(),
+              library_id: z.string().optional(),
+              source: z.string().optional(),
+              effect_id: z.string().max(24).optional(),
+              name: z.string().max(24).optional().describe("the effect's name on the lamps"),
+              transition_ms: z.number().int().min(0).max(600_000).optional(),
+              brightness: z.number().min(0).max(1).optional(),
+            }),
+          )
+          .min(1)
+          .max(6),
+        gateway: z.string().optional(),
+      },
+    },
+    (a) => guard(async () => ok(await saveScene(hub, opts.mesh ?? null, library, book, a))),
+  );
+  server.registerTool(
+    "list_scenes",
+    {
+      description:
+        "The mesh's scenes as the gateway keeps them (each entry: its lamp set, nodes or everyone else, effect, " +
+        "transition), which one is cued and the gateway's entry of it, the lamp sets with their members, and " +
+        "scenes the library has that the lamps don't. Read-only.",
+      inputSchema: { gateway: z.string().optional() },
+    },
+    ({ gateway }) => guard(async () => ok(await listScenes(hub, opts.mesh ?? null, book, gateway ? { gateway } : {}))),
+  );
+  server.registerTool(
+    "cue_scene",
+    {
+      description:
+        "Cue a saved scene on every lamp of the mesh at once: each one crossfades to its own entry (its " +
+        "transition, or transition_ms for all) from the same instant, in_ms from now (default 1500, so every " +
+        "member has it in time). The gateway keeps the scene cued: a lamp that joins later, or comes back, " +
+        "shows its entry too; a manual effect change on a lamp ends the scene there. Returns each member's answer.",
+      inputSchema: {
+        id: z.string().min(1).max(24),
+        in_ms: z.number().int().min(0).max(60_000).optional(),
+        transition_ms: z.number().int().min(0).max(600_000).optional(),
+        gateway: z.string().optional(),
+      },
+    },
+    (a) => guard(async () => ok(await cueScene(hub, opts.mesh ?? null, a))),
+  );
+
   // -- the wall clock (docs/design/wall-clock.md; the "wall_clock" feature) --------------
   server.registerTool(
     "get_clock",
@@ -783,6 +866,14 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
         name: z.string().min(1).max(64).describe("fires the running effect's `uniform trigger <name>`"),
       }),
       z.object({
+        type: z.literal("scene"),
+        scene_id: z
+          .string()
+          .min(1)
+          .max(24)
+          .describe("cue a scene saved on the lamps (save_scene / list_scenes): each lamp shows its own entry"),
+      }),
+      z.object({
         type: z.literal("loop"),
         loop_id: z.number().int().min(1).max(255).describe("a loop stored on the lamp (list_loops)"),
         until: z
@@ -835,7 +926,8 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
       description:
         "Add or change schedule rules on lamps: at a time of day or sunrise/sunset (+ offset), on chosen days, " +
         "turn on/off, ramp brightness, crossfade to an effect stored on the lamp (an effect rule with library_id or " +
-          "source stores that effect first), or fire an effect trigger. The lamp keeps and " +
+          "source stores that effect first), fire an effect trigger, or cue a saved scene (firmware with " +
+          "mesh_scenes; give every lamp of the mesh the rule, each shows its own entry). The lamp keeps and " +
         "runs them itself (no bridge needed), in its own time zone; up to 24 per lamp. A rule without id is added. " +
         "Changing an existing rule (its id) or replace: true (drop all rules first) changes the user's schedule: " +
         "ask the user first, then pass overwrite: true. Sunrise/sunset rules need the lamp's location, which only " +
@@ -960,6 +1052,12 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
     crossfade_s: z.number().min(0).max(600).optional().describe("its incoming fade (default: the loop's)"),
     keypoint: z.string().max(32).optional().describe("a saved look of the effect to recall when it starts"),
     brightness: z.number().min(0).max(1).optional().describe("0..1 while it plays (default: leave it)"),
+    scene_id: z
+      .string()
+      .min(1)
+      .max(24)
+      .optional()
+      .describe("or: a scene saved on the lamps (save_scene); each lamp of the mesh plays its own entry"),
   });
   server.registerTool(
     "set_loop",
@@ -967,7 +1065,7 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
       description:
         "Add or change a loop on lamps: up to 16 stored effects played in turn (or shuffled), each for duration_s, " +
         "crossfading between them; up to 4 loops per lamp. Entries name a stored effect (effect_id) or bring one " +
-        "(library_id / source: stored first). A loop without id is added. Changing an existing loop (its id) changes " +
+        "(library_id / source: stored first), or name a saved scene (scene_id; each lamp plays its own entry). A loop without id is added. Changing an existing loop (its id) changes " +
         "the user's playlist: ask the user first, then pass overwrite: true. Play it with play_loop or a schedule " +
         "(set_schedule, action loop).",
       inputSchema: {
@@ -985,6 +1083,10 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
         const stores: { effectId: string; name: string; source: string }[] = [];
         const ids: string[] = [];
         for (const e of entries) {
+          if (e.scene_id) {
+            ids.push("");
+            continue;
+          }
           let { effect_id, source } = e;
           let label = effect_id ?? "";
           if (e.library_id) {

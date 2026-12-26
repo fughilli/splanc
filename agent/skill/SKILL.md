@@ -199,6 +199,15 @@ effect:
   4. `list_topics`: per topic its publishers, the lamps whose effect binds it
      (deck, effect, age) and where it is heard (rate, loss, latency). A
      subscriber with "none yet" hears no publisher: check scope and the name.
+- Scenes (firmware with `mesh_scenes`): a cue-able "who shows what" for the whole
+  mesh. `set_lamp_set` names members (`get_mesh` nodes), e.g. "ring". `save_scene`
+  with entries, most specific first: `{nodes: [<rock>], source: <publisher look>}`,
+  `{lamp_set: "ring", library_id: <follower>, transition_ms: 2000}`, `{library_id:
+<glow>}` (no target: everyone else). It stores each effect and the scene on every
+  lamp and says which nodes each entry reaches. `cue_scene` switches them all from one
+  instant; a lamp that joins later picks up its entry by itself. `list_scenes` shows
+  them. A manual effect change on a lamp ends the scene there. Drivers are not part of
+  a scene: deploy the publisher's driver once with `deploy_driver`.
 - `calibrate_sensors level` when the user says "this is upright"; `gyro_bias`
   after the fixture has sat still a few seconds. Both need it held still: ask
   first.

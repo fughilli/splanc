@@ -89,6 +89,8 @@ export function actionFor(kind: RuleActionKind | "power_on" | "power_off", prev:
       return prev?.kind === "effect" ? prev : { kind: "effect", effectId: "", crossfadeMs: 5000 };
     case "trigger":
       return prev?.kind === "trigger" ? prev : { kind: "trigger", name: "" };
+    case "scene":
+      return prev?.kind === "scene" ? prev : { kind: "scene", sceneId: "" };
   }
 }
 
@@ -118,6 +120,7 @@ export function detailComplete(a: RuleAction | null): boolean {
   if (a.kind === "effect") return a.effectId.length > 0;
   if (a.kind === "trigger") return a.name.trim().length > 0;
   if (a.kind === "loop") return a.stop || a.loopId > 0;
+  if (a.kind === "scene") return a.sceneId.length > 0;
   return true;
 }
 

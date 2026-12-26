@@ -46,6 +46,10 @@ export const SHOW_ACTIONS: readonly ShowAction[] = [
   { id: "deckB.kpPrev", label: "Deck B previous keypoint", kind: "trigger" },
   { id: "deckA.kpSave", label: "Deck A save keypoint", kind: "trigger" },
   { id: "deckB.kpSave", label: "Deck B save keypoint", kind: "trigger" },
+  // Scenes (desk D-956): a cue is a scene; step the scene list and cue the highlighted one.
+  { id: "scene.prev", label: "Scene list — previous", kind: "trigger" },
+  { id: "scene.next", label: "Scene list — next", kind: "trigger" },
+  { id: "scene.cue", label: "Cue the highlighted scene", kind: "trigger" },
 ];
 
 /** The kind of a Show action id (defaults to `trigger` for an unknown id). */

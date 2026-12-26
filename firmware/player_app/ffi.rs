@@ -102,6 +102,8 @@ pub mod gm;
 pub use gm::*;
 // Loop mode (loop_ffi.rs, docs/design/loop-mode.md).
 pub mod loop_ffi;
+// Scenes: the mesh's stored scenes and their cues (scene_ffi.rs, mesh-messaging.md §4).
+pub mod scene_ffi;
 // Live moves: replies the transport may drop on a full send window (live_move.rs, C8).
 pub mod live_move;
 pub use live_move::lm_live_move;
@@ -2134,6 +2136,7 @@ pub unsafe extern "C" fn lm_player_handle(
     let frame = core::slice::from_raw_parts(data, len);
     note_live_control(frame, recv_ms);
     loop_ffi::note_frame(frame);
+    scene_ffi::note_frame(frame);
     kiosk_ffi::note_frame(frame, recv_ms);
     // A control change scheduled on the shared time base (apply_at_ms) waits in
     // SCHED for its frame boundary; the reply goes now.
@@ -4076,8 +4079,12 @@ pub const FEATURES: &[&str] = features!();
 /// "mesh_topics": topics and the agent's mesh tools (docs/design/mesh-messaging.md §5): the
 /// device log's DEVICE_LOG_MEMBER records, `set_topic` (also relayed), and a gateway shares
 /// `mesh_send{inner: submit_driver}` to the named members.
+/// "mesh_scenes": scenes (docs/design/mesh-messaging.md §4, scene_ffi.rs): `store_scene`,
+/// `cue_scene` (both also relayed), `get_scenes`, a schedule rule's / loop entry's scene, and
+/// a gateway's catch-up sends a joining member the cued scene.
 #[cfg(all(lm_mesh, not(lm_ota_inapp)))]
-pub const FEATURES: &[&str] = features!("mesh", "mesh_cue", "fx_hold", "mesh_store", "mesh_invite", "mesh_topics");
+pub const FEATURES: &[&str] =
+    features!("mesh", "mesh_cue", "fx_hold", "mesh_store", "mesh_invite", "mesh_topics", "mesh_scenes");
 /// The ESP32-P4 player (docs/design/p4-c6-split.md §5.1) takes its update in the app
 /// itself, through the C6 front end: no restart into a loader before the transfer.
 ///

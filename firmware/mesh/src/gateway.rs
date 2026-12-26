@@ -77,12 +77,14 @@ pub mod arm {
     /// A topic value and the member's publication settings (docs/design/mesh-messaging.md
     /// §5): applied on this member only, never published on.
     pub const SET_TOPIC: u32 = 170;
+    pub const CUE_SCENE: u32 = 171;
+    pub const STORE_SCENE: u32 = 172;
 }
 
 /// The arms a member dispatches from the mesh (module docs). Not `set_wall_clock`: wall time
 /// reaches members as the `CLOCK` record on mesh time ([`crate::wallclock`]), which a relayed
 /// control's arrival time (hops, retries) can't match.
-pub const RELAYED: [u32; 17] = [
+pub const RELAYED: [u32; 19] = [
     arm::SUBMIT_EFFECT,
     arm::SET_EFFECT,
     arm::SET_UNIFORMS,
@@ -100,6 +102,9 @@ pub const RELAYED: [u32; 17] = [
     arm::LOOP_CONTROL,
     arm::SUBMIT_DRIVER,
     arm::SET_TOPIC,
+    // Scenes (mesh-messaging.md §4): every member keeps the scenes and shows its own entry.
+    arm::CUE_SCENE,
+    arm::STORE_SCENE,
 ];
 
 /// The read-only arms a member answers from the mesh, on the `DEVLOG` port only

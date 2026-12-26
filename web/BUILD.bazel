@@ -203,6 +203,7 @@ copy_to_bin(
         # Member telemetry (#1424: get_mesh{telemetry}) and the device-log reader it rides on.
         "src/net/meshTelemetry.ts",
         "src/net/meshMember.ts",  # members' names, programs and topics (get_mesh, list_topics)
+        "src/net/scenes.ts",  # scenes (save_scene / list_scenes / cue_scene; the app's Scenes)
         "src/net/deviceLog.ts",
         "src/net/deviceLogRecords.ts",
         "src/net/lastReset.ts",

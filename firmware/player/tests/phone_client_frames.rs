@@ -99,6 +99,9 @@ fn reply_allowed(req: &CMsg, reply: &Option<SMsg>) -> bool {
         | CMsg::ScanI2C(_)
         | CMsg::SubmitDriver(_)
         | CMsg::SetTopic(_)
+        | CMsg::StoreScene(_)
+        | CMsg::CueScene(_)
+        | CMsg::GetScenes(_)
         | CMsg::RemoveDriver(_)
         | CMsg::GetDriverState(_)
         | CMsg::DriverBlob(_)
@@ -262,6 +265,9 @@ fn arm_name(req: &CMsg) -> &'static str {
         CMsg::KioskVisitorHello(_) => "kiosk_visitor_hello",
         CMsg::GetDeviceLog(_) => "get_device_log",
         CMsg::SetTopic(_) => "set_topic",
+        CMsg::StoreScene(_) => "store_scene",
+        CMsg::CueScene(_) => "cue_scene",
+        CMsg::GetScenes(_) => "get_scenes",
         CMsg::OtaBegin(_) => "ota_begin",
         CMsg::OtaChunk(_) => "ota_chunk",
         CMsg::OtaFinish(_) => "ota_finish",

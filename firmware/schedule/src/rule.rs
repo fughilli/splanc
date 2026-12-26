@@ -123,6 +123,8 @@ pub enum ActionKind {
     Trigger,
     /// Start / stop a loop run (loop mode).
     Loop,
+    /// Cue a stored scene (this member's own entry of it).
+    Scene,
 }
 
 impl ActionKind {
@@ -131,7 +133,7 @@ impl ActionKind {
     pub const fn is_state(self) -> bool {
         matches!(
             self,
-            ActionKind::Power | ActionKind::Brightness | ActionKind::Effect | ActionKind::Loop
+            ActionKind::Power | ActionKind::Brightness | ActionKind::Effect | ActionKind::Loop | ActionKind::Scene
         )
     }
 }
@@ -163,6 +165,9 @@ pub enum Action {
         power: bool,
         then_effect_id: Str<MAX_NAME>,
     },
+    /// Cue the stored scene `scene_id` (docs/design/mesh-messaging.md §4): this member's
+    /// own entry of it, crossfading over the entry's transition.
+    Scene { scene_id: Str<MAX_NAME> },
 }
 
 impl Action {
@@ -174,6 +179,7 @@ impl Action {
             Action::Effect { .. } => ActionKind::Effect,
             Action::Trigger { .. } => ActionKind::Trigger,
             Action::Loop { .. } => ActionKind::Loop,
+            Action::Scene { .. } => ActionKind::Scene,
         }
     }
 }
@@ -207,12 +213,12 @@ pub enum RuleError {
 
 // -- protobuf wire helpers ----------------------------------------------------------
 
-pub(crate) const WT_VARINT: u8 = 0;
-pub(crate) const WT_I64: u8 = 1;
-pub(crate) const WT_LEN: u8 = 2;
-pub(crate) const WT_I32: u8 = 5;
+pub const WT_VARINT: u8 = 0;
+pub const WT_I64: u8 = 1;
+pub const WT_LEN: u8 = 2;
+pub const WT_I32: u8 = 5;
 
-fn read_varint(b: &[u8], i: &mut usize) -> Option<u64> {
+pub(crate) fn read_varint(b: &[u8], i: &mut usize) -> Option<u64> {
     let mut v = 0u64;
     for shift in (0..64).step_by(7) {
         let byte = *b.get(*i)?;
@@ -226,7 +232,7 @@ fn read_varint(b: &[u8], i: &mut usize) -> Option<u64> {
 }
 
 /// One field: (number, wire type, varint value or fixed bits, payload for LEN).
-pub(crate) struct Field<'a> {
+pub struct Field<'a> {
     pub number: u32,
     pub wt: u8,
     pub value: u64,
@@ -235,7 +241,7 @@ pub(crate) struct Field<'a> {
 
 /// Iterates the fields of a message; None from `next` ends it, and `bad`
 /// says whether it ended on malformed input.
-pub(crate) struct Fields<'a> {
+pub struct Fields<'a> {
     b: &'a [u8],
     i: usize,
     pub bad: bool,
@@ -424,8 +430,8 @@ impl Rule {
                 (6, WT_VARINT) => offset = zigzag_dec(f.value),
                 (7, WT_VARINT) => days = f.value,
                 (8, WT_VARINT) => block = f.value,
-                (10..=14, WT_LEN) => action = decode_action(f.number, f.bytes)?,
-                (1..=14, _) => return Err(RuleError::Malformed),
+                (10..=15, WT_LEN) => action = decode_action(f.number, f.bytes)?,
+                (1..=15, _) => return Err(RuleError::Malformed),
                 _ => {} // unknown fields: forward compatible
             }
         }
@@ -508,6 +514,7 @@ impl Rule {
                 w.uint(3, *power as u64);
                 w.bytes(4, then_effect_id.as_bytes());
             }),
+            Action::Scene { scene_id } => w.message(15, |w| w.bytes(1, scene_id.as_bytes())),
         }
     }
 }
@@ -528,7 +535,7 @@ fn decode_action(which: u32, b: &[u8]) -> Result<Action, RuleError> {
             (14, 1..=4, _) => return Err(RuleError::Malformed),
             (10, 1, WT_VARINT) => on = f.value != 0,
             (11, 1, WT_I32) => level = f32::from_bits(f.value as u32),
-            (12 | 13, 1, WT_LEN) => name = Str::from_bytes(f.bytes).ok_or(RuleError::BadAction)?,
+            (12 | 13 | 15, 1, WT_LEN) => name = Str::from_bytes(f.bytes).ok_or(RuleError::BadAction)?,
             (10..=12, 2, WT_VARINT) => ms = f.value,
             (_, 1 | 2, _) => return Err(RuleError::Malformed),
             _ => {}
@@ -552,6 +559,7 @@ fn decode_action(which: u32, b: &[u8]) -> Result<Action, RuleError> {
             crossfade_ms: ms32,
         },
         13 if !name.is_empty() => Action::Trigger { name },
+        15 if !name.is_empty() && name.as_bytes().len() <= crate::scenes::MAX_ID => Action::Scene { scene_id: name },
         // Start needs a loop (1..255); a stop takes 0 (any) or the one it stops.
         14 if loop_id <= 255 && (stop || loop_id > 0) && (stop || name.is_empty()) => Action::Loop {
             loop_id: loop_id as u8,

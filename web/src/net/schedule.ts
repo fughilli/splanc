@@ -21,7 +21,10 @@ export type RuleAction =
   /** Feature "loop": start a stored loop (`stop` false) or stop the running one. With
    * `power` a start turns the lamp on and a stop turns it off. A stop without power may
    * fade to `thenEffectId` ("" = stay on the last entry). */
-  | { kind: "loop"; loopId: number; stop: boolean; power: boolean; thenEffectId: string };
+  | { kind: "loop"; loopId: number; stop: boolean; power: boolean; thenEffectId: string }
+  /** Feature "mesh_scenes": cue a stored scene (each lamp running the rule shows its own
+   * entry of it, with the entry's transition). */
+  | { kind: "scene"; sceneId: string };
 
 export type RuleActionKind = RuleAction["kind"];
 
@@ -107,6 +110,7 @@ export interface ScheduleRuleWire {
   trigger?: { name?: string };
   block?: number;
   loop?: { loopId?: number; stop?: boolean; power?: boolean; thenEffectId?: string };
+  scene?: { sceneId?: string };
 }
 
 export interface SetScheduleMessage {
@@ -186,6 +190,7 @@ export function ruleToWire(r: ScheduleRule): ScheduleRuleWire {
       ? { stop: true, power: a.power, ...(a.loopId ? { loopId: a.loopId } : {}), ...(a.thenEffectId ? { thenEffectId: a.thenEffectId } : {}) }
       : { loopId: a.loopId, power: a.power };
   }
+  else if (a?.kind === "scene") w.scene = { sceneId: a.sceneId };
   if (r.block) w.block = r.block;
   return w;
 }
@@ -209,7 +214,7 @@ export function ruleFromWire(w: ScheduleRuleWire): ScheduleRule {
       power: w.loop.power ?? false,
       thenEffectId: w.loop.thenEffectId ?? "",
     };
-  }
+  } else if (w.scene) action = { kind: "scene", sceneId: w.scene.sceneId ?? "" };
   return {
     id: w.id ?? 0,
     enabled: !(w.disabled ?? false),
@@ -343,6 +348,10 @@ export function validateRule(r: ScheduleRule): string | null {
     if (!a.stop && (!Number.isInteger(a.loopId) || a.loopId < 1 || a.loopId > 255)) return "pick a loop";
     if (utf8Len(a.thenEffectId) > MAX_NAME_BYTES) return "effect id is too long";
   }
+  if (a.kind === "scene") {
+    if (!a.sceneId) return "pick a scene";
+    if (utf8Len(a.sceneId) > MAX_LABEL_BYTES) return "scene id is too long";
+  }
   if (r.block !== undefined && (!Number.isInteger(r.block) || r.block < 0 || r.block > 0xffff)) return "bad block id";
   return null;
 }
@@ -445,6 +454,7 @@ export function actionLabel(
   a: RuleAction | null,
   effectName: (id: string) => string | undefined = () => undefined,
   loopName: (id: number) => string | undefined = () => undefined,
+  sceneName: (id: string) => string | undefined = () => undefined,
 ): string {
   if (!a) return "Unknown action";
   switch (a.kind) {
@@ -467,6 +477,8 @@ export function actionLabel(
       const name = loopWord(a.loopId, loopName);
       return a.power ? `Play loop ${name} · turn on` : `Play loop ${name}`;
     }
+    case "scene":
+      return `Cue scene "${sceneName(a.sceneId) ?? a.sceneId}"`;
   }
 }
 
@@ -481,9 +493,10 @@ export function ruleSummary(
   r: ScheduleRule,
   effectName?: (id: string) => string | undefined,
   loopName?: (id: number) => string | undefined,
+  sceneName?: (id: string) => string | undefined,
 ): string {
   const sep = r.when === "time" ? " " : " · ";
-  return `${whenLabel(r)}${sep}${daysLabel(r.daysMask)} · ${actionLabel(r.action, effectName, loopName)}`;
+  return `${whenLabel(r)}${sep}${daysLabel(r.daysMask)} · ${actionLabel(r.action, effectName, loopName, sceneName)}`;
 }
 
 /** A local "HH:MM" (plus the weekday when not today) for UTC `unixMs` in POSIX zone `tz`. */
@@ -510,6 +523,7 @@ export function scheduleStatus(
   nowMs: number,
   effectName?: (id: string) => string | undefined,
   loopName?: (id: number) => string | undefined,
+  sceneName?: (id: string) => string | undefined,
 ): string {
   if (st.count === 0) return "No rules yet.";
   if (!st.clockValid) return "The lamp's clock isn't set, so rules wait until this phone or the bridge sets it.";
@@ -517,7 +531,7 @@ export function scheduleStatus(
   if (st.holdS > 0) parts.push(`Paused for a live show (${Math.ceil(st.holdS / 60)} min left)`);
   if (st.nextFireUnixMs > 0) {
     const r = st.rules.find((x) => x.id === st.nextRuleId);
-    parts.push(`Next: ${lampWhen(st.nextFireUnixMs, tz, nowMs)}${r ? ` · ${actionLabel(r.action, effectName, loopName)}` : ""}`);
+    parts.push(`Next: ${lampWhen(st.nextFireUnixMs, tz, nowMs)}${r ? ` · ${actionLabel(r.action, effectName, loopName, sceneName)}` : ""}`);
   } else {
     parts.push("Nothing due in the next week");
   }

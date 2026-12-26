@@ -52,6 +52,8 @@ export const MESH_FIRMWARE_RELAYED: ReadonlyMap<string, number> = new Map([
   ["delete_loop", 151],
   ["loop_control", 153],
   ["set_topic", 170],
+  ["cue_scene", 171],
+  ["store_scene", 172],
 ]);
 
 /** Relayed arms that go their own way, never as a bare mesh_send: an effect share

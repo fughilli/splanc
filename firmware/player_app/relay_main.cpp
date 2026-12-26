@@ -671,6 +671,9 @@ extern "C" uint32_t lm_mesh_fx_gen(uint32_t *gen) {
 // gets the shared effect but not this gateway's slider values. (The share's check is
 // relay_ffi.rs lm_fx_check_effect.)
 extern "C" int32_t lm_mesh_scene_frames(uint8_t *, uint32_t) { return 0; }
+// Scenes (scene_ffi.rs): the front end keeps none; its catch-ups send its look.
+extern "C" uint32_t lm_mesh_scene_cued(uint8_t *, uint32_t) { return 0; }
+extern "C" void lm_scene_set_member(uint16_t, const uint8_t *, size_t) {}
 extern "C" const uint8_t *lm_mesh_deckb_frame(uint32_t *len) {
   *len = 0;
   return nullptr;

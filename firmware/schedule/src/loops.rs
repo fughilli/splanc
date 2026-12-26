@@ -112,6 +112,9 @@ impl LoopInfo {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EntryView<'a> {
     pub effect_id: &'a [u8],
+    /// A stored scene to cue instead (its own entry for this member; "" = none): then
+    /// `effect_id` is what the editor last resolved it to, and may be empty.
+    pub scene_id: &'a [u8],
     pub keypoint: &'a [u8],
     pub duration_s: u32,
     /// The entry's own fade (0 = the loop's).
@@ -131,6 +134,7 @@ impl<'a> EntryView<'a> {
     fn decode(b: &'a [u8]) -> Result<EntryView<'a>, ()> {
         let mut e = EntryView {
             effect_id: &[],
+            scene_id: &[],
             keypoint: &[],
             duration_s: 0,
             crossfade_ms: 0,
@@ -147,12 +151,15 @@ impl<'a> EntryView<'a> {
                 (4, WT_LEN) => e.keypoint = f.bytes,
                 (5, WT_LEN) => uniforms += 1,
                 (6, WT_I32) => e.brightness = f32::from_bits(f.value as u32),
-                (1..=6, _) => return Err(()),
+                (7, WT_LEN) => e.scene_id = f.bytes,
+                (1..=7, _) => return Err(()),
                 _ => {}
             }
         }
         if fs.bad
-            || e.effect_id.is_empty()
+            || (e.effect_id.is_empty() && e.scene_id.is_empty())
+            || e.scene_id.len() > crate::scenes::MAX_ID
+            || core::str::from_utf8(e.scene_id).is_err()
             || e.effect_id.len() > MAX_EFFECT_ID
             || core::str::from_utf8(e.effect_id).is_err()
             || e.keypoint.len() > MAX_KEYPOINT

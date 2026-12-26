@@ -776,6 +776,9 @@ static const int32_t kArmErrorReply = 9;  // ServerMessage.error
 static const int32_t kArmDeviceLogReply = 77;  // ServerMessage.device_log
 static const int32_t kArmBlendKeypoints = 44;
 static const int32_t kArmLoadStoredEffect = 141;
+// Scenes (scene_ffi.rs): cue_scene, store_scene, get_scenes.
+static const int32_t kArmCueScene = 171;
+static const int32_t kArmGetScenes = 173;
 static const int32_t kArmSetLoop = 150;
 static const int32_t kArmLoopControl = 153;
 static const int32_t kArmSetSchedule = 114;
@@ -1194,6 +1197,15 @@ static void keep_deckb_frame(const uint8_t *req, size_t len) {
 extern "C" const uint8_t *lm_mesh_deckb_frame(uint32_t *len) {
   *len = (uint32_t)g_deckb_len;
   return g_deckb_frame;
+}
+
+// mesh_blob.rs: the cued scene's catch-up (scene_ffi.rs), 0 when none is cued.
+extern "C" uint32_t lm_mesh_scene_cued(uint8_t *out, uint32_t cap) {
+  if (player_mutex == nullptr) return 0;
+  xSemaphoreTake(player_mutex, portMAX_DELAY);
+  uint32_t n = lm_scene_catch_up(out, cap);
+  xSemaphoreGive(player_mutex);
+  return n;
 }
 
 extern "C" int32_t lm_mesh_scene_frames(uint8_t *out, uint32_t cap) {
@@ -3047,6 +3059,61 @@ static int schedule_message(const uint8_t *in, size_t len) {
   return (int)n;
 }
 
+// Scenes (scene_ffi.rs, docs/design/mesh-messaging.md §4): /lfs/scenes.pb, read here with
+// the mutex released (below render), the change computed under it, a changed file written
+// back (temp + fsync + rename). The effect store's headers are read ahead too: a cue looks
+// its entry's effect up. kNotStaged without a filesystem.
+static const char *kScenePath = "/lfs/scenes.pb";
+static uint8_t *scene_read_file(size_t *len) {
+  *len = 0;
+  uint8_t *buf = static_cast<uint8_t *>(malloc(LM_SCENE_FILE_CAP));
+  if (buf == nullptr) return nullptr;
+  const uint32_t prio = lm_prio_below_render();
+  FILE *f = fs_open(kScenePath, "rb");
+  if (f != nullptr) {
+    *len = fread(buf, 1, LM_SCENE_FILE_CAP, f);
+    fclose(f);
+  }
+  lm_prio_restore(prio);
+  return buf;
+}
+
+__attribute__((noinline)) static int scene_message(const uint8_t *in, size_t len) {
+  if (!fs_ok || len > 512) return kNotStaged;
+  // Copied out (on the vendor build the request may sit in the rx stage); on the heap: the
+  // frames on this path count against loopTask's stack bound.
+  uint8_t *msg = static_cast<uint8_t *>(malloc(len ? len : 1));
+  size_t flen = 0;
+  uint8_t *file = scene_read_file(&flen);
+  uint8_t *next = static_cast<uint8_t *>(malloc(LM_SCENE_FILE_CAP));
+  if (msg == nullptr || file == nullptr || next == nullptr) {
+    free(msg);
+    free(file);
+    free(next);
+    return kNotStaged;
+  }
+  memcpy(msg, in, len);
+  fs_prefetch_fxs();
+  size_t nlen = SIZE_MAX;
+  char *line = static_cast<char *>(malloc(128));
+  xSemaphoreTake(player_mutex, portMAX_DELAY);
+  int32_t n = lm_scene_handle(msg, len, file, flen, next, LM_SCENE_FILE_CAP, &nlen, (int64_t)millis(), tx, sizeof tx);
+  const bool cue = lm_envelope_arm(msg, len) == kArmCueScene;
+  if (cue && line != nullptr) lm_scene_status_line(reinterpret_cast<uint8_t *>(line), 128);
+  xSemaphoreGive(player_mutex);
+  fs_prefetch_drop();
+  if (cue && line != nullptr) Log().printf("%s\n", line);
+  free(line);
+  if (nlen != SIZE_MAX) {
+    const bool ok = fs_write_file(kScenePath, next, nlen);
+    if (!ok) Log().printf("[scene] scenes file WRITE FAILED (%u bytes)\n", (unsigned)nlen);
+  }
+  free(msg);
+  free(file);
+  free(next);
+  return (int)n;
+}
+
 // Loop mode (loop_ffi.rs, docs/design/loop-mode.md): one file per loop, /lfs/loop.<slot>,
 // set_loop pages assembled in /lfs/loop.tmp, the run record /lfs/loop_run.pb. Every read
 // and write here runs with the mutex released, below render's priority.
@@ -3176,6 +3243,10 @@ static int ws_reply_tail(const uint8_t *msg, size_t len) {
   }
   if (arm >= kArmSetLoop && arm <= kArmLoopControl) {
     int n = loop_message(msg, len);
+    if (n != kNotStaged) return n;
+  }
+  if (arm >= kArmCueScene && arm <= kArmGetScenes) {
+    int n = scene_message(msg, len);
     if (n != kNotStaged) return n;
   }
   return dispatch_plain(msg, len);
@@ -5604,6 +5675,15 @@ static void schedule_begin() {
   const uint32_t n = lm_sched_boot(file, flen, have_loc ? loc : nullptr, have_loc ? sizeof loc : 0);
   free(file);
   Log().printf("[sched] boot: %u rules, location %s\n", (unsigned)n, have_loc ? "set" : "none");
+  // Scenes (scene_ffi.rs): this member's own entries and the scene shown last.
+  size_t slen = 0;
+  uint8_t *scenes = fs_ok ? scene_read_file(&slen) : nullptr;
+  if (scenes != nullptr && slen > 0) {
+    xSemaphoreTake(player_mutex, portMAX_DELAY);
+    lm_scene_boot(scenes, slen);
+    xSemaphoreGive(player_mutex);
+  }
+  free(scenes);
 }
 
 // Every loop pass: fire due rules (their actions queue for a frame boundary), stage what

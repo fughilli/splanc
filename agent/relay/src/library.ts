@@ -696,6 +696,25 @@ export class EffectLibrary {
     return best;
   }
 
+  /** Scenes and lamp sets (docs/design/mesh-messaging.md §4): the library's other kind.
+   * A scene names library effects per lamp set; a lamp set names mesh members. Kept beside
+   * the effects (store flags), so the app, the relay and the agent see the same ones. */
+  async scenes<T>(): Promise<T[]> {
+    return (await this.store.getFlag<T[]>("scenes")) ?? [];
+  }
+
+  async setScenes<T>(v: T[]): Promise<void> {
+    await this.store.setFlag("scenes", v);
+  }
+
+  async lampSets<T>(): Promise<T[]> {
+    return (await this.store.getFlag<T[]>("lamp_sets")) ?? [];
+  }
+
+  async setLampSets<T>(v: T[]): Promise<void> {
+    await this.store.setFlag("lamp_sets", v);
+  }
+
   /** Free room for one more entry of `bytes`: evict auto/seed entries, least
    * recently used first. Saved entries are never evicted: then it refuses. */
   private async makeRoom(bytes: number): Promise<{ id: string; name: string }[]> {

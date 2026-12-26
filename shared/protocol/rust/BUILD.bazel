@@ -106,6 +106,10 @@ rust_test(
 pbview_library(
     name = "ledmapper_view",
     fdset = ":ledmapper_fdset",
+    # Protocol handling, never on the render path: built for size on the ESP32 images
+    # (//firmware:rust_size.bzl), like ledmapper_pb. The app image must stay 64 KiB under
+    # its OTA slot (//firmware/loader:layout_test).
+    rustc_flags = COLD_CRATE_RUSTC_FLAGS,
 )
 
 # The views against the same cross-language golden frames as the micropb leg:

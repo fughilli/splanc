@@ -108,6 +108,8 @@ import {
   type LoopStateMessage,
   type SetLoopMessage,
 } from "./loop";
+import { flatSceneState, sceneMessage, type SceneDef, type SceneState } from "./scenes";
+import type { SceneStateMessage } from "./proto";
 import { LiveControl, applyAt } from "./liveControl";
 import { fxbFormatProblem } from "./fxbFormat";
 import { fxbSizeProblem, meshMemberSizeProblem } from "./fxbSize";
@@ -2302,6 +2304,35 @@ export class LedMapperClient {
   async loopControl(req: Omit<LoopControlMessage, "type">, timeoutMs = 5000): Promise<LoopState> {
     const msg = { type: "loop_control", ...req } as unknown as ClientMessage;
     return flatLoopState((await this.request(msg, "loop_state", timeoutMs)) as unknown as LoopStateMessage);
+  }
+
+  /** Scenes (feature "mesh_scenes", net/scenes.ts): the ids this lamp keeps, the scene it
+   * shows, and with `id` that scene whole. */
+  async getScenes(id = "", timeoutMs = 5000): Promise<SceneState> {
+    const msg = { type: "get_scenes", ...(id ? { id } : {}) } as unknown as ClientMessage;
+    return flatSceneState((await this.request(msg, "scene_state", timeoutMs)) as unknown as SceneStateMessage);
+  }
+
+  /** Keep a scene on this lamp (replacing one with its id). Members get it by mesh_send. */
+  async storeScene(scene: SceneDef, timeoutMs = 5000): Promise<SceneState> {
+    const msg = { type: "store_scene", scene: sceneMessage(scene) } as unknown as ClientMessage;
+    return flatSceneState((await this.request(msg, "scene_state", timeoutMs)) as unknown as SceneStateMessage);
+  }
+
+  async deleteScene(id: string, timeoutMs = 5000): Promise<SceneState> {
+    const msg = { type: "store_scene", deleteId: id } as unknown as ClientMessage;
+    return flatSceneState((await this.request(msg, "scene_state", timeoutMs)) as unknown as SceneStateMessage);
+  }
+
+  /** Show this lamp's own entry of a stored scene (from `anchorUnixMs`, mesh time; 0 = now). */
+  async cueScene(sceneId: string, opts: { anchorUnixMs?: number; transitionMs?: number } = {}, timeoutMs = 5000): Promise<SceneState> {
+    const msg = {
+      type: "cue_scene",
+      sceneId,
+      ...(opts.anchorUnixMs ? { anchorUnixMs: String(Math.round(opts.anchorUnixMs)) } : {}),
+      ...(opts.transitionMs ? { transitionMs: opts.transitionMs } : {}),
+    } as unknown as ClientMessage;
+    return flatSceneState((await this.request(msg, "scene_state", timeoutMs)) as unknown as SceneStateMessage);
   }
 
   /** Keep a compiled effect in the store of every fixture of this one's mesh (gateway

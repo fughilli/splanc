@@ -1507,6 +1507,11 @@ message ClientMessage {
     // A topic value and this member's publication settings (docs/design/mesh-messaging.md
     // §5; feature "mesh_topics"). Relayed by mesh_send. No reply.
     SetTopic set_topic = 170;
+    // Scenes (docs/design/mesh-messaging.md §4; feature "mesh_scenes"): keep one on this
+    // member, cue one, read what it holds. Relayed by mesh_send. Reply: scene_state.
+    CueScene cue_scene = 171;
+    StoreScene store_scene = 172;
+    GetScenes get_scenes = 173;
   }
 }
 
@@ -3511,6 +3516,8 @@ message ScheduleRule {
     // Feature "loop". Older firmware stores such a rule with no action (it never runs),
     // and drops `block`: check the feature first.
     ScheduleLoop loop = 14;
+    // Cue a stored scene: this member's own entry of it (feature "mesh_scenes").
+    ScheduleScene scene = 15;
   }
 }
 
@@ -3617,6 +3624,9 @@ message LoopEntry {
   repeated UniformValue uniforms = 5;
   // Output brightness for this entry, 0..1; 0 = leave the brightness alone.
   float brightness = 6;
+  // Cue this stored scene instead (feature "mesh_scenes"; <= 32 bytes): the entry shows this
+  // member's own entry of it, with the scene's transition; effect_id is then ignored.
+  string scene_id = 7;
 }
 
 message Loop {
@@ -3953,6 +3963,9 @@ message ServerMessage {
     // 76: reserved (a kiosk visitor-queue push).
     // Reply to get_device_log (docs/design/device-log.md).
     DeviceLog device_log = 77;
+    // 78, 79: reserved (board power, audio).
+    // Reply to cue_scene / store_scene / get_scenes (docs/design/mesh-messaging.md §4).
+    SceneState scene_state = 85;
   }
 }
 
@@ -3985,4 +3998,82 @@ message TopicPublish {
   uint32 hz = 2;         // 0 = off (nothing published); else 1..50
   bool mesh_scope = 3;   // flooded to the whole mesh; false = one hop (the default)
   string prefix = 4;     // put before every published name ("rock/"), at most 11 bytes
+}
+
+// -- Scenes (docs/design/mesh-messaging.md §4; feature "mesh_scenes") -------------------
+//
+// A scene says which stored effect each lamp set of a mesh shows. Every member keeps the
+// mesh's scenes (StoreScene, relayed to all) and their effects (submit_effect{store}, relayed
+// to all); a cue (CueScene, relayed) makes every member show its own entry from one instant,
+// through its FX decks (a crossfade over the entry's transition). The gateway remembers the
+// cue: a member that joins later is sent the scene and the cue, and lands on its own entry.
+// Each member keeps what it shows (the boot effect), and shows it again after a restart.
+// A StoreScene must fit one mesh_send (200 bytes encoded): short ids keep it there.
+
+// One lamp set's part of a scene.
+message SceneEntry {
+  // The lamp set: a mesh group id (MeshAssignGroups), 1..255. 0: `nodes` names the
+  // members; neither: every member.
+  uint32 lamp_set = 1;
+  repeated uint32 nodes = 2;  // mesh node ids, at most 8, when lamp_set is 0
+  string effect_id = 3;       // a stored effect, 1..24 bytes
+  uint32 transition_ms = 4;   // the crossfade to it, 0..600000 (0 = a cut)
+  float brightness = 5;       // output brightness 0..1 (0 = leave it alone)
+}
+
+message Scene {
+  string id = 1;    // 1..24 bytes
+  string name = 2;  // <= 24 bytes
+  // 1..6. A member's entry is the first that names it (its node, or a lamp set it is in, or
+  // every member); a member no entry names keeps what it shows.
+  repeated SceneEntry entries = 3;
+}
+
+// Keep `scene` (replacing one with its id), or remove scene `delete_id`. Relayed.
+// Reply: scene_state.
+message StoreScene {
+  Scene scene = 1;
+  string delete_id = 2;
+}
+
+// Show stored scene `scene_id`: this member's own entry from `anchor_unix_ms` (the wall
+// clock, which is mesh time on a mesh: the same frame on every member; 0 = at once).
+// Relayed. Reply: scene_state.
+message CueScene {
+  string scene_id = 1;
+  uint64 anchor_unix_ms = 2;
+  uint32 transition_ms = 3;  // overrides every entry's transition (0 = the entries')
+}
+
+// What this member holds; with `id`, that scene whole too (SceneState.scene).
+message GetScenes {
+  string id = 1;
+}
+
+enum SceneResult {
+  SCENE_OK = 0;
+  SCENE_FULL = 1;       // the store holds 8 scenes
+  SCENE_BAD = 2;        // malformed, too big, or a field past its limit
+  SCENE_NOT_FOUND = 3;  // no stored scene has that id
+  SCENE_NO_EFFECT = 4;  // this member's entry names an effect its store lacks
+  SCENE_NO_STORE = 5;   // no filesystem
+  SCENE_BUSY = 6;       // deck B is held (power-off fade): try again
+}
+
+// What this member holds and shows.
+message SceneState {
+  repeated string ids = 1;       // the stored scenes
+  string current = 2;            // the scene it shows ("" = none)
+  int32 entry = 3;               // its entry in `current` (-1: no entry names it)
+  string effect_id = 4;          // what that entry shows
+  uint64 cued_unix_ms = 5;       // the cue's anchor (0: at once / unknown)
+  repeated string missing = 6;   // effects its own entries need that its store lacks
+  SceneResult result = 7;        // of the message this answers
+  Scene scene = 8;               // get_scenes{id}: that scene
+}
+
+// A schedule rule that cues a stored scene (StoreScene): every member running the rule
+// shows its own entry of it, with the entry's transition.
+message ScheduleScene {
+  string scene_id = 1;  // <= 24 bytes
 }

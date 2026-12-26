@@ -385,6 +385,9 @@ pub struct Mesh {
     // ---- topics (mesh_topic.rs, docs/design/mesh-messaging.md) ----
     /// The topic state: its own allocation, made on first use (not in this block).
     pub(crate) topics: mesh_topic::TopicSlot,
+    /// The node and lamp sets (groups) last told to the player's scenes (scene_ffi.rs), as
+    /// an FNV-1a; 0 = never told.
+    scene_member: u32,
 }
 
 /// Bytes of the provisioner token (D-324).
@@ -589,9 +592,29 @@ pub unsafe extern "C" fn ns_mesh_create(block: *mut u8, len: u32, mac: *const u8
     put(f!((*p).disc_scan_cap), || u16::MAX);
     put(f!((*p).touch), || false);
     put(f!((*p).topics), mesh_topic::TopicSlot::default);
+    put(f!((*p).scene_member), || 0);
     // The pairing window (design §6.4) runs from power-on: now_us is uptime.
     (*p).stack.invite_rx.window_until_us = splanc_mesh::invite::PAIRING_WINDOW_US;
     p
+}
+
+extern "C" {
+    // scene_ffi.rs (relay_main.cpp: a no-op): this member's node and lamp sets.
+    fn lm_scene_set_member(node: u16, groups: *const u8, n: usize);
+}
+
+/// Tell the player's scenes (scene_ffi.rs) this member's node and lamp sets when they change:
+/// a scene entry names a member by either.
+#[inline(never)]
+fn scene_member(m: &mut Mesh) {
+    let me = if m.stack.membership.is_member() { m.stack.me() } else { 0 };
+    let g = m.stack.membership.groups();
+    let h = g.as_slice().iter().fold(0x811c_9dc5u32 ^ u32::from(me), |h, &x| (h ^ u32::from(x)).wrapping_mul(0x0100_0193)) | 1;
+    if h != m.scene_member {
+        m.scene_member = h;
+        // SAFETY: the groups slice is valid for its length; loop task.
+        unsafe { lm_scene_set_member(me, g.as_slice().as_ptr(), g.as_slice().len()) };
+    }
 }
 
 /// The stack, built in place at `dst` (`MeshStack::init_in_with`: the backhaul and the
@@ -1392,6 +1415,7 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
         lm_clock_mesh_clear();
     }
     time_log(m, now_us, adj_before);
+    scene_member(m);
     // Topics: members' values into the uniform pool, this member's out, the neighbour topics.
     mesh_topic::drain_inbox(m, now_us);
     mesh_topic::tx(m, now_us);
@@ -2102,6 +2126,12 @@ mod stubs {
     extern "C" fn lm_mesh_scene_frames(_: *mut u8, _: u32) -> i32 {
         -1
     }
+    #[no_mangle]
+    extern "C" fn lm_mesh_scene_cued(_: *mut u8, _: u32) -> u32 {
+        0
+    }
+    #[no_mangle]
+    extern "C" fn lm_scene_set_member(_: u16, _: *const u8, _: usize) {}
     #[no_mangle]
     extern "C" fn lm_mesh_deckb_frame(len: *mut u32) -> *const u8 {
         unsafe { *len = 0 };

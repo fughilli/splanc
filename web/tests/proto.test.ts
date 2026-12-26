@@ -389,8 +389,10 @@ test("loop arms round-trip (set_loop / delete_loop / get_loops / loop_control / 
       id: 3,
       name: "Evening",
       entries: [
-        { effectId: "fx_embers", durationS: 240, crossfadeMs: 0, keypoint: "warm", uniforms: [], brightness: 0 },
-        { effectId: "fx_rain", durationS: 300, crossfadeMs: 8000, keypoint: "", uniforms: [{ slot: 2, value: [0.5] }], brightness: 0.75 },
+        // scene_id (feature "mesh_scenes"): "" = an effect entry; one that cues a scene.
+        { effectId: "fx_embers", durationS: 240, crossfadeMs: 0, keypoint: "warm", uniforms: [], brightness: 0, sceneId: "" },
+        { effectId: "fx_rain", durationS: 300, crossfadeMs: 8000, keypoint: "", uniforms: [{ slot: 2, value: [0.5] }], brightness: 0.75, sceneId: "" },
+        { effectId: "", durationS: 120, crossfadeMs: 0, keypoint: "", uniforms: [], brightness: 0, sceneId: "rock-show" },
       ],
       crossfadeMs: 5000,
       curve: 1,

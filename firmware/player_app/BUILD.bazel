@@ -118,6 +118,7 @@ rust_static_library(
         "member_record.rs",
         "power_ffi.rs",
         "rtc_ffi.rs",
+        "scene_ffi.rs",
         "sched_ffi.rs",
         "sensor_ffi.rs",
         "sntp_ffi.rs",
@@ -203,6 +204,7 @@ rust_library(
         "member_record.rs",
         "power_ffi.rs",
         "rtc_ffi.rs",
+        "scene_ffi.rs",
         "sched_ffi.rs",
         "sensor_ffi.rs",
         "sntp_ffi.rs",
@@ -265,6 +267,7 @@ rust_library(
         "member_record.rs",
         "power_ffi.rs",
         "rtc_ffi.rs",
+        "scene_ffi.rs",
         "sched_ffi.rs",
         "sensor_ffi.rs",
         "sntp_ffi.rs",
@@ -446,6 +449,23 @@ rust_test(
     env = {"RUST_MIN_STACK": "100663296"},
     deps = [
         ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
+# Scenes (scene_ffi.rs) through the C ABI with main.cpp's file handling: store, cue on
+# the wall clock (the own entry staged onto the hidden deck and glided on its frame, kept
+# as the boot effect), a gateway's catch-up frames, a manual change, the refusals.
+rust_test(
+    name = "scenes_test",
+    srcs = ["tests/scenes.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//firmware/schedule",
         "//fx_compiler",
         "//shared/protocol/rust:ledmapper_pb",
         "@crates//:micropb",
