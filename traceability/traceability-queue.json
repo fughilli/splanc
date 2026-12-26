@@ -9,36 +9,12 @@
       "provided_level": "simulation"
     },
     {
-      "kind": "under-verified",
-      "entity": "PR-12",
-      "message": "demands hitl, best passing evidence is simulation",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "simulation"
-    },
-    {
       "kind": "stale",
       "entity": "PR-13",
       "message": "passing evidence recorded against another build than the current one: hitl_e2e.flash_boot::ble_advertising, hitl_e2e.improv_provision::provisioned, hitl_e2e.websocket_checks::agent_manifest, hitl_e2e.websocket_checks::cert_page, hitl_e2e.websocket_checks::rename, hitl_e2e.websocket_checks::time_sync, hitl_e2e.websocket_checks::ws_connect",
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "hitl"
-    },
-    {
-      "kind": "under-verified",
-      "entity": "PR-14",
-      "message": "demands hil, best passing evidence is simulation",
-      "route": "human-gate",
-      "demanded_level": "hil",
-      "provided_level": "simulation"
-    },
-    {
-      "kind": "under-verified",
-      "entity": "PR-17",
-      "message": "demands hil, best passing evidence is simulation",
-      "route": "human-gate",
-      "demanded_level": "hil",
-      "provided_level": "simulation"
     },
     {
       "kind": "under-verified",
@@ -49,34 +25,12 @@
       "provided_level": "simulation"
     },
     {
-      "kind": "unverified",
+      "kind": "pyramid",
       "entity": "PR-19",
-      "message": "no test evidence",
-      "route": "human-gate",
-      "demanded_level": "hil"
-    },
-    {
-      "kind": "under-verified",
-      "entity": "PR-20",
-      "message": "demands hil, best passing evidence is simulation",
-      "route": "human-gate",
-      "demanded_level": "hil",
-      "provided_level": "simulation"
-    },
-    {
-      "kind": "under-verified",
-      "entity": "PR-21",
-      "message": "demands hil, best passing evidence is simulation",
-      "route": "human-gate",
-      "demanded_level": "hil",
-      "provided_level": "simulation"
-    },
-    {
-      "kind": "unverified",
-      "entity": "PR-22",
-      "message": "no test evidence",
+      "message": "demands hil but has no analysis/simulation evidence backing the physical result",
       "route": "autonomous",
-      "demanded_level": "simulation"
+      "demanded_level": "hil",
+      "provided_level": "hitl"
     },
     {
       "kind": "stale",
@@ -89,38 +43,6 @@
     {
       "kind": "under-verified",
       "entity": "PR-24",
-      "message": "demands hitl, best passing evidence is simulation",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "simulation"
-    },
-    {
-      "kind": "under-verified",
-      "entity": "PR-26",
-      "message": "demands hitl, best passing evidence is simulation",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "simulation"
-    },
-    {
-      "kind": "under-verified",
-      "entity": "PR-27",
-      "message": "demands hil, best passing evidence is simulation",
-      "route": "human-gate",
-      "demanded_level": "hil",
-      "provided_level": "simulation"
-    },
-    {
-      "kind": "under-verified",
-      "entity": "PR-28",
-      "message": "demands hil, best passing evidence is simulation",
-      "route": "human-gate",
-      "demanded_level": "hil",
-      "provided_level": "simulation"
-    },
-    {
-      "kind": "under-verified",
-      "entity": "PR-29",
       "message": "demands hitl, best passing evidence is simulation",
       "route": "human-gate",
       "demanded_level": "hitl",
@@ -143,16 +65,8 @@
       "provided_level": "hitl"
     },
     {
-      "kind": "incomplete",
+      "kind": "under-verified",
       "entity": "PR-36",
-      "message": "124/126 passed; 2 skipped (//pi/hitl/ci:hitl_verdict)",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
-    },
-    {
-      "kind": "under-verified",
-      "entity": "PR-38",
       "message": "demands hitl, best passing evidence is simulation",
       "route": "human-gate",
       "demanded_level": "hitl",
@@ -165,48 +79,16 @@
       "route": "autonomous"
     },
     {
-      "kind": "under-verified",
-      "entity": "PR-39",
-      "message": "demands hitl, best passing evidence is simulation",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "simulation"
-    },
-    {
-      "kind": "under-verified",
-      "entity": "PR-40",
-      "message": "demands hitl, best passing evidence is simulation",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "simulation"
-    },
-    {
       "kind": "no-implementation",
       "entity": "PR-40",
       "message": "no source annotation implements it",
       "route": "autonomous"
     },
     {
-      "kind": "under-verified",
-      "entity": "PR-41",
-      "message": "demands hitl, best passing evidence is simulation",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "simulation"
-    },
-    {
       "kind": "no-implementation",
       "entity": "PR-41",
       "message": "no source annotation implements it",
       "route": "autonomous"
-    },
-    {
-      "kind": "under-verified",
-      "entity": "PR-42",
-      "message": "demands hitl, best passing evidence is simulation",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "simulation"
     },
     {
       "kind": "no-implementation",
@@ -315,262 +197,436 @@
       "route": "autonomous"
     },
     {
-      "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:bridge_mesh_join",
-      "message": "//pi/hitl/harness:bridge_mesh_join pi/hitl/harness/bridge_mesh_join error and traces to no requirement",
-      "route": "autonomous"
-    },
-    {
       "kind": "unattributed-failure",
       "entity": "//pi/hitl/harness:mesh_effect",
       "message": "//pi/hitl/harness:mesh_effect#[target] error and is owned by no requirement",
       "route": "autonomous"
     },
     {
-      "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:mesh_effect",
-      "message": "//pi/hitl/harness:mesh_effect pi/hitl/harness/mesh_effect error and traces to no requirement",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ble_capture_e2e_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-7",
-      "message": "PR-7: the legacy whole-target reference of //web:midi_test claims 14 per-case result(s) at once (requirements/requirements.yaml:181); claim them as {target: //web:midi_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ble_player_e2e_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-7",
-      "message": "PR-7: the legacy whole-target reference of //web:midiStore_test claims 11 per-case result(s) at once (requirements/requirements.yaml:181); claim them as {target: //web:midiStore_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ble_rename declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-10",
-      "message": "PR-10: the legacy whole-target reference of //tools/touchdesigner/stream_bench:stream_bench_test claims 4 per-case result(s) at once (requirements/requirements.yaml:207); claim them as {target: //tools/touchdesigner/stream_bench:stream_bench_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:bridge_mesh_join declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-11",
-      "message": "PR-11: the legacy whole-target reference of //solver:solver_test claims 60 per-case result(s) at once (requirements/requirements.yaml:216); claim them as {target: //solver:solver_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:clock_app_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-11",
-      "message": "PR-11: the legacy whole-target reference of //web:mapBundle_test claims 9 per-case result(s) at once (requirements/requirements.yaml:216); claim them as {target: //web:mapBundle_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:clock_rtc_absent_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-11",
-      "message": "PR-11: the legacy whole-target reference of //web:placement_test claims 4 per-case result(s) at once (requirements/requirements.yaml:216); claim them as {target: //web:placement_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:clock_sntp_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-11",
-      "message": "PR-11: the legacy whole-target reference of //web:exposure_test claims 44 per-case result(s) at once (requirements/requirements.yaml:216); claim them as {target: //web:exposure_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:connect_render_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-11",
-      "message": "PR-11: the legacy whole-target reference of //web:intrinsics_test claims 3 per-case result(s) at once (requirements/requirements.yaml:216); claim them as {target: //web:intrinsics_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:e2e_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-11",
-      "message": "PR-11: the legacy whole-target reference of //web:mapTransform_test claims 5 per-case result(s) at once (requirements/requirements.yaml:216); claim them as {target: //web:mapTransform_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:effect_store_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-13",
-      "message": "PR-13: the legacy whole-target reference of //firmware/player_app:improv_codec_test claims 4 per-case result(s) at once (requirements/requirements.yaml:245); claim them as {target: //firmware/player_app:improv_codec_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fast_rejoin declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-13",
-      "message": "PR-13: the legacy whole-target reference of //firmware/player_app:ws_codec_test claims 6 per-case result(s) at once (requirements/requirements.yaml:245); claim them as {target: //firmware/player_app:ws_codec_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:flash_render_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-13",
-      "message": "PR-13: the legacy whole-target reference of //web:clocksync_test claims 4 per-case result(s) at once (requirements/requirements.yaml:245); claim them as {target: //web:clocksync_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fpga_ws281x_led-mapper-pi declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-13",
-      "message": "PR-13: the legacy whole-target reference of //web:improv_test claims 9 per-case result(s) at once (requirements/requirements.yaml:245); claim them as {target: //web:improv_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_bench_groups_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-15",
-      "message": "PR-15: the legacy whole-target reference of //web:flashManifest_test claims 12 per-case result(s) at once (requirements/requirements.yaml:274); claim them as {target: //web:flashManifest_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_bench_jit_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-15",
-      "message": "PR-15: the legacy whole-target reference of //web:flashUsb_test claims 6 per-case result(s) at once (requirements/requirements.yaml:274); claim them as {target: //web:flashUsb_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_bench_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-17",
-      "message": "PR-17: the legacy whole-target reference of //firmware/player_app:ffi_test claims 1 per-case result(s) at once (requirements/requirements.yaml:298); claim them as {target: //firmware/player_app:ffi_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_debug_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-17",
-      "message": "PR-17: the legacy whole-target reference of //web:fxTopology_test claims 2 per-case result(s) at once (requirements/requirements.yaml:298); claim them as {target: //web:fxTopology_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:heavy_effect_reachability declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-17",
-      "message": "PR-17: the legacy whole-target reference of //web:fxbTextures_test claims 7 per-case result(s) at once (requirements/requirements.yaml:298); claim them as {target: //web:fxbTextures_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:identify_blink declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-18",
-      "message": "PR-18: the legacy whole-target reference of //web:budget_test claims 9 per-case result(s) at once (requirements/requirements.yaml:312); claim them as {target: //web:budget_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:improv_e2e_led-mapper-pi declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-18",
-      "message": "PR-18: the legacy whole-target reference of //web:executionProfile_test claims 9 per-case result(s) at once (requirements/requirements.yaml:312); claim them as {target: //web:executionProfile_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:improv_fresh_join declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-18",
-      "message": "PR-18: the legacy whole-target reference of //web:profileValidation_test claims 3 per-case result(s) at once (requirements/requirements.yaml:312); claim them as {target: //web:profileValidation_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:improv_wrong_password declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-20",
-      "message": "PR-20: the legacy whole-target reference of //firmware/player_app:color_correction_test claims 4 per-case result(s) at once (requirements/requirements.yaml:339); claim them as {target: //firmware/player_app:color_correction_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:kiosk_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-20",
-      "message": "PR-20: the legacy whole-target reference of //web:colorCorrection_test claims 10 per-case result(s) at once (requirements/requirements.yaml:339); claim them as {target: //web:colorCorrection_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:kiosk_visitor_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-25",
-      "message": "PR-25: the legacy whole-target reference of //requirements:model_test claims 5 per-case result(s) at once (requirements/requirements.yaml:389); claim them as {target: //requirements:model_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:lamp_power_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-34",
-      "message": "PR-34: the legacy whole-target reference of //web:proto_test claims 12 per-case result(s) at once (requirements/requirements.yaml:523); claim them as {target: //web:proto_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:led_capture_jit_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-34",
-      "message": "PR-34: the legacy whole-target reference of //web:fec_test claims 9 per-case result(s) at once (requirements/requirements.yaml:523); claim them as {target: //web:fec_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:led_capture_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-34",
-      "message": "PR-34: the legacy whole-target reference of //web:gray_test claims 11 per-case result(s) at once (requirements/requirements.yaml:523); claim them as {target: //web:gray_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:led_groups_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-37",
-      "message": "PR-37: the legacy whole-target reference of //web:appearance_test claims 8 per-case result(s) at once (requirements/requirements.yaml:564); claim them as {target: //web:appearance_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:live_latency_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-39",
-      "message": "PR-39: the legacy whole-target reference of //firmware/ota:ota_test claims 28 per-case result(s) at once (requirements/requirements.yaml:591); claim them as {target: //firmware/ota:ota_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:loaded_tls_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-39",
-      "message": "PR-39: the legacy whole-target reference of //firmware/ota:wire_test claims 6 per-case result(s) at once (requirements/requirements.yaml:591); claim them as {target: //firmware/ota:wire_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:loop_fire_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-39",
-      "message": "PR-39: the legacy whole-target reference of //web:otaUpdate_test claims 26 per-case result(s) at once (requirements/requirements.yaml:591); claim them as {target: //web:otaUpdate_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:map_upload_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-39",
-      "message": "PR-39: the legacy whole-target reference of //web:partitionTable_test claims 4 per-case result(s) at once (requirements/requirements.yaml:591); claim them as {target: //web:partitionTable_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mdns_rename declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-49",
-      "message": "PR-49: the legacy whole-target reference of //firmware/player_app:telemetry_test claims 4 per-case result(s) at once (requirements/requirements.yaml:761); claim them as {target: //firmware/player_app:telemetry_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_app_e2e declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-49",
-      "message": "PR-49: the legacy whole-target reference of //firmware/player_app:telemetry_record_test claims 3 per-case result(s) at once (requirements/requirements.yaml:761); claim them as {target: //firmware/player_app:telemetry_record_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_apply_at_skew declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "coarse-claim",
-      "entity": "PR-49",
-      "message": "PR-49: the legacy whole-target reference of //web:meshTelemetry_test claims 7 per-case result(s) at once (requirements/requirements.yaml:761); claim them as {target: //web:meshTelemetry_test, cases: ['*']} (or narrower selectors) so they are enumerated and locked",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_clock_schedule declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "unpinned-sets",
-      "entity": "",
-      "message": "membership not pinned (no config.sets_lock): a deleted test would go unnoticed in the sets of PR-1, PR-2, PR-3, PR-4, PR-5, PR-6, PR-7, PR-8, PR-9, PR-10, PR-11, PR-12, PR-13, PR-14, PR-15, PR-17, PR-18, PR-20, PR-21, PR-23, PR-24, PR-25, PR-26, PR-27, PR-28, PR-29, PR-30, PR-31, PR-33, PR-34, PR-35, PR-36, PR-37, PR-38, PR-39, PR-40, PR-41, PR-42, PR-45, PR-47, PR-49; lock them with `rr sets lock --write`",
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_effect declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
-      "kind": "high-risk-open",
-      "entity": "RISK-1",
-      "message": "high risk; mitigation is PARTIAL",
-      "route": "human-gate"
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_gateway declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
     },
     {
-      "kind": "high-risk-open",
-      "entity": "RISK-2",
-      "message": "high risk; mitigation is PARTIAL",
-      "route": "human-gate"
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_gateway_absent declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
     },
     {
-      "kind": "high-risk-open",
-      "entity": "RISK-3",
-      "message": "high risk; mitigation is PARTIAL",
-      "route": "human-gate"
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_host_member declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
     },
     {
-      "kind": "high-risk-open",
-      "entity": "RISK-4",
-      "message": "high risk; mitigation is PARTIAL",
-      "route": "human-gate"
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_imu_share declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_invite declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_join_admin declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_lone_gateway declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_neighbour declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_range declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_smoke declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_spike declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_topic_pub declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_txpower declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:netstack_examples declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:no_reboot_no_park declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:osc_deck_follow declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ota_gate declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:p4_big_lamp declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:p4_eth_runtime declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:preconnect_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:rejoin_loop declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:relock_force_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:rig_isolation declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:schedule_fire_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:stable_identity declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:tls_badmac_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:tls_churn_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:upgrade_keeps_wifi declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:video_latency_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:video_stream_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:wide_uniforms_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:wifi_cadence declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-21",
+      "message": "//firmware/player_app:memory_workloads_test#memory_workloads_test::the_current_map_stays_whole_while_a_new_one_decodes_off_flash is a member of PR-21's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_merge_train_is_compared_with_its_own_base_and_anything_else_with_main is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
     },
     {
       "kind": "high-risk-open",
