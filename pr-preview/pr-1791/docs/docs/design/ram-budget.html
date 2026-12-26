@@ -697,6 +697,9 @@ has 5.6 KB more):</p>
 <tr class="row-even"><td><p>335 LEDs, C6 link, Ethernet, Vive tracker (known gap, below; no mesh load stack)</p></td>
 <td class="text-right"><p>15,773</p></td>
 </tr>
+<tr class="row-odd"><td><p>2048 LEDs, C6 link, Vive tracker (known gap, below; no mesh load stack)</p></td>
+<td class="text-right"><p>14,364</p></td>
+</tr>
 </tbody>
 </table>
 </div>
@@ -790,6 +793,14 @@ transfers, the USB part estimated from the code); main does from about 721. The 
 gates the 335 LED profile at 14 KB (<code class="docutils literal notranslate"><span class="pre">known_floor</span></code>), so a real regression still fails it. Not tested on
 hardware: no rig has a tracker. The follow-up puts the tracker task’s 32 KB stack in PSRAM, which
 removes the gap.</p>
+<p><strong>Known gap: tracker without Ethernet at 1952 to 2048 strip LEDs.</strong> It leaves 14.4 KB at 2048
+LEDs, so the mesh load stack is refused there and shared effects load when they arrive. Main
+takes its 16 KB load stack there and is left with about 1 KB, where saving a setting (the file
+writer’s task) or a tracker transfer then fails; this keeps them working. The 3,048 B difference
+to main without Ethernet, measured from both boot logs: 1,456 B of the reserves’ heap wrappers
+and tables (in IRAM, as the heap functions are in this configuration) and 1,592 B of the link’s
+fixed reserve over what main’s link driver used. Gated at 12 KB (<code class="docutils literal notranslate"><span class="pre">known_floor</span></code>). Not tested on
+hardware either; the same follow-up removes it.</p>
 <p><strong>What is not in this heap.</strong> The per-LED store (positions and topology, 19 B per LED) is in
 PSRAM: it is read in order as a frame is shaded, and frames cost the same as with it in
 internal RAM. The firmware update’s 31 KB of buffers exist only while an update runs, the
