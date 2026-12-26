@@ -16,6 +16,8 @@
   --text-dim: #9a9aa2;
   --accent: #5b7cfa;
   --on-accent: #fff; /* text on a fill of --accent (appearance.ts) */
+  --accent-turned: #d95bfa; /* a sixth of the hue wheel on, for "stop" (appearance.ts) */
+  --on-accent-turned: #fff;
   --accent-quiet: #2b3566;
   --ok: #37c871;
   --warn: #e3b341;

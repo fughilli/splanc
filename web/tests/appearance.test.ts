@@ -39,6 +39,13 @@ test("text on the accent turns black once the accent is light", () => {
   for (const light of ["#ffffff", "#ffff00", "#00ff88", ACCENT_HEX.amber, ACCENT_HEX.teal]) assert.equal(on(light), "#000000", light);
 });
 
+test("the stop colour is the accent a sixth of the way round the hue wheel", () => {
+  const stop = (accent: string) => resolveThemeVars({ ...DEFAULTS, accentPreset: "custom", accent })["--accent-turned"];
+  assert.equal(stop("#ff0000"), "#ffff00");
+  assert.equal(stop("#0000ff"), "#ff00ff");
+  assert.notEqual(stop("#ffffff"), "#ffffff"); // still tells apart from a white accent
+});
+
 test("default render settings match MapView's original constants, with a small glow", () => {
   const r = resolveRenderSettings(DEFAULTS);
   assert.deepEqual(r, {
