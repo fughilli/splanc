@@ -43,6 +43,7 @@ import sys
 import time
 from contextlib import ExitStack
 
+import hitl_metrics
 from hitl_mesh_range import RangeDut, _bring_up, _effect, _key
 from mesh_smoke_core import is_reset, render
 from mesh_txpower_core import (
@@ -52,6 +53,7 @@ from mesh_txpower_core import (
     attempt_rate,
     link,
     markdown,
+    metrics,
     paired_gap,
     verdict,
 )
@@ -266,6 +268,9 @@ def run(args: argparse.Namespace) -> int:
             d.send("MESH OFF")
             time.sleep(1.0)
     ok, why = verdict(R)
+    for m in metrics(R):
+        m = dict(m)
+        hitl_metrics.emit("mesh_txpower", m.pop("metric"), m.pop("value"), m.pop("unit"), **m)
     record["result"] = {
         "ok": ok,
         "why": why,
@@ -275,6 +280,7 @@ def run(args: argparse.Namespace) -> int:
         "render_adaptive": R.render_adaptive,
         "resets": R.resets,
         "errors": R.errors,
+        "metrics": metrics(R),
     }
     with open(os.path.join(args.out, "results.json"), "w") as f:
         json.dump(record, f, indent=1, default=str)
