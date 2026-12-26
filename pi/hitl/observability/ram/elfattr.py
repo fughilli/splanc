@@ -317,6 +317,10 @@ def rust_module(name: str) -> str | None:
 # ------------------------------------------------------------------ link index
 
 
+# The owner of a local symbol that several link inputs define with the same name and size.
+SHARED = ("<shared>", "<shared>")
+
+
 class LinkIndex:
     """Every defined FUNC/OBJECT symbol of the link inputs: name -> [(component, object, size, local)]."""
 
@@ -355,6 +359,12 @@ class LinkIndex:
             same = [c for c in cands if c[3] == local] or cands
             sized = [c for c in same if c[2] == size] or same
             cands = sized
+            # A local name several inputs define (`__func__.3`, `_ZL5s_tag`, `.LC0`-style
+            # constants) that size can't narrow to one input: the image's symbol table doesn't
+            # say whose copy this is, so don't guess (the first input found would collect every
+            # copy, as libbt once collected the P4's `__func__.N`).
+            if local and len({c[0] for c in cands}) > 1:
+                return SHARED
         return cands[0][:2]
 
 
