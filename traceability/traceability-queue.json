@@ -9,6 +9,14 @@
       "provided_level": "simulation"
     },
     {
+      "kind": "stale",
+      "entity": "PR-13",
+      "message": "passing evidence recorded against another build than the current one: hitl_e2e.flash_boot::ble_advertising, hitl_e2e.improv_provision::provisioned, hitl_e2e.websocket_checks::agent_manifest, hitl_e2e.websocket_checks::cert_page, hitl_e2e.websocket_checks::rename, hitl_e2e.websocket_checks::time_sync, hitl_e2e.websocket_checks::ws_connect",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
+    },
+    {
       "kind": "incomplete",
       "entity": "PR-14",
       "message": "6/8 passed; 2 not run (//pi/hitl/harness:mdns_rename)",
@@ -56,6 +64,14 @@
       "provided_level": "hitl"
     },
     {
+      "kind": "stale",
+      "entity": "PR-23",
+      "message": "passing evidence recorded against another build than the current one: hitl_e2e.run::completed",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
+    },
+    {
       "kind": "under-verified",
       "entity": "PR-24",
       "message": "demands hitl, best passing evidence is simulation",
@@ -86,6 +102,14 @@
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "simulation"
+    },
+    {
+      "kind": "stale",
+      "entity": "PR-35",
+      "message": "passing evidence recorded against another build than the current one: hitl_e2e.websocket_checks::board_caps, hitl_e2e.websocket_checks::build_info",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
     },
     {
       "kind": "under-verified",

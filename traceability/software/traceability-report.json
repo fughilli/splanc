@@ -20,9 +20,9 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5525,
+    "test_cases": 5533,
     "test_cases_owned": 1027,
-    "test_cases_unowned": 4498,
+    "test_cases_unowned": 4506,
     "test_cases_quarantined": 0,
     "gaps": 54
   },
@@ -3853,7 +3853,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1431,
+        "cases": 1439,
         "owned": 186,
         "quarantined": 0,
         "owners": [
@@ -21465,6 +21465,26 @@
       "file": "pi/hitl/tests/test_clock_rtc_absent_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_clock_sntp_core::test_a_lamp_that_waits_longer_than_its_schedule_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_clock_sntp_core::test_a_lamp_that_waits_longer_than_its_schedule_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_clock_sntp_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_clock_sntp_core::test_a_sync_after_failed_rounds_is_judged_against_the_retry_schedule",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_clock_sntp_core::test_a_sync_after_failed_rounds_is_judged_against_the_retry_schedule",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_clock_sntp_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_clock_sntp_core::test_late_frames_and_no_render_fail",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_clock_sntp_core::test_late_frames_and_no_render_fail",
@@ -21508,6 +21528,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_clock_sntp_core::test_slow_sync_wrong_source_offset_and_no_new_round_fail",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_clock_sntp_core::test_slow_sync_wrong_source_offset_and_no_new_round_fail",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_clock_sntp_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_clock_sntp_core::test_too_many_failed_rounds_fail_as_a_broken_way_out",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_clock_sntp_core::test_too_many_failed_rounds_fail_as_a_broken_way_out",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -22980,6 +23010,26 @@
       "file": "pi/hitl/tests/test_fast_rejoin_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_fast_rejoin_core::test_find_lease_follows_the_boot_markers",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_fast_rejoin_core::test_find_lease_follows_the_boot_markers",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_fast_rejoin_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_fast_rejoin_core::test_find_lease_without_boot_markers",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_fast_rejoin_core::test_find_lease_without_boot_markers",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_fast_rejoin_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_fast_rejoin_core::test_grade_deaf_needs_the_mac_ladder",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_fast_rejoin_core::test_grade_deaf_needs_the_mac_ladder",
@@ -23023,6 +23073,36 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_fast_rejoin_core::test_grade_rounds_without_baseline_are_not_graded_but_too_few_fail",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_fast_rejoin_core::test_grade_rounds_without_baseline_are_not_graded_but_too_few_fail",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_fast_rejoin_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_fast_rejoin_core::test_m4loss_answered",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_fast_rejoin_core::test_m4loss_answered",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_fast_rejoin_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_fast_rejoin_core::test_m4loss_that_never_took_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_fast_rejoin_core::test_m4loss_that_never_took_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_fast_rejoin_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_fast_rejoin_core::test_m4loss_thrown_out_by_the_ap_fails_even_within_the_bound",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_fast_rejoin_core::test_m4loss_thrown_out_by_the_ap_fails_even_within_the_bound",
       "owner": null,
       "via": null,
       "status": "passed",
