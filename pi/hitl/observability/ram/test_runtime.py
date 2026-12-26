@@ -56,6 +56,16 @@ class RuntimeTest(unittest.TestCase):
         self.assertEqual(s["log_hwm"], 6100)
         self.assertEqual(s["log_drops"], 12)
 
+    def test_mesh_tick_stack(self):
+        # The [stack] line carries meshtick= while the mesh is on (D-966 step 1): its minimum
+        # over a run is the tick stack's measured peak (docs/design/mesh-ram-plan.md step 3).
+        log = (
+            "[stack] free loopTask=8528 render=4884 internal=31768 dma_max=12020\n"
+            "[stack] free loopTask=8528 render=4884 internal=31768 dma_max=12020 meshtick=8856\n"
+            "[stack] free loopTask=8528 render=4884 internal=30768 dma_max=12020 meshtick=3564\n"
+        )
+        self.assertEqual(rt.summarize(rt.parse_log(log))["stack_free"]["meshtick"], 3564)
+
     def test_steps_missing_phase(self):
         s = rt.summarize(rt.parse_log("[heap] steps 2:1000 14:900 15:800\n"))
         self.assertEqual(s["setup_free"], 1000)

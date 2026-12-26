@@ -825,6 +825,7 @@ def build() -> dict:
                         col("stack_wifi", "wifi", "number"),
                         col("stack_ble_ll", "ble_ll", "number"),
                         col("stack_tmrsvc", "Tmr Svc", "number"),
+                        col("stack_meshtick", "mesh tick", "number"),
                         col("short", "commit"),
                     ],
                 )
@@ -832,7 +833,8 @@ def build() -> dict:
             steps=[{"color": "red", "value": None}, {"color": "transparent", "value": 512}],
             description="uxTaskGetStackHighWaterMark from the '[stack] free' line, lowest over the run. "
             "Static bounds: stack_bound_test. The vendor tasks (esp_timer, wifi, ble_ll, Tmr Svc) "
-            "are sized from these (firmware/player_app/task_stacks.h).",
+            "are sized from these (firmware/player_app/task_stacks.h). mesh tick: the mesh's 14 KB tick "
+            "stack while the mesh is on (meshdev lane), which docs/design/mesh-ram-plan.md step 3 sizes.",
         ),
         12,
         9,
@@ -855,6 +857,7 @@ def build() -> dict:
                         col("tls_peak", "TLS region peak", "number"),
                         col("stack_loopTask", "loopTask free", "number"),
                         col("stack_render", "render free", "number"),
+                        col("stack_meshtick", "mesh tick free", "number"),
                         col("alloc_failed", "alloc failures", "number"),
                         col("run", "run", "number"),
                     ],
