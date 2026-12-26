@@ -44,6 +44,7 @@ from typing import NamedTuple
 import dut_park
 import esptool_reset
 import hitl_metrics
+import ios_wifi_release
 import phase_timer
 import serial_capture
 
@@ -1346,6 +1347,7 @@ class Reservation:
             self._hold_timer = None
         self._serial_fetch()
         self._park_duts()
+        self._ios_wifi_forget()
         self._tmp_cleanup()
         if failing:
             _dump_serial_logs()
@@ -1431,6 +1433,29 @@ class Reservation:
                 lines = [f"park: unavailable: {e}"]
             for line in lines:
                 print(f"[{line.split(':', 1)[0]}]{line.split(':', 1)[1]}", flush=True)
+
+    # --- release-time iPhone Wi-Fi forget (ios_wifi_release) ---------------
+    def _ios_wifi_forget(self) -> None:
+        """Forget the bench network on this reservation's iPhone so it frees its AP slot
+        between tests (see ios_wifi_release). Never fails the test."""
+        if not self.user or not self.id or self._unit_env is None:
+            return
+        if not ios_wifi_release.applies(self._unit_env):
+            return
+        if not ios_wifi_release.enabled(os.environ):
+            print(f"[wifi-forget] skipped ({ios_wifi_release.ENV_OPT_OUT}=0)", flush=True)
+            return
+        try:
+            local = ios_wifi_release.local_ios_ui()
+            if local:
+                cmd = ios_wifi_release.forget_cmd(ui_path=self.put(local, "ios_ui_release.py"))
+            else:
+                cmd = ios_wifi_release.forget_cmd(search_dir=self.tmp)
+            p = self.ssh(cmd, capture=True, timeout=ios_wifi_release.REMOTE_TIMEOUT, _raw=True)
+            line = ios_wifi_release.parse(p.stdout or "") or f"rc={p.returncode}"
+        except Exception as e:  # noqa: BLE001 — hygiene, never the verdict
+            line = f"unavailable: {e}"
+        print(f"[wifi-forget] {line}", flush=True)
 
     # --- esptool reset selection (esptool_reset) ---------------------------
     def _esptool_setup(self) -> None:

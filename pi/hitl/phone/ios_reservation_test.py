@@ -123,6 +123,17 @@ class RemoteCmdTests(unittest.TestCase):
         self.assertIn("--wifi-pass", cmd)
         self.assertIn("s3cret-pass", cmd)
 
+    def test_wifi_join_cmd_joins_for_the_test_with_the_private_address_off(self) -> None:
+        cmd = ir.wifi_join_cmd("/tmp/r/ios", 8099)
+        self.assertIn("IOS_BUILD_SERVER=http://127.0.0.1:8099", cmd)
+        self.assertIn("/tmp/r/ios/ios_ui.py wifi-join --private-address-off", cmd)
+        # The network comes from the session env; with none, nothing is joined.
+        self.assertIn('if [ -z "$HITL_WIFI_SSID" ]', cmd)
+        self.assertNotIn("HITL_WIFI_PASS", cmd)  # the PSK never rides the command
+        pinned = ir.wifi_join_cmd("/tmp/r/ios", 8099, ssid="Mac Bench")
+        self.assertIn("wifi-join --ssid 'Mac Bench' --private-address-off", pinned)
+        self.assertNotIn("HITL_WIFI_SSID", pinned)
+
     def test_remote_run_cmd_pins_improv_name(self) -> None:
         cmd = ir.remote_run_cmd(
             ir.STATION_IP_EXPR,

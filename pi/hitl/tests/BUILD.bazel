@@ -73,6 +73,7 @@ py_test(
         "test_improv_wrong_password_core.py",
         "test_infra_incidents.py",
         "test_ingest_hitl_metrics.py",
+        "test_ios_wifi_release.py",
         "test_jit_soak.py",
         "test_kiosk_core.py",
         "test_kiosk_visitor_core.py",

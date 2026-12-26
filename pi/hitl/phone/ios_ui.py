@@ -34,6 +34,8 @@ Two halves:
     ios_ui.py --udid <UDID> terminate dev.splanc.app
     ios_ui.py --udid <UDID> wifi-status
     ios_ui.py --udid <UDID> wifi-join --ssid mac-mini-hitl   # PSK from $HITL_WIFI_PASS
+    ios_ui.py --udid <UDID> wifi-join --ssid S --private-address-off
+    ios_ui.py --udid <UDID> wifi-forget --ssid mac-mini-hitl
     ios_ui.py --udid <UDID> watch --seconds 600         # the allowlist watcher
 
 `--udid` defaults to $HITL_IOS_UDID (set in a reserved phone unit's session). The
@@ -404,7 +406,7 @@ def resolve_url(args) -> str:
         raise SystemExit("no phone: pass --udid or set HITL_IOS_UDID")
     server = os.environ.get("IOS_BUILD_SERVER", "")
     if server and not getattr(args, "local", False):
-        return runner_url_via_server(server, udid)
+        return runner_url_via_server(server, udid, timeout=getattr(args, "runner_timeout", 900.0))
     return start_runner(udid)
 
 
@@ -812,8 +814,10 @@ def wifi_status(wda: Wda) -> str:
 
 
 def wifi_join(wda: Wda, ssid: str, psk: str) -> str:
-    """Join `ssid` from Settings > Wi-Fi, typing `psk` if asked. Never logs the PSK."""
-    _open_wifi(wda)
+    """Join `ssid` from Settings > Wi-Fi, typing `psk` if asked. Never logs the PSK.
+    A phone already on `ssid` is left as is."""
+    if wifi_status(wda) == ssid:
+        return ssid
     deadline = time.monotonic() + 30
     el = None
     while time.monotonic() < deadline and not el:
@@ -843,6 +847,109 @@ def wifi_join(wda: Wda, ssid: str, psk: str) -> str:
     return wifi_status(wda)
 
 
+# A network's info page (the (i) button on its row in Settings > Wi-Fi).
+FORGET_BUTTON = "Forget This Network"
+FORGET_CONFIRM = "Forget"
+PRIVATE_ADDRESS = "Private Wi-Fi Address"
+# Buttons a Settings confirmation may need to turn the private address off (it rejoins
+# the network with the real MAC). Pressed only on the alert that follows our own tap.
+PRIVATE_OFF_CONFIRM = ("Continue", "Rejoin", "Turn Off", "OK")
+
+
+def _alert_press_any(wda: Wda, choices, timeout: float = 5.0) -> str:
+    """Press the first of `choices` on the alert that appears within `timeout`; '' if
+    no alert, or none of its buttons is in `choices` (left for the caller to report)."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        a = wda.alert()
+        if a is not None:
+            for c in choices:
+                if c in a.buttons:
+                    wda.press_alert(c)
+                    return c
+            return ""
+        time.sleep(0.5)
+    return ""
+
+
+def _open_network_info(wda: Wda, ssid: str) -> bool:
+    """Open `ssid`'s info page from Settings > Wi-Fi. False if the network is not in the
+    list (out of range and not saved). The (i) button sits on the network's own cell;
+    with one network in the list its lone button is taken."""
+    _open_wifi(wda)
+    q = ssid.replace("\\", "\\\\").replace('"', '\\"')
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        btns = wda.find(
+            "class chain",
+            f'**/XCUIElementTypeCell[`label BEGINSWITH "{q}"`]/**/XCUIElementTypeButton'
+            '[`label == "More Info"`]',
+        )
+        if not btns and wda.find_label(ssid, exact=False):
+            more = wda.find_label("More Info")
+            btns = more if len(more) == 1 else []
+        if btns:
+            wda.click(btns[0])
+            return bool(wda.wait_label(ssid, timeout=10, exact=False))
+        time.sleep(1)
+    return False
+
+
+def wifi_forget(wda: Wda, ssid: str) -> str:
+    """Forget `ssid` on the phone (Settings > Wi-Fi > (i) > Forget This Network), so it
+    leaves the bench AP and never rejoins on its own. Returns 'forgot', or 'not saved'
+    when the phone has no such network (not in the list, or no Forget button)."""
+    if not _open_network_info(wda, ssid):
+        return "not saved"
+    btn = wda.wait_label(FORGET_BUTTON, timeout=5)
+    if not btn:
+        return "not saved"
+    wda.click(btn)
+    pressed = _alert_press_any(wda, (FORGET_CONFIRM,), timeout=10)
+    if pressed != FORGET_CONFIRM:
+        raise WdaError(f"forget {ssid!r}: no '{FORGET_CONFIRM}' confirmation")
+    time.sleep(2)
+    if wifi_status(wda) == ssid:
+        raise WdaError(f"forget {ssid!r}: still joined afterwards")
+    return "forgot"
+
+
+def _is_on(value) -> bool:
+    return str(value).strip().lower() in ("1", "true", "on")
+
+
+def wifi_private_address_off(wda: Wda, ssid: str) -> str:
+    """Turn the Private Wi-Fi Address off for `ssid` (the phone then joins with its real
+    MAC, so the bench AP sees one stable station per phone). Handles the switch (iOS 17)
+    and the Off / Fixed / Rotating page (iOS 18+). Returns 'off', 'already off', or
+    'unavailable' when the info page has no such setting."""
+    if not _open_network_info(wda, ssid):
+        return "unavailable"
+    switches = wda.find("class chain", f'**/XCUIElementTypeSwitch[`label == "{PRIVATE_ADDRESS}"`]')
+    if switches:
+        if not _is_on(wda.attr(switches[0], "value")):
+            return "already off"
+        wda.click(switches[0])
+        _alert_press_any(wda, PRIVATE_OFF_CONFIRM)
+        time.sleep(1)
+        now = wda.find("class chain", f'**/XCUIElementTypeSwitch[`label == "{PRIVATE_ADDRESS}"`]')
+        if now and _is_on(wda.attr(now[0], "value")):
+            raise WdaError("Private Wi-Fi Address switch did not turn off")
+        return "off"
+    row = wda.find_label(PRIVATE_ADDRESS, exact=False)
+    if not row:
+        return "unavailable"
+    if str(wda.attr(row[0], "value") or "").strip().lower() == "off":
+        return "already off"
+    wda.click(row[0])
+    off = wda.wait_label("Off", timeout=5)
+    if not off:
+        raise WdaError("Private Wi-Fi Address page: no 'Off' option")
+    wda.click(off)
+    _alert_press_any(wda, PRIVATE_OFF_CONFIRM)
+    return "off"
+
+
 # --------------------------------------------------------------------------- #
 # CLI
 # --------------------------------------------------------------------------- #
@@ -868,6 +975,12 @@ def main(argv=None) -> int:
     ap.add_argument("--url", default="", help="WDA base URL (skip runner discovery)")
     ap.add_argument(
         "--local", action="store_true", help="start the runner here, ignoring $IOS_BUILD_SERVER"
+    )
+    ap.add_argument(
+        "--runner-timeout",
+        type=float,
+        default=900.0,
+        help="seconds to wait for the build server's runner (bound release-time hygiene)",
     )
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("runner-build", "runner-start", "runner-stop"):
@@ -897,6 +1010,13 @@ def main(argv=None) -> int:
     sub.add_parser("home")
     sub.add_parser("wifi-status")
     p = sub.add_parser("wifi-join")
+    p.add_argument("--ssid", default=os.environ.get("HITL_WIFI_SSID", ""))
+    p.add_argument(
+        "--private-address-off",
+        action="store_true",
+        help="then turn the network's Private Wi-Fi Address off (best effort)",
+    )
+    p = sub.add_parser("wifi-forget")
     p.add_argument("--ssid", default=os.environ.get("HITL_WIFI_SSID", ""))
     p = sub.add_parser("watch")
     p.add_argument("--seconds", type=float, default=600)
@@ -970,7 +1090,21 @@ def main(argv=None) -> int:
             raise SystemExit("[ui] wifi-join needs --ssid (or HITL_WIFI_SSID)")
         now = wifi_join(wda, args.ssid, _wifi_psk(args.ssid))
         print(f"[ui] wifi={now or '(not joined)'}")
-        return 0 if now == args.ssid else 1
+        if now != args.ssid:
+            return 1
+        if args.private_address_off:
+            try:
+                print(f"[ui] private address: {wifi_private_address_off(wda, args.ssid)}")
+            except WdaError as e:  # the join stands; the MAC setting is best effort
+                print(f"[ui] private address: not changed ({e})")
+            now = wifi_status(wda)
+            print(f"[ui] wifi={now or '(not joined)'}")
+            return 0 if now == args.ssid else 1
+        return 0
+    elif args.cmd == "wifi-forget":
+        if not args.ssid:
+            raise SystemExit("[ui] wifi-forget needs --ssid (or HITL_WIFI_SSID)")
+        print(f"[ui] wifi-forget {args.ssid}: {wifi_forget(wda, args.ssid)}")
     elif args.cmd == "watch":
         w = AlertWatcher(wda, args.shots).start()
         try:
