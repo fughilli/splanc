@@ -635,7 +635,7 @@ as an amplifier.</p>
 <tbody>
 <tr class="row-even"><td><p>In no mesh, no control session</p></td>
 <td><p>yes, invitable during its pairing window</p></td>
-<td><p>3 %: 30 ms per second (it learns which meshes are near)</p></td>
+<td><p>3 %: 30 ms about once a second (it learns which meshes are near)</p></td>
 <td><p>every 5 s</p></td>
 <td><p>never</p></td>
 </tr>
@@ -671,6 +671,13 @@ blinds the 802.11 receiver. It runs only on lamps nobody is controlling directly
 that loses a broadcast during a window is covered by the flood’s redundancy, and a unicast
 by the sender’s MAC retries. A lamp with a BLE link (§7) scans only between its connection
 events (the controller schedules that).</p>
+<p><strong>The gap between windows is random:</strong> 650–880 or 1120–1350 ms, 1 s on average
+(<code class="docutils literal notranslate"><span class="pre">scan_gap_ms</span></code>, <code class="docutils literal notranslate"><span class="pre">scan_tick</span></code> in <code class="docutils literal notranslate"><span class="pre">hci.rs</span></code>). It was exactly 1.000 s until 2026-12-26. A client
+repeats an unanswered connection request after about 1 s, then after more whole seconds. So a
+request that fell into a window fell into the next ones too, and the lamp could not be
+connected to although it answered everything else. With no gap near 1 s, the first retry
+always falls between two windows. The controller only knows fixed intervals, so the host
+restarts the scan for each window; the interval it is given (2 s) is only the fallback.</p>
 <p><strong>Measured (T7, rig-2, 2026-12-20).</strong> Two members both scanning at 3 % ACKed 82–86 % of mesh
 unicast attempts at every TX power from 0x0C to 0x14. With scanning capped to 0 they ACKed
 95–96 % at every level. A frame that lands in a 30 ms scan window loses every retry, so the
@@ -1002,8 +1009,8 @@ only by its beacon, so its key hash is unknown. The link reads its hello, then c
 <p>For Deliver and Discover several members may hear the same lamp. Each waits a delay that
 grows as its RSSI weakens (0 at −40 dBm, 4 s at −80 dBm), so the strongest links first. The
 peripheral takes one connection, and a loser’s attempt times out. These attempts back off for
-2 minutes per (device, reason), and after a Discover attempt that found nobody no other
-starts for 30 s. An orphan tries the same parent again after 10 s, and a
+2 minutes per device (Discover) or 20 s (Deliver), and after a Discover attempt that found
+nobody no other starts for 30 s. An orphan tries the same parent again after 10 s, and a
 stronger one at once. A Deliver or Parent link stays while its peer has no other
 path (only the air or IP counts: the peer’s own frames over the link make it a neighbour
 too). It closes once the peer is reachable elsewhere, 3 s after it came up at the earliest:
@@ -1012,11 +1019,19 @@ discovery link closes once the hello is in, or after 12 s. A lamp that joined (i
 names this mesh) leaves the nearby table and any pending delivery.</p>
 <p><strong>What an attempt costs Wi-Fi.</strong> The lamp hears no Wi-Fi while it listens for the peer’s
 advert. A change the app sends has 150 ms to arrive, and mesh repeats come after 400 ms, so what
-counts is that a frame’s quick radio retries reach past one window. Measured on 3 C6s (rig-4,
-2026-12-26), the first copy of a change lost: 13 of 18 with 30 ms windows back to back, 4 of 55
-with 30 ms of every 60, 0 of 216 with windows of 2.5 to 5 ms (12 to 33 % of the time), 0 of 50
-without Bluetooth. Deliver and Discover therefore listen 3.75 ms of every 15
-(<code class="docutils literal notranslate"><span class="pre">CONNECT_GENTLE</span></code>). An orphan’s attempt takes the whole radio: Wi-Fi carries nothing for it.</p>
+counts is that a frame’s quick radio retries reach past one window. Measured on six C6s (two
+rigs, 2026-12-26), the first copy of a change was lost 26 times in 35 with 30 ms windows back
+to back (19 changes never arrived), 7 times in 110 with 30 ms of every 60, and never in 431 with
+windows of 2.5 to 5 ms (12 to 33 % of the time). Short windows find the peer later: a link is up
+in 0.14 s (median) and 0.54 s at most with the whole radio, 0.5 s and 3.2 s with 3.75 ms of every
+15 (about 60 attempts each, −24 to −73 dBm). So each reason gets its own shape:</p>
+<ul class="simple">
+<li><p><strong>Discover: 3.75 ms of every 15</strong> (<code class="docutils literal notranslate"><span class="pre">CONNECT_GENTLE</span></code>), for up to 4 s. Nobody waits for it.</p></li>
+<li><p><strong>Deliver: the whole radio, for 1 s at most</strong> (<code class="docutils literal notranslate"><span class="pre">CONNECT_FULL</span></code>, <code class="docutils literal notranslate"><span class="pre">DELIVER_CONNECT_US</span></code>). Somebody
+has just pressed Add. A change’s copies go out 0, 400 and 1,200 ms after it is sent, so one of
+them always falls outside.</p></li>
+<li><p><strong>Parent: the whole radio</strong>, for up to 4 s. Wi-Fi carries nothing for an orphan.</p></li>
+</ul>
 <p>Invites are delivered only to a target heard on Wi-Fi or over a live link. Previously, a
 beacon alone counted as “heard”, which spent the delivery’s tries on the air before a link
 existed.</p>
@@ -1147,7 +1162,7 @@ few unjoined lamps remain findable with a few retries.</p></li>
 <li><p><strong>Wi-Fi hellos</strong> come only from lamps in no mesh, every 5 s: ~0.8 ms of air each at 1 Mb/s.
 Fifty unjoined lamps in range cost 0.8 % of one channel.</p></li>
 <li><p><strong>Scan duty:</strong> 3 % on lamps in no mesh; on members only for 60 s while a Nearby list is
-open. Discovery latency at 3 % is a mean of ~7 s (one 30 ms window per second, against
+open. Discovery latency at 3 % is a mean of ~7 s (about one 30 ms window per second, against
 adverts every 200 ms on one of three channels). A higher duty was dropped after T7
 measured what 3 % already costs (§5.3).</p></li>
 <li><p><strong>Reports</strong> scale with unjoined devices, not members (§5.6). They are capped by the
