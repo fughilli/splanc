@@ -393,6 +393,7 @@ describe("mcp", () => {
       "list_keypoints",
       "list_loops",
       "list_players",
+      "list_scenes",
       "list_schedules",
       "list_stored_effects",
       "list_textures",

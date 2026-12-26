@@ -866,7 +866,10 @@ impl Player {
             // The device log: the firmware's C++ (devlog_wire.h), ahead of the core.
             | CMsg::GetDeviceLog(_)
             // Topics: the player_app uniform pool (uniform_pool.rs lm_topic_set).
-            | CMsg::SetTopic(_) => Some(error("unsupported", "handled by the firmware, not the player core")),
+            | CMsg::SetTopic(_)
+            | CMsg::StoreScene(_)
+            | CMsg::CueScene(_)
+            | CMsg::GetScenes(_) => Some(error("unsupported", "handled by the firmware, not the player core")),
             // Fire-and-forget: Pi-profile telemetry, set_texture (a video frame),
             // and set_jit (the JIT debug/bench toggle) — all handled by the fx
             // layer before they reach here. Dropped.
