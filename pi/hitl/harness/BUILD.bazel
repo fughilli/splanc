@@ -47,6 +47,7 @@ hitl_test(
     ],
     data = [
         "//firmware/player_app:board_caps.textproto",
+        "//firmware/player_app:board_caps_xiao.textproto",
         "@hitl_reserve//cmd/hitl",
     ],
     exclude_skus = ["esp32c6"],
@@ -81,6 +82,7 @@ py_test(
     ],
     data = [
         "//firmware/player_app:board_caps.textproto",
+        "//firmware/player_app:board_caps_xiao.textproto",
         "//firmware/player_app:esp32c6_netstack_flashbundle",
         "@hitl_reserve//cmd/hitl",
     ],
@@ -119,6 +121,7 @@ py_test(
     ],
     data = [
         "//firmware/player_app:board_caps.textproto",
+        "//firmware/player_app:board_caps_xiao.textproto",
         "//firmware/player_app:esp32c6_netstack_flashbundle",
         "@hitl_reserve//cmd/hitl",
     ],
@@ -289,6 +292,7 @@ py_test(
     srcs = ["hitl_e2e.py"],
     data = [
         "//firmware/player_app:board_caps.textproto",
+        "//firmware/player_app:board_caps_xiao.textproto",
         "//firmware/player_app:esp32c6_netstack_flashbundle",
         "@hitl_reserve//cmd/hitl",
     ],

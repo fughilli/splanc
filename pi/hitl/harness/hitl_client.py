@@ -1502,6 +1502,34 @@ class Reservation:
         except Exception as e:  # noqa: BLE001 — must never fail the test
             print(f"[esptool] reset selection unavailable: {e}", flush=True)
 
+    @property
+    def unit(self) -> str:
+        """The reserved unit's name ("" before acquire)."""
+        return self._unit or ""
+
+    # The rig's declared board for a unit (hitl-app.nix dutBoards), mounted into every
+    # reservation; read by the same rule as the toolbox's dut_board (container.nix).
+    _DUT_BOARD_CMD = (
+        'u="${HITL_UNIT:-}"; case "$u" in ""|*[!A-Za-z0-9._-]*) exit 0;; esac; '
+        'f="/run/hitl/dut/board-$u"; [ -f "$f" ] && cat "$f"; exit 0'
+    )
+
+    def dut_board(self) -> str:
+        """The board the rig declares for the reserved unit (e.g. "xiao-c6"), or ""
+        when it declares none (the default board). Raises ReserveError when the
+        reservation's container can't be asked, so a check that depends on the board
+        never silently assumes the default."""
+        p = self.ssh(self._DUT_BOARD_CMD, capture=True, timeout=30, _raw=True)
+        if p.returncode != 0:
+            raise ReserveError(
+                f"could not read the declared board for {self.unit}: rc={p.returncode} "
+                f"{(p.stderr or '').strip()[-200:]}"
+            )
+        v = (p.stdout or "").strip()
+        if v and not re.fullmatch(r"[a-z0-9-]{1,15}", v):
+            raise ReserveError(f"declared board for {self.unit} is malformed: {v[:40]!r}")
+        return v
+
     def _serial_dir(self) -> str:
         """The serial logger's dir: per reservation, since a Mac rig shares /tmp."""
         reservation_tmp_dir(self.id or "")  # validates the id for the shell

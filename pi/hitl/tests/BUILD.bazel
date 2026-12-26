@@ -164,6 +164,7 @@ py_test(
         "//pi/hitl/sim:backend_files",
         "//pi/hitl/sim:ci_tests.txt",
         "//firmware/player_app:board_caps.textproto",
+        "//firmware/player_app:board_caps_xiao.textproto",
         "//pi/hitl/ci:infra_incidents.toml",
         "//pi/hitl/ci:quarantine.toml",
         "//pi/hitl/ci:overrides.toml",
