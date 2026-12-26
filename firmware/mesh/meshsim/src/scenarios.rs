@@ -2966,7 +2966,12 @@ fn a_drag_with_interleaved_commits_over_a_lossy_link_loses_no_commit() {
 /// A mesh of three on Wi-Fi (the gateway with the app's session), and a fresh lamp that no
 /// member hears on Wi-Fi (another channel), in BLE range of b (strong) and a (weak).
 fn ble_world(seed: u64) -> World {
-    let mut w = room(4, seed);
+    ble_world_of(4, seed)
+}
+
+/// [`ble_world`] in a room of `n` (the devices after the fourth stay off).
+fn ble_world_of(n: usize, seed: u64) -> World {
+    let mut w = room(n, seed);
     let c = creds(&w);
     form(&mut w, &[0, 1, 2], &c, 300, 15_000);
     w.unlock_and_sync(GW, SESSION, &[1, 2], 10_000).expect("members sync");
@@ -3216,7 +3221,145 @@ fn a_ble_member_finds_a_new_parent() {
             w.nodes[3].stack.membership.is_member()
         )
     });
-    eprintln!("ble re-parent: linked again {back} ms after the drop; {:?}", w.ble.stats);
+    // Both ends were members when the link came up: each opened a frame of the other well
+    // inside PROVE_US (the link carries time beacons every 0.5 s).
+    let (pb, pc) = (w.nodes[2].stack.node.backhaul.ble.stats.prove_ms, w.nodes[3].stack.node.backhaul.ble.stats.prove_ms);
+    assert!(w.nodes[3].stack.node.backhaul.ble.proven_peer() == Some(id(2)) && w.nodes[2].stack.node.backhaul.ble.proven_peer() == Some(id(3)));
+    assert!(pb.max(pc) < (splanc_mesh::ble_leg::PROVE_US / 4_000) as u32, "proven after {pb} / {pc} ms");
+    eprintln!("ble re-parent: linked again {back} ms after the drop, proven after {pb} (b) / {pc} (c) ms; {:?}", w.ble.stats);
+}
+
+
+/// The BLE-only lamp of [`ble_world`] (3) listed, invited over b and synced: a member whose
+/// only path is its BLE link.
+fn ble_member_joined(seed: u64) -> World {
+    let mut w = ble_world(seed);
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    w.run_until(15_000, |w| w.nodes[GW].stack.gw_nearby.get(id(3)).is_some_and(|l| l.e.has_key)).expect("listed");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(3)).unwrap();
+    let cmd = sign_invite(&w, &w.admin, id(3), l.e.key_hash, l.e.nonce);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_until(30_000, |w| is_member(w, 3)).expect("joined");
+    w.run_until(20_000, |w| w.nodes[3].synced(SESSION)).expect("c syncs over the link");
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, false);
+    w
+}
+
+/// The BLE member's parent link and whether both ends count each other.
+fn ble_parent_of_3(w: &World) -> Option<usize> {
+    [2, 1].into_iter().find(|&p| w.ble_linked(p, 3))
+}
+fn ble_counted_both(w: &World) -> bool {
+    ble_parent_of_3(w).is_some_and(|p| w.nodes[3].stack.node.backhaul.ble.proven_peer() == Some(id(p)) && w.nodes[p].stack.node.backhaul.ble.proven_peer() == Some(id(3)))
+}
+
+/// Silence limit (#1200 forced-link HITL follow-up): a proven link must not flap on a weak
+/// link, nor while a lamp's loop stalls (a flash write, an update) with the connection up;
+/// one quiet for longer than SILENT_US closes, and the BLE member links again by itself.
+#[test]
+fn a_ble_member_keeps_its_link_through_loss_and_stalls_and_relinks_after_a_long_silence() {
+    use splanc_mesh::ble_leg::SILENT_US;
+    let mut w = ble_member_joined(53);
+    assert!(ble_counted_both(&w), "linked and proven after the join");
+    let made = w.ble.stats.links_made;
+    let silent = |w: &World| (0..4).map(|i| w.nodes[i].stack.node.backhaul.ble.stats.closed_silent).sum::<u32>();
+    // 1. Half the link's frames lost for two minutes: never closed, always counted.
+    w.ble.loss = 0.5;
+    for s in 0..120 {
+        w.run_ms(1_000);
+        assert!(ble_counted_both(&w), "counted at {s} s of 50 % loss: silent closes {}", silent(&w));
+    }
+    w.ble.loss = 0.0;
+    assert_eq!((w.ble.stats.links_made, silent(&w)), (made, 0), "no flap under loss ({} frames lost)", w.ble.stats.lost);
+    // 2. Nothing crosses for 15 s (a stalled loop), the connection up: kept and counted.
+    w.ble.mute_until = w.now() + 15_000_000;
+    for s in 0..25 {
+        w.run_ms(1_000);
+        assert!(ble_counted_both(&w), "counted at {s} s of a 15 s stall");
+    }
+    assert_eq!((w.ble.stats.links_made, silent(&w)), (made, 0), "no flap through a 15 s stall");
+    // 3. Quiet for longer than SILENT_US: closed, then linked and proven again by itself.
+    let mute_s = SILENT_US / 1_000_000 + 10;
+    w.ble.mute_until = w.now() + mute_s * 1_000_000;
+    w.run_until(mute_s * 1_000, |w| silent(w) >= 1).expect("closed as silent during the long silence");
+    w.run_until(mute_s * 1_000, |w| w.now() >= w.ble.mute_until).expect("mute over");
+    let back = w.run_until(60_000, ble_counted_both).unwrap_or_else(|| {
+        panic!(
+            "not linked again: b-c {} a-c {}; c leg {:?} link {:?}; b leg {:?}; sim {:?}",
+            w.ble_linked(2, 3),
+            w.ble_linked(1, 3),
+            w.nodes[3].stack.node.backhaul.ble.stats,
+            w.nodes[3].stack.node.backhaul.ble.link,
+            w.nodes[2].stack.node.backhaul.ble.stats,
+            w.ble.stats
+        )
+    });
+    // 70 s cut off: c syncs to the admin session again over the new link, then follows.
+    let resync = w.run_until(20_000, |w| w.nodes[3].synced(SESSION)).expect("c syncs again over the new link");
+    w.run_ms(3_000);
+    control(&mut w, 0x7c01, Targets::All);
+    w.run_until(3_000, |w| w.nodes[3].controls().iter().any(|c| c.2 == 0x7c01)).unwrap_or_else(|| {
+        panic!("no control after the relink: c leg {:?} link {:?}; synced {}", w.nodes[3].stack.node.backhaul.ble.stats, w.nodes[3].stack.node.backhaul.ble.link, w.nodes[3].synced(SESSION))
+    });
+    eprintln!("ble silence: 120 s at 50 % loss and a 15 s stall kept the link ({} frames lost); a {mute_s} s silence closed it ({} silent closes) and c was linked and proven again {back} ms after it, synced {resync} ms later; {:?}", w.ble.stats.lost, silent(&w), w.ble.stats);
+}
+
+/// 1225-415 mesh_neighbour (`mesh/peers` = 3, want 2): a lamp of another mesh (here a
+/// member of a second mesh in the same room, on the same channel) links to member b as its
+/// parent. b never counts it as a neighbour, never hands its sealed frames to its stack,
+/// and the link closes within PROVE_US, so the BLE-only lamp that only b reaches is still
+/// found, invited and joined over b.
+#[test]
+fn a_lamp_of_another_mesh_is_never_counted_and_never_holds_the_ble_link() {
+    use splanc_mesh::ble_leg::{Why, PROVE_US};
+    use splanc_mesh::topo::Link;
+    let mut w = ble_world_of(6, 47);
+    // Only b reaches the BLE-only lamp c (no weak path through a).
+    w.ble.range.remove(&(1, 3));
+    let other = Credentials { mesh_id: w.mesh_id ^ 0x00A5_5A00, site_secret: Some([0x33; 32]), admin_key: Some(w.admin.public()), ..Credentials::default() };
+    for f in [4, 5] {
+        w.air.link(3, f, None);
+    }
+    form(&mut w, &[4, 5], &other, 300, 15_000);
+    w.ble_range(2, 4, -50);
+    let t4 = w.local(4);
+    assert!(w.nodes[4].stack.node.backhaul.ble.request(t4, ble_addr(2), id(2), Why::Parent));
+    w.run_until(2_000, |w| w.ble_linked(2, 4)).expect("the stranger links to b");
+    let up = w.now();
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    // While it is up: b's neighbours (mesh/peers, the topology) never include it, and b's
+    // stack never sees one of its sealed frames.
+    let counted = |w: &World| {
+        let mut out = [Link::default(); splanc_mesh::wifi_p2p::NEIGHBOURS];
+        let n = w.nodes[2].stack.links(w.local(2), &mut out);
+        out[..n].iter().any(|l| l.node == id(4) || l.node == id(5))
+    };
+    let closed = w.run_until(PROVE_US / 1_000 + 2_000, |w| counted(w) || !w.ble_linked(2, 4)).expect("the stranger's link closes");
+    assert!(!counted(&w), "b counted a lamp of another mesh");
+    assert!(closed * 1_000 <= PROVE_US + 1_000_000, "closed after {closed} ms");
+    let bl = w.nodes[2].stack.node.backhaul.ble.stats;
+    assert!(bl.rx_other_mesh > 0, "its sealed frames reached b's leg: {bl:?}");
+    assert!(bl.closed_foreign + w.nodes[4].stack.node.backhaul.ble.stats.closed_foreign >= 1);
+    assert_eq!(w.nodes[2].stack.node.backhaul.ble.proven_peer(), None);
+    // The lamp only b reaches is then listed and joins over b.
+    w.run_until(20_000, |w| w.nodes[GW].stack.gw_nearby.get(id(3)).is_some_and(|l| l.e.has_key)).expect("c listed after the stranger let go");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(3)).unwrap();
+    w.run_until(5_000, |w| !w.ble_linked(2, 3)).expect("discovery link closed");
+    let cmd = sign_invite(&w, &w.admin, id(3), l.e.key_hash, l.e.nonce);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_until(30_000, |w| is_member(w, 3)).expect("c joined over b");
+    assert!(w.ble_linked(2, 3), "c's only path is b");
+    // c joined over the link it already held: it waits for b's frames from the join, and
+    // keeps the link.
+    w.run_ms(PROVE_US / 1_000 + 2_000);
+    assert!(w.ble_linked(2, 3), "the member link stays: {:?}", w.nodes[3].stack.node.backhaul.ble.stats);
+    assert_eq!(w.nodes[3].stack.node.backhaul.ble.proven_peer(), Some(id(2)));
+    eprintln!("stranger link up {} ms, closed after {closed} ms; c proven after {} ms", (w.now() - up) / 1_000, w.nodes[3].stack.node.backhaul.ble.stats.prove_ms);
 }
 
 /// A gateway and one member (the Pi bridge of `bridge_mesh_join`), session synced and the

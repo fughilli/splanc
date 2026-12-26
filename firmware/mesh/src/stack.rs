@@ -40,7 +40,7 @@ use crate::meshtime::{MeshTime, ShowEpoch, TimeBeacon, BEACON_MAX};
 use crate::msg::GuestHello;
 use crate::discovery::{mesh_tag, Beacon, Disco, Hello, Kind, Role as LampRole, T_HELLO};
 use crate::invite::{Decide, Delivery, Invite, InviteCmd, InviteRx, T_INVITE};
-use crate::ble_leg::{Why, BLE_BACKHAUL, ORPHAN_US, PARENT_DELAY_MAX_US, PARENT_HEARD_US, PARENT_RETRY_US};
+use crate::ble_leg::{Why, BLE_BACKHAUL, LINK_LONG_US, ORPHAN_US, PARENT_DELAY_MAX_US, PARENT_HEARD_US, PARENT_RETRY_US};
 use crate::nearby::{GatewayNearby, NearbyAsk, NearbyDevices, NearbyEntry, NearbyMeshes, NearbyReport, Reporter, Via, T_NEARBY, T_NEARBY_ASK};
 
 /// Nearby table sizes (design §5.4): a lamp's own view, other meshes, a gateway's merge.
@@ -1177,9 +1177,22 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         // again after the tick, for a key installed meanwhile).
         let readable = self.node.guard.readable();
         self.node.backhaul.set_readable(readable);
+        // A new BLE link: long headers for a while, so its peer opens the first frame it
+        // gets from this lamp (MeshSecurity::long_until).
+        if let Some(up) = self.node.backhaul.ble_leg().and_then(|b| b.link.map(|l| l.up_us)) {
+            self.node.guard.long_until(up + LINK_LONG_US);
+        }
         loop {
             let before = self.node.guard.stats;
-            match self.node.poll_rx(now_us, flash, scratch) {
+            let rx = self.node.poll_rx(now_us, flash, scratch);
+            // A frame the guard opened that came over the BLE link (a mesh frame or a time
+            // beacon): its peer is a member of this mesh, and only now a neighbour.
+            if self.node.guard.stats.opened > before.opened && self.node.last_backhaul == BLE_BACKHAUL {
+                if let Some(b) = self.node.backhaul.ble_leg() {
+                    b.opened_from_link(now_us);
+                }
+            }
+            match rx {
                 Rx::Idle => break,
                 Rx::Handled => {
                     let after = self.node.guard.stats;
