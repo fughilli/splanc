@@ -3,6 +3,413 @@
  "product": "firmware",
  "releases": [
   {
+   "version": "1.19.5",
+   "tag": "firmware-v1.19.5",
+   "name": "firmware-v1.19.5",
+   "date": "2026-12-26T07:54:08Z",
+   "url": "https://github.com/fughilli/splanc/releases/tag/firmware-v1.19.5",
+   "prerelease": false,
+   "body": [
+    {
+     "t": "h1",
+     "c": [
+      "Firmware 1.19.5"
+     ]
+    },
+    {
+     "t": "p",
+     "c": [
+      "A small release: 1.19.4 plus four fixes. It adds no features and needs no app update."
+     ]
+    },
+    {
+     "t": "h2",
+     "c": [
+      "Fixed"
+     ]
+    },
+    {
+     "t": "ul",
+     "c": [
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "Sliders and buttons respond faster while a heavy effect plays."
+         ]
+        },
+        " Since 1.19.1, a lamp's reply could wait until it had",
+        {
+         "t": "br"
+        },
+        "\nfinished drawing the current frame. On our weakest test lamp, 1 change in 100 took longer than 280 ms and the slowest",
+        {
+         "t": "br"
+        },
+        "\ntook 609 ms. With this fix that was 101 ms and 153 ms. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1620"
+         },
+         "c": [
+          "#1620"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "A lamp set up from a phone keeps trying to be found by nearby meshes."
+         ]
+        },
+        " After setup over Bluetooth, a lamp could stop",
+        {
+         "t": "br"
+        },
+        "\nlistening for meshes until its next restart, so you couldn't invite it. It now keeps trying by itself and usually",
+        {
+         "t": "br"
+        },
+        "\nrecovers within two minutes. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1650"
+         },
+         "c": [
+          "#1650"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "Mesh invites get through next to another busy mesh."
+         ]
+        },
+        " A lamp waiting for an invite could miss it because messages",
+        {
+         "t": "br"
+        },
+        "\nfrom another mesh filled its inbox. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1619"
+         },
+         "c": [
+          "#1619"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "A lamp recovers when its Wi-Fi stops sending."
+         ]
+        },
+        " Rarely, under heavy mesh traffic, a lamp's Wi-Fi stopped sending",
+        {
+         "t": "br"
+        },
+        "\nuntil the lamp was restarted. It now notices and recovers by itself. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1590"
+         },
+         "c": [
+          "#1590"
+         ]
+        },
+        ")"
+       ]
+      }
+     ]
+    },
+    {
+     "t": "h2",
+     "c": [
+      "Before you update"
+     ]
+    },
+    {
+     "t": "ul",
+     "c": [
+      {
+       "t": "li",
+       "c": [
+        "Your Wi-Fi, map, effect, slider settings, LED setup and lamp name are kept. As with any restart, master brightness",
+        {
+         "t": "br"
+        },
+        "\ngoes back to full."
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "You can go back to 1.19.4 over the air."
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "Lamps on 1.19.4 and 1.19.5 can share a mesh. Update them all to get every fix."
+       ]
+      }
+     ]
+    },
+    {
+     "t": "h2",
+     "c": [
+      "Known issues"
+     ]
+    },
+    {
+     "t": "p",
+     "c": [
+      "1.19.4 has these too, as far as we have measured. We tested the ESP32-C6 LED limit only on this release."
+     ]
+    },
+    {
+     "t": "ul",
+     "c": [
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "p",
+         "c": [
+          {
+           "t": "strong",
+           "c": [
+            "P4 lamps: Ethernet together with a very large number of LEDs can lock you out of the lamp."
+           ]
+          },
+          " At its next restart the",
+          {
+           "t": "br"
+          },
+          "\nlamp loses Wi-Fi and Bluetooth. LED outputs and network outputs count together. Two things can trigger it:"
+         ]
+        },
+        {
+         "t": "ul",
+         "c": [
+          {
+           "t": "li",
+           "c": [
+            "switching Ethernet on when the lamp already has too many LEDs;"
+           ]
+          },
+          {
+           "t": "li",
+           "c": [
+            "raising the LED count while Ethernet is on."
+           ]
+          }
+         ]
+        },
+        {
+         "t": "p",
+         "c": [
+          "What we measured with Ethernet on: 1,600 and 1,620 LEDs work, 2,048 LEDs lock the lamp out. We haven't tested the",
+          {
+           "t": "br"
+          },
+          "\nnumbers in between, so don't rely on them. 2,048 LEDs without Ethernet work. A fix is being tested for a later release.",
+          {
+           "t": "br"
+          },
+          "\nTo recover a lamp, install the firmware over USB with a full erase, then set it up again. This deletes its Wi-Fi, LED",
+          {
+           "t": "br"
+          },
+          "\nsetup, map and effects. Installing over USB without erasing doesn't help."
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "p",
+         "c": [
+          "After a Bluetooth session, a lamp that isn't in a mesh can stay unable to listen for or join one for a while, because its",
+          {
+           "t": "br"
+          },
+          "\nfree memory is too low or in pieces that are too small. In our tests of this release, 124 of 137 sessions had no delay.",
+          {
+           "t": "br"
+          },
+          "\nMost of the others took seconds to two minutes, but after one kiosk visitor a lamp took 10 minutes, and it could take",
+          {
+           "t": "br"
+          },
+          "\nlonger. If you need the lamp to join a mesh, restart it: that clears it at once. The lamp otherwise keeps working, and",
+          {
+           "t": "br"
+          },
+          "\nlamps already in a mesh aren't affected. A fix is being tested for a later release. (",
+          {
+           "t": "a",
+           "a": {
+            "href": "https://github.com/fughilli/splanc/pull/1741"
+           },
+           "c": [
+            "#1741"
+           ]
+          },
+          ")"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "p",
+         "c": [
+          "Large ESP32-C6 lamps don't have enough free memory to listen for nearby meshes, so you can't invite them. On our test",
+          {
+           "t": "br"
+          },
+          "\nlamp, 512 and 560 LEDs on one output worked, and 600 and 1,024 did not."
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "p",
+         "c": [
+          "In a mesh, a lamp can show a short stutter (a frame of about 40 to 80 ms in our tests) when an effect is shared or when",
+          {
+           "t": "br"
+          },
+          "\nanother lamp joins or restarts."
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "p",
+         "c": [
+          "Now and then a single frame can come slightly late (up to 20 ms instead of 12.5 ms in our tests), for example while an",
+          {
+           "t": "br"
+          },
+          "\neffect is saved or a new map takes effect."
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "p",
+         "c": [
+          "A lamp or Splanc bridge in a mesh can occasionally miss a change sent through another lamp. If one doesn't follow, send",
+          {
+           "t": "br"
+          },
+          "\nthe change again. We have measured how often only for a bridge: it missed 2 of 40 messages on 1.19.4 and 4 of 48 on this",
+          {
+           "t": "br"
+          },
+          "\nrelease. Between lamps it is much rarer: three lamps running a newer development build missed none of 1,000 changes. A fix is being",
+          {
+           "t": "br"
+          },
+          "\ntested for a later release. (",
+          {
+           "t": "a",
+           "a": {
+            "href": "https://github.com/fughilli/splanc/pull/1709"
+           },
+           "c": [
+            "#1709"
+           ]
+          },
+          ")"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "p",
+         "c": [
+          "LED strips with WS2812B-V5, WS2813 or WS2815 chips need a short pause between frames, and at some LED counts the pause",
+          {
+           "t": "br"
+          },
+          "\nis now and then just too short, so the strip may skip a frame. On 1.19.4 we measured it at 452 LEDs under heavy app",
+          {
+           "t": "br"
+          },
+          "\ntraffic: about 1 frame in 2,000. A fix is being tested for a later release."
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "t": "p",
+     "c": [
+      {
+       "t": "strong",
+       "c": [
+        "Full Changelog"
+       ]
+      },
+      ": ",
+      {
+       "t": "a",
+       "a": {
+        "href": "https://github.com/fughilli/splanc/compare/firmware-v1.19.4...firmware-v1.19.5"
+       },
+       "c": [
+        "firmware-v1.19.4...firmware-v1.19.5"
+       ]
+      }
+     ]
+    }
+   ],
+   "media": []
+  },
+  {
    "version": "1.19.4",
    "tag": "firmware-v1.19.4",
    "name": "firmware-v1.19.4",
