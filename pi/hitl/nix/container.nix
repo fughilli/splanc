@@ -242,10 +242,12 @@ let
           return v if re.match(r"^[a-z0-9-]{1,15}$", v) else ""
       def apply_board(port, board, timeout=20.0):
           # Send "BOARD <name>" once a second until the app answers "[board] <name>": either
-          # "(active)" or "saved, restarting to apply" (it then reboots into the board's
-          # wiring; apply_txatten and the monitor reopen the port). Firmware that predates
-          # the command ignores the line, so this gives up after `timeout`. Echoes what it
-          # reads, like apply_txatten.
+          # "(active)" or "applied (saved for the next boot)", with no restart. (Firmware
+          # from #1535 up to the live-apply fix restarted here instead, inside a fresh
+          # install's verify window; with apply_txatten's port reset that rolled a
+          # loader-layout install back into recovery.) Firmware that predates the command
+          # ignores the line, so this gives up after `timeout`. Echoes what it reads, like
+          # apply_txatten.
           import serial, time
           want = ("[board] %s" % board).encode()
           end = time.time() + timeout
@@ -370,7 +372,7 @@ let
       # TXATTEN_FILE): tell the freshly booted app over the console. The firmware
       # applies it at once and persists it in littlefs, so later resets keep it; an
       # --erase-fs wiped the old copy, hence every flash. Failure only warns.
-      # The DUT's board identity first (it may restart the app into the board's wiring).
+      # The DUT's board identity first (the app applies it live).
       board = dut_board(a.dut)
       if board:
           apply_board(a.port, board)
