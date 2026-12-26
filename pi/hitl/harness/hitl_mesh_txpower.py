@@ -11,10 +11,13 @@ running, keys them into one mesh, and streams ACKed unicasts a -> b in three pha
   held      the same, settled, in --held-blocks blocks interleaved with as many blocks at
             fixed 0x14 (`ref`), so both see the same channel
 
-Pass (mesh_txpower_core.verdict): held delivers no worse than the interleaved 0x14
-reference (a gap over 2 points that the block pairs show beyond noise), with no resets and no
-render cadence drop; on a channel where 0x14 delivers >= 93 % the loop must also leave 0x14,
-settle at or below 0x12 and change level at most 4 times. A reference below 90 % FAILS as
+Pass (mesh_txpower_core.verdict), with no resets and no render cadence drop: on a clean
+channel (the interleaved 0x14 reference at or above the healthy 0.96 floor) held delivers no
+worse than that reference (a gap over 2 points that the block pairs show beyond noise); on a
+busy channel (reference below 0.96) held delivers at least the 90 % target per attempt within
+its own error and gives up no frame, and the gap and retry airtime are reported as numbers;
+on a channel where 0x14 delivers >= 93 % the loop must also leave 0x14, settle at or below 0x12
+and change level at most 4 times. A reference below 90 % FAILS as
 ungraded (the link, not the loop, lost the frames) with the channel evidence: never a SKIP
 (D-648). Only the mesh's own frames change power: the STA link to the AP keeps
 the netstack's. Every serial line is saved under --out (the DUT logs of a failure).
@@ -145,6 +148,9 @@ def _held(a: RangeDut, b_id: str, args: argparse.Namespace) -> tuple[Phase, Phas
             got[mode] = (s1.tx_ok - s.tx_ok, att)
             if mode == "auto":
                 held.pwr_end = s1.pwr
+                held.tx_fail += s1.tx_fail - s.tx_fail
+            else:
+                ref.tx_fail += s1.tx_fail - s.tx_fail
             s = s1
         pairs.append(Pair(got["auto"][0], got["auto"][1], got["fixed"][0], got["fixed"][1]))
     a.cmd("MESH TXP auto", "ok", 5.0)
