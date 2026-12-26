@@ -10,6 +10,8 @@ void ws2812_show(const uint8_t *, uint32_t, uint32_t, const uint8_t *) {}
 void ws2812_set_color_order(int, uint8_t, uint8_t, uint8_t) {}
 bool ws2812_reconfigure(int, int) { return true; }
 size_t ws2812_buffer_bytes(uint32_t) { return 0; }
+
+uint32_t ws2812_parallel_leds(void) { return 0; }
 int ws2812_channels(void) { return 0; }
 int ws2812_last_error(int) { return 0; }
 const char *ws2812_backend(void) { return "none (front end)"; }
