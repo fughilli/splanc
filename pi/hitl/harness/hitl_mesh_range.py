@@ -169,6 +169,17 @@ def _key(duts: list[RangeDut], args: argparse.Namespace, mesh_id: str, site: str
     return ids
 
 
+def _settled(p) -> bool:
+    """An estimate worth reading: 16 exchanges of its own direction (a two-way line counts
+    both directions' in n, so 32), and both phase states read (the vote needs a burst after
+    the force)."""
+    if p is None or p.range_m is None:
+        return False
+    return (
+        p.n >= (32 if p.two_way else 16) and p.phase_self in (39, 41) and p.phase_peer in (39, 41)
+    )
+
+
 def _collect(duts: list[RangeDut], ids: dict, seconds: float) -> dict:
     """Wait until both sides have an estimate with >= the gate's n (or `seconds`), then read
     them: {"ab": RangePeer, "ba": RangePeer, "self_a", "self_b"}."""
@@ -179,10 +190,7 @@ def _collect(duts: list[RangeDut], ids: dict, seconds: float) -> dict:
         sa, pa = a.range()
         sb, pb = b.range()
         got = {"self_a": sa, "self_b": sb, "ab": pa.get(ids["b"]), "ba": pb.get(ids["a"])}
-        done = all(
-            got[k] is not None and got[k].range_m is not None and got[k].n >= 16
-            for k in ("ab", "ba")
-        )
+        done = all(_settled(got[k]) for k in ("ab", "ba"))
         if done or time.monotonic() >= end:
             return got
         time.sleep(2.0)
