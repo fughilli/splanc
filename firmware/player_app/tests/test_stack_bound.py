@@ -70,6 +70,7 @@ class StackBoundTest(unittest.TestCase):
         (test_flash_ops_assert_stack_internal)."""
         entries = [re.compile(p) for p in self.manifest.get("flash_entries", [])]
         accepted_all = self.manifest.get("psram_indirect_accepted", {})
+        failures = []
         for name, (root, _) in self.results.items():
             if not root.get("psram_stack"):
                 continue
@@ -87,12 +88,12 @@ class StackBoundTest(unittest.TestCase):
             for gone in sorted(accepted - holes):
                 print(f"  {name}: no longer reached (can leave psram_indirect_accepted): {gone}")
             new = sorted(holes - accepted)
-            self.assertEqual(
-                new,
-                [],
-                f"{name}: new indirect calls reachable from a PSRAM stack; check each reaches no flash, then add it "
-                f"to psram_indirect_accepted[{name!r}]:\n  " + "\n  ".join(new),
-            )
+            if new:
+                failures.append(
+                    f"{name}: new indirect calls reachable from a PSRAM stack; check each reaches no flash, then "
+                    f"add it to psram_indirect_accepted[{name!r}]:\n  " + "\n  ".join(new)
+                )
+        self.assertEqual(failures, [], "\n".join(failures))
 
     def test_flash_ops_assert_stack_internal(self):
         """IDF's flash-op entry asserts the caller's stack is in internal RAM; a build with the
@@ -113,7 +114,12 @@ class StackBoundTest(unittest.TestCase):
         self.assertEqual(undeclared, set(), "VLA/alloca reachable from a task without an allowance")
 
     def test_no_new_recursion(self):
-        new = self.b.cycles - set(self.manifest["accepted_cycles"])
+        # By base name: a Rust generic's monomorphizations carry their address (" @addr"),
+        # which moves from build to build.
+        def base(names):
+            return {n.split(" @")[0] for n in names}
+
+        new = base(self.b.cycles) - base(self.manifest["accepted_cycles"])
         self.assertEqual(new, set(), "new recursion reachable from a task (unbounded stack)")
 
 

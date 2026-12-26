@@ -474,17 +474,17 @@ bool start(int prio, int tracking_prio, int usb_prio, int core, bool synth, bool
     lh_synth_start(esp_timer_get_time());
   }
   const size_t internal_before = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-  BaseType_t made;
+  BaseType_t task_made;
 #ifdef CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM
   if (!internal_stack) {
-    made = xTaskCreatePinnedToCoreWithCaps(tracker_task, "tracker", kTaskStack, nullptr, prio, nullptr, core,
+    task_made = xTaskCreatePinnedToCoreWithCaps(tracker_task, "tracker", kTaskStack, nullptr, prio, nullptr, core,
                                            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   } else
 #endif
   {
-    made = xTaskCreatePinnedToCore(tracker_task, "tracker", kTaskStack, nullptr, prio, nullptr, core);
+    task_made = xTaskCreatePinnedToCore(tracker_task, "tracker", kTaskStack, nullptr, prio, nullptr, core);
   }
-  if (made != pdPASS) {
+  if (task_made != pdPASS) {
     printf("[tracker] no memory for the tracker task: tracker off\n");
     return false;
   }
