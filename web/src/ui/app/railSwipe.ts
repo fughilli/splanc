@@ -1,5 +1,6 @@
 /**
- * Swipe the desktop navigation rail open and closed (touch and pen).
+ * Swipe a side column open and closed (touch and pen): the desktop navigation
+ * rail on the left, and the details panel on the right (mirrored).
  *
  * A swipe right on the collapsed rail expands it; a swipe left on the open rail
  * collapses it. The rail follows the finger while it moves, then snaps open or
@@ -38,9 +39,16 @@ export function lockAxis(dx: number, dy: number): Axis {
   return Math.abs(dy) <= Math.abs(dx) * TAN_MAX_ANGLE ? "horizontal" : "vertical";
 }
 
-/** Whether a touch at `clientX` is left to the browser's back swipe. */
-export function inEdgeGuard(clientX: number): boolean {
-  return clientX < EDGE_GUARD_PX;
+export type Side = "left" | "right";
+
+/** Whether a touch at `clientX` is left to the browser's own swipe from that edge. */
+export function inEdgeGuard(clientX: number, side: Side = "left", viewportWidth = 0): boolean {
+  return side === "left" ? clientX < EDGE_GUARD_PX : clientX > viewportWidth - EDGE_GUARD_PX;
+}
+
+/** `clientX` measured so that growing always means opening the column. */
+export function openingX(clientX: number, side: Side): number {
+  return side === "left" ? clientX : -clientX;
 }
 
 /** Whether a horizontal swipe `dx` moves the rail at all from where it started. */
@@ -85,6 +93,8 @@ export function velocity(samples: readonly Sample[]): number {
 export interface RailSwipeHost {
   /** The rail element the gesture starts on. */
   rail: HTMLElement;
+  /** Which edge of the window the rail is on (default left). */
+  side?: Side;
   /** Whether swiping applies now (the sidebar layout is showing). */
   enabled: () => boolean;
   collapsed: () => boolean;
@@ -101,7 +111,7 @@ export interface RailSwipeHost {
 
 /** Wire the swipe to the rail's pointer events. Returns a detach function. */
 export function attachRailSwipe(host: RailSwipeHost): () => void {
-  const { rail } = host;
+  const { rail, side = "left" } = host;
   let g: {
     id: number;
     x0: number;
@@ -123,13 +133,13 @@ export function attachRailSwipe(host: RailSwipeHost): () => void {
   };
 
   const onDown = (e: PointerEvent): void => {
-    if (e.pointerType === "mouse" || !e.isPrimary || !host.enabled() || inEdgeGuard(e.clientX)) return;
-    g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, startCollapsed: host.collapsed(), axis: "pending", travel: 0, samples: [] };
+    if (e.pointerType === "mouse" || !e.isPrimary || !host.enabled() || inEdgeGuard(e.clientX, side, side === "right" ? window.innerWidth : 0)) return;
+    g = { id: e.pointerId, x0: openingX(e.clientX, side), y0: e.clientY, startCollapsed: host.collapsed(), axis: "pending", travel: 0, samples: [] };
   };
 
   const onMove = (e: PointerEvent): void => {
     if (!g || e.pointerId !== g.id) return;
-    const dx = e.clientX - g.x0;
+    const dx = openingX(e.clientX, side) - g.x0;
     const dy = e.clientY - g.y0;
     if (g.axis === "pending") {
       const axis = lockAxis(dx, dy);
@@ -146,7 +156,7 @@ export function attachRailSwipe(host: RailSwipeHost): () => void {
       host.begin(g.startCollapsed);
     }
     e.preventDefault();
-    g.samples.push({ t: e.timeStamp, x: e.clientX });
+    g.samples.push({ t: e.timeStamp, x: openingX(e.clientX, side) });
     if (g.samples.length > 32) g.samples.splice(0, g.samples.length - 32);
     if (!host.reducedMotion()) host.follow(openProgress(g.startCollapsed, dx, g.travel));
   };
@@ -156,7 +166,7 @@ export function attachRailSwipe(host: RailSwipeHost): () => void {
     const done = g;
     g = null;
     if (done.axis !== "horizontal") return;
-    const dx = e.clientX - done.x0;
+    const dx = openingX(e.clientX, side) - done.x0;
     const collapsed = e.type === "pointercancel"
       ? done.startCollapsed
       : releaseCollapsed(done.startCollapsed, dx, done.travel, velocity(done.samples));

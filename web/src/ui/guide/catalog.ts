@@ -552,6 +552,10 @@ export const GUIDE_TOPICS: GuideTopic[] = [
         heading: "In the library",
         bullets: [
           "**Search and tag** effects, and group them into folders.",
+          "**List or tiles**: the button beside the sort menu switches between rows with names and a " +
+            "grid of previews only. Maps has the same button, and each remembers its own view.",
+          "**More room**: on wider screens, the button at the top of the panel on the right (or a swipe " +
+            "to the right on it) shrinks the panel to its icons. It widens again while an effect or a map tool is open.",
           "**Animated previews** can be enabled in Settings ▸ Appearance ▸ Experimental " +
             "(off by default — they're heavy on mobile).",
           "**AI key** — a discoverable affordance to bring your own API key for the " +

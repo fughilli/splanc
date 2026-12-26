@@ -39,6 +39,7 @@ import { Shell } from "../src/ui/app/shell";
 import { setTabMenuItems } from "../src/ui/app/tabMenu";
 import { MapDetailScreen } from "../src/ui/screens/mapDetail";
 import { libraryCard } from "../src/ui/screens/libraryCard";
+import { libraryViewControl, readLibraryView } from "../src/ui/screens/libraryView";
 import { Sheet } from "../src/ui/kit";
 import { WIDE_NAV_QUERY } from "../src/ui/kit/details";
 
@@ -767,6 +768,61 @@ test("Tab add actions share one button at the top of the details column", () => 
   shell.setChrome({ title: "Settings", view: "subpage" });
   assert.equal(desktop.hidden, true);
   viewport(1280);
+});
+
+test("the details panel collapses to icons, remembers it, and widens for an open tool", () => {
+  const key = "splanc.desktop-details.collapsed";
+  localStorage.removeItem(key);
+  dom.window.mediaMatcher = (query) => query === WIDE_NAV_QUERY;
+  try {
+    const shell = new Shell();
+    const toggle = shell.root.querySelector<HTMLButtonElement>(".desktop-details-toggle")!;
+    const slim = (s = shell): boolean => s.root.classList.contains("shell--details-slim");
+    assert.equal(slim(), false);
+    toggle.click();
+    assert.equal(slim(), true);
+    assert.equal(toggle.getAttribute("aria-label"), "Expand panel");
+    assert.equal(toggle.getAttribute("aria-expanded"), "false");
+    assert.equal(localStorage.getItem(key), "true");
+    assert.equal(slim(new Shell()), true);
+
+    const details = document.createElement("div");
+    const tools = document.createElement("div");
+    tools.className = "detail-tools";
+    const tool = document.createElement("button");
+    tool.setAttribute("aria-expanded", "true");
+    tool.addEventListener("click", () => tool.setAttribute("aria-expanded", "false"));
+    tools.append(tool);
+    details.append(tools);
+    document.createElement("div").append(details);
+    shell.setChrome({ title: "Map", view: "subpage", backTo: "/maps", details: { title: "Map tools", el: details } });
+    assert.equal(slim(), false, "an open tool needs the full width");
+    toggle.click();
+    assert.equal(tool.getAttribute("aria-expanded"), "false", "collapsing puts the tool away");
+    assert.equal(slim(), true);
+    toggle.click();
+    assert.equal(localStorage.getItem(key), "false");
+  } finally {
+    localStorage.removeItem(key);
+    viewport(1280);
+  }
+});
+
+test("a library remembers list or tile view on its own", () => {
+  const refreshed: string[] = [];
+  const effects = document.createElement("div");
+  const control = libraryViewControl("effects", effects, () => refreshed.push(control.view()));
+  assert.equal(control.view(), "list");
+  assert.equal(control.button.getAttribute("aria-label"), "Show as tiles");
+  control.button.click();
+  assert.deepEqual(refreshed, ["tiles"]);
+  assert.ok(effects.classList.contains("maps-list--tiles"));
+  assert.equal(control.button.getAttribute("aria-label"), "Show as list");
+  assert.equal(readLibraryView("effects"), "tiles");
+  assert.equal(readLibraryView("maps"), "list");
+  control.button.click();
+  assert.equal(readLibraryView("effects"), "list");
+  assert.equal(effects.classList.contains("maps-list--tiles"), false);
 });
 
 test("desktop selections replace the previous panel and close on navigation", () => {
