@@ -350,3 +350,168 @@ def neighbour_result_line(v: str, r: Neighbour) -> str:
         f"local_airtime_pct={r.airtime(r.local):.2f} mesh_tx={r.mesh.tx} "
         f"mesh_relays={r.mesh.relayed} mesh_airtime_pct={r.airtime(r.mesh):.2f}"
     )
+
+
+# -- mesh_agent_tools: what the agent's tools stand on (design §5) -----------------------
+#
+# Three DUTs: a is the gateway (the harness's only session, as the agent's), p the
+# publisher, s the subscriber. Through a alone: set_topic{values} for s (a cue by hand),
+# a driver for p by node (mesh_send{submit_driver}, a blob share), set_topic{publish} for p;
+# then each member's records (DEVICE_LOG_MEMBER) read through a tell what runs where.
+
+REC_SIZE = 40  # member_record.rs SIZE
+REC_LAYOUT = 1
+ORIGIN_CONTROL = 0xFFFF
+CAPS = ("imu", "driver", "decks", "topics", "mesh", "p4")
+SLOTS = ("deck_a", "deck_b", "driver")
+ROLES = ("publishes", "heard", "subscribed")
+DRIVER_NAME = "count-pub"
+TOPIC = "test/count"
+
+
+def fnv1a(b: bytes) -> int:
+    h = 0x811C9DC5
+    for x in b:
+        h = ((h ^ x) * 0x01000193) & 0xFFFFFFFF
+    return h
+
+
+def _text(b: bytes) -> str:
+    return b.split(b"\0", 1)[0].decode("utf-8", "replace")
+
+
+def decode_member(data: bytes) -> dict:
+    """member_record.rs records as a dict (web/src/net/meshMember.ts decodeMember's shape)."""
+    if len(data) % REC_SIZE:
+        raise ValueError(f"member records of {len(data)} B")
+    out: dict = {
+        "name": "",
+        "version": "",
+        "firmware": 0,
+        "leds": 0,
+        "caps": [],
+        "programs": [],
+        "publisher": None,
+        "topics": [],
+    }
+    for o in range(0, len(data), REC_SIZE):
+        r = data[o : o + REC_SIZE]
+        k = r[0]
+        if k == 0:
+            out["caps"] = [c for i, c in enumerate(CAPS) if r[1] & (1 << i)]
+            out["leds"], out["firmware"] = struct.unpack_from("<HI", r, 2)
+            out["name"] = _text(r[8:40])
+        elif k == 1:
+            out["version"] = _text(r[4:40])
+        elif k == 2:
+            (h,) = struct.unpack_from("<I", r, 4)
+            out["programs"].append(
+                {
+                    "slot": SLOTS[r[1]] if r[1] < 3 else r[1],
+                    "renders": bool(r[2] & 1),
+                    "mix": r[3],
+                    "hash": h,
+                    "id": _text(r[8:40]),
+                }
+            )
+        elif k == 3 and r[1] < 3:
+            origin, rate, age, lost, p50 = struct.unpack_from("<HHIHH", r, 4)
+            n = min(r[16], 23)
+            out["topics"].append(
+                {
+                    "role": ROLES[r[1]],
+                    "width": r[2],
+                    "flags": r[3],
+                    "origin": origin,
+                    "rate_hz": rate / 10.0,
+                    "age_ms": None if age == 0xFFFFFFFF else age,
+                    "lost": lost,
+                    "p50_ms": None if p50 == 0xFFFF else p50,
+                    "name": r[17 : 17 + n].decode("utf-8", "replace"),
+                }
+            )
+        elif k == 4:
+            hz, sent, refused = struct.unpack_from("<HII", r, 2)
+            n = min(r[12], 11)
+            out["publisher"] = {
+                "mesh": bool(r[1] & 1),
+                "fake": bool(r[1] & 2),
+                "hz": hz,
+                "sent": sent,
+                "refused": refused,
+                "prefix": r[13 : 13 + n].decode(),
+            }
+    return out
+
+
+def topic_row(m: dict, role: str, name: str = TOPIC) -> dict | None:
+    return next((t for t in m.get("topics", []) if t["role"] == role and t["name"] == name), None)
+
+
+@dataclass
+class AgentTools:
+    """What the run saw: the driver share's answer and each step's records."""
+
+    p_node: int = 0
+    driver_hash: int = 0
+    driver_answer: str = ""  # p's status in the share's mesh.result
+    cue: dict = field(default_factory=dict)  # s's records after set_topic{values}
+    gateway: dict = field(default_factory=dict)  # a's own records (node 0) at the end
+    p: dict = field(default_factory=dict)  # p's records while publishing
+    s: dict = field(default_factory=dict)  # s's records while p publishes
+    reads_s: list[float] = field(default_factory=list)  # seconds per member-records read
+    resets: dict = field(default_factory=dict)
+
+    def summary(self) -> dict:
+        return {k: v for k, v in self.__dict__.items()}
+
+
+AGE_LIVE_MS = 1000
+
+
+def agent_tools_verdict(r: AgentTools) -> tuple[str, list[str]]:
+    why: list[str] = []
+    cue = topic_row(r.cue, "subscribed")
+    if not cue:
+        why.append(f"s does not report its {TOPIC} subscription: {r.cue.get('topics')}")
+    elif cue["origin"] != ORIGIN_CONTROL:
+        why.append(f"set_topic values did not reach s (origin {cue['origin']:#x})")
+    if r.driver_answer not in ("MESH_MEMBER_OK", "0", ""):
+        why.append(f"p answered the driver share {r.driver_answer}")
+    drv = next((x for x in r.p.get("programs", []) if x["slot"] == "driver"), None)
+    if not drv:
+        why.append(f"p's records show no driver: {r.p.get('programs')}")
+    elif (drv["id"], drv["hash"]) != (DRIVER_NAME, r.driver_hash):
+        why.append(
+            f"p's driver is {drv['id']!r} {drv['hash']:#010x}, sent {DRIVER_NAME!r} {r.driver_hash:#010x}"
+        )
+    if any(x["slot"] == "driver" for x in r.gateway.get("programs", [])):
+        why.append("the gateway loaded the driver too (it was not named)")
+    pub = r.p.get("publisher") or {}
+    if pub.get("hz") != HZ or not pub.get("mesh"):
+        why.append(f"p's publish settings did not take: {pub}")
+    if not topic_row(r.p, "publishes"):
+        why.append(f"p does not report publishing {TOPIC}")
+    sub = topic_row(r.s, "subscribed")
+    if not sub or sub["origin"] != r.p_node or sub["age_ms"] is None or sub["age_ms"] > AGE_LIVE_MS:
+        why.append(f"s's subscription does not follow p: {sub}")
+    heard = topic_row(r.s, "heard")
+    if not heard or heard["origin"] != r.p_node or heard["rate_hz"] < RATE_MIN_HZ:
+        why.append(f"s does not hear p's {TOPIC} at >= {RATE_MIN_HZ} Hz: {heard}")
+    if not r.gateway.get("name") or "mesh" not in r.gateway.get("caps", []):
+        why.append(f"the gateway's own records: {r.gateway}")
+    for label, rs in r.resets.items():
+        if rs:
+            why.append(f"{label} reset: {rs[:2]}")
+    return ("PASS" if not why else "FAIL"), why
+
+
+def agent_tools_result_line(v: str, r: AgentTools) -> str:
+    sub = topic_row(r.s, "subscribed") or {}
+    heard = topic_row(r.s, "heard") or {}
+    slowest = f"{max(r.reads_s):.2f}" if r.reads_s else "-"
+    return (
+        f"RESULT mesh_agent_tools verdict={v} driver={r.driver_answer or '-'} "
+        f"s_age_ms={sub.get('age_ms')} s_rate_hz={heard.get('rate_hz')} s_lost={heard.get('lost')} "
+        f"s_p50_ms={heard.get('p50_ms')} records_read_s_max={slowest}"
+    )

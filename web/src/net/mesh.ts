@@ -29,6 +29,36 @@ export const MESH_RELAY_TYPES: ReadonlySet<string> = new Set([
   "loop_control",
 ]);
 
+/** Every arm a member dispatches from the mesh, with its ClientMessage field number: the
+ * firmware's own list (firmware/mesh/src/gateway.rs `RELAYED`; mesh_test checks the two are
+ * the same set, and the agent's mesh_send test checks each number against the proto). What
+ * the agent's `mesh_send` may relay is this list minus the arms with their own path
+ * ({@link MESH_SEND_OWN_PATH}). */
+export const MESH_FIRMWARE_RELAYED: ReadonlyMap<string, number> = new Map([
+  ["submit_effect", 21],
+  ["set_effect", 22],
+  ["set_uniforms", 23],
+  ["set_brightness", 31],
+  ["set_crossfade", 39],
+  ["blend_keypoints", 44],
+  ["submit_driver", 51],
+  ["set_fx_state", 102],
+  ["set_clock_config", 113],
+  ["set_schedule", 114],
+  ["delete_schedule", 115],
+  ["load_stored_effect", 141],
+  ["submit_module", 144],
+  ["set_loop", 150],
+  ["delete_loop", 151],
+  ["loop_control", 153],
+  ["set_topic", 170],
+]);
+
+/** Relayed arms that go their own way, never as a bare mesh_send: an effect share
+ * (deploy_effect, crossfade_to), a driver or group module share to named members
+ * (deploy_driver; the app), and a catch-up's shared state (the firmware's own). */
+export const MESH_SEND_OWN_PATH: ReadonlySet<string> = new Set(["submit_effect", "submit_driver", "submit_module", "set_fx_state"]);
+
 /** A kiosk visitor's plays the gateway relays to the kiosk's group (D-720; firmware
  * kiosk_ffi.rs visitor_mesh_inner, splanc_mesh::gateway::visitor_arm): on top of the relay
  * list, a stored effect load and "Back to the show" (loop_control resume; the gateway

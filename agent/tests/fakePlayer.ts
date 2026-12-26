@@ -109,6 +109,9 @@ export class FakePlayer {
   sensor: Record<string, unknown> | null = null;
   /** The loaded sensor driver's driver_state (null = none). */
   driver: Record<string, unknown> | null = null;
+  /** set_topic: the topic values a control set, and the publish settings (mesh_topics). */
+  readonly topics = new Map<string, number[]>();
+  publish: { hz: number; meshScope: boolean; prefix: string } | null = null;
   /** The Wi-Fi rejoin policy (proto3-JSON names; the "wifi_policy" feature).
    * set_wifi_policy merges the set fields; manual/offline are refused while
    * `otaPending` unless forced, like the firmware. */
@@ -174,6 +177,14 @@ export class FakePlayer {
   /** Push a server message to every open session (a mesh result, a state push). */
   pushAll(msg: Msg): void {
     for (const c of this.wss.clients) this.reply(c, msg);
+  }
+
+  /** driver_state's fields: the loaded driver less what only the fake keeps (its name, which
+   * the member records report, not DriverState). */
+  private driverState(): Record<string, unknown> {
+    if (!this.driver) return { running: false };
+    const { name: _name, ...st } = this.driver as Record<string, unknown>;
+    return st;
   }
 
   /** Apply a message as if it arrived (a mesh member taking relayed control or a scene):
@@ -1005,10 +1016,17 @@ export class FakePlayer {
       case "scan_i2c":
         return this.reply(ws, { type: "i2c_scan_result", addresses: [0x40, 0x68] });
       case "submit_driver":
-        this.driver = { running: true, pollIntervalMs: m["pollIntervalMs"], feedImu: m["feedImu"], polls: 3, busOps: 6, exports: [{ name: "imu_ok", value: [1] }] };
-        return this.reply(ws, { type: "driver_state", ...this.driver });
+        this.driver = { name: m["name"] ?? "", running: true, pollIntervalMs: m["pollIntervalMs"], feedImu: m["feedImu"], polls: 3, busOps: 6, exports: [{ name: "imu_ok", value: [1] }] };
+        return this.reply(ws, { type: "driver_state", ...this.driverState() });
       case "get_driver_state":
-        return this.reply(ws, { type: "driver_state", ...(this.driver ?? { running: false }) });
+        return this.reply(ws, { type: "driver_state", ...this.driverState() });
+      case "set_topic": {
+        // No reply (mesh_topics): a topic's value, and/or the publish settings.
+        if (m["name"] && Array.isArray(m["values"]) && (m["values"] as unknown[]).length) this.topics.set(String(m["name"]), (m["values"] as number[]).map(Number));
+        const pub = m["publish"] as Record<string, unknown> | undefined;
+        if (pub?.["set"]) this.publish = { hz: Number(pub["hz"] ?? 0), meshScope: pub["meshScope"] === true, prefix: String(pub["prefix"] ?? "") };
+        return;
+      }
       case "remove_driver":
         this.driver = null;
         return this.reply(ws, { type: "driver_state", running: false });

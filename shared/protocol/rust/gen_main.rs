@@ -224,7 +224,7 @@ fn main() -> std::io::Result<()> {
         // netstack image advertises today, with headroom.
         g.configure(
             ".ledmapper.v1.Welcome.features",
-            Config::new().max_len(48).max_bytes(32),
+            Config::new().max_len(56).max_bytes(32),
         );
     }
 
@@ -249,6 +249,17 @@ fn main() -> std::io::Result<()> {
         g.configure(".ledmapper.v1.ClockNtp.dhcp_servers", Config::new().max_len(2).max_bytes(16));
         g.configure(".ledmapper.v1.SetClockConfig.ntp_servers", Config::new().max_len(2));
     }
+
+    // Topics (docs/design/mesh-messaging.md §5): a set_topic carries up to 16 values. The
+    // firmware reads it IN PLACE (uniform_pool.rs lm_topic_set), so its profile drops them.
+    if firmware {
+        g.configure(".ledmapper.v1.SetTopic.values", Config::new().skip(true));
+    } else {
+        g.configure(".ledmapper.v1.SetTopic.values", Config::new().max_len(16));
+    }
+    g.configure(".ledmapper.v1.SetTopic.name", Config::new().max_bytes(24));
+    g.configure(".ledmapper.v1.TopicPublish.prefix", Config::new().max_bytes(12));
+    g.configure(".ledmapper.v1.SubmitDriver.name", Config::new().max_bytes(32));
 
     // Uniform keypoints (docs/design/uniform-keypoints.md). The firmware reads the
     // requests IN PLACE (pbview) and encodes both replies zero-copy (ffi.rs), so its

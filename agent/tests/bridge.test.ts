@@ -396,6 +396,7 @@ describe("mcp", () => {
       "list_schedules",
       "list_stored_effects",
       "list_textures",
+      "list_topics",
       "list_uniforms",
       "plot_fixture",
       "preview_effect",
