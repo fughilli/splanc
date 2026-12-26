@@ -441,8 +441,9 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
     const d = decks[deck];
     if (id !== null && id === d.effectId) {
       if (!d.playing && asked - changedAt[deck] > SETTLE_MS) setDeck(deck, { ...d, playing: true }, false);
+      // Not the values from before a cue or a change made here.
+      if (asked < changedAt[deck]) return;
       lampValues[deck] = values;
-      // Not the values from before a change made here.
       if (d.playing && adjust[deck].follow(values, asked)) previews.setValues(deck, values);
       return;
     }

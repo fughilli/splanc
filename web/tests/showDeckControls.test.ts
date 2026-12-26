@@ -9,7 +9,7 @@ before(async () => {
   dom = installFakeDom();
   mod = await import("../src/ui/screens/showDeckControls");
 });
-after(() => dom.restore());
+after(() => dom.uninstall());
 
 const slider = (name: string, slot: number, value: number): FxUniform =>
   ({ name, slot, width: 1, ui: { kind: "slider", min: 0, max: 1, step: 0 }, default: [value] });
