@@ -255,6 +255,29 @@ def txatten_db():
     return max(0, min(v, 25))
 
 
+def flash_cmd(m, d, port, baud, dut, before=None, erase_fs=False, spelling=None):
+    """The esptool command line that writes bundle manifest `m` (extracted in `d`)
+    and hard-resets into the app. --before is always explicit: the caller's, else the
+    DUT's catalog identity (esptool_before), never esptool's auto-detection.
+    `spelling` is syntax()'s tuple (default: ask the tool)."""
+    tool = flasher(m["chip"])
+    wf, fm, ff, fs = spelling or syntax(tool)
+    before = (before or esptool_before(dut)).replace("-", "_")
+    if wf == "write-flash":  # esptool v5 spells the reset modes with dashes
+        before = before.replace("_", "-")
+    # Flash and hard-reset into the app; the monitor then reads the boot logs
+    # that follow (reopen-on-disconnect survives the native-USB re-enumeration).
+    cmd = [tool, "--chip", m["chip"], "--port", port, "--baud", baud, "--before", before]
+    cmd += ["--after", "hard-reset" if wf == "write-flash" else "hard_reset"]
+    cmd += [wf, fm, m.get("flash_mode", "keep"), ff, m.get("flash_freq", "keep")]
+    cmd += [fs, m.get("flash_size", "keep")]
+    if erase_fs:
+        cmd.append("--erase-all")  # erase whole chip before programming
+    for img in m["images"]:
+        cmd += [img["offset"], os.path.join(d, img["file"])]
+    return cmd
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("bundle")
@@ -286,37 +309,7 @@ def main():
     with tarfile.open(a.bundle) as t:
         t.extractall(d)
     m = json.load(open(os.path.join(d, "flash.json")))
-    tool = flasher(m["chip"])
-    wf, fm, ff, fs = syntax(tool)
-    before = (a.before or esptool_before(a.dut)).replace("-", "_")
-    if wf == "write-flash":  # esptool v5 spells the reset modes with dashes
-        before = before.replace("_", "-")
-    # Flash and hard-reset into the app; the monitor then reads the boot logs
-    # that follow (reopen-on-disconnect survives the native-USB re-enumeration).
-    cmd = [
-        tool,
-        "--chip",
-        m["chip"],
-        "--port",
-        a.port,
-        "--baud",
-        a.baud,
-        "--before",
-        before,
-        "--after",
-        "hard-reset" if wf == "write-flash" else "hard_reset",
-        wf,
-        fm,
-        m.get("flash_mode", "keep"),
-        ff,
-        m.get("flash_freq", "keep"),
-        fs,
-        m.get("flash_size", "keep"),
-    ]
-    if a.erase_fs:
-        cmd.append("--erase-all")  # erase whole chip before programming
-    for img in m["images"]:
-        cmd += [img["offset"], os.path.join(d, img["file"])]
+    cmd = flash_cmd(m, d, a.port, a.baud, a.dut, a.before, a.erase_fs)
     sys.stderr.write("+ " + " ".join(cmd) + "\n")
     rc = subprocess.call(cmd)
     if rc:
