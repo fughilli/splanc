@@ -203,9 +203,11 @@ accepted, persisted even as a preview, answered `reboot_required = true`
 into buffers sized for it (`HardwareConfigState.led_capacity` reports the
 current size). `board.max_leds` is computed at boot as the largest total whose
 buffers still leave a **24 KB floor** after the running board's own heap use
-(`kRuntimeHeapReserve` = 62 KB, measured: 155,200 B free before the buffers −
-63,800 B of buffers at 2048 − 29,676 B loaded minimum = 61,724 B); a total past
-it is refused (`led_count exceeds the board's max_leds`). On this image every
+(`kRuntimeHeapReserve` = 59 KB: the heaviest measured state, an Improv
+re-provision at 2048, draws 167,804 B free before the buffers − 63,800 B of
+buffers − 45,184 B minimum = 58,820 B, + 1 KB; `boot_heap_budget_test` holds the
+reserve to that measurement, ram-refactor.md C2. It was 62 KB from a loaded
+61,724 B before the vendor task stacks were sized, C1); a total past it is refused (`led_count exceeds the board's max_leds`). On this image every
 config up to the 2048 cap fits.
 
 Measured on HITL rig-2 (c6-fa0324, `//pi/hitl/harness:led_capacity --improv`:
@@ -232,3 +234,28 @@ frame through two small DMA buffers instead of encoding it whole (−18 KB at
 cache-safe, so a flash write mid-frame would stall the refill and glitch the
 wire (the Bug A failure class the whole-frame DMA fixed), unless flash writes
 are gated to the inter-frame gap.
+
+## The ESP32-P4's internal DMA heap
+
+The P4 has 32 MB of PSRAM, but the LED buffers, the SDIO link to its C6 and the Ethernet
+driver need internal, DMA-capable RAM, and static RAM comes straight out of it.
+`//firmware/player_app:p4_internal_ram_budget_test` predicts what each configuration leaves
+from the ELF and measured line items (`p4_internal_ram_budget.json`). Each must keep 16 KB. On 2026-12-26:
+
+| Configuration | Left over |
+| --- | ---: |
+| 1024 + 1024 LEDs, C6 link | 70,564 |
+| 512 + 512 LEDs, C6 link, Ethernet | 54,784 |
+| 512 + 512 LEDs, C6 link, Vive tracker | 45,468 |
+| 1024 + 1024 LEDs, C6 link, Ethernet | 33,280 |
+
+The released image has the tracker module's statics too, 5.7 KB less in every row. Boards had
+2 to 3.5 KB less than predicted in the last row (29.8 KB free, 25.5 KB on the released build).
+
+**What is not in this heap.** The per-LED store (positions and topology, 19 B per LED) is in
+PSRAM: it is read in order as a frame is shaded, and frames cost the same as with it in
+internal RAM. The firmware update's 31 KB of buffers exist only while an update runs, the
+16 KB output buffer in PSRAM.
+
+Who gets this heap first, and what a lamp does when its configuration doesn't fit:
+[p4-c6-split.md](p4-c6-split.md) §3.2.
