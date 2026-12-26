@@ -5361,6 +5361,10 @@ static void fx_cache_lock_do(lm_cache_lock::Prober::Action a) {
 static UBaseType_t s_fxl_prio = 0;
 static bool s_fxl_boosted = false;
 static void fx_cache_lock_begin() {
+  // A cut's retry waits out littlefs writes, and a heavy effect retries only when its worst
+  // lock still fits the current rung's frame period (cache_lock.h). Under the player_mutex,
+  // like the render telemetry's budget above.
+  s_fxl.set_context(g_fs_writer_on, lm_fps_budget_cycles());
   const lm_cache_lock::Prober::Action a = s_fxl.begin(lm_fx_render_gen());
   if (a == lm_cache_lock::Prober::kUnlockInvalidate && s_fxl.boost_relock() && !s_fxl_boosted) {
     s_fxl_prio = uxTaskPriorityGet(nullptr);
@@ -5379,13 +5383,13 @@ static void fx_cache_lock_end(uint32_t c) {
   if (v.decided) {
     // keep = two relocks agreed; keep-last = the last try, faster than unlocked but unconfirmed.
     Log().printf(
-        "[cachelock] gen=%u %s u=%u l=%u best=%u r=%u try=%u kept=%u rejected=%u redone=%u reprobed=%u cut=%u retries=%u\n",
+        "[cachelock] gen=%u %s u=%u l=%u best=%u r=%u try=%u kept=%u rejected=%u redone=%u reprobed=%u cut=%u retries=%u unquiet=%u\n",
         (unsigned)s_fxl.gen(),
         v.keep ? (v.agreed ? "keep" : "keep-last") : v.retry ? "retry" : v.cut ? "cut" : "reject",
         (unsigned)s_fxl.u(), (unsigned)s_fxl.l(), (unsigned)s_fxl.best(), (unsigned)s_fxl.r(),
         (unsigned)s_fxl.tries(), (unsigned)s_fxl.kept(), (unsigned)s_fxl.rejected(), (unsigned)s_fxl.redone(),
         (unsigned)s_fxl.reprobed(), (unsigned)s_fxl.cut(),
-        (unsigned)s_fxl.retries());
+        (unsigned)s_fxl.retries(), (unsigned)s_fxl.unquiet());
   }
 }
 #endif
