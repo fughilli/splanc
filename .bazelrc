@@ -70,6 +70,11 @@ startup --host_jvm_args=-Xmx1500m
 build --local_resources=memory=2048
 build --jobs=3
 
+# macOS 27 refuses to load Rust proc-macros whose symbols rustc 1.85 stripped, so every
+# Rust build fails there; don't strip tools built for the host. (`:macos` applies on a Mac.)
+common --enable_platform_specific_config
+build:macos --@rules_rust//rust/settings:extra_exec_rustc_flag=-Cstrip=none
+
 # --- TouchDesigner Custom OP plugins (//tools/touchdesigner) ------------------
 # The plugin/.tox targets build only on macOS/Windows (TD is not on Linux) and
 # rely on two external toolchains that can't be vendored into the workspace:

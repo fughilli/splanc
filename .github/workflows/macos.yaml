@@ -3,7 +3,7 @@ name: macOS
 # macOS CI: keep the repo building/testing on Apple silicon (the dev + on-device
 # iOS platform), split into jobs so a failure points at the right layer:
 #   - test-macos  : `bazel test //...` on macOS (mirrors the ubuntu `test` job in
-#                   test.yaml, but on macos-latest — the FUG-92 iOS work runs here)
+#                   test.yaml, but on xcode-27 — the FUG-92 iOS work runs here)
 #   - ios-build   : the Capacitor/Xcode wrapper build, compiled for the iOS
 #                   Simulator (no code signing → NO credentials needed)
 #   - testflight  : the signed device build + TestFlight upload (needs the signing
@@ -69,7 +69,7 @@ jobs:
   test-macos:
     # Not a merge gate: 6-hourly on main and on manual dispatch only.
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: macos-latest
+    runs-on: xcode-27
     steps:
       - name: Setup repository
         uses: actions/checkout@v4
@@ -127,7 +127,7 @@ jobs:
     needs: app-changes
     # PRs: only when the iOS app's inputs changed. Schedule/tags/dispatch: always.
     if: always() && (github.event_name != 'pull_request' || needs.app-changes.outputs.app == 'true')
-    runs-on: macos-latest
+    runs-on: xcode-27
     # WKWebView wrapper build. Compiles the web bundle + WASM, generates the
     # native project (cap add ios), applies our native config, and xcodebuilds
     # for the Simulator — the same chain tools/ios_build_server.py runs on a dev
@@ -322,7 +322,7 @@ jobs:
   testflight:
     needs: testflight-check
     if: needs.testflight-check.outputs.configured == 'true'
-    runs-on: macos-latest
+    runs-on: xcode-27
     environment: iOS distribution
     # These are the exact env vars tools/ios_build_server.py's tf-* tasks read
     # (via child_env) — the SAME names a dev sets locally / drops in
