@@ -466,6 +466,9 @@ pub extern "C" fn ns_mesh_size() -> u32 {
 ///   240 B on riscv32). Room under the limit: 196 B.
 /// - 40,760: main 767501c0 after #1568 (+8 B there, under the 64 B rule, not recorded then).
 ///   Room under the limit: 188 B.
+/// - 39,856: the console's test traffic state (`MESH TEST`, 920 B) on its own allocation,
+///   made only when a test runs or test traffic arrives (D-966 step 1; main 0d1cdb1f was
+///   40,776). Room under the limit: 1,092 B.
 #[cfg(target_arch = "riscv32")]
 const BLOCK_HOLE: usize = 56_308;
 /// Kept free in that hole: the largest block moves by a few hundred bytes between runs.
