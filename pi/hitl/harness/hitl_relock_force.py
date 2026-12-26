@@ -13,7 +13,10 @@ Undisturbed, the same program's lock always probes at the same cost (within 1%);
 disturbed one is several % slower. The reference is the 10th percentile of the kept `l`
 values from the deck-B iterations; a kept lock more than 1/25 above it is a bad lock.
 
-Verdict: PASS = at least MIN_VERDICTS kept locks and none bad. FAIL otherwise, including a
+Verdict: PASS = the deck-B frame under U_DECK_B_MAX unlocked, at least MIN_VERDICTS kept
+locks, none bad, and the reference under
+L_CEILING (an absolute backstop: a frame-path change that grows the locked footprint moves
+every lock alike, which the relative check cannot see). FAIL otherwise, including a
 failed flash or provisioning (never a SKIP).
 
     bazel run //pi/hitl/harness:relock_force_netstack -- --server http://hitl-rig-4:8087
@@ -50,6 +53,12 @@ U_WRITE = 250000
 # probes are over this, the frame itself got slower; train 410 read that as "only 13 kept locks"
 # (u ~257 k, so the U_WRITE cut skipped them), which hid a +31 % two-deck frame behind a count.
 U_DECK_B_MAX = 225000
+# The absolute backstop: the deck-B effect's locked frame (its reference l) costs at most this
+# many cycles. It probed at 143-145k on good images and at 168k on an image whose frame
+# code had grown and shifted (train 1225-396, #924: the confirmed lock was the same
+# every time, so the relative check above passed). A change that moves it past this ceiling
+# grew the frame's cache footprint: see docs/design/flash-auto-suspend.md.
+L_CEILING = 152000
 
 LINE = re.compile(
     r"\[cachelock\] gen=(\d+) (keep-last|keep|retry|reject) u=(\d+) l=(\d+)"
@@ -159,6 +168,13 @@ def judge(rows: list[dict]) -> tuple[str, str, dict]:
         "r_median": rs[len(rs) // 2] if rs else 0,
         "r_max": rs[-1] if rs else 0,
     }
+    if ref > L_CEILING:
+        return (
+            "FAIL",
+            f"the locked frame costs l={ref} cycles, over the {L_CEILING} ceiling: the frame's cache "
+            "footprint grew (compare this image's frame-path symbols with main's)",
+            stats,
+        )
     if bad:
         worst = max(bad, key=lambda x: x["l"])
         return (
