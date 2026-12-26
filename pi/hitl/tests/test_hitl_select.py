@@ -408,3 +408,64 @@ def test_malformed_soak_table_is_rejected():
         sc.load_soak('[soak]\nwhy = "x"\nimage = ["a"]\ntests = {"rel:x" = []}\n')
     with pytest.raises(sc.RulesError):
         sc.load_soak('[soak]\nwhy = "x"\nimage = ["a"]\ntests = {"//a:b" = []}\nbogus = 1\n')
+
+
+# --- path gating ---------------------------------------------------------------
+
+GATED = "//pi/hitl/harness:mesh_reform_heap"
+GATED_POOL = POOL + [GATED]
+
+
+@pytest.fixture(scope="module")
+def gated():
+    g = sc.load_gated(_repo_file("pi/hitl/ci/overrides.toml").read_text())
+    assert g is not None
+    return g
+
+
+def _gated_sel(files, rules, gated, **kw):
+    return sc.select(
+        GATED_POOL, files, GATED_POOL, rules=rules, stages=[sc.gated_stage(gated)], **kw
+    )
+
+
+def test_the_override_map_gates_mesh_reform_heap(gated):
+    assert GATED in gated.tests
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "firmware/player_app/mesh_glue.h",
+        "firmware/player_app/mesh_disc_pause.h",
+        "firmware/player_app/mesh_ffi.rs",
+        "pi/hitl/harness/mesh_reform_core.py",
+    ],
+)
+def test_a_diff_touching_its_paths_keeps_the_gated_test(rules, gated, path):
+    s = _gated_sel([path, "web/src/main.ts"], rules, gated)
+    assert GATED in s.pool
+
+
+@pytest.mark.parametrize(
+    "path", ["firmware/player_app/main.cpp", "firmware/mesh/src/lib.rs", "web/src/main.ts"]
+)
+def test_other_diffs_drop_the_gated_test(rules, gated, path):
+    s = _gated_sel([path], rules, gated)
+    assert GATED not in s.pool and POOL[0] in s.pool
+    why = s.tests[GATED]["why"][0]
+    assert why["stage"] == "gated" and "none of its paths" in why["why"]
+
+
+def test_push_and_dispatch_keep_the_gated_test(rules, gated):
+    s = _gated_sel(["web/src/main.ts"], rules, gated, force_all="workflow_dispatch: the full suite")
+    assert s.mode == sc.ALL and GATED in s.pool
+
+
+def test_malformed_gated_table_is_rejected():
+    with pytest.raises(sc.RulesError):
+        sc.load_gated('[gated]\nwhy = "x"\ntests = {"rel:x" = ["a"]}\n')
+    with pytest.raises(sc.RulesError):
+        sc.load_gated('[gated]\nwhy = "x"\ntests = {"//a:b" = []}\n')
+    with pytest.raises(sc.RulesError):
+        sc.load_gated('[gated]\nwhy = "x"\ntests = {"//a:b" = ["a"]}\nbogus = 1\n')

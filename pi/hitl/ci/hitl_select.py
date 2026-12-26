@@ -63,6 +63,12 @@ def run(a) -> select_core.Selection:
     if soak is not None:
         # No image list (query not run / failed) => the stage keeps the soaks.
         stages.append(select_core.soak_stage(soak, _maybe_lines(a.image_files)))
+    try:
+        gated = select_core.load_gated(open(a.rules).read())
+    except (OSError, select_core.RulesError):
+        gated = None  # rules_error already fails safe if the map is broken
+    if gated is not None:
+        stages.append(select_core.gated_stage(gated))
     return select_core.select(
         pool,
         changed,
