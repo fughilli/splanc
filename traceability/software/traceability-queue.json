@@ -43,7 +43,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-37",
-      "message": "9/10 passed; 1 missing (//web:appearance_test)",
+      "message": "10/11 passed; 1 missing (//web:appearance_test)",
       "route": "autonomous",
       "demanded_level": "simulation",
       "provided_level": "simulation"
@@ -242,6 +242,12 @@
       "kind": "unlocked-member",
       "entity": "PR-37",
       "message": "//web:appearance_test#appearance::text on the accent turns black once the accent is light is a member of PR-37's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-37",
+      "message": "//web:appearance_test#appearance::the stop colour is the accent a sixth of the way round the hue wheel is a member of PR-37's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
