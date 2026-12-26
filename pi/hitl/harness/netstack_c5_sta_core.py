@@ -131,3 +131,63 @@ def verdict(log: str) -> tuple[str, str]:
         f"{pings}/{n} pings, hardware AES; {acked}/{att} transmit attempts ACKed "
         f"(measured), AP at {r.get('ap_rssi_avg')} dBm"
     )
+
+
+# ---- M5: 5 GHz, against a second C5 running a vendor AP (c5_softap) ----------------------
+
+_APRX = re.compile(r"\bAPRX port=(\d+) n=(\d+)")
+_APSTA = re.compile(r"\bAPSTA mac=(\S+) rssi=(-?\d+)")
+_APUP = re.compile(r"\bAP UP ch=(\d+) mac=(\S+)")
+PORT0 = 9000  # c5_softap counts block k on port PORT0 + k
+
+
+def parse_ap_up(log: str) -> tuple[int, str] | None:
+    """(channel, bssid) from the test AP's ``AP UP`` line."""
+    m = _APUP.search(log)
+    return (int(m.group(1)), m.group(2)) if m else None
+
+
+def parse_ap_dump(text: str) -> tuple[dict[int, int], dict[str, int]]:
+    """The test AP's DUMP: datagrams received per block (port - PORT0 -> n) and each
+    station's RSSI at the AP (mac -> dBm)."""
+    rx = {int(p) - PORT0: int(n) for p, n in _APRX.findall(text)}
+    sta = {m.lower(): int(r) for m, r in _APSTA.findall(text)}
+    return rx, sta
+
+
+def ap_rows_5g(ackrate: list[dict], ap_rx: dict[int, int]) -> list[dict]:
+    """Per block: the station's sent/acked joined with what the test AP's stack received
+    on that block's port (0 if it got none)."""
+    return [
+        {
+            "rate": r.get("rate"),
+            "gap_ms": r.get("gap_ms"),
+            "pwr": r.get("pwr"),
+            "sent": r.get("sent"),
+            "acked": r.get("acked"),
+            "ap_rssi_at_us": r.get("ap_rssi_avg"),
+            "ap_rx": ap_rx.get(k, 0),
+        }
+        for k, r in enumerate(ackrate)
+    ]
+
+
+def verdict_5g(log: str, ap_ch: int | None) -> tuple[str, str]:
+    """The M3 checks, plus: the join was on 5 GHz, on the AP's channel, and the AP's group
+    rekey was serviced."""
+    status, why = verdict(log)
+    if status != "PASS":
+        return status, why
+    r = parse_result(log) or {}
+    if r.get("band") != 5 or (r.get("ch") or 0) <= 14:
+        return "FAIL", f"joined on band {r.get('band')} channel {r.get('ch')}, not 5 GHz"
+    if ap_ch is not None and r.get("ch") != ap_ch:
+        return "FAIL", f"joined channel {r.get('ch')}, the AP is on {ap_ch}"
+    if (r.get("rekeys") or 0) < 1:
+        return "FAIL", "the AP's group rekey was not serviced"
+    if (r.get("grp_after") or 0) < 1:
+        return "FAIL", "no group-addressed frame decrypted under the new group key"
+    return "PASS", (
+        f"5 GHz channel {r.get('ch')}: {why}; group rekey serviced "
+        f"({r.get('grp_after')} group frames decrypted after it)"
+    )

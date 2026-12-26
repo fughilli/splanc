@@ -3999,3 +3999,35 @@ py_test(
         "@rules_python//python/runfiles",
     ],
 )
+
+# netstack ESP32-C5 port, M5: the station on our rings on 5 GHz, against a second C5
+# running a vendor test AP (c5_softap, channel 36, 60 s group rekey): join, DHCP, ARP,
+# ping, the ACK study at 6-54 Mb/s with the AP's own receive counts, and a serviced group
+# rekey. Pure logic in netstack_c5_sta_core.py (unit-tested in //pi/hitl/tests:hitl_test).
+py_test(
+    name = "netstack_c5_5ghz",
+    timeout = "eternal",  # may queue on the shared bench
+    srcs = [
+        "hitl_netstack_c5_5ghz.py",
+        "hitl_netstack_c5_rx_sniff.py",
+        "hitl_netstack_c5_sta.py",
+    ],
+    data = [
+        "//firmware/netstack:c5_softap_flashbundle",
+        "//firmware/netstack:c5_sta_probe_flashbundle",
+    ],
+    env = {
+        "HITL_AP_BUNDLE_RUNFILE": "_main/firmware/netstack/c5_softap_flashbundle.tar",
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/netstack/c5_sta_probe_flashbundle.tar",
+    },
+    imports = ["."],
+    main = "hitl_netstack_c5_5ghz.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "@rules_python//python/runfiles",
+    ],
+)
