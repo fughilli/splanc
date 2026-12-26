@@ -35,19 +35,34 @@ TARGETS = {
         "chip": "esp32c6",
         "title": "ESP32-C6 player (netstack)",
         "budget": True,
-        # //firmware/loader:layout_test: the app image keeps 64 KiB of its OTA slot spare.
-        "image_line": ("firmware/loader/partitions_ota.csv", "app", 64 * 1024),
+        # The image size gate's check (tools/image_size/image_size_budget.json): its slot in
+        # the repo's partition table, and the margin it must keep there.
+        "image_line": (
+            "firmware/loader/partitions_ota.csv",
+            "app",
+            "C6 update: image into the smallest OTA slot",
+        ),
     },
     "esp32p4_player_c6": {
         "label": "//firmware/player_app:esp32p4_player_c6",
         "chip": "esp32p4",
         "title": "ESP32-P4 player (as released: tracker module)",
         "flags": ["--//firmware/p4:tracker"],
+        "image_line": (
+            "firmware/p4/partitions_p4_ota.csv",
+            "app0,app1",
+            "P4 update: image into the smallest OTA slot",
+        ),
     },
     "esp32c6_frontend": {
         "label": "//firmware/player_app:esp32c6_frontend",
         "chip": "esp32c6",
         "title": "P4 board's C6 front end (relay)",
+        "image_line": (
+            "firmware/p4/c6flash/partitions_c6_frontend.csv",
+            "app0",
+            "C6 front end carried by the P4: into the C6's app0",
+        ),
     },
     "esp32c3_netstack": {
         "label": "//firmware/player_app:esp32c3_netstack",
@@ -149,20 +164,30 @@ def find_image(label, flags, cwd):
 
 
 def image_info(target, image, cwd):
-    """{bytes, line}: the app image's size and, where a gate caps it, the most it may be."""
+    """{bytes, slot, line, warn_line}: the app image's size, the slot it is installed into
+    (the smallest of the named slots in the repo's partition table), the most the image size
+    gate lets it be there (the slot less its margin in tools/image_size/image_size_budget.json)
+    and the size above which the gate warns (the slot less its warn level)."""
     if not image or not os.path.exists(image):
         return None
-    info = {"bytes": os.path.getsize(image), "line": None}
+    info = {"bytes": os.path.getsize(image), "slot": None, "line": None, "warn_line": None}
     spec = TARGETS[target].get("image_line")
     if spec:
-        csv, slot, spare = spec
+        csv, slots, check = spec
         sys.path.insert(0, os.path.join(cwd, "tools"))
         import image_slot_check  # noqa: E402
 
         with open(os.path.join(cwd, csv), encoding="utf-8") as f:
             sizes = image_slot_check.slot_sizes(f.read())
-        if slot in sizes:
-            info["line"] = sizes[slot] - spare
+        with open(
+            os.path.join(cwd, "tools/image_size/image_size_budget.json"), encoding="utf-8"
+        ) as f:
+            entry = json.load(f)["checks"][check]
+        names = slots.split(",")
+        if all(n in sizes for n in names):
+            info["slot"] = min(sizes[n] for n in names)
+            info["line"] = info["slot"] - entry["margin"]
+            info["warn_line"] = info["slot"] - entry.get("warn", entry["margin"])
     return info
 
 
@@ -348,7 +373,7 @@ def main(argv=None):
             + (
                 f"; image {snap['image']['bytes']} B"
                 + (
-                    f" ({snap['image']['line'] - snap['image']['bytes']:+d} to the layout_test line)"
+                    f" ({snap['image']['line'] - snap['image']['bytes']:+d} to the size gate's line)"
                     if snap["image"]["line"]
                     else ""
                 )

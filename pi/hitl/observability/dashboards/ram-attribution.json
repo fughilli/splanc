@@ -609,6 +609,202 @@
       }
     },
     {
+      "type": "stat",
+      "title": "App image headroom in its slot",
+      "description": "The smallest app slot the image is installed into (the repo's partition table) − the app image as flashed and sent over the air. Below 0 a lamp can't boot it or take it as an update. Images with a slot: the C6 player, the P4 player (as released), the P4's C6 front end.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "https://github.com/${repo}/releases/download/ram-data/ram-history.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "( $r := $[target='${target}']; $exists($r) ? $r : [] )",
+          "columns": [
+            {
+              "selector": "t",
+              "text": "time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "image_headroom",
+              "text": "image headroom",
+              "type": "number"
+            }
+          ],
+          "filters": []
+        }
+      ],
+      "transformations": [],
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "area",
+        "textMode": "value",
+        "justifyMode": "center",
+        "orientation": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 8192
+              },
+              {
+                "color": "green",
+                "value": 16384
+              }
+            ]
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "id": 9,
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 11
+      },
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "App image: left above the gate's fail / warn levels",
+      "description": "Image headroom − its levels in tools/image_size/image_size_budget.json. 'above fail' below 0: the image size gate fails the PR. 'above warn' below 0: it passes and warns (P4: fail under 8 KiB of headroom, warn under 16 KiB).",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "https://github.com/${repo}/releases/download/ram-data/ram-history.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "( $r := $[target='${target}']; $exists($r) ? $r : [] )",
+          "columns": [
+            {
+              "selector": "t",
+              "text": "time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "image_margin_left",
+              "text": "above fail",
+              "type": "number"
+            }
+          ],
+          "filters": []
+        },
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "https://github.com/${repo}/releases/download/ram-data/ram-history.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "( $r := $[target='${target}']; $exists($r) ? $r : [] )",
+          "columns": [
+            {
+              "selector": "t",
+              "text": "time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "image_warn_left",
+              "text": "above warn",
+              "type": "number"
+            }
+          ],
+          "filters": []
+        }
+      ],
+      "transformations": [],
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "area",
+        "textMode": "value",
+        "justifyMode": "center",
+        "orientation": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0
+              }
+            ]
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "id": 10,
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 11
+      },
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      }
+    },
+    {
       "type": "timeseries",
       "title": "Static RAM by region (stacked)",
       "description": "One point per main commit (commit time). Hover for the commit and PR.",
@@ -732,11 +928,11 @@
           }
         ]
       },
-      "id": 9,
+      "id": 11,
       "gridPos": {
         "h": 9,
         "w": 12,
-        "x": 0,
+        "x": 12,
         "y": 11
       },
       "datasource": {
@@ -880,12 +1076,12 @@
           }
         ]
       },
-      "id": 10,
+      "id": 12,
       "gridPos": {
         "h": 9,
         "w": 12,
-        "x": 12,
-        "y": 11
+        "x": 0,
+        "y": 20
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -974,11 +1170,11 @@
         },
         "overrides": []
       },
-      "id": 11,
+      "id": 13,
       "gridPos": {
         "h": 7,
         "w": 8,
-        "x": 0,
+        "x": 12,
         "y": 20
       },
       "datasource": {
@@ -1227,12 +1423,12 @@
           }
         ]
       },
-      "id": 12,
+      "id": 14,
       "gridPos": {
         "h": 7,
         "w": 16,
-        "x": 8,
-        "y": 20
+        "x": 0,
+        "y": 27
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -1240,7 +1436,7 @@
       }
     },
     {
-      "id": 1013,
+      "id": 1015,
       "type": "row",
       "title": "Attribution at $commit vs $baseline — $target",
       "collapsed": false,
@@ -1493,7 +1689,7 @@
           }
         ]
       },
-      "id": 14,
+      "id": 16,
       "gridPos": {
         "h": 12,
         "w": 14,
@@ -1577,7 +1773,7 @@
         },
         "overrides": []
       },
-      "id": 15,
+      "id": 17,
       "gridPos": {
         "h": 12,
         "w": 10,
@@ -1810,7 +2006,7 @@
           }
         ]
       },
-      "id": 16,
+      "id": 18,
       "gridPos": {
         "h": 12,
         "w": 14,
@@ -1967,7 +2163,7 @@
           }
         ]
       },
-      "id": 17,
+      "id": 19,
       "gridPos": {
         "h": 12,
         "w": 10,
@@ -2032,7 +2228,7 @@
         },
         "overrides": []
       },
-      "id": 18,
+      "id": 20,
       "gridPos": {
         "h": 14,
         "w": 24,
@@ -2045,7 +2241,7 @@
       }
     },
     {
-      "id": 1019,
+      "id": 1021,
       "type": "row",
       "title": "Trends — $target",
       "collapsed": false,
@@ -2150,7 +2346,7 @@
         },
         "overrides": []
       },
-      "id": 20,
+      "id": 22,
       "gridPos": {
         "h": 10,
         "w": 12,
@@ -2256,7 +2452,7 @@
         },
         "overrides": []
       },
-      "id": 21,
+      "id": 23,
       "gridPos": {
         "h": 10,
         "w": 12,
@@ -2269,7 +2465,7 @@
       }
     },
     {
-      "id": 1022,
+      "id": 1024,
       "type": "row",
       "title": "Runtime on HITL — $target",
       "collapsed": false,
@@ -2377,7 +2573,7 @@
         },
         "overrides": []
       },
-      "id": 23,
+      "id": 25,
       "gridPos": {
         "h": 9,
         "w": 12,
@@ -2491,7 +2687,7 @@
         },
         "overrides": []
       },
-      "id": 24,
+      "id": 26,
       "gridPos": {
         "h": 9,
         "w": 12,
@@ -2632,7 +2828,7 @@
         },
         "overrides": []
       },
-      "id": 25,
+      "id": 27,
       "gridPos": {
         "h": 9,
         "w": 12,
@@ -2847,7 +3043,7 @@
           }
         ]
       },
-      "id": 26,
+      "id": 28,
       "gridPos": {
         "h": 10,
         "w": 16,
@@ -2928,7 +3124,7 @@
         },
         "overrides": []
       },
-      "id": 27,
+      "id": 29,
       "gridPos": {
         "h": 5,
         "w": 4,
@@ -3005,7 +3201,7 @@
         },
         "overrides": []
       },
-      "id": 28,
+      "id": 30,
       "gridPos": {
         "h": 5,
         "w": 4,
@@ -3082,7 +3278,7 @@
         },
         "overrides": []
       },
-      "id": 29,
+      "id": 31,
       "gridPos": {
         "h": 5,
         "w": 4,
@@ -3159,7 +3355,7 @@
         },
         "overrides": []
       },
-      "id": 30,
+      "id": 32,
       "gridPos": {
         "h": 5,
         "w": 4,
