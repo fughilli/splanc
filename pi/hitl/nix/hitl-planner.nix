@@ -19,19 +19,19 @@ let
   # Rollout (D-804 follow-up): rig-4 and rig-5 first, in shadow; rig-1 and rig-2
   # joined shadow 2026-12-21. D-971 (2026-12-26, owner): all four on, with a 5-minute
   # reserve (reserveAfterByHost), compared against the shadow baseline after 24 h.
+  # 2026-12-26: rigs 2, 4 and 5 back to shadow under the D-971 rule (p90 wait more
+  # than 25% worse after 8 h at a matched load: all jobs +47%, +93%, +82%); a
+  # schedsim replay found no setting that gains there. Rig-1 stays on (D-973).
   plannerByHost = {
     "hitl-rig-1" = "on";
-    "hitl-rig-2" = "on";
-    "hitl-rig-4" = "on";
-    "hitl-rig-5" = "on";
+    "hitl-rig-2" = "shadow";
+    "hitl-rig-4" = "shadow";
+    "hitl-rig-5" = "shadow";
   };
   # How long a queued request waits before its planned slot becomes binding (the
   # daemon's --planner-reserve-after; its built-in default is 30m). Unlisted = default.
   reserveAfterByHost = {
     "hitl-rig-1" = "5m";
-    "hitl-rig-2" = "5m";
-    "hitl-rig-4" = "5m";
-    "hitl-rig-5" = "5m";
   };
 in
 {
