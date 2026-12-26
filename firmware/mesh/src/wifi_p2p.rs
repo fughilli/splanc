@@ -202,6 +202,9 @@ pub struct P2pNeighbour {
     pub away: bool,
     pub away_guard_us: i64,
     last_seq: u16,
+    /// The guard opened a frame of it ([`Backhaul::opened`]): a member of this mesh, listed
+    /// in [`Backhaul::links`]. Learning needs only the clear header's mesh id.
+    pub proven: bool,
 }
 
 impl P2pNeighbour {
@@ -1050,6 +1053,9 @@ impl WifiP2p {
         let ch = self.channel;
         let n = self.neighbours[i].as_mut().unwrap();
         let dup = p.retry && p.seq == n.last_seq && (p.da == self.cfg.mac || p.da == p2p::BROADCAST);
+        if n.id != id {
+            n.proven = false; // another node behind the same address: prove it again
+        }
         n.id = id;
         n.rssi = rssi;
         n.rssi_avg_x16 += (rssi as i16 * 16 - n.rssi_avg_x16) / 8;
@@ -1095,7 +1101,19 @@ impl Backhaul for WifiP2p {
     }
 
     fn set_readable(&mut self, r: Readable) {
+        if self.readable != r {
+            // Another mesh's key (or none): what proved a neighbour before does not now.
+            for n in self.neighbours.iter_mut().flatten() {
+                n.proven = false;
+            }
+        }
         self.readable = r;
+    }
+
+    fn opened(&mut self, _now_us: i64, meta: &RxMeta, src: NodeId) {
+        if let Some(n) = self.neighbours.iter_mut().flatten().find(|n| n.mac == meta.src_mac && n.id == src) {
+            n.proven = true;
+        }
     }
 
     fn recv(&mut self, buf: &mut [u8]) -> Option<RxMeta> {
@@ -1117,7 +1135,7 @@ impl Backhaul for WifiP2p {
 
     fn links(&self, now_us: i64, out: &mut [crate::topo::Link]) -> usize {
         let mut n = 0usize;
-        for nb in self.neighbours.iter().flatten().filter(|nb| now_us - nb.last_us < LIVE_US) {
+        for nb in self.neighbours.iter().flatten().filter(|nb| nb.proven && now_us - nb.last_us < LIVE_US) {
             let range = self.ranging.link(now_us, nb.id).map(|r| crate::topo::RangeC::from_link(&r));
             let l = crate::topo::Link { node: nb.id, rssi: nb.rssi_avg(), tx_pct: crate::topo::Link::tx_pct_of(nb.tx_ok, nb.tx_fail), range };
             // Insert, strongest first (at most NEIGHBOURS: no sort needed).
@@ -1561,9 +1579,16 @@ mod tests {
         };
         heard(&mut w, 1_000_000, B, 0x1130, -60);
         heard(&mut w, 1_000_010, C, 0x2240, -35);
+        let mut out = [Link::EMPTY; 8];
+        assert_eq!(w.links(1_500_000, &mut out), 0, "heard, but nothing of theirs opened yet");
+        let meta = |mac| RxMeta { len: 0, rssi_dbm: 0, rx_us: 0, src_mac: mac, backhaul: BackhaulId(0) };
+        // A frame another node sealed, from B's address, proves nothing; their own do.
+        w.opened(1_000_020, &meta(B), 0x2240);
+        assert_eq!(w.links(1_500_000, &mut out), 0);
+        w.opened(1_000_020, &meta(B), 0x1130);
+        w.opened(1_000_020, &meta(C), 0x2240);
         w.neighbours.iter_mut().flatten().find(|n| n.id == 0x1130).unwrap().tx_ok = 3;
         w.neighbours.iter_mut().flatten().find(|n| n.id == 0x1130).unwrap().tx_fail = 1;
-        let mut out = [Link::EMPTY; 8];
         let n = w.links(1_500_000, &mut out);
         assert_eq!(&out[..n], &[Link { node: 0x2240, rssi: -35, tx_pct: TX_UNKNOWN, range: None }, Link { node: 0x1130, rssi: -60, tx_pct: 75, range: None }]);
         // Only room for one: the strongest.
@@ -1946,6 +1971,9 @@ mod tests {
             assert!(n.membership.is_member(), "node {i}");
             assert_eq!(n.neighbours.iter().flatten().count(), 2, "node {i} sees both others");
             assert_eq!(n.node.backhaul.neighbours.iter().flatten().count(), 2, "node {i} link table");
+            // Both are neighbours in the topology (mesh/peers): their frames opened.
+            let mut l = [crate::topo::Link::EMPTY; 8];
+            assert_eq!(n.links(t, &mut l), 2, "node {i} counts both others");
         }
         // Broadcast from A on STATUS, unicast with an end-to-end ack from B to C on REPLY.
         nodes[0].send(ALL, Port::Status, b"APP!bcast", false).unwrap();
@@ -2024,5 +2052,20 @@ mod tests {
         assert!(nodes.iter().all(|n| n.node.guard.stats.bad_mic == 0 && n.node.guard.stats.opened > 0));
         // Fan-out unicasts carried the data (default policy).
         assert!(nodes[0].node.backhaul.stats.fanout_ucasts > 0 && nodes[0].node.backhaul.stats.tx_ucast_ok > 0);
+        // A lamp that only names this mesh's id in its clear header (not sealed with its key):
+        // learned in the link table, never counted.
+        const SPOOF: [u8; 6] = [0x02, 0, 0, 0, 0x77, 0x07];
+        let f = frame_from(SPOOF, p2p::BROADCAST, 9, false, &envelope(creds.mesh_id, node_id_from_mac(&SPOOF)));
+        for k in 0..5 {
+            nodes[0].node.backhaul.on_frame(t + k, &f, Some(&rxv(-30, (t + k) as u32)));
+        }
+        t += 1_000;
+        let mut sc = vec![0u8; nodes[0].scratch_len()];
+        nodes[0].tick(t, &mut NoFlash, &mut sc, &mut |_| {});
+        assert!(nodes[0].node.guard.stats.bad_mic > 0, "its frames did not open");
+        assert_eq!(nodes[0].node.backhaul.neighbours.iter().flatten().count(), 3, "learned from its clear header");
+        let mut l = [crate::topo::Link::EMPTY; 8];
+        let n0 = nodes[0].links(t, &mut l);
+        assert_eq!(n0, 2, "the spoofer is not counted: {:?}", &l[..n0]);
     }
 }
