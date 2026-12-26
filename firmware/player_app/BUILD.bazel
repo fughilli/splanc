@@ -97,6 +97,7 @@ agent_bundle_info(
 exports_files([
     "board_caps.textproto",
     "board_caps_p4.textproto",
+    "board_caps_xiao.textproto",
 ])
 
 # The C ABI over the player stack, as the firmware links it. Bare-metal
