@@ -90,6 +90,7 @@ cases:
     "memory_workloads_test::a_realistic_scan_topology_is_stored_beside_its_map_and_plays": PR-21
     "memory_workloads_test::an_effect_past_the_buffer_is_refused_with_effect_too_large": PR-21
     "memory_workloads_test::an_effect_with_per_led_state_renders_every_led_at_the_cap": PR-21
+    "memory_workloads_test::the_current_map_stays_whole_while_a_new_one_decodes_off_flash": PR-21
   //firmware/player_app:perf_cost_counters_test:
     "perf_cost_counters_test::basic_perf_reports_cycle_spans_without_paying_for_opcode_counting": PR-27
     "perf_cost_counters_test::every_report_is_pinned_to_the_program_that_produced_it": PR-27
@@ -173,6 +174,8 @@ cases:
     "[target]": PR-40
   //pi/hitl/harness:mesh_neighbour:
     "[target]": PR-17
+  //pi/hitl/harness:mesh_reform_heap:
+    "[target]": PR-26
   //pi/hitl/harness:mesh_topic_pub:
     "[target]": PR-17
   //pi/hitl/harness:no_reboot_no_park:
@@ -213,10 +216,13 @@ cases:
     "pi.hitl.tests.test_catalog_stable_identity::test_multi_dut_env_keys_follow_the_per_dut_suffix_convention": PR-30
     "pi.hitl.tests.test_catalog_stable_identity::test_no_two_duts_on_one_host_share_a_physical_identity": PR-30
     "pi.hitl.tests.test_catalog_stable_identity::test_usb_discovery_keys_on_stable_byid_identity_not_a_port_slot": PR-30
+    "pi.hitl.tests.test_ci_orchestration::test_a_later_push_to_main_cancels_the_run_before_it": PR-36
+    "pi.hitl.tests.test_ci_orchestration::test_a_merge_train_is_compared_with_its_own_base_and_anything_else_with_main": PR-36
     "pi.hitl.tests.test_ci_orchestration::test_a_new_push_supersedes_its_own_in_flight_run": PR-36
     "pi.hitl.tests.test_ci_orchestration::test_ci_reserves_with_a_priority_class_from_the_event": PR-36
     "pi.hitl.tests.test_ci_orchestration::test_concurrency_group_is_scoped_per_ref_not_global": PR-36
     "pi.hitl.tests.test_ci_orchestration::test_merge_train_prs_reserve_in_the_merge_queue_class": PR-36
+    "pi.hitl.tests.test_ci_orchestration::test_only_mains_run_after_a_nohitl_train_leaves_the_top_rig_class": PR-36
     "pi.hitl.tests.test_ci_orchestration::test_poe_switch_login_reaches_the_tests_by_name_only": PR-36
     "pi.hitl.tests.test_ci_orchestration::test_post_merge_suite_is_gated_on_the_merge_train_and_fails_safe": PR-36
     "pi.hitl.tests.test_ci_orchestration::test_queue_waits_have_a_job_ceiling_not_a_fixed_timeout": PR-36
