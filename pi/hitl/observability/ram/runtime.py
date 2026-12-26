@@ -43,7 +43,18 @@ RX = {
         r"\[player-netstack\] .*?\btls=(\d+)/(\d+) slots=\d+/(\d+) slots_peak=(\d+) big=(\d+)"
     ),
 }
-STACK_TASKS = ("loopTask", "render", "xmit", "logdrain", "esp_timer", "wifi", "ble_ll", "tmrsvc")
+# meshtick: the mesh's tick stack while the mesh is on (mesh_glue.h; docs/design/mesh-ram-plan.md).
+STACK_TASKS = (
+    "loopTask",
+    "render",
+    "xmit",
+    "logdrain",
+    "esp_timer",
+    "wifi",
+    "ble_ll",
+    "tmrsvc",
+    "meshtick",
+)
 # Boot steps (firmware/player_app/boot_mark.h) and the heap each named phase takes:
 # (name, the step whose start begins it, the step whose start ends it).
 STEP_SETUP = 2
