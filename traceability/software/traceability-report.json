@@ -20,9 +20,9 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5410,
+    "test_cases": 5418,
     "test_cases_owned": 1025,
-    "test_cases_unowned": 4385,
+    "test_cases_unowned": 4393,
     "test_cases_quarantined": 0,
     "gaps": 52
   },
@@ -3292,6 +3292,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//pi/hitl/harness:netstack_c5_rx_sniff_imports": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
       "//pi/hitl/harness:netstack_examples_imports": {
         "cases": 1,
         "owned": 0,
@@ -3772,7 +3781,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1367,
+        "cases": 1374,
         "owned": 184,
         "quarantined": 0,
         "owners": [
@@ -18430,6 +18439,16 @@
       "synthetic": true
     },
     {
+      "case": "//pi/hitl/harness:netstack_c5_rx_sniff_imports#[target]",
+      "target": "//pi/hitl/harness:netstack_c5_rx_sniff_imports",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//pi/hitl/harness:netstack_examples_imports#[target]",
       "target": "//pi/hitl/harness:netstack_examples_imports",
       "path": "[target]",
@@ -29148,6 +29167,76 @@
       "status": "passed",
       "declared": [],
       "file": "pi/hitl/tests/test_mesh_txpower_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_netstack_c5_rx_sniff_core::test_device_fail_is_reported",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_netstack_c5_rx_sniff_core::test_device_fail_is_reported",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_netstack_c5_rx_sniff_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_netstack_c5_rx_sniff_core::test_device_pass_with_c6_header_fails_on_host",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_netstack_c5_rx_sniff_core::test_device_pass_with_c6_header_fails_on_host",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_netstack_c5_rx_sniff_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_netstack_c5_rx_sniff_core::test_device_pass_with_malformed_beacons_fails_on_host",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_netstack_c5_rx_sniff_core::test_device_pass_with_malformed_beacons_fails_on_host",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_netstack_c5_rx_sniff_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_netstack_c5_rx_sniff_core::test_no_verdict_line_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_netstack_c5_rx_sniff_core::test_no_verdict_line_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_netstack_c5_rx_sniff_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_netstack_c5_rx_sniff_core::test_parse_result_fields",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_netstack_c5_rx_sniff_core::test_parse_result_fields",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_netstack_c5_rx_sniff_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_netstack_c5_rx_sniff_core::test_pass",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_netstack_c5_rx_sniff_core::test_pass",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_netstack_c5_rx_sniff_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_netstack_c5_rx_sniff_core::test_vendor_still_receiving_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_netstack_c5_rx_sniff_core::test_vendor_still_receiving_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_netstack_c5_rx_sniff_core.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_no_reboot_no_park_core::test_frames_must_strictly_advance",
