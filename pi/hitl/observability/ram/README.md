@@ -30,6 +30,9 @@ symbol of the final ELF to it:
 - **object**: the `.o` (a source file) or, for Rust, `crate::module`.
 - **symbol**: demangled (`c++filt` when present), per-build hashes stripped, so it is stable
   across commits. Aliases (two names, one address) count once.
+- A local symbol that several inputs define with the same name and size (`__func__.3`, a
+  `static const` table of the same name in two libraries) is `<shared>`: the image's symbol
+  table doesn't say whose copy it is.
 - Bytes in a section that no symbol covers (string literals, alignment, blocks the linker
   script reserves) are `<no symbol>`.
 
