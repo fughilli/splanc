@@ -50,9 +50,9 @@
     --details-open: 0;
     display: grid;
     grid-template-columns:
-      calc(var(--rail-width) + (var(--rail-collapsed-width) - var(--rail-width)) * var(--rail-collapse))
+      calc(env(safe-area-inset-left, 0px) + var(--rail-width) + (var(--rail-collapsed-width) - var(--rail-width)) * var(--rail-collapse))
       minmax(0, 1fr)
-      calc(var(--details-width) * var(--details-open));
+      calc(max(var(--details-width) + var(--details-inset), env(safe-area-inset-right, 0px)) * var(--details-open));
   }
   .shell--desktop-nav.shell--rail-collapsed > .shell-page {
     --rail-collapse: 1;
@@ -67,9 +67,50 @@
       transition-property: --rail-collapse, --details-open;
     }
   }
-  .shell--desktop-nav .shell-page-content {
+  /* The outer columns absorb the side insets: the rail on the left, and on the
+     right the details column when it is open, else the content. */
+  .shell--desktop-nav:not(.shell--overlay) .shell-page-content {
     min-width: 0;
     min-height: 0;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-left: 0;
+  }
+  .shell--desktop-nav:is(.shell--details, :has(.desktop-details-selection:not(:empty))) .shell-page-content {
+    padding-right: 0;
+  }
+
+  .shell--desktop-nav {
+    /* The side inset the details column keeps clear, and the height it starts below. */
+    --details-inset: env(safe-area-inset-right, 0px);
+    --corner-clearance: 0px;
+  }
+  /* Unfolded sideways, the iPhone Duo insets the whole right side for a clock and
+     icons that end 100 px down: the column uses that side and starts below them.
+     A sideways iPhone with a camera cutout has the inset on both sides, and keeps it. */
+  .shell--status-corner.shell--desktop-nav {
+    --one-sided: max(0px, env(safe-area-inset-right, 0px) - env(safe-area-inset-left, 0px));
+    --details-inset: max(0px, env(safe-area-inset-right, 0px) - 10 * var(--one-sided));
+    --corner-clearance: min(100px, 10 * var(--one-sided));
+  }
+
+  /* Status icons only in the top right corner (native.ts isIphoneNative): what is
+     under them moves down, the columns beside them reach the top. */
+  .shell--status-corner.shell--desktop-nav:is(.shell--details, :has(.desktop-details-selection:not(:empty)))
+    .shell-page-content {
+    padding-top: 0;
+  }
+  .shell--status-corner.shell--desktop-nav .desktop-rail {
+    border-top-width: 0;
+  }
+  /* With no details column the content is under the icons too: a breadcrumb bar
+     shares their row, keeping its right end clear of them. */
+  .shell--status-corner.shell--desktop-nav .shell-page-content:has(> .app-bar--desktop-context) {
+    padding-top: 0;
+  }
+  .shell--status-corner.shell--desktop-nav:not(.shell--details, :has(.desktop-details-selection:not(:empty)))
+    .app-bar--desktop-context {
+    min-height: env(safe-area-inset-top, 0px);
+    padding-right: max(var(--sp-2), min(8.5rem, 10 * env(safe-area-inset-top, 0px)));
   }
 
   .shell--desktop-nav .desktop-rail {
@@ -84,6 +125,8 @@
     overflow-x: clip;
     padding: 0 calc(var(--rail-pad-open) - (var(--rail-pad-open) - var(--rail-pad-min)) * var(--rail-collapse))
       var(--sp-3);
+    border-top: env(safe-area-inset-top, 0px) solid transparent;
+    border-left: env(safe-area-inset-left, 0px) solid transparent;
     background: var(--surface);
     border-inline-end: 1px solid var(--border);
   }
@@ -460,6 +503,7 @@
     min-width: 0;
     container-type: inline-size;
     overflow: hidden auto;
+    padding: calc(env(safe-area-inset-top, 0px) + var(--corner-clearance)) var(--details-inset) 0 0;
     background: var(--surface);
     border-inline-start: 1px solid var(--border);
     overscroll-behavior: contain;
@@ -602,8 +646,10 @@
 
   /* Center dialogs when the app uses the sidebar. */
   .k-sheet-layer > .k-sheet {
-    inset: 50% auto auto 50%;
-    width: min(34rem, calc(100% - 2rem));
+    /* Centered in the area the side insets leave. */
+    inset: 50% auto auto calc(50% + (env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)) / 2);
+    width: min(34rem, calc(100% - 2rem - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+    padding-inline: var(--sp-4);
     height: auto;
     max-height: calc(100% - 3rem);
     border: 1px solid var(--border);

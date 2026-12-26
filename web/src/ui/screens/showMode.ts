@@ -470,7 +470,7 @@ export function ShowModeScreen(_router: Router): Screen {
       const p = document.createElement("p");
       p.className = "sheet-hint";
       p.textContent =
-        "This browser has no Web MIDI support (iOS/iPadOS Safari has none). Use Chrome or Edge on a computer or Android.";
+        "This browser has no Web MIDI support (iOS/iPadOS Safari has none). Use Chrome or Edge on a computer or Android, or the Splanc app on iPhone and iPad.";
       body.append(p);
       return;
     }

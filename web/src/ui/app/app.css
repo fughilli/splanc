@@ -3,7 +3,9 @@
 :root {
   --dock-control-size: max(54px, 3.5rem);
   --dock-gutter: var(--sp-4);
-  --dock-bottom-inset: calc(var(--dock-gutter) + env(safe-area-inset-bottom, 0px));
+  /* The home indicator ends 13 px into its inset: floating controls sit just above
+     it, as the system's own do, and never closer to the edge than the gutter. */
+  --dock-bottom-inset: max(var(--dock-gutter), env(safe-area-inset-bottom, 0px) - 13px);
   --dock-clearance: calc(var(--dock-control-size) + var(--dock-bottom-inset) + var(--sp-2));
 }
 
@@ -63,6 +65,11 @@ body.is-locked {
   background: var(--bg);
   transition: opacity var(--motion-screen) var(--appbar-menu-ease);
 }
+/* The one place page content clears the side insets: a landscape notch, or the
+   iPhone Duo's vertical status bar. Everything inside pads as if they were 0. */
+.shell:not(.shell--overlay) .shell-page-content {
+  padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+}
 .shell:has(> .appbar-menu-layer--open) {
   z-index: 130;
 }
@@ -110,8 +117,7 @@ body.is-locked {
   align-items: center;
   gap: var(--sp-1);
   padding-block: var(--app-bar-safe-top) var(--sp-1);
-  padding-left: max(var(--sp-1), env(safe-area-inset-left, 0px));
-  padding-right: max(var(--sp-1), env(safe-area-inset-right, 0px));
+  padding-inline: var(--sp-1);
   background: var(--bg);
 }
 @media (width < 600px) {
@@ -298,7 +304,11 @@ body.is-locked {
   justify-content: space-between;
   gap: var(--sp-2);
   padding-left: calc(var(--dock-gutter) + env(safe-area-inset-left, 0px));
-  padding-right: calc(var(--dock-gutter) + env(safe-area-inset-right, 0px));
+  /* Closed, the iPhone Duo insets only the right side, for a clock and icons centred
+     48 px from the edge: the add button goes in that strip, in line with them. */
+  --dock-side-inset: calc(var(--dock-gutter) + env(safe-area-inset-right, 0px));
+  padding-right: min(var(--dock-side-inset), max(48px - var(--dock-control-size) / 2,
+    var(--dock-side-inset) - 10 * max(0px, env(safe-area-inset-right, 0px) - env(safe-area-inset-left, 0px))));
   padding-bottom: var(--dock-bottom-inset);
   pointer-events: none;
 }
@@ -833,8 +843,7 @@ body.is-locked {
   min-height: 0;
   container-type: size;
   padding-block: var(--sp-2) var(--dock-bottom-inset);
-  padding-inline: max(var(--sp-4), env(safe-area-inset-left, 0px))
-    max(var(--sp-4), env(safe-area-inset-right, 0px));
+  padding-inline: var(--sp-4);
 }
 .detail-stage {
   position: relative;
@@ -1775,8 +1784,7 @@ body.is-locked {
 }
 .screen--fxedit .fxlayout {
   position: absolute;
-  inset: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px)
-    env(safe-area-inset-left, 0px);
+  inset: 0 0 env(safe-area-inset-bottom, 0px);
   min-height: 0;
 }
 .screen--fxedit.fxedit-toolbar-hidden .fxlayout {
@@ -3268,6 +3276,8 @@ body.is-locked {
   align-items: center;
   gap: var(--sp-2);
   padding: var(--sp-2) var(--sp-3);
+  padding-left: calc(env(safe-area-inset-left, 0px) + var(--sp-3));
+  padding-right: calc(env(safe-area-inset-right, 0px) + var(--sp-3));
   background: rgba(10, 10, 14, 0.6);
   color: #fff;
 }
@@ -3283,7 +3293,7 @@ body.is-locked {
 }
 .capture-live {
   position: absolute;
-  right: var(--sp-3);
+  right: calc(env(safe-area-inset-right, 0px) + var(--sp-3));
   bottom: calc(env(safe-area-inset-bottom, 0px) + 5rem);
   width: 38vw;
   max-width: 240px;
@@ -3299,8 +3309,8 @@ body.is-locked {
 }
 .capture-guide {
   position: absolute;
-  left: 0;
-  right: 0;
+  left: env(safe-area-inset-left, 0px);
+  right: env(safe-area-inset-right, 0px);
   bottom: calc(env(safe-area-inset-bottom, 0px) + 8.5rem);
   text-align: center;
   color: #ffd97a;
@@ -3308,7 +3318,7 @@ body.is-locked {
 }
 .capture-advanced {
   position: absolute;
-  left: var(--sp-3);
+  left: calc(env(safe-area-inset-left, 0px) + var(--sp-3));
   bottom: calc(env(safe-area-inset-bottom, 0px) + 5rem);
   width: min(70vw, 340px);
   background: rgba(10, 10, 14, 0.72);
@@ -3353,8 +3363,8 @@ body.is-locked {
 }
 .capture-solveprog {
   position: absolute;
-  left: var(--sp-4);
-  right: var(--sp-4);
+  left: calc(env(safe-area-inset-left, 0px) + var(--sp-4));
+  right: calc(env(safe-area-inset-right, 0px) + var(--sp-4));
   bottom: calc(env(safe-area-inset-bottom, 0px) + 5rem);
   background: rgba(10, 10, 14, 0.72);
   border-radius: var(--r-ctrl);
@@ -3453,6 +3463,8 @@ body.is-locked {
   flex-wrap: wrap;
   gap: var(--sp-2);
   padding: 0 var(--sp-3);
+  padding-left: calc(env(safe-area-inset-left, 0px) + var(--sp-3));
+  padding-right: calc(env(safe-area-inset-right, 0px) + var(--sp-3));
 }
 .capture-layerbtn {
   font: inherit;
@@ -3521,8 +3533,8 @@ body.is-locked {
 }
 .capture-review {
   position: absolute;
-  left: var(--sp-3);
-  right: var(--sp-3);
+  left: calc(env(safe-area-inset-left, 0px) + var(--sp-3));
+  right: calc(env(safe-area-inset-right, 0px) + var(--sp-3));
   bottom: calc(env(safe-area-inset-bottom, 0px) + 1.2rem);
   background: rgba(10, 10, 14, 0.86);
   border: 1px solid rgba(255, 255, 255, 0.18);

@@ -585,7 +585,6 @@ export const GUIDE_TOPICS: GuideTopic[] = [
     // A tap on a library row now plays + tunes (the tune sheet); open the
     // editor directly.
     screenshot: "#/effects/edit/builtin-rainbow-sweep",
-    screenshotDemo: "effect",
     screenshotWaitMs: 2800,
     steps: [
       {
@@ -719,8 +718,9 @@ export const GUIDE_TOPICS: GuideTopic[] = [
             "existing mapping needs them). Everything else on the Twister is kept. It then reads " +
             "the encoders back and maps them in Show Mode.",
           "This needs Web MIDI with SysEx: Chrome or Edge on a computer or Android, which ask " +
-            "you to let the site control MIDI devices. iOS/iPadOS Safari has no Web MIDI; use " +
-            "DJ TechTools' Midi Fighter Utility there (set the encoder's MIDI type to " +
+            "you to let the site control MIDI devices, or the Splanc app on iPhone and iPad. " +
+            "iOS/iPadOS Safari has no Web MIDI; without the app, use " +
+            "DJ TechTools' Midi Fighter Utility (set the encoder's MIDI type to " +
             "ENC 3FH/41H), then learn it in Show Mode. If an older Twister firmware doesn't " +
             "answer the settings read, Splanc can still write the chosen encoders after an " +
             "explicit overwrite confirmation; replug the Twister afterwards.",
@@ -936,7 +936,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
       {
         body: [
           "Splanc can drive effect parameters from a hardware MIDI controller. Under " +
-            "Settings ▸ MIDI you enable Web MIDI, see connected devices, and give physical " +
+            "Settings ▸ MIDI you enable MIDI, see connected devices, and give physical " +
             "controls semantic names: wiggle a knob, type \"speed\", assign.",
         ],
       },

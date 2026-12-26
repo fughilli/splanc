@@ -38,8 +38,7 @@
   {
     "id": "effect-editor",
     "route": "#/effects/edit/builtin-rainbow-sweep",
-    "waitMs": 2800,
-    "demo": "effect"
+    "waitMs": 2800
   },
   {
     "id": "effect-editor-disassembly",
@@ -47,8 +46,7 @@
     "clicks": [
       ".fxlayout-tablist >> text=Disassembly"
     ],
-    "waitMs": 1200,
-    "demo": "effect"
+    "waitMs": 1200
   },
   {
     "id": "effect-editor-device",
@@ -56,8 +54,7 @@
     "clicks": [
       ".fxlayout-tablist >> text=Device"
     ],
-    "waitMs": 1000,
-    "demo": "effect"
+    "waitMs": 1000
   },
   {
     "id": "show-mode",

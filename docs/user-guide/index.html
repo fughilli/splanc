@@ -330,7 +330,7 @@
 </ul>
 <h4>Set up a Midi Fighter Twister from Splanc</h4>
 <p><strong>MIDI map ▸ Set up Midi Fighter Twister</strong> (also in Settings ▸ MIDI) configures the Twister over SysEx: pick the encoders for Deck A and Deck B, choose whether a fast turn accelerates, and whether pushing loads. Splanc reads the Twister's current settings, shows exactly what will change, and after you confirm writes only those fields (MIDI type → ENC 3FH/41H, sensitivity, push action, and CC/channel when an existing mapping needs them). Everything else on the Twister is kept. It then reads the encoders back and maps them in Show Mode.</p>
-<p>This needs Web MIDI with SysEx: Chrome or Edge on a computer or Android, which ask you to let the site control MIDI devices. iOS/iPadOS Safari has no Web MIDI; use DJ TechTools' Midi Fighter Utility there (set the encoder's MIDI type to ENC 3FH/41H), then learn it in Show Mode. If an older Twister firmware doesn't answer the settings read, Splanc can still write the chosen encoders after an explicit overwrite confirmation; replug the Twister afterwards.</p>
+<p>This needs Web MIDI with SysEx: Chrome or Edge on a computer or Android, which ask you to let the site control MIDI devices, or the Splanc app on iPhone and iPad. iOS/iPadOS Safari has no Web MIDI; without the app, use DJ TechTools' Midi Fighter Utility (set the encoder's MIDI type to ENC 3FH/41H), then learn it in Show Mode. If an older Twister firmware doesn't answer the settings read, Splanc can still write the chosen encoders after an explicit overwrite confirmation; replug the Twister afterwards.</p>
 </div>
 </article>
 </section>
@@ -451,7 +451,7 @@
 <div class="topic-body">
 <h3>MIDI controllers</h3>
 <p class="summary">Name physical knobs and bind them to effect parameters.</p>
-<p>Splanc can drive effect parameters from a hardware MIDI controller. Under Settings ▸ MIDI you enable Web MIDI, see connected devices, and give physical controls semantic names: wiggle a knob, type &quot;speed&quot;, assign.</p>
+<p>Splanc can drive effect parameters from a hardware MIDI controller. Under Settings ▸ MIDI you enable MIDI, see connected devices, and give physical controls semantic names: wiggle a knob, type &quot;speed&quot;, assign.</p>
 <p>Those names are global, so any effect with a matching uniform can bind to them. The per-effect binding itself lives in the effect editor's Uniforms pane.</p>
 <h4>Endless encoders</h4>
 <p>Show Mode's MIDI map binds encoders to browse the effects list, in absolute or relative mode (see Show Mode &amp; the mixing deck). <strong>Set up Midi Fighter Twister</strong> switches a Twister's encoders to relative mode from here.</p>
