@@ -45,6 +45,7 @@
     /* Collapsed rail: as narrow as the 44 px (touch: 48 px) hit area allows. */
     --rail-icon-slot: 2.5rem;
     --rail-item-size: 2.75rem;
+    --rail-link-height: var(--rail-item-size);
     --rail-collapsed-width: calc(var(--rail-item-size) + 0.5rem);
     --details-full-width: clamp(12rem, min(30vw, max(18.5rem, 25vw)), 25rem);
     --library-gutter: 1.25rem;
@@ -124,7 +125,11 @@
     /* The open rail's inset narrows toward the collapsed one as it closes, so an
        icon stays put while the rail is swiped or animates between the two. */
     --rail-pad-open: 0.75rem;
-    --rail-pad-min: calc((var(--rail-collapsed-width) - var(--rail-icon-slot)) / 2);
+    --rail-pad-min: calc((var(--rail-collapsed-width) - var(--rail-item-size)) / 2);
+    /* Everything below follows --rail-collapse, so icons glide with the width. */
+    --rail-slot: calc(var(--rail-icon-slot) + (var(--rail-item-size) - var(--rail-icon-slot)) * var(--rail-collapse));
+    --rail-gap: calc(var(--sp-3) * (1 - var(--rail-collapse)));
+    --rail-label-opacity: calc(1 - 1.6 * var(--rail-collapse));
     display: flex;
     flex-direction: column;
     min-width: 0;
@@ -159,6 +164,8 @@
   }
   .desktop-rail-header {
     --rail-brand-size: clamp(2.125rem, 5.5vw, 2.625rem);
+    --rail-toggle-size: calc(var(--rail-brand-size) + (var(--rail-item-size) - var(--rail-brand-size)) * var(--rail-collapse));
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -166,19 +173,23 @@
     min-height: var(--desktop-bar-height);
   }
   .desktop-rail-toggle.k-iconbtn {
-    flex: 0 0 var(--rail-brand-size);
-    width: var(--rail-brand-size);
-    height: var(--rail-brand-size);
+    /* At the right end; a collapsed rail leaves it over the logo. */
+    position: absolute;
+    inset: 50% 0 auto auto;
+    translate: 0 -50%;
+    width: var(--rail-toggle-size);
+    height: var(--rail-toggle-size);
     color: var(--text);
   }
   @media (hover: none) {
-    .desktop-rail-toggle.k-iconbtn:hover {
+    :is(.desktop-rail-toggle, .desktop-details-toggle).k-iconbtn:hover {
       background: transparent;
     }
   }
   .desktop-rail .appbar-menu-brand {
-    order: -1;
-    min-width: 0;
+    min-width: var(--rail-brand-size);
+    max-width: calc(100% - var(--rail-toggle-size) * (1 - var(--rail-collapse)));
+    margin-inline-start: calc((var(--rail-item-size) - var(--rail-brand-size)) / 2 * var(--rail-collapse));
     overflow: hidden;
     padding: 0;
     gap: var(--sp-3);
@@ -199,24 +210,14 @@
     height: 1.25rem;
     color: var(--text-dim);
   }
-  .shell--rail-collapsed .desktop-rail-header {
-    display: grid;
-    place-content: center;
-    justify-items: center;
-  }
-  .shell--rail-collapsed .desktop-rail-header > * {
-    grid-area: 1 / 1;
-  }
   .shell--rail-collapsed .desktop-rail-toggle.k-iconbtn {
-    width: var(--rail-item-size);
-    height: var(--rail-item-size);
     /* The full size is the hit area; the visible chip is 4 px smaller. */
     border: 2px solid transparent;
     background-clip: padding-box;
     border-radius: var(--r-card);
   }
-  .shell--rail-collapsed .desktop-rail .appbar-menu-brand > span {
-    display: none;
+  .desktop-rail .appbar-menu-brand > span {
+    opacity: var(--rail-label-opacity);
   }
   .shell--rail-collapsed .desktop-rail-toggle svg {
     opacity: 0;
@@ -249,6 +250,8 @@
   .desktop-nav-secondary,
   .desktop-nav-tools {
     display: grid;
+    /* Not `auto`: a link's label would widen the column past a collapsed rail. */
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--sp-1);
   }
   .desktop-nav-secondary {
@@ -268,11 +271,11 @@
   .desktop-nav-link {
     box-sizing: border-box;
     display: grid;
-    grid-template-columns: var(--rail-icon-slot) minmax(0, 1fr);
+    grid-template-columns: var(--rail-slot) minmax(0, 1fr);
     align-items: center;
-    column-gap: var(--sp-3);
+    column-gap: var(--rail-gap);
     width: 100%;
-    min-height: var(--rail-item-size);
+    min-height: calc(var(--rail-link-height) + (var(--rail-item-size) - var(--rail-link-height)) * var(--rail-collapse));
     overflow: hidden;
     padding: var(--sp-1) 0;
     border: 0;
@@ -300,8 +303,8 @@
     text-overflow: ellipsis;
   }
   @media (max-height: 680px) {
-    .desktop-nav-link {
-      min-height: 2.25rem;
+    .shell.shell--desktop-nav {
+      --rail-link-height: 2.25rem;
     }
   }
   .desktop-nav-link:hover {
@@ -323,8 +326,8 @@
   }
   .desktop-connection.k-pill {
     display: grid;
-    grid-template-columns: calc(var(--rail-icon-slot) - 2px) minmax(0, 1fr);
-    gap: var(--sp-3);
+    grid-template-columns: calc(var(--rail-slot) - 2px) minmax(0, 1fr);
+    gap: var(--rail-gap);
     flex-shrink: 0;
     min-height: var(--rail-item-size);
     max-width: 100%;
@@ -342,9 +345,6 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .shell--rail-collapsed .desktop-rail {
-    padding-inline: calc((var(--rail-collapsed-width) - var(--rail-item-size)) / 2);
-  }
   .shell--rail-collapsed .desktop-rail nav {
     scrollbar-width: none;
   }
@@ -352,19 +352,14 @@
     display: none;
   }
   .shell--rail-collapsed .desktop-rail :is(.desktop-nav-link, .desktop-connection.k-pill) {
-    grid-template-columns: minmax(0, 1fr) 0;
-    column-gap: 0;
-    width: var(--rail-item-size);
-    min-height: var(--rail-item-size);
-    margin-inline: auto;
+    grid-template-columns: calc(var(--rail-slot) - 4px) minmax(0, 1fr);
     /* The full size is the hit area; the visible chip is 4 px smaller. */
     border: 2px solid transparent;
     background-clip: padding-box;
     border-radius: var(--r-card);
   }
-  .shell--rail-collapsed .desktop-rail :is(.desktop-nav-link, .desktop-connection) > span:last-child {
-    padding-inline: 0;
-    opacity: 0;
+  .desktop-rail :is(.desktop-nav-link, .desktop-connection) > span:last-child {
+    opacity: var(--rail-label-opacity);
   }
   @media (prefers-reduced-motion: no-preference) {
     .desktop-rail-header :is(img, svg) {
@@ -387,9 +382,6 @@
       .shell--rail-collapsed .desktop-rail-toggle:hover svg {
         transform: none;
       }
-    }
-    .desktop-rail :is(.desktop-nav-link, .desktop-connection) > span:last-child {
-      transition: opacity var(--motion-micro) var(--ease);
     }
   }
 
@@ -549,17 +541,42 @@
       transition-property: --rail-collapse, --details-open, --details-collapse;
     }
   }
-  .shell--details-dragging > .shell-page {
+  /* detailsMotion.ts drives the width and every button. */
+  .shell--details-moving > .shell-page,
+  .shell--details-moving .desktop-details-home :is(.k-btn, .k-actiontile, .k-iconbtn) {
     transition: none !important;
   }
-  /* Slides under the finger instead of rewrapping. */
-  .shell--details-dragging .desktop-details-home {
+  /* Keeps its full layout while the column's width changes. */
+  .shell--details-moving:not(.shell--details-slim) .desktop-details-home {
     width: calc(var(--details-full-width) - 1px);
     user-select: none;
     -webkit-user-select: none;
   }
+  /* Scrolls itself, so its edges can fade while the column's background stays. */
   .desktop-details-home {
-    min-height: 100%;
+    box-sizing: border-box;
+    height: 100%;
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+  .shell--details-slim .desktop-details-home {
+    scrollbar-width: none;
+  }
+  .shell--details-slim .desktop-details-home::-webkit-scrollbar {
+    display: none;
+  }
+  /* edgeFade.ts: more to scroll to past this edge. */
+  .edge-fade {
+    --fade-mask: linear-gradient(
+      to bottom,
+      transparent,
+      #000 var(--fade-top, 0px),
+      #000 calc(100% - var(--fade-bottom, 0px)),
+      transparent
+    );
+    -webkit-mask-image: var(--fade-mask);
+    mask-image: var(--fade-mask);
   }
   .desktop-details-home,
   .desktop-details-home * {
@@ -1184,11 +1201,11 @@
 
 /* Touch and compact layouts keep their scrollports without visible tracks. */
 @media (width < 960px), (any-pointer: coarse) {
-  :is(.appbar-menu, .desktop-rail nav, .desktop-details, .detail-panel, .k-sheet, .k-sheet > :nth-child(2)) {
+  :is(.appbar-menu, .desktop-rail nav, .desktop-details, .desktop-details-home, .detail-panel, .k-sheet, .k-sheet > :nth-child(2)) {
     scrollbar-width: none;
     scrollbar-gutter: auto;
   }
-  :is(.appbar-menu, .desktop-rail nav, .desktop-details, .detail-panel, .k-sheet, .k-sheet > :nth-child(2))::-webkit-scrollbar {
+  :is(.appbar-menu, .desktop-rail nav, .desktop-details, .desktop-details-home, .detail-panel, .k-sheet, .k-sheet > :nth-child(2))::-webkit-scrollbar {
     display: none;
   }
 }

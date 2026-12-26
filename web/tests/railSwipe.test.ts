@@ -5,6 +5,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { slimPose } from "../src/ui/app/detailsMotion";
+import { EDGE_FADE_PX, fadeLengths } from "../src/ui/app/edgeFade";
 import {
   EDGE_GUARD_PX,
   FLING_PX_PER_MS,
@@ -230,4 +232,24 @@ test("detaching removes every listener", () => {
   const detach = attachRailSwipe(h);
   detach();
   for (const [type, fns] of f.listeners) assert.equal(fns.length, 0, type);
+});
+
+test("an edge fades only while there is more past it", () => {
+  assert.deepEqual(fadeLengths(0, 400, 400), { top: 0, bottom: 0 }, "nothing to scroll");
+  assert.deepEqual(fadeLengths(0, 400, 401), { top: 0, bottom: 0 }, "rounding");
+  assert.deepEqual(fadeLengths(0, 400, 600), { top: 0, bottom: EDGE_FADE_PX });
+  assert.deepEqual(fadeLengths(12, 400, 600), { top: 12, bottom: EDGE_FADE_PX }, "grows with the scroll");
+  assert.deepEqual(fadeLengths(200, 400, 600), { top: EDGE_FADE_PX, bottom: 0 });
+});
+
+test("a panel button starts as the square around its icon, on the icon's spot", () => {
+  const full = { left: 16, top: 200, width: 240, height: 48 };
+  const icon = { left: 32, top: 215, width: 18, height: 18 };
+  const slim = { left: 4, top: 60, width: 48, height: 48 };
+  const slimIcon = { left: 19, top: 75, width: 18, height: 18 };
+  assert.deepEqual(slimPose(full, icon, slim, slimIcon), {
+    transform: "translate(-13px, -140px)",
+    // 48 px square around the icon's centre (25, 24) of the full button.
+    clipPath: "inset(0px 191px 0px 1px round 8px)",
+  });
 });

@@ -5,6 +5,8 @@
  */
 
 import { Button, IconButton, StatusPill, TabHighlight, icon, type IconName, type PillHandle } from "../kit";
+import { DetailsMotion } from "./detailsMotion";
+import { attachEdgeFade } from "./edgeFade";
 import { attachRailSwipe } from "./railSwipe";
 import { isAiConfigured } from "../../effects/ai/provider";
 import { clearDetails, WIDE_NAV_QUERY } from "../kit/details";
@@ -139,7 +141,12 @@ export class Shell {
   private detailsSelection!: HTMLElement;
   private detailsToggle!: HTMLButtonElement;
   private detailsCaption!: HTMLElement;
+  private detailsHome!: HTMLElement;
+  private detailsMotion!: DetailsMotion;
   private detailsCollapsed = readFlag(DETAILS_KEY) ?? false;
+  /** Showing icons only, or on the way there. */
+  private detailsSlim = false;
+  private reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   private detailsView: { el: HTMLElement; anchor: Comment } | undefined;
   private wideNav = window.matchMedia(WIDE_NAV_QUERY);
   private compactRail = window.matchMedia(COMPACT_RAIL_QUERY);
@@ -167,6 +174,8 @@ export class Shell {
     content.append(this.appBar, this.outlet, this.bottomDock);
     this.page.append(this.rail, content, this.details);
     this.root.append(this.page, this.menuLayer);
+    this.detailsMotion = new DetailsMotion({ root: this.root, page: this.page, home: this.detailsHome });
+    this.syncDetailsCollapsed();
     this.wideNav.addEventListener("change", () => {
       this.closeMenu();
       this.syncBackLabel();
@@ -262,7 +271,7 @@ export class Shell {
     this.detailsToggle = IconButton("sidebar-right", {
       className: "desktop-details-toggle",
       onClick: () => {
-        const collapse = !this.root.classList.contains("shell--details-slim");
+        const collapse = !this.detailsSlim;
         // An open map tool keeps the panel wide: put it away first.
         if (collapse) this.openTool()?.click();
         this.setDetailsCollapsed(collapse);
@@ -273,13 +282,14 @@ export class Shell {
     this.detailsSelection = document.createElement("div");
     this.detailsSelection.className = "desktop-details-selection";
     this.details.append(home, this.detailsSelection);
-    this.syncDetailsCollapsed();
+    this.detailsHome = home;
+    attachEdgeFade(home);
     if (typeof MutationObserver !== "undefined") {
       const observer = new MutationObserver(() => this.syncDetailsCollapsed());
       observer.observe(this.detailsSelection, { childList: true });
       observer.observe(this.detailsContent, { subtree: true, attributeFilter: ["aria-expanded"] });
     }
-    this.attachDetailsSwipe(home);
+    this.attachDetailsSwipe();
   }
 
   /** The map tool whose panel is open in the details column, if any. */
@@ -296,40 +306,46 @@ export class Shell {
   /** Icons only when collapsed, but at full width while something is open in it:
    * the selected item's panel, or a map tool. */
   private syncDetailsCollapsed(): void {
-    const slim = this.detailsCollapsed && this.detailsSelection.childElementCount === 0 && !this.openTool();
-    this.root.classList.toggle("shell--details-slim", slim);
+    const selected = this.detailsSelection.childElementCount > 0;
+    const slim = this.detailsCollapsed && !selected && !this.openTool();
+    if (selected || !this.detailsCanMove()) {
+      this.detailsMotion.finish(slim);
+      this.root.classList.toggle("shell--details-slim", slim);
+    } else if (slim !== this.detailsSlim) this.detailsMotion.settle(slim);
+    this.detailsSlim = slim;
     const label = slim ? "Expand panel" : "Collapse panel to icons";
     this.detailsToggle.title = label;
     this.detailsToggle.setAttribute("aria-label", label);
     this.detailsToggle.setAttribute("aria-expanded", String(!slim));
   }
 
+  private detailsCanMove(): boolean {
+    return this.wideNav.matches && !this.reducedMotion.matches && this.root.isConnected &&
+      this.detailsHome.getBoundingClientRect().width > 0;
+  }
+
   /** Swipe the panel closed to the right and open to the left, as the rail. */
-  private attachDetailsSwipe(home: HTMLElement): void {
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+  private attachDetailsSwipe(): void {
     let startCollapsed = false;
     attachRailSwipe({
-      rail: home,
+      rail: this.detailsHome,
       side: "right",
       // Not over an open tool: its sliders take horizontal drags.
       enabled: () => this.wideNav.matches && this.root.classList.contains("shell--desktop-nav") && !this.openTool(),
-      collapsed: () => this.root.classList.contains("shell--details-slim"),
+      collapsed: () => this.detailsSlim,
       travel: () => this.measure("var(--details-full-width)") - this.measure("var(--rail-collapsed-width)"),
       begin: (collapsed) => {
         startCollapsed = collapsed;
-        if (reduced.matches) return;
-        this.page.style.setProperty("--details-collapse", collapsed ? "1" : "0");
-        this.root.classList.add("shell--details-dragging");
-        this.root.classList.remove("shell--details-slim");
+        if (this.detailsCanMove()) this.detailsMotion.begin();
       },
-      follow: (progress) => this.page.style.setProperty("--details-collapse", String(1 - progress)),
+      follow: (progress) => {
+        if (this.detailsMotion.active) this.detailsMotion.follow(progress);
+      },
       end: (collapsed) => {
-        this.page.style.removeProperty("--details-collapse");
-        this.root.classList.remove("shell--details-dragging");
         if (collapsed !== startCollapsed) this.setDetailsCollapsed(collapsed);
-        else this.syncDetailsCollapsed();
+        else if (this.detailsMotion.active) this.detailsMotion.settle(collapsed); // back to where it was
       },
-      reducedMotion: () => reduced.matches,
+      reducedMotion: () => this.reducedMotion.matches,
     });
   }
 
@@ -378,6 +394,7 @@ export class Shell {
     this.railInstall.className = "desktop-nav-install";
     secondary.append(tools, this.railInstall);
     nav.append(primary, secondary);
+    attachEdgeFade(nav);
     this.desktopStatus = StatusPill(() => {
       void import("../screens/deviceSheet").then(({ openConnectionSheet }) => openConnectionSheet());
     });
@@ -392,7 +409,6 @@ export class Shell {
   /** Swipe right on the collapsed rail to open it, left on the open rail to close
    * it (touch and pen; railSwipe.ts holds the rules and the thresholds). */
   private attachRailSwipe(): void {
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
     let startCollapsed = false;
     attachRailSwipe({
       rail: this.rail,
@@ -401,7 +417,7 @@ export class Shell {
       travel: () => this.measure("var(--rail-width)") - this.measure("var(--rail-collapsed-width)"),
       begin: (collapsed) => {
         startCollapsed = collapsed;
-        if (reduced.matches) return; // no live follow: it just settles on release
+        if (this.reducedMotion.matches) return; // no live follow: it just settles on release
         // Hold the current width, show the open layout and let the finger move it.
         this.page.style.setProperty("--rail-collapse", collapsed ? "1" : "0");
         this.root.classList.add("shell--rail-dragging");
@@ -418,7 +434,7 @@ export class Shell {
         }
         this.syncRailCollapsed();
       },
-      reducedMotion: () => reduced.matches,
+      reducedMotion: () => this.reducedMotion.matches,
     });
   }
 
@@ -631,7 +647,8 @@ export class Shell {
     const headerFocused = focused === this.backBtn || focused === this.menuTrigger || this.details.contains(focused) ||
       this.titleEl.contains(focused) || this.subpageAction?.contains(focused);
     clearDetails(this.detailsSelection);
-    this.details.scrollTop = 0;
+    this.detailsMotion.finish(this.detailsSlim);
+    this.detailsHome.scrollTop = 0;
     this.detailsView?.anchor.remove();
     this.detailsContent.replaceChildren();
     this.detailsView = undefined;
@@ -688,6 +705,7 @@ export class Shell {
     this.detailsAction.setAttribute("aria-label", this.addButton.title);
     this.detailsAction.querySelector("span")!.textContent = this.addButton.title;
     this.syncDetailsCollapsed();
+    this.detailsMotion.finish(this.detailsSlim);
     this.syncTabs(this.activeTab);
     const path = sectionRoute(location.hash.slice(1));
     const section = this.railLinks.has(path) ? path : this.desktopParent?.to ?? path;
