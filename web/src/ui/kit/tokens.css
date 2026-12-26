@@ -15,6 +15,7 @@
   --text: #e8e8ea;
   --text-dim: #9a9aa2;
   --accent: #5b7cfa;
+  --on-accent: #fff; /* text on a fill of --accent (appearance.ts) */
   --accent-quiet: #2b3566;
   --ok: #37c871;
   --warn: #e3b341;
@@ -81,7 +82,7 @@ a {
   justify-content: center;
   gap: var(--sp-2);
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent, #fff);
   border: 0;
   border-radius: var(--r-ctrl);
   padding: 0.65rem 1.2rem;
@@ -264,7 +265,7 @@ a {
 }
 .k-chip.k-chip--on {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent, #fff);
 }
 
 /* Sliding on/off switch (track + knob). */
@@ -300,7 +301,7 @@ a {
   border-color: var(--accent);
 }
 .k-switch.k-switch--on .k-switch-knob {
-  background: #fff;
+  background: var(--on-accent);
   transform: translate(calc(var(--sw-w) - var(--sw-h)), -50%);
 }
 
