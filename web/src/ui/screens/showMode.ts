@@ -24,6 +24,11 @@
  * The fixtures row picks which mesh members the show controls (showFixtures.ts) and shows
  * what comes out of each; the decks preview their effect on those fixtures
  * (showPreviews.ts). With nothing connected all of it still runs, in the previews alone.
+ *
+ * A cue is a scene (desk D-956): the Scenes list beside the effects cues a saved scene on
+ * every lamp of the mesh from one instant (cue_scene, net/sceneWrite.ts), and says which
+ * scene shows and this lamp's own entry. Scene cues are MIDI-mappable too (scene.prev /
+ * scene.next / scene.cue); what each lamp answered goes to the lamp's Events.
  */
 
 import { linkGroupsBeforeSend, toastGroupWarnings } from "../../fx/groupSend";
@@ -67,18 +72,26 @@ import {
   connectedFixtures, meshTargets, previewFixtures, savedMeshPick, savedPreviewPick, saveMeshPick, savePreviewPick, togglePick,
   type MeshPick, type ShowFixture, type ShowMember,
 } from "./showFixtures";
+import { DeckControls } from "./showDeckControls";
 import { MAX_PREVIEWED, ShowPreviews } from "./showPreviews";
+import type { FxUniform } from "../../fx/preview";
+import type { UniformValueFlat } from "../../net/proto";
 import type { FixtureLayout } from "./effectFixturePreview";
-import { meshSectionModel, type MeshSectionModel } from "./meshModel";
+import { meshSectionModel, nodeLabel, type MeshSectionModel } from "./meshModel";
 import { deviceCanGateway, deviceHasMesh, isBridgeFirmware, MESH_TARGET_NODES_MAX } from "../../net/mesh";
 import { ServerErrorReply, type LedMapperClient } from "../../net/client";
-import { ensureUnlocked } from "../../net/meshAdmin";
+import { ensureUnlocked, isMemberOf, type MeshAdminClient } from "../../net/meshAdmin";
 import { meshAllPref, meshSignerLookup } from "../../store/meshSession";
 import { meshStore } from "../../store/meshStore";
 import { mapStore } from "../../store/mapStore";
 import { deviceMap, learnDeviceMap, loadSceneLayout } from "../../store/previewMap";
 import { appState } from "../app/state";
 import type { Router, Screen } from "../app/router";
+import { sceneStore, targetWords, type LampSetBook, type SceneRecord } from "../../store/sceneStore";
+import { deviceEvents, sceneEvent } from "../../store/deviceEvents";
+import { MESH_SCENES_FEATURE, type SceneState } from "../../net/scenes";
+import { cueSceneOn, outcomeSummary, sceneOnMesh, type SceneClient } from "../../net/sceneWrite";
+import { installSceneStyles } from "./scenes.css";
 
 interface DeckState {
   effectId: string | null;
@@ -97,6 +110,7 @@ const POLL_MS = 2500;
 const SETTLE_MS = 15_000;
 
 export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement } {
+  installSceneStyles();
   const el = document.createElement("div");
   el.className = "screen show-screen";
 
@@ -179,11 +193,56 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
   }
 
   /** `here`: changed on this screen, so the lamp may take a moment to say the same. */
-  function setDeck(deck: 0 | 1, next: DeckState, here = true): void {
+  function setDeck(deck: 0 | 1, next: DeckState, here = true, cued?: FxUniform[]): void {
     decks[deck] = next;
     if (here) changedAt[deck] = performance.now();
     showDeck(deck);
+    void loadAdjust(deck, cued);
     render();
+  }
+
+  // -- adjusting the decks ----------------------------------------------------
+
+  const adjust = ([0, 1] as const).map((deck) => new DeckControls(deck, {
+    onChange: (slot, value) => {
+      previews.setValues(deck, adjust[deck].values());
+      // A paused deck isn't running on the lamp: it gets its values when it plays again.
+      if (connected() && decks[deck].playing) appState.client?.live.setUniform(slot, value, deck);
+    },
+    onCommit: () => {
+      if (connected()) appState.client?.live.commit(deck);
+    },
+  })) as [DeckControls, DeckControls];
+  /** The program each deck's adjustments are for. */
+  const adjusting: [string | null, string | null] = [null, null];
+  /** The lamp's values for the effect on each deck, as last read. */
+  const lampValues: [UniformValueFlat[], UniformValueFlat[]] = [[], []];
+
+  /** Show the adjustments of the effect on `deck`. `cued`: just cued with these, so it
+   * starts over from its defaults. */
+  async function loadAdjust(deck: 0 | 1, cued?: FxUniform[]): Promise<void> {
+    const { effectId, source } = decks[deck];
+    const program = effectId && source !== null ? `${effectId} ${source}` : null;
+    if (!cued && program === adjusting[deck]) return;
+    adjusting[deck] = program;
+    if (cued) {
+      lampValues[deck] = [];
+      adjust[deck].load(cued);
+      previews.setValues(deck, adjust[deck].values());
+      return;
+    }
+    adjust[deck].clear();
+    if (source === null || program === null) return;
+    const r = await compiler.compile(source).catch(() => null);
+    if (!r?.ok || !mounted || adjusting[deck] !== program) return;
+    adjust[deck].load(r.uniforms);
+    adjust[deck].follow(lampValues[deck], performance.now());
+  }
+
+  /** Send a deck's values again, to a lamp that just (re)started its effect. */
+  function resendValues(deck: 0 | 1): void {
+    const values = adjust[deck].values();
+    if (connected() && values.length > 0) appState.client?.live.setUniforms(values, { deck });
   }
 
   function showDeck(deck: 0 | 1): void {
@@ -266,7 +325,9 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
         const { effectId, source, playing } = decks[deck];
         if (!effectId || source === null || !playing) continue;
         const r = await compiler.compile(source);
-        if (r.ok) await c.meshShareEffect(effectId, r.bytecode, { deck, nodes: [node], skipGateway: true });
+        if (!r.ok) continue;
+        await c.meshShareEffect(effectId, r.bytecode, { deck, nodes: [node], skipGateway: true });
+        resendValues(deck);
       }
       pushCrossfade();
     } catch (err) {
@@ -380,7 +441,10 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
     const d = decks[deck];
     if (id !== null && id === d.effectId) {
       if (!d.playing && asked - changedAt[deck] > SETTLE_MS) setDeck(deck, { ...d, playing: true }, false);
-      previews.setValues(deck, values);
+      // Not the values from before a cue or a change made here.
+      if (asked < changedAt[deck]) return;
+      lampValues[deck] = values;
+      if (d.playing && adjust[deck].follow(values, asked)) previews.setValues(deck, values);
       return;
     }
     // Something changed here since, and the lamp may not have caught up.
@@ -392,6 +456,7 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
       return;
     }
     const e = allEffects.find((x) => x.id === id);
+    lampValues[deck] = values;
     setDeck(deck, { effectId: id, name: e?.name ?? "An effect not in this library", playing: true, source: e?.source ?? null }, false);
     previews.setValues(deck, values);
     void strips[deck].refresh();
@@ -425,7 +490,7 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
     }
     const c = appState.client;
     if (!c?.isConnected) {
-      setDeck(deck, { effectId: e.id, name: e.name, playing: true, source: e.source });
+      setDeck(deck, { effectId: e.id, name: e.name, playing: true, source: e.source }, true, r.uniforms);
       return true;
     }
     try {
@@ -433,7 +498,7 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
       await c.submitEffect(e.id, r.bytecode, true, deck);
       toastGroupWarnings(groupWarns);
       deviceEffects.markSent(deviceStore.activeId(), e.id);
-      setDeck(deck, { effectId: e.id, name: e.name, playing: true, source: e.source });
+      setDeck(deck, { effectId: e.id, name: e.name, playing: true, source: e.source }, true, r.uniforms);
       toast(`Cued "${e.name}" → Deck ${deck === 0 ? "A" : "B"}`);
       void strips[deck].refresh(); // this effect's keypoints, off the device
       return true;
@@ -481,7 +546,10 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
     const c = appState.client;
     if (c?.isConnected) {
       // "" parks the deck (keeps the other running); the id re-activates it.
-      void c.setEffect(decks[deck].playing ? d.effectId : "", deck).catch(() => undefined);
+      const playing = decks[deck].playing;
+      void c.setEffect(playing ? d.effectId : "", deck).then(() => {
+        if (playing) resendValues(deck);
+      }).catch(() => undefined);
     }
   }
 
@@ -619,6 +687,15 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
       case "deckB.kpSave":
         void strips[1].saveQuick();
         break;
+      case "scene.prev":
+        moveSceneFocus(-1);
+        break;
+      case "scene.next":
+        moveSceneFocus(1);
+        break;
+      case "scene.cue":
+        if (scenes[sceneFocus]) void cueScene(scenes[sceneFocus]!);
+        break;
     }
   }
 
@@ -649,8 +726,8 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
   fixturesRow.setAttribute("aria-labelledby", fixturesTitle.id);
   fixturesWrap.append(fixturesHead, fixturesRow);
 
-  // Deck cards
-  function deckCard(deck: 0 | 1): HTMLElement {
+  // Deck cards: built once and updated in place, so a render can't interrupt a drag in one.
+  function deckCard(deck: 0 | 1): { card: HTMLElement; update: () => void } {
     const card = document.createElement("div");
     card.className = "show-deck";
     card.dataset["deck"] = String(deck);
@@ -659,15 +736,9 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
     label.textContent = `Deck ${deck === 0 ? "A" : "B"}`;
     const name = document.createElement("div");
     name.className = "show-deck-name";
-    const d = decks[deck];
-    name.textContent = d.effectId ? d.name : "— empty —";
-    if (!d.effectId) name.classList.add("show-deck-name--empty");
     const controls = document.createElement("div");
     controls.className = "show-deck-controls";
-    const pp = IconButton(d.playing ? "pause" : "play", {
-      title: d.playing ? "Pause deck" : "Play deck",
-    });
-    pp.disabled = !d.effectId;
+    const pp = IconButton("play", { title: "Play deck" });
     pp.addEventListener("click", () => playPauseDeck(deck));
     const cue = Button({
       label: "Cue selected",
@@ -680,15 +751,29 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
     controls.append(pp, cue);
     const title = document.createElement("div");
     title.className = "show-deck-title";
-    title.append(label, name);
+    title.append(label, name, adjust[deck].toggle);
     const body = document.createElement("div");
     body.className = "show-deck-body";
     body.append(previews.decks[deck], controls);
-    card.append(title, body, strips[deck].el);
-    return card;
+    card.append(title, body, adjust[deck].el, strips[deck].el);
+    let playing: boolean | undefined;
+    const update = (): void => {
+      const d = decks[deck];
+      name.textContent = d.effectId ? d.name : "— empty —";
+      name.classList.toggle("show-deck-name--empty", !d.effectId);
+      pp.disabled = !d.effectId;
+      if (playing === d.playing) return;
+      playing = d.playing;
+      pp.replaceChildren(icon(playing ? "pause" : "play"));
+      pp.title = playing ? "Pause deck" : "Play deck";
+      pp.setAttribute("aria-label", pp.title);
+    };
+    return { card, update };
   }
+  const deckCards = [deckCard(0), deckCard(1)];
   const decksRow = document.createElement("div");
   decksRow.className = "show-decks";
+  decksRow.append(...deckCards.map((d) => d.card));
 
   // Crossfader
   const xfWrap = document.createElement("div");
@@ -735,12 +820,29 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
   listHead.id = "show-list-head";
   const listTitle = document.createElement("span");
   listTitle.textContent = "Effects";
+  listTitle.className = "show-list-title";
+  // Effects (cue a deck) or Scenes (cue the whole mesh).
+  const listTabs = document.createElement("div");
+  listTabs.className = "show-list-tabs";
+  listTabs.setAttribute("role", "tablist");
+  listTabs.setAttribute("aria-label", "Cue");
+  const listTabBtns = (["effects", "scenes"] as const).map((k) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "scn-tab";
+    b.setAttribute("role", "tab");
+    b.dataset["kind"] = k;
+    b.textContent = k === "effects" ? "Effects" : "Scenes";
+    b.addEventListener("click", () => setListKind(k));
+    return b;
+  });
+  listTabs.append(...listTabBtns);
   const listCount = document.createElement("span");
   listCount.className = "show-list-count metric";
   const moveBtn = Button({ label: "Move to folder", icon: "folder", variant: "quiet", onClick: () => void moveHighlighted() });
   moveBtn.classList.add("show-move-btn");
   moveBtn.title = "Put the highlighted effect in a folder";
-  listHead.append(listTitle, listCount, moveBtn);
+  listHead.append(listTabs, listCount, moveBtn);
   const folderRow = document.createElement("div");
   folderRow.className = "show-folders";
   folderRow.setAttribute("role", "group");
@@ -775,7 +877,8 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
 
   function renderFolders(): void {
     const refocus = folderRow.contains(document.activeElement);
-    folderRow.hidden = tabs.length === 0;
+    // Folders narrow the effects; scenes have none.
+    folderRow.hidden = tabs.length === 0 || listKind !== "effects";
     folderRow.replaceChildren(
       ...tabs.map((t) => {
         const chip = Chip({ label: t.label, on: t.view === view, onClick: () => openFolder(t.view) });
@@ -830,7 +933,7 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
     listEl.replaceChildren();
     moveBtn.disabled = library.length === 0;
     rowEls = [];
-    listCount.textContent = library.length ? String(library.length) : "";
+    if (listKind === "effects") listCount.textContent = library.length ? String(library.length) : "";
     if (library.length === 0) {
       listEl.append(EmptyState({ icon: "sparkles", title: "No effects in your library yet" }));
       return;
@@ -874,11 +977,180 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
     const row = rowEls[focusIndex];
     if (row) listEl.setAttribute("aria-activedescendant", row.id);
   }
-  listWrap.append(listHead, folderRow, listEl);
+  // -- scenes ---------------------------------------------------------------------------
+
+  let listKind: "effects" | "scenes" = "effects";
+  let scenes: SceneRecord[] = [];
+  let sceneFocus = 0;
+  let sceneState: SceneState | null = null;
+  let sceneBook: LampSetBook | null = null;
+  let cueing = false;
+  const library_ = (): Map<string, string> => new Map(library.map((e) => [e.id, e.name]));
+  const sceneEl = document.createElement("div");
+  sceneEl.className = "show-scenes";
+  sceneEl.hidden = true;
+
+  function setListKind(k: "effects" | "scenes"): void {
+    listKind = k;
+    for (const b of listTabBtns) b.setAttribute("aria-selected", String(b.dataset["kind"] === k));
+    // .show-list sets its own display, which would beat the hidden attribute.
+    listEl.style.display = k === "effects" ? "" : "none";
+    sceneEl.hidden = k !== "scenes";
+    folderRow.hidden = tabs.length === 0 || k !== "effects";
+    moveBtn.hidden = k !== "effects";
+    listTitle.textContent = k === "effects" ? "Effects" : "Scenes";
+    listCount.textContent = k === "effects" ? (library.length ? String(library.length) : "") : scenes.length ? String(scenes.length) : "";
+    if (k === "scenes") void loadScenes();
+  }
+
+  const sceneClient = (): (SceneClient & Partial<MeshAdminClient>) | null => {
+    const c = appState.client;
+    return c?.isConnected ? (c as unknown as SceneClient & Partial<MeshAdminClient>) : null;
+  };
+  const lampHasScenes = (): boolean => (sceneClient()?.welcome?.features ?? []).includes(MESH_SCENES_FEATURE);
+  const meshIdNow = (): number => {
+    const s = sceneClient()?.meshState ?? null;
+    return s && isMemberOf(s) ? (s.meshId ?? 0) >>> 0 : 0;
+  };
+  const lampName = (node: number): string => {
+    const c = sceneClient();
+    if (node === (c?.meshState?.node ?? -1)) return c?.welcome?.deviceName || "This lamp";
+    return sceneBook?.names[String(node)] || nodeLabel(node);
+  };
+  const unlock = (): Promise<boolean> => {
+    const c = sceneClient();
+    return c && typeof c.getMesh === "function" && typeof c.meshAdmin === "function"
+      ? ensureUnlocked(c as MeshAdminClient & object, meshSignerLookup)
+      : Promise.resolve(true);
+  };
+
+  async function loadScenes(): Promise<void> {
+    const c = sceneClient();
+    const meshId = meshIdNow();
+    scenes = await sceneStore.list(c ? meshId : undefined);
+    sceneBook = await sceneStore.book(meshId);
+    if (c && lampHasScenes()) sceneState = await c.getScenes().catch(() => sceneState);
+    if (sceneFocus >= scenes.length) sceneFocus = 0;
+    if (listKind === "scenes") listCount.textContent = scenes.length ? String(scenes.length) : "";
+    renderScenes();
+  }
+
+  /** "Showing Rock show · this lamp: entry 2, Lamp set Stage · Embers". */
+  function nowLine(): HTMLElement {
+    const box = document.createElement("div");
+    box.className = "show-scene-now";
+    box.setAttribute("aria-live", "polite");
+    const st = sceneState;
+    if (!sceneClient()) {
+      box.textContent = "Connect a lamp to cue scenes.";
+      return box;
+    }
+    if (!lampHasScenes()) {
+      box.textContent = "This lamp's firmware doesn't keep scenes yet. Update it to cue scenes.";
+      return box;
+    }
+    if (!st?.current) {
+      box.textContent = "No scene showing. Cue one below: every lamp crossfades to its own part at the same moment.";
+      return box;
+    }
+    const rec = scenes.find((s) => s.id === st.current);
+    const strong = document.createElement("strong");
+    strong.textContent = rec?.name || st.scene?.name || st.current;
+    const parts: string[] = [];
+    if (st.entry < 0) parts.push("this lamp: no entry names it, so it keeps what it showed");
+    else {
+      const e = rec?.entries[st.entry];
+      const who = e ? targetWords(e.target, sceneBook, lampName, (rec?.entries.length ?? 0) === 1) : "";
+      parts.push(`this lamp: entry ${st.entry + 1}${who ? `, ${who}` : ""}`);
+      const lib = rec?.saved ? Object.entries(rec.saved.effectIds).find(([, sid]) => sid === st.effectId)?.[0] : undefined;
+      const fx = lib ? library_().get(lib) : undefined;
+      if (fx || st.effectId) parts.push(fx ?? st.effectId);
+    }
+    if (st.missing.length) parts.push(`${st.missing.length} effect${st.missing.length === 1 ? "" : "s"} missing on this lamp: save the scene again`);
+    box.append("Showing ", strong, ` · ${parts.join(" · ")}`);
+    return box;
+  }
+
+  function renderScenes(): void {
+    sceneEl.replaceChildren(nowLine());
+    if (scenes.length === 0) {
+      sceneEl.append(EmptyState({ icon: "sparkles", title: "No scenes yet. Make one in the library (Effects ▸ Scenes)." }));
+      return;
+    }
+    const ok = !!sceneClient() && lampHasScenes() && !cueing;
+    scenes.forEach((sc, i) => {
+      const row = document.createElement("div");
+      row.className = "show-scene-row";
+      row.dataset["current"] = String(sceneState?.current === sc.id);
+      row.dataset["focus"] = String(i === sceneFocus);
+      const text = document.createElement("div");
+      text.className = "show-scene-text";
+      const name = document.createElement("span");
+      name.className = "show-scene-name";
+      name.textContent = sc.name || sc.id;
+      const meta = document.createElement("span");
+      meta.className = "show-scene-meta";
+      const onLamp = !sceneState || sceneState.ids.includes(sc.id);
+      meta.textContent = !sc.saved
+        ? "Not on the lamps yet: save it from the library"
+        : !onLamp
+          ? "Not on this lamp: save it again from the library"
+          : sceneState?.current === sc.id
+            ? "Showing now"
+            : `${sc.entries.length} ${sc.entries.length === 1 ? "entry" : "entries"}`;
+      text.append(name, meta);
+      const cue = Button({
+        label: sceneState?.current === sc.id ? "Cue again" : "Cue",
+        icon: "cue",
+        variant: sceneState?.current === sc.id ? "quiet" : "primary",
+        disabled: !ok || !sc.saved || !onLamp,
+        onClick: () => {
+          sceneFocus = i;
+          void cueScene(sc);
+        },
+      });
+      row.addEventListener("click", (ev) => {
+        if ((ev.target as HTMLElement).closest("button")) return;
+        sceneFocus = i;
+        renderScenes();
+      });
+      row.append(text, cue);
+      sceneEl.append(row);
+    });
+  }
+
+  function moveSceneFocus(delta: number): void {
+    if (scenes.length === 0) return;
+    sceneFocus = stepIndex(sceneFocus, delta, scenes.length, true);
+    if (listKind !== "scenes") setListKind("scenes");
+    else renderScenes();
+  }
+
+  async function cueScene(sc: SceneRecord): Promise<void> {
+    const c = sceneClient();
+    if (!c || cueing) return;
+    cueing = true;
+    renderScenes();
+    const deviceId = deviceStore.activeId();
+    try {
+      const r = await cueSceneOn(c, sc.id, sceneOnMesh(c) ? { unlock } : {});
+      if (r.state) sceneState = r.state;
+      const sum = outcomeSummary("Cued", r.outcome, lampName);
+      if (deviceId) void deviceEvents.record(sceneEvent(deviceId, { action: "cued", sceneId: sc.id, sceneName: sc.name, ok: sum.ok, line: sum.line, members: sum.members }, Date.now()));
+    } catch (err) {
+      const why = err instanceof Error ? err.message : String(err);
+      if (deviceId) void deviceEvents.record(sceneEvent(deviceId, { action: "cued", sceneId: sc.id, sceneName: sc.name, ok: false, line: `Refused: ${why}` }, Date.now()));
+    } finally {
+      cueing = false;
+      renderScenes();
+    }
+  }
+
+  listWrap.append(listHead, folderRow, listEl, sceneEl);
 
   function render(): void {
     offlineHint.style.display = connected() ? "none" : "";
-    decksRow.replaceChildren(deckCard(0), deckCard(1));
+    for (const d of deckCards) d.update();
     renderFixtures();
   }
 
@@ -1102,6 +1374,7 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
   let stateUnsub: (() => void) | null = null;
   let appearanceUnsub: (() => void) | null = null;
   let mounted = false;
+  let sceneUnsub: (() => void) | null = null;
 
   async function loadLibrary(): Promise<void> {
     const effects = await effectStore.list({ sort: "updated" });
@@ -1129,6 +1402,8 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
       const library = loadLibrary();
       if (connected()) onConnected();
       pollTimer = setInterval(() => void poll(), POLL_MS);
+      setListKind(/[?&]list=scenes\b/.test(location.hash) ? "scenes" : "effects");
+      sceneUnsub = sceneStore.subscribe(() => void loadScenes());
       // Route hardware MIDI into the show transport (no permission prompt here —
       // it only receives if MIDI was already enabled from the MIDI settings).
       if (midiManager.enabled) midiUnsub = midiManager.onControl(dispatchMidi);
@@ -1151,6 +1426,7 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
           others = [];
           syncFixtures();
           if (wasConnected) onConnected();
+          void loadScenes();
           void strips[0].refresh();
           void strips[1].refresh();
         }
@@ -1168,10 +1444,13 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
       clearInterval(pollTimer);
       releaseTargets();
       previews.dispose();
+      for (const a of adjust) a.dispose();
       midiUnsub?.();
       midiUnsub = null;
       stateUnsub?.();
       stateUnsub = null;
+      sceneUnsub?.();
+      sceneUnsub = null;
       cancelAnimationFrame(fadeRaf);
       compiler.dispose();
     },

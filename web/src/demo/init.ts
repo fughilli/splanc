@@ -76,6 +76,10 @@
  *                gateway with whole-mesh control on (writes go through mesh_send).
  *                `kiosk` with either: kiosk v2 (guest code + QR setup sheet);
  *                `kiosk-down` (group): one member misses the group kiosk write.
+ *   scenes     — (with `device`) `loops-group`, plus scenes (demo/sceneDemo.ts): the lamp
+ *                keeps "mesh_scenes", its mesh has four lamps in two lamp sets, and this
+ *                phone holds three scenes, for the library's Scenes list, the scene editor
+ *                and Show Mode's Scenes list (`#/effects?kind=scenes`, `#/show?list=scenes`).
  *   devlog     — (with `device`) the controller speaks "device_log": the device sheet's
  *                "Device log" reads a canned log, closes and incidents, and its Events
  *                hold a lost connection the lamp explained plus its incidents
@@ -99,6 +103,7 @@ import type { CompileRequest } from "../effects/editor/compilerMessages";
 import { setupBridgeSetupDemo } from "./bridgeSetupDemo";
 import { setupBridgeLiveDemo } from "./bridgeLiveDemo";
 import { setupLoopDemo } from "./loopDemo";
+import { setupSceneDemo } from "./sceneDemo";
 import { setupKioskVisitorDemo } from "./kioskVisitorDemo";
 import { setupDeviceLogDemo } from "./deviceLogDemo";
 
@@ -124,7 +129,10 @@ export function initDemoMode(scenarios: Set<string>): void {
     const c = appState.client as unknown as Record<string, unknown>;
     c["getSensors"] = async () => ({ type: "sensor_state", status: "SENSOR_STATUS_ABSENT" });
   }
-  if (scenarios.has("loops") || scenarios.has("loops-group")) setupLoopDemo(scenarios.has("loops-group"), scenarios.has("kiosk"), scenarios.has("kiosk-down"));
+  if (scenarios.has("loops") || scenarios.has("loops-group") || scenarios.has("scenes")) {
+    setupLoopDemo(scenarios.has("loops-group") || scenarios.has("scenes"), scenarios.has("kiosk"), scenarios.has("kiosk-down"));
+  }
+  if (scenarios.has("scenes")) setupSceneDemo();
   if (scenarios.has("devlog")) setupDeviceLogDemo();
   if (scenarios.has("bluetooth")) setupWebBluetooth();
   if (scenarios.has("camera")) setupFakeCamera();

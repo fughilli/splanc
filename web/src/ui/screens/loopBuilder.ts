@@ -17,6 +17,10 @@
  * the #/device/loops/:id screen. With whole-mesh control on (net/groupWrite.ts) the
  * effects, the loop and Play go to every fixture of the mesh, and the result step lists
  * each fixture's answer.
+ *
+ * On firmware with "mesh_scenes" an entry can cue a saved scene instead of an effect
+ * (LoopEntry.sceneId): each lamp then shows its own entry of the scene, with the scene's
+ * transition. Only scenes already saved to the lamps are offered.
  */
 
 import { Button, Field, Sheet, Slider, confirmDialog } from "../kit";
@@ -35,6 +39,7 @@ import {
   maxFadeFor,
   newEntry,
   newLoop,
+  newSceneEntry,
   nextLoopId,
   saveLoop,
   setLoopPages,
@@ -54,6 +59,7 @@ import type { ClientMessage } from "@ledmapper/protocol";
 import { installPowerStyles } from "./power.css";
 import { installScheduleStyles } from "./schedule.css";
 import { installLoopStyles } from "./loop.css";
+import { MESH_SCENES_FEATURE } from "../../net/scenes";
 
 /** An effect in this phone's library (store/effectStore). */
 export interface LibraryEffect {
@@ -88,6 +94,24 @@ export interface LoopBuilderOpts {
   compile?: CompileFn;
   /** A mesh member's name for the result list. */
   memberName?: (node: number) => string;
+  /** Scenes saved to the lamps (feature "mesh_scenes"); default: this phone's scene store. */
+  scenes?: () => Promise<LoopScene[]>;
+}
+
+/** A scene a loop entry can cue. */
+export interface LoopScene {
+  id: string;
+  name: string;
+  /** "3 entries", for the picker. */
+  detail: string;
+}
+
+/** Scenes this phone saved to the lamps (store/sceneStore.ts). */
+export async function loopScenes(): Promise<LoopScene[]> {
+  const { sceneStore } = await import("../../store/sceneStore");
+  return (await sceneStore.list())
+    .filter((s) => s.saved)
+    .map((s) => ({ id: s.id, name: s.name || s.id, detail: `${s.entries.length} ${s.entries.length === 1 ? "entry" : "entries"}` }));
 }
 
 type Step = "effects" | "timing" | "order" | "review" | "saving" | "result";
@@ -118,7 +142,7 @@ export function durationIndex(s: number): number {
 /** What the store needs for a loop: library effects not on the lamp yet, and whether they
  * fit. `stored` is the lamp's store; the result's `ids` are what Save stores first. */
 export function storePlan(
-  entries: readonly Pick<LoopEntry, "effectId">[],
+  entries: readonly Pick<LoopEntry, "effectId" | "sceneId">[],
   stored: StoredEffects,
   library: ReadonlyMap<string, LibraryEffect>,
 ): { ids: string[]; free: number; fits: boolean; missing: string[] } {
@@ -126,6 +150,7 @@ export function storePlan(
   const ids: string[] = [];
   const missing: string[] = [];
   for (const e of entries) {
+    if (e.sceneId) continue;
     if (onLamp.has(e.effectId) || ids.includes(e.effectId) || missing.includes(e.effectId)) continue;
     if (library.has(e.effectId)) ids.push(e.effectId);
     else missing.push(e.effectId);
@@ -168,6 +193,8 @@ export function LoopBuilder(opts: LoopBuilderOpts): { el: HTMLElement; destroy: 
   let step: Step = "effects";
   let stored: StoredEffects | null = null;
   const library = new Map<string, LibraryEffect>();
+  const scenes = new Map<string, LoopScene>();
+  const hasScenes = (): boolean => (c.welcome?.features ?? []).includes(MESH_SCENES_FEATURE);
   let busy = false;
   let status = "";
   let statusErr = false;
@@ -179,6 +206,9 @@ export function LoopBuilder(opts: LoopBuilderOpts): { el: HTMLElement; destroy: 
   const nameOf = (id: string): string =>
     stored?.effects.find((e) => e.effectId === id)?.name || library.get(id)?.name || id;
   const onLamp = (id: string): boolean => stored?.effects.some((e) => e.effectId === id) ?? false;
+  const sceneName = (id: string): string => scenes.get(id)?.name || id;
+  /** An entry's name: its scene ("Scene Rock show") or its effect. */
+  const entryName = (e: Pick<LoopEntry, "effectId" | "sceneId">): string => (e.sceneId ? `Scene ${sceneName(e.sceneId)}` : nameOf(e.effectId));
   const plan = () => storePlan(draft.entries, stored ?? { effects: [], capacity: STORE_CAPACITY }, library);
 
   // -- builders -----------------------------------------------------------------------
@@ -301,10 +331,12 @@ export function LoopBuilder(opts: LoopBuilderOpts): { el: HTMLElement; destroy: 
     t.className = "pw-tile-text";
     const n = document.createElement("span");
     n.className = "pw-tile-name";
-    n.textContent = nameOf(e.effectId);
+    n.textContent = entryName(e);
     const h = document.createElement("span");
     h.className = "pw-tile-hint";
-    const where = onLamp(e.effectId)
+    const where = e.sceneId
+      ? "Each lamp shows its own part of the scene"
+      : onLamp(e.effectId)
       ? "Stored on the lamp"
       : library.has(e.effectId)
         ? "From your library · stored when you save"
@@ -316,7 +348,7 @@ export function LoopBuilder(opts: LoopBuilderOpts): { el: HTMLElement; destroy: 
     if (e.brightness > 0) extra.push(`${Math.round(e.brightness * 100)}%`);
     h.textContent = [where, ...extra].join(" · ");
     t.append(n, h);
-    b.dataset["state"] = onLamp(e.effectId) ? "stored" : library.has(e.effectId) ? "library" : "missing";
+    b.dataset["state"] = e.sceneId ? "scene" : onLamp(e.effectId) ? "stored" : library.has(e.effectId) ? "library" : "missing";
     b.append(num, t);
     b.addEventListener("click", () => openEntry(i));
     return b;
@@ -345,6 +377,9 @@ export function LoopBuilder(opts: LoopBuilderOpts): { el: HTMLElement; destroy: 
       Button({ label: "Add from the lamp", icon: "plus", variant: "quiet", disabled: busy || full || !stored, onClick: () => pickStored() }),
       Button({ label: "Add from your library", icon: "plus", variant: "quiet", disabled: busy || full, onClick: () => pickLibrary() }),
     );
+    if (hasScenes()) {
+      acts.append(Button({ label: "Cue a scene", icon: "plus", variant: "quiet", disabled: busy || full, onClick: () => pickScene() }));
+    }
     parts.push(acts);
     if (full) parts.push(note(`A loop holds up to ${MAX_ENTRIES} effects.`));
     const p = plan();
@@ -452,7 +487,7 @@ export function LoopBuilder(opts: LoopBuilderOpts): { el: HTMLElement; destroy: 
     strip.setAttribute("role", "img");
     strip.setAttribute(
       "aria-label",
-      `Timeline: ${draft.entries.map((e) => `${nameOf(e.effectId)} ${durationWords(e.durationS)}`).join(", ")}`,
+      `Timeline: ${draft.entries.map((e) => `${entryName(e)} ${durationWords(e.durationS)}`).join(", ")}`,
     );
     for (const seg of timeline(draft)) {
       const s = document.createElement("div");
@@ -468,7 +503,7 @@ export function LoopBuilder(opts: LoopBuilderOpts): { el: HTMLElement; destroy: 
       }
       const l = document.createElement("span");
       l.className = "lp-seg-label";
-      l.textContent = seg.width > 0.12 ? nameOf(seg.effectId) : String(seg.index + 1);
+      l.textContent = seg.width > 0.12 ? entryName(seg) : String(seg.index + 1);
       s.append(l);
       strip.append(s);
     }
@@ -544,7 +579,7 @@ export function LoopBuilder(opts: LoopBuilderOpts): { el: HTMLElement; destroy: 
   function openEntry(i: number): void {
     const e = draft.entries[i];
     if (!e) return;
-    const sheet = Sheet(nameOf(e.effectId), { onClose: () => render() });
+    const sheet = Sheet(entryName(e), { onClose: () => render() });
     sheet.body.classList.add("lp-entry-sheet");
     let looks: string[] | null = null;
     const draw = (): void => {
@@ -620,7 +655,7 @@ export function LoopBuilder(opts: LoopBuilderOpts): { el: HTMLElement; destroy: 
           lookList.append(p);
         }
       }
-      sheet.body.append(lookCap, lookList);
+      if (!e.sceneId) sheet.body.append(lookCap, lookList);
       const moves = document.createElement("div");
       moves.className = "pw-actions";
       moves.append(
@@ -650,7 +685,7 @@ export function LoopBuilder(opts: LoopBuilderOpts): { el: HTMLElement; destroy: 
       draw();
     };
     draw();
-    if (onLamp(e.effectId) && c.listKeypoints) {
+    if (!e.sceneId && onLamp(e.effectId) && c.listKeypoints) {
       void c
         .listKeypoints(0, e.effectId)
         .then((r) => {
@@ -706,6 +741,39 @@ export function LoopBuilder(opts: LoopBuilderOpts): { el: HTMLElement; destroy: 
       })),
       "Nothing is stored on this lamp yet. Add from your library instead.",
     );
+  }
+
+  function pickScene(): void {
+    const sheet = Sheet("Cue a scene", { onClose: () => render() });
+    const list = document.createElement("div");
+    list.className = "pw-list";
+    for (const sc of scenes.values()) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "pw-tile";
+      const t = document.createElement("div");
+      t.className = "pw-tile-text";
+      const n = document.createElement("span");
+      n.className = "pw-tile-name";
+      n.textContent = sc.name;
+      const h = document.createElement("span");
+      h.className = "pw-tile-hint";
+      h.textContent = `${sc.detail} · every lamp shows its own part`;
+      t.append(n, h);
+      b.append(t);
+      b.addEventListener("click", () => {
+        draft.entries.push(newSceneEntry(sc.id, eachS));
+        sheet.close();
+      });
+      list.append(b);
+    }
+    if (scenes.size === 0) {
+      const p = document.createElement("p");
+      p.className = "pw-empty";
+      p.textContent = "No scenes are saved to the lamps yet. Make one in the library (Effects ▸ Scenes) and save it.";
+      list.append(p);
+    }
+    sheet.body.append(list);
   }
 
   function pickLibrary(): void {
@@ -886,12 +954,14 @@ export function LoopBuilder(opts: LoopBuilderOpts): { el: HTMLElement; destroy: 
 
   render();
   void (async () => {
-    const [st, lib, run] = await Promise.all([
+    const [st, lib, run, scs] = await Promise.all([
       c.listStoredEffects().then(normalizeStoredEffects).catch(() => normalizeStoredEffects({ effects: [], capacity: STORE_CAPACITY })),
       (opts.library ?? loopLibrary)().catch(() => [] as LibraryEffect[]),
       c.getLoops(0).catch(() => null),
+      hasScenes() ? (opts.scenes ?? loopScenes)().catch(() => [] as LoopScene[]) : Promise.resolve([] as LoopScene[]),
     ]);
     stored = st;
+    for (const sc of scs) scenes.set(sc.id, sc);
     for (const e of lib) library.set(e.id, e);
     running = editing && run?.now.loopId === draft.id;
     render();

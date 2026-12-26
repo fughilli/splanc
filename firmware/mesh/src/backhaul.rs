@@ -156,6 +156,13 @@ pub trait Backhaul {
     /// Neighbour `node` said it is leaving (ctrldrop C11): stop spending airtime on it (no
     /// more unicasts to it) until it is heard again. Backhauls with no per-peer sends keep
     /// the default.
+    /// The guard opened a frame this backhaul delivered (`meta`), sealed by `src`: the sender
+    /// is a member of this mesh. Only such a neighbour counts in [`Backhaul::links`] (a frame
+    /// that merely names this mesh's id in its clear header proves nothing). Backhauls that
+    /// list no links keep the default.
+    fn opened(&mut self, now_us: i64, meta: &RxMeta, src: NodeId) {
+        let _ = (now_us, meta, src);
+    }
     fn peer_away(&mut self, now_us: i64, node: NodeId) {
         let _ = (now_us, node);
     }
