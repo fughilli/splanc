@@ -266,7 +266,11 @@ void route_begin(uint32_t offset) {
     if (esp_partition_read(g_next, o, buf, n) != ESP_OK) break;
     route_feed(o, buf, n);
   }
-  if (g_route.bundle_at && offset > g_route.bundle_at) g_route.area_erased = (offset - g_route.bundle_at) & ~0xFFFu;
+  // Resumed inside the area: what is written there stays. Erase from the next sector on:
+  // the bytes resent into the sector holding `offset` are the same as those already there
+  // (or still 0xFF), so writing them again without an erase changes nothing.
+  if (g_route.bundle_at && offset > g_route.bundle_at)
+    g_route.area_erased = fe_area::align_up(offset - g_route.bundle_at);
 }
 
 // Where the slot's part of the payload ends: the bundle's start once known, else the slot.

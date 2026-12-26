@@ -13,7 +13,9 @@ On one P4 board with its C6 (rig-4's esp32p4-c6 units):
              each time; it boots from the area with the C6 up. Perf reports taken between
              chunks: late frames while it writes the area are no worse than while it
              writes the slot (what an update does today).
-  downgrade  update the older package back: it boots, the C6 comes up on that image's
+  area 2     once more, into the first slot, reset after the last chunk and before the
+             boot record is switched: both slots now hold the new layout.
+  downgrade  update the older package back (over two new-layout slots): it boots, the C6 comes up on that image's
              front end, settings kept.
   noareas    USB-flash this tree with a partition table that has an entry at 0x800000: the
              P4 refuses the areas, and an update keeps the front end after the image in
@@ -154,6 +156,9 @@ async def update(
                             r.frame_cycles_mean,
                         )
                     )
+            if not cut and cuts and offset >= cuts[0]:
+                cuts.pop(0)  # everything written, the boot record not yet switched
+                cut = True
             if cut:
                 await sock.close()
                 print(f"[ota] reset at {offset}", flush=True)
@@ -279,7 +284,20 @@ def scenario_chain(res: Reservation, args, old_pkg: bytes, new_pkg: bytes) -> li
         if v := core.late_verdict(late):
             why.append(f"area: {v}")
 
-        # downgrade: the older package back.
+        # area again, into the other slot: both slots now hold the new layout. Reset once
+        # after the last chunk, before ota_finish: the area is written, the boot record not
+        # yet switched.
+        _, mark = since(res, 0)
+        asyncio.run(
+            update(url, new_pkg, cuts=[len(image)], on_cut=lambda _o: reset_p4(res), perf=False)
+        )
+        boot = wait_boot(res, mark)
+        if not core.INTO_AREA.search(boot):
+            why.append("area 2: the receiver never wrote the front end into an area")
+        why += [f"area 2: {w}" for w in core.check_boot(boot, areas=True, from_slot=False)]
+        why += [f"area 2: {w}" for w in settings_kept(url)]
+
+        # downgrade: the older package back, over two slots of the new layout.
         _, mark = since(res, 0)
         asyncio.run(update(url, old_pkg, cuts=[], on_cut=None, perf=False, downgrade=True))
         boot = wait_boot(res, mark)
