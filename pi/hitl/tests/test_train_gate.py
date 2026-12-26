@@ -10,11 +10,12 @@ SHA = "a" * 40
 DATA = "pi/hitl/observability/fxbench/data/history.json"
 
 
-def pr(n, ref="mergetrain/1225-1", repo=REPO, base=None):
+def pr(n, ref="mergetrain/1225-1", repo=REPO, base=None, labels=("hitl",)):
     body = f"HITL tests are selected against:\nBase-commit: {base}\n" if base else "Merge train"
     return {
         "number": n,
         "body": body,
+        "labels": [{"name": x} for x in labels],
         "head": {"sha": f"{n:040d}", "ref": ref, "repo": {"full_name": repo}},
     }
 
@@ -74,7 +75,8 @@ class World:
             changed = staticmethod(world.changed_files)
             is_ancestor = staticmethod(world.is_ancestor)
 
-        return g.decide(SHA, REPO, self.api, Git)
+        run, why, self.rig_class = g.decide(SHA, REPO, self.api, Git)
+        return run, why
 
 
 def test_skips_when_a_train_passed_on_this_tree():
@@ -231,7 +233,7 @@ def test_a_gate_that_cannot_start_runs_the_suite(monkeypatch, tmp_path):
 
     monkeypatch.setattr(g, "Git", boom)
     assert g.main() == 0
-    assert out.read_text() == "run=true\n"
+    assert out.read_text() == "run=true\nclass=merge-queue\n"
 
 
 def test_main_writes_the_decision(monkeypatch, tmp_path):
@@ -239,8 +241,37 @@ def test_main_writes_the_decision(monkeypatch, tmp_path):
     for k, v in dict(SHA=SHA, REPO=REPO, GITHUB_OUTPUT=out, GITHUB_STEP_SUMMARY=summary).items():
         monkeypatch.setenv(k, str(v))
     monkeypatch.setattr(g, "Git", lambda sha: None)
-    for run, text in ((True, "run=true\n"), (False, "run=true\nrun=false\n")):
-        monkeypatch.setattr(g, "decide", lambda *a, run=run: (run, "why"))
+    for run, text in (
+        (True, "run=true\nclass=pr-ci\n"),
+        (False, "run=true\nclass=pr-ci\nrun=false\nclass=pr-ci\n"),
+    ):
+        monkeypatch.setattr(g, "decide", lambda *a, run=run: (run, "why", "pr-ci"))
         assert g.main() == 0
         assert out.read_text() == text
     assert "why" in summary.read_text()
+
+
+def rig_class(*args, **kw):
+    w = World(*args, **kw)
+    run, why = w.run()
+    assert run
+    assert f"in the {w.rig_class} class" in why
+    return w.rig_class
+
+
+def test_main_after_a_nohitl_train_runs_in_the_spare_class():
+    skipped = [check("skipped")]
+    assert rig_class([pr(7, labels=())], {7: skipped}, {7: []}) == "pr-ci"
+    assert rig_class([pr(7, labels=("docs",))], {}, {7: [DATA]}) == "pr-ci"
+    assert rig_class([pr(8, labels=()), pr(7, labels=())], {}, {8: [], 7: []}) == "pr-ci"
+
+
+def test_every_other_run_on_main_keeps_the_top_class():
+    top, red = "merge-queue", [check("failure")]
+    assert rig_class() == top  # not merged by a train
+    assert rig_class([pr(7, labels=())], {}, {7: ["a"]}) == top  # some other nohitl train
+    assert rig_class([pr(7)], {7: red}, {7: []}) == top  # a hardware train that did not pass
+    assert rig_class([pr(8, labels=()), pr(7)], {7: red}, {8: [], 7: []}) == top  # both
+    boom = RuntimeError("HTTP 502")
+    assert rig_class([pr(8, labels=()), pr(7)], {}, {8: [], 7: boom}) == top  # one can't be read
+    assert rig_class(boom, head=boom) == top

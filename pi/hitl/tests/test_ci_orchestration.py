@@ -265,3 +265,22 @@ def test_a_merge_train_is_compared_with_its_own_base_and_anything_else_with_main
     # The body is untrusted text: it reaches the script through the environment only.
     script = step.split("run: |")[1]
     assert "PR_BODY: ${{ github.event.pull_request.body }}" in step and "${{" not in script
+
+
+def test_only_mains_run_after_a_nohitl_train_leaves_the_top_rig_class():
+    text = _text()
+    expr = re.search(r"(?m)^\s*HITL_PRIORITY:\s*(.+?)\s*$", text).group(1)
+    # Anything but an explicit pr-ci (a broken or skipped gate gives nothing) keeps merge-queue.
+    assert "(github.event_name == 'push' && needs.train_gate.outputs.class != 'pr-ci')" in expr
+    gate = re.search(r"(?ms)^  train_gate:\n(.*?)(?=^  [a-z_]+:\n)", text).group(1)
+    assert "class: ${{ steps.gate.outputs.class }}" in gate
+    # It is the same job with the same verdict, so a failure there is main's: no continue-on-error.
+    hitl = re.search(r"(?ms)^  hitl_tests:\n(.*?)^    steps:", text).group(1)
+    assert "continue-on-error" not in hitl
+
+
+def test_a_later_push_to_main_cancels_the_run_before_it():
+    # What makes main's run after a nohitl train give way: every push shares one group.
+    group = re.search(r"(?ms)^concurrency:\n(.*?)^jobs:", _text()).group(1)
+    assert "|| github.event.pull_request.number || github.ref }}" in group
+    assert "cancel-in-progress: true" in group
