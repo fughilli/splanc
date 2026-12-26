@@ -171,6 +171,8 @@ export interface MeshNeighbourInfo {
   txOkPct?: number;
   /** Reserved for Wi-Fi ranging (not sent yet). */
   rangeM?: number;
+  /** A Bluetooth mesh link (mesh-discovery-invite.md §7), not Wi-Fi. */
+  ble?: boolean;
 }
 
 export interface MeshMemberResultInfo {

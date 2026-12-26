@@ -3,6 +3,10 @@
 import base64
 
 from mesh_invite_core import (
+    VIA_BLE,
+    ble_drops,
+    ble_links,
+    drops_delta,
     forge_parts,
     inv_stats,
     invitable,
@@ -13,6 +17,7 @@ from mesh_invite_core import (
     stat_delta,
     t3_summary,
     verdict,
+    verdict_ble,
 )
 
 INV = (
@@ -97,6 +102,93 @@ def test_verdict():
     assert not ok and len(why) == 3
     s = rtt_summary([], 3, 0)
     assert s["p50_ms"] is None and s["drops"] == 3
+
+
+def _ble_phases(**over) -> dict:
+    p = {
+        "form": {"formed": True},
+        "nearby": {
+            "listed": True,
+            "entry": {"key_hash": "ab" * 8, "nonce": 5, "via": VIA_BLE, "heard_by": 0x0B0B},
+        },
+        "invite": {
+            "error": "MESH_ADMIN_OK",
+            "joined": True,
+            "mesh_id": 7,
+            "c_mesh_id": 7,
+            "delivered_by": {"a": 0, "b": 1},
+            "heard_by": "0b0b",
+            "b_id": "0b0b",
+            "a_id": "0a0a",
+        },
+        "control": {"sent": 8, "ok": 8},
+        "topology": {"c_ble_links": [0x0B0B]},
+        "effect": {
+            "c_applied_s": 1.4,
+            "ctl_sent": 8,
+            "ctl_ok": 8,
+            "drops": {"b": (0, 0, 2), "c": (0, 0, 0)},
+        },
+        "time": {"agree": {"beacons": 40, "c": {"p95_abs_us": 900}}},
+    }
+    for k, v in over.items():
+        p[k] = {**p[k], **v}
+    return p
+
+
+def test_verdict_ble():
+    ok, why = verdict_ble(_ble_phases(), {"a": [], "b": [], "c": []}, {})
+    assert ok, why
+    # Listed over Wi-Fi: not the BLE leg.
+    e = dict(_ble_phases()["nearby"]["entry"], via=1)
+    ok, why = verdict_ble(_ble_phases(nearby={"entry": e}), {}, {})
+    assert not ok and any("T1" in w for w in why)
+    # The gateway delivered it, b did not (T6).
+    ok, why = verdict_ble(_ble_phases(invite={"delivered_by": {"a": 1, "b": 0}}), {}, {})
+    assert not ok and sum("T6" in w for w in why) == 2
+    # The gateway lists c (it hears c's beacon itself): fine; a stranger listing it is not.
+    ok, why = verdict_ble(_ble_phases(invite={"heard_by": "0a0a"}), {}, {})
+    assert ok, why
+    ok, why = verdict_ble(_ble_phases(invite={"heard_by": "0c0c"}), {}, {})
+    assert not ok and "T6" in why[0]
+    # T4: one control lost; T5: the BLE member drifts past 5 ms.
+    ok, why = verdict_ble(_ble_phases(control={"ok": 7}), {}, {})
+    assert not ok and "T4" in why[0]
+    ok, why = verdict_ble(
+        _ble_phases(time={"agree": {"beacons": 40, "c": {"p95_abs_us": 9000}}}), {}, {}
+    )
+    assert not ok and "T5" in why[0]
+    ok, why = verdict_ble(_ble_phases(time={"agree": {}}), {}, {})
+    assert not ok and "T5" in why[0]
+    # The effect: too slow, never applied, a control lost, a control frame dropped.
+    ok, why = verdict_ble(_ble_phases(effect={"c_applied_s": 2.6}), {}, {})
+    assert not ok and "2.6 s" in why[0]
+    ok, why = verdict_ble(_ble_phases(effect={"c_applied_s": None}), {}, {})
+    assert not ok and "never applied" in why[0]
+    ok, why = verdict_ble(_ble_phases(effect={"ctl_ok": 7}), {}, {})
+    assert not ok and "7/8" in why[0]
+    ok, why = verdict_ble(_ble_phases(effect={"drops": {"b": (0, 1, 0), "c": (0, 0, 0)}}), {}, {})
+    assert not ok and "b dropped" in why[0]
+    ok, why = verdict_ble(_ble_phases(effect={"drops": {"b": (0, 0, 0), "c": None}}), {}, {})
+    assert not ok and "from c" in why[0]
+
+
+def test_ble_drops():
+    line = "[ble] on=1 air=0 tx=40 tx_err=0 dropped=3 drops=0/1/2 once=5 connects=1"
+    assert ble_drops(line) == (0, 1, 2) and ble_drops("[ble] on=1") is None
+    later = line.replace("drops=0/1/2", "drops=0/1/7")
+    assert drops_delta(line, later) == (0, 0, 5) and drops_delta("", later) is None
+
+
+def test_ble_links():
+    s = {
+        "members": [
+            {"node": 1, "neighbours": [{"node": 2, "ble": False}]},
+            {"node": 2, "neighbours": [{"node": 3, "ble": True}, {"node": 1}]},
+            {"node": 3, "neighbours": [{"node": 2, "ble": True}]},
+        ]
+    }
+    assert ble_links(s, 3) == [2] and ble_links(s, 1) == [] and ble_links({}, 3) == []
 
 
 def test_forge_parts_fit_the_console_line():
