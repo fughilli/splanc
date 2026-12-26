@@ -1809,7 +1809,7 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
             let l = r.link(now, p.id);
             write!(
                 w,
-                "[mesh] range id={:04x} range_mm={} sigma_mm={} n={} age_ms={} phase_self={} phase_peer={} cal={} ppb={}",
+                "[mesh] range id={:04x} range_mm={} sigma_mm={} n={} age_ms={} phase_self={} phase_peer={} cal={} ppb={} oneway_mm={} two_way={}",
                 p.id,
                 l.map_or(i32::MIN, |l| l.range_mm),
                 l.map_or(0, |l| l.sigma_mm),
@@ -1819,6 +1819,8 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
                 p.phase_peer.ticks(),
                 l.is_some_and(|l| l.calibrated) as u8,
                 p.ppb.map_or(i64::MIN, |x| x as i64),
+                l.map_or(i32::MIN, |l| l.oneway_mm),
+                l.is_some_and(|l| l.two_way) as u8,
             )
         }
         (2, 0) => {

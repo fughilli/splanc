@@ -7,6 +7,7 @@ from mesh_range_core import (
     Point,
     coax_equivalent_m,
     fit,
+    markdown_gate,
     parse,
     state_key,
     verdict,
@@ -153,3 +154,28 @@ def test_gate_checks_the_phase_force():
     r.self_b, _ = parse([forced.replace("forced=1", "forced=0")])
     ok, why = verdict(r)
     assert not ok and any("never done" in w for w in why)
+
+
+def test_two_way_lines():
+    # hitl-rig-1 train 1225-389, both ends now reporting the two-way mean: the one-way values
+    # (0.819 / 0.058 m) are 0.76 m apart, which the gate used to fail; they are reported only.
+    ab = (
+        "[mesh] range id=1f48 range_mm=438 sigma_mm=88 n=32 age_ms=100 phase_self=41 "
+        "phase_peer=41 cal=0 ppb=4002 oneway_mm=819 two_way=1"
+    )
+    ba = (
+        "[mesh] range id=1130 range_mm=438 sigma_mm=88 n=32 age_ms=100 phase_self=41 "
+        "phase_peer=41 cal=0 ppb=-4004 oneway_mm=58 two_way=1"
+    )
+    r = _gate(ab, ba)
+    assert (r.ab.oneway_m, r.ab.two_way, r.ba.oneway_m) == (0.819, True, 0.058)
+    ok, why = verdict(r)
+    assert ok, why
+    assert "| one-way (m, this end's direction) | 0.819 | 0.058 |" in markdown_gate(r)
+    # A side whose neighbour's estimate never arrived fails; older firmware (no field) does not.
+    ok, why = verdict(_gate(ab, ba.replace("two_way=1", "two_way=0")))
+    assert not ok and any("one-way only" in w for w in why)
+    assert verdict(_gate(PEER, BA))[0]
+    # One-way values metres apart (a broken stamp) still fail.
+    ok, why = verdict(_gate(ab.replace("oneway_mm=819", "oneway_mm=2400"), ba))
+    assert not ok and any("one-way" in w and "> 1.500" in w for w in why)
