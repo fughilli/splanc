@@ -22,10 +22,11 @@
 
 #include "firmware/player_app/net_arena_core.h"
 
-// Ethernet's reserve: its measured peak (36,960 B of the 44 KB measuring reserve, heap
-// overhead included, at 343 + 1277 LEDs over DDP at 82 fps, 810+810 and 1024+1024) plus 10 %
+// Ethernet's reserve: its measured peak (32,096 B of the 40 KB measuring reserve, heap
+// overhead included, the same brought up at boot or switched on later, at 343 + 1277 LEDs over
+// DDP at 84 fps, 810+810 and 1024+1024, and through cable pulls) plus 10 %
 // (p4_internal_ram_budget.json "eth_reserve"; the budget test holds it to that).
-constexpr size_t kNetArenaEthBytes = 40 * 1024;
+constexpr size_t kNetArenaEthBytes = 35 * 1024;
 // The link's reserve: what the SDIO host and ESSL allocate while the link is open. Measured
 // peak 1,876 B, through a C6 update and its four open retries, plus 1 KB ("link_reserve").
 constexpr size_t kNetArenaLinkBytes = 3 * 1024;
@@ -36,7 +37,17 @@ struct NetArenaStats {
   uint32_t min_free;   // low-water mark since it was set up
   uint32_t allocs;     // requests it served
   uint32_t fallbacks;  // requests it could not serve (went to the shared heap)
+  uint32_t fb_largest; // the largest of those, bytes
+  char fb_task[12];    // the task that asked for it
+  uint32_t fb_bytes;   // all of them, bytes
+  uint16_t fb_first[8];  // the first ones' sizes, bytes (65535: larger)
 };
+
+// The reserve `task` allocates from (-1: none), and how many routes the table has refused
+// for want of a slot: checks that a task meant to be on a reserve is.
+int net_arena_route_of(const void *task);
+uint32_t net_arena_routes_full(void);
+int net_arena_routes_used(void);
 
 // Set up reserve `id` over `bytes` at `mem` (internal, DMA-capable, kLine aligned). Once.
 bool net_arena_init(lm_arena::Id id, void *mem, size_t bytes);

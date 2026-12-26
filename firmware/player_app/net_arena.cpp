@@ -36,6 +36,7 @@ size_t __real_heap_caps_get_allocated_size(void *ptr);
 BaseType_t __real_xTaskCreatePinnedToCore(TaskFunction_t fn, const char *const name, const uint32_t depth,
                                           void *const arg, UBaseType_t prio, TaskHandle_t *const out,
                                           const BaseType_t core);
+void __real_vTaskDelete(TaskHandle_t task);
 }
 
 namespace {
@@ -44,6 +45,10 @@ struct Arena {
   multi_heap_handle_t heap = nullptr;
   uintptr_t lo = 0, hi = 0;  // [lo, hi): the block it manages
   uint32_t size = 0, allocs = 0, fallbacks = 0;
+  uint32_t fb_largest = 0;  // the largest request it couldn't serve, and whose: sizes the reserve
+  char fb_task[12] = {};
+  uint32_t fb_bytes = 0;
+  uint16_t fb_first[8] = {};
 };
 
 DRAM_ATTR Arena s_arena[lm_arena::kCount];
@@ -76,8 +81,20 @@ IRAM_ATTR void *take(Arena &r, size_t size, size_t align) {
   if (size == 0) size = 1;
   portENTER_CRITICAL_SAFE(&s_mux);
   void *p = multi_heap_aligned_alloc(r.heap, lm_arena::round_up(size), lm_arena::align_for(align));
-  if (p) r.allocs++;
-  else r.fallbacks++;
+  if (p) {
+    r.allocs++;
+  } else {
+    if (r.fallbacks < 8) r.fb_first[r.fallbacks] = size > 65535 ? 65535 : (uint16_t)size;
+    r.fallbacks++;
+    r.fb_bytes += size;
+    if (size > r.fb_largest) {
+      r.fb_largest = size;
+      const char *n = pcTaskGetName(nullptr);
+      size_t i = 0;
+      for (; n && n[i] && i + 1 < sizeof r.fb_task; i++) r.fb_task[i] = n[i];
+      r.fb_task[i] = 0;
+    }
+  }
   portEXIT_CRITICAL_SAFE(&s_mux);
   return p;
 }
@@ -137,6 +154,23 @@ bool net_arena_take_eth(void) {
   return false;
 }
 
+int net_arena_route_of(const void *task) {
+  portENTER_CRITICAL_SAFE(&s_mux);
+  const int id = s_routes.lookup(task);
+  portEXIT_CRITICAL_SAFE(&s_mux);
+  return id;
+}
+
+uint32_t net_arena_routes_full(void) { return s_routes.full; }
+
+int net_arena_routes_used(void) {
+  int n = 0;
+  portENTER_CRITICAL_SAFE(&s_mux);
+  for (const auto &r : s_routes.r) n += r.task != nullptr;
+  portEXIT_CRITICAL_SAFE(&s_mux);
+  return n;
+}
+
 bool net_arena_ready(lm_arena::Id id) { return s_arena[id].heap != nullptr; }
 
 void net_arena_stats(lm_arena::Id id, NetArenaStats *out) {
@@ -149,6 +183,10 @@ void net_arena_stats(lm_arena::Id id, NetArenaStats *out) {
   out->min_free = (uint32_t)multi_heap_minimum_free_size(r.heap);
   out->allocs = r.allocs;
   out->fallbacks = r.fallbacks;
+  out->fb_largest = r.fb_largest;
+  memcpy(out->fb_task, r.fb_task, sizeof out->fb_task);
+  out->fb_bytes = r.fb_bytes;
+  memcpy(out->fb_first, r.fb_first, sizeof out->fb_first);
   portEXIT_CRITICAL_SAFE(&s_mux);
 }
 
@@ -227,20 +265,57 @@ IRAM_ATTR size_t __wrap_heap_caps_get_allocated_size(void *ptr) {
 }
 
 // A task created by a routed task allocates from the same reserve for life (the EMAC's
-// receive task, lwIP's tcpip task). Its stack and control block already came from there.
+// receive task). Its stack and control block already came from there. It starts in
+// routed_start, which waits for the route: a new task can run before xTaskCreatePinnedToCore
+// returns (above its creator's priority, or on the other core), and its first allocations
+// went to the shared heap (Ethernet's bring-up task, at boot, once it no longer blocked on
+// lwIP's start first).
+struct Start {
+  TaskFunction_t fn;
+  void *arg;
+};
+
+void routed_start(void *p) {
+  const Start s = *static_cast<Start *>(p);
+  heap_caps_free(p);
+  ulTaskNotifyTake(pdTRUE, portMAX_DELAY);  // its route is in the table
+  s.fn(s.arg);
+}
+
 BaseType_t __wrap_xTaskCreatePinnedToCore(TaskFunction_t fn, const char *const name, const uint32_t depth,
                                           void *const arg, UBaseType_t prio, TaskHandle_t *const out,
                                           const BaseType_t core) {
   const Arena *r = routed();
+  Start *start = r ? static_cast<Start *>(heap_caps_malloc(sizeof(Start), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT))
+                   : nullptr;
   TaskHandle_t made = nullptr;
-  const BaseType_t ok = __real_xTaskCreatePinnedToCore(fn, name, depth, arg, prio, &made, core);
-  if (ok == pdPASS && r) {
-    portENTER_CRITICAL_SAFE(&s_mux);
-    s_routes.add(made, (uint8_t)(r - s_arena), false);
-    portEXIT_CRITICAL_SAFE(&s_mux);
+  BaseType_t ok;
+  if (start) {
+    *start = Start{fn, arg};
+    ok = __real_xTaskCreatePinnedToCore(routed_start, name, depth, start, prio, &made, core);
+    if (ok == pdPASS) {
+      portENTER_CRITICAL_SAFE(&s_mux);
+      s_routes.add(made, (uint8_t)(r - s_arena), false);
+      portEXIT_CRITICAL_SAFE(&s_mux);
+      xTaskNotifyGive(made);
+    } else {
+      heap_caps_free(start);
+    }
+  } else {
+    ok = __real_xTaskCreatePinnedToCore(fn, name, depth, arg, prio, &made, core);
   }
   if (out) *out = made;
   return ok;
+}
+
+// A deleted task leaves the routing table (net_arena_core.h Table::forget): the next task to
+// get its control block's address is not necessarily the reserve's.
+void __wrap_vTaskDelete(TaskHandle_t task) {
+  const void *t = task ? task : xTaskGetCurrentTaskHandle();
+  portENTER_CRITICAL_SAFE(&s_mux);
+  s_routes.forget(t);
+  portEXIT_CRITICAL_SAFE(&s_mux);
+  __real_vTaskDelete(task);
 }
 
 }  // extern "C"

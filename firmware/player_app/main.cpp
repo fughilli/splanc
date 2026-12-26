@@ -7007,6 +7007,10 @@ void IRAM_ATTR cw::tick_hook() {
 }
 #endif
 
+#if CONFIG_IDF_TARGET_ESP32P4
+// link_transport.cpp's (the C6 link); a P4 build without it has no front end to reset.
+__attribute__((weak)) void link_force_c6_reset(void) {}
+#endif
 void netstack_console_hook(const char *line, size_t len) {
   // "kiosk off" / "kiosk status" (kiosk_ffi.rs): the USB recovery path.
   if (len >= 5 && strncasecmp(line, "kiosk", 5) == 0) {
@@ -7021,6 +7025,22 @@ void netstack_console_hook(const char *line, size_t len) {
     poll_kiosk_config();  // persist an "off" now
     return;
   }
+#if CONFIG_IDF_TARGET_ESP32P4
+  // HITL faults for the P4's reserves (net_arena.h): "ETH PHY OFF" / "ETH PHY ON" (a cable
+  // pulled and put back), "LINK RESET" (the C6 reset a lost link takes).
+#if defined(LM_NETOUT)
+  if (len >= 7 && strncasecmp(line, "ETH PHY", 7) == 0) {
+    const bool on = len >= 10 && strncasecmp(line + 8, "ON", 2) == 0;
+    Log().printf("[eth] console: PHY %s %s\n", on ? "on" : "off", eth_p4_phy_power(on) ? "ok" : "failed");
+    return;
+  }
+#endif
+  if (len >= 10 && strncasecmp(line, "LINK RESET", 10) == 0) {
+    link_force_c6_reset();
+    Log().printf("[link] console: resetting the front end\n");
+    return;
+  }
+#endif
   // "CLOCK STATUS" / "CLOCK RESTART" (clock_ffi.rs): the HITL / USB path. RESTART is a
   // soft reset (esp_restart) with a fresh carry record: the clock must survive it.
   // "CLOCK SNTP [NOW]" (sntp_ffi.rs): the network-time client's state / run a round now.
@@ -8143,6 +8163,14 @@ void loop() {
       Log().printf("[ram] reserve link=%u/%u low=%u fb=%u eth=%u/%u low=%u fb=%u\n", (unsigned)l.free,
                    (unsigned)l.size, (unsigned)l.min_free, (unsigned)l.fallbacks, (unsigned)e.free, (unsigned)e.size,
                    (unsigned)e.min_free, (unsigned)e.fallbacks);
+      // What a reserve refused: in all, the largest request and whose, the first few: sizes it.
+      for (const NetArenaStats *a : {&l, &e}) {
+        if (!a->fallbacks) continue;
+        const uint16_t *f = a->fb_first;
+        Log().printf("[ram] reserve %s refused %u B in all, largest %u B (%s), first %u %u %u %u %u %u %u %u\n",
+                     a == &l ? "link" : "eth", (unsigned)a->fb_bytes, (unsigned)a->fb_largest, a->fb_task, f[0], f[1],
+                     f[2], f[3], f[4], f[5], f[6], f[7]);
+      }
     }
 #endif
 #if defined(LM_CONSOLE_TX_WATCH)

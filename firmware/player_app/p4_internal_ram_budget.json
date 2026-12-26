@@ -35,6 +35,10 @@
     "bytes": 46600,
     "source": "The Vive tracker once started at 512+512 LEDs (forced on, nothing on the USB port): 69,600 -> 23,020 B free. Its 32 KB task, the USB host's two 4 KB tasks and the host library. A connected tracker adds its transfers and endpoints (a few KB, not measured: no rig has one). It only starts with a 40 KB block free, after the link."
   },
+  "mesh_load": {
+    "overhead": 128,
+    "source": "link_transport.cpp kLoadStack (stack_bound_p4.json mesh_load: lm_fx_staged_apply, 5,200 B bound), taken on the first staged share while 16 KB of internal RAM is free (kLoadStackFree), kept; plus its mutex. Was 16 KB, unbudgeted, unguarded."
+  },
   "link_reserve": {
     "peak": 1876,
     "margin_pct": 50,
@@ -42,32 +46,45 @@
     "source": "rig-4 p4-c, p4_eth_ddp 2026-12-26: 4096 B reserve, lowest free 2220 B (0 fallbacks) through a C6 update with four SDIO open retries and every shape"
   },
   "eth_reserve": {
-    "peak": 36960,
+    "peak": 32096,
     "margin_pct": 10,
     "margin_min": 2048,
-    "source": "rig-4 p4-c, p4_eth_ddp 2026-12-26: 45056 B reserve, lowest free 8096 B (0 fallbacks) at 343 + 1277 LEDs over DDP (82 fps), 810+810 and 1024+1024"
+    "source": "rig-4 p4-c 2026-12-26, 40960 B reserve, lowest free 8864 B (0 fallbacks) in each of: p4_eth_ddp (343 + 1277 LEDs over DDP at 84 fps, 810+810, 1024+1024), p4_eth_runtime (switched on after a boot without it) and p4_reserve_faults (four cable pulls and a C6 reset at 1024+1024)"
   },
   "profiles": [
     {
       "name": "1024+1024 LEDs, C6 link",
       "leds": 2048,
-      "ethernet": false
+      "ethernet": false,
+      "mesh": true
     },
     {
       "name": "512+512 LEDs, C6 link, Ethernet",
       "leds": 1024,
-      "ethernet": true
+      "ethernet": true,
+      "mesh": true
     },
     {
       "name": "512+512 LEDs, C6 link, tracker",
       "leds": 1024,
       "ethernet": false,
-      "tracker": true
+      "tracker": true,
+      "mesh": true
     },
     {
       "name": "1024+1024 LEDs, C6 link, Ethernet",
       "leds": 2048,
-      "ethernet": true
+      "ethernet": true,
+      "mesh": true
+    },
+    {
+      "name": "635 LEDs, C6 link, Ethernet, tracker",
+      "leds": 635,
+      "ethernet": true,
+      "tracker": true,
+      "mesh": false,
+      "known_gap": "tracker + Ethernet with 542-635 strip LEDs: the tracker starts (it needs one 40 KB block) and leaves less than min_headroom. Main left 16 KB here, which its unbudgeted 16 KB mesh load stack then took. What still has to succeed after the tracker: the file writer's task (~3.5 KB) and a connected tracker's USB transfers (up to ~4.6 KB, from the code). The mesh load stack is refused here (kLoadStackFree): shared effects load when they arrive. Not tested on hardware (no rig has a tracker). Follow-up: the tracker task's 32 KB stack in PSRAM.",
+      "known_floor": 14336
     }
   ],
   "observed": [

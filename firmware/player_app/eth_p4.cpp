@@ -215,6 +215,10 @@ const char *apply_now(const NetoutEthConfig &cfg) {
   }
   s_mac = esp_eth_mac_new_esp32(&emac, &mac_config);
   if (!s_mac) {  // no block big enough for its buffers (the pins were checked before)
+    NetArenaStats a;
+    net_arena_stats(lm_arena::kEth, &a);
+    Log().printf("[eth] MAC driver not created: reserve %u B free, largest shared DMA block %u B\n", (unsigned)a.free,
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
     stop();
     return s_error = kNoMemory;
   }
@@ -342,6 +346,15 @@ void eth_p4_apply(const NetoutEthConfig &cfg) {
     s_mu = xSemaphoreCreateMutex();
     s_pend_mu = xSemaphoreCreateMutex();
   }
+  // lwIP's tcpip task, the default event loop and our handlers: made here, on the caller,
+  // never inside Ethernet's reserve. Made by the bring-up task they were routed there for
+  // life, and on Ethernet's first switch-on after a boot without it the reserve then refused
+  // 5,980 B (the tcpip task's 4,608 B stack first; #1791's fault test). Once per boot.
+  if (cfg.enabled && !s_stack_ready) {
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    ensure_stack();
+    xSemaphoreGive(s_mu);
+  }
   xSemaphoreTake(s_pend_mu, portMAX_DELAY);
   if (!cfg.enabled && !s_worker && !s_eth && !s_netif) {
     // Off and already off (the boot default): no task for it.
@@ -370,12 +383,17 @@ void eth_p4_apply(const NetoutEthConfig &cfg) {
   if (!start) return;
   // Above the loop task (1), so a bring-up isn't starved by it; it mostly waits on the PHY.
   // Made inside Ethernet's reserve: its stack comes from there, and everything it allocates
-  // and every task it makes (the EMAC's, lwIP's) stays there.
+  // and every task it makes (the EMAC's) stays there.
   BaseType_t made;
+  TaskHandle_t task = nullptr;
   {
     NetArenaScope reserve(lm_arena::kEth);
-    made = xTaskCreatePinnedToCore(bring_up_task, "eth_up", kTaskStack, nullptr, 2, nullptr, tskNO_AFFINITY);
+    made = xTaskCreatePinnedToCore(bring_up_task, "eth_up", kTaskStack, nullptr, 2, &task, tskNO_AFFINITY);
   }
+  if (made == pdPASS && net_arena_route_of(task) != lm_arena::kEth)
+    Log().printf("[eth] bring-up task not on its reserve (route %d; %d routes, %u refused; caller %s)\n",
+                 net_arena_route_of(task), net_arena_routes_used(), (unsigned)net_arena_routes_full(),
+                 pcTaskGetName(nullptr));
   if (made != pdPASS) {
     xSemaphoreTake(s_pend_mu, portMAX_DELAY);
     s_worker = false;
@@ -394,6 +412,18 @@ int eth_p4_stop_for_restart(void) {
 EventGroupHandle_t eth_p4_events(void) {
   static EventGroupHandle_t eg = xEventGroupCreate();  // thread-safe static init
   return eg;
+}
+
+// HITL: power the PHY down (BMCR bit 11) and back up with autonegotiation restarted (bits 12,
+// 9). The driver sees the link go down and come back exactly as for a cable pulled and put
+// back, which no rig can do by hand. Console "ETH PHY OFF" / "ETH PHY ON".
+bool eth_p4_phy_power(bool on) {
+  if (!s_eth) return false;
+  uint32_t bmcr = 0;
+  esp_eth_phy_reg_rw_data_t rw = {0, &bmcr};
+  if (esp_eth_ioctl(s_eth, ETH_CMD_READ_PHY_REG, &rw) != ESP_OK) return false;
+  bmcr = on ? ((bmcr & ~(1u << 11)) | (1u << 12) | (1u << 9)) : (bmcr | (1u << 11));
+  return esp_eth_ioctl(s_eth, ETH_CMD_WRITE_PHY_REG, &rw) == ESP_OK;
 }
 
 void eth_p4_status(NetoutLinkStatus *st) {

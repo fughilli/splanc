@@ -31,6 +31,12 @@
       "reserved_from": ["firmware/player_app/main.cpp", "kHeldLoadStack = (\\d+);", 1]
     },
     {
+      "name": "mesh_load",
+      "_doc": "A staged mesh share: the render task loads it on link_transport.cpp's load stack (lm_mesh_on_tick_stack -> load_trampoline, an indirect call to this).",
+      "symbol": "lm_fx_staged_apply",
+      "reserved_from": ["firmware/player_app/link_transport.cpp", "kLoadStack = (\\d+);", 1]
+    },
+    {
       "name": "logdrain",
       "symbol": "log_drain_task(void*)",
       "reserved_from": ["firmware/player_app/serial_log.h", "StackType_t stack\\[(\\d+) /", 1]

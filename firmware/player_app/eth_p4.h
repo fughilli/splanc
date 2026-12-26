@@ -45,6 +45,8 @@ static inline uint16_t eth_to_nbo16(uint16_t v) {
 // config replaces one still waiting. A failure shows in eth_p4_error() once the
 // bring-up has run ("phy_not_found", "emac_init", "netif", "bad_phy").
 void eth_p4_apply(const NetoutEthConfig &cfg);
+// HITL: the PHY powered down / up (a cable pulled and put back). False with no driver.
+bool eth_p4_phy_power(bool on);
 
 // The running state: link, speed, duplex, the address in use, the MAC.
 // tx_frames / tx_errors are left 0 (net_output fills them).

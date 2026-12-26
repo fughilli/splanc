@@ -43,8 +43,11 @@ inline bool served_default(size_t size) { return size <= kAlwaysInternal; }
 
 // The routing table: which tasks allocate from which reserve. A task is routed for life when
 // a routed task created it, or for a while when it borrows a reserve (NetArenaScope). A
-// deleted task's entry can stay: its control block came out of that reserve, so the next task
-// to get that address was made by a routed task too, and belongs there anyway.
+// deleted task leaves it (forget, from vTaskDelete): tasks are keyed by their control
+// block's address, and the next task to get that address can be anyone's. (Its control
+// block isn't always the reserve's: one the reserve couldn't serve came from the shared
+// heap, and a task made there inherited Ethernet's reserve for life; and Ethernet's
+// bring-up task, new on every change, filled the table.)
 constexpr int kRoutes = 12;
 struct Route {
   const void *task = nullptr;
@@ -85,6 +88,11 @@ struct Table {
     if (scoped) r[i].scoped++;
     else r[i].life = true;
     return true;
+  }
+  // `task` is deleted: it leaves the table, however it was routed.
+  void forget(const void *task) {
+    const int i = find(task);
+    if (i >= 0) r[i] = Route{};
   }
   // A scope ends: a task routed only by scopes leaves the table with its last one.
   void end(const void *task) {
