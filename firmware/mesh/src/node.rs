@@ -388,6 +388,12 @@ impl<B: Backhaul, const P: usize, G: FrameGuard> Node<B, P, G> {
         self.run_slot(now_us, flash, scratch);
     }
 
+    /// Make the next [`Node::run_slot`] a slot boundary: something just queued goes out in
+    /// that call instead of waiting for the slot timer.
+    pub fn slot_now(&mut self) {
+        self.next_slot_us = None;
+    }
+
     /// At each virtual slot boundary: advance the mesh's slot, do its housekeeping, send a
     /// due beacon and up to `frames_per_slot` frames, each sealed by the guard. Between
     /// boundaries only the mesh's timers run.

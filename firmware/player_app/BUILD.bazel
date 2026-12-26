@@ -1550,6 +1550,7 @@ _MESH_FFI_SYMS = [
     "ns_mesh_block",
     "ns_mesh_aux",
     "ns_mesh_stage",
+    "ns_mesh_stage_now",
     "ns_mesh_tick_staged",
     # The gateway and relayed control (mesh M5, mesh_gw.rs).
     "ns_mesh_app",

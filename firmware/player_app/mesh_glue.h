@@ -116,6 +116,7 @@ uint32_t ns_mesh_epoch(void *m, int64_t delta_ms, uint32_t clear, int64_t now_us
 uintptr_t *ns_mesh_aux(void *m) __attribute__((weak));
 void ns_mesh_stage(void *m, int64_t now_us, uint8_t radio_ch, uint8_t ap_ch) __attribute__((weak));
 void ns_mesh_tick_staged(void *m) __attribute__((weak));
+uint32_t ns_mesh_stage_now(void *m, int64_t now_us) __attribute__((weak));
 // The gateway and relayed control (M5, mesh_gw.rs).
 int32_t ns_mesh_app(void *m, uint32_t conn, const uint8_t *frame, uint32_t len, int64_t now_us, uint8_t *out,
                     uint32_t cap, const uint8_t **inner, uint32_t *inner_len) __attribute__((weak));
@@ -337,6 +338,8 @@ void tick_on_stack() { ns_mesh_tick_staged(g_mesh); }
 // After each tick, keep the mesh TX queue moving for at most this long (one frame in flight
 // at a time: 1 Mb/s frames are ~2.5 ms each with the ACK).
 constexpr int64_t kPumpBudgetUs = 3000;
+// send_now's bound: one ACKed unicast per member, ~0.7 ms each, for a full mesh.
+constexpr int64_t kSendNowBudgetUs = 12000;
 
 // MESH ON builds the mesh on the tick's own stack (the tail of the heap block, idle until
 // the first tick): ns_mesh_create builds every field in place in a frame of its own, so its
@@ -667,6 +670,24 @@ void ble_pass_out() {
   }
   ns_mesh_ble_flush(g_mesh, now, improv_ble_last_acl_us(), (int64_t)improv_ble_conn_interval() * 1250,
                     ns_ble_mesh_send, ns_ble_mesh_ready);
+}
+
+// Send what an app message just queued for the members now, before this fixture applies its
+// own part and before the reply to the app is written. Both can take over 100 ms (an effect
+// load, a phone on a slow link) in which no pass runs: a brightness sent 150 ms ahead then
+// reached a member after its apply time (mesh_app_e2e, train 1226-443).
+void send_now() {
+  if (!ns_mesh_stage_now) return;
+  const int64_t t0 = esp_timer_get_time();
+  if (!ns_mesh_stage_now(g_mesh, t0)) return;
+  esp_execute_shared_stack_function(tick_lock(), tick_stack(), kTickStack, tick_on_stack);
+  while (ns_mesh_pump(g_mesh, esp_timer_get_time()) || ns_mesh_get(g_mesh, 18)) {
+    if (esp_timer_get_time() - t0 >= kSendNowBudgetUs) break;  // the rest: the next pass
+  }
+  if (ns_mesh_ip_flush) ns_mesh_ip_flush(g_mesh, esp_timer_get_time());
+  if (ns_mesh_ble_flush && ns_ble_mesh_send && ns_ble_mesh_ready)
+    ns_mesh_ble_flush(g_mesh, esp_timer_get_time(), improv_ble_last_acl_us(),
+                      (int64_t)improv_ble_conn_interval() * 1250, ns_ble_mesh_send, ns_ble_mesh_ready);
 }
 
 // One loop pass while the mesh is on. `assoc`: associated to the AP (the join is DONE).

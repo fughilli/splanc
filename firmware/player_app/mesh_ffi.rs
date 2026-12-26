@@ -936,6 +936,10 @@ pub unsafe extern "C" fn ns_mesh_get(m: *mut Mesh, what: u32) -> u32 {
         15 => m.gw.stats.busy.wrapping_add(m.gw.stats.ctl_busy),
         // Link ranging is on (the transport settles RX-vector stamps then).
         17 => m.stack.node.backhaul.ranging.on() as u32,
+        // Frames waiting for the radio or on it (lm_mesh::send_now pumps until there are none).
+        18 => (m.stack.node.backhaul.air.tx_pending() + m.stack.node.backhaul.inflight() as usize) as u32,
+        // The app sends this gateway accepted (cumulative): one more = a change is queued.
+        19 => m.gw.stats.sends,
         _ => 0,
     }
 }
@@ -1150,6 +1154,20 @@ fn time_log(m: &mut Mesh, now_us: i64, adj_before: (u32, u32)) {
             q.offset_us, q.err_us, q.spread_us, q.agree, q.sources,
         ));
     }
+}
+
+/// Stage one more pass right now, on the radio and AP channels of the last one, with its
+/// slot due: what an app message just queued goes out in it. 0 (nothing staged) while a
+/// background sweep has the radio elsewhere, or before the first pass.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_stage_now(m: *mut Mesh, now_us: i64) -> u32 {
+    let m = &mut *m;
+    if m.staged.1 == 0 {
+        return 0;
+    }
+    m.staged.0 = now_us;
+    m.stack.node.slot_now();
+    1
 }
 
 /// Collect the in-flight frame's outcome without arming another (the STA path's wait in
@@ -2019,6 +2037,14 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 // Host tests link the whole crate: stand-ins for the C side.
 /// The kiosk's answers on the host (tests set them; per test thread).
 #[cfg(test)]
+mod test_air {
+    // Frames handed to the radio, per test thread (stubs::ns_mac_send_p2p).
+    std::thread_local! {
+        pub static SENT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+}
+
+#[cfg(test)]
 pub(crate) mod test_kiosk {
     extern crate std;
     use core::cell::Cell;
@@ -2232,6 +2258,7 @@ mod stubs {
     }
     #[no_mangle]
     extern "C" fn ns_mac_send_p2p(_: *const u8, _: u32, _: u32, _: u32, _: u32, _: u32) -> u32 {
+        crate::test_air::SENT.with(|c| c.set(c.get() + 1));
         1
     }
     #[no_mangle]

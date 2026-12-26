@@ -2638,7 +2638,11 @@ extern "C" int32_t lm_mesh_app(uint32_t conn, const uint8_t *in, size_t len, uin
   // No deadline: the app's mesh_send waits on its reply, not on a handshake timer. A mesh_send's
   // inner (-3) is dispatched by the caller after this returns, at loopTask's own priority.
   lm_mesh::BelowRender below;
-  return ns_mesh_app(g_mesh, conn, in, (uint32_t)len, esp_timer_get_time(), out, (uint32_t)cap, inner, inner_len);
+  const uint32_t sends = ns_mesh_get(g_mesh, 19);
+  const int32_t r =
+      ns_mesh_app(g_mesh, conn, in, (uint32_t)len, esp_timer_get_time(), out, (uint32_t)cap, inner, inner_len);
+  if (ns_mesh_get(g_mesh, 19) != sends) lm_mesh::send_now();  // the members first
+  return r;
 }
 // The kiosk's return to the show, relayed to the group a visitor played (D-720): the device
 // ms (millis()) it applies at here, `now` without a mesh.
