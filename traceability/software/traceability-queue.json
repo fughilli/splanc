@@ -41,6 +41,20 @@
       "provided_level": "simulation"
     },
     {
+      "kind": "incomplete",
+      "entity": "PR-37",
+      "message": "9/10 passed; 1 missing (//web:appearance_test)",
+      "route": "autonomous",
+      "demanded_level": "simulation",
+      "provided_level": "simulation"
+    },
+    {
+      "kind": "missing-case",
+      "entity": "PR-37",
+      "message": "lock entry \"appearance::default render settings match MapView's original constants\" of //web:appearance_test matched no case (//web:appearance_test ran without it); nearest existing case: \"appearance::default render settings match MapView's original constants, with a small glow\"",
+      "route": "autonomous"
+    },
+    {
       "kind": "no-implementation",
       "entity": "PR-38",
       "message": "no source annotation implements it",
@@ -216,6 +230,18 @@
       "kind": "unlocked-member",
       "entity": "PR-36",
       "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_priority_from_file_rules is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-37",
+      "message": "//web:appearance_test#appearance::default render settings match MapView's original constants, with a small glow is a member of PR-37's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-37",
+      "message": "//web:appearance_test#appearance::text on the accent turns black once the accent is light is a member of PR-37's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {

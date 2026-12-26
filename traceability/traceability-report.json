@@ -7,24 +7,24 @@
   },
   "summary": {
     "user_needs": 10,
-    "user_needs_validated": 2,
+    "user_needs_validated": 1,
     "requirements": 53,
-    "requirements_verified": 24,
+    "requirements_verified": 23,
     "requirements_under_verified": 9,
     "requirements_partial": 0,
     "requirements_failed": 0,
     "requirements_unverified": 8,
-    "requirements_incomplete": 12,
+    "requirements_incomplete": 13,
     "requirements_invalid": 0,
     "risks": 16,
-    "risks_mitigated": 7,
+    "risks_mitigated": 6,
     "mitigations": 16,
-    "mitigations_verified": 7,
-    "test_cases": 5644,
-    "test_cases_owned": 1066,
+    "mitigations_verified": 6,
+    "test_cases": 5645,
+    "test_cases_owned": 1067,
     "test_cases_unowned": 4578,
     "test_cases_quarantined": 0,
-    "gaps": 55
+    "gaps": 59
   },
   "attribution": {
     "mode": "model",
@@ -4462,8 +4462,8 @@
         "ran": true
       },
       "//web:appearance_test": {
-        "cases": 8,
-        "owned": 8,
+        "cases": 9,
+        "owned": 9,
         "quarantined": 0,
         "owners": [
           "PR-37"
@@ -6932,11 +6932,29 @@
         "entities": [
           "PR-36"
         ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//web:appearance_test#appearance::default render settings match MapView's original constants, with a small glow is a member of PR-37's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:appearance_test#appearance::default render settings match MapView's original constants, with a small glow",
+        "entities": [
+          "PR-37"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//web:appearance_test#appearance::text on the accent turns black once the accent is light is a member of PR-37's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:appearance_test#appearance::text on the accent turns black once the accent is light",
+        "entities": [
+          "PR-37"
+        ]
       }
     ],
     "granularity": {
       "owned_by_literal": 264,
-      "owned_by_pattern": 772,
+      "owned_by_pattern": 773,
       "owned_by_whole": 30,
       "owned_by_tag": 0,
       "coarse_claims": 0
@@ -41170,9 +41188,9 @@
       "file": "web/dist-test/tests/appearance.test.js"
     },
     {
-      "case": "//web:appearance_test#appearance::default render settings match MapView's original constants",
+      "case": "//web:appearance_test#appearance::default render settings match MapView's original constants, with a small glow",
       "target": "//web:appearance_test",
-      "path": "appearance::default render settings match MapView's original constants",
+      "path": "appearance::default render settings match MapView's original constants, with a small glow",
       "owner": "PR-37",
       "via": "model",
       "status": "passed",
@@ -41217,6 +41235,17 @@
       "case": "//web:appearance_test#appearance::normalize clamps out-of-range numbers and rejects junk",
       "target": "//web:appearance_test",
       "path": "appearance::normalize clamps out-of-range numbers and rejects junk",
+      "owner": "PR-37",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/appearance.test.js"
+    },
+    {
+      "case": "//web:appearance_test#appearance::text on the accent turns black once the accent is light",
+      "target": "//web:appearance_test",
+      "path": "appearance::text on the accent turns black once the accent is light",
       "owner": "PR-37",
       "via": "model",
       "status": "passed",
@@ -65334,7 +65363,7 @@
     {
       "id": "UN-2",
       "title": "Understandable, non-blocking, trustworthy AI + remapping workflows",
-      "status": "VALIDATED",
+      "status": "PARTIAL",
       "description": "Users need AI-assisted workflows and control remapping that are understandable, non-blocking, and trustworthy.",
       "basis": "derived",
       "derived_from": [
@@ -78483,18 +78512,18 @@
     {
       "id": "PR-37",
       "title": "UI regression coverage for state, visibility and layout",
-      "status": "VERIFIED",
+      "status": "INCOMPLETE",
       "description": "Regression coverage for settings persistence, visibility, focus, tooltip/banner behavior, and responsive layout so UI state inconsistency or obstruction cannot block primary tasks.",
       "category": "risk-control",
       "basis": "own",
       "set": {
-        "complete": true,
-        "members": 8,
-        "passed": 8,
+        "complete": false,
+        "members": 10,
+        "passed": 9,
         "failed": 0,
         "error": 0,
         "skipped": 0,
-        "missing": 0,
+        "missing": 1,
         "not_run": 0,
         "moved": 0,
         "quarantined": 0
@@ -78511,6 +78540,16 @@
         },
         {
           "case": "//web:appearance_test#appearance::default render settings match MapView's original constants",
+          "target": "//web:appearance_test",
+          "selector": "lock",
+          "via": "lock",
+          "state": "missing",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//web:appearance_test ran without it"
+        },
+        {
+          "case": "//web:appearance_test#appearance::default render settings match MapView's original constants, with a small glow",
           "target": "//web:appearance_test",
           "selector": "*",
           "via": "model",
@@ -78547,6 +78586,15 @@
         },
         {
           "case": "//web:appearance_test#appearance::normalize clamps out-of-range numbers and rejects junk",
+          "target": "//web:appearance_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:appearance_test#appearance::text on the accent turns black once the accent is light",
           "target": "//web:appearance_test",
           "selector": "*",
           "via": "model",
@@ -80964,7 +81012,7 @@
     {
       "id": "MIT-12",
       "title": "UI regression coverage for state, visibility and layout",
-      "status": "VERIFIED",
+      "status": "PARTIAL",
       "description": "Risk control for RISK-12 (UI state inconsistency or obstruction blocks primary tasks); FUG-88 prose mitigation, specified as PR-37.",
       "basis": "derived",
       "derived_from": [
@@ -81324,7 +81372,7 @@
     {
       "id": "RISK-12",
       "title": "UI state inconsistency or obstruction blocks primary tasks",
-      "status": "MITIGATED",
+      "status": "PARTIAL",
       "description": "Confuses users and blocks primary tasks, harming UN-1 and UN-2.",
       "basis": "derived",
       "derived_from": [
@@ -81566,6 +81614,20 @@
       "provided_level": "simulation"
     },
     {
+      "kind": "incomplete",
+      "entity": "PR-37",
+      "message": "9/10 passed; 1 missing (//web:appearance_test)",
+      "route": "autonomous",
+      "demanded_level": "simulation",
+      "provided_level": "simulation"
+    },
+    {
+      "kind": "missing-case",
+      "entity": "PR-37",
+      "message": "lock entry \"appearance::default render settings match MapView's original constants\" of //web:appearance_test matched no case (//web:appearance_test ran without it); nearest existing case: \"appearance::default render settings match MapView's original constants, with a small glow\"",
+      "route": "autonomous"
+    },
+    {
       "kind": "no-implementation",
       "entity": "PR-38",
       "message": "no source annotation implements it",
@@ -81802,6 +81864,18 @@
       "kind": "unlocked-member",
       "entity": "PR-36",
       "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_priority_from_file_rules is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-37",
+      "message": "//web:appearance_test#appearance::default render settings match MapView's original constants, with a small glow is a member of PR-37's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-37",
+      "message": "//web:appearance_test#appearance::text on the accent turns black once the accent is light is a member of PR-37's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
