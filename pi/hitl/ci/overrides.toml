@@ -185,3 +185,24 @@ why = "gates only changes to what it tests; periodic main runs keep it"
   "pi/hitl/harness/mesh_reform_core.py",
   "pi/hitl/harness/mesh_ble_hold.py",
 ]
+# A Bluetooth-only lamp gets every change, whichever member repeats it first (~3 min, but
+# four C6s of one rig at once): the mesh crate (relay, envelope, the BLE leg), its
+# glue in the player, the Bluetooth host and link, and the radio shared with Wi-Fi.
+"//pi/hitl/harness:mesh_ble_relay" = [
+  "firmware/mesh/src/**",
+  "firmware/mesh/swarm/src/**",
+  "firmware/blehost/**",
+  "firmware/netstack/src/ble.rs",
+  "firmware/netstack/src/blemesh.rs",
+  "firmware/netstack/src/coex.rs",
+  "firmware/netstack/src/gap.rs",
+  "firmware/netstack/src/gatt.rs",
+  "firmware/netstack/src/hci.rs",
+  "firmware/player_app/improv_ble_netstack.cpp",
+  "firmware/player_app/mesh_disc.rs",
+  "firmware/player_app/mesh_ffi.rs",
+  "firmware/player_app/mesh_glue.h",
+  "firmware/player_app/mesh_gw.rs",
+  "pi/hitl/harness/hitl_mesh_ble_relay.py",
+  "pi/hitl/harness/mesh_ble_relay_core.py",
+]
