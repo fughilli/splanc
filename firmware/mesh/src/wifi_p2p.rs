@@ -761,6 +761,13 @@ impl WifiP2p {
         }
     }
 
+    /// `mac` is a neighbour proven in our mesh: it sealed frames under our mesh's key (`opened`),
+    /// so never a foreign lamp, never a device that is no lamp. The dev console's test frames
+    /// (WIFI SPOOF) go only to these.
+    pub fn knows(&self, mac: &[u8; 6]) -> bool {
+        self.neighbours.iter().flatten().any(|n| &n.mac == mac && n.proven)
+    }
+
     fn nb_index(&self, mac: &[u8; 6]) -> Option<usize> {
         self.neighbours.iter().position(|n| n.is_some_and(|n| &n.mac == mac))
     }
@@ -1593,7 +1600,9 @@ mod tests {
         // A frame another node sealed, from B's address, proves nothing; their own do.
         w.opened(1_000_020, &meta(B), 0x2240);
         assert_eq!(w.links(1_500_000, &mut out), 0);
+        assert!(!w.knows(&B), "heard, not proven: no test frames to it");
         w.opened(1_000_020, &meta(B), 0x1130);
+        assert!(w.knows(&B) && !w.knows(&C) && !w.knows(&A));
         w.opened(1_000_020, &meta(C), 0x2240);
         w.neighbours.iter_mut().flatten().find(|n| n.id == 0x1130).unwrap().tx_ok = 3;
         w.neighbours.iter_mut().flatten().find(|n| n.id == 0x1130).unwrap().tx_fail = 1;

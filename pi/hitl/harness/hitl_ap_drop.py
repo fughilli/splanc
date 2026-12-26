@@ -15,7 +15,10 @@ disassoc to a's MAC as if from the AP (A2 = A3 = the BSSID), unicast:
             both consoles on one rig) and is back (4-way complete) within GATE_REJOIN_S
 
 Unicast only: a group-addressed spoof would reach every lamp on the rig's AP, other tests'
-too. The broadcast case is the same check on the same bytes (ap_drop_test, host).
+too. The broadcast case is the same check on the same bytes (ap_drop_test, host). The target
+is a's own MAC, read from a's console in this reservation, and the firmware sends only to a
+lamp it hears in its own mesh (this run's key): never another test's lamp or anyone else's
+device. The command exists only in the dev image (release_strings_test).
 
     bazel run -c opt //pi/hitl/harness:ap_drop -- --server http://hitl-rig-2:8087
 """
@@ -60,6 +63,8 @@ def _spoof(h, kind: str, mac: str, reason: int, damaged: bool) -> bool:
     m = h.mark()
     h.send(f"WIFI SPOOF {kind} {mac} {reason}{' damaged' if damaged else ''}")
     line = h.wait_raw(r"\[wifi\] console: (spoofed|SPOOF)", 5.0, m)
+    if "refused" in line:
+        _log(f"helper refused: {line.strip()}")
     return "submit=1" in line
 
 

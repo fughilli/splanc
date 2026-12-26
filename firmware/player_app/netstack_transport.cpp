@@ -4278,20 +4278,28 @@ void netstack_loop() {
             // sends one deauth / disassoc to <mac> as if from our AP (A2 = A3 = its BSSID),
             // unicast (the target ACKs it). "damaged": the PHY length 4 bytes short, so the
             // target's FCS check fails as on a frame damaged on the air (ap_drop.h, #1793).
-            // Unicast only: a group-addressed one would reach every lamp on the rig's AP.
+            // Unicast only: a group-addressed one would reach every lamp on the rig's AP. And only
+            // to a lamp this one hears in its own mesh (ns_mesh_knows_mac: the HITL run's mesh,
+            // formed with that run's key), so never to another test's lamp or anyone else's device.
             char kind[10] = {0};
             unsigned m[6] = {0}, reason = 0;
             char tail[10] = {0};
             int got = sscanf(arg + 6, "%9s %x:%x:%x:%x:%x:%x %u %9s", kind, &m[0], &m[1], &m[2], &m[3], &m[4],
                              &m[5], &reason, tail);
             const bool deauth = strcmp(kind, "deauth") == 0, disassoc = strcmp(kind, "disassoc") == 0;
+            uint8_t to[6];
+            for (int i = 0; i < 6; i++) to[i] = uint8_t(m[i]);
             if (got < 8 || !(deauth || disassoc) || (m[0] & 1)) {
               Console().printf("[t=%lu] [wifi] console: SPOOF deauth|disassoc <unicast mac> <reason> [damaged]\n",
                                (unsigned long)nowc);
+            } else if (!g_mesh || !ns_mesh_knows_mac || !ns_mesh_knows_mac(g_mesh, to)) {
+              Console().printf("[t=%lu] [wifi] console: SPOOF refused: %02x:%02x:%02x:%02x:%02x:%02x is no lamp "
+                               "this one hears in its mesh\n",
+                               (unsigned long)nowc, m[0], m[1], m[2], m[3], m[4], m[5]);
             } else {
               const bool damaged = got == 9 && strcmp(tail, "damaged") == 0;
               uint8_t f[30] = {uint8_t(deauth ? 0xc0 : 0xa0), 0x00};
-              for (int i = 0; i < 6; i++) f[4 + i] = uint8_t(m[i]);
+              memcpy(f + 4, to, 6);
               memcpy(f + 10, g_bssid, 6);
               memcpy(f + 16, g_bssid, 6);
               f[24] = uint8_t(reason);

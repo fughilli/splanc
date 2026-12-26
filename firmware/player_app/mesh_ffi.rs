@@ -873,6 +873,18 @@ pub unsafe extern "C" fn ns_mesh_destroy(m: *mut Mesh) -> *mut u8 {
     b
 }
 
+/// 1 if `mac` is a lamp proven in this mesh on the air (it sealed frames under our key, wifi_p2p
+/// `knows`): the dev console's WIFI SPOOF sends only to these, so never to another test's lamp
+/// or a neighbour's device (HITL ap_drop, #1793).
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_knows_mac(m: *const Mesh, mac: *const u8) -> u32 {
+    if m.is_null() || mac.is_null() {
+        return 0;
+    }
+    let mac = &*(mac as *const [u8; 6]);
+    (*m).stack.node.backhaul.air.knows(mac) as u32
+}
+
 /// The 92-byte buffer the transport reaps RX vectors into while the mesh is on.
 #[no_mangle]
 pub unsafe extern "C" fn ns_mesh_rxv(m: *mut Mesh) -> *mut u8 {

@@ -85,6 +85,7 @@
 extern "C" {
 // mesh_ffi.rs (weak: absent from the OTA loader).
 uint32_t ns_mesh_size() __attribute__((weak));
+uint32_t ns_mesh_knows_mac(const void *m, const uint8_t *mac) __attribute__((weak));  // WIFI SPOOF
 void *ns_mesh_create(uint8_t *block, uint32_t len, const uint8_t *mac, uint8_t channel, uint64_t counter_mark,
                      int64_t now_us) __attribute__((weak));
 uint8_t *ns_mesh_destroy(void *m) __attribute__((weak));
