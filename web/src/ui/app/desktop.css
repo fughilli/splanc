@@ -52,7 +52,7 @@
     grid-template-columns:
       calc(env(safe-area-inset-left, 0px) + var(--rail-width) + (var(--rail-collapsed-width) - var(--rail-width)) * var(--rail-collapse))
       minmax(0, 1fr)
-      calc((var(--details-width) + env(safe-area-inset-right, 0px)) * var(--details-open));
+      calc(max(var(--details-width) + var(--details-inset), env(safe-area-inset-right, 0px)) * var(--details-open));
   }
   .shell--desktop-nav.shell--rail-collapsed > .shell-page {
     --rail-collapse: 1;
@@ -77,6 +77,20 @@
   }
   .shell--desktop-nav:is(.shell--details, :has(.desktop-details-selection:not(:empty))) .shell-page-content {
     padding-right: 0;
+  }
+
+  .shell--desktop-nav {
+    /* The side inset the details column keeps clear, and the height it starts below. */
+    --details-inset: env(safe-area-inset-right, 0px);
+    --corner-clearance: 0px;
+  }
+  /* Unfolded sideways, the iPhone Duo insets the whole right side for a clock and
+     icons that end 100 px down: the column uses that side and starts below them.
+     A sideways iPhone with a camera cutout has the inset on both sides, and keeps it. */
+  .shell--status-corner.shell--desktop-nav {
+    --one-sided: max(0px, env(safe-area-inset-right, 0px) - env(safe-area-inset-left, 0px));
+    --details-inset: max(0px, env(safe-area-inset-right, 0px) - 10 * var(--one-sided));
+    --corner-clearance: min(100px, 10 * var(--one-sided));
   }
 
   /* Status icons only in the top right corner (native.ts isIphoneNative): what is
@@ -489,7 +503,7 @@
     min-width: 0;
     container-type: inline-size;
     overflow: hidden auto;
-    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) 0 0;
+    padding: calc(env(safe-area-inset-top, 0px) + var(--corner-clearance)) var(--details-inset) 0 0;
     background: var(--surface);
     border-inline-start: 1px solid var(--border);
     overscroll-behavior: contain;
