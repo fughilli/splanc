@@ -46,6 +46,9 @@ build_info_file(
 exports_files([
     # The mesh relay list, checked against the firmware's by //firmware/mesh:mesh_test.
     "src/net/mesh.ts",
+    # The About page's dependency list, checked against the manifests by //tools/about:deps_test.
+    "package.json",
+    "src/ui/screens/aboutDeps.ts",
     # The generated language table, checked fresh by //fx_compiler:lang_test.
     "src/effects/editor/lang-table.gen.ts",
     # The generated peripheral registry, checked fresh by //peripherals:registry_test.

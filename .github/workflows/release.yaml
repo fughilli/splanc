@@ -743,6 +743,14 @@ jobs:
       # and approved in app_review; its notes are mirrored into the app's
       # "What's new?" card below, then "Publish app Release" publishes it.
 
+      # The About page's contributors as of this build (tools/about/gen_contributors.py).
+      # Best effort: without GitHub, the committed list ships.
+      - name: Refresh the contributors
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/about/gen_contributors.py
+
       # Mirror every product's release notes (app, firmware, bridge; + their
       # images/videos) into whatsnew/ for the in-app card
       # (tools/whatsnew/whatsnew_mirror.py). Best effort: without it the app
