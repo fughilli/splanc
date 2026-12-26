@@ -1088,6 +1088,17 @@ cc_test(
     ],
 )
 
+# MESH ON's block on a heap size class, so a freed block is found again (mesh_block_class.h).
+cc_test(
+    name = "mesh_block_class_test",
+    srcs = [
+        "mesh_block_class.h",
+        "mesh_block_class_test.cc",
+    ],
+    copts = ["-UNDEBUG"],  # its asserts are the test, -c opt too
+    deps = ["@rules_requirements//cc:case"],
+)
+
 # When mesh discovery pauses for a BLE central (#1360; mesh_glue.h discovery_central).
 cc_test(
     name = "mesh_disc_pause_test",
@@ -2041,6 +2052,7 @@ cc_library(
         "dhcp_reply.h",
         "icmp_echo.h",
         "join_guard.h",
+        "mesh_block_class.h",
         "mesh_disc_pause.h",
         "mesh_glue.h",
         "mesh_spike_impl.h",
@@ -3368,6 +3380,7 @@ py_test(
         "devlog.h",
         "devlog_keep.h",
         "devlog_wire.h",
+        "mesh_block_class.h",
         "mesh_disc_pause.h",
         "mesh_glue.h",
         "relay_main.cpp",

@@ -455,16 +455,26 @@ pub extern "C" fn ns_mesh_size() -> u32 {
 ///   240 B on riscv32). Room under the limit: 196 B.
 /// - 40,760: main 767501c0 after #1568 (+8 B there, under the 64 B rule, not recorded then).
 ///   Room under the limit: 188 B.
+/// - (limit) 40,852: the whole allocation sized to a heap class start, with the tick's mutex in
+///   it (mesh_block_class.h; the 96 B lock was its own allocation). Room under it: 92 B, 76 B
+///   after #1200 (40,776, +16 B, under the 64 B rule).
 #[cfg(target_arch = "riscv32")]
 const BLOCK_HOLE: usize = 56_308;
-/// Kept free in that hole: the largest block moves by a few hundred bytes between runs.
+/// Kept free in that hole: the largest block moves by a few hundred bytes between runs. One
+/// heap size class (mesh_block_class.h): the hole serves requests up to 56,308 B (a 56,320-byte
+/// class start less poisoning's 12), and the whole allocation, sized to a class start, may be
+/// one class less: 55,296 heap bytes.
 #[cfg(target_arch = "riscv32")]
 const BLOCK_MARGIN: usize = 1_024;
 /// mesh_glue.h kTickStack on a player (the front end's is 15 KiB, with its own heap).
 #[cfg(target_arch = "riscv32")]
 const TICK_STACK: usize = 14 * 1024;
+/// The tick's mutex in the block (mesh_block_class.h kLockAllowance) and what the heap adds
+/// to an allocation (heap poisoning: 12 B).
 #[cfg(target_arch = "riscv32")]
-const BLOCK_MAX: usize = BLOCK_HOLE - BLOCK_MARGIN - TICK_STACK; // 40,948
+const LOCK_AND_HEAP: usize = 96 + 12;
+#[cfg(target_arch = "riscv32")]
+const BLOCK_MAX: usize = BLOCK_HOLE + 12 - BLOCK_MARGIN - LOCK_AND_HEAP - TICK_STACK; // 40,852
 #[cfg(target_arch = "riscv32")]
 const _: () = assert!(
     (core::mem::size_of::<Mesh>() + ALIGN + 15) & !15 <= BLOCK_MAX,
