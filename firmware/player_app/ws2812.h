@@ -70,6 +70,12 @@ bool ws2812_reconfigure(int gpio0, int gpio1);
 // Heap bytes ws2812_init(max_leds) allocates for its transmit buffer.
 size_t ws2812_buffer_bytes(uint32_t max_leds);
 
+// The longest channel that goes out in parallel with a second one (two channels both
+// configured); 0 = no such limit (a backend that sends each channel on its own). PARLIO:
+// half its buffer (the 2-lane layout is 18 B per LED of the longer channel); past it two
+// channels go out one after the other, twice the wire time.
+uint32_t ws2812_parallel_leds(void);
+
 // Diagnostics: the number of channels that initialized (1 or 2), the last
 // transmit result (esp_err_t as int; 0 == ESP_OK) for channel `ch`, and the
 // backend name ("parlio" / "rmt") for the boot log.

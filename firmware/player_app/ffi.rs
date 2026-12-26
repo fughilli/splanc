@@ -1546,6 +1546,13 @@ pub unsafe extern "C" fn lm_set_led_limits(capacity: u32, max_leds: u32) {
     p.set_led_capacity(capacity);
 }
 
+/// The longest channel this boot's transmit buffer sends in parallel with the other
+/// (main.cpp, ws2812_parallel_leds; 0 = no limit): two channels past it ask for a reboot.
+#[no_mangle]
+pub unsafe extern "C" fn lm_set_led_parallel(leds: u32) {
+    player().set_led_parallel(leds);
+}
+
 /// Read + clear the player's reboot request: a count change outgrew this boot's
 /// LED buffers (its config is persisted); restart once the reply is out.
 ///
