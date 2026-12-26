@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 5657,
+    "test_cases": 5663,
     "test_cases_owned": 1035,
-    "test_cases_unowned": 4622,
+    "test_cases_unowned": 4628,
     "test_cases_quarantined": 0,
     "gaps": 71
   },
@@ -1740,7 +1740,7 @@
         "in_lane": true
       },
       "//firmware/player_app:mesh_disc_pause_test": {
-        "cases": 12,
+        "cases": 13,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -4051,7 +4051,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1526,
+        "cases": 1528,
         "owned": 192,
         "quarantined": 0,
         "owners": [
@@ -6378,7 +6378,7 @@
         "in_lane": true
       },
       "//web:meshAdmin_test": {
-        "cases": 20,
+        "cases": 23,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -11424,6 +11424,15 @@
       "case": "//firmware/player_app:mesh_disc_pause_test#mesh_disc_pause::sequence",
       "target": "//firmware/player_app:mesh_disc_pause_test",
       "path": "mesh_disc_pause::sequence",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:mesh_disc_pause_test#mesh_disc_pause::stored_member_with_many_leds_rejoins",
+      "target": "//firmware/player_app:mesh_disc_pause_test",
+      "path": "mesh_disc_pause::stored_member_with_many_leds_rejoins",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -30386,6 +30395,26 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_reform_core::test_field_never_paused_but_went_off_fails",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_reform_core::test_field_never_paused_but_went_off_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_reform_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_reform_core::test_heap_floor_breached_only_by_a_dip_during_the_cycles",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_reform_core::test_heap_floor_breached_only_by_a_dip_during_the_cycles",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_reform_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_reform_core::test_heap_floor_check_reads_the_lamps_minimum",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_reform_core::test_heap_floor_check_reads_the_lamps_minimum",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -56841,6 +56870,16 @@
       "file": "web/dist-test/tests/meshAdmin.test.js"
     },
     {
+      "case": "//web:meshAdmin_test#meshAdmin::a fixture with too many LEDs refuses a new join; Join anyway sends force and says what may happen",
+      "target": "//web:meshAdmin_test",
+      "path": "meshAdmin::a fixture with too many LEDs refuses a new join; Join anyway sends force and says what may happen",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshAdmin.test.js"
+    },
+    {
       "case": "//web:meshAdmin_test#meshAdmin::a grant from another admin key is refused",
       "target": "//web:meshAdmin_test",
       "path": "meshAdmin::a grant from another admin key is refused",
@@ -56854,6 +56893,16 @@
       "case": "//web:meshAdmin_test#meshAdmin::a large relayed effect is shared with the other members (M6, skipGateway)",
       "target": "//web:meshAdmin_test",
       "path": "meshAdmin::a large relayed effect is shared with the other members (M6, skipGateway)",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshAdmin.test.js"
+    },
+    {
+      "case": "//web:meshAdmin_test#meshAdmin::a member that rejoined its mesh with many LEDs stays a member and says it's short of memory (listen state 7)",
+      "target": "//web:meshAdmin_test",
+      "path": "meshAdmin::a member that rejoined its mesh with many LEDs stays a member and says it's short of memory (listen state 7)",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -56944,6 +56993,16 @@
       "case": "//web:meshAdmin_test#meshAdmin::the Mesh section model",
       "target": "//web:meshAdmin_test",
       "path": "meshAdmin::the Mesh section model",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshAdmin.test.js"
+    },
+    {
+      "case": "//web:meshAdmin_test#meshAdmin::the Mesh section says why a lamp isn't listening (MeshState.listen)",
+      "target": "//web:meshAdmin_test",
+      "path": "meshAdmin::the Mesh section says why a lamp isn't listening (MeshState.listen)",
       "owner": null,
       "via": null,
       "status": "passed",
