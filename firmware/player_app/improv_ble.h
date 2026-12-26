@@ -92,6 +92,10 @@ bool player_ble_notify_hold(uint32_t now_ms, uint32_t cap_ms);
 // The connected central has used the player service since it connected (a live session —
 // a kiosk visitor, the app's offline link — not the vestigial provisioning link).
 bool improv_ble_player_used();
+// This connection's central is setting the lamp up: it wrote an Improv RPC or used the
+// player service (a phone, the app's offline link), not a link that only connected. What
+// pauses mesh discovery (mesh_disc_pause.h).
+bool improv_ble_phone_used();
 
 // Update + notify the Improv state / error characteristics.
 void improv_ble_set_state(uint8_t state);

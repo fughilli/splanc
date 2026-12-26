@@ -114,6 +114,10 @@ static mut PLAYER_WRITES: u32 = 0;
 static mut CREDIT_SENT: Option<(u32, u8)> = None;
 /// Player RX writes seen, for the firmware's activity tracking (ns_ble_player_activity).
 static mut PLAYER_ACTIVITY: u32 = 0;
+/// This connection's central has written an Improv RPC (provisioning, identify): a phone
+/// setting the lamp up, not a link that only connected. Cleared on each connection edge.
+/// (ns_ble_improv_used; mesh_disc_pause.h: what pauses discovery.)
+static mut IMPROV_USED: bool = false;
 /// The central's answer to our last L2CAP Connection Parameter Update Request: 0 none
 /// yet, 1 accepted, 2 rejected (taken by ns_ble_take_conn_param_result).
 static mut CONN_PARAM_RESULT: u8 = 0;
@@ -494,6 +498,7 @@ pub extern "C" fn ns_ble_on_hci(pkt: *const u8, len: u32, out: *mut u8, cap: u32
                     PLAYER_TX_BUF.alloc(PLAYER_TX_BUF_CAP);
                     PLAYER_TX_OFF = 0;
                     PLAYER_WRITES = 0;
+                    IMPROV_USED = false;
                     CREDIT_SENT = None;
                     CONN_PARAM_RESULT = 0;
                 }
@@ -583,6 +588,12 @@ pub extern "C" fn ns_ble_on_hci(pkt: *const u8, len: u32, out: *mut u8, cap: u32
                 let _ = att.extend(&v);
                 unsafe { CREDIT_SENT = Some((PLAYER_WRITES, v[4])) };
                 return wrap_att_acl(handle, att.as_slice(), out, cap);
+            }
+            if (pdu.opcode == ATT_WRITE_REQ || pdu.opcode == ATT_WRITE_CMD)
+                && pdu.params.len() >= 2
+                && u16::from_le_bytes([pdu.params[0], pdu.params[1]]) == svc.rpc_command_handle()
+            {
+                unsafe { IMPROV_USED = true };
             }
             let mut att: Buf<GATT_RSP_MAX> = Buf::new();
             let outcome = svc.handle_att(pdu.opcode, pdu.params, &mut att);
@@ -1013,6 +1024,12 @@ pub extern "C" fn ns_ble_player_credit_poll(out: *mut u8, cap: u32) -> u32 {
         CREDIT_SENT = Some((PLAYER_WRITES, v[4]));
         wrap_att_acl(conn, ntf.as_slice(), out, cap)
     }
+}
+
+/// Whether this connection's central has written an Improv RPC (see `IMPROV_USED`).
+#[no_mangle]
+pub extern "C" fn ns_ble_improv_used() -> u32 {
+    unsafe { IMPROV_USED as u32 }
 }
 
 /// Player RX writes seen so far (wraps): the firmware compares successive values to tell
