@@ -120,4 +120,39 @@ def test_report_and_dashboard_assets():
     md = la.report([state(rows), la.audit([], LIMIT, NOW)])
     assert "1 of 2 limits can be tightened" in md and "| ready | 10 s |" in md
     assert la.margins(rows, LIMIT)[0]["used_pct"] == 11.1
-    assert set(la.assets(rows, NOW)) == {"hitl-limits.json", "hitl-limits-margin.json"}
+    names = {"hitl-limits.json", "hitl-limits-margin.json", "hitl-limits-failures.json"}
+    assert set(la.assets(rows, NOW)) == names
+
+
+def why(cause, *run_ids):
+    return {("x", i): {"limit": "x", "cause": cause, "why": "because"} for i in run_ids}
+
+
+def test_a_failure_that_was_not_mains_is_shown_but_not_counted():
+    rows = runs([5.0] * 119 + [1600.0], lane="pr", branch="mergetrain/1")
+    for cause in ("measurement", "rig", "bad PR"):
+        s = la.audit(rows, LIMIT, NOW, why(cause, 119))
+        assert (s["status"], s["worst"], s["failed"], s["set_aside"]) == ("ready", 5.0, 0, 1)
+        assert max(m["used_pct"] for m in la.margins(rows, LIMIT, why(cause, 119))) < 100
+        (f,) = la.failed_runs(rows, LIMIT, NOW, why(cause, 119))
+        assert (f["run"], f["worst"], f["cause"], f["counts"]) == (119, 1600.0, cause, "no")
+        assert f"x: 1 runs, {cause}, set aside. because" in la.report([s], [f])
+
+
+def test_mains_own_and_unexplained_failures_count():
+    rows = runs([5.0] * 119 + [46.0])
+    # main's own run carries no PR to blame; an unexplained failure is no excuse either
+    for failures in (why("main", 119), why("bad PR", 119), {}):
+        s = la.audit(rows, LIMIT, NOW, failures)
+        assert (s["status"], s["failed"], s["set_aside"]) == ("failing", 1, 0)
+        assert la.failed_runs(rows, LIMIT, NOW, failures)[0]["counts"] == "yes"
+    assert la.failed_runs(rows, LIMIT, NOW, {})[0]["cause"] == "not explained"
+
+
+def test_the_recorded_reasons_name_a_known_limit_and_give_evidence(tmp_path):
+    assert {limit for limit, _ in la.load_failures()} <= {x["id"] for x in la.load_limits()}
+    bad = tmp_path / "f.toml"
+    for entry in ('cause = "flaky"\nwhy = "x"', 'cause = "rig"\nwhy = " "'):
+        bad.write_text(f'[[failure]]\nlimit = "x"\nruns = [1]\n{entry}\n')
+        with pytest.raises(ValueError, match="needs a why"):
+            la.load_failures(str(bad))
