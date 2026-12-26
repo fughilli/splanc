@@ -63,9 +63,8 @@ class World:
         key = int(a) if b == SHA else (int(a), b)
         return self.give(self.changed.get(key, ["other/tree"]) if b != SHA else self.changed[key])
 
-    def is_ancestor(self, a, b):
-        assert b == SHA
-        return a in self.main
+    def landed(self, commit):
+        return commit in self.main
 
     def run(self):
         world = self
@@ -73,7 +72,7 @@ class World:
         class Git:
             fetch = staticmethod(world.fetch)
             changed = staticmethod(world.changed_files)
-            is_ancestor = staticmethod(world.is_ancestor)
+            landed = staticmethod(world.landed)
 
         run, why, self.rig_class = g.decide(SHA, REPO, self.api, Git)
         return run, why
@@ -189,9 +188,23 @@ def test_one_train_below_that_never_passed_breaks_the_chain(missing):
     assert chain({9, 8, 7, 6} - {missing}).run()[0]
 
 
-def test_a_base_that_landed_needs_the_train_that_landed_it_and_no_more():
-    assert not chain({9, 8}, landed=[tip(8)]).run()[0]
-    assert chain({9, 7, 6}, landed=[tip(8)]).run()[0]
+def test_the_chain_is_followed_past_a_base_that_landed():
+    assert not chain({9, 8, 7, 6}, landed=[tip(8), tip(7)]).run()[0]
+    # 7 is known not to have passed, so 8 and 9, built on it, cover nothing below them.
+    assert chain({9, 8, 6}, landed=[tip(8), tip(7)]).run()[0]
+
+
+def test_where_the_list_of_trains_ends_the_chain_must_be_on_main():
+    w = World(
+        [pr(9, base=tip(8)), pr(8, base=tip(7))],  # 7 is too old to be listed
+        {9: [check()], 8: [check()]},
+        {9: [], 8: ["a"], (8, tip(8)): []},
+    )
+    run, why = w.run()
+    assert run
+    assert "#8 (mergetrain/1225-1) was built on 0000000000, which no train covers" in why
+    w.main = (tip(7),)
+    assert not w.run()[0]
 
 
 def test_a_landed_base_that_no_train_tested_covers_nothing():
@@ -275,3 +288,86 @@ def test_every_other_run_on_main_keeps_the_top_class():
     boom = RuntimeError("HTTP 502")
     assert rig_class([pr(8, labels=()), pr(7)], {}, {8: [], 7: boom}) == top  # one can't be read
     assert rig_class(boom, head=boom) == top
+
+
+# Main's last trains before 767501c0 (12-26 04:15Z), oldest first: PR, its tree, the tree it was
+# built on, whether it ran HITL. The bases are the runner's own commits: none of their shas is on
+# main, all of their trees are. The gate walked the whole way back and fell off the end of its
+# list (#1689, which landed d788e2db, was 34th of the 30 it reads), so it ran a suite of 60-110
+# minutes that every one of these trains had already passed.
+D788, CHAIN = "t1689", [
+    1720,
+    1721,
+    1722,
+    1723,
+    1724,
+    1727,
+    1729,
+    1730,
+    1732,
+    1734,
+    1735,
+    1736,
+    1738,
+    1739,
+]
+NOHITL = {1723, 1724}
+
+
+class TreeGit:
+    """git by tree: every commit named here is its own sha for the tree it holds."""
+
+    def __init__(self, tree_of, main_trees):
+        self.tree_of, self.main_trees = tree_of, main_trees
+
+    def fetch(self, t):
+        pass
+
+    def changed(self, a, b):
+        return [] if self.tree_of[a] == self.tree_of[b] else ["some/file"]
+
+    def landed(self, commit):
+        return self.tree_of[commit] in self.main_trees
+
+
+def december_26(failed=(), unlanded=()):
+    tree_of, pulls, last = {SHA: f"t{CHAIN[-1]}"}, [], D788
+    for n in CHAIN:
+        base = f"{n:x}".rjust(40, "b")  # a commit of the runner's own
+        tree_of[base], tree_of[tip(n)] = last, f"t{n}"
+        hitl = n not in NOHITL
+        pulls.append(pr(n, base=base if hitl else None, labels=("hitl",) if hitl else ()))
+        if hitl:  # the next train's base stays behind a nohitl one
+            last = f"t{n}"
+    main_trees = {D788, *(f"t{n}" for n in CHAIN)} - {f"t{n}" for n in unlanded}
+
+    def api(path):
+        if "/pulls?" in path:
+            return pulls[::-1]
+        if m := re.search(r"/commits/(\w+)/check-runs", path):
+            n = int(m[1])
+            result = "skipped" if n in NOHITL else "failure" if n in failed else "success"
+            return {"check_runs": [check(result)]}
+        return {"sha": SHA, "commit": {"message": "m"}}
+
+    return g.decide(SHA, REPO, api, TreeGit(tree_of, main_trees))
+
+
+def test_replay_main_at_767501c0_is_covered_by_its_trains():
+    run, why, _ = december_26()
+    assert not run, why
+    assert "#1739" in why
+
+
+@pytest.mark.parametrize("n", [1721, 1722])
+def test_replay_a_train_in_the_middle_that_failed_still_runs_the_suite(n):
+    run, why, rigs = december_26(failed=[n])
+    assert run
+    assert f"#{n} (mergetrain/1225-1) has no passing hitl_tests" in why
+    assert rigs == "merge-queue"
+
+
+def test_replay_a_first_base_that_main_never_had_still_runs_the_suite():
+    run, why, _ = december_26(unlanded=[1689])
+    assert run
+    assert "#1720" in why
