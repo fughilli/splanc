@@ -34,6 +34,11 @@ worker.onmessage = ({ data }) => {
     });
     return;
   }
+  if ("mix" in data) return live.addMix(data.mix);
+  if ("mixSources" in data) return live.setMixSources(data.mixSources);
+  if ("fader" in data) return live.setFader(data.fader.position, data.fader.mode);
+  if ("freeze" in data) return live.setFrozen(data.freeze.id, data.freeze.on);
+  if ("values" in data) return live.setValues(data.values.id, data.values.values);
   const job = data.render;
   const control = new AbortController();
   running.set(job.id, control);
