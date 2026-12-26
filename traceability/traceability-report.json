@@ -20,9 +20,9 @@
     "risks_mitigated": 9,
     "mitigations": 16,
     "mitigations_verified": 9,
-    "test_cases": 5546,
+    "test_cases": 5549,
     "test_cases_owned": 1071,
-    "test_cases_unowned": 4475,
+    "test_cases_unowned": 4478,
     "test_cases_quarantined": 0,
     "gaps": 102
   },
@@ -1499,7 +1499,7 @@
         "ran": true
       },
       "//firmware/player_app:mesh_disc_pause_test": {
-        "cases": 6,
+        "cases": 9,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -11178,6 +11178,15 @@
       "declared": []
     },
     {
+      "case": "//firmware/player_app:mesh_disc_pause_test#mesh_disc_pause::connect_alone_never_pauses",
+      "target": "//firmware/player_app:mesh_disc_pause_test",
+      "path": "mesh_disc_pause::connect_alone_never_pauses",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
       "case": "//firmware/player_app:mesh_disc_pause_test#mesh_disc_pause::headroom_keeps_floor",
       "target": "//firmware/player_app:mesh_disc_pause_test",
       "path": "mesh_disc_pause::headroom_keeps_floor",
@@ -11205,6 +11214,15 @@
       "declared": []
     },
     {
+      "case": "//firmware/player_app:mesh_disc_pause_test#mesh_disc_pause::replay_1225_415_peer_link",
+      "target": "//firmware/player_app:mesh_disc_pause_test",
+      "path": "mesh_disc_pause::replay_1225_415_peer_link",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
       "case": "//firmware/player_app:mesh_disc_pause_test#mesh_disc_pause::resumes_after_central",
       "target": "//firmware/player_app:mesh_disc_pause_test",
       "path": "mesh_disc_pause::resumes_after_central",
@@ -11226,6 +11244,15 @@
       "case": "//firmware/player_app:mesh_disc_pause_test#mesh_disc_pause::sequence",
       "target": "//firmware/player_app:mesh_disc_pause_test",
       "path": "mesh_disc_pause::sequence",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:mesh_disc_pause_test#mesh_disc_pause::tls_client_with_silent_central_pauses",
+      "target": "//firmware/player_app:mesh_disc_pause_test",
+      "path": "mesh_disc_pause::tls_client_with_silent_central_pauses",
       "owner": null,
       "via": null,
       "status": "passed",
