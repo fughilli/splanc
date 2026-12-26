@@ -9,12 +9,44 @@
       "provided_level": "simulation"
     },
     {
-      "kind": "stale",
-      "entity": "PR-13",
-      "message": "passing evidence recorded against another build than the current one: hitl_e2e.flash_boot::ble_advertising, hitl_e2e.improv_provision::provisioned, hitl_e2e.websocket_checks::agent_manifest, hitl_e2e.websocket_checks::cert_page, hitl_e2e.websocket_checks::rename, hitl_e2e.websocket_checks::time_sync, hitl_e2e.websocket_checks::ws_connect",
+      "kind": "incomplete",
+      "entity": "PR-10",
+      "message": "15/19 passed; 4 not run (//pi/hitl/harness:osc_deck_follow, //pi/hitl/harness:video_stream_netstack)",
+      "route": "human-gate",
+      "demanded_level": "simulation",
+      "provided_level": "simulation"
+    },
+    {
+      "kind": "incomplete",
+      "entity": "PR-12",
+      "message": "16/18 passed; 2 not run (//pi/hitl/harness:map_upload_netstack)",
       "route": "human-gate",
       "demanded_level": "hitl",
-      "provided_level": "hitl"
+      "provided_level": "simulation"
+    },
+    {
+      "kind": "incomplete",
+      "entity": "PR-13",
+      "message": "54/63 passed; 9 not run (//pi/hitl/harness:e2e_netstack, //pi/hitl/harness:improv_e2e_led-mapper-pi)",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "simulation"
+    },
+    {
+      "kind": "incomplete",
+      "entity": "PR-14",
+      "message": "5/9 passed; 4 not run (//pi/hitl/harness:mdns_rename, //pi/hitl/harness:stable_identity)",
+      "route": "human-gate",
+      "demanded_level": "hil",
+      "provided_level": "simulation"
+    },
+    {
+      "kind": "incomplete",
+      "entity": "PR-17",
+      "message": "22/30 passed; 8 not run (//pi/hitl/harness:fx_debug_netstack, //pi/hitl/harness:mesh_imu_share, //pi/hitl/harness:mesh_neighbour, //pi/hitl/harness:mesh_topic_pub)",
+      "route": "human-gate",
+      "demanded_level": "hil",
+      "provided_level": "simulation"
     },
     {
       "kind": "under-verified",
@@ -25,26 +57,81 @@
       "provided_level": "simulation"
     },
     {
-      "kind": "pyramid",
+      "kind": "unverified",
       "entity": "PR-19",
-      "message": "demands hil but has no analysis/simulation evidence backing the physical result",
-      "route": "autonomous",
-      "demanded_level": "hil",
-      "provided_level": "hitl"
+      "message": "not run: //pi/hitl/harness:no_reboot_no_park",
+      "route": "human-gate",
+      "demanded_level": "hil"
     },
     {
-      "kind": "stale",
-      "entity": "PR-23",
-      "message": "passing evidence recorded against another build than the current one: hitl_e2e.run::completed",
+      "kind": "incomplete",
+      "entity": "PR-20",
+      "message": "29/33 passed; 4 not run (//pi/hitl/harness:led_capture_jit_netstack, //pi/hitl/harness:led_capture_netstack)",
       "route": "human-gate",
+      "demanded_level": "hil",
+      "provided_level": "simulation"
+    },
+    {
+      "kind": "incomplete",
+      "entity": "PR-21",
+      "message": "6/14 passed; 8 not run (//pi/hitl/harness:p4_big_lamp, //pi/hitl/harness:preconnect_netstack, //pi/hitl/harness:tls_badmac_netstack, //pi/hitl/harness:tls_churn_netstack)",
+      "route": "human-gate",
+      "demanded_level": "hil",
+      "provided_level": "simulation"
+    },
+    {
+      "kind": "incomplete",
+      "entity": "PR-23",
+      "message": "46/47 passed; 1 not run (//pi/hitl/harness:e2e_netstack)",
+      "route": "autonomous",
       "demanded_level": "hitl",
-      "provided_level": "hitl"
+      "provided_level": "simulation"
     },
     {
       "kind": "under-verified",
       "entity": "PR-24",
       "message": "demands hitl, best passing evidence is simulation",
       "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "simulation"
+    },
+    {
+      "kind": "incomplete",
+      "entity": "PR-26",
+      "message": "8/12 passed; 4 not run (//pi/hitl/harness:effect_store_netstack, //pi/hitl/harness:loaded_tls_netstack)",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "simulation"
+    },
+    {
+      "kind": "incomplete",
+      "entity": "PR-27",
+      "message": "62/68 passed; 6 not run (//pi/hitl/harness:fx_bench_groups_netstack, //pi/hitl/harness:fx_bench_jit_netstack, //pi/hitl/harness:fx_bench_netstack)",
+      "route": "human-gate",
+      "demanded_level": "hil",
+      "provided_level": "simulation"
+    },
+    {
+      "kind": "incomplete",
+      "entity": "PR-28",
+      "message": "5/7 passed; 2 not run (//pi/hitl/harness:heavy_effect_reachability)",
+      "route": "human-gate",
+      "demanded_level": "hil",
+      "provided_level": "simulation"
+    },
+    {
+      "kind": "incomplete",
+      "entity": "PR-29",
+      "message": "28/38 passed; 10 not run (//pi/hitl/harness:fast_rejoin, //pi/hitl/harness:improv_fresh_join, //pi/hitl/harness:improv_wrong_password, //pi/hitl/harness:rejoin_loop, //pi/hitl/harness:upgrade_keeps_wifi)",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "simulation"
+    },
+    {
+      "kind": "incomplete",
+      "entity": "PR-30",
+      "message": "25/27 passed; 2 not run (//pi/hitl/harness:rig_isolation)",
+      "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "simulation"
     },
@@ -57,17 +144,25 @@
       "provided_level": "simulation"
     },
     {
-      "kind": "stale",
+      "kind": "incomplete",
       "entity": "PR-35",
-      "message": "passing evidence recorded against another build than the current one: hitl_e2e.websocket_checks::board_caps, hitl_e2e.websocket_checks::build_info",
-      "route": "human-gate",
+      "message": "27/29 passed; 2 not run (//pi/hitl/harness:e2e_netstack)",
+      "route": "autonomous",
       "demanded_level": "hitl",
-      "provided_level": "hitl"
+      "provided_level": "simulation"
     },
     {
       "kind": "under-verified",
       "entity": "PR-36",
       "message": "demands hitl, best passing evidence is simulation",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "simulation"
+    },
+    {
+      "kind": "incomplete",
+      "entity": "PR-38",
+      "message": "1/3 passed; 2 not run (//pi/hitl/harness:ble_rename)",
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "simulation"
@@ -79,16 +174,48 @@
       "route": "autonomous"
     },
     {
+      "kind": "incomplete",
+      "entity": "PR-39",
+      "message": "67/69 passed; 2 not run (//pi/hitl/harness:ota_gate)",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "simulation"
+    },
+    {
+      "kind": "incomplete",
+      "entity": "PR-40",
+      "message": "2/4 passed; 2 not run (//pi/hitl/harness:mesh_join_admin)",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "simulation"
+    },
+    {
       "kind": "no-implementation",
       "entity": "PR-40",
       "message": "no source annotation implements it",
       "route": "autonomous"
     },
     {
+      "kind": "incomplete",
+      "entity": "PR-41",
+      "message": "4/8 passed; 4 not run (//pi/hitl/harness:flash_render_netstack, //pi/hitl/harness:relock_force_netstack)",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "simulation"
+    },
+    {
       "kind": "no-implementation",
       "entity": "PR-41",
       "message": "no source annotation implements it",
       "route": "autonomous"
+    },
+    {
+      "kind": "incomplete",
+      "entity": "PR-42",
+      "message": "5/7 passed; 2 not run (//pi/hitl/harness:connect_render_netstack)",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "simulation"
     },
     {
       "kind": "no-implementation",
@@ -191,432 +318,6 @@
       "route": "autonomous"
     },
     {
-      "kind": "unattributed-failure",
-      "entity": "//pi/hitl/harness:bridge_mesh_join",
-      "message": "//pi/hitl/harness:bridge_mesh_join#[target] error and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "//pi/hitl/harness:mesh_effect",
-      "message": "//pi/hitl/harness:mesh_effect#[target] error and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ble_capture_e2e_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ble_player_e2e_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ble_rename declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:bridge_mesh_join declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:clock_app_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:clock_rtc_absent_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:clock_sntp_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:connect_render_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:e2e_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:effect_store_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fast_rejoin declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:flash_render_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fpga_ws281x_led-mapper-pi declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_bench_groups_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_bench_jit_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_bench_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_debug_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:heavy_effect_reachability declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:identify_blink declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:improv_e2e_led-mapper-pi declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:improv_fresh_join declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:improv_wrong_password declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:kiosk_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:kiosk_visitor_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:lamp_power_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:led_capture_jit_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:led_capture_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:led_groups_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:live_latency_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:loaded_tls_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:loop_fire_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:map_upload_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mdns_rename declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_app_e2e declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_apply_at_skew declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_clock_schedule declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_effect declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_gateway declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_gateway_absent declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_host_member declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_imu_share declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_invite declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_join_admin declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_lone_gateway declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_neighbour declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_range declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_smoke declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_spike declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_topic_pub declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_txpower declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:netstack_examples declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:no_reboot_no_park declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:osc_deck_follow declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ota_gate declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:p4_big_lamp declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:p4_eth_runtime declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:preconnect_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:rejoin_loop declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:relock_force_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:rig_isolation declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:schedule_fire_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:stable_identity declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:tls_badmac_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:tls_churn_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:upgrade_keeps_wifi declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:video_latency_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:video_stream_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:wide_uniforms_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:wifi_cadence declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
       "kind": "unlocked-member",
       "entity": "PR-21",
       "message": "//firmware/player_app:memory_workloads_test#memory_workloads_test::the_current_map_stays_whole_while_a_new_one_decodes_off_flash is a member of PR-21's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
@@ -627,6 +328,36 @@
       "entity": "PR-36",
       "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_merge_train_is_compared_with_its_own_base_and_anything_else_with_main is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
+    },
+    {
+      "kind": "high-risk-open",
+      "entity": "RISK-1",
+      "message": "high risk; mitigation is PARTIAL",
+      "route": "human-gate"
+    },
+    {
+      "kind": "high-risk-open",
+      "entity": "RISK-2",
+      "message": "high risk; mitigation is PARTIAL",
+      "route": "human-gate"
+    },
+    {
+      "kind": "high-risk-open",
+      "entity": "RISK-3",
+      "message": "high risk; mitigation is PARTIAL",
+      "route": "human-gate"
+    },
+    {
+      "kind": "high-risk-open",
+      "entity": "RISK-4",
+      "message": "high risk; mitigation is PARTIAL",
+      "route": "human-gate"
+    },
+    {
+      "kind": "high-risk-open",
+      "entity": "RISK-5",
+      "message": "high risk; mitigation is PARTIAL",
+      "route": "human-gate"
     },
     {
       "kind": "high-risk-open",

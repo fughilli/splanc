@@ -1,12 +1,12 @@
 {
   "commit": "e8e41bd74fccf7f88af973d575427e2b251833ec",
-  "generated": "2026-12-26 03:58 UTC",
+  "generated": "2026-12-26 04:09 UTC",
   "software": {
     "run": "https://github.com/fughilli/splanc/actions/runs/51885943267",
     "commit": "e8e41bd74fccf7f88af973d575427e2b251833ec"
   },
   "hitl": {
-    "run": "https://github.com/fughilli/splanc/actions/runs/51854755134",
-    "commit": "d788e2dbcaa1a83561b3f67253d326bb09729825"
+    "run": "",
+    "commit": ""
   }
 }
