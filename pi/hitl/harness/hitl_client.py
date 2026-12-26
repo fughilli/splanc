@@ -776,6 +776,7 @@ class Reservation:
         self._reserve_body: dict | None = None  # kept so a lost queued slot can re-queue
         self._next_rebalance = 0.0  # next cross-rig work-stealing check (see _try_rebalance)
         self._hb_stop: threading.Event | None = None
+        self._held_id: str | None = None  # the active reservation this test holds
         self._hb_thread: threading.Thread | None = None
         self._keydir: str | None = None
         self._keyfile: str | None = None
@@ -877,6 +878,7 @@ class Reservation:
         env = os.environ.get("HITL_ACTIVATE_TIMEOUT")
         self._await_active(float(env) if env else None)
         self._t_active = time.monotonic()
+        self._held_id = self.id
         phase_timer.record("reserve-wait", t_req, self._t_active)
         print(
             f"reserved: id={self.id} on {self.server} unit={self._unit} class={self.priority}"
@@ -1355,9 +1357,40 @@ class Reservation:
                     _post(f"{self.server}/reservation/{self.id}/heartbeat")
                 except Exception:  # noqa: BLE001
                     pass  # transient; the next tick retries, the reaper is the backstop
+                if self._gone_while_held():
+                    return
 
         self._hb_thread = threading.Thread(target=beat, daemon=True)
         self._hb_thread.start()
+
+    def _gone_while_held(self) -> bool:
+        """The daemon ended this reservation while the test still holds it. The likely
+        cause is a dev hold released for waiting CI (hitl-reserve --dev-hold-limit,
+        the pool rigs): CI's runs on main and the periodic runs reserve as dev. A
+        released reservation is removed, so the daemon answers 404. Say so as a rig
+        loss, which the verdict re-runs and excuses (verdict_core `rig-lost:`); the
+        test's next step against the stopped container would otherwise read as a
+        failure. Our own release() stops this thread first, and an unreachable daemon
+        (restarting; it re-adopts) is not a loss."""
+        rid, server = self._held_id, self.server
+        if not rid or not server or rid != self.id:
+            return False  # still queued (a lost queued slot re-queues itself), or done
+        try:
+            _get(f"{server}/reservation/{rid}")
+            return False
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                return False
+        except Exception:  # noqa: BLE001 - unreachable: the next tick asks again
+            return False
+        if self._held_id != rid or self._hb_stop is None or self._hb_stop.is_set():
+            return False  # our own release() got there first
+        print(
+            f"rig-lost: reservation {rid} on {server} was ended by the rig while the test "
+            f"held it (class {self.priority}; a dev hold yields to CI that has waited)",
+            flush=True,
+        )
+        return True
 
     def _start_hold_watchdog(self) -> None:
         """$HITL_HOLD_MAX (s): bound how long this process may HOLD the unit once
@@ -1403,6 +1436,7 @@ class Reservation:
                 m.release(outcome)
             except Exception as e:  # noqa: BLE001
                 print(f"release member {m._unit}: {e}", flush=True)
+        self._held_id = None
         if self._hb_stop:
             self._hb_stop.set()
         if self.id and self.server:
