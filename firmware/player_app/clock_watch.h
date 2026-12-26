@@ -14,8 +14,9 @@
 // Footprint: on the C6 IRAM and the heap are the same SRAM, and the boot LED budget
 // (board.max_leds) is sized from what is left, so only the few-instruction tick_hook()
 // shim is in IRAM. The check itself runs from flash and is skipped while the flash cache
-// is off (a flash write/erase): the next check after it compares against the last good
-// reading, so a step in that window is still caught, just a few ms later.
+// is off or suspended (any flash operation, when auto-suspend is off; see tick_hook in
+// main.cpp): the next check after it compares against the last good reading, so a step in
+// that window is still caught, just a few ms later.
 #pragma once
 
 #include <stdint.h>
