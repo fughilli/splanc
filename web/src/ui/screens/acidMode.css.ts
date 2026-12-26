@@ -48,8 +48,8 @@ const CSS = `
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: calc(env(safe-area-inset-top, 0px) + var(--sp-4)) var(--sp-4)
-           calc(env(safe-area-inset-bottom, 0px) + var(--sp-6));
+  padding: calc(env(safe-area-inset-top, 0px) + var(--sp-4)) calc(env(safe-area-inset-right, 0px) + var(--sp-4))
+           calc(env(safe-area-inset-bottom, 0px) + var(--sp-6)) calc(env(safe-area-inset-left, 0px) + var(--sp-4));
   pointer-events: none;
 }
 .acid-overlay > * { pointer-events: auto; }

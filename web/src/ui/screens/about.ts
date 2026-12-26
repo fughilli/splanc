@@ -16,6 +16,8 @@ import { Card, icon } from "../kit";
 import { openWhatsNew } from "../whatsnew/whatsNew";
 import { installAboutStyles } from "./about.css";
 import type { Router, Screen } from "../app/router";
+import { isNativePlatform } from "../../net/native";
+import { APP_BASE } from "../../kits/kits";
 
 const GITHUB_URL = "https://github.com/fughilli/splanc";
 const STUDIO_URL = "https://fug.studio";
@@ -31,6 +33,12 @@ const DEV_DOCS_PATH = "docs/index.html";
 // The user guide (FUG-103) is published at /user-guide/ on every origin, the
 // same way — resolved against the current document via assetUrl.
 const USER_GUIDE_PATH = "user-guide/index.html";
+
+/** The native apps bundle neither docs site, so there the links open the public
+ * copies (in the system browser). */
+function docsUrl(path: string): string {
+  return isNativePlatform() ? APP_BASE + path : assetUrl(path);
+}
 
 interface Contributor {
   name: string;
@@ -188,12 +196,12 @@ function docsBody(): HTMLElement {
     docLink(
       "Developer documentation",
       "Architecture, subsystems, the effects engine, and the design notes (the Sphinx site).",
-      assetUrl(DEV_DOCS_PATH),
+      docsUrl(DEV_DOCS_PATH),
     ),
     docLink(
       "User guide",
       "An interactive, step-by-step guide to mapping and lighting a fixture.",
-      assetUrl(USER_GUIDE_PATH),
+      docsUrl(USER_GUIDE_PATH),
     ),
   );
   links.classList.add("about-docs-links");

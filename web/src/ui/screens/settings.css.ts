@@ -215,6 +215,8 @@ const CSS = `
   flex-direction: column;
   gap: var(--sp-3);
   padding: var(--sp-4);
+  padding-left: calc(env(safe-area-inset-left, 0px) + var(--sp-4));
+  padding-right: calc(env(safe-area-inset-right, 0px) + var(--sp-4));
   padding-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--sp-4));
   background: rgba(16, 16, 20, 0.96);
   border-top-left-radius: var(--r-card);
@@ -247,8 +249,8 @@ const CSS = `
 .dbgconn-fail {
   position: absolute;
   top: calc(env(safe-area-inset-top, 0px) + var(--sp-4) + 2.2rem);
-  left: var(--sp-4);
-  right: var(--sp-4);
+  left: calc(env(safe-area-inset-left, 0px) + var(--sp-4));
+  right: calc(env(safe-area-inset-right, 0px) + var(--sp-4));
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
