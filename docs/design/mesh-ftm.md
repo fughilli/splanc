@@ -127,6 +127,41 @@ Over these conditions, the drift-corrected RTT stays within ±0.15 m:
 Channel 1 reads about 0.3–0.4 m longer than channels 6 and 11, a small channel term like
 the vendor's.
 
+### One-way asymmetry on some pairs, and the two-way range
+
+The spike pair's two directions agreed to 0.05 m. Some rig pairs do not. On one hitl-rig-1
+pair, A→B read 0.47–0.88 m above B→A in 6 of 6 CI runs. Swapping the harness's A and B
+did not change which reads higher: it is always the direction one device initiates. Drift explains none of it: the pair is
+4 ppm apart, so the correction moves an RTT by under 0.5 raw (0.1 m). Pairs 34–41 ppm apart
+read symmetric.
+
+Each direction's RTT holds one initiator term and one responder term. Device X's stamps
+are late by τ (a different τ per stamp kind), so with
+`I_X = τ_ackRX − τ_dataTX` (X initiating) and `R_X = τ_dataRX − τ_ackTX` (X responding):
+
+```text
+RTT(A→B) = 2 tof + I_A + R_B        RTT(B→A) = 2 tof + I_B + R_A
+difference = D_A − D_B,  D = I − R  mean = 2 tof + (S_A + S_B) / 2,  S = I + R
+```
+
+A device whose stamps are late by the same τ for every kind of frame has I = R = 0 and puts
+nothing in D, which is why most pairs read symmetric. A device whose role terms differ has
+D ≠ 0. The mean contains no D at all, so it cancels the asymmetry rather than halving it;
+what remains is `(S_A + S_B) / 2`, a sum of per-device constants of the same kind as the
+39/41 phase offset, which only ground truth can set (S2 calibration). A term that is in one
+direction only and belongs to no device (a rate or path used one way only) would survive
+as half its size. That is not what rig-1 shows. Over 2026-12-25 triangle runs on three
+boards (each run a fresh flash), pairs without the odd board read symmetric (0.00, 0.00,
+0.06 m), and every asymmetry involved the same board. That board's term moved between
+boots (−0.18, −0.53, −0.88 m against one neighbour), so it cannot be calibrated as a
+constant per device. Within a boot it is a per-device term, which the mean removes.
+
+So each report carries the sender's own one-way estimate of the link (7 bytes appended;
+older decoders ignore them). A node reports the two-way mean as the link's range while the
+neighbour's estimate is under `HIST_MAX_AGE_US` old, and keeps its own direction in
+`oneway_mm`. The HITL gate (`mesh_range`) compares the two ends' two-way values, and bounds the one-way
+difference at 1.5 m (CI's worst so far: 1.17 m) so a broken stamp path still fails.
+
 ### The per-boot offset
 
 Across reboots, the pair's constant moved over 11 raw (2.6 m one-way). Within each boot,
