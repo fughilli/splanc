@@ -138,6 +138,10 @@ impl Sta {
     pub fn tk_for_test(&self) -> [u8; 16] {
         self.sup.ptk().tk
     }
+    /// Length of the installed group key (16 for CCMP; 0 before message 3).
+    pub fn gtk_len(&self) -> usize {
+        self.sup.gtk().len()
+    }
     #[cfg(test)]
     pub fn gtk_for_test(&self) -> &[u8] {
         self.sup.gtk()

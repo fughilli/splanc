@@ -772,3 +772,104 @@ flash_bundle(
     flash = ":c5_txrx_probe_flash",
     tags = ["manual"],
 )
+
+# netstack C5 port, M3: a WPA2-PSK station on our rings (open auth, association, the
+# 4-way handshake, software CCMP both ways: DHCP + ARP + ping), the hardware AES block
+# with the C5's PCR words, and the ACK rate against signal strength.
+# HITL: //pi/hitl/harness:netstack_c5_sta.
+rust_static_library(
+    name = "c5_sta_ffi",
+    srcs = ["examples/c5_sta_ffi.rs"],
+    crate_name = "c5_sta_ffi",
+    edition = "2021",
+    target_compatible_with = _C5,
+    deps = [
+        ":netstack",
+        "//firmware/bss",
+    ],
+)
+
+cc_binary(
+    name = "c5_sta_probe",
+    srcs = ["examples/c5_sta_probe.c"],
+    copts = _C5_COPTS,
+    tags = ["manual"],
+    target_compatible_with = _C5,
+    deps = [
+        ":c5_sta_ffi",
+        "@embedded//libs/board:esp32c5_sdk",
+    ],
+)
+
+firmware_binary(
+    name = "c5_sta_probe_esp32c5",
+    binary = ":c5_sta_probe",
+    board = "esp32c5",
+    opt_mode = "opt",
+    tags = ["manual"],
+)
+
+esptool_flash(
+    name = "c5_sta_probe_flash",
+    app = ":c5_sta_probe_esp32c5",
+    bootloader = "@embedded//libs/board:esp32c5_bootloader_bin",
+    bootloader_offset = "0x2000",
+    chip = "esp32c5",
+    tags = ["manual"],
+)
+
+flash_bundle(
+    name = "c5_sta_probe_flashbundle",
+    flash = ":c5_sta_probe_flash",
+    tags = ["manual"],
+)
+
+# The same M3 probe on a C6 (Arduino core; console through Serial): the control that
+# tells the C5's ACK loss apart from the channel's on the same AP.
+# HITL: //pi/hitl/harness:netstack_c5_sta -- --sku esp32c6 --bundle <this bundle>.
+rust_static_library(
+    name = "c6_sta_ffi",
+    srcs = ["examples/c5_sta_ffi.rs"],
+    crate_name = "c5_sta_ffi",
+    edition = "2021",
+    target_compatible_with = _C6,
+    deps = [
+        ":netstack",
+        "//firmware/bss",
+    ],
+)
+
+cc_binary(
+    name = "c6_sta_probe",
+    srcs = [
+        "examples/c5_sta_probe.c",
+        "examples/c5_sta_probe_c6.cpp",
+    ],
+    copts = ["-DPROBE_HOOKS"],
+    tags = ["manual"],
+    target_compatible_with = _C6,
+    deps = _arduino + [
+        ":c6_sta_ffi",
+        "@embedded//libs/vendor:wifi",
+    ],
+)
+
+firmware_binary(
+    name = "c6_sta_probe_esp32c6",
+    binary = ":c6_sta_probe",
+    board = "esp32c6",
+    opt_mode = "opt",
+    tags = ["manual"],
+)
+
+esptool_flash(
+    name = "c6_sta_probe_flash",
+    app = ":c6_sta_probe_esp32c6",
+    tags = ["manual"],
+)
+
+flash_bundle(
+    name = "c6_sta_probe_flashbundle",
+    flash = ":c6_sta_probe_flash",
+    tags = ["manual"],
+)

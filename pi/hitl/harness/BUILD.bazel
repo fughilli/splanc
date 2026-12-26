@@ -219,6 +219,7 @@ py_library(
         "mesh_topics_core.py",
         "mesh_txpower_core.py",
         "netstack_c5_rx_sniff_core.py",
+        "netstack_c5_sta_core.py",
         "netstack_c5_txrx_core.py",
         "no_reboot_no_park_core.py",
         "osc_deck_follow_core.py",
@@ -3964,6 +3965,31 @@ py_test(
     env = {"HITL_BUNDLE_RUNFILE": "_main/firmware/netstack/c5_txrx_probe_flashbundle.tar"},
     imports = ["."],
     main = "hitl_netstack_c5_txrx.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "@rules_python//python/runfiles",
+    ],
+)
+
+# netstack ESP32-C5 port, M3: a WPA2-PSK station on our rings (auth, assoc, 4-way, DHCP,
+# ARP, ping with software CCMP; hardware AES), with the ACK rate against signal read from
+# both ends (the AP's station counters at each SYNC point). Verdict re-check and report
+# are pure in netstack_c5_sta_core.py (unit-tested in //pi/hitl/tests:hitl_test).
+py_test(
+    name = "netstack_c5_sta",
+    timeout = "eternal",  # may queue on the shared bench
+    srcs = [
+        "hitl_netstack_c5_rx_sniff.py",
+        "hitl_netstack_c5_sta.py",
+    ],
+    data = ["//firmware/netstack:c5_sta_probe_flashbundle"],
+    env = {"HITL_BUNDLE_RUNFILE": "_main/firmware/netstack/c5_sta_probe_flashbundle.tar"},
+    imports = ["."],
+    main = "hitl_netstack_c5_sta.py",
     tags = [
         "hitl",
         "manual",
