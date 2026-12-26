@@ -373,6 +373,38 @@ def build() -> dict:
         4,
         4,
     )
+    # Flash next to RAM: the image size gate (//tools/image_size:release_image_size_test).
+    L.add(
+        stat(
+            "App image headroom in its slot",
+            [last("image_headroom", "image headroom")],
+            steps=[
+                {"color": "red", "value": None},
+                {"color": "orange", "value": 8192},
+                {"color": "green", "value": 16384},
+            ],
+            description="The smallest app slot the image is installed into (the repo's partition table) − "
+            "the app image as flashed and sent over the air. Below 0 a lamp can't boot it or take it as an "
+            "update. Images with a slot: the C6 player, the P4 player (as released), the P4's C6 front end.",
+        ),
+        6,
+        4,
+    )
+    L.add(
+        stat(
+            "App image: left above the gate's fail / warn levels",
+            [last("image_margin_left", "above fail"), last("image_warn_left", "above warn")],
+            steps=[
+                {"color": "red", "value": None},
+                {"color": "green", "value": 0},
+            ],
+            description="Image headroom − its levels in tools/image_size/image_size_budget.json. "
+            "'above fail' below 0: the image size gate fails the PR. 'above warn' below 0: it passes and "
+            "warns (P4: fail under 8 KiB of headroom, warn under 16 KiB).",
+        ),
+        6,
+        4,
+    )
 
     L.add(
         timeseries(
