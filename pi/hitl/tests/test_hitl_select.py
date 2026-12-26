@@ -324,6 +324,52 @@ def test_the_cli_skips_quarantined_tests(tmp_path):
     assert "pool_count=3" in gh.read_text()
 
 
+# --- scheduled-only tests (D-967: they need a secret only the scheduled runs get) ----
+
+
+def test_scheduled_only_tests_are_skipped_and_say_why(rules):
+    s = _sel(["web/src/main.ts"], [], rules, force_all="push to main: full suite")
+    out = sc.skip_scheduled_only(s, {"//pi/hitl/harness:rig_isolation"})
+    assert "//pi/hitl/harness:rig_isolation" not in out.pool
+    t = out.tests["//pi/hitl/harness:rig_isolation"]
+    assert not t["kept"] and t["why"][0]["stage"] == "scheduled-only"
+    assert out.stages[-1] == {
+        "stage": "scheduled-only",
+        "skipped": ["//pi/hitl/harness:rig_isolation"],
+    }
+    assert sc.skip_scheduled_only(s, set()) is s
+
+
+def test_the_bridge_mesh_join_test_is_scheduled_only_not_quarantined():
+    text = _repo_file("pi/hitl/ci/overrides.toml").read_text()
+    sc.load_rules(text)  # the [scheduled] table is a known top-level key
+    sch = sc.scheduled_only_tests(text)
+    assert "//pi/hitl/harness:bridge_mesh_join" in sch
+    q = sc.quarantined_tests(_repo_file("pi/hitl/ci/quarantine.toml").read_text())
+    assert not sch & q, "a scheduled-only test gates where it runs: never also quarantined"
+
+
+def test_the_cli_skips_scheduled_only_tests(tmp_path):
+    import hitl_select
+
+    pool = tmp_path / "pool.txt"
+    pool.write_text("".join(t + "\n" for t in POOL))
+    rules = tmp_path / "overrides.toml"
+    rules.write_text('[scheduled]\nwhy = "w"\ntests = ["//pi/hitl/harness:rig_isolation"]\n')
+    out = tmp_path / "sel.txt"
+    rc = hitl_select.main(
+        [
+            "--pool", str(pool),
+            "--rules", str(rules),
+            "--force-all", "push to main: the full suite",
+            "--skip-scheduled-only",
+            "--out-pool", str(out),
+        ]
+    )  # fmt: skip
+    assert rc == 0
+    assert "//pi/hitl/harness:rig_isolation" not in out.read_text().split()
+
+
 # --- soak gating (owner decision 2026-12-17) ---------------------------------
 
 SOAK = "//pi/hitl/harness:rejoin_loop"
