@@ -12,6 +12,7 @@ import {
   attachRailSwipe,
   inEdgeGuard,
   lockAxis,
+  openingX,
   openProgress,
   releaseCollapsed,
   swipeMovesRail,
@@ -34,6 +35,17 @@ test("touches at the left screen edge are left to the back swipe", () => {
   assert.equal(inEdgeGuard(EDGE_GUARD_PX - 1), true);
   assert.equal(inEdgeGuard(EDGE_GUARD_PX), false);
   assert.equal(inEdgeGuard(40), false);
+});
+
+test("a column on the right mirrors the swipe and guards its own edge", () => {
+  assert.equal(inEdgeGuard(700 - EDGE_GUARD_PX, "right", 700), false);
+  assert.equal(inEdgeGuard(699, "right", 700), true);
+  assert.equal(inEdgeGuard(5, "right", 700), false);
+  const dx = (from: number, to: number): number => openingX(to, "right") - openingX(from, "right");
+  assert.equal(swipeMovesRail(false, dx(500, 560)), true, "right on open closes");
+  assert.equal(swipeMovesRail(true, dx(680, 600)), true, "left on collapsed opens");
+  assert.equal(releaseCollapsed(false, dx(500, 620), 200, 0), true);
+  assert.equal(openingX(12, "left"), 12);
 });
 
 test("only a swipe toward the other state moves the rail", () => {

@@ -364,7 +364,7 @@ class MapStore {
     const summary = summaryFromMap(input, id, now);
     // Off-screen thumbnail render (design doc §5.4). Best-effort — a WebGL
     // failure just leaves an empty thumbnail (regenerated lazily on view).
-    summary.thumbnail = await renderThumbnail(input.map, 128, input.mesh).catch(() => "");
+    summary.thumbnail = await renderThumbnail(input.map, undefined, input.mesh).catch(() => "");
     if (summary.thumbnail) summary.thumbnailVersion = THUMBNAIL_ENGINE_VERSION;
     const payload: MapPayload = { id, map: input.map };
     if (input.topology) payload.topology = input.topology;
@@ -486,7 +486,7 @@ class MapStore {
     observations?: CaptureObservations,
   ): Promise<void> {
     const existing = await this.get(id);
-    const thumbnail = await renderThumbnail(map, 128, existing?.mesh).catch(() => "");
+    const thumbnail = await renderThumbnail(map, undefined, existing?.mesh).catch(() => "");
     await this.tx([IDX, PAYLOAD], "readwrite", async (tx) => {
       const pStore = tx.objectStore(PAYLOAD);
       const cur = await MapStore.req(pStore.get(id) as IDBRequest<MapPayload | undefined>);
@@ -691,8 +691,11 @@ function emptyTopology(mapId: string): Topology {
  * a way that should retire already-cached thumbnails: a stored thumbnail whose
  * `thumbnailVersion` differs (including absent, the pre-versioning grid/triad
  * era) is treated as stale and re-rendered on next view. v1 = grid/triad-free,
- * zoomed-to-fit framing (FUG-81). */
-export const THUMBNAIL_ENGINE_VERSION = 1;
+ * zoomed-to-fit framing (FUG-81). v2 = no LED halos, and
+ * THUMBNAIL_PX up from 128, for the tile view. */
+export const THUMBNAIL_ENGINE_VERSION = 2;
+/** Edge of a rendered thumbnail, in pixels: sharp on a library tile at 2-3x. */
+const THUMBNAIL_PX = 256;
 
 /** Does this summary's cached thumbnail predate the current engine (or is it
  * missing)? Stale thumbnails are re-rendered lazily by the map browser. */
@@ -704,14 +707,16 @@ export function isThumbnailStale(m: Pick<StoredMapSummary, "thumbnailVersion">):
  * on black. Renders a couple frames so the scene settles, then reads back.
  * Thumbnail framing strips the grid/triad/stats overlays (regardless of the
  * user's Appearance defaults) and fits the fixture tight to the frame. */
-async function renderThumbnail(map: OutputMap, size = 128, mesh?: MeshOverlay): Promise<string> {
+async function renderThumbnail(map: OutputMap, size = THUMBNAIL_PX, mesh?: MeshOverlay): Promise<string> {
   if (map.leds.length === 0) return "";
   const canvas = document.createElement("canvas");
   canvas.width = size;
   canvas.height = size;
   const view = new MapView(canvas, map).useThumbnailFraming();
   view.setMesh(mesh ?? null);
-  view.setLedColors(new Uint8Array(map.leds.length * 3).fill(180)); // emissive dots on black
+  // Bright dots on black, no halo: on a dense fixture the halos merge into a white blob.
+  view.showLedGlow = false;
+  view.setLedColors(new Uint8Array(map.leds.length * 3).fill(220));
   view.start();
   await new Promise((r) => setTimeout(r, 120));
   let url = "";

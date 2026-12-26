@@ -26,6 +26,13 @@
   initial-value: 0;
 }
 
+/* 0 full width .. 1 icons only. */
+@property --details-collapse {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
 @property --details-open {
   syntax: "<number>";
   inherits: false;
@@ -39,7 +46,7 @@
     --rail-icon-slot: 2.5rem;
     --rail-item-size: 2.75rem;
     --rail-collapsed-width: calc(var(--rail-item-size) + 0.5rem);
-    --details-width: clamp(12rem, min(30vw, max(18.5rem, 25vw)), 25rem);
+    --details-full-width: clamp(12rem, min(30vw, max(18.5rem, 25vw)), 25rem);
     --library-gutter: 1.25rem;
     --desktop-control-height: 2.5rem;
     --desktop-bar-height: calc(var(--desktop-control-height) + 2 * var(--library-gutter));
@@ -525,6 +532,150 @@
       from { opacity: 0; }
     }
   }
+
+  /* The details panel collapses to a column of its buttons' icons, as wide as the
+     collapsed rail (shell.ts: the toggle, or a swipe). */
+  .shell--desktop-nav > .shell-page {
+    --details-collapse: 0;
+    --details-width: calc(
+      var(--details-full-width) + (var(--rail-collapsed-width) - var(--details-full-width)) * var(--details-collapse)
+    );
+  }
+  .shell--desktop-nav.shell--details-slim > .shell-page {
+    --details-collapse: 1;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .shell--desktop-nav > .shell-page {
+      transition-property: --rail-collapse, --details-open, --details-collapse;
+    }
+  }
+  .shell--details-dragging > .shell-page {
+    transition: none !important;
+  }
+  /* Slides under the finger instead of rewrapping. */
+  .shell--details-dragging .desktop-details-home {
+    width: calc(var(--details-full-width) - 1px);
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .desktop-details-home {
+    min-height: 100%;
+  }
+  .desktop-details-home,
+  .desktop-details-home * {
+    touch-action: pan-y;
+  }
+  .desktop-details-home:has(.detail-tools [aria-expanded="true"]),
+  .desktop-details-home:has(.detail-tools [aria-expanded="true"]) * {
+    touch-action: auto;
+  }
+  .desktop-details-toggle.k-iconbtn {
+    grid-area: 1 / 2;
+    margin-inline: calc(-1 * var(--sp-3)) calc(-1 * var(--sp-2));
+    width: var(--desktop-control-height);
+    height: var(--desktop-control-height);
+    color: var(--text-dim);
+  }
+  .desktop-details-toggle svg {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+  .desktop-details-caption {
+    grid-area: 1 / 1;
+    align-self: center;
+    font-weight: 600;
+  }
+  .desktop-details-body > .desktop-add {
+    grid-area: 1 / 1;
+  }
+  .desktop-details-body > :is(.desktop-details-actions, .desktop-details-content) {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+
+  .shell--details-slim .desktop-details-body {
+    grid-template-columns: var(--rail-item-size);
+    justify-content: center;
+    gap: var(--sp-2);
+    padding-inline: 0;
+  }
+  .shell--details-slim .desktop-details-body > :is(.desktop-details-toggle.k-iconbtn, .desktop-add, .desktop-details-actions, .desktop-details-content) {
+    grid-area: auto;
+  }
+  .shell--details-slim .desktop-details-toggle.k-iconbtn {
+    order: -1;
+    margin-inline: 0;
+    width: var(--rail-item-size);
+    height: var(--rail-item-size);
+  }
+  .shell--details-slim .desktop-details-content {
+    display: grid;
+    justify-items: center;
+    gap: var(--sp-2);
+  }
+  /* Every button keeps its icon; its label stays for screen readers. */
+  .shell--details-slim .desktop-details-home :is(.k-btn, .k-actiontile) {
+    position: relative;
+    justify-content: center;
+    gap: 0;
+    width: var(--rail-item-size);
+    min-width: 0;
+    height: var(--rail-item-size);
+    min-height: 0;
+    padding: 0;
+  }
+  .shell--details-slim .desktop-details-home :is(.k-btn, .k-actiontile) > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .shell--details-slim .desktop-details-home :is(.k-btn, .k-actiontile) > svg {
+    flex: none;
+    width: 1.3125rem;
+    height: 1.3125rem;
+  }
+  .shell--details-slim .desktop-details-home :is(
+    .desktop-details-caption, .fxhome-card-head, .fxhome-card-body, .fxhome-current, .devmap-eyebrow, .devmap-body,
+    .devmap-progress, .devmap-note, .map-start-card > :not(.k-btn), .detail-preview-note
+  ) {
+    display: none;
+  }
+  /* The cards around those buttons lose their frames. */
+  .shell--details-slim .desktop-details-home :is(.fxhome-card, .devmap:not([hidden]), .map-start-card:not([hidden]), .detail-controls:not([hidden]), .k-card:not([hidden])) {
+    display: grid;
+    gap: var(--sp-2);
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+  }
+  .shell--details-slim .desktop-details-home :is(.library-overview, .fxhome-summary, .devmap-actions, .detail-tools) {
+    display: grid;
+    /* Outranks the wide panel's column counts, which depend on what it holds. */
+    grid-template-columns: var(--rail-item-size) !important;
+    grid-auto-rows: auto;
+    gap: var(--sp-2);
+    padding: 0;
+  }
+  .shell--details-slim .desktop-details-home .fxhome-stage {
+    width: var(--rail-item-size);
+    aspect-ratio: 1;
+  }
+  .shell--details-slim .desktop-details-home .fxhome-stage-hint {
+    display: none;
+  }
+  /* Too narrow for the status icons (iPhone): the bar beside it keeps clear of them. */
+  .shell--status-corner.shell--desktop-nav.shell--details.shell--details-slim .app-bar {
+    padding-right: max(
+      var(--library-gutter),
+      min(8.5rem, 10 * env(safe-area-inset-top, 0px)) - var(--rail-collapsed-width)
+    );
+  }
+
   .desktop-details-header {
     position: sticky;
     z-index: 5;
@@ -547,6 +698,7 @@
   }
   .desktop-details-body {
     display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-content: start;
     gap: var(--sp-4);
   }
