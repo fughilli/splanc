@@ -216,13 +216,22 @@ lamp with more than about 1,024 LEDs in total can still see #1688's message.
   and its minimum free heap stays above the floor through a phone connect, a kiosk visit and
   a rejoin. It joins the scheduled HITL lane at step 3 (single channel) and step 5 (two).
 
-## 7. For the owner
+## 7. Decisions (D-966, 2026-12-26)
 
-1. **The block is held from boot (M1).** A lamp keeps ~47 KB for its mesh from power-on
-   (after M2/M3), whether or not it ever joins one. It doesn't take LEDs away from any lamp
-   at or under 1024 per channel once step 5 is in; before that, `board.max_leds` falls for a
-   lamp only when the block would otherwise push it under its configured LEDs, and that lamp
-   keeps today's on-demand path. OK?
-2. **Step 6 waits for 1024+1024.** Until then a lamp over ~1,024 LEDs in total can still see
-   #1688's message. The alternative, a lower LED cap for mesh lamps, is the kind of
-   implementation detail D-966 rules out, so this plan does not propose it.
+1. **The block is held from power-on (M1): yes, on one condition.** Nothing a lamp can do
+   today gets worse: the same maximum LEDs, map and effect sizes, 16 KB TLS records, first
+   phone setup, kiosk visits and OTA. The boot-budget gate (section 6) proves it per LED
+   count before step 2 lands. A lamp where holding the block would cost any of those keeps
+   the on-demand path until a later step makes the room.
+2. **1024+1024 may keep #1688's message until step 5, and there is no lower LED cap.** Step 5
+   follows step 4 directly. Whether C11 (the vendor Wi-Fi init out, coming with the C5 port
+   anyway) makes C4/C6/C8 unnecessary is agreed with the #1741 author, and the choice is
+   the one that leaves less code.
+
+How it is built: small PRs in section 5's order, each working on its own, each showing the
+measured bytes before and after. Step 3's smaller tick stack needs a measured peak from a
+busy member (relaying, an OTA tunnel, crypto, 8 neighbours), not an idle lamp, plus the
+static stack bound this repo requires (`stack_bound_test`).
+
+Until step 2 lands: from about 520 LEDs, a lamp that has paused once (a phone connected, a
+kiosk visit, MESH OFF) may not listen again until it restarts.
