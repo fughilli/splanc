@@ -8050,17 +8050,21 @@ void loop() {
     // big for a slot (up to 16 KB) that borrowed the heap / were refused, and the lowest
     // free heap right after such a borrow (tls_region_policy.h).
     // mode=: the memory-mode tracker (state code, accepted / refused / unmodeled events).
+    // con_rx=<bytes>/<lines>: what the app has read off its USB-serial console since boot
+    // (a wired PROV the host wrote that never moves it never reached the app).
     const TlsRegionStats &tls = tls_region_stats();
+    uint32_t con_rx_bytes, con_rx_lines;
+    netstack_console_rx(&con_rx_bytes, &con_rx_lines);
     Log().printf("[player-netstack] map=%lu leds heap=%u max=%u min=%u rekeys=%u "
                  "tls=%u/%u slots=%u/%u slots_peak=%u big=%u fb=%u rx16=%u/%u rx16_low=%u "
-                 "mode=0x%02x/%u/%u/%u\n",
+                 "mode=0x%02x/%u/%u/%u con_rx=%u/%u\n",
                  map_leds, (unsigned)esp_get_free_heap_size(), heap_largest(),
                  (unsigned)esp_get_minimum_free_heap_size(), (unsigned)netstack_rekey_count(),
                  (unsigned)tls.small_peak, (unsigned)tls.small_size, (unsigned)tls.slots_used,
                  (unsigned)tls.slots, (unsigned)tls.slots_peak, (unsigned)tls.largest_request, (unsigned)tls.fallbacks,
                  (unsigned)tls.big_borrows, (unsigned)tls.big_refused, (unsigned)tls.big_low,
                  (unsigned)LM_MODE.state, (unsigned)LM_MODE.accepted, (unsigned)LM_MODE.refused,
-                 (unsigned)LM_MODE.unmodeled);
+                 (unsigned)LM_MODE.unmodeled, (unsigned)con_rx_bytes, (unsigned)con_rx_lines);
     char net[352];  // the [net] fields run past 300 B with large counters (the txq_* and stall_us last)
     netstack_net_stats(net, sizeof net);
     Log().printf("[net] t=%lu %s mtx_wait_max=%uus handle_max=%uus\n", (unsigned long)millis(),

@@ -1211,6 +1211,7 @@ bool netstack_creds_ready(void) { return true; }
 bool netstack_leased(void) { return g_up && host_alive(esp_timer_get_time()); }
 void netstack_restore_credentials(const char *, const char *) {}
 uint32_t netstack_rekey_count(void) { return 0; }
+void netstack_console_rx(uint32_t *bytes, uint32_t *lines) { *bytes = *lines = 0; }
 
 int netstack_net_stats(char *buf, size_t cap) {
   return snprintf(buf, cap,
