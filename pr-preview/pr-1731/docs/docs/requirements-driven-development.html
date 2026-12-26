@@ -433,16 +433,18 @@ ranked in <a class="reference internal" href="infra-risk-analysis.html"><span cl
 <span class="sd">&quot;&quot;&quot;</span>
 </pre></div>
 </div>
-<p>Python tests declare what they verify with a marker (module-wide via
-<code class="docutils literal notranslate"><span class="pre">pytestmark</span></code>, or per test), optionally with the rigor they provide:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">pytestmark</span> <span class="o">=</span> <span class="n">pytest</span><span class="o">.</span><span class="n">mark</span><span class="o">.</span><span class="n">requirements</span><span class="p">(</span><span class="s2">&quot;PR-13&quot;</span><span class="p">,</span> <span class="s2">&quot;PR-29&quot;</span><span class="p">,</span> <span class="n">level</span><span class="o">=</span><span class="s2">&quot;hitl&quot;</span><span class="p">)</span>
+<p>Python tests declare the ONE requirement they verify with a marker
+(module-wide via <code class="docutils literal notranslate"><span class="pre">pytestmark</span></code>, or per test), optionally with the rigor they
+provide:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">pytestmark</span> <span class="o">=</span> <span class="n">pytest</span><span class="o">.</span><span class="n">mark</span><span class="o">.</span><span class="n">requirements</span><span class="p">(</span><span class="s2">&quot;PR-13&quot;</span><span class="p">,</span> <span class="n">level</span><span class="o">=</span><span class="s2">&quot;hitl&quot;</span><span class="p">)</span>
 </pre></div>
 </div>
 <p><code class="docutils literal notranslate"><span class="pre">&#64;pytest.mark.rr(...)</span></code> is the same marker under its rules_requirements name.
 Each package’s <code class="docutils literal notranslate"><span class="pre">tests/pytest_main.py</span></code> delegates to
 <code class="docutils literal notranslate"><span class="pre">rules_requirements.hooks.pytest_runner</span></code>, which writes JUnit to
-<code class="docutils literal notranslate"><span class="pre">$XML_OUTPUT_FILE</span></code> with one <code class="docutils literal notranslate"><span class="pre">&lt;property</span> <span class="pre">name=&quot;requirement&quot;&gt;</span></code> per id; add
-<code class="docutils literal notranslate"><span class="pre">&#64;rules_requirements//python</span></code> to the <code class="docutils literal notranslate"><span class="pre">py_test</span></code>’s <code class="docutils literal notranslate"><span class="pre">deps</span></code>.</p>
+<code class="docutils literal notranslate"><span class="pre">$XML_OUTPUT_FILE</span></code> with a <code class="docutils literal notranslate"><span class="pre">&lt;property</span> <span class="pre">name=&quot;requirement&quot;&gt;</span></code>; add
+<code class="docutils literal notranslate"><span class="pre">&#64;rules_requirements//python</span></code> to the <code class="docutils literal notranslate"><span class="pre">py_test</span></code>’s <code class="docutils literal notranslate"><span class="pre">deps</span></code>. A marker naming two
+ids is quarantined (see below).</p>
 <p>The on-hardware harness (<a class="reference internal" href="#../pi/hitl/harness/hitl_e2e.py"><span class="xref myst"><code class="docutils literal notranslate"><span class="pre">pi/hitl/harness/hitl_e2e.py</span></code></span></a>)
 runs as a <code class="docutils literal notranslate"><span class="pre">CheckPlan</span></code> (from <code class="docutils literal notranslate"><span class="pre">rules_requirements</span></code>): ordered <em>steps</em> (flash, provision, the
 WebSocket session), which verify nothing by themselves, and <em>checks</em>, each one
@@ -464,6 +466,78 @@ VERIFIED nor FAILED from that run.</p>
 <p><code class="docutils literal notranslate"><span class="pre">bazel</span> <span class="pre">run</span> <span class="pre">//requirements:check_annotations</span></code> scans the tree and fails on any
 annotation naming an id that does not exist.</p>
 </section>
+<section id="one-test-case-one-requirement">
+<h2>One test case, one requirement<a class="headerlink" href="#one-test-case-one-requirement" title="Link to this heading">¶</a></h2>
+<p>A test case verifies <strong>at most one</strong> requirement. A set of test cases may
+together verify one requirement, but no case counts toward two (FUG-89). So
+every verification record is unambiguous: one case’s result is evidence for
+exactly one requirement, and the impact of a change on the verdicts is exact.</p>
+<p>This is splanc’s own policy, stricter than the standards its process follows.
+IEC 62304 (§5.1.1 traceability in the development plan, §5.2.6 verifiable
+requirements, §5.7 system testing), ISO 13485 (§7.3.6 verification records)
+and ISO 14971 (§7.2 verification of risk controls, the MIT→PR links here) ask
+for traceability from requirements and risk controls to tests, not for a
+one-to-one mapping from test cases to requirements. The stricter rule is
+deliberate.</p>
+<p><strong>The model owns attribution</strong> (<code class="docutils literal notranslate"><span class="pre">attribution:</span> <span class="pre">model</span></code> in <code class="docutils literal notranslate"><span class="pre">requirements.yaml</span></code>).
+A requirement’s <code class="docutils literal notranslate"><span class="pre">verified_by</span></code> claims the test cases it owns, and the claims of
+different requirements must be disjoint:</p>
+<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">verified_by</span><span class="p">:</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt"> target</span><span class="p">:</span><span class="w"> </span><span class="nv">//web</span><span class="p p-Indicator">:</span><span class="nv">flashUsb_test</span><span class="p p-Indicator">,</span><span class="nt"> cases</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="s">&#39;*&#39;</span><span class="p p-Indicator">]</span><span class="w"> </span><span class="p p-Indicator">}</span><span class="w"> </span><span class="c1"># every case of the target</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt"> target</span><span class="p">:</span><span class="w"> </span><span class="nv">//firmware/fps</span><span class="p p-Indicator">:</span><span class="nv">fps_test</span><span class="p p-Indicator">,</span><span class="nt"> whole</span><span class="p">:</span><span class="w"> </span><span class="nv">true</span><span class="p p-Indicator">,</span><span class="nt"> reason</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;a</span><span class="nv"> </span><span class="s">plain</span><span class="nv"> </span><span class="s">rust_test:</span><span class="nv"> </span><span class="s">one</span><span class="nv"> </span><span class="s">Bazel</span><span class="nv"> </span><span class="s">result&#39;</span><span class="w"> </span><span class="p p-Indicator">}</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">target</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">//web:costModel_test</span><span class="w"> </span><span class="c1"># named cases only</span>
+<span class="w">    </span><span class="nt">cases</span><span class="p">:</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="s">&#39;costModel::estimateFrameTime</span><span class="nv"> </span><span class="s">scales</span><span class="nv"> </span><span class="s">shade</span><span class="nv"> </span><span class="s">cost</span><span class="nv"> </span><span class="s">by</span><span class="nv"> </span><span class="s">led_count</span><span class="nv"> </span><span class="s">and</span><span class="nv"> </span><span class="s">reports</span><span class="nv"> </span><span class="s">a</span><span class="nv"> </span><span class="s">budget</span><span class="nv"> </span><span class="s">fraction&#39;</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="s">&#39;costModel::confidenceOf</span><span class="nv"> </span><span class="s">colorizes</span><span class="nv"> </span><span class="s">by</span><span class="nv"> </span><span class="s">fit</span><span class="nv"> </span><span class="s">likelihood&#39;</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">target</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">//pi/hitl/harness:e2e_netstack</span>
+<span class="w">    </span><span class="nt">cases</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="s">&#39;hitl_e2e.websocket_checks::*&#39;</span><span class="p p-Indicator">]</span><span class="w"> </span><span class="c1"># &#39;*&#39; is the only wildcard; &#39;\*&#39; is a literal *</span>
+</pre></div>
+</div>
+<p>A target with no per-case output (a plain <code class="docutils literal notranslate"><span class="pre">rust_test</span></code>, a HITL script that writes
+no JUnit) can only be claimed <code class="docutils literal notranslate"><span class="pre">whole:</span> <span class="pre">true</span></code>, with the reason; a bare label is an
+error (<code class="docutils literal notranslate"><span class="pre">bare-target-reference</span></code>). <code class="docutils literal notranslate"><span class="pre">config.variants</span></code> groups targets that run the
+same test code (fx_bench and led_capture with and without the JIT), so one case
+cannot get two owners across them.</p>
+<p>Case names are the paths <code class="docutils literal notranslate"><span class="pre">rr</span> <span class="pre">cases</span> <span class="pre">--evidence</span> <span class="pre">bazel-testlogs</span> <span class="pre">--target</span> <span class="pre">&lt;label&gt;</span></code>
+prints (<code class="docutils literal notranslate"><span class="pre">&lt;module&gt;::&lt;test&gt;</span></code> for pytest, <code class="docutils literal notranslate"><span class="pre">&lt;file&gt;::&lt;title&gt;</span></code> for node:test,
+<code class="docutils literal notranslate"><span class="pre">&lt;suite&gt;.&lt;step&gt;::&lt;check&gt;</span></code> for the HITL CheckPlan). In-code tags (pytest
+markers, <code class="docutils literal notranslate"><span class="pre">[rr:PR-n]</span></code> in a node:test title, <code class="docutils literal notranslate"><span class="pre">rr::verifies!</span></code>, <code class="docutils literal notranslate"><span class="pre">RR_VERIFIES</span></code>)
+stay as single-id cross-checks: a tag that disagrees with its claim is a
+<code class="docutils literal notranslate"><span class="pre">tag-mismatch</span></code> warning, and a tag on a case nobody claims is <code class="docutils literal notranslate"><span class="pre">unclaimed-tag</span></code>.</p>
+<p>What enforces it:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">rr</span> <span class="pre">validate</span></code> (<code class="docutils literal notranslate"><span class="pre">//requirements:model_test</span></code>) fails when two claims can select
+the same case (<code class="docutils literal notranslate"><span class="pre">shared-case</span></code>).</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">rr</span> <span class="pre">report</span></code> quarantines a case whose evidence names two ids, or that two
+claims select: it counts for nobody, every requirement it names reads
+INVALID, and the report exits 3.</p></li>
+<li><p>The verification sets are pinned in
+<a class="reference internal" href="#../requirements/verification.rrlock"><span class="xref myst"><code class="docutils literal notranslate"><span class="pre">requirements/verification.rrlock</span></code></span></a>:
+CI’s <code class="docutils literal notranslate"><span class="pre">rr</span> <span class="pre">sets</span> <span class="pre">check</span></code> fails when a claimed case disappears, a new case joins
+a set, or an owner changes, so a rename or a deleted test is never a silent
+drop.</p></li>
+</ul>
+<p><strong>A new test needs a claim, not just a tag.</strong> Add its case (or a glob that
+covers it) to the requirement’s <code class="docutils literal notranslate"><span class="pre">verified_by</span></code>, run the suites, then re-lock:</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>bazel<span class="w"> </span><span class="nb">test</span><span class="w"> </span>//...<span class="w">      </span><span class="c1"># writes bazel-testlogs</span>
+bazel<span class="w"> </span>run<span class="w"> </span>@rules_requirements//python:rr<span class="w"> </span>--<span class="w"> </span>sets<span class="w"> </span>lock<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--model<span class="w"> </span>requirements<span class="w"> </span>--evidence<span class="w"> </span><span class="s2">&quot;</span><span class="k">$(</span>readlink<span class="w"> </span>-f<span class="w"> </span>bazel-testlogs<span class="k">)</span><span class="s2">&quot;</span><span class="w">           </span><span class="c1"># prints the diff</span>
+bazel<span class="w"> </span>run<span class="w"> </span>@rules_requirements//python:rr<span class="w"> </span>--<span class="w"> </span>sets<span class="w"> </span>lock<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--model<span class="w"> </span>requirements<span class="w"> </span>--evidence<span class="w"> </span><span class="s2">&quot;</span><span class="k">$(</span>readlink<span class="w"> </span>-f<span class="w"> </span>bazel-testlogs<span class="k">)</span><span class="s2">&quot;</span><span class="w"> </span>--write<span class="w">   </span><span class="c1"># updates the lock</span>
+</pre></div>
+</div>
+<p>Review the lock diff like a golden file. Lock drift never turns <code class="docutils literal notranslate"><span class="pre">main</span></code> red
+(that would pause the merge queue for every PR): on <code class="docutils literal notranslate"><span class="pre">main</span></code> the Test run’s
+traceability-report job reports it as a warning and in its job summary, and on a
+pull request it fails that job, which is not a required check. Until 2027-01-04
+(<code class="docutils literal notranslate"><span class="pre">RR_LOCK_GRACE_UNTIL</span></code> in test.yaml) it only warns everywhere, so PRs written
+before the lock existed are not flagged. HITL cases can only be re-locked from
+a HITL run’s <code class="docutils literal notranslate"><span class="pre">hitl-traceability-evidence</span></code> (pass both evidence directories);
+never pass <code class="docutils literal notranslate"><span class="pre">--allow-removals</span></code> with one lane’s evidence only. The history of
+the migration (the per-case ownership worksheet,
+<a class="reference internal" href="#../requirements/attribution.rrplan"><span class="xref myst"><code class="docutils literal notranslate"><span class="pre">requirements/attribution.rrplan</span></code></span></a>) is in
+<a class="reference internal" href="design/fug-89-case-ledger-v2.html"><span class="std std-doc">the design</span></a> and issue #244.</p>
+</section>
 <section id="verification-rigor-staleness-cost-pyramid-work-queue">
 <h2>Verification rigor, staleness, cost pyramid, work queue<a class="headerlink" href="#verification-rigor-staleness-cost-pyramid-work-queue" title="Link to this heading">¶</a></h2>
 <p>A passing test is not automatically enough: each PR’s <code class="docutils literal notranslate"><span class="pre">method</span></code> names the rigor
@@ -477,26 +551,32 @@ physical violates the <strong>cost pyramid</strong>; and every gap lands in a ma
 <code class="docutils literal notranslate"><span class="pre">human-gate</span></code> (needs a bench or a person). See
 <a class="reference external" href="https://studio-fug.github.io/rules_requirements/concepts.html">Concepts</a> in the
 rules_requirements docs for the exact semantics.</p>
-<p>Two traceability mechanisms feed each PR’s evidence: per-testcase properties
-(preferred; all Python suites, including HITL) and per-target <code class="docutils literal notranslate"><span class="pre">verified_by</span></code>
-labels (a whole Bazel test target’s pass/fail — how the C++, Rust, Go and
-TypeScript suites trace today; googletest and Rust can move to per-case tags
-with <code class="docutils literal notranslate"><span class="pre">RR_VERIFIES(...)</span></code> / <code class="docutils literal notranslate"><span class="pre">rr::verifies!(...)</span></code>).</p>
+<p>Most suites write per-case JUnit (pytest, the web <code class="docutils literal notranslate"><span class="pre">rr_node_test</span></code> runner, Rust
+<code class="docutils literal notranslate"><span class="pre">rr_rust_test</span></code>, firmware <code class="docutils literal notranslate"><span class="pre">rr::RunCases</span></code>), so <code class="docutils literal notranslate"><span class="pre">verified_by</span></code> selects cases. A
+target that only produces Bazel’s single synthetic result (most HITL harness
+scripts) is claimed whole, by one requirement.</p>
 </section>
 <section id="the-report">
 <h2>The report<a class="headerlink" href="#the-report" title="Link to this heading">¶</a></h2>
 <p>CI’s <code class="docutils literal notranslate"><span class="pre">traceability-report</span></code> job in <a class="reference internal" href="#../.github/workflows/test.yaml"><span class="xref myst"><code class="docutils literal notranslate"><span class="pre">.github/workflows/test.yaml</span></code></span></a>
-runs the suites, then:</p>
+runs the suites, checks attribution (<code class="docutils literal notranslate"><span class="pre">rr</span> <span class="pre">validate</span> <span class="pre">--known-targets</span></code>, which also
+catches a claim naming a target that no longer exists, and <code class="docutils literal notranslate"><span class="pre">rr</span> <span class="pre">sets</span> <span class="pre">check</span></code>
+against the lock), then:</p>
 <div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>bazel<span class="w"> </span>run<span class="w"> </span>@rules_requirements//python:rr<span class="w"> </span>--<span class="w"> </span>report<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--model<span class="w"> </span>requirements<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--evidence<span class="w"> </span><span class="s2">&quot;</span><span class="k">$(</span>readlink<span class="w"> </span>-f<span class="w"> </span>bazel-testlogs<span class="k">)</span><span class="s2">&quot;</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--current-build<span class="w"> </span><span class="nv">dut_git_sha</span><span class="o">=</span><span class="s2">&quot;</span><span class="nv">$GITHUB_SHA</span><span class="s2">&quot;</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--lane<span class="w"> </span>software<span class="w"> </span>--lane-targets<span class="w"> </span>lane.txt<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--scan<span class="w"> </span>--root<span class="w"> </span>.<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--queue-out<span class="w"> </span>traceability-queue.json<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--json<span class="w"> </span>traceability-report.json<span class="w"> </span>--md<span class="w"> </span>traceability-report.md<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--html<span class="w"> </span>traceability-report.html
+bazel<span class="w"> </span>run<span class="w"> </span>@rules_requirements//python:rr<span class="w"> </span>--<span class="w"> </span>check-report<span class="w"> </span>traceability-report.json
 </pre></div>
 </div>
+<p><code class="docutils literal notranslate"><span class="pre">lane.txt</span></code> lists the targets the software lane runs (<code class="docutils literal notranslate"><span class="pre">tests(//...)</span></code> minus
+<code class="docutils literal notranslate"><span class="pre">manual</span></code>), so a HITL member reads “out of lane” there rather than missing, and
+<code class="docutils literal notranslate"><span class="pre">rr</span> <span class="pre">check-report</span></code> re-proves from the JSON alone that no case has two owners.</p>
 <p>The HTML, JSON, Markdown (also added to the job summary) and queue are uploaded
 as the <code class="docutils literal notranslate"><span class="pre">traceability-report</span></code> artifact.</p>
 <p>The reports are published at
@@ -509,18 +589,30 @@ queue next to them. Hardware evidence stamped with a different commit than the
 published one counts as STALE there, so right after a push (the Test run lands
 before that commit’s HITL run) requirements that only hardware verifies read
 under-verified until the HITL run for the same commit finishes; the banner says
-when this is the case.</p>
+when this is the case. The combined report is the authoritative verdict: it is
+the only one that sees both lanes of a verification set. The site build runs
+<code class="docutils literal notranslate"><span class="pre">rr</span> <span class="pre">check-report</span></code> on it and flags a failure as a workflow warning (the site
+publishes; the Test run’s report is the gate).</p>
 <p>HITL tests only run where the rigs are reachable, so the HITL workflow
 (<a class="reference internal" href="#../.github/workflows/hitl.yaml"><span class="xref myst"><code class="docutils literal notranslate"><span class="pre">.github/workflows/hitl.yaml</span></code></span></a>) publishes its
-own <code class="docutils literal notranslate"><span class="pre">hitl-traceability-report</span></code> from the on-hardware run: each harness phase is a
-case tagged with the PRs it verifies at level <code class="docutils literal notranslate"><span class="pre">hitl</span></code> and stamped with the
-firmware bundle and DUT commit (<code class="docutils literal notranslate"><span class="pre">GITHUB_SHA</span></code>), and only each test’s final
-attempt counts (a <code class="docutils literal notranslate"><span class="pre">--flaky_test_attempts</span></code> retry that passed is what gated).
+own <code class="docutils literal notranslate"><span class="pre">hitl-traceability-report</span></code> from the on-hardware run: each e2e check is a
+case verifying one PR at level <code class="docutils literal notranslate"><span class="pre">hitl</span></code>, stamped with the firmware bundle and DUT
+commit (<code class="docutils literal notranslate"><span class="pre">GITHUB_SHA</span></code>). It reports as the <code class="docutils literal notranslate"><span class="pre">hitl</span></code> lane (<code class="docutils literal notranslate"><span class="pre">--lane</span> <span class="pre">hitl</span></code>), so
+members of software targets read “out of lane” there. Both workflows’ evidence
+artifacts keep the earlier attempts of retried tests
+(<code class="docutils literal notranslate"><span class="pre">test_attempts/attempt_N.xml</span></code>) beside the final <code class="docutils literal notranslate"><span class="pre">test.xml</span></code>: rr merges them, so
+a case that failed and then passed on a <code class="docutils literal notranslate"><span class="pre">--flaky_test_attempts</span></code> retry reads
+<em>flaky</em> (UNDER-VERIFIED by the default <code class="docutils literal notranslate"><span class="pre">flaky:</span> <span class="pre">under-verify</span></code> policy) instead of
+clean. Rig trouble is recorded as skipped, never failed, so infrastructure
+retries do not count as flakiness.
 Read the two reports together: the software report carries the
 simulation-level evidence and the HITL report the <code class="docutils literal notranslate"><span class="pre">hitl</span></code>-level evidence, so a
-PR that is UNDER-VERIFIED in one can be VERIFIED by the other. HITL harness
-targets other than the e2e phases (fx_bench, led_capture, video_stream, …)
-are not tagged with PRs; their failures appear as untraced failures.</p>
+PR that is UNDER-VERIFIED in one can be VERIFIED by the other. A
+requirement’s verification set spans both lanes, so in either lane’s own report
+it can read INCOMPLETE (“out of lane”); the combined report is the full
+verdict. HITL harness targets nobody claims (fx_bench, led_capture,
+video_stream, …) count for nothing; their failures appear as untraced
+failures.</p>
 </section>
 <section id="editing-the-model-in-the-browser">
 <h2>Editing the model in the browser<a class="headerlink" href="#editing-the-model-in-the-browser" title="Link to this heading">¶</a></h2>
@@ -554,7 +646,8 @@ works (the Claude-backed reviews fail with an authentication error).</p></li>
 <h2>Recipes<a class="headerlink" href="#recipes" title="Link to this heading">¶</a></h2>
 <ul class="simple">
 <li><p><strong>Add a requirement:</strong> add a <code class="docutils literal notranslate"><span class="pre">PR-…</span></code> entry (with <code class="docutils literal notranslate"><span class="pre">satisfies</span></code> and <code class="docutils literal notranslate"><span class="pre">modules</span></code>),
-add it to the implementing module’s <code class="docutils literal notranslate"><span class="pre">&#64;rr(...)</span></code> line, and mark its tests. Run
+add it to the implementing module’s <code class="docutils literal notranslate"><span class="pre">&#64;rr(...)</span></code> line, claim its test cases in
+<code class="docutils literal notranslate"><span class="pre">verified_by</span></code> (and tag each with that one id), and re-lock. Run
 <code class="docutils literal notranslate"><span class="pre">bazel</span> <span class="pre">test</span> <span class="pre">//requirements:model_test</span></code> and
 <code class="docutils literal notranslate"><span class="pre">bazel</span> <span class="pre">run</span> <span class="pre">//requirements:check_annotations</span></code>.</p></li>
 <li><p><strong>Add a risk + mitigation:</strong> add the <code class="docutils literal notranslate"><span class="pre">RISK-…</span></code>, a <code class="docutils literal notranslate"><span class="pre">MIT-…</span></code> that <code class="docutils literal notranslate"><span class="pre">mitigates</span></code> it
@@ -625,6 +718,7 @@ verify that PR.</p></li>
 <li><a class="reference internal" href="#the-model">The model</a></li>
 <li><a class="reference internal" href="#design-principles">Design principles</a></li>
 <li><a class="reference internal" href="#annotating-code-and-tests">Annotating code and tests</a></li>
+<li><a class="reference internal" href="#one-test-case-one-requirement">One test case, one requirement</a></li>
 <li><a class="reference internal" href="#verification-rigor-staleness-cost-pyramid-work-queue">Verification rigor, staleness, cost pyramid, work queue</a></li>
 <li><a class="reference internal" href="#the-report">The report</a></li>
 <li><a class="reference internal" href="#editing-the-model-in-the-browser">Editing the model in the browser</a></li>
