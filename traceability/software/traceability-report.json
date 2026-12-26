@@ -20,9 +20,9 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5516,
+    "test_cases": 5525,
     "test_cases_owned": 1027,
-    "test_cases_unowned": 4489,
+    "test_cases_unowned": 4498,
     "test_cases_quarantined": 0,
     "gaps": 54
   },
@@ -384,6 +384,15 @@
         "owners": [
           "PR-49"
         ],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
+      "//agent:mesh_topics_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
         "synthetic": true,
         "ran": true,
         "in_lane": true
@@ -1673,6 +1682,15 @@
         "in_lane": true
       },
       "//firmware/player_app:loop_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
+      "//firmware/player_app:member_topics_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -3112,6 +3130,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//pi/hitl/harness:mesh_agent_tools_imports": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
       "//pi/hitl/harness:mesh_app_e2e_imports": {
         "cases": 1,
         "owned": 0,
@@ -3826,7 +3853,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1429,
+        "cases": 1431,
         "owned": 186,
         "quarantined": 0,
         "owners": [
@@ -6197,6 +6224,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//web:meshMember_test": {
+        "cases": 4,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
       "//web:meshNoGateway_test": {
         "cases": 7,
         "owned": 0,
@@ -7687,6 +7723,16 @@
       "via": "model",
       "status": "passed",
       "level": "simulation",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//agent:mesh_topics_test#[target]",
+      "target": "//agent:mesh_topics_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
       "declared": [],
       "synthetic": true
     },
@@ -10743,6 +10789,16 @@
     {
       "case": "//firmware/player_app:loop_test#[target]",
       "target": "//firmware/player_app:loop_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:member_topics_test#[target]",
+      "target": "//firmware/player_app:member_topics_test",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -18406,6 +18462,16 @@
     {
       "case": "//pi/hitl/harness:mdns_rename_imports#[target]",
       "target": "//pi/hitl/harness:mdns_rename_imports",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//pi/hitl/harness:mesh_agent_tools_imports#[target]",
+      "target": "//pi/hitl/harness:mesh_agent_tools_imports",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -29490,6 +29556,16 @@
       "file": "pi/hitl/tests/test_mesh_spike_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_topics_core::test_agent_tools_verdict",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_topics_core::test_agent_tools_verdict",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_topics_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_topics_core::test_airtime",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_topics_core::test_airtime",
@@ -29523,6 +29599,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_topics_core::test_live_rules",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_topics_core::test_live_rules",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_topics_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_topics_core::test_member_records_decode",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_topics_core::test_member_records_decode",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -55771,6 +55857,46 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/meshMemberAddress.test.js"
+    },
+    {
+      "case": "//web:meshMember_test#meshMember::FNV-1a is the firmware's (a driver's hash, a build's word)",
+      "target": "//web:meshMember_test",
+      "path": "meshMember::FNV-1a is the firmware's (a driver's hash, a build's word)",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshMember.test.js"
+    },
+    {
+      "case": "//web:meshMember_test#meshMember::a later record kind is skipped; a torn record is refused",
+      "target": "//web:meshMember_test",
+      "path": "meshMember::a later record kind is skipped; a torn record is refused",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshMember.test.js"
+    },
+    {
+      "case": "//web:meshMember_test#meshMember::a member's records are read page by page through the gateway",
+      "target": "//web:meshMember_test",
+      "path": "meshMember::a member's records are read page by page through the gateway",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshMember.test.js"
+    },
+    {
+      "case": "//web:meshMember_test#meshMember::the firmware's member records decode to what they say",
+      "target": "//web:meshMember_test",
+      "path": "meshMember::the firmware's member records decode to what they say",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshMember.test.js"
     },
     {
       "case": "//web:meshNoGateway_test#meshNoGateway::a 1.19.1 P4: effects, sliders, brightness and crossfades go to it alone, and the user is told",
