@@ -114,6 +114,7 @@ import { setupLoopDemo } from "./loopDemo";
 import { setupSceneDemo } from "./sceneDemo";
 import { setupKioskVisitorDemo } from "./kioskVisitorDemo";
 import { setupDeviceLogDemo } from "./deviceLogDemo";
+import { setupStorageDemo } from "./storageDemo";
 
 /** Canvas that also exposes captureStream (not in the base DOM lib types). */
 type CaptureCanvas = HTMLCanvasElement & { captureStream(fps?: number): MediaStream };
@@ -142,6 +143,8 @@ export function initDemoMode(scenarios: Set<string>): void {
   }
   if (scenarios.has("scenes")) setupSceneDemo();
   if (scenarios.has("devlog")) setupDeviceLogDemo();
+  const storage = [...scenarios].find((s) => s.startsWith("storage-"));
+  if (storage) setupStorageDemo(storage.slice("storage-".length));
   if (scenarios.has("bluetooth")) setupWebBluetooth();
   if (scenarios.has("camera")) setupFakeCamera();
   if (scenarios.has("effect")) setupEffectEditor();

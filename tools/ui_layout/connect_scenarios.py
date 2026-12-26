@@ -78,3 +78,38 @@ SCENARIOS = [
         expect=".connect-modes",
     ),
 ]
+
+# How full the lamp's storage is (D-731, feature "storage"): one plain fact line in Device
+# information, and a note only when saving is about to stop working.
+STORAGE_FACT = '.device-detail details:has-text("Storage")'
+STORAGE_NOTE = '.device-detail .mesh-listen-note:has-text("Storage")'
+SCENARIOS += [
+    Scenario(
+        "connect-40-storage-ok",
+        "#/maps",
+        search="?demo=device,storage-ok",
+        steps=[
+            *DEVICE_DETAILS,
+            ("click", '.device-detail summary:has-text("Device information")'),
+            ("wait_for", STORAGE_FACT, 15000),
+        ],
+        root=".device-detail",
+        expect=STORAGE_FACT,
+    ),
+    Scenario(
+        "connect-41-storage-low",
+        "#/maps",
+        search="?demo=device,storage-low",
+        steps=[*DEVICE_DETAILS, ("wait_for", STORAGE_NOTE, 15000)],
+        root=".device-detail",
+        expect=STORAGE_NOTE,
+    ),
+    Scenario(
+        "connect-42-storage-full",
+        "#/maps",
+        search="?demo=device,storage-full",
+        steps=[*DEVICE_DETAILS, ("wait_for", STORAGE_NOTE, 15000)],
+        root=".device-detail",
+        expect=STORAGE_NOTE,
+    ),
+]

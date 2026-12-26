@@ -69,6 +69,7 @@ const CLIENT_ARMS: Record<string, string> = {
   get_keypoint: "getKeypoint",
   blend_keypoints: "blendKeypoints",
   get_tls_info: "getTlsInfo",
+  get_storage: "getStorage",
   set_fps: "setFps",
   get_sensors: "getSensors",
   calibrate_sensors: "calibrateSensors",
@@ -164,6 +165,7 @@ const SERVER_ARMS: Record<string, string> = {
   keypoint_list: "keypointList",
   keypoint: "keypoint",
   tls_info: "tlsInfo",
+  storage_info: "storageInfo",
   fps_state: "fpsState",
   sensor_state: "sensorState",
   i2c_scan_result: "i2cScanResult",
@@ -713,6 +715,23 @@ export interface TlsInfoMessage {
   certSha256: string;
   /** False when the identity couldn't be saved to flash (changes on reboot). */
   persisted: boolean;
+}
+
+/** Ask how full the device's storage is (proto GetStorage; the "storage" feature).
+ * Reply: storage_info. */
+export interface GetStorageMessage {
+  type: "get_storage";
+}
+
+/** Reply to get_storage (proto StorageInfo): the device's littlefs as it last measured it. */
+export interface StorageInfoMessage {
+  type: "storage_info";
+  /** Bytes in use. */
+  usedBytes: number;
+  /** The filesystem's size; 0 = not measured (no filesystem). */
+  totalBytes: number;
+  /** Space kept free for replacing the map: a saved effect or keypoint is refused before it. */
+  reserveBytes: number;
 }
 
 // -- framerate autoscaler (FUG-82; the "fps" feature) ------------------------
