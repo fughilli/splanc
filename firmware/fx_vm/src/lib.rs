@@ -19,6 +19,10 @@ pub mod link;
 /// off on the C6/C3 players). docs/design/p4-pie-simd.md.
 #[cfg(fx_lanes)]
 pub mod lanes;
+/// Shading one frame on several cores (the P4's two HP cores): which programs
+/// may, and the read-only lane entry they use. docs/design/p4-dual-core.md.
+#[cfg(fx_lanes)]
+pub mod smp;
 pub use link::{
     decode as import_decode, fnv1a32, link as link_module, link_bytes_all_lanes, Import, LinkReport, LinkState,
     ModErr, Module, MAX_IMPORTS,
@@ -1351,6 +1355,9 @@ pub const CTX_FIX_FRAC: u32 = 16;
 
 /// Persistent VM state across frames: uniform values + `state` vars + the
 /// topology graph tables (for graph-walking effects — see [`Vm::set_graph`]).
+/// `Clone` copies the VM by value (the bound arena / memo cache / link region
+/// stay shared): a second core's worker copy for one frame (`smp`).
+#[cfg_attr(fx_lanes, derive(Clone))]
 pub struct Vm {
     pub uniforms: [f32; MAX_UNIFORM_SLOTS],
     pub state: [f32; MAX_STATE],
@@ -1433,8 +1440,7 @@ fn prep_key(prog: &Program, f: &Frame) -> [u32; PREP_KEY_WORDS] {
 /// the whole dispatch loop (measured ~5% on every fx_bench program).
 #[inline(never)]
 fn memo_load(idx: u32, slot: usize, n: usize, stack: &mut [f32; MAX_STACK], sp: usize) -> Option<usize> {
-    // SAFETY: written only by run_shade_counted while it holds MEMO_LOCK.
-    let memo = unsafe { ACTIVE_MEMO }.filter(|m| m.owner == stack.as_ptr())?;
+    let memo = active_memo(stack.as_ptr())?;
     let o = memo.record(idx, slot, n)?;
     let mem = memo.mem();
     if mem[o + slot / 8] & (1 << (slot % 8)) == 0 || sp + n > MAX_STACK {
@@ -1451,8 +1457,7 @@ fn memo_load(idx: u32, slot: usize, n: usize, stack: &mut [f32; MAX_STACK], sp: 
 /// `StoreLedCache`: record the top `n` stack words into LED `idx`'s `slot`.
 #[inline(never)]
 fn memo_store(idx: u32, slot: usize, n: usize, stack: &[f32; MAX_STACK], sp: usize) {
-    // SAFETY: as in memo_load.
-    let Some(memo) = (unsafe { ACTIVE_MEMO }).filter(|m| m.owner == stack.as_ptr()) else { return };
+    let Some(memo) = active_memo(stack.as_ptr()) else { return };
     let Some(o) = memo.record(idx, slot, n) else { return };
     let mem = memo.mem();
     if sp < n {
@@ -1470,14 +1475,9 @@ fn memo_store(idx: u32, slot: usize, n: usize, stack: &[f32; MAX_STACK], sp: usi
 /// region (see `link.rs`), else the core's default.
 #[inline(never)]
 fn import_word(prog: &Program, slot: u8, idx: u32, owner: *const f32) -> f32 {
-    // SAFETY: as in memo_load.
-    if let Some(m) = unsafe { &*core::ptr::addr_of!(ACTIVE_MEMO) } {
-        if m.owner == owner && !m.link_ptr.is_null() {
-            // SAFETY: bound via set_link with `link_len` live bytes.
-            let mem = unsafe { core::slice::from_raw_parts(m.link_ptr, m.link_len) };
-            if let Some(w) = link::region_word(mem, slot, idx) {
-                return w;
-            }
+    if let Some(mem) = active_link(owner) {
+        if let Some(w) = link::region_word(mem, slot, idx) {
+            return w;
         }
     }
     prog.import_default_word(slot)
@@ -1501,14 +1501,42 @@ struct Memo {
 }
 
 
+// The memo binding of a single-core player (C6, C3), apart from `memo_two`: this is inlined
+// into the VM's per-LED path, which the C6 runs from a few locked cache ways, and looking a
+// slot up there made its frames late (flash_render_netstack).
+#[cfg(not(fx_lanes))]
 static mut ACTIVE_MEMO: Option<Memo> = None;
-/// Serializes cache-bound shade() invocations across threads (host tests run
-/// VMs concurrently; the device is single-threaded, so it is never contended).
+/// Serializes cache-bound shade() invocations across threads (the C6 and C3 are
+/// single-threaded, so it is never contended).
+#[cfg(not(fx_lanes))]
 static MEMO_LOCK: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
+/// The binding of the VM whose operand stack is `owner`, if it is mid-shade.
+#[cfg(not(fx_lanes))]
+#[inline(always)]
+fn active_memo(owner: *const f32) -> Option<Memo> {
+    // SAFETY: written only by run_shade_counted while it holds MEMO_LOCK.
+    unsafe { ACTIVE_MEMO }.filter(|m| m.owner == owner)
+}
+
+/// [`active_memo`]'s link region, if one is bound.
+#[cfg(not(fx_lanes))]
+#[inline(always)]
+fn active_link(owner: *const f32) -> Option<&'static [u8]> {
+    // SAFETY: as in active_memo; bound via set_link with `link_len` live bytes.
+    if let Some(m) = unsafe { &*core::ptr::addr_of!(ACTIVE_MEMO) } {
+        if m.owner == owner && !m.link_ptr.is_null() {
+            return Some(unsafe { core::slice::from_raw_parts(m.link_ptr, m.link_len) });
+        }
+    }
+    None
+}
+
 /// Holds MEMO_LOCK with ACTIVE_MEMO set; clears + releases on drop (incl. unwind).
+#[cfg(not(fx_lanes))]
 struct MemoGuard;
 
+#[cfg(not(fx_lanes))]
 impl MemoGuard {
     fn bind(memo: Memo) -> MemoGuard {
         use core::sync::atomic::Ordering;
@@ -1524,11 +1552,89 @@ impl MemoGuard {
     }
 }
 
+#[cfg(not(fx_lanes))]
 impl Drop for MemoGuard {
     fn drop(&mut self) {
         // SAFETY: we hold MEMO_LOCK.
         unsafe { ACTIVE_MEMO = None };
         MEMO_LOCK.store(false, core::sync::atomic::Ordering::Release);
+    }
+}
+
+#[cfg(fx_lanes)]
+use memo_two::{active_link, active_memo, MemoGuard};
+
+/// The memo binding where two threads shade at once (the P4's two cores, the host).
+#[cfg(fx_lanes)]
+mod memo_two {
+    use super::Memo;
+
+    /// One binding slot per thread that can be inside a cache-bound shade() at
+    /// once: two, so the P4's two cores each shade with their own binding instead of
+    /// taking turns (`smp`).
+    const MEMO_SLOTS: usize = 2;
+
+    static mut ACTIVE_MEMO: [Option<Memo>; MEMO_SLOTS] = [None; MEMO_SLOTS];
+    /// Serializes cache-bound shade() invocations per slot across threads (host
+    /// tests run VMs concurrently; a busy slot makes the next thread take another,
+    /// and a thread waits only when every slot is taken).
+    #[allow(clippy::declare_interior_mutable_const)]
+    const UNLOCKED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    static MEMO_LOCK: [core::sync::atomic::AtomicBool; MEMO_SLOTS] = [UNLOCKED; MEMO_SLOTS];
+
+    /// The binding of the VM whose operand stack is `owner`, if it is mid-shade.
+    /// Only that VM's own thread ever writes a slot holding its `owner`.
+    #[inline(always)]
+    pub(crate) fn active_memo(owner: *const f32) -> Option<Memo> {
+        for s in 0..MEMO_SLOTS {
+            // SAFETY: a slot whose owner is ours was written by this thread (see
+            // MemoGuard); another thread's slot never compares equal.
+            if let Some(m) = unsafe { core::ptr::read_volatile(core::ptr::addr_of!(ACTIVE_MEMO[s])) } {
+                if m.owner == owner {
+                    return Some(m);
+                }
+            }
+        }
+        None
+    }
+
+    /// [`active_memo`]'s link region, if one is bound.
+    #[inline(always)]
+    pub(crate) fn active_link(owner: *const f32) -> Option<&'static [u8]> {
+        let m = active_memo(owner).filter(|m| !m.link_ptr.is_null())?;
+        // SAFETY: bound via set_link with `link_len` live bytes.
+        Some(unsafe { core::slice::from_raw_parts(m.link_ptr, m.link_len) })
+    }
+
+    /// Holds one MEMO_LOCK slot with its ACTIVE_MEMO set; clears + releases on drop
+    /// (incl. unwind).
+    pub(crate) struct MemoGuard(usize);
+
+    impl MemoGuard {
+        pub(crate) fn bind(memo: Memo) -> MemoGuard {
+            use core::sync::atomic::Ordering;
+            loop {
+                for s in 0..MEMO_SLOTS {
+                    if MEMO_LOCK[s]
+                        .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+                        .is_ok()
+                    {
+                        // SAFETY: we hold MEMO_LOCK[s].
+                        unsafe { core::ptr::write_volatile(core::ptr::addr_of_mut!(ACTIVE_MEMO[s]), Some(memo)) };
+                        return MemoGuard(s);
+                    }
+                }
+                core::hint::spin_loop();
+            }
+        }
+    }
+
+    impl Drop for MemoGuard {
+        fn drop(&mut self) {
+            // SAFETY: we hold MEMO_LOCK[self.0].
+            unsafe { core::ptr::write_volatile(core::ptr::addr_of_mut!(ACTIVE_MEMO[self.0]), None) };
+            MEMO_LOCK[self.0].store(false, core::sync::atomic::Ordering::Release);
+        }
     }
 }
 
