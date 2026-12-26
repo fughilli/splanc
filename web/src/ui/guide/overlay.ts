@@ -274,5 +274,5 @@ const CSS = `
 }
 .tour-btn:disabled { opacity: 0.4; cursor: default; }
 .tour-btn-quiet { background: none; border-color: var(--border); color: var(--text-dim); }
-.tour-btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.tour-btn-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); }
 `;

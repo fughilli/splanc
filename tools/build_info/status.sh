@@ -22,7 +22,9 @@ short=$(git rev-parse --short=8 HEAD 2>/dev/null || echo unknown)
 # MODULE.bazel.lock is excluded too: Bazel rewrites that tracked file during
 # module resolution, BEFORE it runs this script, so every CI release build would
 # self-dirty (and a dirty firmware drops the agent bundle from its manifest).
-if [ -n "$(git status --porcelain --untracked-files=no -- . ':(exclude)MODULE.bazel.lock' 2>/dev/null)" ]; then
+# So is the About page's contributor list, which release and site builds refresh first.
+if [ -n "$(git status --porcelain --untracked-files=no -- . ':(exclude)MODULE.bazel.lock' \
+  ':(exclude)web/src/gen/contributors.ts' 2>/dev/null)" ]; then
   dirty=1
   dirty_json=true
 else

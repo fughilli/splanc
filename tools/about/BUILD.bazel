@@ -1,0 +1,27 @@
+"""What the app's About page credits: contributors and open-source software."""
+
+load("@rules_python//python:defs.bzl", "py_library", "py_test")
+
+# Run with python3, by hand or before a release or site build (it needs the network and git).
+py_library(
+    name = "gen_contributors",
+    srcs = ["gen_contributors.py"],
+)
+
+py_test(
+    name = "gen_contributors_test",
+    srcs = ["gen_contributors_test.py"],
+    deps = [":gen_contributors"],
+)
+
+py_test(
+    name = "deps_test",
+    srcs = ["deps_test.py"],
+    data = [
+        "//agent:package.json",
+        "//third_party/rust:crates.cargo-bazel-lock.json",
+        "//third_party/rust:player_crates.cargo-bazel-lock.json",
+        "//web:package.json",
+        "//web:src/ui/screens/aboutDeps.ts",
+    ],
+)
