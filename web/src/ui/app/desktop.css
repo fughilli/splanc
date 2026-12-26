@@ -129,7 +129,8 @@
     /* Everything below follows --rail-collapse, so icons glide with the width. */
     --rail-slot: calc(var(--rail-icon-slot) + (var(--rail-item-size) - var(--rail-icon-slot)) * var(--rail-collapse));
     --rail-gap: calc(var(--sp-3) * (1 - var(--rail-collapse)));
-    --rail-label-opacity: calc(1 - 1.6 * var(--rail-collapse));
+    /* Gone before the narrowing rail cuts into them (detailsMotion.ts matches). */
+    --rail-label-opacity: calc(1 - 4 * var(--rail-collapse));
     display: flex;
     flex-direction: column;
     min-width: 0;
@@ -539,6 +540,7 @@
   @media (prefers-reduced-motion: no-preference) {
     .shell--desktop-nav > .shell-page {
       transition-property: --rail-collapse, --details-open, --details-collapse;
+      transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
     }
   }
   /* detailsMotion.ts drives the width and every button. */
@@ -604,6 +606,14 @@
   }
   .desktop-details-body > .desktop-add {
     grid-area: 1 / 1;
+  }
+  /* "New effect" on one line beside the toggle. */
+  @container (width < 15rem) {
+    .shell--desktop-nav .desktop-details-body > .desktop-add:not([hidden]) {
+      gap: var(--sp-1);
+      padding-inline: var(--sp-2);
+      font-size: 0.9375rem;
+    }
   }
   .desktop-details-body > :is(.desktop-details-actions, .desktop-details-content) {
     grid-column: 1 / -1;

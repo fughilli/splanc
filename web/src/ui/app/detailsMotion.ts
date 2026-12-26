@@ -4,11 +4,15 @@
  * The two layouts have nothing in common but their buttons, so both are measured
  * and the full one is shown throughout: each button starts as the square around
  * its icon where the icon column has it, and slides and opens out to its place.
- * The rest (text, card frames) fades. One number, 0 icons .. 1 full, drives it
+ * The rest (text, card frames) fades, the text within the first quarter of closing,
+ * before a narrowing button or column cuts through it. One number, 0 icons .. 1 full, drives it
  * all, so a finger can hold it anywhere and a toggle can turn it round.
  */
 
 const BUTTONS = ".k-btn, .k-actiontile, .k-iconbtn";
+const LABELS = ":is(.k-btn, .k-actiontile) > span";
+/** Text shows only above this progress. The navigation rail matches: --rail-label-opacity. */
+const TEXT_FROM = 0.75;
 /** What the icon column hides (desktop.css), and so fades in. */
 const TEXT =
   ".desktop-details-caption, .fxhome-card-head, .fxhome-card-body, .fxhome-current, .devmap-eyebrow, .devmap-body, " +
@@ -47,7 +51,8 @@ export function slimPose(full: Box, icon: Box, slim: Box, slimIcon: Box): { tran
   };
 }
 
-export const easeOut = (t: number): number => 1 - (1 - Math.min(1, Math.max(0, t))) ** 4;
+const easeOut = (t: number): number => 1 - (1 - t) ** 4;
+const easeInOut = (t: number): number => (t < 0.5 ? 4 * t ** 3 : 1 - 4 * (1 - t) ** 3);
 
 export interface DetailsMotionHost {
   root: HTMLElement;
@@ -104,7 +109,9 @@ export class DetailsMotion {
         play(button, [slimPose(to.box, to.icon, from.box, from.icon), { transform: "none", clipPath: "inset(0px 0px 0px 0px round 8px)" }]);
       }
     }
-    for (const el of home.querySelectorAll(TEXT)) play(el, [{ opacity: 0 }, { opacity: 0, offset: 0.35 }, { opacity: 1 }]);
+    for (const el of home.querySelectorAll(`${TEXT}, ${LABELS}`)) {
+      play(el, [{ opacity: 0 }, { opacity: 0, offset: TEXT_FROM }, { opacity: 1 }]);
+    }
     for (const el of home.querySelectorAll(FRAMES)) {
       const { backgroundColor, borderColor } = getComputedStyle(el);
       play(el, [{ backgroundColor: "transparent", borderColor: "transparent" }, { backgroundColor, borderColor }]);
@@ -126,13 +133,15 @@ export class DetailsMotion {
     this.slimAtEnd = slim;
     const from = this.progress;
     const to = slim ? 0 : 1;
+    // From rest it starts gently, so the text is seen to fade; a released finger is already moving.
+    const ease = from === 0 || from === 1 ? easeInOut : easeOut;
     let start: number | undefined;
     const step = (now: number): void => {
       start ??= now;
       const t = (now - start) / DURATION_MS;
       if (t >= 1 || from === to) this.finish();
       else {
-        this.follow(from + (to - from) * easeOut(t));
+        this.follow(from + (to - from) * ease(t));
         this.frame = requestAnimationFrame(step);
       }
     };
