@@ -1506,7 +1506,9 @@ mod tests {
         assert!(a.m.is_member());
         let epoch = a.m.state.unwrap().epoch;
         let mut b = Dev::new(2);
-        b.m.provision(&creds(true), ProvisionSource::App, 0);
+        b.m.provision(&creds(true), ProvisionSource::Factory, 0);
+        b.poll(SEARCH_US);
+        assert!(b.m.is_member());
         let mut adv = b.advert();
         assert_eq!(adv[1], epoch, "the advert's epoch byte");
         adv[1] = epoch ^ 0x40;
