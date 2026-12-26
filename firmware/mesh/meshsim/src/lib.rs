@@ -298,6 +298,9 @@ struct Station {
     rx: VecDeque<(i64, Vec<u8>, RxMeta)>,
     last_tx_us: Option<i64>,
     ctl: RateCtl,
+    /// The 802.11 channel the radio is on (0: every channel, the default single-channel
+    /// world). A frame reaches only stations on its sender's channel.
+    chan: u8,
 }
 
 struct Medium {
@@ -422,10 +425,16 @@ impl Medium {
 
     // `to` indexes the stations and the per-station flags together.
     #[allow(clippy::needless_range_loop)]
+    /// Both radios on one channel (0 = any).
+    fn same_chan(&self, a: usize, b: usize) -> bool {
+        let (x, y) = (self.st[a].chan, self.st[b].chan);
+        x == 0 || y == 0 || x == y
+    }
+
     fn deliver(&mut self, tx_i: usize) {
         let (from, start, end) = (self.air[tx_i].from, self.air[tx_i].start, self.air[tx_i].end);
         let rate = self.air[tx_i].rate;
-        let robust: Vec<bool> = (0..self.st.len()).map(|j| j != from && self.st[j].online && self.extra[from][j].is_some() && self.rssi_clear(from, j) >= Rate::Dsss1.sensitivity_dbm() + SOLID_MARGIN_DB).collect();
+        let robust: Vec<bool> = (0..self.st.len()).map(|j| j != from && self.st[j].online && self.same_chan(from, j) && self.extra[from][j].is_some() && self.rssi_clear(from, j) >= Rate::Dsss1.sensitivity_dbm() + SOLID_MARGIN_DB).collect();
         let n_robust = robust.iter().filter(|&&b| b).count() as u32;
         if self.air[tx_i].dst.is_none() {
             self.st[from].ctl.expected += n_robust;
@@ -438,7 +447,7 @@ impl Medium {
         }
         let mut got_robust = 0u32;
         for to in 0..self.st.len() {
-            if to == from || !self.st[to].online {
+            if to == from || !self.st[to].online || !self.same_chan(from, to) {
                 continue;
             }
             let Some(rssi) = self.rssi(from, to) else { continue };
@@ -610,7 +619,7 @@ impl Air {
     fn add(&self, id: NodeId, place: Placement) -> usize {
         let mut m = self.0.borrow_mut();
         let i = m.st.len();
-        m.st.push(Station { place, id, online: false, queue: VecDeque::new(), attempt_us: None, stamp: None, rx: VecDeque::new(), last_tx_us: None, ctl: RateCtl::default() });
+        m.st.push(Station { place, id, online: false, queue: VecDeque::new(), attempt_us: None, stamp: None, rx: VecDeque::new(), last_tx_us: None, ctl: RateCtl::default(), chan: 0 });
         for row in m.shadow.iter_mut() {
             row.push((0.0, 0));
         }
@@ -644,6 +653,16 @@ impl Air {
     /// Random loss from `from` to `to` only (an asymmetric link).
     pub fn link_loss_oneway(&self, from: usize, to: usize, p: f64) {
         self.0.borrow_mut().loss[from][to] = p;
+    }
+
+    /// Tune station `i`'s radio to `ch` (0: hears every channel).
+    pub fn set_chan(&self, i: usize, ch: u8) {
+        self.0.borrow_mut().st[i].chan = ch;
+    }
+
+    /// The channel station `i`'s radio is on.
+    pub fn chan(&self, i: usize) -> u8 {
+        self.0.borrow().st[i].chan
     }
 
     /// Random loss on every link.
@@ -939,6 +958,9 @@ pub struct SimNode {
     /// modules its player accepted, as (import hash, groups hash) — the firmware's /lfs/gm.
     pub groups_hash: u32,
     pub modules: Vec<(u32, u32)>,
+    /// The channel this device's radio is on when it does not camp (an AP's, set by a
+    /// scenario; 0: every channel). A camped member (design §18) tunes itself.
+    pub radio_ch: u8,
 }
 
 impl SimNode {
@@ -1291,6 +1313,7 @@ impl World {
             scene: Vec::new(),
             groups_hash: 0,
             modules: Vec::new(),
+            radio_ch: 0,
         });
         index
     }
@@ -1369,6 +1392,15 @@ impl World {
                 let local = self.local(i);
                 let now = self.now;
                 let n = &mut self.nodes[k];
+                // The radio's channel: a camped member's own choice (design §18), else the
+                // device's (its AP's).
+                let ch = n.stack.camp_step(local).map_or(n.radio_ch, |c| c.channel);
+                {
+                    let mut a = self.air.0.borrow_mut();
+                    if a.st[i].chan != ch {
+                        a.st[i].chan = ch;
+                    }
+                }
                 let mut evs = Vec::new();
                 n.stack.tick_blobs(local, &mut n.flash, &mut n.blobs, &mut self.scratch, &mut |e| evs.push((now, Ev::from(e))));
                 // The low-priority crypto task gets one job per tick (a few ms of CPU on a C6
