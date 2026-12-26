@@ -132,7 +132,7 @@ def test_loop_checks_are_notes_on_a_marginal_channel():
     r.held.changes, r.held.pwr_end, r.converge.pwr_end = 9, 0x14, 0x14
     ok, why = verdict(r)
     assert ok, why
-    assert len(notes(r)) == 3
+    assert len(notes(r)) == 4 and notes(r)[0].startswith("busy channel")
 
 
 def test_no_rssi_room_holds_the_top_level():
@@ -185,3 +185,51 @@ def test_the_gate_judges_the_same_channel_not_a_drifting_one():
     # Within SLACK is never a failure, however consistent.
     r.pairs = _pairs([95, 95, 95, 95, 95, 95, 95, 95], [96, 96, 96, 96, 96, 96, 96, 96])
     assert verdict(r)[0]
+
+
+def _busy() -> Result:
+    """Train 1225-415 (rig-2, a crowded channel): 0x14 delivered 0.930 interleaved, the loop
+    settled at 0x08 with 0.901 and no frame given up."""
+    r = _clean()
+    r.fixed.rate = 0.93
+    r.converge = Phase("converge", 0.91, 470, 0x08, 6)
+    r.held = Phase("held", 0.901, 1040, 0x08, 1)
+    r.ref = Phase("ref", 0.930, 1050, 0x14)
+    r.pairs = _pairs([90, 91, 89, 90, 91, 90, 89, 91], [93, 92, 94, 93, 93, 92, 94, 93])
+    return r
+
+
+def test_a_busy_channel_holds_the_loop_to_its_target_not_to_fixed_power():
+    """Below the healthy floor the loop is judged by what it promises: TARGET per attempt
+    within its own error, no frame given up. The 3-point gap to 0x14 is reported, not gated."""
+    r = _busy()
+    ok, why = verdict(r)
+    assert ok, why
+    n = notes(r)
+    assert (
+        n
+        and "busy channel (ref 0.930" in n[0]
+        and "gap +0.029" in n[0]
+        and "retry airtime 0.110 vs 0.075" in n[0]
+    ), n
+    # A loop that settles at a level that misses the target still fails on a busy channel.
+    r = _busy()
+    r.held.rate = 0.85
+    r.pairs = _pairs([85, 86, 84, 85, 86, 85, 84, 86], [93, 92, 94, 93, 93, 92, 94, 93])
+    ok, why = verdict(r)
+    assert not ok and any("held below the 0.9 target" in w for w in why), why
+    # So does one that gives up a frame.
+    r = _busy()
+    r.held.tx_fail = 1
+    ok, why = verdict(r)
+    assert not ok and any("gave up 1 frames" in w for w in why), why
+    # Just under the target but within its own error: held, not failed.
+    r = _busy()
+    r.held.rate = 0.89
+    assert verdict(r)[0], verdict(r)[1]
+    # The same numbers on a clean channel (reference at the healthy floor) fail the gap rule.
+    r = _busy()
+    r.ref.rate = 0.962
+    r.pairs = _pairs([93, 94, 93, 92, 93, 94, 93, 92], [96, 97, 96, 95, 96, 97, 96, 95])
+    r.held.rate = 0.93
+    assert "worse than fixed" in " ".join(verdict(r)[1])
