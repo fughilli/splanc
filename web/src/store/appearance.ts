@@ -31,6 +31,10 @@ export type ThemeMode = "dark" | "light";
  * user-picked `accent` hex instead. */
 export type AccentPreset = "indigo" | "violet" | "teal" | "amber" | "rose" | "custom";
 
+/** Effect previews: "high" runs them live at native resolution, up to 60 FPS;
+ * "low" plays small recordings. */
+export type PreviewQuality = "high" | "low";
+
 /** Named workspace font stacks (labels shown in the picker). */
 export type FontChoice = "system" | "humanist" | "grotesk" | "rounded" | "serif";
 /** Monospace stacks for the code editor. */
@@ -51,6 +55,8 @@ export interface AppearanceSettings {
 
   /** Animate idle thumbnails in the Effects library. */
   animateEffectThumbnails: boolean;
+  /** Sharpness and frame rate of effect previews. */
+  effectPreviewQuality: PreviewQuality;
 
   // -- 3D renderer knobs (honored by MapView) --
   /** LED point radius multiplier, 0.5–2.5 (1 = today's sizes). */
@@ -78,6 +84,7 @@ export const DEFAULTS: Readonly<AppearanceSettings> = {
   uiScale: 1,
   splash: true,
   animateEffectThumbnails: true,
+  effectPreviewQuality: "high",
   ledSize: 1,
   viewBg: "",
   glow: 1,
@@ -190,6 +197,7 @@ export function normalizeSettings(raw: unknown): AppearanceSettings {
     // Default on: only an explicit `false` disables the startup splash.
     splash: o["splash"] !== false,
     animateEffectThumbnails: o["animateEffectThumbnails"] !== false,
+    effectPreviewQuality: oneOf<PreviewQuality>(o["effectPreviewQuality"], ["high", "low"], DEFAULTS.effectPreviewQuality),
     ledSize: clampNum(o["ledSize"], 0.5, 2.5, DEFAULTS.ledSize),
     viewBg: typeof o["viewBg"] === "string" && (o["viewBg"] === "" || HEX_RE.test(o["viewBg"])) ? o["viewBg"] : DEFAULTS.viewBg,
     glow: clampNum(o["glow"], 0, 2, DEFAULTS.glow),

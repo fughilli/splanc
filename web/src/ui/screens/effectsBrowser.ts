@@ -231,8 +231,9 @@ export function EffectsBrowserScreen(
 
   const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   const animateThumbnails = (): boolean => getAppearance().animateEffectThumbnails && !reduceMotion?.matches;
-  const tiles = new EffectThumbnailLoops(animateThumbnails(), createThumbnailWorker);
-  const syncThumbnailMotion = (): void => tiles.setAnimate(animateThumbnails());
+  const liveThumbnails = (): boolean => getAppearance().effectPreviewQuality === "high";
+  const tiles = new EffectThumbnailLoops(animateThumbnails(), createThumbnailWorker, liveThumbnails());
+  const syncThumbnailMotion = (): void => tiles.setAnimate(animateThumbnails(), liveThumbnails());
 
   const toolbar = librarySearch<Sort>({
     label: "Search effects",
@@ -336,8 +337,7 @@ export function EffectsBrowserScreen(
     media.className = "fxhome-thumb-media";
     media.setAttribute("aria-hidden", "true");
     const mirror = document.createElement("canvas");
-    mirror.width = 96;
-    mirror.height = 96;
+    mirror.width = mirror.height = Math.max(96, Math.round(64 * window.devicePixelRatio || 0));
     mirror.className = "fxhome-thumb-live";
     mirror.hidden = true;
     mirror.setAttribute("aria-hidden", "true");

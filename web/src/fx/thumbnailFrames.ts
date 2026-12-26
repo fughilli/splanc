@@ -1,4 +1,5 @@
 import { isTopologyAware, mayAnimate } from "./effectTopology";
+import type { LiveRender } from "./liveTiles";
 import { PREVIEW_FPS } from "./previewGrid";
 import { prepareEffectFrames } from "./previewVideo";
 import { blendThumbnailFrame, repeatsThumbnailStart, thumbnailDifference } from "./thumbnailLoop";
@@ -22,7 +23,7 @@ export interface ThumbnailRender {
   uniforms: ThumbnailOptions["uniforms"];
 }
 
-export type ThumbnailRequest = { warm: string } | { render: ThumbnailRender } | { cancel: number };
+export type ThumbnailRequest = { warm: string } | { render: ThumbnailRender } | { live: LiveRender } | { pause: boolean } | { cancel: number };
 interface ThumbnailResult {
   loop: Blob | null;
   still?: Blob;
@@ -30,6 +31,7 @@ interface ThumbnailResult {
 
 export type ThumbnailReply =
   | { id: number; poster: Blob }
+  | { id: number; painted: true }
   | ({ id: number } & ThumbnailResult)
   | { id: number; error: true };
 
