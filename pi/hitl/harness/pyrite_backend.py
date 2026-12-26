@@ -221,6 +221,10 @@ class PyriteReservation(Reservation):
         self._regions: list[tuple[int, bytes]] = []
         self._clock = None  # vtime.Clock under HITL_PYRITE_VTIME=1
 
+    def dut_board(self) -> str:
+        """The simulated C6 uses the default SuperMini wiring (GPIO20 and GPIO14)."""
+        return "default"
+
     # --- lifecycle -----------------------------------------------------
     def acquire(self) -> None:
         global _CURRENT
