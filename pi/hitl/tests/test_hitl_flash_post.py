@@ -218,9 +218,9 @@ def test_a_plain_bundle_returns_once_its_steps_are_done(monkeypatch):
 
 def test_the_main_flow_fails_as_rig_trouble_on_the_loader():
     src = _hitl_flash_src()
-    assert "post_flash(a.port, board, att, wait_valid)" in src
+    assert "post_flash(a.port, board, att, wait_valid, out=seen)" in src
     assert "came up in its update loader after the flash" in src
-    assert "sys.exit(4)" in src
+    assert "sys.exit(4)" in src and "sys.exit(5)" in src
     # the old per-step opens are gone
     assert "apply_board(" not in src and "apply_txatten(" not in src
 
@@ -276,3 +276,152 @@ def test_with_path_is_idempotent():
     assert once.startswith('export PATH=/tmp/hitl-res-1/toolbox:"$PATH"; ')
     assert toolbox.with_path(once, "/tmp/hitl-res-1/toolbox") == once
     assert toolbox.with_path("ls", None) == "ls"
+
+
+# --- which loader outcomes are expected, rig trouble, or the firmware's own fault -----
+# Train 1226-471: hitl_ota's migrate_phase1 flashes table + erased otadata + loader and
+# nothing at the app slot, so the loader serving (reason=no_app) is the point of the
+# step; a check that called every loader "rig trouble" failed ota_gate 3/3.
+
+_OTA = {"layout": "loader-app-v1", "app_offset": "0x1c0000", "app_slot_size": "0x240000"}
+_FULL = {
+    "chip": "esp32c6",
+    "ota": _OTA,
+    "images": [
+        {"offset": "0x0", "file": "bootloader.bin"},
+        {"offset": "0x8000", "file": "partitions.bin"},
+        {"offset": "0x10000", "file": "esp32c6_loader.bin"},
+        {"offset": "0x1c0000", "file": "esp32c6_netstack.bin"},
+    ],
+}
+_PHASE1 = dict(_FULL, images=_FULL["images"][:3])  # hitl_ota.split_bundle's phase 1
+_PHASE2 = dict(_FULL, images=_FULL["images"][3:])  # ... and phase 2: the app alone
+
+NO_APP = "[t=120] [loader] recovery: reason=no_app last=\n"
+XIAO_ROLLED_BACK = (
+    PROBATION_BOOT
+    + "[t=358] [loader] app boot died at step 18 (loop) reset=11 pc=0x4080bee4 exc=0 pc_from=rom\n"
+    + RETRY.splitlines(True)[1]
+    + PROBATION_BOOT
+    + "[t=371] [loader] app boot died at step 18 (loop) reset=11 pc=0x4080bee4 exc=0 pc_from=rom\n"
+    + ROLLED_BACK
+)
+PANIC_ROLLED_BACK = (
+    PROBATION_BOOT
+    + "[t=402] [loader] app boot died at step 7 (netstack) reset=4 pc=0x42001234 exc=7 pc_from=panic\n"
+    + ROLLED_BACK
+)
+
+
+def test_bundle_has_app_from_the_manifest():
+    has = _toolbox()["bundle_has_app"]
+    assert has(_FULL) and has(_PHASE2)
+    assert not has(_PHASE1)
+    # no "ota" block (a plain/legacy bundle): assume an app
+    assert has({"images": [{"offset": "0x10000", "file": "esp32c6_netstack.bin"}]})
+
+
+def test_loader_verdict_separates_expected_rig_and_firmware():
+    v = _toolbox()["loader_verdict"]
+    # the app runs: nothing to judge
+    assert v("valid", "", b"", True) == ("ok", "")
+    # a bundle with no app: the loader is the expected result
+    assert v("loader", "no_app", NO_APP.encode(), False) == ("ok", "")
+    # an app was written, the loader finds none: the flash did not land
+    assert v("loader", "no_app", NO_APP.encode(), True)[0] == "rig"
+    assert v("loader", "incomplete", b"", True)[0] == "rig"
+    # rolled back because the HOST reset it in its verify window (USB reset, 11)
+    kind, why = v("loader", "rolled_back", XIAO_ROLLED_BACK.encode(), True)
+    assert kind == "rig" and "reset=11" in why
+    # rolled back after a panic: the firmware's own fault
+    kind, why = v("loader", "rolled_back", PANIC_ROLLED_BACK.encode(), True)
+    assert kind == "fail" and "reset=4" in why
+    # failed its health check (no boot-died line at all), or crash-looped: the firmware's
+    assert v("loader", "rolled_back", ROLLED_BACK.encode(), True)[0] == "fail"
+    assert v("loader", "crash_loop", b"[loader] recovery: reason=crash_loop\n", True)[0] == "fail"
+
+
+def _main(monkeypatch, tmp_path, capsys, manifest, console, argv=()):
+    """Run hitl-flash's main() on a bundle with `manifest`; esptool and the port faked,
+    the console after the flash = `console`. -> (exit code, stderr)."""
+    import io
+    import json
+    import tarfile
+
+    import hitl_flash as hf
+
+    bundle = tmp_path / "b.tar"
+    with tarfile.open(bundle, "w") as t:
+        blob = json.dumps(manifest).encode()
+        ti = tarfile.TarInfo("flash.json")
+        ti.size = len(blob)
+        t.addfile(ti, io.BytesIO(blob))
+        for img in manifest["images"]:
+            ti = tarfile.TarInfo(img["file"])
+            ti.size = 4
+            t.addfile(ti, io.BytesIO(b"\0\0\0\0"))
+    calls = []
+
+    def post_flash(port, board, att, wait_valid, out=None, **kw):
+        calls.append(wait_valid)
+        if out is not None:
+            out[:] = [console.encode()]
+        return hf.boot_state(console.encode())
+
+    monkeypatch.setattr(hf, "post_flash", post_flash)
+    monkeypatch.setattr(
+        hf,
+        "syntax",
+        lambda tool="esptool": ("write_flash", "--flash_mode", "--flash_freq", "--flash_size"),
+    )
+    monkeypatch.setattr(hf.subprocess, "call", lambda cmd: 0)
+    monkeypatch.setattr(hf, "txatten_db", lambda: 0)
+    monkeypatch.setenv("HITL_UNIT", "c6-107950")
+    monkeypatch.setattr(sys, "argv", ["hitl-flash", str(bundle), *argv])
+    try:
+        hf.main()
+        rc = 0
+    except SystemExit as e:
+        rc = e.code or 0
+    return rc, capsys.readouterr().err, calls
+
+
+def test_migrate_phase1_leaves_the_loader_serving_and_passes(monkeypatch, tmp_path, capsys):
+    rc, err, calls = _main(monkeypatch, tmp_path, capsys, _PHASE1, NO_APP)
+    assert rc == 0, err
+    assert "as expected" in err and "RIG:" not in err
+    assert calls == [False]  # no wait for a valid app that is not there
+
+
+def test_no_app_after_writing_an_app_stays_rig_trouble(monkeypatch, tmp_path, capsys):
+    import verdict_core
+
+    rc, err, _ = _main(monkeypatch, tmp_path, capsys, _FULL, NO_APP)
+    assert rc == 4 and "hitl-flash: RIG: DUT c6-107950" in err and "reason=no_app" in err
+    assert verdict_core.classify_attempt(
+        "reserved: id=ab on http://hitl-rig-1:8087 unit=c6-107950 class=pr-ci\n" + err
+    ) == ("rig", "dut_in_loader on hitl-rig-1")
+    # the phase-2 bundle (the app alone) is judged the same
+    rc, err, _ = _main(monkeypatch, tmp_path, capsys, _PHASE2, NO_APP)
+    assert rc == 4
+
+
+def test_new_firmware_falling_back_fails_and_is_not_rig_trouble(monkeypatch, tmp_path, capsys):
+    import verdict_core
+
+    rc, err, _ = _main(monkeypatch, tmp_path, capsys, _FULL, PANIC_ROLLED_BACK)
+    assert rc == 5, err
+    assert "hitl-flash: FAIL:" in err and "reason=rolled_back" in err and "RIG:" not in err
+    kind, _ = verdict_core.classify_attempt(
+        "reserved: id=ab on http://hitl-rig-1:8087 unit=c6-107950 class=pr-ci\n" + err
+    )
+    assert kind != "rig"
+
+
+def test_the_caller_can_say_what_it_expects(monkeypatch, tmp_path, capsys):
+    # --expect app on a bundle without one: the loader is then rig trouble
+    rc, _, _ = _main(monkeypatch, tmp_path, capsys, _PHASE1, NO_APP, ["--expect", "app"])
+    assert rc == 4
+    # --expect loader on a full bundle: the loader serving is accepted
+    rc, err, _ = _main(monkeypatch, tmp_path, capsys, _FULL, NO_APP, ["--expect", "loader"])
+    assert rc == 0 and "as expected" in err

@@ -177,21 +177,45 @@ def loader_reason(text: str) -> str | None:
     return reason
 
 
-def check_not_in_loader(text: str, res=None) -> None:
-    """Raise DutInLoaderError, naming the unit and the loader's reason, when the flash
-    output ends with the DUT in its update loader."""
-    m = _RIG_FLASH_LOADER.search(text or "")
+_FAIL_FLASH_LOADER = re.compile(r"hitl-flash: FAIL: (the flashed firmware .*fell back to .*)")
+_BOOT_DIED_RESET = re.compile(r"\[loader\] app boot died at step \d+.*?\breset=(\d+)")
+# esp_reset_reason_t of a host-caused reset (USB-Serial-JTAG, JTAG): hitl_flash.HOST_RESETS.
+_HOST_RESETS = (11, 12)
+
+
+def check_not_in_loader(text: str, res=None, expect_app: bool = True) -> None:
+    """When the flash output ends with the DUT in its update loader: raise
+    DutInLoaderError (rig trouble) if the flash did not land (reason no_app /
+    incomplete) or the host reset the new app out of its verify window (its last boot
+    died on a USB/JTAG reset); raise FlashError (a product FAIL, never rerun as rig
+    trouble) if the new firmware fell back to the loader by itself. hitl-flash
+    classifies the same way (hitl_flash.loader_verdict) and says which; this reads
+    its line first and only judges the console itself for an older hitl-flash.
+    `expect_app=False` (a bundle with no app): the loader serving is expected."""
+    text = text or ""
+    m = _RIG_FLASH_LOADER.search(text)
     if m:  # hitl-flash said it itself (rc=4), naming the unit
         raise DutInLoaderError(f"rig trouble: {m.group(1)}")
+    m = _FAIL_FLASH_LOADER.search(text)
+    if m:  # rc=5: the firmware's own fault
+        raise FlashError(f"FAIL: {m.group(1)}")
     reason = loader_reason(text)
-    if reason is None:
+    if reason is None or not expect_app:
         return
     unit = getattr(res, "_unit", None) or getattr(res, "unit", None) or "?"
     server = getattr(res, "server", None)
     rig = f" (rig {server})" if server else ""
-    raise DutInLoaderError(
-        f"rig trouble: DUT {unit} came up in its update loader after the flash "
-        f"(reason={reason}), not the app{rig}"
+    resets = [int(x) for x in _BOOT_DIED_RESET.findall(text)]
+    host_reset = reason == "rolled_back" and resets and resets[-1] in _HOST_RESETS
+    if reason in ("no_app", "incomplete") or host_reset:
+        raise DutInLoaderError(
+            f"rig trouble: DUT {unit} came up in its update loader after the flash "
+            f"(reason={reason}), not the app{rig}"
+        )
+    died = f", last boot died with reset={resets[-1]}" if resets else ""
+    raise FlashError(
+        f"FAIL: the flashed firmware on DUT {unit} did not stay up: it fell back to its "
+        f"update loader (reason={reason}{died}){rig}"
     )
 
 

@@ -133,8 +133,68 @@ def loader_layout(manifest):
     )
 
 
+def bundle_has_app(manifest):
+    # Whether the bundle writes an app. A loader-layout manifest says where the app
+    # slot starts ("ota" app_offset): the bundle has an app iff an image lands at or
+    # past it. hitl_ota's migrate_phase1 (table + erased otadata + loader, nothing at
+    # the app slot) has none, and the update loader serving after it is the expected
+    # result (reason=no_app), not a fault. Without that block, assume an app.
+    off = (manifest.get("ota") or {}).get("app_offset")
+    if not off:
+        return True
+    try:
+        app = int(str(off), 16)
+        return any(int(str(img.get("offset", "0")), 16) >= app for img in manifest["images"])
+    except (KeyError, TypeError, ValueError):
+        return True
+
+
+# esp_reset_reason_t of a reset the HOST caused (USB-Serial-JTAG / JTAG): a port
+# open, a monitor, a debugger. Anything else that ended a boot on probation (panic,
+# watchdog, software restart, a failed health check with no reset line at all) is
+# the firmware's.
+HOST_RESETS = (11, 12)
+
+
+def last_boot_died_reset(buf):
+    # The reset reason on the latest "[loader] app boot died ... reset=N" line (the
+    # boot-mark report the loader prints when a boot on probation ended), else None.
+    found = None
+    for m in re.finditer(
+        r"\[loader\] app boot died at step \d+.*?\breset=(\d+)", buf.decode("utf-8", "replace")
+    ):
+        found = int(m.group(1))
+    return found
+
+
+def loader_verdict(state, reason, buf, has_app):
+    """What the update loader serving after the flash means (pure):
+    ("ok", "") when the app runs, or the bundle has no app (the loader is expected);
+    ("rig", why) when the flash did not land (reason no_app / incomplete after writing
+    an app) or the host reset the new app out of its verify window (the last boot
+    died on a USB/JTAG reset); ("fail", why) otherwise: the new firmware itself fell
+    back to the loader (crashed, hung, failed its health check, crash-looped), which
+    must fail its PR, never be rerun as rig trouble."""
+    if state != "loader" or not has_app:
+        return "ok", ""
+    if reason in ("no_app", "incomplete"):
+        return "rig", "the app written by the flash is not there (reason=%s)" % reason
+    rst = last_boot_died_reset(buf)
+    if reason == "rolled_back" and rst in HOST_RESETS:
+        return "rig", "the host reset it during its verify window (reset=%d)" % rst
+    died = "" if rst is None else ", last boot died with reset=%d" % rst
+    return "fail", "reason=%s%s" % (reason, died)
+
+
 def post_flash(
-    port, board, att, wait_valid, board_timeout=20.0, att_timeout=30.0, valid_timeout=90.0
+    port,
+    board,
+    att,
+    wait_valid,
+    board_timeout=20.0,
+    att_timeout=30.0,
+    valid_timeout=90.0,
+    out=None,
 ):
     # Send "BOARD <name>" once a second until the app answers "[board] <name>" (the
     # app applies it live), then "WIFI TXATTEN <dB>" once a second until "[wifi]
@@ -171,6 +231,8 @@ def post_flash(
     try:
         while True:
             now = time.time()
+            if out is not None:
+                out[:] = [buf]
             state = boot_state(buf)
             if state[0] == "loader":
                 return state
@@ -299,6 +361,13 @@ def main():
     # RIG-ONLY knob: live-device firmware updates use a different path and keep
     # their stored maps + WiFi config. write_flash still repopulates the 4 images.
     ap.add_argument(
+        "--expect",
+        choices=("auto", "app", "loader"),
+        default="auto",
+        help="what should run after the flash: auto (from flash.json: the loader only when "
+        "the bundle writes no app), app, or loader",
+    )
+    ap.add_argument(
         "--erase-fs",
         action="store_true",
         help="full chip erase first (wipe NVS creds + littlefs) — HITL clean slate",
@@ -322,21 +391,34 @@ def main():
     # open (post_flash), held on a loader-layout bundle until the install is valid.
     board = dut_board(a.dut)
     att = txatten_db()
-    wait_valid = loader_layout(m)
-    state, reason = post_flash(a.port, board, att, wait_valid)
-    if state == "loader":
-        # The app is not running: the update loader is (a rolled-back install, ...).
-        # Rig trouble, not the test's: say so here, naming the unit and the reason,
-        # rather than leave a test to find "the device is in its update loader".
-        unit = (
-            os.environ.get("HITL_UNIT" + ("" if str(a.dut) == "0" else "_" + str(a.dut)), "") or "?"
+    has_app = bundle_has_app(m) if a.expect == "auto" else a.expect == "app"
+    wait_valid = loader_layout(m) and has_app
+    seen = [b""]
+    state, reason = post_flash(a.port, board, att, wait_valid, out=seen)
+    kind, why = loader_verdict(state, reason, seen[0], has_app)
+    unit = os.environ.get("HITL_UNIT" + ("" if str(a.dut) == "0" else "_" + str(a.dut)), "") or "?"
+    if state == "loader" and kind == "ok":
+        sys.stderr.write(
+            "hitl-flash: the update loader is serving (reason=%s), as expected: " % reason
+            + "the bundle writes no app\n"
         )
+    elif kind == "rig":
+        # Rig trouble, not the firmware's: the CI verdict's dut_in_loader (RIG_DOWN).
         sys.stderr.write(
             "hitl-flash: RIG: DUT %s (%s) " % (unit, a.port)
             + "came up in its update loader after the flash"
-            + " (reason=%s), not the app\n" % reason
+            + " (reason=%s), not the app: %s\n" % (reason, why)
         )
         sys.exit(4)
+    elif kind == "fail":
+        # The new firmware fell back to the loader by itself: a product failure that
+        # fails the test (and its PR), deliberately NOT worded as the RIG line above.
+        sys.stderr.write(
+            "hitl-flash: FAIL: the flashed firmware on DUT %s (%s) did not stay up: "
+            % (unit, a.port)
+            + "it fell back to its update loader (%s)\n" % why
+        )
+        sys.exit(5)
     if wait_valid and state != "valid":
         sys.stderr.write(
             "hitl-flash: WARNING: the install was not confirmed valid (state=%s)\n"

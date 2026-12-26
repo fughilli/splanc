@@ -439,3 +439,37 @@ def test_check_flash_names_the_unit_and_reason_as_rig_trouble():
     # a healthy flash passes through
     ok = types.SimpleNamespace(returncode=0, stdout=_XIAO_FLASH_TAIL.split("[wifi]")[0], stderr="")
     assert provision.check_flash(ok, res=res) is ok
+
+
+def test_check_flash_fails_firmware_that_falls_back_by_itself():
+    import verdict_core
+
+    res = types.SimpleNamespace(_unit="c6-107950", server="http://hitl-rig-1:8087")
+    panic = (
+        "[ota] layout=loader+app slot=app pending=1 net_required=0 crash_count=0 last=\n"
+        "[t=402] [loader] app boot died at step 7 (netstack) reset=4 pc=0x42001234 exc=7 pc_from=panic\n"
+        "[t=402] [loader] recovery: reason=rolled_back last=\n"
+    )
+    proc = types.SimpleNamespace(returncode=0, stdout=panic, stderr="")
+    with pytest.raises(provision.FlashError) as ei:
+        provision.check_flash(proc, res=res)
+    msg = str(ei.value)
+    assert msg.startswith("FAIL:") and "reset=4" in msg and "c6-107950" in msg
+    kind, _ = verdict_core.classify_attempt(
+        "reserved: id=ab on http://hitl-rig-1:8087 unit=c6-107950 class=pr-ci\n"
+        f"provision.FlashError: {msg}\n"
+    )
+    assert kind != "rig"
+    # hitl-flash's own FAIL line (rc=5) reads the same
+    proc = types.SimpleNamespace(
+        returncode=5,
+        stdout="",
+        stderr="hitl-flash: FAIL: the flashed firmware on DUT c6-107950 (/dev/ttyACM0) did not "
+        "stay up: it fell back to its update loader (reason=crash_loop)\n",
+    )
+    with pytest.raises(provision.FlashError, match="crash_loop"):
+        provision.check_flash(proc, res=res)
+    # an app-less bundle: the loader serving is expected
+    provision.check_not_in_loader("[loader] recovery: reason=no_app last=\n", res, expect_app=False)
+    with pytest.raises(provision.DutInLoaderError):
+        provision.check_not_in_loader("[loader] recovery: reason=no_app last=\n", res)

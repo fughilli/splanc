@@ -60,7 +60,7 @@ from mesh_spike_core import (
     timestamp_found,
     verdict,
 )
-from provision import DutInLoaderError, ble_advertising, check_not_in_loader
+from provision import DutInLoaderError, FlashError, ble_advertising, check_not_in_loader
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 GHOST = "0a:5c:4d:f3:00:99"  # locally administered unicast nobody answers
@@ -359,7 +359,7 @@ def _flash(res: Reservation, bundle: str, label: str) -> str:
     text = (p.stdout or "") + (p.stderr or "")
     try:
         check_not_in_loader(text, res)
-    except DutInLoaderError as e:
+    except (DutInLoaderError, FlashError) as e:
         raise SystemExit(f"[mesh_spike] {label}: {e}") from None
     if p.returncode != 0:
         raise SystemExit(f"[mesh_spike] {label}: flash failed rc={p.returncode}: {text[-800:]}")
