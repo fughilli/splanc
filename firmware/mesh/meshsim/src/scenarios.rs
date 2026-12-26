@@ -376,6 +376,28 @@ fn closed_join_with_and_without_the_secret() {
     eprintln!("closed join: with the secret in {ms} ms; without, admitted {ams} ms after the admin's tap");
 }
 
+/// A member that missed a rotation (alone at epoch 1 when the others come up at epoch 2) follows
+/// the mesh: it waits for a second advert at the newer epoch (#1793: one damaged advert must not
+/// demote a member), then joins with the site secret. Prints how long it took.
+#[test]
+fn a_member_that_missed_a_rotation_follows_it() {
+    let mut w = room(5, 7);
+    let c = creds(&w);
+    w.power_on(4, Some((&c, ProvisionSource::Factory)));
+    w.run_until(12_000, |w| is_member(w, 4)).expect("a member at epoch 1, alone");
+    assert_eq!(w.nodes[4].stack.membership.state.unwrap().epoch, 1);
+    let rotated = Credentials { mesh_key: Some((2, [0x22; 16])), ..c };
+    for i in 0..4 {
+        w.power_on(i, Some((&rotated, ProvisionSource::App)));
+    }
+    let ms = w
+        .run_until(20_000, |w| is_member(w, 4) && w.nodes[4].stack.membership.state.unwrap().epoch == 2)
+        .expect("follows the rotation");
+    assert_eq!(w.nodes[4].stack.membership.state.unwrap().mesh_key, [0x22; 16]);
+    assert!(w.nodes[4].stack.membership.stats.newer_once >= 1);
+    eprintln!("missed rotation: a member at epoch 2 {ms} ms after the others came up");
+}
+
 /// The gateway alone in the mesh (every other member off) admits the fixture waiting to
 /// join: the admit has no roster to reach, but it is the gateway's own command (D-519 bench:
 /// refused with NoRecipients, MESH_ADMIN_NO_MEMBERS in the app).
