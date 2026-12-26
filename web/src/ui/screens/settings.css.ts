@@ -86,7 +86,7 @@ const CSS = `
   cursor: pointer;
 }
 .settings-seg button:first-child { border-left: 0; }
-.settings-seg button.on { background: var(--accent); color: #fff; }
+.settings-seg button.on { background: var(--accent); color: var(--on-accent, #fff); }
 
 .settings-swatches { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .settings-swatch {
@@ -98,13 +98,19 @@ const CSS = `
   padding: 0;
 }
 .settings-swatch.on { border-color: var(--text); box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
-.settings-swatch--custom {
+.settings-swatch.settings-swatch--custom {
+  width: 1.9rem;
+  height: 1.9rem;
+  border-width: 2px;
+  border-radius: 50%;
   display: grid;
   place-items: center;
   background: var(--surface-2);
   color: var(--text-dim);
 }
-.settings-swatch--custom svg { width: 16px; height: 16px; }
+.settings-swatch--custom svg { position: relative; width: 16px; height: 16px; }
+.settings-swatch--custom:not(.settings-swatch--picked) .k-cswatch-fill { display: none; }
+.settings-swatch--custom.settings-swatch--picked { color: var(--on-accent); }
 
 .settings-select {
   background: var(--surface-2);

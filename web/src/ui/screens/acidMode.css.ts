@@ -130,7 +130,7 @@ const CSS = `
 .acid-msg--you {
   align-self: flex-end;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent, #fff);
 }
 .acid-msg--agent {
   align-self: flex-start;
