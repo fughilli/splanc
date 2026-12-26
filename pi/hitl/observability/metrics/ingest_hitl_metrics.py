@@ -526,9 +526,11 @@ def main() -> int:
     runs = _local_runs(args.log_dir) if args.log_dir else fxb.list_runs(token, args.max_pages)
     new_rows: list[dict] = []
     have = {(r["run_id"], r["gate"], r["metric"]) for r in rows}
+    with_rows = {r["run_id"] for r in rows}
     for run in runs:
         rid = int(run["run_id"])
-        again = rid in seen and args.backfill and _gates(run)
+        # only runs with rows had a log; asking for the others' would use up the API limit
+        again = rid in with_rows and args.backfill and _gates(run)
         if rid in seen and not again:
             continue
         if not run.get("conclusion"):
