@@ -20,9 +20,9 @@
     "risks_mitigated": 9,
     "mitigations": 16,
     "mitigations_verified": 9,
-    "test_cases": 5549,
+    "test_cases": 5551,
     "test_cases_owned": 1071,
-    "test_cases_unowned": 4478,
+    "test_cases_unowned": 4480,
     "test_cases_quarantined": 0,
     "gaps": 102
   },
@@ -3709,7 +3709,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1357,
+        "cases": 1359,
         "owned": 184,
         "quarantined": 0,
         "owners": [
@@ -30382,6 +30382,16 @@
       "file": "pi/hitl/tests/test_mesh_gang.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gang::test_pick_does_not_herd_onto_a_rig_whose_quote_hides_its_queue",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_gang::test_pick_does_not_herd_onto_a_rig_whose_quote_hides_its_queue",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_gang.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gang::test_pick_routes_by_quote_and_reports_shape_support",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_gang::test_pick_routes_by_quote_and_reports_shape_support",
@@ -30395,6 +30405,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gang::test_prefers_room_for_the_whole_gang",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_gang::test_prefers_room_for_the_whole_gang",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_gang.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gang::test_schedule_backlog_counts_queued_board_seconds_ahead",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_gang::test_schedule_backlog_counts_queued_board_seconds_ahead",
       "owner": null,
       "via": null,
       "status": "passed",
