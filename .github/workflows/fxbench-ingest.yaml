@@ -79,4 +79,9 @@ jobs:
           fi
           n=$(python3 -c "import json;print(json.load(open('pi/hitl/observability/fxbench/data/ingest_state.json'))['total_samples'])")
           git commit -m "pi/hitl/observability: refresh fx_bench dataset (${n} samples) [skip ci]"
-          git push origin main
+          # main moves while the ingest runs; only this job writes these files
+          for _ in 1 2 3 4 5; do
+            git push origin main && exit 0
+            git pull -q --rebase origin main
+          done
+          exit 1
