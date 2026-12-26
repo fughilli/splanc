@@ -462,6 +462,39 @@ def test_push_and_dispatch_keep_the_gated_test(rules, gated):
     assert s.mode == sc.ALL and GATED in s.pool
 
 
+RELAY = "//pi/hitl/harness:mesh_ble_relay"
+
+
+@pytest.mark.parametrize(
+    "path,runs",
+    [
+        ("firmware/mesh/src/ble_leg.rs", True),
+        ("firmware/mesh/swarm/src/mesh.rs", True),
+        ("firmware/blehost/ble_ffi.rs", True),
+        ("firmware/netstack/src/coex.rs", True),
+        ("firmware/netstack/src/hci.rs", True),
+        ("firmware/player_app/mesh_glue.h", True),
+        ("pi/hitl/harness/hitl_mesh_ble_relay.py", True),
+        ("firmware/mesh/meshsim/src/scenarios.rs", False),
+        ("firmware/player_app/main.cpp", False),
+        ("web/src/main.ts", False),
+    ],
+)
+def test_mesh_ble_relay_runs_for_what_it_proves(rules, gated, path, runs):
+    """It needs four C6s of one rig at once, so other trains must not wait for it."""
+    pool = POOL + [RELAY]
+    s = sc.select(pool, [path], pool, rules=rules, stages=[sc.gated_stage(gated)])
+    assert (RELAY in s.pool) == runs
+
+
+def test_push_and_dispatch_keep_mesh_ble_relay(rules, gated):
+    pool = POOL + [RELAY]
+    why = "workflow_dispatch: the full suite"
+    stages = [sc.gated_stage(gated)]
+    s = sc.select(pool, ["web/src/main.ts"], pool, rules=rules, stages=stages, force_all=why)
+    assert RELAY in s.pool
+
+
 def test_malformed_gated_table_is_rejected():
     with pytest.raises(sc.RulesError):
         sc.load_gated('[gated]\nwhy = "x"\ntests = {"rel:x" = ["a"]}\n')
