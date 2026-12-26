@@ -45,6 +45,9 @@ uint32_t ns_ble_state();
 uint32_t ns_ble_conn_interval();
 void ns_ble_link_info(uint16_t *out);  // 8 values (see ble_ffi.rs)
 uint32_t ns_ble_player_credit_poll(uint8_t *out, uint32_t cap);
+// The mesh's BLE link (blehost ble_ffi.rs; mesh_glue.h drives the rest).
+uint32_t ns_ble_mesh_poll(uint8_t *out, uint32_t cap);
+uint32_t ns_ble_mesh_link();
 uint32_t ns_ble_player_activity();
 uint32_t ns_ble_conn_interval_req(uint32_t mode, uint8_t *out, uint32_t cap);
 uint32_t ns_ble_take_conn_param_result();
@@ -549,6 +552,13 @@ void improv_ble_poll() {
   }
   // Writes just moved out of the ring: tell a streaming central it may send more.
   if (uint32_t cn = ns_ble_player_credit_poll(out, sizeof out)) hci_send(out, cn);
+  // The mesh link (another lamp): a close, the central's GATT setup, or a frame's chunks
+  // (within the peer's credit), a few per pass.
+  for (int i = 0; i < 4; i++) {
+    const uint32_t k = ns_ble_mesh_poll(out, sizeof out);
+    if (!k) break;
+    hci_send(out, k);
+  }
   player_link_tune();
   // A host-initiated command the state machine has queued: a live rename's scan-response
   // refresh that had to wait for the previous one to complete (ns_ble_poll_cmd is idle
@@ -707,7 +717,9 @@ bool improv_ble_take_credentials(char *ssid, size_t ssid_cap, char *pass, size_t
   return got;
 }
 
-bool improv_ble_central_connected() { return ns_ble_state() == 7; }
+// A phone's (or a tool's) link, not another lamp's mesh link: the sessions, the kiosk, the
+// link tuning and the post-provision teardown are all about the app.
+bool improv_ble_central_connected() { return ns_ble_state() == 7 && !ns_ble_mesh_link(); }
 
 // Gracefully tear down the current BLE link (peripheral-initiated HCI_Disconnect).
 // Called when a wss client appears so coex stops yielding airtime to the vestigial

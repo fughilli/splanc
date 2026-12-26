@@ -28,6 +28,8 @@
 //   MESH POLICY bcast|ucast       data to everyone: one broadcast, or ACKed unicasts (desk #70)
 //   MESH IP on|off                the IP leg: host members (UDP 47811) through this fixture (on)
 //   MESH RATE b|u <code>  MESH TRIES <n>  MESH PWR <byte>   TX rate codes (p2p::RATE_*), retries, power
+//   MESH BLE on|off               the BLE leg: mesh links to other lamps (mesh-discovery-invite.md §7)
+//   MESH AIR on|off               the mesh on the air (off: a BLE-only lamp on a shared bench; tests)
 //   MESH CONFIRM                  the physical confirmation of an invite (design §6.4): opens the
 //                                 pairing window for 10 min and accepts an invite held for it
 //   MESH TXP auto|fixed | min <code> | start <code>
@@ -153,6 +155,21 @@ uint32_t ns_mesh_discovery(void *m, int64_t now_us, uint8_t *beacon) __attribute
 void ns_mesh_ble_beacon(void *m, const uint8_t *rec, int64_t now_us) __attribute__((weak));
 uint32_t ns_mesh_confirm(void *m, int64_t now_us) __attribute__((weak));
 uint32_t ns_mesh_invite_held(void *m, int64_t now_us) __attribute__((weak));
+// The BLE leg (mesh-discovery-invite.md §7; mesh_disc.rs) and the BLE host's link
+// (blehost ble_ffi.rs, over netstack blemesh.rs).
+void ns_mesh_ble_event(void *m, uint32_t ev, const uint8_t *addr, int64_t now_us) __attribute__((weak));
+uint32_t ns_mesh_ble_rx(void *m, const uint8_t *frame, uint32_t len, int64_t now_us) __attribute__((weak));
+uint32_t ns_mesh_ble_order(void *m, uint8_t *addr) __attribute__((weak));
+uint32_t ns_mesh_ble_flush(void *m, int64_t now_us, int64_t anchor_us, int64_t interval_us,
+                           uint32_t (*send)(const uint8_t *, uint32_t), uint32_t (*ready)())
+    __attribute__((weak));
+uint32_t ns_ble_mesh_event(uint8_t *addr) __attribute__((weak));
+uint32_t ns_ble_mesh_take_frame(uint8_t *out, uint32_t cap) __attribute__((weak));
+uint32_t ns_ble_mesh_connect(const uint8_t *addr) __attribute__((weak));
+void ns_ble_mesh_disconnect() __attribute__((weak));
+uint32_t ns_ble_mesh_send(const uint8_t *frame, uint32_t len) __attribute__((weak));
+uint32_t ns_ble_mesh_ready() __attribute__((weak));
+uint32_t ns_ble_mesh_link() __attribute__((weak));
 // Lamp power (power_ffi.rs): a touch sensor is bound as the toggle trigger.
 bool lm_power_has_trigger() __attribute__((weak));
 void lm_ble_mesh_beacon(const uint8_t *b) __attribute__((weak));
@@ -493,6 +510,9 @@ void off() {
     Console().printf("[mesh] ok off (already)\n");
     return;
   }
+  // The mesh's BLE link closes with it: left up, the peer kept counting this lamp as its
+  // neighbour and held its one mesh connection (the forced-link HITL, #1200).
+  if (ns_ble_mesh_disconnect) ns_ble_mesh_disconnect();
   void *m = g_mesh;
   SemaphoreHandle_t lock = tick_lock();
   if (lm_mesh_staged_cancel) lm_mesh_staged_cancel();  // the render task drops our frame first (M6)
@@ -613,10 +633,49 @@ void discovery_pass() {
   }
 }
 
+// The BLE leg (docs/design/mesh-discovery-invite.md §7), before the tick: the BLE host's link
+// events and the frames its link delivered go to the stack (as the air's do, by the tick).
+void ble_pass_in(int64_t now) {
+  if (!ns_mesh_ble_event || !ns_ble_mesh_event || !ns_ble_mesh_take_frame) return;
+  uint8_t a[6];
+  for (int i = 0; i < 4; i++) {
+    const uint32_t ev = ns_ble_mesh_event(a);
+    if (!ev) break;
+    ns_mesh_ble_event(g_mesh, ev, a, now);
+  }
+  uint8_t f[320];  // a p2p frame with a full mesh body (blemesh FRAME_MAX); loopTask's stack
+  for (int i = 0; i < 4; i++) {
+    const uint32_t n = ns_ble_mesh_take_frame(f, sizeof f);
+    if (!n) break;
+    ns_mesh_ble_rx(g_mesh, f, n, now);
+  }
+}
+
+// After the tick: the leg's order to the BLE host (connect, close), then what the tick queued
+// for the link. The link's connection-event anchor (coex's) stamps a time beacon's departure.
+void ble_pass_out() {
+  if (!ns_mesh_ble_order || !ns_mesh_ble_flush || !ns_ble_mesh_connect || !ns_ble_mesh_send || !ns_ble_mesh_ready) return;
+  const int64_t now = esp_timer_get_time();
+  uint8_t a[6];
+  switch (ns_mesh_ble_order(g_mesh, a)) {
+    case 1:
+      if (!ns_ble_mesh_connect(a)) ns_mesh_ble_event(g_mesh, 3, a, now);  // not advertising: fails now
+      break;
+    case 2:
+      ns_ble_mesh_disconnect();
+      break;
+  }
+  ns_mesh_ble_flush(g_mesh, now, improv_ble_last_acl_us(), (int64_t)improv_ble_conn_interval() * 1250,
+                    ns_ble_mesh_send, ns_ble_mesh_ready);
+}
+
 // One loop pass while the mesh is on. `assoc`: associated to the AP (the join is DONE).
 void service(bool assoc) {
   g_listen_only = ns_mesh_get(g_mesh, 10) != 0;
-  if (g_listen_only && listen_wait()) return;
+  // A listener runs a pass only now and then, unless a BLE link is up: an invite, a join and
+  // its answers then ride the link at the link's pace.
+  const bool linked = ns_ble_mesh_link && ns_ble_mesh_link();
+  if (g_listen_only && !linked && listen_wait()) return;
   discovery_pass();
   BelowRender below;  // the whole pass: tick (joins, rotation orders), crypto job, persist
   // The TSF next to esp_timer (mesh time's RX-stamp mapping; a wide bracket is skipped).
@@ -629,6 +688,7 @@ void service(bool assoc) {
   static const uint8_t kNoAp[6] = {0, 0, 0, 0, 0, 0};
   ns_mesh_set_ap(g_mesh, assoc ? g_bssid : kNoAp);
   int64_t now = esp_timer_get_time();
+  ble_pass_in(now);
   uint8_t radio = g_hop.active() ? 0 : g_chan;  // a background sweep has the radio elsewhere
   ns_mesh_stage(g_mesh, now, radio, assoc ? g_chan : 0);
   esp_execute_shared_stack_function(tick_lock(), tick_stack(), kTickStack, tick_on_stack);
@@ -642,6 +702,7 @@ void service(bool assoc) {
   // The IP leg's datagrams the tick queued (host members): sent here, on loopTask's stack
   // (a CCMP-encrypting send has no room on the tick's), below render.
   if (ns_mesh_ip_flush) ns_mesh_ip_flush(g_mesh, esp_timer_get_time());
+  ble_pass_out();
   // Relayed control for this member (M5): dispatched here, on loopTask's stack, like an app
   // message; at most two per pass (the inbox holds two). Buffers are the mesh block's
   // (ns_mesh_xfer): the transport keeps no static ones (desk #68).
@@ -1078,6 +1139,13 @@ bool console(const char *line) {
     const char *v = a + 5;
     bool ok = ns_mesh_set(g_mesh, 20, !strcmp(v, "auto") ? 1000 : strtoul(v, nullptr, 0));
     Console().printf("[mesh] %s scan\n", ok ? "ok" : "fail");
+  } else if (!strncmp(a, "BLE ", 4) || !strncmp(a, "AIR ", 4)) {
+    // MESH BLE on|off: the BLE leg (links to other lamps). MESH AIR on|off: the mesh on the
+    // air (off: a BLE-only lamp on a shared bench, the T4/T5 HITL).
+    const bool ble = a[0] == 'B';
+    const bool on = !strcmp(a + 4, "on");
+    bool ok = ns_mesh_set(g_mesh, ble ? 22 : 23, ble ? on : !on);
+    Console().printf("[mesh] %s %s %s\n", ok ? "ok" : "fail", ble ? "ble" : "air", on ? "on" : "off");
   } else if (!strcmp(a, "CONFIRM")) {
     const uint32_t r = ns_mesh_confirm ? ns_mesh_confirm(g_mesh, esp_timer_get_time()) : 0;
     Console().printf("[mesh] ok confirm held=%lu\n", (unsigned long)r);
