@@ -671,7 +671,9 @@ are gated to the inter-frame gap.</p>
 driver need internal, DMA-capable RAM, and static RAM comes straight out of it.
 <code class="docutils literal notranslate"><span class="pre">//firmware/player_app:p4_internal_ram_budget_test</span></code> predicts what each configuration leaves
 from the ELF and measured line items (<code class="docutils literal notranslate"><span class="pre">p4_internal_ram_budget.json</span></code>). Each must keep 16 KB. On 2026-12-26,
-with the reserves below:</p>
+with the reserves below and the mesh load stack (below), for the released image (built with
+<code class="docutils literal notranslate"><span class="pre">--//firmware/p4:tracker</span></code>, as CI and releases are; without the tracker module’s statics every row
+has 5.6 KB more):</p>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
@@ -681,22 +683,25 @@ with the reserves below:</p>
 </thead>
 <tbody>
 <tr class="row-even"><td><p>1024 + 1024 LEDs, C6 link</p></td>
-<td class="text-right"><p>67,460</p></td>
+<td class="text-right"><p>53,668</p></td>
 </tr>
 <tr class="row-odd"><td><p>512 + 512 LEDs, C6 link, Ethernet</p></td>
-<td class="text-right"><p>47,940</p></td>
+<td class="text-right"><p>40,608</p></td>
 </tr>
 <tr class="row-even"><td><p>512 + 512 LEDs, C6 link, Vive tracker</p></td>
-<td class="text-right"><p>42,364</p></td>
+<td class="text-right"><p>28,572</p></td>
 </tr>
 <tr class="row-odd"><td><p>1024 + 1024 LEDs, C6 link, Ethernet</p></td>
-<td class="text-right"><p>26,436</p></td>
+<td class="text-right"><p>19,104</p></td>
+</tr>
+<tr class="row-even"><td><p>335 LEDs, C6 link, Ethernet, Vive tracker (known gap, below; no mesh load stack)</p></td>
+<td class="text-right"><p>15,773</p></td>
 </tr>
 </tbody>
 </table>
 </div>
-<p>The released image has the tracker module’s statics too, 5.7 KB less in every row. Boards had
-2 to 3.5 KB less than predicted in the last row.</p>
+<p>Before the reserves, boards had 2 to 3.5 KB less than predicted at 1024 + 1024 with Ethernet
+(29.8 KB free, 25.5 KB on the released build).</p>
 <section id="reserves">
 <h3>Reserves<a class="headerlink" href="#reserves" title="Link to this heading">¶</a></h3>
 <p>The C6 link and Ethernet don’t take this heap at run time: each has a reserve, set aside before
@@ -707,18 +712,84 @@ with 30 KB free in pieces too small for its buffers.</p>
 <li><p><strong>Link:</strong> the DMA buffers are static (<code class="docutils literal notranslate"><span class="pre">g_tx_wire</span></code>, <code class="docutils literal notranslate"><span class="pre">g_rx_wire</span></code>, 24,648 B), and what the SDIO
 host and ESSL allocate while the link opens comes from a 3 KB static reserve. Measured peak
 1,876 B, through a C6 update and its four open retries; 1,196 B stay free at that point.</p></li>
-<li><p><strong>Ethernet:</strong> a 40 KB block taken at boot when the stored configuration has Ethernet on
-(otherwise when it is switched on, or <code class="docutils literal notranslate"><span class="pre">no_memory</span></code> and a retry). Everything Ethernet’s tasks
-and lwIP allocate comes from it. Measured peak 36,960 B at 343 + 1277 LEDs over DDP at 82
-fps, at 810 + 810 and at 1024 + 1024. With Ethernet configured, a configuration that doesn’t
-fit costs strip LEDs, not Ethernet.</p></li>
+<li><p><strong>Ethernet:</strong> a 29 KB block taken at boot when the stored configuration has Ethernet on
+(otherwise when it is switched on, or <code class="docutils literal notranslate"><span class="pre">no_memory</span></code> and a retry). Everything the EMAC driver,
+its receive task and the network interface allocate comes from it. The bring-up runs on the
+DDP sender’s task (<code class="docutils literal notranslate"><span class="pre">net_out</span></code>: it has nothing to send while Ethernet changes, and its 4 KB
+stack covers a bring-up, <code class="docutils literal notranslate"><span class="pre">stack_bound_p4.json</span></code>), so no task stack of its own is in the
+reserve. Measured peak 26,208 B on the released image, the same brought up at boot or
+switched on later: at 343 + 1277 LEDs over DDP at 96 fps, at 810 + 810, at 1024 + 1024, and
+through four cable pulls and a C6 reset. lwIP’s start, the default event loop and the
+handlers stay in the shared heap (4,804 B measured, their own line in the model). With
+Ethernet configured, a configuration that doesn’t fit costs strip LEDs, not Ethernet.</p></li>
 </ul>
 <p>How it works: <code class="docutils literal notranslate"><span class="pre">heap_caps_*</span></code> and <code class="docutils literal notranslate"><span class="pre">xTaskCreatePinnedToCore</span></code> are wrapped at link time. While a
 task holds a reserve (<code class="docutils literal notranslate"><span class="pre">NetArenaScope</span></code>), its DMA-capable internal allocations come from that
-reserve’s private heap; a task it creates allocates from it for life. A request the reserve
+reserve’s private heap; a task it creates allocates from it for life, and leaves the routing
+table when it is deleted (<code class="docutils literal notranslate"><span class="pre">vTaskDelete</span></code> is wrapped too: tasks are keyed by their control block’s
+address, which the next task can reuse). Such a task starts in a trampoline that waits until its
+route is in the table: a new task can run before <code class="docutils literal notranslate"><span class="pre">xTaskCreatePinnedToCore</span></code> returns (above its
+creator’s priority, or on the other core), and its first allocations would miss the reserve.
+lwIP’s tcpip task and the default event loop are made outside the reserve, by the caller of
+<code class="docutils literal notranslate"><span class="pre">eth_p4_apply</span></code>: inside it they took 4.8 to 10 KB of it depending on whether Ethernet came up at
+boot or was switched on later. A request the reserve
 can’t serve goes to the shared heap and is counted (<code class="docutils literal notranslate"><span class="pre">fb=</span></code> in the <code class="docutils literal notranslate"><span class="pre">[ram]</span> <span class="pre">reserve</span></code> status line),
 so a sizing mistake shows instead of failing. On the 2026-12-26 runs every phase had 0
 fallbacks. <code class="docutils literal notranslate"><span class="pre">p4_internal_ram_budget_test</span></code> holds each reserve to its measured peak plus its margin.</p>
+</section>
+<section id="what-still-uses-it-at-run-time-and-what-the-16-kb-protects">
+<h3>What still uses it at run time, and what the 16 KB protects<a class="headerlink" href="#what-still-uses-it-at-run-time-and-what-the-16-kb-protects" title="Link to this heading">¶</a></h3>
+<p>With both reserves in, these still allocate from the shared heap after boot:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>What</p></th>
+<th class="head text-right"><p>Peak</p></th>
+<th class="head"><p>Basis</p></th>
+<th class="head"><p>If it can’t</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Mesh load stack (<code class="docutils literal notranslate"><span class="pre">link_transport.cpp</span></code> <code class="docutils literal notranslate"><span class="pre">kLoadStack</span></code>), from the first staged share on</p></td>
+<td class="text-right"><p>7,168 + mutex</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">stack_bound_p4.json</span></code> <code class="docutils literal notranslate"><span class="pre">mesh_load</span></code>: 5,200 B bound</p></td>
+<td><p>Taken only while 16 KB is free (<code class="docutils literal notranslate"><span class="pre">kLoadStackFree</span></code>); otherwise a share loads when it arrives instead of at its time, logged once. In the model, every gated profile.</p></td>
+</tr>
+<tr class="row-odd"><td><p>File writer task (<code class="docutils literal notranslate"><span class="pre">fsw</span></code>), while writes are queued</p></td>
+<td class="text-right"><p>~3.5 KB</p></td>
+<td><p>code: 3 KB stack + task block</p></td>
+<td><p>The write runs late</p></td>
+</tr>
+<tr class="row-even"><td><p>A connected tracker’s USB transfers</p></td>
+<td class="text-right"><p>up to ~4.6 KB</p></td>
+<td><p>code: 4 interfaces x 4 in flight + control + endpoints; not measured</p></td>
+<td><p>Tracker input lost</p></td>
+</tr>
+<tr class="row-odd"><td><p>Firmware update buffers</p></td>
+<td class="text-right"><p>4 KB + ~11 KB</p></td>
+<td><p>code</p></td>
+<td><p>Only taken while 16 KB stays free after them; else PSRAM (slower)</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The load stack was 16 KB, unbudgeted and unguarded: on any setup, its first staged share could
+take the last 16 KB. It runs <code class="docutils literal notranslate"><span class="pre">lm_fx_staged_apply</span></code>, the held load’s function (7 KB, same
+bound). It stays internal: a load can read flash (a due schedule frame’s <code class="docutils literal notranslate"><span class="pre">set_effect</span></code> bakes a map
+source from littlefs), and a PSRAM stack must not.</p>
+<p>The 16 KB floor now covers the file writer and a connected tracker’s transfers (~8.1 KB), the
+first boot after a full erase (about 3 KB less) and fragmentation. It no longer covers the link or
+Ethernet: their reserves hold their own peaks.</p>
+<p><strong>Known gap: tracker + Ethernet with 306 to 335 strip LEDs.</strong> The tracker starts whenever it
+finds one 40 KB block and needs 46.6 KB, so it doesn’t take LEDs, but it leaves less than 16 KB:
+15.8 KB at 335 LEDs. Main left 16 KB here, which its unbudgeted 16 KB load stack would then have
+taken. The mesh load stack is refused here, so in a mesh those lamps load shared effects late.
+Above 335 LEDs main is short of 16 KB too. From 692 LEDs this leaves less than what has to
+succeed after the tracker (~8.1 KB: the file writer’s task and a connected tracker’s USB
+transfers, the USB part estimated from the code); main does from about 721. The budget test
+gates the 335 LED profile at 14 KB (<code class="docutils literal notranslate"><span class="pre">known_floor</span></code>), so a real regression still fails it. Not tested on
+hardware: no rig has a tracker. The follow-up puts the tracker task’s 32 KB stack in PSRAM, which
+removes the gap.</p>
 <p><strong>What is not in this heap.</strong> The per-LED store (positions and topology, 19 B per LED) is in
 PSRAM: it is read in order as a frame is shaded, and frames cost the same as with it in
 internal RAM. The firmware update’s 31 KB of buffers exist only while an update runs, the
@@ -792,6 +863,7 @@ internal RAM. The firmware update’s 31 KB of buffers exist only while an updat
 <li><a class="reference internal" href="#led-capacity-1024-per-channel">LED capacity (1024 per channel)</a></li>
 <li><a class="reference internal" href="#the-esp32-p4-s-internal-dma-heap">The ESP32-P4’s internal DMA heap</a><ul>
 <li><a class="reference internal" href="#reserves">Reserves</a></li>
+<li><a class="reference internal" href="#what-still-uses-it-at-run-time-and-what-the-16-kb-protects">What still uses it at run time, and what the 16 KB protects</a></li>
 </ul>
 </li>
 </ul>

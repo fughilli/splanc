@@ -752,6 +752,30 @@ connection itself (≈ 9.7 KB at once, before any loop pass). So the headroom is
 connect + setup = 40 KB, and discovery pauses, freeing its block, while a central is
 connected. A loaded_tls gate fails a first provisioning under 24 KB; on the stack it reads
 37,584. Default lamps keep discovery only with the RAM cuts below it (≈ 103 KB vs 94,000 B).</p></li>
+<li><p><strong>The freed block must come back in one piece (#1741).</strong> A pause frees the block, and the
+resume asks for the same size. The heap files a free block under the size class its size
+falls in, but searches from the class above the request (TLSF, 1 KiB classes at 32–64 KiB).
+A freed block that isn’t on a class start therefore can’t serve its own size if anything
+takes the space right after it. On main the block was 55,104 B (55,116 B with the heap’s
+poisoning words, below the 55,296 B class): the freed hole read “largest free block
+54260”, and discovery stayed off through every retry (train 1226-437; 1.19.5 the same at
+54,640 B). #1741 sizes the whole allocation to a class start (<code class="docutils literal notranslate"><span class="pre">mesh_block_class.h</span></code>, the
+tick’s mutex in the pad), so the hole serves the same request whatever lands next to it.</p>
+<ul>
+<li><p>What lands next to it, named with a local diagnostic build on the board that stuck: the
+BLE controller’s scan memory (76 B, task ble_ll, <code class="docutils literal notranslate"><span class="pre">r_ble_lll_scan_alloc_memory</span></code> via
+<code class="docutils literal notranslate"><span class="pre">r_ble_lll_mmgmt_alloc_sch</span></code>). Discovery starts its beacon scan right after MESH ON, and
+the controller allocates this about 0.4 s later, in the space just after the block. The
+next central stops the scan, but the controller keeps the memory, so freeing the block
+leaves it pinning the hole’s end. It is the vendor blob’s memory: we can’t free it, and
+it is allocated asynchronously, so ordering the scan before MESH ON can’t place it
+reliably. Hence the fix is our block’s size, not its neighbour.</p></li>
+<li><p>Inferred, not proven: the controller replaces that memory at the next scan start. That
+fits cycles whose hole had no neighbour after a scan restart, and 1.19.5 recovering only
+sometimes after another visitor. A lamp whose discovery keeps declining never restarts
+the scan, so without #1741 it can stay off until a restart.</p></li>
+</ul>
+</li>
 <li><p>A 1024+1024 fixture can’t run the mesh at all: the block needs 53 KB more than the
 worst state leaves. The C5 target is the single-fixture player (D-940). Fitting a mesh
 at 2048 too would be a further ≈ 53 KB goal, and the cuts below count toward it as well.</p></li>
