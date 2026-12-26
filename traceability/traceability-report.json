@@ -20,9 +20,9 @@
     "risks_mitigated": 7,
     "mitigations": 16,
     "mitigations_verified": 7,
-    "test_cases": 5590,
+    "test_cases": 5595,
     "test_cases_owned": 1060,
-    "test_cases_unowned": 4530,
+    "test_cases_unowned": 4535,
     "test_cases_quarantined": 0,
     "gaps": 45
   },
@@ -2426,6 +2426,14 @@
         "synthetic": true,
         "ran": true
       },
+      "//pi/hitl/harness:c3_boot_imports": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
       "//pi/hitl/harness:clock_app_netstack": {
         "cases": 1,
         "owned": 0,
@@ -3667,7 +3675,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1439,
+        "cases": 1443,
         "owned": 186,
         "quarantined": 0,
         "owners": [
@@ -17652,6 +17660,16 @@
       "synthetic": true
     },
     {
+      "case": "//pi/hitl/harness:c3_boot_imports#[target]",
+      "target": "//pi/hitl/harness:c3_boot_imports",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//pi/hitl/harness:clock_app_netstack#[target]",
       "target": "//pi/hitl/harness:clock_app_netstack",
       "path": "[target]",
@@ -21033,6 +21051,46 @@
       "status": "passed",
       "declared": [],
       "file": "pi/hitl/tests/test_bridge_recovery_freshness.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_c3_boot_core::test_crash_loop_at_bluetooth",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_c3_boot_core::test_crash_loop_at_bluetooth",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_c3_boot_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_c3_boot_core::test_good_boot",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_c3_boot_core::test_good_boot",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_c3_boot_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_c3_boot_core::test_silent_radio_and_hung_setup",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_c3_boot_core::test_silent_radio_and_hung_setup",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_c3_boot_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_c3_boot_core::test_watchdog_loop_without_a_panic",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_c3_boot_core::test_watchdog_loop_without_a_panic",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_c3_boot_core.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_catalog_multidut_isolation::test_amd_rig_c6_boards_are_keyed_by_usb_port",
