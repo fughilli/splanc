@@ -122,6 +122,19 @@ pub struct SecurityStats {
     pub no_key: u32,
 }
 
+/// The HITL replay check's receiver side: what happened to every later copy of one sealed
+/// frame, counted here, at the replay table itself. (The totals above also count the copies
+/// a node overhears all the time, and the mesh drops a repeat again a layer up, which would
+/// hide one let through here.)
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ReplayWatch {
+    pub src: NodeId,
+    /// The frame counter's low 32 bits.
+    pub counter: u32,
+    pub rejected: u16,
+    pub opened: u16,
+}
+
 pub struct MeshSecurity {
     pub mesh_id: u32,
     pub me: NodeId,
@@ -139,6 +152,7 @@ pub struct MeshSecurity {
     last_long_us: Option<i64>,
     /// Until then every frame with room is long ([`MeshSecurity::long_until`]).
     long_until_us: i64,
+    pub watch: Option<ReplayWatch>,
     members: ReplayTable<MEMBERS>,
     #[cfg(feature = "open_mode")]
     guests: ReplayTable<GUEST_SOURCES>,
@@ -170,11 +184,25 @@ impl MeshSecurity {
             tx: TxCounter::new(counter_mark),
             last_long_us: None,
             long_until_us: i64::MIN,
+            watch: None,
             members: ReplayTable::new(),
             #[cfg(feature = "open_mode")]
             guests: ReplayTable::new(),
             stats: SecurityStats::default(),
         }
+    }
+
+    /// Watch for copies of `src`'s frame `counter` (low 32 bits). False, and no watch, if this
+    /// node has not opened that frame yet: its first copy would rightly be opened.
+    pub fn watch_replays(&mut self, now_us: i64, src: NodeId, counter: u32) -> bool {
+        let now_s = (now_us / 1_000_000) as u32;
+        let seen = self.members.state(src).is_some_and(|s| self.members.check(src, reconstruct(s.high, counter), now_s).is_err());
+        self.watch = seen.then_some(ReplayWatch { src, counter, ..Default::default() });
+        seen
+    }
+
+    fn watched(&mut self, src: NodeId, counter: u64) -> Option<&mut ReplayWatch> {
+        self.watch.as_mut().filter(|w| (w.src, w.counter) == (src, counter as u32))
     }
 
     pub fn domain(&self) -> Domain {
@@ -358,6 +386,9 @@ impl MeshSecurity {
         };
         let now_s = (now_us / 1_000_000) as u32;
         if let Err(r) = self.members.check(h.src, counter, now_s) {
+            if let Some(w) = self.watched(h.src, counter) {
+                w.rejected = w.rejected.saturating_add(1);
+            }
             self.members.count(r);
             self.sync_replay_stats();
             return Opened::Dropped;
@@ -368,6 +399,9 @@ impl MeshSecurity {
                     self.members.count(e);
                     self.sync_replay_stats();
                     return Opened::Dropped;
+                }
+                if let Some(w) = self.watched(h.src, counter) {
+                    w.opened = w.opened.saturating_add(1);
                 }
                 self.stats.opened += 1;
                 if self.next.is_some_and(|n| n.epoch == h.epoch) {
@@ -527,6 +561,43 @@ mod tests {
 
     fn seal(s: &mut MeshSecurity, body: &[u8]) -> Vec<u8> {
         seal_at(s, 0, body)
+    }
+
+    /// The replay watch counts the copies of its frame only, and only once it was opened;
+    /// a copy let through would show as `opened`.
+    #[test]
+    fn replay_watch_counts_one_frame() {
+        let (mut a, mut b) = pair();
+        let f = seal(&mut a, b"one");
+        let ctr = Header::decode(&f).unwrap().counter as u32;
+        assert!(!b.watch_replays(0, 1, ctr), "never heard from a");
+        assert!(b.watch.is_none());
+        assert!(open(&mut b, 0, &f).is_some());
+        assert!(!b.watch_replays(0, 1, ctr + 1), "that one is still to come");
+        assert!(b.watch_replays(0, 1, ctr));
+        let g = seal(&mut a, b"two");
+        assert!(open(&mut b, 0, &g).is_some());
+        for _ in 0..3 {
+            assert!(open(&mut b, 0, &g).is_none(), "another frame's copies: not counted");
+        }
+        for _ in 0..5 {
+            assert!(open(&mut b, 0, &f).is_none());
+        }
+        assert_eq!(b.watch, Some(ReplayWatch { src: 1, counter: ctr, rejected: 5, opened: 0 }));
+        // Older than the replay window by now: still rejected, still counted.
+        for _ in 0..40 {
+            let g = seal(&mut a, b"more");
+            assert!(open(&mut b, 0, &g).is_some());
+        }
+        assert!(open(&mut b, 0, &f).is_none());
+        assert_eq!(b.watch.map(|w| (w.rejected, w.opened)), Some((6, 0)));
+        // A replay table that forgot the sender lets the copy through: the watch says so.
+        b.members = ReplayTable::new();
+        let mut long = [0u8; 256];
+        let h = Header { mesh_id: a.mesh_id, epoch: a.current.unwrap().epoch, src: 1, counter: ctr as u64, long: true };
+        let n = envelope::seal(&a.current.unwrap().key, a.mic, &h, b"one", &mut long).unwrap();
+        assert!(open(&mut b, 0, &long[..n]).is_some());
+        assert_eq!(b.watch.map(|w| (w.rejected, w.opened)), Some((6, 1)));
     }
 
     fn open(s: &mut MeshSecurity, now: i64, f: &[u8]) -> Option<Vec<u8>> {
