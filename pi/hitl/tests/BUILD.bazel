@@ -146,6 +146,7 @@ py_test(
         "test_serial_capture.py",
         "test_serial_discovery.py",
         "test_sim_lane.py",
+        "test_sim_trend.py",
         "test_spi_continuity_core.py",
         "test_stable_identity_core.py",
         "test_sync.py",

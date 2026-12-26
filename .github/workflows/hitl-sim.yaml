@@ -304,3 +304,33 @@ jobs:
           name: hitl-sim-compare
           path: ${{ runner.temp }}/hitl-sim-compare.json
           retention-days: 90
+
+  # Informational lanes break unnoticed: open an issue when many tests that passed on main's
+  # run before fail in this one (pi/hitl/ci/sim_trend.py). Gates nothing.
+  trend:
+    needs: report
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - name: Setup repository
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: pi/hitl/ci
+
+      - name: Download the comparison
+        uses: actions/download-artifact@v4
+        with:
+          name: hitl-sim-compare
+          path: ${{ runner.temp }}
+
+      - name: Did many tests start to fail?
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 pi/hitl/ci/sim_trend.py --now "$RUNNER_TEMP/hitl-sim-compare.json" \
+            --run "$GITHUB_RUN_ID" --sha "$GITHUB_SHA"

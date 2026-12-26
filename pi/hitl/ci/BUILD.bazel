@@ -107,6 +107,7 @@ py_library(
     srcs = [
         "sim_compare.py",
         "sim_plan.py",
+        "sim_trend.py",
     ],
     imports = ["."],
 )
