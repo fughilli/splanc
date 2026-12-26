@@ -4057,9 +4057,9 @@ void netstack_loop() {
 #if defined(LM_MESH_SPIKE)
   mesh_spike_tick();
 #endif
-  // Discovery steps aside while a BLE central is connected (#1360): before the pass, so a
-  // paused mesh isn't serviced.
-  lm_mesh::discovery_central(improv_ble_central_connected());
+  // Discovery steps aside while a BLE central sets the lamp up (#1360; mesh_disc_pause.h):
+  // before the pass, so a paused mesh isn't serviced.
+  lm_mesh::discovery_central(improv_ble_central_connected(), improv_ble_phone_used() || any_client());
   lm_mesh::discovery_retry();  // a discovery that found no room tries again (bounded backoff)
   if (g_mesh) lm_mesh::service(st == DONE);
   probe.mark(kSegMesh);
