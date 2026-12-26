@@ -1,0 +1,146 @@
+"""Pure logic for the bridge_app_e2e HITL (hitl_bridge_app_e2e.py): the app's "Add bridge
+to mesh" flow on the bridge DUT, judged from what the app showed and what the bridge says."""
+
+from __future__ import annotations
+
+import json
+
+# The join's stages, in order (web/src/net/bridgeMeshJoin.ts JOIN_STAGES / TITLES).
+STAGES = ("ask", "heard", "admit", "member", "delegate")
+STAGE_TITLES = (
+    "Bridge asks to join",
+    "A fixture hears it",
+    "Admitted",
+    "In the mesh",
+    "Can send to the whole mesh",
+)
+MEMBER_OK = {"MESH_MEMBER_OK", "OK", 0, "0"}
+
+
+def mesh_id_int(v) -> int:
+    """A mesh id as the app (hex string, route) or pimesh (int, or hex string) gives it."""
+    if isinstance(v, bool) or v is None:
+        return 0
+    if isinstance(v, int):
+        return v
+    s = str(v).strip().lower()
+    if not s:
+        return 0
+    try:
+        return int(s, 16)
+    except ValueError:
+        return 0
+
+
+def route_mesh_id(hash_: str) -> str:
+    """The mesh id in `#/mesh/bridge/<id>[?from=...]` ('' if the route isn't that)."""
+    h = hash_.lstrip("#")
+    pre = "/mesh/bridge/"
+    if not h.startswith(pre):
+        return ""
+    return h[len(pre) :].split("?", 1)[0].split("/", 1)[0]
+
+
+def stages_ok(rows: list[dict]) -> tuple[bool, list[str]]:
+    """The five stage rows (name, state) the done screen shows: all there, all ok."""
+    why: list[str] = []
+    if len(rows) != len(STAGES):
+        why.append(f"{len(rows)} stage rows, want {len(STAGES)}")
+    names = [r.get("name") for r in rows]
+    if len(rows) == len(STAGES) and names != list(STAGE_TITLES):
+        why.append(f"stages {names}, want {list(STAGE_TITLES)}")
+    for r in rows:
+        if r.get("state") != "ok":
+            why.append(f"stage {r.get('name')!r}: {r.get('state')} ({r.get('text', '')!r})")
+    return not why, why
+
+
+def mcp_result(payload) -> dict:
+    """The JSON a tool call returned (MCP `result.content[0].text`), {} if none."""
+    if not isinstance(payload, dict):
+        return {}
+    res = payload.get("result") or {}
+    if res.get("isError"):
+        text = "".join(c.get("text", "") for c in res.get("content") or [])
+        return {"error": text or "tool error"}
+    for c in res.get("content") or []:
+        if c.get("type") == "text":
+            try:
+                v = json.loads(c.get("text", ""))
+            except ValueError:
+                return {"text": c.get("text", "")}
+            return v if isinstance(v, dict) else {"value": v}
+    return {}
+
+
+def sse_json(body: str) -> list[dict]:
+    """JSON-RPC messages in a streamable-HTTP reply: plain JSON, or SSE `data:` lines."""
+    body = body.strip()
+    if not body:
+        return []
+    if body[0] in "{[":
+        v = json.loads(body)
+        return v if isinstance(v, list) else [v]
+    out = []
+    for line in body.splitlines():
+        if line.startswith("data:"):
+            d = line[5:].strip()
+            if d:
+                try:
+                    out.append(json.loads(d))
+                except ValueError:
+                    pass
+    return out
+
+
+def send_ok(r: dict, want_members: int) -> tuple[bool, str]:
+    """A mesh_send result: no error, at least `want_members` member answers, all OK."""
+    if r.get("error"):
+        return False, f"error {r['error']!r}"
+    members = r.get("members") or []
+    bad = [m for m in members if m.get("status") not in MEMBER_OK]
+    if len(members) < want_members:
+        return False, f"{len(members)} member answers, want {want_members}: {members}"
+    if bad:
+        return False, f"members not OK: {bad}"
+    return True, ""
+
+
+def verdict(steps: dict[str, dict], c6s: int) -> tuple[bool, list[str]]:
+    """The gate (missing evidence fails):
+
+    connect   the app connected to the C6s
+    pair      the app paired with the bridge (credentials saved) through its own screen
+    create    the app made a mesh of the C6s (all set up, all joined)
+    offer     the C6's Mesh section offered "Add bridge to mesh"
+    add       the flow ended on its done screen, all five stages ok
+    bridge    the bridge says it is a member of that mesh (pimesh)
+    map       the mesh map lists the bridge
+    ai_send   the bridge's own tools (MCP through the relay, the pairing token) sent one
+              change to the whole mesh with the app's delegation: every member answered OK
+    restore   the bridge left the mesh and runs as found (relay and players restored)
+    """
+    why: list[str] = []
+    for name in ("connect", "pair", "create", "offer"):
+        if not steps.get(name, {}).get("ok"):
+            why.append(f"{name}: {steps.get(name, {}).get('fail') or 'not ok'}")
+    add = steps.get("add", {})
+    if not add.get("done"):
+        why.append(f"add: no done screen ({add.get('title')!r})")
+    ok, w = stages_ok(add.get("stages") or [])
+    if not ok:
+        why += [f"add: {x}" for x in w]
+    b = steps.get("bridge", {})
+    if b.get("phase") != "member" or not b.get("mesh_match"):
+        why.append(f"bridge: phase {b.get('phase')!r}, mesh match {b.get('mesh_match')!r}")
+    if not steps.get("map", {}).get("listed"):
+        why.append("map: the bridge isn't on the mesh map")
+    a = steps.get("ai_send", {})
+    # Every C6 but the gateway answers as a member, and so does the bridge.
+    ok, w = send_ok(a.get("result") or {"error": a.get("fail") or "not run"}, c6s)
+    if not ok:
+        why.append(f"ai_send: {w}")
+    r = steps.get("restore", {})
+    if not (r.get("left") and r.get("agent_active") and r.get("relay_restored")):
+        why.append(f"restore: {r}")
+    return not why, why
