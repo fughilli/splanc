@@ -101,6 +101,8 @@ void c6_restart_ms(int ms);
 // How often the P4 reset its C6 (c6_reset_normal), and P4 -> C6 packets lost to a link
 // whose two ends' counters disagree.
 int c6_resets();
+// SDMMC aligned DMA buffers allocated by card init and not freed (one while the link is open).
+int card_buffers();
 uint32_t lost_to_c6();
 
 // The current virtual time, in microseconds.

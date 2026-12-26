@@ -45,6 +45,10 @@ void net_output_counters(uint32_t *frames, uint32_t *errors);
 void net_output_quiesce_ask(void);
 bool net_output_parked(void);
 
+// Ethernet's bring-up runs on the sender's task (eth_p4_hosted_bring_up): it has nothing to
+// send while Ethernet changes, and its stack is already paid for. False without the task.
+bool net_output_host_eth(void);
+
 // DDP datagrams / bytes received on UDP 4048 since boot: counted and dropped, never rendered
 // (so one player can prove another's DDP output arrives).
 void net_output_ddp_rx_counters(uint32_t *frames, uint64_t *bytes);
