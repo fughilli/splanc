@@ -20,9 +20,9 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 5742,
+    "test_cases": 5745,
     "test_cases_owned": 1084,
-    "test_cases_unowned": 4658,
+    "test_cases_unowned": 4661,
     "test_cases_quarantined": 0,
     "gaps": 55
   },
@@ -3923,7 +3923,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1528,
+        "cases": 1531,
         "owned": 192,
         "quarantined": 0,
         "owners": [
@@ -28554,6 +28554,16 @@
       "file": "pi/hitl/tests/test_led_pattern.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_limit_audit::test_a_failure_that_was_not_mains_is_shown_but_not_counted",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_limit_audit::test_a_failure_that_was_not_mains_is_shown_but_not_counted",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_limit_audit.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_limit_audit::test_a_proposal_is_written_everywhere_and_never_loosens",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_limit_audit::test_a_proposal_is_written_everywhere_and_never_loosens",
@@ -28597,6 +28607,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_limit_audit::test_every_place_a_limit_is_written_agrees",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_limit_audit::test_every_place_a_limit_is_written_agrees",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_limit_audit.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_limit_audit::test_mains_own_and_unexplained_failures_count",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_limit_audit::test_mains_own_and_unexplained_failures_count",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -28687,6 +28707,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_limit_audit::test_report_and_dashboard_assets",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_limit_audit::test_report_and_dashboard_assets",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_limit_audit.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_limit_audit::test_the_recorded_reasons_name_a_known_limit_and_give_evidence",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_limit_audit::test_the_recorded_reasons_name_a_known_limit_and_give_evidence",
       "owner": null,
       "via": null,
       "status": "passed",
