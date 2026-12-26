@@ -20,9 +20,9 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5398,
+    "test_cases": 5402,
     "test_cases_owned": 1025,
-    "test_cases_unowned": 4373,
+    "test_cases_unowned": 4377,
     "test_cases_quarantined": 0,
     "gaps": 52
   },
@@ -3736,7 +3736,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1359,
+        "cases": 1363,
         "owned": 184,
         "quarantined": 0,
         "owners": [
@@ -26588,6 +26588,36 @@
       "file": "pi/hitl/tests/test_lan_relay.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_led_capture_core::test_a_trigger_that_waited_out_its_deadline_is_a_finding",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_led_capture_core::test_a_trigger_that_waited_out_its_deadline_is_a_finding",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_led_capture_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_led_capture_core::test_an_empty_acquisition_is_retried",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_led_capture_core::test_an_empty_acquisition_is_retried",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_led_capture_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_led_capture_core::test_other_failures_are_not_retried",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_led_capture_core::test_other_failures_are_not_retried",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_led_capture_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_led_groups_core::test_all_blue",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_led_groups_core::test_all_blue",
@@ -31706,6 +31736,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_schedule_core::test_pass",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_schedule_core::test_pass",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_schedule_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_schedule_core::test_the_boot_catch_up_is_not_late",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_schedule_core::test_the_boot_catch_up_is_not_late",
       "owner": null,
       "via": null,
       "status": "passed",
