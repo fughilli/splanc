@@ -237,6 +237,76 @@ void a_slower_lock_is_retried_then_dropped() {
   for (A a : acts) assert(a == Prober::kNone && "off until the next generation");
 }
 
+void a_lock_that_fills_the_cache_is_cut_and_not_retried() {
+  // signf2M, train 1226-448: u=2.33M, the first relock agreed with nothing (2.32M), then
+  // every relock held the wrong lines and the frame ran 5.8M. Each try ran 8 frames at that
+  // speed and the generation was rejected after the fourth. Now the second such frame cuts it.
+  Prober p;
+  std::vector<A> acts;
+  frames(p, 35, Prober::kProbe, 2325209, &acts);
+  auto v = relock(p, 35, 2373678, 2315338, &acts);
+  assert(v.decided && v.retry && !v.cut);
+  acts.clear();
+  frames(p, 35, 1, 2542786, &acts);  // relock frame
+  v = frames(p, 35, 1, 5807072, &acts);
+  assert(!v.decided && "one slow frame can be a burst");
+  acts.clear();
+  v = frames(p, 35, 1, 5807072, &acts);
+  assert(v.decided && v.cut && !v.keep && !v.retry && acts.back() == Prober::kUnlock);
+  assert(p.state() == Prober::kOff && !p.locked() && p.cut() == 1 && p.rejected() == 1);
+  assert(p.tries() == 2);
+  acts.clear();
+  frames(p, 35, 50, 2325209, &acts);
+  for (A a : acts) assert(a == Prober::kNone && "unlocked until the next generation");
+  assert(p.begin(36) == Prober::kNone && p.state() == Prober::kProbeU && "the next one probes");
+}
+
+void a_light_cut_is_probed_once_more_later() {
+  // Kiosk look, train 1226-438 gen 4: u=50k from frames before its input arrived, then every
+  // lock 112k. Cut; kRetryFrames later the probe starts again from the real u (167k) and
+  // keeps the 112k lock. A second cut in the same generation is final.
+  Prober p;
+  std::vector<A> acts;
+  frames(p, 4, Prober::kProbe, 50372, &acts);
+  frames(p, 4, 1, 172551, &acts);
+  auto v = frames(p, 4, Prober::kCutFrames, 112643, &acts);
+  assert(v.decided && v.cut && p.state() == Prober::kOff);
+  frames(p, 4, Prober::kRetryFrames - 1, 167000, &acts);
+  assert(p.state() == Prober::kOff && p.retries() == 0);
+  frames(p, 4, 1, 167000, &acts);
+  assert(p.state() == Prober::kProbeU && p.retries() == 1 && p.tries() == 0);
+  frames(p, 4, Prober::kProbe, 166921, &acts);
+  relock(p, 4, 173129, 112092, &acts);
+  v = relock(p, 4, 172729, 112850, &acts);
+  assert(v.keep && v.agreed && p.locked());
+
+  Prober q;  // cut twice: off for the rest of the generation
+  frames(q, 4, Prober::kProbe, 50000, &acts);
+  frames(q, 4, 1, 170000, &acts);
+  frames(q, 4, Prober::kCutFrames, 112000, &acts);
+  frames(q, 4, Prober::kRetryFrames, 50000, &acts);
+  frames(q, 4, Prober::kProbe, 50000, &acts);
+  frames(q, 4, 1, 170000, &acts);
+  v = frames(q, 4, Prober::kCutFrames, 112000, &acts);
+  assert(v.cut && q.cut() == 2 && q.retries() == 1);
+  frames(q, 4, 10 * Prober::kRetryFrames, 50000, &acts);
+  assert(q.state() == Prober::kOff && q.retries() == 1);
+  assert(q.begin(5) == Prober::kNone && q.state() == Prober::kProbeU && "a new one probes");
+}
+
+void one_slow_locked_frame_does_not_cut_a_lock() {
+  // A light effect (38k) with one Wi-Fi burst in its first locked frame: the lock is judged
+  // on its kProbe frames as before.
+  Prober p;
+  std::vector<A> acts;
+  frames(p, 1, Prober::kProbe, 38000, &acts);
+  frames(p, 1, 1, 60000, &acts);  // relock frame
+  Prober::Verdict v = frames(p, 1, 1, 90000, &acts);
+  assert(!v.decided);
+  v = frames(p, 1, Prober::kProbe - 1, 21000, &acts);
+  assert(v.decided && !v.cut && v.retry && p.l() == 21000 && p.cut() == 0);
+}
+
 void a_new_generation_unlocks_and_probes_again() {
   Prober p;
   std::vector<A> acts;
@@ -282,6 +352,9 @@ int main() {
   two_agreeing_locks_after_a_light_best_are_kept();
   a_lock_agreeing_with_an_earlier_relock_is_kept();
   a_slower_lock_is_retried_then_dropped();
+  a_lock_that_fills_the_cache_is_cut_and_not_retried();
+  one_slow_locked_frame_does_not_cut_a_lock();
+  a_light_cut_is_probed_once_more_later();
   a_new_generation_unlocks_and_probes_again();
   a_kept_lock_that_turns_slow_is_reprobed();
   the_first_frame_starts_a_probe();

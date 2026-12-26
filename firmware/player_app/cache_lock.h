@@ -93,6 +93,21 @@ int lock_range(Regs &r, uint32_t start, uint32_t end, bool unlock) {
 // top priority, at least kProbe frames apart). If the last try is faster than unlocked but
 // never agreed, it is kept anyway (the old policy); slower, the generation runs unlocked. A
 // kept lock is re-probed if kProbe frames in a row run at more than 3/2 of l.
+//
+// A lock under which the first kCutFrames locked frames all run at more than 3/2 of u holds
+// the wrong lines: the relock frame left too few of the frame's own lines resident (the rest
+// of its working set can't be cached past the locked ways) and the frame runs 1.6-2.5x
+// slower. It is dropped at once and the generation runs unlocked: such a lock comes back on
+// every relock of that generation (fx_bench trains 1226-432..448: 49 of 68 generations that
+// hit one hit it again on the next try, and all 19 light effects that hit one rejected after
+// four), and each try cost 8 frames at that speed, ~1 s of a heavy effect at half its rate
+// and, on fx_bench, a measurement taken from those frames (+10 % on a random effect per run).
+// A light effect (u <= kBoostMaxCycles) gets one more probe kRetryFrames later, from a fresh
+// u: its cut can be a u measured on lighter frames than the effect settles to (an OSC deck or
+// a kiosk look whose input arrives after the load: u=50k, every lock 112k, and the next
+// generation of the same look probed u=167k and kept that 112k lock). Its relock frame is
+// boosted and ~1 ms, so the retry costs no visible frame. A heavy effect gains ~0.3 % from a
+// lock (fx_bench medians) and its relock frame can't be boosted: no retry.
 class Prober {
  public:
   static constexpr uint32_t kProbe = 8;
@@ -102,6 +117,11 @@ class Prober {
   // at 160 MHz: any 30+ fps effect). A heavy effect's relock frame (fx_bench, wifi_cadence:
   // up to ~150 ms) would hold Wi-Fi and BLE off for the whole frame; it relocks unboosted.
   static constexpr uint32_t kBoostMaxCycles = 480000;
+  // Locked frames that must all run past 3/2 of u before a lock is cut (one frame can be a
+  // Wi-Fi burst on a light effect).
+  static constexpr uint32_t kCutFrames = 2;
+  // Frames after a light effect's cut before its one more probe (~2 s at 30 fps).
+  static constexpr uint32_t kRetryFrames = 60;
   enum State : uint8_t { kProbeU, kRelock, kProbeL, kKeep, kOff };
   enum Action : uint8_t {
     kNone,
@@ -114,6 +134,7 @@ class Prober {
     bool keep = false;
     bool retry = false;
     bool agreed = false;  // kept because two relocks agreed (not the last-try fallback)
+    bool cut = false;     // dropped early, the generation runs unlocked (kCutFrames)
   };
 
   // Before the frame: what to do given the render generation.
@@ -124,6 +145,7 @@ class Prober {
       gen_ = gen;
       a = locked_ ? kUnlock : kNone;
       locked_ = false;
+      retried_ = false, retry_wait_ = 0;
       start_probe();
     }
     if (state_ == kRelock) {
@@ -149,8 +171,11 @@ class Prober {
         return kLock;
       case kProbeL: {
         if (cycles < l_) l_ = cycles;
-        if (++k_ < kProbe) return kNone;
+        ++k_;
+        const bool cut = k_ >= kCutFrames && l_ > u_ + u_ / 2;
+        if (k_ < kProbe && !cut) return kNone;
         v->decided = true;
+        v->cut = cut;
         const bool fast = l_ <= u_;
         const uint32_t tol = best_ == UINT32_MAX ? 0 : best_ / kAgree;
         bool near = false;  // agrees with an earlier relock of this generation
@@ -161,7 +186,7 @@ class Prober {
         if (l_ < best_) best_ = l_;
         seen_[tries_ - 1] = l_;
         v->keep = v->agreed || (fast && tries_ >= kTries);
-        v->retry = !v->keep && tries_ < kTries;
+        v->retry = !v->keep && !cut && tries_ < kTries;
         if (v->keep) {
           kept_++;
           state_ = kKeep, bad_ = 0;
@@ -171,6 +196,10 @@ class Prober {
           redone_++;  // faster than unlocked but not confirmed: relock again
         } else {
           rejected_++;
+        }
+        if (cut) {
+          cut_++;
+          if (!retried_ && u_ <= kBoostMaxCycles) retry_wait_ = kRetryFrames;
         }
         locked_ = false;
         state_ = v->retry ? kRelock : kOff;
@@ -184,6 +213,11 @@ class Prober {
         start_probe();
         return kUnlock;
       case kOff:
+        if (retry_wait_ > 0 && --retry_wait_ == 0) {
+          retried_ = true;
+          retries_++;
+          start_probe();
+        }
         return kNone;
     }
     return kNone;
@@ -203,6 +237,8 @@ class Prober {
   uint32_t kept() const { return kept_; }
   uint32_t rejected() const { return rejected_; }
   uint32_t reprobed() const { return reprobed_; }
+  uint32_t cut() const { return cut_; }  // locks dropped early (kCutFrames)
+  uint32_t retries() const { return retries_; }  // light effects probed again after a cut
 
  private:
   void start_probe() {
@@ -215,7 +251,9 @@ class Prober {
   uint32_t gen_ = 0, k_ = 0, u_ = UINT32_MAX, l_ = UINT32_MAX, bad_ = 0, tries_ = 0, r_ = 0;
   uint32_t best_ = UINT32_MAX;
   uint32_t seen_[kTries] = {};  // each relock's l this generation, seen_[0..tries_-1]
-  uint32_t kept_ = 0, rejected_ = 0, reprobed_ = 0, redone_ = 0;
+  uint32_t kept_ = 0, rejected_ = 0, reprobed_ = 0, redone_ = 0, cut_ = 0, retries_ = 0;
+  bool retried_ = false;     // this generation already had its retry after a cut
+  uint32_t retry_wait_ = 0;  // frames until it
 };
 
 }  // namespace lm_cache_lock

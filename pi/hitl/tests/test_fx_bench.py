@@ -17,6 +17,8 @@ from fx_bench_core import (
     frame_gate_rule,
     golden_report_lines,
     intended_led_count,
+    lock_summary,
+    lock_summary_line,
     run_health_failure,
     sample_from,
     stable_cycles,
@@ -429,3 +431,24 @@ def test_run_health_failure_recovered_reboot_only_fails_when_strict():
     assert run_health_failure(recovered, fail_on_reboot=False) is None
     reason = run_health_failure(recovered, fail_on_reboot=True)
     assert reason and "big" in reason
+
+
+def test_lock_summary_counts_final_verdicts_and_bad_tries():
+    log = "\n".join(
+        [
+            "09:03:41Z [cachelock] gen=35 retry u=2325209 l=2315338 best=2315338 r=2373678 try=1",
+            "09:03:41Z [cachelock] gen=35 cut u=2325209 l=5807072 best=2315338 r=2542786 try=2",
+            "[cachelock] gen=36 retry u=154324 l=130840 best=130840 r=158674 try=1",
+            "[cachelock] gen=36 keep u=154324 l=130839 best=130839 r=158674 try=2",
+            "[cachelock] gen=37 reject u=3000000 l=3010000 best=3010000 r=3100000 try=4",
+            "unrelated [fx] line",
+        ]
+    )
+    s = lock_summary(log)
+    assert s == {"gens": 3, "tries": 5, "bad": 1, "keep": 1, "keep-last": 0, "reject": 1, "cut": 1}
+    line = lock_summary_line(s)
+    assert "3 generations" in line and "cut 1" in line and "1 of 5" in line
+
+
+def test_lock_summary_without_verdicts():
+    assert lock_summary_line(lock_summary("")) == "[cachelock] no verdicts in the serial log"

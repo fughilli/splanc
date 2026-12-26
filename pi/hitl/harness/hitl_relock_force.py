@@ -52,7 +52,7 @@ U_WRITE = 250000
 U_DECK_B_MAX = 225000
 
 LINE = re.compile(
-    r"\[cachelock\] gen=(\d+) (keep-last|keep|retry|reject) u=(\d+) l=(\d+)"
+    r"\[cachelock\] gen=(\d+) (keep-last|keep|retry|reject|cut) u=(\d+) l=(\d+)"
     r"(?: best=\d+)?(?: r=(\d+))?"
 )
 
