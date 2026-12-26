@@ -2,7 +2,7 @@
 
 load("@rules_python//python:defs.bzl", "py_library", "py_test")
 
-# Run by hand or by .github/workflows/contributors.yaml (it needs the network and git).
+# Run with python3, by hand or before a release or site build (it needs the network and git).
 py_library(
     name = "gen_contributors",
     srcs = ["gen_contributors.py"],
