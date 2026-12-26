@@ -30,6 +30,7 @@ _REMOTE = r"""
 import json, os, subprocess, sys, tarfile, time
 import serial
 bundle, port, before, secs = sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4])
+marker = sys.argv[5] if len(sys.argv) > 5 else "M1 VERDICT"
 d = os.path.join(os.path.dirname(bundle), "c5b")
 os.makedirs(d, exist_ok=True)
 with tarfile.open(bundle) as t:
@@ -63,16 +64,16 @@ while time.monotonic() - t0 < secs:
         line, buf = buf.split(b"\n", 1)
         txt = line.decode("utf-8", "replace").rstrip("\r")
         print("%8.3f %s" % (time.monotonic() - t0, txt), flush=True)
-        if "M1 VERDICT" in txt:
+        if marker in txt:
             sys.exit(0)
 print("[c5] TIMEOUT: no verdict in %.0f s" % secs, flush=True)
 sys.exit(4)
 """
 
 
-def _default_bundle() -> str | None:
-    """The bundle from this test's runfiles ($HITL_BUNDLE_RUNFILE, set in BUILD)."""
-    rel = os.environ.get("HITL_BUNDLE_RUNFILE")
+def _default_bundle(env: str = "HITL_BUNDLE_RUNFILE") -> str | None:
+    """A bundle from this test's runfiles (the path in $`env`, set in BUILD)."""
+    rel = os.environ.get(env)
     if not rel:
         return None
     from python.runfiles import runfiles
@@ -90,41 +91,65 @@ def _save(name: str, text: str) -> None:
     print(f"[c5] console log -> {path}", flush=True)
 
 
-def run(args: argparse.Namespace) -> int:
+def flash_run(res: Reservation, bundle: str, seconds: float, marker: str, log_name: str):
+    """Flash `bundle` on the reserved unit, reset it, read its console until `marker`.
+
+    Returns (rc, log): rc 0 = marker read, 3 = flashing failed, 4 = no marker in time.
+    The board keeps running afterwards (the reservation still holds it).
+    """
+    with tempfile.TemporaryDirectory() as td:
+        script = os.path.join(td, "c5_run.py")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(_REMOTE)
+        remote_script, remote_bundle = res.scp_to([script, bundle])
+    # $HITL_TTY in the command pauses the reservation's background serial capture
+    # while this owns the port (serial_capture.needs_port).
+    cmd = (
+        f'python3 {shlex.quote(remote_script)} {shlex.quote(remote_bundle)} "$HITL_TTY" '
+        f"{shlex.quote(res.esptool_before)} {seconds:g} {shlex.quote(marker)}"
+    )
+    proc = res.ssh(cmd, capture=True, timeout=seconds + 400)
+    log = (proc.stdout or "") + (proc.stderr or "")
+    sys.stdout.write(log)
+    _save(log_name, log)
+    return proc.returncode, log
+
+
+def flash_and_read(
+    args: argparse.Namespace, bundle_name: str, marker: str, log_name: str
+) -> tuple[int, str]:
+    """Reserve an esp32c5 unit, flash the bundle, reset, read the console until `marker`.
+
+    Returns (rc, log): rc as `flash_run`, or -1 = no bundle / rig trouble (log holds the
+    reason). Shared by the C5 milestones.
+    """
     bundle = args.bundle or _default_bundle()
     if not bundle:
-        print("FAIL: no c5_rx_sniff_flashbundle.tar (pass --bundle)", file=sys.stderr)
-        return 1
+        return -1, f"no {bundle_name} (pass --bundle)"
     res = Reservation(server=args.server or None, sku="esp32c5", device=args.device or None)
     try:
         res.acquire()
         print(f"[c5] reserved {res.id} on {res.server}", flush=True)
-        with tempfile.TemporaryDirectory() as td:
-            script = os.path.join(td, "c5_m1_run.py")
-            with open(script, "w", encoding="utf-8") as f:
-                f.write(_REMOTE)
-            remote_script, remote_bundle = res.scp_to([script, bundle])
-        # $HITL_TTY in the command pauses the reservation's background serial capture
-        # while this owns the port (serial_capture.needs_port).
-        cmd = (
-            f'python3 {shlex.quote(remote_script)} {shlex.quote(remote_bundle)} "$HITL_TTY" '
-            f"{shlex.quote(res.esptool_before)} {args.seconds:g}"
-        )
-        proc = res.ssh(cmd, capture=True, timeout=args.seconds + 400)
-        log = (proc.stdout or "") + (proc.stderr or "")
-        sys.stdout.write(log)
-        _save("c5_rx_sniff_console.log", log)
-        if proc.returncode == 3:
-            print("FAIL: flashing the C5 failed (rig trouble)", flush=True)
-            return 1
-        status, why = core.verdict(log)
-        print(f"{status}: netstack C5 M1 RX sniff: {why}", flush=True)
-        return 0 if status == "PASS" else 1
+        return flash_run(res, bundle, args.seconds, marker, log_name)
     except Exception as e:  # noqa: BLE001 - reserve/scp/ssh trouble is a FAIL, never a skip
-        print(f"FAIL: rig trouble: {type(e).__name__}: {e}", file=sys.stderr)
-        return 1
+        return -1, f"rig trouble: {type(e).__name__}: {e}"
     finally:
         res.release()
+
+
+def run(args: argparse.Namespace) -> int:
+    rc, log = flash_and_read(
+        args, "c5_rx_sniff_flashbundle.tar", "M1 VERDICT", "c5_rx_sniff_console.log"
+    )
+    if rc == 3:
+        print("FAIL: flashing the C5 failed (rig trouble)", flush=True)
+        return 1
+    if rc == -1:
+        print(f"FAIL: {log}", file=sys.stderr)
+        return 1
+    status, why = core.verdict(log)
+    print(f"{status}: netstack C5 M1 RX sniff: {why}", flush=True)
+    return 0 if status == "PASS" else 1
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
