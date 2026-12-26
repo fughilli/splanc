@@ -597,6 +597,16 @@ body.is-locked {
 .library-search-field input:placeholder-shown::-webkit-search-cancel-button {
   display: none;
 }
+.library-view-toggle.k-iconbtn {
+  flex: 0 0 auto;
+  width: 2.75rem;
+  height: var(--library-control-height);
+  color: var(--text-dim);
+}
+.library-view-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 .library-sort {
   position: relative;
   flex: 0 0 auto;
@@ -725,6 +735,58 @@ body.is-locked {
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
+}
+/* Tile view: previews only. The name stays for screen readers, and as a tooltip. */
+.screen .maps-list.maps-list--tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(5.75rem, 1fr));
+  gap: var(--sp-2);
+  align-content: start;
+}
+.maps-list--tiles > .k-empty {
+  grid-column: 1 / -1;
+}
+.maps-list--tiles .map-row {
+  position: relative;
+  flex: none; /* WebKit: a flex item shrunk to its row ignores the aspect ratio */
+  align-self: start;
+  aspect-ratio: 1;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.maps-list--tiles .map-thumb {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}
+.maps-list--tiles .map-info {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.maps-list--tiles .fx-device-badge {
+  position: absolute;
+  top: var(--sp-2);
+  right: var(--sp-2);
+  margin: 0;
+  box-shadow: 0 0 0 2px rgb(0 0 0 / 60%);
+}
+/* The playing effect: outlined, with its pause button in a corner so the rest
+   of the tile still opens it. */
+.maps-list--tiles .fxhome-row:has(> .fxhome-playback:not([hidden])) .map-row {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.maps-list--tiles .fxhome-row > .fxhome-playback {
+  inset: auto 0 0 auto;
+  translate: none;
+  width: 2.75rem;
+  height: 2.75rem;
 }
 .library-section-head {
   grid-column: 1 / -1;
