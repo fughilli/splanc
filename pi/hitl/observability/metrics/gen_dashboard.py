@@ -272,16 +272,16 @@ def limits_table(y):
     """limit_audit.py's verdict per requirement limit; `ready` = can be tightened."""
     cols = [
         _col("what", "limit on", "string"),
-        _col("requirement", "requirement", "string"),
-        _col("unit", "unit", "string"),
-        _col("limit", "limit", "number"),
-        _col("worst", "worst in 30 days", "number"),
-        _col("typical", "typical", "number"),
-        _col("used_pct", "limit used %", "number"),
-        _col("runs", "runs", "number"),
+        _col("requirement", "req.", "string"),
         _col("status", "state", "string"),
-        _col("why", "why", "string"),
+        _col("limit", "limit", "number"),
+        _col("worst", "worst", "number"),
+        _col("typical", "typical", "number"),
+        _col("unit", "unit", "string"),
         _col("proposed", "proposed", "number"),
+        _col("used_pct", "used %", "number"),
+        _col("runs", "runs", "number"),
+        _col("why", "why", "string"),
     ]
     return {
         "id": 4,
@@ -290,7 +290,7 @@ def limits_table(y):
         "description": "From pi/hitl/observability/metrics/limit_audit.py; the rule is in its README. "
         "A share (unit pct) is 0 to 1.",
         "datasource": INFINITY,
-        "gridPos": {"h": 9, "w": 14, "x": 0, "y": y},
+        "gridPos": {"h": 9, "w": 24, "x": 0, "y": y},
         "targets": [_target(LIMITS_URL, "$", cols)],
         "transformations": [_organize([c["text"] for c in cols])],
         "fieldConfig": {
@@ -318,6 +318,22 @@ def limits_table(y):
                     "matcher": {"id": "byName", "options": "runs"},
                     "properties": [{"id": "decimals", "value": 0}],
                 },
+                {
+                    "matcher": {"id": "byName", "options": "limit on"},
+                    "properties": [{"id": "custom.width", "value": 360}],
+                },
+                {
+                    "matcher": {"id": "byRegexp", "options": "^(req.|unit|used %|runs)$"},
+                    "properties": [{"id": "custom.width", "value": 75}],
+                },
+                {
+                    "matcher": {"id": "byRegexp", "options": "^(limit|worst|typical|proposed)$"},
+                    "properties": [{"id": "custom.width", "value": 95}],
+                },
+                {
+                    "matcher": {"id": "byName", "options": "state"},
+                    "properties": [{"id": "custom.width", "value": 110}],
+                },
             ],
         },
         "options": {"showHeader": True},
@@ -336,7 +352,7 @@ def margin_panel(y):
         "title": "How much of each limit the worst run of the week used",
         "description": "100% is the limit. Falling lines are room to tighten.",
         "datasource": INFINITY,
-        "gridPos": {"h": 9, "w": 10, "x": 14, "y": y},
+        "gridPos": {"h": 8, "w": 24, "x": 0, "y": y},
         "targets": [_target(MARGIN_URL, "$", cols)],
         "transformations": [
             {
@@ -490,18 +506,18 @@ def dashboard():
         "panels": [
             doc_panel(0),
             limits_table(6),
-            margin_panel(6),
-            headroom_table(15),
+            margin_panel(15),
+            headroom_table(23),
             {
                 "id": 3,
                 "type": "row",
                 "title": "Per-metric history",
                 "collapsed": False,
-                "gridPos": {"h": 1, "w": 24, "x": 0, "y": 29},
+                "gridPos": {"h": 1, "w": 24, "x": 0, "y": 37},
                 "panels": [],
             },
-            series_panel(30),
-            per_rig_table(69),
+            series_panel(38),
+            per_rig_table(77),
         ],
     }
 
