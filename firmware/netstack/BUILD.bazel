@@ -24,6 +24,13 @@ _C6 = select({
     "//conditions:default": ["@platforms//:incompatible"],
 })
 
+# Per-chip register maps inside the crate (`regs::mac`): `--cfg esp32c5` selects the C5's
+# (docs/design/netstack-c5-port.md §3). Every other target builds the C6 map.
+_CHIP_CFG = select({
+    "@embedded//platforms:is_esp32c5": ["--cfg=esp32c5"],
+    "//conditions:default": [],
+})
+
 # The stack itself — host-testable logic and the firmware dependency.
 rust_library(
     name = "netstack",
@@ -36,6 +43,7 @@ rust_library(
     crate_name = "ledmapper_netstack",
     crate_root = "src/lib.rs",
     edition = "2021",
+    rustc_flags = _CHIP_CFG,
     deps = ["//firmware/bss"],  # BssOption: tcp_slots' table stays .bss
 )
 
@@ -49,6 +57,7 @@ rust_library(
     crate_name = "ledmapper_netstack",
     crate_root = "src/lib.rs",
     edition = "2021",
+    rustc_flags = _CHIP_CFG,
     deps = ["//firmware/bss"],  # BssOption: tcp_slots' table stays .bss
 )
 
@@ -58,6 +67,16 @@ rust_test(
     name = "netstack_test",
     crate = ":netstack",
     edition = "2021",
+)
+
+# The same host tests against the C5 register map (the C6 build above checks the C6 map).
+rust_test(
+    name = "netstack_c5map_test",
+    srcs = glob(["src/*.rs"]),
+    crate_root = "src/lib.rs",
+    edition = "2021",
+    rustc_flags = ["--cfg=esp32c5"],
+    deps = ["//firmware/bss"],
 )
 
 # ---- example roles ----------------------------------------------------------
@@ -704,5 +723,52 @@ esptool_flash(
 flash_bundle(
     name = "c5_rx_sniff_flashbundle",
     flash = ":c5_rx_sniff_flash",
+    tags = ["manual"],
+)
+
+# M2: transmit from our TX ring through the C5's per-queue TX block (built with the C5
+# register map, `--cfg esp32c5`), ACKs both ways, and the RX hand-over study.
+# HITL: //pi/hitl/harness:netstack_c5_txrx.
+rust_static_library(
+    name = "c5_txrx_ffi",
+    srcs = ["examples/c5_txrx_ffi.rs"],
+    crate_name = "c5_txrx_ffi",
+    edition = "2021",
+    target_compatible_with = _C5,
+    deps = [":netstack"],
+)
+
+cc_binary(
+    name = "c5_txrx_probe",
+    srcs = ["examples/c5_txrx_probe.c"],
+    copts = _C5_COPTS,
+    tags = ["manual"],
+    target_compatible_with = _C5,
+    deps = [
+        ":c5_txrx_ffi",
+        "@embedded//libs/board:esp32c5_sdk",
+    ],
+)
+
+firmware_binary(
+    name = "c5_txrx_probe_esp32c5",
+    binary = ":c5_txrx_probe",
+    board = "esp32c5",
+    opt_mode = "opt",
+    tags = ["manual"],
+)
+
+esptool_flash(
+    name = "c5_txrx_probe_flash",
+    app = ":c5_txrx_probe_esp32c5",
+    bootloader = "@embedded//libs/board:esp32c5_bootloader_bin",
+    bootloader_offset = "0x2000",
+    chip = "esp32c5",
+    tags = ["manual"],
+)
+
+flash_bundle(
+    name = "c5_txrx_probe_flashbundle",
+    flash = ":c5_txrx_probe_flash",
     tags = ["manual"],
 )

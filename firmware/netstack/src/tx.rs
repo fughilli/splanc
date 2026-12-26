@@ -418,15 +418,15 @@ impl<const N: usize> TxRing<N> {
         // suffices for the first frame of an exchange.
         mmio::write32(mac::txq_reg(0x600A_4D68, queue, mac::TXQ_STRIDE), 0x1200_0077);
         let s = mac::TXQ_STATUS_STRIDE;
-        mmio::write32(mac::txq_reg(0x600A_5488, queue, s), flen); // PLCP1 = 802.11 length
-        mmio::write32(mac::txq_reg(0x600A_548C, queue, s), 0x0002_0000);
-        mmio::write32(mac::txq_reg(0x600A_5490, queue, s), 0x0011_1110);
+        mmio::write32(mac::txq_reg(mac::TXQ_PLCP1_BASE, queue, s), flen); // PLCP1 = 802.11 length
+        mmio::write32(mac::txq_reg(mac::TXQ_W2_BASE, queue, s), 0x0002_0000);
+        mmio::write32(mac::txq_reg(mac::TXQ_W3_BASE, queue, s), 0x0011_1110);
         // Signal word: the template's 0x1414_0014, its low byte the power (capped).
-        mmio::write32(mac::txq_reg(0x600A_54AC, queue, s), 0x1414_0000 | tx_pwr_cap() as u32);
-        mmio::write32(mac::txq_reg(0x600A_54B0, queue, s), 0x0000_4081);
-        mmio::write32(mac::txq_reg(0x600A_54B4, queue, s), 0x0040_0000);
-        mmio::write32(mac::txq_reg(0x600A_54B8, queue, s), 0x0040_0000);
-        mmio::write32(mac::txq_reg(0x600A_54BC, queue, s), 0x0040_0004);
+        mmio::write32(mac::txq_reg(mac::TXQ_PWR_BASE, queue, s), 0x1414_0000 | tx_pwr_cap() as u32);
+        mmio::write32(mac::txq_reg(mac::TXQ_HTSIG_BASE, queue, s), 0x0000_4081);
+        mmio::write32(mac::txq_reg(mac::TXQ_W6_BASE, queue, s), 0x0040_0000);
+        mmio::write32(mac::txq_reg(mac::TXQ_TXLEN_BASE, queue, s), 0x0040_0000);
+        mmio::write32(mac::txq_reg(mac::TXQ_PLCP2_BASE, queue, s), 0x0040_0004);
     }
 
     /// [`set_rate`] at an explicit TX rate code (`p2p::tx_words`) and TX power byte
@@ -444,15 +444,15 @@ impl<const N: usize> TxRing<N> {
         let w = crate::p2p::tx_words(rate, self.slots[idx].frame_len_802);
         mmio::write32(mac::txq_reg(0x600A_4D68, queue, mac::TXQ_STRIDE), 0x1200_0077);
         let s = mac::TXQ_STATUS_STRIDE;
-        mmio::write32(mac::txq_reg(0x600A_5488, queue, s), w.plcp1);
-        mmio::write32(mac::txq_reg(0x600A_548C, queue, s), 0x0002_0000);
-        mmio::write32(mac::txq_reg(0x600A_5490, queue, s), 0x0011_1110);
+        mmio::write32(mac::txq_reg(mac::TXQ_PLCP1_BASE, queue, s), w.plcp1);
+        mmio::write32(mac::txq_reg(mac::TXQ_W2_BASE, queue, s), 0x0002_0000);
+        mmio::write32(mac::txq_reg(mac::TXQ_W3_BASE, queue, s), 0x0011_1110);
         let pwr = pwr.min(tx_pwr_cap());
         mmio::write32(mac::txq_reg(mac::TXQ_PWR_BASE, queue, s), 0x1414_0000 | pwr as u32);
-        mmio::write32(mac::txq_reg(0x600A_54B0, queue, s), 0x0000_4081);
-        mmio::write32(mac::txq_reg(0x600A_54B4, queue, s), 0x0040_0000);
-        mmio::write32(mac::txq_reg(0x600A_54B8, queue, s), w.txlen);
-        mmio::write32(mac::txq_reg(0x600A_54BC, queue, s), w.resp_dur);
+        mmio::write32(mac::txq_reg(mac::TXQ_HTSIG_BASE, queue, s), 0x0000_4081);
+        mmio::write32(mac::txq_reg(mac::TXQ_W6_BASE, queue, s), 0x0040_0000);
+        mmio::write32(mac::txq_reg(mac::TXQ_TXLEN_BASE, queue, s), w.txlen);
+        mmio::write32(mac::txq_reg(mac::TXQ_PLCP2_BASE, queue, s), w.resp_dur);
     }
 
     /// [`arm`], optionally expecting an ACK (PLCP0 ack-type 1, `p2p::PLCP0_ACK_NORMAL`):
@@ -669,8 +669,9 @@ mod tests {
         // path every netstack frame has used since M1b.
         let mut ring: TxRing<2> = TxRing::new();
         let i = ring.load_frame_next(&[0xd0; 120], 0).unwrap();
-        let regs = [0x600A_4D68, 0x600A_5488, 0x600A_548C, 0x600A_5490, 0x600A_54AC, 0x600A_54B0,
-                    0x600A_54B4, 0x600A_54B8, 0x600A_54BC];
+        let regs = [0x600A_4D68, mac::TXQ_PLCP1_BASE, mac::TXQ_W2_BASE, mac::TXQ_W3_BASE,
+                    mac::TXQ_PWR_BASE, mac::TXQ_HTSIG_BASE, mac::TXQ_W6_BASE, mac::TXQ_TXLEN_BASE,
+                    mac::TXQ_PLCP2_BASE];
         mmio::test_reset();
         unsafe { ring.set_rate(i) };
         let legacy: Vec<_> = regs.iter().map(|&a| mmio::test_get(a)).collect();
@@ -680,8 +681,8 @@ mod tests {
         assert_eq!(legacy, ex);
         // 6 Mb/s OFDM: the rate code in PLCP1, a 6 Mb/s ACK expected (the vendor's words).
         unsafe { ring.set_rate_ex(i, crate::p2p::RATE_6M, 0x14) };
-        assert_eq!(mmio::test_get(0x600A_5488).unwrap(), 0xb000 | 124);
-        assert_eq!(mmio::test_get(0x600A_54BC).unwrap(), 0x0040_02c4);
+        assert_eq!(mmio::test_get(mac::TXQ_PLCP1_BASE).unwrap(), 0xb000 | 124);
+        assert_eq!(mmio::test_get(mac::TXQ_PLCP2_BASE).unwrap(), 0x0040_02c4);
     }
 
     #[test]
@@ -701,14 +702,14 @@ mod tests {
         mmio::test_reset();
         set_tx_atten_db(10);
         unsafe { ring.set_rate(i) };
-        assert_eq!(mmio::test_get(0x600A_54AC).unwrap(), 0x1414_000C);
+        assert_eq!(mmio::test_get(mac::TXQ_PWR_BASE).unwrap(), 0x1414_000C);
         unsafe { ring.set_rate_ex(i, 0, 0x14) };
-        assert_eq!(mmio::test_get(0x600A_54AC).unwrap(), 0x1414_000C);
+        assert_eq!(mmio::test_get(mac::TXQ_PWR_BASE).unwrap(), 0x1414_000C);
         unsafe { ring.set_rate_ex(i, 0, 0x04) }; // a lower explicit power stays lower
-        assert_eq!(mmio::test_get(0x600A_54AC).unwrap(), 0x1414_0004);
+        assert_eq!(mmio::test_get(mac::TXQ_PWR_BASE).unwrap(), 0x1414_0004);
         set_tx_atten_db(0);
         unsafe { ring.set_rate(i) };
-        assert_eq!(mmio::test_get(0x600A_54AC).unwrap(), 0x1414_0014);
+        assert_eq!(mmio::test_get(mac::TXQ_PWR_BASE).unwrap(), 0x1414_0014);
     }
 
     #[test]
@@ -892,8 +893,62 @@ mod tests {
         // rises.
         assert_eq!(mac::txq_reg(mac::TXQ_PLCP0_BASE, 0, mac::TXQ_STRIDE), 0x600A_4D6C);
         assert_eq!(mac::txq_reg(mac::TXQ_PLCP0_BASE, 1, mac::TXQ_STRIDE), 0x600A_4D5C);
+    }
+
+    /// Queue 0 of every per-queue TX word set_rate/set_rate_ex/completion touch, then
+    /// queue 1, as (PLCP1, W2, W3, PWR, HTSIG, W6, TXLEN, PLCP2, STATUS, PMD, FTM).
+    fn tx_block(q: usize) -> [usize; 11] {
+        let s = mac::TXQ_STATUS_STRIDE;
+        [mac::TXQ_PLCP1_BASE, mac::TXQ_W2_BASE, mac::TXQ_W3_BASE, mac::TXQ_PWR_BASE,
+         mac::TXQ_HTSIG_BASE, mac::TXQ_W6_BASE, mac::TXQ_TXLEN_BASE, mac::TXQ_PLCP2_BASE,
+         mac::TXQ_STATUS_BASE, mac::TXQ_PMD_BASE, mac::TXQ_FTM_BASE]
+            .map(|b| mac::txq_reg(b, q, s))
+    }
+
+    #[cfg(not(esp32c5))]
+    #[test]
+    fn c6_tx_block_is_the_silicon_validated_map() {
+        // The C6 addresses every netstack frame has gone out on since M1b.
+        assert_eq!(tx_block(0), [0x600A_5488, 0x600A_548C, 0x600A_5490, 0x600A_54AC, 0x600A_54B0,
+                                 0x600A_54B4, 0x600A_54B8, 0x600A_54BC, 0x600A_54E0, 0x600A_54E8,
+                                 0x600A_54F0]);
         assert_eq!(mac::txq_reg(mac::TXQ_STATUS_BASE, 1, mac::TXQ_STATUS_STRIDE), 0x600A_546C);
-        assert_eq!(mac::txq_reg(mac::TXQ_FTM_BASE, 0, mac::TXQ_STATUS_STRIDE), 0x600A_54F0);
         assert_eq!(mac::txq_reg(mac::TXQ_FTM_BASE, 1, mac::TXQ_STATUS_STRIDE), 0x600A_547C);
+        assert_eq!((mac::TX_CONF0, mac::TX_CONF1, mac::TXQ_ENABLE),
+                   (0x600A_40F8, 0x600A_40FC, 0x600A_4110));
+    }
+
+    #[cfg(esp32c5)]
+    #[test]
+    fn c5_tx_block_matches_the_c5_libpp() {
+        // Each address is the one the same libpp function uses on the C5 (IDF v5.5.4):
+        // mac_tx_set_plcp1 0x54B0, hal_he_set_tx_protection 0x54B4, hal_set_tx_pti 0x54B8,
+        // hal_mac_tx_set_ppdu 0x54D8, mac_tx_set_htsig 0x54DC, mac_tx_set_len 0x54E4,
+        // mac_tx_set_plcp2 0x54E8, hal_mac_get_txq_complete 0x550C, hal_mac_get_txq_pmd
+        // 0x5514, lmac_record_txtime 0x551C; `li -120` = stride 0x78 in all of them.
+        assert_eq!(tx_block(0), [0x600A_54B0, 0x600A_54B4, 0x600A_54B8, 0x600A_54D8, 0x600A_54DC,
+                                 0x600A_54E0, 0x600A_54E4, 0x600A_54E8, 0x600A_550C, 0x600A_5514,
+                                 0x600A_551C]);
+        assert_eq!(tx_block(1)[0], 0x600A_54B0 - 0x78);
+        // mac_txrx_init: the C6's 0x40F8/0x40FC/0x4110 are 0x40FC/0x4100/0x4114 on the C5.
+        assert_eq!((mac::TX_CONF0, mac::TX_CONF1, mac::TXQ_ENABLE),
+                   (0x600A_40FC, 0x600A_4100, 0x600A_4114));
+        // The hung-queue recovery (`txq_unstick`) stays outside the shifted blocks: the C5's
+        // hal_mac_tx_set_cca, hal_mac_get/clr_txq_state, hal_mac_set_txq_invalid and
+        // hal_mac_txq_disable access the same words and bits as the C6's.
+        assert_eq!((mac::TX_CCA, mac::TXQ_STATE_A, mac::TXQ_COMPLETE_CLR, mac::TXQ_CLR_STATE_B),
+                   (0x600A_4C5C, 0x600A_4CB0, 0x600A_4CAC, 0x600A_4CB4));
+        assert_eq!((mac::TXQ_PLCP0_BASE, mac::TXQ_STRIDE), (0x600A_4D6C, 0x10));
+    }
+
+    #[test]
+    fn tx_blocks_of_adjacent_queues_never_overlap() {
+        // Queue q's words all lie above queue q+1's: a wrong stride would alias them.
+        for q in 0..HW_TXQ_COUNT - 1 {
+            let lo = *tx_block(q).iter().min().unwrap();
+            let hi_next = *tx_block(q + 1).iter().max().unwrap();
+            assert!(hi_next < lo + mac::TXQ_STATUS_STRIDE, "queue {q}");
+            assert!(tx_block(q + 1).iter().all(|a| !tx_block(q).contains(a)), "queue {q}");
+        }
     }
 }
