@@ -56,6 +56,28 @@
       "name": "wled_disc",
       "symbol": "(anonymous namespace)::discovery_task(void*)",
       "reserved_from": ["firmware/player_app/wled_discovery.cpp", "\"wled_disc\", (\\d+),", 1]
+    },
+    {
+      "name": "tracker",
+      "_doc": "The Vive tracker's task (tracker_service.cpp; the released image has the tracker). Its stack is in PSRAM: it must reach no flash entry (test_psram_stacks_reach_no_flash).",
+      "symbol": "(anonymous namespace)::tracker_task(void*)",
+      "psram_stack": true,
+      "reserved_from": [
+        "firmware/p4/tracker/tracker_service.cpp",
+        "kTaskStack = (\\d+) \\* 1024;",
+        1024
+      ]
+    },
+    {
+      "name": "lh_solve",
+      "_doc": "The tracker's solve worker (tracker_service.cpp): a bootstrap's or a calibration's solve, stack in PSRAM.",
+      "symbol": "(anonymous namespace)::solve_worker(void*)",
+      "psram_stack": true,
+      "reserved_from": [
+        "firmware/p4/tracker/tracker_service.cpp",
+        "kWorkerStack = (\\d+) \\* 1024;",
+        1024
+      ]
     }
   ],
   "_accepted_cycles": "Vendor recursion only the P4 image links, each one level deep: lwip_send forwards a UDP socket's send to lwip_sendto, which re-enters lwip_send only for TCP sockets; netconn_drain frees a listening netconn's queued accepted netconns (netconn_free -> netconn_drain), and those have no accept queue of their own; newlib's __sbprintf re-runs _vfprintf_r once on a buffered temporary FILE for an unbuffered stream; IDF esp_sha_dma_process splits an input larger than one DMA run (ours: mbedtls blocks and OTA chunks, one split at most). The C6's esp_aes_process_dma is the same kind.",
@@ -123,5 +145,23 @@
     "systimer_hal_set_alarm_target": [16, []],
     "tinfl_decompress": [256, []],
     "wdt_hal_init": [32, []]
-  }
+  },
+  "flash_entries": [
+    "^esp_flash_(read|write|erase)",
+    "^spi_flash_(disable_interrupts_caches|read|write|erase|mmap|munmap)",
+    "^nvs_",
+    "^esp_partition_(read|write|erase|mmap)",
+    "^lfs_",
+    "^esp_littlefs",
+    "^esp_vfs_littlefs"
+  ],
+  "flash_op_assert": {
+    "function": "spi_flash_disable_interrupts_caches_and_other_cpu",
+    "calls": "__assert_func"
+  },
+  "psram_indirect_accepted": {
+    "tracker": [],
+    "lh_solve": []
+  },
+  "_doc_psram": "Roots with psram_stack run on a PSRAM stack: no path may reach flash_entries (the cache, and PSRAM with it, is off during a flash operation). psram_indirect_accepted lists, per root, the reachable functions with indirect calls the walk can't follow; each was checked to reach no flash (vtables of the kernel's own types, the console's write). A new one fails the test. flash_op_assert: IDF's flash-op entry must keep calling the assert that the caller's stack is internal."
 }

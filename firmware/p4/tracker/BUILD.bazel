@@ -17,6 +17,9 @@ load("//firmware/p4:flash_baud.bzl", "P4_FLASH_BAUD")
 
 package(default_visibility = ["//visibility:public"])
 
+# The tracker's stack sizes, for //firmware/player_app:p4_stack_bound_test.
+exports_files(["tracker_service.cpp"])
+
 _P4_ONLY = select({
     "@embedded//platforms:is_esp32p4": [],
     "//conditions:default": ["@platforms//:incompatible"],
@@ -52,6 +55,28 @@ rust_test(
     ],
 )
 
+# The bench's synthetic tracker (dev only): two stations, 24 sensors and an IMU on a slow
+# circle, as kernel inputs, so a P4 without a tracker runs the tracker task on them (the
+# rigs have none). no_std: lh_p4 links it.
+rust_library(
+    name = "lh_synth",
+    srcs = ["lh_synth.rs"],
+    edition = "2021",
+    deps = ["@lighthouse//kernel:lh_kernel_f32"],
+)
+
+# The f32 kernel, configured as on the P4, locks onto it and follows it.
+rust_test(
+    name = "synth_test",
+    size = "small",
+    srcs = ["tests/synth.rs"],
+    edition = "2021",
+    deps = [
+        ":lh_synth",
+        "@lighthouse//kernel:lh_kernel_f32",
+    ],
+)
+
 # lh_device + lh_kernel behind a C ABI, with a PSRAM global allocator. The f32
 # builds: the P4's FPU has no doubles.
 rust_static_library(
@@ -62,6 +87,7 @@ rust_static_library(
     target_compatible_with = _P4_ONLY,
     deps = [
         ":lh_health",
+        ":lh_synth",
         "@lighthouse//device:lh_device_f32",
         "@lighthouse//kernel:lh_kernel_f32",
         "@lighthouse//protocol:lh_protocol_f32",

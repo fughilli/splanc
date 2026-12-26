@@ -199,6 +199,8 @@ constexpr UBaseType_t kBacklogMax = 900, kBacklogKeep = 8;
 LhProfile g_profile = {};
 // tracker_service_stream's request (-1 none), applied on this task.
 volatile int g_stream_req = -1;
+// The bench's synthetic tracker (tracker_service_start_synth) instead of the USB port.
+bool g_synth = false;
 
 void publish(const LhStatus& s) {
   TrackerPose p;
@@ -264,7 +266,7 @@ constexpr int64_t kYieldUs = 4000, kLongUs = 50000;
 
 // Runs the kernel's slow solves (lh_job_run is pure: no tracker state), below the tracker
 // task on its core, so a report always preempts it.
-void worker(void*) {
+void solve_worker(void*) {
   while (true) {
     void* job;
     if (xQueueReceive(g_jobs, &job, portMAX_DELAY) != pdTRUE) continue;
@@ -283,7 +285,7 @@ void exchange_jobs() {
   }
 }
 
-void task(void*) {
+void tracker_task(void*) {
   uint16_t vid = 0, pid = 0;
   bool high = false;
   bool open = false, configured = false;
@@ -295,12 +297,17 @@ void task(void*) {
   while (true) {
     if (wdt) esp_task_wdt_reset();
     const int64_t iter_us = esp_timer_get_time();
-    if (!open && tracker_usb_open(&vid, &pid)) {
+    if (g_synth) {
+      // The bench: the synthetic tracker's inputs up to now, then the rest as with a device.
+      lh_synth_step(iter_us);
+      open = configured = true;
+    }
+    if (!g_synth && !open && tracker_usb_open(&vid, &pid)) {
       open = true;
       configured = false;
       if (lh_attach(vid, pid) == 1) tracker_usb_stream();
     }
-    if (open && tracker_usb_gone()) {
+    if (!g_synth && open && tracker_usb_gone()) {
       lh_detach();
       tracker_usb_close();
       open = configured = false;
@@ -330,7 +337,7 @@ void task(void*) {
     int n = 0;
     // Wait at most a tick (1 ms) for the first: between reports the kernel still gets the
     // clock (lh_clock below), which sends a sweep as soon as the laser has passed.
-    for (TickType_t wait = 1; n < 16 && xQueueReceive(g_reports, &r, wait) == pdTRUE; wait = 0) {
+    for (TickType_t wait = g_synth ? 0 : 1; n < 16 && xQueueReceive(g_reports, &r, wait) == pdTRUE; wait = 0) {
       const uint32_t depth = uxQueueMessagesWaiting(g_reports);
       const uint32_t lag = (uint32_t)(esp_timer_get_time() - r.us);
       taskENTER_CRITICAL(&g_mux);
@@ -344,7 +351,7 @@ void task(void*) {
       n++;
     }
     rec_tick(esp_timer_get_time());
-    if (configured) lh_clock(esp_timer_get_time());
+    if (configured && !g_synth) lh_clock(esp_timer_get_time());
     exchange_jobs();
     if (configured || any || !open) {
       LhStatus s;
@@ -378,13 +385,30 @@ void task(void*) {
       longs = 0;
       long_max_us = 0;
     }
-    if (took > kYieldUs) vTaskDelay(1);
+    // The bench paces itself as the USB reports pace the real one (a tick between passes).
+    if (took > kYieldUs || g_synth) vTaskDelay(1);
   }
 }
 
 }  // namespace
 
-bool tracker_service_start(int prio, int tracking_prio, int usb_prio, int core) {
+namespace {
+
+// The tracker task's stack. In PSRAM: internal RAM is what the LED buffers, the C6 link and
+// Ethernet need, and 32 KB of it here left a tracker lamp with long strips or Ethernet
+// short (docs/design/ram-budget.md). Nothing the task runs touches flash, which a PSRAM
+// stack must not (IDF asserts it in every flash operation; p4_stack_bound_test proves it
+// from the released image: stack_bound_p4.json "psram_stack"). The bench can put it in
+// internal RAM to compare (tracker_service_start_synth).
+constexpr uint32_t kTaskStack = 32 * 1024;
+// The solve worker's (a bootstrap's least squares), in PSRAM since #1029: it only computes.
+constexpr uint32_t kWorkerStack = 32 * 1024;
+// What the USB host's two 4 KB tasks, its library and a connected tracker's endpoints and
+// transfers take from internal RAM (the tracker's 46,600 B forced on, less its 32 KB stack,
+// plus ~4.6 KB of transfers): checked before anything starts.
+constexpr size_t kInternalNeed = 20 * 1024, kInternalBlock = 8 * 1024;
+
+bool start(int prio, int tracking_prio, int usb_prio, int core, bool synth, bool internal_stack) {
   g_prio = prio;
   g_tracking_prio = tracking_prio;
   // All four in PSRAM (only tasks use them, never an ISR or a flash operation): the
@@ -407,9 +431,12 @@ bool tracker_service_start(int prio, int tracking_prio, int usb_prio, int core) 
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     return false;
   }
-  // The tracker task's 32 KB stack stays internal (it may reach flash: NVS); check there
-  // is room for it and the USB host's tasks and endpoints before anything starts.
-  if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < 40 * 1024) {
+  // Room in internal RAM for the USB host (and, on the bench, the stack if asked for there)
+  // before anything starts.
+  const size_t need = (synth ? 0 : kInternalNeed) + (internal_stack ? kTaskStack : 0);
+  const size_t block = internal_stack ? kTaskStack : kInternalBlock;
+  if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < need ||
+      heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < block) {
     printf("[tracker] internal RAM short (largest block %u, free %u): tracker off\n",
            (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
@@ -427,10 +454,10 @@ bool tracker_service_start(int prio, int tracking_prio, int usb_prio, int core) 
   // endpoints from, and 32 KB more there left it short (ESP_ERR_NO_MEM claiming the IMU's
   // interface: light but no IMU). The worker only computes, never touches flash.
 #ifdef CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM
-  const BaseType_t made = xTaskCreatePinnedToCoreWithCaps(worker, "lh_solve", 32 * 1024, nullptr, prio > 1 ? prio - 1 : 1,
+  const BaseType_t made = xTaskCreatePinnedToCoreWithCaps(solve_worker, "lh_solve", kWorkerStack, nullptr, prio > 1 ? prio - 1 : 1,
                                                           nullptr, core, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 #else
-  const BaseType_t made = xTaskCreatePinnedToCore(worker, "lh_solve", 32 * 1024, nullptr, prio > 1 ? prio - 1 : 1, nullptr, core);
+  const BaseType_t made = xTaskCreatePinnedToCore(solve_worker, "lh_solve", kWorkerStack, nullptr, prio > 1 ? prio - 1 : 1, nullptr, core);
 #endif
   if (made == pdPASS) {
     g_worker = true;
@@ -438,15 +465,43 @@ bool tracker_service_start(int prio, int tracking_prio, int usb_prio, int core) 
   } else {
     printf("[tracker] no memory for the solve worker; solving on the tracker task\n");
   }
-  if (!tracker_usb_start(g_reports, usb_prio)) {
+  if (!synth && !tracker_usb_start(g_reports, usb_prio)) {
     printf("[tracker] USB host tasks not started (no memory): tracker off\n");
     return false;
   }
-  if (xTaskCreatePinnedToCore(task, "tracker", 32 * 1024, nullptr, prio, nullptr, core) != pdPASS) {
+  if (synth) {
+    g_synth = true;
+    lh_synth_start(esp_timer_get_time());
+  }
+  const size_t internal_before = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  BaseType_t made;
+#ifdef CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM
+  if (!internal_stack) {
+    made = xTaskCreatePinnedToCoreWithCaps(tracker_task, "tracker", kTaskStack, nullptr, prio, nullptr, core,
+                                           MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  } else
+#endif
+  {
+    made = xTaskCreatePinnedToCore(tracker_task, "tracker", kTaskStack, nullptr, prio, nullptr, core);
+  }
+  if (made != pdPASS) {
     printf("[tracker] no memory for the tracker task: tracker off\n");
     return false;
   }
+  printf("[tracker] task started%s, stack %u B in %s (internal RAM %u -> %u B free)\n", synth ? " on the synthetic tracker" : "",
+         (unsigned)kTaskStack, internal_stack ? "internal RAM" : "PSRAM", (unsigned)internal_before,
+         (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
   return true;
+}
+
+}  // namespace
+
+bool tracker_service_start(int prio, int tracking_prio, int usb_prio, int core) {
+  return start(prio, tracking_prio, usb_prio, core, false, false);
+}
+
+bool tracker_service_start_synth(int prio, int tracking_prio, int core, bool internal_stack) {
+  return start(prio, tracking_prio, 0, core, true, internal_stack);
 }
 
 void tracker_service_get(TrackerPose* out) {

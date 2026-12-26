@@ -128,10 +128,13 @@ class Bound:
         self.dyn_allow = manifest.get("dynamic_allocations", {})
         self.cycles_ok = set(manifest.get("accepted_cycles", []))
 
+        # Functions whose indirect calls a manifest entry resolves (reach() trusts those).
+        self.resolved = set()
         for e in manifest.get("indirect_edges", []):
             callers = re.compile(e["callers"])
             for n, fn in funcs.items():
                 if fn["indirect"] and callers.search(n):
+                    self.resolved.add(n)
                     fn["calls"] |= {c for c in funcs if any(c.startswith(x) for x in e["callees"])}
                     # ...or a ROM function (rom_frames), named exactly.
                     fn["calls"] |= {c for c in e["callees"] if c in self.rom}
@@ -182,6 +185,41 @@ class Bound:
         self.onstack.discard(name)
         self.memo[name] = res
         return res
+
+    def reach(self, root):
+        """Every function reachable from `root` (direct calls, tail jumps, the manifest's
+        indirect edges, pruned callees left out), each with the caller it was first reached
+        from: {name: caller}. ROM callees are followed into the firmware syscalls they
+        reach (rom_frames)."""
+        seen, todo = {root: None}, [root]
+        while todo:
+            n = todo.pop()
+            fn = self.f.get(n)
+            nxt = sorted(fn["calls"] | fn["tails"]) if fn else self.rom.get(n, [0, []])[1]
+            for c in nxt:
+                if c not in seen and not self.pruned(c):
+                    seen[c] = n
+                    todo.append(c)
+        return seen
+
+    @staticmethod
+    def path_to(seen, name):
+        """The call chain from the root to `name` in reach()'s result."""
+        out = []
+        while name is not None:
+            out.append(name)
+            name = seen[name]
+        return out[::-1]
+
+    def unresolved(self, names):
+        """Of `names`, those with an indirect call no manifest edge resolves (a hole in
+        reach(): what it calls isn't followed). By base name (Rust monomorphizations
+        carry their address, which changes from build to build)."""
+        return {
+            n.split(" @")[0]
+            for n in names
+            if n in self.f and self.f[n]["indirect"] and n not in self.resolved
+        }
 
     def frame(self, name):
         if name.endswith(" (ROM)"):

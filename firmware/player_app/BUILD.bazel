@@ -3592,6 +3592,7 @@ py_test(
         "unmapped_layout.h",
         "wled_discovery.cpp",
         ":esp32p4_player_c6_elf_released",
+        "//firmware/p4/tracker:tracker_service.cpp",  # the tracker's stacks (psram_stack roots)
         "@embedded//tools:riscv_objdump",
     ],
     env = {
