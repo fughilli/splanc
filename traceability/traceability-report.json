@@ -20,11 +20,11 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5453,
-    "test_cases_owned": 1025,
-    "test_cases_unowned": 4428,
+    "test_cases": 5487,
+    "test_cases_owned": 1027,
+    "test_cases_unowned": 4460,
     "test_cases_quarantined": 0,
-    "gaps": 52
+    "gaps": 54
   },
   "attribution": {
     "mode": "model",
@@ -1515,7 +1515,7 @@
         "ran": true
       },
       "//firmware/player_app:mesh_disc_pause_test": {
-        "cases": 9,
+        "cases": 12,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -2896,6 +2896,14 @@
         "synthetic": true,
         "ran": true
       },
+      "//pi/hitl/harness:mesh_reform_heap_imports": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
       "//pi/hitl/harness:mesh_smoke_imports": {
         "cases": 1,
         "owned": 0,
@@ -3371,8 +3379,8 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1374,
-        "owned": 184,
+        "cases": 1404,
+        "owned": 186,
         "quarantined": 0,
         "owners": [
           "PR-10",
@@ -6457,8 +6465,26 @@
       {
         "code": "unlocked-member",
         "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_later_push_to_main_cancels_the_run_before_it is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_later_push_to_main_cancels_the_run_before_it",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
         "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_merge_train_is_compared_with_its_own_base_and_anything_else_with_main is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
         "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_merge_train_is_compared_with_its_own_base_and_anything_else_with_main",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_only_mains_run_after_a_nohitl_train_leaves_the_top_rig_class is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_only_mains_run_after_a_nohitl_train_leaves_the_top_rig_class",
         "entities": [
           "PR-36"
         ]
@@ -6466,7 +6492,7 @@
     ],
     "granularity": {
       "owned_by_literal": 252,
-      "owned_by_pattern": 766,
+      "owned_by_pattern": 768,
       "owned_by_whole": 7,
       "owned_by_tag": 0,
       "coarse_claims": 0
@@ -10072,9 +10098,27 @@
       "declared": []
     },
     {
+      "case": "//firmware/player_app:mesh_disc_pause_test#mesh_disc_pause::connect_alone_keeps_retrying",
+      "target": "//firmware/player_app:mesh_disc_pause_test",
+      "path": "mesh_disc_pause::connect_alone_keeps_retrying",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
       "case": "//firmware/player_app:mesh_disc_pause_test#mesh_disc_pause::connect_alone_never_pauses",
       "target": "//firmware/player_app:mesh_disc_pause_test",
       "path": "mesh_disc_pause::connect_alone_never_pauses",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:mesh_disc_pause_test#mesh_disc_pause::decline_then_central_sequence",
+      "target": "//firmware/player_app:mesh_disc_pause_test",
+      "path": "mesh_disc_pause::decline_then_central_sequence",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -10102,6 +10146,15 @@
       "case": "//firmware/player_app:mesh_disc_pause_test#mesh_disc_pause::pauses_listening_mesh_once",
       "target": "//firmware/player_app:mesh_disc_pause_test",
       "path": "mesh_disc_pause::pauses_listening_mesh_once",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:mesh_disc_pause_test#mesh_disc_pause::pauses_waiting_discovery",
+      "target": "//firmware/player_app:mesh_disc_pause_test",
+      "path": "mesh_disc_pause::pauses_waiting_discovery",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -17672,6 +17725,16 @@
       "synthetic": true
     },
     {
+      "case": "//pi/hitl/harness:mesh_reform_heap_imports#[target]",
+      "target": "//pi/hitl/harness:mesh_reform_heap_imports",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//pi/hitl/harness:mesh_smoke_imports#[target]",
       "target": "//pi/hitl/harness:mesh_smoke_imports",
       "path": "[target]",
@@ -20131,6 +20194,19 @@
       "file": "pi/hitl/tests/test_catalog_stable_identity.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_later_push_to_main_cancels_the_run_before_it",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ci_orchestration::test_a_later_push_to_main_cancels_the_run_before_it",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_ci_orchestration.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_merge_train_is_compared_with_its_own_base_and_anything_else_with_main",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_ci_orchestration::test_a_merge_train_is_compared_with_its_own_base_and_anything_else_with_main",
@@ -20186,6 +20262,19 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_merge_train_prs_reserve_in_the_merge_queue_class",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_ci_orchestration::test_merge_train_prs_reserve_in_the_merge_queue_class",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_ci_orchestration.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_only_mains_run_after_a_nohitl_train_leaves_the_top_rig_class",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ci_orchestration::test_only_mains_run_after_a_nohitl_train_leaves_the_top_rig_class",
       "owner": "PR-36",
       "via": "model",
       "status": "passed",
@@ -23424,6 +23513,46 @@
       "file": "pi/hitl/tests/test_hitl_select.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_select::test_a_diff_touching_its_paths_keeps_the_gated_test[firmware/player_app/mesh_disc_pause.h]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_select::test_a_diff_touching_its_paths_keeps_the_gated_test[firmware/player_app/mesh_disc_pause.h]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_select.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_select::test_a_diff_touching_its_paths_keeps_the_gated_test[firmware/player_app/mesh_ffi.rs]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_select::test_a_diff_touching_its_paths_keeps_the_gated_test[firmware/player_app/mesh_ffi.rs]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_select.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_select::test_a_diff_touching_its_paths_keeps_the_gated_test[firmware/player_app/mesh_glue.h]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_select::test_a_diff_touching_its_paths_keeps_the_gated_test[firmware/player_app/mesh_glue.h]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_select.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_select::test_a_diff_touching_its_paths_keeps_the_gated_test[pi/hitl/harness/mesh_reform_core.py]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_select::test_a_diff_touching_its_paths_keeps_the_gated_test[pi/hitl/harness/mesh_reform_core.py]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_select.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_select::test_a_diff_touching_the_dut_image_keeps_the_soaks[MODULE.bazel]",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_hitl_select::test_a_diff_touching_the_dut_image_keeps_the_soaks[MODULE.bazel]",
@@ -23624,6 +23753,16 @@
       "file": "pi/hitl/tests/test_hitl_select.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_select::test_malformed_gated_table_is_rejected",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_select::test_malformed_gated_table_is_rejected",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_select.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_select::test_malformed_override_map_is_rejected[[[rul]]\\n]",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_hitl_select::test_malformed_override_map_is_rejected[[[rul]]\\n]",
@@ -23754,6 +23893,36 @@
       "file": "pi/hitl/tests/test_hitl_select.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_select::test_other_diffs_drop_the_gated_test[firmware/mesh/src/lib.rs]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_select::test_other_diffs_drop_the_gated_test[firmware/mesh/src/lib.rs]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_select.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_select::test_other_diffs_drop_the_gated_test[firmware/player_app/main.cpp]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_select::test_other_diffs_drop_the_gated_test[firmware/player_app/main.cpp]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_select.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_select::test_other_diffs_drop_the_gated_test[web/src/main.ts]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_select::test_other_diffs_drop_the_gated_test[web/src/main.ts]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_select.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_select::test_phone_lanes_keep_their_path_opt_ins[firmware/netstack/tcp.c-True-False]",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_hitl_select::test_phone_lanes_keep_their_path_opt_ins[firmware/netstack/tcp.c-True-False]",
@@ -23834,6 +24003,16 @@
       "file": "pi/hitl/tests/test_hitl_select.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_select::test_push_and_dispatch_keep_the_gated_test",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_select::test_push_and_dispatch_keep_the_gated_test",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_select.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_select::test_push_and_dispatch_keep_the_soaks",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_hitl_select::test_push_and_dispatch_keep_the_soaks",
@@ -23887,6 +24066,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_select::test_the_cli_skips_quarantined_tests",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_hitl_select::test_the_cli_skips_quarantined_tests",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_select.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_select::test_the_override_map_gates_mesh_reform_heap",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_select::test_the_override_map_gates_mesh_reform_heap",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -28110,6 +28299,166 @@
       "status": "passed",
       "declared": [],
       "file": "pi/hitl/tests/test_mesh_range_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_reform_core::test_events_parse_link_and_retries",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_reform_core::test_events_parse_link_and_retries",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_reform_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_reform_core::test_field_bare_link_kept_the_block_passes",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_reform_core::test_field_bare_link_kept_the_block_passes",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_reform_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_reform_core::test_field_bare_link_must_not_pause",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_reform_core::test_field_bare_link_must_not_pause",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_reform_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_reform_core::test_field_cycle_declined_then_retried_passes",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_reform_core::test_field_cycle_declined_then_retried_passes",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_reform_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_reform_core::test_field_cycle_needs_the_lamp_to_end_the_bare_link",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_reform_core::test_field_cycle_needs_the_lamp_to_end_the_bare_link",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_reform_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_reform_core::test_field_cycle_never_retried_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_reform_core::test_field_cycle_never_retried_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_reform_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_reform_core::test_field_cycle_with_the_rigs_instant_reconnect_passes",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_reform_core::test_field_cycle_with_the_rigs_instant_reconnect_passes",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_reform_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_reform_core::test_field_never_paused_but_went_off_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_reform_core::test_field_never_paused_but_went_off_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_reform_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_reform_core::test_judged_pause_is_the_last",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_reform_core::test_judged_pause_is_the_last",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_reform_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_reform_core::test_kiosk_cycle_dropped_by_lamp_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_reform_core::test_kiosk_cycle_dropped_by_lamp_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_reform_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_reform_core::test_kiosk_cycle_kept_and_resumed_after_passes",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_reform_core::test_kiosk_cycle_kept_and_resumed_after_passes",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_reform_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_reform_core::test_kiosk_cycle_resumed_while_held_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_reform_core::test_kiosk_cycle_resumed_while_held_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_reform_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_reform_core::test_kiosk_no_pause_is_infra_not_a_verdict",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_reform_core::test_kiosk_no_pause_is_infra_not_a_verdict",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_reform_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_reform_core::test_needed_bytes",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_reform_core::test_needed_bytes",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_reform_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_reform_core::test_no_link_is_infra_not_a_verdict",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_reform_core::test_no_link_is_infra_not_a_verdict",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_reform_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_reform_core::test_session_must_be_open",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_reform_core::test_session_must_be_open",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_reform_core.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_smoke_core::test_lease_and_reset_lines",
@@ -32574,6 +32923,26 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_every_error_runs_the_suite_and_says_so",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_train_gate::test_every_error_runs_the_suite_and_says_so",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_train_gate.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_every_other_run_on_main_keeps_the_top_class",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_train_gate::test_every_other_run_on_main_keeps_the_top_class",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_train_gate.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_main_after_a_nohitl_train_runs_in_the_spare_class",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_train_gate::test_main_after_a_nohitl_train_runs_in_the_spare_class",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -75525,8 +75894,8 @@
       "basis": "own",
       "set": {
         "complete": true,
-        "members": 57,
-        "passed": 57,
+        "members": 59,
+        "passed": 59,
         "failed": 0,
         "error": 0,
         "skipped": 0,
@@ -75536,6 +75905,15 @@
         "quarantined": 0
       },
       "members": [
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_later_push_to_main_cancels_the_run_before_it",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_ci_orchestration::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
         {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_merge_train_is_compared_with_its_own_base_and_anything_else_with_main",
           "target": "//pi/hitl/tests:hitl_test",
@@ -75574,6 +75952,15 @@
         },
         {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_merge_train_prs_reserve_in_the_merge_queue_class",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_ci_orchestration::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_only_mains_run_after_a_nohitl_train_leaves_the_top_rig_class",
           "target": "//pi/hitl/tests:hitl_test",
           "selector": "pi.hitl.tests.test_ci_orchestration::*",
           "via": "model",
@@ -79059,7 +79446,19 @@
     {
       "kind": "unlocked-member",
       "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_later_push_to_main_cancels_the_run_before_it is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
       "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_merge_train_is_compared_with_its_own_base_and_anything_else_with_main is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_only_mains_run_after_a_nohitl_train_leaves_the_top_rig_class is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
