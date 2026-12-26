@@ -193,8 +193,11 @@ def test_seed_and_probe_do_not_trip_serial_capture():
 def _toolbox_resolvers():
     src = _repo_file("pi/hitl/nix/container.nix")
     assert src, "container.nix missing from runfiles"
-    text = src.read_text()
-    pat = re.compile(r"^( +)def esptool_before\(dut\):\n(?:\1 +.*\n)+", re.M)
+    # hitl-flash's source is harness/hitl_flash.py (container.nix reads it in).
+    flash = _repo_file("pi/hitl/harness/hitl_flash.py")
+    assert flash, "hitl_flash.py missing from runfiles"
+    text = src.read_text() + "\n" + flash.read_text()
+    pat = re.compile(r"^( *)def esptool_before\(dut\):\n(?:\1 +.*\n)+", re.M)
     return text, [textwrap.dedent(m.group(0)) for m in pat.finditer(text)]
 
 
@@ -209,11 +212,40 @@ def test_toolbox_resolver_matches_harness():
                 assert ns["esptool_before"](dut) == want, (env, dut)
 
 
+V4 = ("write_flash", "--flash_mode", "--flash_freq", "--flash_size")
+V5 = ("write-flash", "--flash-mode", "--flash-freq", "--flash-size")
+
+
+def _before_of(cmd):
+    return cmd[cmd.index("--before") + 1]
+
+
+def test_hitl_flash_passes_before_explicitly():
+    # hitl-flash (harness/hitl_flash.py): --before resolved per DUT from its identity,
+    # on the write_flash command line, never left to esptool's auto-detection.
+    import hitl_flash
+
+    m = {"chip": "esp32c6", "images": [{"offset": "0x0", "file": "boot.bin"}]}
+    native = {"HITL_UNIT_TYPE": "esp32c6", "HITL_ADAPTER_SERIAL_1": "98:88:E0:70:DB:A8"}
+    with mock.patch.dict(os.environ, native, clear=True):
+        cmd = hitl_flash.flash_cmd(m, "/x", "/dev/ttyACM0", "460800", "0", spelling=V4)
+        assert _before_of(cmd) == "usb_reset"
+        assert cmd[cmd.index("--after") + 1] == "hard_reset"
+        assert cmd[-2:] == ["0x0", "/x/boot.bin"] and "--erase-all" not in cmd
+        # esptool v5 spells it with dashes
+        cmd = hitl_flash.flash_cmd(m, "/x", "/dev/ttyACM0", "460800", "0", spelling=V5)
+        assert _before_of(cmd) == "usb-reset" and cmd[cmd.index("--after") + 1] == "hard-reset"
+        # an explicit --before wins
+        cmd = hitl_flash.flash_cmd(m, "/x", "p", "1", "0", "default-reset", True, V4)
+        assert _before_of(cmd) == "default_reset" and "--erase-all" in cmd
+    with mock.patch.dict(os.environ, {"HITL_ADAPTER_SERIAL": "5CF7153559"}, clear=True):
+        assert (
+            _before_of(hitl_flash.flash_cmd(m, "/x", "p", "1", "0", spelling=V4)) == "default_reset"
+        )
+
+
 def test_toolbox_passes_before_explicitly():
     text, _ = _toolbox_resolvers()
-    # hitl-flash: --before resolved per DUT, on the write_flash command line
-    assert '"--before", before,' in text
-    assert "before = (a.before or esptool_before(a.dut))" in text
     # hitl-monitor --reset: no hard-coded default_reset left
     assert '"--before", esptool_before(a.dut),' in text
     assert '"--before", "default_reset"' not in text
