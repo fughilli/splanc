@@ -69,3 +69,40 @@ def test_the_wrong_placement_fails():
     a = read(boot("PSRAM", 400, 900, 950, 96, 95))
     b = read(boot("PSRAM", 400, 900, 950, 96, 95))
     assert verdict(a, b) == ["the internal RAM run: the task did not start there (PSRAM)"]
+
+
+def test_a_boot_cut_at_its_start_line_still_reads():
+    """The harness cuts the serial log at "task started on ...": the piece starts there,
+    without the line's timestamp and "[tracker] " prefix (the run of 2026-12-26 read none)."""
+    piece = boot("PSRAM", 372, 3800, 3700, 31, 7).split("[tracker] ", 1)[1]
+    r = read(piece)
+    assert r.placement == "PSRAM" and r.internal_taken == 372
+
+
+def test_the_next_boot_is_not_counted():
+    """Lines after the load (the next boot: no tracker, faster frames) stay out of the run."""
+    after = "\n" + "\n".join(
+        "[ft] r63:9000/10000/12000 w63:9000/10000/12000 dt20 fps=100 sl=0-0 ach=0 rl=0 st=0/0 lp=3"
+        for _ in range(20)
+    )
+    r = read(boot("PSRAM", 372, 3800, 3700, 31, 7, extra=after))
+    assert max(r.quiet.fps) == 31
+
+
+def test_pairs_verdict():
+    from p4_tracker_bench_core import verdict_pairs
+
+    def run(stack, fps):
+        return read(
+            boot("internal RAM", stack, 3800, 3700, fps, 6).replace(
+                "stack 32768 B", f"stack {stack} B"
+            )
+        )
+
+    same = [(run(12288, f), run(32768, f + d)) for f, d in [(39, 0), (36, 1), (35, -1), (38, 0)]]
+    v = verdict_pairs(same)
+    assert v.why == [] and "4 pairs" in v.summary
+    worse = [(run(12288, f - 3), run(32768, f)) for f in (39, 36, 35, 38)]
+    assert any("costs frames" in w for w in verdict_pairs(worse).why)
+    noisy = [(run(12288, 30), run(32768, 39)), (run(12288, 39), run(32768, 30))]
+    assert any("inconclusive" in w for w in verdict_pairs(noisy).why)

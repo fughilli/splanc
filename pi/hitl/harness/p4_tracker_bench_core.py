@@ -21,7 +21,7 @@ import re
 from dataclasses import dataclass, field
 
 _STARTED = re.compile(
-    r"\[tracker\] task started on the synthetic tracker, stack (\d+) B in (PSRAM|internal RAM) "
+    r"task started on the synthetic tracker, stack (\d+) B in (PSRAM|internal RAM) "
     r"\(internal RAM (\d+) -> (\d+) B free\)"
 )
 _CPU = re.compile(
@@ -32,6 +32,7 @@ _CPU = re.compile(
 _WIRE = re.compile(r"\[ft\] r\d+:\S+ w(\d+):")
 _LOAD_ON = "[fs] console: saving to flash"
 _LOAD_OFF = "[fs] flash load done"
+_RESET = re.compile(r"\brst:0x[0-9a-f]+ \(")
 _PANIC = re.compile(r"Guru Meditation|abort\(\) was called|Stack protection fault|assert failed")
 
 # PSRAM against internal RAM: slower than this is "clearly slower" (a mean pose step 25 %
@@ -95,6 +96,7 @@ def read(console: str) -> Run:
     r = Run()
     loaded = False
     seen = {"quiet": 0, "loaded": 0}
+    done = False
     for line in console.splitlines():
         m = _STARTED.search(line)
         if m:
@@ -104,10 +106,14 @@ def read(console: str) -> Run:
             r.locked = True
         if _LOAD_ON in line:
             loaded = True
-        if _LOAD_OFF in line:
-            loaded = False
         if not r.panic and _PANIC.search(line):
             r.panic = line.strip()
+        if _RESET.search(line):
+            break  # the next boot: no tracker, other LED counts
+        if _LOAD_OFF in line:
+            done = True  # the measurements end with the load (a crash after it still counts)
+        if done:
+            continue
         key = "loaded" if loaded else "quiet"
         w = r.loaded if loaded else r.quiet
         m = _CPU.search(line)
@@ -157,3 +163,56 @@ def verdict(internal: Run, psram: Run) -> list[str]:
                 f"{name}: {b.frames:.1f} frames/s with the stack in PSRAM, {a.frames:.1f} in internal RAM"
             )
     return why
+
+
+@dataclass
+class PairsVerdict:
+    why: list[str]
+    summary: str
+
+
+# The paired comparison must resolve the 3% limit: the standard error of the mean frame-rate
+# change at most half of it.
+MAX_SE = MAX_FPS_DROP / 2
+
+
+def verdict_pairs(pairs: list[tuple[Run, Run]]) -> PairsVerdict:
+    """12 KB (first) against 32 KB (second) boots, paired in alternation on one board. Boots
+    vary by several frames/s, so the verdict is on the mean of the per-pair relative change,
+    with its standard error: the mean drop under MAX_FPS_DROP and the error under MAX_SE."""
+    why = []
+    for k, (new, ref) in enumerate(pairs):
+        for name, r, want in (("12 KB", new, 12288), ("32 KB", ref, 32768)):
+            tag = f"pair {k + 1} {name}"
+            if r.placement != "internal RAM" or r.stack != want:
+                why.append(
+                    f"{tag}: not started in internal RAM with {want} B ({r.placement or 'not started'}, {r.stack})"
+                )
+            elif r.panic:
+                why.append(f"{tag} crashed: {r.panic}")
+            elif not r.locked or not r.quiet.fps or not r.quiet.pose_us:
+                why.append(f"{tag}: no lock or no quiet measurements")
+    if why or len(pairs) < 2:
+        return PairsVerdict(why or ["fewer than 2 pairs"], "")
+    d = [new.quiet.frames / ref.quiet.frames - 1 for new, ref in pairs]
+    n = len(d)
+    mean = sum(d) / n
+    sd = (sum((x - mean) ** 2 for x in d) / (n - 1)) ** 0.5
+    se = sd / n**0.5
+    step = [new.quiet.pose / ref.quiet.pose - 1 for new, ref in pairs]
+    ms = sum(step) / n
+    summary = (
+        f"{n} pairs: frame rate {mean * 100:+.1f}% (per-pair sd {sd * 100:.1f}%, "
+        f"standard error {se * 100:.1f}%), pose step {ms * 100:+.1f}%; "
+        f"12 KB {sum(p[0].quiet.frames for p in pairs) / n:.1f} frames/s, "
+        f"32 KB {sum(p[1].quiet.frames for p in pairs) / n:.1f}"
+    )
+    if se > MAX_SE:
+        why.append(
+            f"inconclusive: standard error {se * 100:.1f}% > {MAX_SE * 100:.1f}% ({summary})"
+        )
+    elif mean < -MAX_FPS_DROP:
+        why.append(f"the 12 KB stack costs frames: {summary}")
+    if ms > MAX_STEP_RATIO - 1:
+        why.append(f"the 12 KB stack slows the filter: {summary}")
+    return PairsVerdict(why, summary)

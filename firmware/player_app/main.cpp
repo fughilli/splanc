@@ -7013,7 +7013,7 @@ __attribute__((weak)) void link_force_c6_reset(void) {}
 #ifdef LM_TRACKER_BENCH
 // The tracker bench (--//firmware/p4:tracker_bench only; a released image has none of it).
 // tracker_module.cpp's; an image without the tracker has none.
-__attribute__((weak)) bool tracker_module_synth(bool) { return false; }
+__attribute__((weak)) bool tracker_module_synth(int) { return false; }
 // FLASH LOAD: until then, poll_flash_load() keeps a save in the writer.
 static int64_t g_flash_load_until_us = 0;
 // A 16 KB file saved again every 50 ms (latest wins in the queue: the writer is never idle),
@@ -7072,14 +7072,17 @@ void netstack_console_hook(const char *line, size_t len) {
     Log().printf("[link] console: resetting the front end\n");
     return;
   }
-  // The tracker bench (hitl_p4_tracker_bench.py): "TRACKER SYNTH PSRAM|INTERNAL" runs the
-  // tracker task on a synthetic tracker with its stack there; "FLASH LOAD <s>" keeps the
+  // The tracker bench (hitl_p4_tracker_bench.py): "TRACKER SYNTH INTERNAL|INTERNAL32|PSRAM"
+  // runs the tracker task on a synthetic tracker, its stack in internal RAM (as released),
+  // internal RAM at the old 32 KB (the reference), or PSRAM; "FLASH LOAD <s>" keeps the
   // file writer saving to flash for <s> seconds, as a burst of saved settings does.
 #ifdef LM_TRACKER_BENCH
   if (len >= 13 && strncasecmp(line, "TRACKER SYNTH", 13) == 0) {
     const bool internal = len >= 22 && strncasecmp(line + 14, "INTERNAL", 8) == 0;
-    Log().printf("[tracker] console: synthetic tracker, stack in %s: %s\n", internal ? "internal RAM" : "PSRAM",
-                 tracker_module_synth(internal) ? "starting" : "not started (no tracker module, or already running)");
+    const int mode = !internal ? 1 : (len >= 24 && strncmp(line + 22, "32", 2) == 0) ? 3 : 2;
+    Log().printf("[tracker] console: synthetic tracker, stack in %s: %s\n",
+                 mode == 1 ? "PSRAM" : mode == 3 ? "internal RAM (32 KB)" : "internal RAM",
+                 tracker_module_synth(mode) ? "starting" : "not started (no tracker module, or already running)");
     return;
   }
   if (len >= 10 && strncasecmp(line, "FLASH LOAD", 10) == 0) {

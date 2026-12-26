@@ -59,9 +59,9 @@
     },
     {
       "name": "tracker",
-      "_doc": "The Vive tracker's task (tracker_service.cpp; the released image has the tracker). Its stack is in PSRAM: it must reach no flash entry (test_psram_stacks_reach_no_flash).",
+      "_doc": "The Vive tracker's task (tracker_service.cpp; the released image has the tracker). Its 12 KB stack is internal RAM (in PSRAM it cost LED frames on the bench).",
       "symbol": "(anonymous namespace)::tracker_task(void*)",
-      "psram_stack": true,
+      "psram_stack": false,
       "reserved_from": [
         "firmware/p4/tracker/tracker_service.cpp",
         "kTaskStack = (\\d+) \\* 1024;",
