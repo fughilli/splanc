@@ -38,6 +38,9 @@ REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), 
 LIMITS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "limits.toml")
 HISTORY_URL = f"https://github.com/{ing.fxb.REPO}/releases/download/fxbench-data/"
 AUDIT_ASSET, MARGIN_ASSET = "hitl-limits.json", "hitl-limits-margin.json"
+FAILURES = os.path.join(os.path.dirname(LIMITS), "limit_failures.toml")
+FAILURES_ASSET = "hitl-limits-failures.json"
+CAUSES = ("main", "bad PR", "measurement", "rig")
 
 WINDOW_DAYS, MIN_DAYS, MIN_RUNS, MIN_BOARDS = 30, 28, 100, 4
 WORST_FACTOR = 2.0  # new limit / worst value; see `backtest`
@@ -54,11 +57,60 @@ def load_limits(path: str = LIMITS) -> list[dict]:
 gating = ing._gates  # main and merge-train runs: a PR's own runs measure unfinished work
 
 
+def load_failures(path: str = FAILURES) -> dict[tuple[str, int], dict]:
+    """limit_failures.toml by (limit id, run id)."""
+    with open(path, "rb") as f:
+        entries = tomllib.load(f)["failure"]
+    out: dict[tuple[str, int], dict] = {}
+    for e in entries:
+        if e["cause"] not in CAUSES or not e["why"].strip():
+            raise ValueError(f"{e['limit']}: needs a why and a cause of {CAUSES}: {e}")
+        for run in e["runs"]:
+            if (e["limit"], run) in out:
+                raise ValueError(f"{e['limit']}: run {run} is listed twice")
+            out[e["limit"], run] = e
+    return out
+
+
+def set_aside(r: dict, limit: dict, failures: dict) -> bool:
+    """Whether the run's failure was not main's, so its values say nothing about main. A
+    "bad PR" can only be one on a merge train: main's own runs carry none."""
+    cause = failures.get((limit["id"], r["run_id"]), {}).get("cause", "main")
+    return cause in ("measurement", "rig") or (cause == "bad PR" and r["lane"] != "main")
+
+
 def rows_of(rows: list[dict], limit: dict) -> list[dict]:
     return sorted(
         (r for r in rows if ing.series_key(r) in limit["series"] and gating(r)),
         key=lambda r: r["time"],
     )
+
+
+def failed_runs(rows: list[dict], limit: dict, now: datetime, failures: dict) -> list[dict]:
+    """Every run of the window that failed the limit, newest first, with its reason: the
+    dashboard's list, set aside or not."""
+    end = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    start = (now - timedelta(days=WINDOW_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    pick = min if "per_run" in limit else max
+    out: dict[int, dict] = {}
+    for r in rows_of(rows, limit):
+        if r.get("ok") is not False or not start <= r["time"] < end:
+            continue
+        seen = out.get(r["run_id"])
+        e = failures.get((limit["id"], r["run_id"]))
+        out[r["run_id"]] = {
+            "t": r["time"],
+            "id": limit["id"],
+            "run": r["run_id"],
+            "branch": r["branch"],
+            "rig": r.get("rig", ""),
+            "worst": pick(r["value"], seen["worst"]) if seen else r["value"],
+            "unit": r["unit"],
+            "cause": e["cause"] if e else "not explained",
+            "counts": "no" if set_aside(r, limit, failures) else "yes",
+            "why": e["why"] if e else "",
+        }
+    return sorted(out.values(), key=lambda x: x["t"], reverse=True)
 
 
 def _tail(n: int, p: float, k: int) -> float:
@@ -91,20 +143,27 @@ def value_limit(rs: list[dict], older: list[dict], step: float, factor=WORST_FAC
     return math.ceil(new / step - 1e-9) * step if step else new
 
 
-def audit(rows: list[dict], limit: dict, now: datetime) -> dict:
+def audit(rows: list[dict], limit: dict, now: datetime, failures: dict | None = None) -> dict:
     """One limit's state: measured, margin, and whether (and to what) it can be tightened."""
     end = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     start, long_start = (
         (now - timedelta(days=d)).strftime("%Y-%m-%dT%H:%M:%SZ") for d in (WINDOW_DAYS, LONG_DAYS)
     )
-    mine = [r for r in rows_of(rows, limit) if long_start <= r["time"] < end]
+    every = [r for r in rows_of(rows, limit) if long_start <= r["time"] < end]
+    mine = [r for r in every if not set_aside(r, limit, failures or {})]
+    aside = len({r["run_id"] for r in every if r["time"] >= start})
+    aside -= len({r["run_id"] for r in mine if r["time"] >= start})
     rs = [r for r in mine if r["time"] >= start]
     # an older run that failed its limit then says nothing about noise
     older = [r for r in mine if r["time"] < start and r.get("ok") is not False]
     share = "per_run" in limit
     out = {"id": limit["id"], "requirement": limit["requirement"], "what": limit["what"]}
     if not rs:
-        return out | {"status": "no data", "why": f"no value in {WINDOW_DAYS} days", "n": 0}
+        return (
+            out
+            | {"status": "no data", "why": f"no value in {WINDOW_DAYS} days", "n": 0}
+            | {"set_aside": aside}
+        )
     now_limit, values = rs[-1]["limit"], [r["value"] for r in rs]
     runs, boards = len({r["run_id"] for r in rs}), len({r.get("dut") for r in rs})
     days = (ing._parse_time(rs[-1]["time"]) - ing._parse_time(rs[0]["time"])).days
@@ -150,15 +209,18 @@ def audit(rows: list[dict], limit: dict, now: datetime) -> dict:
         "runs": runs,
         "boards": boards,
         "failed": failed,
+        "set_aside": aside,
         "first": rs[0]["time"],
         "last": rs[-1]["time"],
     }
 
 
-def margins(rows: list[dict], limit: dict) -> list[dict]:
+def margins(rows: list[dict], limit: dict, failures: dict | None = None) -> list[dict]:
     """The worst share of the limit used, per week, for the margin-over-time panel."""
     weeks: dict[str, float] = {}
     for r in rows_of(rows, limit):
+        if set_aside(r, limit, failures or {}):
+            continue
         room = 1 - r["limit"] if "per_run" in limit else r["limit"]
         if room:
             t = ing._parse_time(r["time"])
@@ -170,14 +232,15 @@ def margins(rows: list[dict], limit: dict) -> list[dict]:
 
 def assets(rows: list[dict], now: datetime) -> dict[str, list[dict]]:
     """The dashboard's data, published by ingest_hitl_metrics.py with the rest."""
-    limits = load_limits()
+    limits, why = load_limits(), load_failures()
     return {
-        AUDIT_ASSET: [audit(rows, x, now) for x in limits],
-        MARGIN_ASSET: [p for x in limits for p in margins(rows, x)],
+        AUDIT_ASSET: [audit(rows, x, now, why) for x in limits],
+        MARGIN_ASSET: [p for x in limits for p in margins(rows, x, why)],
+        FAILURES_ASSET: [f for x in limits for f in failed_runs(rows, x, now, why)],
     }
 
 
-def report(states: list[dict]) -> str:
+def report(states: list[dict], failed: list[dict] = ()) -> str:
     ready = [s for s in states if s["status"] == "ready"]
     lines = [
         "## Requirement limits against what the rigs measure",
@@ -200,6 +263,14 @@ def report(states: list[dict]) -> str:
             *(fmt(s[k], s["unit"]) for k in ("limit", "worst", "typical")),
         ]
         lines.append("| " + " | ".join([*cells, str(s["runs"]), state, new]) + " |")
+    if failed:
+        lines += ["", "Runs that failed a limit, with why (`limit_failures.toml`):", ""]
+        groups: dict[tuple, list[dict]] = {}
+        for f in failed:
+            groups.setdefault((f["id"], f["cause"], f["counts"], f["why"]), []).append(f)
+        for (id_, cause, counts, why), fs in groups.items():
+            aside = "" if counts == "yes" else ", set aside"
+            lines.append(f"- {id_}: {len(fs)} runs, {cause}{aside}. {why}".rstrip())
     return "\n".join(lines) + "\n"
 
 
@@ -354,11 +425,13 @@ def main() -> int:
             )
         return 0
     limits, now = load_limits(), datetime.now(timezone.utc)
-    states = [audit(rows, x, now) for x in limits]
-    print(report(states))
+    why = load_failures()
+    states = [audit(rows, x, now, why) for x in limits]
+    text = report(states, [f for x in limits for f in failed_runs(rows, x, now, why)])
+    print(text)
     if a.summary:
         with open(a.summary, "a") as f:
-            f.write(report(states))
+            f.write(text)
     if a.cmd == "propose":
         for x, s in zip(limits, states):
             if s["status"] == "ready" and x["edits"] and (not a.id or x["id"] in a.id):
