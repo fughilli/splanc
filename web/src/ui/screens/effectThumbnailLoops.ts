@@ -11,13 +11,18 @@ const RENDER_VERSION = 1;
 export const MAX_RENDERING = 3;
 /** Live tiles are drawn at native resolution up to this many pixels per edge. */
 const MAX_LIVE_EDGE = 256;
+/** The last frame of tiles that went off screen or whose list closed, by effect: up at
+ * once when the effect is next listed, until it is running again. */
+const lastFrames = new Map<string, HTMLCanvasElement>();
+const MAX_LAST_FRAMES = 60;
+const FADE_MS = 160;
 
 interface Request {
   key?: string;
   input?: Omit<ThumbnailRender, "id">;
   job?: number;
   /** Running live in the worker, which paints `canvas`. */
-  live?: { id: number; canvas: HTMLCanvasElement };
+  live?: { id: number; canvas: HTMLCanvasElement; size: number };
   poster?: Blob;
 }
 
@@ -28,6 +33,8 @@ interface Thumbnail {
   scene: EffectScene | undefined;
   request?: Request;
   image?: HTMLImageElement | HTMLCanvasElement;
+  /** The frame `image` is fading in over. */
+  under?: Element | undefined;
   /** Live rendering failed for this effect; use a recording. */
   recorded?: boolean;
   url?: string;
@@ -38,6 +45,22 @@ interface Thumbnail {
 /** The browser can hand a canvas to the worker (iOS 16.4 and later). */
 function canRunLive(): boolean {
   return typeof HTMLCanvasElement !== "undefined" && "transferControlToOffscreen" in HTMLCanvasElement.prototype;
+}
+
+function frameKey(tile: Thumbnail): string {
+  return `${tile.id} ${JSON.stringify(tile.scene ?? null)} ${tile.source}`;
+}
+
+function isLiveCanvas(image: Element): image is HTMLCanvasElement {
+  return image.classList.contains("fx-thumb-live");
+}
+
+function keepLastFrame(tile: Thumbnail, canvas: HTMLCanvasElement): void {
+  const key = frameKey(tile);
+  canvas.classList.remove("fx-thumb-over");
+  lastFrames.delete(key);
+  lastFrames.set(key, canvas);
+  if (lastFrames.size > MAX_LAST_FRAMES) lastFrames.delete(lastFrames.keys().next().value!);
 }
 
 /** Visible cards share one worker. `live` cards run the effect in it at the tile's
@@ -115,12 +138,32 @@ export class EffectThumbnailLoops {
   observe(host: HTMLElement, id: string, source: string, scene?: EffectScene): void {
     const tile: Thumbnail = { host, id, source, scene };
     this.tiles.set(host, tile);
+    const last = lastFrames.get(frameKey(tile));
+    if (last && this.live) {
+      lastFrames.delete(frameKey(tile));
+      this.place(tile, last);
+    }
     if (this.observer) this.observer.observe(host);
     else queueMicrotask(() => {
       if (this.tiles.get(host) !== tile || !host.isConnected) return;
       this.visible.add(tile);
       this.open(tile);
     });
+  }
+
+  /** The tiles changed size: redraw the live ones that got too large for their canvas. */
+  resize(): void {
+    for (const tile of this.visible) {
+      const drawn = tile.request?.live?.size;
+      if (drawn === undefined || this.liveSize(tile) <= drawn * 1.15) continue;
+      this.cancel(tile);
+      this.open(tile);
+    }
+  }
+
+  private liveSize(tile: Thumbnail): number {
+    const edge = (tile.host.clientWidth || 56) * (window.devicePixelRatio || 1);
+    return Math.min(MAX_LIVE_EDGE, Math.max(24, Math.round(edge)));
   }
 
   private open(tile: Thumbnail): void {
@@ -185,12 +228,11 @@ export class EffectThumbnailLoops {
     const id = ++this.nextId;
     const canvas = document.createElement("canvas");
     canvas.className = "fx-thumb-video fx-thumb-live";
-    const edge = (tile.host.clientWidth || 56) * (window.devicePixelRatio || 1);
-    const size = Math.min(MAX_LIVE_EDGE, Math.max(24, Math.round(edge)));
+    const size = this.liveSize(tile);
     try {
       const offscreen = canvas.transferControlToOffscreen();
       this.ensureWorker().postMessage({ live: { id, ...input, canvas: offscreen, size } } satisfies ThumbnailRequest, [offscreen]);
-      request.live = { id, canvas };
+      request.live = { id, canvas, size };
       this.lives.set(id, tile);
     } catch {
       this.useRecording(tile);
@@ -296,7 +338,22 @@ export class EffectThumbnailLoops {
   }
 
   private place(tile: Thumbnail, image: HTMLImageElement | HTMLCanvasElement, url?: string): void {
-    if (tile.image?.parentNode) tile.image.replaceWith(image);
+    const old = tile.image;
+    tile.under?.remove();
+    tile.under = undefined;
+    if (old && isLiveCanvas(old) && old.parentNode && isLiveCanvas(image) &&
+      typeof image.animate === "function") {
+      // A run starts over from its first frame: fade to it from the last one.
+      tile.under = old;
+      old.after(image);
+      image.classList.add("fx-thumb-over");
+      image.animate([{ opacity: 0 }, { opacity: 1 }], FADE_MS).onfinish = () => {
+        image.classList.remove("fx-thumb-over");
+        if (tile.under !== old) return;
+        old.remove();
+        tile.under = undefined;
+      };
+    } else if (old?.parentNode) old.replaceWith(image);
     else tile.host.replaceChildren(image);
     if (tile.url) URL.revokeObjectURL(tile.url);
     tile.image = image;
@@ -323,7 +380,10 @@ export class EffectThumbnailLoops {
   private close(tile: Thumbnail): void {
     this.cancel(tile);
     tile.shown = (tile.shown ?? 0) + 1;
+    tile.under?.remove();
+    tile.under = undefined;
     if (tile.image) {
+      if (isLiveCanvas(tile.image)) keepLastFrame(tile, tile.image);
       tile.image.removeAttribute("src");
       tile.image.remove();
       delete tile.image;
