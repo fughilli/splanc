@@ -12,6 +12,8 @@ from __future__ import annotations
 from layout_guard import Scenario
 
 RAIL_KEY = "splanc.desktop-nav.collapsed"
+DETAILS_KEY = "splanc.desktop-details.collapsed"
+TILES = {"splanc.library-view.effects": "tiles", "splanc.library-view.maps": "tiles"}
 LIST = ("wait_for", ".map-row", 15000)
 
 SCENARIOS = [
@@ -30,5 +32,23 @@ SCENARIOS = [
         steps=[LIST],
         settle_ms=600,
         expect=".maps-list",
+    ),
+    # The details panel as icons, with the libraries as tiles.
+    Scenario(
+        "shell-tiles-effects",
+        "#/effects",
+        seed={DETAILS_KEY: "true", **TILES},
+        steps=[LIST],
+        settle_ms=600,
+        expect=".maps-list--tiles",
+    ),
+    Scenario(
+        "shell-tiles-maps",
+        "#/maps",
+        search="?demo=device",
+        seed={DETAILS_KEY: "true", **TILES},
+        steps=[LIST],
+        settle_ms=600,
+        expect=".maps-list--tiles",
     ),
 ]

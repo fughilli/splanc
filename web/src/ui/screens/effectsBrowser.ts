@@ -23,6 +23,7 @@ import { effectSections, fixtureCard, starterBlurb, userTags } from "../../effec
 import { nowPlaying } from "../../store/nowPlaying";
 import { installEffectsHomeStyles } from "./effectsHome.css";
 import { librarySearch } from "./librarySearch";
+import { libraryViewControl } from "./libraryView";
 import { libraryCard } from "./libraryCard";
 import { createThumbnailWorker } from "../../fx/thumbnailStartup";
 import { ServerErrorReply, type LedMapperClient } from "../../net/client";
@@ -128,7 +129,7 @@ export function EffectsBrowserScreen(
     summary.append(body);
     if (m.action) {
       summary.append(Button({
-        label: m.action.label, block: true,
+        label: m.action.label, icon: "link", block: true,
         onClick: () => void import("./deviceSheet").then(({ openDeviceSheet }) => openDeviceSheet()),
       }));
     }
@@ -235,7 +236,12 @@ export function EffectsBrowserScreen(
   const tiles = new EffectThumbnailLoops(animateThumbnails(), createThumbnailWorker, liveThumbnails());
   const syncThumbnailMotion = (): void => tiles.setAnimate(animateThumbnails(), liveThumbnails());
 
+  const listEl = document.createElement("div");
+  listEl.className = "maps-list";
+  const view = libraryViewControl("effects", listEl, () => void refresh());
+
   const toolbar = librarySearch<Sort>({
+    viewToggle: view.button,
     label: "Search effects",
     sorts: [["updated", "Recent"], ["name", "Name"]],
     onSearch: (query) => {
@@ -251,9 +257,6 @@ export function EffectsBrowserScreen(
 
   const tagRow = document.createElement("div");
   tagRow.className = "maps-tags";
-
-  const listEl = document.createElement("div");
-  listEl.className = "maps-list";
 
   async function newEffect(): Promise<void> {
     const id = await effectStore.create({ name: "New effect" });
@@ -331,13 +334,14 @@ export function EffectsBrowserScreen(
 
   function row(e: StoredEffect): HTMLElement {
     const builtin = isBuiltinEffect(e.id);
+    const tile = view.view() === "tiles";
     const thumb = document.createElement("span");
     thumb.className = "map-thumb fxhome-thumb";
     const media = document.createElement("span");
     media.className = "fxhome-thumb-media";
     media.setAttribute("aria-hidden", "true");
     const mirror = document.createElement("canvas");
-    mirror.width = mirror.height = Math.max(96, Math.round(64 * window.devicePixelRatio || 0));
+    mirror.width = mirror.height = Math.min(256, Math.max(96, Math.round((tile ? 112 : 64) * window.devicePixelRatio || 0)));
     mirror.className = "fxhome-thumb-live";
     mirror.hidden = true;
     mirror.setAttribute("aria-hidden", "true");
@@ -360,7 +364,7 @@ export function EffectsBrowserScreen(
     const badge = document.createElement("span");
     badge.className = "fx-device-badge";
     badge.hidden = true;
-    name.append(badge);
+    (tile ? thumb : name).append(badge);
     // Built-ins: one plain line about the look (their seed date means nothing).
     const blurb = starterBlurb(e.id);
     if (blurb) {
@@ -383,6 +387,7 @@ export function EffectsBrowserScreen(
 
     const open = libraryCard("map-row", e.id, () => openTune(e, refresh), thumb, info);
     open.setAttribute("aria-label", `Open ${e.name}`);
+    if (tile) open.title = e.name;
     if (builtin) open.classList.add("fxhome-row--builtin");
     const r = document.createElement("div");
     r.className = "fxhome-row";

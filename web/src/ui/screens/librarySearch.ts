@@ -39,6 +39,8 @@ export function librarySearch<Sort extends string>(opts: {
   sorts: readonly (readonly [Sort, string])[];
   onSearch: (query: string) => void;
   onSort: (sort: Sort) => void;
+  /** Shown before the sort menu (the list/tiles switch). */
+  viewToggle?: HTMLElement;
 }): { el: HTMLElement; closeSort: () => void } {
   const bar = librarySearchBar(opts.label, opts.onSearch);
   const sortControl = document.createElement("div");
@@ -142,6 +144,7 @@ export function librarySearch<Sort extends string>(opts: {
     choices[(next + choices.length) % choices.length]?.focus();
   });
   sortControl.append(trigger, menu);
+  if (opts.viewToggle) bar.appendChild(opts.viewToggle);
   bar.appendChild(sortControl);
   return { el: bar, closeSort };
 }
