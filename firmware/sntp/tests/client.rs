@@ -43,6 +43,8 @@ struct World {
     dns: Option<Vec<[u8; 4]>>,
     sent: Vec<Tx>,
     inbox: Vec<Datagram>,
+    /// NTP requests to drop (lost on the way), per server address.
+    drop: Vec<([u8; 4], u32)>,
 }
 
 impl World {
@@ -53,6 +55,7 @@ impl World {
             dns,
             sent: vec![],
             inbox: vec![],
+            drop: vec![],
         }
     }
 
@@ -112,6 +115,10 @@ impl World {
             return;
         }
         assert_eq!(tx.dport, 123);
+        if let Some(d) = self.drop.iter_mut().find(|d| d.0 == tx.dst && d.1 > 0) {
+            d.1 -= 1;
+            return;
+        }
         let Some(&(_, srv)) = self.servers.iter().find(|s| s.0 == tx.dst) else {
             return;
         };
@@ -329,6 +336,63 @@ fn backoff_doubles_to_an_hour_when_synced_and_to_five_minutes_when_failing() {
     synced(w.run_round(&mut c, 400));
     assert_eq!(c.interval_s(), 3600);
     assert_eq!(c.stats.fails_in_row, 0);
+}
+
+#[test]
+fn a_lost_request_is_sent_once_more_in_the_same_round() {
+    // CI train 1225-434: the first round of a fresh lamp lost one pool server's
+    // answer and waited 15 + 30 s. One lost datagram is not a silent server.
+    let mut w = World::new(
+        vec![(POOL_A, good(10_000)), (POOL_B, good(12_000))],
+        Some(vec![POOL_A, POOL_B]),
+    );
+    w.drop.push((POOL_B, 1));
+    let mut c = Client::new(23);
+    c.set_network(net(&[]), w.now);
+    let s = synced(w.run_round(&mut c, 10));
+    assert!(s.confirmed);
+    let to_b = w.sent.iter().filter(|t| t.dst == POOL_B && t.dport == 123).count();
+    assert_eq!(to_b, 2, "one resend");
+    // Lost twice: silent, and the round is unconfirmed as before.
+    let mut w = World::new(
+        vec![(POOL_A, good(10_000)), (POOL_B, good(12_000))],
+        Some(vec![POOL_A, POOL_B]),
+    );
+    w.drop.push((POOL_B, 2));
+    let mut c = Client::new(29);
+    c.set_network(net(&[]), w.now);
+    assert_eq!(
+        w.run_round(&mut c, 10),
+        Some(Outcome::Failed(Fail::Unconfirmed))
+    );
+}
+
+#[test]
+fn an_unconfirmed_round_is_retried_quickly_twice_then_backs_off() {
+    let mut w = World::new(
+        vec![(POOL_A, good(10_000)), (POOL_B, Srv::Silent)],
+        Some(vec![POOL_A, POOL_B]),
+    );
+    let mut c = Client::new(31);
+    c.set_network(net(&[]), w.now);
+    let mut waits = vec![];
+    for _ in 0..4 {
+        assert_eq!(
+            w.run_round(&mut c, 400),
+            Some(Outcome::Failed(Fail::Unconfirmed))
+        );
+        waits.push(c.next_in_s(w.now).unwrap());
+    }
+    assert!(waits[0] <= 4 && waits[1] <= 4, "{waits:?}");
+    assert!((14..=17).contains(&waits[2]), "{waits:?}");
+    assert!((29..=34).contains(&waits[3]), "{waits:?}");
+    // B answers again: synced at the next round, and the quick retries are back.
+    w.servers[1].1 = good(12_000);
+    synced(w.run_round(&mut c, 400));
+    w.servers[1].1 = Srv::Silent;
+    w.now += 70 * S;
+    // A alone is now consistent with the accepted sample: taken.
+    synced(w.run_round(&mut c, 400));
 }
 
 #[test]
