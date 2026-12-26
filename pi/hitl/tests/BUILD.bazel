@@ -119,6 +119,7 @@ py_test(
         "test_phase_timer.py",
         "test_poe_switch.py",
         "test_pool.py",
+        "test_pool_timeouts.py",
         "test_power_core.py",
         "test_provision.py",
         "test_reach_preflight.py",
@@ -166,7 +167,10 @@ py_test(
         "//pi/hitl:nix/container.nix",  # test_esptool_reset: toolbox/harness parity
         "//pi/hitl:nix/hitl-darwin.nix",  # test_darwin_session_env: Mac session PATH
         "//pi/hitl:scripts/seed-bridge-recovery.sh",  # test_bridge_recovery_freshness
+        "//pi/hitl/harness:BUILD.bazel",  # test_pool_timeouts
+        "//pi/hitl/harness:hitl_test.bzl",
         "//pi/hitl/harness:py_sources",
+        "//pi/hitl/phone:BUILD.bazel",
         "//pi/hitl/phone:py_sources",
         "//pi/hitl/reserve:catalog.json",
         "//pi/hitl/reserve:catalog-mac.json",
