@@ -219,46 +219,63 @@ chosen peer, a `receive()` entry point with the sender's id, and per-peer arrays
 guarantees (ACKed hand-off, D-509) and the entry-point fix in `opt.rs`. That is a
 separate PR; the topic port is the carrier they will use.
 
-## 4. Part B: scenes (proposal)
+## 4. Part B: scenes
 
-A **scene** is a named, cue-able assignment of programs to fixtures, all on shared mesh
-time:
+Owner decisions (D-956): scenes take over Show Mode cueing (a cue is a scene); each entry
+uses a deck for its transition; scenes live in the effects library as their own kind;
+what an entry targets is a **lamp set** (a mesh group id on the wire; the UI never says
+"group").
+
+A **scene** is a list of up to 6 entries. Each entry says what one lamp set, or named
+members (node ids), or everyone else (neither) shows: a stored effect, its crossfade
+(`transition_ms`, up to 10 min) and optionally a brightness. A lamp shows the **first**
+entry that names it: its node, then a lamp set it is in, then an entry with neither. A
+lamp no entry names keeps what it shows.
 
 ```text
 scene "rock show"
-  rock          -> driver rockSpin.fxb, native IMU publishes imu/*   (prefix "")
-  group 3 (all) -> effect follow.fxb, uniforms {gain: 2}, keypoint "warm"
-  transition    crossfade 1.5 s
+  members [rock]   -> effect sc1f2e3d4c (the publisher's look), cut
+  lamp set "ring"  -> effect sc7a6b5c4d (follows rock/spin), 2 s
+  everyone else    -> effect sc0badc0de (a glow), 1.5 s
 ```
 
-- **Targets** are member node ids or **mesh group ids** (already on the wire, persisted
-  on each member, unused today). The agent's rooms map onto group ids, so "the living
-  room" in a scene is a group.
-- **Cue = one M6 scene message, extended** (one mechanism, not a parallel one). Today a
-  cue carries one look for all targets. It grows a list of (target -> blob hashes,
-  uniforms). Each member fetches only its own blobs (two-phase share), and everyone
-  switches at one `apply_at` (measured 0.4-1.9 ms spread, same frame). Whole-mesh M6
-  sharing becomes a scene with one entry targeting everyone.
-- **Transitions** use each member's deck B: at `apply_at` every member starts
-  `crossfade_to` its new program with the same duration, so the mesh fades as one.
-- **Joining mid-scene.** The gateway keeps the cued scene record (not just its own look).
-  A member that joins or re-syncs gets **its own** entry, plus `shared state`. Today's
-  catch-up sends the gateway's look to everyone, which would undo per-member assignments;
-  this is the main firmware change.
-- **Storage.** Authoring and the library live in the app and the agent, next to effects.
-  The cued scene is held by the gateway, and each member persists its own entry
-  (`/lfs/mesh_look.bin`), so a reboot comes back in the scene.
-- **Reconciled with what exists:**
-  - Keypoints stay the uniform presets inside an entry.
-  - Decks stay the per-member crossfade mechanism.
-  - Loops and schedules sequence scenes: a new entry or action kind, "cue scene X". A
-    scene cue made by a loop does not pause that loop; a manual cue pauses it as any
-    manual change does today.
-  - "Group" already means LED groups, agent rooms and mesh group ids. Scenes use mesh
-    group ids and say so in the UI ("fixture set").
-- **Owner input needed** before building: the app UX (where scenes are authored and cued;
-  Show Mode's DJ-style "cue" is deck loading, not a scene list), and whether scenes
-  belong in the same library as effects.
+**How it is built.** Every member keeps the mesh's scenes and the effects they name; a
+cue only says which scene and when.
+
+- **Store.** `StoreScene` (ClientMessage 172, relayed) adds or replaces a scene in
+  `/lfs/scenes.pb` (8 scenes, 1565 bytes at most, written atomically like the other
+  files). An encoded scene is at most 190 bytes, so one `mesh_send` carries it. Each entry's
+  effect goes first, with `mesh_send{inner: submit_effect{store}}` (feature `mesh_store`),
+  under `sc<fnv8>` of its program: short, and the same on every member.
+- **Cue.** `CueScene` (171, relayed) names the scene and a UTC anchor. Each member maps the
+  anchor onto the mesh show grid (the same frame everywhere, as schedules do), picks its own
+  entry, stages its stored effect onto deck B and glides to it over the entry's transition
+  (sched_ffi's staged load, the same path as a schedule's effect rule). The load is
+  persisted as the boot effect, and the file records the current scene, so a reboot comes
+  back in the scene. The grid needs the mesh wall record (the gateway's show epoch and wall
+  clock, which the app sets). A member without it (say, every lamp on its own SNTP clock)
+  maps the anchor through its own wall clock instead: the same instant to within the clocks'
+  error, but not pinned to one frame.
+- **Joining mid-scene.** The gateway keeps the cued scene. When a member joins or rejoins,
+  the catch-up sends it `store_scene` and `cue_scene` (anchor 0: at once) instead of the
+  gateway's own look, so it picks **its own** entry. Known limit: a member that has never
+  stored the scene's effects reports `SCENE_NO_EFFECT` and lists them as missing; saving
+  the scene again sends them.
+- **Manual changes end it.** A manual effect change on a lamp clears its current scene (no
+  catch-up resends it). A loop or schedule that cues a scene does not count as manual.
+- **Lamp sets** are mesh group ids, assigned through the gateway (`MeshAdmin.groups`) and
+  kept on each member, so a member picks the right entry offline too. Their names live in
+  the app and the agent.
+- **Loops and schedules** sequence scenes: `LoopEntry.scene_id` and the schedule action
+  `ScheduleScene`. Each member runs its own copy, so its own entry plays.
+- `GetScenes` (173) answers `SceneState` (85): the ids, the current scene, this member's
+  entry and effect, the anchor, effects it lacks, and with `id` that scene whole.
+- Firmware feature `mesh_scenes`. Older firmware ignores the arms (no reply), and the app
+  and agent check the feature first.
+
+Code: //firmware/schedule `scenes.rs` (the model and file, no_std),
+firmware/player_app `scene_ffi.rs` (arms, own entry, catch-up), main.cpp `scene_message`,
+web `net/scenes.ts` (the shared model), agent `meshScenes.ts`.
 
 ## 5. Part C: agent tools
 
@@ -288,7 +305,10 @@ Built on two firmware pieces (feature `mesh_topics`):
 | `publish_topic` | New | `values`: set a topic on members; `hz` / `scope` / `prefix`: their publish settings. `nodes` names members (the gateway only if its own node is named) |
 | `deploy_driver` | Changed | `nodes` (+ `gateway`): through the gateway to members by node id, compiled once; `name` |
 | `deploy_effect` | Changed | `nodes` (+ `gateway`): members by node id, also those the bridge has no connection to |
-| `save_scene`, `list_scenes`, `cue_scene` | New (with part B) | Author, list and cue scenes; `cue_scene` takes a transition |
+| `set_lamp_set` | New | Name a set of members (by node); each is told its lamp sets through the gateway |
+| `save_scene` | New | Entries per lamp set, members or everyone else, from library effects or source: stores each effect, then the scene, on every member; returns which nodes each entry reaches |
+| `list_scenes` | New | The gateway's scenes (each whole), the current one, lamp sets, and library scenes not on the lamps |
+| `cue_scene` | New | Every member crossfades to its own entry from one anchor (`in_ms` ahead, default 1.5 s); `transition_ms` overrides |
 | `mesh_send` | Changed | Relays every arm the firmware relays (web/src/net/mesh.ts `MESH_FIRMWARE_RELAYED`, checked against gateway.rs `RELAYED` by mesh_test), less the ones with their own tool |
 
 Skill text (agent/skill/SKILL.md): "the mesh, end to end" is the recipe: find the member
@@ -360,7 +380,7 @@ packet), a little above §2.6's 0.45 ms.
 ## 8. Plan
 
 1. **(a) #1543:** this doc, topics, neighbours, IMU as the first publisher, the tests above.
-2. **(b) Scenes:** after the owner reviews §4.
+2. **(b) Scenes:** §4 (D-956).
 3. **(c) Agent tools:** §5, after (b)'s shape is agreed (`list_topics`, `publish_topic`
    and the `get_mesh` changes can land before scenes).
 4. **Later:** effect `export`s, per-peer messaging built-ins (fx-mesh-state-and-agents.md

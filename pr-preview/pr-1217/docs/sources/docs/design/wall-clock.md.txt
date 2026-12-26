@@ -247,8 +247,13 @@ no app or bridge needed. Feature `sntp`.
   within the two error bounds + 50 ms). A lone answer counts when the round had one server
   or when it matches the last accepted sample within 1 s (+500 ppm of the time since).
   Otherwise the round fails (`DISAGREE`, `UNCONFIRMED`) and the clock is left alone.
+- **Loss.** A request with no answer after 2 s is sent once more (a new origin cookie)
+  before that server counts as silent, so one lost datagram doesn't fail the round.
 - **Backoff.** After a good round 64 s, doubling to 1 h. After a failed round 15 s,
   doubling to 5 min. A kiss-o'-death waits 5 min. A random 1/8 of the interval is added.
+  An `UNCONFIRMED` round (one answer, the second server silent) is retried after 3 s, at
+  most twice in a row, before that backoff: a fresh lamp has no clock until a round
+  confirms one (#843: two such rounds held a fresh lamp's first sync to 46 s).
 - **Error.** δ/2 + the server's root delay/2 + root dispersion. T4 is the radio's
   arrival: while a request is out, the netstack reaps with the MAC's RX vector and the
   client maps its 1 MHz stamp onto esp_timer by the reap-lag floor (`firmware/sntp`

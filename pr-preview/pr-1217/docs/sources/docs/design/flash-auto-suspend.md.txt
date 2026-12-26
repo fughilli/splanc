@@ -373,8 +373,11 @@ relock frame (r about 237 k cycles against a median of 205 k) even at the top pr
 something still ran inside that frame: an interrupt, or a task at the same priority. A
 timing threshold such as "r above X" or "l above the best seen" depends on the program and
 the image, and it cannot judge the first relock of a generation. The Prober instead
-**confirms**: it keeps a lock only when a second relock in the same generation probes within
-1/40 (2.5%) of the best `l` so far. A relock frame locks that frame's own working set, which is a
+**confirms**: it keeps a lock only when it probes within 1/40 (2.5%, of the best `l` so far)
+of an earlier relock in the same generation. Any earlier relock counts, not only the best:
+a best can come from a probe window of lighter frames rather than a better lock, and the
+two relocks that agree need not be next to each other (relock_force, train 1226-435, gen
+39: 146.6 k, a light 140.1 k, then 144.3 k). A relock frame locks that frame's own working set, which is a
 fixed size for a given program and image, so two undisturbed relocks agree closely: within 1.8% even with the netstack flooded, while
 the bad locks probed 7-20% slower.
 A disturbed relock holds fewer of the frame's lines and probes several % slower. A lock that

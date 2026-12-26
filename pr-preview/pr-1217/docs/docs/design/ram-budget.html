@@ -670,33 +670,38 @@ are gated to the inter-frame gap.</p>
 <p>The P4 has 32 MB of PSRAM, but the LED buffers, the SDIO link to its C6 and the Ethernet
 driver need internal, DMA-capable RAM, and static RAM comes straight out of it.
 <code class="docutils literal notranslate"><span class="pre">//firmware/player_app:p4_internal_ram_budget_test</span></code> predicts what each configuration leaves
-from the ELF and measured line items (<code class="docutils literal notranslate"><span class="pre">p4_internal_ram_budget.json</span></code>). On main, 2026-12-25:</p>
+from the ELF and measured line items (<code class="docutils literal notranslate"><span class="pre">p4_internal_ram_budget.json</span></code>). Each must keep 16 KB. On 2026-12-26:</p>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
 <tr class="row-odd"><th class="head"><p>Configuration</p></th>
 <th class="head text-right"><p>Left over</p></th>
-<th class="head"><p>Gated</p></th>
 </tr>
 </thead>
 <tbody>
 <tr class="row-even"><td><p>1024 + 1024 LEDs, C6 link</p></td>
-<td class="text-right"><p>33,012</p></td>
-<td><p>yes, at least 16 KB</p></td>
+<td class="text-right"><p>70,564</p></td>
 </tr>
 <tr class="row-odd"><td><p>512 + 512 LEDs, C6 link, Ethernet</p></td>
-<td class="text-right"><p>31,016</p></td>
-<td><p>yes, at least 16 KB</p></td>
+<td class="text-right"><p>54,784</p></td>
 </tr>
-<tr class="row-even"><td><p>1024 + 1024 LEDs, C6 link, Ethernet</p></td>
-<td class="text-right"><p>-10,072</p></td>
-<td><p>no: Ethernet already fails here (<code class="docutils literal notranslate"><span class="pre">emac_init</span></code>)</p></td>
+<tr class="row-even"><td><p>512 + 512 LEDs, C6 link, Vive tracker</p></td>
+<td class="text-right"><p>45,468</p></td>
+</tr>
+<tr class="row-odd"><td><p>1024 + 1024 LEDs, C6 link, Ethernet</p></td>
+<td class="text-right"><p>33,280</p></td>
 </tr>
 </tbody>
 </table>
 </div>
-<p><code class="docutils literal notranslate"><span class="pre">board.max_leds</span></code> can’t protect these on the P4: <code class="docutils literal notranslate"><span class="pre">led_store_begin</span></code> sizes it from
-<code class="docutils literal notranslate"><span class="pre">esp_get_free_heap_size()</span></code>, which counts PSRAM, so it is always 2048.</p>
+<p>The released image has the tracker module’s statics too, 5.7 KB less in every row. Boards had
+2 to 3.5 KB less than predicted in the last row (29.8 KB free, 25.5 KB on the released build).</p>
+<p><strong>What is not in this heap.</strong> The per-LED store (positions and topology, 19 B per LED) is in
+PSRAM: it is read in order as a frame is shaded, and frames cost the same as with it in
+internal RAM. The firmware update’s 31 KB of buffers exist only while an update runs, the
+16 KB output buffer in PSRAM.</p>
+<p>Who gets this heap first, and what a lamp does when its configuration doesn’t fit:
+<a class="reference internal" href="p4-c6-split.html"><span class="std std-doc">p4-c6-split.md</span></a> §3.2.</p>
 </section>
 </section>
 
