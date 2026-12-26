@@ -81,6 +81,7 @@ import threading
 import time
 from contextlib import ExitStack, contextmanager
 
+import hitl_metrics
 from ble_lock_core import ssh_limit_s
 from hitl_mesh_apply_at_skew import TimeDut, _hello, _rpc
 from hitl_mesh_smoke import _load_effect, _wait_lease
@@ -98,6 +99,7 @@ from mesh_gateway_core import (
     gw_results,
     latency_summary,
     member_results,
+    metrics,
     parse_device_log,
     parse_telemetry,
     refusals,
@@ -1722,6 +1724,8 @@ def run(args: argparse.Namespace) -> int:
 
         resets = {d.label: [t for t in d.since(start_mark[d.label]) if is_reset(t)] for d in duts}
         ok, why = verdict(phases, n_members)
+        for m in metrics(phases):
+            hitl_metrics.emit("mesh_gateway", m.pop("metric"), m.pop("value"), m.pop("unit"), **m)
         if record.get("errors"):
             ok, why = False, why + [f"phase {k} raised {v}" for k, v in record["errors"].items()]
         record.update({"phases": phases, "resets": resets, "verdict": {"pass": ok, "reasons": why}})
