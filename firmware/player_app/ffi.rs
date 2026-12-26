@@ -1691,6 +1691,25 @@ pub unsafe extern "C" fn lm_set_tls_info(
     t.persisted = persisted;
 }
 
+/// littlefs usage as main.cpp last measured it (fs_usage_refresh, after each write and off
+/// the render path): used, total and the space it keeps free for a map replacement.
+/// total 0 = never measured. Written by the firmware task that measured it, read by
+/// get_storage: three independent words, a torn read is at worst one write stale.
+static FS_USAGE: [core::sync::atomic::AtomicU32; 3] = [
+    core::sync::atomic::AtomicU32::new(0),
+    core::sync::atomic::AtomicU32::new(0),
+    core::sync::atomic::AtomicU32::new(0),
+];
+
+/// Publish littlefs usage (bytes): what is in use, the filesystem's size, and the space
+/// kept free for replacing the map (a saved effect or keypoint is refused before it).
+#[no_mangle]
+pub extern "C" fn lm_set_fs_usage(used: u32, total: u32, reserve: u32) {
+    FS_USAGE[0].store(used, core::sync::atomic::Ordering::Relaxed);
+    FS_USAGE[1].store(total, core::sync::atomic::Ordering::Relaxed);
+    FS_USAGE[2].store(reserve, core::sync::atomic::Ordering::Relaxed);
+}
+
 /// The device's mDNS service: `<name>._splanc._tcp.local` on the wss/HTTPS port,
 /// host `splanc-<mac tail>.local` (and the name as a host, `name_label`), TXT id/name/fw/path (+ `tls` = the TLS
 /// identity's state, once published) — from the player's live identity, so a
@@ -2188,6 +2207,8 @@ pub unsafe extern "C" fn lm_player_handle(
         // The per-device TLS identity's state + pin (set by the firmware through
         // lm_set_tls_info): answers over BLE too, before wss is reachable.
         Some(ARM_GET_TLS_INFO) => handle_get_tls_info(),
+        // How full littlefs is, as main.cpp last measured it (lm_set_fs_usage).
+        Some(ARM_GET_STORAGE) => handle_get_storage(),
         // Framerate autoscaler override (FUG-82): pin / unpin / hold the target.
         Some(ARM_SET_FPS) => handle_set_fps(frame),
         // The motion sensor's snapshot (sensor_ffi.rs), zero-copy into `out`;
@@ -3942,6 +3963,7 @@ const ARM_LIST_KEYPOINTS: u32 = 42;
 const ARM_GET_KEYPOINT: u32 = 43;
 const ARM_BLEND_KEYPOINTS: u32 = 44;
 const ARM_GET_TLS_INFO: u32 = 45;
+const ARM_GET_STORAGE: u32 = 174;
 const ARM_SET_FPS: u32 = 46;
 const ARM_GET_SENSORS: u32 = 48;
 const ARM_CALIBRATE_SENSORS: u32 = 49;
@@ -4011,6 +4033,8 @@ macro_rules! features {
         // The effect store (submit_effect{store}, list / load / delete_stored_effect):
         // docs/design/effect-store.md.
         "effect_store",
+        // get_storage: how full littlefs is (main.cpp measures it after each write).
+        "storage",
         // Rolling stride (docs/design/rolling-stride.md): start_mapping
         // strideMode "rolling" masks with stride_lit_rolling at the ABSOLUTE
         // pattern frame, which main.cpp passes to lm_pattern_color.
@@ -5087,6 +5111,16 @@ unsafe fn handle_get_tls_info() -> pb::ServerMessage {
     let _ = t.r#cert_sha256.push_str(tls_sha());
     t.r#persisted = (*addr_of!(TLS_ID)).persisted;
     pb::ServerMessage { r#msg: Some(pb::ServerMessage_::Msg::TlsInfo(t)) }
+}
+
+/// get_storage: littlefs usage as main.cpp last published it (lm_set_fs_usage).
+fn handle_get_storage() -> pb::ServerMessage {
+    let s = pb::StorageInfo {
+        r#used_bytes: FS_USAGE[0].load(core::sync::atomic::Ordering::Relaxed),
+        r#total_bytes: FS_USAGE[1].load(core::sync::atomic::Ordering::Relaxed),
+        r#reserve_bytes: FS_USAGE[2].load(core::sync::atomic::Ordering::Relaxed),
+    };
+    pb::ServerMessage { r#msg: Some(pb::ServerMessage_::Msg::StorageInfo(s)) }
 }
 
 /// list_effects: one entry per loaded deck (deck A's is the persisted one: boot

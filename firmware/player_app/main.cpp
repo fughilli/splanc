@@ -8406,6 +8406,23 @@ static bool fs_defer(const char *path, const uint8_t *a, size_t a_len, const uin
   return fs_wq_put(path, a, a_len, b, b_len, remove_op);
 }
 
+static const size_t kFsUploadReserve = 128 * 1024;
+static const size_t kFsMapMax = 128 * 1024;
+static const size_t kFsBlock = 4096;
+// Space a saved effect or keypoint must leave free (fxs_fs_write): kFsUploadReserve plus,
+// while the map is smaller than the largest one, the difference.
+static size_t fs_map_reserve(size_t map) {
+  return kFsUploadReserve + (map < kFsMapMax ? kFsMapMax - map : 0);
+}
+static size_t fs_map_size() {
+  FILE *mf = fs_open(kMapPath, "rb");
+  if (mf == nullptr) return 0;
+  fseek(mf, 0, SEEK_END);
+  long sz = ftell(mf);
+  fclose(mf);
+  return sz > 0 ? (size_t)sz : 0;
+}
+
 static void fs_usage_refresh() {
   if (!g_fs_usage_stale || !fs_ok) return;
   g_fs_usage_stale = false;
@@ -8414,6 +8431,8 @@ static void fs_usage_refresh() {
   if (esp_littlefs_info(kFsPartition, &total, &used) == ESP_OK) {
     g_fs_total = total;
     g_fs_used = used;
+    // get_storage: what is used, the size, and what a saved effect must leave free.
+    lm_set_fs_usage((uint32_t)used, (uint32_t)total, (uint32_t)fs_map_reserve(fs_map_size()));
   }
   lm_prio_restore(prio);
 }
@@ -8741,9 +8760,6 @@ static void kp_fs_remove(const uint8_t *name, size_t len) {
 // upload.tmp next to the old. So a store is refused (-2, store_no_space) unless, after
 // it, the filesystem keeps kFsUploadReserve free plus, while the map is smaller than the
 // largest one, the difference.
-static const size_t kFsUploadReserve = 128 * 1024;
-static const size_t kFsMapMax = 128 * 1024;
-static const size_t kFsBlock = 4096;
 static int32_t fxs_fs_write(const uint8_t *name, size_t len, const uint8_t *a, size_t a_len, const uint8_t *b,
                             size_t b_len) {
   char path[48];
@@ -8762,16 +8778,8 @@ static int32_t fxs_fs_write(const uint8_t *name, size_t len, const uint8_t *a, s
     // plus one block of metadata slack.
     size_t need = ((a_len + b_len + kFsBlock - 1) / kFsBlock + 1) * kFsBlock;
     size_t map = g_pre_map_size > 0 ? (size_t)g_pre_map_size : 0;
-    if (g_pre_map_size < 0) {  // not read ahead (never for the store arms)
-      FILE *mf = fs_open(kMapPath, "rb");
-      if (mf != nullptr) {
-        fseek(mf, 0, SEEK_END);
-        long sz = ftell(mf);
-        fclose(mf);
-        map = sz > 0 ? (size_t)sz : 0;
-      }
-    }
-    size_t reserve = kFsUploadReserve + (map < kFsMapMax ? kFsMapMax - map : 0);
+    if (g_pre_map_size < 0) map = fs_map_size();  // not read ahead (never for the store arms)
+    size_t reserve = fs_map_reserve(map);
     size_t free_b = total > used ? total - used : 0;
     if (free_b < need + reserve) {
       Log().printf("[fxs] store refused: %u B free of %u, need %u + %u reserved for a map upload\n",
