@@ -22,6 +22,8 @@ from mesh_invite_core import (
     verdict,
     verdict_ble,
     verdict_camp,
+    verdict_member_ota,
+    verdict_member_ota_multihop,
 )
 
 INV = (
@@ -287,3 +289,54 @@ def test_verdict_camp():
     assert not ok and "control_sweep" in why[0]
     ok, why = verdict_camp(_camp_phases(sweep={"found_ch": None}), {}, {})
     assert not ok and "sweep" in why[0]
+
+
+def _ota_phases(**over) -> dict:
+    p = {
+        "form": {"formed": True},
+        "invite": {"joined": True},
+        "camp": {"camp_lines": ["[mesh] camp: on ch 1 (mesh-only: no AP)"]},
+        "control": {"sent": 8, "ok": 8},
+        "member_ota": {
+            "handoff_error": "MESH_ADMIN_OK",
+            "finish": "STATE_INSTALLED",
+            "healthy": True,
+            "back_member": True,
+            "camped_after": True,
+            "joins_after": [],
+            "control": {"drops": 0, "busy": 0, "relayed_sent": 90, "relayed_ok": 90},
+        },
+        "control_after": {"sent": 8, "ok": 8},
+    }
+    for k, v in over.items():
+        p[k] = {**p[k], **v}
+    return p
+
+
+def test_verdict_member_ota():
+    ok, why = verdict_member_ota(_ota_phases(), {"a": [], "b": [], "c": ["boot"]}, {})
+    assert ok, why
+    ok, why = verdict_member_ota(_ota_phases(), {"a": ["rst:0x3"]}, {})
+    assert not ok and "a reset" in why[0]
+    bad = {"control": {"drops": 2, "busy": 0, "relayed_sent": 90, "relayed_ok": 90}}
+    ok, why = verdict_member_ota(_ota_phases(member_ota=bad), {}, {})
+    assert not ok and "drops" in why[0]
+    ok, why = verdict_member_ota(_ota_phases(member_ota={"finish": "STATE_FAILED"}), {}, {})
+    assert not ok and "install" in why[0]
+
+
+def test_verdict_member_ota_multihop():
+    relayed = {"relay_line": "[mesh] ota relay: 1f48 through 1130 ch 1", "relay_ready": True}
+    p = _ota_phases(member_ota=relayed)
+    p["deaf"] = {"deaf": True}
+    ok, why = verdict_member_ota_multihop(p, {"c": ["boot"]}, {})
+    assert ok, why
+    # A direct proxy (a still heard c) is not the multi-hop path.
+    p = _ota_phases(member_ota={"relay_line": None, "relay_ready": False})
+    p["deaf"] = {"deaf": True}
+    ok, why = verdict_member_ota_multihop(p, {}, {})
+    assert not ok and any("relay" in w for w in why)
+    # The single-hop gates still hold.
+    p = _ota_phases(member_ota={**relayed, "finish": "STATE_FAILED"})
+    ok, why = verdict_member_ota_multihop(p, {}, {})
+    assert not ok and "install" in why[0] and any("deaf" in w for w in why)

@@ -1011,6 +1011,8 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
           actions.close?.();
           appState.connect(url, name);
         },
+        // A member's firmware through this fixture, over the mesh (design §19).
+        updateMember: (node, name) => void import("./flashSheet").then((m) => m.openMemberUpdateSheet(client, node, name)),
       }));
     }
     if (deviceHasEffectStore(w)) extras.append(StoredEffectsSection(client));

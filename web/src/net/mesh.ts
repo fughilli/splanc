@@ -143,6 +143,9 @@ export interface MeshMemberInfo {
   /** Its leased IPv4 address, base64 of 4 bytes in network order (proto3 JSON `bytes`;
    * empty: not leased, older firmware, or not yet heard). See [[memberLanUrl]]. */
   lanIpv4?: string;
+  /** Its loader takes a firmware update over the mesh (§19; absent: an older loader, which
+   * updates only over USB, or its capabilities not heard yet). */
+  meshOta?: boolean;
   // The topology (get_mesh{topology}; empty from older firmware).
   /** Mesh hops its status took to reach the connected fixture (1 = a direct neighbour). */
   hops?: number;
@@ -338,6 +341,8 @@ export interface MeshAdminResultInfo {
   /** provision: the provisioner token (16 bytes, desk D-324). Keep it per fixture: it lets
    * this user leave or re-provision the fixture without an admin grant. */
   provisionerToken?: Uint8Array;
+  /** ota_tunnel: the member loader's reply (an encoded ServerMessage). */
+  reply?: Uint8Array | string;
 }
 
 /** A `mesh` server message (MeshInfo oneof): a result, a state or an admin answer. */
@@ -360,7 +365,11 @@ export type MeshAdminOp =
   | { eject: { node: number; keyHash: Uint8Array } }
   | { setMode: { mode: number } }
   | { invite: { node: number; keyHash: Uint8Array; nonce: number; notAfter?: number; sig: Uint8Array } }
-  | { nearby: { on: boolean } };
+  | { nearby: { on: boolean } }
+  /** Hand a member its update (design §19.1): the signed manifest (108 B). */
+  | { otaHandoff: { node: number; manifest: Uint8Array } }
+  /** One OTA ClientMessage (encoded) for that member's loader; no frame = poll. */
+  | { otaTunnel: { node: number; frame?: Uint8Array } };
 
 /** MeshMode values (ledmapper.proto). */
 export const MESH_MODE = { closed: 0, locked: 1, open: 2 } as const;
@@ -385,6 +394,7 @@ const ADMIN_ERRORS: Record<string, string> = {
   MESH_ADMIN_UNSUPPORTED: "this fixture cannot do that",
   MESH_ADMIN_NO_MEMORY: "the fixture does not have enough free memory to turn its mesh on",
   MESH_ADMIN_ADMIN_ONLY: "only the mesh's owner can do that",
+  MESH_ADMIN_MEMBER_TOO_OLD: "that lamp's bootloader is too old to update over the mesh; update it once over USB",
 };
 const ADMIN_ERROR_NUM = ["", ...Object.keys(ADMIN_ERRORS)];
 
@@ -510,6 +520,27 @@ export function meshResultCode(r: MeshResultInfo | undefined): string | null {
 export function meshResultError(r: MeshResultInfo | undefined): string | null {
   const name = meshResultCode(r);
   return name === null ? null : SEND_ERRORS[name] ?? name;
+}
+
+/** What `setMemberBrightness` needs of a client (net/client.ts). */
+export interface MemberRelayClient {
+  meshSend(inner: ClientMessage, opts: { nodes?: number[]; skipGateway?: boolean; timeoutMs?: number }): Promise<MeshResultInfo>;
+}
+
+/** Sets member `node`'s brightness (0..1) through the connected gateway, which relays it to
+ * that member alone and leaves its own. The way the app reaches one member individually: a
+ * member that joined by invite has no IP address of its own, so the app has no direct
+ * connection to it (only Bluetooth, one phone at a time). Rejects with the gateway's
+ * refusal, or when the member did not apply it. */
+export async function setMemberBrightness(client: MemberRelayClient, node: number, brightness: number): Promise<void> {
+  const b = Math.min(1, Math.max(0, brightness));
+  const r = await client.meshSend({ type: "set_brightness", brightness: b } as unknown as ClientMessage, { nodes: [node], skipGateway: true });
+  const err = meshResultError(r);
+  if (err !== null) throw new Error(err);
+  const st = r.members?.find((m) => m.node === node)?.status;
+  if (st === 1 || st === "MESH_MEMBER_MISSING") throw new Error("the lamp did not answer through the mesh");
+  if (st === 2 || st === "MESH_MEMBER_REFUSED") throw new Error("the lamp refused it");
+  if (st === 3 || st === "MESH_MEMBER_FAILED") throw new Error("the lamp could not apply it");
 }
 
 /** Gateway refusals after which the app sends the change to the connected fixture alone.
