@@ -158,9 +158,11 @@ py_library(
         "ble_rename_core.py",
         "board_apply_core.py",
         "board_caps.py",
+        "bridge_app_e2e_core.py",
         "bridge_mesh_join_core.py",
         "bridge_recovery.py",
         "bridge_recovery_freshness.py",
+        "bridge_update_core.py",
         "c3_boot_core.py",
         "clock_app_core.py",
         "clock_rtc_absent_core.py",
@@ -3593,6 +3595,86 @@ py_test(
         "hitl",
         "manual",
     ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# The app adds the Splanc bridge to a lamp mesh (D-629, D-840): the real app
+# (//web:ios_payload, headless Chromium) pairs with pi-bridge-1 through a relay this test
+# hosts, makes a mesh of two rig-1 C6s and runs "Add bridge to mesh" end to end; then the
+# bridge's tools (MCP through the relay) send to the whole mesh with the app's delegation.
+# Pure logic: bridge_app_e2e_core.
+#   bazel run //pi/hitl/harness:bridge_app_e2e -- --server http://hitl-rig-1:8087
+py_test(
+    name = "bridge_app_e2e",
+    timeout = "eternal",
+    srcs = [
+        "hitl_bridge_app_e2e.py",
+        "hitl_bridge_mesh_join.py",
+        "hitl_led_capture.py",
+        "hitl_led_timing.py",
+        "hitl_mesh_app_e2e.py",
+        "hitl_mesh_apply_at_skew.py",
+        "hitl_mesh_gateway.py",
+        "hitl_mesh_join_admin.py",
+        "hitl_mesh_smoke.py",
+        "hitl_mesh_spike.py",
+    ],
+    data = [
+        "mesh_serial_bridge.py",
+        ":mesh_gateway_fxbs",
+        "//agent:mcp",
+        "//agent:wasm",
+        "//firmware/player_app:esp32c6_netstack_meshdev_flashbundle",
+        "//web:ios_payload",
+    ],
+    env = {
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_SKU": "esp32c6",
+        "MESH_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_meshdev_flashbundle.tar",
+        "MESH_FXB_RUNFILE": "_main/pi/hitl/harness/meshTint.fxb",
+        "MESH_WEB_RUNFILE": "_main/web/ios_payload",
+    },
+    imports = ["."],
+    main = "hitl_bridge_app_e2e.py",
+    # Not in the hitl lane yet: the golden bridge (1.4.0) predates the flow. A release
+    # gate run by hand (proposal D-840); it joins the lane once 1.5.0 is the golden.
+    tags = ["manual"],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "//tools/ui_layout:layout_guard",
+        "@rules_python//python/runfiles",
+        requirement("playwright"),
+        requirement("websockets"),
+    ],
+)
+
+# A bridge system update through the real updater (D-840): splanc-hitl-ota installs the
+# given toplevel (TEST-signed, tryboot trial, health check); --expect commit | rollback
+# (the toplevel-pi3-hitl-bad-* twins). Pure logic: bridge_update_core.
+#   bazel run //pi/hitl/harness:bridge_update -- --server http://hitl-rig-1:8087 \
+#       --install /nix/store/...-nixos-system-... --expect rollback
+py_binary(
+    name = "bridge_update",
+    srcs = [
+        "hitl_bridge_mesh_join.py",
+        "hitl_bridge_update.py",
+        "hitl_led_capture.py",
+        "hitl_led_timing.py",
+        "hitl_mesh_apply_at_skew.py",
+        "hitl_mesh_gateway.py",
+        "hitl_mesh_join_admin.py",
+        "hitl_mesh_smoke.py",
+        "hitl_mesh_spike.py",
+    ],
+    imports = ["."],
+    main = "hitl_bridge_update.py",
+    tags = ["manual"],
     deps = [
         ":harness",
         "//pi/server",
