@@ -146,6 +146,24 @@ static void test_retry_backoff_bounded_never_gives_up() {
   assert(waited == 362000);  // ten tries: 2+4+8+16+32 s, then a minute each
 }
 
+// MESH ON under the heap floor: a stored membership rejoins (warned), only a new join is
+// refused. The numbers: a C6 at 1024 LEDs, a member before the update (rig-5, 12-25: 76,568 B
+// free at boot, block 56,800 B with the tick stack).
+static void test_stored_member_with_many_leds_rejoins() {
+  using namespace lm_mesh_disc_pause;
+  const uint32_t block = 56800, free_1024 = 76568;
+  assert(free_1024 - block < kHeapFloor);  // it does run under the floor
+  // After the update, at every restart (boot), and MESH ON by hand after MESH OFF: rejoin.
+  assert(on_policy(free_1024, block, /*stored=*/true, /*forced=*/false, /*kept=*/false) == On::kWarn);
+  // A new join by hand at 1024 LEDs: refused (MESH ON force: warned).
+  assert(on_policy(free_1024, block, false, false, false) == On::kRefuse);
+  assert(on_policy(free_1024, block, false, true, false) == On::kWarn);
+  // Room for the floor (512 LEDs: 99,784 B idle), or a kept block: no warning either way.
+  assert(on_policy(99784, block, false, false, false) == On::kOk);
+  assert(on_policy(99784, block, true, false, false) == On::kOk);
+  assert(on_policy(free_1024, block, false, false, /*kept=*/true) == On::kOk);
+}
+
 int main(int argc, char **argv) {
   return rr::RunCases(argc, argv, "mesh_disc_pause",
                       {
@@ -161,5 +179,6 @@ int main(int argc, char **argv) {
                           {"replay_1225_415_peer_link", test_replay_1225_415_peer_link},
                           {"headroom_keeps_floor", test_headroom_keeps_floor},
                           {"retry_backoff_bounded_never_gives_up", test_retry_backoff_bounded_never_gives_up},
+                          {"stored_member_with_many_leds_rejoins", test_stored_member_with_many_leds_rejoins},
                       });
 }

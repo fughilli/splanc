@@ -25,7 +25,7 @@ import { ensureUnlocked, isMemberOf, MeshAdminFailure, provisionFixture, waitFor
 import { LedMapperClient } from "../../net/client";
 import { connectionRegistry, deviceHostKey } from "../../net/connectionRegistry";
 import { nativeSocketFactory } from "../../net/nativeSocket";
-import { flowSteps, provisionFailureText, type MeshFlowMode, type MeshFlowStep } from "./meshFlowModel";
+import { flowSteps, joinAnywayText, provisionFailureText, type MeshFlowMode, type MeshFlowStep } from "./meshFlowModel";
 
 /** A connection to one fixture for the flow. */
 export interface MeshFlowClient extends MeshAdminClient {
@@ -78,6 +78,8 @@ interface FixtureRow {
   state: RowState;
   text: string;
   node?: number;
+  /** It refused for memory (NO_MEMORY: many LEDs): "Join anyway" can send force. */
+  lowMemory?: boolean;
 }
 
 function para(text: string, cls: string): HTMLParagraphElement {
@@ -307,12 +309,17 @@ export function MeshFlowScreen(router: Router, mode: MeshFlowMode, opts: { meshI
       : ok > 0
         ? Button({ label: "Continue", variant: "primary", onClick: () => void startJoined() })
         : null;
-    const retry = !running && failed > 0 ? Button({ label: failed > 1 ? "Try the failed ones again" : "Try again", onClick: () => void provisionAll(rows.filter((r) => r.state === "err")) }) : null;
+    // Fixtures that refused for memory: trying again gives the same answer, so they get
+    // "Join anyway" (with what may happen) instead of "Try again".
+    const low = running ? [] : rows.filter((r) => r.state === "err" && r.lowMemory);
+    const other = rows.filter((r) => r.state === "err" && !r.lowMemory);
+    const retry = !running && other.length > 0 ? Button({ label: other.length > 1 ? "Try the failed ones again" : "Try again", onClick: () => void provisionAll(other) }) : null;
+    const anyway = low.length > 0 ? Button({ label: "Join anyway", onClick: () => void provisionAll(low, { force: true }) }) : null;
     page({
       title: running ? "Setting up your fixtures" : failed ? "Some fixtures didn't join" : "All set up",
       lead: running ? "Keep this screen open. Each fixture takes a few seconds." : `${ok} of ${rows.length} in “${rec?.name ?? meshName}”.`,
-      body: [stepList()],
-      actions: actions(primary, ...(retry ? [retry] : []), ...(!running && ok === 0 ? [Button({ label: "Back", onClick: back })] : [])),
+      body: [stepList(), ...(low.length ? [para(joinAnywayText(low.map((r) => r.dev.label)), "cf-note mf-anyway-note")] : [])],
+      actions: actions(primary, ...(anyway ? [anyway] : []), ...(retry ? [retry] : []), ...(!running && ok === 0 ? [Button({ label: "Back", onClick: back })] : [])),
     });
   }
 
@@ -380,20 +387,21 @@ export function MeshFlowScreen(router: Router, mode: MeshFlowMode, opts: { meshI
     await provisionAll(rows);
   }
 
-  async function provisionAll(which: FixtureRow[]): Promise<void> {
+  async function provisionAll(which: FixtureRow[], opts: { force?: boolean } = {}): Promise<void> {
     for (const r of which) {
       r.state = "waiting";
       r.text = "Waiting…";
+      r.lowMemory = false;
     }
     render();
     for (const r of which) {
       if (disposed) return;
-      await provisionOne(r);
+      await provisionOne(r, opts);
       render();
     }
   }
 
-  async function provisionOne(r: FixtureRow): Promise<void> {
+  async function provisionOne(r: FixtureRow, opts: { force?: boolean } = {}): Promise<void> {
     const mesh = rec!;
     const set = (state: RowState, text: string): void => {
       r.state = state;
@@ -418,7 +426,7 @@ export function MeshFlowScreen(router: Router, mode: MeshFlowMode, opts: { meshI
       const site = await meshStore.siteSecret(mesh.meshId);
       let res;
       try {
-        res = await provisionFixture(conn.client, mesh, site);
+        res = await provisionFixture(conn.client, mesh, site, opts);
       } finally {
         site.fill(0);
       }
@@ -429,6 +437,7 @@ export function MeshFlowScreen(router: Router, mode: MeshFlowMode, opts: { meshI
       const s = await waitForMember(conn.client, mesh.meshId, { timeoutMs: 20_000, aborted: () => disposed });
       set("ok", isMemberOf(s, mesh.meshId) ? "Joined" : "Mesh on; still finding the others");
     } catch (e) {
+      r.lowMemory = e instanceof MeshAdminFailure && e.code === "MESH_ADMIN_NO_MEMORY";
       set("err", e instanceof MeshAdminFailure ? provisionFailureText(e.code, e.message) : (e as Error).message);
     } finally {
       conn?.release();
