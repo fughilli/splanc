@@ -35,6 +35,45 @@ INFRA_RESULTS = {
 }
 SNTP = ("CLOCK_SOURCE_SNTP", "sntp")
 
+# The lamp's own retry schedule (firmware/sntp/src/client.rs), which the sync bound follows:
+# the public pool path loses answers now and then (#843: two rounds "unconfirmed" in train
+# 1225-434, synced after 46 s against a fixed 30 s), so the gate allows each failed round the
+# lamp reported its scheduled wait and checks the lamp kept to it, instead of a fixed window.
+FAIL_FIRST_S = 15
+FAIL_MAX_S = 300
+UNCONFIRMED_RETRY_S = 3
+UNCONFIRMED_QUICK = 2
+# One round at most: DNS (3 tries x 1.5 s) + NTP (2 sends x 2 s), s.
+ROUND_S = 8.5
+# More failed rounds than this before the first sync: the rig's way out is broken (D-648).
+MAX_FAILS = 4
+UNCONFIRMED = ("CLOCK_NTP_RESULT_UNCONFIRMED", "unconfirmed")
+
+
+def scheduled_waits(results: list[str]) -> list[float]:
+    """The longest wait (s, jitter included) the lamp may take after each failed round,
+    given the failures in order (the client's backoff)."""
+    out, quick = [], 0
+    for i, r in enumerate(results):
+        wait = min(FAIL_FIRST_S << min(i - quick, 8), FAIL_MAX_S)
+        if r in UNCONFIRMED and quick < UNCONFIRMED_QUICK:
+            quick += 1
+            wait = UNCONFIRMED_RETRY_S
+        out.append(wait + max(wait // 8, 1) + 1.0)
+    return out
+
+
+def fail_sequence(sync_ntp: list[dict]) -> list[tuple[str, int]]:
+    """(result, first next_poll_s seen) for each failed round before the first sync, from the
+    sync phase's clock_state.ntp readings (fails counts them)."""
+    seen: dict[int, tuple[str, int]] = {}
+    for n in sync_ntp:
+        f = int(n.get("fails", 0) or 0)
+        res = ntp_result(n)
+        if f and f not in seen and res and "SYNCED" not in res.upper():
+            seen[f] = (res, int(n.get("nextPollS", n.get("next_poll_s", -1)) or -1))
+    return [seen[k] for k in sorted(seen)]
+
 
 @dataclass
 class Report:
@@ -43,6 +82,8 @@ class Report:
     synced_after_s: float | None = None
     # clock_state.ntp at the end of the sync phase (last_result, server, rtt_ms, ...).
     ntp: dict = field(default_factory=dict)
+    # Every clock_state.ntp read during the sync phase, in order.
+    sync_ntp: list[dict] = field(default_factory=list)
     # Rounds before / after set_clock_config{sync_now}.
     rounds_before: int = 0
     rounds_after: int = 0
@@ -56,8 +97,27 @@ def ntp_result(ntp: dict) -> str:
     return str(ntp.get("lastResult", ntp.get("last_result", "")) or "")
 
 
+def sync_bound(rep: Report, sync_timeout_s: float) -> tuple[float, list[str]]:
+    """The sync bound: `sync_timeout_s` for a first round that works, plus, per failed round
+    the lamp reported, its scheduled wait and one more round; and what the lamp did that its
+    schedule does not allow (a longer wait, too many failed rounds)."""
+    fails = fail_sequence(rep.sync_ntp)
+    waits = scheduled_waits([r for r, _ in fails])
+    why = []
+    if len(fails) > MAX_FAILS:
+        why.append(
+            f"{len(fails)} failed rounds before the first sync (> {MAX_FAILS}): the rig's way to a "
+            f"time server is broken ({', '.join(r for r, _ in fails)})"
+        )
+    for i, ((res, nxt), w) in enumerate(zip(fails, waits), 1):
+        if nxt > w:
+            why.append(f"failed round {i} ({res}) waits {nxt} s, its schedule allows {w:.0f} s")
+    return sync_timeout_s + sum(w + ROUND_S for w in waits), why
+
+
 def verdict(rep: Report, sync_timeout_s: float) -> tuple[str, list[str]]:
-    """PASS: the clock became valid from SNTP within `sync_timeout_s`, every read is SNTP and
+    """PASS: the clock became valid from SNTP within `sync_timeout_s` plus the lamp's own
+    retry schedule for any round that failed (sync_bound), every read is SNTP and
     within MAX_DELTA_MS (and its own error) of the harness's UTC window, a sync_now ran another
     round, and render ran with no late frame in the gated phases. FAIL otherwise, including
     when the client says the rig offered no reachable server (a rig fault: D-648)."""
@@ -71,8 +131,14 @@ def verdict(rep: Report, sync_timeout_s: float) -> tuple[str, list[str]]:
             )
         else:
             why.append(f"never synced: {res}")
-    elif rep.synced_after_s > sync_timeout_s:
-        why.append(f"synced only after {rep.synced_after_s:.0f} s (> {sync_timeout_s:.0f})")
+    else:
+        bound, sched = sync_bound(rep, sync_timeout_s)
+        why += sched
+        if rep.synced_after_s > bound:
+            why.append(
+                f"synced only after {rep.synced_after_s:.0f} s (> {bound:.0f}: {sync_timeout_s:.0f} s "
+                f"plus the retry schedule of {len(fail_sequence(rep.sync_ntp))} failed round(s))"
+            )
     reads = [r for r in rep.readings if r.phase == "read"]
     if rep.synced_after_s is not None and not reads:
         why.append("read: no reading")
