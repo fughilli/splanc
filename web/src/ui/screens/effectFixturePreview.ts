@@ -5,8 +5,9 @@ import { isStripEffect, isTopologyAware } from "../../fx/effectTopology";
 import { LiveEffectPreview } from "../../fx/livePreview";
 import { compileScript, deriveLedTopology, FxPreview } from "../../fx/preview";
 import { PREVIEW_FPS } from "../../fx/previewGrid";
+import { planPreviewLevels, PreviewCost } from "../../fx/previewQuality";
 import type { UniformValueFlat } from "../../net/proto";
-import { renderSettings } from "../../store/appearance";
+import { getAppearance, renderSettings } from "../../store/appearance";
 import type { StoredEffect } from "../../store/effectStore";
 import { loadSceneLayout } from "../../store/previewMap";
 import { extractTopology } from "../../topology/extract";
@@ -19,6 +20,8 @@ export interface FixtureLayout {
 
 const MAX_STAGE_EDGE = 384;
 const MIRROR_SIZE = 96;
+/** Main-thread time per 60 Hz frame the stage may use at high quality. */
+const STAGE_BUDGET_MS = 6;
 
 /** One running VM supplies both the fixture stage and its matching card. */
 export class EffectFixturePreview {
@@ -228,20 +231,33 @@ export class EffectFixturePreview {
         preview.dispose();
         return;
       }
+      const cost = getAppearance().effectPreviewQuality === "high" ? new PreviewCost() : null;
+      let plannedAt = 0;
       const redraw = (): void => {
         const stageVisible = this.stageVisible();
-        const width = stageVisible ? this.el.clientWidth || MIRROR_SIZE : MIRROR_SIZE;
-        const height = stageVisible ? this.el.clientHeight || MIRROR_SIZE : MIRROR_SIZE;
+        const mirrorSize = this.mirror?.width || MIRROR_SIZE;
+        const width = stageVisible ? this.el.clientWidth || mirrorSize : mirrorSize;
+        const height = stageVisible ? this.el.clientHeight || mirrorSize : mirrorSize;
         view.showLedGlow = stageVisible && ledCount <= 1024;
-        view.renderFrame(width, height, Math.min(1, MAX_STAGE_EDGE / Math.max(width, height)));
+        const ratio = cost
+          ? (stageVisible ? window.devicePixelRatio || 1 : 1) * cost.settings.scale
+          : Math.min(1, MAX_STAGE_EDGE / Math.max(width, height));
+        view.renderFrame(width, height, ratio);
         if (version === this.version) this.paint(canvas);
       };
       const dt = 1 / PREVIEW_FPS;
       const live = new LiveEffectPreview(preview, (frame, steps) => {
+        const start = performance.now();
         for (let i = frame; i < frame + steps; i++) preview.tick(i * dt, dt, i, ledCount);
         view.setLedColors(preview.shadeAll(positions));
         redraw();
-      }, ledCount > 4096 ? 15 : ledCount > 1024 ? 20 : 30);
+        if (!cost) return;
+        const now = performance.now();
+        cost.record(now - start, now);
+        if (now - plannedAt < 500) return;
+        plannedAt = now;
+        cost.setLevel(planPreviewLevels([cost], STAGE_BUDGET_MS, now)[0]!);
+      }, () => cost ? PREVIEW_FPS / cost.settings.every : ledCount > 4096 ? 15 : ledCount > 1024 ? 20 : 30);
       this.live = live;
       this.redraw = redraw;
       preview.setTopology(deriveLedTopology(map, topology));
