@@ -75,6 +75,7 @@
 #pragma once
 
 #include <esp_expression_with_stack.h>  // the tick runs on its own stack (in the mesh block)
+#include "mesh_block_class.h"           // the block on a heap size class (a freed block comes back)
 #include "mesh_disc_pause.h"            // discovery pauses while a BLE central is connected (#1360)
 #include <mbedtls/ecdh.h>                // the device key's ECDH (M7)
 #include <mbedtls/ecp.h>
@@ -323,7 +324,15 @@ constexpr uint32_t kTickStack = 14 * 1024;
 #endif
 
 uint32_t block_len() { return (ns_mesh_size() + 15u) & ~15u; }
-// The block (mesh + tick stack) a MESH OFF kept, zeroed, for the next MESH ON. A freed block
+// The tick's mutex lives in the block, past the tick stack (in the bytes up to the class).
+static_assert(sizeof(StaticSemaphore_t) <= lm_mesh_block::kLockAllowance, "mesh_ffi.rs LOCK_AND_HEAP counts 96 B");
+StaticSemaphore_t *lock_slot(uint8_t *block) { return reinterpret_cast<StaticSemaphore_t *>(block + block_len() + kTickStack); }
+// The whole allocation: mesh, tick stack and mutex, up to a heap size class start
+// (mesh_block_class.h: a freed block of that size is found again whatever lands next to it).
+uint32_t alloc_len() {
+  return lm_mesh_block::alloc_len(block_len() + kTickStack + sizeof(StaticSemaphore_t), lm_mesh_block::kHeapOverhead);
+}
+// The block (mesh + tick stack + mutex) a MESH OFF kept, zeroed, for the next MESH ON. A freed block
 // can't be had back: the heap (TLSF) searches from a request's size rounded up to its next
 // size class (1 KB steps at 50 KB), so once the rest of the hole the block was cut from is in
 // use, its own ~50.3 KB hole serves 50164 B at most and MESH ON failed with 80 KB free
@@ -419,20 +428,12 @@ bool on() {
     return false;
   }
   print_heap("before_on");
-  uint32_t len = block_len() + kTickStack;
+  uint32_t len = alloc_len();
   uint8_t *block = g_spare;
   const bool kept = block != nullptr;
   g_spare = nullptr;
   if (!block) block = static_cast<uint8_t *>(heap_caps_malloc(len, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
-  SemaphoreHandle_t lock = block ? xSemaphoreCreateMutex() : nullptr;
-  if (block && !lock) {
-    if (kept) {
-      g_spare = block;  // still kept for the next try
-    } else {
-      free(block);
-    }
-    block = nullptr;
-  }
+  SemaphoreHandle_t lock = block ? xSemaphoreCreateMutexStatic(lock_slot(block)) : nullptr;
   if (!block) {
     Console().printf("[mesh] fail on: no %lu-byte block\n", (unsigned long)len);
     print_heap("on_failed");
@@ -456,7 +457,7 @@ bool on() {
   g_create_job = nullptr;
   const uint32_t create_used = painted_used(stack, kTickStack);
   if (!j.result) {
-    vSemaphoreDelete(lock);
+    vSemaphoreDelete(lock);  // before the memset: it lives in the block
     memset(block, 0, len);
     g_spare = block;  // kept: a fresh malloc of it could fail the same way
     Console().printf("[mesh] fail on: create refused\n");
@@ -518,11 +519,11 @@ void off() {
   if (lm_mesh_staged_cancel) lm_mesh_staged_cancel();  // the render task drops our frame first (M6)
   g_mesh = nullptr;
   uint8_t *block = static_cast<uint8_t *>(ns_mesh_destroy(m));
+  vSemaphoreDelete(lock);  // before the memset: it lives in the block
   if (block) {
-    memset(block, 0, block_len() + kTickStack);  // it held the mesh key and sessions
-    g_spare = block;                            // for the next MESH ON (see g_spare)
+    memset(block, 0, alloc_len());  // it held the mesh key and sessions
+    g_spare = block;                // for the next MESH ON (see g_spare)
   }
-  vSemaphoreDelete(lock);
   Console().printf("[mesh] ok off\n");
   print_heap("after_off");
 }
@@ -795,6 +796,15 @@ extern "C" uint32_t lm_mesh_on_tick_stack(uint32_t (*fn)(void)) {
   return lm_mesh::g_stack_ret;
 }
 
+// The tick stack's fewest free bytes since MESH ON, for the status [stack] line (`meshtick=`).
+// Everything that runs on it counts: the tick, session crypto, joins and the staged FX load
+// (lm_mesh_on_tick_stack). D-966 step 1: the peak a smaller tick stack is sized from, over
+// every HITL run's serial log. UINT32_MAX with the mesh off (nothing to report).
+extern "C" uint32_t lm_mesh_tick_stack_free() {
+  if (!g_mesh) return UINT32_MAX;
+  return lm_mesh::kTickStack - lm_mesh::tick_stack_used();
+}
+
 // One MESH INFO / NB / STATS line (`what` 0 / 1 / 2, line `idx`) into `out`: its length,
 // 0 when the mesh is off or there is no such line. The front end (relay_main.cpp) sends its
 // MESH INFO to the P4's console, its own console being unwired on the P4 boards.
@@ -870,7 +880,7 @@ void discover(const char *why) {
     g_disc_wait.pending = false;
     return;
   }
-  const uint32_t block = block_len() + kTickStack;
+  const uint32_t block = alloc_len();
   const uint32_t largest = (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
   const uint32_t free_now = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
   if (!g_spare && (largest < block || free_now < block + kDiscoverHeadroom)) {

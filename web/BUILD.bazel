@@ -46,6 +46,9 @@ build_info_file(
 exports_files([
     # The mesh relay list, checked against the firmware's by //firmware/mesh:mesh_test.
     "src/net/mesh.ts",
+    # The About page's dependency list, checked against the manifests by //tools/about:deps_test.
+    "package.json",
+    "src/ui/screens/aboutDeps.ts",
     # The generated language table, checked fresh by //fx_compiler:lang_test.
     "src/effects/editor/lang-table.gen.ts",
     # The generated peripheral registry, checked fresh by //peripherals:registry_test.
@@ -200,6 +203,7 @@ copy_to_bin(
         # Member telemetry (#1424: get_mesh{telemetry}) and the device-log reader it rides on.
         "src/net/meshTelemetry.ts",
         "src/net/meshMember.ts",  # members' names, programs and topics (get_mesh, list_topics)
+        "src/net/scenes.ts",  # scenes (save_scene / list_scenes / cue_scene; the app's Scenes)
         "src/net/deviceLog.ts",
         "src/net/deviceLogRecords.ts",
         "src/net/lastReset.ts",

@@ -5,14 +5,15 @@
  * disclosures for every third-party dependency the web app ships.
  *
  * Content is static and offline-friendly: no network calls, links open in a new
- * tab. The dependency roster is a hand-maintained list of what actually ships in
- * the bundle (runtime libraries + self-hosted fonts) — keep it in sync when the
- * shipped dependencies in web/package.json or the bundled fonts change.
+ * tab. The contributors are generated from GitHub (tools/about/gen_contributors.py);
+ * the open-source software is listed in aboutDeps.ts.
  */
 
 import { assetUrl } from "../../assetBase";
 import { appBuildInfo, buildLabel, commitUrl } from "../../buildInfo";
+import { CONTRIBUTORS } from "../../gen/contributors";
 import { Card, icon } from "../kit";
+import { DEP_GROUPS } from "./aboutDeps";
 import { openWhatsNew } from "../whatsnew/whatsNew";
 import { installAboutStyles } from "./about.css";
 import type { Router, Screen } from "../app/router";
@@ -39,64 +40,6 @@ const USER_GUIDE_PATH = "user-guide/index.html";
 function docsUrl(path: string): string {
   return isNativePlatform() ? APP_BASE + path : assetUrl(path);
 }
-
-interface Contributor {
-  name: string;
-  url: string;
-}
-
-const CONTRIBUTORS: Contributor[] = [{ name: "Kevin Balke", url: "https://fughil.li" }];
-
-interface Dependency {
-  name: string;
-  license: string;
-  url?: string;
-}
-
-/**
- * Third-party components shipped in the web bundle. Runtime libraries first,
- * then the self-hosted workspace fonts (see kit/fonts.css). Grouped for display.
- */
-const DEP_GROUPS: { title: string; note: string; deps: Dependency[] }[] = [
-  {
-    title: "Libraries",
-    note: "Runtime dependencies bundled into the app.",
-    deps: [
-      {
-        name: "@bufbuild/protobuf",
-        license: "Apache-2.0",
-        url: "https://github.com/bufbuild/protobuf-es",
-      },
-      { name: "esptool-js", license: "Apache-2.0", url: "https://github.com/espressif/esptool-js" },
-      {
-        name: "web-serial-polyfill",
-        license: "Apache-2.0",
-        url: "https://github.com/google/web-serial-polyfill",
-      },
-    ],
-  },
-  {
-    title: "Icons",
-    note: "Tabler outline SVGs used across the interface.",
-    deps: [{ name: "Tabler Icons 3.55.0", license: "MIT", url: assetUrl("licenses/tabler-icons.txt") }],
-  },
-  {
-    title: "Fonts",
-    note: "Self-hosted typefaces, latin-subset.",
-    deps: [
-      { name: "Inter", license: "SIL OFL 1.1", url: "https://github.com/rsms/inter" },
-      { name: "Open Sans", license: "Apache-2.0", url: "https://github.com/googlefonts/opensans" },
-      { name: "Nunito", license: "SIL OFL 1.1", url: "https://github.com/googlefonts/nunito" },
-      { name: "IBM Plex Mono", license: "SIL OFL 1.1", url: "https://github.com/IBM/plex" },
-      { name: "Fira Code", license: "SIL OFL 1.1", url: "https://github.com/tonsky/FiraCode" },
-      {
-        name: "Courier Prime",
-        license: "SIL OFL 1.1",
-        url: "https://github.com/quoteunquoteapps/CourierPrime",
-      },
-    ],
-  },
-];
 
 /** An external link that opens safely in a new tab. */
 function extLink(text: string, href: string): HTMLAnchorElement {
@@ -238,7 +181,17 @@ function aboutBody(): HTMLElement {
   contribList.className = "about-contributors";
   for (const c of CONTRIBUTORS) {
     const li = document.createElement("li");
-    li.append(c.name, " — ", extLink(prettyHost(c.url), c.url));
+    li.append(extLink(c.name, c.url));
+    if (c.role) {
+      const role = document.createElement("span");
+      role.className = "about-contributor-role";
+      role.textContent = c.role;
+      li.append(role);
+    }
+    const areas = document.createElement("span");
+    areas.className = "about-contributor-areas";
+    areas.textContent = c.areas.join(" · ");
+    li.append(areas);
     contribList.appendChild(li);
   }
 
@@ -271,11 +224,14 @@ function aboutBody(): HTMLElement {
     ),
   );
   for (const group of DEP_GROUPS) {
-    const g = document.createElement("div");
+    const g = document.createElement("details");
     g.className = "about-dep-group";
-    const gh = document.createElement("h3");
+    const gh = document.createElement("summary");
     gh.className = "about-dep-group-title";
-    gh.textContent = group.title;
+    const count = document.createElement("span");
+    count.className = "about-dep-count metric";
+    count.textContent = String(group.deps.length);
+    gh.append(group.title, count);
     const gn = document.createElement("p");
     gn.className = "about-dep-note";
     gn.textContent = group.note;
@@ -284,14 +240,7 @@ function aboutBody(): HTMLElement {
     for (const dep of group.deps) {
       const li = document.createElement("li");
       li.className = "about-dep";
-      const nameEl = dep.url
-        ? extLink(dep.name, dep.url)
-        : (() => {
-            const s = document.createElement("span");
-            s.className = "about-dep-name";
-            s.textContent = dep.name;
-            return s;
-          })();
+      const nameEl = extLink(dep.name, dep.url);
       const lic = document.createElement("span");
       lic.className = "about-dep-license";
       lic.textContent = dep.license;
@@ -385,9 +334,4 @@ function linkRow(label: string, value: HTMLElement): HTMLElement {
   cap.textContent = label;
   row.append(cap, value);
   return row;
-}
-
-/** Strip protocol/trailing slash so a URL reads as a bare host for link text. */
-function prettyHost(url: string): string {
-  return url.replace(/^https?:\/\//, "").replace(/\/$/, "");
 }

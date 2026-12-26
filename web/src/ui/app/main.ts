@@ -150,6 +150,10 @@ async function main(): Promise<void> {
   void import("../screens/loopBuilder").then(({ setLoopCompiler }) =>
     setLoopCompiler((src) => (tuneWorker ??= new FxCompilerWorker()).compile(src)),
   );
+  // The scene editor stores each entry's compiled effect on the lamps (sceneEditor.ts).
+  void import("../screens/sceneEditor").then(({ setSceneCompiler }) =>
+    setSceneCompiler((src) => (tuneWorker ??= new FxCompilerWorker()).compile(src)),
+  );
   // The kiosk visitor's "Make your own" sheet (it compiles with the worker).
   setKioskScratchOpener((ctx) => void import("../screens/kioskScratch").then((m) => m.openKioskScratch(ctx)));
   shell.attach(router);
