@@ -472,6 +472,9 @@ pub extern "C" fn ns_mesh_size() -> u32 {
 /// - (limit) 40,852: the whole allocation sized to a heap class start, with the tick's mutex in
 ///   it (mesh_block_class.h; the 96 B lock was its own allocation). Room under it: 92 B, 76 B
 ///   after #1200 (40,776, +16 B, under the 64 B rule).
+/// - main less 920 B (39,856 on 0d1cdb1f, from 40,776): the console's test traffic state
+///   (`MESH TEST`, 920 B) on its own allocation, made only when a test runs or test traffic
+///   arrives (D-966 step 1). Room under the 40,852 limit: about 1 KB less #1782's replay watch.
 #[cfg(target_arch = "riscv32")]
 const BLOCK_HOLE: usize = 56_308;
 /// Kept free in that hole: the largest block moves by a few hundred bytes between runs. One
