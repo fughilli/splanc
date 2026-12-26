@@ -148,7 +148,7 @@
       },
       "gridPos": {
         "h": 9,
-        "w": 14,
+        "w": 24,
         "x": 0,
         "y": 6
       },
@@ -177,12 +177,12 @@
             },
             {
               "selector": "requirement",
-              "text": "requirement",
+              "text": "req.",
               "type": "string"
             },
             {
-              "selector": "unit",
-              "text": "unit",
+              "selector": "status",
+              "text": "state",
               "type": "string"
             },
             {
@@ -192,7 +192,7 @@
             },
             {
               "selector": "worst",
-              "text": "worst in 30 days",
+              "text": "worst",
               "type": "number"
             },
             {
@@ -201,8 +201,18 @@
               "type": "number"
             },
             {
+              "selector": "unit",
+              "text": "unit",
+              "type": "string"
+            },
+            {
+              "selector": "proposed",
+              "text": "proposed",
+              "type": "number"
+            },
+            {
               "selector": "used_pct",
-              "text": "limit used %",
+              "text": "used %",
               "type": "number"
             },
             {
@@ -211,19 +221,9 @@
               "type": "number"
             },
             {
-              "selector": "status",
-              "text": "state",
-              "type": "string"
-            },
-            {
               "selector": "why",
               "text": "why",
               "type": "string"
-            },
-            {
-              "selector": "proposed",
-              "text": "proposed",
-              "type": "number"
             }
           ],
           "filters": []
@@ -235,16 +235,16 @@
           "options": {
             "indexByName": {
               "limit on": 0,
-              "requirement": 1,
-              "unit": 2,
+              "req.": 1,
+              "state": 2,
               "limit": 3,
-              "worst in 30 days": 4,
+              "worst": 4,
               "typical": 5,
-              "limit used %": 6,
-              "runs": 7,
-              "state": 8,
-              "why": 9,
-              "proposed": 10
+              "unit": 6,
+              "proposed": 7,
+              "used %": 8,
+              "runs": 9,
+              "why": 10
             }
           }
         }
@@ -313,6 +313,54 @@
                 "value": 0
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "limit on"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 360
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "^(req.|unit|used %|runs)$"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 75
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "^(limit|worst|typical|proposed)$"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 95
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "state"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
           }
         ]
       },
@@ -330,10 +378,10 @@
         "uid": "grafanacloud-infinity"
       },
       "gridPos": {
-        "h": 9,
-        "w": 10,
-        "x": 14,
-        "y": 6
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 15
       },
       "targets": [
         {
@@ -438,7 +486,7 @@
         "h": 14,
         "w": 24,
         "x": 0,
-        "y": 15
+        "y": 23
       },
       "targets": [
         {
@@ -720,7 +768,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 29
+        "y": 37
       },
       "panels": []
     },
@@ -740,7 +788,7 @@
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 30
+        "y": 38
       },
       "targets": [
         {
@@ -959,7 +1007,7 @@
         "h": 12,
         "w": 24,
         "x": 0,
-        "y": 69
+        "y": 77
       },
       "targets": [
         {
