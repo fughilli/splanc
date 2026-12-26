@@ -240,20 +240,72 @@ let
           except OSError:
               return ""
           return v if re.match(r"^[a-z0-9-]{1,15}$", v) else ""
-      def apply_board(port, board, timeout=20.0):
-          # Send "BOARD <name>" once a second until the app answers "[board] <name>": either
-          # "(active)" or "applied (saved for the next boot)", with no restart. (Firmware
-          # from #1535 up to the live-apply fix restarted here instead, inside a fresh
-          # install's verify window; with apply_txatten's port reset that rolled a
-          # loader-layout install back into recovery.) Firmware that predates the command
-          # ignores the line, so this gives up after `timeout`. Echoes what it reads, like
-          # apply_txatten.
+      # After the flash, everything the rig tells the app (the board, the TX attenuation)
+      # goes over ONE port open, and on a loader-layout bundle that open stays up until
+      # the app has marked itself valid. Every open of a native-USB C6's port resets the
+      # chip, and a fresh loader+app install boots on probation ("[ota] ... pending=1")
+      # until it has run healthy for 20 s: the first reset in that window costs the
+      # loader's one power-loss retry, the second rolls the install back into the update
+      # loader. One open per step (board, then TX attenuation, then hitl-monitor) did
+      # exactly that to rig-4's XIAOs, the only units with a board step (trains
+      # 1226-455/457, "the device is in its update loader").
+      def boot_state(buf):
+          # The DUT's state from its console so far, the latest line deciding:
+          # ("loader", reason) once the update loader is serving (recovery / status
+          # lines; the one-retry line is not one), ("valid", "") once a probation boot
+          # was marked valid or the app booted already valid, ("pending", "") while an
+          # install is on probation, ("", "") before any of it.
+          state = ("", "")
+          for ln in buf.decode("utf-8", "replace").splitlines():
+              m = re.search(r"\[loader\] (?:recovery: reason=|status reason=)([a-z_]+)", ln)
+              if m:
+                  state = ("loader", m.group(1))
+                  continue
+              if re.search(r"\[ota\] healthy after \d+ ms: marked valid", ln):
+                  state = ("valid", "")
+                  continue
+              m = re.search(r"\[ota\] layout=loader\+app\b.*\bpending=(\d)", ln)
+              if m:
+                  state = ("pending", "") if m.group(1) != "0" else ("valid", "")
+          return state
+      def loader_layout(manifest):
+          # A loader+app bundle (firmware/player_app BUILD: flash.json "ota" block, the
+          # loader image at the factory slot).
+          if str((manifest.get("ota") or {}).get("layout", "")).startswith("loader"):
+              return True
+          return any("loader" in os.path.basename(str(img.get("file", ""))) for img in manifest.get("images", []))
+      def post_flash(port, board, att, wait_valid, board_timeout=20.0, att_timeout=30.0, valid_timeout=90.0):
+          # Send "BOARD <name>" once a second until the app answers "[board] <name>" (the
+          # app applies it live), then "WIFI TXATTEN <dB>" once a second until "[wifi]
+          # TXATTEN <dB> dB" (the console only parses lines once the netstack loop runs),
+          # then, when wait_valid, keep reading until the app is marked valid. Stops early
+          # once the update loader is serving. Echoes what it reads, so a --monitor caller
+          # still sees the boot log. Returns boot_state() of everything read.
           import serial, time
-          want = ("[board] %s" % board).encode()
-          end = time.time() + timeout
-          ser, buf, last = None, b"", 0.0
+          steps = []
+          if board:
+              steps.append(("board %s" % board, b"BOARD %s\n" % board.encode(),
+                            ("[board] %s" % board).encode(), board_timeout))
+          if att:
+              steps.append(("TX attenuation %d dB" % att, b"WIFI TXATTEN %d\n" % att,
+                            ("[wifi] TXATTEN %d dB" % att).encode(), att_timeout))
+          ser, buf, seen = None, b"", 0
+          t0 = time.time()
+          step, step_end, last = 0, t0 + (steps[0][3] if steps else 0), 0.0
           try:
-              while time.time() < end:
+              while True:
+                  now = time.time()
+                  state = boot_state(buf)
+                  if state[0] == "loader":
+                      return state
+                  if step >= len(steps):
+                      if not wait_valid or state[0] == "valid" or now - t0 > valid_timeout:
+                          return state
+                  elif now > step_end:
+                      sys.stderr.write("hitl-flash: WARNING: DUT did not confirm %s\n" % steps[step][0])
+                      step += 1; seen = len(buf); last = 0.0
+                      if step < len(steps): step_end = now + steps[step][3]
+                      continue
                   if ser is None:
                       try:
                           ser = serial.Serial(port, 115200, timeout=0.2)
@@ -261,24 +313,36 @@ let
                       except Exception:
                           time.sleep(0.2); continue
                   try:
-                      if time.time() - last >= 1.0:
-                          ser.write(b"BOARD %s\n" % board.encode()); last = time.time()
+                      if step < len(steps) and now - last >= 1.0:
+                          ser.write(steps[step][1]); last = now
                       chunk = ser.read(4096)
                   except Exception:
                       try: ser.close()
                       except Exception: pass
                       ser = None; time.sleep(0.2); continue
-                  if chunk:
-                      sys.stdout.buffer.write(chunk); sys.stdout.buffer.flush()
-                      buf = (buf + chunk)[-8192:]
-                      if want in buf:
-                          sys.stderr.write("hitl-flash: DUT board %s applied\n" % board)
-                          return True
+                  if not chunk:
+                      continue
+                  sys.stdout.buffer.write(chunk); sys.stdout.buffer.flush()
+                  buf += chunk
+                  if step >= len(steps):
+                      continue
+                  name, _, want, _ = steps[step]
+                  tail = buf[seen:]
+                  done = want in tail
+                  if done:
+                      sys.stderr.write("hitl-flash: DUT %s applied\n" % name)
+                  elif name.startswith("TX") and b"[wifi] TXATTEN unsupported" in tail:  # an LM_LINK build: no own radio
+                      sys.stderr.write("hitl-flash: this build has no radio of its own; TXATTEN unsupported\n")
+                      done = True
+                  elif name.startswith("TX") and re.search(rb"WIFI SCANMISS <n>\r?\n", tail):  # older firmware's help line
+                      sys.stderr.write("hitl-flash: this firmware has no WIFI TXATTEN; full power\n")
+                      done = True
+                  if done:
+                      step += 1; seen = len(buf); last = 0.0
+                      if step < len(steps): step_end = time.time() + steps[step][3]
           finally:
               if ser is not None:
                   ser.close()
-          sys.stderr.write("hitl-flash: WARNING: DUT did not confirm board %s\n" % board)
-          return False
       TXATTEN_FILE = "/run/hitl/dut/txatten-db"
       def txatten_db():
           try:
@@ -286,48 +350,6 @@ let
           except (OSError, ValueError):
               return 0
           return max(0, min(v, 25))
-      def apply_txatten(port, att, timeout=30.0):
-          # Send "WIFI TXATTEN <dB>" once a second until the app answers "[wifi] TXATTEN
-          # <dB> dB": the console only parses lines once the netstack loop runs, and a
-          # native-USB C6 re-enumerates after the post-flash reset. Echo what we read,
-          # so a --monitor caller still sees the boot log.
-          import serial, time
-          want = ("[wifi] TXATTEN %d dB" % att).encode()
-          end = time.time() + timeout
-          ser, buf, last = None, b"", 0.0
-          try:
-              while time.time() < end:
-                  if ser is None:
-                      try:
-                          ser = serial.Serial(port, 115200, timeout=0.2)
-                          ser.dtr = False; ser.rts = False
-                      except Exception:
-                          time.sleep(0.2); continue
-                  try:
-                      if time.time() - last >= 1.0:
-                          ser.write(b"WIFI TXATTEN %d\n" % att); last = time.time()
-                      chunk = ser.read(4096)
-                  except Exception:
-                      try: ser.close()
-                      except Exception: pass
-                      ser = None; time.sleep(0.2); continue
-                  if chunk:
-                      sys.stdout.buffer.write(chunk); sys.stdout.buffer.flush()
-                      buf = (buf + chunk)[-8192:]
-                      if want in buf:
-                          sys.stderr.write("hitl-flash: DUT TX attenuation %d dB applied\n" % att)
-                          return True
-                      if b"[wifi] TXATTEN unsupported" in buf:  # an LM_LINK build: no own radio
-                          sys.stderr.write("hitl-flash: this build has no radio of its own; TXATTEN unsupported\n")
-                          return False
-                      if re.search(rb"WIFI SCANMISS <n>\r?\n", buf):  # older firmware's help line
-                          sys.stderr.write("hitl-flash: this firmware has no WIFI TXATTEN; full power\n")
-                          return False
-          finally:
-              if ser is not None:
-                  ser.close()
-          sys.stderr.write("hitl-flash: WARNING: DUT did not confirm TX attenuation %d dB\n" % att)
-          return False
       ap = argparse.ArgumentParser()
       ap.add_argument("bundle")
       ap.add_argument("--dut", default="0", help="reserved DUT index (0,1,...); resolves --port from HITL_TTY[_N]")
@@ -372,16 +394,28 @@ let
       # TXATTEN_FILE): tell the freshly booted app over the console. The firmware
       # applies it at once and persists it in littlefs, so later resets keep it; an
       # --erase-fs wiped the old copy, hence every flash. Failure only warns.
-      # The DUT's board identity first (the app applies it live).
+      # The DUT's board identity first (the app applies it live). Both in one port
+      # open (post_flash), held on a loader-layout bundle until the install is valid.
       board = dut_board(a.dut)
-      if board:
-          apply_board(a.port, board)
       att = txatten_db()
-      if att:
-          apply_txatten(a.port, att)
+      wait_valid = loader_layout(m)
+      state, reason = post_flash(a.port, board, att, wait_valid)
+      if state == "loader":
+          # The app is not running: the update loader is (a rolled-back install, ...).
+          # Rig trouble, not the test's: say so here, naming the unit and the reason,
+          # rather than leave a test to find "the device is in its update loader".
+          unit = os.environ.get("HITL_UNIT" + ("" if str(a.dut) == "0" else "_" + str(a.dut)), "") or "?"
+          sys.stderr.write("hitl-flash: RIG: DUT %s (%s) " % (unit, a.port)
+                           + "came up in its update loader after the flash"
+                           + " (reason=%s), not the app\n" % reason)
+          sys.exit(4)
+      if wait_valid and state != "valid":
+          sys.stderr.write("hitl-flash: WARNING: the install was not confirmed valid (state=%s)\n"
+                           % (state or "silent"))
       if not a.monitor:
           sys.exit(0)
-      # No monitor-side reset: the flash already reset into the app.
+      # No monitor-side reset: the flash already reset into the app (and this open's
+      # reset, after the install is valid, only reboots it).
       os.execv("${hitlMonitor}/bin/hitl-monitor",
                ["hitl-monitor", "--port", a.port,
                 "--seconds", str(a.monitor_seconds)])
