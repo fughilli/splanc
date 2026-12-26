@@ -15,8 +15,10 @@ py_library(
         "gen_dashboard.py",
         "ingest_hitl_metrics.py",
         "legacy_extractors.py",
+        "limit_audit.py",
         "//pi/hitl:observability/fxbench/ingest_fx_bench.py",
     ],
+    data = ["limits.toml"],
     imports = ["."],
     deps = [
         "//pi/hitl/ci:infra_incidents",

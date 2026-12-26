@@ -21,6 +21,9 @@ on:
       max_pages:
         description: 'run pages to scan (100 runs/page)'
         default: '2'
+      backfill:
+        description: 'also add metrics matching this regex (gate.metric) to runs already ingested'
+        default: ''
 
 permissions:
   contents: write # commit ingest_state.json + manage the fxbench-data release
@@ -55,10 +58,12 @@ jobs:
         continue-on-error: true # never block the fx_bench refresh
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BACKFILL: ${{ github.event.inputs.backfill }}
         run: |
           set -euo pipefail
           python3 pi/hitl/observability/metrics/ingest_hitl_metrics.py \
             --max-pages "${{ github.event.inputs.max_pages || '2' }}" \
+            --backfill "$BACKFILL" \
             --seed-from-release \
             --upload-release
       - name: Commit the refreshed run-id ledger
