@@ -9,11 +9,15 @@ const RENDER_VERSION = 1;
 // Each render runs the effect VM in the shared worker; a phone stays responsive
 // with a few in flight (the rest queue and start as slots free up).
 export const MAX_RENDERING = 3;
+/** Live tiles are drawn at native resolution up to this many pixels per edge. */
+const MAX_LIVE_EDGE = 256;
 
 interface Request {
   key?: string;
   input?: Omit<ThumbnailRender, "id">;
   job?: number;
+  /** Running live in the worker, which paints `canvas`. */
+  live?: { id: number; canvas: HTMLCanvasElement };
   poster?: Blob;
 }
 
@@ -23,18 +27,26 @@ interface Thumbnail {
   source: string;
   scene: EffectScene | undefined;
   request?: Request;
-  image?: HTMLImageElement;
+  image?: HTMLImageElement | HTMLCanvasElement;
+  /** Live rendering failed for this effect; use a recording. */
+  recorded?: boolean;
   url?: string;
   /** Bumped per show(): a frame still decoding is dropped if a newer one came. */
   shown?: number;
 }
 
-/** Visible cards share one worker. Every effect uses the same cache and native
- * image playback path, including the samples seeded on first use. */
+/** The browser can hand a canvas to the worker (iOS 16.4 and later). */
+function canRunLive(): boolean {
+  return typeof HTMLCanvasElement !== "undefined" && "transferControlToOffscreen" in HTMLCanvasElement.prototype;
+}
+
+/** Visible cards share one worker. `live` cards run the effect in it at the tile's
+ * native resolution (liveTiles.ts); the others play a small cached recording. */
 export class EffectThumbnailLoops {
   private readonly tiles = new Map<Element, Thumbnail>();
   private readonly visible = new Set<Thumbnail>();
   private readonly jobs = new Map<number, Thumbnail>();
+  private readonly lives = new Map<number, Thumbnail>();
   private readonly revisions = new Map<string, ReturnType<typeof mapStore.findByMapId>>();
   private readonly layouts = new Map<string, Promise<Awaited<ReturnType<typeof loadSceneLayout>>>>();
   private readonly observer = typeof IntersectionObserver === "undefined" ? null :
@@ -72,13 +84,14 @@ export class EffectThumbnailLoops {
   private worker?: Worker;
   private nextId = 0;
 
-  constructor(private animate: boolean, private readonly makeWorker: () => Worker) {
+  constructor(private animate: boolean, private readonly makeWorker: () => Worker, private live = false) {
     document.addEventListener("visibilitychange", this.onVisibility);
   }
 
-  setAnimate(animate: boolean): void {
-    if (animate === this.animate) return;
+  setAnimate(animate: boolean, live = this.live): void {
+    if (animate === this.animate && live === this.live) return;
     this.animate = animate;
+    this.live = live;
     for (const tile of this.visible) {
       this.cancel(tile);
       this.open(tile);
@@ -90,11 +103,12 @@ export class EffectThumbnailLoops {
       this.layouts.clear();
       this.revisions.clear();
     }
-    // Hidden: stop recording, but keep the frame (a hidden page paints nothing),
+    this.send({ pause: document.hidden });
+    // Hidden: pause live cards and stop recording, but keep the frame (a hidden page paints nothing),
     // so the tab comes back showing it rather than blank tiles.
     for (const tile of this.visible) {
-      if (document.hidden) this.cancel(tile);
-      else this.open(tile);
+      if (!document.hidden) this.open(tile);
+      else if (!tile.request?.live) this.cancel(tile);
     }
   };
 
@@ -134,12 +148,14 @@ export class EffectThumbnailLoops {
       uniforms && Object.keys(uniforms).sort().map(name => [name, uniforms[name]]),
     ]);
     request.key = key;
+    const live = this.live && !tile.recorded && canRunLive();
     const cached = await thumbnailCache.get(tile.id, key);
     if (tile.request !== request) return;
     if (cached) {
       request.poster = cached.poster;
-      this.show(tile, (this.animate && cached.loop) || cached.poster);
-      if (!this.animate || cached.loop !== undefined) return;
+      // Something to look at while the live render starts.
+      if (!live || !tile.image) this.show(tile, (this.animate && !live && cached.loop) || cached.poster);
+      if (!live && (!this.animate || cached.loop !== undefined)) return;
     }
     let layout: ThumbnailRender["layout"];
     if (scene?.mapId) {
@@ -152,8 +168,56 @@ export class EffectThumbnailLoops {
       if (tile.request !== request) return;
       if (entry) layout = { map: entry.map, topology: entry.topology };
     }
-    request.input = { source: tile.source, animate: this.animate, layout, uniforms, assetRoot: new URL(".", document.baseURI).href };
+    const input = { source: tile.source, animate: this.animate, layout, uniforms, assetRoot: new URL(".", document.baseURI).href };
+    if (live) {
+      this.startLive(tile, request, input);
+      return;
+    }
+    request.input = input;
     this.pump();
+  }
+
+  private startLive(tile: Thumbnail, request: Request, input: Omit<ThumbnailRender, "id">): void {
+    if (document.hidden || !tile.host.isConnected) {
+      delete tile.request; // reopened when the page is shown
+      return;
+    }
+    const id = ++this.nextId;
+    const canvas = document.createElement("canvas");
+    canvas.className = "fx-thumb-video fx-thumb-live";
+    const edge = (tile.host.clientWidth || 56) * (window.devicePixelRatio || 1);
+    const size = Math.min(MAX_LIVE_EDGE, Math.max(24, Math.round(edge)));
+    try {
+      const offscreen = canvas.transferControlToOffscreen();
+      this.ensureWorker().postMessage({ live: { id, ...input, canvas: offscreen, size } } satisfies ThumbnailRequest, [offscreen]);
+      request.live = { id, canvas };
+      this.lives.set(id, tile);
+    } catch {
+      this.useRecording(tile);
+    }
+  }
+
+  private useRecording(tile: Thumbnail): void {
+    tile.recorded = true;
+    this.cancel(tile);
+    this.open(tile);
+  }
+
+  private ensureWorker(): Worker {
+    if (this.worker) return this.worker;
+    const worker = this.makeWorker();
+    this.worker = worker;
+    worker.onmessage = this.onReply;
+    worker.onerror = () => {
+      worker.terminate();
+      delete this.worker;
+      for (const pending of this.jobs.values()) {
+        if (pending.request) delete pending.request.job;
+      }
+      this.jobs.clear();
+      this.lives.clear(); // their last frames stay up
+    };
+    return worker;
   }
 
   private pump(): void {
@@ -164,18 +228,7 @@ export class EffectThumbnailLoops {
       if (!request?.input || !tile.host.isConnected) continue;
       const id = ++this.nextId;
       try {
-        if (!this.worker) {
-          this.worker = this.makeWorker();
-          this.worker.onmessage = this.onReply;
-          this.worker.onerror = () => {
-            this.worker?.terminate();
-            delete this.worker;
-            for (const pending of this.jobs.values()) {
-              if (pending.request) delete pending.request.job;
-            }
-            this.jobs.clear();
-          };
-        }
+        this.ensureWorker();
         this.send({ render: { id, ...request.input } });
         request.job = id;
         this.jobs.set(id, tile);
@@ -191,6 +244,17 @@ export class EffectThumbnailLoops {
   }
 
   private onReply = ({ data }: MessageEvent<ThumbnailReply>): void => {
+    const running = this.lives.get(data.id);
+    if (running) {
+      const canvas = running.request?.live?.canvas;
+      if ("painted" in data && canvas) {
+        running.shown = (running.shown ?? 0) + 1;
+        this.place(running, canvas);
+      } else if ("error" in data) {
+        this.useRecording(running);
+      }
+      return;
+    }
     const tile = this.jobs.get(data.id);
     const request = tile?.request;
     if (!tile || request?.job !== data.id) return;
@@ -223,16 +287,21 @@ export class EffectThumbnailLoops {
         URL.revokeObjectURL(url); // superseded, or the tile was released meanwhile
         return;
       }
-      if (tile.image?.parentNode) tile.image.replaceWith(image);
-      else tile.host.replaceChildren(image);
-      if (tile.url) URL.revokeObjectURL(tile.url);
-      tile.image = image;
-      tile.url = url;
+      this.place(tile, image, url);
     };
     // The first frame replaces the placeholder at once; a later one replaces the
     // current frame only once it has decoded, so the tile never shows blank.
     if (!tile.image || typeof image.decode !== "function") swap();
     else void image.decode().then(swap, swap);
+  }
+
+  private place(tile: Thumbnail, image: HTMLImageElement | HTMLCanvasElement, url?: string): void {
+    if (tile.image?.parentNode) tile.image.replaceWith(image);
+    else tile.host.replaceChildren(image);
+    if (tile.url) URL.revokeObjectURL(tile.url);
+    tile.image = image;
+    if (url) tile.url = url;
+    else delete tile.url;
   }
 
   /** Stop this tile's render (the frame on screen stays). */
@@ -241,6 +310,11 @@ export class EffectThumbnailLoops {
     if (job !== undefined) {
       this.jobs.delete(job);
       this.send({ cancel: job });
+    }
+    const live = tile.request?.live;
+    if (live) {
+      this.lives.delete(live.id);
+      this.send({ cancel: live.id });
     }
     delete tile.request;
   }

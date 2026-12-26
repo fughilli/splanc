@@ -50,6 +50,9 @@ test("thumbnail loops are on by default and can be disabled", () => {
   assert.equal(normalizeSettings({ renderFxPreviews: false }).animateEffectThumbnails, true);
   assert.equal(normalizeSettings({ animateEffectThumbnails: true }).animateEffectThumbnails, true);
   assert.equal(normalizeSettings({ animateEffectThumbnails: false }).animateEffectThumbnails, false);
+  assert.equal(normalizeSettings({}).effectPreviewQuality, "high");
+  assert.equal(normalizeSettings({ effectPreviewQuality: "low" }).effectPreviewQuality, "low");
+  assert.equal(normalizeSettings({ effectPreviewQuality: "ultra" }).effectPreviewQuality, "high");
 });
 
 test("normalize clamps out-of-range numbers and rejects junk", () => {

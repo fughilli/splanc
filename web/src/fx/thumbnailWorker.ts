@@ -1,3 +1,4 @@
+import { LiveTiles } from "./liveTiles";
 import { setFxAssetRoot, warmFxRuntime } from "./preview";
 import { renderThumbnail, type ThumbnailReply, type ThumbnailRequest } from "./thumbnailFrames";
 
@@ -6,6 +7,7 @@ const worker = self as unknown as {
   postMessage: (message: ThumbnailReply) => void;
 };
 const running = new Map<number, AbortController>();
+const live = new LiveTiles((id) => worker.postMessage({ id, painted: true }));
 let nextPoster = Promise.resolve();
 
 worker.onmessage = ({ data }) => {
@@ -16,6 +18,20 @@ worker.onmessage = ({ data }) => {
   }
   if ("cancel" in data) {
     running.get(data.cancel)?.abort();
+    live.remove(data.cancel);
+    return;
+  }
+  if ("pause" in data) {
+    live.setPaused(data.pause);
+    return;
+  }
+  if ("live" in data) {
+    const { id, assetRoot } = data.live;
+    setFxAssetRoot(assetRoot);
+    live.add(data.live).catch(() => {
+      live.remove(id);
+      worker.postMessage({ id, error: true });
+    });
     return;
   }
   const job = data.render;

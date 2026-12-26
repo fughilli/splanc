@@ -21,12 +21,16 @@ import { makeGlowKernel, rasterizeLeds } from "./rasterize";
 import { PREVIEW_SIZE, PREVIEW_FPS, buildGridPositions, rgbToRgba } from "./previewGrid";
 
 export const PREVIEW_DURATION_S = 30;
+/** Strips keep the LED count of the recorded 24 px thumbnails, so speeds match. */
+const STRIP_LAYOUT_SIZE = 24;
 const PREVIEW_FRAMES = PREVIEW_FPS * PREVIEW_DURATION_S;
 
 /** A per-frame RGBA producer plus the LED count it ticks the VM with. */
 export interface FrameProducer {
   /** Advance to frame `i` and return its RGBA pixels in a reused buffer. */
   frame: (i: number, paint?: boolean) => Uint8Array;
+  /** The reused buffer `frame` fills. */
+  pixels: Uint8Array;
   ledCount: number;
 }
 
@@ -34,6 +38,9 @@ interface PreviewOptions {
   size?: number;
   showUnlit?: boolean;
   preferStrip?: boolean;
+  /** Lay strands out the same at every `size` and only draw them sharper, so the
+   * resolution can change while an effect runs. */
+  scalable?: boolean;
   layout?: { map: OutputMap; topology?: Topology | undefined } | undefined;
   uniforms?: SceneUniforms | undefined;
 }
@@ -68,21 +75,28 @@ export async function prepareEffectFrames(
 export function makeFrameProducer(
   preview: FxPreview,
   source: string,
-  { size = PREVIEW_SIZE, showUnlit = false, preferStrip = false, layout }: PreviewOptions = {},
+  { size = PREVIEW_SIZE, showUnlit = false, preferStrip = false, scalable = false, layout }: PreviewOptions = {},
 ): FrameProducer {
   const dt = 1 / PREVIEW_FPS;
   const shadeEveryTick = usesPersistentPixels(source);
   const strip = preferStrip && isStripEffect(source);
   const savedLayout = layout?.map.leds.length ? layout : null;
+  const strandSize = !scalable ? size : strip ? STRIP_LAYOUT_SIZE : PREVIEW_SIZE;
   const fixture = savedLayout
     ? { ...savedLayout, ...projectMap(savedLayout.map) }
     : strip || isTopologyAware(source)
-      ? buildVirtualTree({ size, ...(strip ? { depth: 0, spacingPx: 1 } : {}) })
+      ? buildVirtualTree({ size: strandSize, ...(strip ? { depth: 0, spacingPx: 1 } : {}) })
       : null;
   if (fixture) {
     preview.setTopology(deriveLedTopology(fixture.map, fixture.topology));
     const ledCount = fixture.map.leds.length;
-    const kernel = makeGlowKernel(savedLayout || strip ? 1.1 : 1.5);
+    let radius = savedLayout || strip ? 1.1 : 1.5;
+    if (scalable) {
+      radius *= size / (savedLayout ? STRIP_LAYOUT_SIZE : strandSize);
+      // Dense fixtures get dots about as wide as their LED spacing, not a blur.
+      if (savedLayout) radius = Math.max(1.1, Math.min(radius, (0.6 * size) / Math.sqrt(ledCount)));
+    }
+    const kernel = makeGlowKernel(radius);
     const accum = new Float32Array(size * size * 3);
     const rgba = new Uint8Array(size * size * 4);
     let gain: Float32Array | undefined;
@@ -94,6 +108,7 @@ export function makeFrameProducer(
     }
     return {
       ledCount,
+      pixels: rgba,
       frame: (i, paint = true) => {
         preview.tick(i * dt, dt, i, ledCount);
         if (!paint && !shadeEveryTick) return rgba;
@@ -120,6 +135,7 @@ export function makeFrameProducer(
   const rgba = new Uint8Array(ledCount * 4);
   return {
     ledCount,
+    pixels: rgba,
     frame: (i, paint = true) => {
       preview.tick(i * dt, dt, i, ledCount);
       if (!paint && !shadeEveryTick) return rgba;
