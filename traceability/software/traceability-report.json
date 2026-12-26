@@ -20,9 +20,9 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5418,
+    "test_cases": 5453,
     "test_cases_owned": 1025,
-    "test_cases_unowned": 4393,
+    "test_cases_unowned": 4428,
     "test_cases_quarantined": 0,
     "gaps": 52
   },
@@ -6306,6 +6306,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//web:nativeMidi_test": {
+        "cases": 6,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
       "//web:nativePrecision_test": {
         "cases": 3,
         "owned": 0,
@@ -6363,6 +6372,15 @@
         "in_lane": true
       },
       "//web:overlayStyle_test": {
+        "cases": 3,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
+      "//web:pageTransition_test": {
         "cases": 3,
         "owned": 0,
         "quarantined": 0,
@@ -6550,8 +6568,17 @@
         "ran": true,
         "in_lane": true
       },
+      "//web:previewQuality_test": {
+        "cases": 5,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
       "//web:previewTileBudget_test": {
-        "cases": 17,
+        "cases": 20,
         "owned": 6,
         "quarantined": 0,
         "owners": [
@@ -6620,7 +6647,7 @@
         "in_lane": true
       },
       "//web:railSwipe_test": {
-        "cases": 13,
+        "cases": 16,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -6750,7 +6777,7 @@
         "in_lane": true
       },
       "//web:screenSpace_test": {
-        "cases": 26,
+        "cases": 28,
         "owned": 13,
         "quarantined": 0,
         "owners": [
@@ -6805,8 +6832,26 @@
         "ran": true,
         "in_lane": true
       },
+      "//web:showFolders_test": {
+        "cases": 5,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
       "//web:showListNav_test": {
         "cases": 3,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
+      "//web:showPreviewMode_test": {
+        "cases": 8,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -56417,6 +56462,66 @@
       "file": "web/dist-test/tests/nativeBlePlayer.test.js"
     },
     {
+      "case": "//web:nativeMidi_test#nativeMidi::access: hot-plug keeps existing ports and reports the change",
+      "target": "//web:nativeMidi_test",
+      "path": "nativeMidi::access: hot-plug keeps existing ports and reports the change",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/nativeMidi.test.js"
+    },
+    {
+      "case": "//web:nativeMidi_test#nativeMidi::access: routes packets to their input and backdates them by their age",
+      "target": "//web:nativeMidi_test",
+      "path": "nativeMidi::access: routes packets to their input and backdates them by their age",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/nativeMidi.test.js"
+    },
+    {
+      "case": "//web:nativeMidi_test#nativeMidi::access: send passes plain bytes to the right output",
+      "target": "//web:nativeMidi_test",
+      "path": "nativeMidi::access: send passes plain bytes to the right output",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/nativeMidi.test.js"
+    },
+    {
+      "case": "//web:nativeMidi_test#nativeMidi::splitter: SysEx across packets, with realtime bytes inside",
+      "target": "//web:nativeMidi_test",
+      "path": "nativeMidi::splitter: SysEx across packets, with realtime bytes inside",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/nativeMidi.test.js"
+    },
+    {
+      "case": "//web:nativeMidi_test#nativeMidi::splitter: a new status abandons an unfinished SysEx; stray data is dropped",
+      "target": "//web:nativeMidi_test",
+      "path": "nativeMidi::splitter: a new status abandons an unfinished SysEx; stray data is dropped",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/nativeMidi.test.js"
+    },
+    {
+      "case": "//web:nativeMidi_test#nativeMidi::splitter: several messages in one packet, and running status",
+      "target": "//web:nativeMidi_test",
+      "path": "nativeMidi::splitter: several messages in one packet, and running status",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/nativeMidi.test.js"
+    },
+    {
       "case": "//web:nativePrecision_test#nativePrecision::panel: a float slider is continuous and keeps a typed value exactly",
       "target": "//web:nativePrecision_test",
       "path": "nativePrecision::panel: a float slider is continuous and keeps a typed value exactly",
@@ -57001,6 +57106,36 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/overlayStyle.test.js"
+    },
+    {
+      "case": "//web:pageTransition_test#pageTransition::a blend waits for the new page's content, but not for long",
+      "target": "//web:pageTransition_test",
+      "path": "pageTransition::a blend waits for the new page's content, but not for long",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/pageTransition.test.js"
+    },
+    {
+      "case": "//web:pageTransition_test#pageTransition::a tile size fits a whole number of tiles across, at any width",
+      "target": "//web:pageTransition_test",
+      "path": "pageTransition::a tile size fits a whole number of tiles across, at any width",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/pageTransition.test.js"
+    },
+    {
+      "case": "//web:pageTransition_test#pageTransition::without view transitions the page swaps at once",
+      "target": "//web:pageTransition_test",
+      "path": "pageTransition::without view transitions the page swaps at once",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/pageTransition.test.js"
     },
     {
       "case": "//web:partitionTable_test#partitionTable::a formatted littlefs is recognised by its superblock name",
@@ -58178,6 +58313,56 @@
       "file": "web/dist-test/tests/previewMap.test.js"
     },
     {
+      "case": "//web:previewQuality_test#previewQuality::a heavy effect gives up quality without dragging the cheap ones down",
+      "target": "//web:previewQuality_test",
+      "path": "previewQuality::a heavy effect gives up quality without dragging the cheap ones down",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/previewQuality.test.js"
+    },
+    {
+      "case": "//web:previewQuality_test#previewQuality::a slow device ends up within budget, and never flip-flops",
+      "target": "//web:previewQuality_test",
+      "path": "previewQuality::a slow device ends up within budget, and never flip-flops",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/previewQuality.test.js"
+    },
+    {
+      "case": "//web:previewQuality_test#previewQuality::a very slow effect is recognised within a few frames",
+      "target": "//web:previewQuality_test",
+      "path": "previewQuality::a very slow effect is recognised within a few frames",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/previewQuality.test.js"
+    },
+    {
+      "case": "//web:previewQuality_test#previewQuality::previews start at native resolution and 60 FPS, and stay there when they fit",
+      "target": "//web:previewQuality_test",
+      "path": "previewQuality::previews start at native resolution and 60 FPS, and stay there when they fit",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/previewQuality.test.js"
+    },
+    {
+      "case": "//web:previewQuality_test#previewQuality::quality comes back when there is room again",
+      "target": "//web:previewQuality_test",
+      "path": "previewQuality::quality comes back when there is room again",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/previewQuality.test.js"
+    },
+    {
       "case": "//web:previewTileBudget_test#previewTileBudget::a cached clip is replayed without compiling or running the VM",
       "target": "//web:previewTileBudget_test",
       "path": "previewTileBudget::a cached clip is replayed without compiling or running the VM",
@@ -58211,6 +58396,16 @@
       "declared": [
         "PR-33"
       ],
+      "file": "web/dist-test/tests/previewTileBudget.test.js"
+    },
+    {
+      "case": "//web:previewTileBudget_test#previewTileBudget::a mix follows its tiles and the fader; a frozen tile stops but stays in reach",
+      "target": "//web:previewTileBudget_test",
+      "path": "previewTileBudget::a mix follows its tiles and the fader; a frozen tile stops but stays in reach",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
       "file": "web/dist-test/tests/previewTileBudget.test.js"
     },
     {
@@ -58260,6 +58455,16 @@
       "file": "web/dist-test/tests/previewTileBudget.test.js"
     },
     {
+      "case": "//web:previewTileBudget_test#previewTileBudget::high quality runs visible cards live, pauses them when hidden and stops them off screen",
+      "target": "//web:previewTileBudget_test",
+      "path": "previewTileBudget::high quality runs visible cards live, pauses them when hidden and stops them off screen",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/previewTileBudget.test.js"
+    },
+    {
       "case": "//web:previewTileBudget_test#previewTileBudget::live preview tiles animate only while on screen",
       "target": "//web:previewTileBudget_test",
       "path": "previewTileBudget::live preview tiles animate only while on screen",
@@ -58270,6 +58475,16 @@
       "declared": [
         "PR-33"
       ],
+      "file": "web/dist-test/tests/previewTileBudget.test.js"
+    },
+    {
+      "case": "//web:previewTileBudget_test#previewTileBudget::live tiles hold 60 FPS, cap catch-up after a stall, and free their VM",
+      "target": "//web:previewTileBudget_test",
+      "path": "previewTileBudget::live tiles hold 60 FPS, cap catch-up after a stall, and free their VM",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
       "file": "web/dist-test/tests/previewTileBudget.test.js"
     },
     {
@@ -58811,6 +59026,26 @@
       "file": "web/dist-test/tests/railSwipe.test.js"
     },
     {
+      "case": "//web:railSwipe_test#railSwipe::a column on the right mirrors the swipe and guards its own edge",
+      "target": "//web:railSwipe_test",
+      "path": "railSwipe::a column on the right mirrors the swipe and guards its own edge",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/railSwipe.test.js"
+    },
+    {
+      "case": "//web:railSwipe_test#railSwipe::a panel button starts as the square around its icon, on the icon's spot",
+      "target": "//web:railSwipe_test",
+      "path": "railSwipe::a panel button starts as the square around its icon, on the icon's spot",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/railSwipe.test.js"
+    },
+    {
       "case": "//web:railSwipe_test#railSwipe::a short slow swipe snaps back; a short fast flick goes",
       "target": "//web:railSwipe_test",
       "path": "railSwipe::a short slow swipe snaps back; a short fast flick goes",
@@ -58834,6 +59069,16 @@
       "case": "//web:railSwipe_test#railSwipe::a swipe left closes the open rail",
       "target": "//web:railSwipe_test",
       "path": "railSwipe::a swipe left closes the open rail",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/railSwipe.test.js"
+    },
+    {
+      "case": "//web:railSwipe_test#railSwipe::an edge fades only while there is more past it",
+      "target": "//web:railSwipe_test",
+      "path": "railSwipe::an edge fades only while there is more past it",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -59749,6 +59994,16 @@
       "file": "web/dist-test/tests/screenSpace.test.js"
     },
     {
+      "case": "//web:screenSpace_test#screenSpace::a library remembers list or tile view on its own",
+      "target": "//web:screenSpace_test",
+      "path": "screenSpace::a library remembers list or tile view on its own",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/screenSpace.test.js"
+    },
+    {
       "case": "//web:screenSpace_test#screenSpace::a narrow or touch sidebar starts collapsed and honors an explicit expansion",
       "target": "//web:screenSpace_test",
       "path": "screenSpace::a narrow or touch sidebar starts collapsed and honors an explicit expansion",
@@ -59907,6 +60162,16 @@
       "declared": [
         "PR-4"
       ],
+      "file": "web/dist-test/tests/screenSpace.test.js"
+    },
+    {
+      "case": "//web:screenSpace_test#screenSpace::the details panel collapses to icons, remembers it, and widens for an open tool",
+      "target": "//web:screenSpace_test",
+      "path": "screenSpace::the details panel collapses to icons, remembers it, and widens for an open tool",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
       "file": "web/dist-test/tests/screenSpace.test.js"
     },
     {
@@ -60223,6 +60488,56 @@
       "file": "web/dist-test/tests/sheetEscape.test.js"
     },
     {
+      "case": "//web:showFolders_test#showFolders::a finger anywhere moves the fader by its travel, without a jump",
+      "target": "//web:showFolders_test",
+      "path": "showFolders::a finger anywhere moves the fader by its travel, without a jump",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showFolders.test.js"
+    },
+    {
+      "case": "//web:showFolders_test#showFolders::a folder lists its own effects, even one named like a built-in tab",
+      "target": "//web:showFolders_test",
+      "path": "showFolders::a folder lists its own effects, even one named like a built-in tab",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showFolders.test.js"
+    },
+    {
+      "case": "//web:showFolders_test#showFolders::a mouse press off the thumb jumps there; on the thumb it doesn't",
+      "target": "//web:showFolders_test",
+      "path": "showFolders::a mouse press off the thumb jumps there; on the thumb it doesn't",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showFolders.test.js"
+    },
+    {
+      "case": "//web:showFolders_test#showFolders::a remembered folder that is gone falls back to All",
+      "target": "//web:showFolders_test",
+      "path": "showFolders::a remembered folder that is gone falls back to All",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showFolders.test.js"
+    },
+    {
+      "case": "//web:showFolders_test#showFolders::folder tabs: All, folders in natural order, then Ungrouped",
+      "target": "//web:showFolders_test",
+      "path": "showFolders::folder tabs: All, folders in natural order, then Ungrouped",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showFolders.test.js"
+    },
+    {
       "case": "//web:showListNav_test#showListNav::listKeyAction: arrows, pages, ends, load keys",
       "target": "//web:showListNav_test",
       "path": "showListNav::listKeyAction: arrows, pages, ends, load keys",
@@ -60251,6 +60566,86 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/showListNav.test.js"
+    },
+    {
+      "case": "//web:showPreviewMode_test#showPreviewMode::HSV hits every hue sector, and sources of other sizes are sampled",
+      "target": "//web:showPreviewMode_test",
+      "path": "showPreviewMode::HSV hits every hue sector, and sources of other sizes are sampled",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showPreviewMode.test.js"
+    },
+    {
+      "case": "//web:showPreviewMode_test#showPreviewMode::a lamp left out of the show is never reached, not even before the mesh is read",
+      "target": "//web:showPreviewMode_test",
+      "path": "showPreviewMode::a lamp left out of the show is never reached, not even before the mesh is read",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showPreviewMode.test.js"
+    },
+    {
+      "case": "//web:showPreviewMode_test#showPreviewMode::a screen's targets override the whole-mesh switch, and give it back",
+      "target": "//web:showPreviewMode_test",
+      "path": "showPreviewMode::a screen's targets override the whole-mesh switch, and give it back",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showPreviewMode.test.js"
+    },
+    {
+      "case": "//web:showPreviewMode_test#showPreviewMode::an effect cued to picked members names them in the share",
+      "target": "//web:showPreviewMode_test",
+      "path": "showPreviewMode::an effect cued to picked members names them in the share",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showPreviewMode.test.js"
+    },
+    {
+      "case": "//web:showPreviewMode_test#showPreviewMode::nothing connected: the last used fixture, or an example, is ready to play on",
+      "target": "//web:showPreviewMode_test",
+      "path": "showPreviewMode::nothing connected: the last used fixture, or an example, is ready to play on",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showPreviewMode.test.js"
+    },
+    {
+      "case": "//web:showPreviewMode_test#showPreviewMode::the connected fixture stays in the show; the others follow the pick",
+      "target": "//web:showPreviewMode_test",
+      "path": "showPreviewMode::the connected fixture stays in the show; the others follow the pick",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showPreviewMode.test.js"
+    },
+    {
+      "case": "//web:showPreviewMode_test#showPreviewMode::the previews crossfade like the lamp",
+      "target": "//web:showPreviewMode_test",
+      "path": "showPreviewMode::the previews crossfade like the lamp",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showPreviewMode.test.js"
+    },
+    {
+      "case": "//web:showPreviewMode_test#showPreviewMode::toggling members: everyone, a short list, and what the mesh can't be told",
+      "target": "//web:showPreviewMode_test",
+      "path": "showPreviewMode::toggling members: everyone, a short list, and what the mesh can't be told",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showPreviewMode.test.js"
     },
     {
       "case": "//web:showRouter_test#showRouter::SHOW_ACTIONS covers the transport surface the issue calls for",
