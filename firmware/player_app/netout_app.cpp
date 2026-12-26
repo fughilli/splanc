@@ -69,17 +69,26 @@ size_t encode_state(const char *err, uint8_t *out, size_t cap) {
 
 }  // namespace
 
+static void load_stored() {
+  Preferences p;
+  if (p.begin(kNvsNamespace, true)) {
+    uint8_t blob[512];
+    const size_t n = p.isKey(kNvsKey) ? p.getBytes(kNvsKey, blob, sizeof blob) : 0;
+    p.end();
+    if (n > 0 && !netout_load(blob, n)) Log().printf("[net] stored settings unreadable: defaults\n");
+  }
+}
+
+bool netout_app_stored_ethernet(void) {
+  load_stored();  // netout_app_begin loads them again: the same settings
+  NetoutEthConfig cfg;
+  netout_config(&cfg);
+  return cfg.enabled != 0;
+}
+
 void netout_app_begin(uint32_t max_leds, SemaphoreHandle_t core_mutex) {
   s_core = core_mutex;
-  {
-    Preferences p;
-    if (p.begin(kNvsNamespace, true)) {
-      uint8_t blob[512];
-      const size_t n = p.isKey(kNvsKey) ? p.getBytes(kNvsKey, blob, sizeof blob) : 0;
-      p.end();
-      if (n > 0 && !netout_load(blob, n)) Log().printf("[net] stored settings unreadable: defaults\n");
-    }
-  }
+  load_stored();
   s_gen = netout_gen();
   net_output_begin(max_leds);
   apply(false);

@@ -240,17 +240,41 @@ are gated to the inter-frame gap.
 The P4 has 32 MB of PSRAM, but the LED buffers, the SDIO link to its C6 and the Ethernet
 driver need internal, DMA-capable RAM, and static RAM comes straight out of it.
 `//firmware/player_app:p4_internal_ram_budget_test` predicts what each configuration leaves
-from the ELF and measured line items (`p4_internal_ram_budget.json`). Each must keep 16 KB. On 2026-12-26:
+from the ELF and measured line items (`p4_internal_ram_budget.json`). Each must keep 16 KB. On 2026-12-26,
+with the reserves below:
 
 | Configuration | Left over |
 | --- | ---: |
-| 1024 + 1024 LEDs, C6 link | 70,564 |
-| 512 + 512 LEDs, C6 link, Ethernet | 54,784 |
-| 512 + 512 LEDs, C6 link, Vive tracker | 45,468 |
-| 1024 + 1024 LEDs, C6 link, Ethernet | 33,280 |
+| 1024 + 1024 LEDs, C6 link | 67,460 |
+| 512 + 512 LEDs, C6 link, Ethernet | 47,940 |
+| 512 + 512 LEDs, C6 link, Vive tracker | 42,364 |
+| 1024 + 1024 LEDs, C6 link, Ethernet | 26,436 |
 
 The released image has the tracker module's statics too, 5.7 KB less in every row. Boards had
-2 to 3.5 KB less than predicted in the last row (29.8 KB free, 25.5 KB on the released build).
+2 to 3.5 KB less than predicted in the last row.
+
+### Reserves
+
+The C6 link and Ethernet don't take this heap at run time: each has a reserve, set aside before
+the LED buffers, that only its own code allocates from (`net_arena.h`). Before, the link's driver
+and Ethernet took it from the shared heap after the LED buffers, and Ethernet's start could fail
+with 30 KB free in pieces too small for its buffers.
+
+- **Link:** the DMA buffers are static (`g_tx_wire`, `g_rx_wire`, 24,648 B), and what the SDIO
+  host and ESSL allocate while the link opens comes from a 3 KB static reserve. Measured peak
+  1,876 B, through a C6 update and its four open retries; 1,196 B stay free at that point.
+- **Ethernet:** a 40 KB block taken at boot when the stored configuration has Ethernet on
+  (otherwise when it is switched on, or `no_memory` and a retry). Everything Ethernet's tasks
+  and lwIP allocate comes from it. Measured peak 36,960 B at 343 + 1277 LEDs over DDP at 82
+  fps, at 810 + 810 and at 1024 + 1024. With Ethernet configured, a configuration that doesn't
+  fit costs strip LEDs, not Ethernet.
+
+How it works: `heap_caps_*` and `xTaskCreatePinnedToCore` are wrapped at link time. While a
+task holds a reserve (`NetArenaScope`), its DMA-capable internal allocations come from that
+reserve's private heap; a task it creates allocates from it for life. A request the reserve
+can't serve goes to the shared heap and is counted (`fb=` in the `[ram] reserve` status line),
+so a sizing mistake shows instead of failing. On the 2026-12-26 runs every phase had 0
+fallbacks. `p4_internal_ram_budget_test` holds each reserve to its measured peak plus its margin.
 
 **What is not in this heap.** The per-LED store (positions and topology, 19 B per LED) is in
 PSRAM: it is read in order as a frame is shaded, and frames cost the same as with it in

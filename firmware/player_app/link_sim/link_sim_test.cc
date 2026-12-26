@@ -629,20 +629,15 @@ RR_CASE(restarted_front_end_is_reopened_without_a_reset) {
   RR_CHECK(p4_stat("noise") == 0);
   RR_CHECK(forward(1, message(70, 34), 1000) > 0);
   RR_CHECK(linksim::c6_resets() == resets_at_boot);
+  // Every open retry and the relink ran card init: only the open link's buffer is left.
+  RR_CHECK(linksim::card_buffers() == 1);
 }
 
-// A P4 with no internal memory for the link's buffers (firmware 1.19.4 with 1024+1024 LEDs and
-// Ethernet): it never came up, the C6 said "retry in a moment" for good, and the P4 polled the
-// bus into a null buffer. The C6 now says the player failed to start, and the P4 takes the
-// link up as soon as there is room.
-RR_CASE(p4_out_of_memory_for_the_link_is_reported_and_recovers) {
+// A P4 with no internal DMA memory left (firmware 1.19.4 with 1024+1024 LEDs and Ethernet
+// never brought the link up: its buffers were taken last). The link's DMA buffers are static
+// now and its drivers have their own reserve (net_arena.h), so it comes up anyway.
+RR_CASE(p4_out_of_dma_memory_still_brings_the_link_up) {
   RR_CHECK(linksim::boot_p4_out_of_dma());
-  linksim::run_ms(30000);
-  RR_CHECK(!frontend_p4_up());
-  RR_CHECK(!frontend_p4_failed());  // could still be booting
-  linksim::run_ms(35000);
-  RR_CHECK(frontend_p4_failed());
-  linksim::set_p4_out_of_dma(false);
   linksim::run_ms(10000);
   RR_CHECK(frontend_p4_up());
   RR_CHECK(!frontend_p4_failed());

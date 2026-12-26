@@ -1,0 +1,246 @@
+// The P4's memory reserves for the C6 link and Ethernet (net_arena.h). Linked with
+// --wrap over the IDF heap's entry points and xTaskCreatePinnedToCore (BUILD.bazel
+// :net_arena). On the P4, newlib's malloc / realloc / free / _malloc_r / _free_r are tail
+// jumps into heap_caps_malloc_default / heap_caps_realloc_default / heap_caps_free, and
+// calloc calls heap_caps_malloc_default, so these shims see every allocation a vendor
+// object makes (FreeRTOS's task stacks and control blocks come through heap_caps_malloc).
+// Of the calls that take a block, the SDK's archives reference heap_caps_free,
+// heap_caps_realloc and heap_caps_get_allocated_size (the SDMMC driver): all three know a
+// reserve's blocks.
+//
+// The shims are IRAM (the heap is called with the flash cache off) and never allocate, log
+// or block on anything but the reserve's spinlock. A task's route is looked up only outside
+// interrupts; a free of a reserve's block is recognised by its address, from any context.
+#include "firmware/player_app/net_arena.h"
+
+#include <esp_attr.h>
+#include <esp_heap_caps.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <multi_heap.h>
+#include <string.h>
+
+static_assert(lm_arena::kLine == CONFIG_CACHE_L1_CACHE_LINE_SIZE, "reserve blocks follow the L1 cache line");
+static_assert(lm_arena::kAlwaysInternal == CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL, "malloc's PSRAM threshold");
+
+extern "C" {
+void *__real_heap_caps_malloc_default(size_t size);
+void *__real_heap_caps_realloc_default(void *ptr, size_t size);
+void *__real_heap_caps_malloc(size_t size, uint32_t caps);
+void *__real_heap_caps_calloc(size_t n, size_t size, uint32_t caps);
+void *__real_heap_caps_realloc(void *ptr, size_t size, uint32_t caps);
+void *__real_heap_caps_aligned_alloc(size_t alignment, size_t size, uint32_t caps);
+void *__real_heap_caps_aligned_calloc(size_t alignment, size_t n, size_t size, uint32_t caps);
+void __real_heap_caps_free(void *ptr);
+size_t __real_heap_caps_get_allocated_size(void *ptr);
+BaseType_t __real_xTaskCreatePinnedToCore(TaskFunction_t fn, const char *const name, const uint32_t depth,
+                                          void *const arg, UBaseType_t prio, TaskHandle_t *const out,
+                                          const BaseType_t core);
+}
+
+namespace {
+
+struct Arena {
+  multi_heap_handle_t heap = nullptr;
+  uintptr_t lo = 0, hi = 0;  // [lo, hi): the block it manages
+  uint32_t size = 0, allocs = 0, fallbacks = 0;
+};
+
+DRAM_ATTR Arena s_arena[lm_arena::kCount];
+DRAM_ATTR lm_arena::Table s_routes;
+DRAM_ATTR portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
+
+// The link's reserve: static, so it is counted with the image's static RAM (the budget test).
+alignas(lm_arena::kLine) uint8_t s_link_mem[kNetArenaLinkBytes];
+
+inline IRAM_ATTR Arena *owner(const void *p) {
+  const uintptr_t a = (uintptr_t)p;
+  for (Arena &r : s_arena)
+    if (r.heap && a >= r.lo && a < r.hi) return &r;
+  return nullptr;
+}
+
+// The reserve the running task allocates from, or nullptr.
+inline IRAM_ATTR Arena *routed() {
+  if (xPortInIsrContext() || xTaskGetSchedulerState() == taskSCHEDULER_NOT_STARTED) return nullptr;
+  const void *task = xTaskGetCurrentTaskHandle();
+  portENTER_CRITICAL_SAFE(&s_mux);
+  const int id = s_routes.lookup(task);
+  portEXIT_CRITICAL_SAFE(&s_mux);
+  if (id < 0 || !s_arena[id].heap) return nullptr;
+  return &s_arena[id];
+}
+
+// A block from `r`, or nullptr (counted: the caller then asks the shared heap).
+IRAM_ATTR void *take(Arena &r, size_t size, size_t align) {
+  if (size == 0) size = 1;
+  portENTER_CRITICAL_SAFE(&s_mux);
+  void *p = multi_heap_aligned_alloc(r.heap, lm_arena::round_up(size), lm_arena::align_for(align));
+  if (p) r.allocs++;
+  else r.fallbacks++;
+  portEXIT_CRITICAL_SAFE(&s_mux);
+  return p;
+}
+
+IRAM_ATTR void give(Arena &r, void *p) {
+  portENTER_CRITICAL_SAFE(&s_mux);
+  multi_heap_free(r.heap, p);
+  portEXIT_CRITICAL_SAFE(&s_mux);
+}
+
+IRAM_ATTR size_t block_size(Arena &r, void *p) {
+  portENTER_CRITICAL_SAFE(&s_mux);
+  const size_t n = multi_heap_get_allocated_size(r.heap, p);
+  portEXIT_CRITICAL_SAFE(&s_mux);
+  return n;
+}
+
+// realloc of a reserve's block: a fresh aligned block (in the reserve if the caller is routed
+// there, else the shared heap), the contents, then the old one back.
+IRAM_ATTR void *move(Arena &from, void *p, size_t size, uint32_t caps, bool has_caps) {
+  if (size == 0) {
+    give(from, p);
+    return nullptr;
+  }
+  Arena *to = routed();
+  void *q = to ? take(*to, size, 0) : nullptr;
+  if (!q) q = has_caps ? __real_heap_caps_malloc(size, caps) : __real_heap_caps_malloc_default(size);
+  if (!q) return nullptr;  // the old block stays, as realloc promises
+  const size_t old = block_size(from, p);
+  memcpy(q, p, old < size ? old : size);
+  give(from, p);
+  return q;
+}
+
+}  // namespace
+
+bool net_arena_init(lm_arena::Id id, void *mem, size_t bytes) {
+  Arena &r = s_arena[id];
+  if (r.heap || !mem) return r.heap != nullptr;
+  multi_heap_handle_t h = multi_heap_register(mem, bytes);
+  if (!h) return false;
+  portENTER_CRITICAL_SAFE(&s_mux);
+  r.lo = (uintptr_t)mem;
+  r.hi = r.lo + bytes;
+  r.size = (uint32_t)multi_heap_free_size(h);
+  r.heap = h;
+  portEXIT_CRITICAL_SAFE(&s_mux);
+  return true;
+}
+
+bool net_arena_take_eth(void) {
+  if (s_arena[lm_arena::kEth].heap) return true;
+  void *mem = __real_heap_caps_aligned_alloc(lm_arena::kLine, kNetArenaEthBytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+  if (!mem) return false;
+  if (net_arena_init(lm_arena::kEth, mem, kNetArenaEthBytes)) return true;
+  __real_heap_caps_free(mem);
+  return false;
+}
+
+bool net_arena_ready(lm_arena::Id id) { return s_arena[id].heap != nullptr; }
+
+void net_arena_stats(lm_arena::Id id, NetArenaStats *out) {
+  Arena &r = s_arena[id];
+  *out = NetArenaStats{};
+  if (!r.heap) return;
+  portENTER_CRITICAL_SAFE(&s_mux);
+  out->size = r.size;
+  out->free = (uint32_t)multi_heap_free_size(r.heap);
+  out->min_free = (uint32_t)multi_heap_minimum_free_size(r.heap);
+  out->allocs = r.allocs;
+  out->fallbacks = r.fallbacks;
+  portEXIT_CRITICAL_SAFE(&s_mux);
+}
+
+void net_arena_begin(lm_arena::Id id) {
+  if (id == lm_arena::kLink) net_arena_init(lm_arena::kLink, s_link_mem, sizeof s_link_mem);
+  const void *task = xTaskGetCurrentTaskHandle();
+  portENTER_CRITICAL_SAFE(&s_mux);
+  s_routes.add(task, id, true);
+  portEXIT_CRITICAL_SAFE(&s_mux);
+}
+
+void net_arena_end(void) {
+  const void *task = xTaskGetCurrentTaskHandle();
+  portENTER_CRITICAL_SAFE(&s_mux);
+  s_routes.end(task);
+  portEXIT_CRITICAL_SAFE(&s_mux);
+}
+
+extern "C" {
+
+IRAM_ATTR void *__wrap_heap_caps_malloc_default(size_t size) {
+  Arena *r = lm_arena::served_default(size) ? routed() : nullptr;
+  void *p = r ? take(*r, size, 0) : nullptr;
+  return p ? p : __real_heap_caps_malloc_default(size);
+}
+
+IRAM_ATTR void *__wrap_heap_caps_malloc(size_t size, uint32_t caps) {
+  Arena *r = lm_arena::served_caps(caps) ? routed() : nullptr;
+  void *p = r ? take(*r, size, 0) : nullptr;
+  return p ? p : __real_heap_caps_malloc(size, caps);
+}
+
+IRAM_ATTR void *__wrap_heap_caps_calloc(size_t n, size_t size, uint32_t caps) {
+  Arena *r = lm_arena::served_caps(caps) && (size == 0 || n <= SIZE_MAX / size) ? routed() : nullptr;
+  void *p = r ? take(*r, n * size, 0) : nullptr;
+  if (!p) return __real_heap_caps_calloc(n, size, caps);
+  memset(p, 0, n * size);
+  return p;
+}
+
+IRAM_ATTR void *__wrap_heap_caps_aligned_alloc(size_t alignment, size_t size, uint32_t caps) {
+  Arena *r = lm_arena::served_caps(caps) ? routed() : nullptr;
+  void *p = r ? take(*r, size, alignment) : nullptr;
+  return p ? p : __real_heap_caps_aligned_alloc(alignment, size, caps);
+}
+
+IRAM_ATTR void *__wrap_heap_caps_aligned_calloc(size_t alignment, size_t n, size_t size, uint32_t caps) {
+  Arena *r = lm_arena::served_caps(caps) && (size == 0 || n <= SIZE_MAX / size) ? routed() : nullptr;
+  void *p = r ? take(*r, n * size, alignment) : nullptr;
+  if (!p) return __real_heap_caps_aligned_calloc(alignment, n, size, caps);
+  memset(p, 0, n * size);
+  return p;
+}
+
+IRAM_ATTR void *__wrap_heap_caps_realloc_default(void *ptr, size_t size) {
+  if (Arena *from = owner(ptr)) return move(*from, ptr, size, 0, false);
+  if (!ptr) return __wrap_heap_caps_malloc_default(size);
+  return __real_heap_caps_realloc_default(ptr, size);
+}
+
+IRAM_ATTR void *__wrap_heap_caps_realloc(void *ptr, size_t size, uint32_t caps) {
+  if (Arena *from = owner(ptr)) return move(*from, ptr, size, caps, true);
+  if (!ptr) return __wrap_heap_caps_malloc(size, caps);
+  return __real_heap_caps_realloc(ptr, size, caps);
+}
+
+IRAM_ATTR void __wrap_heap_caps_free(void *ptr) {
+  if (Arena *r = owner(ptr)) give(*r, ptr);
+  else __real_heap_caps_free(ptr);
+}
+
+// The SDMMC driver asks how big its aligned buffer came out (sdmmc_allocate_aligned_buf).
+IRAM_ATTR size_t __wrap_heap_caps_get_allocated_size(void *ptr) {
+  if (Arena *r = owner(ptr)) return block_size(*r, ptr);
+  return __real_heap_caps_get_allocated_size(ptr);
+}
+
+// A task created by a routed task allocates from the same reserve for life (the EMAC's
+// receive task, lwIP's tcpip task). Its stack and control block already came from there.
+BaseType_t __wrap_xTaskCreatePinnedToCore(TaskFunction_t fn, const char *const name, const uint32_t depth,
+                                          void *const arg, UBaseType_t prio, TaskHandle_t *const out,
+                                          const BaseType_t core) {
+  const Arena *r = routed();
+  TaskHandle_t made = nullptr;
+  const BaseType_t ok = __real_xTaskCreatePinnedToCore(fn, name, depth, arg, prio, &made, core);
+  if (ok == pdPASS && r) {
+    portENTER_CRITICAL_SAFE(&s_mux);
+    s_routes.add(made, (uint8_t)(r - s_arena), false);
+    portEXIT_CRITICAL_SAFE(&s_mux);
+  }
+  if (out) *out = made;
+  return ok;
+}
+
+}  // extern "C"

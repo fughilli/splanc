@@ -40,6 +40,7 @@
 #include "firmware/p4/link/link_mesh.h"
 #include "netstack_transport.h"
 #include "firmware/player_app/incident.h"
+#include "firmware/player_app/net_arena.h"
 #include "p4_health.h"
 #include "player_ffi.h"
 
@@ -99,10 +100,15 @@ constexpr int64_t kSelfStallUs = 500 * 1000;
 
 bool g_up = false;  // the SDIO link is open
 SemaphoreHandle_t g_tx_mux = nullptr;
-uint8_t *g_tx_wire = nullptr;  // LK_HEADER + LK_MTU
+// The link's two DMA buffers: one frame out, and the stream the host reads (kStreamCap, up to
+// five frames ESSL joined). Static, so no LED count, effect or later allocation can take them
+// (docs/design/ram-budget.md, "Reserves"); p4_internal_ram_budget_test counts them with the
+// image's static RAM. Cache-line aligned for the SDMMC DMA.
+constexpr size_t kStreamCap = 5 * (LK_HEADER + LK_MTU);
+alignas(64) uint8_t g_tx_wire[LK_HEADER + LK_MTU];
 uint16_t g_tx_seq[2] = {0, 0};
 
-uint8_t *g_rx_wire = nullptr;  // kStreamCap
+alignas(64) uint8_t g_rx_wire[kStreamCap];
 uint8_t *g_msg = nullptr;  // PLAYER / MESH reassembly (kMsgCap)
 size_t g_msg_len = 0;
 bool g_msg_overflow = false;
@@ -203,6 +209,12 @@ void sdio_close() {
   if (g_essl) essl_sdio_deinit_dev(g_essl);
   g_essl = nullptr;
   sdmmc_host_deinit();
+  // sdmmc_card_init (SDMMC_HOST_FLAG_ALLOC_ALIGNED_BUF) allocates the card's aligned DMA
+  // buffer and nothing in IDF frees it; the next open's memset of g_card would lose it. Every
+  // relink, and every open retry that got past card init, leaked one (the link reserve ran
+  // dry after a C6 update's four retries).
+  heap_caps_free(g_card.host.dma_aligned_buffer);
+  g_card.host.dma_aligned_buffer = nullptr;
 }
 
 // Card init, then ESSL. The C6's SDIO hardware answers card init before its firmware
@@ -210,6 +222,9 @@ void sdio_close() {
 // too early never gets ready: redo the whole sequence until ESSL answers, for up to
 // `timeout_ms` (a first boot generates its TLS key first).
 bool sdio_open_once() {
+  // What the SDIO host and ESSL allocate (and free again in sdio_close) comes out of the
+  // link's reserve, never the shared heap the LED buffers left (net_arena.h).
+  NetArenaScope reserve(lm_arena::kLink);
   sdmmc_host_t host = SDMMC_HOST_DEFAULT();
   host.slot = SDMMC_HOST_SLOT_1;
   host.max_freq_khz = SDMMC_FREQ_DEFAULT;
@@ -256,7 +271,6 @@ bool sdio_open(int timeout_ms = 8000) {
   return false;
 }
 
-constexpr size_t kStreamCap = 5 * (LK_HEADER + LK_MTU);
 
 void on_frame(const lk_header &h, const uint8_t *p);
 
@@ -885,20 +899,19 @@ static bool c6_update_older(const uint8_t *want) {
 
 void netstack_prepare_restart(void) {}
 
-// The link's buffers. main.cpp calls it before the LED buffers: this link is the only way to
-// reach the lamp, so a configuration that doesn't fit costs LEDs, never the link. (Up to
-// firmware 1.19.4 the link came last: 1024+1024 LEDs with Ethernet saved on left it nothing,
-// and only a USB erase got such a lamp back.) What is missing is taken again on a later call.
+// What the link still allocates at run time: its reassembly buffer (PSRAM) and its mutex. Its
+// DMA buffers are static and its drivers allocate from the link's reserve (net_arena.h), so
+// no LED count can take them. (Up to firmware 1.19.4 the buffers were taken after the LED
+// buffers: 1024+1024 LEDs with Ethernet saved on left them nothing, and only a USB erase got
+// such a lamp back; #1638 took them first.) What is missing is taken again on a later call.
 bool link_reserve_buffers(void) {
   const auto take = [](uint8_t *&p, size_t n, uint32_t caps) {
     if (!p) p = static_cast<uint8_t *>(heap_caps_malloc(n, caps));
     return p != nullptr;
   };
   if (!g_tx_mux) g_tx_mux = xSemaphoreCreateMutex();
-  const bool tx = take(g_tx_wire, LK_HEADER + LK_MTU, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-  const bool rx = take(g_rx_wire, kStreamCap, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
   const bool msg = take(g_msg, kMsgCap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  return g_tx_mux && tx && rx && msg;
+  return g_tx_mux && msg;
 }
 
 void netstack_setup(void) {
