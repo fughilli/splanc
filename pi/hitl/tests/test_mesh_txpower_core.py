@@ -135,6 +135,27 @@ def test_loop_checks_are_notes_on_a_marginal_channel():
     assert len(notes(r)) == 3
 
 
+def test_no_rssi_room_holds_the_top_level():
+    """Train 1225-409 (rig-4): the pair heard each other at -66 dBm, below txpower's RSSI room
+    (-65), so the loop held 0x14 with no changes while 0x14 delivered 0.96. That is the loop's
+    rule, not a fault: not gated, reported as a note. At -65 dBm the checks apply again."""
+    r = _clean()
+    r.converge = Phase("converge", 0.964, 419, 0x14, 0)
+    r.held = Phase("held", 0.957, 852, 0x14, 0)
+    r.ref = Phase("ref", 0.954, 852, 0x14)
+    r.pairs = _pairs([96, 95, 96, 95, 96, 96, 95, 96], [95, 96, 95, 96, 95, 95, 96, 95])
+    r.rssi = -66
+    ok, why = verdict(r)
+    assert ok, why
+    assert any("no RSSI room" in n for n in notes(r))
+    r.held.changes = 9
+    assert "flapping" in " ".join(verdict(r)[1])
+    r.held.changes = 0
+    r.rssi = -65
+    why = " ".join(verdict(r)[1])
+    assert "never left the top" in why and "settled above" in why
+
+
 def test_paired_gap():
     gap, se, t = paired_gap(_pairs([90, 92, 94], [96, 96, 96]))
     assert abs(gap - 0.04) < 1e-9 and abs(se - 0.02 / 3**0.5) < 1e-9 and abs(t - 0.04 / se) < 1e-9
