@@ -5,6 +5,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { slimPose } from "../src/ui/app/detailsMotion";
+import { EDGE_FADE_PX, fadeLengths } from "../src/ui/app/edgeFade";
 import {
   EDGE_GUARD_PX,
   FLING_PX_PER_MS,
@@ -12,6 +14,7 @@ import {
   attachRailSwipe,
   inEdgeGuard,
   lockAxis,
+  openingX,
   openProgress,
   releaseCollapsed,
   swipeMovesRail,
@@ -34,6 +37,17 @@ test("touches at the left screen edge are left to the back swipe", () => {
   assert.equal(inEdgeGuard(EDGE_GUARD_PX - 1), true);
   assert.equal(inEdgeGuard(EDGE_GUARD_PX), false);
   assert.equal(inEdgeGuard(40), false);
+});
+
+test("a column on the right mirrors the swipe and guards its own edge", () => {
+  assert.equal(inEdgeGuard(700 - EDGE_GUARD_PX, "right", 700), false);
+  assert.equal(inEdgeGuard(699, "right", 700), true);
+  assert.equal(inEdgeGuard(5, "right", 700), false);
+  const dx = (from: number, to: number): number => openingX(to, "right") - openingX(from, "right");
+  assert.equal(swipeMovesRail(false, dx(500, 560)), true, "right on open closes");
+  assert.equal(swipeMovesRail(true, dx(680, 600)), true, "left on collapsed opens");
+  assert.equal(releaseCollapsed(false, dx(500, 620), 200, 0), true);
+  assert.equal(openingX(12, "left"), 12);
 });
 
 test("only a swipe toward the other state moves the rail", () => {
@@ -218,4 +232,24 @@ test("detaching removes every listener", () => {
   const detach = attachRailSwipe(h);
   detach();
   for (const [type, fns] of f.listeners) assert.equal(fns.length, 0, type);
+});
+
+test("an edge fades only while there is more past it", () => {
+  assert.deepEqual(fadeLengths(0, 400, 400), { top: 0, bottom: 0 }, "nothing to scroll");
+  assert.deepEqual(fadeLengths(0, 400, 401), { top: 0, bottom: 0 }, "rounding");
+  assert.deepEqual(fadeLengths(0, 400, 600), { top: 0, bottom: EDGE_FADE_PX });
+  assert.deepEqual(fadeLengths(12, 400, 600), { top: 12, bottom: EDGE_FADE_PX }, "grows with the scroll");
+  assert.deepEqual(fadeLengths(200, 400, 600), { top: EDGE_FADE_PX, bottom: 0 });
+});
+
+test("a panel button starts as the square around its icon, on the icon's spot", () => {
+  const full = { left: 16, top: 200, width: 240, height: 48 };
+  const icon = { left: 32, top: 215, width: 18, height: 18 };
+  const slim = { left: 4, top: 60, width: 48, height: 48 };
+  const slimIcon = { left: 19, top: 75, width: 18, height: 18 };
+  assert.deepEqual(slimPose(full, icon, slim, slimIcon), {
+    transform: "translate(-13px, -140px)",
+    // 48 px square around the icon's centre (25, 24) of the full button.
+    clipPath: "inset(0px 191px 0px 1px round 8px)",
+  });
 });

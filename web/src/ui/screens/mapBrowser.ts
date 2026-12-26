@@ -19,6 +19,7 @@ import { setTabMenuItems } from "../app/tabMenu";
 import { prefs } from "../../store/prefs";
 import { saveFile } from "../saveFile";
 import { librarySearch } from "./librarySearch";
+import { libraryViewControl } from "./libraryView";
 import { formatMapCardDate, libraryCard, renderMapCardMeta } from "./libraryCard";
 import { openLibraryTextEditor } from "./libraryTextEditor";
 import type { Router, Screen } from "../app/router";
@@ -43,7 +44,12 @@ export function MapBrowserScreen(router: Router): Screen & { search: HTMLElement
     { icon: "localize-room" as const, label: "Localize room…", onClick: () => router.navigate("/room") },
   ];
 
+  const listEl = document.createElement("div");
+  listEl.className = "maps-list";
+  const view = libraryViewControl("maps", listEl, () => void refresh());
+
   const toolbar = librarySearch<Sort>({
+    viewToggle: view.button,
     label: "Search maps",
     sorts: [["updated", "Recent"], ["name", "Name"], ["leds", "LEDs"]],
     onSearch: (query) => {
@@ -59,9 +65,6 @@ export function MapBrowserScreen(router: Router): Screen & { search: HTMLElement
 
   const tagRow = document.createElement("div");
   tagRow.className = "maps-tags";
-
-  const listEl = document.createElement("div");
-  listEl.className = "maps-list";
 
   // "New map": confirm the LED count before opening the camera. The strip
   // length drives the code-book, so it must be right before the flashing
@@ -283,7 +286,7 @@ export function MapBrowserScreen(router: Router): Screen & { search: HTMLElement
     // produced by an older engine (design doc §5.4/§9.7) — so a framing change
     // like FUG-81 retroactively refreshes thumbnails cached by the old grid/
     // triad renderer.
-    if (isThumbnailStale(m)) void lazyThumb(m.id, thumb);
+    if (isThumbnailStale(m)) queueThumb(m.id, thumb);
 
     const info = document.createElement("span");
     info.className = "map-info map-info--with-date";
@@ -307,7 +310,9 @@ export function MapBrowserScreen(router: Router): Screen & { search: HTMLElement
       info.append(tags);
     }
 
-    return libraryCard("map-row", m.id, () => openMapSheet(m), thumb, info);
+    const card = libraryCard("map-row", m.id, () => openMapSheet(m), thumb, info);
+    if (view.view() === "tiles") card.title = name.textContent;
+    return card;
   }
 
   function openMapSheet(m: StoredMapSummary): void {
@@ -441,10 +446,16 @@ export function MapBrowserScreen(router: Router): Screen & { search: HTMLElement
   };
 }
 
+// One at a time: a new thumbnail engine makes every map in the library stale at once.
+let thumbQueue: Promise<void> = Promise.resolve();
+function queueThumb(id: string, thumb: HTMLElement): void {
+  thumbQueue = thumbQueue.then(() => (thumb.isConnected ? lazyThumb(id, thumb) : undefined)).catch(() => {});
+}
+
 async function lazyThumb(id: string, thumb: HTMLElement): Promise<void> {
   const rec = await mapStore.get(id);
   if (!rec) return;
-  const url = await renderThumbnail(rec.map, 128, rec.mesh).catch(() => "");
+  const url = await renderThumbnail(rec.map, undefined, rec.mesh).catch(() => "");
   if (!url) return;
   await mapStore.setThumbnail(id, url);
   thumb.innerHTML = "";
