@@ -20,9 +20,9 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 5765,
+    "test_cases": 5815,
     "test_cases_owned": 1092,
-    "test_cases_unowned": 4673,
+    "test_cases_unowned": 4723,
     "test_cases_quarantined": 0,
     "gaps": 133
   },
@@ -333,6 +333,14 @@
         "ran": true
       },
       "//agent:mesh_deploy_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//agent:mesh_scenes_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -1538,6 +1546,14 @@
         "synthetic": false,
         "ran": true
       },
+      "//firmware/player_app:mesh_block_class_test": {
+        "cases": 2,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
       "//firmware/player_app:mesh_disc_pause_test": {
         "cases": 12,
         "owned": 0,
@@ -1693,6 +1709,14 @@
         "ran": true
       },
       "//firmware/player_app:rtc_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//firmware/player_app:scenes_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -2023,6 +2047,14 @@
         "ran": true
       },
       "//firmware/schedule:rule_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//firmware/schedule:scenes_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -3276,6 +3308,14 @@
         "synthetic": true,
         "ran": true
       },
+      "//pi/hitl/harness:mesh_scene_imports": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
       "//pi/hitl/harness:mesh_smoke": {
         "cases": 1,
         "owned": 1,
@@ -3953,7 +3993,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1489,
+        "cases": 1510,
         "owned": 190,
         "quarantined": 0,
         "owners": [
@@ -6632,8 +6672,32 @@
         "synthetic": false,
         "ran": true
       },
+      "//web:sceneStore_test": {
+        "cases": 7,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
+      "//web:sceneWrite_test": {
+        "cases": 9,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
       "//web:scene_test": {
         "cases": 3,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
+      "//web:scenes_test": {
+        "cases": 5,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -6702,6 +6766,14 @@
       },
       "//web:sheetEscape_test": {
         "cases": 4,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
+      "//web:showDeckControls_test": {
+        "cases": 2,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -8463,6 +8535,16 @@
     {
       "case": "//agent:mesh_deploy_test#[target]",
       "target": "//agent:mesh_deploy_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//agent:mesh_scenes_test#[target]",
+      "target": "//agent:mesh_scenes_test",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -11737,6 +11819,24 @@
       "declared": []
     },
     {
+      "case": "//firmware/player_app:mesh_block_class_test#mesh_block_class::classes",
+      "target": "//firmware/player_app:mesh_block_class_test",
+      "path": "mesh_block_class::classes",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:mesh_block_class_test#mesh_block_class::every_size_on_a_class_start",
+      "target": "//firmware/player_app:mesh_block_class_test",
+      "path": "mesh_block_class::every_size_on_a_class_start",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
       "case": "//firmware/player_app:mesh_disc_pause_test#mesh_disc_pause::connect_alone_keeps_retrying",
       "target": "//firmware/player_app:mesh_disc_pause_test",
       "path": "mesh_disc_pause::connect_alone_keeps_retrying",
@@ -12317,6 +12417,16 @@
     {
       "case": "//firmware/player_app:rtc_test#[target]",
       "target": "//firmware/player_app:rtc_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:scenes_test#[target]",
+      "target": "//firmware/player_app:scenes_test",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -13284,6 +13394,16 @@
     {
       "case": "//firmware/schedule:rule_test#[target]",
       "target": "//firmware/schedule:rule_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/schedule:scenes_test#[target]",
+      "target": "//firmware/schedule:scenes_test",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -21123,6 +21243,16 @@
     {
       "case": "//pi/hitl/harness:mesh_reform_heap_imports#[target]",
       "target": "//pi/hitl/harness:mesh_reform_heap_imports",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//pi/hitl/harness:mesh_scene_imports#[target]",
+      "target": "//pi/hitl/harness:mesh_scene_imports",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -30548,6 +30678,146 @@
       "file": "pi/hitl/tests/test_led_pattern.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_limit_audit::test_a_proposal_is_written_everywhere_and_never_loosens",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_limit_audit::test_a_proposal_is_written_everywhere_and_never_loosens",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_limit_audit.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_limit_audit::test_a_share_is_written_as_a_percentage_in_the_requirement",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_limit_audit::test_a_share_is_written_as_a_percentage_in_the_requirement",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_limit_audit.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_limit_audit::test_a_share_leaves_room_for_chance_and_for_twice_the_worst_run",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_limit_audit::test_a_share_leaves_room_for_chance_and_for_twice_the_worst_run",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_limit_audit.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_limit_audit::test_an_outlier_older_than_the_window_still_counts",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_limit_audit::test_an_outlier_older_than_the_window_still_counts",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_limit_audit.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_limit_audit::test_every_place_a_limit_is_written_agrees",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_limit_audit::test_every_place_a_limit_is_written_agrees",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_limit_audit.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_limit_audit::test_not_proposed_without_enough_clean_evidence[rows0-collecting-only 99 runs]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_limit_audit::test_not_proposed_without_enough_clean_evidence[rows0-collecting-only 99 runs]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_limit_audit.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_limit_audit::test_not_proposed_without_enough_clean_evidence[rows1-collecting-days]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_limit_audit::test_not_proposed_without_enough_clean_evidence[rows1-collecting-days]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_limit_audit.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_limit_audit::test_not_proposed_without_enough_clean_evidence[rows2-collecting-only 1 boards]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_limit_audit::test_not_proposed_without_enough_clean_evidence[rows2-collecting-only 1 boards]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_limit_audit.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_limit_audit::test_not_proposed_without_enough_clean_evidence[rows3-failing-1 of 120 runs failed it]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_limit_audit::test_not_proposed_without_enough_clean_evidence[rows3-failing-1 of 120 runs failed it]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_limit_audit.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_limit_audit::test_not_proposed_without_enough_clean_evidence[rows4-at its best-nothing left]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_limit_audit::test_not_proposed_without_enough_clean_evidence[rows4-at its best-nothing left]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_limit_audit.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_limit_audit::test_not_proposed_without_enough_clean_evidence[rows5-collecting-it changed]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_limit_audit::test_not_proposed_without_enough_clean_evidence[rows5-collecting-it changed]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_limit_audit.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_limit_audit::test_not_proposed_without_enough_clean_evidence[rows6-no data-no value]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_limit_audit::test_not_proposed_without_enough_clean_evidence[rows6-no data-no value]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_limit_audit.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_limit_audit::test_ready_only_with_twice_the_worst_and_a_real_gain",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_limit_audit::test_ready_only_with_twice_the_worst_and_a_real_gain",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_limit_audit.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_limit_audit::test_report_and_dashboard_assets",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_limit_audit::test_report_and_dashboard_assets",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_limit_audit.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_live_latency::test_gate_rows_and_lan_verdict",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_live_latency::test_gate_rows_and_lan_verdict",
@@ -32714,6 +32984,66 @@
       "file": "pi/hitl/tests/test_mesh_reform_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_scene_core::test_a_good_run_passes",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_scene_core::test_a_good_run_passes",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_scene_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_scene_core::test_different_frames_fail",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_scene_core::test_different_frames_fail",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_scene_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_scene_core::test_parse_takes_the_first_cue_of_the_scene_and_what_follows_it",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_scene_core::test_parse_takes_the_first_cue_of_the_scene_and_what_follows_it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_scene_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_scene_core::test_refusals_and_resets_fail",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_scene_core::test_refusals_and_resets_fail",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_scene_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_scene_core::test_the_rejoined_member_must_take_its_entry_from_the_catch_up",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_scene_core::test_the_rejoined_member_must_take_its_entry_from_the_catch_up",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_scene_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_scene_core::test_wrong_entry_and_spread_fail",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_scene_core::test_wrong_entry_and_spread_fail",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_scene_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_smoke_core::test_lease_and_reset_lines",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_smoke_core::test_lease_and_reset_lines",
@@ -33017,6 +33347,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_txpower_core::test_loop_checks_are_notes_on_a_marginal_channel",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_txpower_core::test_loop_checks_are_notes_on_a_marginal_channel",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_txpower_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_txpower_core::test_no_rssi_room_holds_the_top_level",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_txpower_core::test_no_rssi_room_holds_the_top_level",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -63996,6 +64336,166 @@
       "file": "web/dist-test/tests/savedNetworks.test.js"
     },
     {
+      "case": "//web:sceneStore_test#sceneStore::a new scene gets a unique id from its name and one everyone entry",
+      "target": "//web:sceneStore_test",
+      "path": "sceneStore::a new scene gets a unique id from its name and one everyone entry",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/sceneStore.test.js"
+    },
+    {
+      "case": "//web:sceneStore_test#sceneStore::lamp set problems: a name, unique names, at most 8 sets per lamp",
+      "target": "//web:sceneStore_test",
+      "path": "sceneStore::lamp set problems: a name, unique names, at most 8 sets per lamp",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/sceneStore.test.js"
+    },
+    {
+      "case": "//web:sceneStore_test#sceneStore::lamp sets: the next free id, a lamp's sets, and what Save must give the lamps",
+      "target": "//web:sceneStore_test",
+      "path": "sceneStore::lamp sets: the next free id, a lamp's sets, and what Save must give the lamps",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/sceneStore.test.js"
+    },
+    {
+      "case": "//web:sceneStore_test#sceneStore::the editor's problems: name, effect, gone set, no lamps, everyone else last, size",
+      "target": "//web:sceneStore_test",
+      "path": "sceneStore::the editor's problems: name, effect, gone set, no lamps, everyone else last, size",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/sceneStore.test.js"
+    },
+    {
+      "case": "//web:sceneStore_test#sceneStore::the store keeps scenes per mesh, marks them saved and keeps lamp sets",
+      "target": "//web:sceneStore_test",
+      "path": "sceneStore::the store keeps scenes per mesh, marks them saved and keeps lamp sets",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/sceneStore.test.js"
+    },
+    {
+      "case": "//web:sceneStore_test#sceneStore::the wire scene names each entry's lamps and its stored effect",
+      "target": "//web:sceneStore_test",
+      "path": "sceneStore::the wire scene names each entry's lamps and its stored effect",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/sceneStore.test.js"
+    },
+    {
+      "case": "//web:sceneStore_test#sceneStore::words: an entry's lamps and a scene's detail line",
+      "target": "//web:sceneStore_test",
+      "path": "sceneStore::words: an entry's lamps and a scene's detail line",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/sceneStore.test.js"
+    },
+    {
+      "case": "//web:sceneWrite_test#sceneWrite::Events: a scene saved, cued or refused, with each lamp's answer",
+      "target": "//web:sceneWrite_test",
+      "path": "sceneWrite::Events: a scene saved, cued or refused, with each lamp's answer",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/sceneWrite.test.js"
+    },
+    {
+      "case": "//web:sceneWrite_test#sceneWrite::a lamp in no mesh: effects stored under their sc ids, then the scene",
+      "target": "//web:sceneWrite_test",
+      "path": "sceneWrite::a lamp in no mesh: effects stored under their sc ids, then the scene",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/sceneWrite.test.js"
+    },
+    {
+      "case": "//web:sceneWrite_test#sceneWrite::a mesh cue carries one anchor 1.5 s ahead; a lamp cue goes direct",
+      "target": "//web:sceneWrite_test",
+      "path": "sceneWrite::a mesh cue carries one anchor 1.5 s ahead; a lamp cue goes direct",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/sceneWrite.test.js"
+    },
+    {
+      "case": "//web:sceneWrite_test#sceneWrite::delete: a scene that is already gone counts as deleted",
+      "target": "//web:sceneWrite_test",
+      "path": "sceneWrite::delete: a scene that is already gone counts as deleted",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/sceneWrite.test.js"
+    },
+    {
+      "case": "//web:sceneWrite_test#sceneWrite::lamp sets: each changed lamp gets its list; a failure is retried next save",
+      "target": "//web:sceneWrite_test",
+      "path": "sceneWrite::lamp sets: each changed lamp gets its list; a failure is retried next save",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/sceneWrite.test.js"
+    },
+    {
+      "case": "//web:sceneWrite_test#sceneWrite::loops: an entry can cue a scene (scene_id on the wire, no store place)",
+      "target": "//web:sceneWrite_test",
+      "path": "sceneWrite::loops: an entry can cue a scene (scene_id on the wire, no store place)",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/sceneWrite.test.js"
+    },
+    {
+      "case": "//web:sceneWrite_test#sceneWrite::on a mesh every write goes to every lamp, after unlocking; refusals are kept per lamp",
+      "target": "//web:sceneWrite_test",
+      "path": "sceneWrite::on a mesh every write goes to every lamp, after unlocking; refusals are kept per lamp",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/sceneWrite.test.js"
+    },
+    {
+      "case": "//web:sceneWrite_test#sceneWrite::schedules: a rule can cue a scene",
+      "target": "//web:sceneWrite_test",
+      "path": "sceneWrite::schedules: a rule can cue a scene",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/sceneWrite.test.js"
+    },
+    {
+      "case": "//web:sceneWrite_test#sceneWrite::the lamp's refusal and a compile error throw, in words",
+      "target": "//web:sceneWrite_test",
+      "path": "sceneWrite::the lamp's refusal and a compile error throw, in words",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/sceneWrite.test.js"
+    },
+    {
       "case": "//web:scene_test#scene::a captured scene restores named values when compiler slots change",
       "target": "//web:scene_test",
       "path": "scene::a captured scene restores named values when compiler slots change",
@@ -64024,6 +64524,56 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/scene.test.js"
+    },
+    {
+      "case": "//web:scenes_test#scenes::a member's own entry is the first that names it, as the firmware picks",
+      "target": "//web:scenes_test",
+      "path": "scenes::a member's own entry is the first that names it, as the firmware picks",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/scenes.test.js"
+    },
+    {
+      "case": "//web:scenes_test#scenes::ids: an entry's effect from its program, a scene's from its name",
+      "target": "//web:scenes_test",
+      "path": "scenes::ids: an entry's effect from its program, a scene's from its name",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/scenes.test.js"
+    },
+    {
+      "case": "//web:scenes_test#scenes::scene_state flattens, and results read as sentences",
+      "target": "//web:scenes_test",
+      "path": "scenes::scene_state flattens, and results read as sentences",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/scenes.test.js"
+    },
+    {
+      "case": "//web:scenes_test#scenes::the firmware's limits refuse a scene before it is sent",
+      "target": "//web:scenes_test",
+      "path": "scenes::the firmware's limits refuse a scene before it is sent",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/scenes.test.js"
+    },
+    {
+      "case": "//web:scenes_test#scenes::the web encoder writes the bytes the firmware decoder was tested with",
+      "target": "//web:scenes_test",
+      "path": "scenes::the web encoder writes the bytes the firmware decoder was tested with",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/scenes.test.js"
     },
     {
       "case": "//web:scheduleDisconnect_test#scheduleDisconnect::Save while the lamp is away runs once it is back, exactly once",
@@ -64810,6 +65360,26 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/sheetEscape.test.js"
+    },
+    {
+      "case": "//web:showDeckControls_test#showDeckControls::a cue starts from the effect's defaults, also when the same effect is cued again",
+      "target": "//web:showDeckControls_test",
+      "path": "showDeckControls::a cue starts from the effect's defaults, also when the same effect is cued again",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showDeckControls.test.js"
+    },
+    {
+      "case": "//web:showDeckControls_test#showDeckControls::the lamp's values don't move a control in use, and a rounded one isn't a change",
+      "target": "//web:showDeckControls_test",
+      "path": "showDeckControls::the lamp's values don't move a control in use, and a rounded one isn't a change",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showDeckControls.test.js"
     },
     {
       "case": "//web:showFolders_test#showFolders::a finger anywhere moves the fader by its travel, without a jump",
