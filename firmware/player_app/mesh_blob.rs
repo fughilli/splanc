@@ -54,6 +54,9 @@ extern "C" {
     fn lm_mesh_staged_take(frame: *mut *const u8) -> u32;
     // main.cpp: this fixture's look as a state blob (lm_fx_scene_frames, under the mutex).
     fn lm_mesh_scene_frames(out: *mut u8, cap: u32) -> i32;
+    // main.cpp: the scene cued last (scene_ffi.rs lm_scene_catch_up, under the mutex) as a
+    // state blob, its store_scene and cue_scene; 0 when none is cued (relay_main.cpp: never).
+    fn lm_mesh_scene_cued(out: *mut u8, cap: u32) -> u32;
     // main.cpp: deck B's loaded effect frame (null: none), D-465.
     fn lm_mesh_deckb_frame(len: *mut u32) -> *const u8;
     // loop_ffi.rs: a running loop decides what this fixture shows: true for a frame that
@@ -849,6 +852,18 @@ fn catch_up(m: &mut Mesh, node: NodeId, now_us: i64) {
     m.blobs.now_us = now_us;
     let mut blobs: [(Hash, u16); blob::SCENE_BLOBS] = [([0; 32], 0); blob::SCENE_BLOBS];
     let mut n = 0;
+    let mut st = [0u8; STATE_MAX];
+    // A scene is cued (mesh-messaging.md §4): the member gets the scene and the cue, and
+    // shows its own entry, not this gateway's look.
+    let cued = unsafe { lm_mesh_scene_cued(st.as_mut_ptr(), STATE_MAX as u32) } as usize;
+    if cued > 0 {
+        if let Some(i) = m.blobs.put(&st[..cued], false) {
+            blobs[n] = (m.blobs.s[i].hash, m.blobs.s[i].len as u16);
+            n += 1;
+        }
+        send_catch_up(m, conn, node, &blobs[..n], now_us);
+        return;
+    }
     let effect = m.blobs.load_fxpb();
     if let Some(i) = effect {
         blobs[n] = (m.blobs.s[i].hash, m.blobs.s[i].len as u16);
@@ -865,7 +880,6 @@ fn catch_up(m: &mut Mesh, node: NodeId, now_us: i64) {
             n += 1;
         }
     }
-    let mut st = [0u8; STATE_MAX];
     let k = unsafe { lm_mesh_scene_frames(st.as_mut_ptr(), STATE_MAX as u32) };
     if k > 0 {
         if let Some(i) = m.blobs.put(&st[..k as usize], false) {
@@ -873,6 +887,13 @@ fn catch_up(m: &mut Mesh, node: NodeId, now_us: i64) {
             n += 1;
         }
     }
+    let _ = effect;
+    send_catch_up(m, conn, node, &blobs[..n], now_us);
+}
+
+/// Send `node` the catch-up of `blobs` (the gateway's look, or the cued scene).
+fn send_catch_up(m: &mut Mesh, conn: usize, node: NodeId, blobs: &[(Hash, u16)], now_us: i64) {
+    let n = blobs.len();
     let Some(t) = Targets::nodes(&[node]) else { return };
     // The show epoch first: a member that just rebooted has none yet, and the scene's
     // `shared state` restore measures its lag on the show clock.
@@ -881,10 +902,10 @@ fn catch_up(m: &mut Mesh, node: NodeId, now_us: i64) {
     let op = CATCH_UP_OP | u32::from(node);
     // `apply_at` of a catch-up (NOW: no switch time): when the look changed, for the
     // member's ordering rule (LocalLook; older members ignore it).
-    let Some(msg) = SceneMsg::new(op, flags, m.stack.scene_s, t, &blobs[..n]) else { return };
+    let Some(msg) = SceneMsg::new(op, flags, m.stack.scene_s, t, blobs) else { return };
     let r = m.stack.share(now_us, conn, &msg, 20_000_000);
     m.bs.catchups_sent += 1;
-    let _ = (effect, k, r);
+    let _ = r;
     m.log(format_args!("[mesh] gw catch-up node={node:04x} blobs={n}"));
 }
 

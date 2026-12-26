@@ -134,6 +134,10 @@ const CLIENT_ARMS: Record<string, string> = {
   get_device_log: "getDeviceLog",
   // Topics (docs/design/mesh-messaging.md §5; the "mesh_topics" feature).
   set_topic: "setTopic",
+  // Scenes (docs/design/mesh-messaging.md §4; the "mesh_scenes" feature).
+  cue_scene: "cueScene",
+  store_scene: "storeScene",
+  get_scenes: "getScenes",
 };
 const SERVER_ARMS: Record<string, string> = {
   welcome: "welcome",
@@ -180,6 +184,7 @@ const SERVER_ARMS: Record<string, string> = {
   schedule_state: "scheduleState",
   loop_state: "loopState",
   device_log: "deviceLog",
+  scene_state: "sceneState",
 };
 const CLIENT_TYPES: Record<string, string> = Object.fromEntries(
   Object.entries(CLIENT_ARMS).map(([snake, camel]) => [camel, snake]),
@@ -1517,6 +1522,71 @@ export interface SetTopicMessage {
   /** 1..16 values (empty: leave the value). */
   values?: number[];
   publish?: { set: true; hz?: number; meshScope?: boolean; prefix?: string };
+}
+
+// -- Scenes (docs/design/mesh-messaging.md §4; firmware feature "mesh_scenes") ----
+
+/** One lamp set's part of a scene (proto SceneEntry). */
+export interface SceneEntryMessage {
+  /** A mesh group id 1..255; 0/absent: `nodes`, or every member when none. */
+  lampSet?: number;
+  nodes?: number[];
+  effectId: string;
+  transitionMs?: number;
+  brightness?: number;
+}
+
+/** proto Scene. */
+export interface SceneMessage {
+  id: string;
+  name?: string;
+  entries: SceneEntryMessage[];
+}
+
+/** store_scene: keep a scene (replacing one with its id), or delete one. Relayed by
+ * mesh_send. Reply: scene_state. */
+export interface StoreSceneMessage {
+  type: "store_scene";
+  scene?: SceneMessage;
+  deleteId?: string;
+}
+
+/** cue_scene: show this member's own entry of a stored scene from `anchorUnixMs` (mesh
+ * time; 0 = at once). Relayed by mesh_send. Reply: scene_state. uint64 as a decimal string. */
+export interface CueSceneMessage {
+  type: "cue_scene";
+  sceneId: string;
+  anchorUnixMs?: string | number;
+  transitionMs?: number;
+}
+
+/** get_scenes: what the member holds (and with `id`, that scene whole). Reply: scene_state. */
+export interface GetScenesMessage {
+  type: "get_scenes";
+  id?: string;
+}
+
+/** proto SceneResult, as its JSON name. */
+export type SceneResultName =
+  | "SCENE_OK"
+  | "SCENE_FULL"
+  | "SCENE_BAD"
+  | "SCENE_NOT_FOUND"
+  | "SCENE_NO_EFFECT"
+  | "SCENE_NO_STORE"
+  | "SCENE_BUSY";
+
+/** scene_state (proto SceneState), as it arrives. */
+export interface SceneStateMessage {
+  type: "scene_state";
+  ids?: string[];
+  current?: string;
+  entry?: number;
+  effectId?: string;
+  cuedUnixMs?: string | number;
+  missing?: string[];
+  result?: SceneResultName;
+  scene?: SceneMessage;
 }
 
 // -- Device log (docs/design/device-log.md; firmware feature "device_log") ----

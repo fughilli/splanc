@@ -33,6 +33,8 @@ export interface LoopEntryInput {
   crossfade_s?: number | undefined;
   keypoint?: string | undefined;
   brightness?: number | undefined;
+  /** A saved scene instead of an effect (firmware with mesh_scenes): each lamp plays its own entry. */
+  scene_id?: string | undefined;
 }
 
 export interface LoopInput {
@@ -55,6 +57,7 @@ export function loopFromInput(l: LoopInput, id: number, ids: readonly string[], 
     keypoint: e.keypoint ?? "",
     uniforms: [],
     brightness: e.brightness ?? 0,
+    ...(e.scene_id ? { sceneId: e.scene_id } : {}),
   }));
   const loop: Loop = {
     id,
