@@ -796,6 +796,15 @@ extern "C" uint32_t lm_mesh_on_tick_stack(uint32_t (*fn)(void)) {
   return lm_mesh::g_stack_ret;
 }
 
+// The tick stack's fewest free bytes since MESH ON, for the status [stack] line (`meshtick=`).
+// Everything that runs on it counts: the tick, session crypto, joins and the staged FX load
+// (lm_mesh_on_tick_stack). D-966 step 1: the peak a smaller tick stack is sized from, over
+// every HITL run's serial log. UINT32_MAX with the mesh off (nothing to report).
+extern "C" uint32_t lm_mesh_tick_stack_free() {
+  if (!g_mesh) return UINT32_MAX;
+  return lm_mesh::kTickStack - lm_mesh::tick_stack_used();
+}
+
 // One MESH INFO / NB / STATS line (`what` 0 / 1 / 2, line `idx`) into `out`: its length,
 // 0 when the mesh is off or there is no such line. The front end (relay_main.cpp) sends its
 // MESH INFO to the P4's console, its own console being unwired on the P4 boards.

@@ -1165,6 +1165,8 @@ extern "C" uint32_t lm_mesh_staged_take(const uint8_t **frame) {
 
 // mesh_glue.h: run `fn` on the mesh's tick stack (14 KB, idle between ticks), under its lock.
 extern "C" uint32_t lm_mesh_on_tick_stack(uint32_t (*fn)(void)) __attribute__((weak));
+// mesh_glue.h: that stack's fewest free bytes since MESH ON (UINT32_MAX with the mesh off).
+extern "C" uint32_t lm_mesh_tick_stack_free() __attribute__((weak));
 
 extern "C" void lm_mesh_staged_cancel() {
   if (player_mutex == nullptr) return;
@@ -8095,12 +8097,18 @@ void loop() {
     // Internal RAM too: the USB host, SDIO and the caches' DMA buffers need it, and
     // when it ran out the tracker's IMU endpoint silently failed to open.
     // The vendor tasks too: their stacks are sized from these numbers (task_stacks.h).
+    // The mesh's tick stack while the mesh is on (meshtick: docs/design/mesh-ram-plan.md step 3
+    // sizes it from these numbers).
+    char meshtick[24] = "";
+    const uint32_t mt = lm_mesh_tick_stack_free ? lm_mesh_tick_stack_free() : UINT32_MAX;
+    if (mt != UINT32_MAX) snprintf(meshtick, sizeof meshtick, " meshtick=%u", (unsigned)mt);
     Log().printf("[stack] free loopTask=%u render=%u xmit=%u logdrain=%u esp_timer=%u wifi=%u "
-                 "ble_ll=%u tmrsvc=%u internal=%u dma_max=%u\n",
+                 "ble_ll=%u tmrsvc=%u internal=%u dma_max=%u%s\n",
                  stk_free("loopTask"), stk_free("render"), stk_free("xmit"), stk_free("logdrain"),
                  stk_free("esp_timer"), stk_free("wifi"), stk_free("ble_ll_task"),
                  stk_free("Tmr Svc"), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),
+                 meshtick);
 #if CONFIG_IDF_TARGET_ESP32P4
     Log().printf("[ram] DMA heap free=%u min=%u\n",
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),
