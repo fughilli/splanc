@@ -3233,7 +3233,10 @@ fn a_ble_member_finds_a_new_parent() {
 /// The BLE-only lamp of [`ble_world`] (3) listed, invited over b and synced: a member whose
 /// only path is its BLE link.
 fn ble_member_joined(seed: u64) -> World {
-    let mut w = ble_world(seed);
+    ble_member_joined_in(ble_world(seed))
+}
+
+fn ble_member_joined_in(mut w: World) -> World {
     let t = w.local(GW);
     w.nodes[GW].stack.watch_nearby(t, true);
     w.run_until(15_000, |w| w.nodes[GW].stack.gw_nearby.get(id(3)).is_some_and(|l| l.e.has_key)).expect("listed");
@@ -3254,6 +3257,30 @@ fn ble_parent_of_3(w: &World) -> Option<usize> {
 }
 fn ble_counted_both(w: &World) -> bool {
     ble_parent_of_3(w).is_some_and(|p| w.nodes[3].stack.node.backhaul.ble.proven_peer() == Some(id(p)) && w.nodes[p].stack.node.backhaul.ble.proven_peer() == Some(id(3)))
+}
+
+/// A Bluetooth-only member gets every change once, however many other members hear and repeat
+/// it first. (Its parent used to cancel its own relay then, and with it the link's copy: with
+/// a gateway and two members in one room it lost most of what was sent.)
+#[test]
+fn a_ble_member_gets_every_change_whoever_relays_first() {
+    // Either member as its parent: which one repeats first depends on where they stand.
+    for parent in [1, 2] {
+        let mut w = ble_world(61);
+        w.ble.range.remove(&(3 - parent, 3));
+        let mut w = ble_member_joined_in(w);
+        assert!(w.ble_linked(parent, 3));
+        w.run_ms(2_000);
+        for k in 0..40u32 {
+            control(&mut w, 0x7d00 + k, Targets::All);
+            w.run_ms(250);
+        }
+        w.run_ms(1_000);
+        for i in 1..4 {
+            let got: Vec<u32> = w.nodes[i].controls().iter().map(|c| c.2).filter(|op| (0x7d00..0x7d28).contains(op)).collect();
+            assert_eq!(got, (0x7d00..0x7d28).collect::<Vec<u32>>(), "parent {parent}, member {i}: {} of 40", got.len());
+        }
+    }
 }
 
 /// Silence limit (#1200 forced-link HITL follow-up): a proven link must not flap on a weak

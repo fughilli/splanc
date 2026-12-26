@@ -296,6 +296,9 @@ pub struct MeshOf<const P: usize> {
     /// Splanc: run-time queue limits (≤ RELAY_LEN / OUTBOX_LEN).
     relay_cap: usize,
     outbox_cap: usize,
+    /// Splanc: another node's relay does not stand in for this one's: this node is the only
+    /// way to a lamp that hears no other (a Bluetooth link; `MeshStack::tick_blobs` sets it).
+    pub relays_owed: bool,
     /// Splanc: a high-capacity node keeps what the drop policy evicts here for its
     /// custodian store ([`MeshOf::take_spilled`]) instead of dropping it. Feature
     /// `custodian_spill` (off on firmware: the slot costs ~230 B on every C6 and the sweeps
@@ -342,6 +345,7 @@ impl<const P: usize> MeshOf<P> {
             rng: seed | 1,
             relay_cap: RELAY_LEN,
             outbox_cap: OUTBOX_LEN,
+            relays_owed: false,
             #[cfg(feature = "custodian_spill")]
             spill: false,
             #[cfg(feature = "custodian_spill")]
@@ -484,6 +488,9 @@ impl<const P: usize> MeshOf<P> {
         }
         if self.is_seen(h.origin, h.id, h.attempt) {
             self.stats.duplicates += 1;
+            if self.relays_owed {
+                return;
+            }
             // Someone else relayed it: ours is redundant.
             for r in self.relays.iter_mut() {
                 if matches!(r, Some(r) if r.packet.header.origin == h.origin

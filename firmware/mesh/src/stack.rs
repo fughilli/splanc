@@ -1182,6 +1182,11 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         if let Some(up) = self.node.backhaul.ble_leg().and_then(|b| b.link.map(|l| l.up_us)) {
             self.node.guard.long_until(up + LINK_LONG_US);
         }
+        // A linked lamp that the air does not reach gets the flood from this one alone: another
+        // member relaying a packet first must not cancel this one's relay, which is the link's
+        // copy too (one more short broadcast on the air, from this member only).
+        let link = self.node.backhaul.ble_leg().filter(|b| b.link.is_some()).map(|b| b.peer());
+        self.node.net.mesh.relays_owed = link.is_some_and(|p| p.is_none_or(|p| !self.node.backhaul.reaches_directly(p, now_us)));
         loop {
             let before = self.node.guard.stats;
             match self.node.poll_rx(now_us, flash, scratch) {
