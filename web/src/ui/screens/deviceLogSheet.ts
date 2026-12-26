@@ -78,7 +78,7 @@ function kb(n: number): string {
   return n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`;
 }
 
-const PART_WORDS = { closes: "session closes", incidents: "incidents", text: "log text", telemetry: "health" } as const;
+const PART_WORDS = { closes: "session closes", incidents: "incidents", text: "log text", telemetry: "health", member: "programs and topics" } as const;
 
 /** The progress line: "Reading the P4's log text: 1.2 of 3.0 KB (step 6 of 6)". */
 export function progressLine(p: CollectProgress, label: (source: number) => string): string {

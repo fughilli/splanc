@@ -55,11 +55,27 @@ export class FakeMesh {
   /** Each member's telemetry record (#1424), when a test sets one: by node. */
   readonly telemetry = new Map<number, Uint8Array>();
 
-  /** get_device_log through the gateway: a member's telemetry record (part 3). */
+  /** Each fixture's member records (DEVICE_LOG_MEMBER, 40 B each), when a test sets them:
+   * by node (the gateway's own under its node; asked for as node 0). */
+  readonly records = new Map<number, Uint8Array>();
+  /** Member records a page (the firmware: 3 over the mesh, 6 directly). */
+  recordsPerPage = 3;
+
+  /** get_device_log through the gateway: a member's telemetry record (part 3) or its
+   * member records (part 4, paged). */
   private deviceLog(g: FakePlayer, m: Msg): Msg {
     const node = Number(m["node"] ?? 0);
     const part = m["part"];
     const base = { type: "device_log", part, source: Number(m["source"] ?? 0), node };
+    if (part === "DEVICE_LOG_MEMBER" || part === 4) {
+      const rec = this.records.get(node === 0 ? this.node(g) : node);
+      if (!rec || (node !== 0 && !this.members.some((p) => p !== g && this.node(p) === node))) return { ...base, error: "unknown_node" };
+      const total = rec.length / 40;
+      const from = Number(m["offset"] ?? 0);
+      const n = Math.min(this.recordsPerPage, total - from);
+      const data = rec.subarray(from * 40, (from + n) * 40);
+      return { ...base, start: "0", end: String(total), offset: String(from), next: String(from + n), data: Buffer.from(data).toString("base64"), layout: 1, recordSize: 40 };
+    }
     const rec = this.telemetry.get(node);
     if ((part !== "DEVICE_LOG_TELEMETRY" && part !== 3) || !rec || !this.members.some((p) => p !== g && this.node(p) === node)) {
       return { ...base, error: rec ? "unsupported" : "unknown_node" };
@@ -95,7 +111,7 @@ export class FakeMesh {
   private send(g: FakePlayer, m: Msg): Msg | null {
     this.syncTime(g);
     const inner = decodeClient(bytes(m["inner"])) as unknown as Msg;
-    const t = (m["targets"] ?? {}) as { nodes?: number[] };
+    const t = (m["targets"] ?? {}) as { nodes?: number[]; skipGateway?: boolean };
     const nodes = t.nodes ?? [];
     const targets = this.members.filter((p) => p !== g && (nodes.length === 0 || nodes.includes(this.node(p))));
     const opId = Number(m["opId"] ?? 0);
@@ -132,7 +148,7 @@ export class FakeMesh {
         // the cue carries the caller's instant.
         const switching = cue && applyAtMs !== undefined && this.held?.inner === key.inner && this.held.nodes === key.nodes;
         this.held = null;
-        g.applyRelayed({ ...inner, ...timed });
+        if (!t.skipGateway) g.applyRelayed({ ...inner, ...timed });
         for (const p of targets) {
           if (this.silent.has(p)) continue;
           p.applyRelayed({ ...inner, ...timed });
@@ -141,8 +157,21 @@ export class FakeMesh {
         }
       }
       direct = { type: "result_ready", mapId: inner["effectId"] };
+    } else if (inner.type === "submit_driver" || inner.type === "submit_module") {
+      // A module / driver share (mesh_blob.rs share_module): the gateway answers at once,
+      // a driver with result_ready{"drv:<FNV-1a of the fxb>"}, and loads it only if named.
+      const prog = bytes(inner["fxb"] ?? inner["fxm"]);
+      let h = 0x811c9dc5;
+      for (const b of prog) h = Math.imul(h ^ b, 0x01000193) >>> 0;
+      const local = t.skipGateway ? null : g.applyRelayed(inner);
+      direct = inner.type === "submit_driver" ? { type: "result_ready", mapId: `drv:${h.toString(16).padStart(8, "0")}` } : local;
+      for (const p of targets) {
+        if (this.silent.has(p)) continue;
+        p.applyRelayed(inner);
+        answers.push({ node: this.node(p), status: "MESH_MEMBER_OK" });
+      }
     } else {
-      direct = g.applyRelayed(inner);
+      direct = t.skipGateway ? null : g.applyRelayed(inner);
       for (const p of targets) {
         if (this.silent.has(p)) continue;
         p.applyRelayed(inner);

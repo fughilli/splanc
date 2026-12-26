@@ -160,3 +160,103 @@ def test_neighbour_failures():
     r.nearest = []
     why = core.neighbour_verdict(r)[1]
     assert any("nearest" in w for w in why) and any("never saw" in w for w in why)
+
+
+# -- mesh_agent_tools ---------------------------------------------------------------------
+
+# member_record.rs `the_web_decoder_golden` (and web/tests/meshMember.test.ts): six records.
+GOLDEN = bytes.fromhex(
+    "00092c01efbeadde526f636b00000000000000000000000000000000000000000000000000000000"
+    "01000000312e32302e302d6465760000000000000000000000000000000000000000000000000000"
+    "0201018004030201666f6c6c6f770000000000000000000000000000000000000000000000000000"
+    "030104012b1ac1000c0000000200ffff08696d752f71756174000000000000000000000000000000"
+    "03020130ffff0000f40100000000ffff0a73686f772f6c6576656c00000000000000000000000000"
+    "04021400070000000100000005726f636b2f00000000000000000000000000000000000000000000"
+)
+
+
+def test_member_records_decode():
+    m = core.decode_member(GOLDEN)
+    assert (m["name"], m["version"], m["leds"], m["firmware"]) == (
+        "Rock",
+        "1.20.0-dev",
+        300,
+        0xDEADBEEF,
+    )
+    assert m["caps"] == ["imu", "topics"]
+    assert m["programs"] == [
+        {"slot": "deck_b", "renders": True, "mix": 128, "hash": 0x01020304, "id": "follow"}
+    ]
+    heard = core.topic_row(m, "heard", "imu/quat")
+    assert heard and (
+        heard["origin"],
+        heard["rate_hz"],
+        heard["age_ms"],
+        heard["lost"],
+        heard["p50_ms"],
+    ) == (0x1A2B, 19.3, 12, 2, None)
+    sub = core.topic_row(m, "subscribed", "show/level")
+    assert sub and sub["origin"] == core.ORIGIN_CONTROL and sub["age_ms"] == 500
+    assert m["publisher"] == {
+        "mesh": False,
+        "fake": True,
+        "hz": 20,
+        "sent": 7,
+        "refused": 1,
+        "prefix": "rock/",
+    }
+    assert core.fnv1a(b"abc") == 0x1A47E90B
+    try:
+        core.decode_member(GOLDEN[:50])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a torn record was accepted")
+
+
+def _rec(kind: int, *fields: bytes) -> bytes:
+    r = bytes([kind]) + b"".join(fields)
+    return r + b"\0" * (core.REC_SIZE - len(r))
+
+
+def _topic(role: int, origin: int, rate_x10: int, age: int, name: bytes = b"test/count") -> bytes:
+    return _rec(
+        3,
+        bytes([role, 1, 0]),
+        struct.pack("<HHIHH", origin, rate_x10, age, 0, 4),
+        bytes([len(name)]),
+        name,
+    )
+
+
+def good_agent() -> core.AgentTools:
+    r = core.AgentTools(p_node=0x3170, driver_hash=0xCAFE, driver_answer="MESH_MEMBER_OK")
+    ident = _rec(0, bytes([4 | 8 | 16]), struct.pack("<HI", 60, 1), b"gw")
+    r.gateway = core.decode_member(ident)
+    r.cue = core.decode_member(_topic(2, core.ORIGIN_CONTROL, 0, 30))
+    drv = _rec(2, bytes([2, 1, 0]), struct.pack("<I", 0xCAFE), core.DRIVER_NAME.encode())
+    pub = _rec(4, bytes([1]), struct.pack("<HII", 20, 300, 0), b"\0")
+    r.p = core.decode_member(drv + pub + _topic(0, 0, 200, 40))
+    r.s = core.decode_member(_topic(2, 0x3170, 0, 60) + _topic(1, 0x3170, 196, 60))
+    r.reads_s = [1.2, 0.8]
+    return r
+
+
+def test_agent_tools_verdict():
+    assert core.agent_tools_verdict(good_agent()) == ("PASS", [])
+    assert "verdict=PASS" in core.agent_tools_result_line("PASS", good_agent())
+    r = good_agent()
+    r.cue = core.decode_member(_topic(2, 0x3170, 0, 30))
+    assert "set_topic values did not reach s" in core.agent_tools_verdict(r)[1][0]
+    r = good_agent()
+    r.gateway["programs"] = [{"slot": "driver", "id": "x", "hash": 1}]
+    assert any("gateway loaded the driver" in w for w in core.agent_tools_verdict(r)[1])
+    r = good_agent()
+    r.p["programs"][0]["hash"] = 1
+    assert any("p's driver is" in w for w in core.agent_tools_verdict(r)[1])
+    r = good_agent()
+    r.s = core.decode_member(_topic(2, 0x3170, 0, 5000) + _topic(1, 0x3170, 196, 5000))
+    assert any("does not follow p" in w for w in core.agent_tools_verdict(r)[1])
+    r = good_agent()
+    r.p["publisher"]["hz"] = 0
+    assert any("publish settings" in w for w in core.agent_tools_verdict(r)[1])

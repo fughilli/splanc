@@ -3504,6 +3504,64 @@ int lm_devlog::telemetry_serve(const Request &q, uint8_t *out, size_t cap) {
   return encode_telemetry(q, b, sizeof b, lm_tm::kRecordLayout, r.boot_count, out, cap);
 }
 
+// The member records (DEVICE_LOG_MEMBER, docs/design/mesh-messaging.md §5): the player's
+// rows (ffi.rs lm_member_row: identity, version, programs, subscriptions), then the mesh's
+// (mesh_topic.rs: publication settings, published and heard topics). Built per request from
+// what the player and the mesh already hold; the page is copied out of a small stack buffer.
+extern "C" uint32_t lm_member_row(uint32_t k, const uint8_t *name, uint32_t name_len, const uint8_t *version,
+                                  uint32_t version_len, uint32_t leds, uint32_t firmware, uint32_t caps,
+                                  uint8_t *out);
+extern "C" uint32_t lm_mesh_member_row(uint32_t k, uint8_t *out) __attribute__((weak));
+int lm_devlog::member_serve(const Request &q, uint32_t max, uint8_t *out, size_t cap) {
+  constexpr uint32_t kRec = 40;      // member_record.rs SIZE
+  constexpr uint32_t kLayout = 1;    // member_record.rs LAYOUT
+  constexpr uint32_t kPageRows = 6;  // a wss page (a mesh page holds 3: devlog.rs DATA_MAX)
+  constexpr uint32_t kMaxRows = 64;
+  if (q.source != 0) return encode_error(q, "unsupported_source", out, cap);
+  uint32_t fps = 0, bright = 0, fw = 0;
+  lm_mesh_status_fill(&fps, &bright, &fw);
+  const int32_t n0 = lm_led_count(0), n1 = lm_led_count(1);
+  const uint32_t leds = (uint32_t)(n0 > 0 ? n0 : 0) + (uint32_t)(n1 > 0 ? n1 : 0);
+  uint32_t caps = 0;
+#if CONFIG_IDF_TARGET_ESP32P4
+  caps |= 32;  // CAP_P4
+#endif
+  if (lm_mesh_member_row) {
+    uint8_t probe[kRec];
+    if (lm_mesh_member_row(0, probe)) caps |= 16;  // CAP_MESH: the mesh is on
+  }
+  const uint8_t *nm = reinterpret_cast<const uint8_t *>(g_device_name);
+  const uint8_t *ver = reinterpret_cast<const uint8_t *>(LM_VERSION);
+  auto row = [&](uint32_t i, uint32_t n_local, uint8_t *o) -> bool {
+    if (i < n_local) return lm_member_row(i, nm, strlen(g_device_name), ver, strlen(LM_VERSION), leds, fw, caps, o) != 0;
+    return lm_mesh_member_row && lm_mesh_member_row(i - n_local, o) != 0;
+  };
+  uint8_t page[kPageRows * kRec];
+  uint32_t n_local = 0;
+  while (n_local < kMaxRows && row(n_local, kMaxRows, page)) n_local++;
+  uint32_t total = n_local;
+  while (total < kMaxRows && row(total, n_local, page)) total++;
+  uint32_t want = max / kRec;
+  if (want > kPageRows) want = kPageRows;
+  if (want == 0) want = 1;
+  const uint32_t first = q.offset < total ? (uint32_t)q.offset : total;
+  uint32_t n = 0;
+  while (n < want && first + n < total && row(first + n, n_local, page + n * kRec)) n++;
+  Reply r;
+  r.part = kPartMember;
+  r.source = q.source;
+  r.node = q.node;
+  r.end = total;
+  r.offset = first;
+  r.next = first + n;
+  r.seg[0] = page;
+  r.seg_len[0] = n * kRec;
+  r.layout = kLayout;
+  r.record_size = kRec;
+  r.boot_count = lm_incident_boot_count ? lm_incident_boot_count() : 0;
+  return encode_reply(r, out, cap);
+}
+
 #if CONFIG_IDF_TARGET_ESP32P4
 // link_transport.cpp: the P4's record for the HEARTBEAT (once a second): its length.
 extern "C" uint32_t lm_link_telemetry(uint8_t *out, uint32_t cap) {
