@@ -685,12 +685,17 @@
   .shell--details-slim .desktop-details-home .fxhome-stage-hint {
     display: none;
   }
-  /* Too narrow for the status icons (iPhone): the bar beside it keeps clear of them. */
-  .shell--status-corner.shell--desktop-nav.shell--details.shell--details-slim .app-bar {
+  /* A panel narrower than the status icons (iPhone): the bar beside it keeps clear
+     of them, by as much as the panel's width right now leaves uncovered. */
+  .shell--status-corner.shell--desktop-nav.shell--details .app-bar:is(.app-bar--search, .app-bar--desktop-context) {
+    --bar-gutter: var(--library-gutter);
     padding-right: max(
-      var(--library-gutter),
-      min(8.5rem, 10 * env(safe-area-inset-top, 0px)) - var(--rail-collapsed-width)
+      var(--bar-gutter),
+      min(8.5rem, 10 * env(safe-area-inset-top, 0px)) - var(--details-width)
     );
+  }
+  .shell--status-corner.shell--desktop-nav.shell--details .app-bar.app-bar--desktop-context {
+    --bar-gutter: var(--sp-2);
   }
 
   .desktop-details-header {
