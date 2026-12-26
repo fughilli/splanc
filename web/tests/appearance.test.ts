@@ -11,11 +11,11 @@ import { test } from "node:test";
 
 import {
   DEFAULTS,
-  ACCENT_HEX,
   DEFAULT_VIEW_BG,
   normalizeSettings,
   resolveAccent,
   resolveThemeVars,
+  ACCENT_HEX,
   resolveRenderSettings,
   updateAppearance,
   getAppearance,
@@ -33,12 +33,18 @@ test("defaults reproduce today's dark indigo look", () => {
   assert.equal(vars["color-scheme"], "dark");
 });
 
-test("default render settings match MapView's original constants", () => {
+test("text on the accent turns black once the accent is light", () => {
+  const on = (accent: string) => resolveThemeVars({ ...DEFAULTS, accentPreset: "custom", accent })["--on-accent"];
+  for (const dark of [ACCENT_HEX.indigo, ACCENT_HEX.violet, ACCENT_HEX.rose, "#0000ff", "#000000"]) assert.equal(on(dark), "#ffffff", dark);
+  for (const light of ["#ffffff", "#ffff00", "#00ff88", ACCENT_HEX.amber, ACCENT_HEX.teal]) assert.equal(on(light), "#000000", light);
+});
+
+test("default render settings match MapView's original constants, with a small glow", () => {
   const r = resolveRenderSettings(DEFAULTS);
   assert.deepEqual(r, {
     ledSize: 1,
     viewBg: DEFAULT_VIEW_BG,
-    glow: 1,
+    glow: 0.1,
     showGrid: false,
     showTriad: false,
     showStats: true,

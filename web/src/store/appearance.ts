@@ -22,6 +22,8 @@
  */
 
 const STORAGE_KEY = "ledmapper.appearance";
+/** Marks saves made since the default glow changed (readStored). */
+const GLOW_REV = 2;
 
 // -- theme model -------------------------------------------------------------
 
@@ -87,7 +89,7 @@ export const DEFAULTS: Readonly<AppearanceSettings> = {
   effectPreviewQuality: "high",
   ledSize: 1,
   viewBg: "",
-  glow: 1,
+  glow: 0.1,
   showGrid: false,
   showTriad: false,
   showStats: true,
@@ -213,6 +215,17 @@ export function resolveAccent(s: AppearanceSettings): string {
   return s.accentPreset === "custom" ? s.accent : ACCENT_HEX[s.accentPreset];
 }
 
+/** Text and icons on a fill of `accent`: white, or black once the accent is so light
+ * that white is hard to read (its contrast drops below 2.5:1). */
+export function onAccent(accent: string): string {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const c = parseInt(accent.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  }) as [number, number, number];
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return 1.05 / (luminance + 0.05) < 2.5 ? "#000000" : "#ffffff";
+}
+
 /** Mix two #rrggbb colors: `t` in 0..1 toward `b`. */
 function mixHex(a: string, b: string, t: number): string {
   const pa = [1, 3, 5].map((i) => parseInt(a.slice(i, i + 2), 16));
@@ -243,6 +256,7 @@ export function resolveThemeVars(s: AppearanceSettings): Record<string, string> 
     "--text": base.text,
     "--text-dim": base.textDim,
     "--accent": accent,
+    "--on-accent": onAccent(accent),
     "--accent-quiet": accentQuiet,
     "--font-ui": FONT_STACKS[s.font],
     "--font-mono": MONO_STACKS[s.mono],
@@ -284,7 +298,11 @@ const listeners = new Set<(s: AppearanceSettings) => void>();
 function readStored(): AppearanceSettings {
   try {
     const raw = typeof localStorage !== "undefined" ? localStorage.getItem(STORAGE_KEY) : null;
-    return normalizeSettings(raw ? JSON.parse(raw) : {});
+    const saved = (raw ? JSON.parse(raw) : {}) as Record<string, unknown>;
+    // Every save writes all settings, so 100% glow in one made before the default
+    // became 10% is almost always the old default, not a choice.
+    if (saved["glowRev"] !== GLOW_REV && saved["glow"] === 1) delete saved["glow"];
+    return normalizeSettings(saved);
   } catch {
     return { ...DEFAULTS };
   }
@@ -292,7 +310,7 @@ function readStored(): AppearanceSettings {
 
 function writeStored(s: AppearanceSettings): void {
   try {
-    if (typeof localStorage !== "undefined") localStorage.setItem(STORAGE_KEY, JSON.stringify(s));
+    if (typeof localStorage !== "undefined") localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...s, glowRev: GLOW_REV }));
   } catch {
     /* storage blocked (private mode / quota) — non-fatal */
   }

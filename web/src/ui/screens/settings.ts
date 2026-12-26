@@ -27,6 +27,8 @@ import {
   type FontChoice,
   type MonoChoice,
 } from "../../store/appearance";
+import { ColorSwatch } from "../kit/hsvPicker";
+import { parseHex, rawDisplay, toHex } from "../../color/hsv";
 import { installSettingsStyles } from "./settings.css";
 import { MapView } from "../mapview";
 import { generateFixture } from "../../effects/fixtures";
@@ -699,23 +701,26 @@ export function SettingsScreen(router: Router, initialTab: SettingsTab = "appear
       b.addEventListener("click", () => set({ accentPreset: preset }));
       swatches.appendChild(b);
     });
-    // Custom picker: a native color input the "custom" preset reads from.
-    const customBtn = document.createElement("button");
-    customBtn.type = "button";
-    customBtn.className =
-      "settings-swatch settings-swatch--custom" + (s.accentPreset === "custom" ? " on" : "");
-    customBtn.title = "Custom accent";
-    customBtn.setAttribute("aria-label", "Custom accent");
-    if (s.accentPreset === "custom") customBtn.style.background = s.accent;
-    customBtn.append(icon("edit"));
-    const picker = document.createElement("input");
-    picker.type = "color";
-    picker.value = s.accent;
-    picker.style.cssText =
-      "position:absolute;width:1px;height:1px;opacity:0;pointer-events:none";
-    customBtn.addEventListener("click", () => picker.click());
-    picker.addEventListener("input", () => set({ accentPreset: "custom", accent: picker.value }));
-    swatches.append(customBtn, picker);
+    // Custom: the app's own colour wheel. (A hidden native colour input doesn't open
+    // from another button's click on iOS.) `setLive`, so the open picker isn't torn down.
+    const custom = ColorSwatch({
+      title: "Custom accent",
+      value: parseHex(resolveAccent(s))?.rgb ?? [1, 1, 1],
+      display: rawDisplay,
+      onInput: (rgb) => {
+        setLive({ accentPreset: "custom", accent: toHex(rgb.slice(0, 3)) });
+        for (const el of swatches.children) el.classList.toggle("on", el === custom.el);
+        custom.el.classList.add("settings-swatch--picked");
+      },
+    });
+    const picked = s.accentPreset === "custom";
+    custom.el.classList.add("settings-swatch", "settings-swatch--custom");
+    custom.el.classList.toggle("on", picked);
+    custom.el.classList.toggle("settings-swatch--picked", picked);
+    custom.el.title = "Custom accent";
+    custom.el.setAttribute("aria-label", "Custom accent");
+    custom.el.append(icon("edit"));
+    swatches.append(custom.el);
 
     g.append(row("Accent", "The app's primary color.", swatches));
     return g;
