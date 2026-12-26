@@ -8,12 +8,12 @@
   "summary": {
     "user_needs": 10,
     "user_needs_validated": 1,
-    "requirements": 49,
+    "requirements": 53,
     "requirements_verified": 17,
     "requirements_under_verified": 6,
     "requirements_partial": 0,
     "requirements_failed": 0,
-    "requirements_unverified": 5,
+    "requirements_unverified": 9,
     "requirements_incomplete": 21,
     "requirements_invalid": 0,
     "risks": 16,
@@ -24,7 +24,7 @@
     "test_cases_owned": 1031,
     "test_cases_unowned": 4556,
     "test_cases_quarantined": 0,
-    "gaps": 56
+    "gaps": 64
   },
   "attribution": {
     "mode": "model",
@@ -3148,6 +3148,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//pi/hitl/harness:mesh_agent_tools": {
+        "cases": 0,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": false,
+        "in_lane": false
+      },
       "//pi/hitl/harness:mesh_agent_tools_imports": {
         "cases": 1,
         "owned": 0,
@@ -3157,6 +3166,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//pi/hitl/harness:mesh_app_e2e": {
+        "cases": 0,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": false,
+        "in_lane": false
+      },
       "//pi/hitl/harness:mesh_app_e2e_imports": {
         "cases": 1,
         "owned": 0,
@@ -3165,6 +3183,15 @@
         "synthetic": true,
         "ran": true,
         "in_lane": true
+      },
+      "//pi/hitl/harness:mesh_apply_at_skew": {
+        "cases": 0,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": false,
+        "in_lane": false
       },
       "//pi/hitl/harness:mesh_apply_at_skew_imports": {
         "cases": 1,
@@ -3184,6 +3211,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//pi/hitl/harness:mesh_clock_schedule": {
+        "cases": 0,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": false,
+        "in_lane": false
+      },
       "//pi/hitl/harness:mesh_clock_schedule_imports": {
         "cases": 1,
         "owned": 0,
@@ -3193,6 +3229,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//pi/hitl/harness:mesh_effect": {
+        "cases": 0,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": false,
+        "in_lane": false
+      },
       "//pi/hitl/harness:mesh_effect_imports": {
         "cases": 1,
         "owned": 0,
@@ -3201,6 +3246,24 @@
         "synthetic": true,
         "ran": true,
         "in_lane": true
+      },
+      "//pi/hitl/harness:mesh_gateway": {
+        "cases": 0,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": false,
+        "in_lane": false
+      },
+      "//pi/hitl/harness:mesh_gateway_absent": {
+        "cases": 0,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": false,
+        "in_lane": false
       },
       "//pi/hitl/harness:mesh_gateway_absent_imports": {
         "cases": 1,
@@ -3219,6 +3282,15 @@
         "synthetic": true,
         "ran": true,
         "in_lane": true
+      },
+      "//pi/hitl/harness:mesh_host_member": {
+        "cases": 0,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": false,
+        "in_lane": false
       },
       "//pi/hitl/harness:mesh_host_member_imports": {
         "cases": 1,
@@ -3247,6 +3319,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//pi/hitl/harness:mesh_invite": {
+        "cases": 0,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": false,
+        "in_lane": false
+      },
       "//pi/hitl/harness:mesh_invite_imports": {
         "cases": 1,
         "owned": 0,
@@ -3273,6 +3354,15 @@
         "synthetic": true,
         "ran": true,
         "in_lane": true
+      },
+      "//pi/hitl/harness:mesh_lone_gateway": {
+        "cases": 0,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": false,
+        "in_lane": false
       },
       "//pi/hitl/harness:mesh_lone_gateway_imports": {
         "cases": 1,
@@ -3328,6 +3418,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//pi/hitl/harness:mesh_smoke": {
+        "cases": 0,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": false,
+        "in_lane": false
+      },
       "//pi/hitl/harness:mesh_smoke_imports": {
         "cases": 1,
         "owned": 0,
@@ -3363,6 +3462,15 @@
         "synthetic": true,
         "ran": true,
         "in_lane": true
+      },
+      "//pi/hitl/harness:mesh_txpower": {
+        "cases": 0,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": false,
+        "in_lane": false
       },
       "//pi/hitl/harness:mesh_txpower_imports": {
         "cases": 1,
@@ -3498,6 +3606,15 @@
         "synthetic": true,
         "ran": true,
         "in_lane": true
+      },
+      "//pi/hitl/harness:p4_eth_runtime": {
+        "cases": 0,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": false,
+        "in_lane": false
       },
       "//pi/hitl/harness:p4_eth_runtime_imports": {
         "cases": 1,
@@ -65277,7 +65394,10 @@
         "PR-35",
         "PR-38",
         "PR-39",
-        "PR-49"
+        "PR-49",
+        "PR-53",
+        "PR-54",
+        "PR-55"
       ],
       "set": {
         "complete": false,
@@ -65302,7 +65422,10 @@
         "PR-35",
         "PR-38",
         "PR-39",
-        "PR-49"
+        "PR-49",
+        "PR-53",
+        "PR-54",
+        "PR-55"
       ]
     },
     {
@@ -65322,7 +65445,8 @@
         "PR-34",
         "PR-40",
         "PR-41",
-        "PR-42"
+        "PR-42",
+        "PR-52"
       ],
       "set": {
         "complete": false,
@@ -65348,7 +65472,8 @@
         "PR-34",
         "PR-40",
         "PR-41",
-        "PR-42"
+        "PR-42",
+        "PR-52"
       ]
     },
     {
@@ -65368,7 +65493,10 @@
         "PR-34",
         "PR-38",
         "PR-39",
-        "PR-49"
+        "PR-49",
+        "PR-53",
+        "PR-54",
+        "PR-55"
       ],
       "set": {
         "complete": false,
@@ -65394,7 +65522,10 @@
         "PR-34",
         "PR-38",
         "PR-39",
-        "PR-49"
+        "PR-49",
+        "PR-53",
+        "PR-54",
+        "PR-55"
       ]
     },
     {
@@ -65447,7 +65578,8 @@
         "PR-40",
         "PR-41",
         "PR-42",
-        "PR-49"
+        "PR-49",
+        "PR-54"
       ],
       "set": {
         "complete": false,
@@ -65466,7 +65598,8 @@
         "PR-40",
         "PR-41",
         "PR-42",
-        "PR-49"
+        "PR-49",
+        "PR-54"
       ]
     },
     {
@@ -80346,6 +80479,439 @@
           "symbol": "the_rung_rides_next_to_the_measured_rate_and_reloads"
         }
       ]
+    },
+    {
+      "id": "PR-52",
+      "title": "A mesh changes together",
+      "status": "UNVERIFIED",
+      "description": "When a change is sent to a whole mesh (an effect, a slider, brightness or a scheduled rule), every member present shall start it within 10 ms of the others, on the same frame of the show clock. This shall hold while a member serves a Bluetooth client, after a member rejoins Wi-Fi and after one restarts. A member that joins or restarts later shall catch up with the current effect and its settings within 60 s. Verified on HITL against the access point's beacons, never against a member's own error estimate.",
+      "basis": "own",
+      "set": {
+        "complete": false,
+        "members": 6,
+        "passed": 0,
+        "failed": 0,
+        "error": 0,
+        "skipped": 0,
+        "missing": 0,
+        "not_run": 6,
+        "moved": 0,
+        "quarantined": 0
+      },
+      "members": [
+        {
+          "case": null,
+          "target": "//pi/hitl/harness:mesh_apply_at_skew",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "not-run",
+          "owned": false,
+          "level": "hitl",
+          "reason": "//pi/hitl/harness:mesh_apply_at_skew has no evidence in this report",
+          "lane_hint": "out of lane"
+        },
+        {
+          "case": "//pi/hitl/harness:mesh_apply_at_skew#[target]",
+          "target": "//pi/hitl/harness:mesh_apply_at_skew",
+          "selector": "lock",
+          "via": "lock",
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:mesh_apply_at_skew has no evidence in this report",
+          "lane_hint": "out of lane"
+        },
+        {
+          "case": null,
+          "target": "//pi/hitl/harness:mesh_clock_schedule",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "not-run",
+          "owned": false,
+          "level": "hitl",
+          "reason": "//pi/hitl/harness:mesh_clock_schedule has no evidence in this report",
+          "lane_hint": "out of lane"
+        },
+        {
+          "case": "//pi/hitl/harness:mesh_clock_schedule#[target]",
+          "target": "//pi/hitl/harness:mesh_clock_schedule",
+          "selector": "lock",
+          "via": "lock",
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:mesh_clock_schedule has no evidence in this report",
+          "lane_hint": "out of lane"
+        },
+        {
+          "case": null,
+          "target": "//pi/hitl/harness:mesh_effect",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "not-run",
+          "owned": false,
+          "level": "hitl",
+          "reason": "//pi/hitl/harness:mesh_effect has no evidence in this report",
+          "lane_hint": "out of lane"
+        },
+        {
+          "case": "//pi/hitl/harness:mesh_effect#[target]",
+          "target": "//pi/hitl/harness:mesh_effect",
+          "selector": "lock",
+          "via": "lock",
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:mesh_effect has no evidence in this report",
+          "lane_hint": "out of lane"
+        }
+      ],
+      "demanded_level": "hitl",
+      "provided_level": null,
+      "satisfies": [
+        "UN-6"
+      ],
+      "refines": [],
+      "implements": [],
+      "method": "hitl",
+      "modules": [
+        "firmware",
+        "pi/hitl"
+      ],
+      "implemented_in": [],
+      "verified_in": []
+    },
+    {
+      "id": "PR-53",
+      "title": "One connection controls the whole mesh",
+      "status": "UNVERIFIED",
+      "description": "Through a Wi-Fi or Bluetooth connection to one member, the user shall control every member of the mesh. With all members present, at least 90% of the changes shall be applied and confirmed by every one of them, a slider drag included. When a member is away (off, or updating), the connection shall stay open, no change shall be refused as busy, each result shall say truthfully which members applied the change, and the away member shall be controlled again once it is back. A lamp alone in its mesh shall still obey. Members shall refuse relayed commands that are the owner's alone, such as rename, firmware update and Wi-Fi settings.",
+      "basis": "own",
+      "set": {
+        "complete": false,
+        "members": 12,
+        "passed": 0,
+        "failed": 0,
+        "error": 0,
+        "skipped": 0,
+        "missing": 0,
+        "not_run": 12,
+        "moved": 0,
+        "quarantined": 0
+      },
+      "members": [
+        {
+          "case": null,
+          "target": "//pi/hitl/harness:mesh_agent_tools",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "not-run",
+          "owned": false,
+          "level": "hitl",
+          "reason": "//pi/hitl/harness:mesh_agent_tools has no evidence in this report",
+          "lane_hint": "out of lane"
+        },
+        {
+          "case": "//pi/hitl/harness:mesh_agent_tools#[target]",
+          "target": "//pi/hitl/harness:mesh_agent_tools",
+          "selector": "lock",
+          "via": "lock",
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:mesh_agent_tools has no evidence in this report",
+          "lane_hint": "out of lane"
+        },
+        {
+          "case": null,
+          "target": "//pi/hitl/harness:mesh_app_e2e",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "not-run",
+          "owned": false,
+          "level": "hitl",
+          "reason": "//pi/hitl/harness:mesh_app_e2e has no evidence in this report",
+          "lane_hint": "out of lane"
+        },
+        {
+          "case": "//pi/hitl/harness:mesh_app_e2e#[target]",
+          "target": "//pi/hitl/harness:mesh_app_e2e",
+          "selector": "lock",
+          "via": "lock",
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:mesh_app_e2e has no evidence in this report",
+          "lane_hint": "out of lane"
+        },
+        {
+          "case": null,
+          "target": "//pi/hitl/harness:mesh_gateway",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "not-run",
+          "owned": false,
+          "level": "hitl",
+          "reason": "//pi/hitl/harness:mesh_gateway has no evidence in this report",
+          "lane_hint": "out of lane"
+        },
+        {
+          "case": "//pi/hitl/harness:mesh_gateway#[target]",
+          "target": "//pi/hitl/harness:mesh_gateway",
+          "selector": "lock",
+          "via": "lock",
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:mesh_gateway has no evidence in this report",
+          "lane_hint": "out of lane"
+        },
+        {
+          "case": null,
+          "target": "//pi/hitl/harness:mesh_gateway_absent",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "not-run",
+          "owned": false,
+          "level": "hitl",
+          "reason": "//pi/hitl/harness:mesh_gateway_absent has no evidence in this report",
+          "lane_hint": "out of lane"
+        },
+        {
+          "case": "//pi/hitl/harness:mesh_gateway_absent#[target]",
+          "target": "//pi/hitl/harness:mesh_gateway_absent",
+          "selector": "lock",
+          "via": "lock",
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:mesh_gateway_absent has no evidence in this report",
+          "lane_hint": "out of lane"
+        },
+        {
+          "case": null,
+          "target": "//pi/hitl/harness:mesh_lone_gateway",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "not-run",
+          "owned": false,
+          "level": "hitl",
+          "reason": "//pi/hitl/harness:mesh_lone_gateway has no evidence in this report",
+          "lane_hint": "out of lane"
+        },
+        {
+          "case": "//pi/hitl/harness:mesh_lone_gateway#[target]",
+          "target": "//pi/hitl/harness:mesh_lone_gateway",
+          "selector": "lock",
+          "via": "lock",
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:mesh_lone_gateway has no evidence in this report",
+          "lane_hint": "out of lane"
+        },
+        {
+          "case": null,
+          "target": "//pi/hitl/harness:mesh_txpower",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "not-run",
+          "owned": false,
+          "level": "hitl",
+          "reason": "//pi/hitl/harness:mesh_txpower has no evidence in this report",
+          "lane_hint": "out of lane"
+        },
+        {
+          "case": "//pi/hitl/harness:mesh_txpower#[target]",
+          "target": "//pi/hitl/harness:mesh_txpower",
+          "selector": "lock",
+          "via": "lock",
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:mesh_txpower has no evidence in this report",
+          "lane_hint": "out of lane"
+        }
+      ],
+      "demanded_level": "hitl",
+      "provided_level": null,
+      "satisfies": [
+        "UN-5",
+        "UN-7"
+      ],
+      "refines": [],
+      "implements": [],
+      "method": "hitl",
+      "modules": [
+        "firmware",
+        "web",
+        "pi/hitl"
+      ],
+      "implemented_in": [],
+      "verified_in": []
+    },
+    {
+      "id": "PR-54",
+      "title": "Members join, leave and rejoin without disturbing the mesh",
+      "status": "UNVERIFIED",
+      "description": "A fixture shall join a mesh only when the owner invites or approves it, and another mesh shall not be able to take a member. Members that hold the mesh's key shall form it within 15 s, and a member that rejoins Wi-Fi shall be back in the mesh within 45 s, after which at least 99% of acknowledged messages arrive. With the mesh on, a fixture shall render at 95% or more of its frame rate with the mesh off, and no fixture shall restart because another joins or leaves. While members are discovered and invited, the round trip of the open control connection shall grow by at most 2 ms at the median and 10 ms at the 99th percentile.",
+      "basis": "own",
+      "set": {
+        "complete": false,
+        "members": 6,
+        "passed": 0,
+        "failed": 0,
+        "error": 0,
+        "skipped": 0,
+        "missing": 0,
+        "not_run": 6,
+        "moved": 0,
+        "quarantined": 0
+      },
+      "members": [
+        {
+          "case": null,
+          "target": "//pi/hitl/harness:mesh_host_member",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "not-run",
+          "owned": false,
+          "level": "hitl",
+          "reason": "//pi/hitl/harness:mesh_host_member has no evidence in this report",
+          "lane_hint": "out of lane"
+        },
+        {
+          "case": "//pi/hitl/harness:mesh_host_member#[target]",
+          "target": "//pi/hitl/harness:mesh_host_member",
+          "selector": "lock",
+          "via": "lock",
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:mesh_host_member has no evidence in this report",
+          "lane_hint": "out of lane"
+        },
+        {
+          "case": null,
+          "target": "//pi/hitl/harness:mesh_invite",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "not-run",
+          "owned": false,
+          "level": "hitl",
+          "reason": "//pi/hitl/harness:mesh_invite has no evidence in this report",
+          "lane_hint": "out of lane"
+        },
+        {
+          "case": "//pi/hitl/harness:mesh_invite#[target]",
+          "target": "//pi/hitl/harness:mesh_invite",
+          "selector": "lock",
+          "via": "lock",
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:mesh_invite has no evidence in this report",
+          "lane_hint": "out of lane"
+        },
+        {
+          "case": null,
+          "target": "//pi/hitl/harness:mesh_smoke",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "not-run",
+          "owned": false,
+          "level": "hitl",
+          "reason": "//pi/hitl/harness:mesh_smoke has no evidence in this report",
+          "lane_hint": "out of lane"
+        },
+        {
+          "case": "//pi/hitl/harness:mesh_smoke#[target]",
+          "target": "//pi/hitl/harness:mesh_smoke",
+          "selector": "lock",
+          "via": "lock",
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:mesh_smoke has no evidence in this report",
+          "lane_hint": "out of lane"
+        }
+      ],
+      "demanded_level": "hitl",
+      "provided_level": null,
+      "satisfies": [
+        "UN-5",
+        "UN-7",
+        "UN-9"
+      ],
+      "refines": [],
+      "implements": [],
+      "method": "hitl",
+      "modules": [
+        "firmware",
+        "pi/hitl",
+        "pi/mesh_radio"
+      ],
+      "implemented_in": [],
+      "verified_in": []
+    },
+    {
+      "id": "PR-55",
+      "title": "Ethernet can be switched on without losing the fixture",
+      "status": "UNVERIFIED",
+      "description": "On a fixture with Ethernet (an ESP32-P4 board with an ESP32-C6 for its radio), switching Ethernet off or on from the app shall take effect while the fixture runs. The fixture shall answer every request on the open connection throughout, and its link to the radio chip shall stay up. Ethernet shall then get a DHCP address that answers on the local network.",
+      "basis": "own",
+      "set": {
+        "complete": false,
+        "members": 2,
+        "passed": 0,
+        "failed": 0,
+        "error": 0,
+        "skipped": 0,
+        "missing": 0,
+        "not_run": 2,
+        "moved": 0,
+        "quarantined": 0
+      },
+      "members": [
+        {
+          "case": null,
+          "target": "//pi/hitl/harness:p4_eth_runtime",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "not-run",
+          "owned": false,
+          "level": "hitl",
+          "reason": "//pi/hitl/harness:p4_eth_runtime has no evidence in this report",
+          "lane_hint": "out of lane"
+        },
+        {
+          "case": "//pi/hitl/harness:p4_eth_runtime#[target]",
+          "target": "//pi/hitl/harness:p4_eth_runtime",
+          "selector": "lock",
+          "via": "lock",
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:p4_eth_runtime has no evidence in this report",
+          "lane_hint": "out of lane"
+        }
+      ],
+      "demanded_level": "hitl",
+      "provided_level": null,
+      "satisfies": [
+        "UN-5",
+        "UN-7"
+      ],
+      "refines": [],
+      "implements": [],
+      "method": "hitl",
+      "modules": [
+        "firmware",
+        "web",
+        "pi/hitl"
+      ],
+      "implemented_in": [],
+      "verified_in": []
     }
   ],
   "mitigations": [
@@ -81164,6 +81730,7 @@
     "fx_compiler": "PARTIAL",
     "pi/hitl": "PARTIAL",
     "pi/led_driver": "VERIFIED",
+    "pi/mesh_radio": "UNVERIFIED",
     "pi/provisioning": "PARTIAL",
     "pi/reconstruction": "PARTIAL",
     "pi/server": "PARTIAL",
@@ -81520,6 +82087,62 @@
     {
       "kind": "no-implementation",
       "entity": "PR-49",
+      "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-52",
+      "message": "not run: //pi/hitl/harness:mesh_apply_at_skew, //pi/hitl/harness:mesh_clock_schedule, //pi/hitl/harness:mesh_effect",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "lane_hint": "out of lane"
+    },
+    {
+      "kind": "no-implementation",
+      "entity": "PR-52",
+      "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-53",
+      "message": "not run: //pi/hitl/harness:mesh_agent_tools, //pi/hitl/harness:mesh_app_e2e, //pi/hitl/harness:mesh_gateway, //pi/hitl/harness:mesh_gateway_absent, //pi/hitl/harness:mesh_lone_gateway, //pi/hitl/harness:mesh_txpower",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "lane_hint": "out of lane"
+    },
+    {
+      "kind": "no-implementation",
+      "entity": "PR-53",
+      "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-54",
+      "message": "not run: //pi/hitl/harness:mesh_host_member, //pi/hitl/harness:mesh_invite, //pi/hitl/harness:mesh_smoke",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "lane_hint": "out of lane"
+    },
+    {
+      "kind": "no-implementation",
+      "entity": "PR-54",
+      "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-55",
+      "message": "not run: //pi/hitl/harness:p4_eth_runtime",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "lane_hint": "out of lane"
+    },
+    {
+      "kind": "no-implementation",
+      "entity": "PR-55",
       "message": "no source annotation implements it",
       "route": "autonomous"
     },

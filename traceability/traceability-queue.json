@@ -270,6 +270,59 @@
       "route": "autonomous"
     },
     {
+      "kind": "unverified",
+      "entity": "PR-52",
+      "message": "not run: //pi/hitl/harness:mesh_apply_at_skew, //pi/hitl/harness:mesh_clock_schedule, //pi/hitl/harness:mesh_effect",
+      "route": "human-gate",
+      "demanded_level": "hitl"
+    },
+    {
+      "kind": "no-implementation",
+      "entity": "PR-52",
+      "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-53",
+      "message": "not run: //pi/hitl/harness:mesh_agent_tools, //pi/hitl/harness:mesh_app_e2e, //pi/hitl/harness:mesh_gateway, //pi/hitl/harness:mesh_gateway_absent, //pi/hitl/harness:mesh_lone_gateway, //pi/hitl/harness:mesh_txpower",
+      "route": "human-gate",
+      "demanded_level": "hitl"
+    },
+    {
+      "kind": "no-implementation",
+      "entity": "PR-53",
+      "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unverified",
+      "entity": "PR-54",
+      "message": "not run: //pi/hitl/harness:mesh_host_member, //pi/hitl/harness:mesh_invite, //pi/hitl/harness:mesh_smoke",
+      "route": "human-gate",
+      "demanded_level": "hitl"
+    },
+    {
+      "kind": "no-implementation",
+      "entity": "PR-54",
+      "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
+      "kind": "pyramid",
+      "entity": "PR-55",
+      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
+      "route": "autonomous",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
+    },
+    {
+      "kind": "no-implementation",
+      "entity": "PR-55",
+      "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
       "kind": "unclaimed-tag",
       "entity": "PR-36",
       "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_pool_timeouts::test_every_pool_test_has_the_eternal_timeout declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",

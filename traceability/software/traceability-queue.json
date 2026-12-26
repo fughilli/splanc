@@ -159,6 +159,30 @@
       "route": "autonomous"
     },
     {
+      "kind": "no-implementation",
+      "entity": "PR-52",
+      "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
+      "kind": "no-implementation",
+      "entity": "PR-53",
+      "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
+      "kind": "no-implementation",
+      "entity": "PR-54",
+      "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
+      "kind": "no-implementation",
+      "entity": "PR-55",
+      "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
       "kind": "unclaimed-tag",
       "entity": "PR-36",
       "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_pool_timeouts::test_every_pool_test_has_the_eternal_timeout declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
