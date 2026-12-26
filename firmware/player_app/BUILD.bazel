@@ -2047,6 +2047,7 @@ cc_library(
 [cc_library(
     name = "netstack_transport" + sfx,
     srcs = [
+        "ap_drop.h",
         "ble_address.h",
         "console_watch.h",
         "devlog.h",
@@ -3170,6 +3171,22 @@ cc_test(
 cc_library(
     name = "psk_reject",
     hdrs = ["psk_reject.h"],
+)
+
+# A deauth / disassoc from our AP is acted on only when its own FCS matches (#1793).
+cc_library(
+    name = "ap_drop",
+    hdrs = ["ap_drop.h"],
+)
+
+cc_test(
+    name = "ap_drop_test",
+    srcs = ["ap_drop_test.cc"],
+    copts = ["-UNDEBUG"],
+    deps = [
+        ":ap_drop",
+        "@rules_requirements//cc:case",
+    ],
 )
 
 cc_test(

@@ -49,6 +49,8 @@
 #include "sta_mac.h"        // stable (factory) vs opt-in random station MAC
 #include "join_guard.h"     // rejoin after a reset: seq carry/jumps, goodbye, MAC ladder, assoc retries
 #include "psk_reject.h"     // Improv: report a password the AP rejects (4-way M2 refused)
+#include "ap_drop.h"        // a deauth / disassoc from our AP: its own FCS first (#1793)
+#include <esp_rom_crc.h>    // esp_rom_crc32_le: that FCS
 #include "rate_ctl.h"       // adaptive data TX rate (Minstrel-like, legacy rates)
 #include "serial_log.h"     // Console(): the ordered, lossless log ring (identity lines)
 #include "devlog_keep.h"    // the device log's session-close records (docs/design/device-log.md)
@@ -77,6 +79,7 @@ void ns_mac_rx_stats(uint32_t *out);  // [ring high-water, full-ring polls] (hig
 void ns_tcp_stats(uint32_t *out);     // [segs, ooo, dup, trunc, zero_wnd, rto, fast_rexmit, bad_csum, ack_deferred, ack_flushed]
 uint32_t ns_aes_selftest(uint8_t *out); // FIPS-197 AES-128: bit0=enc ok, bit1=dec ok; out=ciphertext
 uint32_t ns_mac_recv(uint8_t *out, uint32_t cap);
+uint32_t ns_mac_rx_sig_len(void);  // the last handed-up frame's MPDU length with its FCS (0: unknown)
 uint32_t ns_mac_rx_pending(void);
 uint32_t ns_mac_rx_shed(const uint8_t *own, const uint8_t *bssid, uint32_t keep_ap_beacons,
                         uint32_t stalled);  // esp_timer task only
@@ -3324,6 +3327,26 @@ static bool takeover_finish(bool slot_open) {
   return true;
 }
 
+static uint32_t ap_drop_crc(const uint8_t *p, uint32_t n) { return esp_rom_crc32_le(0, p, n); }
+
+// A deauth / disassoc that is not from our AP but a frame damaged on the air (ap_drop.h): its
+// FCS does not match, or (no FCS in the buffer) its reason code is reserved. Counted and
+// logged (the first 8, then every 64th); the link stays up.
+static uint32_t g_ap_drop_damaged = 0;
+static bool ap_drop_damaged(const uint8_t *rx, uint32_t n) {
+  const uint32_t sig = ns_mac_rx_sig_len();
+  const lm_join::ApDrop v = lm_join::ap_drop_check(rx, n, sig, ap_drop_crc);
+  if (v == lm_join::ApDrop::kAct) return false;
+  const uint32_t k = g_ap_drop_damaged++;
+  if (k < 8 || k % 64 == 0)
+    Console().printf("[t=%lu] [wifi] ignored a damaged %s (reason=%u len=%u sig_len=%u: %s) n=%u\n",
+                     (unsigned long)millis(), rx[0] == 0xc0 ? "deauth" : "disassoc",
+                     (unsigned)((n >= 26) ? (rx[24] | (rx[25] << 8)) : 0), (unsigned)n, (unsigned)sig,
+                     v == lm_join::ApDrop::kDamaged ? "FCS mismatch" : "reserved reason, no FCS",
+                     (unsigned)(k + 1));
+  return true;
+}
+
 // Act on the Improv wrong-password watch (psk_reject.h). kAbandon: the caller re-drives
 // the join from auth (this 4-way session is lost; the AP would only re-send M1 until its
 // own deauth). kReportRejected: also tell the Improv central — error UNABLE_TO_CONNECT +
@@ -3928,7 +3951,9 @@ void netstack_loop() {
         Console().printf("[t=%lu] [join] AP %s (reason=%u) while authenticating\n", (unsigned long)millis(),
                       rx[0] == 0xc0 ? "deauth" : "disassoc",
                       (unsigned)((n >= 26) ? (rx[24] | (rx[25] << 8)) : 0));
-    } else if ((rx[0] == 0xc0 || rx[0] == 0xa0) && st != AUTH) { // deauth / disassoc from our AP
+    } else if ((rx[0] == 0xc0 || rx[0] == 0xa0) && st != AUTH && !ap_drop_damaged(rx, n)) {
+      // deauth / disassoc from our AP (a frame damaged on the air that only looks like one is
+      // dropped above, ap_drop.h)
       // The AP dropped us mid-session (missed beacons under heavy FULL-perf render load,
       // an AP inactivity/keepalive timeout, roaming, or RF). Nothing used to handle this:
       // `st` stayed DONE, so TX kept going into the void and RX was dead — we never
@@ -4179,6 +4204,7 @@ void netstack_loop() {
         } else if (plen >= 5 && strncmp(pbuf, "WIFI ", 5) == 0) {
           // Link diagnostics on the console (the HITL wifi_cadence gate drives each
           // recovery path on demand to time the LED output across it):
+          //   WIFI MAC     print the station's MAC in use (it may change per boot)
           //   WIFI SCAN    run one background sweep now
           //   WIFI DHCP    drop the lease and re-DISCOVER (the DHCP retry path)
           //   WIFI GIVEUP  re-join on the next MAC of the ladder (alternate, then random)
@@ -4194,10 +4220,14 @@ void netstack_loop() {
           //   WIFI DELACK 0|1     delayed TCP ACKs (default on)
           //   WIFI SCANMISS <n>  the next n sweeps hear nothing (0 clears): the HITL
           //                improv_fresh_join gate's "AP not seen by the first sweeps"
+          //   WIFI SPOOF ...  (dev image) a deauth / disassoc as if from our AP (HITL ap_drop)
           // Anything else goes to the app's console hook (Wi-Fi policy: WIFI MODE …).
           const char *arg = pbuf + 5;
           uint32_t nowc = (uint32_t)millis();
-          if (strcmp(arg, "SCAN") == 0) {
+          if (strcmp(arg, "MAC") == 0) {
+            Console().printf("[wifi] mac %02x:%02x:%02x:%02x:%02x:%02x\n", OUR_MAC[0], OUR_MAC[1], OUR_MAC[2],
+                             OUR_MAC[3], OUR_MAC[4], OUR_MAC[5]);
+          } else if (strcmp(arg, "SCAN") == 0) {
             g_force_sweep = true;
             Console().printf("[t=%lu] [wifi] console: sweep requested\n", (unsigned long)nowc);
           } else if (strcmp(arg, "DHCP") == 0) {
@@ -4243,6 +4273,39 @@ void netstack_loop() {
             Console().printf("[t=%lu] [wifi] console: the next boot ignores auth answers to the "
                              "factory MAC\n", (unsigned long)nowc);
 #if defined(LM_MESH_DEVKEY)
+          } else if (strncmp(arg, "SPOOF ", 6) == 0) {
+            // DEV ONLY (HITL ap_drop): WIFI SPOOF deauth|disassoc <mac> <reason> [damaged]
+            // sends one deauth / disassoc to <mac> as if from our AP (A2 = A3 = its BSSID),
+            // unicast (the target ACKs it). "damaged": the PHY length 4 bytes short, so the
+            // target's FCS check fails as on a frame damaged on the air (ap_drop.h, #1793).
+            // Unicast only: a group-addressed one would reach every lamp on the rig's AP.
+            char kind[10] = {0};
+            unsigned m[6] = {0}, reason = 0;
+            char tail[10] = {0};
+            int got = sscanf(arg + 6, "%9s %x:%x:%x:%x:%x:%x %u %9s", kind, &m[0], &m[1], &m[2], &m[3], &m[4],
+                             &m[5], &reason, tail);
+            const bool deauth = strcmp(kind, "deauth") == 0, disassoc = strcmp(kind, "disassoc") == 0;
+            if (got < 8 || !(deauth || disassoc) || (m[0] & 1)) {
+              Console().printf("[t=%lu] [wifi] console: SPOOF deauth|disassoc <unicast mac> <reason> [damaged]\n",
+                               (unsigned long)nowc);
+            } else {
+              const bool damaged = got == 9 && strcmp(tail, "damaged") == 0;
+              uint8_t f[30] = {uint8_t(deauth ? 0xc0 : 0xa0), 0x00};
+              for (int i = 0; i < 6; i++) f[4 + i] = uint8_t(m[i]);
+              memcpy(f + 10, g_bssid, 6);
+              memcpy(f + 16, g_bssid, 6);
+              f[24] = uint8_t(reason);
+              f[25] = uint8_t(reason >> 8);
+              // A damaged one carries 4 more bytes: the receiver's "FCS" (the PHY length
+              // says the MPDU ends before them), so its reason field still arrives.
+              const uint32_t len = damaged ? 30 : 26;
+              const uint32_t ok =
+                  ns_mac_send_p2p(f, len, 0, 0x0B /* 6 Mb/s */, 0x14, 1 /* ACK */ | (damaged ? 4 : 0));
+              Console().printf("[t=%lu] [wifi] console: spoofed %s to %02x:%02x:%02x:%02x:%02x:%02x reason=%u%s "
+                               "submit=%u\n",
+                               (unsigned long)millis(), kind, m[0], m[1], m[2], m[3], m[4], m[5], reason,
+                               damaged ? " damaged" : "", (unsigned)ok);
+            }
           } else if (strncmp(arg, "TXHOLD ", 7) == 0) {
             uint32_t ms = strtoul(arg + 7, nullptr, 10);
             ms = ms < 1 ? 1 : ms > 60000 ? 60000 : ms;

@@ -152,6 +152,7 @@ py_test(
 py_library(
     name = "harness",
     srcs = [
+        "ap_drop_core.py",
         "big_record_core.py",
         "ble_link_core.py",
         "ble_lock_core.py",
@@ -3024,6 +3025,49 @@ py_test(
     },
     imports = ["."],
     main = "hitl_mesh_topics.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# A lamp keeps its Wi-Fi link through a deauth / disassoc damaged on the air and still drops
+# it on a genuine one, as fast as before (#1793): two DUTs, the helper spoofs (dev image).
+#   bazel run -c opt //pi/hitl/harness:ap_drop -- --server http://hitl-rig-2:8087
+py_test(
+    name = "ap_drop",
+    timeout = "eternal",
+    srcs = [
+        "hitl_ap_drop.py",
+        "hitl_led_capture.py",
+        "hitl_led_timing.py",
+        "hitl_mesh_apply_at_skew.py",
+        "hitl_mesh_clock_schedule.py",
+        "hitl_mesh_smoke.py",
+        "hitl_mesh_spike.py",
+    ],
+    data = [
+        "hitl_improv.py",
+        "improv.py",
+        "mesh_ble_hold.py",
+        "mesh_serial_bridge.py",
+        ":plasma_hue_fixed_fxb",
+        "//firmware/player_app:esp32c6_netstack_meshdev_flashbundle",
+    ],
+    env = {
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_SKU": "esp32c6",
+        "MESH_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_meshdev_flashbundle.tar",
+        "MESH_FXB_RUNFILE": "_main/pi/hitl/harness/plasmaHueFixed.fxb",
+    },
+    imports = ["."],
+    main = "hitl_ap_drop.py",
     tags = [
         "hitl",
         "manual",

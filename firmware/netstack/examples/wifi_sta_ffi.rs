@@ -769,12 +769,29 @@ pub extern "C" fn ns_mac_rx_pending() -> u32 {
     }
 }
 
+/// The RX vector's MPDU length (FCS included) of the frame `ns_mac_recv` / `ns_mac_recv_rxv`
+/// last handed up (0: none). The reap keeps the FCS after the MPDU, so the station can check
+/// a frame no MIC protects (a deauth / disassoc: player_app/ap_drop.h, #1793).
+static mut LAST_SIG_LEN: u32 = 0;
+
+/// The frame past the RX vector, noting its MPDU length for [`ns_mac_rx_sig_len`].
+unsafe fn hand_up(buf: &[u8]) -> &[u8] {
+    LAST_SIG_LEN = p2p::RxVector::decode(buf).map_or(0, |v| v.sig_len as u32);
+    rx_frame(buf)
+}
+
+/// [`LAST_SIG_LEN`]: the last handed-up frame's MPDU length with its FCS (0: unknown).
+#[no_mangle]
+pub extern "C" fn ns_mac_rx_sig_len() -> u32 {
+    unsafe { LAST_SIG_LEN }
+}
+
 #[no_mangle]
 pub extern "C" fn ns_mac_recv(out: *mut u8, cap: u32) -> u32 {
     let _g = RxGuard::take();
     unsafe {
         if let Some(n) = RX_SIDE.pop(|buf| {
-            let frame = rx_frame(buf);
+            let frame = hand_up(buf);
             let n = frame.len().min(cap as usize);
             core::ptr::copy_nonoverlapping(frame.as_ptr(), out, n);
             n as u32
@@ -783,7 +800,7 @@ pub extern "C" fn ns_mac_recv(out: *mut u8, cap: u32) -> u32 {
         }
         rx_reap();
         if let Some((idx, buf)) = RX.next_frame() {
-            let frame = rx_frame(buf);
+            let frame = hand_up(buf);
             let n = frame.len().min(cap as usize);
             core::ptr::copy_nonoverlapping(frame.as_ptr(), out, n);
             RX.recycle(idx);
@@ -950,7 +967,7 @@ pub extern "C" fn ns_mac_recv_rxv(out: *mut u8, cap: u32, rxv: *mut u8) -> u32 {
     let _g = RxGuard::take();
     unsafe {
         if let Some(n) = RX_SIDE.pop(|buf| {
-            let frame = rx_frame(buf);
+            let frame = hand_up(buf);
             let n = frame.len().min(cap as usize);
             core::ptr::copy_nonoverlapping(frame.as_ptr(), out, n);
             if !rxv.is_null() {
@@ -963,7 +980,7 @@ pub extern "C" fn ns_mac_recv_rxv(out: *mut u8, cap: u32, rxv: *mut u8) -> u32 {
         }
         rx_reap();
         if let Some((idx, buf)) = RX.next_frame() {
-            let frame = rx_frame(buf);
+            let frame = hand_up(buf);
             let n = frame.len().min(cap as usize);
             core::ptr::copy_nonoverlapping(frame.as_ptr(), out, n);
             if !rxv.is_null() {
@@ -983,6 +1000,10 @@ pub extern "C" fn ns_mac_recv_rxv(out: *mut u8, cap: u32, rxv: *mut u8) -> u32 {
 pub const P2P_ACK: u32 = 1;
 /// `ns_mac_send_p2p` flags: keep the frame's sequence number (a retry of the same MPDU).
 pub const P2P_KEEP_SEQ: u32 = 2;
+/// `ns_mac_send_p2p` flags: the PHY SIGNAL length 4 bytes short, so every receiver takes the
+/// MPDU's last 4 bytes for its FCS and the check fails (measured on silicon, #1793): a frame
+/// damaged on the air, on demand (the dev console's `WIFI SPOOF ... damaged`).
+pub const P2P_SHORT_PHY: u32 = 4;
 
 /// Submit an 802.11 `frame` on `queue` at MAC rate index `rate` and power byte `pwr`
 /// (`TxRing::set_rate_ex`), with `flags` ([`P2P_ACK`], [`P2P_KEEP_SEQ`]). Same slot
@@ -999,6 +1020,11 @@ pub extern "C" fn ns_mac_send_p2p(frame: *const u8, len: u32, queue: u32, rate: 
             Ok(idx) => {
                 txq_ready(q);
                 TX.set_rate_ex(idx, rate as u8, pwr as u8);
+                if flags & P2P_SHORT_PHY != 0 {
+                    use ledmapper_netstack::regs::{mac as rmac, mmio};
+                    let w = p2p::tx_words(rate as u8, len as usize);
+                    mmio::write32(rmac::txq_reg(rmac::TXQ_PLCP1_BASE, q, rmac::TXQ_STATUS_STRIDE), w.plcp1 - 4);
+                }
                 TX.arm_ex(idx, flags & P2P_ACK != 0);
                 1
             }
