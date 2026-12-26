@@ -260,7 +260,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-36",
-      "message": "66/68 passed; 2 skipped (suite:hitl_lane_verdict)",
+      "message": "67/69 passed; 2 skipped (suite:hitl_lane_verdict)",
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "hitl"
@@ -366,18 +366,6 @@
     },
     {
       "kind": "unattributed-failure",
-      "entity": "suite:hitl_lane_verdict",
-      "message": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_bench_groups_netstack failed and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "untraced-failure",
-      "entity": "suite:hitl_lane_verdict",
-      "message": "hitl_lane_verdict:://pi/hitl/harness:fx_bench_groups_netstack failed and traces to no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unattributed-failure",
       "entity": "suite:pi/hitl/harness/bridge_mesh_join",
       "message": "suite:pi/hitl/harness/bridge_mesh_join#[target] error and is owned by no requirement",
       "route": "autonomous"
@@ -386,18 +374,6 @@
       "kind": "untraced-failure",
       "entity": "suite:pi/hitl/harness/bridge_mesh_join",
       "message": "pi/hitl/harness/bridge_mesh_join error and traces to no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "suite:pi/hitl/harness/fx_bench_groups_netstack",
-      "message": "suite:pi/hitl/harness/fx_bench_groups_netstack#[target] error and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "untraced-failure",
-      "entity": "suite:pi/hitl/harness/fx_bench_groups_netstack",
-      "message": "pi/hitl/harness/fx_bench_groups_netstack error and traces to no requirement",
       "route": "autonomous"
     },
     {

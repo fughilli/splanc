@@ -21,10 +21,10 @@
     "mitigations": 16,
     "mitigations_verified": 2,
     "test_cases": 153,
-    "test_cases_owned": 80,
-    "test_cases_unowned": 73,
+    "test_cases_owned": 81,
+    "test_cases_unowned": 72,
     "test_cases_quarantined": 0,
-    "gaps": 141
+    "gaps": 137
   },
   "attribution": {
     "mode": "hybrid",
@@ -431,7 +431,7 @@
       },
       "suite:hitl_lane_verdict": {
         "cases": 69,
-        "owned": 68,
+        "owned": 69,
         "quarantined": 0,
         "owners": [
           "PR-36"
@@ -1469,7 +1469,7 @@
       "owned_by_literal": 0,
       "owned_by_pattern": 0,
       "owned_by_whole": 0,
-      "owned_by_tag": 80,
+      "owned_by_tag": 81,
       "coarse_claims": 0
     }
   },
@@ -1777,11 +1777,13 @@
       "case": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_bench_groups_netstack",
       "target": "suite:hitl_lane_verdict",
       "path": "hitl_lane_verdict:://pi/hitl/harness:fx_bench_groups_netstack",
-      "owner": null,
-      "via": null,
-      "status": "failed",
+      "owner": "PR-36",
+      "via": "tag",
+      "status": "passed",
       "level": "hitl",
-      "declared": [],
+      "declared": [
+        "PR-36"
+      ],
       "file": "pi/hitl/ci/hitl_verdict.py"
     },
     {
@@ -2662,7 +2664,7 @@
       "path": "[target]",
       "owner": null,
       "via": null,
-      "status": "error",
+      "status": "passed",
       "declared": [],
       "synthetic": true
     },
@@ -5590,8 +5592,8 @@
       "basis": "own",
       "set": {
         "complete": false,
-        "members": 68,
-        "passed": 66,
+        "members": 69,
+        "passed": 67,
         "failed": 0,
         "error": 0,
         "skipped": 2,
@@ -5711,6 +5713,15 @@
         },
         {
           "case": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:fpga_ws281x_led-mapper-pi",
+          "target": "suite:hitl_lane_verdict",
+          "selector": "tag",
+          "via": "tag",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
+        },
+        {
+          "case": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_bench_groups_netstack",
           "target": "suite:hitl_lane_verdict",
           "selector": "tag",
           "via": "tag",
@@ -6289,6 +6300,12 @@
         },
         {
           "name": "hitl_lane_verdict:://pi/hitl/harness:fpga_ws281x_led-mapper-pi",
+          "status": "passed",
+          "level": "hitl",
+          "target": "suite:hitl_lane_verdict"
+        },
+        {
+          "name": "hitl_lane_verdict:://pi/hitl/harness:fx_bench_groups_netstack",
           "status": "passed",
           "level": "hitl",
           "target": "suite:hitl_lane_verdict"
@@ -8327,7 +8344,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-36",
-      "message": "66/68 passed; 2 skipped (suite:hitl_lane_verdict)",
+      "message": "67/69 passed; 2 skipped (suite:hitl_lane_verdict)",
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "hitl"
@@ -8433,18 +8450,6 @@
     },
     {
       "kind": "unattributed-failure",
-      "entity": "suite:hitl_lane_verdict",
-      "message": "suite:hitl_lane_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_bench_groups_netstack failed and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "untraced-failure",
-      "entity": "suite:hitl_lane_verdict",
-      "message": "hitl_lane_verdict:://pi/hitl/harness:fx_bench_groups_netstack failed and traces to no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unattributed-failure",
       "entity": "suite:pi/hitl/harness/bridge_mesh_join",
       "message": "suite:pi/hitl/harness/bridge_mesh_join#[target] error and is owned by no requirement",
       "route": "autonomous"
@@ -8453,18 +8458,6 @@
       "kind": "untraced-failure",
       "entity": "suite:pi/hitl/harness/bridge_mesh_join",
       "message": "pi/hitl/harness/bridge_mesh_join error and traces to no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "suite:pi/hitl/harness/fx_bench_groups_netstack",
-      "message": "suite:pi/hitl/harness/fx_bench_groups_netstack#[target] error and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "untraced-failure",
-      "entity": "suite:pi/hitl/harness/fx_bench_groups_netstack",
-      "message": "pi/hitl/harness/fx_bench_groups_netstack error and traces to no requirement",
       "route": "autonomous"
     },
     {
