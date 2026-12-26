@@ -24,11 +24,13 @@ DELIVERY_MIN = 0.99  # what must arrive (ACKed unicast fan-out, end-to-end unica
 # failures. The bench DUTs sit centimetres apart, so 0x12 costs no margin; the gate then
 # measures the mesh, not one board's full-power TX.
 BENCH_PWR = 0x12
-# Replays per receiver the envelope check sends (in bursts of the outbox's 4), and the dup
-# excess over the quiet window it needs: a 4-frame replay against a 3-6 s background of 3-10
-# overheard duplicates came out negative on two main runs (d9060160, 782ae09c) while
-# extra_rx stayed 0, i.e. the noise, not a replay let through.
-REPLAY_BURSTS = 5
+# Bursts of copies the envelope check sends (the outbox takes 4 at a time) of ONE frame, until
+# every receiver has rejected REPLAY_MIN of them: they are broadcast, and up to 40 % were lost
+# on the air. Each receiver counts the copies of that frame at its replay table. (Until #1782
+# the check subtracted a quiet window from the total of duplicates; a receiver overhears 0-11
+# others in that time, and the noise failed the test.)
+REPLAY_BURSTS = 15
+REPLAY_MIN = 10
 REJOIN_MAX_S = 45.0  # a DUT that re-joined the AP is back in everyone's table within this
 FPS_MIN_RATIO = 0.95  # render rate with the mesh on, vs off (median of the [ft] windows)
 NEIGHBOUR_FRESH_MS = 3000  # an advert seen this recently counts as present
@@ -214,7 +216,7 @@ class Results:
     gated: list[str] = field(default_factory=list)  # delivery names that must reach DELIVERY_MIN
     replay: dict = field(
         default_factory=dict
-    )  # {"replayed": n, "dup_delta": {label: n}, "extra_rx": n}
+    )  # {"replayed": n, "rejected": {label: n}, "opened": {label: n}, "extra_rx": n}
     wrong_key: dict = field(
         default_factory=dict
     )  # {"bad_mic_delta": {label: n}, "leaked": n, "joined": bool}
@@ -239,11 +241,14 @@ def verdict(r: Results) -> tuple[bool, list[str]]:
     if r.replay:
         if r.replay.get("extra_rx", 1) != 0:
             why.append(f"replay: replayed frames delivered ({r.replay.get('extra_rx')})")
-        need = max(1, r.replay.get("replayed", 0) // 2)
-        if not all(v >= need for v in r.replay.get("dup_delta", {}).values()):
+        opened = r.replay.get("opened") or {"no receiver": -1}
+        if any(v != 0 for v in opened.values()):
+            why.append(f"replay: a receiver OPENED a replayed frame ({opened})")
+        rejected = r.replay.get("rejected") or {"no receiver": 0}
+        if not all(v >= REPLAY_MIN for v in rejected.values()):
             why.append(
-                f"replay: not every receiver rejected the replays ({r.replay.get('dup_delta')},"
-                f" need >= {need} of {r.replay.get('replayed')})"
+                f"replay: too few copies reached every receiver ({rejected} rejected,"
+                f" need >= {REPLAY_MIN} of {r.replay.get('replayed')})"
             )
     else:
         why.append("replay: not run")
