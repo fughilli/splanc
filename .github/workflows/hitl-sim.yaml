@@ -167,6 +167,10 @@ jobs:
         with:
           mode: wait
 
+      - name: Probe
+        if: matrix.shard == 0
+        run: bash exp/run.sh 2>&1 | tee "$HITL_PYRITE_LOGDIR/probe.txt" || true
+
       # This shard's tests (pi/hitl/ci/sim_plan.py: balanced by measured time), the
       # longest JOBS of them first; each holds a whole sim, and the runner has 4 vCPUs. A test known to fail here runs
       # once (its FAIL is still reported); any other gets one retry. Bazel builds each test's
