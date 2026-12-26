@@ -197,6 +197,21 @@ void two_agreeing_locks_after_a_light_best_are_kept() {
   assert(v.keep && v.agreed && p.l() == 145679 && p.tries() == 3);
 }
 
+void a_lock_agreeing_with_an_earlier_relock_is_kept() {
+  // relock_force gen 39, train 1226-435: 146.6k, then a light 140.1k (the best), then 144.3k,
+  // which agrees with the first relock but neither with the best nor with the one before it.
+  // It is kept at try 3, not relocked for the last try's disturbed 152.2k.
+  Prober p;
+  std::vector<A> acts;
+  frames(p, 1, Prober::kProbe, 166154, &acts);
+  auto v = relock(p, 1, 237943, 146607, &acts);
+  assert(!v.keep && v.retry);
+  v = relock(p, 1, 204867, 140071, &acts);  // 4.5 % below: no
+  assert(!v.keep && v.retry && p.best() == 140071);
+  v = relock(p, 1, 204923, 144322, &acts);  // 3.0 % above best and the last; 1.6 % below the first
+  assert(v.keep && v.agreed && p.l() == 144322 && p.tries() == 3);
+}
+
 void a_slower_lock_is_retried_then_dropped() {
   Prober p;
   std::vector<A> acts;
@@ -265,6 +280,7 @@ int main() {
   a_disturbed_later_lock_is_dropped_for_the_agreeing_one();
   locks_that_never_agree_keep_the_last_fast_one();
   two_agreeing_locks_after_a_light_best_are_kept();
+  a_lock_agreeing_with_an_earlier_relock_is_kept();
   a_slower_lock_is_retried_then_dropped();
   a_new_generation_unlocks_and_probes_again();
   a_kept_lock_that_turns_slow_is_reprobed();
