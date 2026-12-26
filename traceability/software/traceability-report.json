@@ -20,9 +20,9 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5487,
+    "test_cases": 5516,
     "test_cases_owned": 1027,
-    "test_cases_unowned": 4460,
+    "test_cases_unowned": 4489,
     "test_cases_quarantined": 0,
     "gaps": 54
   },
@@ -960,6 +960,15 @@
         "in_lane": true
       },
       "//firmware/netout:wire_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
+      "//firmware/netstack:netstack_c5map_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -3301,7 +3310,34 @@
         "ran": true,
         "in_lane": true
       },
+      "//pi/hitl/harness:netstack_c5_5ghz_imports": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
       "//pi/hitl/harness:netstack_c5_rx_sniff_imports": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
+      "//pi/hitl/harness:netstack_c5_sta_imports": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
+      "//pi/hitl/harness:netstack_c5_txrx_imports": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -3790,7 +3826,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1404,
+        "cases": 1429,
         "owned": 186,
         "quarantined": 0,
         "owners": [
@@ -8389,6 +8425,16 @@
     {
       "case": "//firmware/netout:wire_test#[target]",
       "target": "//firmware/netout:wire_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/netstack:netstack_c5map_test#[target]",
+      "target": "//firmware/netstack:netstack_c5map_test",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -18548,8 +18594,38 @@
       "synthetic": true
     },
     {
+      "case": "//pi/hitl/harness:netstack_c5_5ghz_imports#[target]",
+      "target": "//pi/hitl/harness:netstack_c5_5ghz_imports",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//pi/hitl/harness:netstack_c5_rx_sniff_imports#[target]",
       "target": "//pi/hitl/harness:netstack_c5_rx_sniff_imports",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//pi/hitl/harness:netstack_c5_sta_imports#[target]",
+      "target": "//pi/hitl/harness:netstack_c5_sta_imports",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//pi/hitl/harness:netstack_c5_txrx_imports#[target]",
+      "target": "//pi/hitl/harness:netstack_c5_txrx_imports",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -29074,6 +29150,16 @@
       "file": "pi/hitl/tests/test_mesh_range_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_range_core::test_two_way_lines",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_range_core::test_two_way_lines",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_range_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_reform_core::test_events_parse_link_and_retries",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_reform_core::test_events_parse_link_and_retries",
@@ -29632,6 +29718,246 @@
       "status": "passed",
       "declared": [],
       "file": "pi/hitl/tests/test_netstack_c5_rx_sniff_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_netstack_c5_sta_core::test_ackrate_and_bins",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_netstack_c5_sta_core::test_ackrate_and_bins",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_netstack_c5_sta_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_netstack_c5_sta_core::test_ap_rows_5g_fills_missing_ports_with_zero",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_netstack_c5_sta_core::test_ap_rows_5g_fills_missing_ports_with_zero",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_netstack_c5_sta_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_netstack_c5_sta_core::test_ap_rows_join_deltas_between_sync_points",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_netstack_c5_sta_core::test_ap_rows_join_deltas_between_sync_points",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_netstack_c5_sta_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_netstack_c5_sta_core::test_ap_up_and_dump",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_netstack_c5_sta_core::test_ap_up_and_dump",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_netstack_c5_sta_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_netstack_c5_sta_core::test_device_fail_is_reported",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_netstack_c5_sta_core::test_device_fail_is_reported",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_netstack_c5_sta_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_netstack_c5_sta_core::test_host_recheck_catches_bad_numbers",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_netstack_c5_sta_core::test_host_recheck_catches_bad_numbers",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_netstack_c5_sta_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_netstack_c5_sta_core::test_no_verdict_line_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_netstack_c5_sta_core::test_no_verdict_line_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_netstack_c5_sta_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_netstack_c5_sta_core::test_parse_result_fields",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_netstack_c5_sta_core::test_parse_result_fields",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_netstack_c5_sta_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_netstack_c5_sta_core::test_pass",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_netstack_c5_sta_core::test_pass",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_netstack_c5_sta_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_netstack_c5_sta_core::test_pass_without_result_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_netstack_c5_sta_core::test_pass_without_result_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_netstack_c5_sta_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_netstack_c5_sta_core::test_station_picks_our_one",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_netstack_c5_sta_core::test_station_picks_our_one",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_netstack_c5_sta_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_netstack_c5_sta_core::test_sync_ip",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_netstack_c5_sta_core::test_sync_ip",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_netstack_c5_sta_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_netstack_c5_sta_core::test_verdict_5g",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_netstack_c5_sta_core::test_verdict_5g",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_netstack_c5_sta_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_netstack_c5_txrx_core::test_a_missed_hand_over_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_netstack_c5_txrx_core::test_a_missed_hand_over_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_netstack_c5_txrx_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_netstack_c5_txrx_core::test_ack_rate_and_retries_are_reported_not_gated",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_netstack_c5_txrx_core::test_ack_rate_and_retries_are_reported_not_gated",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_netstack_c5_txrx_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_netstack_c5_txrx_core::test_device_fail_is_reported",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_netstack_c5_txrx_core::test_device_fail_is_reported",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_netstack_c5_txrx_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_netstack_c5_txrx_core::test_missing_study_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_netstack_c5_txrx_core::test_missing_study_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_netstack_c5_txrx_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_netstack_c5_txrx_core::test_no_verdict_line_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_netstack_c5_txrx_core::test_no_verdict_line_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_netstack_c5_txrx_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_netstack_c5_txrx_core::test_one_ghost_ack_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_netstack_c5_txrx_core::test_one_ghost_ack_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_netstack_c5_txrx_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_netstack_c5_txrx_core::test_parse_result_fields",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_netstack_c5_txrx_core::test_parse_result_fields",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_netstack_c5_txrx_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_netstack_c5_txrx_core::test_pass",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_netstack_c5_txrx_core::test_pass",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_netstack_c5_txrx_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_netstack_c5_txrx_core::test_pass_without_result_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_netstack_c5_txrx_core::test_pass_without_result_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_netstack_c5_txrx_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_netstack_c5_txrx_core::test_study_summary",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_netstack_c5_txrx_core::test_study_summary",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_netstack_c5_txrx_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_netstack_c5_txrx_core::test_too_few_responses_fail",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_netstack_c5_txrx_core::test_too_few_responses_fail",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_netstack_c5_txrx_core.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_no_reboot_no_park_core::test_frames_must_strictly_advance",
