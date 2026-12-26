@@ -3,7 +3,9 @@
 :root {
   --dock-control-size: max(54px, 3.5rem);
   --dock-gutter: var(--sp-4);
-  --dock-bottom-inset: calc(var(--dock-gutter) + env(safe-area-inset-bottom, 0px));
+  /* The home indicator ends 13 px into its inset: floating controls sit just above
+     it, as the system's own do, and never closer to the edge than the gutter. */
+  --dock-bottom-inset: max(var(--dock-gutter), env(safe-area-inset-bottom, 0px) - 13px);
   --dock-clearance: calc(var(--dock-control-size) + var(--dock-bottom-inset) + var(--sp-2));
 }
 
@@ -302,7 +304,11 @@ body.is-locked {
   justify-content: space-between;
   gap: var(--sp-2);
   padding-left: calc(var(--dock-gutter) + env(safe-area-inset-left, 0px));
-  padding-right: calc(var(--dock-gutter) + env(safe-area-inset-right, 0px));
+  /* Closed, the iPhone Duo insets only the right side, for a clock and icons centred
+     48 px from the edge: the add button goes in that strip, in line with them. */
+  --dock-side-inset: calc(var(--dock-gutter) + env(safe-area-inset-right, 0px));
+  padding-right: min(var(--dock-side-inset), max(48px - var(--dock-control-size) / 2,
+    var(--dock-side-inset) - 10 * max(0px, env(safe-area-inset-right, 0px) - env(safe-area-inset-left, 0px))));
   padding-bottom: var(--dock-bottom-inset);
   pointer-events: none;
 }
