@@ -17,15 +17,35 @@
 { config, lib, ... }:
 let
   # Rollout (D-804 follow-up): rig-4 and rig-5 first, in shadow; rig-1 and rig-2
-  # joined shadow 2026-12-21 so the switch-to-on decision has fleet-wide data.
+  # joined shadow 2026-12-21. D-971 (2026-12-26, owner): all four on, with a 5-minute
+  # reserve (reserveAfterByHost), compared against the shadow baseline after 24 h.
   plannerByHost = {
-    "hitl-rig-1" = "shadow";
-    "hitl-rig-2" = "shadow";
-    "hitl-rig-4" = "shadow";
-    "hitl-rig-5" = "shadow";
+    "hitl-rig-1" = "on";
+    "hitl-rig-2" = "on";
+    "hitl-rig-4" = "on";
+    "hitl-rig-5" = "on";
+  };
+  # How long a queued request waits before its planned slot becomes binding (the
+  # daemon's --planner-reserve-after; its built-in default is 30m). Unlisted = default.
+  reserveAfterByHost = {
+    "hitl-rig-1" = "5m";
+    "hitl-rig-2" = "5m";
+    "hitl-rig-4" = "5m";
+    "hitl-rig-5" = "5m";
   };
 in
 {
+  options.hitl.plannerReserveAfter = lib.mkOption {
+    type = lib.types.nullOr lib.types.str;
+    default = reserveAfterByHost.${config.networking.hostName} or null;
+    defaultText = lib.literalMD ''the rig's entry in nix/hitl-planner.nix, else null (the daemon's 30m)'';
+    description = ''
+      hitl-reserved --planner-reserve-after for this host (a Go duration, e.g. "5m"):
+      once a queued request has waited this long, its planned slot is binding and
+      later requests plan around it. null leaves the daemon's default.
+    '';
+  };
+
   options.hitl.planner = lib.mkOption {
     type = lib.types.enum [ "off" "shadow" "on" ];
     default = plannerByHost.${config.networking.hostName} or "off";
