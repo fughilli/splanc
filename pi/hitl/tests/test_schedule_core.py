@@ -64,6 +64,18 @@ def test_fail_reasons():
         assert k in text, why
 
 
+def test_the_boot_catch_up_is_not_late():
+    # From a simulator run: after the reset the rules in force apply on successive frames.
+    boot = """\
+10:02:20.000Z [sched] applied id=4 at_ms=4309 due_ms=4297 late_ms=12 unix_ms=1700042540012
+10:02:20.033Z [sched] applied id=2 at_ms=4342 due_ms=4297 late_ms=45 unix_ms=1700042540045
+"""
+    rep = good()
+    rep.applied_lines = core.applied(LOG + boot)
+    assert len(rep.applied_lines) == 4
+    assert core.verdict(rep) == ("PASS", [])
+
+
 def test_no_render_is_a_fail():
     rep = good()
     rep.per_phase = core.frames("", PHASES)
