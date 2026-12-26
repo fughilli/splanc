@@ -192,6 +192,7 @@ py_library(
         "kiosk_visitor_core.py",
         "la_timing.py",
         "lan_relay.py",
+        "led_capture_core.py",
         "led_groups_core.py",
         "led_pattern.py",
         "live_latency_core.py",
