@@ -21,6 +21,8 @@
  * until they opt in.
  */
 
+import { hsvToRgb, parseHex, rgbToHsv, toHex } from "../color/hsv";
+
 const STORAGE_KEY = "ledmapper.appearance";
 /** Marks saves made since the default glow changed (readStored). */
 const GLOW_REV = 2;
@@ -226,6 +228,14 @@ export function onAccent(accent: string): string {
   return 1.05 / (luminance + 0.05) < 2.5 ? "#000000" : "#ffffff";
 }
 
+/** The accent's partner for "stop": 60 degrees further round the hue wheel. A gray has no
+ * hue to turn, so it takes on some colour. */
+export function turnedAccent(accent: string): string {
+  const [r, g, b] = parseHex(accent)?.rgb ?? [1, 1, 1];
+  const [h, s, v] = rgbToHsv(r, g, b);
+  return toHex(hsvToRgb((h + 1 / 6) % 1, Math.max(s, 0.45), Math.max(v, 0.6)));
+}
+
 /** Mix two #rrggbb colors: `t` in 0..1 toward `b`. */
 function mixHex(a: string, b: string, t: number): string {
   const pa = [1, 3, 5].map((i) => parseInt(a.slice(i, i + 2), 16));
@@ -243,6 +253,7 @@ function mixHex(a: string, b: string, t: number): string {
 export function resolveThemeVars(s: AppearanceSettings): Record<string, string> {
   const base = BASE[s.mode];
   const accent = resolveAccent(s);
+  const turned = turnedAccent(accent);
   // accent-quiet is a dim wash of the accent over the surface (matches the
   // original indigo #2b3566 ≈ accent mixed ~55% into a dark surface).
   const accentQuiet =
@@ -257,6 +268,8 @@ export function resolveThemeVars(s: AppearanceSettings): Record<string, string> 
     "--text-dim": base.textDim,
     "--accent": accent,
     "--on-accent": onAccent(accent),
+    "--accent-turned": turned,
+    "--on-accent-turned": onAccent(turned),
     "--accent-quiet": accentQuiet,
     "--font-ui": FONT_STACKS[s.font],
     "--font-mono": MONO_STACKS[s.mono],
