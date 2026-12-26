@@ -272,6 +272,9 @@ let
   classCapArgs = lib.mapAttrsToList
     (cls: n: "--max-concurrent-class ${lib.escapeShellArg "${cls}=${toString n}"}")
     cfgConc.maxConcurrentPerClass;
+  # The planner's reserve-after, where the rig sets one (nix/hitl-planner.nix).
+  plannerReserveArgs = lib.optional (config.hitl.plannerReserveAfter != null)
+    "--planner-reserve-after=${config.hitl.plannerReserveAfter}";
 
   concurrencyOptions = { config, lib, ... }: {
     # Reservation-concurrency knobs, per rig. Two layers, both enforced by the daemon's
@@ -322,10 +325,16 @@ let
         if config.networking.hostName == "hitl-rig-1" then {
           # All 4 USB ESP32-C6 boards (2 on-board ports + 2 on the powered hub) ...
           esp32c6 = 4;
-          # ... and the 2 network led-mapper Pis, the "current 2" they used to share.
-          "led-mapper-pi" = 2;
+          # ... and the 2 network led-mapper Pis (capped below, D-968).
           # The two P4 + C6 boards on its bus-3 hub (seeded units).
-          "esp32p4-c6" = 2;
+          # D-968 (2026-12-26): one of each class below at a time. rig-1's AP (the Pi 5's
+          # brcmfmac) takes 8 stations and 11 units use it; uncapped, the C3s and the
+          # bridge let 11 run at once, and the AP sat full for 662 min on 12-25 with
+          # joins refused. 4 + 1 + 1 + 1 + 1 = 8.
+          "esp32p4-c6" = 1;
+          "led-mapper-pi" = 1;
+          esp32c3 = 1;
+          "pi-bridge" = 1;
         } else if config.networking.hostName == "hitl-rig-2" then {
           # Its 2 analyzer-tapped C6s on root ports + 3 on the powered USB hub (a 5th
           # board was plugged in 2026-11-19). Was 4: with 5 boards that left one C6
@@ -1074,7 +1083,7 @@ in
           # backfill onto boards a queued CI request needs, and the dev hold limit.
           "--backfill-guard=${lib.escapeShellArg config.hitl.backfillGuard}"
           "--dev-hold-limit=${config.hitl.devHoldLimit}"
-        ] ++ classCapArgs ++ [
+        ] ++ plannerReserveArgs ++ classCapArgs ++ [
           # Per-station AP link stats (`iw station dump`) for a reservation's own DUT
           # stations: GET/POST /reservation/{id}/wifi (hitl_client.wifi_stations). The
           # daemon maps a station IP to its current MAC via NM's dnsmasq leases.
