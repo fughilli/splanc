@@ -1128,6 +1128,18 @@ fn time_log(m: &mut Mesh, now_us: i64, adj_before: (u32, u32)) {
     }
     if now_us >= m.tstat_next_us {
         m.tstat_next_us = now_us + TSTAT_EVERY_US;
+        // A frame refused for its addresses since the last pass (wifi_p2p.rs `Refused`): the
+        // radio flagged it damaged, or a new MAC claimed a live neighbour's id. At most one
+        // line per pass, with the totals.
+        if let Some(r) = m.stack.node.backhaul.last_refused.take() {
+            let (st, mac, nb) = (m.stack.node.backhaul.stats, r.mac, m.stack.node.backhaul.neighbour(r.id).map(|n| n.mac));
+            let have = nb.unwrap_or([0; 6]);
+            m.log(format_args!(
+                "[p2p] refused id={:04x} mac={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} have={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} rx_state={} rxend_state={} rssi={} bad_state={} mac_conflict={}",
+                r.id, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], have[0], have[1], have[2], have[3], have[4], have[5],
+                r.rx_state, r.rxend_state, r.rssi, st.rx_bad_state, st.rx_mac_conflict
+            ));
+        }
         let t = &m.stack.time;
         let est = t.last_est;
         let c = m.stack.node.backhaul.clock.stats;

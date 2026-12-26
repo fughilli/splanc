@@ -264,7 +264,31 @@ pub struct P2pStats {
     /// widest completion bracket (µs).
     pub hold_max_us: u32,
     pub bracket_max_us: u32,
+    /// Frames the radio flagged as not received cleanly (RX vector `rx_state` or
+    /// `rxend_state` nonzero: a failed FCS in all-frames mode), dropped before anything
+    /// learns from them: their 802.11 addresses are not covered by the envelope's seal.
+    pub rx_bad_state: u32,
+    /// Frames from a new MAC claiming a node id a live neighbour already has (train
+    /// 1226-444: 00:00:49:10:ff:cc for 8c:fd:49:10:ff:cc), dropped; the last one is in
+    /// [`WifiP2p::last_refused`] for the log.
+    pub rx_mac_conflict: u32,
 }
+
+/// A frame [`WifiP2p::on_frame`] refused for its addresses: what the caller logs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Refused {
+    /// The id it claimed and the MAC it came from.
+    pub id: NodeId,
+    pub mac: [u8; 6],
+    /// The RX vector's `rx_state` / `rxend_state` (0 / 0 for a MAC conflict).
+    pub rx_state: u8,
+    pub rxend_state: u8,
+    pub rssi: i8,
+}
+
+/// A neighbour heard within this long keeps its node id against a frame from another MAC
+/// claiming it; one silent longer gives it up (a replaced board).
+pub const ID_KEEP_US: i64 = 30_000_000;
 
 #[derive(Clone, Copy)]
 enum Dest {
@@ -534,6 +558,8 @@ pub struct WifiP2p {
     stamp: Option<TxStamp>,
     /// Link ranging ([`crate::ranging`]): off by default (`ranging.cfg.enabled`).
     pub ranging: Ranging,
+    /// The last frame refused for its addresses (bad RX state or a MAC conflict).
+    pub last_refused: Option<Refused>,
 }
 
 impl WifiP2p {
@@ -562,6 +588,7 @@ impl WifiP2p {
             last_tx: TxStamp::default(),
             stamp: None,
             ranging: Ranging::new(seed.rotate_left(16)),
+            last_refused: None,
         }
     }
 
@@ -967,6 +994,14 @@ impl WifiP2p {
             return RxVerdict::Taken;
         }
         let rssi = v.map_or(0, |v| v.rssi);
+        // The radio says it didn't receive this cleanly: nothing learns from it. The
+        // envelope's MIC would reject a damaged payload, but not damaged 802.11 addresses.
+        if let Some(v) = v.filter(|v| v.rx_state != 0 || v.rxend_state != 0) {
+            self.stats.rx_bad_state += 1;
+            let id = Header::decode(p.payload).map_or(0, |h| h.src);
+            self.last_refused = Some(Refused { id, mac: p.sa, rx_state: v.rx_state, rxend_state: v.rxend_state, rssi });
+            return RxVerdict::Taken;
+        }
         let rx_us = match v {
             Some(v) => self.clock.map(reap_us, v.timestamp_us),
             None => reap_us,
@@ -977,6 +1012,14 @@ impl WifiP2p {
         };
         // Learn the neighbour from every frame of our mesh (overheard unicasts included).
         let ours = self.cfg.mesh_id.is_none_or(|m| m == h.mesh_id);
+        // One node id, one MAC: a frame from a new MAC claiming the id of a neighbour heard
+        // lately is refused (a damaged address would otherwise become a second neighbour that
+        // the id's adverts keep fresh and unicasts go to: train 1226-444's mesh_smoke).
+        if ours && self.id_taken(reap_us, h.src, &p.sa) {
+            self.stats.rx_mac_conflict += 1;
+            self.last_refused = Some(Refused { id: h.src, mac: p.sa, rx_state: 0, rxend_state: 0, rssi });
+            return RxVerdict::Taken;
+        }
         let dup = if ours { self.learn(reap_us, &p, h.src, rssi) } else { false };
         // Ranging: a first copy of a unicast to us, which our MAC ACKed (its RX vector holds
         // t2 and our ACK's t3), received clean as legacy OFDM.
@@ -1034,6 +1077,11 @@ impl WifiP2p {
         s.meta = RxMeta { len: payload.len(), ..meta };
         self.rx_len += 1;
         true
+    }
+
+    /// Whether `id` belongs to a neighbour with another MAC, heard within [`ID_KEEP_US`].
+    fn id_taken(&self, now_us: i64, id: NodeId, mac: &[u8; 6]) -> bool {
+        self.neighbours.iter().flatten().any(|n| n.id == id && &n.mac != mac && now_us - n.last_us < ID_KEEP_US)
     }
 
     /// Update (or add) the neighbour a frame came from; true if it is a MAC retry of the
@@ -1509,6 +1557,39 @@ mod tests {
             w.on_frame(2_000_000, &frame_from(B, A, 100 + s, false, &env), None);
         }
         assert_eq!(w.stats.rx_overflow, 2);
+    }
+
+    /// Train 1226-444 (mesh_smoke, rig-2 c6-003f08): one frame from 00:00:49:10:ff:cc claimed
+    /// lamp a's id (its MAC 8c:fd:49:10:ff:cc, heard 2 ms before) and became a second
+    /// neighbour. Now refused and counted while the real one is heard; a frame the radio
+    /// flagged as damaged teaches nothing at all.
+    #[test]
+    fn rx_refuses_a_second_mac_for_a_live_id_and_damaged_frames() {
+        let mut w = WifiP2p::new(P2pConfig::new(A), 6);
+        let mut b = [0u8; MTU];
+        hear(&mut w, 1_000_000, B, 0x1130);
+        let damaged = [0, 0, B[2], B[3], B[4], B[5]];
+        let f = frame_from(damaged, p2p::BROADCAST, 2, false, &envelope(5, 0x1130));
+        assert_eq!(w.on_frame(1_100_000, &f, Some(&rxv(-42, 100_000))), RxVerdict::Taken);
+        assert!(w.recv(&mut b).is_none(), "not queued");
+        assert_eq!(w.stats.rx_mac_conflict, 1);
+        assert_eq!(w.neighbours.iter().flatten().count(), 1, "no second entry");
+        assert_eq!(w.neighbour(0x1130).unwrap().mac, B);
+        assert_eq!(w.last_refused.map(|r| (r.id, r.mac)), Some((0x1130, damaged)));
+        // Silent past ID_KEEP_US: the id moves to the new MAC (a replaced board).
+        hear(&mut w, 1_000_000 + ID_KEEP_US + 1, damaged, 0x1130);
+        assert_eq!(w.stats.rx_mac_conflict, 1);
+        // A frame the radio didn't receive cleanly (rx_state or rxend_state): dropped unlearned.
+        let mut v = rxv(-40, 200_000);
+        v[88] = 1;
+        let f = frame_from(C, p2p::BROADCAST, 3, false, &envelope(5, 0x1f48));
+        assert_eq!(w.on_frame(40_000_000, &f, Some(&v)), RxVerdict::Taken);
+        let mut v = rxv(-40, 200_000);
+        v[8] = 2;
+        assert_eq!(w.on_frame(40_000_100, &f, Some(&v)), RxVerdict::Taken);
+        assert!(w.recv(&mut b).is_none() && w.neighbour(0x1f48).is_none());
+        assert_eq!(w.stats.rx_bad_state, 2);
+        assert_eq!(w.last_refused.map(|r| (r.id, r.mac, r.rxend_state)), Some((0x1f48, C, 2)));
     }
 
     /// A node in no mesh (a listener) queues plain frames only: another mesh's sealed traffic,
