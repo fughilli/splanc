@@ -66,6 +66,39 @@ def test_agreement_and_apply_skew_through_the_ap_reference():
     assert synced_at(a, 0) == 25_000_000
 
 
+def test_a_console_line_that_arrives_late_stays_in_its_own_round():
+    # Seen on rigs 2 and 4 (7 runs, 12-16 to 12-25): one member's serial output stood still
+    # for 1-2 s and then came in one burst. Its apply line landed in the next round's window,
+    # so lamps 0.6-1.9 ms apart read as 1.55-1.6 s apart.
+    at = [(2_600_000 + i * 1_600_000, 200 + 128 * i) for i in range(6)]
+    sent = [t - 600_000 for t, _ in at]
+    logs = {
+        "a": parse_log(_log(5_000_000, 0, 20, at)),
+        "b": parse_log(_log(-3_000_000, 0, -15, [(t + 900, k) for t, k in at])),
+    }
+    pairs = {m: ap_pairs(v) for m, v in logs.items()}
+    apps = {m: applies(v) for m, v in logs.items()}
+    apps["b"][2].host_us += 1_488_000
+    s = skew_summary(rounds(sent, 1_500_000, apps, pairs))
+    assert (s["measured"], s["missing"], s["same_frame"]) == (6, 0, 6)
+    assert s["skew_max_us"] < 1_000 and s["host_skew_max_us"] > 1_400_000
+    # A lamp that really changes 1.2 s late still fails, and so does one that never does.
+    late = {
+        **apps,
+        "b": applies(
+            parse_log(
+                _log(-3_000_000, 0, -15, [(at[0][0], 1), *[(t + 1_200_000, k) for t, k in at[1:]]])
+            )
+        ),
+    }
+    assert (
+        verdict({"apply": {"skew": skew_summary(rounds(sent, 1_500_000, late, pairs))}})[0] is False
+    )
+    gone = {**apps, "b": apps["b"][:3] + apps["b"][4:]}
+    ok, why = verdict({"apply": {"skew": skew_summary(rounds(sent, 1_500_000, gone, pairs))}})
+    assert (ok, why) == (False, ["apply: 1 of 6 changes not made by every member"])
+
+
 def test_unsynced_beacons_and_missing_applies_are_not_counted():
     lines = [
         "10 [mt] ap tsf=1000000 rx=5 hw=1 mesh=5 st=unsynced lag=1",
