@@ -24,7 +24,7 @@
     "test_cases_owned": 1027,
     "test_cases_unowned": 4511,
     "test_cases_quarantined": 0,
-    "gaps": 54
+    "gaps": 50
   },
   "attribution": {
     "mode": "model",
@@ -3291,6 +3291,15 @@
         "synthetic": true,
         "ran": true,
         "in_lane": true
+      },
+      "//pi/hitl/harness:mesh_reform_heap": {
+        "cases": 0,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": false,
+        "in_lane": false
       },
       "//pi/hitl/harness:mesh_reform_heap_imports": {
         "cases": 1,
@@ -7306,44 +7315,7 @@
       }
     },
     "quarantined": [],
-    "issues": [
-      {
-        "code": "unlocked-member",
-        "severity": "warning",
-        "message": "//firmware/player_app:memory_workloads_test#memory_workloads_test::the_current_map_stays_whole_while_a_new_one_decodes_off_flash is a member of PR-21's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
-        "case": "//firmware/player_app:memory_workloads_test#memory_workloads_test::the_current_map_stays_whole_while_a_new_one_decodes_off_flash",
-        "entities": [
-          "PR-21"
-        ]
-      },
-      {
-        "code": "unlocked-member",
-        "severity": "warning",
-        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_later_push_to_main_cancels_the_run_before_it is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
-        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_later_push_to_main_cancels_the_run_before_it",
-        "entities": [
-          "PR-36"
-        ]
-      },
-      {
-        "code": "unlocked-member",
-        "severity": "warning",
-        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_merge_train_is_compared_with_its_own_base_and_anything_else_with_main is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
-        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_merge_train_is_compared_with_its_own_base_and_anything_else_with_main",
-        "entities": [
-          "PR-36"
-        ]
-      },
-      {
-        "code": "unlocked-member",
-        "severity": "warning",
-        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_only_mains_run_after_a_nohitl_train_leaves_the_top_rig_class is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
-        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_only_mains_run_after_a_nohitl_train_leaves_the_top_rig_class",
-        "entities": [
-          "PR-36"
-        ]
-      }
-    ],
+    "issues": [],
     "granularity": {
       "owned_by_literal": 252,
       "owned_by_pattern": 768,
@@ -73279,13 +73251,13 @@
       "basis": "own",
       "set": {
         "complete": false,
-        "members": 12,
+        "members": 14,
         "passed": 8,
         "failed": 0,
         "error": 0,
         "skipped": 0,
         "missing": 0,
-        "not_run": 4,
+        "not_run": 6,
         "moved": 0,
         "quarantined": 0
       },
@@ -73404,6 +73376,28 @@
           "owned": false,
           "level": "simulation",
           "reason": "//pi/hitl/harness:loaded_tls_netstack has no evidence in this report",
+          "lane_hint": "out of lane"
+        },
+        {
+          "case": null,
+          "target": "//pi/hitl/harness:mesh_reform_heap",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "not-run",
+          "owned": false,
+          "level": "hitl",
+          "reason": "//pi/hitl/harness:mesh_reform_heap has no evidence in this report",
+          "lane_hint": "out of lane"
+        },
+        {
+          "case": "//pi/hitl/harness:mesh_reform_heap#[target]",
+          "target": "//pi/hitl/harness:mesh_reform_heap",
+          "selector": "lock",
+          "via": "lock",
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:mesh_reform_heap has no evidence in this report",
           "lane_hint": "out of lane"
         }
       ],
@@ -80671,7 +80665,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-26",
-      "message": "8/12 passed; 4 not run (//pi/hitl/harness:effect_store_netstack, //pi/hitl/harness:loaded_tls_netstack)",
+      "message": "8/14 passed; 6 not run (//pi/hitl/harness:effect_store_netstack, //pi/hitl/harness:loaded_tls_netstack, //pi/hitl/harness:mesh_reform_heap)",
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "simulation",
@@ -80899,30 +80893,6 @@
       "kind": "no-implementation",
       "entity": "PR-49",
       "message": "no source annotation implements it",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unlocked-member",
-      "entity": "PR-21",
-      "message": "//firmware/player_app:memory_workloads_test#memory_workloads_test::the_current_map_stays_whole_while_a_new_one_decodes_off_flash is a member of PR-21's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unlocked-member",
-      "entity": "PR-36",
-      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_later_push_to_main_cancels_the_run_before_it is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unlocked-member",
-      "entity": "PR-36",
-      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_merge_train_is_compared_with_its_own_base_and_anything_else_with_main is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unlocked-member",
-      "entity": "PR-36",
-      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_only_mains_run_after_a_nohitl_train_leaves_the_top_rig_class is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
