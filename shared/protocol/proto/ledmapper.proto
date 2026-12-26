@@ -684,6 +684,22 @@ message SetUniforms {
 // answers it. Reply: tls_info.
 message GetTlsInfo {}
 
+// How full the device's own storage (its littlefs: the map, saved effects, keypoints,
+// groups, settings) is (feature "storage"). Reply: storage_info.
+message GetStorage {}
+
+// Reply to get_storage. The device measures its filesystem after each write, outside
+// the render path, and answers from that measurement.
+message StorageInfo {
+  // Bytes in use and the filesystem's size. total_bytes 0: not measured (no filesystem).
+  uint32 used_bytes = 1;
+  uint32 total_bytes = 2;
+  // Space the device keeps free for replacing its map: a saved effect or keypoint is
+  // refused rather than eat into it. So the room left for new saved things is
+  // total_bytes - used_bytes - reserve_bytes.
+  uint32 reserve_bytes = 3;
+}
+
 // Override the effect framerate target (FUG-82; firmware advertising the "fps"
 // feature). By default the player autoscales the effect FPS on a 5-fps ladder
 // (25..80) keeping at least 5% of every frame period free; `target_fps` pins an
@@ -1512,6 +1528,8 @@ message ClientMessage {
     CueScene cue_scene = 171;
     StoreScene store_scene = 172;
     GetScenes get_scenes = 173;
+    // How full the device's storage is (feature "storage"). Reply: storage_info.
+    GetStorage get_storage = 174;
   }
 }
 
@@ -3997,6 +4015,8 @@ message ServerMessage {
     // 78, 79: reserved (board power, audio).
     // Reply to cue_scene / store_scene / get_scenes (docs/design/mesh-messaging.md §4).
     SceneState scene_state = 85;
+    // Reply to get_storage.
+    StorageInfo storage_info = 86;
   }
 }
 

@@ -813,6 +813,8 @@ impl Player {
             // extra `Some(error(..))` site costs a ServerMessage-sized slot in debug
             // builds, and the host test stacks are already near their limit.)
             CMsg::GetTlsInfo(_)
+            // Storage usage: measured by main.cpp, answered by the player_app ffi.
+            | CMsg::GetStorage(_)
             | CMsg::OtaBegin(_)
             | CMsg::OtaChunk(_)
             | CMsg::OtaFinish(_)

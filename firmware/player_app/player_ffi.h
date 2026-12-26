@@ -62,6 +62,9 @@ int32_t lm_agent_manifest(uint8_t *out, size_t cap, const uint8_t *cert_sha256,
 // Publish the per-device TLS identity: state "generating" | "ready", the cert's
 // SHA-256 (lowercase hex, empty while generating) and whether it is persisted in
 // flash. Read by get_tls_info, the manifest's tls block and the mDNS TXT "tls" key.
+// littlefs usage (bytes) for get_storage: in use, the filesystem's size, and the space a
+// saved effect must leave free (ffi.rs FS_USAGE).
+void lm_set_fs_usage(uint32_t used, uint32_t total, uint32_t reserve);
 void lm_set_tls_info(const uint8_t *state, size_t state_len, const uint8_t *sha,
                      size_t sha_len, bool persisted);
 // mDNS (_splanc._tcp, firmware/mdns): answer one UDP:5353 datagram from src_port.

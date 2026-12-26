@@ -5,8 +5,8 @@
 use ledmapper_pb::ledmapper_::v1_ as pb;
 use ledmapper_player_ffi::{
     lm_agent_manifest, lm_mdns_announce, lm_mdns_respond, lm_player_handle, lm_player_init,
-    lm_player_set_build_info, lm_player_set_identity, lm_set_tls_info, lm_set_uniforms_commit,
-    FEATURES,
+    lm_player_set_build_info, lm_player_set_identity, lm_set_fs_usage, lm_set_tls_info,
+    lm_set_uniforms_commit, FEATURES,
 };
 use micropb::{MessageDecode, MessageEncode, PbEncoder};
 use pb::ClientMessage_::Msg as CMsg;
@@ -170,6 +170,19 @@ fn the_agent_surface() {
     assert_eq!(mf["tls"], serde_json::json!({"cert_sha256": sha, "state": "ready", "persisted": true}));
     assert!(FEATURES.contains(&"tls_info"));
     assert!(FEATURES.contains(&"group_capture"));
+
+    // get_storage answers what main.cpp last measured (lm_set_fs_usage): nothing before the
+    // first measurement (total 0), then used / total / the space kept for a map replacement.
+    let storage = || {
+        let Some(SMsg::StorageInfo(s)) = handle(CMsg::GetStorage(pb::GetStorage::default())) else {
+            panic!("storage_info");
+        };
+        (s.r#used_bytes, s.r#total_bytes, s.r#reserve_bytes)
+    };
+    assert_eq!(storage(), (0, 0, 0));
+    lm_set_fs_usage(300_000, 1_441_792, 250_000);
+    assert_eq!(storage(), (300_000, 1_441_792, 250_000));
+    assert!(FEATURES.contains(&"storage"));
 
     // mDNS: the service carries the player's live identity.
     let ip = [192u8, 168, 4, 23];
