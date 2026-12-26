@@ -2809,7 +2809,7 @@ body.is-locked {
   border: 0;
   border-radius: 50%;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent, #fff);
   cursor: pointer;
 }
 .fxedit-asksend:disabled {
@@ -5132,7 +5132,7 @@ body.is-locked {
   border: 0;
   border-radius: 999px;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent, #fff);
   font: inherit;
   font-size: 14px;
   cursor: pointer;
@@ -5397,7 +5397,7 @@ body.is-locked {
 .fxvoice-mic.on {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-accent, #fff);
 }
 .vset-sheet p {
   margin: 0 0 var(--sp-3);

@@ -203,7 +203,7 @@ const CSS = `
   cursor: pointer;
 }
 .gsel-seg button + button { border-left: 1px solid var(--border); }
-.gsel-seg button[aria-checked="true"] { background: var(--accent); color: #fff; }
+.gsel-seg button[aria-checked="true"] { background: var(--accent); color: var(--on-accent, #fff); }
 .gsel-next { flex: 1.4 1 0; min-height: 52px; padding: 0 var(--sp-2); }
 .gsel-opts { display: flex; gap: var(--sp-2); align-items: center; }
 .gsel-near {
