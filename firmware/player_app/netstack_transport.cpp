@@ -3330,12 +3330,12 @@ static bool takeover_finish(bool slot_open) {
 // frame from us (it still holds our association; a real drop answers that frame with a
 // unicast deauth). Counted and logged (the first 8, then every 64th); the link stays up.
 // A deauth / disassoc with a reserved reason code: a frame damaged on the air, not from our
-// AP (ap_drop.h). Counted and logged (the first 8, then every 64th); the link stays up.
+// AP (ap_drop.h). Counted and logged (the first 64, then every 64th); the link stays up.
 static uint32_t g_ap_drop_ignored = 0;
 static bool ap_drop_ignore(const uint8_t *rx, uint32_t n) {
   if (lm_join::ap_drop_check(rx, n) == lm_join::ApDrop::kAct) return false;
   const uint32_t k = g_ap_drop_ignored++;
-  if (k < 8 || k % 64 == 0)
+  if (k < 64 || k % 64 == 0)
     Console().printf("[t=%lu] [wifi] ignored a %s (reason=%u len=%u: reserved reason, damaged on the air) n=%u\n",
                      (unsigned long)millis(), rx[0] == 0xc0 ? "deauth" : "disassoc",
                      (unsigned)((n >= 26) ? (rx[24] | (rx[25] << 8)) : 0), (unsigned)n, (unsigned)(k + 1));
@@ -4297,10 +4297,12 @@ void netstack_loop() {
               memcpy(f + 16, g_bssid, 6);
               f[24] = uint8_t(reason);
               f[25] = uint8_t(reason >> 8);
-              const uint32_t ok = ns_mac_send_p2p(f, sizeof f, 0, 0x0B /* 6 Mb/s */, 0x14, 1 /* ACK */);
+              // Until the target ACKs it (up to 4 attempts): a frame lost on the air would read
+              // as "the lamp ignored a genuine deauth" (ap_drop run 12261731).
+              const bool acked = mgmt_send_acked(f, sizeof f, 4);
               Console().printf("[t=%lu] [wifi] console: spoofed %s to %02x:%02x:%02x:%02x:%02x:%02x reason=%u "
-                               "submit=%u\n",
-                               (unsigned long)millis(), kind, m[0], m[1], m[2], m[3], m[4], m[5], reason, (unsigned)ok);
+                               "submit=1 acked=%u\n",
+                               (unsigned long)millis(), kind, m[0], m[1], m[2], m[3], m[4], m[5], reason, acked ? 1u : 0u);
             }
           } else if (strncmp(arg, "TXHOLD ", 7) == 0) {
             uint32_t ms = strtoul(arg + 7, nullptr, 10);

@@ -64,12 +64,22 @@ DAMAGED_REASONS = (0, 0x1A40)
 
 
 def _spoof(h, kind: str, mac: str, reason: int) -> bool:
+    """One spoofed frame the lamp ACKed (the helper retries on the air; up to 3 commands)."""
+    for _ in range(3):
+        line = _spoof_once(h, kind, mac, reason)
+        if "submit=1" in line and "acked=0" not in line:
+            return True
+        _log(f"helper: not delivered ({line.strip()}); again")
+    return False
+
+
+def _spoof_once(h, kind: str, mac: str, reason: int) -> str:
     m = h.mark()
     h.send(f"WIFI SPOOF {kind} {mac} {reason}")
     line = h.wait_raw(r"\[wifi\] console: (spoofed|SPOOF)", 5.0, m)
     if "refused" in line:
         _log(f"helper refused: {line.strip()}")
-    return "submit=1" in line
+    return line
 
 
 async def damaged_phase(t, h, mac: str, kind: str, args) -> core.Phase:

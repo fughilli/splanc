@@ -20,7 +20,7 @@ GATE_REJOIN_S = 30.0
 _DROP = re.compile(r"\*\*\* WiFi (DEAUTH|DISASSOC) \(reason=(\d+)\)")
 _IGNORED = re.compile(r"\[wifi\] ignored a (deauth|disassoc) .* n=(\d+)")
 _SPOOFED = re.compile(
-    r"\[wifi\] console: spoofed (deauth|disassoc) to \S+ reason=(\d+) submit=(\d)"
+    r"\[wifi\] console: spoofed (deauth|disassoc) to \S+ reason=(\d+) submit=(\d)(?: acked=(\d))?"
 )
 _LINK_UP = "4-WAY COMPLETE"
 _WSS_CLOSED = "[wss] closed"
@@ -54,7 +54,9 @@ def ignored(lines: list[tuple[int, str]]) -> int:
 
 
 def spoof_times(lines: list[tuple[int, str]]) -> list[int]:
-    return [t for t, s in lines if (m := _SPOOFED.search(s)) and m.group(3) == "1"]
+    return [
+        t for t, s in lines if (m := _SPOOFED.search(s)) and m.group(3) == "1" and m.group(4) != "0"
+    ]
 
 
 def summary(p: Phase) -> dict:
