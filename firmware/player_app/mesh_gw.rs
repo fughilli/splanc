@@ -807,7 +807,9 @@ pub unsafe extern "C" fn ns_mesh_app(m: *mut Mesh, conn: u32, frame: *const u8, 
             // LED-groups module: a blob to the targeted members only, applied on arrival
             // (mesh_blob.rs share_module).
             let a = client_arm(s.inner).map(|(a, _)| a);
-            let module = a == Some(gateway::arm::SUBMIT_MODULE);
+            // A sensor driver goes the module's way (mesh-messaging.md §5): a blob to the
+            // named members, loaded on arrival.
+            let module = a == Some(gateway::arm::SUBMIT_MODULE) || a == Some(gateway::arm::SUBMIT_DRIVER);
             if module || a == Some(gateway::arm::SUBMIT_EFFECT) {
                 let r = gate(m, conn).and_then(|_| {
                     if module {
@@ -1882,6 +1884,25 @@ pub struct TmMesh {
     pub look_hash: u32,
     /// Mesh ms (low 32) of the local instant the caller passed (its effect-time sample).
     pub sample_mesh_ms: u32,
+}
+
+/// Row `k` of this member's mesh topic records (DEVICE_LOG_MEMBER, after the player's rows:
+/// mesh_topic.rs `member_row`) into `out` (40 bytes). 1 written, 0 past the last. Loop task,
+/// outside the tick (the device-log answer path).
+///
+/// # Safety
+/// `m` is the mesh; `out` valid for 40 bytes.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_member_row(m: *mut Mesh, k: u32, now_us: i64, out: *mut u8) -> u32 {
+    if m.is_null() || out.is_null() {
+        return 0;
+    }
+    let mut r = [0u8; crate::member_record::SIZE];
+    if !crate::mesh_topic::member_row(&*m, k as usize, now_us, &mut r) {
+        return 0;
+    }
+    core::ptr::copy_nonoverlapping(r.as_ptr(), out, r.len());
+    1
 }
 
 /// Fill `out` (#1424 M2) at `now_us`, mapping the local instant `sample_local_us` (0: none)

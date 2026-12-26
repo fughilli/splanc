@@ -633,10 +633,11 @@ fn apply_scene(m: &mut Mesh, origin: NodeId, msg: &SceneMsg, now_us: i64) {
             status = Status::Refused;
             continue;
         }
-        if client_arm(bytes).is_some_and(|(a, _)| a == arm::SUBMIT_MODULE) {
-            // A group module (LED groups): dispatched on arrival, never staged; the
-            // dispatch's code (0xb020 stale / 0xb021 bad / 0xb022 too large) is the answer.
-            answer_arm = arm::SUBMIT_MODULE as u8;
+        if let Some(a) = client_arm(bytes).map(|(a, _)| a).filter(|&a| a == arm::SUBMIT_MODULE || a == arm::SUBMIT_DRIVER) {
+            // A group module (LED groups) or a sensor driver: dispatched on arrival, never
+            // staged; the dispatch's code (a module's 0xb020 stale / 0xb021 bad / 0xb022 too
+            // large, a driver's load error) is the answer.
+            answer_arm = a as u8;
             dq_push(m, ptr as *const u8, len);
             continue;
         }
@@ -1123,26 +1124,33 @@ pub fn share(m: &mut Mesh, conn: usize, op: u32, s: &crate::mesh_gw::Send<'_>, n
     Ok(n)
 }
 
-/// The gateway's `mesh_send{inner: submit_module, targets{nodes}}` (LED groups, docs/design/
-/// led-groups.md §5.2): one fixture's group module (or several fixtures' identical one) to
-/// the targeted members only, as a blob they fetch from here and dispatch on arrival (no
-/// show-clock switch, never loaded on the gateway: the host sends its own module direct).
-/// The app's direct reply is result_ready{map_id: "fxm:<import hash>"} (or error
-/// bad_module / module_too_large); each member's answer comes in the MeshResult (code
-/// 0xb020 stale / 0xb021 bad / 0xb022 too large). One at a time, and not during an effect
-/// share: a member holds one pending scene, so the host waits for each result (BUSY).
+/// The gateway's `mesh_send{inner: submit_module | submit_driver, targets{nodes}}`: one
+/// fixture's LED-groups module (docs/design/led-groups.md §5.2; or several fixtures'
+/// identical one), or a sensor driver (docs/design/mesh-messaging.md §5), to the targeted
+/// members only, as a blob they fetch from here and dispatch on arrival (no show-clock
+/// switch, never loaded on the gateway: the host sends its own directly). The app's direct
+/// reply is result_ready{map_id: "fxm:<import hash>" | "drv:<program hash>"} (or a module's
+/// error bad_module / module_too_large); each member's answer comes in the MeshResult (a
+/// module's code 0xb020 stale / 0xb021 bad / 0xb022 too large; a driver's load error). One at
+/// a time, and not during an effect share: a member holds one pending scene, so the host
+/// waits for each result (BUSY).
 pub fn share_module(m: &mut Mesh, conn: usize, op: u32, s: &crate::mesh_gw::Send<'_>, now_us: i64, out: &mut [u8]) -> Result<usize, u32> {
     use crate::mesh_gw::err;
     extern "C" {
         fn lm_gm_check(frame: *const u8, len: usize) -> u32;
     }
     m.blobs.now_us = now_us;
-    let check = unsafe { lm_gm_check(s.inner.as_ptr(), s.inner.len()) };
-    let n = module_reply(s.inner, check, out).ok_or(err::BAD_REQUEST)?;
+    let driver = client_arm(s.inner).is_some_and(|(a, _)| a == arm::SUBMIT_DRIVER);
+    let (check, n) = if driver {
+        (0, driver_reply(s.inner, out).ok_or(err::BAD_REQUEST)?)
+    } else {
+        let check = unsafe { lm_gm_check(s.inner.as_ptr(), s.inner.len()) };
+        (check, module_reply(s.inner, check, out).ok_or(err::BAD_REQUEST)?)
+    };
     if check != 0 {
         return Ok(n);
     }
-    // A module is one fixture's: name the members (never every member or a group).
+    // A module or a driver is one fixture's: name the members (never every member or a group).
     if s.n_nodes == 0 {
         return Err(err::BAD_REQUEST);
     }
@@ -1160,14 +1168,31 @@ pub fn share_module(m: &mut Mesh, conn: usize, op: u32, s: &crate::mesh_gw::Send
         m.blobs.s[i].pinned = false;
         return Err(err::BAD_REQUEST);
     };
-    if let Err(e) = m.stack.share_as(now_us, conn, &msg, timeout, arm::SUBMIT_MODULE as u8) {
+    let answer_arm = if driver { arm::SUBMIT_DRIVER } else { arm::SUBMIT_MODULE };
+    if let Err(e) = m.stack.share_as(now_us, conn, &msg, timeout, answer_arm as u8) {
         m.blobs.s[i].pinned = false;
         return Err(crate::mesh_gw::send_err(e));
     }
     m.bs.module = Some(ModShare { op, hash, want_reply: s.want_reply, until_us: now_us + timeout + 1_000_000 });
     m.bs.modules_sent += 1;
-    m.log(format_args!("[mesh] gw module op={op:x} len={len} to={}", s.n_nodes));
+    m.log(format_args!("[mesh] gw {} op={op:x} len={len} to={}", if driver { "driver" } else { "module" }, s.n_nodes));
     Ok(n)
+}
+
+/// The reply a driver share gives the app: result_ready{map_id: "drv:<FNV-1a of the fxb>"},
+/// the hash the member records report for the loaded driver (driver_ffi.rs `fnv1a`).
+fn driver_reply(frame: &[u8], out: &mut [u8]) -> Option<usize> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let h = module_fxm(frame).iter().fold(0x811c_9dc5u32, |h, &x| (h ^ u32::from(x)).wrapping_mul(0x0100_0193));
+    let mut id = *b"drv:00000000";
+    for k in 0..8 {
+        id[4 + k] = HEX[((h >> (28 - 4 * k)) & 0xf) as usize];
+    }
+    let n = id.len();
+    let o = out.get_mut(..4 + n)?;
+    o[..4].copy_from_slice(&[(8 << 3) | 2, (2 + n) as u8, 0x0a, n as u8]);
+    o[4..].copy_from_slice(&id);
+    Some(4 + n)
 }
 
 /// A module share is over (every target answered, or its time ran out): let its blob go.
@@ -1178,7 +1203,7 @@ fn module_done(m: &mut Mesh, ms: ModShare) {
     }
 }
 
-/// The `fxm` of a submit_module frame (field 1 of its body).
+/// The `fxm` of a submit_module frame, or the `fxb` of a submit_driver (field 1 of its body).
 fn module_fxm(frame: &[u8]) -> &[u8] {
     let Some((_, body)) = client_arm(frame) else { return &[] };
     let b = &frame[body];
@@ -1433,6 +1458,19 @@ mod tests {
         let n = module_reply(&frame, 0xb021, &mut out).unwrap();
         assert_eq!(&out[4..n], b"bad_module");
         assert_eq!(module_fxm(&[0x82, 0x09, 0]), &[] as &[u8]);
+    }
+
+    /// A driver share answers result_ready{map_id: "drv:<FNV-1a of its fxb>"}, the hash a
+    /// member's records report for the driver it loaded (driver_ffi.rs fnv1a).
+    #[test]
+    fn a_driver_reply_names_its_program_hash() {
+        // ClientMessage{ submit_driver(51) { fxb(1) = "abc", poll_interval_ms(2) = 50 } }.
+        let frame = [0x9a, 0x03, 7, 0x0a, 3, b'a', b'b', b'c', 0x10, 50];
+        assert_eq!(module_fxm(&frame), b"abc");
+        let mut out = [0u8; 32];
+        let n = driver_reply(&frame, &mut out).unwrap();
+        // FNV-1a("abc") = 0x1a47e90b.
+        assert_eq!(&out[..n], b"\x42\x0e\x0a\x0cdrv:1a47e90b");
     }
 
     /// A reboot: the record goes to flash and comes back (lm_mesh_look_store / _load).
