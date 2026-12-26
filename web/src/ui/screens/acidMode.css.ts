@@ -165,11 +165,12 @@ const CSS = `
   border-radius: 50%;
   border: none;
   cursor: pointer;
-  color: #fff;
+  --mic: var(--accent);
+  color: var(--on-accent, #fff);
   display: grid;
   place-items: center;
-  background: radial-gradient(circle at 50% 35%, #7c6bff, #4a2ea8);
-  box-shadow: 0 10px 40px rgba(124,107,255,0.45);
+  background: radial-gradient(circle at 50% 35%, var(--mic) 25%, color-mix(in srgb, var(--mic), #000 40%));
+  box-shadow: 0 10px 40px color-mix(in srgb, var(--mic) 45%, transparent);
   transition: transform var(--motion-micro) var(--ease);
   flex: none;
   /* iOS: a press-and-hold on the button otherwise selects the icon glyph / pops
@@ -183,14 +184,14 @@ const CSS = `
 .acid-mic svg { width: 44px; height: 44px; }
 .acid-mic:disabled { opacity: 0.55; cursor: default; }
 .acid-mic--listening {
-  background: radial-gradient(circle at 50% 35%, #ff5ecd, #b3277f);
-  box-shadow: 0 0 0 0 rgba(255,94,205,0.55);
+  --mic: var(--accent-turned);
+  color: var(--on-accent-turned, #fff);
   animation: acid-pulse 1.4s var(--ease) infinite;
 }
 @keyframes acid-pulse {
-  0% { box-shadow: 0 0 0 0 rgba(255,94,205,0.55); }
-  70% { box-shadow: 0 0 0 26px rgba(255,94,205,0); }
-  100% { box-shadow: 0 0 0 0 rgba(255,94,205,0); }
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--mic) 55%, transparent); }
+  70% { box-shadow: 0 0 0 26px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
 }
 .acid-mic-hint {
   margin-top: var(--sp-2);
@@ -239,6 +240,7 @@ const CSS = `
 }
 /* Thinking: the mic breathes slowly while the AI works. */
 .acid-mic--thinking {
+  color: #fff;
   background: radial-gradient(circle at 50% 35%, #37e0ff, #1d6f9e);
   animation: acid-breathe 1.6s var(--ease) infinite;
 }
@@ -330,11 +332,14 @@ const CSS = `
 .acid--play .acid-mic {
   width: 148px;
   height: 148px;
+  --mic: #ff8c1a;
+  color: #fff;
   background: radial-gradient(circle at 50% 35%, #ff8c1a, #a33d00);
   box-shadow: 0 10px 48px rgba(255,140,26,0.5);
 }
 .acid--play .acid-mic svg { width: 60px; height: 60px; }
 .acid--play .acid-mic--listening {
+  --mic: #b04dff;
   background: radial-gradient(circle at 50% 35%, #b04dff, #5a1a99);
 }
 .acid--play .acid-mic--thinking {
