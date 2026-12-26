@@ -248,10 +248,10 @@ has 5.6 KB more):
 | Configuration | Left over |
 | --- | ---: |
 | 1024 + 1024 LEDs, C6 link | 53,668 |
-| 512 + 512 LEDs, C6 link, Ethernet | 39,268 |
+| 512 + 512 LEDs, C6 link, Ethernet | 40,608 |
 | 512 + 512 LEDs, C6 link, Vive tracker | 28,572 |
-| 1024 + 1024 LEDs, C6 link, Ethernet | 17,764 |
-| 335 LEDs, C6 link, Ethernet, Vive tracker (known gap, below; no mesh load stack) | 14,433 |
+| 1024 + 1024 LEDs, C6 link, Ethernet | 19,104 |
+| 335 LEDs, C6 link, Ethernet, Vive tracker (known gap, below; no mesh load stack) | 15,773 |
 
 Before the reserves, boards had 2 to 3.5 KB less than predicted at 1024 + 1024 with Ethernet
 (29.8 KB free, 25.5 KB on the released build).
@@ -266,12 +266,16 @@ with 30 KB free in pieces too small for its buffers.
 - **Link:** the DMA buffers are static (`g_tx_wire`, `g_rx_wire`, 24,648 B), and what the SDIO
   host and ESSL allocate while the link opens comes from a 3 KB static reserve. Measured peak
   1,876 B, through a C6 update and its four open retries; 1,196 B stay free at that point.
-- **Ethernet:** a 35 KB block taken at boot when the stored configuration has Ethernet on
+- **Ethernet:** a 29 KB block taken at boot when the stored configuration has Ethernet on
   (otherwise when it is switched on, or `no_memory` and a retry). Everything the EMAC driver,
-  its tasks and the network interface allocate comes from it. Measured peak 32,096 B, the same
-  brought up at boot or switched on later: at 343 + 1277 LEDs over DDP at 84 fps, at 810 + 810,
-  at 1024 + 1024, and through four cable pulls and a C6 reset. With Ethernet configured, a configuration that doesn't
-  fit costs strip LEDs, not Ethernet.
+  its receive task and the network interface allocate comes from it. The bring-up runs on the
+  DDP sender's task (`net_out`: it has nothing to send while Ethernet changes, and its 4 KB
+  stack covers a bring-up, `stack_bound_p4.json`), so no task stack of its own is in the
+  reserve. Measured peak 26,208 B on the released image, the same brought up at boot or
+  switched on later: at 343 + 1277 LEDs over DDP at 96 fps, at 810 + 810, at 1024 + 1024, and
+  through four cable pulls and a C6 reset. lwIP's start, the default event loop and the
+  handlers stay in the shared heap (4,804 B measured, their own line in the model). With
+  Ethernet configured, a configuration that doesn't fit costs strip LEDs, not Ethernet.
 
 How it works: `heap_caps_*` and `xTaskCreatePinnedToCore` are wrapped at link time. While a
 task holds a reserve (`NetArenaScope`), its DMA-capable internal allocations come from that
@@ -307,14 +311,14 @@ The 16 KB floor now covers the file writer and a connected tracker's transfers (
 first boot after a full erase (about 3 KB less) and fragmentation. It no longer covers the link or
 Ethernet: their reserves hold their own peaks.
 
-**Known gap: tracker + Ethernet with 243 to 335 strip LEDs.** The tracker starts whenever it
+**Known gap: tracker + Ethernet with 306 to 335 strip LEDs.** The tracker starts whenever it
 finds one 40 KB block and needs 46.6 KB, so it doesn't take LEDs, but it leaves less than 16 KB:
-14.4 KB at 335 LEDs. Main left 16 KB here, which its unbudgeted 16 KB load stack would then have
+15.8 KB at 335 LEDs. Main left 16 KB here, which its unbudgeted 16 KB load stack would then have
 taken. The mesh load stack is refused here, so in a mesh those lamps load shared effects late.
-Above 335 LEDs main is short of 16 KB too. Above 627 LEDs this leaves less than what has to
+Above 335 LEDs main is short of 16 KB too. From 692 LEDs this leaves less than what has to
 succeed after the tracker (~8.1 KB: the file writer's task and a connected tracker's USB
-transfers, the USB part estimated from the code); main does from 721. The budget test gates the
-335 LED profile at 12 KB (`known_floor`), so a real regression still fails it. Not tested on
+transfers, the USB part estimated from the code); main does from about 721. The budget test
+gates the 335 LED profile at 14 KB (`known_floor`), so a real regression still fails it. Not tested on
 hardware: no rig has a tracker. The follow-up puts the tracker task's 32 KB stack in PSRAM, which
 removes the gap.
 

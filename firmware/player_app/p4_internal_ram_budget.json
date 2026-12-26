@@ -50,10 +50,10 @@
     "source": "What Ethernet takes from the shared heap, outside its reserve: lwIP's start, the default event loop's task and the handlers (eth_p4_apply makes them on the caller). rig-4 p4-c 2026-12-26 at 1024+1024 with Ethernet up, same 40 KB reserve: 19,588 B free with them inside the reserve, 14,784 with them outside"
   },
   "eth_reserve": {
-    "peak": 32096,
+    "peak": 26208,
     "margin_pct": 10,
     "margin_min": 2048,
-    "source": "rig-4 p4-c 2026-12-26, 40960 B reserve, lowest free 8864 B (0 fallbacks) in each of: p4_eth_ddp (343 + 1277 LEDs over DDP at 84 fps, 810+810, 1024+1024), p4_eth_runtime (switched on after a boot without it) and p4_reserve_faults (four cable pulls and a C6 reset at 1024+1024)"
+    "source": "rig-4 p4-d 2026-12-26, released image (tracker in), bring-up on the DDP sender's task, 35840 B reserve, lowest free 9632 B (0 fallbacks) over p4_reserve_faults (Ethernet on at boot, four cable pulls, a C6 reset, 1024+1024), p4_eth_runtime (switched on after a boot without it) and p4_eth_ddp (343 + 1277 LEDs over DDP at 96 fps, 810+810, 1024+1024)"
   },
   "profiles": [
     {
@@ -87,8 +87,8 @@
       "ethernet": true,
       "tracker": true,
       "mesh": false,
-      "known_gap": "tracker + Ethernet with 243-335 strip LEDs (the image with the tracker built in, as released): the tracker starts (it needs one 40 KB block) and leaves less than min_headroom, where main left 16 KB, which its unbudgeted 16 KB mesh load stack then took. Above 335 main is short too; above 627 this leaves less than what still has to succeed after the tracker (main: above 720): the file writer's task (~3.5 KB) and a connected tracker's USB transfers (up to ~4.6 KB, from the code). The mesh load stack is refused here (kLoadStackFree): shared effects load when they arrive. Not tested on hardware (no rig has a tracker). Follow-up: the tracker task's 32 KB stack in PSRAM.",
-      "known_floor": 12288
+      "known_gap": "tracker + Ethernet with 306-335 strip LEDs (the image with the tracker built in, as released): the tracker starts (it needs one 40 KB block) and leaves less than min_headroom, where main left 16 KB, which its unbudgeted 16 KB mesh load stack then took. Above 335 main is short too; from 692 this leaves less than what still has to succeed after the tracker (main: from about 721): the file writer's task (~3.5 KB) and a connected tracker's USB transfers (up to ~4.6 KB, from the code). The mesh load stack is refused here (kLoadStackFree): shared effects load when they arrive. Not tested on hardware (no rig has a tracker). Follow-up: the tracker task's 32 KB stack in PSRAM.",
+      "known_floor": 14336
     }
   ],
   "observed": [
