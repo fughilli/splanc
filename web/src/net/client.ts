@@ -126,6 +126,7 @@ import {
   MESH_NO_GATEWAY,
   MESH_RELAY_TYPES,
   MESH_INNER_MAX,
+  MESH_TARGET_NODES_MAX,
   MESH_VISITOR_EXTRA_TYPES,
   MESH_VISITOR_FALLBACK,
   type MeshAdminOp,
@@ -631,6 +632,8 @@ export class LedMapperClient {
   private meshSubs = new Set<(r: MeshResultInfo) => void>();
   /** Live control drives every fixture meshed with this one (mesh M5; net/mesh.ts). */
   private meshAll_ = false;
+  /** A screen's own choice of members, over {@link meshAll} (see {@link setMeshTargets}). */
+  private meshTargets_: "all" | readonly number[] | null = null;
   private meshVisitor_ = false;
   /** Whole-mesh sends by the op id this client gave them: what to send the connected
    * fixture alone if the gateway refuses one (MESH_DIRECT_FALLBACK), and the reply type a
@@ -1337,7 +1340,7 @@ export class LedMapperClient {
     // Whole-mesh control (mesh M6): every member loads it, all on one frame.
     if (this.meshRouting() && !hold) {
       try {
-        return await this.meshShareEffect(effectId, fxb, { activate, deck });
+        return await this.meshShareEffect(effectId, fxb, { activate, deck, nodes: [...this.meshTargetNodes] });
       } catch (e) {
         // A fixture that can't be the gateway (an ESP32-P4 lamp on firmware before
         // "mesh_gw": its player core answers mesh_send "unsupported") loaded nothing:
@@ -2084,6 +2087,29 @@ export class LedMapperClient {
     if (!on) this.meshVisitor_ = false;
   }
 
+  /** Which other members live control reaches while a screen picks them (Show mode's
+   * fixtures): every one, these mesh nodes (at most {@link MESH_TARGET_NODES_MAX}; none =
+   * the connected fixture alone), or null to follow {@link meshAll} again. The connected
+   * fixture always takes the change too: it passes it on, and its reply answers the app. */
+  setMeshTargets(targets: "all" | readonly number[] | null): void {
+    if (Array.isArray(targets) && targets.length > MESH_TARGET_NODES_MAX) {
+      throw new Error(`at most ${MESH_TARGET_NODES_MAX} mesh nodes can be picked`);
+    }
+    this.meshTargets_ = targets;
+    this.meshDirectUntil = 0;
+  }
+
+  /** The nodes live control is limited to; empty = every member. */
+  get meshTargetNodes(): readonly number[] {
+    return this.meshTargets_ === null || this.meshTargets_ === "all" ? [] : this.meshTargets_;
+  }
+
+  /** Live control goes to other members too, by the switch or a screen's choice. */
+  private controlsMesh(): boolean {
+    if (this.meshTargets_ === null) return this.meshAll_;
+    return this.meshTargets_ === "all" || this.meshTargets_.length > 0;
+  }
+
   /** A kiosk visitor's plays for the kiosk's whole group (D-720): whole-mesh control
    * through this lamp, with the visitor's extra relay types (a stored effect load, "Back to
    * the show") and the visitor's fallback (a refusal, NOT_ALLOWED included, sends the play
@@ -2112,7 +2138,7 @@ export class LedMapperClient {
   /** Whole-mesh control on, through a fixture that can relay it, and not backing off after
    * a refusal. */
   private meshRouting(): boolean {
-    return this.meshAll_ && this.now() >= this.meshDirectUntil && !this.gatewayless();
+    return this.controlsMesh() && this.now() >= this.meshDirectUntil && !this.gatewayless();
   }
 
   /** The connected fixture is in a mesh but can't be its gateway (net/mesh.ts
@@ -2126,13 +2152,13 @@ export class LedMapperClient {
   /** Whether whole-mesh control is on AND reaches the other fixtures: off while the
    * connected fixture can't be the gateway (its changes then go to it alone). */
   get meshRelays(): boolean {
-    return this.meshAll_ && !this.gatewayless();
+    return this.controlsMesh() && !this.gatewayless();
   }
 
   /** A whole-mesh change went to this fixture alone because it can't be the gateway: tell
    * the subscribers (the app throttles the notice). */
   private noteNoGateway(): void {
-    if (!this.meshAll_ || !this.gatewayless()) return;
+    if (!this.controlsMesh() || !this.gatewayless()) return;
     // Once per change, not per frame of it (a share found out, then sent again direct).
     const now = this.now();
     if (now - this.meshNoGatewayToldAt < 1000) return;
@@ -2741,9 +2767,9 @@ export class LedMapperClient {
       // reply is still this fixture's own (net/mesh.ts). One too big for a mesh packet (an
       // effect program) goes here directly and to the others through mesh effect sharing.
       const extra = this.meshVisitor_ ? MESH_VISITOR_EXTRA_TYPES : undefined;
-      const route = this.meshRouting() ? meshRoute(msg, encodeClient, extra) : ({ kind: "direct" } as const);
+      const route = this.meshRouting() ? meshRoute(msg, encodeClient, extra, this.meshTargetNodes) : ({ kind: "direct" } as const);
       // Whole-mesh control on a fixture that can't relay it: this fixture alone, and say so.
-      if (route.kind === "direct" && this.meshAll_ && (MESH_RELAY_TYPES.has(msg.type as string) || !!extra?.has(msg.type as string))) {
+      if (route.kind === "direct" && this.controlsMesh() && (MESH_RELAY_TYPES.has(msg.type as string) || !!extra?.has(msg.type as string))) {
         this.noteNoGateway();
       }
       if (route.kind !== "direct") this.noteRecent(msg);
@@ -2898,7 +2924,7 @@ export class LedMapperClient {
       w.resolve(msg);
       return;
     }
-    if (msg.type === "error" && msg.code === "unsupported" && this.meshAll_ && this.unsupportedMeshSend()) return;
+    if (msg.type === "error" && msg.code === "unsupported" && this.controlsMesh() && this.unsupportedMeshSend()) return;
     if (msg.type === "error" && this.ackFifo.length > 0) {
       // The device refused an upload window (the oldest one in flight).
       this.ackFifo.shift()!.reject(new ServerErrorReply(msg.code, msg.message));

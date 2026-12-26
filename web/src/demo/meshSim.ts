@@ -12,6 +12,8 @@
  * crypto still runs. Demo mode only: lazy-imported from demo/init.ts.
  */
 
+import { mapStore } from "../store/mapStore";
+import { learnDeviceMap } from "../store/previewMap";
 import { appState } from "../ui/app/state";
 import { deviceStore, type KnownDevice } from "../store/deviceStore";
 import { meshStore } from "../store/meshStore";
@@ -300,7 +302,18 @@ export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?
     }
     f.memberSince -= 5000;
   }
-  if (opts.all) client.setMeshAll(true);
+  if (opts.all) {
+    client.setMeshAll(true);
+    // Two of them have a map, so Show mode previews each on its own shape.
+    const learn = (): void => void mapStore.list().then((maps) => {
+      for (const [i, mapId] of [[1, "sample-tenere"], [2, "sample-maxa"]] as const) {
+        const map = maps.find((m) => m.deviceMapId === mapId);
+        if (map) learnDeviceMap(devs[i]!.id, map.id);
+      }
+    });
+    learn();
+    mapStore.subscribe(learn); // the samples may still be seeding
+  }
   if (opts.nearby) {
     // Stair Rail is in no mesh, heard by Kitchen over Wi-Fi; two more fixtures nobody has
     // named: one heard by Porch Arch over Bluetooth, one switched on too long ago to join
