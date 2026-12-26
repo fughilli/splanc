@@ -2134,8 +2134,17 @@ def supports(status: dict, feature: str) -> bool:
     return feature in (status.get("features") or [])
 
 
+# Quotes this close to the earliest are equally good: pick among them at random, so
+# gangs that look at the pool in the same seconds don't all take the single minimum.
+NEAR_QUOTE_S = 60.0
+
+
 def choose_quoted_host(
-    quotes: dict[str, float], slots: list[HostSlot], n: int, rng: random.Random
+    quotes: dict[str, float],
+    slots: list[HostSlot],
+    n: int,
+    rng: random.Random,
+    near: float = NEAR_QUOTE_S,
 ) -> str | None:
     """Pick a host for a shaped request from planner quotes (pure).
 
@@ -2143,8 +2152,9 @@ def choose_quoted_host(
     in seconds from now; `slots` rates every candidate host for one unit (see
     host_slot), so a host without a planner still competes by free room. A host that
     can start the whole request now (quote 0, or room >= n on a non-quoting host
-    whose capacity >= n) wins, at random among such; else the earliest quote; None
-    when no host quoted (the caller falls back to choose_gang_host)."""
+    whose capacity >= n) wins, at random among such; else the earliest quote, at
+    random among those within `near` s of it; None when no host quoted (the caller
+    falls back to choose_gang_host)."""
     if not quotes:
         return None
     now = [b for b, t in quotes.items() if t <= 0]
@@ -2156,7 +2166,7 @@ def choose_quoted_host(
     if now:
         return rng.choice(sorted(now))
     best = min(quotes.values())
-    return rng.choice(sorted(b for b, t in quotes.items() if t == best))
+    return rng.choice(sorted(b for b, t in quotes.items() if t <= best + near))
 
 
 def schedule_backlog(schedule: dict, priority: str, unit_type: str | None) -> float:

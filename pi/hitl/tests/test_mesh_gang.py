@@ -3,6 +3,7 @@ choose_quoted_host), the gang's all-or-none acquire against fake reservations, a
 the shaped-reservation path (one daemon reservation for the whole gang) against a
 stubbed daemon (no network)."""
 
+import collections
 import os
 import random
 import threading
@@ -460,3 +461,67 @@ def test_pick_does_not_herd_onto_a_rig_whose_quote_hides_its_queue(monkeypatch):
     # With an honest quote (no hidden queue) the earlier quote still wins.
     rigs["http://rig-1:8087"] = (rigs["http://rig-1:8087"][0], 300, _schedule([]))
     assert mesh_gang._pick(3, None, "esp32c6", [None] * 3) == ("http://rig-1:8087", True)
+
+
+# --- a suite's burst of gangs spreads over the rigs -------------------------------------
+
+
+def _burst_slots():
+    # Four rigs whose quotes differ by seconds (the same snapshot for every gang).
+    return [
+        HostSlot("rig-1", 0, 0, 4, False),
+        HostSlot("rig-2", 0, 0, 3, False),
+        HostSlot("rig-4", 0, 0, 4, False),
+        HostSlot("rig-5", 0, 0, 4, False),
+    ], {"rig-1": 300.0, "rig-2": 290.0, "rig-4": 320.0, "rig-5": 310.0}
+
+
+def _burst(monkeypatch, tmp_path, n_gangs, ledger, seed=0):
+    slots, quotes = _burst_slots()
+    if ledger:
+        monkeypatch.setenv("HITL_PICK_LEDGER", str(tmp_path / "picks"))
+    else:
+        monkeypatch.delenv("HITL_PICK_LEDGER", raising=False)
+    # A fractional clock: the ledger writes whole seconds (rounded up half the time).
+    monkeypatch.setattr(mesh_gang.time, "time", lambda: 10_000.6)
+    rng = random.Random(seed)
+    return collections.Counter(
+        mesh_gang._choose_with_ledger(dict(quotes), slots, 3, rng) for _ in range(n_gangs)
+    )
+
+
+def test_a_burst_of_19_gangs_spreads_with_the_pick_ledger(monkeypatch, tmp_path):
+    spread = _burst(monkeypatch, tmp_path, 19, ledger=True)
+    assert sum(spread.values()) == 19 and set(spread) == {"rig-1", "rig-2", "rig-4", "rig-5"}
+    # In proportion to the rigs' boards (rig-2 has 3 of 15): no rig gets more than its
+    # share plus one gang.
+    assert spread["rig-2"] <= 19 * 3 / 15 + 1
+    assert max(spread.values()) - min(spread.values()) <= 1, spread
+
+
+def test_without_the_ledger_near_equal_quotes_are_picked_at_random(monkeypatch, tmp_path):
+    spread = _burst(monkeypatch, tmp_path, 19, ledger=False)
+    assert len(spread) == 4, spread  # all four quotes are within NEAR_QUOTE_S of the best
+    # Before: the single earliest quote took the whole burst.
+    slots, quotes = _burst_slots()
+    old = collections.Counter(
+        choose_quoted_host(dict(quotes), slots, 3, random.Random(i), near=0) for i in range(19)
+    )
+    assert old == {"rig-2": 19}
+
+
+def test_ledger_backlog_counts_recent_board_seconds_only():
+    lines = [
+        "9950 rig-1 3 300",
+        "9990 rig-1 2 300",
+        "9000 rig-2 3 300",
+        "junk",
+        "10100 rig-4 3 300",
+    ]
+    assert mesh_gang.ledger_backlog(lines, 10_000.0) == {"rig-1": 1500.0}
+
+
+def test_far_apart_quotes_still_pick_the_earliest():
+    slots, _ = _burst_slots()
+    q = {"rig-1": 900.0, "rig-2": 300.0}
+    assert {choose_quoted_host(q, slots, 3, random.Random(i)) for i in range(20)} == {"rig-2"}
