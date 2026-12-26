@@ -387,6 +387,19 @@ T_INVITE (0x06), plain, ~150 B:
   does, before it acts, so a member that alters an invite only gets it refused.
 - The nonce is X's own. An old invite captured on the air cannot be replayed to X later, or
   to another lamp.
+- **The gateway keeps asking.** An invite is a plain, unACKed frame, and the command to the
+  members an unACKed broadcast; either can be lost (run 51744291154: one member missed the
+  command, X missed all three copies of the other). So the gateway sends the command again
+  after 0.6, 1.5, 4, 6 and then every 10 s (each jittered by a quarter, and never while a lamp
+  control is being repeated) until X is a member, for 90 s at most. A member that missed the
+  command gets it then; one that had it, and has used its three tries, makes two more.
+  Repeats are harmless: a member carries an invite once per nonce, and X takes one only while
+  it is in no mesh.
+- **The gateway knows when X joined:** a frame X sealed arrives (its first status goes out as
+  soon as it may send). `MeshState.invites` tells the app: asking, joined, or gave up. A fourth
+  answer, expired, comes at once when the invite names an older nonce than X gives out now: X
+  may refuse it and tells nobody (#1814), so the app signs a new one by itself, once. The
+  gateway keeps two invites going at once; a third replaces the oldest, which reads gave up.
 
 ### 6.3 How X decides
 

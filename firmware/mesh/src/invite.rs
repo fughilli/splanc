@@ -12,6 +12,10 @@
 //!    ([`Invite`], `T_INVITE`): the command plus the mesh's id, channel, mode and admin key.
 //!    Members do not verify the ECDSA signature (they carry only what the session MAC'd); X
 //!    does, before it acts.
+//!    The gateway repeats the command ([`Inviting`]) until X is a member or the invite has run
+//!    out: a member that missed it gets it then, and each repeat earns X another round of
+//!    tries from the members that had it. Nothing is applied twice: members carry an invite
+//!    once per nonce, and X takes one only while it is in no mesh.
 //! 4. X decides ([`Decide`]): a lamp in a mesh refuses any other mesh's invite; a lamp in no
 //!    mesh accepts during its pairing window (power-on + 10 min, or after a confirmation),
 //!    and otherwise holds it for a confirmation (`MESH CONFIRM`, a touch or button) for 60 s.
@@ -38,6 +42,16 @@ pub const CONFIRM_US: i64 = 60_000_000;
 /// ACKed); it stops once X is a member.
 pub const DELIVER_TRIES: u8 = 3;
 pub const DELIVER_EVERY_US: i64 = 1_000_000;
+/// How many of those a repeat of the command earns.
+pub const REPEAT_TRIES: u8 = 2;
+/// How long a gateway keeps inviting (the app then offers to try again). The invite names a
+/// nonce X honours for 3 to 4 minutes, and X holds one for a touch for [`CONFIRM_US`].
+pub const INVITE_FOR_US: i64 = 90_000_000;
+/// The gaps between a gateway's sends of one invite (ms, each jittered by a quarter); the last
+/// one repeats. The first is soon: a member that missed the command answers nothing.
+pub const INVITE_GAPS_MS: [u32; 5] = [600, 1_500, 4_000, 6_000, 10_000];
+/// Invites a gateway keeps going at once.
+pub const INVITING: usize = 2;
 /// A member delivers only to a lamp it heard this recently.
 pub const HEARD_US: i64 = 120_000_000;
 
@@ -158,6 +172,8 @@ pub struct InviteStats {
     /// Member side: invites delivered (frames sent) and commands carried.
     pub carried: u32,
     pub delivered: u32,
+    /// Gateway side: commands sent again.
+    pub repeated: u32,
 }
 
 impl InviteRx {
@@ -206,12 +222,69 @@ impl InviteRx {
     }
 }
 
+fn ms(us: i64) -> u32 {
+    (us / 1000) as u32
+}
+
+/// How an invite this gateway sent goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InviteState {
+    /// Still asking.
+    Asking = 1,
+    /// X is a member: its sealed frames arrive.
+    Joined = 2,
+    /// Not in time, or the app that asked is gone.
+    GaveUp = 3,
+    /// It names a nonce X no longer gives out, so X may refuse it, and would tell nobody. Sent
+    /// once, not repeated: the app signs a new one with X's nonce of now.
+    Expired = 4,
+}
+
+/// An invite a gateway keeps sending until X joined ([`crate::stack::MeshStack`] `invite`).
+/// Times are ms of the local clock, wrapping.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Inviting {
+    pub target: NodeId,
+    pub conn: u8,
+    /// Sends so far (saturating).
+    pub sends: u8,
+    pub state: InviteState,
+    pub since_ms: u32,
+    pub next_ms: u32,
+}
+
+impl Inviting {
+    pub fn new(target: NodeId, conn: usize, now_us: i64, rnd: u32) -> Inviting {
+        let now = ms(now_us);
+        let mut i = Inviting { target, conn: conn as u8, sends: 0, state: InviteState::Asking, since_ms: now, next_ms: now };
+        i.sent(now_us, rnd);
+        i
+    }
+
+    /// Count a send and set the time of the next.
+    pub fn sent(&mut self, now_us: i64, rnd: u32) {
+        let gap = INVITE_GAPS_MS[(self.sends as usize).min(INVITE_GAPS_MS.len() - 1)];
+        self.sends = self.sends.saturating_add(1);
+        self.next_ms = ms(now_us).wrapping_add(gap - gap / 4 + rnd % (gap / 2));
+    }
+
+    pub fn age_ms(&self, now_us: i64) -> u32 {
+        ms(now_us).wrapping_sub(self.since_ms)
+    }
+
+    pub fn due(&self, now_us: i64) -> bool {
+        ms(now_us).wrapping_sub(self.next_ms) as i32 >= 0
+    }
+}
+
 /// A member's delivery of one invite command to X.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Delivery {
     pub cmd: InviteCmd,
     pub tries: u8,
-    pub next_us: i64,
+    /// When the command came, and the next try (ms of the local clock, wrapping).
+    since_ms: u32,
+    next_ms: u32,
     /// Its tries went over a BLE link to the target (the air's tries may have gone to a
     /// stale hearing: a link earns a fresh set).
     pub over_link: bool,
@@ -219,16 +292,16 @@ pub struct Delivery {
 
 impl Delivery {
     pub fn new(cmd: InviteCmd, now_us: i64, jitter_us: i64) -> Delivery {
-        Delivery { cmd, tries: 0, next_us: now_us + jitter_us, over_link: false }
+        Delivery { cmd, tries: 0, since_ms: ms(now_us), next_ms: ms(now_us + jitter_us), over_link: false }
     }
 
     /// Whether to send now (and count it).
     pub fn due(&mut self, now_us: i64) -> bool {
-        if self.tries >= DELIVER_TRIES || now_us < self.next_us {
+        if self.tries >= DELIVER_TRIES || (ms(now_us).wrapping_sub(self.next_ms) as i32) < 0 {
             return false;
         }
         self.tries += 1;
-        self.next_us = now_us + DELIVER_EVERY_US;
+        self.next_ms = ms(now_us + DELIVER_EVERY_US);
         true
     }
 
@@ -236,12 +309,34 @@ impl Delivery {
         self.tries >= DELIVER_TRIES
     }
 
+    /// The gateway repeated the command: X is no member yet. Once its tries are used up, a few
+    /// more, over the air or a new link.
+    pub fn repeat(&mut self, now_us: i64, jitter_us: i64) {
+        if self.done() {
+            self.tries = DELIVER_TRIES - REPEAT_TRIES;
+            self.over_link = false;
+            self.next_ms = ms(now_us + jitter_us);
+        }
+    }
+
+    /// Whether it is still worth carrying: before its end (mesh seconds; the app may give none),
+    /// and while the gateway may still be asking. Trying again in the app starts a new one.
+    pub fn live(&self, now_us: i64, mesh_s: u32) -> bool {
+        (self.cmd.not_after == 0 || mesh_s <= self.cmd.not_after) && (ms(now_us).wrapping_sub(self.since_ms) as i64) * 1000 < INVITE_FOR_US
+    }
+
+    /// Whether something heard at `last_us` came after the command: a lamp that was a member
+    /// until a moment ago (removed, then invited again) is still among the neighbours.
+    pub fn heard_since(&self, now_us: i64, last_us: i64) -> bool {
+        now_us - last_us < ms(now_us).wrapping_sub(self.since_ms) as i64 * 1000
+    }
+
     /// A link to the target is up: send over it, with a fresh set of tries once.
     pub fn link_up(&mut self, now_us: i64) {
         if !self.over_link {
             self.over_link = true;
             self.tries = 0;
-            self.next_us = now_us;
+            self.next_ms = ms(now_us);
         }
     }
 
@@ -331,14 +426,42 @@ mod tests {
     #[test]
     fn delivery_is_bounded() {
         let cmd = InviteCmd { target: 1, key_hash: [0; 8], nonce: 1, not_after: 0, sig: [0; 64] };
-        let mut d = Delivery::new(cmd, 0, 300);
-        assert!(!d.due(299));
-        assert!(d.due(300));
-        assert!(!d.due(301));
-        assert!(d.due(300 + DELIVER_EVERY_US));
-        assert!(d.due(300 + 2 * DELIVER_EVERY_US));
-        assert!(!d.due(300 + 9 * DELIVER_EVERY_US));
+        let j = 300_000;
+        let mut d = Delivery::new(cmd, 0, j);
+        assert!(!d.due(j - 1_000));
+        assert!(d.due(j));
+        assert!(!d.due(j + 1_000));
+        // Repeated while it still has tries: nothing extra.
+        d.repeat(j + 1_000, 0);
+        assert!(!d.due(j + 2_000));
+        assert!(d.due(j + DELIVER_EVERY_US));
+        assert!(d.due(j + 2 * DELIVER_EVERY_US));
+        assert!(!d.due(j + 9 * DELIVER_EVERY_US));
         assert!(d.done());
+        // Repeated after that: two more.
+        let t = 20_000_000;
+        d.repeat(t, j);
+        assert!(!d.due(t));
+        assert_eq!((0..100).filter(|k| d.due(t + j + k * 100_000)).count(), REPEAT_TRIES as usize);
+        assert!(d.live(INVITE_FOR_US - 1_000, 0) && !d.live(INVITE_FOR_US, 0));
+        // Only what is heard after the command counts as the lamp having joined.
+        assert!(!d.heard_since(t, -1_000));
+        assert!(d.heard_since(t, 5_000_000));
+    }
+
+    #[test]
+    fn a_gateway_spaces_its_repeats() {
+        let mut i = Inviting::new(7, 0, 0, 0);
+        let (mut t, mut at) = (0i64, vec![]);
+        while t < INVITE_FOR_US {
+            if i.due(t) {
+                at.push(t);
+                i.sent(t, ((t / 1000) as u32).wrapping_mul(2_654_435));
+            }
+            t += 10_000;
+        }
+        assert!((9..=13).contains(&at.len()), "{at:?}");
+        assert!(at[0] <= 750_000 && at.windows(2).skip(4).all(|w| (7_400_000..=12_600_000).contains(&(w[1] - w[0]))), "{at:?}");
     }
 
     /// Tries spent over the air (a stale hearing) still leave a link its own set.

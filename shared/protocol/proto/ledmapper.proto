@@ -1819,6 +1819,9 @@ message MeshState {
   // Why this fixture, in no mesh, is or isn't listening for an open mesh to join (with the
   // mesh off; unset from firmware before it). 37 is mesh-only members' `camp` (#1217).
   MeshListen listen = 38;
+  // The invites sent from this gateway lately (at most two, the newest per fixture). It sends
+  // an invite again until the fixture is a member, for 90 s (design §6.2).
+  repeated MeshInviteStatus invites = 39;
 }
 
 // Whether a fixture in no mesh listens for an open mesh (show mode, mesh.md §7.3a), and if
@@ -2016,6 +2019,26 @@ message MeshNearby {
   // It has a touch sensor: outside its pairing window an invite waits a minute for a touch
   // on the lamp (otherwise it needs a power cycle first).
   bool touch = 12;
+}
+
+enum MeshInviteState {
+  MESH_INVITE_UNKNOWN = 0;
+  // Sent, and sent again until the fixture has joined.
+  MESH_INVITE_ASKING = 1;
+  // It is a member: the gateway hears it in the mesh.
+  MESH_INVITE_JOINED = 2;
+  // It did not join in time (or the app that invited it is gone): invite it again.
+  MESH_INVITE_GAVE_UP = 3;
+  // It named an older nonce than the fixture gives out now, which the fixture may refuse:
+  // read MeshState.nearby and invite it again.
+  MESH_INVITE_EXPIRED = 4;
+}
+
+message MeshInviteStatus {
+  uint32 node = 1;
+  MeshInviteState state = 2;
+  // Since the invite.
+  uint32 age_s = 3;
 }
 
 // Another mesh in range (design §5.4).
