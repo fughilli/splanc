@@ -20,11 +20,11 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5550,
-    "test_cases_owned": 1027,
-    "test_cases_unowned": 4523,
+    "test_cases": 5587,
+    "test_cases_owned": 1031,
+    "test_cases_unowned": 4556,
     "test_cases_quarantined": 0,
-    "gaps": 50
+    "gaps": 56
   },
   "attribution": {
     "mode": "model",
@@ -1263,7 +1263,7 @@
         "in_lane": true
       },
       "//firmware/player_app:board_id_test": {
-        "cases": 5,
+        "cases": 6,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -2689,6 +2689,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//pi/hitl/harness:board_apply_gate_imports": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
       "//pi/hitl/harness:bridge_mesh_join_imports": {
         "cases": 1,
         "owned": 0,
@@ -3880,8 +3889,8 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1454,
-        "owned": 186,
+        "cases": 1489,
+        "owned": 190,
         "quarantined": 0,
         "owners": [
           "PR-10",
@@ -7324,10 +7333,71 @@
       }
     },
     "quarantined": [],
-    "issues": [],
+    "issues": [
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_pool_timeouts::test_every_pool_test_has_the_eternal_timeout declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_pool_timeouts::test_every_pool_test_has_the_eternal_timeout",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_pool_timeouts::test_the_timeout_check_sees_a_short_pool_test declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_pool_timeouts::test_the_timeout_check_sees_a_short_pool_test",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_merge_train_keeps_its_class_current_while_it_runs is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_merge_train_keeps_its_class_current_while_it_runs",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_acquire_uses_the_class_at_request_time is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_acquire_uses_the_class_at_request_time",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_each_request_reads_the_class_file is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_each_request_reads_the_class_file",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_priority_from_file_rules is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_priority_from_file_rules",
+        "entities": [
+          "PR-36"
+        ]
+      }
+    ],
     "granularity": {
       "owned_by_literal": 252,
-      "owned_by_pattern": 768,
+      "owned_by_pattern": 772,
       "owned_by_whole": 7,
       "owned_by_tag": 0,
       "coarse_claims": 0
@@ -9220,6 +9290,15 @@
       "case": "//firmware/player_app:board_id_test#board_id::default_board_drives_nothing_and_reserves_nothing",
       "target": "//firmware/player_app:board_id_test",
       "path": "board_id::default_board_drives_nothing_and_reserves_nothing",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:board_id_test#board_id::live_change_releases_only_pins_the_new_board_leaves",
+      "target": "//firmware/player_app:board_id_test",
+      "path": "board_id::live_change_releases_only_pins_the_new_board_leaves",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -18150,6 +18229,16 @@
       "synthetic": true
     },
     {
+      "case": "//pi/hitl/harness:board_apply_gate_imports#[target]",
+      "target": "//pi/hitl/harness:board_apply_gate_imports",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//pi/hitl/harness:bridge_mesh_join_imports#[target]",
       "target": "//pi/hitl/harness:bridge_mesh_join_imports",
       "path": "[target]",
@@ -20315,6 +20404,36 @@
       "file": "pi/hitl/tests/test_big_record_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ble_connect::test_a_drop_after_connect_is_reported",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ble_connect::test_a_drop_after_connect_is_reported",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_ble_connect.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ble_connect::test_a_failed_try_is_not_a_dropped_link",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ble_connect::test_a_failed_try_is_not_a_dropped_link",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_ble_connect.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ble_connect::test_an_attempt_aborted_inside_connect_is_not_a_dropped_link",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ble_connect::test_an_attempt_aborted_inside_connect_is_not_a_dropped_link",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_ble_connect.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ble_lock_core::test_busy_lock_wait_is_measured_and_logged",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_ble_lock_core::test_busy_lock_wait_is_measured_and_logged",
@@ -20613,6 +20732,126 @@
       "status": "passed",
       "declared": [],
       "file": "pi/hitl/tests/test_ble_rename_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_board_apply_core::test_a_legacy_layout_bundle_does_not_exercise_the_window",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_board_apply_core::test_a_legacy_layout_bundle_does_not_exercise_the_window",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_board_apply_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_board_apply_core::test_a_panic_recorded_by_the_loader_after_the_reset_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_board_apply_core::test_a_panic_recorded_by_the_loader_after_the_reset_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_board_apply_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_board_apply_core::test_board_not_kept_across_the_reset_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_board_apply_core::test_board_not_kept_across_the_reset_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_board_apply_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_board_apply_core::test_crash_applying_board_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_board_apply_core::test_crash_applying_board_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_board_apply_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_board_apply_core::test_flash_failure_is_a_failure_not_a_skip",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_board_apply_core::test_flash_failure_is_a_failure_not_a_skip",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_board_apply_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_board_apply_core::test_live_apply_passes",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_board_apply_core::test_live_apply_passes",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_board_apply_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_board_apply_core::test_never_healthy_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_board_apply_core::test_never_healthy_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_board_apply_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_board_apply_core::test_no_answer_to_board_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_board_apply_core::test_no_answer_to_board_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_board_apply_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_board_apply_core::test_restart_to_apply_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_board_apply_core::test_restart_to_apply_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_board_apply_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_board_apply_core::test_result_line",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_board_apply_core::test_result_line",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_board_apply_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_board_apply_core::test_rollback_after_the_reset_fails_even_without_a_restart_line",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_board_apply_core::test_rollback_after_the_reset_fails_even_without_a_restart_line",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_board_apply_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_board_apply_core::test_the_port_reset_record_is_not_a_crash",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_board_apply_core::test_the_port_reset_record_is_not_a_crash",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_board_apply_core.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_board_caps::test_led_mode_mismatch_flagged",
@@ -21175,6 +21414,19 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_merge_train_is_compared_with_its_own_base_and_anything_else_with_main",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_ci_orchestration::test_a_merge_train_is_compared_with_its_own_base_and_anything_else_with_main",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_ci_orchestration.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_merge_train_keeps_its_class_current_while_it_runs",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ci_orchestration::test_a_merge_train_keeps_its_class_current_while_it_runs",
       "owner": "PR-36",
       "via": "model",
       "status": "passed",
@@ -28730,6 +28982,16 @@
       "file": "pi/hitl/tests/test_mesh_effect_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gang::test_a_burst_of_19_gangs_spreads_with_the_pick_ledger",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_gang::test_a_burst_of_19_gangs_spreads_with_the_pick_ledger",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_gang.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gang::test_choose_quoted_host",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_gang::test_choose_quoted_host",
@@ -28753,6 +29015,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gang::test_deadline_fails_with_the_rig",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_gang::test_deadline_fails_with_the_rig",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_gang.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gang::test_far_apart_quotes_still_pick_the_earliest",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_gang::test_far_apart_quotes_still_pick_the_earliest",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -28803,6 +29075,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gang::test_hard_error_is_raised",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_gang::test_hard_error_is_raised",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_gang.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gang::test_ledger_backlog_counts_recent_board_seconds_only",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_gang::test_ledger_backlog_counts_recent_board_seconds_only",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -28903,6 +29185,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gang::test_shaped_reservation_members",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_gang::test_shaped_reservation_members",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_gang.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gang::test_without_the_ledger_near_equal_quotes_are_picked_at_random",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_gang::test_without_the_ledger_near_equal_quotes_are_picked_at_random",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -29556,6 +29848,16 @@
       "file": "pi/hitl/tests/test_mesh_reform_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_reform_core::test_kiosk_437_rig4_cycle5_passes_with_the_link_end",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_reform_core::test_kiosk_437_rig4_cycle5_passes_with_the_link_end",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_reform_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_reform_core::test_kiosk_cycle_dropped_by_lamp_fails",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_reform_core::test_kiosk_cycle_dropped_by_lamp_fails",
@@ -29579,6 +29881,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_reform_core::test_kiosk_cycle_resumed_while_held_fails",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_reform_core::test_kiosk_cycle_resumed_while_held_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_reform_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_reform_core::test_kiosk_graded_before_the_link_end_line_is_not_held",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_reform_core::test_kiosk_graded_before_the_link_end_line_is_not_held",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -30926,6 +31238,30 @@
       "file": "pi/hitl/tests/test_pool.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_pool_timeouts::test_every_pool_test_has_the_eternal_timeout",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_pool_timeouts::test_every_pool_test_has_the_eternal_timeout",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_pool_timeouts.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_pool_timeouts::test_the_timeout_check_sees_a_short_pool_test",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_pool_timeouts::test_the_timeout_check_sees_a_short_pool_test",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_pool_timeouts.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_power_core::test_a_reboot_that_never_reconnects_fails",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_power_core::test_a_reboot_that_never_reconnects_fails",
@@ -31411,6 +31747,19 @@
       "file": "pi/hitl/tests/test_rejoin_loop_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_acquire_uses_the_class_at_request_time",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_reservation_queue_priority::test_acquire_uses_the_class_at_request_time",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_reservation_queue_priority.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_await_active_outlasts_the_old_2400s_timeout",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_reservation_queue_priority::test_await_active_outlasts_the_old_2400s_timeout",
@@ -31518,6 +31867,19 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_dev_backs_off_while_every_rig_says_wait",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_reservation_queue_priority::test_dev_backs_off_while_every_rig_says_wait",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_reservation_queue_priority.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_each_request_reads_the_class_file",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_reservation_queue_priority::test_each_request_reads_the_class_file",
       "owner": "PR-36",
       "via": "model",
       "status": "passed",
@@ -31661,6 +32023,19 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_priority_defaults_to_dev",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_reservation_queue_priority::test_priority_defaults_to_dev",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_reservation_queue_priority.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_priority_from_file_rules",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_reservation_queue_priority::test_priority_from_file_rules",
       "owner": "PR-36",
       "via": "model",
       "status": "passed",
@@ -34145,16 +34520,6 @@
       "file": "pi/hitl/tests/test_train_gate.py"
     },
     {
-      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_a_base_that_landed_needs_the_train_that_landed_it_and_no_more",
-      "target": "//pi/hitl/tests:hitl_test",
-      "path": "pi.hitl.tests.test_train_gate::test_a_base_that_landed_needs_the_train_that_landed_it_and_no_more",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "file": "pi/hitl/tests/test_train_gate.py"
-    },
-    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_a_gate_that_cannot_start_runs_the_suite",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_train_gate::test_a_gate_that_cannot_start_runs_the_suite",
@@ -34445,6 +34810,46 @@
       "file": "pi/hitl/tests/test_train_gate.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_replay_a_first_base_that_main_never_had_still_runs_the_suite",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_train_gate::test_replay_a_first_base_that_main_never_had_still_runs_the_suite",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_train_gate.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_replay_a_train_in_the_middle_that_failed_still_runs_the_suite[1721]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_train_gate::test_replay_a_train_in_the_middle_that_failed_still_runs_the_suite[1721]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_train_gate.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_replay_a_train_in_the_middle_that_failed_still_runs_the_suite[1722]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_train_gate::test_replay_a_train_in_the_middle_that_failed_still_runs_the_suite[1722]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_train_gate.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_replay_main_at_767501c0_is_covered_by_its_trains",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_train_gate::test_replay_main_at_767501c0_is_covered_by_its_trains",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_train_gate.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_skips_when_a_train_passed_on_this_tree",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_train_gate::test_skips_when_a_train_passed_on_this_tree",
@@ -34465,9 +34870,29 @@
       "file": "pi/hitl/tests/test_train_gate.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_the_chain_is_followed_past_a_base_that_landed",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_train_gate::test_the_chain_is_followed_past_a_base_that_landed",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_train_gate.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_the_matching_train_is_found_among_others",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_train_gate::test_the_matching_train_is_found_among_others",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_train_gate.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_where_the_list_of_trains_ends_the_chain_must_be_on_main",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_train_gate::test_where_the_list_of_trains_ends_the_chain_must_be_on_main",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -34816,6 +35241,36 @@
         "PR-10"
       ],
       "file": "pi/hitl/tests/test_video_latency.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_cadence_core::test_a_stall_is_flagged_against_its_neighbours",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_wifi_cadence_core::test_a_stall_is_flagged_against_its_neighbours",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_wifi_cadence_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_cadence_core::test_a_step_in_a_heavy_frame_cost_is_not_a_stall",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_wifi_cadence_core::test_a_step_in_a_heavy_frame_cost_is_not_a_stall",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_wifi_cadence_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_cadence_core::test_a_warmup_step_does_not_loosen_the_baseline",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_wifi_cadence_core::test_a_warmup_step_does_not_loosen_the_baseline",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_wifi_cadence_core.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_cadence_core::test_baseline_threshold_has_a_floor",
@@ -77449,8 +77904,8 @@
       "basis": "own",
       "set": {
         "complete": true,
-        "members": 59,
-        "passed": 59,
+        "members": 63,
+        "passed": 63,
         "failed": 0,
         "error": 0,
         "skipped": 0,
@@ -77471,6 +77926,15 @@
         },
         {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_merge_train_is_compared_with_its_own_base_and_anything_else_with_main",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_ci_orchestration::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_merge_train_keeps_its_class_current_while_it_runs",
           "target": "//pi/hitl/tests:hitl_test",
           "selector": "pi.hitl.tests.test_ci_orchestration::*",
           "via": "model",
@@ -77605,6 +78069,15 @@
           "level": "simulation"
         },
         {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_acquire_uses_the_class_at_request_time",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_reservation_queue_priority::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_await_active_outlasts_the_old_2400s_timeout",
           "target": "//pi/hitl/tests:hitl_test",
           "selector": "pi.hitl.tests.test_reservation_queue_priority::*",
@@ -77678,6 +78151,15 @@
         },
         {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_dev_backs_off_while_every_rig_says_wait",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_reservation_queue_priority::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_each_request_reads_the_class_file",
           "target": "//pi/hitl/tests:hitl_test",
           "selector": "pi.hitl.tests.test_reservation_queue_priority::*",
           "via": "model",
@@ -77777,6 +78259,15 @@
         },
         {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_priority_defaults_to_dev",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_reservation_queue_priority::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_priority_from_file_rules",
           "target": "//pi/hitl/tests:hitl_test",
           "selector": "pi.hitl.tests.test_reservation_queue_priority::*",
           "via": "model",
@@ -78068,6 +78559,14 @@
           "path": "pi/hitl/tests/test_hitl_verdict.py",
           "line": 688,
           "symbol": "def test_cli_writes_the_lane_junit"
+        },
+        {
+          "ids": [
+            "PR-36"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_pool_timeouts.py",
+          "line": 19
         },
         {
           "ids": [
@@ -81022,6 +81521,42 @@
       "kind": "no-implementation",
       "entity": "PR-49",
       "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_pool_timeouts::test_every_pool_test_has_the_eternal_timeout declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_pool_timeouts::test_the_timeout_check_sees_a_short_pool_test declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_merge_train_keeps_its_class_current_while_it_runs is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_acquire_uses_the_class_at_request_time is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_each_request_reads_the_class_file is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_priority_from_file_rules is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
