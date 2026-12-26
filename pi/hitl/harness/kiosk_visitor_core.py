@@ -57,6 +57,24 @@ def kiosk_adv(manufacturer_data: dict) -> int | None:
     return None
 
 
+def kiosk_adv_reports(reports: list) -> int | None:
+    """The kiosk flags from EVERY report a scan delivered for the DUT (each a
+    manufacturer_data dict, oldest first): the latest report that carries the marker.
+
+    One report is not enough. Since #1142 (firmware-v1.19.4) the advert carries the mesh
+    presence beacon under the same company id 0xFFFF ('P', mesh-discovery-invite.md §5.1)
+    and the scan response carries the kiosk marker ('K'). BlueZ keeps one ManufacturerData
+    entry per company id, so a device's data is whichever of the two arrived last: an
+    advert whose scan response was lost leaves 'P' there. A snapshot after the scan
+    (bleak's discover()) then misses a marker that was on the air the whole time."""
+    flags = None
+    for md in reports or []:
+        f = kiosk_adv(md)
+        if f is not None:
+            flags = f
+    return flags
+
+
 def faded(samples: list[float], to: float) -> bool:
     """A crossfade, not a cut: some sample in between, and the last one at `to`."""
     if not samples or not near(samples[-1], to, 0.05):
