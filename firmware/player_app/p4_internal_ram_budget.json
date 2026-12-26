@@ -6,12 +6,12 @@
     "source": "rig P4 + C6 board with Ethernet, main e555db3c0c, 2026-12-25"
   },
   "min_headroom": 16384,
-  "_min_headroom": "For what the items leave out: the first boot after a full erase has about 3 KB less, the released image adds the tracker module (5.8 KB of statics, plus the USB host's buffers, not measured), and fragmentation.",
+  "_min_headroom": "For what the items leave out: the first boot after a full erase has about 3 KB less, a connected tracker's USB transfers, and fragmentation. The released image has the tracker module's statics (5.8 KB): test.yaml runs this on it too.",
   "led_buffers": {
-    "1024": 31928,
-    "2048": 63800
+    "1024": 12328,
+    "2048": 24616
   },
-  "_led_buffers": "By configured LEDs, as the '[led] capacity' line logs them.",
+  "_led_buffers": "By configured LEDs, internal RAM only: leds[] and the wire buffer, as '[led] capacity' logs them less the dithering. The per-LED store is in PSRAM.",
   "dither_bytes_per_led": 9,
   "setup": {
     "bytes": 14508,
@@ -26,8 +26,14 @@
     "source": "From the link coming up to the low-water mark, Ethernet off."
   },
   "ethernet": {
-    "bytes": 43084,
-    "source": "The peak of eth_p4_apply: its 6 KB task, the EMAC's 30 x 512 B DMA buffers and descriptors, lwIP. 36,364 stay in use once it is up."
+    "bytes": 37284,
+    "source": "The peak of eth_p4_apply: 31,140 B for the EMAC's 30 x 512 B DMA buffers, descriptors and lwIP, plus its own 6 KB task, which ends. About 29 KB stay in use. Rig P4 + C6 board at 343 + 1277 DDP LEDs, #1703, 2026-12-25.",
+    "started_with": 32768,
+    "failed_with": 30664
+  },
+  "tracker": {
+    "bytes": 46600,
+    "source": "The Vive tracker once started at 512+512 LEDs (forced on, nothing on the USB port): 69,600 -> 23,020 B free. Its 32 KB task, the USB host's two 4 KB tasks and the host library. A connected tracker adds its transfers and endpoints (a few KB, not measured: no rig has one). It only starts with a 40 KB block free, after the link."
   },
   "profiles": [
     {
@@ -41,10 +47,15 @@
       "ethernet": true
     },
     {
+      "name": "512+512 LEDs, C6 link, tracker",
+      "leds": 1024,
+      "ethernet": false,
+      "tracker": true
+    },
+    {
       "name": "1024+1024 LEDs, C6 link, Ethernet",
       "leds": 2048,
-      "ethernet": true,
-      "known_gap": "Ethernet doesn't come up at this size on main either (emac_init); measured 2026-12-25."
+      "ethernet": true
     }
   ],
   "observed": [
@@ -52,37 +63,61 @@
       "image": "main e555db3c0c",
       "heap_start": "0x4ff8f140",
       "profile": "1024+1024 LEDs, C6 link",
-      "worked": true
+      "worked": true,
+      "led_buffers": {
+        "1024": 31928,
+        "2048": 63800
+      }
     },
     {
       "image": "main e555db3c0c",
       "heap_start": "0x4ff8f140",
       "profile": "512+512 LEDs, C6 link, Ethernet",
-      "worked": true
+      "worked": true,
+      "led_buffers": {
+        "1024": 31928,
+        "2048": 63800
+      }
     },
     {
       "image": "main e555db3c0c",
       "heap_start": "0x4ff8f140",
       "profile": "1024+1024 LEDs, C6 link, Ethernet",
-      "worked": false
+      "worked": false,
+      "led_buffers": {
+        "1024": 31928,
+        "2048": 63800
+      }
     },
     {
       "image": "#924 at 9662e62885 (40 KB more static RAM)",
       "heap_start": "0x4ff98dc0",
       "profile": "1024+1024 LEDs, C6 link",
-      "worked": false
+      "worked": false,
+      "led_buffers": {
+        "1024": 31928,
+        "2048": 63800
+      }
     },
     {
       "image": "#924 at 9662e62885 (40 KB more static RAM)",
       "heap_start": "0x4ff98dc0",
       "profile": "512+512 LEDs, C6 link, Ethernet",
-      "worked": false
+      "worked": false,
+      "led_buffers": {
+        "1024": 31928,
+        "2048": 63800
+      }
     },
     {
       "image": "#924 at 9662e62885 (40 KB more static RAM)",
       "heap_start": "0x4ff98dc0",
       "profile": "1024+1024 LEDs, C6 link, Ethernet",
-      "worked": false
+      "worked": false,
+      "led_buffers": {
+        "1024": 31928,
+        "2048": 63800
+      }
     }
   ],
   "reference": {
@@ -135,5 +170,6 @@
       "tlsf_realloc": 1282,
       "xIsrStack": 4192
     }
-  }
+  },
+  "_observed": "Images from before the per-LED store moved to PSRAM: led_buffers is what theirs took."
 }
