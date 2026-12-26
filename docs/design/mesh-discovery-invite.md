@@ -220,7 +220,7 @@ as an amplifier.
 
 | Lamp | BLE beacon | BLE scan | Wi-Fi hello | Off-channel Wi-Fi |
 | --- | --- | --- | --- | --- |
-| In no mesh, no control session | yes, invitable during its pairing window | 3 %: 30 ms per second (it learns which meshes are near) | every 5 s | never |
+| In no mesh, no control session | yes, invitable during its pairing window | 3 %: 30 ms about once a second (it learns which meshes are near) | every 5 s | never |
 | In no mesh, phone connected (onboarding) | yes, busy | **no** | every 5 s (the phone's AP, so the phone is unaffected) | never |
 | Member, no control session | yes | none; 3 % for 60 s when the gateway asks (Nearby list open) | no (its mesh adverts already say it) | never |
 | Member with a control session | yes, busy | **no** | no | never |
@@ -231,6 +231,14 @@ blinds the 802.11 receiver. It runs only on lamps nobody is controlling directly
 that loses a broadcast during a window is covered by the flood's redundancy, and a unicast
 by the sender's MAC retries. A lamp with a BLE link (§7) scans only between its connection
 events (the controller schedules that).
+
+**The gap between windows is random:** 650–880 or 1120–1350 ms, 1 s on average
+(`scan_gap_ms`, `scan_tick` in `hci.rs`). It was exactly 1.000 s until 2026-12-26. A client
+repeats an unanswered connection request after about 1 s, then after more whole seconds. So a
+request that fell into a window fell into the next ones too, and the lamp could not be
+connected to although it answered everything else. With no gap near 1 s, the first retry
+always falls between two windows. The controller only knows fixed intervals, so the host
+restarts the scan for each window; the interval it is given (2 s) is only the fallback.
 
 **Measured (T7, rig-2, 2026-12-20).** Two members both scanning at 3 % ACKed 82–86 % of mesh
 unicast attempts at every TX power from 0x0C to 0x14. With scanning capped to 0 they ACKed
@@ -493,7 +501,7 @@ never fill the shared 8 × 268 B event/ACL ring: about 200 B static.
 - **Wi-Fi hellos** come only from lamps in no mesh, every 5 s: ~0.8 ms of air each at 1 Mb/s.
   Fifty unjoined lamps in range cost 0.8 % of one channel.
 - **Scan duty:** 3 % on lamps in no mesh; on members only for 60 s while a Nearby list is
-  open. Discovery latency at 3 % is a mean of ~7 s (one 30 ms window per second, against
+  open. Discovery latency at 3 % is a mean of ~7 s (about one 30 ms window per second, against
   adverts every 200 ms on one of three channels). A higher duty was dropped after T7
   measured what 3 % already costs (§5.3).
 - **Reports** scale with unjoined devices, not members (§5.6). They are capped by the
