@@ -240,13 +240,22 @@ are gated to the inter-frame gap.
 The P4 has 32 MB of PSRAM, but the LED buffers, the SDIO link to its C6 and the Ethernet
 driver need internal, DMA-capable RAM, and static RAM comes straight out of it.
 `//firmware/player_app:p4_internal_ram_budget_test` predicts what each configuration leaves
-from the ELF and measured line items (`p4_internal_ram_budget.json`). On main, 2026-12-25:
+from the ELF and measured line items (`p4_internal_ram_budget.json`). Each must keep 16 KB. On 2026-12-26:
 
-| Configuration | Left over | Gated |
-| --- | ---: | --- |
-| 1024 + 1024 LEDs, C6 link | 33,012 | yes, at least 16 KB |
-| 512 + 512 LEDs, C6 link, Ethernet | 31,016 | yes, at least 16 KB |
-| 1024 + 1024 LEDs, C6 link, Ethernet | -10,072 | no: Ethernet already fails here (`emac_init`) |
+| Configuration | Left over |
+| --- | ---: |
+| 1024 + 1024 LEDs, C6 link | 70,564 |
+| 512 + 512 LEDs, C6 link, Ethernet | 54,784 |
+| 512 + 512 LEDs, C6 link, Vive tracker | 45,468 |
+| 1024 + 1024 LEDs, C6 link, Ethernet | 33,280 |
 
-`board.max_leds` can't protect these on the P4: `led_store_begin` sizes it from
-`esp_get_free_heap_size()`, which counts PSRAM, so it is always 2048.
+The released image has the tracker module's statics too, 5.7 KB less in every row. Boards had
+2 to 3.5 KB less than predicted in the last row (29.8 KB free, 25.5 KB on the released build).
+
+**What is not in this heap.** The per-LED store (positions and topology, 19 B per LED) is in
+PSRAM: it is read in order as a frame is shaded, and frames cost the same as with it in
+internal RAM. The firmware update's 31 KB of buffers exist only while an update runs, the
+16 KB output buffer in PSRAM.
+
+Who gets this heap first, and what a lamp does when its configuration doesn't fit:
+[p4-c6-split.md](p4-c6-split.md) §3.2.
