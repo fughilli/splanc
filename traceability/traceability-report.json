@@ -20,9 +20,9 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 5829,
+    "test_cases": 5832,
     "test_cases_owned": 1095,
-    "test_cases_unowned": 4734,
+    "test_cases_unowned": 4737,
     "test_cases_quarantined": 0,
     "gaps": 136
   },
@@ -3993,7 +3993,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1523,
+        "cases": 1526,
         "owned": 192,
         "quarantined": 0,
         "owners": [
@@ -34801,6 +34801,16 @@
       "file": "pi/hitl/tests/test_provision.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_provision::test_wire_provision_no_ack_names_the_device_written_to",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_provision::test_wire_provision_no_ack_names_the_device_written_to",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_provision.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_provision::test_wire_provision_no_ack_no_lease_reports_prov_not_received",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_provision::test_wire_provision_no_ack_no_lease_reports_prov_not_received",
@@ -34824,6 +34834,26 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_provision::test_wire_provision_stops_on_the_joined_line",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_provision::test_wire_provision_stops_on_the_joined_line",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_provision.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_provision::test_wire_provision_uses_the_port_so_serial_capture_pauses",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_provision::test_wire_provision_uses_the_port_so_serial_capture_pauses",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_provision.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_provision::test_wire_script_compiles",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_provision::test_wire_script_compiles",
       "owner": null,
       "via": null,
       "status": "passed",
