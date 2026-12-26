@@ -23,6 +23,9 @@
 #   secrets.HITL_WIFI_PASS   provisioned onto. Unset by default: the DUT is
 #                            provisioned onto the rig's OWN AP (creds served by
 #                            the daemon), so no external WiFi is needed.
+#   secrets.BRIDGE_TEST_KEY    the bridge test key: an SSH private key that opens only the
+#                            HITL bridge DUT (pi-bridge-1), for bridge_mesh_join, in the
+#                            scheduled runs on main only (D-967; step "Bridge test key").
 #
 # When HITL runs. The rigs are a scarce shared bench (queues ran 70+ deep when every
 # PR push ran the full suite), so on pull_request it runs ONLY for a PR labelled
@@ -336,6 +339,9 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           SKIP_QUARANTINED: ${{ github.event_name != 'workflow_dispatch' || inputs.quarantined == false }}
+          # overrides.toml [scheduled] tests need the bridge key, which only the scheduled
+          # workflow_dispatch runs on main get (step "Bridge test key" below).
+          SKIP_SCHEDULED_ONLY: ${{ github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/main' }}
           BASE: ${{ steps.changes.outputs.base }}
           CHANGED: ${{ steps.changes.outputs.files }}
           TD_VERSION: v0.34.0
@@ -398,6 +404,8 @@ jobs:
           # Quarantined tests run only in the scheduled (workflow_dispatch) runs.
           skipq=""
           if [ "$SKIP_QUARANTINED" = "true" ]; then skipq="pi/hitl/ci/quarantine.toml"; fi
+          skips=""
+          if [ "$SKIP_SCHEDULED_ONLY" = "true" ]; then skips=1; fi
           # The DUT image the long soak tests flash: main-repo sources + BUILD/.bzl files
           # of their //firmware/... data deps (owner decision 2026-12-17: the soaks gate
           # only diffs that touch it; see [soak] in pi/hitl/ci/overrides.toml). Only
@@ -424,6 +432,7 @@ jobs:
             --impacted "$t/td.txt" --impact-error "$t/td.err" \
             --impact-universe "$t/hitl-universe.txt" \
             --force-all "$force" --base "$BASE" --head "$GITHUB_SHA" \
+            ${skips:+--skip-scheduled-only} \
             ${skipq:+--skip-quarantined "$skipq"} \
             --out-json "$t/hitl-selection.json" --out-pool "$t/hitl-selected.txt" \
             --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
@@ -522,6 +531,31 @@ jobs:
         with:
           mode: wait
 
+      # D-967 (owner: "Add the key to CI"): the bridge test key, which opens only the HITL
+      # bridge DUT (never another Pi), for //pi/hitl/harness:bridge_mesh_join, which reaches
+      # the bridge as root over SSH. Only
+      # the scheduled workflow_dispatch runs on main get it: never a pull request (fork or
+      # not), a push or a merge train, and the selection skips that test there (overrides.toml
+      # [scheduled], --skip-scheduled-only). The key goes from the secret into a private
+      # file under RUNNER_TEMP (never echoed; Actions masks the value too), the tests see
+      # only its path (BRIDGE_DEPLOY_KEY, forwarded by name with --test_env), and the file is
+      # removed after the suite. With the secret unset, bridge_mesh_join fails with
+      # "the bridge deploy key is not at ..." and this step says which secret to add.
+      - name: Bridge test key (scheduled runs on main only)
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        env:
+          KEY: ${{ secrets.BRIDGE_TEST_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error title=BRIDGE_TEST_KEY is not set:://pi/hitl/harness:bridge_mesh_join will fail: add the bridge test key (the private key that opens only the HITL bridge) as the secret BRIDGE_TEST_KEY, in the repository or the HITL environment"
+            exit 0
+          fi
+          umask 077
+          f="$RUNNER_TEMP/bridge-test-key"
+          printf '%s\n' "$KEY" > "$f"
+          chmod 600 "$f"
+          echo "BRIDGE_DEPLOY_KEY=$f" >> "$GITHUB_ENV"
+          echo "bridge test key written to a private file for this run"
       # Discover the on-hardware suite the same way the unit lane once did — query
       # the `hitl` tag over tests(//...) — and `bazel test` the set. The targets
       # are py_tests tagged ["manual","hitl"] (//pi/hitl/harness), each of which
@@ -621,6 +655,7 @@ jobs:
               --test_env=HITL_EXCLUDE_HOSTS \
               --test_env=TPLINK_USER \
               --test_env=TPLINK_PASS \
+              --test_env=BRIDGE_DEPLOY_KEY \
               --test_env=GITHUB_SHA \
               --build_event_json_file="$BEP" \
               "${server_arg[@]}"
@@ -855,6 +890,12 @@ jobs:
           fi
           exit $rc
 
+      # The bridge test key's file goes as soon as the suite is done, pass or fail.
+      - name: Remove the bridge test key
+        if: always() && env.BRIDGE_DEPLOY_KEY != ''
+        run: |
+          shred -u "$BRIDGE_DEPLOY_KEY" 2>/dev/null || rm -f "$BRIDGE_DEPLOY_KEY"
+          echo "BRIDGE_DEPLOY_KEY=" >> "$GITHUB_ENV"
       # The raw JUnit evidence (each test's final attempt, test.xml only) for the
       # published combined report (traceability-site.yaml). Resolved here, once:
       # the HITL tests ran with -c opt, and the `bazel run` of the report below
