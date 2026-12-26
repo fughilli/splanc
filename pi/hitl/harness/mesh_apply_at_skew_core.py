@@ -261,16 +261,26 @@ def rounds(
     apps: dict[str, list[Apply]],
     pairs: dict[str, list[ApPair]],
 ) -> list[Round]:
-    """Match each member's apply lines to the round sent at `sent[i]` (an apply whose serial
-    line arrived within `window_us` after it, on the harness's clock)."""
+    """Match each member's apply lines to the round sent at `sent[i]`: the apply that happened,
+    by its own stamp on the AP's clock, within `window_us` after the send. Not by when its
+    serial line arrived: a console that stood still for 1-2 s and then caught up put one
+    member's line in the next round, and lamps 1 ms apart read as 1.6 s apart (7 runs,
+    12-16 to 12-25). The sends are on the harness's clock; the median apply line gives the
+    offset to the AP's."""
+    timed = {
+        k: [(a, to_ap_time(pairs.get(k, []), a.us, a.host_us)) for a in v] for k, v in apps.items()
+    }
+    lags = [t - a.at() for v in timed.values() for a, t in v if t is not None]
+    offset = statistics.median(lags) if lags else 0
     out = []
     for s in sent:
         got: dict[str, Apply | None] = {}
         ap: dict[str, float | None] = {}
-        for k, v in apps.items():
-            a = next((x for x in v if s <= x.at() < s + window_us), None)
-            got[k] = a
-            ap[k] = to_ap_time(pairs.get(k, []), a.us, a.host_us) if a else None
+        for k, v in timed.items():
+            got[k], ap[k] = next(
+                (x for x in v if x[1] is not None and 0 <= x[1] - offset - s < window_us),
+                (None, None),
+            )
         out.append(Round(s, got, ap))
     return out
 
@@ -339,6 +349,10 @@ def verdict(phases: dict[str, dict]) -> tuple[bool, list[str]]:
                 why.append(f"{name}: no round measured")
             elif s["skew_max_us"] >= GATE_MS * 1000:
                 why.append(f"{name}: skew {s['skew_max_us'] / 1000:.2f} ms >= {GATE_MS} ms")
+            if s.get("measured", 0) and s.get("missing"):
+                why.append(
+                    f"{name}: {s['missing']} of {s['rounds']} changes not made by every member"
+                )
         if p.get("resets"):
             why.append(f"{name}: {p['resets']} reset(s)")
     return (not why, why)

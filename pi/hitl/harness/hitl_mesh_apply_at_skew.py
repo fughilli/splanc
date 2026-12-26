@@ -56,10 +56,12 @@ import time
 import uuid
 from contextlib import ExitStack, contextmanager
 
+import hitl_metrics
 import phase_timer
 from hitl_mesh_smoke import MeshDut, _load_effect, _wait_lease
 from hitl_mesh_spike import _BLE_MAC_RE, _ble_hold, _flash, _runfile
 from mesh_apply_at_skew_core import (
+    GATE_MS,
     Line,
     agreement,
     ap_pairs,
@@ -360,7 +362,8 @@ def run(args: argparse.Namespace) -> int:
                 before_wait,
             )
         )
-        time.sleep(args.lead_ms / 1000 + 1.0)
+        # The last change, and a console that lags it by up to 2 s (seen: 1.0-1.5 s).
+        time.sleep(args.lead_ms / 1000 + 2.5)
         apps = {d.label: applies(d.window(t0)) for d in duts if d.label in urls}
         rs = rounds([s for s, _ in sent], int(args.round_gap * 1e6), apps, pairs_all())
         p["skew"] = skew_summary(rs)
@@ -658,6 +661,13 @@ def run(args: argparse.Namespace) -> int:
         lines = ["# mesh_apply_at_skew", "", f"verdict: {'PASS' if ok else 'FAIL'} {why}", ""]
         for name, p in phases.items():
             s = p.get("skew") or {}
+            for stat, key in (("p50", "median"), ("p95", "p95"), ("max", "max")):
+                if s.get(f"skew_{key}_us") is not None:
+                    gate = {"limit": GATE_MS * 1000, "cmp": "<"} if stat == "max" else {}
+                    v = s[f"skew_{key}_us"]
+                    hitl_metrics.emit(
+                        "mesh_apply_at_skew", "apply_skew", v, "us", phase=name, stat=stat, **gate
+                    )
             ag = p.get("agreement") or p.get("agreement_after") or {}
             lines.append(
                 f"- {name}: skew max {s.get('skew_max_us', '-')} µs p95 {s.get('skew_p95_us', '-')} "
