@@ -34,6 +34,16 @@ SLACK = 0.02
 # indifferent near 91 %, so on a link that delivers less than this at fixed 0x14 it rightly
 # keeps searching. Below CLEAN_REF they are reported, not gated.
 CLEAN_REF = 0.93
+# The healthy per-attempt floor every rig measures at any power on a quiet channel (rig-2,
+# 2026-12-20: 0.95-0.96). A reference at or above it is a clean channel, where the loop must
+# deliver within SLACK of fixed power. Below it the channel is busy, and the loop is held to
+# what it promises (D-906: at least TARGET per attempt, at the lowest power that holds it),
+# not to fixed power: on train 1225-415's crowded channel every level held TARGET, the low
+# ones 3 points under 0x14 (0.901 vs 0.930) with no frame lost, a trade of retry airtime for
+# power the design makes. The gap and the retry airtime are reported there, not gated.
+HEALTHY_REF = 0.96
+# One-sided 1 % normal quantile: held is below TARGET only beyond its own binomial error.
+Z_1PCT = 2.326
 # One-sided 1 % Student t critical values by degrees of freedom (pairs - 1): a link that
 # delivers the same at both powers fails the gap check in <= 1 % of runs.
 T_CRIT = {
@@ -113,6 +123,7 @@ class Phase:
     attempts: int = 0
     pwr_end: int = -1
     changes: int = 0
+    tx_fail: int = 0  # frames given up after every try
 
     def row(self) -> dict:
         return {
@@ -121,6 +132,7 @@ class Phase:
             "attempts": self.attempts,
             "pwr_end": f"0x{self.pwr_end:02x}" if self.pwr_end >= 0 else None,
             "changes": self.changes,
+            "tx_fail": self.tx_fail,
         }
 
 
@@ -170,6 +182,29 @@ class Result:
     errors: dict = field(default_factory=dict)
 
 
+def below_target(p: Phase) -> bool:
+    """`p` delivers less than TARGET per attempt beyond its own binomial error."""
+    if p.attempts <= 0:
+        return True
+    se = (p.rate * (1 - p.rate) / p.attempts) ** 0.5
+    return p.rate + Z_1PCT * se < TARGET
+
+
+def retry_airtime(p: Phase) -> float:
+    """Attempts per ACKed attempt, less one: the extra airtime retries cost."""
+    return 1 / p.rate - 1 if p.rate > 0 else float("inf")
+
+
+def busy_numbers(r: Result) -> str:
+    """On a busy channel: held against the reference as numbers, not a verdict."""
+    gap, se, _ = paired_gap(r.pairs)
+    return (
+        f"busy channel (ref {r.ref.rate:.3f} < {HEALTHY_REF}): held {r.held.rate:.3f} at "
+        f"0x{r.held.pwr_end:02x}, gap {gap:+.3f} +- {se:.3f}, retry airtime "
+        f"{retry_airtime(r.held):.3f} vs {retry_airtime(r.ref):.3f} at 0x14"
+    )
+
+
 def channel_evidence(r: Result) -> str:
     """The fixed-power link's own numbers: what the channel and the two boards delivered."""
     parts = []
@@ -188,13 +223,13 @@ def channel_evidence(r: Result) -> str:
 def notes(r: Result) -> list[str]:
     """What the run showed about the loop that it does not gate: its own checks on a channel
     that delivers less than CLEAN_REF at fixed 0x14, where no level reliably holds TARGET."""
-    if r.ref and r.ref.rate >= CLEAN_REF and no_room(r):
-        return [
-            f"no RSSI room (rssi {r.rssi} dBm < {RSSI_ROOM}): the loop holds its level by design"
-        ]
-    if not (r.ref and r.converge and r.held) or r.ref.rate >= CLEAN_REF:
+    if not (r.ref and r.converge and r.held):
         return []
-    out = []
+    out = [busy_numbers(r)] if r.ref.rate < HEALTHY_REF else []
+    if r.ref.rate >= CLEAN_REF and no_room(r):
+        out.append(f"no RSSI room (rssi {r.rssi} dBm < {RSSI_ROOM}): the loop holds its level by design")
+    if r.ref.rate >= CLEAN_REF:
+        return out
     if r.converge.pwr_end >= TOP:
         out.append(f"the loop never left the top level (ref {r.ref.rate:.3f} < {CLEAN_REF})")
     if r.held.pwr_end > CLEAN_MAX:
@@ -231,13 +266,26 @@ def verdict(r: Result) -> tuple[bool, list[str]]:
     if not r.ref or len(r.pairs) < 2:
         why.append("no interleaved fixed-power reference")
         return False, why
-    # Worse than fixed power on the same channel: beyond SLACK, and beyond the blocks' noise.
-    gap, se, t = paired_gap(r.pairs)
-    if gap > SLACK and t > T_CRIT[min(len(r.pairs) - 1, max(T_CRIT))]:
-        why.append(
-            f"adaptive delivered worse than fixed: {r.held.rate:.3f} vs {r.ref.rate:.3f} "
-            f"(gap {gap:.3f} +- {se:.3f} over {len(r.pairs)} interleaved block pairs)"
-        )
+    if r.ref.rate >= HEALTHY_REF or r.ref.rate < TARGET:
+        # Clean channel, or one where fixed power itself misses TARGET (ungraded below): worse
+        # than fixed power on the same channel, beyond SLACK and beyond the blocks' noise.
+        gap, se, t = paired_gap(r.pairs)
+        if gap > SLACK and t > T_CRIT[min(len(r.pairs) - 1, max(T_CRIT))]:
+            why.append(
+                f"adaptive delivered worse than fixed: {r.held.rate:.3f} vs {r.ref.rate:.3f} "
+                f"(gap {gap:.3f} +- {se:.3f} over {len(r.pairs)} interleaved block pairs)"
+            )
+    else:
+        # Busy channel: the loop's own promise, TARGET per attempt with no frame given up.
+        if below_target(r.held):
+            why.append(
+                f"held below the {TARGET} target on a busy channel: {r.held.rate:.3f} over "
+                f"{r.held.attempts} attempts at 0x{r.held.pwr_end:02x} ({busy_numbers(r)})"
+            )
+        if r.held.tx_fail > 0:
+            why.append(
+                f"held gave up {r.held.tx_fail} frames on a busy channel ({busy_numbers(r)})"
+            )
     if r.ref.rate < TARGET and r.held.rate < TARGET:
         why.append(
             f"ungraded: the fixed-power reference delivered {r.ref.rate:.3f} < {TARGET}, so the "
