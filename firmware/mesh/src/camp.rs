@@ -16,22 +16,37 @@ pub const SWEEP_ORDER: [u8; 13] = [1, 6, 11, 2, 3, 4, 5, 7, 8, 9, 10, 12, 13];
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CampStats {
     /// Sweeps started (the mesh was lost).
-    pub sweeps: u32,
+    pub sweeps: u16,
     /// Sweeps that found the mesh.
-    pub found: u32,
+    pub found: u16,
     /// Moves to the channel our mesh's adverts announce.
-    pub followed: u32,
+    pub followed: u16,
     /// Channels dwelt on while sweeping.
-    pub dwells: u32,
+    pub dwells: u16,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+/// No time yet ([`Camp`]'s packed `Option<i64>`s: this state lives in MESH ON's block,
+/// mesh_ffi.rs BLOCK_MAX).
+const NEVER: i64 = i64::MIN;
+/// Not sweeping.
+const NO_SWEEP: u8 = u8::MAX;
+
+#[derive(Clone, Copy, Debug)]
 pub struct Camp {
-    /// When camping (re)started: the lost clock runs from here until a frame is heard.
-    started_us: Option<i64>,
-    /// Sweeping: (index into [`SWEEP_ORDER`], when this dwell began).
-    sweep: Option<(usize, i64)>,
+    /// When camping (re)started ([`NEVER`]: not yet): the lost clock runs from here until a
+    /// frame is heard.
+    started_us: i64,
+    /// Sweeping: when this dwell began.
+    since_us: i64,
     pub stats: CampStats,
+    /// Sweeping: the index into [`SWEEP_ORDER`] ([`NO_SWEEP`]: not sweeping).
+    sweep_i: u8,
+}
+
+impl Default for Camp {
+    fn default() -> Camp {
+        Camp { started_us: NEVER, since_us: NEVER, stats: CampStats::default(), sweep_i: NO_SWEEP }
+    }
 }
 
 /// What [`Camp::step`] wants.
@@ -50,32 +65,53 @@ fn valid(ch: u8) -> bool {
 impl Camp {
     /// Camping stopped (not a member, or camp turned off): forget the sweep.
     pub fn reset(&mut self) {
-        self.started_us = None;
-        self.sweep = None;
+        self.started_us = NEVER;
+        self.since_us = NEVER;
+        self.sweep_i = NO_SWEEP;
     }
 
     pub fn sweeping(&self) -> bool {
-        self.sweep.is_some()
+        self.sweep_i != NO_SWEEP
+    }
+
+    fn sweep(&self) -> Option<(usize, i64)> {
+        self.sweeping().then_some((self.sweep_i as usize, self.since_us))
+    }
+
+    fn set_sweep(&mut self, s: Option<(usize, i64)>) {
+        match s {
+            Some((i, t)) => {
+                self.sweep_i = i as u8;
+                self.since_us = t;
+            }
+            None => {
+                self.sweep_i = NO_SWEEP;
+                self.since_us = NEVER;
+            }
+        }
     }
 
     /// One pass. `home`: the persisted mesh channel; `heard_us`: the newest frame or advert
     /// of our mesh (any channel the radio was on); `announced`: the channel the freshest
     /// advert announces.
     pub fn step(&mut self, now_us: i64, home: u8, heard_us: Option<i64>, announced: Option<u8>) -> CampStep {
-        let start = *self.started_us.get_or_insert(now_us);
-        if let Some((i, since)) = self.sweep {
+        if self.started_us == NEVER {
+            self.started_us = now_us;
+        }
+        let start = self.started_us;
+        if let Some((i, since)) = self.sweep() {
             if heard_us.is_some_and(|t| t >= since) {
                 // Found on the channel the radio is on (or the one its adverts announce).
                 let here = SWEEP_ORDER[i];
                 let ch = announced.filter(|&a| valid(a)).unwrap_or(here);
-                self.sweep = None;
-                self.stats.found += 1;
+                self.set_sweep(None);
+                self.stats.found = self.stats.found.saturating_add(1);
                 return CampStep { channel: ch, home: (ch != home).then_some(ch) };
             }
             if now_us - since >= SWEEP_DWELL_US {
                 let i = (i + 1) % SWEEP_ORDER.len();
-                self.sweep = Some((i, now_us));
-                self.stats.dwells += 1;
+                self.set_sweep(Some((i, now_us)));
+                self.stats.dwells = self.stats.dwells.saturating_add(1);
                 return CampStep { channel: SWEEP_ORDER[i], home: None };
             }
             return CampStep { channel: SWEEP_ORDER[i], home: None };
@@ -84,14 +120,14 @@ impl Camp {
         if now_us - last >= CAMP_LOST_US {
             // Lost: sweep, starting with the first channel that is not home.
             let i = SWEEP_ORDER.iter().position(|&c| c != home).unwrap_or(0);
-            self.sweep = Some((i, now_us));
-            self.stats.sweeps += 1;
-            self.stats.dwells += 1;
+            self.set_sweep(Some((i, now_us)));
+            self.stats.sweeps = self.stats.sweeps.saturating_add(1);
+            self.stats.dwells = self.stats.dwells.saturating_add(1);
             return CampStep { channel: SWEEP_ORDER[i], home: None };
         }
         match announced {
             Some(a) if valid(a) && a != home && heard_us.is_some_and(|t| now_us - t < CAMP_LOST_US) => {
-                self.stats.followed += 1;
+                self.stats.followed = self.stats.followed.saturating_add(1);
                 CampStep { channel: a, home: Some(a) }
             }
             _ => CampStep { channel: home, home: None },
