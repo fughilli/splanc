@@ -2753,9 +2753,24 @@ bool netstack_console_inject(const char *line, size_t len) {
 
 static bool console_available() { return g_inject_at < g_inject_len || Serial.available() > 0; }
 
+// Bytes and lines the app has read off its USB-serial console (not injected ones), for the
+// status line: a wired PROV the host wrote but the app never read shows as no change here
+// (train 1226-452: the rig wrote it, the lamp never acted on it). 8 bytes of RAM.
+static uint32_t g_console_rx_bytes, g_console_rx_lines;
+
 static int console_read() {
   if (g_inject_at < g_inject_len) return (uint8_t)g_inject[g_inject_at++];
-  return Serial.read();
+  const int c = Serial.read();
+  if (c >= 0) {
+    ++g_console_rx_bytes;
+    if (c == '\n') ++g_console_rx_lines;
+  }
+  return c;
+}
+
+void netstack_console_rx(uint32_t *bytes, uint32_t *lines) {
+  *bytes = g_console_rx_bytes;
+  *lines = g_console_rx_lines;
 }
 
 // Leave the AP now (disassoc + deauth, each until ACKed): before a planned restart, going
