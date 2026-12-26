@@ -141,7 +141,7 @@
       "id": 4,
       "type": "table",
       "title": "Requirement limits: which can be tightened (main + merge trains, 30 days)",
-      "description": "From pi/hitl/observability/metrics/limit_audit.py; the rule is in its README. A share (unit pct) is 0 to 1.",
+      "description": "From pi/hitl/observability/metrics/limit_audit.py; the rule is in its README. A share (unit pct) is 0 to 1. A run set aside failed for a reason that was not main's (the list below) and is not in the other numbers.",
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
         "uid": "grafanacloud-infinity"
@@ -221,6 +221,16 @@
               "type": "number"
             },
             {
+              "selector": "failed",
+              "text": "failed",
+              "type": "number"
+            },
+            {
+              "selector": "set_aside",
+              "text": "set aside",
+              "type": "number"
+            },
+            {
               "selector": "why",
               "text": "why",
               "type": "string"
@@ -244,7 +254,9 @@
               "proposed": 7,
               "used %": 8,
               "runs": 9,
-              "why": 10
+              "failed": 10,
+              "set aside": 11,
+              "why": 12
             }
           }
         }
@@ -304,8 +316,8 @@
           },
           {
             "matcher": {
-              "id": "byName",
-              "options": "runs"
+              "id": "byRegexp",
+              "options": "^(runs|failed|set aside)$"
             },
             "properties": [
               {
@@ -329,7 +341,7 @@
           {
             "matcher": {
               "id": "byRegexp",
-              "options": "^(req.|unit|used %|runs)$"
+              "options": "^(req.|unit|used %|runs|failed|set aside)$"
             },
             "properties": [
               {
@@ -474,6 +486,244 @@
       }
     },
     {
+      "id": 6,
+      "type": "table",
+      "title": "Runs that failed a requirement limit, and why",
+      "description": "From limit_failures.toml. counts = no: the failure was not main's (a bad PR in a merge train, the bench, the measurement), so it is shown and not counted.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 23
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "https://github.com/fughilli/splanc/releases/download/fxbench-data/hitl-limits-failures.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "$",
+          "columns": [
+            {
+              "selector": "t",
+              "text": "time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "id",
+              "text": "limit",
+              "type": "string"
+            },
+            {
+              "selector": "worst",
+              "text": "worst",
+              "type": "number"
+            },
+            {
+              "selector": "unit",
+              "text": "unit",
+              "type": "string"
+            },
+            {
+              "selector": "cause",
+              "text": "cause",
+              "type": "string"
+            },
+            {
+              "selector": "counts",
+              "text": "counts",
+              "type": "string"
+            },
+            {
+              "selector": "why",
+              "text": "why",
+              "type": "string"
+            },
+            {
+              "selector": "branch",
+              "text": "branch",
+              "type": "string"
+            },
+            {
+              "selector": "rig",
+              "text": "rig",
+              "type": "string"
+            },
+            {
+              "selector": "run",
+              "text": "run",
+              "type": "string"
+            }
+          ],
+          "filters": []
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "time": 0,
+              "limit": 1,
+              "worst": 2,
+              "unit": 3,
+              "cause": 4,
+              "counts": 5,
+              "why": 6,
+              "branch": 7,
+              "rig": 8,
+              "run": 9
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "filterable": true
+          },
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "time"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 150
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "limit"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 190
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "worst"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "unit"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 60
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "cause"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "counts"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 65
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "branch"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 150
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "rig"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 95
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "run"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 110
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "the run on GitHub",
+                    "url": "https://github.com/fughilli/splanc/actions/runs/${__value.raw}",
+                    "targetBlank": true
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true
+      }
+    },
+    {
       "id": 2,
       "type": "table",
       "title": "Threshold headroom per metric (last 90 days, lane $lane)",
@@ -486,7 +736,7 @@
         "h": 14,
         "w": 24,
         "x": 0,
-        "y": 23
+        "y": 33
       },
       "targets": [
         {
@@ -768,7 +1018,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 37
+        "y": 47
       },
       "panels": []
     },
@@ -788,7 +1038,7 @@
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 38
+        "y": 48
       },
       "targets": [
         {
@@ -1007,7 +1257,7 @@
         "h": 12,
         "w": 24,
         "x": 0,
-        "y": 77
+        "y": 87
       },
       "targets": [
         {
