@@ -111,7 +111,7 @@ class Report:
             r = rs.get(rule)
             if not r or not r.apply:
                 return None
-            t = to_ap_time(self.ap.get(label, []), r.apply.us)
+            t = to_ap_time(self.ap.get(label, []), r.apply.us, r.apply.host_us)
             if t is None:
                 return None
             ts.append(t)

@@ -96,3 +96,32 @@ def test_a_rebooted_device_must_report_synced_mesh_time():
     )
     # Phases without a rejoined device are not judged on it.
     assert verdict({"apply": {}})[0] is True
+
+
+def test_a_rebooted_member_maps_its_applies_through_its_own_boot():
+    # Seen on rig-5 (12-25): member c rebooted after ~300 s of mesh. Its clock restarted at
+    # 0, so its pairs from before and after the reboot overlap in `rx`, and an apply at
+    # rx=55.74 s was interpolated between a post-reboot pair (rx 55.14 s) and a pre-reboot
+    # one (rx 55.88 s, 300 s earlier on the AP): a 244 s "skew" for a lamp that applied
+    # on time (its host-clock skew was 2 ms).
+    def ap(host: int, tsf: int, rx: int) -> str:
+        return f"{host} [mt] ap tsf={tsf} rx={rx} hw=1 mesh={rx} st=synced lag=40"
+
+    lines = []
+    # Boot 1: AP time = rx + 405_000_000 (rx 50..60 s).
+    for s in range(50, 61):
+        lines.append(ap(s * 1_000_000, s * 1_000_000 + 405_000_000, s * 1_000_000))
+    # Boot 2, 300 s later on the AP: AP time = rx + 705_000_000 (rx again 50..60 s).
+    for s in range(50, 61):
+        lines.append(
+            ap(300_000_000 + s * 1_000_000, s * 1_000_000 + 705_000_000, s * 1_000_000 + 500)
+        )
+    lines.append(f"{355_800_000} [mt] apply us=55743406 k=18875 ms=55743")
+    c = parse_log(lines)
+    pairs, a = ap_pairs(c), applies(c)[0]
+    want = 55_743_406 - 500 + 705_000_000
+    assert abs(to_ap_time(pairs, a.us, a.host_us) - want) < 2
+    # Without the boot it was logged in, the two boots' pairs mix (the bug).
+    assert abs(to_ap_time(pairs, a.us) - want) > 1_000_000
+    # And a boot-1 apply still maps through boot 1.
+    assert abs(to_ap_time(pairs, 55_000_000, 55_100_000) - 460_000_000) < 2

@@ -61,7 +61,7 @@ def cluster_rounds(
     pts = []
     for label, v in apps.items():
         for a in v:
-            t = to_ap_time(pairs.get(label, []), a.us)
+            t = to_ap_time(pairs.get(label, []), a.us, a.host_us)
             if t is not None:
                 pts.append((t, label, a.k))
     pts.sort()
