@@ -2370,13 +2370,6 @@ py_test(
         "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_flashbundle.tar",
         "HITL_CHUNK_BYTES": "1024",
         "HITL_SKU": "esp32c6",
-        # Fenced off hitl-rig-4 only (owner decisions D-752, D-753). Its C6 sits so close
-        # to the AP's USB radio that each overloads the other's receiver (lamp heard at
-        # -13 dBm), so the link falls to 1-5.5 Mbit/s and can't carry 30 fps. The
-        # RTL8851BU ignores txpower settings, so the fix is physical: move the radio
-        # 0.5-1 m from the lamp on a USB extension. Remove this line once rig-4 passes.
-        # (rig-5 passed 22/22 after its AP moved to channel 1, #835.)
-        "HITL_TEST_EXCLUDE_HOSTS": "hitl-rig-4",
     },
     imports = ["."],
     main = "hitl_video_latency.py",
