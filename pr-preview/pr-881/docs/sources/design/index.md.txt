@@ -71,6 +71,14 @@ On-device models <../docs/design/on-device-models>
 Effects demo <../docs/design/effects-demo>
 ```
 
+## Requirements & traceability
+
+```{toctree}
+:maxdepth: 1
+
+One test case, one requirement (FUG-89) <../docs/design/fug-89-case-ledger-v2>
+```
+
 ## Cross-cutting
 
 - {doc}`../docs/decisions` — the decision log: pinned versions and the rationale

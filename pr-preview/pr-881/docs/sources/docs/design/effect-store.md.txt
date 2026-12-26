@@ -42,7 +42,7 @@ littlefs hooks, the staged load, persistence). Protocol: `shared/protocol/proto/
 
 ## Storage
 
-- **Bounds.** At most 8 records (`MAX_STORED`), each one file `/lfs/fxs.<n>` of at most ~4.4 KB
+- **Bounds.** At most 16 records (`MAX_STORED`, D-714), each one file `/lfs/fxs.<n>` of at most ~4.4 KB
   (the 4 KiB fxb cap plus a ~200 B header). littlefs allocates whole 4 KiB blocks, so a full-size
 record takes 2 blocks: at most 64 KiB of the 384 KiB littlefs, plus 8 KiB while one is rewritten. Ids are up to
   64 bytes, names up to 32, and the uniform-name summary up to 96.

@@ -207,6 +207,7 @@
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../quickstart.html">Quickstart</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../manifesto.html">The manifesto</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../whats-new.html">What's new</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../architecture.html">Architecture</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../../subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -276,10 +277,12 @@
 <li class="toctree-l2"><a class="reference internal" href="ios-support.html">iOS support</a></li>
 <li class="toctree-l2"><a class="reference internal" href="on-device-models.html">On-device models</a></li>
 <li class="toctree-l2"><a class="reference internal" href="effects-demo.html">Effects demo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../requirements-driven-development.html">Requirements-driven development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../infra-risk-analysis.html">Infrastructure risk analysis</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">Meta</span></p>
 <ul>
@@ -393,7 +396,20 @@ fold is right.</p>
 <p>The per-queue words are the end of the queue’s existing status block (<code class="docutils literal notranslate"><span class="pre">TXQ_STATUS_BASE</span></code>
 <code class="docutils literal notranslate"><span class="pre">0x600A54E0</span></code>, PMD <code class="docutils literal notranslate"><span class="pre">0x54E8</span></code>). The hardware latches them whenever a queued frame gets its ACK.
 No enable bit was needed. The receiver’s MAC writes t3 back into the RX vector of the frame
-it ACKed. The vendor waits 50 µs before reading it, and our reap is always later than that.</p>
+it ACKed. The vendor waits 50 µs before reading it.</p>
+<p>Our reap is <strong>not</strong> always later. The RX ring hands a frame over as it completes, and the
+loop (or the side queue, when the loop stalls) can copy its RX vector before the write-back
+lands. That copy holds a torn t3: on hitl-rig-1 (c6-711f48 + c6-123170, 2026-12-22) a
+delayed re-read found changed stamp bytes in 4 of 5,231 and 2 of 4,640 copies. Every one
+moved the phase value, typically half a µs (phase 1 for state 41). Among a run’s ~12 voting
+stamps, 3–5 such strays made the vote Mixed (mesh_range, “phase 0 after the force”).</p>
+<p>So while ranging is on, the transport settles each copy (<code class="docutils literal notranslate"><span class="pre">ftm::settle_stamps</span></code>): it
+re-reads the stamp bytes after a short wait, and again while a round changed any (at most
+4). In five pinned runs on the same pair this caught 6 torn copies. Every stamp voted 41,
+except one stable stamp 2.8 µs off, a rare stray the vote tolerates. The vote itself stays
+strict and needs at least 6 stamps. MESH RANGE prints <code class="docutils literal notranslate"><span class="pre">range</span> <span class="pre">rxv</span> <span class="pre">settled=…</span></code> and each
+neighbour’s held stamps (<code class="docutils literal notranslate"><span class="pre">range</span> <span class="pre">stamps</span> <span class="pre">id=…</span> <span class="pre">st=seq:phase:turn,…</span></code>), so a failure’s serial
+log carries its evidence.</p>
 <p>Other findings:</p>
 <ul class="simple">
 <li><p><strong>Effective resolution:</strong> RX ticks are always even and TX ticks always odd. Sampling runs
@@ -478,6 +494,37 @@ Ranging uses OFDM only, as FTM does.</p></li>
 </ul>
 <p>Channel 1 reads about 0.3–0.4 m longer than channels 6 and 11, a small channel term like
 the vendor’s.</p>
+</section>
+<section id="one-way-asymmetry-on-some-pairs-and-the-two-way-range">
+<h3>One-way asymmetry on some pairs, and the two-way range<a class="headerlink" href="#one-way-asymmetry-on-some-pairs-and-the-two-way-range" title="Link to this heading">¶</a></h3>
+<p>The spike pair’s two directions agreed to 0.05 m. Some rig pairs do not. On one hitl-rig-1
+pair, A→B read 0.47–0.88 m above B→A in 6 of 6 CI runs. Swapping the harness’s A and B
+did not change which reads higher: it is always the direction one device initiates. Drift explains none of it: the pair is
+4 ppm apart, so the correction moves an RTT by under 0.5 raw (0.1 m). Pairs 34–41 ppm apart
+read symmetric.</p>
+<p>Each direction’s RTT holds one initiator term and one responder term. Device X’s stamps
+are late by τ (a different τ per stamp kind), so with
+<code class="docutils literal notranslate"><span class="pre">I_X</span> <span class="pre">=</span> <span class="pre">τ_ackRX</span> <span class="pre">−</span> <span class="pre">τ_dataTX</span></code> (X initiating) and <code class="docutils literal notranslate"><span class="pre">R_X</span> <span class="pre">=</span> <span class="pre">τ_dataRX</span> <span class="pre">−</span> <span class="pre">τ_ackTX</span></code> (X responding):</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>RTT(A→B) = 2 tof + I_A + R_B        RTT(B→A) = 2 tof + I_B + R_A
+difference = D_A − D_B,  D = I − R  mean = 2 tof + (S_A + S_B) / 2,  S = I + R
+</pre></div>
+</div>
+<p>A device whose stamps are late by the same τ for every kind of frame has I = R = 0 and puts
+nothing in D, which is why most pairs read symmetric. A device whose role terms differ has
+D ≠ 0. The mean contains no D at all, so it cancels the asymmetry rather than halving it;
+what remains is <code class="docutils literal notranslate"><span class="pre">(S_A</span> <span class="pre">+</span> <span class="pre">S_B)</span> <span class="pre">/</span> <span class="pre">2</span></code>, a sum of per-device constants of the same kind as the
+39/41 phase offset, which only ground truth can set (S2 calibration). A term that is in one
+direction only and belongs to no device (a rate or path used one way only) would survive
+as half its size. That is not what rig-1 shows. Over 2026-12-25 triangle runs on three
+boards (each run a fresh flash), pairs without the odd board read symmetric (0.00, 0.00,
+0.06 m), and every asymmetry involved the same board. That board’s term moved between
+boots (−0.18, −0.53, −0.88 m against one neighbour), so it cannot be calibrated as a
+constant per device. Within a boot it is a per-device term, which the mean removes.</p>
+<p>So each report carries the sender’s own one-way estimate of the link (7 bytes appended;
+older decoders ignore them). A node reports the two-way mean as the link’s range while the
+neighbour’s estimate is under <code class="docutils literal notranslate"><span class="pre">HIST_MAX_AGE_US</span></code> old, and keeps its own direction in
+<code class="docutils literal notranslate"><span class="pre">oneway_mm</span></code>. The HITL gate (<code class="docutils literal notranslate"><span class="pre">mesh_range</span></code>) compares the two ends’ two-way values, and bounds the one-way
+difference at 1.5 m (CI’s worst so far: 1.17 m) so a broken stamp path still fails.</p>
 </section>
 <section id="the-per-boot-offset">
 <h3>The per-boot offset<a class="headerlink" href="#the-per-boot-offset" title="Link to this heading">¶</a></h3>
@@ -665,6 +712,7 @@ lands.</p></li>
 <li><a class="reference internal" href="#measured">3. Measured</a><ul>
 <li><a class="reference internal" href="#precision">Precision</a></li>
 <li><a class="reference internal" href="#bias-stability-within-one-boot">Bias stability within one boot</a></li>
+<li><a class="reference internal" href="#one-way-asymmetry-on-some-pairs-and-the-two-way-range">One-way asymmetry on some pairs, and the two-way range</a></li>
 <li><a class="reference internal" href="#the-per-boot-offset">The per-boot offset</a></li>
 </ul>
 </li>

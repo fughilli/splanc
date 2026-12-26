@@ -207,6 +207,7 @@
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../quickstart.html">Quickstart</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../manifesto.html">The manifesto</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../whats-new.html">What's new</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../architecture.html">Architecture</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../../subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -276,10 +277,12 @@
 <li class="toctree-l2"><a class="reference internal" href="../design/ios-support.html">iOS support</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../design/on-device-models.html">On-device models</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../design/effects-demo.html">Effects demo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../design/fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../requirements-driven-development.html">Requirements-driven development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../infra-risk-analysis.html">Infrastructure risk analysis</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">Meta</span></p>
 <ul>
@@ -338,10 +341,24 @@ The owner decides when, and runs the writes. Desk item D-144.</p>
 <li><p>Script: <code class="docutils literal notranslate"><span class="pre">agent/relay/billing_go_live.mjs</span></code> (<code class="docutils literal notranslate"><span class="pre">--check</span></code>, <code class="docutils literal notranslate"><span class="pre">--apply</span></code>, <code class="docutils literal notranslate"><span class="pre">--rollback</span></code>, <code class="docutils literal notranslate"><span class="pre">--off</span></code>).</p></li>
 <li><p>Smoke test: <code class="docutils literal notranslate"><span class="pre">agent/relay/billing_e2e.mjs</span> <span class="pre">--live</span></code>.</p></li>
 </ul>
-<p>Switching the relay is not the same as turning the feature on for users. The
-app still hides Splanc AI credits behind the <code class="docutils literal notranslate"><span class="pre">aiCredits</span></code> flag until D-149 ships
-an app release without it. So the relay can go live first, with a real purchase
-tested through the flag, before anyone else sees it.</p>
+<p>Switching the relay is not the same as turning the feature on for users. Until
+the D-149 app change ships, the app hides Splanc AI credits behind the
+<code class="docutils literal notranslate"><span class="pre">aiCredits</span></code> flag. So the relay can go live first, with a real purchase tested
+through the flag, before anyone else sees it.</p>
+<p>After D-149, the flag defaults to automatic (<code class="docutils literal notranslate"><span class="pre">web/src/effects/ai/creditsAvailability.ts</span></code>).
+At every launch the app asks <code class="docutils literal notranslate"><span class="pre">GET</span> <span class="pre">/billing/pricing?channel=&lt;web|apple&gt;</span></code>. It
+shows credits only when the answer has <code class="docutils literal notranslate"><span class="pre">environment:</span> <span class="pre">&quot;production&quot;</span></code> and at
+least one pack for that platform. So:</p>
+<ul class="simple">
+<li><p>a sandbox relay (test money) never shows credits to users;</p></li>
+<li><p>the iOS app shows nothing until the production pricing enables an Apple
+pack (<code class="docutils literal notranslate"><span class="pre">--apple-packs</span> <span class="pre">on</span></code>, once the App Store products exist), and it never
+shows the web checkout;</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">--off</span></code> or <code class="docutils literal notranslate"><span class="pre">--rollback</span></code> hides credits again at the next launch.</p></li>
+</ul>
+<p><code class="docutils literal notranslate"><span class="pre">localStorage[&quot;splanc.flags.aiCredits&quot;]</span></code> stays as an override: <code class="docutils literal notranslate"><span class="pre">&quot;1&quot;</span></code> forces
+credits on (the sandbox smoke test, TestFlight) and <code class="docutils literal notranslate"><span class="pre">&quot;0&quot;</span></code> forces them off.
+Settings ▸ Debugging ▸ Feature previews offers Auto, On and Off.</p>
 <section id="what-the-switch-changes">
 <h2>What the switch changes<a class="headerlink" href="#what-the-switch-changes" title="Link to this heading">¶</a></h2>
 <p>One relay, one set of Durable Objects. <code class="docutils literal notranslate"><span class="pre">AI_BILLING</span></code> selects the mode, and the
@@ -447,7 +464,10 @@ platform. Sign-in adds cross-device recovery, and it must refuse to link an
 account whose <code class="docutils literal notranslate"><span class="pre">environment</span></code> tag differs from the relay’s mode.</p></li>
 <li><p>The App Store label part of D-145.</p></li>
 </ul>
-<p>D-149 (the flag) comes last, after the smoke test.</p>
+<p>D-149 (the flag) comes last, after the smoke test. Its PR must not merge
+before the live switch and a real smoke purchase. It is safe by design if it
+merges early: it shows nothing until the relay reports production. But the
+owner’s go-live order is still switch, then smoke test, then D-149.</p>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
@@ -485,7 +505,7 @@ account whose <code class="docutils literal notranslate"><span class="pre">envir
 <td><p>not needed</p></td>
 <td><p>not needed (recommended)</p></td>
 </tr>
-<tr class="row-odd"><td><p>D-149 remove the flag</p></td>
+<tr class="row-odd"><td><p>D-149 flag on by default</p></td>
 <td><p>the last step</p></td>
 <td><p>the last step</p></td>
 </tr>
