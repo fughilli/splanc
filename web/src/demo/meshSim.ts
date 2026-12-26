@@ -45,6 +45,9 @@ interface SimFixture {
   firmware?: number;
   /** Not heard by the gateway before this (ms; a join takes a moment to go out). */
   heardFrom?: number;
+  /** `meshjoinlow`: too many LEDs to join with room to spare: a provision is refused with
+   * NO_MEMORY unless it says force (the app's "Join anyway"), as the firmware does. */
+  lowMemory?: boolean;
   /** In no mesh (`meshnearby`): how the mesh hears it, and whether it can be invited. */
   nearby?: { heardBy: number; via: number; rssi: number; invitable: boolean; nonce: number; kind: number; touch?: boolean };
 }
@@ -142,6 +145,7 @@ async function admin(f: SimFixture, op: MeshAdminOp): Promise<MeshAdminResultInf
   await sleep(250);
   if ("provision" in op) {
     if (f.blocked) return { error: "MESH_ADMIN_REVOKED" };
+    if (f.lowMemory && !op.provision.force) return { error: "MESH_ADMIN_NO_MEMORY", value: 81376 };
     f.on = true;
     f.meshId = op.provision.meshId >>> 0;
     f.phase = op.provision.siteSecret ? 3 : 2;
@@ -226,10 +230,12 @@ function simClient(f: SimFixture): MeshFlowClient {
  * already in a mesh this app created ("Home mesh"), and Stair Rail is asking to join it.
  * `meshall`: those three only (no joiner), with "Control the whole mesh" on: effect changes
  * report every member's answer. Both answer the mesh map's topology read. */
-export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?: "ok" | "noradio" | "deaf" | null; p4?: boolean; nearby?: boolean }): Promise<void> {
+export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?: "ok" | "noradio" | "deaf" | null; p4?: boolean; nearby?: boolean; lowMemory?: boolean }): Promise<void> {
   const client = appState.client;
   if (!client) return;
   for (const [name, , node, rssi, at] of FIXTURES) sims.push(await makeSim(name, node, rssi, at));
+  // `meshjoinlow`: Porch Arch has 1024 LEDs, too many to join with room to spare.
+  if (opts.lowMemory) sims[2]!.lowMemory = true;
   const devs: KnownDevice[] = FIXTURES.map(([name, url], i) => (i === 0 ? deviceStore.get(deviceStore.activeId() ?? "") : null) ?? deviceStore.upsert(url, name));
   // The others are on the network (mDNS), so the device list shows them as reachable.
   const { discovery } = await import("../net/discovery");
