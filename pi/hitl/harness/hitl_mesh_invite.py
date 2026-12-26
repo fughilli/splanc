@@ -14,7 +14,8 @@ Three C6s on one rig (`:esp32c6_netstack_meshdev`; the dev console's `MESH FORGE
   t3         control RTT on a's wss (time_sync_ping at 20 Hz), quiet (BLE scans capped to 0,
              Nearby off) vs busy (members scanning, Nearby watched, an invite in flight), in
              interleaved blocks so the shared AP's own hiccups (a TCP retransmission timeout)
-             land on both: p50 within 2 ms, the median block p99 within 10 ms, no drops.
+             land on both: p50 within 2 ms, the pooled p98 within 6 ms, no drops (9 blocks
+             of 100 per condition: one burst of slow pings stays under 2 % of them).
              Timed at the rig: a's wss runs through rig_record_relay.py in a's reservation
              container, which stamps each ping and pong record on the rig's clock, so the
              runner's ssh tunnel (+100..+210 ms tails on a hosted runner, quiet and busy
@@ -878,8 +879,8 @@ def main() -> int:
     ap.add_argument("--join-timeout", type=float, default=30.0)
     ap.add_argument("--window-ms", type=int, default=600_000)
     ap.add_argument("--held-wait", type=float, default=8.0)
-    ap.add_argument("--rtt-n", type=int, default=300, help="T3 pings per condition")
-    ap.add_argument("--t3-blocks", type=int, default=3, help="T3 blocks per condition")
+    ap.add_argument("--rtt-n", type=int, default=900, help="T3 pings per condition")
+    ap.add_argument("--t3-blocks", type=int, default=9, help="T3 blocks per condition")
     ap.add_argument(
         "--t3-inject-stall-ms",
         type=int,
