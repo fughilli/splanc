@@ -235,6 +235,15 @@ lamp with more than about 1,024 LEDs in total can still see #1688's message.
      buffer and adds a counter, C6 is linker placement (function by function, each with a hit
      profile), C8 is a MAC filter plus receive-window flow control. The alternative, C4 + C8 +
      L3, needs ~23 KB too, but L3 is a new streaming LED driver with Bug A's failure mode.
+   - C6's conditions (from #266, where `pm.o` carried a function provisioning calls with the
+     cache off): the hit profile only picks candidates. Each moved function must pass a
+     static call-graph check, a gate next to `stack_bound_test`: no flash-resident callee is
+     reachable from any ISR or IRAM-attributed root (Wi-Fi/BLE ISRs and vendor callbacks, the
+     heap and its census shims, anything reachable during a flash write or erase, flash
+     auto-suspend windows included). Move function by function, and a whole object only
+     where the check clears all of it. Each PR runs a HITL gate over the cache-off paths
+     (a first Improv provisioning, an OTA write plus littlefs writes under a BLE link, a kiosk
+     visit) and shows its bytes before and after.
    - When C11 lands later, it deletes C6's placements and possibly C8's filter along with the
      vendor path. Its coexistence question gets measured first.
 
