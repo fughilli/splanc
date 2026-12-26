@@ -586,8 +586,11 @@ def run(args: argparse.Namespace) -> int:
                     text = (pr.stdout or "") + (pr.stderr or "")
                     with open(os.path.join(args.out, f"reboot-{d.label}.log"), "w") as f:
                         f.write(text)
-                    note(d, text)
+                    # The lamp joins by itself: its lease is usually in the reset's own log. The
+                    # PROV below only asks again, and the console can lose it (train 1226-444:
+                    # leased 7.6 s after the reset, then "no DHCP lease in 90s").
                     m0 = d.mark()
+                    note(d, text)
                     d.start(args.bridge_seconds)
                     d.send(f"PROV {ssid} {psk}", secret=True)
                     lease(d, m0)
