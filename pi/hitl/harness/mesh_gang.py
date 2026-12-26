@@ -40,6 +40,7 @@ artifact every HITL failure's DUT log goes to.
 
 from __future__ import annotations
 
+import fcntl
 import os
 import random
 import shutil
@@ -89,6 +90,69 @@ def choose_gang_host(slots: list[HostSlot], n: int, rng: random.Random) -> str |
             return rng.choices([s.base for s in roomy], weights=[s.room for s in roomy])[0]
     best = min(s.wait for s in live)
     return rng.choice([s.base for s in live if s.wait == best])
+
+
+# A CI suite starts every gang test at once, so its gangs pick rigs within seconds of
+# each other from the same pool snapshot, before any of them has queued: each sees the
+# same quotes and they pile onto one rig (2026-12-26 04:19Z: 8 of a burst's 19 gangs on
+# rig-2, which has 3 usable C6s). $HITL_PICK_LEDGER (hitl.yaml: one file per job) records
+# every pick as "<unix time> <rig> <boards> <expected hold s>"; a pick adds the
+# board-seconds its own suite sent to each rig in the last PICK_LEDGER_WINDOW_S (by then
+# the daemon lists them in /schedule, which queued_backlog already counts) to that rig's
+# quote, spread over the rig's units.
+PICK_LEDGER_WINDOW_S = 180.0
+PICK_HOLD_S = 300.0  # the typical gang hold, to weigh a pick the daemon doesn't list yet
+
+
+def ledger_backlog(
+    lines: list[str], now: float, window: float = PICK_LEDGER_WINDOW_S
+) -> dict[str, float]:
+    """Board-seconds per rig from the pick ledger's recent lines (pure)."""
+    out: dict[str, float] = {}
+    for line in lines:
+        try:
+            ts, base, boards, hold = line.split()
+            age = now - float(ts)
+            bs = int(boards) * float(hold)
+        except ValueError:
+            continue
+        if -5.0 <= age <= window:  # the time is written rounded to the second
+            out[base] = out.get(base, 0.0) + bs
+    return out
+
+
+def spread_quotes(
+    quotes: dict[str, float], own: dict[str, float], slots: list[HostSlot]
+) -> dict[str, float]:
+    """Each quote raised by the suite's own recent board-seconds on that rig, spread
+    over its matching units (pure)."""
+    cap = {s.base: max(s.capacity, 1) for s in slots}
+    return {b: t + own.get(b, 0.0) / cap.get(b, 1) for b, t in quotes.items()}
+
+
+def _choose_with_ledger(
+    quotes: dict[str, float], slots: list[HostSlot], n: int, rng: random.Random
+) -> str | None:
+    """choose_quoted_host, counting the suite's own just-made picks when
+    $HITL_PICK_LEDGER is set (the read-pick-append runs under an exclusive lock, so
+    the suite's picks see each other in order)."""
+    path = os.environ.get("HITL_PICK_LEDGER")
+    if not path or not quotes:
+        return choose_quoted_host(quotes, slots, n, rng)
+    try:
+        f = open(path, "a+")
+    except OSError:
+        return choose_quoted_host(quotes, slots, n, rng)
+    with f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        f.seek(0)
+        now = time.time()
+        own = ledger_backlog(f.read().splitlines(), now)
+        base = choose_quoted_host(spread_quotes(quotes, own, slots), slots, n, rng)
+        if base:
+            f.write(f"{now:.0f} {base} {n} {PICK_HOLD_S:.0f}\n")
+            f.flush()
+        return base
 
 
 def _deadline() -> float:
@@ -165,7 +229,7 @@ def _pick_once(
             t = quote(s.base, body)
             if t is not None:
                 quotes[s.base] = max(t, queued_backlog(s.base, probe.priority, sku))
-    base = choose_quoted_host(quotes, slots, n, random.Random())
+    base = _choose_with_ledger(quotes, slots, n, random.Random())
     if base is None:
         base = choose_gang_host(slots, n, random.Random())
     if base is None:
