@@ -72,7 +72,7 @@ def _phases(**over):
         "control": {"sent": 8, "ok": 8},
         "foreign": {"foreign": 1, "stayed": True},
         "held": {"held": 1, "joined_unconfirmed": False, "joined_confirmed": True},
-        "t3": {"quiet": _t3([[10.0] * 50] * 3), "busy": _t3([[11.0] * 49 + [18.0]] * 3)},
+        "t3": {"quiet": _t3([[10.0] * 100] * 9), "busy": _t3([[11.0] * 99 + [18.0]] * 9)},
     }
     for k, v in over.items():
         p[k] = {**p[k], **v}
@@ -88,16 +88,23 @@ def test_verdict():
     assert ok, why
     ok, why = verdict(_phases(foreign={"stayed": False}), {}, {})
     assert not ok and any("foreign" in w for w in why)
-    ok, why = verdict(_phases(t3={"busy": _t3([[15.0] * 50] * 3)}), {}, {})
+    ok, why = verdict(_phases(t3={"busy": _t3([[15.0] * 100] * 9)}), {}, {})
     assert not ok and any("p50" in w for w in why)
-    # One retransmission timeout on the AP (one block's tail) does not fail T3; a busy
-    # condition that slows every block does.
-    rto = [10.0] * 44 + [300.0, 250.0, 200.0, 150.0, 100.0, 50.0]
-    ok, why = verdict(_phases(t3={"busy": _t3([[11.0] * 50, rto, [11.0] * 50])}), {}, {})
+    # One retransmission timeout on the AP, or a 1-2 s burst of slow pings, in one block
+    # does not fail T3 (10 slow pings: under 2 % of 900); a busy condition that slows 3 % of
+    # the pings in every block does.
+    rto = [10.0] * 90 + [300.0, 250.0, 200.0, 150.0, 100.0, 50.0, 40.0, 40.0, 40.0, 40.0]
+    calm = [11.0] * 100
+    ok, why = verdict(_phases(t3={"busy": _t3([calm] * 4 + [rto] + [calm] * 4)}), {}, {})
     assert ok, why
-    slow = [10.0] * 47 + [40.0] * 3
-    ok, why = verdict(_phases(t3={"busy": _t3([slow] * 3)}), {}, {})
-    assert not ok and any("p99" in w for w in why)
+    slow = [10.0] * 97 + [40.0] * 3
+    ok, why = verdict(_phases(t3={"busy": _t3([slow] * 9)}), {}, {})
+    assert not ok and any("p98" in w for w in why)
+    # A slowdown of every ping by more than 6 ms fails; by 5 ms it passes the p98 (and the
+    # p50 limit catches 2 ms and over).
+    q, b = _t3([[10.0] * 100] * 9), _t3([[17.0] * 100] * 9)
+    ok, why = verdict(_phases(t3={"quiet": q, "busy": b}), {}, {})
+    assert not ok and any("p98" in w for w in why)
     ok, why = verdict(_phases(held={"joined_unconfirmed": True}), {"c": ["boot"]}, {"x": "E"})
     assert not ok and len(why) == 3
     s = rtt_summary([], 3, 0)
@@ -227,9 +234,9 @@ def test_near_rtts():
 def test_verdict_rig_stamps():
     # The gate compares the rig-timed conditions; the tunnel's are context, but a rig count
     # short of the pings the runner got answers to means the stamps are not the same pings.
-    tun = {"quiet": {"n": 150}, "busy": {"n": 150}}
+    tun = {"quiet": {"n": 900}, "busy": {"n": 900}}
     ok, why = verdict(_phases(t3={"tunnel": tun}), {}, {})
     assert ok, why
-    tun = {"quiet": {"n": 150}, "busy": {"n": 160}}
+    tun = {"quiet": {"n": 900}, "busy": {"n": 910}}
     ok, why = verdict(_phases(t3={"tunnel": tun}), {}, {})
     assert not ok and any("rig stamps" in w for w in why)

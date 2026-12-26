@@ -14,7 +14,13 @@ _KV = re.compile(r"(\w+)=(\S+)")
 
 # T3 (design §8, §13): the gateway's control link with discovery quiet vs. busy.
 GATE_P50_DELTA_MS = 2.0
-GATE_P99_DELTA_MS = 10.0
+# T3's tail: the pooled p98 of every busy ping vs every quiet one (9 interleaved blocks of 100
+# per condition). Replayed on 46 saved CI attempts (12-25/26) with delays added to the busy
+# pings, it catches each slowdown the old median-of-three-block-p99 within 10 ms caught, and
+# more often (+5 or +10 ms on every ping, 1-5 % of pings +15..+100 ms), while it failed 2 % of
+# the unchanged attempts where the old statistic failed 11 %: a block p99 of 100 pings is its
+# second-worst, so one 1-2 s burst of slow pings in one block decided it.
+GATE_P98_DELTA_MS = 6.0
 
 
 def _kv(line: str) -> dict[str, str]:
@@ -101,12 +107,14 @@ def percentile(xs: list[float], q: float) -> float | None:
 
 def t3_summary(blocks: list[dict]) -> dict:
     """One condition of T3 from its interleaved blocks (each `rtt_summary` plus its samples):
-    pooled p50/p99, and the median of the blocks' p99. A single TCP retransmission timeout on
-    the shared AP (~300 ms, queueing the pings behind it) fills the tail of the block it
-    lands in; the median over blocks does not follow one such event, the pooled p99 does."""
+    pooled p50/p98/p99, and (context) each block's p99 and their median. The gate compares the
+    pooled p98: a single TCP retransmission timeout on the shared AP (~300 ms, queueing the
+    ~6 pings behind it) or a 1-2 s burst of slow pings is under 2 % of 900 pings, so it does
+    not move the p98, while a slowdown in every block does."""
     samples = [x for b in blocks for x in b.get("samples", [])]
     s = rtt_summary(samples, sum(b["drops"] for b in blocks), sum(b["busy"] for b in blocks))
     p99s = sorted(b["p99_ms"] for b in blocks if b.get("p99_ms") is not None)
+    s["p98_ms"] = round(percentile(samples, 98), 2) if samples else None
     s["p99_block_median_ms"] = p99s[len(p99s) // 2] if p99s else None
     s["blocks_p99_ms"] = [b.get("p99_ms") for b in blocks]
     s["rto"] = sum(b.get("rto", 0) for b in blocks)
@@ -220,11 +228,12 @@ def verdict(
             b["p50_ms"] - q["p50_ms"] <= GATE_P50_DELTA_MS,
             f"T3 p50 {q['p50_ms']} -> {b['p50_ms']} ms",
         )
-        qm, bm = q.get("p99_block_median_ms"), b.get("p99_block_median_ms")
+        qm, bm = q.get("p98_ms"), b.get("p98_ms")
         g.need(
-            qm is not None and bm is not None and bm - qm <= GATE_P99_DELTA_MS,
-            f"T3 p99 (median of blocks) {qm} -> {bm} ms (blocks {q.get('blocks_p99_ms')} -> "
-            f"{b.get('blocks_p99_ms')}, gateway RTOs {q.get('rto')} -> {b.get('rto')})",
+            qm is not None and bm is not None and bm - qm <= GATE_P98_DELTA_MS,
+            f"T3 p98 (pooled, {q.get('n')} / {b.get('n')} pings) {qm} -> {bm} ms (block p99s "
+            f"{q.get('blocks_p99_ms')} -> {b.get('blocks_p99_ms')}, gateway RTOs {q.get('rto')} "
+            f"-> {b.get('rto')})",
         )
         g.need(
             b["drops"] == 0 and q["drops"] == 0, f"T3 drops quiet={q['drops']} busy={b['drops']}"
