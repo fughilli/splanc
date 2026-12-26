@@ -675,6 +675,9 @@ export const GUIDE_TOPICS: GuideTopic[] = [
             "or Deck B and crossfade between them on the device, which runs both at once and " +
             "blends their output per LED. Each deck carries its effect's keypoint pads and " +
             "morph fader.",
+          "**Adjust** on a deck opens the sliders and colors of the effect on it. Both decks can be " +
+            "adjusted at any time: the one you are about to fade to changes in its preview, and on the lights " +
+            "only as far as the crossfader shows it.",
           "**Fixtures in the show** lists the lamps in the connected fixture's mesh. Tap one to add it " +
             "to the show or take it out; the connected fixture is always in, because it passes changes on. " +
             "A lamp you add gets both decks right away, and one you take out keeps its last look. " +
