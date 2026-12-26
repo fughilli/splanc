@@ -182,8 +182,17 @@ pub mod hw_aes {
     const AES_TRIGGER: usize = AES_BASE + 0x48; // write 1 to start
     const AES_STATE: usize = AES_BASE + 0x4C; // typical mode: 0 = idle/done, 1 = busy
     const AES_DMA_ENABLE: usize = AES_BASE + 0x90; // 0 = typical (CPU) mode, 1 = DMA mode
+    // PCR clock/reset words: same bits, but the C5's PCR block has one more word before
+    // them (pcr_reg.h: AES_CONF 0xC8 -> 0xCC, DS_CONF 0xE0 -> 0xE4; on the C5, 0xC8 is
+    // another peripheral's). The AES block itself is identical (aes_reg.h, same base).
+    #[cfg(not(esp32c5))]
     const PCR_AES_CONF: usize = 0x6009_60C8; // bit0 = AES clock enable, bit1 = reset
+    #[cfg(not(esp32c5))]
     const PCR_DS_CONF: usize = 0x6009_60E0; // bit1 = DS reset (holds AES in reset if set)
+    #[cfg(esp32c5)]
+    const PCR_AES_CONF: usize = 0x6009_60CC;
+    #[cfg(esp32c5)]
+    const PCR_DS_CONF: usize = 0x6009_60E4;
 
     pub const MODE_ENC: u32 = 0;
     pub const MODE_DEC: u32 = 4;

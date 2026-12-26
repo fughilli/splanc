@@ -31,6 +31,12 @@ import json, os, subprocess, sys, tarfile, time
 import serial
 bundle, port, before, secs = sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4])
 marker = sys.argv[5] if len(sys.argv) > 5 else "M1 VERDICT"
+# Optional (M3): a file with the rig AP's ssid and psk (one per line), sent to the board
+# as `CREDS <hex> <hex>` when it asks (`NEED_CREDS`); and a directory for SYNC points:
+# on `SYNC <tag> ...` the line goes to at_<tag>, and `GO <tag>` is sent once the harness
+# creates go_<tag> (or after 60 s).
+creds = sys.argv[6] if len(sys.argv) > 6 and sys.argv[6] != "-" else None
+syncd = sys.argv[7] if len(sys.argv) > 7 else None
 d = os.path.join(os.path.dirname(bundle), "c5b")
 os.makedirs(d, exist_ok=True)
 with tarfile.open(bundle) as t:
@@ -57,15 +63,35 @@ s.open()
 s.rts = True
 time.sleep(0.15)
 s.rts = False
-t0, buf = time.monotonic(), b""
+t0, buf, sent_creds, waiting = time.monotonic(), b"", False, {}
+if syncd:
+    os.makedirs(syncd, exist_ok=True)
+    for f in os.listdir(syncd):
+        os.remove(os.path.join(syncd, f))
 while time.monotonic() - t0 < secs:
     buf += s.read(4096)
+    for tag, since in list(waiting.items()):
+        if os.path.exists(os.path.join(syncd, "go_" + tag)) or time.monotonic() - since > 60:
+            s.write(("GO %s\n" % tag).encode())
+            print("%8.3f [c5] GO %s" % (time.monotonic() - t0, tag), flush=True)
+            del waiting[tag]
     while b"\n" in buf:
         line, buf = buf.split(b"\n", 1)
         txt = line.decode("utf-8", "replace").rstrip("\r")
         print("%8.3f %s" % (time.monotonic() - t0, txt), flush=True)
         if marker in txt:
             sys.exit(0)
+        if creds and not sent_creds and "NEED_CREDS" in txt:
+            ssid, psk = open(creds).read().split("\n")[:2]
+            os.remove(creds)
+            s.write(("CREDS %s %s\n" % (ssid.encode().hex(), psk.encode().hex())).encode())
+            sent_creds = True
+            print("%8.3f [c5] credentials sent" % (time.monotonic() - t0), flush=True)
+        if syncd and txt.startswith("SYNC ") and len(txt.split()) >= 2 and ":" not in txt:
+            tag = txt.split()[1]
+            with open(os.path.join(syncd, "at_" + tag), "w") as f:
+                f.write(txt + "\n")
+            waiting[tag] = time.monotonic()
 print("[c5] TIMEOUT: no verdict in %.0f s" % secs, flush=True)
 sys.exit(4)
 """
@@ -91,8 +117,25 @@ def _save(name: str, text: str) -> None:
     print(f"[c5] console log -> {path}", flush=True)
 
 
-def flash_run(res: Reservation, bundle: str, seconds: float, marker: str, log_name: str):
+def remote_sync_dir(remote_bundle: str) -> str:
+    """Where the remote script keeps its SYNC files (next to the uploaded bundle)."""
+    return os.path.join(os.path.dirname(remote_bundle), "c5sync")
+
+
+def flash_run(
+    res: Reservation,
+    bundle: str,
+    seconds: float,
+    marker: str,
+    log_name: str,
+    creds: tuple[str, str] | None = None,
+    on_uploaded=None,
+):
     """Flash `bundle` on the reserved unit, reset it, read its console until `marker`.
+
+    `creds` (ssid, psk) are uploaded as a file and sent to the board when it asks; they
+    never appear on a command line or in the log. `on_uploaded(sync_dir)` is called once
+    the files are on the rig, for a caller that serves SYNC points.
 
     Returns (rc, log): rc 0 = marker read, 3 = flashing failed, 4 = no marker in time.
     The board keeps running afterwards (the reservation still holds it).
@@ -101,12 +144,25 @@ def flash_run(res: Reservation, bundle: str, seconds: float, marker: str, log_na
         script = os.path.join(td, "c5_run.py")
         with open(script, "w", encoding="utf-8") as f:
             f.write(_REMOTE)
-        remote_script, remote_bundle = res.scp_to([script, bundle])
+        files = [script, bundle]
+        if creds:
+            cf = os.path.join(td, "c5_creds")
+            with open(cf, "w", encoding="utf-8") as f:
+                f.write(f"{creds[0]}\n{creds[1]}\n")
+            files.append(cf)
+        remote = res.scp_to(files)
+    remote_script, remote_bundle = remote[0], remote[1]
+    extra = ""
+    if creds or on_uploaded:
+        rc = shlex.quote(remote[2]) if creds else "-"
+        extra = f" {rc} {shlex.quote(remote_sync_dir(remote_bundle))}"
+    if on_uploaded:
+        on_uploaded(remote_sync_dir(remote_bundle))
     # $HITL_TTY in the command pauses the reservation's background serial capture
     # while this owns the port (serial_capture.needs_port).
     cmd = (
         f'python3 {shlex.quote(remote_script)} {shlex.quote(remote_bundle)} "$HITL_TTY" '
-        f"{shlex.quote(res.esptool_before)} {seconds:g} {shlex.quote(marker)}"
+        f"{shlex.quote(res.esptool_before)} {seconds:g} {shlex.quote(marker)}{extra}"
     )
     proc = res.ssh(cmd, capture=True, timeout=seconds + 400)
     log = (proc.stdout or "") + (proc.stderr or "")
@@ -158,6 +214,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--device", default="", help="pin a unit, e.g. c5-f930d0")
     ap.add_argument("--bundle", default=os.environ.get("HITL_BUNDLE", ""))
     ap.add_argument("--seconds", type=float, default=90.0, help="console read deadline")
+    ap.add_argument(
+        "--sku", default="esp32c5", help="unit type (esp32c6 runs a probe's C6 control build)"
+    )
     return ap.parse_args(argv)
 
 
