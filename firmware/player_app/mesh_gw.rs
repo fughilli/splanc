@@ -569,7 +569,8 @@ pub fn encode_state(m: &Mesh, conn: usize, now_us: i64, out: &mut [u8], topo: Op
     encode_state_page(m, conn, now_us, out, None)
 }
 
-/// Nearby fixtures listed on one state page.
+/// Nearby fixtures listed on one state page (`GatewayNearby::listed` picks which: keyed and
+/// strongest first).
 const NEARBY_LISTED: usize = 12;
 
 fn encode_state_page(m: &Mesh, conn: usize, now_us: i64, out: &mut [u8], topo: Option<(usize, usize)>) -> usize {
@@ -679,7 +680,9 @@ fn encode_state_page(m: &Mesh, conn: usize, now_us: i64, out: &mut [u8], topo: O
             st.u(34, s.membership.discovering() as u64);
             // Nearby (design §5.4), while the app watches, on the state page (not topology).
             if with_nearby && now_us < s.gw_nearby.watch_until_us {
-                for l in s.gw_nearby.iter(now_us).take(NEARBY_LISTED) {
+                let mut listed = [None; NEARBY_LISTED];
+                let k = s.gw_nearby.listed(now_us, &mut listed);
+                for l in listed[..k].iter().flatten() {
                     let e = &l.e;
                     st.msg(35, |n| {
                         n.u(1, e.node.into());

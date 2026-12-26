@@ -625,6 +625,24 @@ impl<const N: usize> GatewayNearby<N> {
         self.e.iter().flatten().filter(move |l| now_us - l.last_us < NEARBY_STALE_US)
     }
 
+    /// The live entries the app sees when the page has room for only `out.len()`: the ones an
+    /// invite can name first (a hello gave their key hash), then the strongest. In slot order,
+    /// a lamp that left and came back took whatever slot was free and, past the page's room,
+    /// was never listed while a dozen other lamps were heard (train 1226-452's mesh_invite
+    /// `held`: "c not listed again after leaving"). Returns how many.
+    pub fn listed<'a>(&'a self, now_us: i64, out: &mut [Option<&'a Listed>]) -> usize {
+        let mut all: [Option<&Listed>; N] = [None; N];
+        let mut n = 0;
+        for l in self.iter(now_us) {
+            all[n] = Some(l);
+            n += 1;
+        }
+        all[..n].sort_unstable_by_key(|l| l.map(|l| (!l.e.has_key, core::cmp::Reverse(l.e.rssi), l.e.node)));
+        let k = n.min(out.len());
+        out[..k].copy_from_slice(&all[..k]);
+        k
+    }
+
     /// The app opened (or keeps open) its Nearby list.
     pub fn watch(&mut self, now_us: i64, on: bool) {
         self.watch_until_us = if on { now_us + ASK_TTL_US } else { 0 };
@@ -650,6 +668,29 @@ mod tests {
 
     fn beacon(node: NodeId) -> Beacon {
         Beacon { role: Role::None, invitable: true, busy: false, linkable: true, kind: Kind::C6, mesh_tag: 0, node }
+    }
+
+    /// Train 1226-452: a lamp that left and came back lands in a late slot; with more live
+    /// entries than the page lists, it must still be listed if it is strong and has a key.
+    #[test]
+    fn listed_puts_keyed_and_strong_first_not_slot_order() {
+        let mut g: GatewayNearby<16> = GatewayNearby::new();
+        let e = |node, rssi, key: bool| NearbyEntry { node, rssi, has_key: key, key_hash: if key { [5; 8] } else { [0; 8] }, ..NearbyEntry::default() };
+        // 15 other lamps (beacon-only ones among them), then c in the last free slot.
+        for i in 0..15u16 {
+            g.merge(1_000_000, 0x0a, e(0x100 + i, -60 - i as i8, i % 3 != 0));
+        }
+        g.merge(1_000_000, 0x0a, e(0x1130, -45, true));
+        let mut out = [None; 12];
+        let n = g.listed(2_000_000, &mut out);
+        assert_eq!(n, 12);
+        let nodes: Vec<NodeId> = out[..n].iter().map(|l| l.unwrap().e.node).collect();
+        assert_eq!(nodes[0], 0x1130, "the strongest keyed lamp first: {nodes:x?}");
+        assert!(out[..n].iter().take(10).all(|l| l.unwrap().e.has_key), "the 10 keyed lamps before beacon-only ones");
+        // In slot order (what the page did), c was 16th of 16 and never listed.
+        assert!(!g.iter(2_000_000).take(12).any(|l| l.e.node == 0x1130));
+        // Stale entries are not listed.
+        assert_eq!(g.listed(1_000_000 + NEARBY_STALE_US, &mut out), 0);
     }
 
     #[test]
