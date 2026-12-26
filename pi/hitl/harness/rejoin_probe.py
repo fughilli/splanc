@@ -20,7 +20,10 @@ otherwise; it is copied in by the harness).
         or reflashed (the field incident). Times count from the reset that ends the gap;
   deaf  `WIFI DEAF` + `WIFI COLD`, then the chip reset: the next boot ignores the AP's auth
         answers on its factory MAC (the stale-station AP, injected), so it must detect that
-        and rejoin on its alternate MAC (a new lease / IP, which the probe follows).
+        and rejoin on its alternate MAC (a new lease / IP, which the probe follows);
+  m4loss `WIFI M4LOSS`, then the chip reset: the next boot's first message 4 of the key
+        handshake is lost, so the AP repeats message 3; the board must answer that instead of
+        being thrown out 3 s later (deauth reason 15).
 
 Before the reset it requires a wss baseline (TLS + upgrade + hello -> welcome) on --ip;
 after it, it waits for the reset to show on the console, then polls wss on the lease
@@ -48,6 +51,31 @@ import time
 BOOT_MARKERS = ("SPI_FAST_FLASH_BOOT", "[boot] reset_reason=")
 LEASE_RE = re.compile(r"\[t=(\d+)\] \*\*\* DHCP LEASE ACQUIRED — IP (\d{1,3}(?:\.\d{1,3}){3})")
 LISTEN_RE = re.compile(r"TCP LISTEN on (\d{1,3}(?:\.\d{1,3}){3})")
+# A console that missed every boot marker: past this, its lines are the new boot's (the reset
+# is over within 1 s, and no boot leases before ~7 s).
+BOOT_BLIND_S = 3.0
+
+
+def find_lease(lines, t0: float, boot_at: float | None, now: float):
+    """(host time, ip, firmware ms or None) of the new boot's lease, or None.
+
+    The markers can be lost with the USB port's re-enumeration. The lease must still be
+    found: on its alternate MAC the board has another IP, and a probe that doesn't know it
+    polls the old one for the whole window (7 of 215 CI attempts' "never back" and the failed
+    baselines after them)."""
+    if boot_at is None and now - t0 < BOOT_BLIND_S:
+        return None
+    since = boot_at if boot_at is not None else t0 + BOOT_BLIND_S
+    for ts, ln in lines:
+        if ts < since:
+            continue
+        m = LEASE_RE.search(ln)
+        if m:
+            return ts, m.group(2), int(m.group(1))
+        m = LISTEN_RE.search(ln)
+        if m:
+            return ts, m.group(1), None
+    return None
 
 
 def _varint(n: int) -> bytes:
@@ -235,7 +263,7 @@ class Console:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument(
-        "--mode", choices=["soft", "hard", "cold", "gap", "deaf", "check"], required=True
+        "--mode", choices=["soft", "hard", "cold", "gap", "deaf", "m4loss", "check"], required=True
     )
     ap.add_argument("--gap", type=float, default=40.0)
     ap.add_argument("--ip", required=True)
@@ -262,6 +290,7 @@ def main() -> int:
         return 0
     con = Console(a.port)
     base = "none"
+    t_base = time.monotonic()
     # Retried for ~15 s: right after a provision the first wss session can wait on the
     # LAN cert re-issue.
     for _ in range(10):
@@ -272,6 +301,11 @@ def main() -> int:
     out["baseline"] = base
     if base != "ok":
         print("PROBE_JSON " + json.dumps(out), flush=True)
+        # What the board was doing while nobody could connect to it.
+        print("----- serial -----")
+        for ts, ln in con.snapshot():
+            print(f"{ts - t_base:+9.3f} {ln}")
+        print("----- end serial -----", flush=True)
         return 2
 
     t0 = time.monotonic()
@@ -280,6 +314,9 @@ def main() -> int:
     else:
         if a.mode == "deaf":
             out["deaf_ok"] = con.write(b"WIFI DEAF\n")
+            time.sleep(0.2)
+        if a.mode == "m4loss":
+            out["m4loss_ok"] = con.write(b"WIFI M4LOSS\n")
             time.sleep(0.2)
         if a.mode in ("cold", "gap", "deaf"):
             out["cold_ok"] = con.write(b"WIFI COLD\n")
@@ -329,20 +366,13 @@ def main() -> int:
                 if any(m in ln for m in BOOT_MARKERS):
                     boot_at = ts
                     break
-        if boot_at is not None and lease_ip is None:
-            for ts, ln in lines:
-                if ts < boot_at:
-                    continue
-                m = LEASE_RE.search(ln)
-                m2 = None if m else LISTEN_RE.search(ln)
-                if m or m2:
-                    lease_at = ts
-                    lease_ip = m.group(2) if m else m2.group(1)
-                    fw_lease_ms = int(m.group(1)) if m else None
-                    break
+        if lease_ip is None:
+            found = find_lease(lines, t0, boot_at, time.monotonic())
+            if found:
+                lease_at, lease_ip, fw_lease_ms = found
         # Only probe once the reset is proven (the old boot must not answer for the new
         # one), or after 3 s without a boot line (a console that missed the banner).
-        if boot_at is None and time.monotonic() - t0 < 3.0:
+        if boot_at is None and time.monotonic() - t0 < BOOT_BLIND_S:
             time.sleep(0.1)
             continue
         ip = lease_ip or a.ip

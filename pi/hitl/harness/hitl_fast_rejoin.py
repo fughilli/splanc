@@ -201,7 +201,7 @@ def main() -> None:
     ap.add_argument("--no-flash", action="store_true")
     ap.add_argument("--wifi-ssid")
     ap.add_argument("--wifi-pass", default="")
-    ap.add_argument("--modes", default="soft,hard,cold,gap,deaf")
+    ap.add_argument("--modes", default="soft,hard,cold,gap,deaf,m4loss")
     ap.add_argument("--gap", type=float, default=40.0, help="gap mode: seconds off the air")
     ap.add_argument("--rounds", type=int, default=4, help="rounds per mode")
     ap.add_argument("--min-rounds", type=int, default=3, help="fewer graded rounds = FAIL")

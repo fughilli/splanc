@@ -100,6 +100,7 @@ uint32_t ns_tx_desc_word0(uint32_t idx); // read back TX descriptor word0 (secur
 void ns_wpa_init(const uint8_t *ssid, uint32_t ssid_len, const uint8_t *pass, uint32_t pass_len,
                  const uint8_t *ap, const uint8_t *self_mac, const uint8_t *snonce);
 uint32_t ns_wpa_on_eapol(const uint8_t *eapol, uint32_t len, uint8_t *out, uint32_t cap);
+uint32_t ns_wpa_on_m3_again(const uint8_t *eapol, uint32_t len, uint8_t *out, uint32_t cap);
 uint32_t ns_wpa_diag(const uint8_t *eapol, uint32_t len);
 // Incremental PMK derivation (PBKDF2 c=4096 ~1.8s) — spread off the hot path so the BLE link
 // survives the join. begin when creds are known, step() each loop, then ns_wpa_init uses it.
@@ -236,6 +237,10 @@ bool g_seq_cold = false;
 constexpr uint32_t kDeafMagic = 0xdeaf0c6u;
 RTC_NOINIT_ATTR uint32_t s_deaf_next_boot;
 bool g_deaf_factory = false;
+// Console WIFI M4LOSS, the same for the key handshake: the next boot's first message 4 "is
+// lost on the air" (every copy), so the AP repeats message 3.
+constexpr uint32_t kM4LossMagic = 0x4a4105u;  // in s_deaf_next_boot: one fault per boot
+bool g_m4_loss = false;
 // A new AP to join (other credentials, another BSSID): its own unanswered-auth clock,
 // and its own goodbye first (it may hold a stale station for this MAC too).
 static void join_target_changed() {
@@ -2863,6 +2868,7 @@ static void radio_bringup(bool at_boot) {
                                     OUR_MAC);
   memcpy(g_factory_mac, factory_mac, 6);
   g_deaf_factory = s_deaf_next_boot == kDeafMagic;
+  g_m4_loss = s_deaf_next_boot == kM4LossMagic;
   s_deaf_next_boot = 0;
   if (g_deaf_factory) Console().printf("[join] WIFI DEAF: ignoring auth answers to the factory MAC this boot\n");
   // Sequence numbers (join_guard.h): past the previous boot's after a soft reset, so an AP
@@ -3986,7 +3992,10 @@ void netstack_loop() {
         uint32_t r = ns_wpa_on_eapol(e, elen, reply, sizeof(reply));
         uint32_t code = r >> 16, rl = r & 0xffff;
         Console().printf("4-way: EAPOL %dB key_info=%04x -> code=%u reply=%u\n", elen, kinfo, code, rl);
-        if (code >= 1 && rl > 0) {
+        if (code == 2 && g_m4_loss) {
+          g_m4_loss = false;
+          Console().printf("[join] WIFI M4LOSS: not sending message 4\n");
+        } else if (code >= 1 && rl > 0) {
           int dl = build_eapol_data(f, reply, rl);
           ns_mac_send(f, dl, 0);
           delayMicroseconds(500);
@@ -4017,6 +4026,28 @@ void netstack_loop() {
           g_authw.on_joined();  // a later drop without a goodbye: auth unanswered = stale station
           Console().printf("[t=%lu] *** 4-WAY COMPLETE — CCMP KEYS INSTALLED, LINK UP ***\n", (unsigned long)millis());
           install_hw_key(); // program HW slot so auto-ACK + HW decrypt coexist
+        }
+      }
+    } else if ((rx[0] & 0x0c) == 0x08 && !(rx[1] & 0x40) && st == DONE && !g_hwkey &&
+               memcmp(rx + 4, OUR_MAC, 6) == 0 && memcmp(rx + 10, g_bssid, 6) == 0) {
+      // Data in clear from our AP to us: the AP has no keys yet, so it never got our message
+      // 4 and repeats message 3 (hostapd: after 0.1 s, then every 1 s). Unanswered, it ends
+      // the session 3 s later (deauth reason 15) and the join starts over.
+      const uint8_t *eb;
+      const int el = eapol_body(rx, n, &eb);
+      if (el > 4) {
+        const int exact = 4 + ((eb[2] << 8) | eb[3]);
+        uint8_t reply[160];
+        const uint32_t rl =
+            ns_wpa_on_m3_again(eb, (uint32_t)(exact > 0 && exact <= el ? exact : el), reply, sizeof(reply));
+        if (rl > 0) {
+          const int dl = build_eapol_data(f, reply, (int)rl);
+          for (int k = 0; k < 3; k++) {
+            if (k) delay(3);
+            ns_mac_send(f, dl, 0);
+          }
+          Console().printf("[t=%lu] [join] the AP repeated message 3: message 4 sent again\n",
+                        (unsigned long)millis());
         }
       }
     } else if ((rx[0] & 0x0c) == 0x08 && (rx[1] & 0x40) && st == DONE) {
@@ -4161,6 +4192,8 @@ void netstack_loop() {
           //   WIFI GIVEUP  re-join on the next MAC of the ladder (alternate, then random)
           //   WIFI DEAF    the next boot ignores auth answers on its factory MAC (an AP
           //                holding a stale station): times the MAC ladder (fast_rejoin)
+          //   WIFI M4LOSS  the next boot loses its first message 4 of the key handshake
+          //                (fast_rejoin): the AP repeats message 3
           //   WIFI COLD    carry no sequence number into the next boot: with a chip reset,
           //                the bench's stand-in for a power cut (HITL fast_rejoin)
           //   WIFI TXRATE <code>|auto  pin the data TX rate (wifi_phy_rate_t) / adapt (default)
@@ -4210,6 +4243,9 @@ void netstack_loop() {
             g_scan_blind = (uint32_t)strtoul(arg + 9, nullptr, 10);
             Console().printf("[t=%lu] [wifi] console: the next %lu sweep(s) hear nothing\n",
                           (unsigned long)nowc, (unsigned long)g_scan_blind);
+          } else if (strcmp(arg, "M4LOSS") == 0) {
+            s_deaf_next_boot = kM4LossMagic;
+            Console().printf("[t=%lu] [wifi] console: the next boot loses its first message 4\n", (unsigned long)millis());
           } else if (strcmp(arg, "DEAF") == 0) {
             s_deaf_next_boot = kDeafMagic;
             Console().printf("[t=%lu] [wifi] console: the next boot ignores auth answers to the "
