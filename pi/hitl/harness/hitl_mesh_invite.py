@@ -450,7 +450,7 @@ def run(args: argparse.Namespace) -> int:
             gw: Gw = st["gw"]
             _, rep = await gw.request(admin_msg("nearby", on=True))
             p["watch_error"] = admin_error(rep)
-            t0, e = time.monotonic(), None
+            t0, e, s = time.monotonic(), None, {}
             while time.monotonic() - t0 < timeout:
                 s = await get_state(gw)
                 e = nearby_entry(s, st["ids"]["c"])
@@ -460,6 +460,24 @@ def run(args: argparse.Namespace) -> int:
                     break
                 await asyncio.sleep(2.0)
             p["entry"] = e
+            if not invitable(e):
+                # What the gateway listed instead (node, rssi, heard by, key?), and every
+                # lamp's discovery counters ([disc]: hellos sent/heard) and invite counters
+                # ([inv]) in its serial log: did c's hellos go out, and who heard them?
+                p["nearby_listed"] = [
+                    {
+                        "node": f"{int(x.get('node', 0)):04x}",
+                        "rssi": int(x.get("rssi", 0)),
+                        "by": f"{int(x.get('heardBy', x.get('heard_by', 0))):04x}",
+                        "key": bool(x.get("keyHash") or x.get("key_hash")),
+                        "age": int(x.get("age", x.get("ageS", 0)) or 0),
+                    }
+                    for x in (s.get("nearby", []) or [])
+                ]
+                for d in duts:
+                    d.send("MESH INFO")
+                    d.send("MESH NB")
+                await asyncio.sleep(2.0)
             return e
 
         async def nearby(p: dict) -> None:
