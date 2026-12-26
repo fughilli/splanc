@@ -2334,13 +2334,10 @@ ram_chart(
     binary = ":esp32c6_netstack",
 )
 
-# -- esp32c3 netstack player (BUILD-ONLY) -------------------------------------
-# The SAME player_app_netstack binary retargeted to the ESP32-C3 (RISC-V
-# rv32imc). This exists so CI build-gates c3 firmware work: it must COMPILE +
-# LINK a c3 flashbundle. It is NOT expected to be runtime-correct on real c3
-# silicon yet — firmware/netstack's ccmp.rs hardcodes the C6 AES/PCR register
-# map (see the TODO(esp32c3) there), and the vendor BLE/WiFi/prefs deps are the
-# C6-headers build. Porting the SoC register map is a separate firmware effort.
+# -- esp32c3 netstack player ---------------------------------------------------
+# The SAME player_app_netstack binary retargeted to the ESP32-C3 (RISC-V rv32imc). It boots
+# and advertises over Bluetooth (//pi/hitl/harness:c3_boot), and has no Wi-Fi: the netstack
+# drives the C6's Wi-Fi MAC registers, which the C3 has elsewhere. No release ships it.
 firmware_binary(
     name = "esp32c3_netstack",
     binary = ":player_app_netstack",
