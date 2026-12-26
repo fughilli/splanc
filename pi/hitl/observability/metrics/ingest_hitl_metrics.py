@@ -23,6 +23,8 @@ upload are reused, so one scheduled workflow fetches each log once):
   hitl-metrics-summary.json   per series x lane x scope (all / rig / rig+DUT): n,
                               p50, p95, max, limit, limit/p50, limit/p95, slack
                               flag, p50 drift vs its baseline window
+  hitl-limits*.json           each requirement limit against what is measured, and its
+                              margin per week (limit_audit.py)
   hitlm-<series>.json         one per series: the trailing RECENT_DAYS of points
                               + the limit / p50 / p95 as flat reference lines (what
                               each repeated dashboard panel fetches)
@@ -387,7 +389,10 @@ def write_outputs(rows: list[dict], out_dir: str, now: datetime | None = None) -
         if name.startswith(SERIES_PREFIX):
             os.remove(os.path.join(out_dir, name))
     summary = summarize(rows, now)
+    import limit_audit  # here, not at the top: it imports this module
+
     files = {SUMMARY_ASSET: summary}
+    files |= limit_audit.assets(rows, now or datetime.now(timezone.utc))
     for key, pts in series_rows(rows, summary, now).items():
         files[series_file(key)] = pts
     for name, data in files.items():
@@ -447,6 +452,12 @@ def seed_from_release(token: str, path: str) -> None:
             return
 
 
+def _gates(run: dict) -> bool:
+    """A run on main or a merge train (not a PR's own)."""
+    branch = run.get("branch") or ""
+    return bool(_MAIN_BRANCH_RE.match(branch)) or branch.startswith("mergetrain/")
+
+
 def _local_runs(log_dir: str) -> list[dict]:
     """Runs from a local log mirror (`<run_id>.log.gz` + runs.json metadata)."""
     with open(os.path.join(log_dir, "runs.json")) as f:
@@ -469,6 +480,11 @@ def main() -> int:
     ap.add_argument("--out", default=DATA_DIR)
     ap.add_argument("--log-dir", help="read <run>.log.gz + runs.json from here, not the API")
     ap.add_argument("--force", action="store_true", help="re-parse every run (rebuild)")
+    ap.add_argument(
+        "--backfill",
+        help="re-parse the main and merge-train runs already ingested whose logs GitHub still "
+        "has, and add the metrics matching this regex (gate.metric) that they lack",
+    )
     ap.add_argument("--seed-from-release", action="store_true")
     ap.add_argument("--upload-release", action="store_true")
     args = ap.parse_args()
@@ -491,9 +507,11 @@ def main() -> int:
 
     runs = _local_runs(args.log_dir) if args.log_dir else fxb.list_runs(token, args.max_pages)
     new_rows: list[dict] = []
+    have = {(r["run_id"], r["gate"], r["metric"]) for r in rows}
     for run in runs:
         rid = int(run["run_id"])
-        if rid in seen:
+        again = rid in seen and args.backfill and _gates(run)
+        if rid in seen and not again:
             continue
         if not run.get("conclusion"):
             continue  # still running: its log is incomplete, take it next time
@@ -502,6 +520,13 @@ def main() -> int:
         if not text:
             continue
         got = parse_log(text, run)
+        if again:
+            got = [
+                r
+                for r in got
+                if re.fullmatch(args.backfill, f"{r['gate']}.{r['metric']}")
+                and (rid, r["gate"], r["metric"]) not in have
+            ]
         new_rows.extend(got)
         if got:
             _log(f"  run {rid} ({run.get('branch')}): {len(got)} metric rows")
