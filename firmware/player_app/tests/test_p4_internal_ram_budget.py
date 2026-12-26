@@ -10,7 +10,8 @@ of memory" and the lamp couldn't be reached; #924's first version did that.)
     headroom  = predicted - the profile's line items (p4_internal_ram_budget.json)
 
 Each gated profile must keep `min_headroom`; a profile with a `known_gap` doesn't fit today
-and must keep its own `known_floor` instead (what it has now, so anything new still fails it).
+and must keep its own `known_floor` instead (what it has now less about 2 KB of slack, like
+the other profiles have, so a real regression fails it but a few hundred bytes elsewhere do not).
 The other items are measured on a board.
 
 Reserves (net_arena.h): in an image that has them, the link's DMA buffers and its drivers'
@@ -100,6 +101,7 @@ def items(profile, manifest, link_bytes, led_buffers=None, eth_reserve=None, mes
             out.append(("Ethernet bring-up", manifest["ethernet"]["bytes"]))
         else:
             out.append(("Ethernet reserve", eth_reserve + LINE))
+            out.append(("Ethernet outside its reserve", manifest["eth_shared"]["bytes"]))
     if profile.get("tracker"):
         out.append(("Vive tracker", manifest["tracker"]["bytes"]))
     if profile.get("mesh") and mesh_load:

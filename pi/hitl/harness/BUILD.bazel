@@ -1530,7 +1530,7 @@ py_test(
     timeout = "eternal",
     srcs = ["hitl_p4_eth_runtime.py"],
     data = [
-        "//firmware/player_app:esp32p4_player_c6_flashbundle",
+        "//firmware/player_app:esp32p4_player_c6_flashbundle_released",
         "@hitl_reserve//cmd/hitl",
     ],
     env = {
@@ -1633,7 +1633,7 @@ py_test(
     ],
     data = [
         ":plasma_hue_fixed_fxb",
-        "//firmware/player_app:esp32p4_player_c6_flashbundle",
+        "//firmware/player_app:esp32p4_player_c6_flashbundle_released",
         "@hitl_reserve//cmd/hitl",
     ],
     env = {
@@ -1671,7 +1671,7 @@ py_test(
     ],
     data = [
         ":plasma_hue_fixed_fxb",
-        "//firmware/player_app:esp32p4_player_c6_flashbundle",
+        "//firmware/player_app:esp32p4_player_c6_flashbundle_released",
         "@hitl_reserve//cmd/hitl",
     ],
     env = {

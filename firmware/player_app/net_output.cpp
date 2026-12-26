@@ -174,6 +174,7 @@ bool send_frame(const Frame &f, const NetoutTarget (&t)[NET_OUTPUT_CHANNELS]) {
 // A planned restart: the sender parks between frames (restart_quiesce.h), so no DDP send is
 // mid-DMA when esp_restart runs.
 volatile bool s_quiesce = false, s_parked = false;
+volatile bool s_eth_job = false;  // net_output_host_eth: a bring-up to run here
 
 void sender_task(void *) {
   bool have = false;
@@ -182,6 +183,11 @@ void sender_task(void *) {
     if (s_quiesce) {
       s_parked = true;
       for (;;) vTaskDelay(portMAX_DELAY);
+    }
+    if (s_eth_job) {
+      s_eth_job = false;
+      eth_p4_hosted_bring_up();  // ~2 s, mostly waiting on the PHY; nothing to send meanwhile
+      continue;
     }
     NetoutTarget t[NET_OUTPUT_CHANNELS];
     taskENTER_CRITICAL(&s_mux);
@@ -282,6 +288,13 @@ void net_output_submit(const uint8_t *rgb, uint32_t net_base,
 void net_output_quiesce_ask(void) {
   s_quiesce = true;
   if (s_task) xTaskNotifyGive(s_task);
+}
+
+bool net_output_host_eth(void) {
+  if (!s_task || s_quiesce) return false;
+  s_eth_job = true;
+  xTaskNotifyGive(s_task);
+  return true;
 }
 
 bool net_output_parked(void) { return s_task == nullptr || s_parked; }

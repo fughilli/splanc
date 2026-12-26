@@ -16,6 +16,7 @@
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
 #include "firmware/player_app/net_arena.h"
+#include "net_output.h"
 #include "lwip/etharp.h"
 #include "lwip/stats.h"
 #include "lwip/tcpip.h"
@@ -305,15 +306,16 @@ void retry_later() {
   esp_timer_start_once(s_retry, kRetryUs);
 }
 
-// The bring-up task: applies the newest config until none is waiting, then ends (its
-// stack is only taken while Ethernet changes).
-void bring_up_task(void *) {
+// Applies the newest config until none is waiting. Runs on the DDP sender's task
+// (net_output.cpp: it has nothing to send while Ethernet changes, and its stack is
+// already paid for), inside Ethernet's reserve; or, without that sender, on a task of
+// its own that then ends.
+void bring_up_loop() {
   for (;;) {
     xSemaphoreTake(s_pend_mu, portMAX_DELAY);
     if (!s_has_pending) {
       s_worker = false;
       xSemaphoreGive(s_pend_mu);
-      vTaskDelete(nullptr);
       return;
     }
     const NetoutEthConfig cfg = s_pending;
@@ -335,11 +337,21 @@ void bring_up_task(void *) {
   }
 }
 
+void bring_up_task(void *) {
+  bring_up_loop();
+  vTaskDelete(nullptr);
+}
+
 // Held for a reader: false while a bring-up runs (Ethernet reads as down meanwhile). The
 // short wait covers another reader holding it, and a bring-up that just started.
 bool read_lock() { return s_mu && !s_busy && xSemaphoreTake(s_mu, pdMS_TO_TICKS(5)) == pdTRUE; }
 
 }  // namespace
+
+void eth_p4_hosted_bring_up(void) {
+  NetArenaScope reserve(lm_arena::kEth);
+  bring_up_loop();
+}
 
 void eth_p4_apply(const NetoutEthConfig &cfg) {
   if (!s_mu) {
@@ -381,19 +393,24 @@ void eth_p4_apply(const NetoutEthConfig &cfg) {
   if (start) s_worker = true;
   xSemaphoreGive(s_pend_mu);
   if (!start) return;
-  // Above the loop task (1), so a bring-up isn't starved by it; it mostly waits on the PHY.
-  // Made inside Ethernet's reserve: its stack comes from there, and everything it allocates
-  // and every task it makes (the EMAC's) stays there.
-  BaseType_t made;
-  TaskHandle_t task = nullptr;
-  {
-    NetArenaScope reserve(lm_arena::kEth);
-    made = xTaskCreatePinnedToCore(bring_up_task, "eth_up", kTaskStack, nullptr, 2, &task, tskNO_AFFINITY);
+  // On the DDP sender's task when there is one (its 4 KB stack covers a bring-up, see
+  // stack_bound_p4.json net_out): Ethernet's reserve then holds no task stack of its own.
+  BaseType_t made = net_output_host_eth() ? pdPASS : pdFAIL;
+  if (made != pdPASS) {
+    // Without the sender (net_output_begin failed): a task of its own, above the loop task
+    // (1) so a bring-up isn't starved by it; it mostly waits on the PHY. Made inside
+    // Ethernet's reserve: its stack comes from there, and everything it allocates and every
+    // task it makes (the EMAC's) stays there.
+    TaskHandle_t task = nullptr;
+    {
+      NetArenaScope reserve(lm_arena::kEth);
+      made = xTaskCreatePinnedToCore(bring_up_task, "eth_up", kTaskStack, nullptr, 2, &task, tskNO_AFFINITY);
+    }
+    if (made == pdPASS && net_arena_route_of(task) != lm_arena::kEth)
+      Log().printf("[eth] bring-up task not on its reserve (route %d; %d routes, %u refused; caller %s)\n",
+                   net_arena_route_of(task), net_arena_routes_used(), (unsigned)net_arena_routes_full(),
+                   pcTaskGetName(nullptr));
   }
-  if (made == pdPASS && net_arena_route_of(task) != lm_arena::kEth)
-    Log().printf("[eth] bring-up task not on its reserve (route %d; %d routes, %u refused; caller %s)\n",
-                 net_arena_route_of(task), net_arena_routes_used(), (unsigned)net_arena_routes_full(),
-                 pcTaskGetName(nullptr));
   if (made != pdPASS) {
     xSemaphoreTake(s_pend_mu, portMAX_DELAY);
     s_worker = false;

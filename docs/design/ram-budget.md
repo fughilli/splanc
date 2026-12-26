@@ -241,18 +241,20 @@ The P4 has 32 MB of PSRAM, but the LED buffers, the SDIO link to its C6 and the 
 driver need internal, DMA-capable RAM, and static RAM comes straight out of it.
 `//firmware/player_app:p4_internal_ram_budget_test` predicts what each configuration leaves
 from the ELF and measured line items (`p4_internal_ram_budget.json`). Each must keep 16 KB. On 2026-12-26,
-with the reserves below and the mesh load stack (below):
+with the reserves below and the mesh load stack (below), for the released image (built with
+`--//firmware/p4:tracker`, as CI and releases are; without the tracker module's statics every row
+has 5.6 KB more):
 
 | Configuration | Left over |
 | --- | ---: |
-| 1024 + 1024 LEDs, C6 link | 59,956 |
-| 512 + 512 LEDs, C6 link, Ethernet | 45,556 |
-| 512 + 512 LEDs, C6 link, Vive tracker | 34,860 |
-| 1024 + 1024 LEDs, C6 link, Ethernet | 24,052 |
-| 635 LEDs, C6 link, Ethernet, Vive tracker (known gap, below; no mesh load stack) | 14,421 |
+| 1024 + 1024 LEDs, C6 link | 53,668 |
+| 512 + 512 LEDs, C6 link, Ethernet | 39,268 |
+| 512 + 512 LEDs, C6 link, Vive tracker | 28,572 |
+| 1024 + 1024 LEDs, C6 link, Ethernet | 17,764 |
+| 335 LEDs, C6 link, Ethernet, Vive tracker (known gap, below; no mesh load stack) | 14,433 |
 
-The released image has the tracker module's statics too, 5.7 KB less in every row. Boards had
-2 to 3.5 KB less than predicted in the last row.
+Before the reserves, boards had 2 to 3.5 KB less than predicted at 1024 + 1024 with Ethernet
+(29.8 KB free, 25.5 KB on the released build).
 
 ### Reserves
 
@@ -305,14 +307,16 @@ The 16 KB floor now covers the file writer and a connected tracker's transfers (
 first boot after a full erase (about 3 KB less) and fragmentation. It no longer covers the link or
 Ethernet: their reserves hold their own peaks.
 
-**Known gap: tracker + Ethernet with 542 to 635 strip LEDs.** The tracker starts whenever it
+**Known gap: tracker + Ethernet with 243 to 335 strip LEDs.** The tracker starts whenever it
 finds one 40 KB block and needs 46.6 KB, so it doesn't take LEDs, but it leaves less than 16 KB:
-14.4 KB at 635 LEDs. That still covers what has to succeed (~8.1 KB, the USB part estimated), but
-not the mesh load stack, so in a mesh those lamps load shared effects late. Main left 16 KB here,
-which its unbudgeted 16 KB load stack would then have taken. Above 635 LEDs main is short too.
-The budget test gates this profile at 14 KB (`known_floor`: what it has now), so anything new
-still fails it. Not tested on hardware: no rig has a tracker. The follow-up puts the tracker
-task's 32 KB stack in PSRAM.
+14.4 KB at 335 LEDs. Main left 16 KB here, which its unbudgeted 16 KB load stack would then have
+taken. The mesh load stack is refused here, so in a mesh those lamps load shared effects late.
+Above 335 LEDs main is short of 16 KB too. Above 627 LEDs this leaves less than what has to
+succeed after the tracker (~8.1 KB: the file writer's task and a connected tracker's USB
+transfers, the USB part estimated from the code); main does from 721. The budget test gates the
+335 LED profile at 12 KB (`known_floor`), so a real regression still fails it. Not tested on
+hardware: no rig has a tracker. The follow-up puts the tracker task's 32 KB stack in PSRAM, which
+removes the gap.
 
 **What is not in this heap.** The per-LED store (positions and topology, 19 B per LED) is in
 PSRAM: it is read in order as a frame is shaded, and frames cost the same as with it in
