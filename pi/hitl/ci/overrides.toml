@@ -162,3 +162,26 @@ image = [
   "pi/hitl/harness/hitl_ota.py",
   "pi/hitl/harness/ota_core.py",
 ]
+
+# Path-gated tests (pi/hitl/ci/select_core.py gated_stage). On a PR / merge train each
+# runs only if the diff touches one of its paths; push and workflow_dispatch (the
+# periodic main runs) always run it. For a test that only a narrow part of the tree can
+# break and that costs board time.
+[gated]
+why = "gates only changes to what it tests; periodic main runs keep it"
+
+[gated.tests]
+# Discovery after a phone's BLE link with the app on wss (~10-15 min, one C6): the
+# discovery pause/retry, the mesh block (its size and allocation) and the headroom rule,
+# and the BLE link retirement the set-up flow goes through.
+"//pi/hitl/harness:mesh_reform_heap" = [
+  "firmware/player_app/mesh_glue.h",
+  "firmware/player_app/mesh_disc_pause.h",
+  "firmware/player_app/mesh_ffi.rs",
+  "firmware/player_app/mesh_heap.rs",
+  "firmware/player_app/mesh_topic.rs",
+  "firmware/player_app/ble_retire.h",
+  "pi/hitl/harness/hitl_mesh_reform_heap.py",
+  "pi/hitl/harness/mesh_reform_core.py",
+  "pi/hitl/harness/mesh_ble_hold.py",
+]

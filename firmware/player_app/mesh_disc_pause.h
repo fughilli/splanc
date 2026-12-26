@@ -55,9 +55,14 @@ enum class Act { kNone, kPause, kResume };
 // One loop pass. `central`: a BLE central is connected. `setup`: it is setting the lamp up
 // (an Improv write or a player frame on this connection), or a TLS client is there.
 // `listening`: the mesh is on and only listening for an open mesh (discovery). `paused`:
-// discovery was paused for a central and not resumed yet.
-constexpr Act step(bool central, bool setup, bool listening, bool paused) {
-  if (central) return setup && listening && !paused ? Act::kPause : Act::kNone;
+// discovery was paused for a central and not resumed yet. `waiting`: a discovery that found no
+// room is waiting to retry (the mesh is off). A central setting the lamp up pauses that too:
+// its setup takes the heap the retry would need, so retries while it stays only fail; paused,
+// the lamp tries again the moment it goes, not up to a minute later (#1650 HITL: the 60 s retry
+// found the room 55 s after the phone left). A central that only connects (another lamp's mesh
+// BLE link, which can stay for hours) pauses neither: the retries go on.
+constexpr Act step(bool central, bool setup, bool listening, bool paused, bool waiting = false) {
+  if (central) return setup && (listening || waiting) && !paused ? Act::kPause : Act::kNone;
   return paused ? Act::kResume : Act::kNone;
 }
 
