@@ -5,11 +5,14 @@
  * (MapView, camera) so leaving a screen releases its GL contexts.
  */
 
+import { changePage } from "./pageTransition";
+
 export interface Screen {
   /** Root element to mount into the router outlet. */
   el: HTMLElement;
-  /** Called after `el` is in the DOM. */
-  onMount?: () => void;
+  /** Called after `el` is in the DOM. A returned promise settles once the screen's
+   * content is in: a page change waits for it, briefly, before showing the screen. */
+  onMount?: () => unknown;
   /** Called before `el` is removed — release GL/camera/timers here. */
   onUnmount?: () => void;
   /** Guard leaving this screen: return false (or a promise resolving false) to
@@ -228,34 +231,42 @@ export class Router {
           return;
         }
         if (navigation !== this.navigation || (location.hash.replace(/^#/, "") || "/") !== raw) return;
-        if (path !== this.currentPath) this.enteredFrom = pushedFrom;
-        this.currentPath = path;
-        this.mount(factory(match));
+        await this.show(navigation, path, pushedFrom, () => factory(match));
         return;
       }
     }
     if (this.fallback) {
-      let screen: Screen;
+      let create: () => Screen;
       try {
         const result = this.fallback({ params: {}, query });
         if (result instanceof Promise) {
-          const create = await result;
+          create = await result;
           if (navigation !== this.navigation || (location.hash.replace(/^#/, "") || "/") !== raw) return;
-          screen = create();
         } else {
-          screen = result;
+          create = () => result;
         }
       } catch (error) {
         if (navigation === this.navigation) toastLoadError(error);
         return;
       }
-      if (path !== this.currentPath) this.enteredFrom = pushedFrom;
-      this.currentPath = path;
-      this.mount(screen);
+      await this.show(navigation, path, pushedFrom, create);
     }
   }
 
-  private mount(screen: Screen): void {
+  /** Put the screen `create` makes on show. It also sets the shell's chrome, so it runs
+   * inside the page change; one overtaken by a newer navigation is never created. */
+  private async show(navigation: number, path: string, pushedFrom: string | null, create: () => Screen): Promise<void> {
+    const swap = (): unknown => {
+      if (navigation !== this.navigation) return undefined;
+      if (path !== this.currentPath) this.enteredFrom = pushedFrom;
+      this.currentPath = path;
+      return this.mount(create());
+    };
+    if (this.current) await changePage(swap);
+    else void swap();
+  }
+
+  private mount(screen: Screen): unknown {
     if (this.current) {
       this.current.onUnmount?.();
       this.current.el.remove();
@@ -265,7 +276,7 @@ export class Router {
     // Fresh screen starts at the top: don't inherit the previous screen's scroll
     // offset (or its in-flight momentum/smooth scroll) through the shared outlet.
     this.outlet.scrollTop = 0;
-    screen.onMount?.();
+    return screen.onMount?.();
   }
 }
 
