@@ -123,6 +123,16 @@ impl Sta {
         }
     }
 
+    /// The AP repeats message 3 on a link we think is up ([`Supplicant::on_m3_again`]): the
+    /// length of the message 4 to send again (in `last_tx`), or 0. The packet number runs on.
+    pub fn on_m3_again(&mut self, frame: &[u8]) -> usize {
+        let mut reply: Buf<128> = Buf::new();
+        match self.sup.on_m3_again(frame, &mut reply) {
+            Some(n) => self.stash(&reply.as_slice()[..n]),
+            None => 0,
+        }
+    }
+
     /// Diagnostic passthrough: how would the supplicant parse/verify `frame`?
     pub fn diag_eapol(&self, frame: &[u8]) -> u32 {
         self.sup.diag(frame)
@@ -272,5 +282,49 @@ mod tests {
         let mut dec = [0u8; 128];
         let plen = sta.decrypt_data(&enc[..n], &mut dec).unwrap();
         assert_eq!(&dec[..plen], &payload[..]);
+    }
+
+    /// KRACK (CVE-2017-13077): a replayed message 3 must not install the key again, which
+    /// would start the packet number over and reuse CCMP nonces.
+    #[test]
+    fn a_replayed_m3_neither_resets_the_nonce_nor_reinstalls_the_key() {
+        let mut sta = Sta::new(b"testnet", b"password12", AP, STA, [0xc0; 32]);
+        let m1 = eapol(0x008a, &[0xe0u8; 32], None);
+        assert!(matches!(sta.on_eapol(&m1), Out::Send(_)));
+        let kck = sta.sup.ptk().kck;
+        let m3 = |replay: u8| {
+            let mut f = eapol(0x03ca /*pairwise|INSTALL|ACK|MIC|SECURE*/, &[0xe0u8; 32], None);
+            f[4 + 12] = replay;
+            let mut mic = [0u8; 20];
+            hmac_sha1(&kck, &[&f[..]], &mut mic);
+            f[4 + 77..4 + 93].copy_from_slice(&mic[..16]);
+            f
+        };
+        assert_eq!(sta.on_eapol(&m3(2)), Out::Connected);
+        let tk = sta.tk();
+        let mut hdr = [0u8; 24];
+        hdr[0] = 0x08;
+        hdr[10..16].copy_from_slice(&STA);
+        // The CCMP header after the 24-byte MAC header: PN0 PN1 rsvd key-id PN2..PN5.
+        let pn = |sta: &mut Sta| {
+            let mut f = [0u8; 128];
+            assert!(sta.encrypt_data(&hdr, b"data", &mut f) > 0);
+            u64::from_le_bytes([f[24], f[25], f[28], f[29], f[30], f[31], 0, 0])
+        };
+        let mut last = pn(&mut sta);
+        // The AP's own repeat, the same frame replayed, an older one, a newer one, and an
+        // attacker's flood of each: the packet number only ever goes up, under one key.
+        for replay in [3u8, 3, 2, 4, 4, 1, 5] {
+            sta.on_m3_again(&m3(replay));
+            assert_eq!(sta.tk(), tk);
+            for _ in 0..3 {
+                let next = pn(&mut sta);
+                assert_eq!(next, last + 1, "packet number after message 3 #{replay}");
+                last = next;
+            }
+        }
+        // A replay of a counter already answered gets no reply either.
+        assert_eq!(sta.on_m3_again(&m3(5)), 0);
+        assert!(sta.on_m3_again(&m3(6)) > 0);
     }
 }

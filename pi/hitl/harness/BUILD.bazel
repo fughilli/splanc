@@ -231,6 +231,7 @@ py_library(
         "pyrite_backend.py",
         "raw_wss.py",
         "rejoin_loop_core.py",
+        "rejoin_probe.py",
         "rig_isolation_core.py",
         "schedule_core.py",
         "serial_capture.py",
