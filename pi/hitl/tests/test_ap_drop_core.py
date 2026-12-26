@@ -8,20 +8,20 @@ from ap_drop_core import Phase, summary, verdict  # noqa: E402
 MAC = "40:4c:ca:11:22:33"
 
 
-def _spoof(t, kind, reason, damaged):
+def _spoof(t, kind, reason):
     return (
         t,
-        f"[t=1] [wifi] console: spoofed {kind} to {MAC} reason={reason}{' damaged' if damaged else ''} submit=1",
+        f"[t=1] [wifi] console: spoofed {kind} to {MAC} reason={reason} submit=1",
     )
 
 
 def test_damaged_phase_passes_when_ignored_and_link_stays():
     p = Phase("deauth", True, sent=10)
-    p.helper = [_spoof(1_000_000, "deauth", 7, True)]
+    p.helper = [_spoof(1_000_000, "deauth", 0)]
     p.target = [
         (
             1_002_000,
-            "[t=5] [wifi] ignored a damaged deauth (reason=7 len=32 sig_len=30: FCS mismatch) n=3",
+            "[t=5] [wifi] ignored a deauth (reason=0 len=26: reserved reason, damaged on the air) n=3",
         )
     ]
     p.wss_alive = True
@@ -41,7 +41,7 @@ def test_damaged_phase_fails_on_a_drop_or_a_closed_session_or_no_evidence():
 
 def test_genuine_phase_times_the_drop_and_the_rejoin():
     p = Phase("deauth", False, sent=1)
-    p.helper = [_spoof(1_000_000, "deauth", 7, False)]
+    p.helper = [_spoof(1_000_000, "deauth", 7)]
     p.target = [
         (1_040_000, "[t=9] *** WiFi DEAUTH (reason=7) — re-joining ***"),
         (2_300_000, "[t=10] *** 4-WAY COMPLETE — CCMP KEYS INSTALLED, LINK UP ***"),
@@ -55,11 +55,11 @@ def test_genuine_phase_times_the_drop_and_the_rejoin():
 
 
 def test_genuine_phase_fails_when_the_lamp_ignores_it():
-    p = Phase("disassoc", False, sent=1, helper=[_spoof(1, "disassoc", 8, False)])
+    p = Phase("disassoc", False, sent=1, helper=[_spoof(1, "disassoc", 8)])
     p.target = [
         (
             2,
-            "[t=5] [wifi] ignored a damaged disassoc (reason=8 len=28 sig_len=30: FCS mismatch) n=1",
+            "[t=5] [wifi] ignored a disassoc (reason=8 len=26: group-addressed, the AP still answers us) n=1",
         )
     ]
     v, why = verdict([p])

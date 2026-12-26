@@ -1,6 +1,6 @@
-// Host unit tests for ap_drop.h: a deauth / disassoc from our AP is acted on when its FCS
-// matches, unicast or broadcast; a frame damaged on the air (one flipped bit, a short PHY
-// length, zeroed bytes) is not; with no FCS in the buffer only a defined reason counts.
+// Host unit tests for ap_drop.h: a deauth / disassoc from our AP with a defined reason acts
+// at once when unicast and after a re-check with the AP when group-addressed; a reserved
+// reason (a frame damaged on the air: a QoS Null's QoS control, a beacon's TSF) never does.
 #include "firmware/player_app/ap_drop.h"
 
 #include <cassert>
@@ -9,116 +9,66 @@
 
 #include "rr_case.h"
 
-using lm_join::ApDrop;
+using lm_join::ap_drop_after_recheck;
 using lm_join::ap_drop_check;
-
-static uint32_t crc32(const uint8_t *p, uint32_t n) {
-  uint32_t c = 0xffffffffu;
-  for (uint32_t i = 0; i < n; i++) {
-    c ^= p[i];
-    for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xedb88320u & (0u - (c & 1)));
-  }
-  return ~c;
-}
+using lm_join::ApDrop;
 
 static const uint8_t kUs[6] = {0x40, 0x4c, 0xca, 0x11, 0x22, 0x33};
 static const uint8_t kAp[6] = {0x02, 0x42, 0xac, 0x00, 0x00, 0x01};
+static const uint8_t kBcast[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
 
-// A frame as the reap hands it up: MPDU, its FCS, then padding to the 4-byte boundary.
-struct Frame {
-  std::vector<uint8_t> b;
-  uint32_t sig_len;
-};
-
-static Frame mgmt(uint8_t fc, const uint8_t *a1, uint16_t reason) {
-  Frame f;
-  f.b.assign(26, 0);
-  f.b[0] = fc;
-  memcpy(&f.b[4], a1, 6);
-  memcpy(&f.b[10], kAp, 6);
-  memcpy(&f.b[16], kAp, 6);
-  f.b[22] = 0x30;  // sequence
-  f.b[24] = reason & 0xff;
-  f.b[25] = reason >> 8;
-  const uint32_t c = crc32(f.b.data(), 26);
-  for (int i = 0; i < 4; i++) f.b.push_back((c >> (8 * i)) & 0xff);
-  f.sig_len = uint32_t(f.b.size());  // 30
-  while (f.b.size() % 4) f.b.push_back(0);
-  return f;
+static std::vector<uint8_t> mgmt(uint8_t fc, const uint8_t *a1, uint16_t reason) {
+  std::vector<uint8_t> b(26, 0);
+  b[0] = fc;
+  memcpy(&b[4], a1, 6);
+  memcpy(&b[10], kAp, 6);
+  memcpy(&b[16], kAp, 6);
+  b[24] = reason & 0xff;
+  b[25] = reason >> 8;
+  return b;
 }
 
-static ApDrop check(const Frame &f) {
-  return ap_drop_check(f.b.data(), uint32_t(f.b.size()), f.sig_len, crc32);
+static ApDrop check(const std::vector<uint8_t> &b) { return ap_drop_check(b.data(), uint32_t(b.size())); }
+
+static void test_a_unicast_one_with_a_defined_reason_acts_at_once() {
+  assert(check(mgmt(0xc0, kUs, 7)) == ApDrop::kAct);   // class 3 frame from a non-associated STA
+  assert(check(mgmt(0xa0, kUs, 8)) == ApDrop::kAct);   // leaving
+  assert(check(mgmt(0xc0, kUs, 1)) == ApDrop::kAct);
+  assert(check(mgmt(0xa0, kUs, 66)) == ApDrop::kAct);  // the last defined code
 }
 
-static void test_the_crc_is_the_fcs() {
-  // The FCS of "123456789" (the CRC-32 check value).
-  assert(crc32(reinterpret_cast<const uint8_t *>("123456789"), 9) == 0xcbf43926u);
+static void test_a_group_addressed_one_is_rechecked_with_the_ap() {
+  assert(check(mgmt(0xc0, kBcast, 3)) == ApDrop::kRecheck);
+  assert(check(mgmt(0xa0, kBcast, 3)) == ApDrop::kRecheck);
+  static const uint8_t mcast[6] = {0x01, 0x00, 0x5e, 0x00, 0x00, 0x01};
+  assert(check(mgmt(0xc0, mcast, 3)) == ApDrop::kRecheck);
+  // A router restarting: it no longer ACKs, so the lamp drops the link and re-joins.
+  assert(ap_drop_after_recheck(false));
+  // The AP ACKs: still associated (a real drop comes back as a unicast deauth, reason 7).
+  assert(!ap_drop_after_recheck(true));
 }
 
-static void test_a_genuine_deauth_or_disassoc_acts_unicast_and_broadcast() {
-  static const uint8_t bcast[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
-  assert(check(mgmt(0xc0, kUs, 7)) == ApDrop::kAct);
-  assert(check(mgmt(0xa0, kUs, 8)) == ApDrop::kAct);
-  // A router restarting deauthenticates everyone at once: still acted on.
-  assert(check(mgmt(0xc0, bcast, 3)) == ApDrop::kAct);
-  assert(check(mgmt(0xa0, bcast, 3)) == ApDrop::kAct);
-  // The FCS decides, not the reason: an AP that sends a reserved code is still obeyed.
-  assert(check(mgmt(0xa0, kUs, 0)) == ApDrop::kAct);
-}
-
-static void test_a_damaged_frame_does_not() {
-  // Our AP's beacon (0x80) with one bit flipped reads as a disassoc: its FCS is the beacon's.
-  Frame f = mgmt(0x80, kUs, 0x1234);
-  f.b[0] = 0xa0;
-  assert(check(f) == ApDrop::kDamaged);
-  // A QoS Null (0xc8, QoS control 0) one bit from a deauth: "reason 0".
-  f = mgmt(0xc8, kUs, 0);
-  f.b[0] = 0xc0;
-  assert(check(f) == ApDrop::kDamaged);
-  // A genuine deauth damaged after its header: zeroed bytes, a flipped reason bit.
-  f = mgmt(0xc0, kUs, 7);
-  f.b[24] = 0;
-  assert(check(f) == ApDrop::kDamaged);
-  f = mgmt(0xc0, kUs, 7);
-  f.b[12] ^= 0x10;
-  assert(check(f) == ApDrop::kDamaged);
-  // A short PHY length (#1793's control): the MPDU ends 4 bytes early, the "FCS" is data.
-  f = mgmt(0xc0, kUs, 7);
-  f.sig_len -= 4;
-  assert(check(f) == ApDrop::kDamaged);
-  f.b.push_back(0);
-  f.b.push_back(0);
-  f.b.push_back(0);
-  f.b.push_back(0);
-  f.sig_len = 30;
-  f.b[29] ^= 1;  // the FCS itself hit
-  assert(check(f) == ApDrop::kDamaged);
-}
-
-static void test_without_the_fcs_only_a_defined_reason_counts() {
-  Frame f = mgmt(0xc0, kUs, 7);
-  f.sig_len = 0;  // unknown
-  assert(check(f) == ApDrop::kAct);
-  f = mgmt(0xa0, kUs, 0);
-  f.sig_len = 0;
+static void test_a_damaged_frame_with_a_reserved_reason_does_not() {
+  // A QoS Null (0xc8, QoS control 0) with one bit flipped: a deauth with "reason 0", the
+  // CI 51180468887 false disconnect.
+  std::vector<uint8_t> f = mgmt(0xc8, kUs, 0);
+  f[0] = 0xc0;
   assert(check(f) == ApDrop::kBadReason);
-  f = mgmt(0xa0, kUs, 4096 + 300);  // a beacon timestamp's low bits
-  f.sig_len = 64;                    // past the buffer: the FCS is not in it
+  // Our AP's beacon (0x80) one bit from a disassoc: its "reason" is the TSF's low 16 bits.
+  f = mgmt(0x80, kBcast, 0x1a40);
+  f[0] = 0xa0;
   assert(check(f) == ApDrop::kBadReason);
-  // Shorter than a reason field: nothing to go on.
+  assert(check(mgmt(0xa0, kUs, 67)) == ApDrop::kBadReason);
+  // Cut short before the reason: nothing to act on.
   f = mgmt(0xc0, kUs, 7);
-  assert(ap_drop_check(f.b.data(), 24, 0, crc32) == ApDrop::kBadReason);
+  assert(ap_drop_check(f.data(), 24) == ApDrop::kBadReason);
 }
 
 int main(int argc, char **argv) {
   return rr::RunCases(argc, argv, "ap_drop",
-                       {
-                           {"the_crc_is_the_fcs", test_the_crc_is_the_fcs},
-                           {"a_genuine_deauth_or_disassoc_acts_unicast_and_broadcast",
-                            test_a_genuine_deauth_or_disassoc_acts_unicast_and_broadcast},
-                           {"a_damaged_frame_does_not", test_a_damaged_frame_does_not},
-                           {"without_the_fcs_only_a_defined_reason_counts",
-                            test_without_the_fcs_only_a_defined_reason_counts},
-                       });
+                      {
+                          {"unicast_defined_reason_acts", test_a_unicast_one_with_a_defined_reason_acts_at_once},
+                          {"group_addressed_rechecked", test_a_group_addressed_one_is_rechecked_with_the_ap},
+                          {"damaged_reserved_reason_ignored", test_a_damaged_frame_with_a_reserved_reason_does_not},
+                      });
 }

@@ -7,15 +7,16 @@ hitl_mesh_clock_schedule.setup_pair (flash, wire-provision onto the rig AP, an e
 is the lamp under test, b the helper: its dev console's `WIFI SPOOF` sends a deauth /
 disassoc to a's MAC as if from the AP (A2 = A3 = the BSSID), unicast:
 
-  damaged   --damaged-n of each kind with the PHY length 4 bytes short (every receiver's FCS
-            check fails, as on a frame damaged on the air): a logs them ignored, keeps its
-            link (no "WiFi DEAUTH/DISASSOC" line) and the app's wss session on it answers
-  genuine   one deauth (reason 7), then one disassoc (reason 8), good FCS: to a it is the
+  damaged   --damaged-n of each kind with a reserved reason code, as a frame damaged on the
+            air reads (alternately 0, CI 51180468887's false disconnect from a QoS Null, and
+            0x1a40, a beacon's TSF bits): a logs them ignored, keeps its link (no "WiFi
+            DEAUTH/DISASSOC" line) and the app's wss session on it answers
+  genuine   one deauth (reason 7), then one disassoc (reason 8), defined reasons: to a it is the
             AP's. a drops the link within ap_drop_core.GATE_ACT_MS of b's send (rig clock,
             both consoles on one rig) and is back (4-way complete) within GATE_REJOIN_S
 
 Unicast only: a group-addressed spoof would reach every lamp on the rig's AP, other tests'
-too. The broadcast case is the same check on the same bytes (ap_drop_test, host). The target
+too. The broadcast case (a re-check with the AP first) is host-tested (ap_drop_test). The target
 is a's own MAC, read from a's console in this reservation, and the firmware sends only to a
 lamp it hears in its own mesh (this run's key): never another test's lamp or anyone else's
 device. The command exists only in the dev image (release_strings_test).
@@ -59,9 +60,12 @@ def _mac(d) -> str:
     return re.search(r"mac ([0-9a-f:]{17})", line).group(1)
 
 
-def _spoof(h, kind: str, mac: str, reason: int, damaged: bool) -> bool:
+DAMAGED_REASONS = (0, 0x1A40)
+
+
+def _spoof(h, kind: str, mac: str, reason: int) -> bool:
     m = h.mark()
-    h.send(f"WIFI SPOOF {kind} {mac} {reason}{' damaged' if damaged else ''}")
+    h.send(f"WIFI SPOOF {kind} {mac} {reason}")
     line = h.wait_raw(r"\[wifi\] console: (spoofed|SPOOF)", 5.0, m)
     if "refused" in line:
         _log(f"helper refused: {line.strip()}")
@@ -73,8 +77,9 @@ async def damaged_phase(t, h, mac: str, kind: str, args) -> core.Phase:
     c = await Conn.open(t.url)
     try:
         it, ih = _n(t), _n(h)
-        for _ in range(args.damaged_n):
-            p.sent += await asyncio.to_thread(_spoof, h, kind, mac, 7, True)
+        for i in range(args.damaged_n):
+            reason = DAMAGED_REASONS[i % len(DAMAGED_REASONS)]
+            p.sent += await asyncio.to_thread(_spoof, h, kind, mac, reason)
             await asyncio.sleep(args.gap_s)
         await asyncio.sleep(2.0)
         try:
@@ -97,7 +102,7 @@ async def damaged_phase(t, h, mac: str, kind: str, args) -> core.Phase:
 def genuine_phase(t, h, mac: str, kind: str, reason: int, args) -> core.Phase:
     p = core.Phase(kind, False)
     it, ih, m = _n(t), _n(h), t.mark()
-    p.sent = int(_spoof(h, kind, mac, reason, False))
+    p.sent = int(_spoof(h, kind, mac, reason))
     try:
         t.wait_raw(r"\*\*\* WiFi (DEAUTH|DISASSOC)", 5.0, m)
         t.wait_raw(r"4-WAY COMPLETE", core.GATE_REJOIN_S + 5.0, m)

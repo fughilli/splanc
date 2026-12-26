@@ -1,9 +1,9 @@
 """ap_drop (#1793): the verdict for hitl_ap_drop.py, pure so //pi/hitl/tests can cover it.
 
-A lamp must not drop its Wi-Fi link on a deauth / disassoc damaged on the air (its FCS fails:
-the helper DUT sends it with the PHY length 4 bytes short), and must still drop it on a
-genuine one, as fast as before (the helper's spoofed frame with a good FCS: to the lamp it is
-the AP's). Lines are (rig-clock µs, text) from the two DUTs' consoles on one rig.
+A lamp must not drop its Wi-Fi link on a deauth / disassoc damaged on the air (a reserved
+reason code: the helper DUT sends 0 or 0x1a40), and must still drop it on a genuine one, as
+fast as before (the helper's spoofed frame with a defined reason: to the lamp it is the
+AP's). Lines are (rig-clock µs, text) from the two DUTs' consoles on one rig.
 """
 
 from __future__ import annotations
@@ -18,9 +18,9 @@ GATE_ACT_MS = 500.0
 GATE_REJOIN_S = 30.0
 
 _DROP = re.compile(r"\*\*\* WiFi (DEAUTH|DISASSOC) \(reason=(\d+)\)")
-_IGNORED = re.compile(r"\[wifi\] ignored a damaged (deauth|disassoc) .* n=(\d+)")
+_IGNORED = re.compile(r"\[wifi\] ignored a (deauth|disassoc) .* n=(\d+)")
 _SPOOFED = re.compile(
-    r"\[wifi\] console: spoofed (deauth|disassoc) to \S+ reason=(\d+)( damaged)? submit=(\d)"
+    r"\[wifi\] console: spoofed (deauth|disassoc) to \S+ reason=(\d+) submit=(\d)"
 )
 _LINK_UP = "4-WAY COMPLETE"
 _WSS_CLOSED = "[wss] closed"
@@ -54,7 +54,7 @@ def ignored(lines: list[tuple[int, str]]) -> int:
 
 
 def spoof_times(lines: list[tuple[int, str]]) -> list[int]:
-    return [t for t, s in lines if (m := _SPOOFED.search(s)) and m.group(4) == "1"]
+    return [t for t, s in lines if (m := _SPOOFED.search(s)) and m.group(3) == "1"]
 
 
 def summary(p: Phase) -> dict:

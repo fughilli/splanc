@@ -3174,7 +3174,7 @@ cc_library(
     hdrs = ["psk_reject.h"],
 )
 
-# A deauth / disassoc from our AP is acted on only when its own FCS matches (#1793).
+# A deauth / disassoc from our AP: a reserved reason is ignored, a group one re-checked (#1793).
 cc_library(
     name = "ap_drop",
     hdrs = ["ap_drop.h"],

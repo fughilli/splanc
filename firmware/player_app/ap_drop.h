@@ -2,16 +2,23 @@
 //
 // The C6's MAC hands up every frame, also one whose FCS failed: a frame damaged on the air
 // reaches the transport unflagged (the RX vector's rx_state / rxend_state stay 0 on a bad
-// FCS; #1793's positive control). Encrypted data and the mesh envelope reject such a frame by
-// their MIC; a deauth or disassoc carries none (no PMF), so a damaged frame of ours whose
-// first byte lands on 0xc0 / 0xa0 (our AP's beacon 0x80 is one bit from 0xa0, a QoS Null
-// 0xc8 one bit from 0xc0) used to drop the link: re-join, lease and every wss session gone
-// (CI 51180468887: "WiFi DISASSOC (reason=0)", the AP still holding the association).
+// FCS). Encrypted data and the mesh envelope reject such a frame by their MIC; a deauth or
+// disassoc carries none (no PMF), so a damaged frame of ours whose first byte lands on
+// 0xc0 / 0xa0 (a QoS Null 0xc8 is one bit from a deauth, QoS data 0x88 two from a disassoc;
+// their QoS control sits where the reason does) used to drop the link: re-join, lease and
+// every wss session gone (CI 51180468887: "WiFi DISASSOC (reason=0)", the AP still holding
+// the association).
 //
-// So the station checks the frame's own FCS first: the reap keeps the 4 bytes after the MPDU
-// and the RX vector says where it ends (sig_len, FCS included). A real deauth passes it,
-// unicast or broadcast, and acts as fast as before; a damaged one is dropped. Only when the
-// FCS is not in the buffer (a truncated reap) does it fall back to a defined reason code.
+// The FCS can't be checked: the reap keeps the MPDU and not its 4 FCS bytes (#1793's census,
+// rig-2: the RX vector's sig_len, FCS included, ran past the reaped frame on every one of
+// ~42,000 frames). So:
+//   - a reserved reason code (0, or past the defined ones) is not acted on: the observed
+//     false disconnect was reason 0, and a damaged beacon's "reason" is its TSF's low bits;
+//   - a unicast one with a defined reason acts at once, as before;
+//   - a group-addressed one (a router restarting deauthenticates everyone) is re-checked with
+//     the AP first: a null-data frame to it. No ACK: the AP is gone, act. An ACK: the AP is
+//     there; if it really dropped us it answers our frame with a unicast deauth (class 3 frame
+//     from a station not associated, reason 7), which acts by the rule above.
 #pragma once
 
 #include <cstdint>
@@ -19,34 +26,24 @@
 namespace lm_join {
 
 enum class ApDrop : uint8_t {
-  kAct,        // genuine (FCS good, or no FCS to check and a defined reason): drop the link
-  kDamaged,    // its FCS does not match: a frame damaged on the air, not from the AP
-  kBadReason,  // no FCS to check and a reserved reason code: not acted on
+  kAct,        // drop the link and re-join
+  kBadReason,  // a reserved reason code: a damaged frame, not from the AP
+  kRecheck,    // group-addressed: ask the AP first (ap_drop_after_recheck)
 };
-
-// IEEE 802.3 CRC-32 over `n` bytes (the FCS's: reflected, init and final xor 0xffffffff):
-// esp_rom_crc32_le(0, p, n) on the device.
-using Crc32 = uint32_t (*)(const uint8_t *p, uint32_t n);
-
-// The smallest deauth / disassoc MPDU: 24-byte header, 2-byte reason, 4-byte FCS.
-constexpr uint32_t kApDropMinMpdu = 30;
 
 // Reason codes 1..66 are defined (IEEE 802.11-2020 Table 9-49); 0 is reserved.
 inline bool ap_drop_reason_defined(uint16_t r) { return r >= 1 && r <= 66; }
 
-// `f`/`n`: the frame as reaped (FC first; `n` may run past the MPDU to the 4-byte boundary).
-// `sig_len`: the RX vector's MPDU length with the FCS (0: unknown).
-inline ApDrop ap_drop_check(const uint8_t *f, uint32_t n, uint32_t sig_len, Crc32 crc) {
-  // Shorter than any deauth: the PHY length or the frame type was damaged.
-  if (sig_len != 0 && sig_len < kApDropMinMpdu) return ApDrop::kDamaged;
-  if (sig_len != 0 && sig_len <= n) {
-    const uint8_t *fcs = f + sig_len - 4;
-    const uint32_t want = uint32_t(fcs[0]) | uint32_t(fcs[1]) << 8 | uint32_t(fcs[2]) << 16 |
-                          uint32_t(fcs[3]) << 24;
-    return crc(f, sig_len - 4) == want ? ApDrop::kAct : ApDrop::kDamaged;
-  }
+// `f`/`n`: the frame as handed up (FC first). Its A1 / A2 / A3 have already matched us (or a
+// group address) and our AP.
+inline ApDrop ap_drop_check(const uint8_t *f, uint32_t n) {
   const uint16_t reason = n >= 26 ? uint16_t(f[24] | f[25] << 8) : 0;
-  return ap_drop_reason_defined(reason) ? ApDrop::kAct : ApDrop::kBadReason;
+  if (!ap_drop_reason_defined(reason)) return ApDrop::kBadReason;
+  return (f[4] & 0x01) ? ApDrop::kRecheck : ApDrop::kAct;
 }
+
+// After kRecheck: did the AP ACK our null-data frame? No ACK (gone, restarting): act. ACK:
+// stay; a real drop comes back as a unicast deauth.
+inline bool ap_drop_after_recheck(bool ap_acked) { return !ap_acked; }
 
 }  // namespace lm_join
