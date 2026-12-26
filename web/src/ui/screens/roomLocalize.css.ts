@@ -28,6 +28,7 @@ const CSS = `
 .room-inset { width:min(46vw, 260px); height:min(46vw, 260px); border-radius:var(--sp-2);
   background:rgba(0,0,0,.45); align-self:flex-end; }
 .room-screen--capture { position:fixed; inset:0; padding:0; z-index:5; }
+.room-screen--capture .room-hud { padding-left:calc(env(safe-area-inset-left, 0px) + var(--sp-3)); padding-right:calc(env(safe-area-inset-right, 0px) + var(--sp-3)); }
 .room-video { position:fixed; inset:0; width:100%; height:100%; object-fit:cover; z-index:0; background:#000; }
 .room-hud { position:relative; z-index:1; display:flex; flex-direction:column; gap:var(--sp-2); padding:var(--sp-3);
   min-height:100%; box-sizing:border-box; justify-content:space-between; color:#fff; }
