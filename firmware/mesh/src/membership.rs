@@ -500,6 +500,11 @@ struct MyRequest {
     sent_us: i64,
 }
 
+/// How long after a first advert at a newer epoch a second one (any sender) still confirms it
+/// (`Membership::newer`): members advertise every second, so a real new epoch is confirmed in
+/// about one; two damaged adverts landing on the same epoch this close together are not seen.
+const NEWER_WINDOW_S: u16 = 10;
+
 /// One device's membership.
 pub struct Membership {
     pub me: NodeId,
@@ -516,10 +521,11 @@ pub struct Membership {
     rx_ok: u32,
     rx_bad: u32,
     key_suspect: bool,
-    /// A newer epoch than ours heard in adverts: (that epoch, adverts at it). Adverts are plain
-    /// frames and the radio hands up damaged ones (#1793): one damaged epoch byte must not
-    /// demote a keyed member, so a newer epoch counts from its second advert.
-    newer: (u8, u8),
+    /// A newer epoch than ours heard in adverts: (that epoch, adverts at it, the first one's
+    /// time in s, wrapping). Adverts are plain frames and the radio hands up damaged ones
+    /// (#1793): one damaged epoch byte must not demote a keyed member, so a newer epoch counts
+    /// from its second advert within NEWER_WINDOW_S (members advertise every second).
+    newer: (u8, u8, u16),
     admitted: [Option<(KeyHash, i64)>; ADMITTED],
     /// Pending joins a gateway lists for the app ("New fixture nearby: admit?").
     pub gateway_pending: [Option<PendingJoin>; GATEWAY_PENDING],
@@ -557,7 +563,7 @@ impl Membership {
             rx_ok: 0,
             rx_bad: 0,
             key_suspect: false,
-            newer: (0, 0),
+            newer: (0, 0, 0),
             admitted: [None; ADMITTED],
             gateway_pending: [None; GATEWAY_PENDING],
             #[cfg(feature = "open_mode")]
@@ -673,12 +679,14 @@ impl Membership {
         self.join_since_us = None;
     }
 
-    /// One more advert at `epoch` (newer than ours): true from its second.
-    fn newer_twice(&mut self, epoch: u8) -> bool {
-        if self.newer.0 == epoch {
+    /// One more advert at `epoch` (newer than ours): true from its second within
+    /// NEWER_WINDOW_S of the first.
+    fn newer_twice(&mut self, now_us: i64, epoch: u8) -> bool {
+        let now_s = (now_us / 1_000_000) as u16;
+        if self.newer.1 > 0 && self.newer.0 == epoch && now_s.wrapping_sub(self.newer.2) <= NEWER_WINDOW_S {
             self.newer.1 = self.newer.1.saturating_add(1);
         } else {
-            self.newer = (epoch, 1);
+            self.newer = (epoch, 1, now_s);
             self.stats.newer_once += 1;
         }
         self.newer.1 >= 2
@@ -824,7 +832,7 @@ impl Membership {
                 // A newer epoch than ours counts from its second advert (`newer`): one advert
                 // damaged on the air must not send a keyed member to ask for a key that does not
                 // exist. Without a key there is nothing to lose: the first counts.
-                if a.epoch > s.epoch && s.has_key() && !self.newer_twice(a.epoch) {
+                if a.epoch > s.epoch && s.has_key() && !self.newer_twice(now_us, a.epoch) {
                     return (None, Note::None);
                 }
                 // Keep the newest epoch's advert, and the latest nonce from that sender.
@@ -1512,6 +1520,9 @@ mod tests {
         a.hear(SEARCH_US + 3, 2, &adv);
         assert_eq!((a.m.phase(), a.m.stats.newer_once), (Phase::Member, 2));
         assert!(a.poll(SEARCH_US + 4).is_none(), "no join request");
+        // The same damaged epoch again, but long after: a first again, not a second.
+        a.hear(SEARCH_US + 3 + (NEWER_WINDOW_S as i64 + 1) * 1_000_000, 2, &adv);
+        assert_eq!((a.m.phase(), a.m.stats.newer_once), (Phase::Member, 3));
     }
 
     /// An open mesh's member (epoch 3, an admin key, a site secret it never hands out).
