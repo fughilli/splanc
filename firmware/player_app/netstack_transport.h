@@ -69,6 +69,10 @@ void netstack_restore_credentials(const char *ssid, const char *pass);
 // rekey is visible even when it scrolls past the serial-log tail).
 uint32_t netstack_rekey_count(void);
 
+// Bytes and newline-terminated lines read off the USB-serial console since boot (injected
+// lines excluded), surfaced in the status line as con_rx=<bytes>/<lines>.
+void netstack_console_rx(uint32_t *bytes, uint32_t *lines);
+
 // Diagnostics for the periodic status line: TCP receive/retransmit counters, RX-ring
 // high-water / full polls, and the longest gap between two netstack_loop() passes since the
 // last call (reset on read). Formats one "[net] ..." fragment into `buf`.
