@@ -251,7 +251,7 @@ def no_reboot_no_park(gate, lines):
             yield rec(g, "control_latency", v, "s", 3.0, stat="p50")
         v = _num(kv.get("control_max"))
         if v is not None:
-            yield rec(g, "control_latency", v, "s", 15.0, stat="max")
+            yield rec(g, "control_latency", v, "s", 4.5, stat="max")
 
 
 # ---- heavy_effect_reachability (core: handshake <= 8 s; rejoin/boot first ok <= 60
