@@ -10,9 +10,11 @@ A `nohitl` train ran no suite, so its merge runs it here, but in the rigs' pr-ci
 merges. Any other run, and any doubt, keeps the top class. The run still turns main red if it fails.
 
 A train selects its tests against the commit it was built on (train_base.py), so it only covers
-its own changes. It vouches for the whole tree only if that commit is covered too: the commit's
-tree must be one a train that passed the suite was tested on, and unless that commit has landed on
-main, the same must hold for the commit *that* train was built on, and so on.
+its own changes. It vouches for the whole tree only if that commit is covered too: some train that
+passed the suite was tested on the commit's tree, and so on for the commit *that* train was built
+on, as far back as the list of trains goes. There the chain must have reached main. Commits are
+matched by tree, never by sha: a train is built on the runner's own copies of the commits ahead of
+it, which land on main as other (squash) commits.
 
 Also skip when main has already moved past the commit and the newer push runs its own gate.
 
@@ -33,7 +35,8 @@ from train_base import fetch, named_base
 
 MAX_TRAINS = 30  # newest train PRs to compare; the one that just merged is at the top
 TOP_CLASS = "merge-queue"
-MAX_CHAIN = 10  # trains built on trains; the runner never has more than 5
+MAX_CHAIN = 20  # trains to follow back; each landed right before the next
+MAIN_COMMITS = 200  # how far back a train's base may have landed
 BOT_DATA = re.compile(r"^pi/hitl/observability/[^/]+/data/")  # = mergetrain.py's BENIGN_PATH
 SKIP_CI = re.compile(r"\[(skip ci|ci skip|no ci|skip actions|actions skip)\]", re.I)
 
@@ -103,48 +106,63 @@ class Trains:
             self._passed[t["number"]] = hitl_passed(got["check_runs"])
         return self._passed[t["number"]]
 
-    def vouching(self, commit: str, depth: int = 0) -> tuple[dict, int] | None:
-        """(train, bot data files apart) that covers everything up to commit's tree, or None."""
+    def on_tree(self, commit: str) -> list[tuple[dict, int]]:
+        """The trains tested on commit's tree, each with how many bot data files differ."""
+        out = []
         for t in self.trains:
-            name = f"#{t['number']} ({t['ref']})"
             try:
                 self.git.fetch(t)
                 changed = self.git.changed(t["sha"], commit)
-                if not same_tree(changed):
-                    continue
-                if depth == 0:
-                    self.same.append(t)
-                if not self.passed(t):
-                    self.notes.append(
-                        f"{name} has the tree of {commit[:10]} but no passing hitl_tests"
-                    )
-                    continue
-                if self.base_covered(t, depth):
-                    return t, len(changed)
-                self.notes.append(f"{name} was built on {t['base'][:10]}, which no train covers")
             except Exception as e:  # noqa: BLE001 - any doubt runs the suite
                 self.unsure = True
-                self.notes.append(f"could not check {name} ({e})")
+                self.note(f"could not check #{t['number']} ({t['ref']}) ({e})")
+                continue
+            if same_tree(changed):
+                out.append((t, len(changed)))
+        return out
+
+    def note(self, text: str) -> None:
+        if text not in self.notes:
+            self.notes.append(text)
+
+    def vouching(self) -> tuple[dict, int] | None:
+        """(train, bot data files apart) that covers everything up to main's tree, or None."""
+        same = self.on_tree(self.sha)
+        self.same = [t for t, _ in same]
+        for t, data in same:
+            if self.covers(t):
+                return t, data
         return None
+
+    def covers(self, t: dict, depth: int = 0) -> bool:
+        """t passed, and so did what it was built on."""
+        name = f"#{t['number']} ({t['ref']})"
+        try:
+            if not self.passed(t):
+                self.note(f"{name} has no passing hitl_tests")
+                return False
+            base = t["base"]
+            if base is None:
+                return True  # it was compared with main, so with everything ahead of it
+            if base == t["sha"]:
+                self.note(f"{name} names itself as its base")
+                return False
+            before = [x for x, _ in self.on_tree(base) if x is not t]
+            if before and depth < MAX_CHAIN:
+                if any(self.covers(x, depth + 1) for x in before):
+                    return True
+            elif (before or depth) and self.git.landed(base):
+                return True  # the end of the list, on main: older pushes had their own gate
+            self.note(f"{name} was built on {base[:10]}, which no train covers")
+        except Exception as e:  # noqa: BLE001 - any doubt runs the suite
+            self.unsure = True
+            self.note(f"could not check {name} ({e})")
+        return False
 
     def rig_class(self) -> str:
         """The class for main's own run: pr-ci if only nohitl trains tested this tree."""
         spare = self.same and not self.unsure and all(t["nohitl"] for t in self.same)
         return "pr-ci" if spare else TOP_CLASS
-
-    def base_covered(self, t: dict, depth: int) -> bool:
-        base = t["base"]
-        if base is None:
-            return True  # it was compared with main, so with everything ahead of it
-        if depth >= MAX_CHAIN or base == t["sha"]:
-            return False
-        if self.git.is_ancestor(base, self.sha):  # landed: its own push had its own gate
-            return any(
-                same_tree(self.git.changed(x["sha"], base)) and self.passed(x)
-                for x in self.trains
-                if x is not t and self.git.fetch(x)
-            )
-        return self.vouching(base, depth + 1) is not None
 
 
 def decide(sha: str, repo: str, api, git) -> tuple[bool, str, str]:
@@ -158,7 +176,7 @@ def decide(sha: str, repo: str, api, git) -> tuple[bool, str, str]:
     except Exception as e:  # noqa: BLE001 - any doubt runs the suite
         notes.append(f"could not list the train PRs ({e})")
     known = Trains(repo, sha, trains, api, git)
-    got = known.vouching(sha)
+    got = known.vouching()
     notes += known.notes
     if got:
         t, data = got
@@ -196,28 +214,29 @@ class Git:
     """The checkout. Only commits and trees are fetched: names of changed files need no blobs."""
 
     def __init__(self, sha: str):
+        self.sha = sha
         self.fetched: set[int] = set()
+        self._changed: dict[tuple[str, str], list[str]] = {}
         fetch(sha, "--filter=blob:none")
 
-    def fetch(self, pr: dict) -> bool:
+    def fetch(self, pr: dict) -> None:
         if pr["number"] not in self.fetched:
             fetch(f"refs/pull/{pr['number']}/head", "--filter=blob:none")
             got = _run("git", "rev-parse", "FETCH_HEAD").strip()
             if got != pr["sha"]:
                 raise RuntimeError(f"fetched {got[:10]}, expected {pr['sha'][:10]}")
             self.fetched.add(pr["number"])
-        return True
 
     def changed(self, a: str, b: str) -> list[str]:
-        return _run("git", "diff", "--no-renames", "--name-only", a, b).splitlines()
+        if (a, b) not in self._changed:
+            out = _run("git", "diff", "--no-renames", "--name-only", a, b)
+            self._changed[a, b] = out.splitlines()
+        return self._changed[a, b]
 
-    def is_ancestor(self, a: str, b: str) -> bool:
-        r = subprocess.run(
-            ["git", "merge-base", "--is-ancestor", a, b], capture_output=True, text=True
-        )
-        if r.returncode not in (0, 1):
-            raise RuntimeError(f"git merge-base: {r.stderr.strip()[:200]}")
-        return r.returncode == 0
+    def landed(self, commit: str) -> bool:
+        """Main had this tree at some point in its last MAIN_COMMITS commits."""
+        log = ("log", "--first-parent", f"-n{MAIN_COMMITS}", "--format=%H")
+        return any(same_tree(self.changed(commit, c)) for c in _run("git", *log, self.sha).split())
 
 
 def main() -> int:
