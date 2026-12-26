@@ -25,6 +25,7 @@
 #include "esp_heap_caps.h"
 #include "esp_system.h"
 #include "esp_mac.h"
+#include "esp_random.h"
 #include "esp_timer.h"
 #include "firmware/player_app/serial_log.h"
 
@@ -71,6 +72,7 @@ void ns_ble_set_addr(const uint8_t *mac);
 // advert, controller-duty-cycled scanning, and the beacon of an advertising report.
 void ns_ble_set_beacon(const uint8_t *b);
 void ns_ble_scan(uint32_t permille);
+void ns_ble_scan_tick(uint32_t now_ms, uint32_t rnd);
 uint32_t ns_ble_scanning();
 uint32_t ns_ble_beacon_of_report(const uint8_t *params, uint32_t len, uint8_t *out);
 
@@ -563,6 +565,7 @@ void improv_ble_poll() {
   // A host-initiated command the state machine has queued: a live rename's scan-response
   // refresh that had to wait for the previous one to complete (ns_ble_poll_cmd is idle
   // otherwise — it never emits mid-bring-up or while a central is connected).
+  ns_ble_scan_tick(millis(), esp_random());
   uint32_t c = ns_ble_poll_cmd(out, sizeof out);
   if (c) hci_send(out, c);
   // Flush queued characteristic notifications on EVERY poll, not only when an HCI packet
