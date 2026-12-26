@@ -22,6 +22,23 @@ from typing import Any, Dict, List, Optional
 from google.protobuf import json_format, text_format
 from ledmapper_pb2 import BoardCapabilities
 
+# Which checked-in descriptor a board runs, by the board name the rig declares for a
+# unit (hitl-app.nix dutBoards -> /run/hitl/dut/board-<unit>; "" = none declared).
+# Mirrors firmware/player_app/board_id.h: the C6 player embeds both descriptors and
+# installs the XIAO one on a board set to "xiao-c6" ("xiao" is its alias there).
+DESCRIPTOR_FOR_BOARD = {
+    "": "board_caps.textproto",
+    "default": "board_caps.textproto",
+    "xiao-c6": "board_caps_xiao.textproto",
+    "xiao": "board_caps_xiao.textproto",
+}
+
+
+def descriptor_for_board(board: str) -> Optional[str]:
+    """The descriptor file (basename, in firmware/player_app) a board declared as
+    `board` reports, or None for a board name no descriptor covers."""
+    return DESCRIPTOR_FOR_BOARD.get(board.strip())
+
 
 def parse_expected(textproto: str) -> Dict[str, Any]:
     """Parse a BoardCapabilities textproto into the same dict shape
