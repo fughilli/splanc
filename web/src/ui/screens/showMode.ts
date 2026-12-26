@@ -1126,7 +1126,7 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
       appearanceUnsub = subscribeAppearance(syncTileMotion);
       syncFixtures();
       render();
-      void loadLibrary();
+      const library = loadLibrary();
       if (connected()) onConnected();
       pollTimer = setInterval(() => void poll(), POLL_MS);
       // Route hardware MIDI into the show transport (no permission prompt here —
@@ -1157,6 +1157,7 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
       });
       void strips[0].refresh();
       void strips[1].refresh();
+      return library;
     },
     onUnmount: () => {
       mounted = false;
