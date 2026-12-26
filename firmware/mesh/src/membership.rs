@@ -474,6 +474,9 @@ pub struct MembershipStats {
     /// Discovery: open meshes latched onto, and given up on.
     pub discovered: u32,
     pub discover_gave_up: u32,
+    /// Adverts that named a newer epoch than ours the first time (a rotation, or one damaged on
+    /// the air: it takes a second to act on).
+    pub newer_once: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -513,6 +516,10 @@ pub struct Membership {
     rx_ok: u32,
     rx_bad: u32,
     key_suspect: bool,
+    /// A newer epoch than ours heard in adverts: (that epoch, adverts at it). Adverts are plain
+    /// frames and the radio hands up damaged ones (#1793): one damaged epoch byte must not
+    /// demote a keyed member, so a newer epoch counts from its second advert.
+    newer: (u8, u8),
     admitted: [Option<(KeyHash, i64)>; ADMITTED],
     /// Pending joins a gateway lists for the app ("New fixture nearby: admit?").
     pub gateway_pending: [Option<PendingJoin>; GATEWAY_PENDING],
@@ -550,6 +557,7 @@ impl Membership {
             rx_ok: 0,
             rx_bad: 0,
             key_suspect: false,
+            newer: (0, 0),
             admitted: [None; ADMITTED],
             gateway_pending: [None; GATEWAY_PENDING],
             #[cfg(feature = "open_mode")]
@@ -663,6 +671,17 @@ impl Membership {
         self.discovered_us = None;
         (self.rx_ok, self.rx_bad, self.key_suspect) = (0, 0, false);
         self.join_since_us = None;
+    }
+
+    /// One more advert at `epoch` (newer than ours): true from its second.
+    fn newer_twice(&mut self, epoch: u8) -> bool {
+        if self.newer.0 == epoch {
+            self.newer.1 = self.newer.1.saturating_add(1);
+        } else {
+            self.newer = (epoch, 1);
+            self.stats.newer_once += 1;
+        }
+        self.newer.1 >= 2
     }
 
     /// Restore persisted state at boot (as if provisioned; searching first).
@@ -802,6 +821,12 @@ impl Membership {
             Some(&msg::T_ADVERT) => {
                 let Some(a) = Advert::decode(body) else { return self.malformed() };
                 self.stats.adverts_heard += 1;
+                // A newer epoch than ours counts from its second advert (`newer`): one advert
+                // damaged on the air must not send a keyed member to ask for a key that does not
+                // exist. Without a key there is nothing to lose: the first counts.
+                if a.epoch > s.epoch && s.has_key() && !self.newer_twice(a.epoch) {
+                    return (None, Note::None);
+                }
                 // Keep the newest epoch's advert, and the latest nonce from that sender.
                 if self.best.is_none_or(|b| a.epoch >= b.advert.epoch) {
                     self.best = Some(HeardAdvert { from: h.src, advert: a });
@@ -1452,11 +1477,41 @@ mod tests {
         b.m.provision(&Credentials { mesh_key: Some((4, [4; 16])), ..creds(true) }, ProvisionSource::App, 0);
         let adv = b.advert();
         a.hear(SEARCH_US + 1, 2, &adv);
+        assert_eq!(a.m.phase(), Phase::Member, "one advert at a newer epoch: not yet (#1793)");
+        let adv = b.advert();
+        a.hear(SEARCH_US + 1, 2, &adv);
         assert_eq!(a.m.phase(), Phase::Joining);
         let req = a.poll(SEARCH_US + 2).expect("asks at once (no request yet)");
         let acc = b.hear(SEARCH_US + 3, 1, &req).0.unwrap();
         a.hear(SEARCH_US + 4, 2, &acc);
         assert_eq!((a.m.state.unwrap().epoch, a.m.is_member()), (4, true));
+    }
+
+    /// A member's neighbour's advert damaged on the air into a newer epoch (#1793): the member
+    /// stays a member, keeps its best advert, and a later real advert at its own epoch changes
+    /// nothing; a second damaged one at another epoch does not add up with the first.
+    #[test]
+    fn one_damaged_advert_does_not_demote_a_member() {
+        let mut a = Dev::new(1);
+        a.m.provision(&creds(true), ProvisionSource::Factory, 0);
+        a.poll(SEARCH_US);
+        assert!(a.m.is_member());
+        let epoch = a.m.state.unwrap().epoch;
+        let mut b = Dev::new(2);
+        b.m.provision(&creds(true), ProvisionSource::Factory, 0);
+        let mut adv = b.advert();
+        assert_eq!(adv[1], epoch, "the advert's epoch byte");
+        adv[1] = epoch ^ 0x40;
+        a.hear(SEARCH_US + 1, 2, &adv);
+        assert_eq!(a.m.phase(), Phase::Member);
+        assert_eq!(a.m.stats.newer_once, 1);
+        a.hear(SEARCH_US + 2, 2, &b.advert());
+        assert_eq!(a.m.phase(), Phase::Member);
+        let mut adv = b.advert();
+        adv[1] = epoch ^ 0x10;
+        a.hear(SEARCH_US + 3, 2, &adv);
+        assert_eq!((a.m.phase(), a.m.stats.newer_once), (Phase::Member, 2));
+        assert!(a.poll(SEARCH_US + 4).is_none(), "no join request");
     }
 
     /// An open mesh's member (epoch 3, an admin key, a site secret it never hands out).
