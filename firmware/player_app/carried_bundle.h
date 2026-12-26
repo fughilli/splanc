@@ -1,12 +1,13 @@
 // The C6 front-end bundle this P4 build carries (firmware/p4/frontend_area/frontend_area.h):
-// in the area of the running slot, or at the tail of the running slot on the first boot
-// after an update from 1.19.x (which wrote it there), copied to the area then.
+// in the area of the running slot, or after the image in the running slot when 1.19.x
+// installed it (it writes the whole payload into the slot) or the board has no areas.
+// Used where it is: nothing is copied at boot.
 #pragma once
 
 #include "firmware/p4/c6flash/c6_flasher.h"
 
-// Finds it (once: a SHA-256 over ~1 MB of flash) and, if it was only at the slot's tail,
-// copies it into the area. Call from one task before the first carried_bundle().
+// Finds it (once: a SHA-256 over ~1 MB of flash; it only reads). Call from one task before
+// the first carried_bundle().
 void carried_bundle_init();
 
 // Whether this board can use the front-end areas (fe_area::areas_usable: a 16 MB flash and

@@ -1,0 +1,148 @@
+"""The P4 front-end area gate's pure half (hitl_p4_frontend_area.py): what the P4's serial
+log must show after each step, a partition table with something in the areas, where a
+payload's front end starts, and late frames while an update writes the slot vs the area.
+
+firmware/p4/frontend_area/frontend_area.h has the layout: the C6 front end the P4 carries
+lives in a 2 MB area per app slot above the partition table (0x700000, 0x900000).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import struct
+from dataclasses import dataclass, field
+
+AREAS = {0x010000: 0x700000, 0x400000: 0x900000}
+AREA_SIZE = 0x200000
+
+# The P4's own lines (carried_bundle.cpp, ota_p4.cpp, link_transport.cpp).
+AREAS_USABLE = re.compile(r"\[c6\] front-end areas: .*: usable")
+AREAS_NOT_USABLE = re.compile(r"\[c6\] front-end areas: .*NOT usable")
+BUNDLE_IN_SLOT = re.compile(r"\[c6\] bundle: after the image in (\w+)")
+BUNDLE_MISSING = re.compile(r"\[c6\] bundle: not in this slot's area")
+INTO_AREA = re.compile(r"front end: (\d+) B into (\w+)'s area at 0x([0-9a-f]+)")
+C6_UP = re.compile(r"\[link\] C6 front end up over SDIO")
+C6_NO_COMPARE = re.compile(r"this P4 holds no front end to compare")
+RUNNING = re.compile(r"Loaded app from partition at offset 0x([0-9a-f]+)")
+
+
+def image_len(app: bytes) -> int:
+    """An ESP app image's length from its headers (frontend_area.h: fe_area::ImageEnd)."""
+    if len(app) < 24 or app[0] != 0xE9:
+        raise ValueError("not an ESP app image")
+    segments, hash_appended = app[1], app[23] == 1
+    pos = 24
+    for _ in range(segments):
+        (n,) = struct.unpack_from("<I", app, pos + 4)
+        pos += 8 + n
+    pos = (pos + 1 + 15) & ~15
+    return pos + (32 if hash_appended else 0)
+
+
+def bundle_at(payload: bytes) -> int | None:
+    """Where the front end starts in an update payload; None for an older payload (the
+    image alone, its front end inside it)."""
+    at = (image_len(payload) + 0xFFF) & ~0xFFF
+    return at if at < len(payload) else None
+
+
+def table_with(table: bytes, label: str, offset: int, size: int) -> bytes:
+    """An ESP-IDF partition table binary with one more data entry (subtype 0x99, an
+    unknown one nothing opens), its MD5 line recomputed: a board with something of its
+    table above 0x700000."""
+    entries = []
+    for i in range(0, len(table) - 31, 32):
+        e = table[i : i + 32]
+        if e[:2] != b"\xaa\x50":
+            break
+        entries.append(e)
+    new = (
+        b"\xaa\x50"
+        + struct.pack("<BBII", 0x01, 0x99, offset, size)
+        + label.encode().ljust(16, b"\0")
+        + b"\0" * 4
+    )
+    body = b"".join(entries + [new])
+    md5 = b"\xeb\xeb" + b"\xff" * 14 + hashlib.md5(body).digest()
+    out = body + md5
+    return out + b"\xff" * (max(len(table), 0xC00) - len(out))
+
+
+@dataclass
+class PerfSample:
+    """One perf report taken between OTA chunks: where the transfer was, and the frames."""
+
+    offset: int
+    overruns: int  # cumulative since perf was switched on
+    dropped: int
+    frame_max: int  # cycles, this report's window
+    frame_mean: int
+
+
+@dataclass
+class PhaseFrames:
+    reports: int = 0
+    late: int = 0  # overruns + dropped frames during the phase
+    frame_max: int = 0
+    frame_mean_max: int = 0
+
+    def per_report(self) -> float:
+        return self.late / self.reports if self.reports else 0.0
+
+
+@dataclass
+class Late:
+    slot: PhaseFrames = field(default_factory=PhaseFrames)
+    area: PhaseFrames = field(default_factory=PhaseFrames)
+
+
+def late_by_phase(samples: list[PerfSample], split: int) -> Late:
+    """Late frames between consecutive reports, put in the phase the transfer was in when
+    the later one was taken: writing the slot (offset < split) or the area."""
+    out = Late()
+    for prev, s in zip(samples, samples[1:]):
+        ph = out.slot if s.offset <= split else out.area
+        ph.reports += 1
+        ph.late += max(0, s.overruns - prev.overruns) + max(0, s.dropped - prev.dropped)
+        ph.frame_max = max(ph.frame_max, s.frame_max)
+        ph.frame_mean_max = max(ph.frame_mean_max, s.frame_mean)
+    return out
+
+
+def late_verdict(late: Late, slack: float = 0.5, ratio: float = 1.25) -> str | None:
+    """None when writing the area costs no more late frames than writing the slot (what an
+    update does today): per report, within `ratio` of the slot's plus `slack`."""
+    if late.slot.reports < 3 or late.area.reports < 3:
+        return f"too few perf reports (slot {late.slot.reports}, area {late.area.reports})"
+    a, s = late.area.per_report(), late.slot.per_report()
+    if a > s * ratio + slack:
+        return f"late frames per report while writing the area {a:.2f} > slot {s:.2f}"
+    return None
+
+
+def check_boot(log: str, *, areas: bool, from_slot: bool) -> list[str]:
+    """What a boot's log must show: the areas' verdict, where the bundle came from, and the
+    C6 up. `from_slot`: the front end is used from after the image (installed by 1.19.x, or
+    no areas), else from the area."""
+    why = []
+    if areas and not AREAS_USABLE.search(log):
+        why.append("the areas were not reported usable")
+    if not areas and not AREAS_NOT_USABLE.search(log):
+        why.append("the areas were not refused")
+    if BUNDLE_MISSING.search(log):
+        why.append("the P4 found no front end")
+    if from_slot and not BUNDLE_IN_SLOT.search(log):
+        why.append("the front end was not used from after the image")
+    if not from_slot and BUNDLE_IN_SLOT.search(log):
+        why.append("the front end came from the slot, not the area")
+    if not C6_UP.search(log):
+        why.append("the C6 never came up")
+    elif C6_NO_COMPARE.search(log):
+        why.append("the C6 came up without a front end to compare against")
+    return why
+
+
+def check_old_boot(log: str) -> list[str]:
+    """A 1.19.x boot: the C6 up on the front end that image carries."""
+    return [] if C6_UP.search(log) else ["the C6 never came up on the older image"]

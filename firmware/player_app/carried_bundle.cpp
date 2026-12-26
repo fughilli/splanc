@@ -44,18 +44,6 @@ bool holds_bundle(uint32_t addr) {
   return flash_sha(addr, kCarriedBundleLen, got) && memcmp(got, kCarriedBundleSha, 32) == 0;
 }
 
-// Copies the bundle from `from` into the area at `area` (erased first), and checks it.
-bool copy_bundle(uint32_t from, uint32_t area) {
-  static uint8_t buf[4096];
-  if (esp_flash_erase_region(nullptr, area, fe_area::align_up(kCarriedBundleLen)) != ESP_OK) return false;
-  for (uint32_t o = 0; o < kCarriedBundleLen; o += sizeof buf) {
-    const uint32_t n = kCarriedBundleLen - o < sizeof buf ? kCarriedBundleLen - o : sizeof buf;
-    if (esp_flash_read(nullptr, buf, from + o, n) != ESP_OK || esp_flash_write(nullptr, buf, area + o, n) != ESP_OK)
-      return false;
-  }
-  return holds_bundle(area);
-}
-
 // Maps `len` bytes of flash at `addr` (an area: outside the partition table) for reading.
 const uint8_t *map(uint32_t addr, uint32_t len) {
   const esp_partition_t *p = nullptr;
@@ -120,31 +108,25 @@ void carried_bundle_init() {
   }
   // Read before map() registers an area as a partition of its own.
   const bool usable = frontend_areas_usable();
-  if (!usable || !holds_bundle(area)) {
-    // The first boot after 1.19.x installed this image: the bundle follows the image in the
-    // slot. Copy it to the area (a power cut mid-copy: the next boot does it again).
-    esp_partition_pos_t pos = {run->address, run->size};
-    esp_image_metadata_t md = {};
-    const uint32_t tail = esp_image_get_metadata(&pos, &md) == ESP_OK ? fe_area::bundle_offset(md.image_len) : 0;
-    if (!tail || tail + kCarriedBundleLen > run->size || !holds_bundle(run->address + tail)) {
-      printf("[c6] bundle: not in this slot's area (0x%lx) nor after the image: the C6 can't be reflashed\n",
-             (unsigned long)area);
-      return;
-    }
-    if (!usable) {  // this board keeps it there (frontend_areas_usable)
-      if (const uint8_t *p = map_in_slot(run, tail, kCarriedBundleLen)) g_bundle = {p, kCarriedBundleLen};
-      return;
-    }
-    const bool ok = copy_bundle(run->address + tail, area);
-    printf("[c6] bundle: copied from the slot's tail to its area 0x%lx: %s\n", (unsigned long)area,
-           ok ? "ok" : "FAILED (the slot's copy is used; tried again next boot)");
-    if (!ok) {
-      if (const uint8_t *p = map_in_slot(run, tail, kCarriedBundleLen)) g_bundle = {p, kCarriedBundleLen};
-      return;
-    }
+  if (usable && holds_bundle(area)) {
+    if (const uint8_t *p = map(area, kCarriedBundleLen)) g_bundle = {p, kCarriedBundleLen};
+    else printf("[c6] bundle: area 0x%lx couldn't be mapped\n", (unsigned long)area);
+    return;
   }
-  if (const uint8_t *p = map(area, kCarriedBundleLen)) g_bundle = {p, kCarriedBundleLen};
-  else printf("[c6] bundle: area 0x%lx couldn't be mapped\n", (unsigned long)area);
+  // Installed by 1.19.x, or on a board without the areas: the bundle follows the image in
+  // the slot, and is used where it is. Nothing is copied: the slot keeps it until this slot
+  // is next written, and then the new image brings its own.
+  esp_partition_pos_t pos = {run->address, run->size};
+  esp_image_metadata_t md = {};
+  const uint32_t tail = esp_image_get_metadata(&pos, &md) == ESP_OK ? fe_area::bundle_offset(md.image_len) : 0;
+  if (!tail || tail + kCarriedBundleLen > run->size || !holds_bundle(run->address + tail)) {
+    printf("[c6] bundle: not in this slot's area (0x%lx) nor after the image: the C6 can't be reflashed\n",
+           (unsigned long)area);
+    return;
+  }
+  if (const uint8_t *p = map_in_slot(run, tail, kCarriedBundleLen)) g_bundle = {p, kCarriedBundleLen};
+  printf("[c6] bundle: after the image in %s (+0x%lx)%s\n", run->label, (unsigned long)tail,
+         g_bundle.data ? "" : ", couldn't be mapped");
 }
 
 C6Bundle carried_bundle() { return g_bundle; }

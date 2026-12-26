@@ -1,0 +1,357 @@
+"""HITL: the P4 keeps its C6 front end in per-slot areas above the partition table, and
+updates across that change leave a working lamp (firmware/p4/frontend_area).
+
+On one P4 board with its C6 (rig-4's esp32p4-c6 units):
+
+  upgrade    USB-flash the older release (1.19.x, test-trusted build), provision it, name
+             it and set 1024+1024 LEDs; update it to this tree's package, resetting the P4
+             once near the end of the transfer. The new image boots, uses the front end
+             from after the image (1.19.x wrote the whole payload into the slot), the C6
+             comes up, and the name and LED counts are kept.
+  area       update this tree's package onto itself (the other slot): the P4 is reset at
+             three points while it writes the front end into that slot's area, resuming
+             each time; it boots from the area with the C6 up. Perf reports taken between
+             chunks: late frames while it writes the area are no worse than while it
+             writes the slot (what an update does today).
+  downgrade  update the older package back: it boots, the C6 comes up on that image's
+             front end, settings kept.
+  noareas    USB-flash this tree with a partition table that has an entry at 0x800000: the
+             P4 refuses the areas, and an update keeps the front end after the image in
+             the slot (as 1.19.x did) and still brings the C6 up. Then the board gets the
+             plain bundle back.
+
+The reset is the P4's EN line (opening its CH343 port); the rigs have no power switch,
+so the flash chip finishes the page it was programming. Within that, a cut lands at an
+arbitrary point of the transfer.
+
+    bazel run //pi/hitl/harness:p4_frontend_area -- --server http://hitl-rig-4:8087 \\
+        --old-bundle fw-1.19.5-test.tar --old-ota fw-1.19.5-test.ota \\
+        --new-bundle esp32p4_player_c6_flashbundle.tar --new-ota esp32p4_player_c6_ota_test.ota
+
+Prints `RESULT p4_frontend_area verdict=PASS|FAIL why=...`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import io
+import json
+import os
+import ssl
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+
+import ota_core as oc
+import p4_frontend_area_core as core
+import serial_capture
+from hitl_client import Reservation, ReserveError
+from hitl_p4_big_lamp import RESTART_S, _hardware, _set_counts, lamp
+from hitl_p4_eth_runtime import flash, front_end_address
+from provision import HarnessError, dut_target, provision_dut
+
+NAME = "fe-area-gate"
+
+
+def live_serial(res: Reservation) -> str:
+    """The reservation's serial capture so far, without resetting anything."""
+    p = res.ssh(serial_capture.fetch_cmd(res._serial_dir()), capture=True, timeout=60, _raw=True)
+    return "\n".join(serial_capture.parse_fetch(p.stdout or "").values())
+
+
+def since(res: Reservation, mark: int) -> tuple[str, int]:
+    text = live_serial(res)
+    return text[mark:], len(text)
+
+
+def reset_p4(res: Reservation, seconds: float = 20) -> str:
+    """Opening the CH343 port resets the P4 (RTS -> EN); its boot is printed."""
+    p = res.ssh_serialized(
+        f"hitl-monitor --seconds {seconds:g}", capture=True, timeout=seconds + 60
+    )
+    return (p.stdout or "") + (p.stderr or "")
+
+
+async def _sock(url: str, seconds: float):
+    import websockets
+
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    end = time.monotonic() + seconds
+    while True:
+        try:
+            s = await websockets.connect(url, ssl=ctx, max_size=2**22, open_timeout=10)
+            await s.send(oc.client(hello=oc.pb.Hello(client="fe_area_gate", app_version="1")))
+            w = await _arm(s, "welcome", 15)
+            return s, w
+        except Exception as e:  # noqa: BLE001 - the P4 is booting: player_unavailable
+            if time.monotonic() > end:
+                raise HarnessError(f"no session within {seconds:g} s: {e}") from e
+            await asyncio.sleep(3)
+
+
+async def _arm(sock, want: str, timeout: float = 30.0):
+    end = time.monotonic() + timeout
+    while True:
+        arm, msg = oc.server(await asyncio.wait_for(sock.recv(), max(0.01, end - time.monotonic())))
+        if arm == want:
+            return msg
+        if arm == "error" and want != "welcome":
+            raise oc.OtaError(msg.code or "error", msg.message)
+
+
+async def update(
+    url: str, pkg: bytes, *, cuts: list[int], on_cut, perf: bool, downgrade: bool = False
+) -> list[core.PerfSample]:
+    """Streams `pkg`; at each offset in `cuts` (ascending) drops the session and calls
+    `on_cut` (the reset), then resumes. Returns the perf samples taken between chunks."""
+    manifest, image, m = oc.split_package(pkg)
+    cuts = sorted(cuts)
+    samples: list[core.PerfSample] = []
+    while True:
+        sock, _ = await _sock(url, RESTART_S)
+        try:
+            if perf:
+                await sock.send(oc.client(set_perf=oc.pb.SetPerf(mode=1, interval_ms=0)))
+                await _arm(sock, "perf_report")
+            await sock.send(
+                oc.client(ota_begin=oc.pb.OtaBegin(manifest=manifest, allow_downgrade=downgrade))
+            )
+            st = await _arm(sock, "ota_status")
+            if st.state == oc.FAILED:
+                raise HarnessError(f"ota_begin refused: {st.error}")
+            offset, chunk = st.offset, min(st.max_chunk or 4096, 4096)
+            print(f"[ota] {'resumed at' if offset else 'from'} {offset} of {m.size}", flush=True)
+            last_perf = 0.0
+            cut = False
+            while offset < m.size:
+                if cuts and offset >= cuts[0]:
+                    cuts.pop(0)
+                    cut = True
+                    break
+                end = min(offset + chunk, m.size)
+                await sock.send(
+                    oc.client(ota_chunk=oc.pb.OtaChunk(offset=offset, data=image[offset:end]))
+                )
+                st = await _arm(sock, "ota_status")
+                if st.state == oc.FAILED and st.error != "out_of_order":
+                    raise HarnessError(f"chunk at {offset}: {st.error}")
+                offset = st.offset
+                if perf and time.monotonic() - last_perf >= 1.0:
+                    last_perf = time.monotonic()
+                    await sock.send(oc.client(get_perf_report=oc.pb.GetPerfReport()))
+                    r = await _arm(sock, "perf_report")
+                    samples.append(
+                        core.PerfSample(
+                            offset,
+                            r.overruns,
+                            r.dropped_frames,
+                            r.frame_cycles_max,
+                            r.frame_cycles_mean,
+                        )
+                    )
+            if cut:
+                await sock.close()
+                print(f"[ota] reset at {offset}", flush=True)
+                on_cut(offset)
+                continue
+            await sock.send(oc.client(ota_finish=oc.pb.OtaFinish()))
+            st = await _arm(sock, "ota_status", 90)
+            if st.state != oc.INSTALLED:
+                raise HarnessError(f"ota_finish: {oc.pb.OtaStatus.State.Name(st.state)} {st.error}")
+            print("[ota] installed", flush=True)
+            return samples
+        finally:
+            await sock.close()
+
+
+async def _name(url: str, name: str | None) -> str:
+    """Sets the device name (if `name`), returns the one the welcome reports."""
+    from fx_bench import _rpc
+    from hitl_map_upload import _open_ws
+
+    sock = await _open_ws(url, True, time.monotonic() + RESTART_S)
+    try:
+        if name:
+            w = await _rpc(sock, {"type": "set_device_name", "name": name}, "welcome", timeout=20)
+        else:
+            w = await _rpc(sock, {"type": "hello", "client": "fe_area_gate"}, "welcome", timeout=20)
+        return w.get("deviceName", "")
+    finally:
+        await sock.close()
+
+
+def settings_kept(url: str) -> list[str]:
+    why = []
+    name = asyncio.run(_name(url, None))
+    if name != NAME:
+        why.append(f"device name {name!r}, not {NAME!r}")
+    big = lamp(asyncio.run(_hardware(url, RESTART_S)))
+    if big is None or big.counts != (1024, 1024):
+        why.append(f"LED counts not kept: {big}")
+    return why
+
+
+def wait_boot(res: Reservation, mark: int, seconds: float = 150) -> str:
+    """The serial log from `mark` once the P4 has rebooted and its C6 is up (or `seconds`)."""
+    end = time.monotonic() + seconds
+    text = ""
+    while time.monotonic() < end:
+        text, _ = since(res, mark)
+        if core.C6_UP.search(text) and core.RUNNING.search(text):
+            time.sleep(5)  # the lines that follow
+            return since(res, mark)[0]
+        time.sleep(5)
+    return text
+
+
+def no_areas_bundle(bundle: str, out_dir: str) -> str:
+    """`bundle` with an extra table entry at 0x800000."""
+    with tarfile.open(bundle) as t:
+        files = {m.name: t.extractfile(m).read() for m in t.getmembers() if m.isfile()}
+    man = json.loads(files["flash.json"])
+    name = next(i["file"] for i in man["images"] if int(i["offset"], 16) == 0x8000)
+    files[name] = core.table_with(files[name], "squatter", 0x800000, 0x10000)
+    out = os.path.join(out_dir, "noareas_" + os.path.basename(bundle))
+    with tarfile.open(out, "w") as t:
+        for n in ["flash.json"] + [k for k in files if k != "flash.json"]:
+            info = tarfile.TarInfo(n)
+            info.size = len(files[n])
+            t.addfile(info, io.BytesIO(files[n]))
+    return out
+
+
+def provision(res: Reservation, log: str, args) -> str:
+    creds = res.wifi()
+    if not creds:
+        raise HarnessError("the rig serves no provisioning AP (`hitl wifi`)")
+    addr = front_end_address(res, log, args.monitor_seconds)
+    redirect = provision_dut(res, creds[0], creds[1], args.improv_timeout, address=addr)
+    return redirect
+
+
+def scenario_chain(res: Reservation, args, old_pkg: bytes, new_pkg: bytes) -> list[str]:
+    why: list[str] = []
+    log = flash(res, args.old_bundle, args.monitor_seconds)
+    host, port = dut_target(provision(res, log, args), "wss")
+    with res.forward(host, port) as local:
+        url = f"wss://localhost:{local}/ws"
+        asyncio.run(_name(url, NAME))
+        asyncio.run(_set_counts(url))
+        time.sleep(8)  # it restarts to resize its buffers
+        if (big := lamp(asyncio.run(_hardware(url, RESTART_S)))) is None or big.counts != (
+            1024,
+            1024,
+        ):
+            raise HarnessError(f"not at 1024+1024: {big}")
+
+        # upgrade: 1.19.x writes it all into its slot.
+        _, mark = since(res, 0)
+        n = len(oc.split_package(new_pkg)[1])
+        asyncio.run(
+            update(url, new_pkg, cuts=[int(n * 0.9)], on_cut=lambda _o: reset_p4(res), perf=False)
+        )
+        boot = wait_boot(res, mark)
+        why += [f"upgrade: {w}" for w in core.check_boot(boot, areas=True, from_slot=True)]
+        why += [f"upgrade: {w}" for w in settings_kept(url)]
+
+        # area: this tree onto itself, reset three times inside the area's part.
+        image = oc.split_package(new_pkg)[1]
+        split = core.bundle_at(image)
+        if split is None:
+            raise HarnessError("the new package carries no front end after its image")
+        cuts = [split + int((len(image) - split) * f) for f in (0.1, 0.5, 0.9)]
+        _, mark = since(res, 0)
+        samples = asyncio.run(
+            update(url, new_pkg, cuts=cuts, on_cut=lambda _o: reset_p4(res), perf=True)
+        )
+        boot = wait_boot(res, mark)
+        if not core.INTO_AREA.search(boot):
+            why.append("area: the receiver never wrote the front end into an area")
+        why += [f"area: {w}" for w in core.check_boot(boot, areas=True, from_slot=False)]
+        why += [f"area: {w}" for w in settings_kept(url)]
+        late = core.late_by_phase(samples, split)
+        print(f"[late] slot {late.slot} area {late.area}", flush=True)
+        if v := core.late_verdict(late):
+            why.append(f"area: {v}")
+
+        # downgrade: the older package back.
+        _, mark = since(res, 0)
+        asyncio.run(update(url, old_pkg, cuts=[], on_cut=None, perf=False, downgrade=True))
+        boot = wait_boot(res, mark)
+        why += [f"downgrade: {w}" for w in core.check_old_boot(boot)]
+        why += [f"downgrade: {w}" for w in settings_kept(url)]
+    return why
+
+
+def scenario_noareas(res: Reservation, args, new_pkg: bytes) -> list[str]:
+    why: list[str] = []
+    with tempfile.TemporaryDirectory() as d:
+        log = flash(res, no_areas_bundle(args.new_bundle, d), args.monitor_seconds)
+    if not core.AREAS_NOT_USABLE.search(log):
+        why.append("noareas: the P4 did not refuse the areas at boot")
+    host, port = dut_target(provision(res, log, args), "wss")
+    with res.forward(host, port) as local:
+        url = f"wss://localhost:{local}/ws"
+        _, mark = since(res, 0)
+        asyncio.run(update(url, new_pkg, cuts=[], on_cut=None, perf=False))
+        boot = wait_boot(res, mark)
+        if core.INTO_AREA.search(boot):
+            why.append("noareas: the receiver wrote into an area")
+        why += [f"noareas: {w}" for w in core.check_boot(boot, areas=False, from_slot=True)]
+    flash(res, args.new_bundle, args.monitor_seconds)  # the board as it was
+    return why
+
+
+def run(args) -> int:
+    old_pkg = open(args.old_ota, "rb").read()
+    new_pkg = open(args.new_ota, "rb").read()
+    why: list[str] = []
+    board = args.device
+    for name in args.scenarios.split(","):
+        res = Reservation(server=args.server, owner=args.owner, sku="esp32p4-c6", device=board)
+        try:
+            res.acquire()
+            board = board or res.device
+            print(f"[fe] {name} on {board}", flush=True)
+            if name == "chain":
+                why += scenario_chain(res, args, old_pkg, new_pkg)
+            elif name == "noareas":
+                why += scenario_noareas(res, args, new_pkg)
+            else:
+                raise HarnessError(f"no scenario {name!r}")
+        except (HarnessError, ReserveError, oc.OtaError, subprocess.CalledProcessError) as e:
+            why.append(f"{name}: {e}")
+        finally:
+            res.release()
+            if why:
+                print(res.serial_tail(400), file=sys.stderr)
+    print(
+        f"RESULT p4_frontend_area verdict={'FAIL' if why else 'PASS'} why={'; '.join(why) or '-'}"
+    )
+    return 1 if why else 0
+
+
+def parse_args(argv=None):
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    ap.add_argument("--server", default=os.environ.get("HITL_SERVER", "http://hitl-rig-4:8087"))
+    ap.add_argument("--owner", default=os.environ.get("HITL_OWNER", "p4-frontend-area"))
+    ap.add_argument("--device", default=None)
+    ap.add_argument("--old-bundle", required=True)
+    ap.add_argument("--old-ota", required=True)
+    ap.add_argument("--new-bundle", required=True)
+    ap.add_argument("--new-ota", required=True)
+    ap.add_argument("--scenarios", default="chain,noareas")
+    ap.add_argument("--monitor-seconds", type=float, default=60)
+    ap.add_argument("--improv-timeout", type=float, default=90)
+    return ap.parse_args(argv)
+
+
+if __name__ == "__main__":
+    sys.exit(run(parse_args()))

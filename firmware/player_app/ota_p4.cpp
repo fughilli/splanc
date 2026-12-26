@@ -490,7 +490,7 @@ esp_err_t write_payload(uint32_t at, const uint8_t *src, size_t len) {
   const uint32_t split = slot_part_end();
   if (at < split) {
     const size_t n = len < split - at ? len : split - at;
-    if (!g_route.bundle_at && at + n > g_next->size) return ESP_ERR_INVALID_SIZE;
+    if (at + n > g_next->size) return ESP_ERR_INVALID_SIZE;  // an image bigger than the slot
     if (const esp_err_t e = write_via_internal(false, at, src, n); e != ESP_OK) return e;
     at += n;
     src += n;
