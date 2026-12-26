@@ -4,6 +4,7 @@
  * for as long as the device keeps up (previewQuality.ts).
  */
 
+import { blendPixels } from "./deckMix";
 import { isTopologyAware, usesPersistentPixels } from "./effectTopology";
 import { PREVIEW_FPS } from "./previewGrid";
 import { planPreviewLevels, PreviewCost } from "./previewQuality";
@@ -15,6 +16,27 @@ export interface LiveRender extends ThumbnailRender {
   /** Native edge of the tile, in device pixels. */
   size: number;
 }
+
+/** Which tiles a mix blends; null = that deck shows nothing. */
+export interface MixSources {
+  id: number;
+  a: number | null;
+  b: number | null;
+}
+
+/** A tile that shows two others through the crossfader. */
+export interface MixRender extends MixSources {
+  canvas: OffscreenCanvas;
+  size: number;
+}
+
+interface Mix {
+  sources: MixSources;
+  ctx: OffscreenCanvasRenderingContext2D;
+  image: ImageData;
+}
+
+type Values = { slot: number; value: number[] }[];
 
 /** Per 60 Hz frame (16.7 ms), leaving room to present and to take messages. */
 const BUDGET_MS = 11;
@@ -48,6 +70,14 @@ export class LiveTiles {
   private paused = false;
   private scheduled = false;
   private plannedAt = 0;
+  // Keyed by tile id and kept apart from `tiles`: they may arrive while it compiles, and a
+  // still (no motion) has no entry there.
+  private readonly images = new Map<number, ImageData>();
+  private readonly frozen = new Set<number>();
+  private readonly values = new Map<number, Values>();
+  private readonly mixes = new Map<number, Mix>();
+  private fader = { position: 0, mode: 0 };
+  private mixDue = false;
 
   constructor(private readonly painted: (id: number) => void, private readonly schedule: Schedule = nextFrame) {}
 
@@ -65,6 +95,8 @@ export class LiveTiles {
     const tile: Tile = {
       job, ctx, prepared, producer: prepared, image: imageFor(job, ctx, prepared, 1), cost: new PreviewCost(), frame: 0,
     };
+    this.applyValues(job.id, prepared);
+    this.images.set(job.id, tile.image);
     if (!job.animate) {
       // Advance a little so even a sparse wave is visible in the still.
       try {
@@ -72,6 +104,7 @@ export class LiveTiles {
       } finally {
         prepared.preview.dispose();
       }
+      this.touchMixes();
       this.painted(job.id);
       return;
     }
@@ -85,6 +118,62 @@ export class LiveTiles {
     this.wanted.delete(id);
     this.tiles.get(id)?.prepared.preview.dispose();
     this.tiles.delete(id);
+    this.images.delete(id);
+    this.frozen.delete(id);
+    this.values.delete(id);
+    this.mixes.delete(id);
+  }
+
+  /** Hold a tile on its current frame (a paused deck). */
+  setFrozen(id: number, on: boolean): void {
+    if (on) this.frozen.add(id);
+    else this.frozen.delete(id);
+  }
+
+  /** Set a tile's uniforms live, by slot. */
+  setValues(id: number, values: Values): void {
+    this.values.set(id, values);
+    const tile = this.tiles.get(id);
+    if (tile) this.applyValues(id, tile.prepared);
+  }
+
+  private applyValues(id: number, { preview }: PreparedEffectFrames): void {
+    for (const { slot, value } of this.values.get(id) ?? []) preview.setUniform(slot, value);
+  }
+
+  addMix({ canvas, size, ...sources }: MixRender): void {
+    const ctx = canvas.getContext("2d", { alpha: false });
+    if (!ctx) return;
+    canvas.width = size;
+    canvas.height = size;
+    this.mixes.set(sources.id, { sources, ctx, image: new ImageData(size, size) });
+    this.touchMixes();
+  }
+
+  setMixSources(sources: MixSources): void {
+    const mix = this.mixes.get(sources.id);
+    if (!mix) return;
+    mix.sources = sources;
+    this.touchMixes();
+  }
+
+  setFader(position: number, mode: number): void {
+    this.fader = { position, mode };
+    this.touchMixes();
+  }
+
+  private touchMixes(): void {
+    this.mixDue = this.mixes.size > 0;
+    this.run();
+  }
+
+  private paintMixes(): void {
+    this.mixDue = false;
+    for (const { sources: { a, b }, ctx, image } of this.mixes.values()) {
+      const from = (id: number | null): ImageData | null => (id === null ? null : this.images.get(id) ?? null);
+      blendPixels(from(a), from(b), this.fader.position, this.fader.mode, image);
+      ctx.putImageData(image, 0, 0);
+    }
   }
 
   setPaused(paused: boolean): void {
@@ -93,7 +182,7 @@ export class LiveTiles {
   }
 
   private run(): void {
-    if (this.scheduled || this.paused || !this.tiles.size) return;
+    if (this.scheduled || this.paused || (!this.tiles.size && !this.mixDue)) return;
     this.scheduled = true;
     this.schedule((now) => {
       this.scheduled = false;
@@ -105,6 +194,7 @@ export class LiveTiles {
           this.remove(tile.job.id); // its last frame stays up
         }
       }
+      if (this.mixDue) this.paintMixes();
       if (now - this.plannedAt >= PLAN_EVERY_MS) {
         this.plannedAt = now;
         this.plan(now);
@@ -114,6 +204,7 @@ export class LiveTiles {
   }
 
   private drawIfDue(tile: Tile, now: number): void {
+    if (this.frozen.has(tile.job.id)) return;
     tile.epoch ??= now - tile.frame / FRAMES_PER_MS;
     const elapsed = (now - tile.epoch) * FRAMES_PER_MS;
     const due = Math.round(elapsed) + 1;
@@ -140,6 +231,7 @@ export class LiveTiles {
     while (tile.frame < last) tile.producer.frame(tile.frame++, false);
     tile.producer.frame(tile.frame++);
     tile.ctx.putImageData(tile.image, 0, 0);
+    this.mixDue = this.mixes.size > 0;
   }
 
   private async rescale(tile: Tile, scale: number): Promise<void> {
@@ -155,10 +247,12 @@ export class LiveTiles {
     if (fresh) {
       old.preview.dispose();
       tile.prepared = fresh;
+      this.applyValues(job.id, fresh);
     }
     tile.producer = fresh ?? makeFrameProducer(old.preview, job.source, options(job, scale));
     const image = imageFor(job, tile.ctx, tile.producer, scale);
     tile.image = image;
+    this.images.set(job.id, image);
     // Resizing cleared the canvas: paint before it is presented.
     this.advance(tile, 1);
   }

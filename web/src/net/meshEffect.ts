@@ -89,6 +89,8 @@ export function meshEffectMessage(effectId: string, fxb: Uint8Array, o: MeshShar
 /** What {@link meshLargeShare} needs of a client (LedmapperClient has it). */
 export interface MeshShareClient {
   meshShareEffect(effectId: string, fxb: Uint8Array, opts?: MeshShareOptions): Promise<unknown>;
+  /** The nodes live control is limited to (empty: every member). */
+  readonly meshTargetNodes?: readonly number[];
 }
 
 /** For a message the app already sent to the connected fixture (it loaded it there): share
@@ -98,7 +100,11 @@ export interface MeshShareClient {
 export function meshLargeShare(client: object, msg: ClientMessage): Promise<unknown> | null {
   const m = msg as unknown as { type: string; effectId?: string; fxb?: Uint8Array; activate?: boolean; deck?: number };
   if (m.type !== "submit_effect" || !m.fxb) return null;
-  return (client as MeshShareClient).meshShareEffect(m.effectId ?? "", m.fxb, { activate: m.activate ?? true, deck: m.deck ?? 0, skipGateway: true });
+  const c = client as MeshShareClient;
+  const nodes = c.meshTargetNodes ?? [];
+  return c.meshShareEffect(m.effectId ?? "", m.fxb, {
+    activate: m.activate ?? true, deck: m.deck ?? 0, skipGateway: true, ...(nodes.length > 0 ? { nodes: [...nodes] } : {}),
+  });
 }
 
 // -- LED group modules over the mesh (docs/design/led-groups.md §5.2) ---------------------

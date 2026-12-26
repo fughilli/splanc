@@ -73,6 +73,9 @@ export const MESH_LEAD_MS = 150;
  * session, control and protobuf headers). */
 export const MESH_INNER_MAX = 160;
 
+/** The most nodes one mesh_send can name (MeshTargets.nodes). */
+export const MESH_TARGET_NODES_MAX = 8;
+
 /** A member's app server (`wss://a.b.c.d/ws`) from the address it broadcasts on the mesh
  * (`MeshMember.lan_ipv4`), or null: none said (not leased, a camping member, older
  * firmware). Lets the app connect to a member it never saved (one added over the mesh: a
@@ -387,12 +390,13 @@ export function meshWantsReply(msg: { type: string; seq?: unknown; commit?: unkn
   return msg.seq === undefined || msg.seq === null;
 }
 
-/** `msg` wrapped for the whole mesh, or null when it is not relayable (it then goes to the
+/** `msg` wrapped for the whole mesh (or only `nodes`, when any are given), or null when it is not relayable (it then goes to the
  * connected fixture alone): off the allow-list, or too big for one mesh packet. */
 export function wrapForMesh(
   msg: ClientMessage,
   encode: (m: ClientMessage) => Uint8Array,
   extra?: ReadonlySet<string>,
+  nodes: readonly number[] = [],
 ): ClientMessage | null {
   const flat = msg as unknown as { type: string; seq?: unknown; applyAtMs?: unknown; commit?: unknown; action?: unknown };
   if (!relayable(flat, extra)) return null;
@@ -402,7 +406,7 @@ export function wrapForMesh(
   return {
     type: "mesh_send",
     opId: 0,
-    targets: {},
+    targets: nodes.length > 0 ? { nodes: [...nodes] } : {},
     inner,
     wantReply: meshWantsReply(flat),
     ...(lead > 0 ? { leadMs: lead } : {}),
@@ -414,10 +418,15 @@ export function wrapForMesh(
  * fixture alone (not relayable). */
 export type MeshRoute = { kind: "wrap"; wire: ClientMessage } | { kind: "large"; inner: Uint8Array } | { kind: "direct" };
 
-export function meshRoute(msg: ClientMessage, encode: (m: ClientMessage) => Uint8Array, extra?: ReadonlySet<string>): MeshRoute {
+export function meshRoute(
+  msg: ClientMessage,
+  encode: (m: ClientMessage) => Uint8Array,
+  extra?: ReadonlySet<string>,
+  nodes: readonly number[] = [],
+): MeshRoute {
   const flat = msg as unknown as { type: string; action?: unknown };
   if (!relayable(flat, extra)) return { kind: "direct" };
-  const wire = wrapForMesh(msg, encode, extra);
+  const wire = wrapForMesh(msg, encode, extra, nodes);
   if (wire) return { kind: "wrap", wire };
   // Only an effect program is shared as a large payload (M6); anything else too big for
   // one packet (a long set_loop page, a visitor-only type) goes to the connected fixture alone.

@@ -28,6 +28,8 @@ export const SHOW_ACTIONS: readonly ShowAction[] = [
   { id: "list.prev", label: "Effect list — previous", kind: "trigger" },
   { id: "list.next", label: "Effect list — next", kind: "trigger" },
   { id: "list.scroll", label: "Effect list — scroll (encoder)", kind: "encoder" },
+  { id: "folder.prev", label: "Previous folder", kind: "trigger" },
+  { id: "folder.next", label: "Next folder", kind: "trigger" },
   { id: "deckA.browse", label: "Deck A browse (encoder)", kind: "encoder" },
   { id: "deckA.load", label: "Deck A load highlighted (encoder push)", kind: "trigger" },
   { id: "deckB.browse", label: "Deck B browse (encoder)", kind: "encoder" },

@@ -1,5 +1,5 @@
 import { isTopologyAware, mayAnimate } from "./effectTopology";
-import type { LiveRender } from "./liveTiles";
+import type { LiveRender, MixRender, MixSources } from "./liveTiles";
 import { PREVIEW_FPS } from "./previewGrid";
 import { prepareEffectFrames } from "./previewVideo";
 import { blendThumbnailFrame, repeatsThumbnailStart, thumbnailDifference } from "./thumbnailLoop";
@@ -23,7 +23,18 @@ export interface ThumbnailRender {
   uniforms: ThumbnailOptions["uniforms"];
 }
 
-export type ThumbnailRequest = { warm: string } | { render: ThumbnailRender } | { live: LiveRender } | { pause: boolean } | { cancel: number };
+export type ThumbnailRequest =
+  | { warm: string }
+  | { render: ThumbnailRender }
+  | { live: LiveRender }
+  | { pause: boolean }
+  | { cancel: number }
+  // Show mode's previews (liveTiles.ts): a tile that blends two others, and their controls.
+  | { mix: MixRender }
+  | { mixSources: MixSources }
+  | { fader: { position: number; mode: number } }
+  | { freeze: { id: number; on: boolean } }
+  | { values: { id: number; values: { slot: number; value: number[] }[] } };
 interface ThumbnailResult {
   loop: Blob | null;
   still?: Blob;

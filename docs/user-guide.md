@@ -349,6 +349,24 @@ Open **Show mode** from the sidebar or from the Effects menu on phones. Cue an e
 Deck B and crossfade between them on the device, which runs both at once and blends their output per
 LED. Each deck carries its effect's keypoint pads and morph fader.
 
+**Fixtures in the show** lists the lamps in the connected fixture's mesh. Tap one to add it to the
+show or take it out; the connected fixture is always in, because it passes changes on. A lamp you
+add gets both decks right away, and one you take out keeps its last look. You can pick up to 8
+others, or all of them. Leaving Show mode goes back to the Mesh section's **Control the whole mesh**
+setting.
+
+Each deck previews its effect on every fixture in the show, on that fixture's own map (a sample
+shape when it has none saved). The tiles in the fixtures list show the result of the crossfade.
+
+With nothing connected, you can still cue, pause and crossfade: it all plays in the previews, on
+your saved fixtures or on examples. When you connect, the decks switch to what the lamp is playing.
+
+Drag anywhere on the crossfader strip: it moves with your finger and never jumps.
+
+Each effect in the list shows its preview. To build a set, highlight an effect and tap **Move to
+folder**. The folder tabs above the list then show one folder at a time. These are the same folders
+as in the Effects library, and an effect is in one folder at a time.
+
 The effects list is its own scroll area: it scrolls inside the panel (touch, wheel or keys) without
 moving the rest of the page. Tap it, then use ↑/↓, Page Up/Down and Home/End to move the highlight;
 **Enter** loads the highlighted effect onto the deck that was browsing, **A**/**B** load it onto
@@ -357,7 +375,8 @@ that deck.
 #### MIDI: browse with a knob
 
 - **MIDI map** binds every Show Mode control: crossfader, play/pause, blend mode, keypoints, and per
-  deck a **browse** encoder and a **load** button (an encoder's push switch).
+  deck a **browse** encoder and a **load** button (an encoder's push switch). **Previous folder**
+  and **Next folder** switch folders.
 - Turning a deck's browse encoder moves the highlight (tinted in that deck's colour); a faster turn
   jumps further. Pushing its load button loads the highlighted effect onto that deck.
 - **Encoder push** picks what load does: **Cue** loads the effect onto the deck; **Take** loads it
