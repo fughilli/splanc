@@ -219,6 +219,8 @@ copy_to_bin(
         "src/geom/inferred.ts",
         "src/geom/mesh.ts",
         "src/store/appearance.ts",
+        "src/color/correction.ts",
+        "src/color/hsv.ts",
         "src/topology/extract.ts",
         "src/topology/relax.ts",
         "src/ui/mapview.ts",
