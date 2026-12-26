@@ -984,6 +984,9 @@ message SubmitDriver {
   bytes fxb = 1;
   uint32 poll_interval_ms = 2;  // 0 = 10 ms; minimum 5
   bool feed_imu = 3;
+  // The driver's name (a library id; at most 32 bytes), reported in the member records
+  // (DEVICE_LOG_MEMBER). Older firmware ignores it.
+  string name = 4;
 }
 
 // Stop and unload the driver (frees its heap). Reply: driver_state.
@@ -1501,6 +1504,9 @@ message ClientMessage {
     // The device's retained log, session-close reasons and incidents
     // (docs/design/device-log.md; feature "device_log"). Reply: device_log.
     GetDeviceLog get_device_log = 161;
+    // A topic value and this member's publication settings (docs/design/mesh-messaging.md
+    // §5; feature "mesh_topics"). Relayed by mesh_send. No reply.
+    SetTopic set_topic = 170;
   }
 }
 
@@ -3824,6 +3830,10 @@ enum DeviceLogPart {
   // render window and stalls, the last reset. Source 1 on a P4 lamp: the P4's (its front
   // end answers from the copy the P4's link heartbeat carries, at most ~1 s old).
   DEVICE_LOG_TELEMETRY = 3;
+  // What this member is and runs (docs/design/mesh-messaging.md §5; binary, 40-byte records,
+  // firmware/player_app/member_record.rs): its name, firmware and capabilities, the program
+  // on each deck and its driver, and its topics (published, heard, subscribed).
+  DEVICE_LOG_MEMBER = 4;
 }
 
 // Read part of a device's retained diagnostics. Reply: device_log. Paged: the client asks
@@ -3953,4 +3963,23 @@ enum LastReset {
   LAST_RESET_BROWNOUT = 5;   // the supply voltage sagged (weak power supply or cable)
   LAST_RESET_EXTERNAL = 6;   // the reset button / pin, or the USB serial's reset
   LAST_RESET_DEEP_SLEEP = 7; // woke from deep sleep
+}
+
+// A topic (docs/design/mesh-messaging.md §2) on this member: `values` (1..16) set the
+// topic's value here, as a value heard from the mesh would (an effect bound with
+// `uniform ... : topic "name"` reads it; it is never published on from here); `publish`
+// changes how this member publishes its own topics. Relayed by mesh_send, so one message
+// sets every member. No reply.
+message SetTopic {
+  string name = 1;           // [a-z0-9_/], 1-23 bytes; may be empty with only `publish`
+  repeated float values = 2;  // at most 16; empty = leave the value
+  TopicPublish publish = 3;
+}
+
+// How a member publishes its topics (the native IMU's imu/*, its driver's topic exports).
+message TopicPublish {
+  bool set = 1;          // false: leave the settings
+  uint32 hz = 2;         // 0 = off (nothing published); else 1..50
+  bool mesh_scope = 3;   // flooded to the whole mesh; false = one hop (the default)
+  string prefix = 4;     // put before every published name ("rock/"), at most 11 bytes
 }

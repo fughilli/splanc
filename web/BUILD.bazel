@@ -44,6 +44,8 @@ build_info_file(
 # feed the firmware legs: the wire frames drive the Rust/micropb conformance
 # test (//shared/protocol/rust) and the player protocol test (//firmware/player).
 exports_files([
+    # The mesh relay list, checked against the firmware's by //firmware/mesh:mesh_test.
+    "src/net/mesh.ts",
     # The generated language table, checked fresh by //fx_compiler:lang_test.
     "src/effects/editor/lang-table.gen.ts",
     # The generated peripheral registry, checked fresh by //peripherals:registry_test.
@@ -197,6 +199,7 @@ copy_to_bin(
         "src/net/meshEffect.ts",  # effect sharing over the mesh (client.meshShareEffect, M6)
         # Member telemetry (#1424: get_mesh{telemetry}) and the device-log reader it rides on.
         "src/net/meshTelemetry.ts",
+        "src/net/meshMember.ts",  # members' names, programs and topics (get_mesh, list_topics)
         "src/net/deviceLog.ts",
         "src/net/deviceLogRecords.ts",
         "src/net/lastReset.ts",

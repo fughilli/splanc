@@ -173,7 +173,7 @@ and would not scale, which is why local scope is the default.
 
 - Console `MESH TOPICS`: one line per topic: name, width, origin, rate, age, received,
   lost, latency percentiles, and what this member publishes.
-- The same report backs the agent's `list_topics` (part C) through the gateway.
+- The same rows, as member records (§5), back the agent's `list_topics` through the gateway.
 
 ### 2.8 Beat over the mesh (#1477) as a publisher
 
@@ -260,20 +260,40 @@ scene "rock show"
   Show Mode's DJ-style "cue" is deck loading, not a scene list), and whether scenes
   belong in the same library as effects.
 
-## 5. Part C: agent tools (proposal)
+## 5. Part C: agent tools
+
+Built on two firmware pieces (feature `mesh_topics`):
+
+- **Member records**, a device-log part (`DEVICE_LOG_MEMBER = 4`) read through the gateway
+  like the member telemetry: fixed 40-byte records (firmware/player_app/member_record.rs,
+  layout 1): IDENT (name, LED count, firmware word, capabilities), VERSION, one PROGRAM per
+  loaded deck and the driver (effect id or driver name, hash), the PUBLISHER settings, and
+  one TOPIC row per topic published, heard (rate, loss, latency median) or subscribed (the
+  decks that bind it, who set it, its age). A member answers 3 records per mesh page, so a
+  typical member is 2-4 pages (about a second through a gateway behind controls). The P4
+  front end does not serve it yet (it answers `unsupported`).
+- **`set_topic`** (ClientMessage 170, relayed): `values` set a topic on the member as if
+  heard (origin "control", never re-published; the next real value replaces it); `publish`
+  replaces the member's publish settings (hz 0..50, scope, prefix ≤ 11 bytes; a prefix
+  past 4 bytes pushes the IMU's last topics out of its packet, and the records say which
+  were sent). No reply.
+- A gateway shares `mesh_send{inner: submit_driver}` to the named members as a blob, like
+  a group module; each loads it on arrival and answers (`submit_driver.name` is what the
+  records report).
 
 | Tool | New or changed | What it does |
 |---|---|---|
-| `get_mesh` | Changed | Adds per member: player name, firmware, capabilities and sensors (IMU, mic), pose, the program running on each deck and the driver, and topics published/subscribed |
-| `list_topics` | New | The live graph: topic, publishers (node, rate, age, loss), subscribers (node, effect, uniform) |
-| `publish_topic` | New | Turn a member's publication on or off, its rate, scope and prefix |
-| `deploy_driver` | Changed | Can target mesh members through the gateway (drivers go as blobs, like effects; today only directly connected lamps) |
-| `deploy_effect` | Unchanged | Already reaches mesh members through the gateway |
+| `get_mesh` | Changed | Per member: firmware word and pose (topology), and with `details` (default) name, version, LEDs, capabilities, programs per deck and the driver, topics published/subscribed/heard and the publish settings; `gateway_info` for the gateway |
+| `list_topics` | New | The live graph: per topic its publishers (node, rate, scope, age), subscribers (node, decks, effect ids, who set it, age) and where it is heard (from whom, rate, loss, latency) |
+| `publish_topic` | New | `values`: set a topic on members; `hz` / `scope` / `prefix`: their publish settings. `nodes` names members (the gateway only if its own node is named) |
+| `deploy_driver` | Changed | `nodes` (+ `gateway`): through the gateway to members by node id, compiled once; `name` |
+| `deploy_effect` | Changed | `nodes` (+ `gateway`): members by node id, also those the bridge has no connection to |
 | `save_scene`, `list_scenes`, `cue_scene` | New (with part B) | Author, list and cue scenes; `cue_scene` takes a transition |
-| `mesh_send` | Changed | The agent's relay allow-list catches up with the firmware's |
+| `mesh_send` | Changed | Relays every arm the firmware relays (web/src/net/mesh.ts `MESH_FIRMWARE_RELAYED`, checked against gateway.rs `RELAYED` by mesh_test), less the ones with their own tool |
 
-Skill text (agent/skill/): "make the rock drive the lamps" is a recipe: find the member
-with an IMU, pick or write a subscriber effect, cue a scene, then check `list_topics`.
+Skill text (agent/skill/SKILL.md): "the mesh, end to end" is the recipe: find the member
+with an IMU, deploy its driver and the subscriber effect by node, set its publication,
+then check `list_topics`.
 
 ## 6. Worked example: the rock drives the lamps
 
@@ -294,9 +314,10 @@ The user says: "Make the rock drive the lamps: tilt it and the room follows."
    }
    ```
 
-3. Today (part A): `deploy_effect` to the lamps. The rock's native IMU already publishes
-   `imu/*` at local scope. Optionally `deploy_driver` on the rock with
-   `export float spin : topic "rock/spin";` for a derived value.
+3. `deploy_effect` with `nodes` (the lamps). The rock's native IMU already publishes
+   `imu/*` at local scope (20 Hz while it moves); `publish_topic {nodes: [rock], scope:
+   "mesh"}` floods it to lamps further away. Optionally `deploy_driver {nodes: [rock]}`
+   with `export float spin : topic "rock/spin";` for a derived value.
 4. With part B: `save_scene` "rock show" (rock -> its driver, lamps -> the effect), then
    `cue_scene`.
 5. `list_topics`: `imu/gravity` from the rock at ~20 Hz, age under 100 ms on every lamp.

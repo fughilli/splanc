@@ -65,6 +65,8 @@ export const TOOL_ANNOTATIONS: Readonly<Record<string, ToolAnnotations>> = {
   // the mesh
   get_mesh: read("Read the mesh"),
   mesh_send: write("Send a change to the whole mesh", false, true),
+  list_topics: read("List the mesh's topics"),
+  publish_topic: write("Set or publish mesh topics", false, true),
   // the wall clock (time of day): set_clock is undone by setting it again.
   get_clock: read("Read lamp clocks"),
   set_clock: write("Set lamp clocks", false, true),

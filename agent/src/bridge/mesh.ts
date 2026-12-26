@@ -30,7 +30,16 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import net from "node:net";
 import { join } from "node:path";
 
-import { BRIDGE_FIRMWARE, deviceHasMesh, MESH_RELAY_TYPES, meshResultError, type MeshResultInfo, type MeshStateInfo } from "../../../web/src/net/mesh";
+import {
+  BRIDGE_FIRMWARE,
+  deviceHasMesh,
+  MESH_FIRMWARE_RELAYED,
+  MESH_SEND_OWN_PATH,
+  meshResultError,
+  type MeshResultInfo,
+  type MeshStateInfo,
+} from "../../../web/src/net/mesh";
+import { getMeshMember, MESH_TOPICS_FEATURE, ORIGIN_CONTROL, type MeshMemberInfo, type MemberTopic } from "../../../web/src/net/meshMember";
 import { isMemberOf, unlockFixture } from "../../../web/src/net/meshAdmin";
 import { getMeshTelemetry, type MeshTelemetry } from "../../../web/src/net/meshTelemetry";
 import { deviceHasLog } from "../../../web/src/net/deviceLog";
@@ -393,7 +402,13 @@ export async function meshView(
   hub: Hub,
   mesh: BridgeMesh | null,
   gateway?: string,
-  opts: { telemetry?: boolean; readTelemetry?: (node: number, source: number) => Promise<MeshTelemetry> } = {},
+  opts: {
+    telemetry?: boolean;
+    readTelemetry?: (node: number, source: number) => Promise<MeshTelemetry>;
+    /** Each fixture's records (name, version, capabilities, programs, topics); default true. */
+    details?: boolean;
+    readMember?: (node: number) => Promise<MeshMemberInfo>;
+  } = {},
 ): Promise<Record<string, unknown>> {
   const bridge = mesh ? mesh.summary() : null;
   const g = await pickGateway(hub, gateway);
@@ -402,6 +417,8 @@ export async function meshView(
   const members = (state.members ?? []).map((m) => ({
     node: m.node,
     kind: m.firmware === BRIDGE_FIRMWARE || m.node === bridgeNode ? "bridge" : "fixture",
+    ...(m.firmware ? { firmware: hex32(m.firmware) } : {}),
+    ...(poseView(m.pose) ? { pose: poseView(m.pose) } : {}),
     ...(m.rssi ? { rssi: m.rssi } : {}),
     seen_ms_ago: m.seenMsAgo ?? 0,
     ...(m.fps !== undefined ? { fps: m.fps } : {}),
@@ -429,8 +446,24 @@ export async function meshView(
       }
     }
   }
+  // What each fixture is and runs (feature mesh_topics): read one after the other through
+  // the gateway, a few pages each; the gateway's own too.
+  let gatewayInfo: Record<string, unknown> | undefined;
+  if (opts.details ?? true) {
+    const read = memberReader(g, opts.readMember);
+    if (!read) {
+      gatewayInfo = { error: "the gateway's firmware can't read members' names, programs and topics (it needs mesh_topics)" };
+    } else {
+      gatewayInfo = await read(0).then(memberDetails, (e: Error) => ({ error: e.message }));
+      for (const m of members) {
+        if (m["kind"] !== "fixture") continue;
+        Object.assign(m, await read(m["node"] as number).then(memberDetails, (e: Error) => ({ details_error: e.message })));
+      }
+    }
+  }
   return {
     gateway: g.name,
+    ...(gatewayInfo ? { gateway_info: gatewayInfo } : {}),
     mesh_id: state.meshId ?? 0,
     gateway_node: state.node ?? 0,
     admin_key: !!state.adminKey,
@@ -442,19 +475,152 @@ export async function meshView(
   };
 }
 
-/** Relay one ClientMessage to the mesh through a LAN gateway. On a mesh with an admin key
- * the gateway is unlocked with a grant this bridge signs as a delegate (refused without a
- * delegation); on a dev mesh get_mesh opened the session already. */
-export async function meshRelay(
-  hub: Hub,
-  mesh: BridgeMesh | null,
-  msg: { type: string } & Record<string, unknown>,
-  opts: { gateway?: string; nodes?: number[]; group?: number; leadMs?: number; timeoutMs?: number } = {},
-): Promise<MeshResultInfo & { gateway: string }> {
-  if (!MESH_RELAY_TYPES.has(msg.type) || msg.type === "submit_effect") {
-    throw new ToolError(`${msg.type} cannot be sent over the mesh (allowed: ${[...MESH_RELAY_TYPES].filter((t) => t !== "submit_effect").join(", ")})`);
+function hex32(v: number): string {
+  return (v >>> 0).toString(16).padStart(8, "0");
+}
+
+function poseView(p: { room?: string; translation?: number[]; rotation?: number[] } | undefined): Record<string, unknown> | undefined {
+  if (!p || (!p.room && !p.translation?.length && !p.rotation?.length)) return undefined;
+  return {
+    ...(p.room ? { room: p.room } : {}),
+    ...(p.translation?.length ? { position_m: p.translation } : {}),
+    ...(p.rotation?.length ? { rotation_xyzw: p.rotation } : {}),
+  };
+}
+
+type Gateway = Awaited<ReturnType<typeof pickGateway>>;
+
+/** Reads one member's records through `g` (node 0: the gateway itself); null when the
+ * gateway's firmware has no member records. */
+function memberReader(g: Gateway, override?: (node: number) => Promise<MeshMemberInfo>): ((node: number) => Promise<MeshMemberInfo>) | null {
+  if (override) return override;
+  const features = ((g.session.client.welcome as unknown as { features?: string[] } | null)?.features ?? []) as string[];
+  if (!features.includes(MESH_TOPICS_FEATURE)) return null;
+  const client = g.session.client as unknown as Parameters<typeof getMeshMember>[0];
+  return (node) => g.session.run(() => getMeshMember(client, node));
+}
+
+/** A topic's origin, as a tool says it. */
+function originView(o: number): number | "local" | "control" {
+  return o === 0 ? "local" : o === ORIGIN_CONTROL ? "control" : o;
+}
+
+/** get_mesh's view of a member's records. */
+export function memberDetails(i: MeshMemberInfo): Record<string, unknown> {
+  const pub = i.topics.filter((t) => t.role === "publishes").map((t) => t.name);
+  const sub = i.topics.filter((t) => t.role === "subscribed").map((t) => t.name);
+  const heard = i.topics.filter((t) => t.role === "heard").map((t) => t.name);
+  return {
+    name: i.name,
+    version: i.version,
+    leds: i.leds,
+    capabilities: i.caps,
+    programs: i.programs.map((p) => ({
+      slot: p.slot,
+      id: p.id,
+      hash: hex32(p.hash),
+      ...(p.slot !== "driver" ? { renders: p.renders, ...(p.slot === "deck_b" || p.mix > 0 ? { mix: +p.mix.toFixed(2) } : {}) } : {}),
+    })),
+    topics: {
+      ...(pub.length ? { publishes: pub } : {}),
+      ...(sub.length ? { subscribes: sub } : {}),
+      ...(heard.length ? { hears: heard } : {}),
+      ...(i.publisher ? { publish: { hz: i.publisher.hz, scope: i.publisher.meshScope ? "mesh" : "neighbours", ...(i.publisher.prefix ? { prefix: i.publisher.prefix } : {}) } } : {}),
+    },
+  };
+}
+
+/** One topic as list_topics shows it: who publishes it, who binds it, who hears it. */
+export interface TopicView {
+  name: string;
+  publishers: Record<string, unknown>[];
+  subscribers: Record<string, unknown>[];
+  heard_at: Record<string, unknown>[];
+}
+
+/** The topics on a mesh from its members' records: per topic, its publishers (rate,
+ * scope), the members whose effects bind it (deck, effect) and where it is heard (rate,
+ * loss, latency). Pure (list_topics' core; tests feed it records). */
+export function topicGraph(infos: { node: number; info: MeshMemberInfo }[]): { topics: TopicView[]; publishers: Record<string, unknown>[] } {
+  const byName = new Map<string, TopicView>();
+  const nameOf = new Map(infos.map((x) => [x.node, x.info.name || `node ${x.node.toString(16).padStart(4, "0")}`]));
+  const topic = (n: string): TopicView => {
+    let t = byName.get(n);
+    if (!t) byName.set(n, (t = { name: n, publishers: [], subscribers: [], heard_at: [] }));
+    return t;
+  };
+  const age = (t: MemberTopic) => (t.ageMs === null ? {} : { age_ms: t.ageMs });
+  const publishers: Record<string, unknown>[] = [];
+  for (const { node, info } of infos) {
+    const who = { node, name: nameOf.get(node) };
+    if (info.publisher && (info.publisher.hz > 0 || info.topics.some((t) => t.role === "publishes"))) {
+      publishers.push({
+        ...who,
+        hz: info.publisher.hz,
+        scope: info.publisher.meshScope ? "mesh" : "neighbours",
+        ...(info.publisher.prefix ? { prefix: info.publisher.prefix } : {}),
+        ...(info.publisher.synthetic ? { synthetic: true } : {}),
+        sent: info.publisher.sent,
+        ...(info.publisher.refused ? { refused: info.publisher.refused } : {}),
+      });
+    }
+    for (const t of info.topics) {
+      if (t.role === "publishes") {
+        topic(t.name).publishers.push({ ...who, width: t.width, rate_hz: t.rateHz, scope: t.meshScope ? "mesh" : "neighbours", ...age(t) });
+      } else if (t.role === "subscribed") {
+        const effects = info.programs.filter((p) => t.decks.includes(p.slot === "deck_a" ? "A" : p.slot === "deck_b" ? "B" : ("-" as never))).map((p) => p.id);
+        const o = originView(t.origin);
+        topic(t.name).subscribers.push({ ...who, decks: t.decks, effects, width: t.width, ...(t.ageMs === null ? { value: "none yet (the effect's default)" } : { from: typeof o === "number" ? (nameOf.get(o) ?? o) : o, ...age(t) }) });
+      } else {
+        const from = t.origin;
+        topic(t.name).heard_at.push({
+          ...who,
+          from: nameOf.get(from) ?? from,
+          rate_hz: t.rateHz,
+          ...(t.lost ? { lost: t.lost } : {}),
+          ...(t.latencyP50Ms !== null ? { latency_p50_ms: t.latencyP50Ms } : {}),
+          ...age(t),
+        });
+      }
+    }
   }
-  const g = await pickGateway(hub, opts.gateway);
+  const topics = [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+  return { topics, publishers };
+}
+
+/** list_topics: every fixture's records through the gateway, as a topic graph. */
+export async function meshTopics(
+  hub: Hub,
+  gateway?: string,
+  opts: { readMember?: (node: number) => Promise<MeshMemberInfo> } = {},
+): Promise<Record<string, unknown>> {
+  const g = await pickGateway(hub, gateway);
+  const read = memberReader(g, opts.readMember);
+  if (!read) throw new ToolError(`the gateway ${g.name}'s firmware can't list topics (it needs mesh_topics; update_firmware)`);
+  const state = await g.session.run(() => g.session.client.getMeshTopology());
+  const nodes = [0, ...(state.members ?? []).filter((m) => (m.firmware ?? 0) >>> 0 !== BRIDGE_FIRMWARE).map((m) => m.node)];
+  const infos: { node: number; info: MeshMemberInfo }[] = [];
+  const unreadable: Record<string, unknown>[] = [];
+  for (const n of nodes) {
+    try {
+      infos.push({ node: n === 0 ? (state.node ?? 0) : n, info: await read(n) });
+    } catch (e) {
+      unreadable.push({ node: n === 0 ? (state.node ?? 0) : n, error: (e as Error).message });
+    }
+  }
+  const graph = topicGraph(infos);
+  return { gateway: g.name, ...graph, ...(unreadable.length ? { unreadable } : {}) };
+}
+
+/** What mesh_send relays: the firmware's relay list (members dispatch these), less the arms
+ * with their own path (an effect, driver or module share; a catch-up's state). */
+export const MESH_SEND_TYPES: readonly string[] = [...MESH_FIRMWARE_RELAYED.keys()].filter((t) => !MESH_SEND_OWN_PATH.has(t));
+
+/** A gateway this bridge may command: on a mesh with an admin key the connection is
+ * unlocked with a grant it signs as a delegate (refused without a delegation); a dev mesh's
+ * session is open already (get_mesh). */
+export async function commandGateway(hub: Hub, mesh: BridgeMesh | null, gateway?: string): Promise<Gateway> {
+  const g = await pickGateway(hub, gateway);
   const s = g.session;
   const meshId = (g.state.meshId ?? 0) >>> 0;
   // `gateway`: this connection already holds the gateway session (a live grant, or a dev
@@ -464,9 +630,83 @@ export async function meshRelay(
     if (!k) throw new ToolError("this mesh has an admin key: the bridge needs the app's permission (a delegation) to control it");
     await s.run(() => unlockFixture(s.client, k.signer, meshId, g.state, { delegation: k.delegation }));
   }
+  return g;
+}
+
+/** A member's publish rate until told otherwise (splanc_mesh::topic::DEFAULT_HZ). */
+export const TOPIC_DEFAULT_HZ = 20;
+
+/** Topic names the firmware takes: [a-z0-9_/], 1..23 bytes (uniform_pool.rs topic_name_ok). */
+export const TOPIC_NAME_RE = /^[a-z0-9_/]{1,23}$/;
+
+/** The set_topic publish_topic sends (proto SetTopic). */
+export function setTopicMessage(a: {
+  name?: string | undefined;
+  values?: number[] | undefined;
+  hz?: number | undefined;
+  scope?: "neighbours" | "mesh" | undefined;
+  prefix?: string | undefined;
+}): { type: "set_topic" } & Record<string, unknown> {
+  const publish = a.hz !== undefined || a.scope !== undefined || a.prefix !== undefined;
+  if (!a.values?.length && !publish) throw new ToolError("pass values (set the topic) and/or hz / scope / prefix (how members publish)");
+  if (a.values?.length && !a.name) throw new ToolError("values need the topic's name");
+  if (a.name !== undefined && !TOPIC_NAME_RE.test(a.name)) throw new ToolError(`bad topic name "${a.name}": [a-z0-9_/], 1-23 bytes`);
+  if (a.values && (a.values.length > 16 || a.values.some((v) => !Number.isFinite(v)))) throw new ToolError("values: 1-16 finite numbers");
+  if (a.prefix !== undefined && !/^[a-z0-9_/]{0,11}$/.test(a.prefix)) throw new ToolError(`bad prefix "${a.prefix}": [a-z0-9_/], at most 11 bytes`);
+  return {
+    type: "set_topic",
+    ...(a.name ? { name: a.name } : {}),
+    ...(a.values?.length ? { values: a.values } : {}),
+    // The settings replace each other whole: one not given goes back to its default.
+    ...(publish ? { publish: { set: true, hz: a.hz ?? TOPIC_DEFAULT_HZ, meshScope: a.scope === "mesh", prefix: a.prefix ?? "" } } : {}),
+  };
+}
+
+/** Relay one ClientMessage to the mesh through a LAN gateway. On a mesh with an admin key
+ * the gateway is unlocked with a grant this bridge signs as a delegate (refused without a
+ * delegation); on a dev mesh get_mesh opened the session already. */
+export async function meshRelay(
+  hub: Hub,
+  mesh: BridgeMesh | null,
+  msg: { type: string } & Record<string, unknown>,
+  opts: {
+    gateway?: string;
+    nodes?: number[];
+    group?: number;
+    leadMs?: number;
+    timeoutMs?: number;
+    /** With `nodes`: the gateway applies it only if its own node is named (mesh_send's
+     * gateway always applies it too). */
+    onlyNodes?: boolean;
+  } = {},
+): Promise<MeshResultInfo & { gateway: string; gateway_applied?: boolean }> {
+  if (!MESH_SEND_TYPES.includes(msg.type)) {
+    const own = MESH_SEND_OWN_PATH.has(msg.type) ? ` (${msg.type} has its own tool: deploy_effect, deploy_driver or crossfade_to)` : "";
+    throw new ToolError(`${msg.type} cannot be sent over the mesh${own}; allowed: ${MESH_SEND_TYPES.join(", ")}`);
+  }
+  const g = await commandGateway(hub, mesh, opts.gateway);
+  const s = g.session;
+  let nodes = opts.nodes;
+  let skipGateway = false;
+  if (opts.onlyNodes && nodes?.length) {
+    const own = (g.state.node ?? 0) >>> 0;
+    const named = nodes.includes(own);
+    nodes = nodes.filter((n) => n !== own);
+    skipGateway = !named;
+    if (nodes.length === 0) {
+      // The gateway alone: directly (an empty node list would mean every member).
+      if (msg.type !== "set_topic") {
+        throw new ToolError(`only the gateway's own node was named: send ${msg.type} to it directly`);
+      }
+      const { type: _t, ...body } = msg;
+      if (!s.client.setTopic(body as never)) throw new ToolError(`the gateway ${g.name} is not connected`);
+      return { gateway: g.name, gateway_applied: true, members: [] } as MeshResultInfo & { gateway: string; gateway_applied: boolean };
+    }
+  }
   const r = await s.run(() =>
     s.client.meshSend(msg as never, {
-      ...(opts.nodes ? { nodes: opts.nodes } : {}),
+      ...(nodes ? { nodes } : {}),
+      ...(skipGateway ? { skipGateway: true } : {}),
       ...(opts.group ? { group: opts.group } : {}),
       // A message that carries its own instant (applyAtMs) is left alone (lead 0).
       ...(opts.leadMs !== undefined ? { leadMs: opts.leadMs } : { leadMs: msg["applyAtMs"] !== undefined ? 0 : 150 }),
@@ -475,5 +715,5 @@ export async function meshRelay(
   );
   const err = meshResultError(r);
   if (err) throw new ToolError(`the mesh gateway ${g.name}: ${err}`);
-  return { ...r, gateway: g.name };
+  return { ...r, gateway: g.name, ...(opts.onlyNodes && opts.nodes?.length ? { gateway_applied: !skipGateway } : {}) };
 }

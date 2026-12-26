@@ -132,6 +132,8 @@ const CLIENT_ARMS: Record<string, string> = {
   kiosk_visitor_hello: "kioskVisitorHello",
   // The device log (docs/design/device-log.md; the "device_log" feature).
   get_device_log: "getDeviceLog",
+  // Topics (docs/design/mesh-messaging.md §5; the "mesh_topics" feature).
+  set_topic: "setTopic",
 };
 const SERVER_ARMS: Record<string, string> = {
   welcome: "welcome",
@@ -1503,10 +1505,24 @@ export interface SubmitModuleMessage {
   fxm: Uint8Array;
 }
 
+// -- Topics (docs/design/mesh-messaging.md §5; firmware feature "mesh_topics") ----
+
+/** set_topic (proto SetTopic): a topic's value on this member, as a value heard from the
+ * mesh would set it (never published on from there), and/or how the member publishes its
+ * own topics. Relayed by mesh_send. No reply. */
+export interface SetTopicMessage {
+  type: "set_topic";
+  /** [a-z0-9_/], 1-23 bytes; may be empty with only `publish`. */
+  name?: string;
+  /** 1..16 values (empty: leave the value). */
+  values?: number[];
+  publish?: { set: true; hz?: number; meshScope?: boolean; prefix?: string };
+}
+
 // -- Device log (docs/design/device-log.md; firmware feature "device_log") ----
 
 /** proto DeviceLogPart, as its JSON name. */
-export type DeviceLogPart = "DEVICE_LOG_TEXT" | "DEVICE_LOG_CLOSES" | "DEVICE_LOG_INCIDENTS" | "DEVICE_LOG_TELEMETRY";
+export type DeviceLogPart = "DEVICE_LOG_TEXT" | "DEVICE_LOG_CLOSES" | "DEVICE_LOG_INCIDENTS" | "DEVICE_LOG_TELEMETRY" | "DEVICE_LOG_MEMBER";
 
 /** Read part of a device's retained diagnostics (proto GetDeviceLog). Reply: device_log.
  * Page by asking again from the reply's `next`. uint64 fields go as decimal strings (or

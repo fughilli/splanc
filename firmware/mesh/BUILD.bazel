@@ -52,9 +52,15 @@ rust_test(
     name = "mesh_test",
     size = "small",
     crate = ":mesh",
-    data = ["//firmware/mesh/swarm:proto/testdata/swarm_wire_golden.txt"],
+    data = [
+        "//firmware/mesh/swarm:proto/testdata/swarm_wire_golden.txt",
+        "//web:src/net/mesh.ts",
+    ],
     edition = "2021",
-    env = {"SWARM_WIRE_GOLDEN": "$(rootpath //firmware/mesh/swarm:proto/testdata/swarm_wire_golden.txt)"},
+    env = {
+        "SWARM_WIRE_GOLDEN": "$(rootpath //firmware/mesh/swarm:proto/testdata/swarm_wire_golden.txt)",
+        "MESH_RELAY_TS": "$(rootpath //web:src/net/mesh.ts)",
+    },
 )
 
 # Open mode (guests, the follow stream) is compiled out until M7b (feature `open_mode`); this
@@ -69,9 +75,15 @@ rust_test(
         "open_mode",
     ],
     crate_root = "src/lib.rs",
-    data = ["//firmware/mesh/swarm:proto/testdata/swarm_wire_golden.txt"],
+    data = [
+        "//firmware/mesh/swarm:proto/testdata/swarm_wire_golden.txt",
+        "//web:src/net/mesh.ts",
+    ],
     edition = "2021",
-    env = {"SWARM_WIRE_GOLDEN": "$(rootpath //firmware/mesh/swarm:proto/testdata/swarm_wire_golden.txt)"},
+    env = {
+        "SWARM_WIRE_GOLDEN": "$(rootpath //firmware/mesh/swarm:proto/testdata/swarm_wire_golden.txt)",
+        "MESH_RELAY_TS": "$(rootpath //web:src/net/mesh.ts)",
+    },
     deps = [
         "//firmware/mesh/swarm:swarm_net",
         "//firmware/netstack",
