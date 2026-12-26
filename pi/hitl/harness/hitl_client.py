@@ -274,10 +274,49 @@ def daemon_call(fn, what: str = "daemon call", window: float | None = None):
             step = min(step * 2, _RESTART_STEP_MAX_S)
 
 
+# A class file older than this is stale: the request falls back to $HITL_PRIORITY.
+PRIORITY_FILE_MAX_AGE_S = 120.0
+# The classes a class file may name (CI's two; dev is never written by CI).
+_FILE_CLASSES = ("merge-queue", "pr-ci")
+
+
+def priority_from_file(text: str | None, now: float, max_age: float, start: str) -> str:
+    """The class a request should use, from the class file's text (pure).
+
+    The file is "<class> <unix seconds written>" and is kept current by the
+    workflow while the job runs (hitl.yaml: a merge train's job re-reads its PR's
+    `hitl-speculative` label every 30 s, so a train that becomes the chain head
+    while its suite is queued requests its remaining boards as merge-queue, and one
+    that stops being the head goes back to pr-ci). A missing, unreadable, stale
+    (older than `max_age`, or from the future) or unknown entry means the job's own
+    starting class `start` ($HITL_PRIORITY)."""
+    try:
+        cls, ts = (text or "").split()
+        age = now - float(ts)
+    except ValueError:
+        return start
+    cls = cls.strip().lower()
+    if cls not in _FILE_CLASSES or not -5.0 <= age <= max_age:
+        return start
+    return cls
+
+
 def _priority() -> str:
-    """$HITL_PRIORITY normalized to a class name (default dev). Unknown values pass
-    through lowercased; the daemon maps anything it doesn't know to dev."""
-    return (os.environ.get("HITL_PRIORITY") or "dev").strip().lower() or "dev"
+    """The scheduling class for a request made now: $HITL_PRIORITY normalized to a
+    class name (default dev; unknown values pass through lowercased, and the daemon
+    maps anything it doesn't know to dev), unless $HITL_PRIORITY_FILE holds a fresh
+    class (see priority_from_file)."""
+    start = (os.environ.get("HITL_PRIORITY") or "dev").strip().lower() or "dev"
+    path = os.environ.get("HITL_PRIORITY_FILE")
+    if not path:
+        return start
+    try:
+        with open(path) as f:
+            text = f.read(200)
+    except OSError:
+        text = None
+    max_age = _env_float("HITL_PRIORITY_FILE_MAX_AGE", PRIORITY_FILE_MAX_AGE_S)
+    return priority_from_file(text, time.time(), max_age or PRIORITY_FILE_MAX_AGE_S, start)
 
 
 def _env_float(name: str, default: float | None) -> float | None:
@@ -786,6 +825,14 @@ class Reservation:
         """Reserve a matching free rig and hold it with a heartbeat thread."""
         t_req = time.monotonic()
         self._gen_key()
+        # The class is read per request: a merge train that became the chain head
+        # since this object was made asks as merge-queue (see priority_from_file).
+        cls = _priority()
+        if cls != self.priority:
+            print(
+                f"[hitl] class {cls} (was {self.priority}): the train's state changed", flush=True
+            )
+            self.priority = cls
         if self.priority == "dev":
             self._dev_backoff()
         base = self._pick_server()

@@ -36,6 +36,8 @@ _ENV = (
     "HITL_HOLD_MAX",
     "HITL_BACKOFF",
     "HITL_BACKOFF_MAX",
+    "HITL_PRIORITY_FILE",
+    "HITL_PRIORITY_FILE_MAX_AGE",
 )
 
 
@@ -135,6 +137,60 @@ def test_reserve_body_carries_priority_and_actor(monkeypatch):
 
 def test_priority_defaults_to_dev():
     assert Reservation(server="http://h1:8087").priority == "dev"
+
+
+# --- the class is read per request (a merge train that becomes the chain head) -----
+
+
+def test_priority_from_file_rules():
+    f = hitl_client.priority_from_file
+    now = 1_000_000.0
+    assert f("merge-queue 999990", now, 120, "pr-ci") == "merge-queue"  # promoted
+    assert f("pr-ci 999990\n", now, 120, "merge-queue") == "pr-ci"  # no longer the head
+    assert f("merge-queue 999000", now, 120, "pr-ci") == "pr-ci"  # stale: start class
+    assert f("merge-queue 1000100", now, 120, "pr-ci") == "pr-ci"  # from the future
+    assert f("dev 999990", now, 120, "pr-ci") == "pr-ci"  # CI never writes dev
+    assert f("", now, 120, "pr-ci") == "pr-ci"
+    assert f(None, now, 120, "pr-ci") == "pr-ci"  # missing / unreadable
+    assert f("merge-queue", now, 120, "pr-ci") == "pr-ci"  # no time: not trusted
+    assert f("merge-queue soon", now, 120, "pr-ci") == "pr-ci"
+
+
+def test_each_request_reads_the_class_file(monkeypatch, tmp_path):
+    monkeypatch.setenv("HITL_PRIORITY", "pr-ci")
+    cls_file = tmp_path / "hitl-priority"
+    monkeypatch.setenv("HITL_PRIORITY_FILE", str(cls_file))
+    now = [5000.0]
+    monkeypatch.setattr(hitl_client.time, "time", lambda: now[0])
+    assert hitl_client._priority() == "pr-ci"  # no file yet
+    cls_file.write_text("merge-queue 4990\n")
+    assert hitl_client._priority() == "merge-queue"
+    assert Reservation(server="http://h1:8087").priority == "merge-queue"
+    now[0] += 600  # the writer stopped: back to the class the job started with
+    assert hitl_client._priority() == "pr-ci"
+    monkeypatch.setenv("HITL_PRIORITY", "merge-queue")
+    cls_file.write_text(f"pr-ci {now[0]:.0f}\n")  # a head that stopped being the head
+    assert hitl_client._priority() == "pr-ci"
+
+
+def test_acquire_uses_the_class_at_request_time(monkeypatch, tmp_path):
+    monkeypatch.setenv("HITL_PRIORITY", "pr-ci")
+    r = Reservation(server="http://h1:8087")
+    assert r.priority == "pr-ci"
+    cls_file = tmp_path / "hitl-priority"
+    cls_file.write_text("merge-queue 4990\n")
+    monkeypatch.setenv("HITL_PRIORITY_FILE", str(cls_file))
+    monkeypatch.setattr(hitl_client.time, "time", lambda: 5000.0)
+    monkeypatch.setattr(r, "_gen_key", lambda: None)
+    r._keyfile = str(tmp_path / "key")
+    (tmp_path / "key.pub").write_text("ssh-ed25519 AAAA")
+    monkeypatch.setattr(r, "_pick_server", lambda: "http://h1:8087")
+    monkeypatch.setattr(r, "_start_heartbeat", lambda: None)
+    monkeypatch.setattr(r, "_serial_start", lambda: None)
+    monkeypatch.setattr(r, "_await_active", lambda t=None: None)
+    posts = _record_posts(monkeypatch, {"/reserve": {"id": "abc"}})
+    r.acquire()
+    assert posts[0][1]["priority"] == "merge-queue" and r.priority == "merge-queue"
 
 
 # --- WaitPolicy / QueueWatch: the give-up rules -----------------------------------
