@@ -61,6 +61,7 @@ use splanc_mesh::wallclock::{LocalWall, Zone};
 use splanc_mesh::wifi_p2p::{self, ChannelAction, ChannelRule, GroupPolicy, P2pConfig, Radio, RxVerdict, TxResult, WifiP2p};
 use splanc_mesh::NodeId;
 use swarm_net::update::Flash;
+use mesh_heap::HeapBox;
 
 pub mod mesh_blob;
 pub mod mesh_disc;
@@ -275,6 +276,18 @@ struct TestJob {
     refused: u32,
 }
 
+/// A lamp's test traffic: what it sends and what it heard (D-966 step 1: off the block, 924 B).
+struct TestState {
+    job: TestJob,
+    rx: [Option<TestRx>; TEST_PEERS],
+}
+
+impl TestState {
+    fn heap() -> Option<HeapBox<TestState>> {
+        HeapBox::new(TestState { job: TestJob::default(), rx: [None; TEST_PEERS] })
+    }
+}
+
 #[derive(Clone, Copy)]
 struct TestRx {
     origin: NodeId,
@@ -303,8 +316,9 @@ pub struct Mesh {
     last_tick_us: i64,
     tick_max_us: u32,
     tick_n: u32,
-    test: TestJob,
-    test_rx: [Option<TestRx>; TEST_PEERS],
+    /// The console's test traffic (MESH TEST, MESH TESTRX): on the heap, made by the first
+    /// test stream or test packet, so a lamp that never runs one doesn't carry it in the block.
+    test: Option<HeapBox<TestState>>,
     controls: u32,
     packets: u32,
     counter_writes: u32,
@@ -452,6 +466,9 @@ pub extern "C" fn ns_mesh_size() -> u32 {
 ///   240 B on riscv32). Room under the limit: 196 B.
 /// - 40,760: main 767501c0 after #1568 (+8 B there, under the 64 B rule, not recorded then).
 ///   Room under the limit: 188 B.
+/// - 39,856: the console's test traffic state (`MESH TEST`, 920 B) on its own allocation,
+///   made only when a test runs or test traffic arrives (D-966 step 1; main 0d1cdb1f was
+///   40,776). Room under the limit: 1,092 B.
 #[cfg(target_arch = "riscv32")]
 const BLOCK_HOLE: usize = 56_308;
 /// Kept free in that hole: the largest block moves by a few hundred bytes between runs.
@@ -540,10 +557,7 @@ pub unsafe extern "C" fn ns_mesh_create(block: *mut u8, len: u32, mac: *const u8
     put(f!((*p).last_tick_us), || 0);
     put(f!((*p).tick_max_us), || 0);
     put(f!((*p).tick_n), || 0);
-    put(f!((*p).test), TestJob::default);
-    for i in 0..TEST_PEERS {
-        put(f!((*p).test_rx[i]), || None);
-    }
+    put(f!((*p).test), || None);
     put(f!((*p).controls), || 0);
     put(f!((*p).packets), || 0);
     put(f!((*p).counter_writes), || 0);
@@ -1211,8 +1225,9 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
         }
     }
     // Test traffic (one packet per pass at most, while the mesh can queue it).
-    if m.test.active && now_us >= m.test.next_us && m.stack.node.net.mesh.can_send() {
-        let j = &mut m.test;
+    let test_due = m.test.as_ref().is_some_and(|t| t.job.active && now_us >= t.job.next_us);
+    if let (true, Some(t)) = (test_due && m.stack.node.net.mesh.can_send(), m.test.as_deref_mut()) {
+        let j = &mut t.job;
         let mut body = [0u8; P];
         let len = (j.len as usize).clamp(12, P);
         body[0] = T_TEST;
@@ -1257,7 +1272,7 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
     let mut lost: Option<u32> = None;
     {
         // Topic packets go to `topics.inbox` (mesh_topic.rs), applied after the tick.
-        let Mesh { stack, scratch, test_rx, blobs, bs, gw, topics, .. } = m;
+        let Mesh { stack, scratch, test, blobs, bs, gw, topics, .. } = m;
         blobs.now_us = now_us;
         stack.tick_blobs(now_us, &mut NoFlash, blobs, scratch, &mut |e| match e {
             Event::Control { origin, header, inner } => {
@@ -1282,7 +1297,12 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
                 if body.len() >= 10 && body[0] == T_TEST {
                     let tag = body[1];
                     let seq = u32::from_le_bytes([body[2], body[3], body[4], body[5]]);
-                    let fresh = note_test(test_rx, origin, tag, port as u8, seq);
+                    // A test packet before any test of its own: the state is made now (none
+                    // if the heap has no room: not counted).
+                    if test.is_none() {
+                        *test = TestState::heap();
+                    }
+                    let fresh = test.as_deref_mut().is_some_and(|t| note_test(&mut t.rx, origin, tag, port as u8, seq));
                     if fresh && seq < 2 {
                         if let Some(s) = rx_log.iter_mut().find(|s| s.is_none()) {
                             *s = Some((origin, tag, port as u8, seq));
@@ -1663,7 +1683,11 @@ pub unsafe extern "C" fn ns_mesh_test(m: *mut Mesh, dst: u16, port: u8, n: u32, 
     if !m.stack.membership.is_member() || Port::from_u8(port).is_none_or(|p| p.admin_class()) {
         return 0;
     }
-    m.test = TestJob { active: n > 0, dst, port, want_ack: want_ack != 0, tag, len, n, iv_us: iv_us.max(1_000), next_us: now_us, ..TestJob::default() };
+    if m.test.is_none() {
+        m.test = TestState::heap();
+    }
+    let Some(t) = m.test.as_deref_mut() else { return 0 };
+    t.job = TestJob { active: n > 0, dst, port, want_ack: want_ack != 0, tag, len, n, iv_us: iv_us.max(1_000), next_us: now_us, ..TestJob::default() };
     1
 }
 
@@ -1677,7 +1701,9 @@ pub unsafe extern "C" fn ns_mesh_time_step(m: *mut Mesh, now_us: i64, delta_us: 
 /// Clear the test receive counters.
 #[no_mangle]
 pub unsafe extern "C" fn ns_mesh_test_reset(m: *mut Mesh) {
-    (*m).test_rx = [None; TEST_PEERS];
+    if let Some(t) = (*m).test.as_deref_mut() {
+        t.rx = [None; TEST_PEERS];
+    }
 }
 
 /// Re-send the last data frame verbatim `n` times (the envelope's replay check, HITL).
@@ -1997,8 +2023,9 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
             )
         }
         (4, i) => {
-            let Some(r) = m.test_rx.iter().flatten().nth(i as usize) else { return false };
-            write!(w, "[mesh] testrx from={:04x} tag={} port={} uniq={} dups={} max_seq={} sent_here={}", r.origin, r.tag, r.port, r.uniq, r.dups, r.max_seq, m.test.sent)
+            let Some(t) = m.test.as_deref() else { return false };
+            let Some(r) = t.rx.iter().flatten().nth(i as usize) else { return false };
+            write!(w, "[mesh] testrx from={:04x} tag={} port={} uniq={} dups={} max_seq={} sent_here={}", r.origin, r.tag, r.port, r.uniq, r.dups, r.max_seq, t.job.sent)
         }
         // MESH TOPICS (mesh_topic.rs): what this member publishes, its publishers, its topics.
         (8, i) => match mesh_topic::report(m, i, now, w) {
@@ -2387,8 +2414,13 @@ mod tests {
             assert!(core::str::from_utf8(&log[..n]).unwrap().contains("[mesh] member id=3170"));
             assert_eq!(ns_mesh_set(m, 0, 0), 1);
             assert_eq!(ns_mesh_set(m, 1, 0x55), 0, "not a rate code");
+            assert!((*m).test.is_none(), "no test state until a test runs (D-966: off the block)");
             assert_eq!(ns_mesh_test(m, 0xFFFF, 16, 1, 1000, 20, 0, 1, t), 0, "CONTROL is admin-class");
+            assert!((*m).test.is_none(), "a refused test makes none");
             assert_eq!(ns_mesh_test(m, 0xFFFF, 18, 3, 1000, 20, 0, 1, t), 1);
+            assert!((*m).test.as_ref().is_some_and(|s| s.job.active && s.job.n == 3), "made by the test");
+            ns_mesh_test_reset(m);
+            assert!((*m).test.as_ref().is_some_and(|s| s.rx.iter().all(Option::is_none) && s.job.active), "reset clears only what it heard");
             // Topics (MESH TOPICS): no sensor and no driver here (the stubs), nothing goes out;
             // synthetic IMU values go at the pacer's 20 Hz, one hop.
             let tx_line = |m: *mut Mesh, t: i64| {
