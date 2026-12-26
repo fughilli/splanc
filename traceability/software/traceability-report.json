@@ -20,11 +20,11 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 5642,
-    "test_cases_owned": 1033,
-    "test_cases_unowned": 4609,
+    "test_cases": 5647,
+    "test_cases_owned": 1035,
+    "test_cases_unowned": 4612,
     "test_cases_quarantined": 0,
-    "gaps": 69
+    "gaps": 71
   },
   "attribution": {
     "mode": "model",
@@ -4051,8 +4051,8 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1511,
-        "owned": 190,
+        "cases": 1516,
+        "owned": 192,
         "quarantined": 0,
         "owners": [
           "PR-10",
@@ -7586,6 +7586,24 @@
       {
         "code": "unlocked-member",
         "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_e2e_phases::test_board_caps_follow_the_declared_board is a member of PR-23's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_e2e_phases::test_board_caps_follow_the_declared_board",
+        "entities": [
+          "PR-23"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_e2e_phases::test_undeclared_descriptor_is_setup_trouble is a member of PR-23's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_e2e_phases::test_undeclared_descriptor_is_setup_trouble",
+        "entities": [
+          "PR-23"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
         "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_acquire_uses_the_class_at_request_time is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
         "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_acquire_uses_the_class_at_request_time",
         "entities": [
@@ -7640,7 +7658,7 @@
     ],
     "granularity": {
       "owned_by_literal": 252,
-      "owned_by_pattern": 774,
+      "owned_by_pattern": 776,
       "owned_by_whole": 7,
       "owned_by_tag": 0,
       "coarse_claims": 0
@@ -21155,6 +21173,16 @@
       "file": "pi/hitl/tests/test_board_apply_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_board_caps::test_descriptor_for_declared_board",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_board_caps::test_descriptor_for_declared_board",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_board_caps.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_board_caps::test_led_mode_mismatch_flagged",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_board_caps::test_led_mode_mismatch_flagged",
@@ -21208,6 +21236,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_board_caps::test_wrong_safety_is_flagged",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_board_caps::test_wrong_safety_is_flagged",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_board_caps.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_board_caps::test_xiao_descriptor_is_checked_strictly_against_its_own_board",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_board_caps::test_xiao_descriptor_is_checked_strictly_against_its_own_board",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -22862,6 +22900,19 @@
       "file": "pi/hitl/tests/test_e2e_phases.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_e2e_phases::test_board_caps_follow_the_declared_board",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_e2e_phases::test_board_caps_follow_the_declared_board",
+      "owner": "PR-23",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-23"
+      ],
+      "file": "pi/hitl/tests/test_e2e_phases.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_e2e_phases::test_every_check_verifies_exactly_one_requirement",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_e2e_phases::test_every_check_verifies_exactly_one_requirement",
@@ -23203,6 +23254,19 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_e2e_phases::test_the_reachability_probe_tells_the_rig_from_the_dut",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_e2e_phases::test_the_reachability_probe_tells_the_rig_from_the_dut",
+      "owner": "PR-23",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-23"
+      ],
+      "file": "pi/hitl/tests/test_e2e_phases.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_e2e_phases::test_undeclared_descriptor_is_setup_trouble",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_e2e_phases::test_undeclared_descriptor_is_setup_trouble",
       "owner": "PR-23",
       "via": "model",
       "status": "passed",
@@ -29696,6 +29760,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gateway_core::test_member_results_and_verdict",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_gateway_core::test_member_results_and_verdict",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_gateway_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gateway_core::test_metrics_report_every_change_not_only_the_logged_ones",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_gateway_core::test_metrics_report_every_change_not_only_the_logged_ones",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -73890,8 +73964,8 @@
       "basis": "own",
       "set": {
         "complete": false,
-        "members": 47,
-        "passed": 46,
+        "members": 49,
+        "passed": 48,
         "failed": 0,
         "error": 0,
         "skipped": 0,
@@ -73941,6 +74015,15 @@
         },
         {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_e2e_phases::test_an_unknown_step_is_a_harness_bug_blaming_no_one",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_e2e_phases::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_e2e_phases::test_board_caps_follow_the_declared_board",
           "target": "//pi/hitl/tests:hitl_test",
           "selector": "pi.hitl.tests.test_e2e_phases::*",
           "via": "model",
@@ -74184,6 +74267,15 @@
         },
         {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_e2e_phases::test_the_reachability_probe_tells_the_rig_from_the_dut",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_e2e_phases::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_e2e_phases::test_undeclared_descriptor_is_setup_trouble",
           "target": "//pi/hitl/tests:hitl_test",
           "selector": "pi.hitl.tests.test_e2e_phases::*",
           "via": "model",
@@ -82547,7 +82639,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-23",
-      "message": "46/47 passed; 1 not run (//pi/hitl/harness:e2e_netstack)",
+      "message": "48/49 passed; 1 not run (//pi/hitl/harness:e2e_netstack)",
       "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "simulation",
@@ -82880,6 +82972,18 @@
       "kind": "unlocked-member",
       "entity": "PR-36",
       "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_merge_train_keeps_its_class_current_while_it_runs is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-23",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_e2e_phases::test_board_caps_follow_the_declared_board is a member of PR-23's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-23",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_e2e_phases::test_undeclared_descriptor_is_setup_trouble is a member of PR-23's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
