@@ -797,6 +797,12 @@ requirements:
           reason: 'a HITL harness script that writes no JUnit: one Bazel result',
         }
       - { target: //firmware/player_app:memory_bounds_test, cases: ['*'] }
+      - {
+          target: //pi/hitl/harness:mesh_reform_heap,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
 
   - id: PR-27
     title: Calibrate and cover the effect performance model
