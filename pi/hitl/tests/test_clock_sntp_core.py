@@ -68,3 +68,53 @@ def test_late_frames_and_no_render_fail():
     rep.per_phase = core.frames("", PHASES)
     v, why = core.verdict(rep, 30)
     assert any("render not running" in w for w in why)
+
+
+U = "CLOCK_NTP_RESULT_UNCONFIRMED"
+
+
+def polls(*fails):
+    """clock_state.ntp reads, 2 s apart: for each failed round (result, its wait), the read
+    right after it and one while it counts down."""
+    out, n = [{"rounds": 1, "fails": 0}], 0
+    for res, wait in fails:
+        n += 1
+        out += [
+            {"lastResult": res, "rounds": n, "fails": n, "nextPollS": wait},
+            {"lastResult": res, "rounds": n, "fails": n, "nextPollS": max(wait - 2, 0)},
+        ]
+    return out + [{"lastResult": "CLOCK_NTP_RESULT_SYNCED", "rounds": n + 1, "fails": n}]
+
+
+def test_a_sync_after_failed_rounds_is_judged_against_the_retry_schedule():
+    # #843, train 1225-434: two pool rounds unconfirmed. With the quick retries the lamp may
+    # take 30 s + 2 x (5 s + one round): synced at 46 s passes.
+    rep = good()
+    rep.synced_after_s = 46.0
+    rep.sync_ntp = polls((U, 3), (U, 4))
+    assert core.verdict(rep, 30) == ("PASS", [])
+    # Past even that bound: FAIL, naming the bound.
+    rep.synced_after_s = 60.0
+    v, why = core.verdict(rep, 30)
+    assert v == "FAIL" and any("plus the retry schedule of 2" in w for w in why), why
+
+
+def test_a_lamp_that_waits_longer_than_its_schedule_fails():
+    # The image before the quick retries: 15 s after an unconfirmed round.
+    rep = good()
+    rep.synced_after_s = 25.0
+    rep.sync_ntp = polls((U, 15))
+    v, why = core.verdict(rep, 30)
+    assert v == "FAIL" and any("waits 15 s, its schedule allows 5 s" in w for w in why), why
+    # Timeouts back off 15, 30 s as scheduled: fine.
+    rep.synced_after_s = 80.0
+    rep.sync_ntp = polls(("CLOCK_NTP_RESULT_TIMEOUT", 16), ("CLOCK_NTP_RESULT_TIMEOUT", 33))
+    assert core.verdict(rep, 30) == ("PASS", [])
+
+
+def test_too_many_failed_rounds_fail_as_a_broken_way_out():
+    rep = good()
+    rep.synced_after_s = 290.0
+    rep.sync_ntp = polls(*[("CLOCK_NTP_RESULT_TIMEOUT", w) for w in (16, 33, 66, 130, 260)])
+    v, why = core.verdict(rep, 30)
+    assert v == "FAIL" and any("5 failed rounds" in w for w in why), why
