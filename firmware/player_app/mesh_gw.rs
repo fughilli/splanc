@@ -2375,6 +2375,67 @@ mod tests {
         assert_eq!(parse_get_mesh(&[0xa2, 0x06, 0x02, 0x08]), None, "truncated");
     }
 
+    /// An app's change is on the air before the caller dispatches it here or writes the
+    /// reply (lm_mesh::send_now): one staged pass, wherever the slot timer stands. A refused
+    /// send queues nothing and still answers with its error.
+    #[test]
+    fn an_accepted_send_goes_out_in_one_pass() {
+        fn client(arm: u32, body: impl FnOnce(&mut Pb<'_>)) -> std::vec::Vec<u8> {
+            let mut b = [0u8; 200];
+            let n = {
+                let mut w = Pb::new(&mut b);
+                w.msg(arm, body);
+                assert!(w.ok);
+                w.n
+            };
+            b[..n].to_vec()
+        }
+        let app = |m: *mut Mesh, f: &[u8], t: i64| {
+            let mut out = [0u8; 200];
+            let (mut ip, mut il) = (core::ptr::null(), 0u32);
+            let n = unsafe { ns_mesh_app(m, 0, f.as_ptr(), f.len() as u32, t, out.as_mut_ptr(), out.len() as u32, &mut ip, &mut il) };
+            (n, out)
+        };
+        let sent = || crate::test_air::SENT.with(|c| c.get());
+        let brightness = client(gateway::arm::SET_BRIGHTNESS, |b| b.u(3, 1));
+        let send = client(gateway::arm::MESH_SEND, |s| s.bytes(3, &brightness));
+        let mut block = std::vec![0u8; crate::ns_mesh_size() as usize];
+        let mac = [0x8c, 0xfd, 0x49, 0x12, 0x31, 0x70];
+        unsafe {
+            let m = crate::ns_mesh_create(block.as_mut_ptr(), crate::ns_mesh_size(), mac.as_ptr(), 1, 0, 0);
+            assert_eq!(crate::ns_mesh_stage_now(m, 0), 0, "no pass yet: no channel to send on");
+            // In no mesh: refused, with the reason, and nothing to send.
+            let (n, out) = app(m, &send, 0);
+            assert!(n > 0 && out[..n as usize].windows(2).any(|w| w == [0x10, err::NO_MESH as u8]));
+            assert_eq!(crate::ns_mesh_get(m, 19), 0);
+            crate::ns_mesh_dev_provision(m, 0x5350_4C33, [7u8; 32].as_ptr(), 1, 0);
+            let mut t = 0;
+            while t < 6_000_000 {
+                t += 5_000;
+                crate::ns_mesh_stage(m, t, 1, 1);
+                crate::ns_mesh_tick_staged(m);
+                while crate::ns_mesh_pump(m, t) != 0 || crate::ns_mesh_get(m, 18) != 0 {}
+            }
+            // 1 ms into a 5 ms slot, the usual case: a plain pass leaves it queued.
+            t += 1_000;
+            let before = sent();
+            assert_eq!(app(m, &send, t).0, -3, "accepted: this fixture applies it too");
+            assert_eq!(crate::ns_mesh_get(m, 19), 1);
+            crate::ns_mesh_stage(m, t, 1, 1);
+            crate::ns_mesh_tick_staged(m);
+            while crate::ns_mesh_pump(m, t) != 0 || crate::ns_mesh_get(m, 18) != 0 {}
+            assert_eq!(sent(), before, "a plain pass waits for the slot");
+            assert_eq!(crate::ns_mesh_stage_now(m, t), 1);
+            crate::ns_mesh_tick_staged(m);
+            while crate::ns_mesh_pump(m, t) != 0 || crate::ns_mesh_get(m, 18) != 0 {}
+            assert!(sent() > before, "on the air at the time it was accepted");
+            // A background sweep has the radio: nothing staged.
+            crate::ns_mesh_stage(m, t, 0, 1);
+            assert_eq!(crate::ns_mesh_stage_now(m, t), 0);
+            crate::ns_mesh_destroy(m);
+        }
+    }
+
     /// A 16-fixture mesh's topology does not fit one 2 KB frame: get_mesh{topology} pages it
     /// (MeshState.topology_next), every page decodes with the host profile, and together they
     /// carry every member's pose and neighbours once; get_mesh{} is unchanged (no topology).
