@@ -624,7 +624,9 @@
     grid-template-columns: var(--rail-item-size);
     justify-content: center;
     gap: var(--sp-2);
-    padding-inline: 0;
+    /* Under the iPhone Duo's corner indicators, in line with them: their centre is
+       48 px from the edge, and the column is as wide as the inset there. */
+    padding-inline: 0 max(0px, min(var(--corner-clearance, 0px), 96px - env(safe-area-inset-right, 0px)));
   }
   .shell--details-slim .desktop-details-body > :is(.desktop-details-toggle.k-iconbtn, .desktop-add, .desktop-details-actions, .desktop-details-content) {
     grid-area: auto;
