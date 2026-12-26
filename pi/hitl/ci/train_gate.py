@@ -5,9 +5,9 @@ Skip it when a merge train already ran the suite on this exact tree: the commit'
 the head tree of a `mergetrain/*` PR of this repo whose newest `hitl_tests` check passed. The
 github-actions bot's data refreshes (pi/hitl/observability/*/data/) may land under a train while
 it runs; no HITL test reads them, so a difference in those files alone is still the same tree.
-A `nohitl` train ran no suite, so its merge runs it here, but in the rigs' pr-ci class
-(`class=pr-ci`): nothing waits for that run, and in the top class it slowed the trains that do gate
-merges. Any other run, and any doubt, keeps the top class. The run still turns main red if it fails.
+A `nohitl` train ran no suite, so its merge runs it here. The run's rig class is not decided here:
+every run on main reserves as dev, because no merge waits for it (hitl.yaml's HITL_PRIORITY).
+The run still turns main red if it fails.
 
 A train selects its tests against the commit it was built on (train_base.py), so it only covers
 its own changes. It vouches for the whole tree only if that commit is covered too: some train that
@@ -34,7 +34,6 @@ import sys
 from train_base import fetch, named_base
 
 MAX_TRAINS = 30  # newest train PRs to compare; the one that just merged is at the top
-TOP_CLASS = "merge-queue"
 MAX_CHAIN = 20  # trains to follow back; each landed right before the next
 MAIN_COMMITS = 200  # how far back a train's base may have landed
 BOT_DATA = re.compile(r"^pi/hitl/observability/[^/]+/data/")  # = mergetrain.py's BENIGN_PATH
@@ -55,7 +54,6 @@ def train_prs(pulls: list[dict], repo: str) -> list[dict]:
                     "sha": head["sha"],
                     "ref": head["ref"],
                     "base": named_base(p.get("body")),
-                    "nohitl": "hitl" not in {x["name"] for x in p.get("labels") or []},
                 }
             )
     return out[:MAX_TRAINS]
@@ -93,8 +91,6 @@ class Trains:
     def __init__(self, repo: str, sha: str, trains: list[dict], api, git):
         self.repo, self.sha, self.trains, self.api, self.git = repo, sha, trains, api, git
         self.notes: list[str] = []
-        self.same: list[dict] = []  # trains whose tree is main's
-        self.unsure = False  # a train could not be checked
         self._passed: dict[int, bool] = {}
 
     def passed(self, t: dict) -> bool:
@@ -114,7 +110,6 @@ class Trains:
                 self.git.fetch(t)
                 changed = self.git.changed(t["sha"], commit)
             except Exception as e:  # noqa: BLE001 - any doubt runs the suite
-                self.unsure = True
                 self.note(f"could not check #{t['number']} ({t['ref']}) ({e})")
                 continue
             if same_tree(changed):
@@ -127,9 +122,7 @@ class Trains:
 
     def vouching(self) -> tuple[dict, int] | None:
         """(train, bot data files apart) that covers everything up to main's tree, or None."""
-        same = self.on_tree(self.sha)
-        self.same = [t for t, _ in same]
-        for t, data in same:
+        for t, data in self.on_tree(self.sha):
             if self.covers(t):
                 return t, data
         return None
@@ -155,18 +148,12 @@ class Trains:
                 return True  # the end of the list, on main: older pushes had their own gate
             self.note(f"{name} was built on {base[:10]}, which no train covers")
         except Exception as e:  # noqa: BLE001 - any doubt runs the suite
-            self.unsure = True
             self.note(f"could not check {name} ({e})")
         return False
 
-    def rig_class(self) -> str:
-        """The class for main's own run: pr-ci if only nohitl trains tested this tree."""
-        spare = self.same and not self.unsure and all(t["nohitl"] for t in self.same)
-        return "pr-ci" if spare else TOP_CLASS
 
-
-def decide(sha: str, repo: str, api, git) -> tuple[bool, str, str]:
-    """(run the suite?, why, the rigs' class for that run). api(path) -> parsed JSON; git: see Git.
+def decide(sha: str, repo: str, api, git) -> tuple[bool, str]:
+    """(run the suite?, why). api(path) -> parsed JSON; git: see Git.
     Both may raise: that counts against skipping."""
     notes, trains = [], []
     try:
@@ -184,19 +171,18 @@ def decide(sha: str, repo: str, api, git) -> tuple[bool, str, str]:
         on = f", on top of {t['base'][:10]}, which is covered too" if t["base"] else ""
         name = f"#{t['number']} ({t['ref']})"
         why = f"Skipped: merge train {name} passed the HITL tests for this tree{apart}{on}."
-        return False, why, TOP_CLASS
+        return False, why
     try:
         head = api(f"repos/{repo}/commits/main")
         if head["sha"] != sha:
             status = api(f"repos/{repo}/compare/{sha}...{head['sha']}")["status"]
             if superseded(sha, head, status):
                 why = f"Skipped: main moved on to {head['sha']}; that push's run decides."
-                return False, why, TOP_CLASS
+                return False, why
     except Exception as e:  # noqa: BLE001
         notes.append(f"could not read main ({e})")
     why = "; ".join(notes) or f"no merge train tested it ({len(trains)} compared)"
-    cls = known.rig_class()
-    return True, f"Running the suite on {sha} in the {cls} class: {why}.", cls
+    return True, f"Running the suite on {sha}: {why}."
 
 
 def _run(*cmd: str) -> str:
@@ -242,12 +228,12 @@ class Git:
 def main() -> int:
     sha, repo = os.environ["SHA"], os.environ["REPO"]
     try:
-        run, why, cls = decide(sha, repo, gh_api, Git(sha))
+        run, why = decide(sha, repo, gh_api, Git(sha))
     except Exception as e:  # noqa: BLE001 - any doubt runs the suite
-        run, why, cls = True, f"Running the suite on {sha}: the gate failed ({e}).", TOP_CLASS
+        run, why = True, f"Running the suite on {sha}: the gate failed ({e})."
     print(why)
     with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-        f.write(f"run={'true' if run else 'false'}\nclass={cls}\n")
+        f.write(f"run={'true' if run else 'false'}\n")
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
         f.write(f"### Merge-train gate\n{why}\n")
     return 0

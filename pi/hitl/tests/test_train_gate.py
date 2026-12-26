@@ -74,7 +74,7 @@ class World:
             changed = staticmethod(world.changed_files)
             landed = staticmethod(world.landed)
 
-        run, why, self.rig_class = g.decide(SHA, REPO, self.api, Git)
+        run, why = g.decide(SHA, REPO, self.api, Git)
         return run, why
 
 
@@ -246,7 +246,7 @@ def test_a_gate_that_cannot_start_runs_the_suite(monkeypatch, tmp_path):
 
     monkeypatch.setattr(g, "Git", boom)
     assert g.main() == 0
-    assert out.read_text() == "run=true\nclass=merge-queue\n"
+    assert out.read_text() == "run=true\n"
 
 
 def test_main_writes_the_decision(monkeypatch, tmp_path):
@@ -255,39 +255,13 @@ def test_main_writes_the_decision(monkeypatch, tmp_path):
         monkeypatch.setenv(k, str(v))
     monkeypatch.setattr(g, "Git", lambda sha: None)
     for run, text in (
-        (True, "run=true\nclass=pr-ci\n"),
-        (False, "run=true\nclass=pr-ci\nrun=false\nclass=pr-ci\n"),
+        (True, "run=true\n"),
+        (False, "run=true\nrun=false\n"),
     ):
-        monkeypatch.setattr(g, "decide", lambda *a, run=run: (run, "why", "pr-ci"))
+        monkeypatch.setattr(g, "decide", lambda *a, run=run: (run, "why"))
         assert g.main() == 0
         assert out.read_text() == text
     assert "why" in summary.read_text()
-
-
-def rig_class(*args, **kw):
-    w = World(*args, **kw)
-    run, why = w.run()
-    assert run
-    assert f"in the {w.rig_class} class" in why
-    return w.rig_class
-
-
-def test_main_after_a_nohitl_train_runs_in_the_spare_class():
-    skipped = [check("skipped")]
-    assert rig_class([pr(7, labels=())], {7: skipped}, {7: []}) == "pr-ci"
-    assert rig_class([pr(7, labels=("docs",))], {}, {7: [DATA]}) == "pr-ci"
-    assert rig_class([pr(8, labels=()), pr(7, labels=())], {}, {8: [], 7: []}) == "pr-ci"
-
-
-def test_every_other_run_on_main_keeps_the_top_class():
-    top, red = "merge-queue", [check("failure")]
-    assert rig_class() == top  # not merged by a train
-    assert rig_class([pr(7, labels=())], {}, {7: ["a"]}) == top  # some other nohitl train
-    assert rig_class([pr(7)], {7: red}, {7: []}) == top  # a hardware train that did not pass
-    assert rig_class([pr(8, labels=()), pr(7)], {7: red}, {8: [], 7: []}) == top  # both
-    boom = RuntimeError("HTTP 502")
-    assert rig_class([pr(8, labels=()), pr(7)], {}, {8: [], 7: boom}) == top  # one can't be read
-    assert rig_class(boom, head=boom) == top
 
 
 # Main's last trains before 767501c0 (12-26 04:15Z), oldest first: PR, its tree, the tree it was
@@ -354,20 +328,19 @@ def december_26(failed=(), unlanded=()):
 
 
 def test_replay_main_at_767501c0_is_covered_by_its_trains():
-    run, why, _ = december_26()
+    run, why = december_26()
     assert not run, why
     assert "#1739" in why
 
 
 @pytest.mark.parametrize("n", [1721, 1722])
 def test_replay_a_train_in_the_middle_that_failed_still_runs_the_suite(n):
-    run, why, rigs = december_26(failed=[n])
+    run, why = december_26(failed=[n])
     assert run
     assert f"#{n} (mergetrain/1225-1) has no passing hitl_tests" in why
-    assert rigs == "merge-queue"
 
 
 def test_replay_a_first_base_that_main_never_had_still_runs_the_suite():
-    run, why, _ = december_26(unlanded=[1689])
+    run, why = december_26(unlanded=[1689])
     assert run
     assert "#1720" in why
