@@ -571,6 +571,10 @@ class PyriteReservation(Reservation):
             with open(self._local(shipped.group(2)), "wb") as f:
                 f.write(base64.b64decode(shipped.group(1)))
             return self.ssh(shipped.group(3), capture=capture, timeout=timeout)
+        if argv[:2] == ["python3", "-c"] and argv[2:3] == [provision._WIRE_PY]:
+            # provision.wire_provision_dut: write the PROV line, echo the console until joined
+            ssid, password, window = argv[4], argv[5], float(argv[6])
+            return self._console(f"PROV {ssid} {password}\n".encode(), window)
         if "/dev/ttyACM0" in str(remote_cmd):
             return self._tty(str(remote_cmd))
         parts = [p.strip() for p in str(remote_cmd).split(";")]
@@ -757,8 +761,6 @@ class PyriteReservation(Reservation):
         the sim's USB-Serial-JTAG RX (the
         scenario's `uart` bridge), `timeout N cat /dev/ttyACM0` is the serial text that follows (the sim's USJ capture).
         """
-        if not self._proc:
-            raise ReserveError("no sim running: flash first")
         cands = [t for t in shlex.split(cmd) if "printf" in t and "ttyACM0" in t] + [
             cmd
         ]  # a `sh -c` wrapper first: its text is unquoted
@@ -773,7 +775,21 @@ class PyriteReservation(Reservation):
         if not data and "printf" in cmd:
             raise NotImplementedError(f"cannot parse the tty write in {cmd[:100]!r}")
         m = re.search(r"timeout\s+([\d.]+)\s+cat\s+/dev/ttyACM0", cmd)
-        window = float(m.group(1)) if m else 0.0
+        if not data and not m:
+            # Never pass it over in silence: a provisioning command this did not know wrote
+            # nothing, and 17 tests failed as if the lamp had not answered (2026-12-26).
+            raise NotImplementedError(f"the simulator does not serve {cmd[:100]!r} on the tty")
+        # `cat ... & echo $! > F`: the reader's pid file; the window ends when it is gone
+        pid = re.search(r"echo \$! > ([^\s;]+)", cmd)
+        pid = self._local(pid.group(1)) if pid else None
+        return self._console(data, float(m.group(1)) if m else 0.0, pid)
+
+    def _console(
+        self, data: bytes, window: float, pid: str | None = None
+    ) -> subprocess.CompletedProcess:
+        """Write `data` to the DUT's console; the output is the serial text of `window` s."""
+        if not self._proc:
+            raise ReserveError("no sim running: flash first")
         with self._lock:
             mark, vt0 = len(self._serial), self._vt
         end_at = time.monotonic() + window * _PATIENCE
@@ -788,9 +804,6 @@ class PyriteReservation(Reservation):
         try:
             sock.sendall(data.replace(b"\xff", b"\xff\xff") if _rfc2217() else data)  # telnet IAC
             lease_vt = None
-            # `cat ... & echo $! > F`: the reader's pid file; the window ends when it is gone
-            pid = re.search(r"echo \$! > ([^\s;]+)", cmd)
-            pid = self._local(pid.group(1)) if pid else None
             if pid:
                 with open(pid, "w") as f:
                     f.write("1\n")
