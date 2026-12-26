@@ -15,3 +15,4 @@ t part 'nor: SPI.GigaDevice_GD25WB256E @ spi1\n    sector_erase_ns: 15ms\n'
 o=$HITL_PYRITE_LOGDIR/probe; mkdir -p "$o"
 for c in "--help" "docs" "docs guide" "docs changelog" "changelog" "versions" "docs --list" "help"; do timeout 60 $PYRITE_SIM $c < /dev/null > "$o/$(echo $c | tr -cd a-z).txt" 2>&1; done
 find ~ "$RUNNER_TEMP" -name '*.md' -path '*sim*' -newer exp/run.sh 2>/dev/null | head; wc -l "$o"/*
+mkdir -p "$o/d"; cp -r ~/.sim/docs/. "$o/d/"

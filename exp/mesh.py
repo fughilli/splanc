@@ -9,7 +9,7 @@ def merge(bundle):
     subprocess.run(c,check=True,capture_output=True); return o
 class Bench:
     def __init__(s,name,bundle,n,port,ap=True):
-        img=merge(bundle); s.n=n; s.lines=[[] for _ in range(n)]; s.raw=[]; names=[f'n{i}' for i in range(n)]
+        img=os.path.abspath(merge(bundle)); s.n=n; s.lines=[[] for _ in range(n)]; s.raw=[]; names=[f'n{i}' for i in range(n)]
         y='machines:\n'
         for i,m in enumerate(names):
             f=f'{img}.{name}.{i}'; subprocess.run(['cp',img,f],check=True); open(f'{f}.board','w').write('flashdev:\n    jedecId: 0x464016\n')
