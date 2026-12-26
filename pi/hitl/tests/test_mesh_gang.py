@@ -389,3 +389,74 @@ def test_member_wifi_stations_use_the_gang_reservation(daemon, monkeypatch):
     )
     r.members[1].wifi_stations("192.168.4.7")
     assert seen == ["http://hitl-rig-4:8087/reservation/g1/wifi"]
+
+
+def _schedule(slots, n=4):
+    units = [{"name": f"c6-{i}", "type": "esp32c6"} for i in range(n)]
+    units.append({"name": "p4-a", "type": "esp32p4-c6"})
+    return {"units": units, "slots": slots}
+
+
+def _slot(priority, units, est, running=False, shape="3x[type=esp32c6] within=rf"):
+    return {
+        "priority": priority,
+        "units": units,
+        "estimate_seconds": est,
+        "running": running,
+        "shape": shape,
+    }
+
+
+def test_schedule_backlog_counts_queued_board_seconds_ahead():
+    gang = ["c6-0", "c6-1", "c6-2"]
+    sched = _schedule(
+        [
+            _slot("merge-queue", gang, 400, running=True),  # running: the quote covers it
+            _slot("merge-queue", gang, 400),
+            _slot("pr-ci", gang, 400),
+            _slot("pr-ci", ["c6-3"], 200, shape="1x[type=esp32c6]"),
+            _slot("dev", gang, 400),
+            _slot("merge-queue", ["p4-a"], 999, shape="1x[type=esp32p4-c6]"),  # other type
+            _slot("pr-ci", [], 100),  # not placeable in the plan: members from the shape
+        ]
+    )
+    assert hitl_client.schedule_backlog(sched, "merge-queue", "esp32c6") == 3 * 400 / 4
+    assert (
+        hitl_client.schedule_backlog(sched, "pr-ci", "esp32c6")
+        == (3 * 400 + 3 * 400 + 200 + 3 * 100) / 4
+    )
+    assert (
+        hitl_client.schedule_backlog(sched, "dev", "esp32c6")
+        == (3 * 400 + 3 * 400 + 200 + 3 * 100 + 3 * 400) / 4
+    )
+    assert hitl_client.schedule_backlog({}, "pr-ci", "esp32c6") == 0.0
+
+
+def test_pick_does_not_herd_onto_a_rig_whose_quote_hides_its_queue(monkeypatch):
+    # 2026-12-25: rig-5 quoted a short start with 20+ young gangs queued (the daemon
+    # plans waiters younger than reserve-after as non-binding), so every gang of a CI
+    # burst picked it. Its /schedule still lists them.
+    busy = [_slot("pr-ci", ["c6-0", "c6-1", "c6-2"], 360) for _ in range(10)]
+    rigs = {
+        "http://rig-1:8087": (_rig(["shape", "quote"], 0, 4), 300, _schedule(busy)),
+        "http://rig-2:8087": (_rig(["shape", "quote"], 0, 4), 600, _schedule([])),
+    }
+
+    def get(url, timeout=10.0):
+        base, path = url.rsplit("/", 1)
+        if path == "queue":
+            raise OSError("no /queue")
+        return rigs[base][2] if path == "schedule" else rigs[base][0]
+
+    def post(url, body=None, timeout=15.0):
+        return {"feasible": True, "start_seconds": rigs[url.rsplit("/", 1)[0]][1]}
+
+    monkeypatch.setattr(hitl_client, "_get", get)
+    monkeypatch.setattr(hitl_client, "_post", post)
+    monkeypatch.setattr(mesh_gang, "_pool", lambda: list(rigs))
+    monkeypatch.delenv("HITL_SERVER", raising=False)
+    monkeypatch.setenv("HITL_PRIORITY", "pr-ci")
+    assert mesh_gang._pick(3, None, "esp32c6", [None] * 3) == ("http://rig-2:8087", True)
+    # With an honest quote (no hidden queue) the earlier quote still wins.
+    rigs["http://rig-1:8087"] = (rigs["http://rig-1:8087"][0], 300, _schedule([]))
+    assert mesh_gang._pick(3, None, "esp32c6", [None] * 3) == ("http://rig-1:8087", True)
