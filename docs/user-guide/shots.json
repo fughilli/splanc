@@ -59,7 +59,13 @@
   {
     "id": "show-mode",
     "route": "#/show",
-    "demo": "device"
+    "clicks": [
+      ".show-row:has-text(\"Texture map\") .show-cue-b",
+      ".show-row:has-text(\"Rainbow sweep\") .show-cue-a",
+      ".show-xfader-grab",
+      ".show-fixture:has-text(\"Tree of Light\")"
+    ],
+    "waitMs": 1200
   },
   {
     "id": "device-management",
