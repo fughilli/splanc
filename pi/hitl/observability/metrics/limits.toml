@@ -16,7 +16,7 @@ series = ["mesh_gateway.control_confirmed"]
 step = 0.01
 per_run = 24
 edits = [
-  { file = "pi/hitl/harness/mesh_gateway_core.py", pattern = 'res\.get\("all_ok", 0\) < ([\d.]+) \*' },
+  { file = "pi/hitl/harness/mesh_gateway_core.py", pattern = '^CONFIRMED_MIN = ([\d.]+)' },
   { file = "pi/hitl/observability/metrics/legacy_extractors.py", pattern = '^MESH_CONFIRMED_MIN = ([\d.]+)' },
   { file = "requirements/requirements.yaml", pattern = 'at least (\d+)% of the changes shall be applied and confirmed', scale = 100 },
 ]
