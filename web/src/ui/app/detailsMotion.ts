@@ -107,6 +107,9 @@ export class DetailsMotion {
         ]);
       } else {
         play(button, [slimPose(to.box, to.icon, from.box, from.icon), { transform: "none", clipPath: "inset(0px 0px 0px 0px round 8px)" }]);
+        // The column's icons are a little larger.
+        const svg = button.querySelector("svg");
+        if (svg) play(svg, [{ transform: `scale(${from.icon.width / to.icon.width})` }, { transform: "none" }]);
       }
     }
     for (const el of home.querySelectorAll(`${TEXT}, ${LABELS}`)) {
