@@ -1,0 +1,75 @@
+{
+  "name": "station_demo",
+  "description": "Bench station demo (hitl-station): connect a tripod phone to the COIL, open the real-camera diffuse capture and decode LEDs for up to ~3 minutes, so people passing see a mapping run. No solve (a still phone can't give the VIO solve the motion it needs).",
+  "inputs": {
+    "diffuse": true,
+    "min_ids": 10,
+    "decode_timeout_ms": 240000,
+    "capture_ms": 20000,
+    "max_capture_ms": 60000,
+    "solve_ms": 120000
+  },
+  "steps": [
+    {
+      "description": "dial the fixture's player socket directly (it is already on the LAN; no BLE provisioning)",
+      "do": "connect",
+      "with": {
+        "wssUrl": "${device_ws}",
+        "label": "device"
+      }
+    },
+    {
+      "description": "accept the fixture's self-signed cert (real target: taps through the browser's interstitial; run with --ble-mode real)",
+      "do": "trustCert",
+      "with": {
+        "host": "${device_host}"
+      },
+      "timeout": 90
+    },
+    {
+      "description": "reconnect after the certificate is accepted",
+      "do": "connect",
+      "with": {
+        "wssUrl": "${device_ws}",
+        "label": "device"
+      }
+    },
+    {
+      "await": "connected",
+      "timeout": 60
+    },
+    {
+      "description": "the fixture's welcome must carry a hardware MAC",
+      "query": "welcome",
+      "expect": {
+        "mac": "present"
+      }
+    },
+    {
+      "description": "open the capture screen with the phone's real camera; it auto-starts mapping on the fixture (diffuse capture by default: the bench's COIL is a diffused fixture)",
+      "do": "openCapture",
+      "with": {
+        "camera": "real",
+        "diffuse": "${diffuse}"
+      }
+    },
+    {
+      "do": "awaitDecode",
+      "with": {
+        "minIds": 10,
+        "timeoutMs": 60000
+      },
+      "timeout": 75,
+      "description": "first LEDs decoded"
+    },
+    {
+      "do": "awaitDecode",
+      "with": {
+        "minIds": 80,
+        "timeoutMs": 150000
+      },
+      "timeout": 180,
+      "description": "keep decoding until 80 LEDs or 150 s"
+    }
+  ]
+}
