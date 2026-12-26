@@ -712,14 +712,15 @@ function installWhatsNewStyles(): void {
 .wn-clip figcaption strong { color: var(--text); font-size: var(--f-body); }
 .wn-viewer {
   position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center;
-  padding: max(var(--sp-4), env(safe-area-inset-top)) var(--sp-4) max(var(--sp-4), env(safe-area-inset-bottom));
+  padding: max(var(--sp-4), env(safe-area-inset-top)) max(var(--sp-4), env(safe-area-inset-right))
+    max(var(--sp-4), env(safe-area-inset-bottom)) max(var(--sp-4), env(safe-area-inset-left));
   background: rgba(0, 0, 0, .94);
 }
 .wn-viewer-box { display: flex; flex-direction: column; gap: var(--sp-3); max-width: min(960px, 100%); max-height: 100%; min-height: 0; }
 .wn-viewer-box video { display: block; max-width: 100%; max-height: calc(100dvh - 160px); width: auto; height: auto; margin: 0 auto; border-radius: var(--r-ctrl); background: #000; }
 .wn-viewer-cap { display: flex; flex-direction: column; gap: 2px; color: #eee; font-size: var(--f-caption); line-height: 1.4; text-align: center; }
 .wn-viewer-cap strong { color: #fff; font-size: var(--f-body); }
-.wn-viewer-close { position: absolute; top: max(var(--sp-3), env(safe-area-inset-top)); right: var(--sp-3); color: #fff; }
+.wn-viewer-close { position: absolute; top: max(var(--sp-3), env(safe-area-inset-top)); right: calc(env(safe-area-inset-right, 0px) + var(--sp-3)); color: #fff; }
 @media (prefers-reduced-motion: no-preference) { .wn-clip-media .wn-clip-play { transition: opacity .2s; } }
 `;
   document.head.appendChild(style);
