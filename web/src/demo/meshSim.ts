@@ -66,6 +66,8 @@ let keyEpoch = 1;
 let meshMode = 0;
 /** The gateway's Nearby list is open (mesh_admin.nearby). */
 let nearbyOn = false;
+/** The gateway's invites (MeshState.invites). */
+const invites = new Map<number, { state: number; at: number; tries: number }>();
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 async function makeSim(name: string, node: number, rssi: number, at: [number, number, number]): Promise<SimFixture> {
@@ -109,6 +111,7 @@ function stateOf(f: SimFixture): MeshStateInfo {
           nearby: sims
             .filter((o) => !o.on && o.nearby)
             .map((o) => ({ node: o.node, keyHash: o.keyHash, nonce: o.nearby!.nonce, heardBy: o.nearby!.heardBy, rssi: o.nearby!.rssi, via: o.nearby!.via, kind: o.nearby!.kind, invitable: o.nearby!.invitable, touch: !!o.nearby!.touch, ageS: 2 })),
+          invites: [...invites].map(([node, i]) => ({ node, state: i.state, ageS: Math.round((Date.now() - i.at) / 1000) })),
           nearbyMeshes: [{ meshId: 0x2c91d004, tag: 0xd004, channel: 11, members: 3, rssi: -71 }],
         }
       : {}),
@@ -178,14 +181,22 @@ async function admin(f: SimFixture, op: MeshAdminOp): Promise<MeshAdminResultInf
   if ("invite" in op) {
     const o = sims.find((x) => x.node === op.invite.node && !x.on && x.nearby);
     if (!o) return { error: "MESH_ADMIN_NOT_FOUND" };
-    // The members deliver it; the fixture checks the owner's signature and joins.
+    // The members deliver it; the fixture checks the owner's signature and joins. The one with
+    // the weak signal misses the first invite (the gateway gives up; sooner than for real).
+    const inv = { state: 1, at: Date.now(), tries: (invites.get(o.node)?.tries ?? 0) + 1 };
+    invites.set(o.node, inv);
+    if (o.rssi < -70 && inv.tries === 1) {
+      setTimeout(() => (inv.state = 3), 6000);
+      return {};
+    }
     setTimeout(() => {
+      inv.state = 2;
       o.on = true;
       o.meshId = f.meshId;
       o.phase = 3;
       o.memberSince = Date.now();
       delete o.nearby;
-    }, 1500);
+    }, 5000);
     return {};
   }
   if ("setMode" in op) {
