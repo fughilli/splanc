@@ -2506,7 +2506,7 @@
     {
       "type": "timeseries",
       "title": "Task stack headroom (fewest bytes ever free)",
-      "description": "uxTaskGetStackHighWaterMark from the '[stack] free' line, lowest over the run. Static bounds: stack_bound_test. The vendor tasks (esp_timer, wifi, ble_ll, Tmr Svc) are sized from these (firmware/player_app/task_stacks.h).",
+      "description": "uxTaskGetStackHighWaterMark from the '[stack] free' line, lowest over the run. Static bounds: stack_bound_test. The vendor tasks (esp_timer, wifi, ble_ll, Tmr Svc) are sized from these (firmware/player_app/task_stacks.h). mesh tick: the mesh's 14 KB tick stack while the mesh is on (meshdev lane), which docs/design/mesh-ram-plan.md step 3 sizes.",
       "targets": [
         {
           "refId": "A",
@@ -2568,6 +2568,11 @@
             {
               "selector": "stack_tmrsvc",
               "text": "Tmr Svc",
+              "type": "number"
+            },
+            {
+              "selector": "stack_meshtick",
+              "text": "mesh tick",
               "type": "number"
             },
             {
@@ -2712,6 +2717,11 @@
               "type": "number"
             },
             {
+              "selector": "stack_meshtick",
+              "text": "mesh tick free",
+              "type": "number"
+            },
+            {
               "selector": "alloc_failed",
               "text": "alloc failures",
               "type": "number"
@@ -2740,8 +2750,9 @@
               "TLS region peak": 7,
               "loopTask free": 8,
               "render free": 9,
-              "alloc failures": 10,
-              "run": 11
+              "mesh tick free": 10,
+              "alloc failures": 11,
+              "run": 12
             },
             "excludeByName": {},
             "renameByName": {}
