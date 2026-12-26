@@ -207,6 +207,7 @@
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../docs/quickstart.html">Quickstart</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../docs/manifesto.html">The manifesto</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../docs/CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../docs/whats-new.html">What's new</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../architecture.html">Architecture</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -276,10 +277,12 @@
 <li class="toctree-l2"><a class="reference internal" href="../docs/design/ios-support.html">iOS support</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../docs/design/on-device-models.html">On-device models</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../docs/design/effects-demo.html">Effects demo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../docs/design/fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../docs/decisions.html">Decision log</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../docs/requirements-driven-development.html">Requirements-driven development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../docs/infra-risk-analysis.html">Infrastructure risk analysis</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">Meta</span></p>
 <ul>
@@ -376,7 +379,7 @@ src/midi/   MIDI input (FUG-9): manager.ts is the Web MIDI hardware pump
             (physical control → semantic name) and per-effect uniform bindings
             live in src/store/midiStore.ts — a layer OUTSIDE the effect source.
             Configure hardware/names in Settings ▸ MIDI; bind uniforms (incl. a
-            ✨ AI &quot;Remap&quot; button) in the effect editor&#39;s MIDI pane.
+            AI &quot;Remap&quot; button) in the effect editor&#39;s MIDI pane.
 src/wall/   the virtual wall page
 tests/      node:test suites (compiled to CJS, run hermetically under Bazel)
 </pre></div>
@@ -384,6 +387,8 @@ tests/      node:test suites (compiled to CJS, run hermetically under Bazel)
 </section>
 <section id="build-test">
 <h2>Build / test<a class="headerlink" href="#build-test" title="Link to this heading">¶</a></h2>
+<p>See the <a class="reference internal" href="../docs/design/iconography.html"><span class="std std-doc">iconography guide</span></a> for the shared sprite, approved glyphs,
+and the local icon gallery and usage catalog.</p>
 <div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>bazelisk<span class="w"> </span><span class="nb">test</span><span class="w"> </span>//web:unit_tests<span class="w">            </span><span class="c1"># all node test suites</span>
 bazelisk<span class="w"> </span><span class="nb">test</span><span class="w"> </span>//web:web_ts_typecheck_test<span class="w"> </span><span class="c1"># tsc over the app sources</span>
 bazelisk<span class="w"> </span>build<span class="w"> </span>//web:dist<span class="w">                 </span><span class="c1"># production bundle (vite)</span>

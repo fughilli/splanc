@@ -188,8 +188,10 @@ Firmware (`firmware/player/src/lib.rs`, feature `"group_capture"`):
 - `epoch_ms` must be within ±10 min of the player clock (it catches a client
   clock bug). A past epoch simply phase-aligns the running pattern; the frame
   loop already clamps a future one.
-- `configure` keeps the group layout. `code_space` ≤ 4096 (13 data bits +
-  SEC-DED).
+- `configure` keeps the group layout. `code_space` ≤ 32768 (`MAX_CODE_SPACE`:
+  16 data bits + SEC-DED, a 22-bit codeword). The same cap bounds a solo
+  capture's `led_count`; it was 4096 until D-431 raised it for Splanc MAX
+  (20 × 1024 LEDs).
 - The pattern keeps running after the client disconnects. That was already
   true; now it's documented and relied on. `stop_mapping` ends it, and so does
   **`stop_after_ms`**: the frame loop calls `lm_pattern_expire(millis())` each

@@ -207,6 +207,7 @@
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../quickstart.html">Quickstart</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../manifesto.html">The manifesto</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../whats-new.html">What's new</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../architecture.html">Architecture</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../../subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -276,10 +277,12 @@
 <li class="toctree-l2"><a class="reference internal" href="ios-support.html">iOS support</a></li>
 <li class="toctree-l2"><a class="reference internal" href="on-device-models.html">On-device models</a></li>
 <li class="toctree-l2"><a class="reference internal" href="effects-demo.html">Effects demo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../requirements-driven-development.html">Requirements-driven development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../infra-risk-analysis.html">Infrastructure risk analysis</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">Meta</span></p>
 <ul>
@@ -398,7 +401,7 @@ effect’s saved looks come back with it.</p></li>
 <section id="storage">
 <h2>Storage<a class="headerlink" href="#storage" title="Link to this heading">¶</a></h2>
 <ul>
-<li><p><strong>Bounds.</strong> At most 8 records (<code class="docutils literal notranslate"><span class="pre">MAX_STORED</span></code>), each one file <code class="docutils literal notranslate"><span class="pre">/lfs/fxs.&lt;n&gt;</span></code> of at most ~4.4 KB
+<li><p><strong>Bounds.</strong> At most 16 records (<code class="docutils literal notranslate"><span class="pre">MAX_STORED</span></code>, D-714), each one file <code class="docutils literal notranslate"><span class="pre">/lfs/fxs.&lt;n&gt;</span></code> of at most ~4.4 KB
 (the 4 KiB fxb cap plus a ~200 B header). littlefs allocates whole 4 KiB blocks, so a full-size
 record takes 2 blocks: at most 64 KiB of the 384 KiB littlefs, plus 8 KiB while one is rewritten. Ids are up to
 64 bytes, names up to 32, and the uniform-name summary up to 96.</p></li>
