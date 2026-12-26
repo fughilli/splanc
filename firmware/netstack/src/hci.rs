@@ -66,6 +66,27 @@ pub const fn scan_interval(permille: u16) -> u16 {
         iv as u16
     }
 }
+
+/// How long until the next scan window opens (ms), from a random word.
+///
+/// The lamp hears no Wi-Fi during those tens of milliseconds, and the access point may give up
+/// on a frame before they end. A client whose connection request falls there asks again about
+/// 1 s later (the first retransmission timeout of every common TCP), then after more whole
+/// seconds. With a period of exactly 1 s it met the same deaf moment every time: a lamp that
+/// answered everything else could not be connected to. So the gap is random, 1 s on average,
+/// and never near 1 s: 650-880 or 1120-1350 ms. The 1 s retry of a missed request always
+/// falls between two of them, and no other retry timing can stay in step.
+const fn scan_gap_ms(rnd: u32) -> u32 {
+    let r = rnd % (2 * GAP_SPAN);
+    if r < GAP_SPAN {
+        650 + r
+    } else {
+        1120 + r - GAP_SPAN
+    }
+}
+const GAP_SPAN: u32 = 231;
+/// Between the two bands (ms): no window opens this long after the last one.
+const GAP_BAR: (u32, u32) = (900, 1120);
 const LE_DATA_LEN_CHANGE: u8 = 0x07;
 const LE_PHY_UPDATE_COMPLETE: u8 = 0x0C;
 
@@ -135,12 +156,19 @@ pub struct BleHost {
     adv_inflight: bool,
     /// Scanning (mesh discovery): the scan interval the mesh wants (0.625 ms units, the
     /// window is fixed at [`SCAN_WINDOW`]; 0 = no scanning), the interval the controller holds,
-    /// whether it scans, and an LE scan command in flight. The controller duty-cycles the scan
-    /// itself (window/interval), so no host timer drives it.
+    /// whether it scans, and an LE scan command in flight. The controller opens a window when
+    /// scanning starts and then one per interval; `scan_tick` restarts it at random gaps
+    /// ([`scan_gap_ms`]), always before the interval (twice the mean gap) is over.
     scan_want: u16,
     scan_params: u16,
     scan_on: bool,
     scan_inflight: bool,
+    /// The last `scan_tick` (ms, wrapping), when the current window opened, the gap to the next
+    /// one, and a restart due now.
+    scan_now: u32,
+    scan_at: u32,
+    scan_gap: u32,
+    scan_again: bool,
     /// Link-layer data length of the current link (LE Data Length Change: max TX / RX
     /// octets per LL PDU; 27 until DLE is negotiated, 0 when not connected). Telemetry.
     dle_tx: u16,
@@ -186,6 +214,10 @@ impl BleHost {
             scan_params: 0,
             scan_on: false,
             scan_inflight: false,
+            scan_now: 0,
+            scan_at: 0,
+            scan_gap: 0,
+            scan_again: false,
             dle_tx: 0,
             dle_rx: 0,
             phy_tx: 0,
@@ -282,6 +314,24 @@ impl BleHost {
     /// (advertising or connected), never during the bring-up sequence.
     pub fn set_scan(&mut self, permille: u16) {
         self.scan_want = scan_interval(permille);
+    }
+
+    /// Open the next scan window when its time has come: call often, before `poll_cmd`, with a
+    /// random word. A duty with windows too close for a gap (over 25 %) is left to the controller.
+    pub fn scan_tick(&mut self, now_ms: u32, rnd: u32) {
+        self.scan_now = now_ms;
+        if !self.scan_on || self.scan_inflight || self.scan_want < 4 * SCAN_WINDOW {
+            return;
+        }
+        // The gaps are for a mean of 1 s; other duties scale them.
+        let scaled = |ms: u32| ms * self.scan_want as u32 / 1600;
+        let open = now_ms.wrapping_sub(self.scan_at);
+        // A busy loop comes late: never into the second it must stay clear of.
+        let barred = open > scaled(GAP_BAR.0) && open < scaled(GAP_BAR.1);
+        if open >= self.scan_gap && !barred {
+            self.scan_gap = scaled(scan_gap_ms(rnd));
+            self.scan_again = true;
+        }
     }
 
     /// Connect to `addr` (an advertiser's static random address, as its reports carry it) as
@@ -451,7 +501,8 @@ impl BleHost {
     /// device's RSSI and liveness stay current).
     fn poll_scan(&mut self, out: &mut Buf<64>) -> usize {
         let want = self.scan_want;
-        if (want == 0 || self.scan_params != want) && self.scan_on {
+        if (want == 0 || self.scan_params != want || self.scan_again) && self.scan_on {
+            self.scan_again = false;
             self.scan_inflight = true;
             self.scan_on = false;
             return cmd(OP_LE_SET_SCAN_ENABLE, &[0x00, 0x00], out);
@@ -462,10 +513,14 @@ impl BleHost {
         self.scan_inflight = true;
         if self.scan_params != want {
             self.scan_params = want;
-            let (iv, w) = (want.to_le_bytes(), SCAN_WINDOW.to_le_bytes());
+            // Twice the mean gap: `scan_tick` opens the next window first.
+            let iv = if want >= 4 * SCAN_WINDOW { (2 * want).min(0x4000) } else { want };
+            let (iv, w) = (iv.to_le_bytes(), SCAN_WINDOW.to_le_bytes());
             return cmd(OP_LE_SET_SCAN_PARAMS, &[0x00, iv[0], iv[1], w[0], w[1], 0x01, 0x00], out);
         }
         self.scan_on = true;
+        self.scan_again = false;
+        self.scan_at = self.scan_now;
         cmd(OP_LE_SET_SCAN_ENABLE, &[0x01, 0x00], out)
     }
 
@@ -1234,6 +1289,66 @@ mod tests {
         assert_eq!(h.state, HostState::Advertising);
     }
 
+    /// The lamp's scan as the controller runs it, driven by a loop of `pass(rng)` ms: when each
+    /// window opened over `ms`.
+    fn scan_windows(seed: u32, ms: u32, pass: impl Fn(u32) -> u32) -> Vec<u32> {
+        let mut h = BleHost::new();
+        bring_up(&mut h);
+        h.set_scan(30);
+        let (mut out, mut rng, mut t, mut at): (Buf<64>, u32, u32, Vec<u32>) = (Buf::new(), seed, u32::MAX - 5_000, Vec::new());
+        let t0 = t;
+        while t.wrapping_sub(t0) < ms {
+            rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            h.scan_tick(t, rng >> 8);
+            if h.poll_cmd(&mut out) > 0 {
+                let op = opcode(&out);
+                if op == OP_LE_SET_SCAN_ENABLE && out.as_slice()[4] == 1 {
+                    at.push(t.wrapping_sub(t0));
+                }
+                h.on_event(&complete_ok(op), &mut out);
+            }
+            t = t.wrapping_add(pass(rng >> 12));
+        }
+        at
+    }
+
+    /// A client whose request fell into a scan window, and that asks again on whole seconds
+    /// (1 s later first, as every common TCP does), used to meet a window every time: the lamp
+    /// answered everything else and could not be connected to. Now its first retry gets through.
+    #[test]
+    fn a_client_locked_to_the_scan_connects_on_its_first_retry() {
+        // An ordinary loop, and one a TLS handshake or a flash write holds for up to 300 ms.
+        for (what, stall) in [("loop", 0), ("stalls", 8)] {
+            let at = scan_windows(7, 2_000_000, |r| if stall > 0 && r % 40 < stall { 22 + r % 280 } else { 5 + r % 20 });
+            let (mut late, mut missed) = (0, 0);
+            for (i, w) in at.iter().enumerate().take(at.len() - 12) {
+                let deaf = |t: u32| at[i..i + 12].iter().any(|&o| t >= o && t < o + 30);
+                for phase in (0..30).step_by(3) {
+                    let t = w + phase;
+                    assert!(deaf(t));
+                    // Linux's timer and the air add up to ~40 ms.
+                    for slack in [0, 16, 28, 40] {
+                        missed += 1;
+                        late += deaf(t + 1000 + slack) as u32;
+                    }
+                }
+            }
+            // A stall inside the restart itself (between its two commands) can still be late.
+            assert!(if stall == 0 { late == 0 } else { late * 100 < missed }, "{what}: {late} of {missed}");
+            // It listens as much as before: one window a second.
+            let mean = (at[at.len() - 1] - at[0]) / (at.len() as u32 - 1);
+            assert!((950..=1150).contains(&mean), "{what}: a window every {mean} ms");
+        }
+    }
+
+    #[test]
+    fn scan_gaps_stay_clear_of_one_second() {
+        for r in 0..1000 {
+            let g = scan_gap_ms(r);
+            assert!((650..=880).contains(&g) || (1120..=1350).contains(&g), "{g}");
+        }
+    }
+
     #[test]
     fn scanning_is_duty_cycled_by_the_controller() {
         assert_eq!((scan_interval(0), scan_interval(30), scan_interval(100), scan_interval(1000), scan_interval(1)), (0, 1600, 480, 48, 0x4000));
@@ -1243,8 +1358,9 @@ mod tests {
         assert_eq!(h.poll_cmd(&mut out), 1 + 3, "the bring-up Reset first, never a scan");
         bring_up(&mut h);
         assert!(h.poll_cmd(&mut out) > 0);
-        // passive, interval 1600 (1 s), window 48 (30 ms), random own address, accept all.
-        assert_eq!((opcode(&out), &out.as_slice()[4..]), (OP_LE_SET_SCAN_PARAMS, &[0x00, 0x40, 0x06, 0x30, 0x00, 0x01, 0x00][..]));
+        // passive, interval 3200 (2 s: `scan_tick` opens the next window after ~1 s), window 48
+        // (30 ms), random own address, accept all.
+        assert_eq!((opcode(&out), &out.as_slice()[4..]), (OP_LE_SET_SCAN_PARAMS, &[0x00, 0x80, 0x0C, 0x30, 0x00, 0x01, 0x00][..]));
         assert_eq!(h.poll_cmd(&mut out), 0, "one in flight");
         h.on_event(&complete_ok(OP_LE_SET_SCAN_PARAMS), &mut out);
         assert_eq!(h.state, HostState::Advertising, "not a bring-up step");
@@ -1259,7 +1375,7 @@ mod tests {
         assert_eq!((opcode(&out), &out.as_slice()[4..]), (OP_LE_SET_SCAN_ENABLE, &[0u8, 0][..]));
         h.on_event(&complete_ok(OP_LE_SET_SCAN_ENABLE), &mut out);
         h.poll_cmd(&mut out);
-        assert_eq!((opcode(&out), out.as_slice()[5], out.as_slice()[6]), (OP_LE_SET_SCAN_PARAMS, 0xE0, 0x01));
+        assert_eq!((opcode(&out), out.as_slice()[5], out.as_slice()[6]), (OP_LE_SET_SCAN_PARAMS, 0xC0, 0x03));
         h.on_event(&complete_ok(OP_LE_SET_SCAN_PARAMS), &mut out);
         h.poll_cmd(&mut out);
         h.on_event(&complete_ok(OP_LE_SET_SCAN_ENABLE), &mut out);
