@@ -280,6 +280,9 @@ pub struct TcpConn {
 
 const RTO_INITIAL_MS: u32 = 300;
 const RTO_MAX_MS: u32 = 2000;
+/// Times an unanswered SYN-ACK is sent again: 0.3, 0.9 and 2.1 s after the first, all
+/// before the app's 4 s half-open gate frees the slot.
+const SYNACK_RESENDS: u32 = 3;
 /// Floor for the RTT-estimated RTO. The measured LAN RTT is ~ms; without a floor the
 /// computed RTO (SRTT + 4·RTTVAR) would drop into the tens of ms and, under the
 /// concurrent-DUT airtime contention that this change targets, fire spurious go-back-N
@@ -660,6 +663,9 @@ impl TcpConn {
     /// The caller drives this once per poll with a millisecond clock — the app never decides
     /// *whether* to retransmit, only supplies the time and carries the bytes.
     pub fn tick(&mut self, now_ms: u32, out: &mut [u8]) -> usize {
+        if self.state == State::SynRcvd {
+            return self.tick_synack(now_ms, out);
+        }
         if self.sent == 0 {
             return 0; // nothing in flight
         }
@@ -711,6 +717,26 @@ impl TcpConn {
         self.tx_at_ms = 0;
         self.in_recovery = true;
         self.pump_tx(now_ms, out)
+    }
+
+    /// Resend our SYN-ACK while the handshake's final ACK is missing. A lost SYN-ACK
+    /// otherwise holds the slot until the app's half-open gate (4 s), and every other
+    /// client's SYN is dropped meanwhile. A client still waiting completes the handshake;
+    /// one that gave up answers with a RST, which frees the slot at once.
+    fn tick_synack(&mut self, now_ms: u32, out: &mut [u8]) -> usize {
+        if self.tx_at_ms == 0 {
+            self.tx_at_ms = now_ms.max(1);
+            return 0;
+        }
+        if self.rto_count >= SYNACK_RESENDS
+            || now_ms.wrapping_sub(self.tx_at_ms) < RTO_INITIAL_MS << self.rto_count
+        {
+            return 0;
+        }
+        self.rto_count += 1;
+        self.stats.rto = self.stats.rto.wrapping_add(1);
+        self.tx_at_ms = now_ms.max(1);
+        self.build(SYN | ACK, self.snd_nxt.wrapping_sub(1), &[], out)
     }
 
     /// Begin an active close: send FIN|ACK. Returns its length.
@@ -960,6 +986,8 @@ impl TcpConn {
                 // The final ACK completes the 3-way handshake.
                 if flags & ACK != 0 && ack == self.snd_nxt {
                     self.state = State::Established;
+                    self.tx_at_ms = 0; // the data timer starts afresh
+                    self.rto_count = 0;
                 }
                 // The client often piggybacks its first data (e.g. TLS ClientHello) here.
                 if !payload.is_empty() && seq == self.rcv_nxt {
@@ -1613,6 +1641,69 @@ mod tests {
         let r = srv.on_ip(1, &a[..n], &mut b);
         assert!(r > 0);
         assert_eq!(srv.state, State::SynRcvd, "a fresh SYN latches normally");
+    }
+
+    /// A SYN latched, its SYN-ACK lost on the air: the server half of that handshake.
+    fn synack_lost() -> (TcpConn, TcpConn) {
+        let (cli_ip, srv_ip) = ([10, 0, 0, 1], [10, 0, 0, 2]);
+        let mut cli = TcpConn::new(cli_ip, srv_ip, 5000, 443, 1000);
+        let mut srv = TcpConn::listen(srv_ip, 443, 0x3000);
+        let (mut a, mut b) = ([0u8; 1600], [0u8; 1600]);
+        let n = cli.connect(&mut a);
+        assert!(srv.on_ip(1, &a[..n], &mut b) > 0);
+        assert_eq!(srv.state, State::SynRcvd);
+        (cli, srv)
+    }
+
+    /// The ms at which `srv` sends its next segment by itself, and its length.
+    fn next_tick(srv: &mut TcpConn, from: u32, until: u32, b: &mut [u8]) -> Option<(u32, usize)> {
+        (from..until).find_map(|t| {
+            let n = srv.tick(t, b);
+            (n > 0).then_some((t, n))
+        })
+    }
+
+    #[test]
+    fn a_lost_synack_is_sent_again_and_the_waiting_client_connects() {
+        let (mut cli, mut srv) = synack_lost();
+        let (mut a, mut b) = ([0u8; 1600], [0u8; 1600]);
+        let (t, n) = next_tick(&mut srv, 1, 4000, &mut b).expect("the SYN-ACK is resent");
+        assert_eq!(t, 1 + RTO_INITIAL_MS);
+        let r = cli.on_ip(t, &b[..n], &mut a);
+        assert_eq!(cli.state, State::Established);
+        let _ = srv.on_ip(t, &a[..r], &mut b);
+        assert_eq!(srv.state, State::Established);
+        // The handshake's timer does not leak into the data phase.
+        assert_eq!(next_tick(&mut srv, t, t + 10_000, &mut b), None);
+        assert_eq!((srv.rto_count, srv.rto_ms), (0, RTO_INITIAL_MS));
+    }
+
+    #[test]
+    fn a_client_that_gave_up_frees_the_slot_on_the_resent_synack() {
+        let (_gone, mut srv) = synack_lost();
+        let (mut a, mut b) = ([0u8; 1600], [0u8; 1600]);
+        let (t, n) = next_tick(&mut srv, 1, 4000, &mut b).expect("the SYN-ACK is resent");
+        // The client's socket is closed: its host answers our SYN-ACK with a RST.
+        let mut host = TcpConn::listen([10, 0, 0, 1], 5000, 1);
+        let r = host.on_ip(t, &b[..n], &mut a);
+        assert!(r > 0 && a[IP_HDR + 13] & RST != 0);
+        let _ = srv.on_ip(t, &a[..r], &mut b);
+        assert_eq!(srv.state, State::Done, "the app re-listens on Done");
+    }
+
+    #[test]
+    fn a_silent_client_gets_three_more_synacks_and_no_others() {
+        let (_gone, mut srv) = synack_lost();
+        let mut b = [0u8; 1600];
+        let (mut at, mut t) = (std::vec::Vec::new(), 1);
+        while let Some((s, n)) = next_tick(&mut srv, t, 60_000, &mut b) {
+            assert_eq!(b[IP_HDR + 13] & (SYN | ACK), SYN | ACK);
+            assert!(n > 0);
+            at.push(s);
+            t = s;
+        }
+        assert_eq!(at, [301, 901, 2101]);
+        assert_eq!(srv.state, State::SynRcvd); // the app's gate decides what happens next
     }
 
     // While the single slot is a LIVE, actively-serving session (serving_live armed by the

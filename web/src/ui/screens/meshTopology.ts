@@ -322,7 +322,7 @@ const CSS = `
   font: inherit; font-size: 0.875rem; padding: 0 16px; min-height: 40px; min-width: 72px; cursor: pointer;
 }
 .mtopo-seg button:first-child { border-left: 0; }
-.mtopo-seg button.on { background: var(--accent); color: #fff; }
+.mtopo-seg button.on { background: var(--accent); color: var(--on-accent, #fff); }
 .mtopo-legend {
   list-style: none; margin: 0; padding: 0; display: grid; gap: 8px 16px;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); font-size: 0.8125rem; color: var(--text-dim);

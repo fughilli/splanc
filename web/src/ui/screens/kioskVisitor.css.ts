@@ -74,7 +74,7 @@ const CSS = `
   font: inherit;
   font-size: 1.25rem;
   font-weight: 700;
-  color: #fff;
+  color: var(--on-accent, #fff);
   background: var(--accent);
   cursor: pointer;
   width: 100%;
