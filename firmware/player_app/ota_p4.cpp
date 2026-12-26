@@ -340,12 +340,53 @@ int on_begin(const uint8_t *frame, const OtaClientMsg &m, uint8_t *out, size_t c
 
 // Compressed chunks ("ota_deflate", ota_chunk.inflated_len): raw deflate of up to 16 KB
 // of the image, inflated by the ROM's tinfl into a PSRAM buffer, then planned and written
-// exactly like a plain chunk. The decompressor (~11 KB: its Huffman tables, read at
-// random per symbol) is static in INTERNAL RAM: in PSRAM it made a compressed update
-// slower than a plain one (73 s vs 47 s). Not on this task's stack, where
-// tinfl_decompress_mem_to_mem would put it. The whole slice fits the output buffer, so
-// no 32 KB dictionary.
-static tinfl_decompressor g_tinfl;
+// exactly like a plain chunk. The whole slice fits the output buffer, so no 32 KB
+// dictionary.
+//
+// The working memory is taken with a transfer's first chunk and given back once it is idle:
+// as statics its 31 KB came out of the internal heap the C6 link and Ethernet live on, for
+// good. (g_inflated had EXT_RAM_BSS_ATTR, which this SDK ignores.) Internal RAM where it
+// matters, if there is enough: the decompressor (~11 KB: its Huffman tables, read at random
+// per symbol; in PSRAM a compressed update was slower than a plain one, 73 s vs 47 s) and
+// the flash bounce buffer.
+constexpr size_t kInflatedCap = 16384, kBounce = 4096;
+constexpr size_t kKeepFree = 16 * 1024;  // of the internal DMA heap, for the rest of the player
+struct Work {
+  uint8_t *inflated = nullptr;  // PSRAM
+  tinfl_decompressor *tinfl = nullptr;
+  uint8_t *bounce = nullptr;  // internal, or null: written straight from PSRAM (slower)
+  uint32_t used_ms = 0;
+} g_work;
+
+void *take_internal(size_t n) {
+  if (heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) < n + kKeepFree) return nullptr;
+  return heap_caps_malloc(n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+}
+
+void work_take() {
+  g_work.used_ms = millis();
+  if (!g_work.bounce) g_work.bounce = static_cast<uint8_t *>(take_internal(kBounce));
+}
+
+bool work_take_inflate() {
+  if (!g_work.tinfl) g_work.tinfl = static_cast<tinfl_decompressor *>(take_internal(sizeof(tinfl_decompressor)));
+  if (!g_work.tinfl)
+    g_work.tinfl =
+        static_cast<tinfl_decompressor *>(heap_caps_malloc(sizeof(tinfl_decompressor), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!g_work.inflated)
+    g_work.inflated = static_cast<uint8_t *>(heap_caps_malloc(kInflatedCap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  return g_work.tinfl && g_work.inflated;
+}
+
+// ota_app_poll: no chunk for a while (finished, aborted, the client gone; a resume takes it
+// again).
+void work_release_idle() {
+  if (!g_work.used_ms || millis() - g_work.used_ms < 10000) return;
+  free(g_work.inflated);
+  free(g_work.tinfl);
+  free(g_work.bounce);
+  g_work = Work{};
+}
 // Where a transfer's time goes on this side (logged at ota_finish): chunks, the image
 // bytes they carried, and the µs spent inflating, erasing, writing and in everything
 // else between one chunk's arrival and the next (the link, the front end, the network).
@@ -356,29 +397,27 @@ struct ChunkTimes {
 static ChunkTimes g_ct = {};
 
 // esp_flash_write takes a source outside internal RAM (the link's message buffer and
-// g_inflated are PSRAM) through a 32-byte stack buffer: a bus acquire + cache disable /
+// g_work.inflated are PSRAM) through a 32-byte stack buffer: a bus acquire + cache disable /
 // enable per 32 bytes, 128 per 4 KB. It was 37% of a P4 update (24.6 s of 66.7 s for
 // 3 MB). From internal RAM it writes the 4 KB in one go: so copy each 4 KB here first.
-static uint8_t g_flash_bounce[4096] __attribute__((aligned(4)));
-
 esp_err_t write_via_internal(uint32_t at, const uint8_t *src, size_t len) {
-  for (size_t o = 0; o < len; o += sizeof g_flash_bounce) {
-    const size_t n = len - o < sizeof g_flash_bounce ? len - o : sizeof g_flash_bounce;
-    memcpy(g_flash_bounce, src + o, n);
-    if (const esp_err_t e = esp_partition_write(g_next, at + o, g_flash_bounce, n); e != ESP_OK) return e;
+  if (!g_work.bounce) return esp_partition_write(g_next, at, src, len);
+  for (size_t o = 0; o < len; o += kBounce) {
+    const size_t n = len - o < kBounce ? len - o : kBounce;
+    memcpy(g_work.bounce, src + o, n);
+    if (const esp_err_t e = esp_partition_write(g_next, at + o, g_work.bounce, n); e != ESP_OK) return e;
   }
   return ESP_OK;
 }
-static EXT_RAM_BSS_ATTR uint8_t g_inflated[16384];
 
-// Inflates m's data into g_inflated: its length, or 0 if it isn't exactly inflated_len
-// bytes of valid raw deflate.
+// Inflates m's data into g_work.inflated: its length, or 0 if it isn't exactly inflated_len
+// bytes of valid raw deflate (or there is no memory for it).
 size_t inflate_chunk(const uint8_t *frame, const OtaClientMsg &m) {
-  if (m.inflated_len == 0 || m.inflated_len > sizeof g_inflated) return 0;
-  tinfl_init(&g_tinfl);
+  if (m.inflated_len == 0 || m.inflated_len > kInflatedCap || !work_take_inflate()) return 0;
+  tinfl_init(g_work.tinfl);
   size_t in_len = m.data_len, out_len = m.inflated_len;
-  const tinfl_status st = tinfl_decompress(&g_tinfl, frame + m.data_off, &in_len, g_inflated, g_inflated,
-                                           &out_len, TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
+  const tinfl_status st = tinfl_decompress(g_work.tinfl, frame + m.data_off, &in_len, g_work.inflated,
+                                           g_work.inflated, &out_len, TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
   return st == TINFL_STATUS_DONE && out_len == m.inflated_len ? out_len : 0;
 }
 
@@ -388,10 +427,11 @@ int on_chunk(const uint8_t *frame, const OtaClientMsg &m, uint8_t *out, size_t c
   size_t len = m.data_len;
   const int64_t t0 = esp_timer_get_time();
   if (g_ct.chunks == 0) g_ct.first_us = t0;
+  work_take();
   if (m.inflated_len != 0) {
     len = inflate_chunk(frame, m);
     if (len == 0) return refuse("bad_chunk", out, cap);
-    data = g_inflated;
+    data = g_work.inflated;
   }
   const int64_t t1 = esp_timer_get_time();
   g_ct.inflate_us += t1 - t0;
@@ -527,6 +567,7 @@ void ota_app_boot() {
 bool ota_app_pending() { return g_pending; }
 
 void ota_app_poll(bool render_alive, bool, bool) {
+  work_release_idle();
   const uint32_t now = millis();
   if (g_restart_at != 0 && (int32_t)(now - g_restart_at) >= 0) {
     g_restart_at = 0;

@@ -70,6 +70,11 @@ pub use wifi_ffi::*;
 // The FX debugger (docs/design/fx-debugger.md): pause / step / snapshot.
 mod fxdbg;
 pub use fxdbg::*;
+// The P4 shades a frame on both HP cores (docs/design/p4-dual-core.md).
+#[cfg(any(lm_cpu_400m, not(target_arch = "riscv32")))]
+mod fx_smp;
+#[cfg(any(lm_cpu_400m, not(target_arch = "riscv32")))]
+pub use fx_smp::{lm_fx_smp, lm_fx_smp_batch, lm_fx_smp_begin, lm_fx_smp_bind, lm_fx_smp_bytes};
 // Lamp power (docs/design/lamp-power.md): on/off, ON/OFF transitions, the
 // toggle trigger, power_state pushes.
 mod power_ffi;
@@ -6456,6 +6461,8 @@ unsafe fn fx_load(d: usize, src: &[u8]) -> Result<(), FxLoadError> {
     (*p).shade_led.clear();
     #[cfg(any(lm_cpu_400m, not(target_arch = "riscv32")))]
     fx_lanes::reset(d);
+    #[cfg(any(lm_cpu_400m, not(target_arch = "riscv32")))]
+    fx_smp::reset(d);
     (*addr_of_mut!(FX_SHADE_FRAME)).clear();
     (*p).prog = None;
     (*p).bytes[..src.len()].copy_from_slice(src);
@@ -7240,7 +7247,7 @@ mod fx_lanes {
     /// PIE kernel mask from the boot self-test (run on the render task, the
     /// only task that uses PIE: FreeRTOS saves its registers lazily per task).
     static mut PIE_READY: bool = false;
-    static mut SC: LaneScratch = LaneScratch::new();
+    pub static mut SC: LaneScratch = LaneScratch::new();
     /// Per deck: the lane LEDs (like DeckState::shade_led, reset at load), the
     /// policy and the frame it last started.
     // Built in place (all zero: .bss). A `get_or_insert_with(|| [..; L])` built
@@ -7260,7 +7267,7 @@ mod fx_lanes {
         room: [0.0; 3],
         room_fix: [0; 3],
     };
-    static mut LEDS: [[FxLed; L]; 2] = [[LED0; L]; 2];
+    pub static mut LEDS: [[FxLed; L]; 2] = [[LED0; L]; 2];
     static mut POL: [LanePolicy; 2] = [LanePolicy::new(), LanePolicy::new()];
     static mut LAST_FRAME: [u32; 2] = [u32::MAX; 2];
     /// Counters for lm_fx_lanes: batches run in lanes / on scalar.
