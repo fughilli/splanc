@@ -90,6 +90,7 @@ stubModule(/\/fx_vm_wasm_pkg\.js$/, { __esModule: true, default: async () => und
 import { EffectPreviewTiles } from "../src/ui/screens/effectPreviewTiles";
 import { EffectThumbnailLoops, MAX_RENDERING } from "../src/ui/screens/effectThumbnailLoops";
 import { EffectFixturePreview } from "../src/ui/screens/effectFixturePreview";
+import { LiveTiles } from "../src/fx/liveTiles";
 import { LiveEffectPreview } from "../src/fx/livePreview";
 import { generateFixture } from "../src/effects/fixtures";
 import { previewCache, thumbnailCache } from "../src/store/previewCache";
@@ -142,9 +143,9 @@ const thumbnails = new Map<string, Awaited<ReturnType<typeof getThumbnail>>>();
 const poster = new Blob(["poster"], { type: "image/png" });
 const loop = new Blob(["loop"], { type: "image/png" });
 
-function loopController(animate: boolean) {
+function loopController(animate: boolean, live = false) {
   const worker = new FakeWorker();
-  const tiles = new EffectThumbnailLoops(animate, () => worker as unknown as Worker);
+  const tiles = new EffectThumbnailLoops(animate, () => worker as unknown as Worker, live);
   controllers.push(tiles);
   return { tiles, worker };
 }
@@ -465,6 +466,104 @@ test("switching thumbnail animation keeps each tile's frame until the new one is
   assert.ok(thumbs.every((t) => shows(t) === "img"));
   await settle();
   assert.ok(thumbs.every((t) => shows(t) === "img"));
+});
+
+/** Let the fake DOM's canvases be handed to the worker, as real ones can be. */
+function withLiveCanvases(t: { after(fn: () => void): void }): void {
+  const before = Object.getOwnPropertyDescriptor(globalThis, "HTMLCanvasElement");
+  const create = document.createElement;
+  const doc = document as unknown as Record<string, unknown>;
+  Object.defineProperty(globalThis, "HTMLCanvasElement", {
+    configurable: true, value: class { transferControlToOffscreen(): void {} },
+  });
+  doc["createElement"] = function (tag: string) {
+    const el = create.call(document, tag);
+    if (tag === "canvas") asFake(el)["transferControlToOffscreen"] = () => ({ tag: "offscreen" });
+    return el;
+  };
+  t.after(() => {
+    doc["createElement"] = create;
+    if (before) Object.defineProperty(globalThis, "HTMLCanvasElement", before);
+    else delete (globalThis as Record<string, unknown>)["HTMLCanvasElement"];
+  });
+}
+
+test("high quality runs visible cards live, pauses them when hidden and stops them off screen", async (t) => {
+  withLiveCanvases(t);
+  const { tiles, worker } = loopController(true, true);
+  const lives = () => worker.messages.flatMap((m) => "live" in m ? [m.live] : []);
+  const thumbs = list(tiles, 2);
+  await settle();
+  assert.equal(lives().length, 0, "nothing runs before a card is visible");
+  for (const thumb of thumbs) dom.intersect(thumb, true);
+  await settle();
+  assert.equal(lives().length, 2);
+  assert.equal(worker.renders.length, 0, "no recording");
+  assert.equal(lives()[0]!.size, 56 * (window.devicePixelRatio || 1), "the tile's own resolution");
+  assert.equal(shows(thumbs[0]!), "placeholder");
+  worker.reply({ id: lives()[0]!.id, painted: true });
+  assert.equal(shows(thumbs[0]!), "canvas");
+
+  dom.document.hidden = true;
+  try {
+    fire(document, "visibilitychange");
+    assert.deepEqual(worker.messages.at(-1), { pause: true });
+    assert.equal(shows(thumbs[0]!), "canvas");
+  } finally {
+    dom.document.hidden = false;
+  }
+  fire(document, "visibilitychange");
+  await settle();
+  assert.deepEqual(worker.messages.at(-1), { pause: false });
+  assert.equal(lives().length, 2, "resumed, not restarted");
+
+  dom.intersect(thumbs[0]!, false);
+  assert.deepEqual(worker.messages.at(-1), { cancel: lives()[0]!.id });
+  assert.equal(shows(thumbs[0]!), "placeholder");
+
+  worker.reply({ id: lives()[1]!.id, error: true });
+  await settle();
+  assert.equal(worker.renders.length, 1, "a card that can't run live falls back to a recording");
+});
+
+test("live tiles hold 60 FPS, cap catch-up after a stall, and free their VM", async () => {
+  let draw: ((now: number) => void) | undefined;
+  const painted: number[] = [];
+  const live = new LiveTiles((id) => painted.push(id), (frame) => { draw = frame; });
+  let draws = 0;
+  const canvas = { width: 0, height: 0, getContext: () => ({ canvas, putImageData: () => { draws++; } }) };
+  const job = {
+    id: 1, assetRoot: "https://app.test/", source: SRC(0), animate: true, layout: undefined, uniforms: undefined,
+    canvas: canvas as unknown as OffscreenCanvas, size: 40,
+  };
+  const tick = (now: number): void => { const f = draw; draw = undefined; f?.(now); };
+  await live.add(job);
+  assert.deepEqual(painted, [1]);
+  assert.equal(canvas.width, 40);
+  const own = vm.instances.at(-1)!;
+  draws = 0;
+  let now = 1000;
+  for (let i = 0; i < 120; i++) tick((now += 1000 / 120)); // one second on a 120 Hz display
+  assert.ok(draws >= 59 && draws <= 61, `${draws} draws in 1 s`);
+  // A 60 Hz display whose timestamps are whole milliseconds, starting half a
+  // frame out of step: no skipped frames once settled.
+  now += 1000 / 120;
+  for (let i = 0; i < 60; i++) tick(Math.round((now += 1000 / 60)));
+  draws = 0;
+  for (let i = 0; i < 300; i++) tick(Math.round((now += 1000 / 60)));
+  assert.equal(draws, 300);
+  const ticks = own.ticks;
+  tick((now += 5000));
+  assert.equal(own.ticks - ticks, 4);
+  live.setPaused(true);
+  tick(now);
+  assert.equal(draw, undefined, "paused: no frame loop");
+  live.setPaused(false);
+  assert.ok(draw);
+  live.remove(1);
+  assert.equal(vm.created, vm.freed);
+  await live.add({ ...job, id: 2, animate: false });
+  assert.equal(vm.created, vm.freed, "a still keeps no VM");
 });
 
 async function record(source: string, animate = true) {
