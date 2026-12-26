@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 5588,
+    "test_cases": 5590,
     "test_cases_owned": 1032,
-    "test_cases_unowned": 4556,
+    "test_cases_unowned": 4558,
     "test_cases_quarantined": 0,
     "gaps": 68
   },
@@ -4261,6 +4261,24 @@
           "PR-11"
         ],
         "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
+      "//tools/about:deps_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
+      "//tools/about:gen_contributors_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
         "ran": true,
         "in_lane": true
       },
@@ -38742,6 +38760,26 @@
       "status": "passed",
       "level": "simulation",
       "declared": []
+    },
+    {
+      "case": "//tools/about:deps_test#[target]",
+      "target": "//tools/about:deps_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//tools/about:gen_contributors_test#[target]",
+      "target": "//tools/about:gen_contributors_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
     },
     {
       "case": "//tools/agent:no_unbounded_wait_test#[target]",
