@@ -1,0 +1,92 @@
+# The requirement limits that limit_audit.py watches (README.md "Tightening limits").
+#
+# series       the measured values, as named on the HITL performance dashboard
+# requirement  the requirement whose limit it is (requirements/requirements.yaml)
+# step         a proposed limit is rounded to a multiple of this, to the loose side
+# per_run      for a share (unit pct): how many tries one run's share is judged over
+# edits        every place the number is written: the first group of `pattern` is the
+#              number, `scale` its unit relative to the series (default 1), and a space
+#              matches a line break too. A test checks that all of them agree.
+
+[[limit]]
+id = "mesh-control-confirmed"
+requirement = "PR-53"
+what = "changes that every mesh member confirms"
+series = ["mesh_gateway.control_confirmed"]
+step = 0.01
+per_run = 24
+edits = [
+  { file = "pi/hitl/harness/mesh_gateway_core.py", pattern = 'res\.get\("all_ok", 0\) < ([\d.]+) \*' },
+  { file = "pi/hitl/observability/metrics/legacy_extractors.py", pattern = '^MESH_CONFIRMED_MIN = ([\d.]+)' },
+  { file = "requirements/requirements.yaml", pattern = 'at least (\d+)% of the changes shall be applied and confirmed', scale = 100 },
+]
+
+[[limit]]
+id = "slowest-control-answer"
+requirement = "PR-19"
+what = "slowest answer to a control under a very slow effect"
+series = ["no_reboot_no_park.control_latency.max"]
+step = 0.5
+edits = [
+  { file = "pi/hitl/harness/no_reboot_no_park_core.py", pattern = '^CONTROL_MAX_S = ([\d.]+)' },
+  { file = "pi/hitl/observability/metrics/legacy_extractors.py", pattern = '"control_latency", v, "s", ([\d.]+), stat="max"' },
+]
+
+[[limit]]
+id = "flash-write-late-frames"
+requirement = "PR-41"
+what = "late frames while the flash is written"
+series = ["flash_render.late_frames"]
+step = 1
+edits = []  # zero already: nothing left to tighten, tracked for its misses
+
+[[limit]]
+id = "mesh-rejoin"
+requirement = "PR-54"
+what = "a member back in the mesh after it rejoins Wi-Fi"
+series = ["mesh_smoke.rejoin"]
+step = 1
+edits = [
+  { file = "pi/hitl/harness/mesh_smoke_core.py", pattern = '^REJOIN_MAX_S = ([\d.]+)' },
+  { file = "pi/hitl/observability/metrics/legacy_extractors.py", pattern = '^MESH_REJOIN_MAX_S = ([\d.]+)' },
+  { file = "requirements/requirements.yaml", pattern = 'back in the mesh within (\d+) s' },
+]
+
+[[limit]]
+id = "mesh-invite-joined"
+requirement = "PR-54"
+what = "invited lamps that join"
+series = ["mesh_invite.invite_joined"]
+step = 0.01
+per_run = 1
+edits = []  # every invite already has to succeed
+
+[[limit]]
+id = "mesh-change-skew"
+requirement = "PR-52"
+what = "time between the first and the last member to start a change"
+series = [
+  "mesh_apply_at_skew.apply_skew.apply.max",
+  "mesh_apply_at_skew.apply_skew.coex.max",
+  "mesh_apply_at_skew.apply_skew.rejoin.max",
+  "mesh_apply_at_skew.apply_skew.reboot.max",
+]
+step = 500
+edits = [
+  { file = "pi/hitl/harness/mesh_apply_at_skew_core.py", pattern = '^GATE_MS = ([\d.]+)', scale = 0.001 },
+  { file = "pi/hitl/harness/mesh_clock_schedule_core.py", pattern = '^SKEW_GATE_US = ([\d_.]+)' },
+  { file = "pi/hitl/observability/metrics/legacy_extractors.py", pattern = '^MESH_SKEW_MAX_US = ([\d_.]+)' },
+  { file = "requirements/requirements.yaml", pattern = 'shall start it within (\d+) ms', scale = 0.001 },
+]
+
+[[limit]]
+id = "mesh-formation"
+requirement = "PR-54"
+what = "members with the mesh's key form it"
+series = ["mesh_smoke.formation"]
+step = 1
+edits = [
+  { file = "pi/hitl/harness/mesh_smoke_core.py", pattern = '^FORM_MAX_S = ([\d.]+)' },
+  { file = "pi/hitl/observability/metrics/legacy_extractors.py", pattern = '^MESH_FORM_MAX_S = ([\d.]+)' },
+  { file = "requirements/requirements.yaml", pattern = 'shall form it within (\d+) s' },
+]

@@ -138,6 +138,294 @@
       }
     },
     {
+      "id": 4,
+      "type": "table",
+      "title": "Requirement limits: which can be tightened (main + merge trains, 30 days)",
+      "description": "From pi/hitl/observability/metrics/limit_audit.py; the rule is in its README. A share (unit pct) is 0 to 1.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 14,
+        "x": 0,
+        "y": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "https://github.com/fughilli/splanc/releases/download/fxbench-data/hitl-limits.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "$",
+          "columns": [
+            {
+              "selector": "what",
+              "text": "limit on",
+              "type": "string"
+            },
+            {
+              "selector": "requirement",
+              "text": "requirement",
+              "type": "string"
+            },
+            {
+              "selector": "unit",
+              "text": "unit",
+              "type": "string"
+            },
+            {
+              "selector": "limit",
+              "text": "limit",
+              "type": "number"
+            },
+            {
+              "selector": "worst",
+              "text": "worst in 30 days",
+              "type": "number"
+            },
+            {
+              "selector": "typical",
+              "text": "typical",
+              "type": "number"
+            },
+            {
+              "selector": "used_pct",
+              "text": "limit used %",
+              "type": "number"
+            },
+            {
+              "selector": "runs",
+              "text": "runs",
+              "type": "number"
+            },
+            {
+              "selector": "status",
+              "text": "state",
+              "type": "string"
+            },
+            {
+              "selector": "why",
+              "text": "why",
+              "type": "string"
+            },
+            {
+              "selector": "proposed",
+              "text": "proposed",
+              "type": "number"
+            }
+          ],
+          "filters": []
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "limit on": 0,
+              "requirement": 1,
+              "unit": 2,
+              "limit": 3,
+              "worst in 30 days": 4,
+              "typical": 5,
+              "limit used %": 6,
+              "runs": 7,
+              "state": 8,
+              "why": 9,
+              "proposed": 10
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 3
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "state"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "ready": {
+                        "color": "green",
+                        "index": 0
+                      },
+                      "tight enough": {
+                        "color": "blue",
+                        "index": 1
+                      },
+                      "at its best": {
+                        "color": "blue",
+                        "index": 2
+                      },
+                      "collecting": {
+                        "color": "text",
+                        "index": 3
+                      },
+                      "failing": {
+                        "color": "orange",
+                        "index": 4
+                      },
+                      "no data": {
+                        "color": "text",
+                        "index": 5
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "runs"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "How much of each limit the worst run of the week used",
+      "description": "100% is the limit. Falling lines are room to tighten.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 10,
+        "x": 14,
+        "y": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "https://github.com/fughilli/splanc/releases/download/fxbench-data/hitl-limits-margin.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "$",
+          "columns": [
+            {
+              "selector": "t",
+              "text": "time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "used_pct",
+              "text": "used",
+              "type": "number"
+            },
+            {
+              "selector": "id",
+              "text": "id",
+              "type": "string"
+            }
+          ],
+          "filters": []
+        }
+      ],
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": ["id"],
+            "keepFields": false,
+            "naming": {
+              "asLabels": false
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 150,
+          "custom": {
+            "drawStyle": "line",
+            "showPoints": "always",
+            "spanNulls": true,
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 100
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
       "id": 2,
       "type": "table",
       "title": "Threshold headroom per metric (last 90 days, lane $lane)",
@@ -150,7 +438,7 @@
         "h": 14,
         "w": 24,
         "x": 0,
-        "y": 6
+        "y": 15
       },
       "targets": [
         {
@@ -432,7 +720,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 20
+        "y": 29
       },
       "panels": []
     },
@@ -452,7 +740,7 @@
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 21
+        "y": 30
       },
       "targets": [
         {
@@ -671,7 +959,7 @@
         "h": 12,
         "w": 24,
         "x": 0,
-        "y": 60
+        "y": 69
       },
       "targets": [
         {

@@ -459,6 +459,7 @@ def ble_rename(gate, lines):
 MESH_FORM_MAX_S = 15.0
 MESH_REJOIN_MAX_S = 45.0
 MESH_SKEW_MAX_US = 10_000.0
+MESH_CONFIRMED_MIN = 0.9  # mesh_gateway_core.verdict: of the changes, by every member
 _MESH_LINE = re.compile(r"^\[(?P<g>mesh_\w+)\] (?P<phase>[\w ,()]+?): (?P<rest>[\[{].*)$")
 
 
@@ -507,6 +508,38 @@ def mesh(gate, lines):
                     yield rec(g, "deploy_" + key[:-3] + "_latency", v.group(1), "ms")
             for v in re.findall(r'"latencyMs": (\d+)', rest):
                 yield rec(g, "member_latency", v, "ms", phase="deploy")
+        if g == "mesh_gateway" and ph == "control":
+            # One entry per change sent. The line is cut, so this is the share of the ones it
+            # shows, and says nothing about the run's own pass (no `ok`).
+            oks = re.findall(r'"all_ok": (true|false)', rest)
+            if oks:
+                share = oks.count("true") / len(oks)
+                r = rec(g, "control_confirmed", share, "pct", MESH_CONFIRMED_MIN, ">=", n=len(oks))
+                r.pop("ok")
+                yield r
+            ms = [float(v) for v in re.findall(r'"result_ms": ([\d.]+)', rest)]
+            if ms:
+                yield rec(g, "control_answer_latency", max(ms), "ms", stat="max", n=len(ms))
+        if g == "mesh_invite" and ph == "invite":
+            joined = re.search(r'"joined": (true|false)', rest)
+            if joined:
+                yield rec(g, "invite_joined", joined.group(1) == "true", "pct", 1.0, ">=", n=1)
+            v = re.search(r'"join_s": ([\d.]+)', rest)
+            if v:
+                yield rec(g, "invite_join_latency", v.group(1), "s")
+
+
+# ---- flash_render (flash_render_core: no late frame in any phase after the setup) --
+@extractor(r"^flash_render")
+def flash_render(gate, lines):
+    for line in lines:
+        m = re.match(r"\[flr\] suspend=\S+ jedec=\S+ (\{.*\})$", line)
+        if not m:
+            continue
+        phases = [p for name, p in json.loads(m.group(1)).items() if name != "setup"]
+        yield rec("flash_render", "late_frames", sum(p["late"] for p in phases), "count", 0)
+        worst = max((p["worst_us"] for p in phases), default=0) / 1000.0
+        yield rec("flash_render", "late_frame_interval", worst, "ms", stat="max")
 
 
 def _literal(s: str):

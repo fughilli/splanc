@@ -9,6 +9,8 @@ load("@rules_requirements//rr:defs.bzl", "rr_annotations_check", "rr_editor", "r
 
 package(default_visibility = ["//visibility:public"])
 
+exports_files(["requirements.yaml"])  # //pi/hitl/tests: the limits written in it
+
 # `//requirements:model_test` validates structure, references and coverage rules,
 # and checks the verification-set lock statically against the claims (FUG-89:
 # one test case, one requirement). Re-lock after changing a claimed test; see
