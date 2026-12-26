@@ -238,6 +238,9 @@ export interface MeshStateInfo {
   nearbyMeshes?: MeshNearbyMeshInfo[];
   /** With the mesh off: whether it listens for an open mesh and, if not, why. */
   listen?: MeshListenInfo;
+  /** The invites this gateway sent lately; it repeats one until the fixture has joined, for
+   * 90 s (absent on older firmware). */
+  invites?: MeshInviteInfo[];
 }
 
 /** MeshListen: why a fixture in no mesh is or isn't listening for an open mesh to join. */
@@ -253,6 +256,14 @@ export interface MeshListenInfo {
   leds?: number;
   /** About the most LEDs at which it would have room (0: unknown). */
   maxLeds?: number;
+}
+
+/** MeshInviteStatus. */
+export interface MeshInviteInfo {
+  node: number;
+  /** MeshInviteState: 1 asking, 2 joined, 3 gave up, 4 expired (it named an old nonce). */
+  state?: string | number;
+  ageS?: number;
 }
 
 /** A fixture in no mesh this mesh hears (MeshNearby). */

@@ -83,6 +83,7 @@ const CSS = `
 .share-code-input { font: 600 1.25rem/1.2 ui-monospace, monospace; letter-spacing: 0.08em; text-transform: uppercase; }
 .share-screen { padding: 16px; max-width: 560px; margin: 0 auto; box-sizing: border-box; width: 100%; }
 .mesh-row-hint--warn { color: var(--warn); }
+.mesh-row-hint--strong { color: var(--text); font-weight: 600; }
 .share-choices { display: flex; flex-direction: column; gap: 8px; }
 .share-choice { display: flex; flex-direction: column; gap: 4px; text-align: left; font: inherit; color: var(--text); cursor: pointer;
   padding: 12px; border: 1px solid var(--border); border-radius: var(--r-ctrl); background: var(--surface); }
