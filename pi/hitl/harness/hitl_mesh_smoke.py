@@ -469,44 +469,55 @@ def run(args: argparse.Namespace) -> int:
             with phase("replay"):
                 # ---- envelope: replay --------------------------------------------------------
                 a, rest = duts[0], duts[1:]
-                tag += 1
-                _stream(a, rest, "pre_replay", tag, 5, 20000, dst="all", port=18, len=args.length)
+                # ONE frame, held on the sender and watched by each receiver at its replay
+                # table: every copy that arrives is counted there as rejected or opened. A
+                # receiver that never opened the frame would rightly open its first copy, so
+                # take another one until all have it.
 
-                # Receivers drop duplicates all the time (overheard relays), so the replays
-                # must show up ABOVE an equal window without them.
-                def dups(r):
-                    e = r.stats()["env"]
-                    return e.get("dup", 0) + e.get("too_old", 0)
+                def ask(d: MeshDut, line: str) -> dict:
+                    """An idempotent question again if the console dropped its answer."""
+                    for left in (2, 1, 0):
+                        try:
+                            return d.cmd(line, "ok")
+                        except TimeoutError:
+                            if not left:
+                                raise
+                    return {}
 
-                time.sleep(2.0)  # the stream's last relays settle
-                t0 = time.monotonic()
-                d0 = {r.label: dups(r) for r in rest}
-                time.sleep(3.0)
-                d1 = {r.label: dups(r) for r in rest}
-                quiet_s = time.monotonic() - t0
+                held = {}
+                for _ in range(3):
+                    tag += 1
+                    _stream(
+                        a, rest, "pre_replay", tag, 5, 20000, dst="all", port=18, len=args.length
+                    )
+                    time.sleep(2.0)  # the stream's last relays settle
+                    held = ask(a, "MESH REPLAY hold")
+                    watch = f"MESH WATCH {held.get('src')} {held.get('ctr')}"
+                    if all(ask(r, watch).get("seen") == "1" for r in rest):
+                        break
+                    ask(a, "MESH REPLAY free")
+                    held = {}
+                if not held:
+                    raise RuntimeError("replay: no frame that every receiver had opened")
                 rx_before = {
                     r.label: r.test_rx().get((a.node_id, tag), {}).get("uniq", 0) for r in rest
                 }
-                # Bursts of args.replays (the outbox queues 4 at a time) spread over the window,
-                # so the replays stand well clear of the background (REPLAY_BURSTS).
-                t1 = time.monotonic()
                 queued = 0
-                for _ in range(REPLAY_BURSTS):
+                for _ in range(REPLAY_BURSTS):  # the outbox queues 4 at a time
                     rep = a.cmd(f"MESH REPLAY {args.replays}", "ok")
                     queued += int(rep.get("queued", "0"))
                     time.sleep(0.3)
-                time.sleep(max(0.0, quiet_s - (time.monotonic() - t1)))
-                d2 = {r.label: dups(r) for r in rest}
-                # The replay window can run past quiet_s (console round trips): scale the
-                # background to its length.
-                scale = (time.monotonic() - t1) / quiet_s if quiet_s > 0 else 1.0
+                time.sleep(1.0)
+                got = {r.label: ask(r, "MESH WATCH") for r in rest}
+                ask(a, "MESH REPLAY free")
                 rx_after = {
                     r.label: r.test_rx().get((a.node_id, tag), {}).get("uniq", 0) for r in rest
                 }
                 R.replay = {
                     "replayed": queued,
-                    "background": {k: d1[k] - d0[k] for k in d0},
-                    "dup_delta": {k: round((d2[k] - d1[k]) - (d1[k] - d0[k]) * scale) for k in d0},
+                    "frame": f"{held['src']}:{held['ctr']}",
+                    "rejected": {k: int(v.get("rejected", "0")) for k, v in got.items()},
+                    "opened": {k: int(v.get("opened", "-1")) for k, v in got.items()},
                     "extra_rx": sum(rx_after[k] - rx_before[k] for k in rx_after),
                 }
                 _log(f"replay: {R.replay}")

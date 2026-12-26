@@ -38,6 +38,8 @@
 //   MESH TEST dst=<id hex>|all port=17|18 n=<count> iv=<us> len=<bytes> ack=0|1 tag=<n>
 //   MESH TESTRX | MESH TESTRESET  test-stream receive counters / clear them
 //   MESH REPLAY <n>               re-send the last data frame verbatim (the replay check)
+//   MESH REPLAY hold|free         keep that frame (prints its src + counter) / follow the last one
+//   MESH WATCH <src hex> <ctr hex>  count copies of that frame here; MESH WATCH: rejected, opened
 //   MESH TIME                     mesh time (M4): state, offset, stamps, TSF mapping; one line per peer
 //   MESH RANGE                    link ranging (mesh-ftm.md): this device's phase state + counters, one
 //                                 line per neighbour (range_mm, sigma_mm, n, phase_self/peer, cal)
@@ -103,6 +105,8 @@ uint32_t ns_mesh_test(void *m, uint16_t dst, uint8_t port, uint32_t n, uint32_t 
 void ns_mesh_test_reset(void *m) __attribute__((weak));
 uint32_t ns_mesh_time_step(void *m, int64_t now_us, int64_t delta_us) __attribute__((weak));
 uint32_t ns_mesh_replay(void *m, uint32_t n) __attribute__((weak));
+uint64_t ns_mesh_replay_hold(void *m, uint32_t on) __attribute__((weak));
+uint32_t ns_mesh_watch(void *m, uint32_t set, uint32_t src, uint32_t counter, int64_t now_us) __attribute__((weak));
 uint32_t ns_mesh_report(void *m, uint32_t what, uint32_t idx, uint8_t *out, uint32_t cap, int64_t now_us)
     __attribute__((weak));
 // The most lines a report group prints: mesh_ffi.rs REPORT_MAX_LINES (keep equal; the Rust side
@@ -1299,6 +1303,17 @@ bool console(const char *line) {
   } else if (!strcmp(a, "CLK")) {
     uint8_t mode = probe_tsf(true);
     Console().printf("[mesh] ok clk mode=%u (in use %lu)\n", mode, (unsigned long)ns_mesh_get(g_mesh, 5));
+  } else if (!strcmp(a, "REPLAY hold") || !strcmp(a, "REPLAY free")) {
+    const uint64_t f = ns_mesh_replay_hold(g_mesh, !strcmp(a, "REPLAY hold"));
+    Console().printf("[mesh] ok replay %s src=%04lx ctr=%08lx\n", a + 7, (unsigned long)(f >> 32), (unsigned long)f);
+  } else if (!strcmp(a, "WATCH")) {
+    const uint32_t w = ns_mesh_watch(g_mesh, 0, 0, 0, 0);
+    Console().printf("[mesh] ok watch rejected=%lu opened=%lu\n", (unsigned long)(w >> 16), (unsigned long)(w & 0xffff));
+  } else if (!strncmp(a, "WATCH ", 6)) {
+    char *end = nullptr;
+    const uint32_t src = strtoul(a + 6, &end, 16), ctr = strtoul(end, nullptr, 16);
+    Console().printf("[mesh] ok watch seen=%lu\n",
+                     (unsigned long)ns_mesh_watch(g_mesh, 1, src, ctr, esp_timer_get_time()));
   } else if (!strncmp(a, "REPLAY ", 7)) {
     uint32_t k = ns_mesh_replay(g_mesh, strtoul(a + 7, nullptr, 0));
     Console().printf("[mesh] ok replay queued=%lu\n", (unsigned long)k);

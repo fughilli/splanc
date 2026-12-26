@@ -11,7 +11,9 @@ a fixture pose (`/pose` + 16 floats, column-major) over OSC udp/9000, and the ap
 4. set_uniforms: a negative vec4 + a mat4 as <= 4-float chunks (what every client
    sends), then a mat4 as ONE 16-float value (accepted since #400) — read back;
 5. OSC from the rig: `/plane` (negative), `/pose` (16 args), `/pose/12` (the
-   translation), `/pose/0/1` (one element) — read back;
+   translation), `/pose/0/1` (one element) — read back. A wrong value is a failure
+   unless the lamp's own count says a datagram never reached it: then, and only then,
+   they are sent again (wide_osc_core);
 6. the effect keeps rendering (perf report: frames, fps > 0).
 
 Verdict: PASS / FAIL (a value didn't land, or rendering stopped). No DUT, a rig without
@@ -39,6 +41,8 @@ from typing import Any, Callable
 from urllib.parse import urlparse
 
 import hitl_ws
+import serial_capture
+from wide_osc_core import RESEND, judge, osc_counters
 
 PASS, FAIL, SKIP = "PASS", "FAIL", "SKIP"
 EXAMPLE_RUNFILE = "_main/agent/skill/examples/plane_slice_pose.fx"
@@ -46,6 +50,7 @@ EXAMPLE_RUNFILE = "_main/agent/skill/examples/plane_slice_pose.fx"
 # Slots in plane_slice_pose.fx (declaration order): pose 0..16, plane 16..20,
 # width 20, glow 21..24.
 POSE, PLANE = 0, 16
+OSC_ATTEMPTS = 3  # sends of the OSC packets, each repeat only after a proven loss on the air
 IDENTITY = [1.0 if i % 5 == 0 else 0.0 for i in range(16)]
 
 
@@ -157,7 +162,11 @@ def close(a: list[float], b: list[float], tol: float = 1e-5) -> bool:
 
 
 async def drive(
-    url: str, fxb: bytes, send_osc: Callable[[list[bytes]], None], leds: int
+    url: str,
+    fxb: bytes,
+    send_osc: Callable[[list[bytes]], None],
+    leds: int,
+    osc_log: Callable[[], str] | None = None,
 ) -> dict[str, Any]:
     from hitl_led_capture import _connect_ws
 
@@ -229,12 +238,35 @@ async def drive(
             osc_packet("/pose/12", [-1.0, 2.0, -3.0]),
             osc_packet("/pose/0/1", [0.5]),
         ]
-        await asyncio.to_thread(send_osc, packets)
-        await asyncio.sleep(0.5)
         want = list(pose3)
         want[12:15] = [-1.0, 2.0, -3.0]
         want[1] = 0.5
-        u = await read()
+
+        async def counters() -> list[dict[str, int]]:
+            return osc_counters(await asyncio.to_thread(osc_log)) if osc_log else []
+
+        for attempt in range(1, OSC_ATTEMPTS + 1):
+            seen = await counters()
+            await asyncio.to_thread(send_osc, packets)
+            await asyncio.sleep(0.5)
+            u = await read()
+            right = close(u[PLANE : PLANE + 4], plane3) and close(u[POSE : POSE + 16], want)
+            if right:
+                break
+            # The lamp's own count decides (its status line comes every 5 s): only datagrams it
+            # never received are sent again.
+            now = seen
+            t_end = time.monotonic() + 12.0
+            while osc_log and len(now) <= len(seen) and time.monotonic() < t_end:
+                await asyncio.sleep(1.0)
+                now = await counters()
+            after = now[-1] if len(now) > len(seen) else None
+            verdict, why = judge(right, len(packets), seen[-1]["rx"] if seen else 0, after)
+            _log(f"[osc] attempt {attempt}: {verdict}: {why} (counters {after})")
+            steps.append(f"osc_attempt{attempt}={verdict}")
+            if verdict != RESEND:
+                reasons.append(f"OSC: {why}")
+                break
         check("osc_negative_plane", u[PLANE : PLANE + 4], plane3)
         check("osc_pose_whole_index_element", u[POSE : POSE + 16], want)
 
@@ -322,8 +354,15 @@ def run(args) -> int:
             p = r.ssh(osc_sender_cmd(host, packets), capture=True, timeout=60)
             _log(f"[osc] rig sender: {(p.stdout or '').strip()} {(p.stderr or '').strip()[-200:]}")
 
+        def rig_osc_log() -> str:
+            # The reservation's serial capture, as it stands (the capture keeps running).
+            d = serial_capture.remote_dir(r.id)
+            py = f"import glob; print(''.join(open(f, errors='replace').read() for f in glob.glob('{d}/*.log')))"
+            return r.ssh(f'python3 -c "{py}"', capture=True, timeout=30).stdout or ""
+
         with r.forward(host, port) as lp:
-            res = asyncio.run(drive(f"wss://localhost:{lp}/ws", fxb, rig_osc, args.leds))
+            url = f"wss://localhost:{lp}/ws"
+            res = asyncio.run(drive(url, fxb, rig_osc, args.leds, rig_osc_log))
     finally:
         r.release()
         _log(result_line(res))

@@ -1546,6 +1546,8 @@ _MESH_FFI_SYMS = [
     "ns_mesh_test_reset",
     "ns_mesh_time_step",
     "ns_mesh_replay",
+    "ns_mesh_replay_hold",
+    "ns_mesh_watch",
     "ns_mesh_report",
     "ns_mesh_block",
     "ns_mesh_aux",
