@@ -6,6 +6,10 @@
  * The fixture overview shows live playback next to the effect library. The
  * current thumbnail controls playback, and each card opens the shared effect
  * details with its adjustments, editor, and library actions.
+ *
+ * Scenes are the library's second kind (desk D-956): the Effects / Scenes switch lists
+ * the saved scenes (which effect each lamp set shows), and a scene opens its own editor
+ * (sceneEditor.ts). `#/effects?kind=scenes` opens on the scenes.
  */
 
 import { Button, Chip, EmptyState, icon } from "../kit";
@@ -27,6 +31,8 @@ import { libraryViewControl } from "./libraryView";
 import { libraryCard } from "./libraryCard";
 import { createThumbnailWorker } from "../../fx/thumbnailStartup";
 import { ServerErrorReply, type LedMapperClient } from "../../net/client";
+import { sceneDetail, sceneStore, sceneUnsaved, type SceneRecord } from "../../store/sceneStore";
+import { installSceneStyles } from "./scenes.css";
 import { inLoader } from "../../net/otaUpdate";
 import type { UniformValueFlat } from "../../net/proto";
 import type { Router, Screen } from "../app/router";
@@ -63,6 +69,7 @@ export function EffectsBrowserScreen(
   openTune: (effect: StoredEffect, onChange: () => Promise<void>) => void,
 ): Screen & { search: HTMLElement; addAction: AddAction; details: HTMLElement } {
   installEffectsHomeStyles();
+  installSceneStyles();
   const el = document.createElement("div");
   el.className = "screen screen--effects-lib";
 
@@ -258,18 +265,67 @@ export function EffectsBrowserScreen(
   const tagRow = document.createElement("div");
   tagRow.className = "maps-tags";
 
+  // The library's kinds: effects, or scenes (which effect each lamp set shows).
+  type Kind = "effects" | "scenes";
+  let kind: Kind = /[?&]kind=scenes\b/.test(location.hash) ? "scenes" : "effects";
+  const tabs = document.createElement("div");
+  tabs.className = "scn-tabs";
+  tabs.setAttribute("role", "tablist");
+  tabs.setAttribute("aria-label", "Library");
+  const tabButtons = (["effects", "scenes"] as const).map((k) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "scn-tab";
+    b.setAttribute("role", "tab");
+    b.dataset["kind"] = k;
+    b.textContent = k === "effects" ? "Effects" : "Scenes";
+    b.addEventListener("click", () => {
+      if (kind === k) return;
+      kind = k;
+      syncTabs();
+      void refresh();
+    });
+    return b;
+  });
+  tabs.append(...tabButtons);
+  function syncTabs(): void {
+    for (const b of tabButtons) b.setAttribute("aria-selected", String(b.dataset["kind"] === kind));
+    el.dataset["kind"] = kind;
+    tagRow.hidden = kind === "scenes";
+  }
+
   async function newEffect(): Promise<void> {
     const id = await effectStore.create({ name: "New effect" });
     router.navigate(`/effects/edit/${id}`);
   }
 
-  el.append(card, tagRow, listEl);
+  el.append(card, tabs, tagRow, listEl);
+  syncTabs();
+
+  async function openScene(scene: SceneRecord | null): Promise<void> {
+    const { openSceneEditor } = await import("./sceneEditor");
+    await openSceneEditor({ scene, onDone: () => void refresh() });
+  }
 
   let refreshVersion = 0;
   async function refresh(): Promise<void> {
     const version = ++refreshVersion;
     const all = await effectStore.list();
     if (version !== refreshVersion) return;
+    if (kind === "scenes") {
+      const scenes = await sceneStore.list();
+      if (version !== refreshVersion) return;
+      effectsById = new Map(all.map((e) => [e.id, e]));
+      tiles.reset();
+      cards.clear();
+      // One pane across the library grid's columns (maps-list is a grid on wide screens).
+      const pane = document.createElement("div");
+      pane.className = "scn-pane";
+      pane.append(...renderScenes(scenes));
+      listEl.replaceChildren(pane);
+      renderPlayback();
+      return;
+    }
     // Chips only for the user's own tags (plus any filter already on): the
     // seeded #starter/#demo/#test tags are what the sections already say.
     tagRow.replaceChildren();
@@ -330,6 +386,55 @@ export function EffectsBrowserScreen(
       if (sec.id === "mine") appendGrouped(listEl, sec.items, (e) => e.folder, row, { scope: "effects" });
       else for (const e of sec.items) listEl.append(row(e));
     }
+  }
+
+  function renderScenes(all: SceneRecord[]): HTMLElement[] {
+    const q = search.trim().toLowerCase();
+    const rows = q ? all.filter((s) => s.name.toLowerCase().includes(q)) : all;
+    const intro = document.createElement("p");
+    intro.className = "scn-intro";
+    intro.textContent =
+      "A scene says which effect each lamp set of your mesh shows. Cue it from Show mode, a loop or the schedule, and every lamp crossfades to its own part at the same moment.";
+    const newBtn = Button({ label: "New scene", icon: "plus", onClick: () => void openScene(null) });
+    newBtn.classList.add("scn-new");
+    if (all.length === 0) return [intro, EmptyState({ icon: "sparkles", title: "No scenes yet", action: newBtn })];
+    if (rows.length === 0) return [EmptyState({ icon: "sparkles", title: "No scenes match your search" })];
+    const list = document.createElement("div");
+    list.className = "scn-list";
+    for (const sc of rows) list.append(sceneRow(sc));
+    return [intro, list, newBtn];
+  }
+
+  function sceneRow(sc: SceneRecord): HTMLElement {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "scn-row";
+    b.setAttribute("aria-label", `Open scene ${sc.name}`);
+    const sw = document.createElement("span");
+    sw.className = "scn-swatch";
+    sw.setAttribute("aria-hidden", "true");
+    sc.entries.slice(0, 6).forEach((_, i) => {
+      const d = document.createElement("span");
+      d.dataset["i"] = String(i);
+      sw.append(d);
+    });
+    const text = document.createElement("span");
+    text.className = "scn-row-text";
+    const name = document.createElement("span");
+    name.className = "scn-row-name";
+    name.textContent = sc.name || sc.id;
+    const meta = document.createElement("span");
+    meta.className = "scn-row-meta";
+    meta.textContent = sceneDetail(sc, (id) => effectsById.get(id)?.name);
+    text.append(name, meta);
+    const badge = document.createElement("span");
+    badge.className = "scn-badge";
+    const unsaved = sceneUnsaved(sc);
+    badge.dataset["state"] = unsaved ? "unsaved" : "saved";
+    badge.textContent = unsaved ? "Not on the lamps" : "On the lamps";
+    b.append(sw, text, badge);
+    b.addEventListener("click", () => void openScene(sc));
+    return b;
   }
 
   function row(e: StoredEffect): HTMLElement {
@@ -402,7 +507,8 @@ export function EffectsBrowserScreen(
     el,
     details: card,
     search: toolbar.el,
-    addAction: { label: "New effect", run: () => void newEffect() },
+    // On the Scenes view the add button makes a scene.
+    addAction: { label: "New effect", run: () => void (kind === "scenes" ? openScene(null) : newEffect()) },
     onMount: () => {
       document.addEventListener("visibilitychange", syncPolling);
       reduceMotion?.addEventListener("change", syncThumbnailMotion);
@@ -410,6 +516,9 @@ export function EffectsBrowserScreen(
       unsubs.push(appState.subscribe(syncConnection));
       unsubs.push(deviceEffects.subscribe(renderPlayback));
       unsubs.push(nowPlaying.subscribe(renderPlayback));
+      unsubs.push(sceneStore.subscribe(() => {
+        if (kind === "scenes") void refresh();
+      }));
       syncConnection();
       return refresh();
     },

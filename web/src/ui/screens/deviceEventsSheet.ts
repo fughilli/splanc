@@ -19,7 +19,7 @@ import { agoLabel, resetCause } from "../../net/lastReset";
 import { closeDetailParts, closeTitle, durationLabel } from "../../net/closeReason";
 import { uptimeLabel } from "../../net/deviceLogRecords";
 import type { LedMapperClient } from "../../net/client";
-import { deviceEvents, isAbnormal, type DeviceEvent } from "../../store/deviceEvents";
+import { deviceEvents, isAbnormal, type DeviceEvent, type SceneEvent } from "../../store/deviceEvents";
 import { Button, Sheet, Switch, toast } from "../kit";
 import { installAgentFeedbackStyles } from "./agentFeedbackSheet";
 
@@ -92,7 +92,19 @@ export function eventTitle(e: DeviceEvent): string {
     case "incident":
       // "Lamp: reply write stalled 3 s (no ACK)" (the line's head; its detail is the meta).
       return e.line.split(" · ")[0]!;
+    case "scene":
+      return sceneEventTitle(e);
   }
+}
+
+/** "Scene “Rock show” cued", or "… refused by 1 lamp" when a lamp didn't take it. */
+export function sceneEventTitle(e: SceneEvent): string {
+  const verb = { saved: "saved", cued: "cued", deleted: "deleted" }[e.action];
+  const base = `Scene “${e.sceneName || e.sceneId}” ${verb}`;
+  if (e.ok) return base;
+  const bad = (e.members ?? []).filter((m) => !m.ok).length;
+  if (bad > 0) return `${base}, refused by ${bad} lamp${bad === 1 ? "" : "s"}`;
+  return `Scene “${e.sceneName || e.sceneId}” not ${verb}`;
 }
 
 /** The event's detail line: when, why, how long the boot before ran, firmware. */
@@ -111,6 +123,10 @@ export function eventMeta(e: DeviceEvent, nowMs: number): string {
     parts.push(...e.line.split(" · ").slice(1));
     const i = e.incident;
     parts.push(`Boot ${i.bootCount}, up ${uptimeLabel(i.uptimeMs)}${e.atFrom === "seen" ? " (time unknown: read now)" : ""}`);
+  }
+  if (e.kind === "scene") {
+    parts.push(e.line);
+    for (const m of e.members ?? []) parts.push(`${m.name}: ${m.text}`);
   }
   if (e.firmware?.version) parts.push(`Firmware ${e.firmware.version}${e.firmware.build ? ` (${e.firmware.build.slice(0, 7)})` : ""}`);
   return parts.join(" · ");

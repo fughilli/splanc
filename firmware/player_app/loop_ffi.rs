@@ -33,7 +33,7 @@ use ledmapper_schedule::Writer;
 
 use super::{
     apply_due, client_arm, clock_ffi, deck, effect_store, handle_blend_keypoints, handle_set_uniforms, kiosk_ffi,
-    player, power_ffi, pv, sched_ffi, submit_effect_view, write_arm, CArm, PbOut, DECK_A_IDX, DECK_B_IDX,
+    player, power_ffi, pv, scene_ffi, sched_ffi, submit_effect_view, write_arm, CArm, PbOut, DECK_A_IDX, DECK_B_IDX,
 };
 
 /// ServerMessage.loop_state.
@@ -352,7 +352,7 @@ pub(crate) unsafe fn note_frame(frame: &[u8]) {
 }
 
 /// Whether `frame` changes what the lamp shows (a manual change, [`note_frame`]).
-fn shows(frame: &[u8]) -> bool {
+pub(crate) fn shows(frame: &[u8]) -> bool {
     match client_arm(frame) {
         Some(CArm::SetEffect(m)) => !m.effect_id().is_empty(),
         Some(CArm::SubmitEffect(m)) => m.activate() && m.power_slot() == 0,
@@ -614,8 +614,14 @@ pub unsafe extern "C" fn lm_loop_resolve(file: *const u8, len: usize, id_out: *m
         skip(st.entry, sched_ffi::SKIP_NO_EFFECT);
         return 0;
     };
-    let id = e.effect_id;
-    if id.len() > id_cap || effect_store::find(id).is_none() {
+    // An entry that cues a scene shows this member's own entry of it.
+    let own = (!e.scene_id.is_empty()).then(|| scene_ffi::peek(e.scene_id)).flatten();
+    let id = match &own {
+        Some(o) => o.effect(),
+        None if !e.scene_id.is_empty() => &[][..],
+        None => e.effect_id,
+    };
+    if id.is_empty() || id.len() > id_cap || effect_store::find(id).is_none() {
         STAGE = None;
         skip(st.entry, sched_ffi::SKIP_NO_EFFECT);
         return 0;
@@ -740,7 +746,15 @@ pub unsafe extern "C" fn lm_loop_finish(file: *const u8, flen: usize, kp: *const
         if e.brightness > 0.0 {
             level = e.brightness;
         }
-        set_showing(e.effect_id);
+        match (!e.scene_id.is_empty()).then(|| scene_ffi::peek(e.scene_id)).flatten() {
+            Some(o) => {
+                if o.level > 0.0 && level < 0.0 {
+                    level = o.level;
+                }
+                set_showing(o.effect());
+            }
+            None => set_showing(e.effect_id),
+        }
     }
     sched_ffi::queue_loop_step(id, st.entry, st.due_ms, st.deck as usize == DECK_B_IDX, st.fade_ms, curve, mode, level);
 }
@@ -993,7 +1007,7 @@ unsafe fn write_state(w: &mut PbOut, file: &[u8], offset: usize, result: u8, ev:
     if let Some(h) = h {
         // The summary's missing count, refreshed from the file at hand.
         let n = lp::entry_bodies(file).count();
-        let missing = (0..n).filter(|&i| lp::entry(file, i).is_some_and(|e| effect_store::find(e.effect_id).is_none())).count();
+        let missing = (0..n).filter(|&i| lp::entry(file, i).is_some_and(|e| e.scene_id.is_empty() && effect_store::find(e.effect_id).is_none())).count();
         if let Some(s) = u8::try_from(h.id).ok().and_then(|i| slot_of(i)) {
             if let Some(x) = (*addr_of_mut!(INDEX))[s].as_mut() {
                 x.missing = missing.min(255) as u8;
@@ -1029,7 +1043,7 @@ unsafe fn write_state(w: &mut PbOut, file: &[u8], offset: usize, result: u8, ev:
         let n = lp::entry_bodies(file).count();
         let mut listed = 0;
         for i in 0..n {
-            if let Some(e) = lp::entry(file, i).filter(|e| effect_store::find(e.effect_id).is_none()) {
+            if let Some(e) = lp::entry(file, i).filter(|e| e.scene_id.is_empty() && effect_store::find(e.effect_id).is_none()) {
                 if listed < 8 {
                     w.bytes(5, e.effect_id);
                     listed += 1;

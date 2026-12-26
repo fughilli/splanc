@@ -16,6 +16,7 @@ rust_library(
         "src/loops.rs",
         "src/next.rs",
         "src/rule.rs",
+        "src/scenes.rs",
         "src/sun.rs",
     ],
     crate_name = "ledmapper_schedule",
@@ -73,4 +74,11 @@ rust_test(
         ":schedule",
         "//firmware/clock",
     ],
+)
+
+rust_test(
+    name = "scenes_test",
+    srcs = ["tests/scenes.rs"],
+    edition = "2021",
+    deps = [":schedule"],
 )
