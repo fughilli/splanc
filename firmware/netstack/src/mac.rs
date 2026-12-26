@@ -141,6 +141,11 @@ impl<const N: usize> RxRing<N> {
     /// a good part of a frame's airtime (the C5 shims wait 300 us; a busy channel needs up to
     /// 88 tries, so they allow 400).
     ///
+    /// NEXT = 0 is a dead engine: the ring being left ran out of free descriptors after
+    /// RX was armed (nobody consumes it any more), and reloads no longer do anything. That
+    /// happened on 27 of 180 C5 boots: 400 more reloads never took, arming again did,
+    /// first time, every time. So a zero NEXT arms again instead of only reloading.
+    ///
     /// # Safety
     /// As [`install`](Self::install); the MAC is initialized.
     pub unsafe fn install_verified(&mut self, tries: u32, mut wait: impl FnMut()) -> u32 {
@@ -153,8 +158,14 @@ impl<const N: usize> RxRing<N> {
                 wait();
             }
             datapath::request_reload();
-            if self.owns_dscr(mmio::read32(mac::RX_DSCR_NEXT)) {
+            let next = mmio::read32(mac::RX_DSCR_NEXT);
+            if self.owns_dscr(next) {
                 return t;
+            }
+            if next & 0xF_FFFF == 0 {
+                datapath::disable_rx();
+                self.install();
+                datapath::arm_rx();
             }
         }
         0
@@ -713,6 +724,30 @@ mod tests {
         let mut waits = 0;
         assert_eq!(unsafe { ring.install_verified(3, || waits += 1) }, 0);
         assert_eq!(waits, 2); // spaced: one wait between consecutive reloads
+    }
+
+    #[test]
+    fn install_verified_arms_again_when_the_old_ring_ran_dry() {
+        use crate::regs::mmio;
+        let mut ring: RxRing<4> = RxRing::new();
+        let d0 = ring.desc_addr(0);
+        mmio::test_reset();
+        // The engine stopped on the old ring: NEXT = 0. It takes ours only once it is armed
+        // again (BASE written anew), however many reloads are requested.
+        mmio::test_seed(mac::RX_DSCR_NEXT, 0);
+        let mut waits = 0;
+        let took = unsafe {
+            ring.install_verified(8, || {
+                waits += 1;
+                if waits == 1 {
+                    mmio::test_seed(mac::RX_DSCR_BASE, 0);
+                } else if mmio::test_get(mac::RX_DSCR_BASE) == Some(d0) {
+                    mmio::test_seed(mac::RX_DSCR_NEXT, d0 & 0xF_FFFF);
+                }
+            })
+        };
+        assert_eq!(took, 3);
+        assert_eq!(mmio::test_get(0x600A_4080).unwrap() & 0x8800_0000, 0x8800_0000);
     }
 
     #[test]
