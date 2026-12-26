@@ -233,6 +233,11 @@ class FakeRig:
     def wifi(self):
         return self._wifi
 
+    unit = "c6-test"
+
+    def dut_board(self):
+        return ""
+
     @contextmanager
     def forward(self, host, port):
         if self.forward_error:
@@ -268,7 +273,7 @@ def drive(tmp_path, monkeypatch):
     xml = str(tmp_path / "test.xml")
     monkeypatch.setenv("XML_OUTPUT_FILE", xml)
     monkeypatch.setattr(hitl_e2e, "default_bundle", lambda: str(bundle))
-    monkeypatch.setattr(hitl_e2e, "default_board_caps", lambda: None)
+    monkeypatch.setattr(hitl_e2e, "board_caps_for", lambda board: None)
     monkeypatch.setattr(hitl_e2e, "dut_target", lambda redirect, scheme: ("10.0.0.5", 443))
 
     def go(argv=(), flash=None, provision=None, ws=None, wire=None, **rig_kwargs):
@@ -526,3 +531,19 @@ def test_run_missing_bundle_file_is_refused_before_reserving(drive, tmp_path):
 def test_run_leaves_no_partial_report(drive, tmp_path):
     drive()
     assert not [f for f in os.listdir(tmp_path) if f.endswith(".tmp")]
+
+
+def test_board_caps_follow_the_declared_board(drive, monkeypatch):
+    # The BOARD CAPS phase checks the descriptor of the board the rig declares for
+    # the reserved unit (rig-4's XIAOs), not always the SuperMini's.
+    seen = []
+    monkeypatch.setattr(hitl_e2e, "board_caps_for", lambda board: seen.append(board) or None)
+    monkeypatch.setattr(FakeRig, "dut_board", lambda self: "xiao-c6")
+    outcome, *_ = drive()
+    assert outcome == 0
+    assert seen == ["xiao-c6"]
+
+
+def test_undeclared_descriptor_is_setup_trouble():
+    with pytest.raises(SetupError):
+        hitl_e2e.board_caps_for("some-new-board")

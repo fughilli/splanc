@@ -449,17 +449,29 @@ def default_bundle() -> str | None:
     return path if path and os.path.exists(path) else None
 
 
-# The board-caps descriptor (single source of truth for the BOARD CAPS phase),
-# shipped in runfiles as a data dep so the check pins what the image embeds.
-_CAPS_RUNFILE = "_main/firmware/player_app/board_caps.textproto"
+# The board-caps descriptors (single source of truth for the BOARD CAPS phase),
+# shipped in runfiles as data deps so the check pins what the image embeds. Which
+# one applies is the board the rig declares for the reserved unit (board_caps.
+# descriptor_for_board): a SuperMini reports board_caps.textproto, a XIAO the XIAO
+# descriptor, each checked pin by pin.
+_CAPS_RUNFILE_DIR = "_main/firmware/player_app/"
 
 
-def default_board_caps() -> dict | None:
-    """Parse the checked-in board_caps.textproto from runfiles, if present."""
+def board_caps_for(board: str) -> dict | None:
+    """Parse the descriptor the declared `board` reports, from runfiles. None when
+    the file is not in runfiles (the check is skipped, as before). A board name no
+    descriptor covers is a SetupError: the harness can't tell what it should report,
+    and comparing it against another board's descriptor would fail the device."""
+    name = board_caps.descriptor_for_board(board)
+    if name is None:
+        raise SetupError(
+            f"the rig declares board {board!r} for this unit, but no board-caps descriptor "
+            "covers it (pi/hitl/harness/board_caps.py DESCRIPTOR_FOR_BOARD)"
+        )
     try:
         from python.runfiles import runfiles
 
-        path = runfiles.Create().Rlocation(_CAPS_RUNFILE)
+        path = runfiles.Create().Rlocation(_CAPS_RUNFILE_DIR + name)
         if not path or not os.path.exists(path):
             return None
         with open(path, encoding="utf-8") as f:
@@ -581,7 +593,10 @@ def run(args: argparse.Namespace) -> int:
                     )
 
             if not args.skip_ws:
-                expected_caps = default_board_caps()
+                board = res.dut_board()
+                if board:
+                    print(f"[ws] rig declares board {board!r} for {res.unit}", flush=True)
+                expected_caps = board_caps_for(board)
                 # WS connect (TLS heap) + time sync + rename over the §7 protobuf protocol.
                 if args.device_ws:
                     # Explicit override: connect straight to a reachable ws(s) URL.
