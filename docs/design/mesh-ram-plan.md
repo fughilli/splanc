@@ -196,7 +196,7 @@ listening.
 | 2 | **M1 reserve at boot**: `led_store_begin` takes the block before the LED buffers when the lamp would still have its configured LEDs; otherwise today's on-demand path stays | keeps its mesh to ~780 | on demand | lamps up to ~780 LEDs never lose listening after a pause |
 | 3 | **M2** create at boot, tick stack from step 1's measurement | short ~1.3 KB (fits to ~980) | short ~33 KB | none for most lamps |
 | 4 | **M4** depths from measurement, **L2** store packing | **fits, +6–8 KB margin** | short ~19–21 KB | every single-channel lamp listens, joins, is controlled |
-| 5 | **ram-refactor C4, C6, C8** (≈ 23–27 KB), or **C11** (≈ 50 KB) when the C5 port gets there | — | **fits** | 1024+1024 listens, joins, is controlled |
+| 5 | **ram-refactor C4 + C8 + C6** (≈ 4.5 + 10.2 + 8–12 = 23–27 KB), as separate PRs | — | **fits** (+2–8 KB) | 1024+1024 listens, joins, is controlled |
 | 6 | **Delete the limit**: the on-demand path, discovery's pause, `kBleConnect`/`kAfterOn`, `MESH ON`'s floor and `force`, `MeshState.listen.too_many_leds`/`max_leds`, the app's message and "Join anyway" | — | — | #1688's message is gone |
 
 Step 6 waits for step 5 because the goal includes 1024+1024. Between steps 4 and 5, only a
@@ -224,9 +224,19 @@ lamp with more than about 1,024 LEDs in total can still see #1688's message.
    count before step 2 lands. A lamp where holding the block would cost any of those keeps
    the on-demand path until a later step makes the room.
 2. **1024+1024 may keep #1688's message until step 5, and there is no lower LED cap.** Step 5
-   follows step 4 directly. Whether C11 (the vendor Wi-Fi init out, coming with the C5 port
-   anyway) makes C4/C6/C8 unnecessary is agreed with the #1741 author, and the choice is
-   the one that leaves less code.
+   follows step 4 directly, with **C4 + C8 + C6**, not C11. Agreed with the #1741 author:
+   - C11 (the vendor Wi-Fi init out) is the end state and removes the most code, but it has
+     no owner or schedule: on the C5 it is the port's M7 after M4, and on the C6 it would be its
+     own project. It must also replace the mesh's channel moves (`esp_wifi_set_channel`), the
+     boot's AP scan, and the vendor Wi-Fi/BLE coexistence. Nobody has measured what BLE
+     setup, kiosk visits and the mesh's BLE leg do without that coexistence. Waiting for it
+     would leave 1024+1024 with the message for an unknown time.
+   - Of the vendor-independent options, C4 + C8 + C6 leaves the least code: C4 shrinks a
+     buffer and adds a counter, C6 is linker placement (function by function, each with a hit
+     profile), C8 is a MAC filter plus receive-window flow control. The alternative, C4 + C8 +
+     L3, needs ~23 KB too, but L3 is a new streaming LED driver with Bug A's failure mode.
+   - When C11 lands later, it deletes C6's placements and possibly C8's filter along with the
+     vendor path. Its coexistence question gets measured first.
 
 How it is built: small PRs in section 5's order, each working on its own, each showing the
 measured bytes before and after. Step 3's smaller tick stack needs a measured peak from a
