@@ -16,7 +16,7 @@ disassoc to a's MAC as if from the AP (A2 = A3 = the BSSID), unicast:
             both consoles on one rig) and is back (4-way complete) within GATE_REJOIN_S
 
 Unicast only: a group-addressed spoof would reach every lamp on the rig's AP, other tests'
-too. The broadcast case (a re-check with the AP first) is host-tested (ap_drop_test). The target
+too. The broadcast case (the same reason rule) is host-tested (ap_drop_test). The target
 is a's own MAC, read from a's console in this reservation, and the firmware sends only to a
 lamp it hears in its own mesh (this run's key): never another test's lamp or anyone else's
 device. The command exists only in the dev image (release_strings_test).

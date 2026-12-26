@@ -59,7 +59,7 @@ def test_genuine_phase_fails_when_the_lamp_ignores_it():
     p.target = [
         (
             2,
-            "[t=5] [wifi] ignored a disassoc (reason=8 len=26: group-addressed, the AP still answers us) n=1",
+            "[t=5] [wifi] ignored a disassoc (reason=0 len=26: reserved reason, damaged on the air) n=1",
         )
     ]
     v, why = verdict([p])
