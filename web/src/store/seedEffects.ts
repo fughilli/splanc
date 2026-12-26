@@ -305,6 +305,7 @@ export async function seedBuiltinEffects(): Promise<void> {
         ...(existing?.nameCustomized ? { name: existing.name, nameCustomized: true } : { name: s.name }),
         source: s.source,
         tags: s.tags,
+        ...(existing?.folder ? { folder: existing.folder } : {}),
         createdAt: existing?.createdAt ?? now,
         updatedAt: now,
       };

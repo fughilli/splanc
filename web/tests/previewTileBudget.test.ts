@@ -566,6 +566,51 @@ test("live tiles hold 60 FPS, cap catch-up after a stall, and free their VM", as
   assert.equal(vm.created, vm.freed, "a still keeps no VM");
 });
 
+test("a mix follows its tiles and the fader; a frozen tile stops but stays in reach", async () => {
+  let draw: ((now: number) => void) | undefined;
+  const live = new LiveTiles(() => {}, (frame) => { draw = frame; });
+  const tick = (now: number): void => { const f = draw; draw = undefined; f?.(now); };
+  const surface = (): { canvas: OffscreenCanvas; draws: () => number } => {
+    let n = 0;
+    const canvas = { width: 0, height: 0, getContext: () => ({ canvas, putImageData: () => { n++; } }) };
+    return { canvas: canvas as unknown as OffscreenCanvas, draws: () => n };
+  };
+  const job = (id: number, animate = true) => ({
+    id, assetRoot: "https://app.test/", source: SRC(id), animate, layout: undefined, uniforms: undefined, canvas: surface().canvas, size: 24,
+  });
+  await live.add(job(1));
+  const out = surface();
+  live.addMix({ id: 9, a: 1, b: null, canvas: out.canvas, size: 24 });
+  let now = 1000;
+  for (let i = 0; i < 10; i++) tick((now += 1000 / 60));
+  assert.ok(out.draws() >= 9, `${out.draws()} mixes in 10 frames`);
+  live.setFrozen(1, true);
+  tick((now += 1000 / 60));
+  const held = out.draws();
+  const ticks = vm.instances.at(-1)!.ticks;
+  for (let i = 0; i < 10; i++) tick((now += 1000 / 60));
+  assert.equal(out.draws(), held, "nothing moved, nothing drawn");
+  assert.equal(vm.instances.at(-1)!.ticks, ticks);
+  live.setFader(0.5, 1);
+  tick((now += 1000 / 60));
+  assert.equal(out.draws(), held + 1, "the fader alone redraws it");
+  live.remove(1);
+  live.remove(9);
+  tick((now += 1000 / 60));
+  assert.equal(draw, undefined, "nothing left: no frame loop");
+
+  // Stills (reduced motion): no loop, but the fader still shows.
+  await live.add(job(2, false));
+  const still = surface();
+  live.addMix({ id: 10, a: 2, b: null, canvas: still.canvas, size: 24 });
+  tick((now += 1000 / 60));
+  live.setFader(0.2, 0);
+  tick((now += 1000 / 60));
+  assert.equal(still.draws(), 2);
+  assert.equal(draw, undefined);
+  assert.equal(vm.created, vm.freed);
+});
+
 async function record(source: string, animate = true) {
   const signal = new AbortController().signal;
   let poster: Blob | undefined;
