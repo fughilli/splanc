@@ -2507,6 +2507,158 @@ fn a_fresh_lamp_takes_its_first_invite_any_time() {
     assert_eq!(w.nodes[2].stack.invite_rx.stats.held, 0);
 }
 
+/// A mesh of two (gateway and member b) with a fresh lamp c in the gateway's Nearby list; only
+/// b reaches c when `via_b`. Returns c's signed invite.
+fn listed_fresh_lamp(seed: u64, via_b: bool) -> (World, splanc_mesh::invite::InviteCmd) {
+    let mut w = room(3, seed);
+    let c = creds(&w);
+    form(&mut w, &[0, 1], &c, 300, 15_000);
+    w.unlock_and_sync(GW, SESSION, &[1], 10_000).expect("b syncs");
+    if via_b {
+        w.air.link(GW, 2, None);
+    }
+    w.nodes[2].stack.disco.hello = true;
+    w.power_on(2, None);
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    w.run_until(12_000, |w| w.nodes[GW].stack.gw_nearby.get(id(2)).is_some_and(|l| l.e.has_key)).expect("listed");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(2)).unwrap();
+    let cmd = sign_invite(&w, &w.admin, id(2), l.e.key_hash, l.e.nonce);
+    (w, cmd)
+}
+
+fn invite_state(w: &World, x: usize) -> Option<splanc_mesh::invite::InviteState> {
+    w.nodes[GW].stack.invites().find(|i| i.target == id(x)).map(|i| i.state)
+}
+
+/// Run 51744291154: the member that reaches the lamp never got the invite command. The gateway
+/// sends it again, so the lamp still joins, and says so.
+#[test]
+fn an_invite_command_a_member_missed_is_sent_again() {
+    use splanc_mesh::invite::InviteState;
+    let (mut w, cmd) = listed_fresh_lamp(51, true);
+    w.air.link_loss(GW, 1, 1.0);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_ms(200);
+    w.air.link_loss(GW, 1, 0.0);
+    assert_eq!(w.nodes[1].stack.invite_rx.stats.carried, 0, "b missed it");
+    assert_eq!(invite_state(&w, 2), Some(InviteState::Asking));
+    let ms = w.run_until(10_000, |w| is_member(w, 2)).expect("joined");
+    assert!(ms < 6_000, "joined {ms} ms after the first copy was lost");
+    // The gateway knows within a status, and stops.
+    w.run_until(12_000, |w| invite_state(w, 2) == Some(InviteState::Joined)).expect("the gateway knows");
+    let n = w.nodes[GW].stack.invite_rx.stats.repeated;
+    w.run_ms(30_000);
+    assert_eq!(w.nodes[GW].stack.invite_rx.stats.repeated, n, "no more once it joined");
+    assert_eq!(w.nodes[2].stack.invite_rx.stats.accepted, 1);
+}
+
+/// The other half of that run: the lamp missed every copy of the member's first three tries.
+/// The repeats earn it more.
+#[test]
+fn a_lamp_that_missed_the_first_tries_still_joins() {
+    let (mut w, cmd) = listed_fresh_lamp(52, true);
+    w.air.link_loss(1, 2, 1.0);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_ms(5_000);
+    assert!(w.nodes[1].stack.invite_rx.stats.delivered >= 3 && !is_member(&w, 2));
+    w.air.link_loss(1, 2, 0.0);
+    let ms = w.run_until(20_000, |w| is_member(w, 2)).expect("joined");
+    assert!(ms < 12_000, "joined {ms} ms after it could hear again");
+    // Half of the frames lost both ways (a bad spot): it joins too.
+    let (mut w, cmd) = listed_fresh_lamp(53, true);
+    w.air.link_loss(1, 2, 0.5);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_until(60_000, |w| is_member(w, 2)).expect("joined at 50 % loss");
+}
+
+/// A lamp that never answers (switched off): the gateway gives up after INVITE_FOR_US, having
+/// spent little air, and a later invite starts afresh. One in another mesh ignores them all.
+#[test]
+fn inviting_ends_and_costs_little() {
+    use splanc_mesh::invite::{InviteState, INVITE_FOR_US};
+    let (mut w, cmd) = listed_fresh_lamp(54, false);
+    w.air.link_loss(GW, 2, 1.0);
+    w.air.link_loss(1, 2, 1.0);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_ms(INVITE_FOR_US / 1_000 - 1_000);
+    assert_eq!(invite_state(&w, 2), Some(InviteState::Asking));
+    w.run_ms(2_000);
+    assert_eq!(invite_state(&w, 2), Some(InviteState::GaveUp));
+    let n = w.nodes[GW].stack.invite_rx.stats.repeated;
+    assert!((8..=14).contains(&n), "{n} repeats in 90 s");
+    let sent = w.nodes[1].stack.invite_rx.stats.delivered;
+    assert!(sent <= 30, "b sent {sent} invite frames in 90 s");
+    w.run_ms(20_000);
+    assert_eq!(w.nodes[GW].stack.invite_rx.stats.repeated, n, "quiet after giving up");
+    w.air.link_loss(GW, 2, 0.0);
+    w.air.link_loss(1, 2, 0.0);
+    w.run_ms(12_000);
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(2)).unwrap();
+    let cmd = sign_invite(&w, &w.admin, id(2), l.e.key_hash, l.e.nonce);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_until(10_000, |w| is_member(w, 2)).expect("joined on the second try");
+}
+
+/// Issue #1814: an invite signed with a nonce captured minutes ago. The lamp drops it and tells
+/// nobody, so the gateway says at once that it is no use; one with the nonce of now joins.
+#[test]
+fn an_invite_with_an_old_nonce_is_reported_at_once() {
+    use splanc_mesh::invite::InviteState;
+    let (mut w, old) = listed_fresh_lamp(56, false);
+    // The Nearby list stays open; the lamp's nonce changes every minute.
+    for _ in 0..21 {
+        let t = w.local(GW);
+        w.nodes[GW].stack.watch_nearby(t, true);
+        w.run_ms(15_000);
+    }
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, old).expect("sent");
+    assert_eq!(invite_state(&w, 2), Some(InviteState::Expired));
+    let n = w.nodes[GW].stack.invite_rx.stats.repeated;
+    w.run_ms(10_000);
+    assert!(!is_member(&w, 2) && w.nodes[2].stack.invite_rx.stats.stale >= 1, "the lamp dropped it");
+    assert_eq!(w.nodes[GW].stack.invite_rx.stats.repeated, n, "not repeated");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(2)).unwrap();
+    let cmd = sign_invite(&w, &w.admin, id(2), l.e.key_hash, l.e.nonce);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    assert_eq!(invite_state(&w, 2), Some(InviteState::Asking));
+    w.run_until(10_000, |w| is_member(w, 2)).expect("joined");
+}
+
+/// Removed, then invited again at once: its neighbours still remember it as a member.
+#[test]
+fn a_lamp_removed_a_moment_ago_can_be_invited_again() {
+    use splanc_mesh::invite::InviteState;
+    let (mut w, cmd) = listed_fresh_lamp(55, false);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_until(20_000, |w| invite_state(w, 2) == Some(InviteState::Joined)).expect("joined");
+    let kh = w.nodes[2].stack.key_hash();
+    w.run_until(15_000, |w| w.nodes[2].synced(SESSION)).expect("c syncs");
+    let t = w.local(GW);
+    w.nodes[GW].stack.eject(t, CONN, id(2), kh).expect("eject");
+    w.run_until(3_000, |w| w.nodes[2].stack.membership.state.is_none()).expect("ejected");
+    w.nodes[2].stack.disco.hello = true;
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    let old = cmd.nonce;
+    w.run_until(60_000, |w| w.nodes[GW].stack.gw_nearby.get(id(2)).is_some_and(|l| l.e.has_key && l.e.nonce != old)).expect("listed again");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(2)).unwrap();
+    let cmd = sign_invite(&w, &w.admin, id(2), l.e.key_hash, l.e.nonce);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_ms(50);
+    assert_eq!(invite_state(&w, 2), Some(InviteState::Asking), "not taken for a member");
+    w.run_until(10_000, |w| is_member(w, 2)).expect("joined again");
+}
+
 /// A lamp that requires a confirmation holds an invite outside its pairing window; a lamp in
 /// a mesh never takes another mesh's invite; a forged or altered invite is refused (§6.4).
 #[test]

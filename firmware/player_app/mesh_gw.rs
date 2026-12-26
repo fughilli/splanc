@@ -717,6 +717,16 @@ fn encode_state_page(m: &Mesh, conn: usize, now_us: i64, out: &mut [u8], topo: O
                     });
                 }
             }
+            // The invites this gateway keeps sending (design §6.2), and how the last ones went.
+            if with_nearby {
+                for i in s.invites() {
+                    st.msg(39, |n| {
+                        n.u(1, i.target.into());
+                        n.u(2, i.state as u64);
+                        n.u(3, (i.age_ms(now_us) / 1000).into());
+                    });
+                }
+            }
             // The topology (GetMesh.topology): this fixture's own, and the next page.
             if topo.is_some() {
                 write_pose_known(st, 26, 29, &s.topo.pose);
@@ -2323,6 +2333,17 @@ mod tests {
         let a = parse_admin(&frame).expect("parsed");
         assert_eq!((a.op, a.v[1], a.v[3], a.v[4]), (op::INVITE, 0x2222, 5, 7));
         assert_eq!((a.by[2].map(|b| b.len()), a.by[5].map(|b| b.len())), (Some(8), Some(64)));
+        // Sent (this dev mesh trusts any connection). It names nonce 5, not the one the lamp's
+        // hello gave: the state says so.
+        let n = unsafe { ns_mesh_app(m, 0, frame.as_ptr(), frame.len() as u32, t, out.as_mut_ptr(), out.len() as u32, &mut inner, &mut inner_len) };
+        assert!(n > 0);
+        let n = encode_state(unsafe { &mut *m }, 0, t + 2_000_000, &mut out, None);
+        let mut sm = pb::ServerMessage::default();
+        sm.decode_from_bytes(&out[..n]).expect("decodes");
+        let Some(pb::ServerMessage_::Msg::Mesh(i)) = sm.msg else { panic!() };
+        let Some(pb::MeshInfo_::Info::State(st)) = i.info else { panic!() };
+        assert_eq!(st.invites.len(), 1);
+        assert_eq!((st.invites[0].node, st.invites[0].state, st.invites[0].age_s), (0x2222, pb::MeshInviteState::MeshInviteExpired, 2));
         unsafe { crate::ns_mesh_destroy(m) };
     }
 
