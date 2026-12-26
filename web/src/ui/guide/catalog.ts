@@ -666,8 +666,15 @@ export const GUIDE_TOPICS: GuideTopic[] = [
     tab: "effects",
     route: "/show",
     summary: "Cue effects onto two decks, crossfade live, and browse with a MIDI encoder.",
+    // With no fixture connected it runs on the sample ones, so both decks preview.
     screenshot: "#/show",
-    screenshotDemo: "device",
+    screenshotClick: [
+      '.show-row:has-text("Texture map") .show-cue-b',
+      '.show-row:has-text("Rainbow sweep") .show-cue-a',
+      ".show-xfader-grab",
+      '.show-fixture:has-text("Tree of Light")', // two in the show, and back to the top
+    ],
+    screenshotWaitMs: 1200,
     sections: [
       {
         body: [
