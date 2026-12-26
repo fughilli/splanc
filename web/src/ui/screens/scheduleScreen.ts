@@ -76,6 +76,8 @@ import { meshStore } from "../../store/meshStore";
 import { nodeLabel } from "./meshModel";
 import { memberList, openLoopBuilderSheet, type LoopBuilderClient } from "./loopBuilder";
 import { installLoopStyles } from "./loop.css";
+import { MESH_SCENES_FEATURE } from "../../net/scenes";
+import { sceneStore } from "../../store/sceneStore";
 import type { ClientMessage } from "@ledmapper/protocol";
 import {
   actionFor,
@@ -171,6 +173,9 @@ export function ScheduleScreen(_router: Router): Screen {
   let untilSet = false;
   /** Mesh member names (node -> the label this phone gave it). */
   const memberNames = new Map<number, string>();
+  /** Scene names (this phone's scene store) and the ids the lamp keeps (null: unread). */
+  const sceneNames = new Map<string, string>();
+  let lampScenes: string[] | null = null;
 
   const client = () => {
     const c = appState.client;
@@ -195,6 +200,8 @@ export function ScheduleScreen(_router: Router): Screen {
     return l ? summaryDetail(l) : undefined;
   };
   const hasLoops = (): boolean => deviceHasLoops(client()?.welcome ?? null);
+  const hasScenes = (): boolean => (client()?.welcome?.features ?? []).includes(MESH_SCENES_FEATURE);
+  const sceneName = (id: string): string | undefined => sceneNames.get(id);
   const isLoop = (): boolean => draft.action?.kind === "loop";
   const memberName = (node: number): string =>
     node === (client()?.meshState?.node ?? -1) ? `${client()?.welcome?.deviceName || "This lamp"} (connected)` : memberNames.get(node) || nodeLabel(node);
@@ -387,7 +394,7 @@ export function ScheduleScreen(_router: Router): Screen {
     const status = document.createElement("div");
     status.className = "sc-status";
     status.dataset["warn"] = String(!sched.clockValid && sched.count > 0);
-    let text = scheduleStatus(sched, clock?.tz ?? "", Date.now(), effectName);
+    let text = scheduleStatus(sched, clock?.tz ?? "", Date.now(), effectName, loopName, sceneName);
     const skip = skipLabel(sched.lastSkip);
     if (skip && sched.lastSkippedId) {
       const r = sched.rules.find((x) => x.id === sched!.lastSkippedId);
@@ -459,13 +466,13 @@ export function ScheduleScreen(_router: Router): Screen {
     const open = document.createElement("button");
     open.type = "button";
     open.className = "sc-rule-open";
-    open.setAttribute("aria-label", `Edit: ${ruleSummary(r, effectName, loopName)}`);
+    open.setAttribute("aria-label", `Edit: ${ruleSummary(r, effectName, loopName, sceneName)}`);
     const n = document.createElement("span");
     n.className = "pw-tile-name";
     n.textContent = r.label ? `${r.label} · ${whenLabel(r)}` : whenLabel(r);
     const h = document.createElement("span");
     h.className = "pw-tile-hint";
-    h.textContent = `${daysLabel(r.daysMask)} · ${actionLabel(r.action, effectName, loopName)}`;
+    h.textContent = `${daysLabel(r.daysMask)} · ${actionLabel(r.action, effectName, loopName, sceneName)}`;
     open.append(n, h);
     open.addEventListener("click", () => begin(r));
     const sw = Switch({
@@ -669,6 +676,17 @@ export function ScheduleScreen(_router: Router): Screen {
           pressed: a?.kind === "trigger",
           onClick: pick("trigger"),
         }),
+        ...(hasScenes()
+          ? [
+              tile({
+                name: "Cue a scene",
+                hint: "Every lamp of the mesh crossfades to its own part of a saved scene.",
+                glyph: "◈",
+                pressed: a?.kind === "scene",
+                onClick: pick("scene"),
+              }),
+            ]
+          : []),
         ...(hasLoops()
           ? [
               tile({
@@ -754,6 +772,32 @@ export function ScheduleScreen(_router: Router): Screen {
       }
       card.append(fadeSlider("Crossfade", a.crossfadeMs, (v) => (a.crossfadeMs = v), "Cut (no fade)"));
       parts.push(l, card);
+    } else if (a?.kind === "scene") {
+      parts.push(
+        ...headline("Which scene?", "Scenes saved to the lamps, so the rule runs even with this phone away."),
+      );
+      const l = document.createElement("div");
+      l.className = "pw-list";
+      const ids = [...new Set([...(lampScenes ?? []), ...(a.sceneId ? [a.sceneId] : [])])];
+      if (lampScenes === null) l.append(empty("Reading the lamp's scenes…"));
+      else if (ids.length === 0) {
+        l.append(empty("No scenes are saved to this lamp yet. Make one in the library (Effects ▸ Scenes) and save it, then come back."));
+      } else {
+        for (const id of ids) {
+          l.append(
+            tile({
+              name: sceneNames.get(id) || id,
+              hint: a.sceneId === id ? "Selected" : lampScenes.includes(id) ? "Saved on the lamp" : "Not on the lamp any more",
+              pressed: a.sceneId === id,
+              onClick: () => {
+                a.sceneId = id;
+                render();
+              },
+            }),
+          );
+        }
+      }
+      parts.push(l);
     } else if (a?.kind === "trigger") {
       parts.push(
         ...headline(
@@ -1081,12 +1125,12 @@ export function ScheduleScreen(_router: Router): Screen {
     const parts = [stepLine(), ...headline(editing ? "Edit the rule" : "Check and save")];
     const sum = document.createElement("div");
     sum.className = "sc-status";
-    sum.textContent = ruleSummary(draft, effectName);
+    sum.textContent = ruleSummary(draft, effectName, loopName, sceneName);
     parts.push(
       sum,
       reviewRow("Time", whenLabel(draft), editing ? "when" : "time"),
       reviewRow("Days", daysLabel(draft.daysMask), "days"),
-      reviewRow("Action", actionLabel(draft.action, effectName), editing ? "action" : "detail"),
+      reviewRow("Action", actionLabel(draft.action, effectName, loopName, sceneName), editing ? "action" : "detail"),
     );
     const name = Field({
       label: "Name (optional)",
@@ -1161,6 +1205,19 @@ export function ScheduleScreen(_router: Router): Screen {
       go("when");
     }
     void loadStored();
+    void loadScenes();
+  }
+
+  /** The scenes the lamp keeps (the "Which scene?" step). */
+  async function loadScenes(): Promise<void> {
+    const c = client();
+    if (!c || !hasScenes()) return;
+    try {
+      lampScenes = (await c.getScenes()).ids;
+    } catch {
+      lampScenes = lampScenes ?? [];
+    }
+    if (step === "detail") render();
   }
 
   /** Edit a loop block: its start rule is the draft, its stop says where it ends. */
@@ -1396,7 +1453,7 @@ export function ScheduleScreen(_router: Router): Screen {
         title: isLoop() ? "Delete this loop time?" : "Delete this rule?",
         message: isLoop()
           ? `${blockSummary(draft, editStop, loopName).title}. The loop itself stays on the lamp.`
-          : ruleSummary(draft, effectName, loopName),
+          : ruleSummary(draft, effectName, loopName, sceneName),
         confirmLabel: "Delete",
         danger: true,
       });
@@ -1529,6 +1586,10 @@ export function ScheduleScreen(_router: Router): Screen {
     onMount: () => {
       void effectStore.list({ sort: "name" }).then((l) => {
         for (const e of l) libNames.set(e.id, e.name);
+        render();
+      });
+      void sceneStore.list().then((l) => {
+        for (const sc of l) sceneNames.set(sc.id, sc.name);
         render();
       });
       void meshStore

@@ -63,7 +63,7 @@ impl Slot {
             Action::Brightness { level, ramp_ms } => (false, level, ramp_ms),
             Action::Effect { crossfade_ms, .. } => (false, 0.0, crossfade_ms),
             Action::Loop { power, .. } => (power, 0.0, 0),
-            Action::Trigger { .. } | Action::None => (false, 0.0, 0),
+            Action::Trigger { .. } | Action::Scene { .. } | Action::None => (false, 0.0, 0),
         };
         let (loop_id, stop) = match rule.action {
             Action::Loop { loop_id, stop, .. } => (loop_id, stop),
@@ -332,7 +332,7 @@ impl Engine {
             let cats: u8 = match s.kind {
                 ActionKind::Power => PART_POWER,
                 ActionKind::Brightness => PART_BRIGHTNESS,
-                ActionKind::Effect => PART_SHOW,
+                ActionKind::Effect | ActionKind::Scene => PART_SHOW,
                 ActionKind::Loop if s.on => PART_SHOW | PART_POWER,
                 ActionKind::Loop => PART_SHOW,
                 _ => continue,

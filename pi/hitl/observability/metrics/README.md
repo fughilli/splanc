@@ -37,6 +37,49 @@ python3 gen_dashboard.py
 
 GitHub keeps the HITL job logs for about 30 days, so history starts 2026-10-19.
 
+## Tightening limits
+
+A requirement limit starts where the test first set it. As the product gets better the limit
+stops meaning anything: the slowest answer to a control may take 15 s, and takes 0.6 s.
+`limit_audit.py` keeps watch and proposes the next value (owner, D-965).
+
+1. **Record.** Every main and merge-train run already puts its measured value next to the limit
+   (above). [`limits.toml`](limits.toml) says which of those series is which requirement's limit,
+   and every place the number is written.
+2. **Show.** "Requirement limits" at the top of the
+   [HITL performance](https://splanc.grafana.net/d/hitl-performance) dashboard has each limit, the
+   worst value of the last 30 days and its state, and how much of the limit the worst run of each
+   week used. The ingest refreshes both every 3 h.
+3. **Propose.** `hitl-limit-audit.yaml` lists the limits that are ready every Monday, in its run
+   summary. `limit_audit.py propose --open-prs` opens one PR per limit with the data. A limit in a
+   requirement is what the product promises, so the owner approves the PR before it is queued.
+
+**The rule**, over main and merge-train runs of the last 30 days:
+
+| limit on                    | new limit                                                                                                                             |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| a value (time, skew)        | 2 x the worst value, and at least 1.25 x the worst of the last 90 days                                                                |
+| a share (confirmed changes) | what a run misses by chance less than once in 1,000 runs (95% confidence on the miss rate), and at least twice the worst run's misses |
+
+It is **ready** when no run failed the present limit, the limit did not change in the window, there
+are at least 100 runs on 4 boards over 28 days, and the new limit is at least 20% tighter. A new
+limit restarts the 30 days. Nothing here loosens a limit; one that runs fail shows as `failing`.
+
+**Why 2 x the worst.** `limit_audit.py backtest` sets a limit by the rule every week of the
+history, for every series with an upper limit, and counts the runs of the next two weeks that would
+have failed it (2026-10-19 to 12-25):
+
+| new limit     | limits set | later runs that would have failed |
+| ------------- | ---------- | --------------------------------- |
+| 1.25 x worst  | 130        | 15 of 14,262 (0.105%)             |
+| 1.5 x worst   | 126        | 4 of 13,631 (0.029%)              |
+| **2 x worst** | 103        | 1 of 10,555 (0.009%)              |
+| 3 x worst     | 95         | 1 of 9,763 (0.010%)               |
+
+**Watch another limit:** add it to `limits.toml`. If its gate does not report the value yet, emit it
+(next section); `fxbench-ingest.yaml`'s `backfill` input adds a new legacy extractor's values to
+the runs whose logs GitHub still has.
+
 ## Adding a metric to a gate
 
 Prefer emitting from the gate over a legacy regex: the gate knows its limit, and a

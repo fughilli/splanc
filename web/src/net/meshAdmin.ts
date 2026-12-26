@@ -211,6 +211,13 @@ export async function ejectMember(c: MeshAdminClient, node: number, keyHashHex: 
   await admin(c, { eject: { node, keyHash: fromHex8(keyHashHex) } });
 }
 
+/** Set the mesh groups one member is in (its lamp sets: a scene entry targets one;
+ * net/scenes.ts), replacing its list (at most 8 ids 1..255; [] = none). Through the
+ * unlocked gateway. */
+export async function assignGroups(c: MeshAdminClient, node: number, groups: readonly number[]): Promise<void> {
+  await admin(c, { groups: { node, groups: [...groups] } });
+}
+
 /** Switch the whole mesh open ("show mode": any Splanc fixture nearby that is in no mesh
  * joins it as a full member) or closed (mesh.md §7.3a). Through the gateway unlocked with the
  * owner's own key: a delegate's (shared access) is refused with MESH_ADMIN_ADMIN_ONLY. */

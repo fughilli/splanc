@@ -1178,6 +1178,9 @@ export class DeviceSession {
       rules = rules.map((r) => (r.block === -1 ? { ...r, block } : r));
     }
     if (rules.some((r) => r.action?.kind === "loop")) this.requireLoops();
+    if (rules.some((r) => r.action?.kind === "scene") && !this.features().has("mesh_scenes")) {
+      throw new ToolError(`the player's firmware (${this.fwVersion}) has no scenes (it needs mesh_scenes); update it (update_firmware)`);
+    }
     const all = assignIds(opts.replace ? [] : before.rules, rules);
     if (!opts.replace && before.capacity > 0) {
       const kept = before.rules.filter((r) => !all.some((n) => n.id === r.id)).length;

@@ -14,6 +14,9 @@ from mesh_spike_core import parse_line
 
 TOP = 0x14
 CLEAN_MAX = 0x12
+# txpower::RSSI_ROOM_DBM: a link whose average RSSI is below this never steps down (it has no
+# margin to spend). On such a link holding the top level is the loop's rule, not a fault.
+RSSI_ROOM = -65
 # Per-attempt ACK rate (txpower::TARGET_PCT): healthy links sit at 0.95-0.96 per attempt,
 # a power-independent floor (rig-2, 2026-12-20).
 TARGET = 0.90
@@ -185,6 +188,10 @@ def channel_evidence(r: Result) -> str:
 def notes(r: Result) -> list[str]:
     """What the run showed about the loop that it does not gate: its own checks on a channel
     that delivers less than CLEAN_REF at fixed 0x14, where no level reliably holds TARGET."""
+    if r.ref and r.ref.rate >= CLEAN_REF and no_room(r):
+        return [
+            f"no RSSI room (rssi {r.rssi} dBm < {RSSI_ROOM}): the loop holds its level by design"
+        ]
     if not (r.ref and r.converge and r.held) or r.ref.rate >= CLEAN_REF:
         return []
     out = []
@@ -197,6 +204,11 @@ def notes(r: Result) -> list[str]:
             f"{r.held.changes} level changes while held (ref {r.ref.rate:.3f} < {CLEAN_REF})"
         )
     return out
+
+
+def no_room(r: Result) -> bool:
+    """The peer's average RSSI is below txpower::RSSI_ROOM_DBM: the loop never steps down."""
+    return r.rssi is not None and r.rssi < RSSI_ROOM
 
 
 def verdict(r: Result) -> tuple[bool, list[str]]:
@@ -233,9 +245,11 @@ def verdict(r: Result) -> tuple[bool, list[str]]:
         )
         return False, why
     if r.ref.rate >= CLEAN_REF:
-        if r.converge.pwr_end >= TOP:
+        # Below the RSSI room the loop must not step down, so "left the top" and "settled low"
+        # don't apply (train 1225-409: rig-4 pair at -66 dBm, 0x14 held with 0 changes, 0.96).
+        if r.converge.pwr_end >= TOP and not no_room(r):
             why.append(f"the loop never left the top level (pwr 0x{r.converge.pwr_end:02x})")
-        if r.held.pwr_end > CLEAN_MAX:
+        if r.held.pwr_end > CLEAN_MAX and not no_room(r):
             why.append(f"settled above 0x{CLEAN_MAX:02x}: 0x{r.held.pwr_end:02x}")
         # The loop is bounded: few level changes while held.
         if r.held.changes > 4:

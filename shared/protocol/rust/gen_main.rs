@@ -261,6 +261,42 @@ fn main() -> std::io::Result<()> {
     g.configure(".ledmapper.v1.TopicPublish.prefix", Config::new().max_bytes(12));
     g.configure(".ledmapper.v1.SubmitDriver.name", Config::new().max_bytes(32));
 
+    // Scenes (docs/design/mesh-messaging.md §4): the firmware reads store_scene / cue_scene /
+    // get_scenes IN PLACE and writes scene_state zero-copy (scene_ffi.rs), so its profile
+    // drops the scene bodies and lists; the host profile carries a full one (6 entries of 8
+    // nodes, 8 stored scenes).
+    for (field, host_len, bytes) in [
+        (".ledmapper.v1.StoreScene.scene", 0, false),
+        (".ledmapper.v1.StoreScene.delete_id", 24, true),
+        (".ledmapper.v1.CueScene.scene_id", 24, true),
+        (".ledmapper.v1.GetScenes.id", 24, true),
+        (".ledmapper.v1.SceneState.ids", 8, false),
+        (".ledmapper.v1.SceneState.current", 24, true),
+        (".ledmapper.v1.SceneState.effect_id", 24, true),
+        (".ledmapper.v1.SceneState.missing", 6, false),
+        (".ledmapper.v1.SceneState.scene", 0, false),
+        // The scalars too: the firmware never builds or parses these by value.
+        (".ledmapper.v1.CueScene.anchor_unix_ms", 0, false),
+        (".ledmapper.v1.CueScene.transition_ms", 0, false),
+        (".ledmapper.v1.SceneState.entry", 0, false),
+        (".ledmapper.v1.SceneState.cued_unix_ms", 0, false),
+        (".ledmapper.v1.SceneState.result", 0, false),
+    ] {
+        if firmware {
+            g.configure(field, Config::new().skip(true));
+        } else if bytes {
+            g.configure(field, Config::new().max_bytes(host_len));
+        } else if host_len > 0 {
+            g.configure(field, Config::new().max_len(host_len).max_bytes(24));
+        }
+    }
+    g.configure(".ledmapper.v1.Scene.id", Config::new().max_bytes(24));
+    g.configure(".ledmapper.v1.Scene.name", Config::new().max_bytes(24));
+    g.configure(".ledmapper.v1.Scene.entries", Config::new().max_len(6));
+    g.configure(".ledmapper.v1.SceneEntry.nodes", Config::new().max_len(8));
+    g.configure(".ledmapper.v1.SceneEntry.effect_id", Config::new().max_bytes(24));
+    g.configure(".ledmapper.v1.ScheduleScene.scene_id", Config::new().max_bytes(24));
+
     // Uniform keypoints (docs/design/uniform-keypoints.md). The firmware reads the
     // requests IN PLACE (pbview) and encodes both replies zero-copy (ffi.rs), so its
     // profile drops every repeated field from the by-value envelopes; the host
