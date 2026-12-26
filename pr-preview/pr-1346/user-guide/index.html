@@ -284,6 +284,8 @@
 <h4>In the library</h4>
 <ul>
 <li><strong>Search and tag</strong> effects, and group them into folders.</li>
+<li><strong>List or tiles</strong>: the button beside the sort menu switches between rows with names and a grid of previews only. Pinch the grid to fit more or fewer across. Maps has the same button, and each remembers its own view.</li>
+<li><strong>More room</strong>: on wider screens, the button at the top of the panel on the right (or a swipe to the right on it) shrinks the panel to its icons. It widens again while an effect or a map tool is open.</li>
 <li><strong>Animated previews</strong> can be enabled in Settings ▸ Appearance ▸ Experimental (off by default — they're heavy on mobile).</li>
 <li><strong>AI key</strong> — a discoverable affordance to bring your own API key for the editor's AI assistant (optional; see the effect editor).</li>
 </ul>
@@ -313,10 +315,15 @@
 <h3>Show Mode &amp; the mixing deck</h3>
 <p class="summary">Cue effects onto two decks, crossfade live, and browse with a MIDI encoder.</p>
 <p>Open <strong>Show mode</strong> from the sidebar or from the Effects menu on phones. Cue an effect onto Deck A or Deck B and crossfade between them on the device, which runs both at once and blends their output per LED. Each deck carries its effect's keypoint pads and morph fader.</p>
+<p><strong>Fixtures in the show</strong> lists the lamps in the connected fixture's mesh. Tap one to add it to the show or take it out; the connected fixture is always in, because it passes changes on. A lamp you add gets both decks right away, and one you take out keeps its last look. You can pick up to 8 others, or all of them. Leaving Show mode goes back to the Mesh section's <strong>Control the whole mesh</strong> setting.</p>
+<p>Each deck previews its effect on every fixture in the show, on that fixture's own map (a sample shape when it has none saved). The tiles in the fixtures list show the result of the crossfade.</p>
+<p>With nothing connected, you can still cue, pause and crossfade: it all plays in the previews, on your saved fixtures or on examples. When you connect, the decks switch to what the lamp is playing.</p>
+<p>Drag anywhere on the crossfader strip: it moves with your finger and never jumps.</p>
+<p>Each effect in the list shows its preview. To build a set, highlight an effect and tap <strong>Move to folder</strong>. The folder tabs above the list then show one folder at a time. These are the same folders as in the Effects library, and an effect is in one folder at a time.</p>
 <p>The effects list is its own scroll area: it scrolls inside the panel (touch, wheel or keys) without moving the rest of the page. Tap it, then use ↑/↓, Page Up/Down and Home/End to move the highlight; <strong>Enter</strong> loads the highlighted effect onto the deck that was browsing, <strong>A</strong>/<strong>B</strong> load it onto that deck.</p>
 <h4>MIDI: browse with a knob</h4>
 <ul>
-<li><strong>MIDI map</strong> binds every Show Mode control: crossfader, play/pause, blend mode, keypoints, and per deck a <strong>browse</strong> encoder and a <strong>load</strong> button (an encoder's push switch).</li>
+<li><strong>MIDI map</strong> binds every Show Mode control: crossfader, play/pause, blend mode, keypoints, and per deck a <strong>browse</strong> encoder and a <strong>load</strong> button (an encoder's push switch). <strong>Previous folder</strong> and <strong>Next folder</strong> switch folders.</li>
 <li>Turning a deck's browse encoder moves the highlight (tinted in that deck's colour); a faster turn jumps further. Pushing its load button loads the highlighted effect onto that deck.</li>
 <li><strong>Encoder push</strong> picks what load does: <strong>Cue</strong> loads the effect onto the deck; <strong>Take</strong> loads it and crossfades to that deck over <strong>Take fade</strong> seconds.</li>
 </ul>
@@ -330,7 +337,7 @@
 </ul>
 <h4>Set up a Midi Fighter Twister from Splanc</h4>
 <p><strong>MIDI map ▸ Set up Midi Fighter Twister</strong> (also in Settings ▸ MIDI) configures the Twister over SysEx: pick the encoders for Deck A and Deck B, choose whether a fast turn accelerates, and whether pushing loads. Splanc reads the Twister's current settings, shows exactly what will change, and after you confirm writes only those fields (MIDI type → ENC 3FH/41H, sensitivity, push action, and CC/channel when an existing mapping needs them). Everything else on the Twister is kept. It then reads the encoders back and maps them in Show Mode.</p>
-<p>This needs Web MIDI with SysEx: Chrome or Edge on a computer or Android, which ask you to let the site control MIDI devices. iOS/iPadOS Safari has no Web MIDI; use DJ TechTools' Midi Fighter Utility there (set the encoder's MIDI type to ENC 3FH/41H), then learn it in Show Mode. If an older Twister firmware doesn't answer the settings read, Splanc can still write the chosen encoders after an explicit overwrite confirmation; replug the Twister afterwards.</p>
+<p>This needs Web MIDI with SysEx: Chrome or Edge on a computer or Android, which ask you to let the site control MIDI devices, or the Splanc app on iPhone and iPad. iOS/iPadOS Safari has no Web MIDI; without the app, use DJ TechTools' Midi Fighter Utility (set the encoder's MIDI type to ENC 3FH/41H), then learn it in Show Mode. If an older Twister firmware doesn't answer the settings read, Splanc can still write the chosen encoders after an explicit overwrite confirmation; replug the Twister afterwards.</p>
 </div>
 </article>
 </section>
@@ -451,7 +458,7 @@
 <div class="topic-body">
 <h3>MIDI controllers</h3>
 <p class="summary">Name physical knobs and bind them to effect parameters.</p>
-<p>Splanc can drive effect parameters from a hardware MIDI controller. Under Settings ▸ MIDI you enable Web MIDI, see connected devices, and give physical controls semantic names: wiggle a knob, type &quot;speed&quot;, assign.</p>
+<p>Splanc can drive effect parameters from a hardware MIDI controller. Under Settings ▸ MIDI you enable MIDI, see connected devices, and give physical controls semantic names: wiggle a knob, type &quot;speed&quot;, assign.</p>
 <p>Those names are global, so any effect with a matching uniform can bind to them. The per-effect binding itself lives in the effect editor's Uniforms pane.</p>
 <h4>Endless encoders</h4>
 <p>Show Mode's MIDI map binds encoders to browse the effects list, in absolute or relative mode (see Show Mode &amp; the mixing deck). <strong>Set up Midi Fighter Twister</strong> switches a Twister's encoders to relative mode from here.</p>
