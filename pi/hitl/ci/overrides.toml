@@ -185,3 +185,15 @@ why = "gates only changes to what it tests; periodic main runs keep it"
   "pi/hitl/harness/mesh_reform_core.py",
   "pi/hitl/harness/mesh_ble_hold.py",
 ]
+
+# Scheduled-only tests (select_core.scheduled_only_tests). They need something only the
+# scheduled workflow_dispatch runs on main get, so PR, push and merge-train runs skip them
+# (hitl.yaml passes --skip-scheduled-only there). Unlike a quarantined test they GATE in
+# the runs that have it.
+[scheduled]
+why = "needs a repository secret only the scheduled runs on main get"
+tests = [
+  # The bridge DUT is reached as root over SSH with the bridge test key (a key that opens
+  # only that DUT): secret BRIDGE_TEST_KEY (D-967), in a private temp file for these runs only.
+  "//pi/hitl/harness:bridge_mesh_join",
+]
