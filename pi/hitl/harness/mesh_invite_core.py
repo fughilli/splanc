@@ -14,13 +14,19 @@ _KV = re.compile(r"(\w+)=(\S+)")
 
 # T3 (design §8, §13): the gateway's control link with discovery quiet vs. busy.
 GATE_P50_DELTA_MS = 2.0
-# T3's tail: the pooled p98 of every busy ping vs every quiet one (9 interleaved blocks of 100
-# per condition). Replayed on 46 saved CI attempts (12-25/26) with delays added to the busy
-# pings, it catches each slowdown the old median-of-three-block-p99 within 10 ms caught, and
-# more often (+5 or +10 ms on every ping, 1-5 % of pings +15..+100 ms), while it failed 2 % of
-# the unchanged attempts where the old statistic failed 11 %: a block p99 of 100 pings is its
-# second-worst, so one 1-2 s burst of slow pings in one block decided it.
-GATE_P98_DELTA_MS = 6.0
+# T3's tail: the share of pings slower than the quiet median + 15 ms, busy minus quiet (9
+# interleaved blocks of 100 per condition), within 2 percentage points. A scan window blinds the
+# radio for 30 ms, so what discovery costs control is a few % of pings late by tens of ms;
+# this counts them, and a burst of slow pings counts once per ping however slow it is.
+# The pooled p98 (still reported) failed 1 of 3 attempts of train 1226-466 with no change
+# (rig-4): relabelling that run's 18 blocks at random, it reads more than 6 ms worse 25 % of
+# the time, because the shared AP's slow bursts land in 2-3 blocks of one run (the replay that
+# said 2 % mixed attempts from different runs, which spread them out). This statistic, on
+# the same relabelled blocks: 1.5 %; on 46 saved CI attempts: 0 %. It catches 3 % of pings
+# +30 ms 80 % of the time (pooled p98: 86 %), 5 % +15 ms 64 % (39 %); a shift of every ping
+# is the p50 limit's (2 ms).
+GATE_SLOW_OVER_MS = 15.0
+GATE_SLOW_DELTA_PTS = 2.0
 
 
 def _kv(line: str) -> dict[str, str]:
@@ -119,6 +125,20 @@ def t3_summary(blocks: list[dict]) -> dict:
     s["blocks_p99_ms"] = [b.get("p99_ms") for b in blocks]
     s["rto"] = sum(b.get("rto", 0) for b in blocks)
     return s
+
+
+def t3_slow(quiet: list[dict], busy: list[dict], over_ms: float = GATE_SLOW_OVER_MS) -> dict:
+    """The share (%) of each condition's pings slower than the quiet median + `over_ms`."""
+    q = [x for b in quiet for x in b.get("samples", [])]
+    bs = [x for b in busy for x in b.get("samples", [])]
+    if not q or not bs:
+        return {}
+    thr = percentile(q, 50) + over_ms
+    return {
+        "thr_ms": round(thr, 2),
+        "quiet_pct": round(100.0 * sum(x > thr for x in q) / len(q), 2),
+        "busy_pct": round(100.0 * sum(x > thr for x in bs) / len(bs), 2),
+    }
 
 
 def _mode(xs: list[int]) -> int | None:
@@ -228,12 +248,14 @@ def verdict(
             b["p50_ms"] - q["p50_ms"] <= GATE_P50_DELTA_MS,
             f"T3 p50 {q['p50_ms']} -> {b['p50_ms']} ms",
         )
-        qm, bm = q.get("p98_ms"), b.get("p98_ms")
+        sl = t3.get("slow") or {}
+        qs, bs = sl.get("quiet_pct"), sl.get("busy_pct")
         g.need(
-            qm is not None and bm is not None and bm - qm <= GATE_P98_DELTA_MS,
-            f"T3 p98 (pooled, {q.get('n')} / {b.get('n')} pings) {qm} -> {bm} ms (block p99s "
-            f"{q.get('blocks_p99_ms')} -> {b.get('blocks_p99_ms')}, gateway RTOs {q.get('rto')} "
-            f"-> {b.get('rto')})",
+            qs is not None and bs is not None and bs - qs <= GATE_SLOW_DELTA_PTS,
+            f"T3 pings over {sl.get('thr_ms')} ms (quiet median + {GATE_SLOW_OVER_MS:g}) "
+            f"{qs} -> {bs} % of {q.get('n')} / {b.get('n')} (p98 {q.get('p98_ms')} -> "
+            f"{b.get('p98_ms')} ms, block p99s {q.get('blocks_p99_ms')} -> "
+            f"{b.get('blocks_p99_ms')}, gateway RTOs {q.get('rto')} -> {b.get('rto')})",
         )
         g.need(
             b["drops"] == 0 and q["drops"] == 0, f"T3 drops quiet={q['drops']} busy={b['drops']}"

@@ -14,7 +14,7 @@ Three C6s on one rig (`:esp32c6_netstack_meshdev`; the dev console's `MESH FORGE
   t3         control RTT on a's wss (time_sync_ping at 20 Hz), quiet (BLE scans capped to 0,
              Nearby off) vs busy (members scanning, Nearby watched, an invite in flight), in
              interleaved blocks so the shared AP's own hiccups (a TCP retransmission timeout)
-             land on both: p50 within 2 ms, the pooled p98 within 6 ms, no drops (9 blocks
+             land on both: p50 within 2 ms, pings over the quiet median + 15 ms within 2 points, no drops (9 blocks
              of 100 per condition: one burst of slow pings stays under 2 % of them).
              Timed at the rig: a's wss runs through rig_record_relay.py in a's reservation
              container, which stamps each ping and pong record on the rig's clock, so the
@@ -85,6 +85,7 @@ from mesh_invite_core import (
     nearby_entry,
     rtt_summary,
     stat_delta,
+    t3_slow,
     t3_summary,
     verdict,
     verdict_ble,
@@ -510,6 +511,7 @@ def run(args: argparse.Namespace) -> int:
             # quiet/busy: the round trips timed at the rig (what the gate compares); tunnel:
             # the same pings timed on the runner, across its ssh tunnel (context only: its
             # jitter is the tunnel's, in quiet and busy blocks alike).
+            p["slow"] = t3_slow(blocks["quiet"], blocks["busy"])
             p["tunnel"] = {}
             for cond, bl in blocks.items():
                 p[cond] = t3_summary(bl)
@@ -524,7 +526,17 @@ def run(args: argparse.Namespace) -> int:
         # ---- T1b: the invite ------------------------------------------------------------
         async def invite(p: dict) -> None:
             gw: Gw = st["gw"]
-            e = st["c_entry"]
+            # c's entry as the gateway lists it now, not as `nearby` saw it: c rotates its
+            # nonce every minute and honours its last four, and T3 runs about 4 minutes
+            # between the two, so the first entry's nonce is stale by now (train 1226-466:
+            # c counted all of the invites as [inv] stale). The app does the same: its Join
+            # button signs the entry from its latest 3 s poll.
+            e = await wait_listed(p, args.listed_timeout, VIA_BLE if args.ble else None)
+            if not invitable(e):
+                raise RuntimeError("c is no longer listed for the invite")
+            p["nonce_was"] = st["c_entry"]["nonce"] if st.get("c_entry") else None
+            p["nonce"] = e["nonce"]
+            st["c_entry"] = e
             s = st["state"]
             mode, ch = _mode_name(s.get("mode")), int(s.get("channel", 0))
             p["mesh_id"] = tool.mesh_id

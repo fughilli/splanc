@@ -15,6 +15,7 @@ from mesh_invite_core import (
     nearby_entry,
     rtt_summary,
     stat_delta,
+    t3_slow,
     t3_summary,
     verdict,
     verdict_ble,
@@ -72,7 +73,7 @@ def _phases(**over):
         "control": {"sent": 8, "ok": 8},
         "foreign": {"foreign": 1, "stayed": True},
         "held": {"held": 1, "joined_unconfirmed": False, "joined_confirmed": True},
-        "t3": {"quiet": _t3([[10.0] * 100] * 9), "busy": _t3([[11.0] * 99 + [18.0]] * 9)},
+        "t3": _t3pair([[10.0] * 100] * 9, [[11.0] * 99 + [18.0]] * 9),
     }
     for k, v in over.items():
         p[k] = {**p[k], **v}
@@ -83,28 +84,46 @@ def _t3(blocks: list[list[float]]) -> dict:
     return t3_summary([{**rtt_summary(b, 0, 0), "samples": b} for b in blocks])
 
 
+def _t3pair(quiet: list[list[float]], busy: list[list[float]]) -> dict:
+    q = [{**rtt_summary(b, 0, 0), "samples": b} for b in quiet]
+    bs = [{**rtt_summary(b, 0, 0), "samples": b} for b in busy]
+    return {"quiet": t3_summary(q), "busy": t3_summary(bs), "slow": t3_slow(q, bs)}
+
+
+def _busy(blocks: list[list[float]]) -> dict:
+    return _t3pair([[10.0] * 100] * 9, blocks)
+
+
 def test_verdict():
     ok, why = verdict(_phases(), {"a": []}, {})
     assert ok, why
     ok, why = verdict(_phases(foreign={"stayed": False}), {}, {})
     assert not ok and any("foreign" in w for w in why)
-    ok, why = verdict(_phases(t3={"busy": _t3([[15.0] * 100] * 9)}), {}, {})
+    ok, why = verdict(_phases(t3=_busy([[15.0] * 100] * 9)), {}, {})
     assert not ok and any("p50" in w for w in why)
     # One retransmission timeout on the AP, or a 1-2 s burst of slow pings, in one block
-    # does not fail T3 (10 slow pings: under 2 % of 900); a busy condition that slows 3 % of
+    # does not fail T3 (10 slow pings: 1.1 % of 900); a busy condition that slows 3 % of
     # the pings in every block does.
     rto = [10.0] * 90 + [300.0, 250.0, 200.0, 150.0, 100.0, 50.0, 40.0, 40.0, 40.0, 40.0]
     calm = [11.0] * 100
-    ok, why = verdict(_phases(t3={"busy": _t3([calm] * 4 + [rto] + [calm] * 4)}), {}, {})
+    ok, why = verdict(_phases(t3=_busy([calm] * 4 + [rto] + [calm] * 4)), {}, {})
+    assert ok, why
+    # Slow bursts in three blocks of one condition (the shared AP, train 1226-466): the
+    # p98 moves by tens of ms, the share of slow pings by 2 points at most.
+    burst = [10.0] * 95 + [220.0] * 5
+    ok, why = verdict(_phases(t3=_busy([calm] * 6 + [burst] * 3)), {}, {})
     assert ok, why
     slow = [10.0] * 97 + [40.0] * 3
-    ok, why = verdict(_phases(t3={"busy": _t3([slow] * 9)}), {}, {})
-    assert not ok and any("p98" in w for w in why)
-    # A slowdown of every ping by more than 6 ms fails; by 5 ms it passes the p98 (and the
-    # p50 limit catches 2 ms and over).
-    q, b = _t3([[10.0] * 100] * 9), _t3([[17.0] * 100] * 9)
-    ok, why = verdict(_phases(t3={"quiet": q, "busy": b}), {}, {})
-    assert not ok and any("p98" in w for w in why)
+    ok, why = verdict(_phases(t3=_busy([slow] * 9)), {}, {})
+    assert not ok and any("pings over" in w for w in why)
+    # A quiet condition with its own slow pings raises the bar by as many.
+    ok, why = verdict(_phases(t3=_t3pair([slow] * 9, [slow] * 9)), {}, {})
+    assert ok, why
+    # A shift of every ping is the p50 limit's.
+    ok, why = verdict(_phases(t3=_busy([[17.0] * 100] * 9)), {}, {})
+    assert not ok and any("p50" in w for w in why)
+    ok, why = verdict(_phases(t3={"slow": {}}), {}, {})
+    assert not ok and any("pings over" in w for w in why)
     ok, why = verdict(_phases(held={"joined_unconfirmed": True}), {"c": ["boot"]}, {"x": "E"})
     assert not ok and len(why) == 3
     s = rtt_summary([], 3, 0)
