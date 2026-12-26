@@ -17,6 +17,7 @@ import type { FxCompiled, FxDiagnostic, FxSymbol, FxUniform } from "../../fx/pre
 import type { CompileRequest, CompileResponse } from "./compilerMessages";
 import { compilerAssetBase } from "./workerAssets";
 import { compilerDownloadMessage, createRetryingLoader, retryUrl, WasmDownloadError } from "../../fx/wasmLoad";
+import type { WatchInfo } from "../../fx/watch";
 
 interface CompilerResult {
   readonly ok: boolean;
@@ -24,10 +25,13 @@ interface CompilerResult {
   readonly manifest: string;
   readonly diagnostics: string;
   readonly warnings?: string;
+  readonly watches?: string;
 }
 interface CompilerModule {
   default(wasm: string): Promise<unknown>;
   fx_compile(src: string): CompilerResult;
+  /** Absent from compiler bundles that predate the Watch pane. */
+  fx_compile_watch?(src: string, ranges: Uint32Array): CompilerResult;
   fx_disassemble(fxb: Uint8Array): string;
 }
 
@@ -87,6 +91,22 @@ self.onmessage = (ev: MessageEvent<CompileRequest>): void => {
         text = `; disassembly failed: ${e instanceof Error ? e.message : String(e)}`;
       }
       post({ id: req.id, kind: "disassemble", text });
+      return;
+    }
+    if (req.kind === "watch") {
+      let result: FxCompiled;
+      let watches: WatchInfo[] = [];
+      try {
+        const mod = await loadCompiler();
+        if (!mod.fx_compile_watch) throw new Error("this compiler build has no watch build");
+        const r = mod.fx_compile_watch(req.src, req.ranges);
+        result = toCompiled(r);
+        watches = r.watches ? (JSON.parse(r.watches) as WatchInfo[]) : [];
+      } catch (e) {
+        const text = e instanceof Error ? e.message : String(e);
+        result = { ok: false, bytecode: new Uint8Array(0), uniforms: [], diagnostics: [{ line: 0, col: 0, msg: text }], warnings: [] };
+      }
+      post({ id: req.id, kind: "watch", result, watches });
       return;
     }
     let result: FxCompiled;
