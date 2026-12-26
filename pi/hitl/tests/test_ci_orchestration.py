@@ -193,6 +193,19 @@ def test_ci_reserves_with_a_priority_class_from_the_event():
     assert re.search(r"(?m)^\s*merge_group:\s*$", _text()), "no merge_group trigger"
 
 
+def test_a_merge_train_keeps_its_class_current_while_it_runs():
+    text = _text()
+    # The job's class is fixed when it starts; a speculative train that becomes the
+    # chain head mid-run asks for its remaining boards as merge-queue, via a class
+    # file kept current from its PR's labels (hitl_client.priority_from_file).
+    assert "--test_env=HITL_PRIORITY_FILE" in _gating_command()
+    assert "TRAIN_PR: ${{ startsWith(github.head_ref, 'mergetrain/')" in text
+    assert "grep -qx 'hitl-speculative'" in text and "hitl-priority" in text
+    assert re.search(
+        r"(?m)^\s*pull-requests: read\s*$", text
+    ), "the job cannot read its PR's labels"
+
+
 def test_queue_waits_have_a_job_ceiling_not_a_fixed_timeout():
     text = _text()
     cmd = _gating_command()
