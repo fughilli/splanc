@@ -342,9 +342,12 @@ void begin() {
 
 // The bench's request (console "TRACKER SYNTH PSRAM|INTERNAL", main.cpp): 1 the task's
 // stack in PSRAM (as released), 2 in internal RAM; started on the loop task like the real one.
+#ifdef LM_TRACKER_BENCH
 volatile int g_synth_req = 0;
+#endif
 
 void start_when_wanted() {
+#ifdef LM_TRACKER_BENCH
   if (g_synth_req && !g_started && !g_start_failed) {
     const bool internal = g_synth_req == 2;
     g_synth_req = 0;
@@ -358,6 +361,7 @@ void start_when_wanted() {
     }
     return;
   }
+#endif
   const bool configured = g_mount_valid || g_lh_heard || g_seen;
   if (!trk::want_start(g_started, g_start_failed, lm_module_boot_confirmed(), configured)) return;
   lm_module_log("[tracker] starting: Vive tracker on the USB OTG port\n");
@@ -588,11 +592,13 @@ extern "C" void lm_tracker_console(const char *msg, size_t len) { lm_module_log(
 // The bench (main.cpp's console "TRACKER SYNTH PSRAM|INTERNAL"): run the tracker task on the
 // synthetic tracker, once per boot, so a P4 without a tracker measures it. False if it has
 // already started (a real one, or an earlier request).
+#ifdef LM_TRACKER_BENCH
 bool tracker_module_synth(bool internal_stack) {
   if (g_started || g_start_failed) return false;
   g_synth_req = internal_stack ? 2 : 1;
   return true;
 }
+#endif
 
 namespace {
 

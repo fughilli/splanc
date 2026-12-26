@@ -25,7 +25,7 @@ load("//firmware/p4:flash_baud.bzl", "P4_FLASH_BAUD")
 load("//tools:flash_bundle.bzl", "flash_bundle")
 load("//tools:ram_chart.bzl", "ram_chart")
 load("//tools/build_info:build_info.bzl", "build_info_file")
-load("//tools/transitions:p4_release.bzl", "p4_release_files")
+load("//tools/transitions:p4_release.bzl", "p4_bench_files", "p4_release_files")
 load(":agent_bundle.bzl", "agent_bundle_info")
 load(":led_caps.bzl", "host_player_rustc_env", "led_cap_defines", "led_cap_rustc_env")
 
@@ -3534,6 +3534,14 @@ p4_release_files(
 p4_release_files(
     name = "esp32p4_player_c6_flashbundle_released",
     srcs = [":esp32p4_player_c6_flashbundle"],
+)
+
+# The released image with the tracker bench in (--//firmware/p4:tracker_bench): what
+# //pi/hitl/harness:p4_tracker_bench flashes. Never shipped.
+p4_bench_files(
+    name = "esp32p4_player_c6_flashbundle_bench",
+    srcs = [":esp32p4_player_c6_flashbundle"],
+    tags = ["manual"],
 )
 
 py_test(

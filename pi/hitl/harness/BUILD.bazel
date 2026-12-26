@@ -1702,7 +1702,8 @@ py_test(
 )
 
 # The tracker task's stack in PSRAM (hitl_p4_tracker_bench.py): no rig has a tracker, so the
-# released image runs the task on a synthetic one (console TRACKER SYNTH). Time per filter
+# released image with the tracker bench in (--//firmware/p4:tracker_bench) runs the task on a
+# synthetic one (console TRACKER SYNTH). Time per filter
 # step and the lights' frame rate with the stack in internal RAM and in PSRAM, quiet and while
 # saving to flash, at 512+512 LEDs with Ethernet; then at 1024+1024 with Ethernet (no room in
 # internal RAM there) it must start and run. Seeded esp32p4-c6 unit with the `ethernet` cap.
@@ -1718,7 +1719,7 @@ py_test(
     ],
     data = [
         ":plasma_hue_fixed_fxb",
-        "//firmware/player_app:esp32p4_player_c6_flashbundle_released",
+        "//firmware/player_app:esp32p4_player_c6_flashbundle_bench",
         "@hitl_reserve//cmd/hitl",
     ],
     env = {

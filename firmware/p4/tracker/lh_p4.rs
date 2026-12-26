@@ -225,8 +225,10 @@ struct Tracker {
     /// Slow solves the kernel handed out, for lh_take_job.
     jobs: VecDeque<SolveJob>,
     /// The bench's synthetic tracker (lh_synth_start) and when it started (P4 µs), instead
-    /// of a device on the USB port.
+    /// of a device on the USB port. Only in the bench build (--//firmware/p4:tracker_bench).
+    #[cfg(feature = "bench")]
     synth: Option<(lh_synth::Synth, i64)>,
+    #[cfg(feature = "bench")]
     synth_ins: Vec<Input>,
 }
 
@@ -301,7 +303,9 @@ fn tracker() -> &'static mut Tracker {
             profile: LhProfile::default(),
             health: TrackHealth::default(),
             jobs: VecDeque::new(),
+            #[cfg(feature = "bench")]
             synth: None,
+            #[cfg(feature = "bench")]
             synth_ins: Vec::new(),
         })
     }
@@ -508,7 +512,10 @@ impl Tracker {
 
     /// The device the kernel tracks: the one on the USB port, or the bench's synthetic one.
     fn dev(&self) -> Option<u32> {
-        self.dec.as_ref().map(|d| d.dev).or(self.synth.as_ref().map(|_| lh_synth::DEV))
+        let dev = self.dec.as_ref().map(|d| d.dev);
+        #[cfg(feature = "bench")]
+        let dev = dev.or(self.synth.as_ref().map(|_| lh_synth::DEV));
+        dev
     }
 
     fn timing_counters(&mut self) {
@@ -563,6 +570,8 @@ pub unsafe extern "C" fn lh_report(interface: i32, data: *const u8, len: usize, 
 /// Bench (dev only): track the synthetic tracker (lh_synth.rs) instead of a device on the
 /// USB port, from `us` (esp_timer) on. Then call lh_synth_step instead of lh_report /
 /// lh_clock; everything else (the solve worker, lh_status, lh_profile) is as with a device.
+/// Only in the bench build (--//firmware/p4:tracker_bench).
+#[cfg(feature = "bench")]
 #[no_mangle]
 pub extern "C" fn lh_synth_start(us: i64) {
     let t = tracker();
@@ -577,6 +586,7 @@ pub extern "C" fn lh_synth_start(us: i64) {
 
 /// Bench: the synthetic tracker's inputs up to `us` into the kernel, as lh_report puts a
 /// device's in (the generator's own time is not in the profile: only the kernel's).
+#[cfg(feature = "bench")]
 #[no_mangle]
 pub extern "C" fn lh_synth_step(us: i64) {
     let t = tracker();

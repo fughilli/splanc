@@ -199,8 +199,13 @@ constexpr UBaseType_t kBacklogMax = 900, kBacklogKeep = 8;
 LhProfile g_profile = {};
 // tracker_service_stream's request (-1 none), applied on this task.
 volatile int g_stream_req = -1;
-// The bench's synthetic tracker (tracker_service_start_synth) instead of the USB port.
+// The bench's synthetic tracker (tracker_service_start_synth) instead of the USB port. Only
+// in the bench build (--//firmware/p4:tracker_bench); a released image has none of it.
+#ifdef LM_TRACKER_BENCH
 bool g_synth = false;
+#else
+constexpr bool g_synth = false;
+#endif
 
 void publish(const LhStatus& s) {
   TrackerPose p;
@@ -297,11 +302,13 @@ void tracker_task(void*) {
   while (true) {
     if (wdt) esp_task_wdt_reset();
     const int64_t iter_us = esp_timer_get_time();
+#ifdef LM_TRACKER_BENCH
     if (g_synth) {
       // The bench: the synthetic tracker's inputs up to now, then the rest as with a device.
       lh_synth_step(iter_us);
       open = configured = true;
     }
+#endif
     if (!g_synth && !open && tracker_usb_open(&vid, &pid)) {
       open = true;
       configured = false;
@@ -469,10 +476,12 @@ bool start(int prio, int tracking_prio, int usb_prio, int core, bool synth, bool
     printf("[tracker] USB host tasks not started (no memory): tracker off\n");
     return false;
   }
+#ifdef LM_TRACKER_BENCH
   if (synth) {
     g_synth = true;
     lh_synth_start(esp_timer_get_time());
   }
+#endif
   const size_t internal_before = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   BaseType_t task_made;
 #ifdef CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM
@@ -500,9 +509,11 @@ bool tracker_service_start(int prio, int tracking_prio, int usb_prio, int core) 
   return start(prio, tracking_prio, usb_prio, core, false, false);
 }
 
+#ifdef LM_TRACKER_BENCH
 bool tracker_service_start_synth(int prio, int tracking_prio, int core, bool internal_stack) {
   return start(prio, tracking_prio, 0, core, true, internal_stack);
 }
+#endif
 
 void tracker_service_get(TrackerPose* out) {
   taskENTER_CRITICAL(&g_mux);

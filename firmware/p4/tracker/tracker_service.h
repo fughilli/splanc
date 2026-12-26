@@ -48,8 +48,11 @@ struct TrackerPose {
 bool tracker_service_start(int prio, int tracking_prio, int usb_prio, int core);
 // The bench (dev only): the tracker task and its solve worker on a synthetic tracker
 // (lh_synth.rs) instead of the USB port, with the task's stack in PSRAM (as released) or,
-// `internal_stack`, in internal RAM, to compare their speed on a P4 without a tracker.
+// `internal_stack`, in internal RAM, to compare their speed on a P4 without a tracker. Only in
+// the bench build (--//firmware/p4:tracker_bench).
+#ifdef LM_TRACKER_BENCH
 bool tracker_service_start_synth(int prio, int tracking_prio, int core, bool internal_stack);
+#endif
 // A consistent copy of the latest state; never blocks the tracker task for long.
 void tracker_service_get(TrackerPose* out);
 // How far behind the tracker task is: the age of the last report the kernel took, the
