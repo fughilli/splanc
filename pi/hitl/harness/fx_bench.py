@@ -73,6 +73,8 @@ from fx_bench_core import (
     cpu_hz_of,
     golden_report_lines,
     intended_led_count,
+    lock_summary,
+    lock_summary_line,
     run_health_failure,
     sample_from,
 )
@@ -788,7 +790,8 @@ def run_on_hardware(args) -> dict[str, Any]:
         finally:
             link.close()
     finally:
-        res.release()
+        res.release()  # fetches the DUT serial log
+        _log(lock_summary_line(lock_summary("\n".join(res.serial_logs.values()))))
 
 
 def run_replay(args) -> dict[str, Any]:

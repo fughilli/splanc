@@ -5375,11 +5375,13 @@ static void fx_cache_lock_end(uint32_t c) {
   if (v.decided) {
     // keep = two relocks agreed; keep-last = the last try, faster than unlocked but unconfirmed.
     Log().printf(
-        "[cachelock] gen=%u %s u=%u l=%u best=%u r=%u try=%u kept=%u rejected=%u redone=%u reprobed=%u\n",
-        (unsigned)s_fxl.gen(), v.keep ? (v.agreed ? "keep" : "keep-last") : v.retry ? "retry" : "reject",
+        "[cachelock] gen=%u %s u=%u l=%u best=%u r=%u try=%u kept=%u rejected=%u redone=%u reprobed=%u cut=%u retries=%u\n",
+        (unsigned)s_fxl.gen(),
+        v.keep ? (v.agreed ? "keep" : "keep-last") : v.retry ? "retry" : v.cut ? "cut" : "reject",
         (unsigned)s_fxl.u(), (unsigned)s_fxl.l(), (unsigned)s_fxl.best(), (unsigned)s_fxl.r(),
         (unsigned)s_fxl.tries(), (unsigned)s_fxl.kept(), (unsigned)s_fxl.rejected(), (unsigned)s_fxl.redone(),
-        (unsigned)s_fxl.reprobed());
+        (unsigned)s_fxl.reprobed(), (unsigned)s_fxl.cut(),
+        (unsigned)s_fxl.retries());
   }
 }
 #endif
