@@ -6538,8 +6538,13 @@ static uint8_t *led_store_alloc(size_t bytes) {
 // Size + allocate the per-LED buffers ONCE, for the persisted channel counts
 // (hw_len0/1; kDefaultLedCapacity when none), before anything else takes heap:
 // the render buffer `leds`, the player's per-LED store (bound to the Rust core),
-// and — sized here, allocated by ws2812_init — the transmit buffer (room for
-// twice the longest channel, so both channels always go out in parallel). Also
+// and — sized here, allocated by ws2812_init — the PARLIO transmit buffer. Two channels
+// go out in parallel, bit-interleaved (ws2812_parlio encode_two: 18 B per LED of the
+// longer channel), so with both configured it holds twice the longest. One channel goes
+// out on one lane (Layout::kSingle, 9 B per LED) whatever the buffer's size, so it holds
+// just the LEDs: #335's 2x sizing left half of it unused on every single-channel lamp
+// (9 B per LED). A second channel added later that the parallel layout can't fit asks
+// for the restart a count past g_led_cap already does (lm_set_led_parallel). Also
 // derives board.max_leds: the largest total whose buffers still leave
 // kHeapFloor free after the running board's kRuntimeHeapReserve.
 static uint32_t led_buffer_bytes(uint32_t leds_n, uint32_t dma_n) {
@@ -6625,7 +6630,8 @@ static void led_store_begin() {
       lm_incident_capture(lm_incident::kAllocFail, "leds_short", (int32_t)(configured - cap), 0);
   }
   uint32_t longest = c0 > c1 ? c0 : c1;
-  uint32_t dma = 2 * longest > cap ? 2 * longest : cap;
+  uint32_t dma = cap;  // one channel (or none): one lane
+  if (c0 > 0 && c1 > 0 && 2 * longest > dma) dma = 2 * longest;  // two: parallel
   if (dma > kMaxLeds) dma = kMaxLeds;
 #if CONFIG_IDF_TARGET_ESP32P4
   // p4_internal_ram_budget.json's calibration (the heap figures below count PSRAM).
@@ -7174,6 +7180,10 @@ void setup() {
   lm_player_init(g_led_cap);
   lm_kiosk_set_rng(kiosk_rng);  // the kiosk's guest pass (D-715)
   lm_set_led_limits(g_led_cap, g_led_max_heap);
+  // The longest channel the transmit buffer sends in parallel with the other (PARLIO:
+  // ws2812_init's max_leds / 2; 0 = no such limit): two channels past it ask for a
+  // restart to resize.
+  lm_set_led_parallel(ws2812_parallel_leds());
   // Install this board's static capability descriptor (GPIO safety catalog + LED
   // modes), compiled from board_caps.textproto and embedded in the image, so the
   // app's Hardware Setup pin picker reflects THIS board. Ignored if it can't
