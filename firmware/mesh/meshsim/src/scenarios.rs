@@ -2993,6 +2993,35 @@ fn ble_world_of(n: usize, seed: u64) -> World {
     w
 }
 
+/// Lamps that have been on for a while get their mesh and join, all in each other's Bluetooth
+/// and Wi-Fi range: none asks another for a link (mesh_ble_proof in trains 1226-455 and -456, and
+/// with a grace that ran from the key instead of the join, on rig-1).
+#[test]
+fn lamps_that_join_late_ask_no_member_for_a_link() {
+    for seed in 71..79 {
+        let mut w = room(3, seed);
+        for (i, j) in [(0, 1), (0, 2), (1, 2)] {
+            w.ble_range(i, j, -50);
+        }
+        w.ble.session = vec![false; 3];
+        for i in 0..3 {
+            w.power_on(i, None);
+        }
+        w.run_ms(45_000);
+        let c = creds(&w);
+        for i in 0..3 {
+            let t = w.local(i);
+            w.nodes[i].stack.provision(t, &c, ProvisionSource::Factory);
+            w.run_ms(150);
+        }
+        w.run_until(20_000, |w| all_members(w, &[0, 1, 2])).expect("joined");
+        w.run_ms(20_000);
+        for i in 0..3 {
+            assert_eq!(w.nodes[i].stack.node.backhaul.ble.stats.connects, 0, "seed {seed}, lamp {i}");
+        }
+    }
+}
+
 /// A lamp the members heard on Wi-Fi a moment ago, then only by its BLE beacon (it moved
 /// to another channel, or out of Wi-Fi range): an invite must not go out over the air to
 /// the stale hearing (three tries into the void, then given up) but over a BLE link.
@@ -3350,6 +3379,9 @@ fn a_lamp_of_another_mesh_is_never_counted_and_never_holds_the_ble_link() {
     for f in [4, 5] {
         w.air.link(3, f, None);
     }
+    // The stranger doesn't hear b on Wi-Fi: a link to a lamp it does hear closes sooner anyway
+    // (SPARE_LINK_US).
+    w.air.link(2, 4, None);
     form(&mut w, &[4, 5], &other, 300, 15_000);
     w.ble_range(2, 4, -50);
     let t4 = w.local(4);

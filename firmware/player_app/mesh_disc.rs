@@ -99,13 +99,18 @@ pub unsafe extern "C" fn ns_mesh_ble_rx(m: *mut Mesh, frame: *const u8, len: u32
     (*m).stack.node.backhaul.on_ble(now_us, core::slice::from_raw_parts(frame, len as usize)) as u32
 }
 
-/// The BLE leg's next order: 1 connect to `addr`, 2 close the link (or the attempt), 0 none.
+/// The BLE leg's next order: 1 connect to `addr` (3: leaving Wi-Fi most of the radio), 2 close
+/// the link (or the attempt), 0 none.
 #[no_mangle]
 pub unsafe extern "C" fn ns_mesh_ble_order(m: *mut Mesh, addr: *mut u8) -> u32 {
     match (*m).stack.node.backhaul.ble.take_order() {
-        Some(Order::Connect { addr: a, .. }) => {
+        Some(Order::Connect { addr: a, gentle, .. }) => {
             core::ptr::copy_nonoverlapping(a.as_ptr(), addr, 6);
-            1
+            if gentle {
+                3
+            } else {
+                1
+            }
         }
         Some(Order::Disconnect) => 2,
         None => 0,

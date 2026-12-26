@@ -36,6 +36,7 @@ from mesh_ble_proof_core import (
     colliding_id,
     foreign_problems,
     genuine_peers_problem,
+    member_link_problem,
     mesh_tag,
     parse_ble,
     peers_of,
@@ -181,6 +182,7 @@ def run(args: argparse.Namespace) -> int:
                 d.mesh("ok", m, 5.0, mesh_id=f"{mesh_id:08x}")
 
             # ---- mesh A on Wi-Fi ---------------------------------------------------------
+            ble_before = {d.label: ble_line(d) for d in (a, b)}
             key(a, mesh_a, site_a, True)
             key(b, mesh_a, site_a, True)
             ids = {}
@@ -196,6 +198,9 @@ def run(args: argparse.Namespace) -> int:
                 why.append("bench: a and b never formed on Wi-Fi")
                 raise SystemExit("not formed")
             _log("a+b formed on Wi-Fi")
+            problem = member_link_problem(ble_before, {d.label: ble_line(d) for d in (a, b)})
+            if problem:
+                why.append(problem)
 
             def c_off() -> None:
                 m = c.mark()
@@ -214,7 +219,14 @@ def run(args: argparse.Namespace) -> int:
                 return None
 
             # ---- foreign: c in F (a different mesh id, A's beacon tag) -------------------
+            # c's link must be the first one: each lamp has one connection, so with a and b still
+            # linked (to each other, or to another bench's lamp) c could not link at all, and
+            # what was timed was their link (trains 1226-455 and -456).
             f = rec["foreign"]
+            f["free_after_s"] = wait_unlinked(60)
+            if f["free_after_s"] is None:
+                why.append("foreign: a or b still held a Bluetooth link before c came")
+                raise SystemExit("no free lamp")
             base = {d.label: ble_line(d) for d in (a, b)}
             f["base"] = base
             base_peers = {d.label: peers(d) for d in (a, b)}
