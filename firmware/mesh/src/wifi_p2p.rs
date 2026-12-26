@@ -1601,7 +1601,8 @@ mod tests {
         let mut w = WifiP2p::new(P2pConfig::new(A), 6);
         let mut b = [0u8; MTU];
         let mut plain = vec![0u8; 64];
-        let n = seal_plain(5, 0x1130, 0, &[0x06, 1, 2, 3], &mut plain).unwrap();
+        // The invite comes from C under C's own id (one id, one MAC: `id_taken`).
+        let n = seal_plain(5, 0x1f48, 0, &[0x06, 1, 2, 3], &mut plain).unwrap();
         plain.truncate(n);
         w.set_readable(Readable::Plain);
         // A busy mesh 5 next door: twice the queue in sealed frames, then the invite (plain).
