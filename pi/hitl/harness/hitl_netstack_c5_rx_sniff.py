@@ -31,11 +31,24 @@ import json, os, subprocess, sys, tarfile, time
 import serial
 bundle, port, before, secs = sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4])
 marker = sys.argv[5] if len(sys.argv) > 5 else "M1 VERDICT"
-# Optional (M3): a file with the rig AP's ssid and psk (one per line), sent to the board
-# as `CREDS <hex> <hex>` when it asks (`NEED_CREDS`); and a directory for SYNC points:
+# Optional (M3): a file with the rig AP's ssid and psk (one per line, an optional third line
+# appended), sent to the board as `CREDS <hex> <hex> [extra]` when it asks (`NEED_CREDS`).
+# A file starting `@<PROMPT>` instead holds the reply line itself (M5's AP config). It is
+# read and deleted at start. Then a directory for SYNC points:
 # on `SYNC <tag> ...` the line goes to at_<tag>, and `GO <tag>` is sent once the harness
 # creates go_<tag> (or after 60 s).
 creds = sys.argv[6] if len(sys.argv) > 6 and sys.argv[6] != "-" else None
+prompt, reply = None, None
+if creds:
+    cl = open(creds).read().split("\n")
+    os.remove(creds)
+    if cl[0].startswith("@"):
+        prompt, reply = cl[0][1:], cl[1]
+    else:
+        prompt = "NEED_CREDS"
+        reply = "CREDS %s %s" % (cl[0].encode().hex(), cl[1].encode().hex())
+        if len(cl) > 2 and cl[2]:
+            reply += " " + cl[2]
 syncd = sys.argv[7] if len(sys.argv) > 7 else None
 d = os.path.join(os.path.dirname(bundle), "c5b")
 os.makedirs(d, exist_ok=True)
@@ -81,10 +94,8 @@ while time.monotonic() - t0 < secs:
         print("%8.3f %s" % (time.monotonic() - t0, txt), flush=True)
         if marker in txt:
             sys.exit(0)
-        if creds and not sent_creds and "NEED_CREDS" in txt:
-            ssid, psk = open(creds).read().split("\n")[:2]
-            os.remove(creds)
-            s.write(("CREDS %s %s\n" % (ssid.encode().hex(), psk.encode().hex())).encode())
+        if prompt and not sent_creds and prompt in txt:
+            s.write((reply + "\n").encode())
             sent_creds = True
             print("%8.3f [c5] credentials sent" % (time.monotonic() - t0), flush=True)
         if syncd and txt.startswith("SYNC ") and len(txt.split()) >= 2 and ":" not in txt:
@@ -95,6 +106,49 @@ while time.monotonic() - t0 < secs:
 print("[c5] TIMEOUT: no verdict in %.0f s" % secs, flush=True)
 sys.exit(4)
 """
+
+
+# Runs in the reservation container: send one line to the running board (no reset) and
+# print its console until a line containing the marker, or the deadline.
+_ASK = r"""
+import sys, time
+import serial
+port, line, marker, secs = sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4])
+# No reset (serial_capture's recipe): the kernel raises DTR+RTS together on open, then
+# drop RTS before DTR; the other order passes through EN low and resets the board.
+s = serial.Serial(port, 115200, timeout=0.05)
+s.rts = False
+s.dtr = False
+time.sleep(0.2)
+s.reset_input_buffer()
+s.write((line + "\n").encode())
+t0, buf = time.monotonic(), b""
+while time.monotonic() - t0 < secs:
+    buf += s.read(4096)
+    while b"\n" in buf:
+        l, buf = buf.split(b"\n", 1)
+        txt = l.decode("utf-8", "replace").rstrip("\r")
+        print(txt, flush=True)
+        if marker in txt:
+            sys.exit(0)
+sys.exit(4)
+"""
+
+
+def console_ask(res: Reservation, line: str, marker: str, seconds: float = 15.0) -> tuple[int, str]:
+    """Send `line` to the reserved board's console (no reset) and return (rc, output up to
+    the line holding `marker`); rc 0 = marker seen, 4 = deadline."""
+    with tempfile.TemporaryDirectory() as td:
+        script = os.path.join(td, "c5_ask.py")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(_ASK)
+        (remote,) = res.scp_to([script])
+    cmd = (
+        f'python3 {shlex.quote(remote)} "$HITL_TTY" {shlex.quote(line)} '
+        f"{shlex.quote(marker)} {seconds:g}"
+    )
+    p = res.ssh(cmd, capture=True, timeout=seconds + 120)
+    return p.returncode, (p.stdout or "") + (p.stderr or "")
 
 
 def _default_bundle(env: str = "HITL_BUNDLE_RUNFILE") -> str | None:
@@ -128,13 +182,15 @@ def flash_run(
     seconds: float,
     marker: str,
     log_name: str,
-    creds: tuple[str, str] | None = None,
+    creds: tuple[str, ...] | None = None,
     on_uploaded=None,
+    console: tuple[str, str] | None = None,
 ):
     """Flash `bundle` on the reserved unit, reset it, read its console until `marker`.
 
-    `creds` (ssid, psk) are uploaded as a file and sent to the board when it asks; they
-    never appear on a command line or in the log. `on_uploaded(sync_dir)` is called once
+    `creds` (ssid, psk[, extra]) are uploaded as a file and sent to the board when it asks
+    (`NEED_CREDS`); `console` (prompt, line) sends `line` instead when `prompt` appears.
+    Neither appears on a command line or in the log. `on_uploaded(sync_dir)` is called once
     the files are on the rig, for a caller that serves SYNC points.
 
     Returns (rc, log): rc 0 = marker read, 3 = flashing failed, 4 = no marker in time.
@@ -145,16 +201,19 @@ def flash_run(
         with open(script, "w", encoding="utf-8") as f:
             f.write(_REMOTE)
         files = [script, bundle]
-        if creds:
+        if creds or console:
             cf = os.path.join(td, "c5_creds")
             with open(cf, "w", encoding="utf-8") as f:
-                f.write(f"{creds[0]}\n{creds[1]}\n")
+                if console:
+                    f.write(f"@{console[0]}\n{console[1]}\n")
+                else:
+                    f.write("\n".join(creds) + "\n")
             files.append(cf)
         remote = res.scp_to(files)
     remote_script, remote_bundle = remote[0], remote[1]
     extra = ""
-    if creds or on_uploaded:
-        rc = shlex.quote(remote[2]) if creds else "-"
+    if creds or console or on_uploaded:
+        rc = shlex.quote(remote[2]) if (creds or console) else "-"
         extra = f" {rc} {shlex.quote(remote_sync_dir(remote_bundle))}"
     if on_uploaded:
         on_uploaded(remote_sync_dir(remote_bundle))

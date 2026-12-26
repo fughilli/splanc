@@ -91,3 +91,42 @@ def test_ap_rows_join_deltas_between_sync_points():
     assert rows[0]["ap_rx"] == 26 and rows[0]["our_signal_at_ap"] == -60
     assert rows[0]["our_signal_avg_at_ap"] == -59
     assert rows[1]["ap_rx"] is None and rows[1]["our_signal_at_ap"] is None
+
+
+# ---- M5 (5 GHz) ---------------------------------------------------------------------------
+
+_AP = (
+    "AP UP ch=36 mac=aa:bb:cc:00:11:22 rekey_s=60\n"
+    "APRX port=9000 n=37\nAPRX port=9002 n=40\n"
+    "APSTA mac=D0:CF:13:F9:31:7C rssi=-41\nAPDUMP joins=1 leaves=0 END\n"
+)
+
+
+def _log5(band=5, ch=36, rekeys=1, grp_after=3):
+    return (
+        _log()
+        .replace("ap_rssi_max=-66", f"ap_rssi_max=-66 band={band} ch={ch} grp_after={grp_after}")
+        .replace("rekeys=0", f"rekeys={rekeys}")
+    )
+
+
+def test_ap_up_and_dump():
+    assert core.parse_ap_up(_AP) == (36, "aa:bb:cc:00:11:22")
+    rx, sta = core.parse_ap_dump(_AP)
+    assert rx == {0: 37, 2: 40}
+    assert sta == {"d0:cf:13:f9:31:7c": -41}
+
+
+def test_ap_rows_5g_fills_missing_ports_with_zero():
+    rows = core.ap_rows_5g(core.parse_ackrate(_log()), {0: 37})
+    assert [r["ap_rx"] for r in rows] == [37, 0]
+
+
+def test_verdict_5g():
+    assert core.verdict_5g(_log5(), 36)[0] == "PASS"
+    assert core.verdict_5g(_log5(band=2, ch=1), 36)[0] == "FAIL"
+    assert core.verdict_5g(_log5(ch=40), 36)[0] == "FAIL"
+    status, why = core.verdict_5g(_log5(rekeys=0), 36)
+    assert status == "FAIL" and "rekey" in why
+    status, why = core.verdict_5g(_log5(grp_after=0), 36)
+    assert status == "FAIL" and "new group key" in why
