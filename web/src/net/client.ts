@@ -65,6 +65,7 @@ import {
   type PerfReportMessage,
   type SetTextureMessage,
   type TlsInfoMessage,
+  type StorageInfoMessage,
   type FpsStateMessage,
   flatFpsState,
   type SensorStateMessage,
@@ -1766,6 +1767,22 @@ export class LedMapperClient {
       state: r.state ?? "",
       certSha256: r.certSha256 ?? "",
       persisted: r.persisted ?? false,
+    };
+  }
+
+  /** How full the device's storage is, as it last measured it (feature "storage";
+   * net/storage.ts storageSummary turns it into the device card's line). */
+  async getStorage(timeoutMs = 5000): Promise<StorageInfoMessage> {
+    const r = (await this.request(
+      { type: "get_storage" } as unknown as ClientMessage,
+      "storage_info",
+      timeoutMs,
+    )) as unknown as Partial<StorageInfoMessage>;
+    return {
+      type: "storage_info",
+      usedBytes: r.usedBytes ?? 0,
+      totalBytes: r.totalBytes ?? 0,
+      reserveBytes: r.reserveBytes ?? 0,
     };
   }
 

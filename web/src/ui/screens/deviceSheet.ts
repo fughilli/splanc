@@ -47,6 +47,7 @@ import { MeshSection, meshListenNoteEl } from "./meshSection";
 import { deviceHasMesh, meshPeers } from "../../net/mesh";
 import { StoredEffectsSection } from "./storedEffectsSection";
 import { deviceHasEffectStore } from "../../net/effectStore";
+import { deviceHasStorage, storageSummary, type StorageSummary } from "../../net/storage";
 import { PowerSection } from "./powerSection";
 import { deviceHasPower } from "../../power/power";
 import { deviceHasKiosk } from "../../net/kiosk";
@@ -847,7 +848,12 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
   // Why this lamp can't join a mesh by itself (MeshSection's last state): with its facts.
   const meshNote = document.createElement("div");
   meshNote.className = "sheet-stack";
-  info.append(infoTitle, facts, meshNote);
+  // How full the lamp's storage is (feature "storage"): a fact line, and a note only when
+  // saving new effects or keypoints is about to stop working.
+  const storageNote = document.createElement("div");
+  storageNote.className = "sheet-stack";
+  let storage: StorageSummary | null = null;
+  info.append(infoTitle, facts, storageNote, meshNote);
   // What happened to this lamp (restarts and why), with Report on anything
   // abnormal (deviceEventsSheet.ts). Kept on the phone, so offline lamps have it too.
   const history = document.createElement("div");
@@ -891,6 +897,15 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
     // An ESP32-P4 lamp's Wi-Fi chip (its C6 front end) and whether it is out of date.
     const fe = deviceStore.activeId() === cur.id && appState.client?.isConnected ? frontEndOf(appState.client.welcome) : null;
     if (fe) facts.append(deviceFact("Wi-Fi chip firmware", frontEndLabel(fe)));
+    const live = deviceStore.activeId() === cur.id && appState.client?.isConnected;
+    if (live && storage) facts.append(deviceFact("Storage", storage.text));
+  }
+
+  function showStorage(s: StorageSummary | null): void {
+    storage = s;
+    renderRecord();
+    storageNote.replaceChildren(...(s?.note ? [meshListenNoteEl(s.note)] : []));
+    if (s?.note) info.open = true;
   }
 
   let shownClient: typeof appState.client = null;
@@ -905,6 +920,8 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
 
     if (shownClient === client) return;
     shownClient = client;
+    storage = null;
+    storageNote.replaceChildren();
     renderRecord(); // the boot facts follow the connection
     live.replaceChildren();
     settings.replaceChildren();
@@ -1019,6 +1036,14 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
           appState.connect(url, name);
         },
       }));
+    }
+    if (deviceHasStorage(w)) {
+      void client.getStorage().then(
+        (m) => {
+          if (!closed && shownClient === client) showStorage(storageSummary(m));
+        },
+        () => undefined, // an older or busy lamp: no storage line
+      );
     }
     if (deviceHasEffectStore(w)) extras.append(StoredEffectsSection(client));
     if (deviceHasKiosk(w)) extras.append(KioskSection(client));
