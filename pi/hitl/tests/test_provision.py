@@ -246,8 +246,10 @@ def test_wire_provision_accepts_re_received_on_a_board_already_joined():
     res = WireRes(serial)
     url = wire_provision_dut(res, "amd-rig-ap", "pw", timeout=5)
     assert url == "http://169.254.100.23/"
-    cmd = res.calls[0]
-    assert cmd.index("cat /dev/ttyACM0") < cmd.index("PROV")
+    # One descriptor reads and writes: the read loop is running before the PROV write.
+    script = shlex.split(res.calls[0])[2]
+    assert script.count("os.open(") == 1  # one open (each open toggles DTR)
+    assert "now - start >= 0.5" in script  # the write waits until the reader is running
 
 
 def test_wire_provision_no_ack_no_lease_reports_prov_not_received():
@@ -342,7 +344,8 @@ def test_wire_provision_stops_on_the_joined_line():
     wire_provision_dut(res, "amd-rig-ap", "pw", timeout=60)
     argv = shlex.split(res.calls[0])
     assert argv[:2] == ["python3", "-c"]
-    assert "timeout 60 cat /dev/ttyACM0" in argv[3] and argv[4] == provision._JOINED_LINE
+    assert argv[3:7] == ["/dev/ttyACM0", "amd-rig-ap", "pw", "60"]
+    assert argv[-1] == provision._JOINED_LINE
 
 
 def test_wire_provision_can_keep_the_fixed_capture():
@@ -350,5 +353,35 @@ def test_wire_provision_can_keep_the_fixed_capture():
     res = WireRes(LEASE_NO_ACK)
     url = wire_provision_dut(res, "amd-rig-ap", "pw", timeout=60, stop_when_joined=False)
     assert url == "http://192.168.60.141/"
-    assert not res.calls[0].startswith("python3 ")
-    assert "timeout 60 cat /dev/ttyACM0" in res.calls[0]
+    assert shlex.split(res.calls[0])[-1] == r"(?!)"
+
+
+def test_wire_provision_uses_the_port_so_serial_capture_pauses():
+    import serial_capture
+
+    res = WireRes(LEASE_NO_ACK)
+    wire_provision_dut(res, "amd-rig-ap", "pw", timeout=60)
+    assert serial_capture.needs_port(res.calls[0])
+
+
+def test_wire_script_compiles():
+    compile(provision._WIRE_PY, "wire_py", "exec")
+
+
+def test_wire_provision_no_ack_names_the_device_written_to():
+    # train 1226-452 (rig-1 c6-711f48): the lamp printed for the whole 60 s but never
+    # read the PROV. The rig side now stops after WIRE_ACK_S and says where it wrote.
+    serial = (
+        "[mt] st unsynced now=8256617\n"
+        "[wire] wrote the PROV line (31 bytes) to /dev/ttyACM0 -> /dev/ttyACM3 "
+        "(char dev 166:3, USB serial 02:00:00:71:1F:48, port 3-2.4)\n"
+        "[wire] kernel out-queue 0.5 s after the write: 0 bytes\n"
+        "[mt] st unsynced now=10263009\n"
+        "[wire] NO ACK within 8s of writing the PROV line to /dev/ttyACM0 -> /dev/ttyACM3 "
+        "(char dev 166:3, USB serial 02:00:00:71:1F:48, port 3-2.4); kernel out-queue 0 bytes "
+        "(they left the host: the lamp received or dropped them)\n"
+    )
+    with pytest.raises(HarnessError) as e:
+        wire_provision_dut(WireRes(serial), "hitl-rig-1", "pw", timeout=60)
+    msg = str(e.value)
+    assert "never acked" in msg and "/dev/ttyACM3" in msg and "out-queue 0 bytes" in msg
