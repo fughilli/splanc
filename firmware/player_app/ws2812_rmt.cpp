@@ -13,12 +13,19 @@ namespace {
 //   bit1 = 0.8 us high, 0.4 us low   (T1H≈0.8, T1L≈0.45)
 constexpr uint32_t kResolutionHz = 10 * 1000 * 1000;
 constexpr uint16_t kT0H = 4, kT0L = 8, kT1H = 8, kT1L = 4;
+// The latch (reset) low after every frame: 300 us (fps LATCH_US; WS2812B-V5, WS2813 and
+// WS2815 need >= 280 us), sent as one symbol queued behind the frame on the same
+// channel, so the next frame can't start inside it even when it was rendered back to
+// back with this one. rmt_tx_wait_all_done sleeps through it (no spin).
+constexpr uint16_t kLatchHalf = 1500;  // ticks per half-symbol: 2 x 150 us
+const rmt_symbol_word_t kLatchSymbol = {{kLatchHalf, 0, kLatchHalf, 0}};
 constexpr int kMaxChannels = 2;
 
 // One channel + its own encoder (each channel needs a distinct encoder — the
 // bytes encoder is stateful, and the two channels transmit concurrently).
 rmt_channel_handle_t g_chan[kMaxChannels] = {nullptr, nullptr};
 rmt_encoder_handle_t g_encoder[kMaxChannels] = {nullptr, nullptr};
+rmt_encoder_handle_t g_latch_enc[kMaxChannels] = {nullptr, nullptr};  // copy encoder: kLatchSymbol
 int g_n_chan = 0;
 uint8_t *g_grb = nullptr;  // staged frame, reordered to wire order (max_leds*3)
 uint32_t g_staged0 = 0, g_staged1 = 0;  // per-channel LED counts staged in g_grb
@@ -58,6 +65,8 @@ bool make_channel(int gpio, int idx) {
   enc_cfg.bit1.duration1 = kT1L;
   enc_cfg.flags.msb_first = 1;  // WS2812 shifts each byte MSB-first
   if (rmt_new_bytes_encoder(&enc_cfg, &g_encoder[idx]) != ESP_OK) return false;
+  rmt_copy_encoder_config_t copy_cfg = {};
+  if (rmt_new_copy_encoder(&copy_cfg, &g_latch_enc[idx]) != ESP_OK) return false;
 
   return rmt_enable(g_chan[idx]) == ESP_OK;
 }
@@ -84,6 +93,10 @@ void teardown_channels() {
       rmt_del_channel(g_chan[i]);
       g_chan[i] = nullptr;
     }
+    if (g_latch_enc[i]) {
+      rmt_del_encoder(g_latch_enc[i]);
+      g_latch_enc[i] = nullptr;
+    }
     if (g_encoder[i]) {
       rmt_del_encoder(g_encoder[i]);
       g_encoder[i] = nullptr;
@@ -102,8 +115,8 @@ bool ws2812_init(int gpio0, int gpio1, uint32_t max_leds) {
 
   if (!build_channels(gpio0, gpio1)) return false;
 
-  // Hold the lines LOW after the last bit: the inter-frame idle (the render
-  // period, ms >> 50 us) is the WS2812 reset that latches this frame.
+  // Hold the lines LOW after the last bit; each frame's latch low is kLatchSymbol, not
+  // the render period (frames rendered back to back can follow each other closely).
   g_txcfg.loop_count = 0;
   g_txcfg.flags.eot_level = 0;
   return true;
@@ -145,6 +158,14 @@ void ws2812_stage(const uint8_t *rgb, uint32_t count0, uint32_t count1,
   g_staged1 = count1;
 }
 
+namespace {
+// Queue the latch low behind channel `ch`'s frame (see kLatchSymbol).
+void latch(int ch) {
+  g_last_tx[ch] = rmt_transmit(g_chan[ch], g_latch_enc[ch], &kLatchSymbol, sizeof(kLatchSymbol),
+                               &g_txcfg);
+}
+}  // namespace
+
 void ws2812_send(void) {
   if (!g_n_chan) return;
   const uint32_t count0 = g_staged0;
@@ -154,10 +175,12 @@ void ws2812_send(void) {
   if (count0 > 0) {
     g_last_tx[0] = rmt_transmit(g_chan[0], g_encoder[0], g_grb, static_cast<size_t>(count0) * 3,
                                &g_txcfg);
+    if (g_last_tx[0] == ESP_OK) latch(0);
   }
   if (tx1) {
     g_last_tx[1] = rmt_transmit(g_chan[1], g_encoder[1], g_grb + static_cast<size_t>(count0) * 3,
                                 static_cast<size_t>(count1) * 3, &g_txcfg);
+    if (g_last_tx[1] == ESP_OK) latch(1);
   }
   if (count0 > 0) rmt_tx_wait_all_done(g_chan[0], -1);
   if (tx1) rmt_tx_wait_all_done(g_chan[1], -1);

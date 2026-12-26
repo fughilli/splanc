@@ -12,7 +12,8 @@
 //
 // The staged frame lives in one DMA-capable heap buffer, allocated once by
 // ws2812_init for `max_leds` (the boot-time LED capacity: the configured strip,
-// not the LED cap) on one lane — 9 bytes per LED; it replaces main.cpp's old
+// not the LED cap) on one lane — 9 bytes per LED, plus ~0.2 KB of 300 us latch
+// tails (see kLatchSamples); it replaces main.cpp's old
 // show_buf snapshot rather than adding to it. It is staged in one of three
 // layouts:
 //   * one live channel: a single-lane transfer on that channel's GPIO;
@@ -52,13 +53,27 @@ constexpr size_t kBytesPerLedLane = 9;  // 24 bits x 3 samples / 8
 // 4 bytes came out corrupted on ~28% of frames (a stretched HIGH 6 bits from
 // the end, seen on the analyzer as trailing partial bits).
 constexpr size_t kTailPad = 4;
-constexpr size_t padded(size_t bytes) {
-  return ((bytes + 3) & ~static_cast<size_t>(3)) + kTailPad;
+// Every transfer ends with at least 300 us of low samples on every lane: the latch
+// (reset) low WS2812B-V5, WS2813 and WS2815 need (>= 280 us) before they show a frame
+// (fps LATCH_US, which the frame-rate model already budgets). Without it the low
+// between frames was only whatever the next frame took to stage: frames rendered
+// back to back after a late one (Wi-Fi bursts, flash saves) went out 282-380 us
+// apart at 512 LEDs, and less on short strips, so a strip that needs 280 us merged
+// the two frames and skipped one. The DMA clocks the tail out while the sending
+// task sleeps in parlio_tx_unit_wait_all_done: no spin, and the next frame can't
+// start inside it. 750 samples = 300 us at kSampleHz.
+constexpr size_t kLatchSamples = kSampleHz / 1000000 * 300;
+constexpr size_t latch_bytes(int lanes) { return (kLatchSamples * lanes + 7) / 8; }
+// `bytes` of frame on `lanes` lanes, padded: the latch tail, then to a 4-byte boundary
+// plus one more word.
+constexpr size_t padded(size_t bytes, int lanes) {
+  return ((bytes + latch_bytes(lanes) + 3) & ~static_cast<size_t>(3)) + kTailPad;
 }
 // Room for `max_leds` on one lane, plus the sequential layout's two padded
-// blocks.
+// blocks (each with its own latch tail). The parallel layout (half the LEDs on
+// two lanes, a two-lane tail) fits in less.
 constexpr size_t buf_bytes(uint32_t max_leds) {
-  return padded(static_cast<size_t>(max_leds) * kBytesPerLedLane) + padded(0);
+  return padded(static_cast<size_t>(max_leds) * kBytesPerLedLane, 1) + padded(0, 1);
 }
 
 // One wire byte -> its 24 samples, first-transmitted sample in bit 0 (the unit
@@ -208,11 +223,14 @@ void encode_two(uint8_t *dst, uint32_t len, const uint8_t *rgb0, uint32_t n0, co
 }
 
 // Zero a block's tail pad (all-low samples on every lane).
-void pad_block(uint8_t *block, size_t bytes) { memset(block + bytes, 0, padded(bytes) - bytes); }
+void pad_block(uint8_t *block, size_t bytes, int lanes) {
+  memset(block + bytes, 0, padded(bytes, lanes) - bytes);
+}
 
-// Transmit `bytes` (+ pad) from `block`, blocking until the DMA is done.
-esp_err_t transmit(const uint8_t *block, size_t bytes) {
-  esp_err_t err = parlio_tx_unit_transmit(g_unit, block, padded(bytes) * 8, &g_txcfg);
+// Transmit `bytes` (+ latch tail and pad) from `block` on `lanes` lanes, blocking until
+// the DMA is done.
+esp_err_t transmit(const uint8_t *block, size_t bytes, int lanes) {
+  esp_err_t err = parlio_tx_unit_transmit(g_unit, block, padded(bytes, lanes) * 8, &g_txcfg);
   if (err == ESP_OK) err = parlio_tx_unit_wait_all_done(g_unit, -1);
   return err;
 }
@@ -274,7 +292,7 @@ void ws2812_stage(const uint8_t *rgb, uint32_t count0, uint32_t count1,
     g_single_ch = count0 ? 0 : 1;
     g_bytes[0] = static_cast<size_t>(n) * kBytesPerLedLane;
     encode_lane(g_buf, count0 ? rgb : rgb1, n, count0 ? ord0 : ord1);
-    pad_block(g_buf, g_bytes[0]);
+    pad_block(g_buf, g_bytes[0], 1);
     g_layout = Layout::kSingle;
     return;
   }
@@ -282,17 +300,17 @@ void ws2812_stage(const uint8_t *rgb, uint32_t count0, uint32_t count1,
   if (len <= g_max_parallel_leds) {
     g_bytes[0] = static_cast<size_t>(len) * 2 * kBytesPerLedLane;
     encode_two(g_buf, len, rgb, count0, ord0, rgb1, count1, ord1);
-    pad_block(g_buf, g_bytes[0]);
+    pad_block(g_buf, g_bytes[0], 2);
     g_layout = Layout::kParallel;
     return;
   }
   g_bytes[0] = static_cast<size_t>(count0) * kBytesPerLedLane;
   g_bytes[1] = static_cast<size_t>(count1) * kBytesPerLedLane;
-  g_block1_off = padded(g_bytes[0]);
+  g_block1_off = padded(g_bytes[0], 1);
   encode_lane(g_buf, rgb, count0, ord0);
-  pad_block(g_buf, g_bytes[0]);
+  pad_block(g_buf, g_bytes[0], 1);
   encode_lane(g_buf + g_block1_off, rgb1, count1, ord1);
-  pad_block(g_buf + g_block1_off, g_bytes[1]);
+  pad_block(g_buf + g_block1_off, g_bytes[1], 1);
   g_layout = Layout::kSequential;
 }
 
@@ -304,14 +322,14 @@ void ws2812_send(void) {
       esp_err_t err = ensure_unit(1);
       if (err == ESP_OK) {
         route(g_single_ch);
-        err = transmit(g_buf, g_bytes[0]);
+        err = transmit(g_buf, g_bytes[0], 1);
       }
       g_last_tx[g_single_ch] = err;
       return;
     }
     case Layout::kParallel: {
       esp_err_t err = ensure_unit(2);
-      if (err == ESP_OK) err = transmit(g_buf, g_bytes[0]);
+      if (err == ESP_OK) err = transmit(g_buf, g_bytes[0], 2);
       g_last_tx[0] = g_last_tx[1] = err;
       return;
     }
@@ -319,12 +337,12 @@ void ws2812_send(void) {
       esp_err_t err = ensure_unit(1);
       if (err == ESP_OK) {
         route(0);
-        err = transmit(g_buf, g_bytes[0]);
+        err = transmit(g_buf, g_bytes[0], 1);
       }
       g_last_tx[0] = err;
       if (err != ESP_OK) return;
       route(1);
-      g_last_tx[1] = transmit(g_buf + g_block1_off, g_bytes[1]);
+      g_last_tx[1] = transmit(g_buf + g_block1_off, g_bytes[1], 1);
       return;
     }
   }

@@ -169,3 +169,50 @@ def test_short_capture_and_empty_baseline():
     # Every frame inside the warm-up: no periods, no baseline, no StatisticsError.
     assert core.wire_periods(la["frames"]) == []
     assert core.baseline([]) is None
+
+
+def _frames(gaps_us, start_us=3_000_000.0, flags=None):
+    """Analyzer frames 4 ms apart from `start_us`, each with its low before it."""
+    out = []
+    for i, g in enumerate(gaps_us):
+        out.append(
+            {
+                "index": i,
+                "start_us": start_us + 4000.0 * i,
+                "gap_before_us": g,
+                "flags": list((flags or {}).get(i, [])),
+            }
+        )
+    return out
+
+
+def test_latch_report_counts_lows_under_the_latch():
+    # Main at 512 LEDs: lows down to ~280-380 us after a late frame, none under 280.
+    r = core.latch_report(_frames([None, 2100.0, 371.0, 2600.0, 282.0, 2000.0]))
+    assert r["ok"] and r["under_latch"] == 0 and r["worst_gap_us"] == 282.0
+    # A 100-LED strip without the latch tail: a low under 280 us fails, and it is damage.
+    r = core.latch_report(_frames([None, 2100.0, 95.0, 2600.0]))
+    assert not r["ok"] and r["under_latch"] == 1 and r["damaged"] == 1
+    assert r["worst_gap_us"] == 95.0
+
+
+def test_latch_report_skips_the_warm_up_and_cut_frames():
+    # Inside the capture warm-up (WARMUP_US): an analyzer artifact, not graded.
+    early = _frames([None, 50.0, 2000.0], start_us=0.0)
+    assert core.latch_report(early + _frames([2000.0, 2000.0], start_us=3e6))["under_latch"] == 0
+    # The capture window cuts the last frame ("truncated"): not damage.
+    r = core.latch_report(_frames([None, 2000.0, 2000.0], flags={2: ["truncated"]}))
+    assert r["ok"] and r["frames"] == 2
+    # No frames (no strip on the wire, a dead tap): not a pass.
+    assert not core.latch_report([])["ok"]
+
+
+def test_parse_led_runs():
+    assert core.parse_led_runs("250", 0) == [(250, 0)]
+    assert core.parse_led_runs("250", 100) == [(250, 100)]
+    assert core.parse_led_runs("1,30,100,60x2", 0) == [(1, 0), (30, 0), (100, 0), (120, 60)]
+    try:
+        core.parse_led_runs("60x3", 0)
+        raise AssertionError("x3 accepted")
+    except ValueError:
+        pass
