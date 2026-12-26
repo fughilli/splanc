@@ -80,6 +80,78 @@ def link_ended(ev: list[dict]) -> bool:
     return any(e.get("ble_connected") is False for e in ev[last + 1 :])
 
 
+def lamp_ended_link(ev: list[dict]) -> bool:
+    """Whether the lamp itself ended a BLE link (disc 0x16) in `ev`: what a field cycle's
+    grade needs, and its line can trail the resume as a kiosk link's end does (#1753)."""
+    return any(e.get("ble_connected") is False and e.get("disc") == DISC_LOCAL_HOST for e in ev)
+
+
+def heap_trace(ev: list[dict]) -> dict:
+    """The heap at one cycle's milestones, each (free, largest): `before` the visit (MESH
+    INFO's `heap now` at the cycle's start), `after_visit` (the central gone: what discovery
+    found when it came back, its `before_on` or its decline) and `resumed` (`after_on`);
+    plus `paused_free` (free once the block went back for the central) and `block`, the
+    allocation the lamp then made (`ok on block=`). From the last pause, as grade_cycle
+    judges; a field cycle that never paused has only `before`."""
+    out: dict = {}
+    for e in ev:
+        if e.get("heap") == "now":
+            out["before"] = (e["free"], e["largest"])
+            break
+    pauses = [i for i, e in enumerate(ev) if "paused_free" in e]
+    if not pauses:
+        return out
+    last = pauses[-1]
+    out["paused_free"] = ev[last]["paused_free"]  # the pause line's, once the block is freed
+    for e in ev[last + 1 :]:
+        if "after_visit" not in out and (e.get("heap") == "before_on" or "discovery_off" in e):
+            out["after_visit"] = (e["free"], e["largest"])
+        elif e.get("heap") == "after_on" and "resumed" not in out:
+            out["resumed"] = (e["free"], e["largest"])
+        elif "ok_on" in e and "block" not in out:
+            out["block"] = e["ok_on"]
+    return out
+
+
+HEAP_POISON_OVERHEAD = 12  # the C6 heap's poisoning head + tail on every allocation
+_TLSF_SL_LOG2 = 5  # IDF's TLSF: 32 second-level classes per power of two
+
+
+def tlsf_need(block: int) -> int:
+    """The smallest free block that can serve a `block`-byte malloc on the C6 (IDF TLSF):
+    the request plus poisoning, rounded up to a class start, since malloc searches from the
+    class at or above the request (a free block is filed under its class floor). A request
+    that isn't a class start can't reuse a hole of its own size: the hole is filed one class
+    lower (the stuck lamp #1741 fixed)."""
+    size = block + HEAP_POISON_OVERHEAD
+    step = 1 << max(size.bit_length() - 1 - _TLSF_SL_LOG2, 0)
+    return (size + step - 1) // step * step
+
+
+def heap_margin(cycles: list[dict], needed: int) -> dict:
+    """The run's tightest cycle: the smallest largest-free-block found after a visit, and
+    what it left over what the lamp's allocation needs (`ok on block=`, else `needed`).
+    `largest` is what IDF reports, a block's class floor less the poisoning (what one
+    malloc is sure to get), so the need is put in the same terms: tlsf_need(block) less the
+    poisoning. 0 = exactly enough (#1741's block back in its own hole)."""
+    seen = [
+        (c["heap"]["after_visit"][1], c["heap"].get("block", needed), c["cycle"])
+        for c in cycles
+        if c.get("heap", {}).get("after_visit")
+    ]
+    if not seen:
+        return {}
+    largest, block, cycle = min(seen)
+    need = tlsf_need(block) - HEAP_POISON_OVERHEAD
+    return {
+        "after_visit_largest_min": largest,
+        "block": block,
+        "needs_largest": need,
+        "margin": largest - need,
+        "cycle": cycle,
+    }
+
+
 # The lamp logs "central gone" (discovery resuming) up to ~0.6 s before its `[ble] link
 # state` line for the same disconnect: a resume counts as "while held" only this much
 # earlier than the link's end.
