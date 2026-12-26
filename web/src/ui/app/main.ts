@@ -136,7 +136,10 @@ async function main(): Promise<void> {
   const router = new Router(shell.outlet);
   let mapSeeding: Promise<void> | undefined;
   const ensureBuiltinMaps = () => (
-    mapSeeding ??= Promise.all([ensureCodeKernel(), seedBuiltinMaps()]).then(() => undefined)
+    mapSeeding ??= Promise.all([ensureCodeKernel(), seedBuiltinMaps()]).then(() => undefined, (error: unknown) => {
+      mapSeeding = undefined; // the next visit tries again
+      throw error;
+    })
   );
 
   // The Effects tab's tune sheet compiles on tap: one lazily-made worker for the
@@ -520,6 +523,21 @@ async function main(): Promise<void> {
   if (window.isSecureContext || isNativePlatform()) {
     void import("../../flash/firmwareRepo").then((m) => m.prefetchLatestFirmware()).catch(() => {});
   }
+
+  // Once the first screen has settled, load the other main ones, one at a time, so
+  // the first visit to each opens as fast as the next.
+  setTimeout(() => {
+    void (async () => {
+      for (const load of [
+        () => import("../screens/mapBrowser"),
+        () => Promise.all([import("../screens/deviceSheet"), import("../screens/connectPicker")]),
+        () => import("../screens/settings"),
+        () => import("../screens/showMode"),
+        () => import("../screens/midi"),
+        ensureBuiltinMaps,
+      ]) await load();
+    })().catch(() => {}); // a visit loads what is missing, and reports it
+  }, 1500);
 
   // Browsing starters does not need the editor's model or account data.
   if (!startsInEffects) warmEffectTools();
