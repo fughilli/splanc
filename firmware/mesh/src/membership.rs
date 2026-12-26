@@ -829,10 +829,10 @@ impl Membership {
             Some(&msg::T_ADVERT) => {
                 let Some(a) = Advert::decode(body) else { return self.malformed() };
                 self.stats.adverts_heard += 1;
-                // A newer epoch than ours counts from its second advert (`newer`): one advert
-                // damaged on the air must not send a keyed member to ask for a key that does not
-                // exist. Without a key there is nothing to lose: the first counts.
-                if a.epoch > s.epoch && s.has_key() && !self.newer_twice(now_us, a.epoch) {
+                // A member takes a newer epoch from its second advert (`newer`): one advert
+                // damaged on the air must not send it to ask for a key that does not exist.
+                // Searching or joining, there is no membership to lose: the first counts.
+                if self.phase == Phase::Member && a.epoch > s.epoch && !self.newer_twice(now_us, a.epoch) {
                     return (None, Note::None);
                 }
                 // Keep the newest epoch's advert, and the latest nonce from that sender.
