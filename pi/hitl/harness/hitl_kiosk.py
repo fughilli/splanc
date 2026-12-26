@@ -68,9 +68,12 @@ vec3 shade(Led led) { return vec3(0.0, pulse, 0.2); }
 ADV_SCAN = """
 import asyncio, json, sys
 from bleak import BleakScanner
-from hitl_improv import SVC, _adapter_kwargs
+from hitl_improv import SVC, _adapter_kwargs, _adapter_lock
 want = sys.argv[sys.argv.index("--address") + 1].lower()
 async def main():
+    # The rig's adapter lock, as provisioning takes it: BlueZ refuses a second discovery on
+    # the adapter (org.bluez.Error.InProgress), so an unlocked scan fails another run's
+    # Improv provisioning on the same rig.
     for _ in range(3):
         found = await BleakScanner.discover(timeout=6, return_adv=True, **_adapter_kwargs())
         for addr, (dev, a) in found.items():
@@ -78,7 +81,11 @@ async def main():
                 u = [x.lower() for x in (a.service_uuids or [])]
                 return {"ok": True, "seen": True, "improv": SVC.lower() in u, "uuids": u, "name": dev.name}
     return {"ok": False, "seen": False, "error": "DUT not seen in 3 scans"}
-print(json.dumps(asyncio.run(main())))
+try:
+    with _adapter_lock(timeout=60):
+        print(json.dumps(asyncio.run(main())))
+except Exception as e:
+    print(json.dumps({"ok": False, "seen": False, "error": f"transport: {type(e).__name__}: {e}"}))
 """
 
 
