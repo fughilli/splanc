@@ -1052,6 +1052,42 @@ be the one that hears the lamp best.</p></li>
 </table>
 </div>
 </section>
+<section id="b-the-firmware-s-link-as-built-on-pr-1156-s-ble-transport">
+<h3>7.2b The firmware’s link (as built, on PR #1156’s BLE transport)<a class="headerlink" href="#b-the-firmware-s-link-as-built-on-pr-1156-s-ble-transport" title="Link to this heading">¶</a></h3>
+<p>The link is one GATT connection over the <strong>player service every lamp already serves</strong>: no
+second service, no second advertising set, and the app upload’s flow control and link
+settings (PR #1156). <code class="docutils literal notranslate"><span class="pre">netstack::blemesh::MeshLink</span></code> holds the logic (host-tested);
+<code class="docutils literal notranslate"><span class="pre">blehost/ble_ffi.rs</span></code> and <code class="docutils literal notranslate"><span class="pre">mesh_glue.h</span></code> are thin glue.</p>
+<ul class="simple">
+<li><p><strong>Frames.</strong> <code class="docutils literal notranslate"><span class="pre">[u32</span> <span class="pre">BE</span> <span class="pre">length][p2p</span> <span class="pre">frame]</span></code>, as on the app’s player link, with bit 31 of the
+length set (<code class="docutils literal notranslate"><span class="pre">MESH_FLAG</span></code>). The receiver’s reassembler gives a flagged frame to the mesh
+and an unflagged one to the player protocol. A connection on which the central writes a
+flagged frame is a mesh link from then on.</p></li>
+<li><p><strong>Central.</strong> <code class="docutils literal notranslate"><span class="pre">BleHost::connect</span></code> stops advertising (one connection per lamp), then sends
+LE Create Connection (50 ms interval, 4 s supervision timeout). The host keeps <strong>one</strong>
+host-initiated HCI command in flight across advertising refreshes, scans, #1156’s link
+upgrades and this connect (<code class="docutils literal notranslate"><span class="pre">BleHost::cmd_busy</span></code>). On connect it sets the peer up as a GATT
+client: MTU exchange (247), a read of the peer’s credit characteristic (8 bytes: this also
+checks the peer has this lamp’s handle layout; anything else fails the link), and
+subscriptions to the TX and credit notifications. Frames then go as write commands to the
+peer’s player RX, at most the peer’s credit window ahead of what it consumed (one write
+request at a time when the peer offers no window yet).</p></li>
+<li><p><strong>Peripheral.</strong> It notifies frames on its player TX, never in the middle of a player
+reply.</p></li>
+<li><p><strong>Not a session.</strong> <code class="docutils literal notranslate"><span class="pre">improv_ble_central_connected()</span></code> is false for a mesh link. The
+sessions count, the kiosk, the app link’s interval tuning (#1156) and the post-provision
+teardown are all about phones.</p></li>
+<li><p><strong>Order of work.</strong> Per mesh pass (loopTask): link events and frames from the BLE host go
+to the stack before the tick. After the tick, the leg’s order (connect, close) goes to
+the host, and what the tick queued is flushed. A time beacon’s departure is predicted
+from the connection-event anchor the coex arbiter already tracks (the last inbound ACL)
+plus the interval, with 100 µs error; a stale anchor (2 s) gives no stamp.</p></li>
+<li><p><strong>Diagnostics.</strong> <code class="docutils literal notranslate"><span class="pre">MESH</span> <span class="pre">BLE</span> <span class="pre">on|off</span></code> switches the leg. <code class="docutils literal notranslate"><span class="pre">MESH</span> <span class="pre">AIR</span> <span class="pre">on|off</span></code> (tests) makes a
+bench lamp Bluetooth-only: mesh frames from the air are dropped and air sends complete
+unsent. <code class="docutils literal notranslate"><span class="pre">MESH</span> <span class="pre">INFO</span></code>’s <code class="docutils literal notranslate"><span class="pre">[ble]</span></code> line has the leg’s counters, its link, and <code class="docutils literal notranslate"><span class="pre">air=</span></code>.</p></li>
+<li><p><strong>Topology.</strong> <code class="docutils literal notranslate"><span class="pre">MeshNeighbour.ble</span></code> marks a Bluetooth link in <code class="docutils literal notranslate"><span class="pre">MeshState</span></code>.</p></li>
+</ul>
+</section>
 <section id="ble-heap-and-ram">
 <h3>7.3 BLE heap and RAM<a class="headerlink" href="#ble-heap-and-ram" title="Link to this heading">¶</a></h3>
 <p>The netstack host is not Bluedroid: no ~33–43 KB permanent heap (memory fug71). A link costs
@@ -1155,12 +1191,12 @@ nearby lamps once updated, and the app’s “Add to mesh” flow gains “Nearb
 <td><p>No other new statics. Tables live in the mesh block.</p></td>
 </tr>
 <tr class="row-even"><td><p>RAM, mesh on</p></td>
-<td><p>mesh block +~1.4 KB</p></td>
-<td><p>Tables 0.6 KB, BLE leg queue 0.8 KB. Gateway merge table +0.8 KB.</p></td>
+<td><p>mesh block +0.6 KB (tables); BLE leg ~0.3 KB in its own small allocation</p></td>
+<td><p>The leg is held by reference, so it adds nothing to the block: MESH ON’s block (mesh + tick stack) stays 54,800 B on the C6 player, main’s size, pinned at build time in <code class="docutils literal notranslate"><span class="pre">mesh_ffi.rs</span></code>. A re-form after MESH OFF needs that block fresh from a fragmented heap, and main’s margin there is about 1.5 KB (56,308 B largest free in the mesh_invite failure of train 1224-336). Gateway merge table +0.8 KB.</p></td>
 </tr>
 <tr class="row-odd"><td><p>RAM, BLE link up</p></td>
-<td><p>~5.3 KB heap, only while linked</p></td>
-<td><p>The player transport’s buffers.</p></td>
+<td><p>~5.3 KB + ~1.3 KB heap, only while linked</p></td>
+<td><p>The player transport’s buffers, and the leg’s TX ring and carried-packet keys (allocated when the link comes up, freed when it goes down; a link that cannot get its ring is closed).</p></td>
 </tr>
 <tr class="row-even"><td><p>Airtime, member</p></td>
 <td><p>beacon +0.24 ms per advert event; no scan</p></td>
@@ -1305,6 +1341,183 @@ the member’s render fps (effects keep running) and its mesh delivery.</p></li>
 <li><p><strong>Pairing-window race</strong> (D-A).</p></li>
 </ul>
 </section>
+<section id="the-channel-of-a-mesh-with-no-ap-follow-up-after-the-stack">
+<h2>17. The channel of a mesh with no AP (follow-up, after the stack)<a class="headerlink" href="#the-channel-of-a-mesh-with-no-ap-follow-up-after-the-stack" title="Link to this heading">¶</a></h2>
+<section id="the-problem">
+<h3>17.1 The problem<a class="headerlink" href="#the-problem" title="Link to this heading">¶</a></h3>
+<p>A mesh anchored to an AP follows the AP’s channel (<code class="docutils literal notranslate"><span class="pre">ChannelRule</span></code>, mesh.md §4.2), and that
+stays. A mesh with <strong>no AP</strong> never chooses its channel:</p>
+<ul class="simple">
+<li><p>An unassociated lamp’s radio sits on the placeholder channel 6 (<code class="docutils literal notranslate"><span class="pre">g_chan</span></code> in
+<code class="docutils literal notranslate"><span class="pre">netstack_transport.cpp</span></code>).</p></li>
+<li><p>When such a lamp forms a mesh, the gateway arm stages that radio channel into the
+credentials. <code class="docutils literal notranslate"><span class="pre">mesh_admin</span></code> form with <code class="docutils literal notranslate"><span class="pre">channel</span> <span class="pre">=</span> <span class="pre">0</span></code> takes <code class="docutils literal notranslate"><span class="pre">m.staged.1</span></code>, so in practice
+every AP-less mesh lands on 6. Only <code class="docutils literal notranslate"><span class="pre">channel</span> <span class="pre">=</span> <span class="pre">0</span></code> through <code class="docutils literal notranslate"><span class="pre">Credentials</span></code> falls back to
+<code class="docutils literal notranslate"><span class="pre">derived_channel(mesh_id)</span></code> ∈ {1, 6, 11}.</p></li>
+<li><p>Channel 6 is the most interfered channel at every rig. The TLS agent’s survey
+(<code class="docutils literal notranslate"><span class="pre">.claude/tls16/mspk/survey.txt</span></code>) records group-addressed delivery of 49–93 % against a
+95 % gate.</p></li>
+<li><p>Every AP-less mesh in a building piles onto it.</p></li>
+</ul>
+<p>The mesh’s critical traffic already partly protects itself:</p>
+<ul class="simple">
+<li><p>Data floods (controls, membership, effect pages) go out as one <strong>ACKed, retried unicast
+per live neighbour</strong> under the default <code class="docutils literal notranslate"><span class="pre">GroupPolicy::Unicast</span></code>, which M3a measured at
+100 %.</p></li>
+<li><p><strong>Time beacons are one bare broadcast</strong> (<code class="docutils literal notranslate"><span class="pre">TxClass::Time</span></code>, never retried).</p></li>
+<li><p>A fan-out falls back to a broadcast when no neighbour is known.</p></li>
+</ul>
+</section>
+<section id="choosing-a-channel-at-formation">
+<h3>17.2 Choosing a channel at formation<a class="headerlink" href="#choosing-a-channel-at-formation" title="Link to this heading">¶</a></h3>
+<p>The forming lamp (the gateway-to-be) surveys the candidates before it stages the channel.</p>
+<ul class="simple">
+<li><p><strong>Candidates:</strong> the three non-overlapping channels 1, 6 and 11, the same set
+<code class="docutils literal notranslate"><span class="pre">derived_channel</span></code> uses. Regions with 12/13 add nothing that does not overlap.</p></li>
+<li><p><strong>Why a survey is allowed here:</strong> an AP-less mesh’s control link is the phone’s BLE link,
+and the Wi-Fi radio carries no control traffic. Formation is a one-off. The render task
+keeps running throughout.</p></li>
+<li><p><strong>The survey:</strong> 3 rounds × 3 channels × a 120 ms dwell, about 1.1 s in all, interleaved
+so a burst on one channel does not decide.</p></li>
+<li><p><strong>Measured per channel:</strong></p>
+<ul>
+<li><p>(a) <strong>busy airtime</strong>: the fraction of dwell time the RX ring held frames, from the
+netstack’s reaped RX vectors (lengths × rate).</p></li>
+<li><p>(b) <strong>other meshes</strong>: Splanc mesh adverts heard on the channel. The BLE presence
+beacons of other meshes also count; they carry the mesh tag but not the channel, so the
+survey reads the channel from the adverts.</p></li>
+<li><p>(c) <strong>APs</strong>: beacons from APs that are not ours.</p></li>
+</ul>
+</li>
+<li><p><strong>Score:</strong> <code class="docutils literal notranslate"><span class="pre">busy_permille</span> <span class="pre">+</span> <span class="pre">150</span> <span class="pre">×</span> <span class="pre">meshes</span> <span class="pre">+</span> <span class="pre">50</span> <span class="pre">×</span> <span class="pre">APs</span></code> (lower is better). On a tie the order
+is 1, 11, 6, so 6 loses ties.</p></li>
+<li><p><strong>Result:</strong> the channel goes into the credentials and the <code class="docutils literal notranslate"><span class="pre">JoinAccept</span></code>, as today. A lamp
+joining later learns it from the <code class="docutils literal notranslate"><span class="pre">JoinAccept</span></code> or, over BLE, from the link.</p></li>
+</ul>
+</section>
+<section id="re-evaluating-and-migrating-the-whole-mesh">
+<h3>17.3 Re-evaluating and migrating the whole mesh<a class="headerlink" href="#re-evaluating-and-migrating-the-whole-mesh" title="Link to this heading">¶</a></h3>
+<p><strong>What members measure (already counted).</strong> Every member’s air leg tracks:</p>
+<ul class="simple">
+<li><p>per-neighbour ACK rates: <code class="docutils literal notranslate"><span class="pre">Link.tx_pct</span></code>, from the fan-out unicasts;</p></li>
+<li><p>time beacons heard against expected (the gateway’s beacon period is known).</p></li>
+</ul>
+<p>Members report both in their existing <code class="docutils literal notranslate"><span class="pre">STATUS</span></code>/topology records; no new traffic.</p>
+<p><strong>Trigger</strong> (gateway only):</p>
+<ul class="simple">
+<li><p>The mesh-wide <strong>median link delivery is below 80 %</strong>, or the time-beacon receipt is below
+70 %, <strong>for 5 minutes</strong>.</p></li>
+<li><p>No move in the last 30 minutes.</p></li>
+<li><p>No blob or effect share in flight.</p></li>
+<li><p>The hysteresis keeps a busy hour from causing churn.</p></li>
+</ul>
+<p><strong>Scouting.</strong> The current channel’s score comes from the members’ reports.</p>
+<ul class="simple">
+<li><p>Candidates are surveyed by <strong>one scout at a time</strong>: a member with no control session, no
+BLE link and not the gateway.</p></li>
+<li><p>The scout makes 120 ms off-channel dwells, at most one every 10 s, as the gateway’s
+admin-session command <code class="docutils literal notranslate"><span class="pre">ScanChannel{ch}</span></code>.</p></li>
+<li><p>Its mesh frames ride the fan-out retries (2–12 ms backoff), and a 120 ms absence costs a
+few retried frames.</p></li>
+<li><p>The gateway itself never leaves the channel (§1 rule).</p></li>
+</ul>
+<p><strong>Moving.</strong> The gateway moves only if a candidate scores ≥ 25 % better.</p>
+<ul class="simple">
+<li><p>It floods <strong><code class="docutils literal notranslate"><span class="pre">ChannelMove{to,</span> <span class="pre">at}</span></code></strong> as an admin-session command (sealed and signed like
+any command), with <code class="docutils literal notranslate"><span class="pre">at</span></code> = mesh time + 3 s.</p></li>
+<li><p>Members repeat it in their next two time beacons’ payload slot. At <code class="docutils literal notranslate"><span class="pre">at</span></code>, every member
+retunes. Mesh time is synced to ~1 ms (T5), so the mesh moves within one beacon period.</p></li>
+<li><p>The new channel is persisted in <code class="docutils literal notranslate"><span class="pre">MeshState</span></code> (<code class="docutils literal notranslate"><span class="pre">/lfs/mesh.bin</span></code>), so a reboot comes back on
+it.</p></li>
+<li><p>The gateway’s own BLE control link is unaffected.</p></li>
+</ul>
+<p><strong>Stragglers.</strong> A member that missed the move hears no neighbour for 10 s.</p>
+<ol class="arabic simple">
+<li><p>It first opens a BLE link to a member it hears by beacon (its own mesh tag). The link
+hello carries the channel.</p></li>
+<li><p>Failing that, it sweeps 1/6/11 for its mesh’s adverts, at 200 ms a channel. This reuses
+<code class="docutils literal notranslate"><span class="pre">ChannelRule</span></code>’s existing <code class="docutils literal notranslate"><span class="pre">Camp</span></code> action, which already reports “our mesh’s adverts
+announce another channel”.</p></li>
+</ol>
+<p><strong>Discovery across channels</strong> needs nothing new. BLE beacons are channel-independent (§5), and
+invites and joins already go over a BLE link when the channels differ (§6, §7).</p>
+</section>
+<section id="critical-floods-on-a-shared-channel">
+<h3>17.4 Critical floods on a shared channel<a class="headerlink" href="#critical-floods-on-a-shared-channel" title="Link to this heading">¶</a></h3>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Traffic</p></th>
+<th class="head"><p>Today</p></th>
+<th class="head"><p>After</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Controls, membership, effect pages (<code class="docutils literal notranslate"><span class="pre">TxClass::Data</span></code>)</p></td>
+<td><p>ACKed unicast per live neighbour, ≤ 4 tries</p></td>
+<td><p>unchanged</p></td>
+</tr>
+<tr class="row-odd"><td><p>Data with no neighbour known yet</p></td>
+<td><p>one broadcast</p></td>
+<td><p><strong>sent 3 times</strong> (20 ms apart; receivers already drop duplicates by envelope counter)</p></td>
+</tr>
+<tr class="row-even"><td><p>Time beacons (<code class="docutils literal notranslate"><span class="pre">TxClass::Time</span></code>)</p></td>
+<td><p>one broadcast, never retried</p></td>
+<td><p><strong>ACKed unicast per live neighbour, retried.</strong> Two-step: each beacon carries the completion stamp of the previous beacon <em>to that neighbour</em> (the ACKed attempt’s stamp), so a retry never carries a stale stamp. Above 8 neighbours, a broadcast every other period keeps the airtime bounded.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">ChannelMove</span></code></p></td>
+<td><p>—</p></td>
+<td><p>a Data command (ACKed fan-out), repeated in two time beacons</p></td>
+</tr>
+<tr class="row-even"><td><p>Discovery (hellos, adverts, BLE beacons)</p></td>
+<td><p>broadcast</p></td>
+<td><p>unchanged (periodic, loss tolerated)</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The time-beacon change also stands on its own, for AP-anchored meshes on a busy AP channel. It
+goes first, in its own PR.</p>
+</section>
+<section id="id1">
+<h3>17.5 Tests<a class="headerlink" href="#id1" title="Link to this heading">¶</a></h3>
+<ul class="simple">
+<li><p><strong>meshsim:</strong></p>
+<ul>
+<li><p>a per-channel loss model (channel 6 at 30 % broadcast loss);</p></li>
+<li><p>formation picks the quiet channel;</p></li>
+<li><p>sustained loss → <code class="docutils literal notranslate"><span class="pre">ChannelMove</span></code> → every member on the new channel within one beacon
+period;</p></li>
+<li><p>a straggler finds the mesh over BLE, and again by sweeping;</p></li>
+<li><p>0 control drops and effects never park;</p></li>
+<li><p>time sync within 5 ms at 30 % loss with unicast time beacons, against today’s broadcast
+beacons, which fail it.</p></li>
+</ul>
+</li>
+<li><p><strong>HITL <code class="docutils literal notranslate"><span class="pre">mesh_channel</span></code></strong> (AP-less, 3 DUTs):</p>
+<ul>
+<li><p>formation’s survey and score logged;</p></li>
+<li><p>forced migration with an effect running (all members retuned within 1 s);</p></li>
+<li><p>control 100 % across the move;</p></li>
+<li><p>render fps not down more than 10 %;</p></li>
+<li><p>one DUT held off-air through the move finds the mesh after.</p></li>
+</ul>
+</li>
+<li><p><strong>HITL <code class="docutils literal notranslate"><span class="pre">mesh_invite</span></code> T5</strong> repeated with unicast time beacons.</p></li>
+</ul>
+</section>
+<section id="pr-plan-after-this-stack">
+<h3>17.6 PR plan (after this stack)<a class="headerlink" href="#pr-plan-after-this-stack" title="Link to this heading">¶</a></h3>
+<ol class="arabic simple">
+<li><p><strong>Unicast time beacons + triple no-neighbour broadcast</strong> (crate + meshsim; firmware stamps
+per attempt).</p></li>
+<li><p><strong>Survey at formation</strong> (the netstack’s dwell and RX-busy counters; <code class="docutils literal notranslate"><span class="pre">mesh_admin</span></code> form takes
+the chosen channel when <code class="docutils literal notranslate"><span class="pre">channel</span> <span class="pre">=</span> <span class="pre">0</span></code>).</p></li>
+<li><p><strong><code class="docutils literal notranslate"><span class="pre">ChannelMove</span></code>, scouting and straggler recovery</strong> (crate + meshsim + firmware retune; HITL
+<code class="docutils literal notranslate"><span class="pre">mesh_channel</span></code>).</p></li>
+</ol>
+</section>
+</section>
 </section>
 
         </article>
@@ -1370,6 +1583,7 @@ the member’s render fps (effects keep running) and its mesh delivery.</p></li>
 <li><a class="reference internal" href="#transport-choice">7.1 Transport choice</a></li>
 <li><a class="reference internal" href="#roles-and-limits">7.2 Roles and limits</a></li>
 <li><a class="reference internal" href="#a-the-link-planner-as-built">7.2a The link planner (as built)</a></li>
+<li><a class="reference internal" href="#b-the-firmware-s-link-as-built-on-pr-1156-s-ble-transport">7.2b The firmware’s link (as built, on PR #1156’s BLE transport)</a></li>
 <li><a class="reference internal" href="#ble-heap-and-ram">7.3 BLE heap and RAM</a></li>
 </ul>
 </li>
@@ -1382,6 +1596,15 @@ the member’s render fps (effects keep running) and its mesh delivery.</p></li>
 <li><a class="reference internal" href="#pr-plan-stacked">14. PR plan (stacked)</a></li>
 <li><a class="reference internal" href="#owner-decisions-review-desk-one-per-item">15. Owner decisions (Review Desk, one per item)</a></li>
 <li><a class="reference internal" href="#risks">16. Risks</a></li>
+<li><a class="reference internal" href="#the-channel-of-a-mesh-with-no-ap-follow-up-after-the-stack">17. The channel of a mesh with no AP (follow-up, after the stack)</a><ul>
+<li><a class="reference internal" href="#the-problem">17.1 The problem</a></li>
+<li><a class="reference internal" href="#choosing-a-channel-at-formation">17.2 Choosing a channel at formation</a></li>
+<li><a class="reference internal" href="#re-evaluating-and-migrating-the-whole-mesh">17.3 Re-evaluating and migrating the whole mesh</a></li>
+<li><a class="reference internal" href="#critical-floods-on-a-shared-channel">17.4 Critical floods on a shared channel</a></li>
+<li><a class="reference internal" href="#id1">17.5 Tests</a></li>
+<li><a class="reference internal" href="#pr-plan-after-this-stack">17.6 PR plan (after this stack)</a></li>
+</ul>
+</li>
 </ul>
 </li>
 </ul>
