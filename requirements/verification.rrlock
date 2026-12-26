@@ -168,16 +168,40 @@ cases:
     "[target]": PR-12
   //pi/hitl/harness:mdns_rename:
     "[target]": PR-14
+  //pi/hitl/harness:mesh_agent_tools:
+    "[target]": PR-53
+  //pi/hitl/harness:mesh_app_e2e:
+    "[target]": PR-53
+  //pi/hitl/harness:mesh_apply_at_skew:
+    "[target]": PR-52
+  //pi/hitl/harness:mesh_clock_schedule:
+    "[target]": PR-52
+  //pi/hitl/harness:mesh_effect:
+    "[target]": PR-52
+  //pi/hitl/harness:mesh_gateway:
+    "[target]": PR-53
+  //pi/hitl/harness:mesh_gateway_absent:
+    "[target]": PR-53
+  //pi/hitl/harness:mesh_host_member:
+    "[target]": PR-54
   //pi/hitl/harness:mesh_imu_share:
     "[target]": PR-17
+  //pi/hitl/harness:mesh_invite:
+    "[target]": PR-54
   //pi/hitl/harness:mesh_join_admin:
     "[target]": PR-40
+  //pi/hitl/harness:mesh_lone_gateway:
+    "[target]": PR-53
   //pi/hitl/harness:mesh_neighbour:
     "[target]": PR-17
   //pi/hitl/harness:mesh_reform_heap:
     "[target]": PR-26
+  //pi/hitl/harness:mesh_smoke:
+    "[target]": PR-54
   //pi/hitl/harness:mesh_topic_pub:
     "[target]": PR-17
+  //pi/hitl/harness:mesh_txpower:
+    "[target]": PR-53
   //pi/hitl/harness:no_reboot_no_park:
     "[target]": PR-19
   //pi/hitl/harness:osc_deck_follow:
@@ -186,6 +210,8 @@ cases:
     "[target]": PR-39
   //pi/hitl/harness:p4_big_lamp:
     "[target]": PR-21
+  //pi/hitl/harness:p4_eth_runtime:
+    "[target]": PR-55
   //pi/hitl/harness:preconnect_netstack:
     "[target]": PR-21
   //pi/hitl/harness:rejoin_loop:
