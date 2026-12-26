@@ -152,6 +152,21 @@ def adapter_identity() -> dict:
     return out
 
 
+async def find_by(address, name_filter, scan_seconds: float, find_seconds: float):
+    """`find`, scan after scan, until the DUT is seen or `find_seconds` of scanning passed.
+
+    The rig's containers share one adapter, and it hears no adverts while it connects for
+    another test: one 8 s scan missed a DUT that was advertising throughout (ble_player_e2e,
+    train 1226-443: improv_fresh_join held the adapter for 6 of those 8 s)."""
+    t0 = time.monotonic()
+    while True:
+        dev, nm = await find(address, name_filter, scan_seconds)
+        waited = time.monotonic() - t0
+        if dev is not None or waited >= find_seconds:
+            return dev, nm
+        log(f"[ble-player] not seen in {waited:.0f} s of scanning; scanning again")
+
+
 async def exchange(
     frames,
     address,
@@ -163,6 +178,7 @@ async def exchange(
     gap_ms=0.0,
     max_link_losses=0,
     upload_start=None,
+    find_seconds=40.0,
 ):
     """Send each (already protobuf-encoded) frame in order, awaiting one reply per
     frame — the player protocol is strictly request/reply, so a multi-frame
@@ -174,9 +190,12 @@ async def exchange(
     Each loss is recorded in the result's `link_losses` (frame, error, seconds into
     the exchange), so the gate reports them. A request the device refuses or never
     answers on a live link is NOT a link loss and still fails at once."""
-    dev, nm = await find(address, name_filter, scan_seconds)
+    dev, nm = await find_by(address, name_filter, scan_seconds, find_seconds)
     if dev is None:
-        return {"ok": False, "error": "no player device found in scan"}
+        return {
+            "ok": False,
+            "error": f"no player device found in scan ({find_seconds:g} s of scanning)",
+        }
     device = {"name": nm, "address": dev.address}
     adapter = adapter_identity()
     log(f"[ble-player] using {nm} ({dev.address}) via central {adapter}")
@@ -322,7 +341,13 @@ def main() -> int:
     )
     ex.add_argument("--address", help="target this BLE address (else scan for the Improv service)")
     ex.add_argument("--name", default="", help="only match devices whose name contains this")
-    ex.add_argument("--scan-seconds", type=float, default=8.0)
+    ex.add_argument("--scan-seconds", type=float, default=8.0, help="one scan")
+    ex.add_argument(
+        "--find-seconds",
+        type=float,
+        default=40.0,
+        help="keep scanning this long before the device counts as absent",
+    )
     ex.add_argument("--timeout", type=float, default=30.0)
     ex.add_argument("--connect-tries", type=int, default=5)
     ex.add_argument("--connect-timeout", type=float, default=12.0)
@@ -354,6 +379,7 @@ def main() -> int:
                 a.gap_ms,
                 a.max_link_losses,
                 a.upload_start,
+                a.find_seconds,
             )
         )
     except Exception as e:  # noqa: BLE001 — report to the harness as a failed result

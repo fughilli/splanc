@@ -252,6 +252,7 @@ py_library(
         "upgrade_keeps_wifi_core.py",
         "video_bench_core.py",
         "video_latency_core.py",
+        "wide_osc_core.py",
         "wifi_cadence_core.py",
     ],
     # HITL_BACKEND=pyrite (pi/hitl/sim/README.md): pyrite_backend.py renders the

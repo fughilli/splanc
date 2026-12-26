@@ -526,6 +526,8 @@ pub struct WifiP2p {
     /// beacons and adverts never displace it.
     last_len: u16,
     last_data: [u8; FRAME_MAX],
+    /// Keep `last_data` as it is: the replay check re-sends ONE frame throughout.
+    pub hold_last: bool,
     /// The newest clock reading seen (pump, on_frame): `send` has no clock argument.
     now_us: i64,
     /// The last frame's (armed, done) times, any class (diagnostics, M4), and the last time
@@ -558,6 +560,7 @@ impl WifiP2p {
             readable: Readable::Any,
             last_len: 0,
             last_data: [0; FRAME_MAX],
+            hold_last: false,
             now_us: 0,
             last_tx: TxStamp::default(),
             stamp: None,
@@ -680,13 +683,18 @@ impl WifiP2p {
             None => Dest::Broadcast,
         };
         self.enqueue(frame, dest, class == TxClass::Time)?;
-        if class == TxClass::Data {
+        if class == TxClass::Data && !self.hold_last {
             let i = (self.tx_head + self.tx_len - 1) % TXQ;
             let n = self.txq[i].len as usize;
             self.last_data[..n].copy_from_slice(&self.txq[i].buf[..n]);
             self.last_len = n as u16;
         }
         Ok(())
+    }
+
+    /// The envelope [`WifiP2p::replay_last`] re-sends (empty: none yet).
+    pub fn last_envelope(&self) -> &[u8] {
+        p2p::parse(&self.last_data[..self.last_len as usize]).map_or(&[], |p| p.payload)
     }
 
     /// Re-send the last data frame verbatim (same envelope, same counter): what an attacker
@@ -1731,6 +1739,14 @@ mod tests {
         assert_eq!(r.armed.len(), before + 1);
         let p = p2p::parse(&r.armed[before].0).unwrap();
         assert_eq!((p.da, p.payload), (p2p::BROADCAST, &env[..]));
+        // Held, a later data frame does not displace it either.
+        assert_eq!(w.last_envelope(), &env[..]);
+        w.hold_last = true;
+        w.queue(0, &envelope(6, 0x3170), None, TxClass::Data).unwrap();
+        assert_eq!(w.last_envelope(), &env[..]);
+        w.hold_last = false;
+        w.queue(0, &envelope(7, 0x3170), None, TxClass::Data).unwrap();
+        assert_eq!(w.last_envelope(), &envelope(7, 0x3170)[..]);
     }
 
     /// A full queue is back-pressure; may_send says so first.

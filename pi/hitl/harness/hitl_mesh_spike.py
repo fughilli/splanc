@@ -258,7 +258,16 @@ class Bench:
         tx.mesh("txstart", m, 5.0, tag=tag)
         tries = int(kw.get("tries", 1))
         budget = n * (iv_us / 1e6) * 1.5 + n * tries * 0.012 + 10
-        tx.mesh("txend", m, budget, tag=tag)
+        try:
+            tx.mesh("txend", m, budget, tag=tag)
+        except TimeoutError:
+            # The console can drop a line. The job's own totals say whether it ran to the end:
+            # `tx tag=` with every frame counted, asked for again (train 1226-445: no txend for
+            # one job of 53, the lamp idle again two seconds after its start).
+            _, done, _ = tx.stats()
+            if not done or done.tag != int(tag) or done.frames != n:
+                raise
+            _log(f"[mesh_spike] {name}: no txend line for tag {tag}, but all {n} frames went out")
         time.sleep(0.5)  # the last frames / pongs land
         for _ in range(3):
             rxs, _, got = rx.stats()
