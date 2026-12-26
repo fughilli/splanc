@@ -1,6 +1,6 @@
 """board_apply_core: the full-erase -> BOARD -> port-reset verdict (rig-4 XIAO, 2026-12-24)."""
 
-from board_apply_core import result_line, verdict
+from board_apply_core import flash_path_verdict, result_line, verdict
 
 FLASH = "Wrote 2259888 bytes at 0x001c0000\nHard resetting via RTS pin...\n=== FLASHED rc=0\n"
 BOOT1 = (
@@ -125,3 +125,47 @@ def test_the_port_reset_record_is_not_a_crash():
 
 def test_result_line():
     assert result_line("PASS", "ok") == "[board-apply] RESULT verdict=PASS ok"
+
+
+# --- phase 1: the real hitl-flash path ------------------------------------------------
+
+# The 1226-457 XIAO flash (c6-86ff9c), trimmed: one open per step rolled it back.
+OLD_HITL_FLASH = """\
+[ota] layout=loader+app slot=app pending=1 net_required=0 crash_count=0 last=
+[board] xiao-c6 applied (saved for the next boot)
+rst:0x15 (USB_UART_HPSYS),boot:0x1e (SPI_FAST_FLASH_BOOT)
+[t=358] [loader] app rolled back by a power cut during its verify window: retrying it once
+[ota] layout=loader+app slot=app pending=1 net_required=0 crash_count=0 last=
+[wifi] TXATTEN 20 dB (power byte 0x04)
+rst:0x15 (USB_UART_HPSYS),boot:0x1e (SPI_FAST_FLASH_BOOT)
+[t=356] [loader] recovery: reason=rolled_back last=
+hitl-flash: DUT board xiao-c6 applied
+"""
+
+NEW_HITL_FLASH = """\
+[ota] layout=loader+app slot=app pending=1 net_required=0 crash_count=0 last=
+[board] xiao-c6 applied (saved for the next boot)
+[wifi] TXATTEN 20 dB (power byte 0x04)
+[ota] healthy after 20000 ms: marked valid
+hitl-flash: DUT board xiao-c6 applied
+hitl-flash: DUT TX attenuation 20 dB applied
+[ota] layout=loader+app slot=app pending=0 net_required=0 crash_count=0 last=
+"""
+
+
+def test_the_real_flash_path_that_rolled_back_fails():
+    status, why = flash_path_verdict(OLD_HITL_FLASH, 0)
+    assert status == "FAIL" and "update loader" in why
+    rig = (
+        "hitl-flash: RIG: DUT c6-86ff9c (/dev/ttyACM0) came up in its update loader after the flash"
+    )
+    assert flash_path_verdict(rig, 4)[0] == "FAIL"
+
+
+def test_the_real_flash_path_held_until_valid_passes():
+    assert flash_path_verdict(NEW_HITL_FLASH, 0)[0] == "PASS"
+    # returned before the install was confirmed
+    early = NEW_HITL_FLASH.replace("[ota] healthy after 20000 ms: marked valid\n", "")
+    status, why = flash_path_verdict(early, 0)
+    assert status == "FAIL" and "marked valid" in why
+    assert flash_path_verdict(NEW_HITL_FLASH.replace("[board] xiao-c6 applied", ""), 0)[0] == "FAIL"

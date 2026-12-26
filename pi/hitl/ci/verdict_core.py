@@ -89,6 +89,9 @@ _RIG_DOWN = [
     # The rig could not resolve a network DUT's mDNS name (hitl_client.assert_reachable):
     # the rig's avahi is down.
     ("rig_mdns", re.compile(r"\brig could not resolve DUT name\b")),
+    # The flash left a DUT in its update loader, not the app (provision.check_not_in_loader,
+    # hitl-flash's own "RIG:" line): rig trouble, named with the unit and the loader's reason.
+    ("dut_in_loader", re.compile(r"\bcame up in its update loader after the flash\b")),
 ]
 # The rig went away UNDER a running test (hitl_client.RigLost: the holder's container
 # or reservation vanished mid-test — a daemon restart that could not re-adopt it, a

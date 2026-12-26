@@ -68,6 +68,7 @@ py_test(
         "test_hardware_config_pattern.py",
         "test_heap_census.py",
         "test_heavy_effect_reachability_core.py",
+        "test_hitl_flash_post.py",
         "test_hitl_metrics.py",
         "test_hitl_select.py",
         "test_hitl_verdict.py",
@@ -177,7 +178,7 @@ py_test(
         "//pi/hitl/ci:infra_incidents.toml",
         "//pi/hitl/ci:quarantine.toml",
         "//pi/hitl/ci:overrides.toml",
-        "//pi/hitl:nix/container.nix",  # test_esptool_reset: toolbox/harness parity
+        "//pi/hitl:nix/container.nix",  # test_esptool_reset, test_hitl_flash_post
         "//pi/hitl:nix/hitl-darwin.nix",  # test_darwin_session_env: Mac session PATH
         "//pi/hitl:scripts/seed-bridge-recovery.sh",  # test_bridge_recovery_freshness
         "//pi/hitl/harness:BUILD.bazel",  # test_pool_timeouts

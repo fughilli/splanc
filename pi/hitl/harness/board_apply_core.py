@@ -78,5 +78,24 @@ def verdict(text: str, board: str = "xiao-c6") -> tuple[str, str]:
     return "PASS", "BOARD applied live; the install survived the port reset and was marked valid"
 
 
+def flash_path_verdict(text: str, rc: int, board: str = "xiao-c6") -> tuple[str, str]:
+    """("PASS" | "FAIL", why) for the real flash path: `hitl-flash --erase-fs --monitor`
+    of the loader-layout bundle with the board step forced on (HITL_FLASH_BOARD). The
+    first phase replayed BOARD plus ONE port reset and passed while hitl-flash itself
+    opened the port twice more (board, TX attenuation, monitor) and rolled every rig-4
+    XIAO back (trains 1226-455/457); this one runs what CI runs."""
+    if _ROLLED_BACK.search(text) or "came up in its update loader" in text:
+        return "FAIL", "hitl-flash left the install in the update loader (rolled back)"
+    if rc != 0:
+        return "FAIL", f"hitl-flash rc={rc}"
+    if f"[board] {board}" not in text:
+        return "FAIL", f"the app never answered BOARD {board} during hitl-flash"
+    if _CRASH.search(text):
+        return "FAIL", "the app crashed during hitl-flash"
+    if not _HEALTHY.search(text):
+        return "FAIL", "hitl-flash returned before the install was marked valid"
+    return "PASS", "hitl-flash applied the board and held the port until the install was valid"
+
+
 def result_line(status: str, why: str) -> str:
     return f"[board-apply] RESULT verdict={status} {why}"

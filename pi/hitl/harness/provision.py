@@ -146,16 +146,91 @@ def no_ap(tag: str, res) -> int:
     return 1
 
 
+class DutInLoaderError(RuntimeError):
+    """The flash left the DUT in its update loader, not the app (a rolled-back
+    install). Rig trouble, named as such for the CI verdict (verdict_core
+    `dut_in_loader`, a RIG_DOWN), not left for a test to meet as "the device is in its
+    update loader" (rig-4's XIAOs, trains 1226-455/457)."""
+
+
+_LOADER_LINE = re.compile(r"\[loader\] (?:recovery: reason=|status reason=)([a-z_]+)")
+_VALID_LINE = re.compile(r"\[ota\] healthy after \d+ ms: marked valid")
+_RIG_FLASH_LOADER = re.compile(
+    r"hitl-flash: RIG: (DUT .*came up in its update loader after the flash.*)"
+)
+_LAYOUT_LINE = re.compile(r"\[ota\] layout=loader\+app\b.*\bpending=(\d)")
+
+
+def loader_reason(text: str) -> str | None:
+    """The update loader's reason when the latest boot state in a flash/console log is
+    the loader serving (its recovery / status lines; the one-retry line is not one),
+    else None. A later app boot ("[ota] layout=..." / "marked valid") clears it. The
+    rig side's hitl-flash reads the console the same way (nix/container.nix
+    boot_state)."""
+    reason = None
+    for ln in (text or "").splitlines():
+        m = _LOADER_LINE.search(ln)
+        if m:
+            reason = m.group(1)
+        elif _VALID_LINE.search(ln) or _LAYOUT_LINE.search(ln):
+            reason = None
+    return reason
+
+
+_FAIL_FLASH_LOADER = re.compile(r"hitl-flash: FAIL: (the flashed firmware .*fell back to .*)")
+_BOOT_DIED_RESET = re.compile(r"\[loader\] app boot died at step \d+.*?\breset=(\d+)")
+# esp_reset_reason_t of a host-caused reset (USB-Serial-JTAG, JTAG): hitl_flash.HOST_RESETS.
+_HOST_RESETS = (11, 12)
+
+
+def check_not_in_loader(text: str, res=None, expect_app: bool = True) -> None:
+    """When the flash output ends with the DUT in its update loader: raise
+    DutInLoaderError (rig trouble) if the flash did not land (reason no_app /
+    incomplete) or the host reset the new app out of its verify window (its last boot
+    died on a USB/JTAG reset); raise FlashError (a product FAIL, never rerun as rig
+    trouble) if the new firmware fell back to the loader by itself. hitl-flash
+    classifies the same way (hitl_flash.loader_verdict) and says which; this reads
+    its line first and only judges the console itself for an older hitl-flash.
+    `expect_app=False` (a bundle with no app): the loader serving is expected."""
+    text = text or ""
+    m = _RIG_FLASH_LOADER.search(text)
+    if m:  # hitl-flash said it itself (rc=4), naming the unit
+        raise DutInLoaderError(f"rig trouble: {m.group(1)}")
+    m = _FAIL_FLASH_LOADER.search(text)
+    if m:  # rc=5: the firmware's own fault
+        raise FlashError(f"FAIL: {m.group(1)}")
+    reason = loader_reason(text)
+    if reason is None or not expect_app:
+        return
+    unit = getattr(res, "_unit", None) or getattr(res, "unit", None) or "?"
+    server = getattr(res, "server", None)
+    rig = f" (rig {server})" if server else ""
+    resets = [int(x) for x in _BOOT_DIED_RESET.findall(text)]
+    host_reset = reason == "rolled_back" and resets and resets[-1] in _HOST_RESETS
+    if reason in ("no_app", "incomplete") or host_reset:
+        raise DutInLoaderError(
+            f"rig trouble: DUT {unit} came up in its update loader after the flash "
+            f"(reason={reason}), not the app{rig}"
+        )
+    died = f", last boot died with reset={resets[-1]}" if resets else ""
+    raise FlashError(
+        f"FAIL: the flashed firmware on DUT {unit} did not stay up: it fell back to its "
+        f"update loader (reason={reason}{died}){rig}"
+    )
+
+
 class FlashError(RuntimeError):
     """hitl-flash failed. Deliberately NOT a HarnessError, so no driver's bench
     handler can turn it into a SKIP: it propagates and fails the test."""
 
 
-def check_flash(proc, lines: int = 40):
+def check_flash(proc, lines: int = 40, res=None):
     """Raise FlashError (with the tail of hitl-flash's output) unless the flash
     succeeded; return `proc`. Wrap every `hitl-flash` call whose result a driver would
     otherwise ignore: a failed flash must FAIL, not test whatever image was already on
-    the board (owner rule, 2026-12-04; pi/hitl/ci/README.md)."""
+    the board (owner rule, 2026-12-04; pi/hitl/ci/README.md). A DUT left in its update
+    loader raises DutInLoaderError first (rig trouble; `res` names the unit)."""
+    check_not_in_loader((proc.stdout or "") + (proc.stderr or ""), res)
     if proc.returncode != 0:
         out = ((proc.stdout or "") + (proc.stderr or "")).strip().splitlines()[-lines:]
         raise FlashError(f"FAIL: flash failed rc={proc.returncode}\n" + "\n".join(out))
