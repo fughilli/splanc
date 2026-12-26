@@ -665,6 +665,39 @@ cache-safe, so a flash write mid-frame would stall the refill and glitch the
 wire (the Bug A failure class the whole-frame DMA fixed), unless flash writes
 are gated to the inter-frame gap.</p>
 </section>
+<section id="the-esp32-p4-s-internal-dma-heap">
+<h2>The ESP32-P4’s internal DMA heap<a class="headerlink" href="#the-esp32-p4-s-internal-dma-heap" title="Link to this heading">¶</a></h2>
+<p>The P4 has 32 MB of PSRAM, but the LED buffers, the SDIO link to its C6 and the Ethernet
+driver need internal, DMA-capable RAM, and static RAM comes straight out of it.
+<code class="docutils literal notranslate"><span class="pre">//firmware/player_app:p4_internal_ram_budget_test</span></code> predicts what each configuration leaves
+from the ELF and measured line items (<code class="docutils literal notranslate"><span class="pre">p4_internal_ram_budget.json</span></code>). On main, 2026-12-25:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Configuration</p></th>
+<th class="head text-right"><p>Left over</p></th>
+<th class="head"><p>Gated</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>1024 + 1024 LEDs, C6 link</p></td>
+<td class="text-right"><p>33,012</p></td>
+<td><p>yes, at least 16 KB</p></td>
+</tr>
+<tr class="row-odd"><td><p>512 + 512 LEDs, C6 link, Ethernet</p></td>
+<td class="text-right"><p>31,016</p></td>
+<td><p>yes, at least 16 KB</p></td>
+</tr>
+<tr class="row-even"><td><p>1024 + 1024 LEDs, C6 link, Ethernet</p></td>
+<td class="text-right"><p>-10,072</p></td>
+<td><p>no: Ethernet already fails here (<code class="docutils literal notranslate"><span class="pre">emac_init</span></code>)</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">board.max_leds</span></code> can’t protect these on the P4: <code class="docutils literal notranslate"><span class="pre">led_store_begin</span></code> sizes it from
+<code class="docutils literal notranslate"><span class="pre">esp_get_free_heap_size()</span></code>, which counts PSRAM, so it is always 2048.</p>
+</section>
 </section>
 
         </article>
@@ -728,6 +761,7 @@ are gated to the inter-frame gap.</p>
 <li><a class="reference internal" href="#what-the-chart-can-t-see-runtime-heap">What the chart can’t see (runtime heap)</a></li>
 <li><a class="reference internal" href="#reduction-roadmap">Reduction roadmap</a></li>
 <li><a class="reference internal" href="#led-capacity-1024-per-channel">LED capacity (1024 per channel)</a></li>
+<li><a class="reference internal" href="#the-esp32-p4-s-internal-dma-heap">The ESP32-P4’s internal DMA heap</a></li>
 </ul>
 </li>
 </ul>
