@@ -255,6 +255,35 @@ async def _rounds(
                 pass
 
 
+def lease_all(duts: list, start, wait_ip, lease) -> None:
+    """Onto the AP, the DUTs' DHCP waits in parallel (one after another cost ~3x one
+    lease): `start(d)` (send PROV) on every DUT, `wait_ip(d, mark)` per DUT in its own
+    thread, then `lease(d, mark, ip)` (tunnels etc.) one DUT at a time, in order. Raises
+    the first DUT's error."""
+    marks = {}
+    for d in duts:
+        marks[d.label] = d.mark()
+        start(d)
+    ips: dict[str, str] = {}
+    errs: dict[str, BaseException] = {}
+
+    def one(d) -> None:
+        try:
+            ips[d.label] = wait_ip(d, marks[d.label])
+        except BaseException as e:  # noqa: BLE001 — re-raised below, in the caller
+            errs[d.label] = e
+
+    ts = [threading.Thread(target=one, args=(d,)) for d in duts]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    for d in duts:
+        if d.label in errs:
+            raise errs[d.label]
+        lease(d, marks[d.label], ips[d.label])
+
+
 def run(args: argparse.Namespace) -> int:
     os.makedirs(args.out, exist_ok=True)
     os.environ["HITL_SERIAL_CAPTURE"] = "0"  # the bridge owns the tty and logs every line
@@ -271,7 +300,10 @@ def run(args: argparse.Namespace) -> int:
     duts: list[TimeDut] = []
 
     @contextmanager
-    def phase(name: str):
+    def phase(name: str, snapshot: bool = True):
+        """A timed step. `snapshot`: ask every DUT for its MESH TIME report after it
+        (off while the mesh is off: nobody answers, and each DUT's two 8 s timeouts cost
+        48 s for a report the verdict never reads)."""
         t0 = time.monotonic()
         marks = {d.label: d.mark() for d in duts}
         p = phases.setdefault(name, {})
@@ -286,13 +318,14 @@ def run(args: argparse.Namespace) -> int:
         phase_timer.record(f"step/{name}", t0, time.monotonic())
         p["resets"] = sum(1 for d in duts for t in d.since(marks[d.label]) if is_reset(t))
         p["render"] = {d.label: render(d.since(marks[d.label])) for d in duts}
-        snap = {}
-        for d in duts:
-            try:
-                snap[d.label] = d.time_report()
-            except Exception as e:  # noqa: BLE001
-                snap[d.label] = {"error": repr(e)}
-        p["time"] = snap
+        if snapshot:
+            snap = {}
+            for d in duts:
+                try:
+                    snap[d.label] = d.time_report()
+                except Exception as e:  # noqa: BLE001
+                    snap[d.label] = {"error": repr(e)}
+            p["time"] = snap
         _log(
             f"{name}: {json.dumps({k: v for k, v in p.items() if k not in ('time',)}, default=str)[:1500]}"
         )
@@ -396,8 +429,8 @@ def run(args: argparse.Namespace) -> int:
         # ---- onto the AP, then a map + an effect on every DUT -------------------------------
         fwd: dict[str, ExitStack] = {}
 
-        def lease(d: TimeDut, since: int) -> None:
-            d.ip = _wait_lease(d, since, args.lease_timeout)
+        def lease(d: TimeDut, since: int, ip: str | None = None) -> None:
+            d.ip = ip or _wait_lease(d, since, args.lease_timeout)
             if d.label in fwd:
                 fwd.pop(d.label).close()
             es = ExitStack()
@@ -408,10 +441,12 @@ def run(args: argparse.Namespace) -> int:
             _log(f"{d.label} ({d.res._unit}) leased {d.ip} (wss {d.url})")
 
         t_prov = time.monotonic()
-        for d in duts:
-            m = d.mark()
-            d.send(f"PROV {ssid} {psk}", secret=True)
-            lease(d, m)
+        lease_all(
+            duts,
+            lambda d: d.send(f"PROV {ssid} {psk}", secret=True),
+            lambda d, m: _wait_lease(d, m, args.lease_timeout),
+            lease,
+        )
         phase_timer.record("setup/lease", t_prov, time.monotonic())
         t_fx = time.monotonic()
         for d in duts:
@@ -438,7 +473,7 @@ def run(args: argparse.Namespace) -> int:
             if not args.no_ap_lock:
                 ap.enter_context(duts[0].res.ap_lock("mesh_apply_at_skew"))
 
-            with phase("baseline"):
+            with phase("baseline", snapshot=False):  # mesh not on yet
                 time.sleep(args.render_seconds)
 
             mesh_id = f"{secrets.randbits(31) | 1:08x}"
@@ -605,7 +640,7 @@ def run(args: argparse.Namespace) -> int:
                         p.setdefault("regs", []).extend(t for t in a.since(m) if "[mesh] reg " in t)
                     p["floor_off"] = a.time_report().get("time", {}).get("floor_off")
 
-            with phase("off") as p:
+            with phase("off", snapshot=False) as p:  # MESH OFF: nothing answers
                 for d in duts:
                     m = d.mark()
                     d.send("MESH OFF")
