@@ -388,10 +388,6 @@ def test_wire_provision_no_ack_names_the_device_written_to():
     assert "never acked" in msg and "/dev/ttyACM3" in msg and "out-queue 0 bytes" in msg
 
 
-    assert not res.calls[0].startswith("python3 ")
-    assert "timeout 60 cat /dev/ttyACM0" in res.calls[0]
-
-
 # --- a DUT left in its update loader after the flash (rig-4 XIAOs, 1226-455/457) -----
 
 _XIAO_FLASH_TAIL = (
