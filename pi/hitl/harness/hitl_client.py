@@ -2112,6 +2112,49 @@ def choose_quoted_host(
     return rng.choice(sorted(b for b, t in quotes.items() if t == best))
 
 
+def schedule_backlog(schedule: dict, priority: str, unit_type: str | None) -> float:
+    """A lower bound (s) on when a new request of `priority` could start on a host,
+    from its GET /schedule (pure): the board-seconds of every QUEUED slot in a class
+    at or ahead of ours, on units of `unit_type`, spread over those units.
+
+    POST /quote alone cannot say this: the daemon plans a waiter younger than its
+    reserve-after (30 min) as a non-binding ETA that blocks no one, so a rig with
+    twenty young gangs queued quotes as if it had none, and a whole CI burst of
+    gangs lands on it (2026-12-25 22:02Z: 16 of 16 gangs to one rig, then 9 more
+    at 22:23Z, while three rigs had short queues; quote 300 s for 10 gangs queued
+    ahead in the engine itself). The daemon still lists those waiters, with their
+    units and estimates, in /schedule."""
+    try:
+        rank = PRIORITY_CLASSES.index(priority)
+    except ValueError:
+        rank = len(PRIORITY_CLASSES) - 1
+    ahead_classes = set(PRIORITY_CLASSES[: rank + 1])
+    types = {u.get("name"): u.get("type") for u in schedule.get("units") or []}
+    pool = [n for n, t in types.items() if unit_type is None or t == unit_type]
+    if not pool:
+        return 0.0
+    board_s = 0.0
+    for sl in schedule.get("slots") or []:
+        if sl.get("running") or sl.get("priority") not in ahead_classes:
+            continue
+        units = [u for u in sl.get("units") or [] if u in pool]
+        if not units and not sl.get("units"):
+            # Not placeable in the plan at all: count its members from the shape.
+            shape = sl.get("shape") or ""
+            if unit_type is None or unit_type in shape:
+                units = [None] * sum(int(n) for n in re.findall(r"(\d+)x\[", shape))
+        board_s += len(units) * float(sl.get("estimate_seconds") or 0)
+    return board_s / len(pool)
+
+
+def queued_backlog(base: str, priority: str, unit_type: str | None, timeout: float = 5.0) -> float:
+    """schedule_backlog of `base`'s GET /schedule; 0 when it has none or doesn't answer."""
+    try:
+        return schedule_backlog(_get(base + "/schedule", timeout=timeout), priority, unit_type)
+    except Exception:  # noqa: BLE001 (planner off = 404, or unreachable: quote alone)
+        return 0.0
+
+
 def quote(base: str, body: dict, timeout: float = 10.0) -> float | None:
     """POST /quote: the planned start (s from now) for `body`, or None when the
     daemon has no planner (404), finds it infeasible, or doesn't answer."""
