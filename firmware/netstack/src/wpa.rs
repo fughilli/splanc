@@ -479,6 +479,29 @@ impl Supplicant {
         Step::Ignored
     }
 
+    /// The authenticator repeats message 3 when it didn't get our message 4, in clear: it
+    /// installs the keys only then. Answer it again (message 4 with this frame's replay
+    /// counter), or it ends the session with reason 15, "4-way handshake timeout", 3 s later.
+    /// Keys and packet numbers stay as they are: installing them again on a repeated message
+    /// 3 is the KRACK attack. The frame arrives unprotected on a link that is up, so nothing
+    /// but a message 3 with a valid MIC and a newer replay counter changes anything.
+    pub fn on_m3_again(&mut self, frame: &[u8], out: &mut Buf<128>) -> Option<usize> {
+        const M3: u16 = KEY_INFO_MIC | KEY_INFO_ACK | KEY_INFO_INSTALL | KEY_INFO_KEY_TYPE;
+        let k = EapolKey::parse(frame)?;
+        let replay = &frame[EAPOL_HDR + 5..EAPOL_HDR + 13]; // big-endian: compares as bytes
+        if self.state != HsState::Done
+            || k.key_info & M3 != M3
+            || replay <= &self.replay[..]
+            || !self.verify_mic(frame)
+        {
+            return None;
+        }
+        self.replay.copy_from_slice(replay);
+        let ver = k.key_info & 0x0007;
+        self.build_reply(KEY_INFO_KEY_TYPE | KEY_INFO_MIC | KEY_INFO_SECURE | ver, &[0u8; 32], &[], out)
+            .ok()
+    }
+
     /// Diagnostic: report, without mutating state, how this frame parses under the
     /// current PTK. bits: 0=parse_ok 1=has_mic 2=install 3=ack 4=secure 5=mic_ok,
     /// 8..16 = parsed key_info.
@@ -750,5 +773,76 @@ mod tests {
         let step = sup.on_eapol(&m3, &NoUnwrap, &mut out2);
         assert!(matches!(step, Step::Installed));
         assert_eq!(sup.state, HsState::Done);
+    }
+
+    /// A supplicant that finished the 4-way with message 3 at replay counter `n`.
+    fn connected(n: u8) -> Supplicant {
+        let mut sup = Supplicant::new([0x11u8; 32], [0xa0; 6], [0xb0; 6], [0xc0u8; 32]);
+        let mut out: Buf<128> = Buf::new();
+        let m1 = eapol(KEY_INFO_ACK, &[0xe0u8; 32], None);
+        assert!(matches!(sup.on_eapol(&m1, &NoUnwrap, &mut out), Step::Send(_)));
+        let mut out: Buf<128> = Buf::new();
+        assert!(matches!(sup.on_eapol(&m3(&sup, n), &NoUnwrap, &mut out), Step::Installed));
+        sup
+    }
+
+    /// Message 3 with replay counter `n` and a MIC valid under `sup`'s KCK.
+    fn m3(sup: &Supplicant, n: u8) -> [u8; 99] {
+        let info = KEY_INFO_MIC | KEY_INFO_ACK | KEY_INFO_INSTALL | KEY_INFO_KEY_TYPE | KEY_INFO_SECURE | 2;
+        signed(sup, info, n)
+    }
+
+    fn signed(sup: &Supplicant, info: u16, n: u8) -> [u8; 99] {
+        let mut f = eapol(info, &[0xe0u8; 32], None);
+        f[EAPOL_HDR + 12] = n; // the replay counter's last byte
+        let mut mic = [0u8; 20];
+        hmac_sha1(&sup.ptk().kck, &[&f[..]], &mut mic);
+        f[4 + 77..4 + 93].copy_from_slice(&mic[..16]);
+        f
+    }
+
+    #[test]
+    fn a_repeated_m3_gets_m4_again_and_no_key_changes() {
+        let mut sup = connected(2);
+        let (tk, kck, gtk) = (sup.ptk().tk, sup.ptk().kck, sup.gtk().to_vec());
+        for n in [3u8, 4, 5] {
+            let mut out: Buf<128> = Buf::new();
+            let again = m3(&sup, n);
+            assert!(sup.on_m3_again(&again, &mut out).is_some());
+            let m4 = out.as_slice();
+            assert_eq!(m4[EAPOL_HDR + 12], n, "message 4 echoes the repeat's replay counter");
+            assert!(verify_eapol_mic(&kck, m4));
+            let info = u16::from_be_bytes([m4[5], m4[6]]);
+            assert_eq!(info & (KEY_INFO_ACK | KEY_INFO_INSTALL), 0);
+        }
+        assert_eq!((sup.ptk().tk, sup.ptk().kck, sup.gtk().to_vec()), (tk, kck, gtk));
+        assert_eq!(sup.state, HsState::Done);
+    }
+
+    #[test]
+    fn nothing_else_in_clear_changes_a_link_that_is_up() {
+        let mut sup = connected(2);
+        let tk = sup.ptk().tk;
+        let old = m3(&sup, 2);
+        let mut forged = m3(&sup, 9);
+        forged[4 + 80] ^= 1; // the MIC
+        let m1 = eapol(KEY_INFO_ACK, &[0x55u8; 32], None); // would derive another PTK
+        let group = signed(&sup, KEY_INFO_MIC | KEY_INFO_ACK | KEY_INFO_SECURE | 2, 9);
+        for f in [&old[..], &forged[..], &m1[..], &group[..], &old[..40]] {
+            let mut out: Buf<128> = Buf::new();
+            assert_eq!(sup.on_m3_again(f, &mut out), None);
+        }
+        assert_eq!((sup.ptk().tk, sup.state), (tk, HsState::Done));
+        let mut out: Buf<128> = Buf::new();
+        let next = m3(&sup, 3); // a forgery's counter must not shut out the real repeat
+        assert!(sup.on_m3_again(&next, &mut out).is_some());
+    }
+
+    #[test]
+    fn a_repeated_m3_before_the_first_is_not_answered() {
+        let mut sup = Supplicant::new([0x11u8; 32], [0xa0; 6], [0xb0; 6], [0xc0u8; 32]);
+        let mut out: Buf<128> = Buf::new();
+        let f = m3(&sup, 1);
+        assert_eq!(sup.on_m3_again(&f, &mut out), None);
     }
 }

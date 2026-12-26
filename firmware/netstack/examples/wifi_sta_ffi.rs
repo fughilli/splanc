@@ -196,6 +196,18 @@ pub extern "C" fn ns_wpa_on_eapol(eapol: *const u8, len: u32, out: *mut u8, cap:
     }
 }
 
+/// An unprotected EAPOL frame on a link that is up: if it is the AP repeating message 3 (it
+/// never got our message 4), writes message 4 to `out` and returns its length; else 0.
+#[no_mangle]
+pub extern "C" fn ns_wpa_on_m3_again(eapol: *const u8, len: u32, out: *mut u8, cap: u32) -> u32 {
+    unsafe {
+        let Some(sup) = SUP.as_mut() else { return 0 };
+        let n = sup.on_m3_again(core::slice::from_raw_parts(eapol, len as usize)).min(cap as usize);
+        core::ptr::copy_nonoverlapping(sup.last_tx().as_ptr(), out, n);
+        n as u32
+    }
+}
+
 /// CCMP-protect an outbound data frame IN PLACE: `hdr` is the 802.11 header (Protected bit
 /// set, 26 bytes for QoS Data); the LLC/SNAP + L3 payload is already at
 /// `frame[hdr_len + 8..][..payload_len]` (`ccmp::ccmp_body_offset`). Writes the header and
