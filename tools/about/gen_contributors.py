@@ -113,7 +113,9 @@ def commit_authors(head: str) -> dict[str, set[str]]:
 def commit_subsystems(head: str) -> dict[str, set[str]]:
     """Commit -> the subsystems it touched."""
     out: dict[str, set[str]] = {}
-    for entry in run("git", "log", "--name-only", "--no-renames", "--format=%x00%H", head).split("\0")[1:]:
+    for entry in run("git", "log", "--name-only", "--no-renames", "--format=%x00%H", head).split(
+        "\0"
+    )[1:]:
         oid, *paths = entry.split("\n")
         out[oid] = {s for p in paths if p and (s := subsystem(p))}
     return out
