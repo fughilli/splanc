@@ -2618,12 +2618,18 @@ extern "C" int32_t lm_mesh_app(uint32_t conn, const uint8_t *in, size_t len, uin
   // The mesh off (no block): this player still answers its own arms (get_mesh state{on: false},
   // mesh_send result{error: NO_MESH}; ns_mesh_app_off), so the app's mesh section stays hidden.
   if (!g_mesh || !ns_mesh_app) {
+    lm_mesh::push_listen();  // get_mesh says why it isn't listening (MeshState.listen)
     int32_t r = ns_mesh_app_off ? ns_mesh_app_off(in, (uint32_t)len, out, (uint32_t)cap) : -2;
     // -4: mesh_admin provision / leave (M7): the mesh comes on first, then handles it (a
     // join persists the state; leave erases it and turns the mesh off again).
     if (r != -4) return r;
     lm_mesh::BelowRender below;  // building the mesh (PR-40)
-    if (!lm_mesh::on()) {
+    // A new join is refused under the heap floor unless the app asked to join anyway
+    // (MeshProvision.force, after saying what may happen): then it warns like MESH ON force.
+    lm_mesh::g_on_force = ns_mesh_admin_force && ns_mesh_admin_force(in, (uint32_t)len);
+    const bool up = lm_mesh::on();
+    lm_mesh::g_on_force = false;
+    if (!up) {
       // Say why (NO_MEMORY with the bytes it needed, or UNSUPPORTED), as a mesh_admin
       // result: falling through to the player core answered a bare error{unsupported}.
       return ns_mesh_admin_refuse ? ns_mesh_admin_refuse(in, (uint32_t)len, out, (uint32_t)cap,
@@ -2637,6 +2643,7 @@ extern "C" int32_t lm_mesh_app(uint32_t conn, const uint8_t *in, size_t len, uin
   // late (mesh_effect deck_b, #867: one 21 ms frame as the gateway sent the crossfade's op).
   // No deadline: the app's mesh_send waits on its reply, not on a handshake timer. A mesh_send's
   // inner (-3) is dispatched by the caller after this returns, at loopTask's own priority.
+  lm_mesh::push_low();  // get_mesh says when it runs under the heap floor (listen state 7)
   lm_mesh::BelowRender below;
   return ns_mesh_app(g_mesh, conn, in, (uint32_t)len, esp_timer_get_time(), out, (uint32_t)cap, inner, inner_len);
 }

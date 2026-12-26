@@ -26,8 +26,13 @@ namespace lm_mesh_disc_pause {
 //  - kBleConnect: a central connecting costs ~9.7 KB at once (controller link state, ACL
 //    buffers at DLE 251): 29,936 -> 20,200, 32,792 -> 23,264 and 47,356 -> 37,436 free.
 //    It lands before any loop pass can react, so the pause below can't cover it.
-//  - kAfterOn: what the rest of setup takes after discovery turns on at boot (34,644 B
-//    free after the block, 30,188 idle: 4,456 B), with 1.5 KB to spare.
+//  - kAfterOn: what a listening mesh and an app session add after the block: the mesh's own
+//    allocations after ON (~1.7 KB) and the app's wss/TLS session (~4.4 KB). Not boot-only:
+//    34,644 B free after the block at boot, 30,188 idle (4,456 B); at 600 LEDs, 35,264 after
+//    the block, 30,864 with the app connected.
+// Every attempt needs all of it (boot, retries, resumes). A 34 KB trial for attempts after
+// boot (no kAfterOn) breached the floor on hardware (2026-12-25, 600 LEDs): a phone connecting
+// while the lamp listened with the app open left 20,976 B free. Don't drop it.
 // Everything after the connection (the join, the first TLS handshakes) runs with the
 // block freed (the pause).
 constexpr uint32_t kHeapFloor = 24 * 1024;
@@ -48,6 +53,19 @@ constexpr uint32_t kRetryFirstMs = 2000;
 constexpr uint32_t kRetryMaxMs = 60000;
 constexpr uint32_t retry_delay_ms(uint32_t tries) {
   return tries >= 5 ? kRetryMaxMs : (kRetryFirstMs << tries < kRetryMaxMs ? kRetryFirstMs << tries : kRetryMaxMs);
+}
+
+// MESH ON with a fresh block (`kept`: a block held from the last MESH OFF is already ours).
+// Under the heap floor a stored membership is never refused: a lamp that was in a mesh
+// before an update or a restart (or after MESH OFF) rejoins it, warned and shown in the app
+// (MeshState.listen state 7). Refusing would take a lamp with many LEDs out of the mesh it
+// was in on 1.19.4. Only a new join (MESH ON by hand on a lamp in no mesh, the app's
+// provision) is refused there, and `MESH ON force` overrides that too. A block that isn't
+// there at all is the allocator's answer, not this policy's.
+enum class On { kOk, kWarn, kRefuse };
+constexpr On on_policy(uint32_t free_before, uint32_t block, bool stored, bool forced, bool kept) {
+  if (kept || free_before >= block + kHeapFloor) return On::kOk;
+  return stored || forced ? On::kWarn : On::kRefuse;
 }
 
 enum class Act { kNone, kPause, kResume };

@@ -143,3 +143,28 @@ def grade_cycle(
         problems.append(NOT_RESUMED)
     g["problems"] = problems
     return g
+
+
+FLOOR = 24 * 1024  # the player's heap floor (main.cpp kHeapFloor)
+_PN = re.compile(r"\[player-netstack\] map=\d+ leds heap=(\d+) max=\d+ min=(\d+)")
+_FREE = re.compile(r"(?:\bheap=|\bfree=|internal=)(\d+)")
+
+
+def heap_floor_check(setup_lines: list[str], cycle_lines: list[str]) -> dict:
+    """The lamp's minimum free heap before and after the cycles (its periodic
+    `[player-netstack] ... min=` line) and the lowest free heap any line showed during
+    them. The minimum is since boot, so a dip in setup (an upload's borrow) shows before
+    the cycles too: the floor is breached in the cycles only if it fell during them."""
+    before = [int(m.group(2)) for t in setup_lines if (m := _PN.search(t))]
+    cyc = [t for t in cycle_lines]
+    after = [int(m.group(2)) for t in cyc if (m := _PN.search(t))]
+    start = before[-1] if before else None
+    end = after[-1] if after else start
+    seen = [int(m.group(1)) for t in cyc for m in _FREE.finditer(t)]
+    breached = end is not None and end < FLOOR and (start is None or end < start)
+    return {
+        "min_ever_start": start,
+        "min_ever_end": end,
+        "lowest_free_seen": min(seen, default=None),
+        "floor_breached": breached,
+    }

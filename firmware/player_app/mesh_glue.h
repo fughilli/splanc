@@ -123,6 +123,14 @@ int32_t ns_mesh_app(void *m, uint32_t conn, const uint8_t *frame, uint32_t len, 
 int32_t ns_mesh_app_off(const uint8_t *frame, uint32_t len, uint8_t *out, uint32_t cap) __attribute__((weak));
 int32_t ns_mesh_admin_refuse(const uint8_t *frame, uint32_t len, uint8_t *out, uint32_t cap, uint32_t error, uint32_t value)
     __attribute__((weak));
+// A provision with MeshProvision.force: join even under the heap floor (mesh_gw.rs).
+bool ns_mesh_admin_force(const uint8_t *frame, uint32_t len) __attribute__((weak));
+// Why this fixture, with the mesh off, is or isn't listening (MeshState.listen; mesh_gw.rs).
+void ns_mesh_listen_set(uint32_t state, uint32_t free, uint32_t needs, bool too_many_leds, uint32_t leds,
+                        uint32_t max_leds) __attribute__((weak));
+// The LEDs this boot's buffers hold and their bytes (main.cpp led_store_begin).
+uint32_t lm_led_cap_now() __attribute__((weak));
+uint32_t lm_led_buffer_bytes_now() __attribute__((weak));
 void ns_mesh_gw_local_done(void *m, uint32_t status) __attribute__((weak));
 void ns_mesh_app_time_base(void *m, uint32_t conn) __attribute__((weak));
 void ns_mesh_conn_closed(void *m, uint32_t conn) __attribute__((weak));
@@ -406,6 +414,13 @@ void print_heap(const char *what) {
 // Why the last on() failed, for the app's answer (mesh_gw.rs aerr): 10 = NO_MEMORY (value:
 // the bytes it needed in one block), 9 = UNSUPPORTED (not built in, or the build refused).
 uint32_t g_on_fail_err = 0, g_on_fail_value = 0;
+// `MESH ON force` (console, dev): turn on even under the heap floor (on() below).
+bool g_on_force = false;
+// The mesh is on under the heap floor (a stored membership with many LEDs, or forced), and
+// what was left after its block: MeshState.listen state 7 for the app while it runs.
+bool g_on_low = false;
+uint32_t g_on_low_free = 0;
+bool has_state();
 
 bool on() {
   g_on_fail_err = 9;
@@ -420,6 +435,30 @@ bool on() {
   }
   print_heap("before_on");
   uint32_t len = block_len() + kTickStack;
+  // A fresh block must leave the player's heap floor: on a lamp with many LEDs (its buffers
+  // sized at boot) the block fits in one piece but left 10-20 KB free, and a phone's
+  // Bluetooth connection (~10 KB) took the rest. A kept block (g_spare) is already held.
+  // A stored membership is never refused (lm_mesh_disc_pause::on_policy): it rejoins, warned.
+  const uint32_t free_before = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+  const bool stored = has_state();
+  const auto policy = lm_mesh_disc_pause::on_policy(free_before, len, stored, g_on_force, g_spare != nullptr);
+  g_on_low = false;
+  if (policy == lm_mesh_disc_pause::On::kWarn) {
+    Console().printf("[mesh] warn on: leaves %lu B free, under the %lu B heap floor (%s)\n",
+                     (unsigned long)(free_before > len ? free_before - len : 0),
+                     (unsigned long)lm_mesh_disc_pause::kHeapFloor,
+                     stored ? "a stored membership: it rejoins its mesh" : "MESH ON force");
+    g_on_low = true;
+    g_on_low_free = free_before > len ? free_before - len : 0;
+  } else if (policy == lm_mesh_disc_pause::On::kRefuse) {
+    Console().printf("[mesh] fail on: would leave %lu B free, under the %lu B heap floor (needs %lu free; MESH ON force to override)\n",
+                     (unsigned long)(free_before > len ? free_before - len : 0),
+                     (unsigned long)lm_mesh_disc_pause::kHeapFloor,
+                     (unsigned long)(len + lm_mesh_disc_pause::kHeapFloor));
+    g_on_fail_err = 10;
+    g_on_fail_value = len + lm_mesh_disc_pause::kHeapFloor;
+    return false;
+  }
   uint8_t *block = g_spare;
   const bool kept = block != nullptr;
   g_spare = nullptr;
@@ -500,6 +539,7 @@ bool on() {
 }
 
 void off() {
+  g_on_low = false;
   g_listen_only = false;
   g_listen_next_us = 0;
   // Discovery stops with the mesh: no beacon in the advert, no scanning.
@@ -865,6 +905,27 @@ struct DiscWait {
 };
 DiscWait g_disc_wait;
 
+// The boot's own discovery attempt: the free heap of a lamp with no app or phone yet, and
+// what an attempt needs. Short of it, there is never room at this LED count.
+struct BootRoom {
+  bool tried = false;
+  uint32_t free = 0, need = 0;
+};
+BootRoom g_boot_room;
+
+// Never room for discovery at this LED count (BootRoom), and about the most LEDs at which
+// there would be: the LED buffers are sized at boot for the configured LEDs, so each one
+// fewer frees its share of them (main.cpp led_buffer_bytes). 0 = unknown.
+bool too_many_leds() { return g_boot_room.tried && g_boot_room.free < g_boot_room.need; }
+uint32_t max_listen_leds() {
+  const uint32_t leds = lm_led_cap_now ? lm_led_cap_now() : 0;
+  const uint32_t bytes = lm_led_buffer_bytes_now ? lm_led_buffer_bytes_now() : 0;
+  if (!too_many_leds() || leds == 0 || bytes == 0) return 0;
+  const uint32_t per_led = (bytes + leds - 1) / leds;
+  const uint32_t fewer = (g_boot_room.need - g_boot_room.free + per_led - 1) / per_led;
+  return fewer >= leds ? 0 : (leds - fewer) / 10 * 10;
+}
+
 void discover(const char *why) {
   if (g_mesh || g_discover_off || !ns_mesh_size || !ns_mesh_set) {
     g_disc_wait.pending = false;
@@ -873,6 +934,11 @@ void discover(const char *why) {
   const uint32_t block = block_len() + kTickStack;
   const uint32_t largest = (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
   const uint32_t free_now = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+  if (strcmp(why, "boot") == 0) {  // what an idle lamp has (no app, no phone yet): MeshState.listen
+    g_boot_room.tried = true;
+    g_boot_room.free = free_now;
+    g_boot_room.need = block + kDiscoverHeadroom;
+  }
   if (!g_spare && (largest < block || free_now < block + kDiscoverHeadroom)) {
     DiscWait &w = g_disc_wait;
     w.tries = w.pending ? w.tries + 1 : 0;
@@ -923,6 +989,11 @@ void print_disc_state() {
   } else if (g_disc_paused) {
     Console().printf("[mesh] discovery: paused while a BLE central is connected\n");
   } else if (w.pending) {
+    if (too_many_leds()) {
+      Console().printf("[mesh] discovery: too many LEDs to listen (%lu configured; at boot %lu free, needs %lu; about %lu or fewer)\n",
+                       (unsigned long)(lm_led_cap_now ? lm_led_cap_now() : 0), (unsigned long)g_boot_room.free,
+                       (unsigned long)g_boot_room.need, (unsigned long)max_listen_leds());
+    }
     const int64_t left_ms = (w.at_us - esp_timer_get_time()) / 1000;
     Console().printf("[mesh] discovery: waiting for room (%s; largest free block %lu, free %lu; needs %lu and %lu); retry %lu in %ld ms\n",
                   w.short_block ? "no block in one piece" : "headroom", (unsigned long)w.largest,
@@ -933,6 +1004,47 @@ void print_disc_state() {
   } else {
     Console().printf("[mesh] discovery: off (not started)\n");
   }
+}
+
+// MeshState.listen for the app's get_mesh with the mesh off (mesh_gw.rs ns_mesh_listen_set):
+// the same states as print_disc_state.
+void push_listen() {
+  if (!ns_mesh_listen_set || g_mesh) return;
+  const DiscWait &w = g_disc_wait;
+  const uint32_t len = block_len() + kTickStack;
+  const uint32_t free_now = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+  uint32_t state = 6, free_v = free_now, needs = 0;
+  if (has_state()) {
+    state = 5, needs = len + lm_mesh_disc_pause::kHeapFloor;  // a member whose mesh is off
+  } else if (g_discover_off) {
+    state = 4;
+  } else if (g_disc_paused) {
+    state = 2;
+  } else if (w.pending) {
+    state = 3, free_v = w.free_now, needs = w.need_free;
+  }
+  ns_mesh_listen_set(state, free_v, needs, too_many_leds(), lm_led_cap_now ? lm_led_cap_now() : 0, max_listen_leds());
+}
+
+// MeshState.listen with the mesh on (mesh_gw.rs encodes only state 7 there): it runs under
+// the heap floor (on(): a stored membership with many LEDs, or MESH ON force), what was left
+// after its block, and about the most LEDs that would leave the floor; 0 clears it.
+void push_low() {
+  if (!ns_mesh_listen_set) return;
+  if (!g_mesh || !g_on_low) {
+    if (g_mesh) ns_mesh_listen_set(0, 0, 0, false, 0, 0);
+    return;
+  }
+  const uint32_t floor = lm_mesh_disc_pause::kHeapFloor;
+  const uint32_t leds = lm_led_cap_now ? lm_led_cap_now() : 0;
+  const uint32_t bytes = lm_led_buffer_bytes_now ? lm_led_buffer_bytes_now() : 0;
+  uint32_t max_leds = 0;
+  if (leds && bytes && g_on_low_free < floor) {
+    const uint32_t per_led = (bytes + leds - 1) / leds;
+    const uint32_t fewer = (floor - g_on_low_free + per_led - 1) / per_led;
+    max_leds = fewer >= leds ? 0 : (leds - fewer) / 10 * 10;
+  }
+  ns_mesh_listen_set(7, g_on_low_free, floor, true, leds, max_leds);
 }
 
 // Discovery pauses while a BLE central sets the lamp up (#1360): an Improv write or a player
@@ -991,7 +1103,12 @@ void boot() {
   }
   memset(probe, 0, sizeof probe);
   Console().printf("[mesh] boot: this fixture is in a mesh; turning it on\n");
-  if (on() && lm_mesh_state_load(probe, sizeof probe) == 0) off();  // its state was unusable
+  // A member keeps its mesh even under the heap floor (warned): refusing would drop a lamp
+  // with many LEDs out of the mesh it was in before this firmware.
+  g_on_force = true;
+  const bool up = on();
+  g_on_force = false;
+  if (up && lm_mesh_state_load(probe, sizeof probe) == 0) off();  // its state was unusable
   memset(probe, 0, sizeof probe);
 }
 
@@ -1024,8 +1141,10 @@ const char *arg(const char *s, const char *key) {
 bool console(const char *line) {
   if (strncmp(line, "MESH ", 5) != 0) return false;
   const char *a = line + 5;
-  if (!strcmp(a, "ON")) {
+  if (!strcmp(a, "ON") || !strcmp(a, "ON force")) {
+    g_on_force = a[2] != 0;
     on();
+    g_on_force = false;
     return true;
   }
   if (!strcmp(a, "OFF")) {

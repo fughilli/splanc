@@ -24,6 +24,7 @@
 //! core's by-value structs never carry them (shared/protocol/rust gen_main.rs skips them in
 //! the firmware profile).
 
+use core::sync::atomic::{AtomicU32, Ordering};
 use splanc_mesh::admin::{Delegation, SessionMsg, UnlockError};
 use splanc_mesh::crypto::{ct_eq, DeviceKey};
 use splanc_mesh::devlog::{self, Ask, InFlight};
@@ -592,6 +593,7 @@ fn encode_state_page(m: &Mesh, conn: usize, now_us: i64, out: &mut [u8], topo: O
             st.u(8, sync_code(t, now_us));
             st.u(9, time_err(t).clamp(0, u32::MAX as i64) as u64);
             st.u(10, t.epoch.map_or(0, |e| e.gen).into());
+            encode_low(st);
             let mut next = 0usize;
             for (k, mb) in s.fanout.live(now_us).filter(|mb| mb.node != s.me()).enumerate() {
                 let with_topo = topo.is_some_and(|(from, max)| k >= from && k < from + max);
@@ -919,11 +921,54 @@ pub unsafe extern "C" fn ns_mesh_admin_refuse(frame: *const u8, len: u32, out: *
     }
 }
 
+/// Whether `frame` is a `mesh_admin` provision that asks to join even under the heap floor
+/// (MeshProvision.force): the transport turns the mesh on with MESH ON force for it.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_admin_force(frame: *const u8, len: u32) -> bool {
+    let frame = core::slice::from_raw_parts(frame, len as usize);
+    parse_admin(frame).is_some_and(|a| a.op == op::PROVISION && a.force)
+}
+
+/// Why this fixture, with the mesh off, is or isn't listening for an open mesh (MeshListen:
+/// state, free, needs, too_many_leds, leds, max_leds), as the transport last set it
+/// ([`ns_mesh_listen_set`]); state 0 = never set (encoded as nothing).
+static LISTEN: [AtomicU32; 6] = [const { AtomicU32::new(0) }; 6];
+
+/// The transport's view of discovery for `get_mesh` with the mesh off (mesh_glue.h
+/// push_listen, before each mesh-off answer).
+#[no_mangle]
+pub extern "C" fn ns_mesh_listen_set(state: u32, free: u32, needs: u32, too_many_leds: bool, leds: u32, max_leds: u32) {
+    for (a, v) in LISTEN.iter().zip([state, free, needs, too_many_leds as u32, leds, max_leds]) {
+        a.store(v, Ordering::Relaxed);
+    }
+}
+
+/// MeshState.listen (field 38; 37 is camp, #1217) from [`LISTEN`]; nothing before it was set.
+fn encode_listen(st: &mut Pb<'_>) {
+    let v: [u32; 6] = core::array::from_fn(|i| LISTEN[i].load(Ordering::Relaxed));
+    if v[0] == 0 {
+        return;
+    }
+    st.msg(38, |l| {
+        for (f, x) in (1u32..).zip(v) {
+            l.u(f, u64::from(x));
+        }
+    });
+}
+
+/// MeshState.listen with the mesh on: only state 7 (it runs under the heap floor: a stored
+/// membership with many LEDs rejoined, warned; mesh_glue.h push_low).
+fn encode_low(st: &mut Pb<'_>) {
+    if LISTEN[0].load(Ordering::Relaxed) == 7 {
+        encode_listen(st);
+    }
+}
+
 fn app_off(frame: &[u8], out: &mut [u8]) -> i32 {
     match client_arm(frame) {
         Some((gateway::arm::GET_MESH, _)) => {
             let mut w = Pb::new(out);
-            w.msg(SMSG_MESH, |i| i.msg(2, |_| {}));
+            w.msg(SMSG_MESH, |i| i.msg(2, encode_listen));
             if w.ok {
                 w.n as i32
             } else {
@@ -988,6 +1033,9 @@ pub struct Admin<'a> {
     pub by: [Option<&'a [u8]>; 8],
     pub list: [u32; 8],
     pub n_list: usize,
+    /// MeshProvision.force (8): join even under the player's heap floor (the app's "Join
+    /// anyway", after it said what may happen).
+    pub force: bool,
 }
 
 /// The repeated uint32 field of each op (groups, exclude).
@@ -1021,6 +1069,7 @@ fn parse_op<'a>(b: &'a [u8], a: &mut Admin<'a>) -> Option<()> {
                     a.n_list += 1;
                 }
             }
+            0 if a.op == op::PROVISION && f == 8 => a.force = varint(b, &mut o)? != 0,
             0 if (f as usize) < 8 => a.v[f as usize] = varint(b, &mut o)?,
             2 if (f as usize) < 8 => {
                 let n = varint(b, &mut o)? as usize;
@@ -2168,6 +2217,14 @@ mod tests {
         assert_eq!((a.op, a.v[1], a.v[4], a.n_list, &a.list[..2]), (op::PROVISION, 0x1234, 1, 2, &[3, 9][..]));
         assert_eq!(a.by[2].map(|b| b.len()), Some(32));
         assert_eq!(a.by[3].map(|b| (b.len(), b[1])), Some((65, 9)));
+        assert!(!a.force && unsafe { !ns_mesh_admin_force(frame.as_ptr(), frame.len() as u32) });
+        // The app's "Join anyway": provision{mesh_id 0x1234, force true}; force on another op
+        // (leave{8: 1}) is not a provision's.
+        let anyway = [0xaa, 0x06, 7, 0x0a, 5, 0x08, 0xb4, 0x24, 0x40, 1];
+        assert!(parse_admin(&anyway).is_some_and(|a| a.op == op::PROVISION && a.force && a.v[1] == 0x1234));
+        assert!(unsafe { ns_mesh_admin_force(anyway.as_ptr(), anyway.len() as u32) });
+        let leave = [0xaa, 0x06, 4, 0x2a, 2, 0x40, 1];
+        assert!(unsafe { !ns_mesh_admin_force(leave.as_ptr(), leave.len() as u32) });
         // groups(6){node 5, groups 4 (unpacked)}: field 2 is the list here, not bytes.
         let g = [0xaa, 0x06, 6, 0x32, 4, 0x08, 5, 0x10, 4];
         let a = parse_admin(&g).unwrap();
@@ -2282,6 +2339,32 @@ mod tests {
         assert!(body.windows(2).any(|w| w == [0x10, err::NO_MESH as u8]), "NO_MESH: {body:02x?}");
         // Anything else is not the mesh's.
         assert_eq!(app_off(&[0x0a, 0x00], &mut out), -2);
+        // (One test: LISTEN is global.) Why it isn't listening: waiting for memory, too
+        // many LEDs (1024 configured, about 560 would listen).
+        ns_mesh_listen_set(3, 74604, 97760, true, 1024, 560);
+        let n = app_off(&[0xa2, 0x06, 0x00], &mut out) as usize;
+        let st = &out[5..n]; // ServerMessage{mesh(55){state(2){listen(38){...}}}}
+        assert_eq!(&st[..2], &[0xb2, 0x02], "MeshState.listen = 38: {st:02x?}");
+        let body = &st[3..];
+        assert_eq!(body[..2], [0x08, 3], "state");
+        assert!(body.windows(2).any(|w| w == [0x20, 1]), "too_many_leds: {body:02x?}");
+        assert!(body.windows(3).any(|w| w == [0x28, 0x80, 0x08]), "leds 1024: {body:02x?}");
+        // With the mesh on, only state 7 is said: a member of 1024 LEDs that rejoined its
+        // mesh under the heap floor (19,768 B left; about 900 LEDs would leave the floor).
+        let low = |out: &mut [u8]| {
+            let mut w = Pb::new(out);
+            w.msg(2, encode_low);
+            w.n
+        };
+        let n = low(&mut out); // state 3 (mesh off only): nothing
+        assert_eq!(&out[..n], &[0x12, 0x00], "state 3 isn't said with the mesh on");
+        ns_mesh_listen_set(7, 19768, 24576, true, 1024, 900);
+        let n = low(&mut out);
+        assert_eq!(&out[2..4], &[0xb2, 0x02], "MeshState.listen = 38: {:02x?}", &out[..n]);
+        assert_eq!(out[5..7], [0x08, 7], "state 7");
+        ns_mesh_listen_set(0, 0, 0, false, 0, 0);
+        let n = app_off(&[0xa2, 0x06, 0x00], &mut out);
+        assert_eq!(&out[..n as usize], &[0xba, 0x03, 0x02, 0x12, 0x00], "unset: as before");
     }
 
     #[test]

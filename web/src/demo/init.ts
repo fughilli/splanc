@@ -33,6 +33,8 @@
  *   meshsim    — (with `device`) simulated closed-mesh fixtures (demo/meshSim.ts):
  *                Living Room, Kitchen, Porch Arch and Stair Rail on mesh firmware, in
  *                no mesh, so "Create a mesh" (#/mesh/new) runs end to end.
+ *   meshjoinlow — with `meshsim`: Porch Arch has too many LEDs to join with room to spare,
+ *                so "Create a mesh" stops on it and offers "Join anyway" with what may happen.
  *   meshadmin  — `meshsim` with Living Room, Kitchen and Porch Arch already in a mesh
  *                this app created, and Stair Rail asking to join (Admit, remove, block).
  *   meshall    — `meshadmin` without the joiner and with "Control the whole mesh" on: an
@@ -47,6 +49,12 @@
  *                (simulated `mesh` live query): "Add bridge to mesh" (#/mesh/bridge/<id>,
  *                desk D-629) runs end to end. `meshjoinbridge-noradio`: its software has no
  *                mesh radio; `meshjoinbridge-deaf`: no fixture ever hears it.
+ *   meshleds   — (with `device`) a mesh-variant lamp in no mesh with 1024 LEDs configured: too
+ *                little memory to listen for a mesh (MeshState.listen), so the Mesh section
+ *                and Device information say so and what to do.
+ *   meshlow    — (with `device`) a mesh-variant lamp of 1024 LEDs that was in a mesh before an
+ *                update: it rejoined, short of memory (MeshState.listen state 7), so the Mesh
+ *                section and Device information say so and what to do.
  *   discovered — fixtures heard on the network (net/discovery.ts): two new ones
  *                ("Porch Arch", "Stair Rail") and a known "Kitchen" at a new
  *                address, so the lists show "On this network".
@@ -132,6 +140,8 @@ export function initDemoMode(scenarios: Set<string>): void {
   if (scenarios.has("flash")) setupFlashDemo();
   if (scenarios.has("imu")) setupImuDemo();
   if (scenarios.has("mesh") || scenarios.has("meshtopo") || scenarios.has("meshbridge")) setupMeshDemo(scenarios.has("meshtopo"), scenarios.has("meshbridge"));
+  if (scenarios.has("meshleds")) setupMeshTooManyLeds();
+  if (scenarios.has("meshlow")) setupMeshMemberLowMemory();
   if (scenarios.has("discovered")) void setupDiscovered();
   if (scenarios.has("stale")) void setupStale();
   if (scenarios.has("nousb")) setupNoUsb();
@@ -154,7 +164,7 @@ export function initDemoMode(scenarios: Set<string>): void {
   if (scenarios.has("meshsim") || scenarios.has("meshadmin") || scenarios.has("meshall") || scenarios.has("meshnearby") || joinBridge) {
     const admin = scenarios.has("meshadmin") || scenarios.has("meshall") || scenarios.has("meshnearby") || !!joinBridge;
     const bridge = joinBridge ? ((joinBridge.split("-")[1] ?? "ok") as "ok" | "noradio" | "deaf") : null;
-    void import("./meshSim").then((m) => m.setupMeshSim({ admin, all: scenarios.has("meshall"), bridge, p4: scenarios.has("meshp4"), nearby: scenarios.has("meshnearby") }));
+    void import("./meshSim").then((m) => m.setupMeshSim({ admin, all: scenarios.has("meshall"), bridge, p4: scenarios.has("meshp4"), nearby: scenarios.has("meshnearby"), lowMemory: scenarios.has("meshjoinlow") }));
   }
 }
 
@@ -350,6 +360,47 @@ function setupMeshDemo(more = false, bridge = false): void {
   c["getMeshTopology"] = async () => {
     c["meshState_"] = topology;
     return topology;
+  };
+}
+
+/** `meshlow`: a lamp of 1024 LEDs in a mesh before the update, rejoined short of memory
+ * (the numbers measured on a C6 at 1024 LEDs: 19,768 B left after the block). */
+function setupMeshMemberLowMemory(): void {
+  const client = appState.client;
+  if (!client) return;
+  const state = {
+    on: true,
+    member: true,
+    node: 0x3a41,
+    meshId: 5,
+    adminKey: false,
+    sync: 2,
+    members: [{ node: 0x7c02, rssi: -48, sync: 2, fps: 60 }],
+    listen: { state: 7, free: 19768, needs: 24576, tooManyLeds: true, leds: 1024, maxLeds: 900 },
+  };
+  const base = client.welcome;
+  const welcome = { ...base, features: [...(base?.features ?? []), "mesh"] };
+  Object.defineProperty(client, "welcome", { configurable: true, get: () => welcome });
+  const c = client as unknown as Record<string, unknown>;
+  c["getMesh"] = async () => {
+    c["meshState_"] = state;
+    return state;
+  };
+}
+
+/** `meshleds`: a mesh-variant lamp in no mesh that never has room to listen for one
+ * (1024 LEDs; the numbers measured on a C6 at 1024 LEDs). */
+function setupMeshTooManyLeds(): void {
+  const client = appState.client;
+  if (!client) return;
+  const state = { on: false, listen: { state: 3, free: 76736, needs: 97760, tooManyLeds: true, leds: 1024, maxLeds: 500 } };
+  const base = client.welcome;
+  const welcome = { ...base, features: [...(base?.features ?? []), "mesh"] };
+  Object.defineProperty(client, "welcome", { configurable: true, get: () => welcome });
+  const c = client as unknown as Record<string, unknown>;
+  c["getMesh"] = async () => {
+    c["meshState_"] = state;
+    return state;
   };
 }
 

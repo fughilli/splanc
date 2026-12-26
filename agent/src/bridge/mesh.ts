@@ -471,6 +471,11 @@ export async function meshView(
     gateway_neighbours: (state.neighbours ?? []).map((n) => ({ node: n.node, rssi: n.rssi ?? 0, ...(n.txOkPct !== undefined ? { tx_ok_pct: n.txOkPct } : {}) })),
     members,
     pending: (state.pending ?? []).map((p) => ({ node: p.node, kind: p.firmware === BRIDGE_FIRMWARE ? "bridge" : "fixture" })),
+    // The gateway runs its mesh short of memory (many LEDs; MeshState.listen state 7): it
+    // stays in the mesh, but a phone and the app connected together may not reach it.
+    ...(state.listen?.state === 7
+      ? { gateway_low_memory: { free: state.listen.free ?? 0, floor: state.listen.needs ?? 0, leds: state.listen.leds ?? 0, max_leds: state.listen.maxLeds ?? 0 } }
+      : {}),
     ...(bridge ? { bridge } : {}),
   };
 }

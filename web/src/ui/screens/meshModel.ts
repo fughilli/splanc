@@ -3,7 +3,7 @@
  * the meshes this app administers (pure: no DOM, unit-tested).
  */
 
-import { isBridgeFirmware, memberLanUrl, meshModeName, meshPeers, type MeshMemberInfo, type MeshModeName, type MeshNearbyInfo, type MeshPendingInfo, type MeshStateInfo } from "../../net/mesh";
+import { isBridgeFirmware, memberLanUrl, meshModeName, meshPeers, type MeshMemberInfo, type MeshListenInfo, type MeshModeName, type MeshNearbyInfo, type MeshPendingInfo, type MeshStateInfo } from "../../net/mesh";
 import { canInvite, isMemberOf } from "../../net/meshAdmin";
 import type { MeshRecord } from "../../store/meshStore";
 
@@ -50,6 +50,9 @@ export interface MeshSectionModel {
   nearby: MeshNearbyRow[];
   /** Other meshes in range. */
   nearbyMeshes: number;
+  /** Why it can't join a mesh by itself (or its mesh can't turn on), and what to do; null
+   * when nothing is in the way. */
+  listenNote: MeshListenNote | null;
 }
 
 /** One fixture in the section's "Nearby" list. */
@@ -135,13 +138,57 @@ function memberDetail(m: MeshMemberInfo, self: boolean): string {
   return parts.join(" · ");
 }
 
+export interface MeshListenNote {
+  title: string;
+  body: string;
+  /** "warn": it can't (too many LEDs, no memory); "info": a passing state. */
+  tone: "warn" | "info";
+}
+
+/** The plain-words reason a fixture in no mesh isn't listening (MeshState.listen), and
+ * what the user can do; null when it is listening, or the firmware doesn't say. */
+export function meshListenNote(l: MeshListenInfo | undefined): MeshListenNote | null {
+  if (!l?.state) return null;
+  const leds = l.leds ?? 0;
+  const fewer = l.maxLeds ? `about ${l.maxLeds} or fewer` : "fewer";
+  if (l.tooManyLeds && (l.state === 3 || l.state === 5)) {
+    return {
+      tone: "warn",
+      title: "Too many LEDs to join a mesh by itself",
+      body:
+        `This lamp has ${leds ? `${leds} LEDs` : "so many LEDs"} configured, which leaves too little memory for the mesh. ` +
+        `It keeps playing on its own. To link it with your other lamps, set ${fewer} LEDs in Hardware Setup and restart it.`,
+    };
+  }
+  switch (l.state) {
+    case 2:
+      return { tone: "info", title: "Paused while a phone is connected over Bluetooth", body: "It listens for a mesh again when the phone disconnects." };
+    case 3:
+      return { tone: "info", title: "Waiting for memory to listen for a mesh", body: "It tries again by itself, so there's nothing to do. If it keeps waiting, restart it." };
+    case 4:
+      return { tone: "info", title: "Not listening for a mesh", body: "Listening was turned off on this lamp (MESH DISCOVER off). Add it to a mesh from here instead." };
+    case 5:
+      return { tone: "warn", title: "Its mesh can't turn on", body: "It doesn't have enough free memory for the mesh right now. Restart it; if it keeps happening, set fewer LEDs in Hardware Setup." };
+    case 7:
+      return {
+        tone: "warn",
+        title: "Low on memory with this many LEDs",
+        body:
+          `This lamp stays in its mesh, but with ${leds ? `${leds} LEDs` : "this many LEDs"} it has less free memory than it should, so a phone or the app may not always connect to it. ` +
+          `To give it room, set ${fewer} LEDs in Hardware Setup and restart it.`,
+      };
+    default:
+      return null;
+  }
+}
+
 /** The section for `s` (the connected fixture's state), `rec` (this app's record of its
  * mesh, if any) and `selfName` (the connected fixture's name). */
 export function meshSectionModel(s: MeshStateInfo | null, rec: MeshRecord | undefined, selfName: string): MeshSectionModel {
-  const base: MeshSectionModel = { kind: "none", meshName: "", status: "", members: [], pending: [], canControl: false, bridgeMember: false, mode: null, nearby: [], nearbyMeshes: 0 };
+  const base: MeshSectionModel = { kind: "none", meshName: "", status: "", members: [], pending: [], canControl: false, bridgeMember: false, mode: null, nearby: [], nearbyMeshes: 0, listenNote: null };
   if (!s || !s.on) {
     const link = "Link this fixture with your other Splanc fixtures so they change together, on the same frame.";
-    return { ...base, status: s?.discovering ? `${link} Until then it joins any open mesh (show mode) it hears nearby.` : link };
+    return { ...base, status: s?.discovering ? `${link} Until then it joins any open mesh (show mode) it hears nearby.` : link, listenNote: meshListenNote(s?.listen) };
   }
   const meshName = rec?.name ?? "Mesh";
   if (!isMemberOf(s)) {
@@ -187,6 +234,8 @@ export function meshSectionModel(s: MeshStateInfo | null, rec: MeshRecord | unde
     // Inviting is the owner's alone (a delegate's gateway refuses it).
     nearby: kind === "admin" && rec?.role === "admin" ? nearbyRows(s.nearby, (n) => rows.find((r) => r.node === n)?.name ?? nodeLabel(n)) : [],
     nearbyMeshes: kind === "admin" ? (s.nearbyMeshes ?? []).length : 0,
+    // A member that rejoined its mesh short of memory (many LEDs) says so (listen state 7).
+    listenNote: s.listen?.state === 7 ? meshListenNote(s.listen) : null,
   };
 }
 

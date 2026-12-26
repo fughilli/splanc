@@ -37,8 +37,8 @@ import {
   unlockedSession,
   waitForMember,
 } from "../src/net/meshAdmin";
-import { meshModeLine, meshSectionModel, nodeLabel } from "../src/ui/screens/meshModel";
-import { flowSteps, provisionFailureText } from "../src/ui/screens/meshFlowModel";
+import { meshListenNote, meshModeLine, meshSectionModel, nodeLabel } from "../src/ui/screens/meshModel";
+import { flowSteps, joinAnywayText, provisionFailureText } from "../src/ui/screens/meshFlowModel";
 
 // Reference vectors from `mesh_admin_tool` (firmware/mesh/tool/main.rs) with a throwaway
 // admin secret 000102…0f, mesh id 5e1f00d1:
@@ -242,7 +242,26 @@ test("provision, unlock on connect, and a refused re-provision", async () => {
   foreign.adminKey = new Uint8Array(65);
   await assert.rejects(provisionFixture(foreign, rec, site), (e: unknown) => e instanceof MeshAdminFailure && e.code === "MESH_ADMIN_LOCKED");
   assert.match(provisionFailureText("MESH_ADMIN_LOCKED", ""), /another phone/);
-  assert.match(provisionFailureText("MESH_ADMIN_NO_MEMORY", ""), /enough free memory/);
+  assert.match(provisionFailureText("MESH_ADMIN_NO_MEMORY", ""), /join it anyway/);
+});
+
+test("a fixture with too many LEDs refuses a new join; Join anyway sends force and says what may happen", async () => {
+  const store = new MeshStore();
+  store.setBackend(new MemoryMeshBackend());
+  const rec = await store.create("Home");
+  const site = await store.siteSecret(rec.meshId);
+  const fx = new FakeFixture();
+  fx.answer = { provision: { op: 1, error: "MESH_ADMIN_NO_MEMORY", value: 81376 } };
+  await assert.rejects(provisionFixture(fx, rec, site), (e: unknown) => e instanceof MeshAdminFailure && e.code === "MESH_ADMIN_NO_MEMORY");
+  assert.equal("provision" in fx.ops[0]! && fx.ops[0].provision.force, undefined, "no force by default");
+  fx.answer = {};
+  await provisionFixture(fx, rec, site, { force: true });
+  assert.equal("provision" in fx.ops[1]! && fx.ops[1].provision.force, true, "Join anyway: force");
+  const one = joinAnywayText(["Porch Arch"]);
+  assert.match(one, /^Porch Arch has so many LEDs/);
+  assert.match(one, /may stop answering/);
+  assert.match(one, /close the app or turn Bluetooth off on the phone, or restart the lamp/);
+  assert.match(joinAnywayText(["A", "B", "C"]), /^A, B and C have so many LEDs/);
 });
 
 test("waitForMember rides out a poll that times out while the mesh turns on", async () => {
@@ -519,4 +538,35 @@ test("unlock on connect: one subscription per client, an unlock on every (re)con
   assert.equal(reads, 2, "each (re)connect checks the session again");
   for (const fn of fns) fn({ opId: 7, members: [{ node: 2, latencyMs: 30 }] });
   assert.equal(lastMeshResult(c)?.opId, 7);
+});
+
+test("the Mesh section says why a lamp isn't listening (MeshState.listen)", () => {
+  const many = meshSectionModel({ on: false, listen: { state: 3, free: 74604, needs: 97760, tooManyLeds: true, leds: 1024, maxLeds: 560 } }, undefined, "Desk");
+  assert.equal(many.kind, "none");
+  assert.equal(many.listenNote?.tone, "warn");
+  assert.equal(many.listenNote?.title, "Too many LEDs to join a mesh by itself");
+  assert.match(many.listenNote?.body ?? "", /1024 LEDs/);
+  assert.match(many.listenNote?.body ?? "", /about 560 or fewer LEDs in Hardware Setup/);
+  // Waiting, not for LEDs: it retries by itself.
+  assert.equal(meshSectionModel({ on: false, listen: { state: 3 } }, undefined, "Desk").listenNote?.tone, "info");
+  assert.equal(meshListenNote({ state: 2 })?.title, "Paused while a phone is connected over Bluetooth");
+  // Listening, or older firmware: nothing to say.
+  assert.equal(meshListenNote({ state: 1 }), null);
+  assert.equal(meshListenNote(undefined), null);
+  assert.equal(meshSectionModel({ on: false }, undefined, "Desk").listenNote, null);
+  assert.equal(meshListenNote({ state: 3, tooManyLeds: true })?.body.includes("set fewer LEDs"), true);
+});
+
+test("a member that rejoined its mesh with many LEDs stays a member and says it's short of memory (listen state 7)", () => {
+  // 1024 LEDs, in a mesh before the update: the firmware rejoins (warned), never refuses.
+  const s: MeshStateInfo = { on: true, member: true, node: 1, meshId: 9, adminKey: false, listen: { state: 7, free: 19768, needs: 24576, tooManyLeds: true, leds: 1024, maxLeds: 900 } };
+  const m = meshSectionModel(s, undefined, "Desk");
+  assert.equal(m.kind, "dev", "still in its mesh");
+  assert.equal(m.listenNote?.tone, "warn");
+  assert.equal(m.listenNote?.title, "Low on memory with this many LEDs");
+  assert.match(m.listenNote?.body ?? "", /stays in its mesh/);
+  assert.match(m.listenNote?.body ?? "", /about 900 or fewer LEDs in Hardware Setup/);
+  // A member with room: no note.
+  const roomy: MeshStateInfo = { on: true, member: true, node: 1, meshId: 9, adminKey: false };
+  assert.equal(meshSectionModel(roomy, undefined, "Desk").listenNote, null);
 });

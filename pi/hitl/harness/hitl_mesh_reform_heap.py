@@ -51,7 +51,7 @@ from contextlib import ExitStack
 from hitl_led_timing import _hold as _ws_hold
 from hitl_mesh_smoke import MeshDut, _load_effect, _wait_lease
 from hitl_mesh_spike import _flash, _runfile
-from mesh_reform_core import NOT_RESUMED, events, grade_cycle, needed_bytes
+from mesh_reform_core import FLOOR, NOT_RESUMED, events, grade_cycle, heap_floor_check, needed_bytes
 from mesh_smoke_core import is_reset
 from provision import _BLE_MAC_RE, ble_advertising
 
@@ -117,15 +117,31 @@ def run(args: argparse.Namespace) -> int:
         d.send("MESH DISCOVER on")  # a fresh boot listens already (#721); this makes sure
         d.wait_raw(r"\[mesh\] discovery on", 10, m0)
         m0 = d.mark()
-        d.send("MESH INFO")  # needs the mesh on (listening)
-        state_bytes = int(
-            re.search(
-                r"state_bytes=(\d+)", d.wait_raw(r"\[mesh\] info .*state_bytes=", 10, m0)
-            ).group(1)
-        )
-        need = needed_bytes(state_bytes)
+        d.send("MESH INFO")  # listening: the mesh's size; else why it isn't listening
+        line = d.wait_raw(r"\[mesh\] (info .*state_bytes=|discovery: )", 10, m0)
+        if m := re.search(r"state_bytes=(\d+)", line):
+            state_bytes = int(m.group(1))
+            need = needed_bytes(state_bytes)
+        else:  # waiting for room: what it needs is in the line
+            state_bytes = None
+            m = re.search(r"needs (\d+) and", line)
+            need = int(m.group(1)) if m else None
+            _log(f"not listening at setup: {line.strip()}")
         results.update(unit=r._unit, ble=ble, state_bytes=state_bytes, needed=need)
         _log(f"state_bytes={state_bytes}: MESH ON needs one {need}-byte block")
+        if args.probe_member:  # a member before the update, then 1024 LEDs: it rejoins
+            results.update(_probe_member(d, url, provision, args))
+            with open(os.path.join(args.out, "results.json"), "w") as f:
+                json.dump(results, f, indent=1)
+            _log(f"RESULT {results['verdict']} {results['probe']} {results['problems']}")
+            return 0 if results["verdict"] == "PASS" else 1
+        if args.probe_listen:  # (a lamp with too many LEDs) say why, and keep the floor
+            results.update(_probe_listen(d, url))
+            with open(os.path.join(args.out, "results.json"), "w") as f:
+                json.dump(results, f, indent=1)
+            _log(f"RESULT {results['verdict']} {results['probe']}")
+            return 0 if results["verdict"] == "PASS" else 1
+        cycles_mark = d.mark()
 
         hello_b64 = _player_hello_b64()
         plan = ["field"] * args.field + ["kiosk"] * args.kiosk
@@ -145,6 +161,10 @@ def run(args: argparse.Namespace) -> int:
                     break
         resets = [t for t in d.since(setup_mark) if is_reset(t)]
         results["resets"] = resets[:5]
+        # The lowest free heap: the lamp's own minimum (esp_get_minimum_free_heap_size, in
+        # its periodic [player-netstack] line) before and after the cycles, and the lowest
+        # free heap any of its lines showed during them.
+        results.update(heap_floor_check(d.since(0)[:cycles_mark], d.since(cycles_mark)))
 
     judged = [c for c in results["cycles"] if "infra" not in c]
     problems = []
@@ -157,6 +177,11 @@ def run(args: argparse.Namespace) -> int:
             problems += [f"cycle {n} ({kind}): {p}" for p in c["problems"]]
     if results.get("resets"):
         problems.append(f"the DUT reset: {results['resets'][0]}")
+    if results.get("floor_breached"):
+        problems.append(
+            f"the free heap went under the {FLOOR} B floor during the cycles "
+            f"(lamp minimum {results['min_ever_end']})"
+        )
     results["declines"] = sum(1 for c in judged if c.get("declined"))
     results["resume_s_max"] = max(
         (c["resume_s"] for c in judged if c.get("resume_s") is not None), default=None
@@ -167,9 +192,156 @@ def run(args: argparse.Namespace) -> int:
         json.dump(results, f, indent=1)
     _log(
         f"RESULT {results['verdict']} needed={results['needed']} cycles={len(judged)} "
-        f"declines={results['declines']} resume_s_max={results['resume_s_max']} {problems}"
+        f"declines={results['declines']} resume_s_max={results['resume_s_max']} "
+        f"min_ever={results.get('min_ever_start')}->{results.get('min_ever_end')} "
+        f"lowest_seen={results.get('lowest_free_seen')} {problems}"
     )
     return 0 if not problems else 1
+
+
+def _probe_listen(d, url: str) -> dict:
+    """A lamp that never has room: the console says it has too many LEDs, MESH ON refuses
+    to go under the heap floor, and the app's get_mesh carries MeshState.listen."""
+    from hitl_led_timing import _connect_ws, _rpc, _ssl_ctx
+
+    m0 = d.mark()
+    d.send("MESH INFO")
+    why = d.wait_raw(r"\[mesh\] discovery: too many LEDs", 10, m0)
+    m0 = d.mark()
+    d.send("MESH ON")
+    on = d.wait_raw(r"\[mesh\] (fail on|ok on|warn on)", 10, m0)
+
+    async def get_mesh() -> dict:
+        sock = await _connect_ws(url, _ssl_ctx(url))
+        async with sock:
+            await _rpc(sock, {"type": "hello", "client": "reform", "app_version": "1"}, "welcome")
+            return await _rpc(sock, {"type": "get_mesh"}, "mesh")
+
+    st = asyncio.run(get_mesh()).get("state") or {}
+    listen = st.get("listen") or {}
+    probe = {
+        "too_many_line": why.strip(),
+        "mesh_on": on.strip(),
+        "listen": listen,
+        "on": bool(st.get("on")),
+    }
+    problems = []
+    if "fail on: would leave" not in on:
+        problems.append("MESH ON did not refuse at the heap floor")
+    if not listen.get("tooManyLeds"):
+        problems.append("get_mesh has no listen.too_many_leds")
+    if not listen.get("maxLeds"):
+        problems.append("get_mesh has no listen.max_leds")
+    return {"probe": probe, "problems": problems, "verdict": "FAIL" if problems else "PASS"}
+
+
+async def _ask(url: str, flat: dict, expect: str) -> dict:
+    from hitl_led_timing import _connect_ws, _rpc, _ssl_ctx
+
+    sock = await _connect_ws(url, _ssl_ctx(url), 90.0)
+    async with sock:
+        await _rpc(sock, {"type": "hello", "client": "reform", "app_version": "1"}, "welcome")
+        return await _rpc(sock, flat, expect)
+
+
+def _probe_member(d, url: str, provision, args) -> dict:
+    """A lamp that was in a mesh before the update, with many LEDs (#1688): MESH ON refuses
+    under the heap floor only for a new join, so this one rejoins its mesh after the restart
+    that resizes it to `--member-leds` and after every restart since, warned on the console
+    and shown in the app (get_mesh: on, a member, MeshState.listen state 7). Joins at the
+    set-up LED count first (room), as the app does (mesh_admin provision, persisted)."""
+    from hitl_mesh_join_admin import Tool, _b64, admin_msg
+    from mesh_join_admin_core import admin_error
+
+    tool = Tool(_runfile(args.tool))
+    probe: dict = {"setup_leds": args.leds, "member_leds": args.member_leds}
+    problems: list[str] = []
+    rep = asyncio.run(
+        _ask(
+            url,
+            admin_msg(
+                "provision",
+                mesh_id=tool.mesh_id,
+                site_secret=_b64(tool.new["site_secret"]),
+                admin_key=_b64(tool.new["admin_key"]),
+            ),
+            "mesh",
+        )
+    )
+    probe["provision"] = admin_error(rep)
+    if probe["provision"] != "MESH_ADMIN_OK":
+        return {"probe": probe, "problems": [f"provision: {probe['provision']}"], "verdict": "FAIL"}
+    st = asyncio.run(_ask(url, {"type": "get_mesh"}, "mesh")).get("state") or {}
+    probe["joined"] = {"on": bool(st.get("on")), "member": bool(st.get("member"))}
+
+    def restarted(why: str, kick) -> dict:
+        """Restart (`kick`), then what the lamp said and its get_mesh afterwards."""
+        m0 = d.mark()
+        kick()
+        time.sleep(8.0)
+        if not d.alive():  # the bridge goes with the USB console on some resets
+            d.proc = None
+            d.start(args.bridge_seconds)
+            m0 = d.mark()
+        nonlocal_url = provision()  # it leases again (a new forward)
+        lines = d.since(m0)
+        boot = next((t for t in lines if "[mesh] boot: this fixture is in a mesh" in t), None)
+        warn = next((t for t in lines if "[mesh] warn on:" in t), None)
+        refused = next((t for t in lines if "[mesh] fail on:" in t), None)
+        m1 = d.mark()
+        d.send("MESH INFO")
+        info = d.wait_raw(r"\[mesh\] (info |discovery: )", 10, m1)
+        st = asyncio.run(_ask(nonlocal_url, {"type": "get_mesh"}, "mesh")).get("state") or {}
+        out = {
+            "boot_line": boot and boot.strip(),
+            "warn_line": warn and warn.strip(),
+            "refused": refused and refused.strip(),
+            "info": info.strip(),
+            "on": bool(st.get("on")),
+            "member": bool(st.get("member")),
+            "listen": st.get("listen") or {},
+        }
+        if not (out["on"] and out["member"]):
+            problems.append(
+                f"{why}: not back in its mesh (get_mesh on={out['on']} member={out['member']})"
+            )
+        if refused:
+            problems.append(f"{why}: MESH ON refused a stored membership: {refused.strip()}")
+        if out["listen"].get("state") != 7:
+            problems.append(f"{why}: get_mesh has no listen state 7 ({out['listen']})")
+        if not warn and boot:
+            problems.append(f"{why}: rejoined under the floor without the warning")
+        return out, nonlocal_url
+
+    def resize() -> None:
+        asyncio.run(
+            _ask(
+                url,
+                {"type": "set_led_count", "led_count": args.member_leds, "channel": 0},
+                "led_count_state",
+            )
+        )
+
+    probe["after_update"], url2 = restarted(f"resized to {args.member_leds} LEDs", resize)
+    probe["after_restart"], url2 = restarted("a restart", lambda: d.send("CLOCK RESTART"))
+    # Leave the DUT as found: out of the mesh, the set-up LED count.
+    m0 = d.mark()
+    d.send("MESH LEAVE")
+    try:
+        d.wait_raw(r"\[mesh\] (ok leave|left)", 10, m0)
+    except TimeoutError:
+        problems.append("MESH LEAVE: no reply (cleanup)")
+    try:
+        asyncio.run(
+            _ask(
+                url2,
+                {"type": "set_led_count", "led_count": args.leds, "channel": 0},
+                "led_count_state",
+            )
+        )
+    except Exception as e:  # noqa: BLE001 — cleanup only; the next run flashes anyway
+        _log(f"cleanup: LED count back to {args.leds}: {e}")
+    return {"probe": probe, "problems": problems, "verdict": "FAIL" if problems else "PASS"}
 
 
 def _player_hello_b64() -> str:
@@ -277,6 +449,23 @@ def _cycle(d, r, url: str, ble: str, kind: str, hello_b64: str, args) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    ap.add_argument(
+        "--probe-listen",
+        action="store_true",
+        help="a lamp with too many LEDs: check why it isn't listening and MESH ON's floor, no cycles",
+    )
+    ap.add_argument(
+        "--probe-member",
+        action="store_true",
+        help="join a mesh at --leds, then resize to --member-leds and restart: the stored "
+        "membership must rejoin (warned, listen state 7), never be refused; no cycles",
+    )
+    ap.add_argument("--member-leds", type=int, default=1024)
+    ap.add_argument(
+        "--tool",
+        default=os.environ.get("MESH_ADMIN_TOOL_RUNFILE", "_main/firmware/mesh/mesh_admin_tool"),
+        help="mesh_admin_tool (--probe-member: the admin side of the app's provision)",
     )
     ap.add_argument("--server", default=os.environ.get("HITL_SERVER"))
     ap.add_argument("--owner", default=os.environ.get("HITL_OWNER"))

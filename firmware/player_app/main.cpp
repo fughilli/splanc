@@ -6671,6 +6671,10 @@ static uint32_t led_dma_leds(uint32_t cap, uint32_t c0, uint32_t c1) {
   return dma > kMaxLeds ? kMaxLeds : dma;
 }
 
+// This boot's LED buffers, for the mesh's "too many LEDs to listen" (mesh_glue.h).
+extern "C" uint32_t lm_led_cap_now() { return g_led_cap; }
+extern "C" uint32_t lm_led_buffer_bytes_now() { return g_led_cap ? led_buffer_bytes(g_led_cap, g_led_dma) : 0; }
+
 static void led_store_begin() {
   Preferences boot;
   boot.begin("ledmapper", true);  // read-only peek at the persisted counts

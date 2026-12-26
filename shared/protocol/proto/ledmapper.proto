@@ -1790,6 +1790,31 @@ message MeshState {
   // and other meshes in range.
   repeated MeshNearby nearby = 35;
   repeated MeshNearbyMesh nearby_meshes = 36;
+  // Why this fixture, in no mesh, is or isn't listening for an open mesh to join (with the
+  // mesh off; unset from firmware before it). 37 is mesh-only members' `camp` (#1217).
+  MeshListen listen = 38;
+}
+
+// Whether a fixture in no mesh listens for an open mesh (show mode, mesh.md §7.3a), and if
+// not, why. Listening holds the mesh's block (~57 KB) and must leave the player's heap floor
+// plus a phone's Bluetooth connection besides; the LED buffers are sized at boot for the
+// configured LEDs (~40 B each), so a lamp with many LEDs may never have that room.
+message MeshListen {
+  // 0 unknown, 1 listening, 2 paused while a phone is connected over Bluetooth, 3 waiting
+  // for memory (it retries by itself), 4 turned off (MESH DISCOVER off), 5 in a mesh but
+  // the mesh can't turn on (not enough memory), 6 not started, 7 in its mesh and on, but
+  // with less free memory than the player keeps (many LEDs: a stored membership rejoins,
+  // warned; `free` is what was left, `needs` the floor). States 1-6 come with the mesh off,
+  // 7 with it on.
+  uint32 state = 1;
+  // The free heap at its last attempt and what it needed (bytes).
+  uint32 free = 2;
+  uint32 needs = 3;
+  // Never room at this LED count: even at boot, with no app or phone, the heap fell short.
+  bool too_many_leds = 4;
+  // The LEDs configured now, and about the most at which it would have room (0: unknown).
+  uint32 leds = 5;
+  uint32 max_leds = 6;
 }
 
 // The mesh gateway's replies: `result` answers mesh_send (and is pushed when its member
@@ -1837,6 +1862,12 @@ message MeshProvision {
   // The provisioner token this fixture issued when it was last provisioned (desk D-324):
   // re-provisions a fixture that holds an admin key without a grant.
   bytes provisioner_token = 7;
+  // Join even if the mesh would leave the fixture under its heap floor (many LEDs). The
+  // default answer there is error NO_MEMORY (value: the free bytes it needs); the app then
+  // says what may happen (the lamp can stop answering while a phone and the app are both
+  // connected) and offers to join anyway with this set. A fixture already in a mesh rejoins
+  // it without it.
+  bool force = 8;
 }
 
 // Unlock this fixture as the gateway: the admin's signed grant ("this fixture may command

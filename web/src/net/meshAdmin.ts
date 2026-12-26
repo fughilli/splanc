@@ -72,12 +72,15 @@ export async function provisionFixture(
   c: MeshAdminClient,
   mesh: Pick<MeshRecord, "meshId" | "adminPublic">,
   siteSecret: Uint8Array | null,
+  opts: { force?: boolean } = {},
 ): Promise<ProvisionResult> {
   const ans = await admin(c, {
     provision: {
       meshId: mesh.meshId >>> 0,
       ...(siteSecret ? { siteSecret } : {}),
       adminKey: mesh.adminPublic,
+      // "Join anyway": join even under the fixture's heap floor (it refused with NO_MEMORY).
+      ...(opts.force ? { force: true } : {}),
     },
   });
   // The node id is the fixture's own (from its device key); ask until the mesh reports it.
