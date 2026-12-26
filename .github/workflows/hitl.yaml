@@ -198,14 +198,15 @@ jobs:
       # merge-critical = the merge queue's merge_group runs, the merge-train PRs
       # (mergetrain/* heads: the queue runner's batches, which gate every merge) and
       # the post-merge run on main; everything else CI (labelled PRs, the Mac's
-      # periodic dispatch) = pr-ci. Without the train arm, trains queued behind every
+      # periodic dispatch) = pr-ci. So is main's run after a `nohitl` train (train_gate's
+      # `class`): no merge waits for it, and it must not slow the trains that gate them. Without the train arm, trains queued behind every
       # labelled PR's run and sat 2 h in HITL. Humans/agents outside CI default to dev.
       # A SPECULATIVE train (label hitl-speculative: mergetrain.py sets it when a train
       # ahead of it has not passed yet) reserves as pr-ci, so the chain head, the one
       # train that can merge next, never queues behind its own followers (D-933). The
       # daemon lets merge-queue overtake pr-ci arriving within 20 min, and followers are
       # built seconds after the head. Older rig daemons ignore it (FIFO).
-      HITL_PRIORITY: ${{ (github.event_name == 'merge_group' || github.event_name == 'push' || (startsWith(github.head_ref, 'mergetrain/') && !contains(github.event.pull_request.labels.*.name, 'hitl-speculative'))) && 'merge-queue' || 'pr-ci' }}
+      HITL_PRIORITY: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && needs.train_gate.outputs.class != 'pr-ci') || (startsWith(github.head_ref, 'mergetrain/') && !contains(github.event.pull_request.labels.*.name, 'hitl-speculative'))) && 'merge-queue' || 'pr-ci' }}
       # Max time ONE test may HOLD a unit once active (the harness SIGTERMs itself and
       # releases). Replaces the old per-test 3600 s Bazel bound on the hold, now that
       # the Bazel timeout is raised to let tests wait in a progressing queue.
@@ -1080,6 +1081,7 @@ jobs:
       checks: read
     outputs:
       run: ${{ steps.gate.outputs.run }}
+      class: ${{ steps.gate.outputs.class }}
     steps:
       - name: Setup repository
         uses: actions/checkout@v4
