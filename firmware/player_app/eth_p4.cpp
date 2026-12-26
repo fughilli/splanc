@@ -15,6 +15,8 @@
 #include "esp_netif_net_stack.h"
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
+#include "firmware/player_app/net_arena.h"
+#include "net_output.h"
 #include "lwip/etharp.h"
 #include "lwip/stats.h"
 #include "lwip/tcpip.h"
@@ -37,11 +39,11 @@ volatile bool s_link = false;
 volatile uint32_t s_speed = 0;
 volatile bool s_full_duplex = false;
 const char *s_error = "";
-// The least internal DMA memory a bring-up starts with. Measured: it takes 31 KB at its peak
-// and 29 KB for good, started with 32,768 B free and failed at 30,664 B, giving all of it
-// back. Nothing is kept on top: the C6 link has its buffers by then, and link and output ran
-// on with 16 KB free in pieces under 1 KB.
-constexpr size_t kDmaNeed = 32 * 1024;
+// Ethernet's memory is its own reserve (net_arena.h): main.cpp takes it before the LED
+// buffers when Ethernet is configured, eth_p4_apply when it is first switched on. Its bring-up
+// task, the EMAC driver, the driver's receive task, lwIP's tcpip task and the netif all
+// allocate from it, so no LED count or later allocation can starve them. (Up to #1703 it took
+// what the LED buffers left, and failed with 14.5 KB free in pieces too small.)
 
 // Held by the bring-up task while it changes the driver and netif (seconds: the PHY
 // reset, the driver install), and by readers for a moment. A reader never waits on a
@@ -62,6 +64,13 @@ NetoutEthConfig s_last = {};
 esp_timer_handle_t s_retry = nullptr;
 
 size_t dma_free() { return heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL); }
+
+void log_reserve(const char *what) {
+  NetArenaStats a;
+  net_arena_stats(lm_arena::kEth, &a);
+  Log().printf("[eth] %s; reserve %u B: %u free, low %u, %u fallbacks; %u B of shared DMA memory free\n", what,
+               (unsigned)a.size, (unsigned)a.free, (unsigned)a.min_free, (unsigned)a.fallbacks, (unsigned)dma_free());
+}
 
 // The netif's static address (static and DHCP-server modes), kept alive for
 // esp_netif_inherent_config_t.ip_info.
@@ -169,14 +178,9 @@ const char *apply_now(const NetoutEthConfig &cfg) {
     Log().printf("[eth] off\n");
     return nullptr;
   }
-  // The driver's buffers come from the internal DMA heap that the LED output lives on too:
-  // don't take the last of it for a start that will fail.
-  const size_t room = dma_free();
-  if (room < kDmaNeed) {
-    Log().printf("[eth] not started: %u B of internal DMA memory free, it needs %u\n", (unsigned)room,
-                 (unsigned)kDmaNeed);
-    return s_error = kNoMemory;
-  }
+  // Its bring-up task runs on Ethernet's reserve (eth_p4_apply), so the driver's buffers do
+  // too; without the reserve it isn't started at all.
+  if (!net_arena_ready(lm_arena::kEth)) return s_error = kNoMemory;
   if (!ensure_stack()) return s_error = "netif";
 
   eth_mac_config_t mac_config = ETH_MAC_DEFAULT_CONFIG();
@@ -212,6 +216,10 @@ const char *apply_now(const NetoutEthConfig &cfg) {
   }
   s_mac = esp_eth_mac_new_esp32(&emac, &mac_config);
   if (!s_mac) {  // no block big enough for its buffers (the pins were checked before)
+    NetArenaStats a;
+    net_arena_stats(lm_arena::kEth, &a);
+    Log().printf("[eth] MAC driver not created: reserve %u B free, largest shared DMA block %u B\n", (unsigned)a.free,
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
     stop();
     return s_error = kNoMemory;
   }
@@ -279,7 +287,8 @@ const char *apply_now(const NetoutEthConfig &cfg) {
 
 void retry(void *) {
   if (s_error != kNoMemory) return;  // applied, or changed, since
-  if (dma_free() < kDmaNeed + kTaskStack) {
+  if (!net_arena_ready(lm_arena::kEth) &&
+      heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) < kNetArenaEthBytes + lm_arena::kLine) {
     esp_timer_start_once(s_retry, kRetryUs);
     return;
   }
@@ -297,15 +306,16 @@ void retry_later() {
   esp_timer_start_once(s_retry, kRetryUs);
 }
 
-// The bring-up task: applies the newest config until none is waiting, then ends (its
-// stack is only taken while Ethernet changes).
-void bring_up_task(void *) {
+// Applies the newest config until none is waiting. Runs on the DDP sender's task
+// (net_output.cpp: it has nothing to send while Ethernet changes, and its stack is
+// already paid for), inside Ethernet's reserve; or, without that sender, on a task of
+// its own that then ends.
+void bring_up_loop() {
   for (;;) {
     xSemaphoreTake(s_pend_mu, portMAX_DELAY);
     if (!s_has_pending) {
       s_worker = false;
       xSemaphoreGive(s_pend_mu);
-      vTaskDelete(nullptr);
       return;
     }
     const NetoutEthConfig cfg = s_pending;
@@ -319,10 +329,17 @@ void bring_up_task(void *) {
     xSemaphoreGive(s_mu);
     s_busy = false;
     if (cfg.enabled) {
-      Log().printf("[eth] bring-up took %lld ms; %u B of internal DMA memory free\n", (long long)ms, (unsigned)dma_free());
+      char what[48];
+      snprintf(what, sizeof what, "bring-up took %lld ms", (long long)ms);
+      log_reserve(what);
     }
     if (s_error == kNoMemory) retry_later();
   }
+}
+
+void bring_up_task(void *) {
+  bring_up_loop();
+  vTaskDelete(nullptr);
 }
 
 // Held for a reader: false while a bring-up runs (Ethernet reads as down meanwhile). The
@@ -331,16 +348,42 @@ bool read_lock() { return s_mu && !s_busy && xSemaphoreTake(s_mu, pdMS_TO_TICKS(
 
 }  // namespace
 
+void eth_p4_hosted_bring_up(void) {
+  NetArenaScope reserve(lm_arena::kEth);
+  bring_up_loop();
+}
+
 void eth_p4_apply(const NetoutEthConfig &cfg) {
   if (!s_mu) {
     s_mu = xSemaphoreCreateMutex();
     s_pend_mu = xSemaphoreCreateMutex();
+  }
+  // lwIP's tcpip task, the default event loop and our handlers: made here, on the caller,
+  // never inside Ethernet's reserve. Made by the bring-up task they were routed there for
+  // life, and on Ethernet's first switch-on after a boot without it the reserve then refused
+  // 5,980 B (the tcpip task's 4,608 B stack first; #1791's fault test). Once per boot.
+  if (cfg.enabled && !s_stack_ready) {
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    ensure_stack();
+    xSemaphoreGive(s_mu);
   }
   xSemaphoreTake(s_pend_mu, portMAX_DELAY);
   if (!cfg.enabled && !s_worker && !s_eth && !s_netif) {
     // Off and already off (the boot default): no task for it.
     s_error = "";
     xSemaphoreGive(s_pend_mu);
+    return;
+  }
+  if (cfg.enabled && !net_arena_take_eth()) {
+    // Switched on after a boot without it, and the shared heap has no block that big left:
+    // tried again every kRetryUs; the next restart takes it before the LED buffers.
+    s_last = cfg;
+    s_error = kNoMemory;
+    xSemaphoreGive(s_pend_mu);
+    Log().printf("[eth] not started: no %u B block of internal DMA memory for its reserve (largest %u)\n",
+                 (unsigned)kNetArenaEthBytes,
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+    retry_later();
     return;
   }
   s_pending = s_last = cfg;
@@ -350,8 +393,25 @@ void eth_p4_apply(const NetoutEthConfig &cfg) {
   if (start) s_worker = true;
   xSemaphoreGive(s_pend_mu);
   if (!start) return;
-  // Above the loop task (1), so a bring-up isn't starved by it; it mostly waits on the PHY.
-  if (xTaskCreatePinnedToCore(bring_up_task, "eth_up", kTaskStack, nullptr, 2, nullptr, tskNO_AFFINITY) != pdPASS) {
+  // On the DDP sender's task when there is one (its 4 KB stack covers a bring-up, see
+  // stack_bound_p4.json net_out): Ethernet's reserve then holds no task stack of its own.
+  BaseType_t made = net_output_host_eth() ? pdPASS : pdFAIL;
+  if (made != pdPASS) {
+    // Without the sender (net_output_begin failed): a task of its own, above the loop task
+    // (1) so a bring-up isn't starved by it; it mostly waits on the PHY. Made inside
+    // Ethernet's reserve: its stack comes from there, and everything it allocates and every
+    // task it makes (the EMAC's) stays there.
+    TaskHandle_t task = nullptr;
+    {
+      NetArenaScope reserve(lm_arena::kEth);
+      made = xTaskCreatePinnedToCore(bring_up_task, "eth_up", kTaskStack, nullptr, 2, &task, tskNO_AFFINITY);
+    }
+    if (made == pdPASS && net_arena_route_of(task) != lm_arena::kEth)
+      Log().printf("[eth] bring-up task not on its reserve (route %d; %d routes, %u refused; caller %s)\n",
+                   net_arena_route_of(task), net_arena_routes_used(), (unsigned)net_arena_routes_full(),
+                   pcTaskGetName(nullptr));
+  }
+  if (made != pdPASS) {
     xSemaphoreTake(s_pend_mu, portMAX_DELAY);
     s_worker = false;
     s_has_pending = false;
@@ -369,6 +429,18 @@ int eth_p4_stop_for_restart(void) {
 EventGroupHandle_t eth_p4_events(void) {
   static EventGroupHandle_t eg = xEventGroupCreate();  // thread-safe static init
   return eg;
+}
+
+// HITL: power the PHY down (BMCR bit 11) and back up with autonegotiation restarted (bits 12,
+// 9). The driver sees the link go down and come back exactly as for a cable pulled and put
+// back, which no rig can do by hand. Console "ETH PHY OFF" / "ETH PHY ON".
+bool eth_p4_phy_power(bool on) {
+  if (!s_eth) return false;
+  uint32_t bmcr = 0;
+  esp_eth_phy_reg_rw_data_t rw = {0, &bmcr};
+  if (esp_eth_ioctl(s_eth, ETH_CMD_READ_PHY_REG, &rw) != ESP_OK) return false;
+  bmcr = on ? ((bmcr & ~(1u << 11)) | (1u << 12) | (1u << 9)) : (bmcr | (1u << 11));
+  return esp_eth_ioctl(s_eth, ETH_CMD_WRITE_PHY_REG, &rw) == ESP_OK;
 }
 
 void eth_p4_status(NetoutLinkStatus *st) {

@@ -25,6 +25,7 @@ load("//firmware/p4:flash_baud.bzl", "P4_FLASH_BAUD")
 load("//tools:flash_bundle.bzl", "flash_bundle")
 load("//tools:ram_chart.bzl", "ram_chart")
 load("//tools/build_info:build_info.bzl", "build_info_file")
+load("//tools/transitions:p4_release.bzl", "p4_release_files")
 load(":agent_bundle.bzl", "agent_bundle_info")
 load(":led_caps.bzl", "host_player_rustc_env", "led_cap_defines", "led_cap_rustc_env")
 
@@ -1053,6 +1054,7 @@ cc_library(
     deps = [
         ":incident_ring",
         ":link_sim_fake_idf",
+        ":net_arena_host",
         ":player_ffi_hdr",
         "//firmware/p4/c6flash:c6_sdio_ready",
         "//firmware/p4/link:link_codec",
@@ -1394,6 +1396,60 @@ cc_library(
     }),
     deps = ["@embedded//libs/board:arduino_core"],
     alwayslink = True,
+)
+
+# The P4's memory reserves for the C6 link and Ethernet (net_arena.h, docs/design/ram-budget.md
+# "Reserves"): the host-tested routing table, the --wrap shims that serve a routed task's
+# allocations from its reserve, and the host build for link_sim.
+cc_library(
+    name = "net_arena_core",
+    hdrs = ["net_arena_core.h"],
+)
+
+cc_test(
+    name = "net_arena_core_test",
+    srcs = ["net_arena_core_test.cc"],
+    copts = ["-UNDEBUG"],  # its asserts are the test, -c opt too
+    deps = [":net_arena_core"],
+)
+
+cc_library(
+    name = "net_arena",
+    srcs = ["net_arena.cpp"],
+    hdrs = ["net_arena.h"],
+    # Every IDF heap entry point a caller reaches across objects (newlib's malloc / realloc /
+    # free / _malloc_r / _free_r tail-jump into the *_default / heap_caps_free ones, calloc
+    # calls heap_caps_malloc_default), and task creation (a routed task's tasks inherit).
+    linkopts = [
+        "-Wl,--wrap=heap_caps_malloc_default",
+        "-Wl,--wrap=heap_caps_realloc_default",
+        "-Wl,--wrap=heap_caps_malloc",
+        "-Wl,--wrap=heap_caps_calloc",
+        "-Wl,--wrap=heap_caps_realloc",
+        "-Wl,--wrap=heap_caps_aligned_alloc",
+        "-Wl,--wrap=heap_caps_aligned_calloc",
+        "-Wl,--wrap=heap_caps_free",
+        "-Wl,--wrap=heap_caps_get_allocated_size",
+        "-Wl,--wrap=xTaskCreatePinnedToCore",
+        "-Wl,--wrap=vTaskDelete",
+    ],
+    target_compatible_with = select({
+        "@embedded//platforms:is_esp32p4": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = [
+        ":net_arena_core",
+        "@embedded//libs/board:arduino_core",
+    ],
+    alwayslink = True,
+)
+
+cc_library(
+    name = "net_arena_host",
+    testonly = True,
+    srcs = ["net_arena_host.cc"],
+    hdrs = ["net_arena.h"],
+    deps = [":net_arena_core"],
 )
 
 cc_library(
@@ -2499,6 +2555,7 @@ P4_PLAYER_MODULES = select({
         ":improv_codec",
         ":incident",  # the incident ring (docs/design/device-log.md)
         ":mesh_grid",
+        ":net_arena",
         ":player_ffi",
         ":ws_codec",
         "//firmware/landing:landing_page",
@@ -3417,6 +3474,19 @@ filegroup(
 # C6 link and Ethernet at once. Predicted from the ELF's static RAM and a measured
 # calibration, as boot_heap_budget_test is for the C6; the consumers are named line items in
 # p4_internal_ram_budget.json. test.yaml also runs it on the image as released (tracker).
+# The P4 image as released (tracker module in): what the RAM gate reads, whatever the
+# invocation's flags (tools/transitions/p4_release.bzl).
+p4_release_files(
+    name = "esp32p4_player_c6_elf_released",
+    srcs = [":esp32p4_player_c6_elf"],
+)
+
+# The same for the USB flash bundle: what the P4 Ethernet and reserve HITL tests flash.
+p4_release_files(
+    name = "esp32p4_player_c6_flashbundle_released",
+    srcs = [":esp32p4_player_c6_flashbundle"],
+)
+
 py_test(
     name = "p4_internal_ram_budget_test",
     srcs = [
@@ -3424,20 +3494,20 @@ py_test(
         "tests/test_p4_internal_ram_budget.py",
     ],
     data = [
-        "eth_p4.cpp",
         "link_transport.cpp",
         "main.cpp",
+        "net_arena.h",
         "p4_internal_ram_budget.json",
-        ":esp32p4_player_c6_elf",
+        ":esp32p4_player_c6_elf_released",
         "//firmware/p4/link:link_codec.h",
     ],
     env = {
-        "ELF": "$(rlocationpath :esp32p4_player_c6_elf)",
-        "ETH_P4_CPP": "$(rlocationpath eth_p4.cpp)",
+        "ELF": "$(rlocationpath :esp32p4_player_c6_elf_released)",
         "LINK_CODEC_H": "$(rlocationpath //firmware/p4/link:link_codec.h)",
         "LINK_TRANSPORT_CPP": "$(rlocationpath link_transport.cpp)",
         "MAIN_CPP": "$(rlocationpath main.cpp)",
         "MANIFEST": "$(rlocationpath p4_internal_ram_budget.json)",
+        "NET_ARENA_H": "$(rlocationpath net_arena.h)",
     },
     imports = ["tests"],
     main = "tests/test_p4_internal_ram_budget.py",
@@ -3458,7 +3528,9 @@ py_test(
         "devlog.h",
         "devlog_keep.h",
         "devlog_wire.h",
+        "eth_p4.cpp",
         "fs_write_queue.h",
+        "link_transport.cpp",
         "main.cpp",
         "net_output.cpp",
         "pdm.h",
@@ -3470,11 +3542,11 @@ py_test(
         "telemetry_record.h",
         "unmapped_layout.h",
         "wled_discovery.cpp",
-        ":esp32p4_player_c6_elf",
+        ":esp32p4_player_c6_elf_released",
         "@embedded//tools:riscv_objdump",
     ],
     env = {
-        "ELF": "$(rlocationpath :esp32p4_player_c6_elf)",
+        "ELF": "$(rlocationpath :esp32p4_player_c6_elf_released)",
         "OBJDUMP": "$(rlocationpath @embedded//tools:riscv_objdump)",
         "ROOTS": "$(rlocationpath stack_bound_p4.json)",
     },

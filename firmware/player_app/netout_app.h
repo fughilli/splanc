@@ -18,6 +18,10 @@
 // into the player core.
 void netout_app_begin(uint32_t max_leds, SemaphoreHandle_t core_mutex);
 
+// Boot, before the LED buffers: whether the stored settings switch Ethernet on (main.cpp then
+// takes its memory reserve first, net_arena.h).
+bool netout_app_stored_ethernet(void);
+
 // Boot, once the link to the C6 has started: bring Ethernet up if it is enabled. Before
 // that, its buffers could leave the link none, and the lamp could not be reached.
 void netout_app_start_ethernet(void);

@@ -237,6 +237,7 @@ py_library(
         "p4_big_lamp_core.py",
         "p4_eth_ddp_core.py",
         "p4_eth_runtime_core.py",
+        "p4_reserve_faults_core.py",
         "phase_timer.py",
         "poe_switch.py",
         "power_core.py",
@@ -1532,7 +1533,7 @@ py_test(
     timeout = "eternal",
     srcs = ["hitl_p4_eth_runtime.py"],
     data = [
-        "//firmware/player_app:esp32p4_player_c6_flashbundle",
+        "//firmware/player_app:esp32p4_player_c6_flashbundle_released",
         "@hitl_reserve//cmd/hitl",
     ],
     env = {
@@ -1635,7 +1636,7 @@ py_test(
     ],
     data = [
         ":plasma_hue_fixed_fxb",
-        "//firmware/player_app:esp32p4_player_c6_flashbundle",
+        "//firmware/player_app:esp32p4_player_c6_flashbundle_released",
         "@hitl_reserve//cmd/hitl",
     ],
     env = {
@@ -1646,6 +1647,44 @@ py_test(
     },
     imports = ["."],
     main = "hitl_p4_eth_ddp.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# The P4's reserves (net_arena.h) through faults, at 1024+1024 LEDs with Ethernet on
+# (hitl_p4_reserve_faults.py): Ethernet cable pulls (the PHY powered down and up from the
+# console) and a C6 link reset, with no reserve falling back to the shared heap. Seeded
+# esp32p4-c6 unit with the `ethernet` cap. Pure verdict in p4_reserve_faults_core.py.
+py_test(
+    name = "p4_reserve_faults",
+    timeout = "eternal",
+    srcs = [
+        "hitl_map_upload.py",
+        "hitl_p4_eth_ddp.py",
+        "hitl_p4_eth_runtime.py",
+        "hitl_p4_reserve_faults.py",
+    ],
+    data = [
+        ":plasma_hue_fixed_fxb",
+        "//firmware/player_app:esp32p4_player_c6_flashbundle_released",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32p4_player_c6_flashbundle.tar",
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_FXB_RUNFILE": "_main/pi/hitl/harness/plasmaHueFixed.fxb",
+        "HITL_SKU": "esp32p4-c6",
+    },
+    imports = ["."],
+    main = "hitl_p4_reserve_faults.py",
     tags = [
         "hitl",
         "manual",

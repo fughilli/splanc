@@ -124,6 +124,10 @@
 // Ethernet + network LED outputs on the P4 (docs/design/p4-ethernet-ddp.md).
 #include "firmware/player_app/netout_app.h"
 #endif
+#if CONFIG_IDF_TARGET_ESP32P4
+// The C6 link's and Ethernet's memory reserves (docs/design/ram-budget.md, "Reserves").
+#include "firmware/player_app/net_arena.h"
+#endif
 
 // FUG-125: executable-memory primitives for the on-device JIT. The Rust FFI
 // (ffi.rs::fx_build_jit) compiles hot fx_vm blocks to RV32 PIC segments and asks
@@ -6779,9 +6783,16 @@ static void led_store_begin() {
   uint32_t c0 = n0 > 0 ? ((uint32_t)n0 < kPerCh ? (uint32_t)n0 : kPerCh) : 0;
   uint32_t c1 = n1 > 0 ? ((uint32_t)n1 < kPerCh ? (uint32_t)n1 : kPerCh) : 0;
 #if CONFIG_IDF_TARGET_ESP32P4
-  // The link to the C6 first: it is the only way to reach this lamp. The LED buffers get
-  // what is left of the internal DMA heap (esp_get_free_heap_size counts the PSRAM too).
+  // The link to the C6 first: it is the only way to reach this lamp. Its DMA buffers and its
+  // drivers' reserve are static; this takes the rest (PSRAM). Then Ethernet's reserve, when
+  // Ethernet is configured: it is how the network LEDs get their data, so a configuration
+  // that doesn't fit costs strip LEDs, never Ethernet (net_arena.h). The LED buffers get what
+  // is left of the internal DMA heap (esp_get_free_heap_size counts the PSRAM too).
   if (!link_reserve_buffers()) Log().printf("[led] no room for the C6 link's buffers\n");
+#if defined(LM_NETOUT)
+  if (netout_app_stored_ethernet() && !net_arena_take_eth())
+    Log().printf("[led] no room for Ethernet's reserve (%u B)\n", (unsigned)kNetArenaEthBytes);
+#endif
   const uint32_t heap = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
   const uint32_t reserve = kP4DmaReserve;
 #else
@@ -6996,6 +7007,10 @@ void IRAM_ATTR cw::tick_hook() {
 }
 #endif
 
+#if CONFIG_IDF_TARGET_ESP32P4
+// link_transport.cpp's (the C6 link); a P4 build without it has no front end to reset.
+__attribute__((weak)) void link_force_c6_reset(void) {}
+#endif
 void netstack_console_hook(const char *line, size_t len) {
   // "kiosk off" / "kiosk status" (kiosk_ffi.rs): the USB recovery path.
   if (len >= 5 && strncasecmp(line, "kiosk", 5) == 0) {
@@ -7010,6 +7025,22 @@ void netstack_console_hook(const char *line, size_t len) {
     poll_kiosk_config();  // persist an "off" now
     return;
   }
+#if CONFIG_IDF_TARGET_ESP32P4
+  // HITL faults for the P4's reserves (net_arena.h): "ETH PHY OFF" / "ETH PHY ON" (a cable
+  // pulled and put back), "LINK RESET" (the C6 reset a lost link takes).
+#if defined(LM_NETOUT)
+  if (len >= 7 && strncasecmp(line, "ETH PHY", 7) == 0) {
+    const bool on = len >= 10 && strncasecmp(line + 8, "ON", 2) == 0;
+    Log().printf("[eth] console: PHY %s %s\n", on ? "on" : "off", eth_p4_phy_power(on) ? "ok" : "failed");
+    return;
+  }
+#endif
+  if (len >= 10 && strncasecmp(line, "LINK RESET", 10) == 0) {
+    link_force_c6_reset();
+    Log().printf("[link] console: resetting the front end\n");
+    return;
+  }
+#endif
   // "CLOCK STATUS" / "CLOCK RESTART" (clock_ffi.rs): the HITL / USB path. RESTART is a
   // soft reset (esp_restart) with a fresh carry record: the clock must survive it.
   // "CLOCK SNTP [NOW]" (sntp_ffi.rs): the network-time client's state / run a round now.
@@ -8123,6 +8154,24 @@ void loop() {
     Log().printf("[ram] DMA heap free=%u min=%u\n",
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),
                  (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+    {
+      // The link's and Ethernet's reserves (net_arena.h): low is the high-water mark's mirror,
+      // fallbacks the requests a reserve couldn't serve (0, or it is too small).
+      NetArenaStats l, e;
+      net_arena_stats(lm_arena::kLink, &l);
+      net_arena_stats(lm_arena::kEth, &e);
+      Log().printf("[ram] reserve link=%u/%u low=%u fb=%u eth=%u/%u low=%u fb=%u\n", (unsigned)l.free,
+                   (unsigned)l.size, (unsigned)l.min_free, (unsigned)l.fallbacks, (unsigned)e.free, (unsigned)e.size,
+                   (unsigned)e.min_free, (unsigned)e.fallbacks);
+      // What a reserve refused: in all, the largest request and whose, the first few: sizes it.
+      for (const NetArenaStats *a : {&l, &e}) {
+        if (!a->fallbacks) continue;
+        const uint16_t *f = a->fb_first;
+        Log().printf("[ram] reserve %s refused %u B in all, largest %u B (%s), first %u %u %u %u %u %u %u %u\n",
+                     a == &l ? "link" : "eth", (unsigned)a->fb_bytes, (unsigned)a->fb_largest, a->fb_task, f[0], f[1],
+                     f[2], f[3], f[4], f[5], f[6], f[7]);
+      }
+    }
 #endif
 #if defined(LM_CONSOLE_TX_WATCH)
     // A console TX stall the drain task's watchdog cleared since the last status line
