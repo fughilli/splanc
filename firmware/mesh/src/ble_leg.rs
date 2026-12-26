@@ -264,6 +264,8 @@ pub struct BleStats {
     /// Link up to the first opened frame, ms: the last and the longest.
     pub prove_ms: u32,
     pub prove_ms_max: u32,
+    /// Opened frames over the link that another node sealed (no proof of the peer).
+    pub proof_other_src: u32,
 }
 
 /// Sends one link frame (the firmware's GATT write or notify, meshsim's link model).
@@ -374,7 +376,7 @@ impl BleLeg {
     pub const fn new() -> BleLeg {
         BleLeg {
             enabled: true,
-            stats: BleStats { rx: 0, rx_taken: 0, rx_no_link: 0, rx_not_splanc: 0, rx_bad_src: 0, rx_other_mesh: 0, rx_limited: 0, rx_full: 0, tx: 0, tx_err: 0, tx_dropped: 0, dropped: [0; 3], tx_once: 0, connects: 0, connect_timeouts: 0, links_up: 0, links_down: 0, closed_idle: 0, closed_foreign: 0, closed_silent: 0, prove_ms: 0, prove_ms_max: 0 },
+            stats: BleStats { rx: 0, rx_taken: 0, rx_no_link: 0, rx_not_splanc: 0, rx_bad_src: 0, rx_other_mesh: 0, rx_limited: 0, rx_full: 0, tx: 0, tx_err: 0, tx_dropped: 0, dropped: [0; 3], tx_once: 0, connects: 0, connect_timeouts: 0, links_up: 0, links_down: 0, closed_idle: 0, closed_foreign: 0, closed_silent: 0, prove_ms: 0, prove_ms_max: 0, proof_other_src: 0 },
             link: None,
             connecting: None,
             order: None,
@@ -405,13 +407,21 @@ impl BleLeg {
         self.link.filter(|l| l.live(self.now_us)).and_then(|l| l.node)
     }
 
-    /// The stack opened a frame that came over the link (sealed with this mesh's key): the
-    /// peer is a member of this mesh. A peripheral learns its peer's node id here.
-    pub fn opened_from_link(&mut self, now_us: i64) {
+    /// The stack opened a frame that came over the link, sealed by `src` (this mesh's key):
+    /// if `src` is the peer itself (the node this lamp linked to, or the one its link address
+    /// derives), the peer is a member of this mesh. A peripheral learns its node id here. A
+    /// frame another member sealed proves nothing: anyone can carry those (a genuine peer
+    /// re-seals what it relays, so its own frames come within a time beacon).
+    pub fn opened_from_link(&mut self, now_us: i64, src: NodeId) {
         self.now_us = self.now_us.max(now_us);
         let Some(l) = self.link.as_mut() else { return };
         l.opened_us = now_us;
         if l.proven_us.is_some() {
+            return;
+        }
+        let peer = l.node.or(l.mac.map(|m| node_id_from_mac(&m)));
+        if peer != Some(src) {
+            self.stats.proof_other_src += 1;
             return;
         }
         l.proven_us = Some(now_us);
@@ -942,6 +952,14 @@ impl<B: Backhaul + LegHost, L: BorrowMut<BleLeg>> Backhaul for WithBle<B, L> {
         self.inner.may_send(now_us)
     }
 
+    fn opened(&mut self, now_us: i64, meta: &RxMeta, src: NodeId) {
+        if meta.backhaul == BLE_BACKHAUL {
+            self.ble.borrow_mut().opened_from_link(now_us, src);
+        } else {
+            self.inner.opened(now_us, meta, src);
+        }
+    }
+
     fn peer_away(&mut self, now_us: i64, node: NodeId) {
         // The inner backhaul stops unicasts to it (ctrldrop C11). A link to it closes when it
         // goes (its disconnect), and frames for it stop with the unicasts.
@@ -1140,7 +1158,7 @@ mod tests {
         assert_eq!(a.flush_ble(2_000, &mut s), 1);
         assert!(b.on_ble(2_100, &s.0[0]));
         assert_eq!(b.ble.peer(), None, "not before the stack opened a frame from it");
-        b.ble.opened_from_link(2_200);
+        b.ble.opened_from_link(2_200, 0x1001);
         assert_eq!(b.ble.peer(), Some(0x1001));
         let mut buf = [0u8; MTU];
         let m = b.recv(&mut buf).unwrap();
@@ -1164,7 +1182,7 @@ mod tests {
         // The topology shows the link as BLE, once the stack opened a frame from it.
         let mut out = [Link::EMPTY; 4];
         assert_eq!(a.links(4_000, &mut out), 0, "no neighbour before");
-        a.ble.opened_from_link(3_100);
+        a.ble.opened_from_link(3_100, 0x2002);
         let n = a.links(4_000, &mut out);
         assert_eq!(n, 1);
         assert_eq!((out[0].node, out[0].tx_pct), (0x2002, BLE_TX_BASE + 100));
@@ -1397,7 +1415,11 @@ mod tests {
             b.ble.poll(t + k * 1_000_000, false, false);
             assert_eq!(b.ble.take_order(), None, "kept at {k} s");
         }
-        b.ble.opened_from_link(t + 25_000_000);
+        // Another member's frame carried over the link (the peer relays it unchanged, or a
+        // stranger replays it) proves nothing: only one the peer sealed.
+        b.ble.opened_from_link(t + 20_000_000, 0x3003);
+        assert_eq!((b.ble.proven_peer(), b.ble.stats.proof_other_src), (None, 1));
+        b.ble.opened_from_link(t + 25_000_000, 0x1001);
         assert_eq!((b.ble.peer(), b.ble.proven_peer()), (Some(0x1001), Some(0x1001)));
         assert_eq!(counted(&b, t + 25_000_000), 1);
         assert_eq!((b.ble.stats.prove_ms, b.ble.stats.prove_ms_max, b.ble.stats.closed_foreign), (25_000, 25_000, 0));
@@ -1413,12 +1435,12 @@ mod tests {
         let mut buf = [0u8; MTU];
         assert!(b.on_ble(t + 100_000, &link_frame(&A, MESH, false)));
         assert!(b.recv(&mut buf).is_some());
-        b.ble.opened_from_link(t + 100_000);
+        b.ble.opened_from_link(t + 100_000, 0x1001);
         // Talking: a frame opened every second keeps it counted and linked, well past SILENT_US.
         let mut last = t + 100_000;
         for k in 1..=30 {
             last = t + 100_000 + k * 1_000_000;
-            b.ble.opened_from_link(last);
+            b.ble.opened_from_link(last, 0x1001);
             b.ble.poll(last, false, false);
             assert_eq!(b.ble.take_order(), None, "kept at {k} s");
             assert_eq!(counted(&b, last), 1);
@@ -1459,7 +1481,7 @@ mod tests {
         b.ble.poll(t + 2 * PROVE_US + 100_000, false, false);
         assert_eq!(b.ble.take_order(), None, "just joined: the wait starts now");
         assert!(b.on_ble(t + 2 * PROVE_US + 600_000, &link_frame(&A, MESH, false)));
-        b.ble.opened_from_link(t + 2 * PROVE_US + 600_000);
+        b.ble.opened_from_link(t + 2 * PROVE_US + 600_000, 0x1001);
         assert_eq!(b.ble.stats.prove_ms, 600);
     }
 

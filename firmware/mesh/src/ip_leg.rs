@@ -101,6 +101,9 @@ pub struct IpPeer {
     /// asked (a hello): it hears discovery (adverts, beacons), nothing else, for
     /// [`HELLO_LIVE_US`], and gives way to any other peer.
     pub confirmed: bool,
+    /// The guard opened a frame of it ([`Backhaul::opened`]): only then a neighbour in
+    /// [`Backhaul::links`] (`confirmed` needs only the clear header's mesh id).
+    pub proven: bool,
     /// Token bucket, in frames x 1000.
     tokens_m: u32,
     refill_us: i64,
@@ -455,13 +458,22 @@ impl Backhaul for WithIp {
         self.air.peer_away(now_us, node);
     }
 
+    fn opened(&mut self, now_us: i64, meta: &RxMeta, src: NodeId) {
+        if meta.backhaul != IP_BACKHAUL {
+            return self.air.opened(now_us, meta, src);
+        }
+        if let Some(q) = self.ip.peers.iter_mut().flatten().find(|q| q.confirmed && q.mac == meta.src_mac && q.id == src) {
+            q.proven = true;
+        }
+    }
+
     fn set_readable(&mut self, r: crate::backhaul::Readable) {
         self.air.set_readable(r);
     }
 
     fn links(&self, now_us: i64, out: &mut [Link]) -> usize {
         let mut n = self.air.links(now_us, out);
-        for q in self.ip.live_peers(now_us) {
+        for q in self.ip.live_peers(now_us).filter(|q| q.proven) {
             if n == out.len() {
                 // Full of radio links: the IP peer replaces the weakest.
                 if let Some(last) = out.last_mut() {
@@ -617,8 +629,14 @@ mod tests {
         w.ip.now_us = PEER_LIVE_US + 1;
         w.send(&[0x55; 40], None).ok();
         assert_eq!(w.flush(PEER_LIVE_US + 1, &mut link), 0);
-        // The topology lists the IP link.
+        // The topology lists the IP link once the guard opened a frame the peer sealed (its
+        // datagrams only named this mesh's id in their clear header).
         let mut l = [Link::default(); 4];
+        assert_eq!(w.links(0, &mut l), 0);
+        let meta = RxMeta { len: 0, rssi_dbm: 0, rx_us: 0, src_mac: HOST, backhaul: IP_BACKHAUL };
+        w.opened(0, &meta, 0x3003);
+        assert_eq!(w.links(0, &mut l), 0, "another node's frame proves nothing");
+        w.opened(0, &meta, 0x2002);
         assert_eq!(w.links(0, &mut l), 1);
         assert_eq!((l[0].node, l[0].rssi), (0x2002, IP_RSSI));
     }

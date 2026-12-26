@@ -216,8 +216,14 @@ impl<B: Backhaul, const P: usize, G: FrameGuard> Node<B, P, G> {
     /// drains [`Backhaul::recv`] through this). The guard opens it in place; a link frame
     /// goes to the mesh, a plain frame comes back to the caller.
     pub fn on_rx<'f>(&mut self, now_us: i64, frame: &'f mut [u8], meta: &RxMeta, flash: &mut dyn Flash) -> Option<Up<'f>> {
+        // The sealing node, from the clear header (the guard opens the frame in place).
+        let src = crate::envelope::Header::decode(frame).map(|h| h.src);
         match self.guard.open(now_us, frame) {
             Opened::Link(r) => {
+                // Opened: its sender is a member, and only now a neighbour (Backhaul::links).
+                if let Ok(src) = src {
+                    self.backhaul.opened(now_us, meta, src);
+                }
                 let frame: &'f [u8] = frame;
                 self.on_link(&frame[r], meta, flash)
             }
