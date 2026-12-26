@@ -22,8 +22,14 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: Deploy environment
+    # gh-pages writers each have a group the others can't evict (a group keeps only
+    # ONE pending job; a newer job cancels the waiting one: app-v1.21.0's webapp was
+    # cancelled that way behind Traceability runs). The two site-root deploys
+    # (this and release.yaml's webapp) share gh-pages-root: both rewrite the root (clean: true), so
+    # they must not overlap. Traceability (traceability/) and PR previews
+    # (pr-preview/pr-N/) write disjoint paths and push with rebase-and-retry.
     concurrency:
-      group: gh-pages-deploy
+      group: gh-pages-root
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -93,6 +99,12 @@ jobs:
         if: ${{ !inputs.worker_only }}
         uses: JamesIves/github-pages-deploy-action@v4
         with:
+          # Never force-push gh-pages: PR previews (tools/ci/gh_pages_preview.py) write it in
+          # parallel. On a rejected push the action fetches, rebases this deploy onto the
+          # new tip (paths are disjoint, so no conflicts) and retries, immediately, up to
+          # attempt-limit times: 10, not 3, so a burst of previews can't exhaust it.
+          force: false
+          attempt-limit: 10
           folder: _site
           branch: gh-pages
           clean: true
