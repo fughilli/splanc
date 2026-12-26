@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from mesh_apply_at_skew_core import ApPair, Apply, _pct, to_ap_time
 
 GATE_MS = 10.0
+CONFIRMED_MIN = 0.9  # of the changes sent: applied and confirmed by every member (PR-53)
 # A round counts if every member applied it (a DUT that misses one is a failure to report,
 # not a skew to average away).
 _REFUSED = re.compile(r"\[mesh\] ctl refused op=(\d+) arm=(\d+) from=([0-9a-f]+)")
@@ -150,6 +151,28 @@ def latency_summary(xs: list[float]) -> dict:
         "p95_ms": round(_pct(xs, 95), 1),
         "max_ms": round(max(xs), 1),
     }
+
+
+def metrics(phases: dict[str, dict]) -> list[dict]:
+    """hitl_metrics.emit() kwargs: the share of changes every member confirmed and the
+    slowest whole-mesh answer, over wss (`control`, no phase name: the series the older logs
+    fill) and over BLE."""
+    out = []
+    for name, tag in (("control", None), ("ble", "ble")):
+        p = phases.get(name) or {}
+        res, e2e = p.get("results") or {}, p.get("e2e_result_ms") or {}
+        if res.get("sent"):
+            share = res.get("all_ok", 0) / res["sent"]
+            out.append(
+                {"metric": "control_confirmed", "value": share, "unit": "pct", "phase": tag}
+                | {"limit": CONFIRMED_MIN, "cmp": ">=", "n": res["sent"]}
+            )
+        if e2e.get("n"):
+            out.append(
+                {"metric": "control_answer_latency", "value": e2e["max_ms"], "unit": "ms"}
+                | {"phase": tag, "stat": "max", "n": e2e["n"]}
+            )
+    return out
 
 
 def commit_mismatches(
@@ -522,7 +545,7 @@ def verdict(phases: dict[str, dict], members: int) -> tuple[bool, list[str]]:
                 why.append(f"{name}: skew {s['skew_max_us'] / 1000:.2f} ms >= {GATE_MS} ms")
         res = p.get("results")
         if res is not None and res.get("sent"):
-            if res.get("all_ok", 0) < 0.9 * res["sent"]:
+            if res.get("all_ok", 0) < CONFIRMED_MIN * res["sent"]:
                 why.append(f"{name}: every member OK in {res.get('all_ok', 0)}/{res['sent']} sends")
         ref = p.get("refused")
         if ref is not None:

@@ -3,6 +3,7 @@ firmware's refusal and result lines, decoded MeshResults and the verdict."""
 
 from mesh_apply_at_skew_core import ApPair, Apply
 from mesh_gateway_core import (
+    CONFIRMED_MIN,
     absent_reasons,
     absent_windows,
     all_ok,
@@ -11,6 +12,7 @@ from mesh_gateway_core import (
     get_device_log_frame,
     gw_results,
     member_results,
+    metrics,
     parse_device_log,
     parse_telemetry,
     refusals,
@@ -329,3 +331,23 @@ def test_telemetry_verdict_names_what_went_wrong():
     assert telemetry_verdict("telemetry", {"node": 1, "baseline": None})[0].startswith(
         "telemetry: no telemetry"
     )
+
+
+def test_metrics_report_every_change_not_only_the_logged_ones():
+    phases = {
+        "control": {
+            "results": {"sent": 24, "all_ok": 23},
+            "e2e_result_ms": {"n": 24, "max_ms": 270},
+        },
+        "ble": {"results": {"sent": 12, "all_ok": 12}, "e2e_result_ms": {"n": 0}},
+        "live": {},
+    }
+    got = {(m["metric"], m["phase"]): m for m in metrics(phases)}
+    assert set(got) == {
+        ("control_confirmed", None),
+        ("control_confirmed", "ble"),
+        ("control_answer_latency", None),
+    }
+    c = got["control_confirmed", None]
+    assert (round(c["value"], 4), c["limit"], c["n"]) == (0.9583, CONFIRMED_MIN, 24)
+    assert metrics({}) == []
