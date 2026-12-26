@@ -15,6 +15,8 @@ Modes (each one capture of --duration-ms):
   idle      a client connected but silent
   busy      a client flooding time_sync_ping round-trips (RAM-only on the device)
   reconnect a fresh TLS connection every ~1.5 s (handshake load)
+  save      a client renaming the device every 0.5 s: each rename is an NVS write (a
+            flash op that masks non-IRAM interrupts); the name is restored afterwards
 
 Usage:
     bazel run //pi/hitl/harness:led_timing -- --server http://hitl-rig-2:8087 \\
@@ -37,6 +39,7 @@ import urllib.request
 
 import hitl_ws
 import la_timing
+import wifi_cadence_core as core
 from hitl_client import Reservation, ReserveError
 from hitl_led_capture import (
     _channel_map,
@@ -103,10 +106,13 @@ async def _submit_map(sock, leds: int) -> None:
         await _rpc(sock, chunk, "result_ready" if last else "chunk_ack")
 
 
-async def _setup(ws_url: str, fxb_b64: str, leds: int, split: int) -> None:
+async def _setup(ws_url: str, fxb_b64: str, leds: int, split: int, clear_ch1: bool = False) -> None:
     """Load a linear map + strip length (split across both channels when `split`
-    > 0: channel 0 drives the first `split` LEDs) and activate the effect."""
+    > 0: channel 0 drives the first `split` LEDs) and activate the effect. `clear_ch1`:
+    a one-channel run also sets channel 1 to 0 LEDs (after an earlier two-channel run)."""
     counts = ((0, split), (1, leds - split)) if split > 0 else ((0, leds),)
+    if split <= 0 and clear_ch1:
+        counts = ((0, leds), (1, 0))
     # Strip lengths first: the per-LED buffers are sized at boot for the persisted
     # counts, so outgrowing them persists + restarts the device into the new size.
     sock = await _connect_ws(ws_url, _ssl_ctx(ws_url))
@@ -159,8 +165,23 @@ async def _hold(ws_url: str, mode: str, stop: threading.Event, stats: dict) -> N
         return
     sock = await _connect_ws(ws_url, _ssl_ctx(ws_url))
     async with sock:
-        await _rpc(sock, {"type": "hello", "client": "led_timing", "app_version": "1"}, "welcome")
+        w = await _rpc(
+            sock, {"type": "hello", "client": "led_timing", "app_version": "1"}, "welcome"
+        )
         stats["connected"] = True
+        if mode == "save":
+            orig = w.get("deviceName") or ""
+            i = 0
+            try:
+                while not stop.is_set():
+                    name = f"{orig or 'led-timing'}-{i % 2}"
+                    await _rpc(sock, {"type": "set_device_name", "name": name}, "welcome")
+                    stats["saves"] = i = i + 1
+                    await asyncio.sleep(0.5)
+            finally:
+                if orig:
+                    await _rpc(sock, {"type": "set_device_name", "name": orig}, "welcome")
+            return
         while not stop.is_set():
             if mode == "busy":
                 await _rpc(sock, {"type": "time_sync_ping", "t0": time.time()}, "time_sync_pong")
@@ -289,56 +310,86 @@ def run(args: argparse.Namespace) -> int:
         redirect = provision_dut(res, ssid, pw, args.improv_timeout)
         host, port = dut_target(redirect, args.ws_scheme)
         unit = getattr(res, "device", "") or _reserved_device(res.server, getattr(res, "id", None))
+        failures: list[str] = []
         _log(f"[capture] unit {unit!r} via {res.server}")
         with res.forward(host, port) as local_port:
             ws_url = f"{args.ws_scheme}://localhost:{local_port}/ws"
-            asyncio.run(_setup(ws_url, fxb_b64, args.leds, args.split))
+            runs = core.parse_led_runs(args.leds, args.split)
             ch1_pin = (
                 _resolve_ch1_pin(res.server, unit, "auto", args.ch1_pairs)
-                if args.split > 0
+                if any(sp > 0 for _, sp in runs)
                 else None
             )
-            time.sleep(1.0)
-            for mode in args.modes.split(","):
-                stop, stats = threading.Event(), {}
-                holder = None
-                if mode in ("idle", "busy", "reconnect"):
-                    holder = threading.Thread(
-                        target=lambda m=mode: asyncio.run(_hold(ws_url, m, stop, stats)),
-                        daemon=True,
-                    )
-                    holder.start()
-                    for _ in range(100):
-                        if stats.get("connected"):
-                            break
-                        time.sleep(0.3)
-                    time.sleep(1.0)
-                for ch in (0, 1) if args.split > 0 else (0,):
-                    tag = f"{mode}" + (f"_ch{ch}" if args.split > 0 else "")
-                    t_req = time.time()
-                    _log(f"[{tag}] capturing {args.duration_ms} ms (requested at {t_req:.3f})")
-                    result = _capture_channel(res.server, unit, args, ch1_pin if ch else None)
-                    if stats.get("handshakes") is not None:
-                        # Offsets from the capture request (the capture itself starts a
-                        # little later, by its broker setup time).
-                        result["handshakes"] = [
-                            {"t_s": round(t - t_req, 3), "dur_s": round(d, 3), "ok": ok}
-                            for t, d, ok in stats["handshakes"]
-                        ]
-                    path = os.path.join(args.out, f"timing_{tag}.json")
-                    with open(path, "w") as fh:
-                        json.dump(result, fh)
-                    _log(
-                        f"[{tag}] wrote {path}"
-                        + (f" ({stats.get('pings', 0)} pings)" if stats else "")
-                    )
-                    summarize(tag, result)
-                stop.set()
-                if holder:
-                    holder.join(timeout=30)
+            for leds, split in runs:
+                failures += _run_count(
+                    args, res, unit, ws_url, fxb_b64, leds, split, ch1_pin, len(runs) > 1
+                )
+        if args.gate:
+            _log(f"[gate] {'FAIL: ' + '; '.join(failures) if failures else 'PASS'}")
+            return 1 if failures else 0
         return 0
     finally:
         res.release()
+
+
+def _run_count(args, res, unit, ws_url, fxb_b64, leds, split, ch1_pin, many) -> list[str]:
+    """Drive `leds` (split across both channels when `split` > 0) and capture each mode;
+    the gate failures (latch low, damage) as text."""
+    failures: list[str] = []
+    asyncio.run(_setup(ws_url, fxb_b64, leds, split, clear_ch1=many))
+    time.sleep(1.0)
+    pre = (f"l{leds}" + ("x2" if split > 0 else "") + "_") if many else ""
+    for mode in args.modes.split(","):
+        stop, stats = threading.Event(), {}
+        holder = None
+        if mode in ("idle", "busy", "reconnect", "save"):
+            holder = threading.Thread(
+                target=lambda m=mode: asyncio.run(_hold(ws_url, m, stop, stats)),
+                daemon=True,
+            )
+            holder.start()
+            for _ in range(100):
+                if stats.get("connected"):
+                    break
+                time.sleep(0.3)
+            time.sleep(1.0)
+        for ch in (0, 1) if split > 0 else (0,):
+            tag = pre + f"{mode}" + (f"_ch{ch}" if split > 0 else "")
+            t_req = time.time()
+            _log(f"[{tag}] capturing {args.duration_ms} ms (requested at {t_req:.3f})")
+            result = _capture_channel(res.server, unit, args, ch1_pin if ch else None)
+            if stats.get("handshakes") is not None:
+                # Offsets from the capture request (the capture itself starts a
+                # little later, by its broker setup time).
+                result["handshakes"] = [
+                    {"t_s": round(t - t_req, 3), "dur_s": round(d, 3), "ok": ok}
+                    for t, d, ok in stats["handshakes"]
+                ]
+            path = os.path.join(args.out, f"timing_{tag}.json")
+            with open(path, "w") as fh:
+                json.dump(result, fh)
+            _log(
+                f"[{tag}] wrote {path}"
+                + (f" ({stats.get('pings', 0)} pings)" if "pings" in stats else "")
+                + (f" ({stats.get('saves', 0)} flash saves)" if "saves" in stats else "")
+            )
+            summarize(tag, result)
+            lr = core.latch_report(result.get("frames") or [])
+            _log(
+                f"[{tag}] latch: {lr['frames']} frames, shortest low "
+                f"{lr['worst_gap_us'] if lr['worst_gap_us'] is None else round(lr['worst_gap_us'], 1)} us, "
+                f"{lr['under_latch']} under {core.LATCH_US:.0f} us, {lr['damaged']} damaged"
+            )
+            if not lr["ok"]:
+                failures.append(
+                    f"{tag}: {lr['under_latch']} lows under {core.LATCH_US:.0f} us "
+                    f"(shortest {lr['worst_gap_us']}), {lr['damaged']} damaged, "
+                    f"{lr['frames']} frames"
+                )
+        stop.set()
+        if holder:
+            holder.join(timeout=30)
+    return failures
 
 
 def main() -> int:
@@ -347,7 +398,12 @@ def main() -> int:
     )
     ap.add_argument("--bundle", default=_runfile("HITL_BUNDLE_RUNFILE"))
     ap.add_argument("--fxb", default=_runfile("LED_TIMING_FXB_RUNFILE"), help="animated effect")
-    ap.add_argument("--leds", type=int, default=250)
+    ap.add_argument(
+        "--leds",
+        default="250",
+        help="LEDs to drive; a list runs each in turn in one reservation, and NxM "
+        "(only x2) drives N on each of both channels: e.g. 1,30,100,60x2",
+    )
     ap.add_argument("--duration-ms", type=int, default=30000)
     ap.add_argument("--samplerate", default="", help="e.g. 12m (default: broker's)")
     ap.add_argument("--edges", action="store_true", help="also return raw edges")
@@ -372,6 +428,12 @@ def main() -> int:
     ap.add_argument("--improv-timeout", type=float, default=90.0)
     ap.add_argument("--monitor-seconds", type=float, default=12.0)
     ap.add_argument("--ws-scheme", default="wss", choices=["ws", "wss"])
+    ap.add_argument(
+        "--gate",
+        action="store_true",
+        help="exit 1 if any capture has a low between frames under the WS2812 latch "
+        "(wifi_cadence_core.LATCH_US), a damaged frame, or no frames",
+    )
     args = ap.parse_args()
     if not args.bundle or not args.fxb:
         _log("need --bundle and --fxb (none in runfiles)")
