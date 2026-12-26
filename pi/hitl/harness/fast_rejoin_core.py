@@ -45,6 +45,7 @@ DEFAULT_BOUNDS = {
     "gap": 18.0,
     "improv": 30.0,
     "deaf": 18.0,
+    "m4loss": 15.0,
 }
 
 _MAC_RE = re.compile(r"MAC ([0-9a-f]{2}(?::[0-9a-f]{2}){5}) \((factory|random per boot)\)")
@@ -58,6 +59,8 @@ _ASSOC_RETRY_RE = re.compile(r"\[join\] no association response")
 _AP_DEAUTH_RE = re.compile(
     r"\[join\] AP (deauth|disassoc) \(reason=(\d+)\)|\*\*\* WiFi (DEAUTH|DISASSOC) \(reason=(\d+)\)"
 )
+_M4_AGAIN_RE = re.compile(r"\[join\] the AP repeated message 3")
+_HANDSHAKE_TIMEOUT_RE = re.compile(r"\*\*\* WiFi DEAUTH \(reason=15\)")
 _GOODBYE_RE = re.compile(r"\[wifi\] goodbye to the AP before restart")
 _RESET_RE = re.compile(r"\[boot\] reset_reason=(\w+)")
 
@@ -92,6 +95,8 @@ def summarize_serial(serial: str) -> dict:
         "auth_stalls": len(_AUTH_STALL_RE.findall(serial)),
         "assoc_stalls": len(_ASSOC_STALL_RE.findall(serial)) + len(_ASSOC_RETRY_RE.findall(serial)),
         "ap_deauths": len(_AP_DEAUTH_RE.findall(serial)),
+        "m4_again": len(_M4_AGAIN_RE.findall(serial)),
+        "handshake_timeouts": len(_HANDSHAKE_TIMEOUT_RE.findall(serial)),
         "goodbye": _GOODBYE_RE.search(serial) is not None,
         "reset_reason": reset[-1] if reset else None,
     }
@@ -146,6 +151,20 @@ def grade(rounds: list[dict], bounds: dict[str, float], min_rounds: int) -> dict
                 problems.append(
                     f"deaf: {len(stuck)}/{len(graded)} rounds never left the factory MAC"
                 )
+        if mode == "m4loss":
+            for what, bad in (
+                (
+                    "lost no message 4 (the injection never took)",
+                    lambda r: not (r.get("m4_again") or r.get("handshake_timeouts")),
+                ),
+                (
+                    "were thrown out by the AP (deauth reason 15)",
+                    lambda r: r.get("handshake_timeouts"),
+                ),
+            ):
+                n = sum(1 for r in graded if r.get("wss_s") is not None and bad(r))
+                if n:
+                    problems.append(f"m4loss: {n}/{len(graded)} rounds {what}")
         if late:
             worst = [graded[i].get("wss_s") for i in late]
             problems.append(

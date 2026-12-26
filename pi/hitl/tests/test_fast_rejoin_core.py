@@ -4,6 +4,7 @@ output parse and the per-mode wss-time verdict."""
 import json
 
 import fast_rejoin_core as core
+import rejoin_probe
 
 
 def _probe(mode, wss_s, baseline="ok", serial="", lease_s=None, **extra):
@@ -127,3 +128,50 @@ def test_grade_deaf_needs_the_mac_ladder():
     plain = _rounds("deaf", [10.0, 10.0, 10.0])
     g = core.grade(plain, {"deaf": 18.0}, 3)
     assert g["verdict"] == "FAIL" and "never left the factory MAC" in g["problems"][0]
+
+
+# -- the probe's lease lookup (harness/rejoin_probe.py find_lease) --
+
+LEASE = "[t=10225] *** DHCP LEASE ACQUIRED — IP 10.42.0.229 over heapless WiFi ***"
+
+
+def test_find_lease_follows_the_boot_markers():
+    lines = [(99.0, LEASE.replace("229", "52")), (101.0, "[boot] reset_reason=USB"), (111.1, LEASE)]
+    assert rejoin_probe.find_lease(lines, 100.0, 101.0, 112.0) == (111.1, "10.42.0.229", 10225)
+
+
+def test_find_lease_without_boot_markers():
+    # The USB port came back after the boot lines: the board was on its alternate MAC and IP
+    # by +11 s, and the probe polled the old IP for 90 s.
+    lines = [
+        (99.0, LEASE.replace("229", "52")),
+        (102.5, "[netstack] AES self-test"),
+        (111.1, LEASE),
+    ]
+    assert rejoin_probe.find_lease(lines, 100.0, None, 101.0) is None  # may still be the old boot
+    assert rejoin_probe.find_lease(lines, 100.0, None, 112.0) == (111.1, "10.42.0.229", 10225)
+
+
+# -- m4loss: the AP repeats message 3 --
+
+M4_AGAIN = " +7.1 [t=6100] [join] the AP repeated message 3: message 4 sent again\n"
+THROWN_OUT = " +10.3 [t=9300] *** WiFi DEAUTH (reason=15) — re-joining ***\n"
+
+
+def _m4loss(serial, wss=10.1):
+    r = core.parse_probe(_probe("m4loss", wss, serial=serial))
+    return core.grade([r] * 3, {"m4loss": 15.0}, 3)
+
+
+def test_m4loss_answered():
+    assert _m4loss(M4_AGAIN)["verdict"] == "PASS"
+
+
+def test_m4loss_thrown_out_by_the_ap_fails_even_within_the_bound():
+    g = _m4loss(THROWN_OUT, wss=13.9)
+    assert g["verdict"] == "FAIL"
+    assert "reason 15" in g["problems"][0]
+
+
+def test_m4loss_that_never_took_fails():
+    assert "injection never took" in _m4loss("")["problems"][0]
