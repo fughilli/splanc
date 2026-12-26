@@ -16,6 +16,7 @@ import sys
 import threading
 from pathlib import Path
 
+import board_caps
 import hitl_client
 import provision
 import pytest
@@ -298,6 +299,11 @@ def _backend(tmp_path):
     res = _backend_module().PyriteReservation(server=None)
     res._dir = str(tmp_path)
     return res
+
+
+def test_simulated_board_selects_the_supermini_descriptor_without_a_rig(tmp_path):
+    res = _backend(tmp_path)
+    assert board_caps.descriptor_for_board(res.dut_board()) == "board_caps.textproto"
 
 
 def test_backend_serves_the_pid_file_commands_of_a_console_window(tmp_path):
