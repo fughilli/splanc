@@ -158,6 +158,9 @@ jobs:
       contents: read
       actions: read
       issues: write
+      # A merge train's job re-reads its own PR's labels while it runs (the class file
+      # in "Discover and run the HITL test suite").
+      pull-requests: read
     # The hard ceiling for the whole run (GitHub's maximum). Reservation waits are
     # progress-driven (see HITL_DEADLINE / HITL_HOLD_MAX below), so this — not a fixed
     # per-reservation timeout — is what bounds a run in a burst.
@@ -550,6 +553,8 @@ jobs:
         env:
           TPLINK_USER: ${{ secrets.TPLINK_USER }}
           TPLINK_PASS: ${{ secrets.TPLINK_PASS }}
+          GH_TOKEN: ${{ github.token }}
+          TRAIN_PR: ${{ startsWith(github.head_ref, 'mergetrain/') && github.event.pull_request.number || '' }}
         # FUG-84: serialize Bazel's repository-rule evaluation for this build.
         # The flash-bundle realizes several Nix-provided toolchains (ESP32-C6 +
         # Arduino core) through rules_nixpkgs *repository rules*, each of which
@@ -566,6 +571,26 @@ jobs:
         # the (fast, no-compile) loading/fetch phase is serialized; the firmware
         # *compile* still runs in parallel (execution phase, --jobs=3).
         run: |
+          # A merge train's class can change while its suite is queued: a speculative
+          # train (pr-ci, label hitl-speculative) becomes the chain head when the train
+          # ahead lands, and a head goes back to speculative if mergetrain.py re-forms
+          # the chain. Keep "<class> <unix time>" current in a file every 30 s; each
+          # request reads it (hitl_client.priority_from_file), and a missing or stale
+          # (> 120 s) file falls back to HITL_PRIORITY, the class the job started with.
+          # The writer stops with the job (it is a child of this step's shell).
+          export HITL_PRIORITY_FILE=""
+          if [ -n "$TRAIN_PR" ]; then
+            export HITL_PRIORITY_FILE="$RUNNER_TEMP/hitl-priority"
+            (
+              while :; do
+                if labels=$(gh api "repos/${{ github.repository }}/pulls/$TRAIN_PR" --jq '.labels[].name' 2>/dev/null); then
+                  if grep -qx 'hitl-speculative' <<<"$labels"; then c=pr-ci; else c=merge-queue; fi
+                  echo "$c $(date +%s)" > "$HITL_PRIORITY_FILE.tmp" && mv "$HITL_PRIORITY_FILE.tmp" "$HITL_PRIORITY_FILE"
+                fi
+                sleep 30
+              done
+            ) &
+          fi
           # The selected pool tests (the select step discovered the `hitl`-tagged set and
           # kept those this change can affect; push/dispatch keep all of them).
           all=$(cat "$RUNNER_TEMP/hitl-selected.txt")
@@ -611,6 +636,7 @@ jobs:
               --flaky_test_attempts=3 \
               --test_timeout=-1,-1,-1,18000 \
               --test_env=HITL_PRIORITY \
+              --test_env=HITL_PRIORITY_FILE \
               --test_env=HITL_DEADLINE \
               --test_env=HITL_HOLD_MAX \
               --test_env=HITL_SERVERS \
@@ -732,6 +758,7 @@ jobs:
                 --test_env=HITL_EXTRA_SERVERS \
                 --test_env=HITL_ANDROID_PIN \
                 --test_env=HITL_PRIORITY \
+                --test_env=HITL_PRIORITY_FILE \
                 --test_env=HITL_OWNER \
                 --test_env=HITL_SERIAL_LOG_DIR \
                 --test_env=GITHUB_SHA || prc=1
@@ -764,6 +791,7 @@ jobs:
                 --test_env=HITL_IOS_BLE_MODE \
                 --test_env=HITL_IOS_FLASH_C6 \
                 --test_env=HITL_PRIORITY \
+                --test_env=HITL_PRIORITY_FILE \
                 --test_env=HITL_OWNER \
                 --test_env=HITL_SERIAL_LOG_DIR \
                 --test_env=GITHUB_SHA || prc=1
