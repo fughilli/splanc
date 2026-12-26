@@ -227,7 +227,9 @@ def notes(r: Result) -> list[str]:
         return []
     out = [busy_numbers(r)] if r.ref.rate < HEALTHY_REF else []
     if r.ref.rate >= CLEAN_REF and no_room(r):
-        out.append(f"no RSSI room (rssi {r.rssi} dBm < {RSSI_ROOM}): the loop holds its level by design")
+        out.append(
+            f"no RSSI room (rssi {r.rssi} dBm < {RSSI_ROOM}): the loop holds its level by design"
+        )
     if r.ref.rate >= CLEAN_REF:
         return out
     if r.converge.pwr_end >= TOP:
