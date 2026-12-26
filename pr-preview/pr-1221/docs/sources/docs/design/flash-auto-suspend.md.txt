@@ -427,3 +427,45 @@ measured on the same board for each image (round trip, ms):
 
 An effect change costs control messages the same with and without the boost. Its p99 rises
 by 30-35 ms on both images; that is the load itself, not the relock.
+
+### Locks that fill the cache
+
+A relock frame locks every line resident when it ends. If something else ran inside that
+frame (an interrupt, the Wi-Fi task, a task at render's priority: a heavy effect's relock
+frame isn't boosted), its lines are locked too. In a set whose ways are all locked, the
+frame's own lines that were evicted can no longer be cached, so the frame runs 1.6-2.5x
+slower under that lock (fx_bench signf2M: 2.33 M cycles unlocked, 5.8 M locked).
+
+These locks became common in December 2026. In every fx_bench serial log of the merge
+trains, the share of relock tries whose locked frame ran past 3/2 of unlocked rose with the
+clock, on every board and whatever the code: 1 % (train 1225-424), 3 % (425), 6 % (429-430),
+9 % (432-433), 10-15 % (435-448). Train 431's tree, run on 2026-12-26, read 10.5 % and failed
+fx_bench's gate too. What predicts a bad lock is a disturbed relock frame (heavy effects:
+median r/u 1.060 under a bad lock, 1.013 under a good one), and from 432 on a generation that
+hit one usually hit it again on the next try (49 of 68). Each try ran 8 frames at that
+speed, so an effect spent up to ~1 s at half its frame rate after it loaded. fx_bench's
+window (1.5 s, the frame minimum) then saw only the relock frames and the bad locked ones,
+and read a random effect 10-16 % slow per run. Why the device is busier during relock frames
+later in the day is not known yet: the serial logs show no trend in littlefs write times,
+mesh or receive work.
+
+What a lock is worth (all fx_bench and HITL serial logs, median l/u of kept locks): 0.73
+for light effects (unlocked frame under 480 k cycles), 0.97 for 480 k-1.5 M, 0.997 for
+heavier ones.
+
+**Cut.** When the first `kCutFrames` = 2 locked frames both run past 3/2 of u, the lock is
+dropped at once and the generation runs unlocked (`cut` in the log). One slow frame is not
+enough: on a light effect it can be a Wi-Fi burst. A light effect gets one more probe
+`kRetryFrames` = 60 frames later, from a fresh u, because its cut can come from a u measured on
+lighter frames than the effect settles to: an OSC deck or a kiosk look whose input arrives
+after the load probed u = 50 k and every lock at 112 k, and the next generation of the same
+look probed u = 167 k and kept that 112 k lock. Its relock frame is boosted and about 1 ms
+long, so the retry costs no visible frame. A heavy effect isn't retried.
+
+fx_bench now prints the run's counts from the serial log (`[cachelock] N generations: kept,
+rejected, cut; bad relock tries`), so a rising rate stays visible while the gate is green. A
+cut effect is measured unlocked: its window minimum is an unlocked frame, a few % above a
+kept lock (sinM +0.8 %, signf2M +3 % against the golden numbers).
+
+Firmware 1.19.5 has the same exposure: its Prober keeps the first lock with l <= u and
+retries a slower one up to 3 times, 8 frames each, and never boosts the relock frame.
