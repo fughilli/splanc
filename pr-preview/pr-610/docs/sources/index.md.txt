@@ -117,6 +117,7 @@ solver exploration, blob detection, the C6 memory work, and the agent design.
 
 Quickstart <docs/quickstart>
 The manifesto <docs/manifesto>
+The constitution <docs/CONSTITUTION>
 What's new <docs/whats-new>
 architecture
 subsystems/index
@@ -131,9 +132,12 @@ Getting started <README>
 Raspberry Pi bridge <docs/pi-bridge>
 Host player: WLED / DDP / Art-Net <docs/host-player>
 Use Splanc from a cloud agent <docs/guides/cloud-agent>
+Use Splanc lamps in Home Assistant <docs/guides/home-assistant>
+Splanc lamps in Apple Home and other Matter apps <docs/guides/matter>
 Run your own relay with Tailscale <docs/guides/relay-tailscale>
 Build a Vive-tracked lamp <docs/guides/vive-tracker-lamp>
 docs/runbook
+Feature-preview clips <docs/release-clips>
 Roadmap <next_steps>
 ```
 
@@ -153,6 +157,7 @@ led-mapper-design
 design/index
 docs/decisions
 Requirements-driven development <docs/requirements-driven-development>
+Infrastructure risk analysis <docs/infra-risk-analysis>
 ```
 
 ```{toctree}

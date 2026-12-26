@@ -100,12 +100,9 @@ black**, independent of the UI palette.
 
 ### 2.4 Iconography
 
-- One line-icon set, single stroke width (1.5px), 24px grid. Ship as an inline SVG sprite
-  (`web/src/ui/icons.ts` → `<svg><use href="#…">`), no icon-font.
-- Core glyphs: `device`, `link`/`link-off`, `camera`, `map`, `graph` (topology), `play`,
-  `upload`, `download`, `search`, `tag`, `trash`, `edit`, `back`, `more`, `settings`.
-- Icons pair with a short label on primary actions; icon-only is allowed only in the tab bar
-  and toolbar where meaning is unambiguous.
+The [iconography guide](iconography.md) defines the Tabler outline set, Splanc's semantic icon
+names, and how to choose or add artwork. The app uses one inline SVG sprite from
+`web/src/ui/kit/icons.ts` on a 24-unit grid with a 2-unit stroke.
 
 ### 2.5 Components (shared)
 

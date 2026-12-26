@@ -12,6 +12,59 @@ export class FxPreview {
         wasm.__wbg_fxpreview_free(ptr, 0);
     }
     /**
+     * Unbind the group module: every group query reads its default.
+     */
+    clear_link() {
+        wasm.fxpreview_clear_link(this.__wbg_ptr);
+    }
+    /**
+     * Link a group module (`.fxm`, empty = none) for `led_count` LEDs: the
+     * device's link step, so the preview reads the same group values. Returns
+     * the link report JSON `{state, consts, lanes, live, empty, bytes}`.
+     * @param {Uint8Array} fxm
+     * @param {number} led_count
+     * @param {number} groups_hash
+     * @returns {string}
+     */
+    link_module(fxm, led_count, groups_hash) {
+        let deferred2_0;
+        let deferred2_1;
+        try {
+            const ptr0 = passArray8ToWasm0(fxm, wasm.__wbindgen_malloc);
+            const len0 = WASM_VECTOR_LEN;
+            const ret = wasm.fxpreview_link_module(this.__wbg_ptr, ptr0, len0, led_count, groups_hash);
+            deferred2_0 = ret[0];
+            deferred2_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+        }
+    }
+    /**
+     * [`link_module`] with the lane step skipped (`force` 1: every per-LED
+     * slot evaluates the module live) or no module at all (2: defaults): the
+     * preview's A/B for the cost of a group query.
+     * @param {Uint8Array} fxm
+     * @param {number} led_count
+     * @param {number} groups_hash
+     * @param {number} force
+     * @returns {string}
+     */
+    link_module_forced(fxm, led_count, groups_hash, force) {
+        let deferred2_0;
+        let deferred2_1;
+        try {
+            const ptr0 = passArray8ToWasm0(fxm, wasm.__wbindgen_malloc);
+            const len0 = WASM_VECTOR_LEN;
+            const ret = wasm.fxpreview_link_module_forced(this.__wbg_ptr, ptr0, len0, led_count, groups_hash, force);
+            deferred2_0 = ret[0];
+            deferred2_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+        }
+    }
+    /**
      * @param {Uint8Array} fxb
      */
     constructor(fxb) {
@@ -147,6 +200,30 @@ export class FxReplay {
         var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
         wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
         return v1;
+    }
+    clear_link() {
+        wasm.fxreplay_clear_link(this.__wbg_ptr);
+    }
+    /**
+     * Link the device's group module (see FxPreview::link_module).
+     * @param {Uint8Array} fxm
+     * @param {number} led_count
+     * @param {number} groups_hash
+     * @returns {string}
+     */
+    link_module(fxm, led_count, groups_hash) {
+        let deferred2_0;
+        let deferred2_1;
+        try {
+            const ptr0 = passArray8ToWasm0(fxm, wasm.__wbindgen_malloc);
+            const len0 = WASM_VECTOR_LEN;
+            const ret = wasm.fxreplay_link_module(this.__wbg_ptr, ptr0, len0, led_count, groups_hash);
+            deferred2_0 = ret[0];
+            deferred2_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+        }
     }
     /**
      * The VM locals after the last shade (f32).

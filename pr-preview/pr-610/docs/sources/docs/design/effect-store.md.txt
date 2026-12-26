@@ -3,9 +3,8 @@
 A player keeps a small library of compiled effects on its own flash, beside the deck-A effect it
 resumes on boot. An app (or any client) stores an effect without running it, lists the store, opens
 one onto a deck, and deletes one. This is how a fixture carries a set of shows that need no phone
-library to replay, for example the tracker demos in `lighthouse/demos/splanc` of
-fughilli/indoor_localization (`hot_spots_pose.glsl`, `tracker_demo_pose.glsl`,
-`flashlight_pose.glsl`). They are installed by storing them; they aren't built into the firmware.
+library to replay, for example the tracker demos in `tools/vive/demos/effects`
+(`hot_spots_pose.glsl`, `tracker_demo_pose.glsl`, `flashlight_pose.glsl`). They are installed by storing them; they aren't built into the firmware.
 
 Firmware: `firmware/player_app/effect_store.rs` (record format, protocol) and `main.cpp` (the
 littlefs hooks, the staged load, persistence). Protocol: `shared/protocol/proto/ledmapper.proto`
@@ -43,7 +42,7 @@ littlefs hooks, the staged load, persistence). Protocol: `shared/protocol/proto/
 
 ## Storage
 
-- **Bounds.** At most 8 records (`MAX_STORED`), each one file `/lfs/fxs.<n>` of at most ~4.4 KB
+- **Bounds.** At most 16 records (`MAX_STORED`, D-714), each one file `/lfs/fxs.<n>` of at most ~4.4 KB
   (the 4 KiB fxb cap plus a ~200 B header). littlefs allocates whole 4 KiB blocks, so a full-size
 record takes 2 blocks: at most 64 KiB of the 384 KiB littlefs, plus 8 KiB while one is rewritten. Ids are up to
   64 bytes, names up to 32, and the uniform-name summary up to 96.

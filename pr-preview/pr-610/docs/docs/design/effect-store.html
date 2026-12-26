@@ -207,6 +207,7 @@
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../quickstart.html">Quickstart</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../manifesto.html">The manifesto</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../whats-new.html">What's new</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../architecture.html">Architecture</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../../subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -233,9 +234,12 @@
 <li class="toctree-l1"><a class="reference internal" href="../pi-bridge.html">Raspberry Pi bridge</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../host-player.html">Host player: WLED / DDP / Art-Net</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/cloud-agent.html">Use Splanc from a cloud agent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/home-assistant.html">Use Splanc lamps in Home Assistant</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/matter.html">Splanc lamps in Apple Home and other Matter apps</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/relay-tailscale.html">Run your own relay with Tailscale</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../runbook.html">Runbook</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../release-clips.html">Feature-preview clips</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html">APP</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#firmware">FIRMWARE</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#effects-compiler">EFFECTS COMPILER</a></li>
@@ -273,10 +277,12 @@
 <li class="toctree-l2"><a class="reference internal" href="ios-support.html">iOS support</a></li>
 <li class="toctree-l2"><a class="reference internal" href="on-device-models.html">On-device models</a></li>
 <li class="toctree-l2"><a class="reference internal" href="effects-demo.html">Effects demo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../requirements-driven-development.html">Requirements-driven development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../infra-risk-analysis.html">Infrastructure risk analysis</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">Meta</span></p>
 <ul>
@@ -328,9 +334,8 @@
 <p>A player keeps a small library of compiled effects on its own flash, beside the deck-A effect it
 resumes on boot. An app (or any client) stores an effect without running it, lists the store, opens
 one onto a deck, and deletes one. This is how a fixture carries a set of shows that need no phone
-library to replay, for example the tracker demos in <code class="docutils literal notranslate"><span class="pre">lighthouse/demos/splanc</span></code> of
-fughilli/indoor_localization (<code class="docutils literal notranslate"><span class="pre">hot_spots_pose.glsl</span></code>, <code class="docutils literal notranslate"><span class="pre">tracker_demo_pose.glsl</span></code>,
-<code class="docutils literal notranslate"><span class="pre">flashlight_pose.glsl</span></code>). They are installed by storing them; they aren’t built into the firmware.</p>
+library to replay, for example the tracker demos in <code class="docutils literal notranslate"><span class="pre">tools/vive/demos/effects</span></code>
+(<code class="docutils literal notranslate"><span class="pre">hot_spots_pose.glsl</span></code>, <code class="docutils literal notranslate"><span class="pre">tracker_demo_pose.glsl</span></code>, <code class="docutils literal notranslate"><span class="pre">flashlight_pose.glsl</span></code>). They are installed by storing them; they aren’t built into the firmware.</p>
 <p>Firmware: <code class="docutils literal notranslate"><span class="pre">firmware/player_app/effect_store.rs</span></code> (record format, protocol) and <code class="docutils literal notranslate"><span class="pre">main.cpp</span></code> (the
 littlefs hooks, the staged load, persistence). Protocol: <code class="docutils literal notranslate"><span class="pre">shared/protocol/proto/ledmapper.proto</span></code>
 (“effect store”). App: <code class="docutils literal notranslate"><span class="pre">web/src/net/effectStore.ts</span></code>, Device settings → <strong>Stored effects</strong>
@@ -396,7 +401,7 @@ effect’s saved looks come back with it.</p></li>
 <section id="storage">
 <h2>Storage<a class="headerlink" href="#storage" title="Link to this heading">¶</a></h2>
 <ul>
-<li><p><strong>Bounds.</strong> At most 8 records (<code class="docutils literal notranslate"><span class="pre">MAX_STORED</span></code>), each one file <code class="docutils literal notranslate"><span class="pre">/lfs/fxs.&lt;n&gt;</span></code> of at most ~4.4 KB
+<li><p><strong>Bounds.</strong> At most 16 records (<code class="docutils literal notranslate"><span class="pre">MAX_STORED</span></code>, D-714), each one file <code class="docutils literal notranslate"><span class="pre">/lfs/fxs.&lt;n&gt;</span></code> of at most ~4.4 KB
 (the 4 KiB fxb cap plus a ~200 B header). littlefs allocates whole 4 KiB blocks, so a full-size
 record takes 2 blocks: at most 64 KiB of the 384 KiB littlefs, plus 8 KiB while one is rewritten. Ids are up to
 64 bytes, names up to 32, and the uniform-name summary up to 96.</p></li>
