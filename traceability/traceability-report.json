@@ -20,9 +20,9 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 5828,
+    "test_cases": 5829,
     "test_cases_owned": 1095,
-    "test_cases_unowned": 4733,
+    "test_cases_unowned": 4734,
     "test_cases_quarantined": 0,
     "gaps": 136
   },
@@ -3993,7 +3993,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1522,
+        "cases": 1523,
         "owned": 192,
         "quarantined": 0,
         "owners": [
@@ -30019,6 +30019,16 @@
       "status": "passed",
       "declared": [],
       "file": "pi/hitl/tests/test_infra_incidents.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ingest_hitl_metrics::test_a_run_ingested_twice_is_counted_once",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ingest_hitl_metrics::test_a_run_ingested_twice_is_counted_once",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_ingest_hitl_metrics.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ingest_hitl_metrics::test_gate_of_strips_variant_suffixes",
