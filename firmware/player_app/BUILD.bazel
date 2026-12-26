@@ -1621,6 +1621,7 @@ _TRANSPORT_TWINS = ("_ctrltrace", "_meshspike", "_meshdev")
 # the linker takes mesh_ffi in.
 _MESH_FFI_SYMS = [
     "ns_mesh_size",
+    "ns_mesh_knows_mac",
     "ns_mesh_create",
     "ns_mesh_destroy",
     "ns_mesh_rxv",
@@ -2104,6 +2105,7 @@ cc_library(
 [cc_library(
     name = "netstack_transport" + sfx,
     srcs = [
+        "ap_drop.h",
         "ble_address.h",
         "console_watch.h",
         "devlog.h",
@@ -3230,6 +3232,22 @@ cc_library(
     hdrs = ["psk_reject.h"],
 )
 
+# A deauth / disassoc from our AP: a reserved reason is ignored, a group one re-checked (#1793).
+cc_library(
+    name = "ap_drop",
+    hdrs = ["ap_drop.h"],
+)
+
+cc_test(
+    name = "ap_drop_test",
+    srcs = ["ap_drop_test.cc"],
+    copts = ["-UNDEBUG"],
+    deps = [
+        ":ap_drop",
+        "@rules_requirements//cc:case",
+    ],
+)
+
 cc_test(
     name = "psk_reject_test",
     srcs = ["psk_reject_test.cc"],
@@ -3300,6 +3318,37 @@ filegroup(
     name = "esp32c6_netstack_elf",
     srcs = [":esp32c6_netstack"],
     output_group = "elf",
+)
+
+filegroup(
+    name = "esp32c6_netstack_meshdev_elf",
+    srcs = [":esp32c6_netstack_meshdev"],
+    output_group = "elf",
+)
+
+# The dev console's test-frame commands (WIFI SPOOF, HITL ap_drop, #1793) are in the dev mesh
+# image only: none of their strings in any release image, all of them in the dev one.
+py_test(
+    name = "release_strings_test",
+    srcs = ["tests/test_release_strings.py"],
+    data = [
+        ":esp32c6_frontend_elf",
+        ":esp32c6_netstack_elf",
+        ":esp32c6_netstack_meshdev_elf",
+        ":esp32p4_player_c6_elf",
+    ],
+    env = {
+        "DEV_ELF": "$(rlocationpath :esp32c6_netstack_meshdev_elf)",
+        "RELEASE_ELFS": " ".join([
+            "$(rlocationpath :esp32c6_netstack_elf)",
+            "$(rlocationpath :esp32c6_frontend_elf)",
+            "$(rlocationpath :esp32p4_player_c6_elf)",
+        ]),
+    },
+    main = "tests/test_release_strings.py",
+    # Builds the firmware images, like boot_heap_budget_test (Linux CI).
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
 )
 
 # The OTA loader links the same :netstack_transport; tls_abi_test checks it too.

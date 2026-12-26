@@ -49,6 +49,7 @@
 #include "sta_mac.h"        // stable (factory) vs opt-in random station MAC
 #include "join_guard.h"     // rejoin after a reset: seq carry/jumps, goodbye, MAC ladder, assoc retries
 #include "psk_reject.h"     // Improv: report a password the AP rejects (4-way M2 refused)
+#include "ap_drop.h"        // a deauth / disassoc from our AP: a reserved reason is a damaged frame (#1793)
 #include "rate_ctl.h"       // adaptive data TX rate (Minstrel-like, legacy rates)
 #include "serial_log.h"     // Console(): the ordered, lossless log ring (identity lines)
 #include "devlog_keep.h"    // the device log's session-close records (docs/design/device-log.md)
@@ -3350,6 +3351,23 @@ static bool takeover_finish(bool slot_open) {
   return true;
 }
 
+// A deauth / disassoc that should not drop the link (ap_drop.h): a reserved reason code (a
+// frame damaged on the air), or a group-addressed one while the AP still ACKs a null-data
+// frame from us (it still holds our association; a real drop answers that frame with a
+// unicast deauth). Counted and logged (the first 8, then every 64th); the link stays up.
+// A deauth / disassoc with a reserved reason code: a frame damaged on the air, not from our
+// AP (ap_drop.h). Counted and logged (the first 64, then every 64th); the link stays up.
+static uint32_t g_ap_drop_ignored = 0;
+static bool ap_drop_ignore(const uint8_t *rx, uint32_t n) {
+  if (lm_join::ap_drop_check(rx, n) == lm_join::ApDrop::kAct) return false;
+  const uint32_t k = g_ap_drop_ignored++;
+  if (k < 64 || k % 64 == 0)
+    Console().printf("[t=%lu] [wifi] ignored a %s (reason=%u len=%u: reserved reason, damaged on the air) n=%u\n",
+                     (unsigned long)millis(), rx[0] == 0xc0 ? "deauth" : "disassoc",
+                     (unsigned)((n >= 26) ? (rx[24] | (rx[25] << 8)) : 0), (unsigned)n, (unsigned)(k + 1));
+  return true;
+}
+
 // Act on the Improv wrong-password watch (psk_reject.h). kAbandon: the caller re-drives
 // the join from auth (this 4-way session is lost; the AP would only re-send M1 until its
 // own deauth). kReportRejected: also tell the Improv central — error UNABLE_TO_CONNECT +
@@ -3954,7 +3972,9 @@ void netstack_loop() {
         Console().printf("[t=%lu] [join] AP %s (reason=%u) while authenticating\n", (unsigned long)millis(),
                       rx[0] == 0xc0 ? "deauth" : "disassoc",
                       (unsigned)((n >= 26) ? (rx[24] | (rx[25] << 8)) : 0));
-    } else if ((rx[0] == 0xc0 || rx[0] == 0xa0) && st != AUTH) { // deauth / disassoc from our AP
+    } else if ((rx[0] == 0xc0 || rx[0] == 0xa0) && st != AUTH && !ap_drop_ignore(rx, n)) {
+      // deauth / disassoc from our AP (one damaged on the air, a reserved reason code, is
+      // ignored above: ap_drop.h)
       // The AP dropped us mid-session (missed beacons under heavy FULL-perf render load,
       // an AP inactivity/keepalive timeout, roaming, or RF). Nothing used to handle this:
       // `st` stayed DONE, so TX kept going into the void and RX was dead — we never
@@ -4205,6 +4225,7 @@ void netstack_loop() {
         } else if (plen >= 5 && strncmp(pbuf, "WIFI ", 5) == 0) {
           // Link diagnostics on the console (the HITL wifi_cadence gate drives each
           // recovery path on demand to time the LED output across it):
+          //   WIFI MAC     print the station's MAC in use (it may change per boot)
           //   WIFI SCAN    run one background sweep now
           //   WIFI DHCP    drop the lease and re-DISCOVER (the DHCP retry path)
           //   WIFI GIVEUP  re-join on the next MAC of the ladder (alternate, then random)
@@ -4220,10 +4241,14 @@ void netstack_loop() {
           //   WIFI DELACK 0|1     delayed TCP ACKs (default on)
           //   WIFI SCANMISS <n>  the next n sweeps hear nothing (0 clears): the HITL
           //                improv_fresh_join gate's "AP not seen by the first sweeps"
+          //   WIFI SPOOF ...  (dev image) a deauth / disassoc as if from our AP (HITL ap_drop)
           // Anything else goes to the app's console hook (Wi-Fi policy: WIFI MODE …).
           const char *arg = pbuf + 5;
           uint32_t nowc = (uint32_t)millis();
-          if (strcmp(arg, "SCAN") == 0) {
+          if (strcmp(arg, "MAC") == 0) {
+            Console().printf("[wifi] mac %02x:%02x:%02x:%02x:%02x:%02x\n", OUR_MAC[0], OUR_MAC[1], OUR_MAC[2],
+                             OUR_MAC[3], OUR_MAC[4], OUR_MAC[5]);
+          } else if (strcmp(arg, "SCAN") == 0) {
             g_force_sweep = true;
             Console().printf("[t=%lu] [wifi] console: sweep requested\n", (unsigned long)nowc);
           } else if (strcmp(arg, "DHCP") == 0) {
@@ -4269,6 +4294,42 @@ void netstack_loop() {
             Console().printf("[t=%lu] [wifi] console: the next boot ignores auth answers to the "
                              "factory MAC\n", (unsigned long)nowc);
 #if defined(LM_MESH_DEVKEY)
+          } else if (strncmp(arg, "SPOOF ", 6) == 0) {
+            // DEV ONLY (HITL ap_drop): WIFI SPOOF deauth|disassoc <mac> <reason>
+            // sends one deauth / disassoc to <mac> as if from our AP (A2 = A3 = its BSSID),
+            // unicast (the target ACKs it). A reserved reason (0, or past 66) stands for a frame
+            // damaged on the air (ap_drop.h, #1793). Unicast only: a group-addressed one would
+            // reach every lamp on the rig's AP. And only to a lamp this one hears in its own
+            // mesh (ns_mesh_knows_mac: the HITL run's mesh, formed with that run's key), so
+            // never to another test's lamp or anyone else's device.
+            char kind[10] = {0};
+            unsigned m[6] = {0}, reason = 0;
+            int got = sscanf(arg + 6, "%9s %x:%x:%x:%x:%x:%x %u", kind, &m[0], &m[1], &m[2], &m[3], &m[4], &m[5],
+                             &reason);
+            const bool deauth = strcmp(kind, "deauth") == 0, disassoc = strcmp(kind, "disassoc") == 0;
+            uint8_t to[6];
+            for (int i = 0; i < 6; i++) to[i] = uint8_t(m[i]);
+            if (got < 8 || !(deauth || disassoc) || (m[0] & 1) || reason > 0xffff) {
+              Console().printf("[t=%lu] [wifi] console: SPOOF deauth|disassoc <unicast mac> <reason>\n",
+                               (unsigned long)nowc);
+            } else if (!g_mesh || !ns_mesh_knows_mac || !ns_mesh_knows_mac(g_mesh, to)) {
+              Console().printf("[t=%lu] [wifi] console: SPOOF refused: %02x:%02x:%02x:%02x:%02x:%02x is no lamp "
+                               "this one hears in its mesh\n",
+                               (unsigned long)nowc, m[0], m[1], m[2], m[3], m[4], m[5]);
+            } else {
+              uint8_t f[26] = {uint8_t(deauth ? 0xc0 : 0xa0), 0x00};
+              memcpy(f + 4, to, 6);
+              memcpy(f + 10, g_bssid, 6);
+              memcpy(f + 16, g_bssid, 6);
+              f[24] = uint8_t(reason);
+              f[25] = uint8_t(reason >> 8);
+              // Until the target ACKs it (up to 4 attempts): a frame lost on the air would read
+              // as "the lamp ignored a genuine deauth" (ap_drop run 12261731).
+              const bool acked = mgmt_send_acked(f, sizeof f, 4);
+              Console().printf("[t=%lu] [wifi] console: spoofed %s to %02x:%02x:%02x:%02x:%02x:%02x reason=%u "
+                               "submit=1 acked=%u\n",
+                               (unsigned long)millis(), kind, m[0], m[1], m[2], m[3], m[4], m[5], reason, acked ? 1u : 0u);
+            }
           } else if (strncmp(arg, "TXHOLD ", 7) == 0) {
             uint32_t ms = strtoul(arg + 7, nullptr, 10);
             ms = ms < 1 ? 1 : ms > 60000 ? 60000 : ms;
