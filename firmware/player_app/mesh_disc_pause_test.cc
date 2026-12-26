@@ -35,6 +35,40 @@ static void test_connect_alone_never_pauses() {
   assert(step(true, true, true, false) == Act::kPause);
 }
 
+// A discovery waiting to retry (no room; the mesh off) pauses for a central's setup too, and
+// resumes as it goes: the setup takes the heap, so retries while it stays only fail.
+static void test_pauses_waiting_discovery() {
+  assert(step(true, true, false, false, true) == Act::kPause);
+  assert(step(true, true, false, true, false) == Act::kNone);  // paused: the wait is dropped
+  assert(step(false, false, false, true, false) == Act::kResume);
+  assert(step(false, false, false, false, true) == Act::kNone);  // no central: the retry runs
+}
+
+// A central that only connects (another lamp's mesh BLE link, #1200) never pauses a waiting
+// discovery: its retries go on however long the link stays.
+static void test_connect_alone_keeps_retrying() {
+  for (int pass = 0; pass < 1000; pass++) assert(step(true, false, false, false, true) == Act::kNone);
+}
+
+// The field sequence (#1650): the phone's provisioning link is dropped as its wss session
+// starts, discovery declines (the TLS buffers), the app's BLE link connects again with the wss
+// session up (setup), then goes. One pause, one resume, at the central's going.
+static void test_decline_then_central_sequence() {
+  bool paused = false, waiting = true;  // declined at the first central's going
+  const bool central[] = {false, true, true, false, false};
+  const bool setup[] = {true, true, true, true, true};  // the wss client stays
+  int pauses = 0, resumes = 0, resumed_at = -1;
+  for (int i = 0; i < 5; i++) {
+    switch (step(central[i], setup[i], false, paused, waiting)) {
+      case Act::kPause: pauses++; paused = true; waiting = false; break;
+      case Act::kResume: resumes++; paused = false; resumed_at = i; break;
+      case Act::kNone: break;
+    }
+  }
+  assert(pauses == 1 && resumes == 1 && resumed_at == 3 && !paused);
+}
+
+
 // The whole Improv provisioning sequence, as the loop drives it: connect, subscribe (no
 // setup yet), the SendWifi write (setup), the join and TLS, the central leaving.
 static void test_sequence() {
@@ -119,6 +153,9 @@ int main(int argc, char **argv) {
                           {"never_pauses_member_or_off", test_never_pauses_member_or_off},
                           {"resumes_after_central", test_resumes_after_central},
                           {"connect_alone_never_pauses", test_connect_alone_never_pauses},
+                          {"pauses_waiting_discovery", test_pauses_waiting_discovery},
+                          {"connect_alone_keeps_retrying", test_connect_alone_keeps_retrying},
+                          {"decline_then_central_sequence", test_decline_then_central_sequence},
                           {"sequence", test_sequence},
                           {"tls_client_with_silent_central_pauses", test_tls_client_with_silent_central_pauses},
                           {"replay_1225_415_peer_link", test_replay_1225_415_peer_link},
