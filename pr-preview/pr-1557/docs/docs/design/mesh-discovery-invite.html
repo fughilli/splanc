@@ -1075,7 +1075,10 @@ and jittered. <code class="docutils literal notranslate"><span class="pre">Invit
 control queue (they are not <code class="docutils literal notranslate"><span class="pre">mesh_send</span></code>), so neither can make a <code class="docutils literal notranslate"><span class="pre">mesh_send</span></code> BUSY.</p></li>
 <li><p><strong>Measured, not assumed.</strong> HITL T3 runs the phone’s control RTT on the gateway with
 discovery off, then with every member scanning (Nearby list open)
-(<code class="docutils literal notranslate"><span class="pre">NearbyAsk</span></code> in force) and an invite in flight. It gates on p50/p99 and on no drop (§13).</p></li>
+(<code class="docutils literal notranslate"><span class="pre">NearbyAsk</span></code> in force) and an invite in flight. It gates on p50/p99 and on no drop (§13).
+The round trips are timed at the rig (a relay in the gateway’s reservation container stamps
+each ping and pong record), not on the CI runner: the runner’s ssh tunnel adds tails of
++100..+210 ms in both conditions, ten times the 10 ms the gate resolves.</p></li>
 </ul>
 </section>
 <section id="scale">
@@ -1232,7 +1235,7 @@ every failure):</p>
 </tr>
 <tr class="row-odd"><td><p>T3 control link unaffected</p></td>
 <td><p>a gateway with a wss client</p></td>
-<td><p>control RTT (500 × <code class="docutils literal notranslate"><span class="pre">get_status</span></code>, 20 Hz) with discovery off vs. members scanning + <code class="docutils literal notranslate"><span class="pre">NearbyAsk</span></code> + an invite in flight: p50 Δ ≤ 2 ms, p99 Δ ≤ 10 ms, 0 drops, 0 BUSY</p></td>
+<td><p>control RTT timed at the rig (<code class="docutils literal notranslate"><span class="pre">time_sync_ping</span></code>, 20 Hz, 3 interleaved blocks of 100 per condition) with discovery off vs. members scanning + <code class="docutils literal notranslate"><span class="pre">NearbyAsk</span></code> + an invite in flight: p50 Δ ≤ 2 ms, median-block p99 Δ ≤ 10 ms, 0 drops, 0 BUSY</p></td>
 </tr>
 <tr class="row-even"><td><p>T4 mixed Wi-Fi + BLE mesh</p></td>
 <td><p>b on Wi-Fi, c BLE-only via b</p></td>
