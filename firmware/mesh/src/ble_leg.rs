@@ -114,6 +114,9 @@ pub const PROVE_US: i64 = 20_000_000;
 /// drops the connection itself (supervision timeout, 4 s); this only catches a live one
 /// that went quiet, so it leaves room for a lamp busy writing flash or taking an update.
 pub const SILENT_US: i64 = 30_000_000;
+/// How long after a link comes up every frame this lamp seals carries a long header (its
+/// full counter), so the peer opens the first one it gets (MeshSecurity::long_until).
+pub const LINK_LONG_US: i64 = 5_000_000;
 /// A link this lamp ordered closed that is still up is ordered closed again after this.
 pub const CLOSE_RETRY_US: i64 = 2_000_000;
 /// Data frames this long or longer are bulk (blob pages and catch-up fill a frame; control,

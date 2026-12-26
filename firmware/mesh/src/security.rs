@@ -137,6 +137,8 @@ pub struct MeshSecurity {
     open_key: Option<[u8; 16]>,
     tx: TxCounter,
     last_long_us: Option<i64>,
+    /// Until then every frame with room is long ([`MeshSecurity::long_until`]).
+    long_until_us: i64,
     members: ReplayTable<MEMBERS>,
     #[cfg(feature = "open_mode")]
     guests: ReplayTable<GUEST_SOURCES>,
@@ -144,6 +146,14 @@ pub struct MeshSecurity {
 }
 
 impl MeshSecurity {
+    /// Seal every frame (with room) with a long header until `until_us`: a new BLE link's
+    /// peer may never have heard this lamp, and drops short headers until a long one
+    /// (`unsynced_short`). On real C6s the one long frame a second mostly went out on Wi-Fi
+    /// only, and the link's peer took 1.3-6.3 s to open a first frame.
+    pub fn long_until(&mut self, until_us: i64) {
+        self.long_until_us = self.long_until_us.max(until_us);
+    }
+
     /// `counter_mark` is the persisted counter high-water mark (§7.5; 0 on a new device).
     pub fn new(me: NodeId, mic: MicLen, mtu: usize, counter_mark: u64) -> MeshSecurity {
         MeshSecurity {
@@ -159,6 +169,7 @@ impl MeshSecurity {
             open_key: None,
             tx: TxCounter::new(counter_mark),
             last_long_us: None,
+            long_until_us: i64::MIN,
             members: ReplayTable::new(),
             #[cfg(feature = "open_mode")]
             guests: ReplayTable::new(),
@@ -428,7 +439,7 @@ impl FrameGuard for MeshSecurity {
             self.stats.counter_unreserved += 1;
             return None;
         };
-        let due = self.last_long_us.is_none_or(|t| now_us - t >= LONG_EVERY_US);
+        let due = now_us < self.long_until_us || self.last_long_us.is_none_or(|t| now_us - t >= LONG_EVERY_US);
         let long = due && HEADER_LONG_LEN + link.len() + self.mic.bytes() <= self.mtu;
         if long {
             self.last_long_us = Some(now_us);
@@ -544,6 +555,23 @@ mod tests {
         // A frame without room for 4 more bytes stays short.
         let big = [0u8; 250 - 22];
         assert_eq!(&seal_at(&mut a, 5_000_000, &big)[..2], b"SM");
+    }
+
+    /// A new BLE link: every frame long for a while, so its peer opens the first it gets.
+    #[test]
+    fn long_headers_while_asked() {
+        let (mut a, mut b) = pair();
+        seal_at(&mut a, 0, b"x");
+        a.long_until(3_000_000);
+        for t in [1_000, 200_000, 2_999_999] {
+            let f = seal_at(&mut a, t, b"link");
+            assert_eq!(&f[..2], b"SL", "long at {t}");
+        }
+        assert_eq!(open(&mut b, 2_999_999, &seal_at(&mut a, 2_999_999, b"y")).as_deref(), Some(&b"y"[..]));
+        assert_eq!(&seal_at(&mut a, 3_000_000, b"z")[..2], b"SM", "short again after it");
+        assert_eq!(&seal_at(&mut a, 3_999_999, b"z")[..2], b"SL", "the usual one a second");
+        a.long_until(1_000_000);
+        assert_eq!(&seal_at(&mut a, 4_000_000, b"z")[..2], b"SM", "an earlier end changes nothing");
     }
 
     /// A sender far into its counter, across 2^32, rebooting to its reserved mark.
