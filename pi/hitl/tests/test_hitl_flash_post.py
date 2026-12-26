@@ -7,15 +7,15 @@ retry, the second rolls the install back. One open per step (board, TX attenuati
 then hitl-monitor) rolled every rig-4 XIAO back on the loader-layout mesh bundle
 (trains 1226-455/457: three USB resets in each XIAO's flash log, "[loader] recovery:
 reason=rolled_back"; the SuperMinis, with no board step, had two and were fine).
-These run the toolbox's own functions, extracted from container.nix, against a fake
-serial port that counts opens.
+These run hitl_flash.py (the one source of the image's and the harness's hitl-flash)
+against a fake serial port that counts opens.
 """
 
 from __future__ import annotations
 
-import re
+import os
+import subprocess
 import sys
-import textwrap
 import types
 from pathlib import Path
 
@@ -39,20 +39,13 @@ def _repo_file(relpath):
 
 
 def _hitl_flash_src() -> str:
-    text = _repo_file("pi/hitl/nix/container.nix").read_text()
-    start = text.index('destination = "/bin/hitl-flash";')
-    end = text.index("hitlMonitor = p.writeTextFile", start)
-    return text[start:end]
+    return _repo_file("pi/hitl/harness/hitl_flash.py").read_text()
 
 
 def _toolbox():
-    src = _hitl_flash_src()
-    ns: dict = {"re": re, "os": __import__("os"), "sys": sys}
-    for name in ("boot_state", "loader_layout", "post_flash"):
-        m = re.search(r"^( +)def %s\(.*\n(?:(?:\1 +.*)?\n)+" % name, src, re.M)
-        assert m, name
-        exec(textwrap.dedent(m.group(0)), ns)  # noqa: S102 - our own source
-    return ns
+    import hitl_flash
+
+    return vars(hitl_flash)
 
 
 # The lines of the 1226-457 XIAO flash (c6-86ff9c), trimmed.
@@ -230,3 +223,56 @@ def test_the_main_flow_fails_as_rig_trouble_on_the_loader():
     assert "sys.exit(4)" in src
     # the old per-step opens are gone
     assert "apply_board(" not in src and "apply_txatten(" not in src
+
+
+def test_the_image_builds_its_hitl_flash_from_the_same_file():
+    nix = _repo_file("pi/hitl/nix/container.nix").read_text()
+    assert "builtins.readFile ../harness/hitl_flash.py" in nix
+    src = _hitl_flash_src()
+    # the two markers container.nix fills in, and nothing else nix would expand
+    assert 'HITL_MONITOR = "@hitlMonitor@"' in src and 'ESPTOOL5 = "@esptool5@"' in src
+    assert "${" not in src and "''" not in src
+
+
+def test_toolbox_ships_the_file_and_the_shim_falls_back(tmp_path):
+    import toolbox
+
+    # a stand-in for the image's hitl-flash, on PATH
+    img = tmp_path / "img"
+    img.mkdir()
+    (img / "hitl-flash").write_text('#!/bin/sh\necho image-hitl-flash "$@"\n')
+    (img / "hitl-flash").chmod(0o755)
+    rdir = str(tmp_path / "res" / "toolbox")
+    env = dict(os.environ, PATH=f"{img}:{os.environ.get('PATH', '/usr/bin:/bin')}")
+    p = subprocess.run(
+        ["sh", "-c", toolbox.install_cmd(rdir)], env=env, capture_output=True, text=True
+    )
+    assert p.returncode == 0, p.stderr
+    assert toolbox.installed(p.stdout, rdir)
+    assert (
+        open(os.path.join(rdir, "hitl_flash.py"), "rb").read() == open(toolbox.SOURCE, "rb").read()
+    )
+    # the shim: the harness copy when python3 has pyserial, else the image's
+    q = subprocess.run(
+        ["sh", "-c", toolbox.with_path("hitl-flash --help", rdir)],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    out = q.stdout + q.stderr
+    assert "--erase-fs" in out or "image-hitl-flash --help" in out, out
+    # no hitl-flash in the toolbox: nothing shipped, no PATH prefix
+    bare = dict(os.environ, PATH="/usr/bin:/bin")
+    p = subprocess.run(
+        ["sh", "-c", toolbox.install_cmd(rdir + "2")], env=bare, capture_output=True, text=True
+    )
+    assert not toolbox.installed(p.stdout, rdir + "2")
+
+
+def test_with_path_is_idempotent():
+    import toolbox
+
+    once = toolbox.with_path("hitl-flash x", "/tmp/hitl-res-1/toolbox")
+    assert once.startswith('export PATH=/tmp/hitl-res-1/toolbox:"$PATH"; ')
+    assert toolbox.with_path(once, "/tmp/hitl-res-1/toolbox") == once
+    assert toolbox.with_path("ls", None) == "ls"

@@ -193,8 +193,11 @@ def test_seed_and_probe_do_not_trip_serial_capture():
 def _toolbox_resolvers():
     src = _repo_file("pi/hitl/nix/container.nix")
     assert src, "container.nix missing from runfiles"
-    text = src.read_text()
-    pat = re.compile(r"^( +)def esptool_before\(dut\):\n(?:\1 +.*\n)+", re.M)
+    # hitl-flash's source is harness/hitl_flash.py (container.nix reads it in).
+    flash = _repo_file("pi/hitl/harness/hitl_flash.py")
+    assert flash, "hitl_flash.py missing from runfiles"
+    text = src.read_text() + "\n" + flash.read_text()
+    pat = re.compile(r"^( *)def esptool_before\(dut\):\n(?:\1 +.*\n)+", re.M)
     return text, [textwrap.dedent(m.group(0)) for m in pat.finditer(text)]
 
 

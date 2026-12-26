@@ -1,0 +1,363 @@
+"""hitl-flash: flash a bundle (flash.json + bins) onto a reserved DUT with esptool, then
+tell the app the rig's board and TX attenuation, and (--monitor) read its console.
+
+ONE source for both copies: the rig image's /bin/hitl-flash (pi/hitl/nix/container.nix
+reads this file, prepends its python and fills in the two tool paths below), and the
+harness's copy, which hitl_client ships into every reservation and puts first on PATH
+(harness/toolbox.py), so a fix here reaches every rig when it merges, before any image
+update. Runs in the reservation container: stdlib + pyserial only.
+"""
+
+import argparse  # noqa: E401
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+# Filled in by container.nix (replaceStrings); the harness copy keeps the markers and
+# finds the tools on the toolbox PATH instead.
+HITL_MONITOR = "@hitlMonitor@"
+ESPTOOL5 = "@esptool5@"
+
+
+def tool_path(filled, name):
+    return filled if os.path.isabs(filled) else (shutil.which(name) or name)
+
+
+def flasher(chip):
+    # esptool 5 for the ESP32-P4 (4.8.1 cannot sync with its rev 3.x ROM).
+    return tool_path(ESPTOOL5, "esptool5") if chip == "esp32p4" else "esptool"
+
+
+def syntax(tool="esptool"):
+    v = subprocess.run([tool, "version"], capture_output=True, text=True)
+    m = re.search(r"v?(\d+)\.", (v.stdout or "") + (v.stderr or ""))
+    major = int(m.group(1)) if m else 4
+    return (
+        ("write-flash", "--flash-mode", "--flash-freq", "--flash-size")
+        if major >= 5
+        else ("write_flash", "--flash_mode", "--flash_freq", "--flash_size")
+    )
+
+
+# --before from the DUT's catalog identity, never esptool's auto-detection:
+# esptool looks the port up in sysfs BY NAME, and this container's renamed
+# /dev/ttyACM0 is the host's ttyACM0 there (rig-5: a CH343 bridge), so it
+# would pick the classic DTR/RTS reset and miss download mode on a native
+# USB-JTAG C6. Mirrors pi/hitl/harness/esptool_reset.py (kept in step by
+# pi/hitl/tests/test_esptool_reset.py).
+def esptool_before(dut):
+    suf = "" if str(dut) == "0" else "_" + str(dut)
+    explicit = os.environ.get("HITL_ESPTOOL_BEFORE" + suf, "").strip()
+    if explicit:
+        return explicit.lower().replace("-", "_")
+    if os.environ.get("HITL_UNIT_TYPE", "").strip() in ("esp32c6", "esp32c3"):
+        return "usb_reset"
+    if re.match(
+        r"^[0-9A-Fa-f]{2}([:-]?[0-9A-Fa-f]{2}){5}$",
+        os.environ.get("HITL_ADAPTER_SERIAL" + suf, "").strip(),
+    ):
+        return "usb_reset"
+    return "default_reset"
+
+
+def dut_port(dut, explicit):
+    # Resolve the serial port for a reserved DUT: --port wins; else the
+    # daemon-set HITL_TTY[_N] for DUT N; else the ttyACMN positional default.
+    if explicit:
+        return explicit
+    suf = "" if str(dut) == "0" else "_" + str(dut)
+    return os.environ.get("HITL_TTY" + suf, "/dev/ttyACM" + ("0" if suf == "" else str(dut)))
+
+
+# The DUT's board identity (hitl-app.nix dutBoards -> /run/hitl/dut/board-<unit>),
+# for boards whose wiring the firmware must know (firmware "BOARD <name>"; the XIAO
+# C6's RF switch). Keyed by the reserved unit's name ($HITL_UNIT[_N]); "" = none.
+def dut_board(dut):
+    suf = "" if str(dut) == "0" else "_" + str(dut)
+    # $HITL_FLASH_BOARD[_N] forces the board step on any unit (board_apply_gate).
+    forced = os.environ.get("HITL_FLASH_BOARD" + suf, "").strip()
+    if re.match(r"^[a-z0-9-]{1,15}$", forced):
+        return forced
+    unit = os.environ.get("HITL_UNIT" + suf, "").strip()
+    if not re.match(r"^[A-Za-z0-9._-]{1,64}$", unit):
+        return ""
+    try:
+        v = open("/run/hitl/dut/board-" + unit).read().strip()
+    except OSError:
+        return ""
+    return v if re.match(r"^[a-z0-9-]{1,15}$", v) else ""
+
+
+# After the flash, everything the rig tells the app (the board, the TX attenuation)
+# goes over ONE port open, and on a loader-layout bundle that open stays up until
+# the app has marked itself valid. Every open of a native-USB C6's port resets the
+# chip, and a fresh loader+app install boots on probation ("[ota] ... pending=1")
+# until it has run healthy for 20 s: the first reset in that window costs the
+# loader's one power-loss retry, the second rolls the install back into the update
+# loader. One open per step (board, then TX attenuation, then hitl-monitor) did
+# exactly that to rig-4's XIAOs, the only units with a board step (trains
+# 1226-455/457, "the device is in its update loader").
+def boot_state(buf):
+    # The DUT's state from its console so far, the latest line deciding:
+    # ("loader", reason) once the update loader is serving (recovery / status
+    # lines; the one-retry line is not one), ("valid", "") once a probation boot
+    # was marked valid or the app booted already valid, ("pending", "") while an
+    # install is on probation, ("", "") before any of it.
+    state = ("", "")
+    for ln in buf.decode("utf-8", "replace").splitlines():
+        m = re.search(r"\[loader\] (?:recovery: reason=|status reason=)([a-z_]+)", ln)
+        if m:
+            state = ("loader", m.group(1))
+            continue
+        if re.search(r"\[ota\] healthy after \d+ ms: marked valid", ln):
+            state = ("valid", "")
+            continue
+        m = re.search(r"\[ota\] layout=loader\+app\b.*\bpending=(\d)", ln)
+        if m:
+            state = ("pending", "") if m.group(1) != "0" else ("valid", "")
+    return state
+
+
+def loader_layout(manifest):
+    # A loader+app bundle (firmware/player_app BUILD: flash.json "ota" block, the
+    # loader image at the factory slot).
+    if str((manifest.get("ota") or {}).get("layout", "")).startswith("loader"):
+        return True
+    return any(
+        "loader" in os.path.basename(str(img.get("file", ""))) for img in manifest.get("images", [])
+    )
+
+
+def post_flash(
+    port, board, att, wait_valid, board_timeout=20.0, att_timeout=30.0, valid_timeout=90.0
+):
+    # Send "BOARD <name>" once a second until the app answers "[board] <name>" (the
+    # app applies it live), then "WIFI TXATTEN <dB>" once a second until "[wifi]
+    # TXATTEN <dB> dB" (the console only parses lines once the netstack loop runs),
+    # then, when wait_valid, keep reading until the app is marked valid. Stops early
+    # once the update loader is serving. Echoes what it reads, so a --monitor caller
+    # still sees the boot log. Returns boot_state() of everything read.
+    import time
+
+    import serial
+
+    steps = []
+    if board:
+        steps.append(
+            (
+                "board %s" % board,
+                b"BOARD %s\n" % board.encode(),
+                ("[board] %s" % board).encode(),
+                board_timeout,
+            )
+        )
+    if att:
+        steps.append(
+            (
+                "TX attenuation %d dB" % att,
+                b"WIFI TXATTEN %d\n" % att,
+                ("[wifi] TXATTEN %d dB" % att).encode(),
+                att_timeout,
+            )
+        )
+    ser, buf, seen = None, b"", 0
+    t0 = time.time()
+    step, step_end, last = 0, t0 + (steps[0][3] if steps else 0), 0.0
+    try:
+        while True:
+            now = time.time()
+            state = boot_state(buf)
+            if state[0] == "loader":
+                return state
+            if step >= len(steps):
+                if not wait_valid or state[0] == "valid" or now - t0 > valid_timeout:
+                    return state
+            elif now > step_end:
+                sys.stderr.write("hitl-flash: WARNING: DUT did not confirm %s\n" % steps[step][0])
+                step += 1
+                seen = len(buf)
+                last = 0.0
+                if step < len(steps):
+                    step_end = now + steps[step][3]
+                continue
+            if ser is None:
+                try:
+                    ser = serial.Serial(port, 115200, timeout=0.2)
+                    # RTS before DTR: the kernel raised both on open (harmless); DTR first
+                    # would pass through RTS-high/DTR-low, which resets the C6
+                    # (serial_capture.py has the same rule).
+                    ser.rts = False
+                    ser.dtr = False
+                except Exception:
+                    time.sleep(0.2)
+                    continue
+            try:
+                if step < len(steps) and now - last >= 1.0:
+                    ser.write(steps[step][1])
+                    last = now
+                chunk = ser.read(4096)
+            except Exception:
+                try:
+                    ser.close()
+                except Exception:
+                    pass
+                ser = None
+                time.sleep(0.2)
+                continue
+            if not chunk:
+                continue
+            sys.stdout.buffer.write(chunk)
+            sys.stdout.buffer.flush()
+            buf += chunk
+            if step >= len(steps):
+                continue
+            name, _, want, _ = steps[step]
+            tail = buf[seen:]
+            done = want in tail
+            if done:
+                sys.stderr.write("hitl-flash: DUT %s applied\n" % name)
+            elif (
+                name.startswith("TX") and b"[wifi] TXATTEN unsupported" in tail
+            ):  # an LM_LINK build: no own radio
+                sys.stderr.write(
+                    "hitl-flash: this build has no radio of its own; TXATTEN unsupported\n"
+                )
+                done = True
+            elif name.startswith("TX") and re.search(
+                rb"WIFI SCANMISS <n>\r?\n", tail
+            ):  # older firmware's help line
+                sys.stderr.write("hitl-flash: this firmware has no WIFI TXATTEN; full power\n")
+                done = True
+            if done:
+                step += 1
+                seen = len(buf)
+                last = 0.0
+                if step < len(steps):
+                    step_end = time.time() + steps[step][3]
+    finally:
+        if ser is not None:
+            ser.close()
+
+
+TXATTEN_FILE = "/run/hitl/dut/txatten-db"
+
+
+def txatten_db():
+    try:
+        v = int(open(TXATTEN_FILE).read().strip() or 0)
+    except (OSError, ValueError):
+        return 0
+    return max(0, min(v, 25))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("bundle")
+    ap.add_argument(
+        "--dut", default="0", help="reserved DUT index (0,1,...); resolves --port from HITL_TTY[_N]"
+    )
+    ap.add_argument("--port", default=None, help="serial port (overrides --dut)")
+    ap.add_argument("--baud", default="460800")
+    ap.add_argument(
+        "--before",
+        default=None,
+        help="esptool --before (default: usb_reset for a native USB-JTAG DUT, else default_reset)",
+    )
+    ap.add_argument("--monitor", action="store_true", help="read serial after flashing")
+    ap.add_argument("--monitor-seconds", type=float, default=10.0)
+    # HITL clean-slate: full chip erase before writing, so the DUT comes up with
+    # an empty NVS (no stored WiFi creds -> it does NOT auto-join, it waits in
+    # soft-AP for provisioning) and an empty littlefs (no stale maps). This is a
+    # RIG-ONLY knob: live-device firmware updates use a different path and keep
+    # their stored maps + WiFi config. write_flash still repopulates the 4 images.
+    ap.add_argument(
+        "--erase-fs",
+        action="store_true",
+        help="full chip erase first (wipe NVS creds + littlefs) — HITL clean slate",
+    )
+    a = ap.parse_args()
+    a.port = dut_port(a.dut, a.port)
+    d = tempfile.mkdtemp(prefix="hitl-flash-")
+    with tarfile.open(a.bundle) as t:
+        t.extractall(d)
+    m = json.load(open(os.path.join(d, "flash.json")))
+    tool = flasher(m["chip"])
+    wf, fm, ff, fs = syntax(tool)
+    before = (a.before or esptool_before(a.dut)).replace("-", "_")
+    if wf == "write-flash":  # esptool v5 spells the reset modes with dashes
+        before = before.replace("_", "-")
+    # Flash and hard-reset into the app; the monitor then reads the boot logs
+    # that follow (reopen-on-disconnect survives the native-USB re-enumeration).
+    cmd = [
+        tool,
+        "--chip",
+        m["chip"],
+        "--port",
+        a.port,
+        "--baud",
+        a.baud,
+        "--before",
+        before,
+        "--after",
+        "hard-reset" if wf == "write-flash" else "hard_reset",
+        wf,
+        fm,
+        m.get("flash_mode", "keep"),
+        ff,
+        m.get("flash_freq", "keep"),
+        fs,
+        m.get("flash_size", "keep"),
+    ]
+    if a.erase_fs:
+        cmd.append("--erase-all")  # erase whole chip before programming
+    for img in m["images"]:
+        cmd += [img["offset"], os.path.join(d, img["file"])]
+    sys.stderr.write("+ " + " ".join(cmd) + "\n")
+    rc = subprocess.call(cmd)
+    if rc:
+        sys.exit(rc)
+    # The rig's DUT TX attenuation (hitl-app.nix dutTxAttenDb, mounted at
+    # TXATTEN_FILE): tell the freshly booted app over the console. The firmware
+    # applies it at once and persists it in littlefs, so later resets keep it; an
+    # --erase-fs wiped the old copy, hence every flash. Failure only warns.
+    # The DUT's board identity first (the app applies it live). Both in one port
+    # open (post_flash), held on a loader-layout bundle until the install is valid.
+    board = dut_board(a.dut)
+    att = txatten_db()
+    wait_valid = loader_layout(m)
+    state, reason = post_flash(a.port, board, att, wait_valid)
+    if state == "loader":
+        # The app is not running: the update loader is (a rolled-back install, ...).
+        # Rig trouble, not the test's: say so here, naming the unit and the reason,
+        # rather than leave a test to find "the device is in its update loader".
+        unit = (
+            os.environ.get("HITL_UNIT" + ("" if str(a.dut) == "0" else "_" + str(a.dut)), "") or "?"
+        )
+        sys.stderr.write(
+            "hitl-flash: RIG: DUT %s (%s) " % (unit, a.port)
+            + "came up in its update loader after the flash"
+            + " (reason=%s), not the app\n" % reason
+        )
+        sys.exit(4)
+    if wait_valid and state != "valid":
+        sys.stderr.write(
+            "hitl-flash: WARNING: the install was not confirmed valid (state=%s)\n"
+            % (state or "silent")
+        )
+    if not a.monitor:
+        sys.exit(0)
+    # No monitor-side reset: the flash already reset into the app (and this open's
+    # reset, after the install is valid, only reboots it).
+    os.execv(
+        tool_path(HITL_MONITOR, "hitl-monitor"),
+        ["hitl-monitor", "--port", a.port, "--seconds", str(a.monitor_seconds)],
+    )
+
+
+if __name__ == "__main__":
+    main()
