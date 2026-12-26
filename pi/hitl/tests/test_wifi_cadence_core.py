@@ -52,7 +52,7 @@ def test_baseline_threshold_has_a_floor():
     b = core.baseline([13000.0] * 98 + [19000.0, 7000.0])
     assert b["threshold_us"] == 1.5 * 6000
     # A slow effect: 2 % of its frame period.
-    assert core.baseline([183000.0] * 50)["threshold_us"] == 0.02 * 183000
+    assert core.baseline([183000.0] * 50)["threshold_us"] == 0.04 * 183000
 
 
 def test_capture_warmup_damage_is_reported_not_graded():
@@ -63,6 +63,30 @@ def test_capture_warmup_damage_is_reported_not_graded():
     base = core.baseline(core.wire_periods(frames([13.0] * 50)))
     w = core.phase_wire(core.wire_periods(f), f, base)
     assert w["damaged"] == 1 and w["damaged_warmup"] == 119
+
+
+def test_a_step_in_a_heavy_frame_cost_is_not_a_stall():
+    # #786, train 1225-433 rejoin on rig-2: 181.9 ms frames stepping to 188.5 ms in
+    # multi-second blocks (the shared air while associated), regular within each block.
+    base = core.baseline(core.wire_periods(frames([181.9] * 100)))
+    steps = frames([181.9] * 40 + [188.5] * 20 + [183.0] * 10 + [188.8] * 12 + [181.9] * 20)
+    w = core.phase_wire(core.wire_periods(steps), steps, base)
+    assert w["excursions"] == 0, w
+
+
+def test_a_stall_is_flagged_against_its_neighbours():
+    base = core.baseline(core.wire_periods(frames([181.9] * 100)))
+    # One frame 8 ms long inside a step: under the drift limit, but a stall.
+    one = frames([181.9] * 30 + [188.5] * 10 + [196.5] + [188.5] * 10 + [181.9] * 30)
+    w = core.phase_wire(core.wire_periods(one), one, base)
+    assert w["excursions"] == 1 and w["worst_excursion_us"] == 196500, w
+
+
+def test_a_warmup_step_does_not_loosen_the_baseline():
+    # The cache-lock prober's disturbed relocks at the start of a capture (195 ms frames):
+    # against the steady median they made a 1.5 x 11 ms threshold (train 1225-433, attempt 2).
+    b = core.baseline([195000.0] * 12 + [184000.0] * 110)
+    assert b["threshold_us"] == 0.04 * 184000, b
 
 
 def test_phase_flags_an_excursion():
