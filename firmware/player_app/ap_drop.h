@@ -16,9 +16,18 @@
 //     false disconnect was reason 0, and a damaged beacon's "reason" is its TSF's low bits;
 //   - a unicast one with a defined reason acts at once, as before;
 //   - a group-addressed one (a router restarting deauthenticates everyone) is re-checked with
-//     the AP first: a null-data frame to it. No ACK: the AP is gone, act. An ACK: the AP is
-//     there; if it really dropped us it answers our frame with a unicast deauth (class 3 frame
-//     from a station not associated, reason 7), which acts by the rule above.
+//     the AP first: a null-data frame to it, up to kApRecheckTries attempts within
+//     kApRecheckUs. Any ACK: the AP is there, stay; if it really dropped us it answers our frame
+//     with a unicast deauth (class 3 frame from a station not associated, reason 7), which acts
+//     by the rule above. No ACK at all (the AP gone or restarting): act. Busy air can't turn
+//     this into a false drop of its own: it takes a damaged group deauth with a defined reason
+//     AND at least kApRecheckGone attempts, and every one sent, unanswered.
+//
+// Not done: confirming a unicast one the same way (act only on a second deauth after our
+// frame). An AP that sends one deauth and then ignores the station's frames without another
+// would leave the lamp believing itself associated with no way back (the transport has no
+// dead-link watchdog), so a damaged QoS frame whose QoS control reads as a defined reason
+// (TID 1-7) still drops the link (#1793).
 #pragma once
 
 #include <cstdint>
@@ -42,8 +51,19 @@ inline ApDrop ap_drop_check(const uint8_t *f, uint32_t n) {
   return (f[4] & 0x01) ? ApDrop::kRecheck : ApDrop::kAct;
 }
 
-// After kRecheck: did the AP ACK our null-data frame? No ACK (gone, restarting): act. ACK:
-// stay; a real drop comes back as a unicast deauth.
-inline bool ap_drop_after_recheck(bool ap_acked) { return !ap_acked; }
+// The re-check's bounds: attempts (each waits for its ACK, ~12 ms at 1 Mb/s), and in all.
+constexpr uint32_t kApRecheckTries = 6;
+constexpr uint32_t kApRecheckUs = 200000;
+
+// Unanswered attempts it takes, with no ACK at all, before the AP counts as gone. Fewer (the
+// TX queue would not take the frame in time): not evidence of anything, stay.
+constexpr uint32_t kApRecheckGone = 3;
+
+// After kRecheck: act? Only when no attempt was ACKed and at least kApRecheckGone went out
+// unanswered (the AP gone or restarting). An ACK: stay; a real drop comes back as a unicast
+// deauth.
+inline bool ap_drop_after_recheck(bool ap_acked, uint32_t unanswered) {
+  return !ap_acked && unanswered >= kApRecheckGone;
+}
 
 }  // namespace lm_join

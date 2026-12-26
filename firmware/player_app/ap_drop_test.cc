@@ -42,10 +42,16 @@ static void test_a_group_addressed_one_is_rechecked_with_the_ap() {
   assert(check(mgmt(0xa0, kBcast, 3)) == ApDrop::kRecheck);
   static const uint8_t mcast[6] = {0x01, 0x00, 0x5e, 0x00, 0x00, 0x01};
   assert(check(mgmt(0xc0, mcast, 3)) == ApDrop::kRecheck);
-  // A router restarting: it no longer ACKs, so the lamp drops the link and re-joins.
-  assert(ap_drop_after_recheck(false));
-  // The AP ACKs: still associated (a real drop comes back as a unicast deauth, reason 7).
-  assert(!ap_drop_after_recheck(true));
+  // A router restarting: none of the attempts ACKed, so the lamp drops the link and re-joins.
+  assert(ap_drop_after_recheck(false, lm_join::kApRecheckTries));
+  assert(ap_drop_after_recheck(false, lm_join::kApRecheckGone));
+  // The AP ACKs one, after misses on busy air: still associated (a real drop comes back as a
+  // unicast deauth, reason 7).
+  assert(!ap_drop_after_recheck(true, lm_join::kApRecheckTries - 1));
+  assert(!ap_drop_after_recheck(true, 0));
+  // Too few attempts got on the air to say (the TX queue busy): no evidence, stay.
+  assert(!ap_drop_after_recheck(false, lm_join::kApRecheckGone - 1));
+  assert(!ap_drop_after_recheck(false, 0));
 }
 
 static void test_a_damaged_frame_with_a_reserved_reason_does_not() {

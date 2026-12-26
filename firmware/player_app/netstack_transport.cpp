@@ -3329,19 +3329,41 @@ static bool takeover_finish(bool slot_open) {
 // frame damaged on the air), or a group-addressed one while the AP still ACKs a null-data
 // frame from us (it still holds our association; a real drop answers that frame with a
 // unicast deauth). Counted and logged (the first 8, then every 64th); the link stays up.
+// A null-data frame to the AP until it ACKs one: lm_join::kApRecheckTries attempts within
+// kApRecheckUs (a frame the TX queue won't take yet is not an attempt). True on an ACK.
+static bool ap_recheck(uint32_t *tries, uint32_t *missed) {
+  uint8_t f[24];
+  mgmt_hdr(f, 0x48);  // null data, to the AP
+  f[1] = 0x01;        // ToDS
+  const uint32_t wait = tx_airtime_1m_us(24) + 12000u;
+  const uint32_t t0 = (uint32_t)esp_timer_get_time();
+  while (*tries < lm_join::kApRecheckTries && (uint32_t)esp_timer_get_time() - t0 < lm_join::kApRecheckUs) {
+    const uint32_t flags = 1u | (*tries ? 2u : 0u);  // ACK expected; a retry keeps the MPDU
+    if (*tries) f[1] |= 0x08;                         // Retry bit
+    const uint32_t s0 = (uint32_t)esp_timer_get_time();
+    if (!ns_mac_send_p2p(f, 24, 0, 0x00 /* 1 Mb/s */, 0x14, flags)) {
+      tx_nap_us(2000);
+      continue;
+    }
+    (*tries)++;
+    uint32_t pmd = 0;
+    if (tx_poll_done(s0, wait, &pmd) && ns_p2p_tx_status(pmd) == 0) return true;
+    (*missed)++;
+  }
+  return false;
+}
+
 static uint32_t g_ap_drop_ignored = 0;
 static bool ap_drop_ignore(const uint8_t *rx, uint32_t n) {
   const lm_join::ApDrop v = lm_join::ap_drop_check(rx, n);
   if (v == lm_join::ApDrop::kAct) return false;
-  bool acked = false;
   if (v == lm_join::ApDrop::kRecheck) {
-    uint8_t f[24];
-    mgmt_hdr(f, 0x48);  // null data, to the AP
-    f[1] = 0x01;        // ToDS
-    acked = mgmt_send_acked(f, 24, 3);
-    if (lm_join::ap_drop_after_recheck(acked)) {
-      Console().printf("[t=%lu] [wifi] group %s: the AP does not answer: acting on it\n", (unsigned long)millis(),
-                       rx[0] == 0xc0 ? "deauth" : "disassoc");
+    uint32_t tries = 0, missed = 0;
+    const bool acked = ap_recheck(&tries, &missed);
+    if (lm_join::ap_drop_after_recheck(acked, missed)) {
+      Console().printf("[t=%lu] [wifi] group %s: the AP does not answer (%u sent, %u unanswered): acting on it\n",
+                       (unsigned long)millis(), rx[0] == 0xc0 ? "deauth" : "disassoc", (unsigned)tries,
+                       (unsigned)missed);
       return false;
     }
   }
@@ -3351,7 +3373,7 @@ static bool ap_drop_ignore(const uint8_t *rx, uint32_t n) {
                      rx[0] == 0xc0 ? "deauth" : "disassoc", (unsigned)((n >= 26) ? (rx[24] | (rx[25] << 8)) : 0),
                      (unsigned)n,
                      v == lm_join::ApDrop::kBadReason ? "reserved reason, damaged on the air"
-                                                      : "group-addressed, the AP still answers us",
+                                                      : "group-addressed, re-checked: the AP answers us",
                      (unsigned)(k + 1));
   return true;
 }
