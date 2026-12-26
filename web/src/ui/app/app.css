@@ -1645,6 +1645,23 @@ body.is-locked {
 .show-deck-label {
   flex: none;
 }
+.show-deck-title .show-adjust-toggle {
+  flex: none;
+  align-self: center;
+  margin-inline-start: auto;
+}
+.show-adjust-toggle[aria-expanded="true"] {
+  color: var(--accent);
+}
+.show-adjust-toggle[hidden],
+.show-adjust[hidden] {
+  display: none;
+}
+.show-adjust {
+  min-width: 0;
+  padding-block: var(--sp-1);
+  border-block-start: 1px solid var(--border);
+}
 .show-deck-body {
   display: flex;
   flex-direction: column;

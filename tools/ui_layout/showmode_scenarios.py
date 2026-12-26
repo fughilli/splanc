@@ -72,4 +72,17 @@ SCENARIOS = [
         ],
         expect=".show-offline",
     ),
+    # Both decks loaded, with the sliders and colours of each open.
+    Scenario(
+        "showmode-adjust",
+        "#/show",
+        seed={"splanc.show-adjust.0": "true", "splanc.show-adjust.1": "true"},
+        steps=[
+            ("wait_for", ".show-row:nth-child(2)", 20000),
+            ("click", ".show-row:nth-child(2) .show-cue-a"),
+            ("click", ".show-row:nth-child(3) .show-cue-b"),
+            ("wait_for", ".show-deck[data-deck='1'] .upanel-range", 20000),
+        ],
+        expect=".show-deck[data-deck='0'] .upanel-range",
+    ),
 ]
