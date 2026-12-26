@@ -20,9 +20,9 @@
     "risks_mitigated": 9,
     "mitigations": 16,
     "mitigations_verified": 9,
-    "test_cases": 5555,
+    "test_cases": 5562,
     "test_cases_owned": 1071,
-    "test_cases_unowned": 4484,
+    "test_cases_unowned": 4491,
     "test_cases_quarantined": 0,
     "gaps": 102
   },
@@ -664,6 +664,14 @@
         "synthetic": true,
         "ran": true
       },
+      "//firmware/fx_perf_bench:periph_digest_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
       "//firmware/fx_perf_bench:simd_digest_test": {
         "cases": 1,
         "owned": 0,
@@ -721,6 +729,14 @@
         "ran": true
       },
       "//firmware/fx_vm:fx_vm_phase_sync_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//firmware/fx_vm:fx_vm_smp_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -1685,6 +1701,14 @@
         "ran": true
       },
       "//firmware/player_app:shade_batch_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//firmware/player_app:shade_smp_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -2810,6 +2834,14 @@
         "synthetic": true,
         "ran": true
       },
+      "//pi/hitl/harness:led_latch_gate_imports": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
       "//pi/hitl/harness:live_latency_netstack": {
         "cases": 1,
         "owned": 0,
@@ -3709,7 +3741,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1363,
+        "cases": 1366,
         "owned": 184,
         "quarantined": 0,
         "owners": [
@@ -8473,6 +8505,16 @@
       "synthetic": true
     },
     {
+      "case": "//firmware/fx_perf_bench:periph_digest_test#[target]",
+      "target": "//firmware/fx_perf_bench:periph_digest_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//firmware/fx_perf_bench:simd_digest_test#[target]",
       "target": "//firmware/fx_perf_bench:simd_digest_test",
       "path": "[target]",
@@ -8545,6 +8587,16 @@
     {
       "case": "//firmware/fx_vm:fx_vm_phase_sync_test#[target]",
       "target": "//firmware/fx_vm:fx_vm_phase_sync_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/fx_vm:fx_vm_smp_test#[target]",
+      "target": "//firmware/fx_vm:fx_vm_smp_test",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -11771,6 +11823,16 @@
     {
       "case": "//firmware/player_app:shade_batch_test#[target]",
       "target": "//firmware/player_app:shade_batch_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:shade_smp_test#[target]",
+      "target": "//firmware/player_app:shade_smp_test",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -19883,6 +19945,16 @@
     {
       "case": "//pi/hitl/harness:led_groups_netstack_imports#[target]",
       "target": "//pi/hitl/harness:led_groups_netstack_imports",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//pi/hitl/harness:led_latch_gate_imports#[target]",
+      "target": "//pi/hitl/harness:led_latch_gate_imports",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -35873,6 +35945,36 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_cadence_core::test_grade_pass_fail_skip",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_wifi_cadence_core::test_grade_pass_fail_skip",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_wifi_cadence_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_cadence_core::test_latch_report_counts_lows_under_the_latch",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_wifi_cadence_core::test_latch_report_counts_lows_under_the_latch",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_wifi_cadence_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_cadence_core::test_latch_report_skips_the_warm_up_and_cut_frames",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_wifi_cadence_core::test_latch_report_skips_the_warm_up_and_cut_frames",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_wifi_cadence_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_cadence_core::test_parse_led_runs",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_wifi_cadence_core::test_parse_led_runs",
       "owner": null,
       "via": null,
       "status": "passed",
