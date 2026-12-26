@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Write the About page's contributors (web/src/gen/contributors.ts).
 
-Who: GitHub's contributors list for the repo, people only (no bots), in its order. A
+Who: GitHub's contributors list for the repo, people only (no bots), in its order, and
+only those who agreed to be named (AGREED). A
 name is the one on the person's GitHub profile. What: the subsystems whose files their
 commits touched, most touched first; a commit counts for its author and its co-authors.
 
@@ -26,6 +27,9 @@ OUT = ROOT / "web/src/gen/contributors.ts"
 
 # What the page says beyond GitHub's list, by login.
 EXTRA = {"fughilli": {"role": "Project lead and maintainer", "url": "https://fughil.li"}}
+
+# Only people who have agreed to be named on the page are written to it.
+AGREED = {"fughilli"}
 
 # Path prefix -> the subsystem named on the page; the longest matching prefix wins. Files
 # that match none (lockfiles, root notes) don't count.
@@ -161,9 +165,12 @@ def main() -> None:
     head = run("git", "rev-parse", BRANCH).strip()
     listed = json.loads(run("gh", "api", f"repos/{REPO}/contributors?per_page=100"))
     areas = areas_by_login(commit_authors(head), commit_subsystems(head))
-    people = []
+    people, left_out = [], 0
     for c in listed:
         if c["type"] != "User":
+            continue
+        if c["login"] not in AGREED:
+            left_out += 1
             continue
         login = c["login"]
         name = json.loads(run("gh", "api", f"users/{login}"))["name"] or login
@@ -171,7 +178,7 @@ def main() -> None:
         people.append({**person, **EXTRA.get(login, {}), "areas": areas.get(login, [])})
     people.sort(key=lambda p: "role" not in p)  # stable: otherwise GitHub's order
     OUT.write_text(render(people))
-    print(f"{OUT}: {len(people)} contributors")
+    print(f"{OUT}: {len(people)} contributors, {left_out} not asked yet or declined")
 
 
 if __name__ == "__main__":

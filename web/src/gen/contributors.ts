@@ -13,6 +13,4 @@ export interface Contributor {
 
 export const CONTRIBUTORS: readonly Contributor[] = [
   {"login": "fughilli", "name": "Kevin Balke", "url": "https://fughil.li", "role": "Project lead and maintainer", "areas": ["Hardware test rigs", "Web app", "Lamp firmware", "Documentation", "Developer tools", "Mesh and wireless", "AI agent tools", "Wire protocol", "Effects editor", "Mapping", "Raspberry Pi player", "Effects engine", "Splanc bridge", "Cloud relay", "iOS app", "Shows and MIDI", "Hardware", "Branding", "Smart home"]},
-  {"login": "tsurantino", "name": "Arturo", "url": "https://github.com/tsurantino", "areas": ["Web app", "Developer tools", "Documentation", "Effects editor", "AI agent tools", "Branding", "Hardware test rigs", "Shows and MIDI"]},
-  {"login": "ShahriarAhnaf", "name": "Ahnaf Shahriar", "url": "https://github.com/ShahriarAhnaf", "areas": ["Hardware test rigs"]},
 ];
