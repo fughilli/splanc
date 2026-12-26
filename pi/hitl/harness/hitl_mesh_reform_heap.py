@@ -133,6 +133,13 @@ def run(args: argparse.Namespace) -> int:
         need = needed_bytes(state_bytes)
         results.update(unit=r._unit, ble=ble, state_bytes=state_bytes, needed=need)
         _log(f"state_bytes={state_bytes}: MESH ON needs one {need}-byte block")
+        if args.sweep:  # measure only: the heap at each LED count (docs/design/mesh-ram-plan.md)
+            results["sweep"] = _sweep(d, provision, fxb, args)
+            with open(os.path.join(args.out, "results.json"), "w") as f:
+                json.dump(results, f, indent=1)
+            for row in results["sweep"]:
+                _log(f"SWEEP {json.dumps(row)}")
+            return 0
 
         hello_b64 = _player_hello_b64()
         plan = ["field"] * args.field + ["kiosk"] * args.kiosk
@@ -177,6 +184,83 @@ def run(args: argparse.Namespace) -> int:
         f"declines={results['declines']} resume_s_max={results['resume_s_max']} {problems}"
     )
     return 0 if not problems else 1
+
+
+_NS = re.compile(r"\[player-netstack\] map=\d+ leds heap=(\d+) max=(\d+) min=(\d+)")
+
+
+def _heap_now(d, since: int, wait_s: float = 12.0) -> dict | None:
+    """The next periodic `[player-netstack]` heap line after `since` (every ~5 s)."""
+    end = time.monotonic() + wait_s
+    while time.monotonic() < end:
+        for t in d.since(since):
+            if m := _NS.search(t):
+                return {"free": int(m.group(1)), "largest": int(m.group(2)), "min": int(m.group(3))}
+        time.sleep(0.5)
+    return None
+
+
+def _sweep(d, provision, fxb: bytes, args) -> list[dict]:
+    """For each LED count in --sweep (N, or N+M for two channels): set it, restart (the LED
+    buffers are sized at boot), settle, then the heap idle and with an app session open,
+    and what discovery says. Leaves the lamp at --leds on one channel."""
+    from hitl_led_timing import _setup
+
+    rows = []
+    for spec in args.sweep.split(","):
+        c0, _, c1 = spec.partition("+")
+        n0, n1 = int(c0), int(c1 or 0)
+        url = provision()
+        asyncio.run(
+            _setup(url, base64.b64encode(fxb).decode("ascii"), n0 + n1, n0 if n1 else 0, not n1)
+        )
+        time.sleep(2.0)
+        m0 = d.mark()
+        if d.alive():
+            d.send("CLOCK RESTART")
+        time.sleep(8.0)
+        if not d.alive():  # the bridge goes with the USB console on some resets
+            d.proc = None
+            d.start(args.bridge_seconds)
+            m0 = d.mark()
+        url = provision()
+        asyncio.run(
+            _setup(url, base64.b64encode(fxb).decode("ascii"), n0 + n1, n0 if n1 else 0, not n1)
+        )
+        time.sleep(max(args.settle_s, 20.0))  # discovery's boot attempt and its first retry
+        boot = d.since(m0)
+        idle = _heap_now(d, d.mark())
+        m1 = d.mark()
+        d.send("MESH INFO")
+        try:
+            info = d.wait_raw(r"\[mesh\] (info |discovery: )", 10, m1).strip()
+        except TimeoutError:
+            info = None
+        stop, stats = threading.Event(), {}
+        ws = threading.Thread(
+            target=lambda: asyncio.run(_ws_hold(url, "busy", stop, stats)), daemon=True
+        )
+        ws.start()
+        time.sleep(3.0)
+        session = _heap_now(d, d.mark())
+        stop.set()
+        ws.join(30)
+        row = {
+            "leds": spec,
+            "idle": idle,
+            "with_app_session": session,
+            "listening": bool(info and "state_bytes=" in info),
+            "info": info,
+            "discovery": [t.strip() for t in boot if "[mesh] discovery:" in t][-3:],
+            "led_lines": [t.strip() for t in boot if "[led]" in t or "[ram]" in t][-4:],
+            "heap_lines": [t.strip() for t in boot if "[mesh] heap " in t][-2:],
+        }
+        rows.append(row)
+        _log(f"sweep {spec}: idle {idle} session {session} listening={row['listening']}")
+    url = provision()
+    asyncio.run(_setup(url, base64.b64encode(fxb).decode("ascii"), args.leds, 0, True))
+    d.send("CLOCK RESTART")
+    return rows
 
 
 def _player_hello_b64() -> str:
@@ -313,6 +397,11 @@ def main() -> int:
         default=os.environ.get("MESH_FXB_RUNFILE", "_main/pi/hitl/harness/heavySession.fxb"),
     )
     ap.add_argument("--leds", type=int, default=300)
+    ap.add_argument(
+        "--sweep",
+        default="",
+        help="measure only: the heap at each LED count, e.g. 300,480,560,600,1024,1024+1024",
+    )
     ap.add_argument("--field", type=int, default=3, help="set-up flow cycles (bare BLE link)")
     ap.add_argument("--kiosk", type=int, default=2, help="live player session cycles")
     ap.add_argument("--hold-s", type=float, default=30.0, help="a kiosk hold's length")
