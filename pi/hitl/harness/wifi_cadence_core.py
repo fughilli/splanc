@@ -84,6 +84,42 @@ def damaged(frames: list[dict], warmup_us: float = 0.0) -> list[dict]:
     return out
 
 
+def latch_report(frames: list[dict], warmup_us: float = None) -> dict:
+    """The latch low between frames, from the end of the capture warm-up on: how many
+    whole frames there are, the shortest low before one (`worst_gap_us`, None with
+    fewer than two), how many lows were under LATCH_US, and how many frames were
+    damaged on the wire (`damaged`, which counts the short lows too). `ok` = frames,
+    and no low under the latch and no damage."""
+    w = WARMUP_US if warmup_us is None else warmup_us
+    whole = [f for f in whole_frames(frames) if float(f.get("start_us") or 0.0) >= w]
+    gaps = [float(f["gap_before_us"]) for f in whole[1:] if f.get("gap_before_us") is not None]
+    under = sum(1 for g in gaps if g < LATCH_US)
+    bad = len(damaged(frames, w))
+    return {
+        "frames": len(whole),
+        "worst_gap_us": min(gaps) if gaps else None,
+        "under_latch": under,
+        "damaged": bad,
+        "ok": len(whole) > 1 and under == 0 and bad == 0,
+    }
+
+
+def parse_led_runs(spec: str, split: int) -> list[tuple[int, int]]:
+    """`--leds` as (LEDs, channel-0 split) runs: "250" (one run, --split applies), or a
+    list "1,30,100,60x2" where NxM drives N LEDs on each of the two channels."""
+    runs = []
+    for item in str(spec).split(","):
+        item = item.strip()
+        if "x" in item:
+            n, m = item.split("x", 1)
+            if int(m) != 2:
+                raise ValueError(f"--leds {item}: only x2 (both channels)")
+            runs.append((2 * int(n), int(n)))
+        else:
+            runs.append((int(item), split))
+    return runs
+
+
 def whole_frames(frames: list[dict]) -> list[dict]:
     """Frames for cadence: drop the capture-window-truncated first / last frame."""
     out = list(frames)
