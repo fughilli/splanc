@@ -28,8 +28,10 @@ Two kinds of cycle, each deterministic (none depends on BLE reconnect timing):
 A cycle whose BLE link never came up (no pause seen) is the rig's: tried again, at most
 twice, then FAIL (owner rule D-648: a rig problem fails, never a SKIP). The effect keeps
 running; the DUT's serial log is under --out, with results.json. Logged besides: each
-decline (what discovery saw and needed), the retries and the resume delay. Run main and a
-change on the same board (--units) to compare.
+decline (what discovery saw and needed), the retries, the resume delay, and each cycle's
+heap (free, largest) before the visit, after it and once listening again, with the run's
+tightest margin (largest free block after a visit over the block the lamp allocates). Run
+main and a change on the same board (--units) to compare.
 
     bazel run //pi/hitl/harness:mesh_reform_heap -- --server http://<rig>:8087 \\
         --units c6-70c6bc --out /tmp/mesh_reform_heap
@@ -58,6 +60,9 @@ from mesh_reform_core import (
     events,
     grade_cycle,
     heap_floor_check,
+    heap_margin,
+    heap_trace,
+    lamp_ended_link,
     link_ended,
     needed_bytes,
 )
@@ -171,7 +176,8 @@ def run(args: argparse.Namespace) -> int:
                 _log(
                     f"cycle {n} ({kind}, try {attempt + 1}): resumed={cyc.get('resumed')} "
                     f"in {cyc.get('resume_s')} s declined={seen} retries={cyc.get('retries')} "
-                    f"problems={cyc.get('problems') or cyc.get('infra')}"
+                    f"problems={cyc.get('problems') or cyc.get('infra')} "
+                    f"heap={cyc.get('heap')}"
                 )
                 if "infra" not in cyc:
                     break
@@ -202,6 +208,7 @@ def run(args: argparse.Namespace) -> int:
     results["resume_s_max"] = max(
         (c["resume_s"] for c in judged if c.get("resume_s") is not None), default=None
     )
+    results["heap_margin"] = heap_margin(judged, results["needed"])
     results["verdict"] = "FAIL" if problems else "PASS"
     results["problems"] = problems
     with open(os.path.join(args.out, "results.json"), "w") as f:
@@ -210,7 +217,8 @@ def run(args: argparse.Namespace) -> int:
         f"RESULT {results['verdict']} needed={results['needed']} cycles={len(judged)} "
         f"declines={results['declines']} resume_s_max={results['resume_s_max']} "
         f"min_ever={results.get('min_ever_start')}->{results.get('min_ever_end')} "
-        f"lowest_seen={results.get('lowest_free_seen')} {problems}"
+        f"lowest_seen={results.get('lowest_free_seen')} "
+        f"heap_margin={results['heap_margin']} {problems}"
     )
     return 0 if not problems else 1
 
@@ -466,6 +474,12 @@ def _hold_thread(res, address: str, seconds: float, hello_b64: str | None):
 
 def _cycle(d, r, url: str, ble: str, kind: str, hello_b64: str, args) -> dict:
     """One field or kiosk cycle (see the module doc); the lamp is listening at its end."""
+    heap_mark = d.mark()
+    d.send("MESH INFO")  # the heap before the visit (`heap now`), for the cycle's margin
+    try:
+        d.wait_raw(r"\[mesh\] heap now ", 10, heap_mark)
+    except TimeoutError:
+        pass  # recorded as a missing `before`
     start = d.mark()
     hold_s = args.hold_s if kind == "kiosk" else 20.0  # field: the lamp ends it in seconds
     th, out = _hold_thread(r, ble, hold_s, hello_b64 if kind == "kiosk" else None)
@@ -516,12 +530,15 @@ def _cycle(d, r, url: str, ble: str, kind: str, hello_b64: str, args) -> dict:
             resume_s = 0.0
             break
         time.sleep(1.0)
-    if kind == "kiosk" and resume_s is not None:
+    if resume_s is not None:
         # Grade only once the lamp's own link-end line is in: it can trail the resume (the
-        # lamp logs "central gone" first; the serial bridge adds its delay). Bounded; if it
-        # never comes, grade_cycle reports that as its own problem.
+        # lamp logs "central gone" first; the serial bridge adds its delay), a kiosk link's
+        # end (#1753) and a field cycle's disc 0x16 alike (#1741's A/B: 400 ms late, graded
+        # "the lamp did not end the bare BLE link"). Bounded; if it never comes, grade_cycle
+        # still fails the cycle (a lamp that really kept the link).
+        ended = link_ended if kind == "kiosk" else lamp_ended_link
         t_end = time.monotonic() + LINK_END_WAIT_S
-        while not link_ended(events(d.since(start))) and time.monotonic() < t_end:
+        while not ended(events(d.since(start))) and time.monotonic() < t_end:
             time.sleep(0.2)
     g = grade_cycle(
         kind, events(d.since(start)), session_open, "".join(out), bare_paused=bare_paused
@@ -535,6 +552,7 @@ def _cycle(d, r, url: str, ble: str, kind: str, hello_b64: str, args) -> dict:
     ws.join(30)
     g["app_session"] = {k: v for k, v in stats.items() if k in ("connected", "pings", "error")}
     g["ble_hold"] = "".join(out)[-400:]
+    g["heap"] = heap_trace(events(d.since(heap_mark)))
     if not g.get("resumed"):  # listening again for the next cycle (recorded above)
         m1 = d.mark()
         d.send("MESH DISCOVER on")

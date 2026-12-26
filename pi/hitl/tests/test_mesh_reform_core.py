@@ -10,8 +10,12 @@ from mesh_reform_core import (
     events,
     grade_cycle,
     heap_floor_check,
+    heap_margin,
+    heap_trace,
+    lamp_ended_link,
     link_ended,
     needed_bytes,
+    tlsf_need,
 )
 
 PAUSE = "338012 [mesh] discovery: paused while a BLE central is connected (free 88704)"
@@ -186,3 +190,88 @@ def test_heap_floor_breached_only_by_a_dip_during_the_cycles():
         [PN.format(ms=1000, h=99000, m=28000)], [PN.format(ms=2000, h=90000, m=FLOOR - 1)]
     )
     assert r["floor_breached"]
+
+
+# #1741's A/B (c6-70ceb4, 60 LEDs, cycle 2): a field cycle's disc 0x16 logged 402 ms after
+# the resume; graded at the resume it read as "the lamp did not end the bare BLE link".
+F_PAUSE = "41261 [mesh] discovery: paused while a BLE central is connected (free 89892)"
+F_ON = "41262 [mesh] discovery: in no mesh (central gone); listening for an open mesh to join"
+F_END = "41664 [t=52952] [ble] link state=6 connected=0 leased=1 disc=0x16"
+F_HOLD = "ble-hold: done connected_s=5.0 dropped=1"
+
+
+def test_field_lamp_end_trails_the_resume():
+    early = events([CONNECTED, F_PAUSE, F_ON])
+    assert not lamp_ended_link(early)
+    g = grade_cycle("field", early, True, F_HOLD)
+    assert "the lamp did not end the bare BLE link at the wss handshake" in g["problems"]
+    ev = events([CONNECTED, F_PAUSE, F_ON, F_END])
+    assert lamp_ended_link(ev)
+    assert grade_cycle("field", ev, True, F_HOLD)["problems"] == []
+
+
+def test_field_phone_drop_is_not_the_lamp_ending_it():
+    # A central that went by itself (0x13) is not the lamp ending the link: still waited for,
+    # and graded a failure if the lamp's own 0x16 never comes.
+    ev = events([CONNECTED, F_PAUSE, F_ON, PHONE_LEFT])
+    assert not lamp_ended_link(ev)
+    assert grade_cycle("field", ev, True, F_HOLD)["problems"]
+
+
+# One kiosk cycle on #1741 at 512 LEDs (c6-70ceb4), the lamp's own lines.
+H_NOW = "163000 [mesh] heap now free=40392 min=30260 largest=27124"
+H_OFF = "165388 [mesh] heap after_off free=33188 min=30260 largest=18420"
+H_PAUSE = "165388 [mesh] discovery: paused while a BLE central is connected (free 88488)"
+H_BEFORE = "197837 [mesh] heap before_on free=99344 min=30260 largest=83956"
+H_OK = "197837 [mesh] ok on block=55284 counter_mark=196608 create_stack_used=10313/14336 ch=1"
+H_AFTER = "197837 [mesh] heap after_on free=44248 min=30260 largest=29172"
+
+
+def test_heap_trace_milestones():
+    t = heap_trace(events([H_NOW, H_OFF, H_PAUSE, H_BEFORE, H_OK, H_AFTER, KIOSK_ON]))
+    assert t == {
+        "before": (40392, 27124),
+        "paused_free": 88488,
+        "after_visit": (99344, 83956),
+        "block": 55284,
+        "resumed": (44248, 29172),
+    }
+
+
+def test_heap_trace_decline_is_the_after_visit():
+    t = heap_trace(events([H_NOW, PAUSE, DECLINE]))
+    assert t["after_visit"] == (99140, 56308) and "resumed" not in t
+
+
+def test_heap_trace_field_never_paused_has_only_before():
+    assert heap_trace(events([H_NOW, CONNECTED, F_END])) == {"before": (40392, 27124)}
+
+
+def test_heap_margin_is_the_tightest_cycle():
+    cycles = [
+        {"cycle": 1, "heap": {"after_visit": (99344, 83956), "block": 55284}},
+        {"cycle": 2, "heap": {"after_visit": (99336, 57332), "block": 55284}},
+        {"cycle": 3, "heap": {"before": (40392, 27124)}},
+    ]
+    assert heap_margin(cycles, 55104) == {
+        "after_visit_largest_min": 57332,
+        "block": 55284,
+        "needs_largest": 55284,
+        "margin": 2048,
+        "cycle": 2,
+    }
+    m = heap_margin([{"cycle": 1, "heap": {"after_visit": (1, 57332)}}], 55104)
+    assert m["block"] == 55104 and m["needs_largest"] == 55284 and m["margin"] == 2048
+    # rig-4 on main (c6-c9f54c, 300 LEDs, cycle 2): the block came back into its own hole.
+    m = heap_margin([{"cycle": 2, "heap": {"after_visit": (98444, 55284), "block": 55284}}], 1)
+    assert m["margin"] == 0
+    assert heap_margin([], 55104) == {}
+
+
+def test_tlsf_need_rounds_up_to_the_class():
+    assert tlsf_need(55284) == 55296  # #1741: the block sized to a class start
+    # main before #1741: 55,116 in the heap, searched from the class above its floor (55,296):
+    # its own freed 55,116 B hole (filed under 54,272) can't serve it again.
+    assert tlsf_need(55104) == 55296
+    assert tlsf_need(55296) == 56320  # one byte past a class start (+12) needs the next
+    assert tlsf_need(54640) == 55296  # 1.19.5
