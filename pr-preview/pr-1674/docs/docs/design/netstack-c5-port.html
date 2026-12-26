@@ -522,37 +522,42 @@ same, and the RX side is unchanged:</p>
 <td><p>same</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">hal_mac_get_txq_state</span></code>, <code class="docutils literal notranslate"><span class="pre">hal_mac_clr_txq_state</span></code></p></td>
 </tr>
-<tr class="row-odd"><td><p><strong><code class="docutils literal notranslate"><span class="pre">mac_txrx_init</span></code> sequence</strong> (<code class="docutils literal notranslate"><span class="pre">lmac.rs</span></code> <code class="docutils literal notranslate"><span class="pre">SEQ</span></code>, 16 entries)</p></td>
+<tr class="row-odd"><td><p>Hung-queue recovery (<code class="docutils literal notranslate"><span class="pre">tx::txq_unstick</span></code>, #1590): CCA override, timeout state/clear</p></td>
+<td><p>0x600A_4C5C, 4CB0 / 4CAC bit 16+q</p></td>
+<td><p>same</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">hal_mac_tx_set_cca</span></code>, <code class="docutils literal notranslate"><span class="pre">hal_mac_clr_txq_state</span></code>, <code class="docutils literal notranslate"><span class="pre">hal_mac_set_txq_invalid</span></code>, <code class="docutils literal notranslate"><span class="pre">hal_mac_txq_disable</span></code>, <code class="docutils literal notranslate"><span class="pre">lmacProcessTxTimeout</span></code> are instruction-identical; <code class="docutils literal notranslate"><span class="pre">lmacDisableTransmit</span></code> differs only in a struct stride. Not yet exercised on C5 silicon</p></td>
+</tr>
+<tr class="row-even"><td><p><strong><code class="docutils literal notranslate"><span class="pre">mac_txrx_init</span></code> sequence</strong> (<code class="docutils literal notranslate"><span class="pre">lmac.rs</span></code> <code class="docutils literal notranslate"><span class="pre">SEQ</span></code>, 16 entries)</p></td>
 <td><p>as reversed</p></td>
 <td><p>the 0x40F8..0x4114 words (6 of 16) sit <strong>one register higher</strong>, 0x40FC..0x4118; the rest is unchanged</p></td>
 <td><p>full diff of C5 vs C6 <code class="docutils literal notranslate"><span class="pre">mac_txrx_init</span></code>: only those <code class="docutils literal notranslate"><span class="pre">addi</span></code> offsets differ (+4). An earlier set-based diff read this as 0x40F8 → 0x4108; corrected in M2, and on silicon the moved words hold <code class="docutils literal notranslate"><span class="pre">mac_txrx_init</span></code>’s values</p></td>
 </tr>
-<tr class="row-even"><td><p><strong>Per-queue TX PHY block</strong> (rate, PLCP1/2, length)</p></td>
+<tr class="row-odd"><td><p><strong>Per-queue TX PHY block</strong> (rate, PLCP1/2, length)</p></td>
 <td><p>base ≈0x600A_5488, stride 0x74</p></td>
 <td><p><strong>re-laid out, stride 0x78</strong>: one word inserted at 0x54BC (HE HT-control, <code class="docutils literal notranslate"><span class="pre">hal_he_set_htc</span></code>); PLCP1/W2/W3 +0x28 (0x5488 → 0x54B0), PWR and everything after +0x2C (PWR 0x54D8, PLCP2 0x54E8, status 0x550C, PMD 0x5514, FTM 0x551C). Bit layouts identical. M2: the vendor’s own probe-request words read back at these addresses</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">mac_tx_set_plcp2</span></code>: 0x54BC → 0x54E8, stride <code class="docutils literal notranslate"><span class="pre">li</span> <span class="pre">-116</span></code> → <code class="docutils literal notranslate"><span class="pre">li</span> <span class="pre">-120</span></code>; <code class="docutils literal notranslate"><span class="pre">dbg_read_tx_sig</span></code>: 0x5488 → 0x54B0, 0x54A0 → 0x54CC, 0x54A4 → 0x54D0; <code class="docutils literal notranslate"><span class="pre">hal_mac_get_txq_complete</span></code>: 0x54D0/54E0/54F4 → 0x54FC/550C/5520</p></td>
 </tr>
-<tr class="row-odd"><td><p><strong>TSF timer</strong></p></td>
+<tr class="row-even"><td><p><strong>TSF timer</strong></p></td>
 <td><p>0x600A_D000 block (<code class="docutils literal notranslate"><span class="pre">D014</span></code> latch, <code class="docutils literal notranslate"><span class="pre">D020</span></code> count)</p></td>
 <td><p><strong>0x600A_D800</strong> block (<code class="docutils literal notranslate"><span class="pre">D814</span></code>, <code class="docutils literal notranslate"><span class="pre">D820</span></code>)</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">hal_mac_tsf_get_time</span></code>, <code class="docutils literal notranslate"><span class="pre">tsf_hal_get_counter_value</span></code> and every other TSF accessor (69 functions): +0x800, some fields +0x808</p></td>
 </tr>
-<tr class="row-even"><td><p>RX vector header before the frame</p></td>
+<tr class="row-odd"><td><p>RX vector header before the frame</p></td>
 <td><p>92 B (<code class="docutils literal notranslate"><span class="pre">RX_VECTOR_HDR</span></code>, measured on C6)</p></td>
 <td><p><strong>64 B, measured</strong> (M1: every beacon, 6 runs)</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">sizeof(esp_wifi_rxctrl_t)</span></code> built under <code class="docutils literal notranslate"><span class="pre">CONFIG_SOC_WIFI_MAC_VERSION_NUM</span></code> 2 → 0x5C, 3 → 0x40 (same header file, two layouts). On silicon, byte 0 RSSI matches the vendor’s within 1–2 dB</p></td>
 </tr>
-<tr class="row-odd"><td><p><strong>Frame length</strong></p></td>
+<tr class="row-even"><td><p><strong>Frame length</strong></p></td>
 <td><p>descriptor length</p></td>
 <td><p><strong>from the RX vector</strong>: <code class="docutils literal notranslate"><span class="pre">sig_len</span></code> (&#64;56) − 4</p></td>
 <td><p>M1: the MAC strips the FCS and doesn’t DMA it. The descriptor length is <code class="docutils literal notranslate"><span class="pre">roundup4(sig_len</span> <span class="pre">−</span> <span class="pre">4)</span></code> (282/282). Every good beacon’s IEs tile exactly to <code class="docutils literal notranslate"><span class="pre">sig_len</span> <span class="pre">−</span> <span class="pre">4</span></code>. <code class="docutils literal notranslate"><span class="pre">mac.rs</span></code> <code class="docutils literal notranslate"><span class="pre">reap</span></code> has to take the length from the vector on the C5</p></td>
 </tr>
-<tr class="row-even"><td><p>Descriptor pointer readback</p></td>
+<tr class="row-odd"><td><p>Descriptor pointer readback</p></td>
 <td><p>address</p></td>
 <td><p><strong>SRAM offset</strong> (<code class="docutils literal notranslate"><span class="pre">BASE</span></code> reads 0x0081F764 for 0x4081F764)</p></td>
 <td><p>M1 register dump. Writes take full addresses, as on the C6</p></td>
 </tr>
-<tr class="row-odd"><td><p>Modem syscon</p></td>
+<tr class="row-even"><td><p>Modem syscon</p></td>
 <td><p>0x600A_9800</p></td>
 <td><p>0x600A_9C00</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">modem/reg_base.h</span></code></p></td>
@@ -969,7 +974,10 @@ tracker above. The C5 calibration of <code class="docutils literal notranslate">
 each refactor PR shows its C5 effect.</p></li>
 <li><p><strong>Transport.</strong> The player’s netstack transport takes the per-chip constants already
 proven in M1–M3 (RX vector, TX block map, PCR offsets, CRYPTO_CTRL0) and M5’s band and
-OFDM-rate selection.</p></li>
+OFDM-rate selection.
+Two places still assume the C6 and are not built for the C5 today: the stamp settle
+(<code class="docutils literal notranslate"><span class="pre">ftm::settle_stamps</span></code>, #1419/#1551) reads bytes 76–80 of a 92 B RX vector, which on the
+C5 are frame bytes, and <code class="docutils literal notranslate"><span class="pre">netstack_transport.cpp</span></code>’s TX dumps read <code class="docutils literal notranslate"><span class="pre">0x600A_54E0..54F4</span></code>.</p></li>
 <li><p><strong>HITL.</strong> <code class="docutils literal notranslate"><span class="pre">e2e_netstack</span></code> and <code class="docutils literal notranslate"><span class="pre">loaded_tls</span></code> with <code class="docutils literal notranslate"><span class="pre">sku=esp32c5</span></code>, on the rig AP (2.4 GHz)
 and on the M5 test AP (5 GHz). BLE Improv, DHCP, wss :443, a session.</p></li>
 <li><p><strong>Gate.</strong> M4 lands when the C5 boots with ≥ 151,864 B of heap at 1024+1024 LEDs.

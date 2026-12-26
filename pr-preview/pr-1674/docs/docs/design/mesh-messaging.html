@@ -555,7 +555,7 @@ and would not scale, which is why local scope is the default.</p>
 <ul class="simple">
 <li><p>Console <code class="docutils literal notranslate"><span class="pre">MESH</span> <span class="pre">TOPICS</span></code>: one line per topic: name, width, origin, rate, age, received,
 lost, latency percentiles, and what this member publishes.</p></li>
-<li><p>The same report backs the agent’s <code class="docutils literal notranslate"><span class="pre">list_topics</span></code> (part C) through the gateway.</p></li>
+<li><p>The same rows, as member records (§5), back the agent’s <code class="docutils literal notranslate"><span class="pre">list_topics</span></code> through the gateway.</p></li>
 </ul>
 </section>
 <section id="beat-over-the-mesh-1477-as-a-publisher">
@@ -672,8 +672,27 @@ Show Mode’s DJ-style “cue” is deck loading, not a scene list), and whether
 belong in the same library as effects.</p></li>
 </ul>
 </section>
-<section id="part-c-agent-tools-proposal">
-<h2>5. Part C: agent tools (proposal)<a class="headerlink" href="#part-c-agent-tools-proposal" title="Link to this heading">¶</a></h2>
+<section id="part-c-agent-tools">
+<h2>5. Part C: agent tools<a class="headerlink" href="#part-c-agent-tools" title="Link to this heading">¶</a></h2>
+<p>Built on two firmware pieces (feature <code class="docutils literal notranslate"><span class="pre">mesh_topics</span></code>):</p>
+<ul class="simple">
+<li><p><strong>Member records</strong>, a device-log part (<code class="docutils literal notranslate"><span class="pre">DEVICE_LOG_MEMBER</span> <span class="pre">=</span> <span class="pre">4</span></code>) read through the gateway
+like the member telemetry: fixed 40-byte records (firmware/player_app/member_record.rs,
+layout 1): IDENT (name, LED count, firmware word, capabilities), VERSION, one PROGRAM per
+loaded deck and the driver (effect id or driver name, hash), the PUBLISHER settings, and
+one TOPIC row per topic published, heard (rate, loss, latency median) or subscribed (the
+decks that bind it, who set it, its age). A member answers 3 records per mesh page, so a
+typical member is 2-4 pages (about a second through a gateway behind controls). The P4
+front end does not serve it yet (it answers <code class="docutils literal notranslate"><span class="pre">unsupported</span></code>).</p></li>
+<li><p><strong><code class="docutils literal notranslate"><span class="pre">set_topic</span></code></strong> (ClientMessage 170, relayed): <code class="docutils literal notranslate"><span class="pre">values</span></code> set a topic on the member as if
+heard (origin “control”, never re-published; the next real value replaces it); <code class="docutils literal notranslate"><span class="pre">publish</span></code>
+replaces the member’s publish settings (hz 0..50, scope, prefix ≤ 11 bytes; a prefix
+past 4 bytes pushes the IMU’s last topics out of its packet, and the records say which
+were sent). No reply.</p></li>
+<li><p>A gateway shares <code class="docutils literal notranslate"><span class="pre">mesh_send{inner:</span> <span class="pre">submit_driver}</span></code> to the named members as a blob, like
+a group module; each loads it on arrival and answers (<code class="docutils literal notranslate"><span class="pre">submit_driver.name</span></code> is what the
+records report).</p></li>
+</ul>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
@@ -685,23 +704,23 @@ belong in the same library as effects.</p></li>
 <tbody>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">get_mesh</span></code></p></td>
 <td><p>Changed</p></td>
-<td><p>Adds per member: player name, firmware, capabilities and sensors (IMU, mic), pose, the program running on each deck and the driver, and topics published/subscribed</p></td>
+<td><p>Per member: firmware word and pose (topology), and with <code class="docutils literal notranslate"><span class="pre">details</span></code> (default) name, version, LEDs, capabilities, programs per deck and the driver, topics published/subscribed/heard and the publish settings; <code class="docutils literal notranslate"><span class="pre">gateway_info</span></code> for the gateway</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">list_topics</span></code></p></td>
 <td><p>New</p></td>
-<td><p>The live graph: topic, publishers (node, rate, age, loss), subscribers (node, effect, uniform)</p></td>
+<td><p>The live graph: per topic its publishers (node, rate, scope, age), subscribers (node, decks, effect ids, who set it, age) and where it is heard (from whom, rate, loss, latency)</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">publish_topic</span></code></p></td>
 <td><p>New</p></td>
-<td><p>Turn a member’s publication on or off, its rate, scope and prefix</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">values</span></code>: set a topic on members; <code class="docutils literal notranslate"><span class="pre">hz</span></code> / <code class="docutils literal notranslate"><span class="pre">scope</span></code> / <code class="docutils literal notranslate"><span class="pre">prefix</span></code>: their publish settings. <code class="docutils literal notranslate"><span class="pre">nodes</span></code> names members (the gateway only if its own node is named)</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">deploy_driver</span></code></p></td>
 <td><p>Changed</p></td>
-<td><p>Can target mesh members through the gateway (drivers go as blobs, like effects; today only directly connected lamps)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">nodes</span></code> (+ <code class="docutils literal notranslate"><span class="pre">gateway</span></code>): through the gateway to members by node id, compiled once; <code class="docutils literal notranslate"><span class="pre">name</span></code></p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">deploy_effect</span></code></p></td>
-<td><p>Unchanged</p></td>
-<td><p>Already reaches mesh members through the gateway</p></td>
+<td><p>Changed</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">nodes</span></code> (+ <code class="docutils literal notranslate"><span class="pre">gateway</span></code>): members by node id, also those the bridge has no connection to</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">save_scene</span></code>, <code class="docutils literal notranslate"><span class="pre">list_scenes</span></code>, <code class="docutils literal notranslate"><span class="pre">cue_scene</span></code></p></td>
 <td><p>New (with part B)</p></td>
@@ -709,13 +728,14 @@ belong in the same library as effects.</p></li>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">mesh_send</span></code></p></td>
 <td><p>Changed</p></td>
-<td><p>The agent’s relay allow-list catches up with the firmware’s</p></td>
+<td><p>Relays every arm the firmware relays (web/src/net/mesh.ts <code class="docutils literal notranslate"><span class="pre">MESH_FIRMWARE_RELAYED</span></code>, checked against gateway.rs <code class="docutils literal notranslate"><span class="pre">RELAYED</span></code> by mesh_test), less the ones with their own tool</p></td>
 </tr>
 </tbody>
 </table>
 </div>
-<p>Skill text (agent/skill/): “make the rock drive the lamps” is a recipe: find the member
-with an IMU, pick or write a subscriber effect, cue a scene, then check <code class="docutils literal notranslate"><span class="pre">list_topics</span></code>.</p>
+<p>Skill text (agent/skill/SKILL.md): “the mesh, end to end” is the recipe: find the member
+with an IMU, deploy its driver and the subscriber effect by node, set its publication,
+then check <code class="docutils literal notranslate"><span class="pre">list_topics</span></code>.</p>
 </section>
 <section id="worked-example-the-rock-drives-the-lamps">
 <h2>6. Worked example: the rock drives the lamps<a class="headerlink" href="#worked-example-the-rock-drives-the-lamps" title="Link to this heading">¶</a></h2>
@@ -735,9 +755,9 @@ is none, it writes one:</p>
 </pre></div>
 </div>
 </li>
-<li><p>Today (part A): <code class="docutils literal notranslate"><span class="pre">deploy_effect</span></code> to the lamps. The rock’s native IMU already publishes
-<code class="docutils literal notranslate"><span class="pre">imu/*</span></code> at local scope. Optionally <code class="docutils literal notranslate"><span class="pre">deploy_driver</span></code> on the rock with
-<code class="docutils literal notranslate"><span class="pre">export</span> <span class="pre">float</span> <span class="pre">spin</span> <span class="pre">:</span> <span class="pre">topic</span> <span class="pre">&quot;rock/spin&quot;;</span></code> for a derived value.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">deploy_effect</span></code> with <code class="docutils literal notranslate"><span class="pre">nodes</span></code> (the lamps). The rock’s native IMU already publishes
+<code class="docutils literal notranslate"><span class="pre">imu/*</span></code> at local scope (20 Hz while it moves); <code class="docutils literal notranslate"><span class="pre">publish_topic</span> <span class="pre">{nodes:</span> <span class="pre">[rock],</span> <span class="pre">scope:</span> <span class="pre">&quot;mesh&quot;}</span></code> floods it to lamps further away. Optionally <code class="docutils literal notranslate"><span class="pre">deploy_driver</span> <span class="pre">{nodes:</span> <span class="pre">[rock]}</span></code>
+with <code class="docutils literal notranslate"><span class="pre">export</span> <span class="pre">float</span> <span class="pre">spin</span> <span class="pre">:</span> <span class="pre">topic</span> <span class="pre">&quot;rock/spin&quot;;</span></code> for a derived value.</p></li>
 <li><p>With part B: <code class="docutils literal notranslate"><span class="pre">save_scene</span></code> “rock show” (rock -&gt; its driver, lamps -&gt; the effect), then
 <code class="docutils literal notranslate"><span class="pre">cue_scene</span></code>.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">list_topics</span></code>: <code class="docutils literal notranslate"><span class="pre">imu/gravity</span></code> from the rock at ~20 Hz, age under 100 ms on every lamp.</p></li>
@@ -869,7 +889,7 @@ Part 2), #1477’s outputs as topics, OSC input as a publisher.</p></li>
 </li>
 <li><a class="reference internal" href="#part-a-neighbours">3. Part A: neighbours</a></li>
 <li><a class="reference internal" href="#part-b-scenes-proposal">4. Part B: scenes (proposal)</a></li>
-<li><a class="reference internal" href="#part-c-agent-tools-proposal">5. Part C: agent tools (proposal)</a></li>
+<li><a class="reference internal" href="#part-c-agent-tools">5. Part C: agent tools</a></li>
 <li><a class="reference internal" href="#worked-example-the-rock-drives-the-lamps">6. Worked example: the rock drives the lamps</a></li>
 <li><a class="reference internal" href="#tests">7. Tests</a></li>
 <li><a class="reference internal" href="#plan">8. Plan</a></li>
