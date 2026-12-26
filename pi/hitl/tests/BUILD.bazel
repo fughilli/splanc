@@ -84,6 +84,7 @@ py_test(
         "test_led_capture_core.py",
         "test_led_groups_core.py",
         "test_led_pattern.py",
+        "test_limit_audit.py",
         "test_live_latency.py",
         "test_loaded_tls.py",
         "test_loop_core.py",
@@ -192,6 +193,8 @@ py_test(
         # test_fx_bench pins the fx_bench gate's fxBenchMargins (margins + floor).
         "//web:tests/testdata/device-bench-esp32c6.json",
         "//web:tests/testdata/device-bench-esp32c6-jit.json",
+        # test_limit_audit: every place a watched limit is written.
+        "//requirements:requirements.yaml",
     ],
     imports = ["."],
     legacy_create_init = False,

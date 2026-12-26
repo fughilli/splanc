@@ -35,6 +35,8 @@ DASH = os.path.abspath(os.path.join(HERE, "..", "dashboards", "hitl-performance.
 INFINITY = {"type": "yesoreyeram-infinity-datasource", "uid": "grafanacloud-infinity"}
 BASE = "https://github.com/fughilli/splanc/releases/download/fxbench-data"
 SUMMARY_URL = f"{BASE}/hitl-metrics-summary.json"
+LIMITS_URL = f"{BASE}/hitl-limits.json"  # limit_audit.py
+MARGIN_URL = f"{BASE}/hitl-limits-margin.json"
 # One asset per series (ingest_hitl_metrics.series_file): each repeated panel
 # fetches only its own series, points + limit/p50/p95 reference lines.
 SERIES_URL = BASE + "/hitlm-${series}.json"
@@ -256,6 +258,117 @@ def headroom_table(y):
     }
 
 
+STATE_COLORS = {
+    "ready": "green",
+    "tight enough": "blue",
+    "at its best": "blue",
+    "collecting": "text",
+    "failing": "orange",
+    "no data": "text",
+}
+
+
+def limits_table(y):
+    """limit_audit.py's verdict per requirement limit; `ready` = can be tightened."""
+    cols = [
+        _col("what", "limit on", "string"),
+        _col("requirement", "requirement", "string"),
+        _col("unit", "unit", "string"),
+        _col("limit", "limit", "number"),
+        _col("worst", "worst in 30 days", "number"),
+        _col("typical", "typical", "number"),
+        _col("used_pct", "limit used %", "number"),
+        _col("runs", "runs", "number"),
+        _col("status", "state", "string"),
+        _col("why", "why", "string"),
+        _col("proposed", "proposed", "number"),
+    ]
+    return {
+        "id": 4,
+        "type": "table",
+        "title": "Requirement limits: which can be tightened (main + merge trains, 30 days)",
+        "description": "From pi/hitl/observability/metrics/limit_audit.py; the rule is in its README. "
+        "A share (unit pct) is 0 to 1.",
+        "datasource": INFINITY,
+        "gridPos": {"h": 9, "w": 14, "x": 0, "y": y},
+        "targets": [_target(LIMITS_URL, "$", cols)],
+        "transformations": [_organize([c["text"] for c in cols])],
+        "fieldConfig": {
+            "defaults": {"decimals": 3},
+            "overrides": [
+                {
+                    "matcher": {"id": "byName", "options": "state"},
+                    "properties": [
+                        {"id": "custom.cellOptions", "value": {"type": "color-text"}},
+                        {
+                            "id": "mappings",
+                            "value": [
+                                {
+                                    "type": "value",
+                                    "options": {
+                                        k: {"color": c, "index": i}
+                                        for i, (k, c) in enumerate(STATE_COLORS.items())
+                                    },
+                                }
+                            ],
+                        },
+                    ],
+                },
+                {
+                    "matcher": {"id": "byName", "options": "runs"},
+                    "properties": [{"id": "decimals", "value": 0}],
+                },
+            ],
+        },
+        "options": {"showHeader": True},
+    }
+
+
+def margin_panel(y):
+    cols = [
+        _col("t", "time", "timestamp"),
+        _col("used_pct", "used", "number"),
+        _col("id", "id", "string"),
+    ]
+    return {
+        "id": 5,
+        "type": "timeseries",
+        "title": "How much of each limit the worst run of the week used",
+        "description": "100% is the limit. Falling lines are room to tighten.",
+        "datasource": INFINITY,
+        "gridPos": {"h": 9, "w": 10, "x": 14, "y": y},
+        "targets": [_target(MARGIN_URL, "$", cols)],
+        "transformations": [
+            {
+                "id": "partitionByValues",
+                "options": {"fields": ["id"], "keepFields": False, "naming": {"asLabels": False}},
+            },
+        ],
+        "fieldConfig": {
+            "defaults": {
+                "unit": "percent",
+                "min": 0,
+                "max": 150,
+                "custom": {
+                    "drawStyle": "line",
+                    "showPoints": "always",
+                    "spanNulls": True,
+                    "thresholdsStyle": {"mode": "line"},
+                },
+                "thresholds": {
+                    "mode": "absolute",
+                    "steps": [{"color": "green", "value": None}, {"color": "red", "value": 100}],
+                },
+            },
+            "overrides": [],
+        },
+        "options": {
+            "legend": {"displayMode": "list", "placement": "bottom", "showLegend": True},
+            "tooltip": {"mode": "multi", "sort": "desc"},
+        },
+    }
+
+
 def series_panel(y):
     pts = _target(
         SERIES_URL,
@@ -376,17 +489,19 @@ def dashboard():
         "templating": {"list": [var_lane(), var_gate_filter(), var_series()]},
         "panels": [
             doc_panel(0),
-            headroom_table(6),
+            limits_table(6),
+            margin_panel(6),
+            headroom_table(15),
             {
                 "id": 3,
                 "type": "row",
                 "title": "Per-metric history",
                 "collapsed": False,
-                "gridPos": {"h": 1, "w": 24, "x": 0, "y": 20},
+                "gridPos": {"h": 1, "w": 24, "x": 0, "y": 29},
                 "panels": [],
             },
-            series_panel(21),
-            per_rig_table(60),
+            series_panel(30),
+            per_rig_table(69),
         ],
     }
 

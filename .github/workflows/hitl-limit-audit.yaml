@@ -1,0 +1,20 @@
+# Weekly: which requirement limits can be tightened (pi/hitl/observability/metrics,
+# "Tightening limits"). The run's summary is the week's list, from the same published data
+# as the HITL performance dashboard. It changes nothing: Actions may not open PRs in this
+# repo, so an agent runs `limit_audit.py propose --open-prs` on the limits listed as ready.
+name: HITL limit audit
+on:
+  schedule:
+    - cron: '41 7 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python3 pi/hitl/observability/metrics/limit_audit.py report --summary "$GITHUB_STEP_SUMMARY"
