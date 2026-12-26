@@ -338,13 +338,15 @@ headroom-at-boot rule as on the C6.
 all need internal, DMA-capable RAM; the PSRAM can't stand in for it. The link and Ethernet each
 have a reserve set aside before the LED buffers, which only their own code allocates from
 (`ram-budget.md`, "Reserves"): the link's DMA buffers are static and its driver has a 3 KB
-reserve; Ethernet has a 40 KB block, taken at boot when it is configured. The LED buffers come
+reserve; Ethernet has a 29 KB block, taken at boot when it is configured (its bring-up runs
+on the DDP sender's task, so no task stack of its own is in it). The LED buffers come
 next: `board.max_leds` is what fits in the DMA heap less `kP4DmaReserve` (what the rest of the
 boot was measured to take, plus 8 KB). The per-LED store (positions, topology, 19 B per LED)
 doesn't need DMA and is in PSRAM.
 
-Measured at 343 LEDs on the strip and 1,277 over DDP, 810 + 810 and 1024 + 1024: Ethernet's
-peak is 36,960 B of its reserve, with no request falling back to the shared heap. Before the
+Measured on the released image at 343 LEDs on the strip and 1,277 over DDP, 810 + 810 and
+1024 + 1024, at boot, switched on later and through cable pulls and a C6 reset: Ethernet's peak
+is 26,208 B of its reserve, with no request falling back to the shared heap. Before the
 reserve it took its memory last: it started with 32,768 B free, and at 30,664 B it failed and
 gave everything back. When Ethernet is switched on and the block isn't free, it reports
 `no_memory` and tries again every 10 s: a C6 update holds some of this memory for the first

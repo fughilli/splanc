@@ -89,6 +89,15 @@
       "mesh": false,
       "known_gap": "tracker + Ethernet with 306-335 strip LEDs (the image with the tracker built in, as released): the tracker starts (it needs one 40 KB block) and leaves less than min_headroom, where main left 16 KB, which its unbudgeted 16 KB mesh load stack then took. Above 335 main is short too; from 692 this leaves less than what still has to succeed after the tracker (main: from about 721): the file writer's task (~3.5 KB) and a connected tracker's USB transfers (up to ~4.6 KB, from the code). The mesh load stack is refused here (kLoadStackFree): shared effects load when they arrive. Not tested on hardware (no rig has a tracker). Follow-up: the tracker task's 32 KB stack in PSRAM.",
       "known_floor": 14336
+    },
+    {
+      "name": "2048 LEDs, C6 link, tracker",
+      "leds": 2048,
+      "ethernet": false,
+      "tracker": true,
+      "mesh": false,
+      "known_gap": "tracker without Ethernet at 1952-2048 strip LEDs (released image): less than min_headroom, so the mesh load stack is refused (kLoadStackFree) and shared effects load when they arrive, not at their time. Main takes its 16 KB load stack here and is left with about 1 KB, below what saving a setting (the file writer's task, ~3.5 KB) and a connected tracker's transfers (~4.6 KB) need; this keeps 14.4 KB for them. The 3,048 B difference to main: 1,456 B of the reserves' heap wrappers and tables (in IRAM, as the heap functions are) and 1,592 B of the link's fixed reserve over main's measured driver use. Not tested on hardware (no rig has a tracker). Follow-up: the tracker task's 32 KB stack in PSRAM removes it.",
+      "known_floor": 12288
     }
   ],
   "observed": [

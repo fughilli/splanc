@@ -252,6 +252,7 @@ has 5.6 KB more):
 | 512 + 512 LEDs, C6 link, Vive tracker | 28,572 |
 | 1024 + 1024 LEDs, C6 link, Ethernet | 19,104 |
 | 335 LEDs, C6 link, Ethernet, Vive tracker (known gap, below; no mesh load stack) | 15,773 |
+| 2048 LEDs, C6 link, Vive tracker (known gap, below; no mesh load stack) | 14,364 |
 
 Before the reserves, boards had 2 to 3.5 KB less than predicted at 1024 + 1024 with Ethernet
 (29.8 KB free, 25.5 KB on the released build).
@@ -321,6 +322,15 @@ transfers, the USB part estimated from the code); main does from about 721. The 
 gates the 335 LED profile at 14 KB (`known_floor`), so a real regression still fails it. Not tested on
 hardware: no rig has a tracker. The follow-up puts the tracker task's 32 KB stack in PSRAM, which
 removes the gap.
+
+**Known gap: tracker without Ethernet at 1952 to 2048 strip LEDs.** It leaves 14.4 KB at 2048
+LEDs, so the mesh load stack is refused there and shared effects load when they arrive. Main
+takes its 16 KB load stack there and is left with about 1 KB, where saving a setting (the file
+writer's task) or a tracker transfer then fails; this keeps them working. The 3,048 B difference
+to main without Ethernet, measured from both boot logs: 1,456 B of the reserves' heap wrappers
+and tables (in IRAM, as the heap functions are in this configuration) and 1,592 B of the link's
+fixed reserve over what main's link driver used. Gated at 12 KB (`known_floor`). Not tested on
+hardware either; the same follow-up removes it.
 
 **What is not in this heap.** The per-LED store (positions and topology, 19 B per LED) is in
 PSRAM: it is read in order as a frame is shaded, and frames cost the same as with it in
