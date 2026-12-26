@@ -9,6 +9,7 @@ import shlex
 import subprocess
 import sys
 import time
+import types
 
 import provision
 import pytest
@@ -385,3 +386,56 @@ def test_wire_provision_no_ack_names_the_device_written_to():
         wire_provision_dut(WireRes(serial), "hitl-rig-1", "pw", timeout=60)
     msg = str(e.value)
     assert "never acked" in msg and "/dev/ttyACM3" in msg and "out-queue 0 bytes" in msg
+
+
+# --- a DUT left in its update loader after the flash (rig-4 XIAOs, 1226-455/457) -----
+
+_XIAO_FLASH_TAIL = (
+    "[ota] layout=loader+app slot=app pending=1 net_required=0 crash_count=0 last=\n"
+    "[board] xiao-c6 applied (saved for the next boot)\n"
+    "[t=358] [loader] app boot died at step 18 (loop) reset=11 pc=0x4080bee4 exc=0 pc_from=rom\n"
+    "[t=358] [loader] app rolled back by a power cut during its verify window: retrying it once\n"
+    "[ota] layout=loader+app slot=app pending=1 net_required=0 crash_count=0 last=\n"
+    "[wifi] TXATTEN 20 dB (power byte 0x04)\n"
+    "[t=356] [loader] recovery: reason=rolled_back last=\n"
+    "[t=5001] [loader] status reason=rolled_back session=0 offset=0/0 leased=0 ws=0\n"
+    "hitl-flash: DUT board xiao-c6 applied\n"
+)
+
+
+def test_loader_reason_reads_the_latest_boot():
+    assert provision.loader_reason(_XIAO_FLASH_TAIL) == "rolled_back"
+    # the one-retry line alone is not the loader serving
+    assert provision.loader_reason(_XIAO_FLASH_TAIL.split("[wifi]")[0]) is None
+    assert (
+        provision.loader_reason(_XIAO_FLASH_TAIL + "[ota] healthy after 20000 ms: marked valid\n")
+        is None
+    )
+    assert provision.loader_reason("") is None
+
+
+def test_check_flash_names_the_unit_and_reason_as_rig_trouble():
+    import verdict_core
+
+    res = types.SimpleNamespace(_unit="c6-86ff9c", server="http://hitl-rig-4:8087")
+    proc = types.SimpleNamespace(returncode=0, stdout=_XIAO_FLASH_TAIL, stderr="")
+    with pytest.raises(provision.DutInLoaderError) as ei:
+        provision.check_flash(proc, res=res)
+    msg = str(ei.value)
+    assert "c6-86ff9c" in msg and "reason=rolled_back" in msg
+    assert verdict_core.classify_attempt(
+        "reserved: id=ab on http://hitl-rig-4:8087 unit=c6-70d350 class=pr-ci\n"
+        f"provision.DutInLoaderError: {msg}\n"
+    ) == ("rig", "dut_in_loader on hitl-rig-4")
+    # the rig side's own line (hitl-flash rc=4) reads the same
+    proc = types.SimpleNamespace(
+        returncode=4,
+        stdout="",
+        stderr="hitl-flash: RIG: DUT c6-86ff9c (/dev/ttyACM0) came up in its update loader "
+        "after the flash (reason=rolled_back), not the app\n",
+    )
+    with pytest.raises(provision.DutInLoaderError, match="c6-86ff9c.*reason=rolled_back"):
+        provision.check_flash(proc, res=res)
+    # a healthy flash passes through
+    ok = types.SimpleNamespace(returncode=0, stdout=_XIAO_FLASH_TAIL.split("[wifi]")[0], stderr="")
+    assert provision.check_flash(ok, res=res) is ok
