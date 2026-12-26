@@ -2,7 +2,15 @@
 
 The serial lines are the firmware's, as logged on rig-5 (c6-70c6bc) in #1650's A/B."""
 
-from mesh_reform_core import BARE_PAUSED, NOT_RESUMED, events, grade_cycle, needed_bytes
+from mesh_reform_core import (
+    BARE_PAUSED,
+    LINK_END_MISSING,
+    NOT_RESUMED,
+    events,
+    grade_cycle,
+    link_ended,
+    needed_bytes,
+)
 
 PAUSE = "338012 [mesh] discovery: paused while a BLE central is connected (free 88704)"
 CONNECTED = "338012 [t=351008] [ble] link state=7 connected=1 leased=1 disc=0x16"
@@ -128,3 +136,27 @@ def test_kiosk_cycle_resumed_while_held_fails():
 def test_session_must_be_open():
     g = grade_cycle("field", events([PAUSE, LAMP_DROP, ON_GONE]), False, "")
     assert "the app's wss session did not open" in g["problems"]
+
+
+# Train 1226-437, rig-4 (c6-877188) cycle 5: the lamp resumed at 173,954 and logged the link's
+# end at 174,156 (202 ms later). Graded at the resume line, before the link-end line arrived,
+# the cycle read as "resumed while held". The harness now waits for that line; a missing one is
+# its own problem, never a held link.
+R4_ON = "173954 [mesh] discovery: in no mesh (central gone); listening for an open mesh to join"
+R4_END = "174156 [t=190180] [ble] link state=6 connected=0 leased=1 disc=0x13"
+R4_PAUSE = "142391 [mesh] discovery: paused while a BLE central is connected (free 88500)"
+R4_HOLD = "ble-hold: player used\nble-hold: done connected_s=30.1 dropped=0"
+
+
+def test_kiosk_graded_before_the_link_end_line_is_not_held():
+    g = grade_cycle("kiosk", events([R4_PAUSE, R4_ON]), True, R4_HOLD)
+    assert not g["resumed_while_held"]
+    assert g["problems"] == [LINK_END_MISSING]
+    assert not link_ended(events([R4_PAUSE, R4_ON]))
+
+
+def test_kiosk_437_rig4_cycle5_passes_with_the_link_end():
+    ev = events([R4_PAUSE, R4_ON, R4_END])
+    assert link_ended(ev)
+    g = grade_cycle("kiosk", ev, True, R4_HOLD)
+    assert g["link_end_seen"] and not g["resumed_while_held"] and g["problems"] == []

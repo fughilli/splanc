@@ -68,6 +68,16 @@ def _event(t: str, out: list[dict]) -> None:
 DISC_LOCAL_HOST = 0x16  # HCI: connection terminated by the local host (the lamp ended it)
 NOT_RESUMED = "not listening again in time after the central went"
 BARE_PAUSED = "a bare BLE link paused discovery (only a central's setup may, #1719)"
+LINK_END_MISSING = "the lamp logged no end of the BLE link after the hold"
+# How long the harness waits, after the resume, for the lamp's own line saying the link ended
+# (it follows "central gone" by up to ~0.6 s, and the serial bridge adds its own delay).
+LINK_END_WAIT_S = 10.0
+
+
+def link_ended(ev: list[dict]) -> bool:
+    """Whether the lamp logged a BLE link's end after the last pause in `ev`."""
+    last = max((i for i, e in enumerate(ev) if "paused_free" in e), default=-1)
+    return any(e.get("ble_connected") is False for e in ev[last + 1 :])
 
 
 # The lamp logs "central gone" (discovery resuming) up to ~0.6 s before its `[ble] link
@@ -130,8 +140,13 @@ def grade_cycle(
         g["dropped_by_lamp"] = drop is not None and drop["disc"] == DISC_LOCAL_HOST
         g["player_used"] = "ble-hold: player used" in hold_out
         g["link_kept"] = "dropped=0" in hold_out and not g["dropped_by_lamp"]
-        g["resumed_while_held"] = on is not None and (
-            drop is None or on.get("ms", 0) < drop.get("ms", 0) - LOG_SKEW_MS
+        # Judged only against the lamp's own link-end line: graded before that line arrived
+        # (train 1226-437, rig-4: 202 ms after the resume), a missing line is not a held link.
+        g["link_end_seen"] = drop is not None
+        g["resumed_while_held"] = (
+            on is not None
+            and drop is not None
+            and on.get("ms", 0) < drop.get("ms", 0) - LOG_SKEW_MS
         )
         if not g["player_used"]:
             problems.append("the player session got no reply over BLE")
@@ -139,6 +154,8 @@ def grade_cycle(
             problems.append("the lamp ended a live player session")
         if g["resumed_while_held"]:
             problems.append("discovery resumed while the central was connected")
+        if not g["link_end_seen"]:
+            problems.append(LINK_END_MISSING)
     if not g["resumed"]:
         problems.append(NOT_RESUMED)
     g["problems"] = problems
