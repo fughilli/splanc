@@ -78,7 +78,12 @@ def _passing() -> Results:
     r.formation_s = {"a": 7.1, "b": 6.9, "c": 7.4}
     r.deliveries = {"bcast.a": Delivery("bcast.a", 200, {"b": 200, "c": 199})}
     r.gated = ["bcast.a"]
-    r.replay = {"replayed": 20, "dup_delta": {"b": 20, "c": 19}, "extra_rx": 0}
+    r.replay = {
+        "replayed": 20,
+        "rejected": {"b": 20, "c": 17},
+        "opened": {"b": 0, "c": 0},
+        "extra_rx": 0,
+    }
     r.wrong_key = {"bad_mic_delta": {"a": 5, "b": 6}, "leaked": 0, "joined": False}
     r.rejoin = {"back_s": 12.0, "after": 1.0}
     r.render_off = {"a": {"windows": 10, "fps_median": 60}}
@@ -114,15 +119,24 @@ def test_verdict_passes_and_names_each_failure():
         assert word in text, (word, text)
 
 
-def test_replay_needs_half_the_replays_above_background():
-    # 782ae09c attempt 3 (rig-2): 4 replays against a 9-10 dup background came out at
-    # {'b': -2, 'c': -1} with extra_rx 0; with 20 replays the excess must reach 10.
-    r = _passing()
-    r.replay = {"replayed": 20, "dup_delta": {"b": 10, "c": 9}, "extra_rx": 0}
-    ok, why = verdict(r)
-    assert not ok and "need >= 10 of 20" in " | ".join(why), why
-    r.replay["dup_delta"]["c"] = 31
-    assert verdict(r)[0]
+def test_replay_verdict_counts_copies_of_one_frame():
+    def why(**kw):
+        r = _passing()
+        r.replay.update(kw)
+        ok, w = verdict(r)
+        assert ok == (not w)
+        return " | ".join(w)
+
+    assert why() == ""
+    # Half of the copies must arrive and be rejected at every receiver (the rest: lost on air).
+    assert why(rejected={"b": 10, "c": 10}) == ""
+    assert "need >= 10 of 20" in why(rejected={"b": 20, "c": 9})
+    # One copy let through at the replay table fails, whatever the mesh dropped above it.
+    assert "OPENED" in why(opened={"b": 0, "c": 1})
+    assert "delivered" in why(extra_rx=1)
+    # Nothing measured is not a pass.
+    assert "OPENED" in why(opened={}) and "need >=" in why(rejected={})
+    assert "OPENED" in why(opened={"b": 0, "c": -1})
 
 
 def test_stats_reply_needs_every_counter_line():

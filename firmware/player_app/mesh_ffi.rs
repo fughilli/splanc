@@ -1682,6 +1682,27 @@ pub unsafe extern "C" fn ns_mesh_test_reset(m: *mut Mesh) {
 
 /// Re-send the last data frame verbatim `n` times (the envelope's replay check, HITL).
 #[no_mangle]
+pub unsafe extern "C" fn ns_mesh_replay_hold(m: *mut Mesh, on: u32) -> u64 {
+    // Hold (on) the frame ns_mesh_replay re-sends, or let it follow the last one sent (off).
+    // Held: its sender << 32 | its counter's low 32 bits; 0 = none.
+    let air = &mut (*m).stack.node.backhaul.air;
+    air.hold_last = on != 0;
+    if on == 0 {
+        return 0;
+    }
+    splanc_mesh::envelope::Header::decode(air.last_envelope()).map_or(0, |h| (h.src as u64) << 32 | (h.counter & 0xffff_ffff))
+}
+/// The replay check's receiver: with `set`, watch for copies of `src`'s frame `counter` (0 =
+/// this node never opened it: nothing to watch). Without: rejected << 16 | opened so far.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_watch(m: *mut Mesh, set: u32, src: u32, counter: u32, now_us: i64) -> u32 {
+    let g = &mut (*m).stack.node.guard;
+    if set != 0 {
+        return g.watch_replays(now_us, src as NodeId, counter) as u32;
+    }
+    g.watch.map_or(0, |w| (w.rejected as u32) << 16 | w.opened as u32)
+}
+#[no_mangle]
 pub unsafe extern "C" fn ns_mesh_replay(m: *mut Mesh, n: u32) -> u32 {
     let m = &mut *m;
     let mut k = 0;
