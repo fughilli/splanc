@@ -51,7 +51,14 @@ from contextlib import ExitStack
 from hitl_led_timing import _hold as _ws_hold
 from hitl_mesh_smoke import MeshDut, _load_effect, _wait_lease
 from hitl_mesh_spike import _flash, _runfile
-from mesh_reform_core import NOT_RESUMED, events, grade_cycle, needed_bytes
+from mesh_reform_core import (
+    LINK_END_WAIT_S,
+    NOT_RESUMED,
+    events,
+    grade_cycle,
+    link_ended,
+    needed_bytes,
+)
 from mesh_smoke_core import is_reset
 from provision import _BLE_MAC_RE, ble_advertising
 
@@ -251,6 +258,13 @@ def _cycle(d, r, url: str, ble: str, kind: str, hello_b64: str, args) -> dict:
             resume_s = 0.0
             break
         time.sleep(1.0)
+    if kind == "kiosk" and resume_s is not None:
+        # Grade only once the lamp's own link-end line is in: it can trail the resume (the
+        # lamp logs "central gone" first; the serial bridge adds its delay). Bounded; if it
+        # never comes, grade_cycle reports that as its own problem.
+        t_end = time.monotonic() + LINK_END_WAIT_S
+        while not link_ended(events(d.since(start))) and time.monotonic() < t_end:
+            time.sleep(0.2)
     g = grade_cycle(
         kind, events(d.since(start)), session_open, "".join(out), bare_paused=bare_paused
     )
