@@ -65,6 +65,12 @@ It is **ready** when no run failed the present limit, the limit did not change i
 are at least 100 runs on 4 boards over 28 days, and the new limit is at least 20% tighter. A new
 limit restarts the 30 days. Nothing here loosens a limit; one that runs fail shows as `failing`.
 
+**A run that failed a limit** is on the dashboard with its reason, from
+[`limit_failures.toml`](limit_failures.toml). A failure that was not main's (a merge train that
+carried a bad PR, the bench, or the measurement itself) is set aside there: still shown, not
+counted. Find out why before you add one, and give the evidence. Anything else counts, and so does
+a failure nobody has explained.
+
 **Why 2 x the worst.** `limit_audit.py backtest` sets a limit by the rule every week of the
 history, for every series with an upper limit, and counts the runs of the next two weeks that would
 have failed it (2026-10-19 to 12-25):
