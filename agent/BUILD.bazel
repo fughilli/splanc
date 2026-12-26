@@ -248,4 +248,4 @@ agent_bundle(
 )
 
 # The skill examples, for the compiler tests that pin them (fx_compiler:matrix_test).
-exports_files(glob(["skill/examples/*.fx"]))
+exports_files(glob(["skill/examples/*.fx"]) + ["package.json"])
