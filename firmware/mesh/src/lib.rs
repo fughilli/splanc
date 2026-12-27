@@ -40,6 +40,7 @@ pub mod admin;
 pub mod backhaul;
 pub mod ble_leg;
 pub mod blob;
+pub mod camp;
 pub mod codec;
 pub mod crypto;
 pub mod devlog;
