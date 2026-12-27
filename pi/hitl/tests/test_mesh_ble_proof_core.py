@@ -8,6 +8,7 @@ from mesh_ble_proof_core import (
     colliding_id,
     foreign_problems,
     genuine_peers_problem,
+    member_link_problem,
     mesh_tag,
     parse_ble,
     peers_of,
@@ -109,3 +110,12 @@ def test_prove_margin():
     assert "10500" in prove_problem([400, 10_500])
     assert prove_problem([0, 400]) is not None
     assert prove_problem([]) == "genuine: no link proved"
+
+
+def test_members_on_wifi_ask_for_no_link_as_they_join():
+    before = {"a": {"connects": 0}, "b": {"connects": 2}}
+    assert member_link_problem(before, {"a": {"connects": 0}, "b": {"connects": 2}}) is None
+    # Trains 1226-455 and -456: a asked b 0.1 s after joining.
+    assert "{'a': 1, 'b': 0}" in member_link_problem(
+        before, {"a": {"connects": 1}, "b": {"connects": 2}}
+    )
