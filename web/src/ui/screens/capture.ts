@@ -14,6 +14,7 @@
  */
 
 import type { CodeParams, DetectionRecord, ImuSample, LedEntry, OutputMap } from "@ledmapper/protocol";
+import { isPartialMap, PARTIAL_MAP_SEND_TEXT } from "../../geom/mapComplete";
 import {
   adjustThreshold,
   blobPopulation,
@@ -1204,6 +1205,13 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
       const obs = await mapStore.getObservations(supplementId);
       if (!rec || rec.map.leds.length === 0) {
         toast("This map has no LEDs to supplement.", { error: true });
+        go(`/map/${supplementId}`);
+        return;
+      }
+      if (isPartialMap(rec.map)) {
+        // A lamp's partial copy: the fused map would be pushed and replace the full map
+        // on the lamp (the missing LEDs would come back unmapped).
+        toast(PARTIAL_MAP_SEND_TEXT, { error: true });
         go(`/map/${supplementId}`);
         return;
       }

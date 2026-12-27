@@ -10,6 +10,7 @@
  */
 
 import type { CaptureProfileFlat, ImuCalibrationRecord } from "../capture/captureProfile";
+import { isPartialMap, PartialMapError } from "../geom/mapComplete";
 import type { DetectionRecord, ImuSample, OutputMap, Topology } from "@ledmapper/protocol";
 import { decodeMappingBundle, encodeMappingBundle, type MappingBundle } from "../net/proto";
 import type { LedGroupsDoc } from "../geom/ledGroups";
@@ -571,8 +572,17 @@ class MapStore {
       // Same map id = the map this library already holds (pulled earlier, or
       // captured here and pushed): open that instead of adding a copy.
       const existing = await this.findByMapId(deviceMapId);
-      if (existing) return existing.id;
+      if (existing) {
+        // A partial copy saved before this check existed: the whole map replaces it.
+        if (!isPartialMap(bundle.map) && isPartialMap((await this.get(existing.id))?.map)) {
+          await this.setMap(existing.id, bundle.map, bundle.topology);
+        }
+        return existing.id;
+      }
     }
+    // A map that names more LEDs than it lists (a lamp's partial copy) is never stored as
+    // the map: from the library it could be sent back and replace the full one.
+    if (isPartialMap(bundle.map)) throw new PartialMapError();
     const input: CreateInput = { map: bundle.map, source: opts.source ?? "import" };
     if (bundle.topology) input.topology = bundle.topology;
     const groups = groupsOf(bundle);
