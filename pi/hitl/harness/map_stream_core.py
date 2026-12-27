@@ -28,7 +28,7 @@ import flash_render_core as frc
 
 WINDOW = 4096  # the app's upload window (sendChunked)
 PROBE_MAX_MS = 400.0  # loop gap budget (200 ms) + 200 ms for the air (rig-1 p99 ~100 ms)
-XYZ_TOL = 1e-5
+XYZ_TOL = 4e-5  # F24: ~1.5e-5 relative, coordinates within +-1
 
 
 def test_map(n: int, map_id: str, phase: float = 0.0) -> dict:
@@ -53,15 +53,19 @@ def windows(frame: bytes, win: int = WINDOW) -> list[bytes]:
     return [frame[o : o + win] for o in range(0, len(frame), win)] or [b""]
 
 
-def map_matches(got, want: dict) -> tuple[bool, str]:
-    """Does the stored OutputMap `got` (protobuf) hold exactly the map in `want` (test_map's
-    flat message)? Returns (ok, what differs)."""
+def map_matches(got, want: dict, kept: int | None = None) -> tuple[bool, str]:
+    """Does the stored OutputMap `got` (get_stored_map: the map re-encoded from the board's
+    resident per-LED store) hold the map in `want` (test_map's flat message)? The board keeps
+    positions for at most `kept` LEDs (its boot-time store; None: all) as F24 (~1.5e-5
+    relative), so the first min(n, kept) LEDs must match within XYZ_TOL, and map_id and
+    led_count exactly. Returns (ok, what differs)."""
     m = want["map"]
+    n = len(m["leds"]) if kept is None else min(len(m["leds"]), kept)
     if got.map_id != m["map_id"]:
         return False, f"map_id {got.map_id!r} != {m['map_id']!r}"
-    if got.led_count != m["led_count"] or len(got.leds) != len(m["leds"]):
-        return False, f"led_count {got.led_count}/{len(got.leds)} != {m['led_count']}"
-    for g, w in zip(got.leds, m["leds"]):
+    if got.led_count != m["led_count"] or len(got.leds) != n:
+        return False, f"led_count {got.led_count}/{len(got.leds)} != {m['led_count']}/{n}"
+    for g, w in zip(got.leds, m["leds"][:n]):
         if g.id != w["id"]:
             return False, f"LED id {g.id} != {w['id']}"
         if len(g.xyz) != 3 or any(abs(a - b) > XYZ_TOL for a, b in zip(g.xyz, w["xyz"])):

@@ -63,8 +63,13 @@ class MapStreamTest(unittest.TestCase):
         ok, why = core.map_matches(FakeMap(core.test_map(20, "j", phase=2.0)), want)
         self.assertIn("map_id", why)
         f = FakeMap(want)
-        f.leds[5].xyz[1] += 1e-7  # float32 storage rounding is no difference
+        f.leds[5].xyz[1] += 2e-5  # F24 storage rounding is no difference
         self.assertTrue(core.map_matches(f, want)[0])
+        # The board keeps positions for its store's LEDs only: the first `kept` compare.
+        k = FakeMap(want)
+        k.leds = k.leds[:12]
+        self.assertTrue(core.map_matches(k, want, kept=12)[0])
+        self.assertIn("led_count", core.map_matches(k, want, kept=15)[1])
 
     def test_gaps_only_in_upload_spans(self) -> None:
         log = net(5, 50_000) + net(10, 900_000) + net(15, 60_000) + net(20, 700_000)

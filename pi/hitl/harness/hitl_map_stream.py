@@ -172,7 +172,7 @@ async def setup(url: str, fxb: bytes) -> None:
         await c.close()
 
 
-async def uploads(url: str, keep: dict) -> list[core.Upload]:
+async def uploads(url: str, keep: dict) -> tuple[list[core.Upload], int | None]:
     """The gated uploads; ends by uploading `keep` (the map the restart check expects)."""
     c = await connect(url, hitl_ws.CONNECT_SETTLE)
     out = []
@@ -196,12 +196,17 @@ async def uploads(url: str, keep: dict) -> list[core.Upload]:
         uid += 1
         await upload(c, keep, uid)
         await asyncio.sleep(3.0)  # the rename lands; the status line after it
+        # How many LEDs the board keeps positions for (its boot-time store): the later
+        # checks compare that many.
+        m = await stored_map(c)
+        kept = len(m.leds) if m is not None else None
+        _log(f"stored map before the restart: {m.led_count if m else None} LEDs, {kept} kept")
     finally:
         await c.close()
-    return out
+    return out, kept
 
 
-async def check(url: str, old: dict | None, new: dict) -> str:
+async def check(url: str, old: dict | None, new: dict, kept: int | None) -> str:
     """Which map the board holds: "old" | "new" | "other: why"."""
     c = await connect(url, hitl_ws.CONNECT_SETTLE)
     try:
@@ -211,11 +216,11 @@ async def check(url: str, old: dict | None, new: dict) -> str:
         await c.close()
     if m is None:
         return "other: no stored map"
-    ok, why_new = core.map_matches(m, new)
+    ok, why_new = core.map_matches(m, new, kept)
     if ok:
         return "new"
     if old is not None:
-        ok, why_old = core.map_matches(m, old)
+        ok, why_old = core.map_matches(m, old, kept)
         if ok:
             return "old"
         return f"other: not new ({why_new}), not old ({why_old})"
@@ -312,13 +317,16 @@ def run(args) -> int:
             reached = True
             asyncio.run(setup(url, fxb))
             keep = core.test_map(1024, "__msKeep", phase=5.0)
-            ups = asyncio.run(uploads(url, keep))
+            ups, kept = asyncio.run(uploads(url, keep))
 
             # Restart: the last map uploaded is the one stored.
             reset()
             ip = rejoined()
             with r.forward(ip, port) as lp2:
-                held = asyncio.run(check(f"wss://localhost:{lp2}/ws", None, keep))
+                held = asyncio.run(check(f"wss://localhost:{lp2}/ws", None, keep, kept))
+            if not kept or kept < 100:
+                # A store that keeps (almost) nothing would make every map compare equal.
+                held = f"other: the board kept {kept} LEDs of the map before the restart"
             result["restart"] = [held == "new", held]
             _log(f"restart: {held}")
 
@@ -343,7 +351,7 @@ def run(args) -> int:
                 ip = rejoined()
                 try:
                     with r.forward(ip, port) as lp4:
-                        held = asyncio.run(check(f"wss://localhost:{lp4}/ws", old, new))
+                        held = asyncio.run(check(f"wss://localhost:{lp4}/ws", old, new, kept))
                 except Exception as e:  # noqa: BLE001
                     held = f"unreachable: {type(e).__name__}: {e}"
                 cuts.append(core.Cut(label, held))
