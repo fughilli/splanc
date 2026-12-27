@@ -498,15 +498,13 @@ pub extern "C" fn ns_mesh_size() -> u32 {
 ///   heap to listen (block + log + headroom), and a 480-LED lamp that resumes on main never
 ///   resumed (rig-5, 12-26).
 /// - the tick scratch sized to its need (`SCRATCH_NEED`, 715 B; 720 B, was 1,024 B): -304 B,
-///   room for member updates (#1221, ~120 B) and invite retries (~40 B) on this block.
-///   to its own allocation (the part of #1221 that did it), made at MESH ON and counted in its
-///   heap floor with the block (`ns_mesh_side_len`). About 1 KB of room under the limit.
-/// - 39,984: member updates (#1221). The aux frame slot and the handoff's crate state stay
-///   (+56 B); the gateway's proxy (352 B) and the member's handoff (144 B) live on the heap
-///   only while an update runs (`HeapBox`); Each member's caps carry the loader flag. 792 B under #1200: room under the 40,852 limit 868 B.
-/// - 40,048: relayed member updates (#1221): the relay member's small state stays (+64 B:
-///   relay_in/ready/reply/tag and the crate's); the gateway's relayed update and the relay's
-///   proxy live on the heap while they run. Room under the 40,852 limit: 804 B.
+///   room for member updates (#1221, ~120 B) and invite retries (~32 B) on this block.
+/// - member updates (#1221) on that (about 40,520): the aux frame slot and the handoff's crate
+///   state (+56 B), and the relay member's small state (+64 B: relay_in/ready/reply/tag and
+///   the crate's) stay in the block; the gateway's proxy (352 B), the member's handoff
+///   (144 B) and the gateway's relayed update live on the heap only while an update runs
+///   (`HeapBox`, taken before the update is accepted: NO_MEMORY otherwise). About 40,640:
+///   room under the 40,852 limit about 210 B (state_bytes on a board is the measure).
 #[cfg(target_arch = "riscv32")]
 const BLOCK_HOLE: usize = 56_308;
 /// Kept free in that hole: the largest block moves by a few hundred bytes between runs. One
