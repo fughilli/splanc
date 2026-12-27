@@ -20,9 +20,9 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 5969,
+    "test_cases": 5978,
     "test_cases_owned": 1095,
-    "test_cases_unowned": 4874,
+    "test_cases_unowned": 4883,
     "test_cases_quarantined": 0,
     "gaps": 139
   },
@@ -3684,7 +3684,7 @@
         "synthetic": true,
         "ran": true
       },
-      "//pi/hitl/harness:p4_tracker_bench_imports": {
+      "//pi/hitl/harness:p4_tracker_start_imports": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -4113,7 +4113,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1622,
+        "cases": 1631,
         "owned": 192,
         "quarantined": 0,
         "owners": [
@@ -22021,8 +22021,8 @@
       "synthetic": true
     },
     {
-      "case": "//pi/hitl/harness:p4_tracker_bench_imports#[target]",
-      "target": "//pi/hitl/harness:p4_tracker_bench_imports",
+      "case": "//pi/hitl/harness:p4_tracker_start_imports#[target]",
+      "target": "//pi/hitl/harness:p4_tracker_start_imports",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -28393,6 +28393,16 @@
       "file": "pi/hitl/tests/test_hitl_flash_post.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_an_app_only_bundle_is_not_a_loader_layout",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_flash_post::test_an_app_only_bundle_is_not_a_loader_layout",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_flash_post.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_boot_state_reads_the_latest_line",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_hitl_flash_post::test_boot_state_reads_the_latest_line",
@@ -29503,6 +29513,16 @@
       "file": "pi/hitl/tests/test_hitl_verdict.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_a_test_over_the_board_budget_is_flagged_without_its_queue_wait",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_verdict::test_a_test_over_the_board_budget_is_flagged_without_its_queue_wait",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_verdict.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_a_test_whose_units_are_all_suspended_is_rig_down[Traceback (most recent call last):\\nhitl_client.ReserveError: no reachable host with a matching unit (device=any, sku=android-phone, caps=[]): every matching unit is suspended by its rig's health checks: android-2m on hitl-rig-mac-2: moto-2m: adb -s X get-state: no devices (failing since 2026-12-22T06:44:10Z)\\n]",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_hitl_verdict::test_a_test_whose_units_are_all_suspended_is_rig_down[Traceback (most recent call last):\\nhitl_client.ReserveError: no reachable host with a matching unit (device=any, sku=android-phone, caps=[]): every matching unit is suspended by its rig's health checks: android-2m on hitl-rig-mac-2: moto-2m: adb -s X get-state: no devices (failing since 2026-12-22T06:44:10Z)\\n]",
@@ -30025,6 +30045,16 @@
       "file": "pi/hitl/tests/test_hitl_verdict.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_path_limited_tests_are_exempt",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_verdict::test_path_limited_tests_are_exempt",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_verdict.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_quarantine_list_loads",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_hitl_verdict::test_quarantine_list_loads",
@@ -30088,6 +30118,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_summary_names_the_down_rigs",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_hitl_verdict::test_summary_names_the_down_rigs",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_the_bep_duration_is_read_in_both_spellings",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_verdict::test_the_bep_duration_is_read_in_both_spellings",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -34561,6 +34601,26 @@
       "file": "pi/hitl/tests/test_mesh_txpower_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_txpower_core::test_475_busy_channel_frame_given_up_at_both_powers_passes",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_txpower_core::test_475_busy_channel_frame_given_up_at_both_powers_passes",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_txpower_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_txpower_core::test_484_busy_channel_loop_that_gave_up_six_frames_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_txpower_core::test_484_busy_channel_loop_that_gave_up_six_frames_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_txpower_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_txpower_core::test_a_busy_channel_holds_the_loop_to_its_target_not_to_fixed_power",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_txpower_core::test_a_busy_channel_holds_the_loop_to_its_target_not_to_fixed_power",
@@ -34574,6 +34634,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_txpower_core::test_a_lossy_link_fails_ungraded_never_skips",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_txpower_core::test_a_lossy_link_fails_ungraded_never_skips",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_txpower_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_txpower_core::test_gave_up_more_is_an_exact_one_sided_test",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_txpower_core::test_gave_up_more_is_an_exact_one_sided_test",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -35491,6 +35561,16 @@
       "file": "pi/hitl/tests/test_p4_tracker_bench_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_tracker_bench_core::test_pair_order_alternates_the_first_mode",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_p4_tracker_bench_core::test_pair_order_alternates_the_first_mode",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_p4_tracker_bench_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_tracker_bench_core::test_pairs_verdict",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_p4_tracker_bench_core::test_pairs_verdict",
@@ -35524,6 +35604,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_tracker_bench_core::test_the_next_boot_is_not_counted",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_p4_tracker_bench_core::test_the_next_boot_is_not_counted",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_p4_tracker_bench_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_tracker_bench_core::test_the_start_check",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_p4_tracker_bench_core::test_the_start_check",
       "owner": null,
       "via": null,
       "status": "passed",
