@@ -49,7 +49,11 @@ interface SimFixture {
    * NO_MEMORY unless it says force (the app's "Join anyway"), as the firmware does. */
   lowMemory?: boolean;
   /** In no mesh (`meshnearby`): how the mesh hears it, and whether it can be invited. */
-  nearby?: { heardBy: number; via: number; rssi: number; invitable: boolean; nonce: number; kind: number; touch?: boolean };
+  nearby?: { heardBy: number; via: number; rssi: number; invitable: boolean; nonce: number; kind: number; touch?: boolean;
+    /** Not heard lately enough to invite it (Date.now() until then; `meshrecheck`). */
+    unheardUntil?: number;
+    /** The gateway refuses the first invite: its nonce is too old. */
+    refuseOnce?: boolean };
 }
 
 const FIXTURES: [string, string, number, number, [number, number, number]][] = [
@@ -110,7 +114,7 @@ function stateOf(f: SimFixture): MeshStateInfo {
       ? {
           nearby: sims
             .filter((o) => !o.on && o.nearby)
-            .map((o) => ({ node: o.node, keyHash: o.keyHash, nonce: o.nearby!.nonce, heardBy: o.nearby!.heardBy, rssi: o.nearby!.rssi, via: o.nearby!.via, kind: o.nearby!.kind, invitable: o.nearby!.invitable, touch: !!o.nearby!.touch, ageS: 2 })),
+            .map((o) => ({ node: o.node, ...((o.nearby!.unheardUntil ?? 0) > Date.now() ? {} : { keyHash: o.keyHash, nonce: o.nearby!.nonce }), firmware: 0x011400, heardBy: o.nearby!.heardBy, rssi: o.nearby!.rssi, via: o.nearby!.via, kind: o.nearby!.kind, invitable: o.nearby!.invitable, touch: !!o.nearby!.touch, ageS: 2 })),
           invites: [...invites].map(([node, i]) => ({ node, state: i.state, ageS: Math.round((Date.now() - i.at) / 1000) })),
           nearbyMeshes: [{ meshId: 0x2c91d004, tag: 0xd004, channel: 11, members: 3, rssi: -71 }],
         }
@@ -181,6 +185,12 @@ async function admin(f: SimFixture, op: MeshAdminOp): Promise<MeshAdminResultInf
   if ("invite" in op) {
     const o = sims.find((x) => x.node === op.invite.node && !x.on && x.nearby);
     if (!o) return { error: "MESH_ADMIN_NOT_FOUND" };
+    if (o.nearby!.refuseOnce) {
+      o.nearby!.refuseOnce = false;
+      o.nearby!.nonce++;
+      o.nearby!.unheardUntil = Date.now() + 8000;
+      return { error: "MESH_ADMIN_STALE_NONCE" };
+    }
     // The members deliver it; the fixture checks the owner's signature and joins. The one with
     // the weak signal misses the first invite (the gateway gives up; sooner than for real).
     const inv = { state: 1, at: Date.now(), tries: (invites.get(o.node)?.tries ?? 0) + 1 };
@@ -241,7 +251,7 @@ function simClient(f: SimFixture): MeshFlowClient {
  * already in a mesh this app created ("Home mesh"), and Stair Rail is asking to join it.
  * `meshall`: those three only (no joiner), with "Control the whole mesh" on: effect changes
  * report every member's answer. Both answer the mesh map's topology read. */
-export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?: "ok" | "noradio" | "deaf" | null; p4?: boolean; nearby?: boolean; lowMemory?: boolean }): Promise<void> {
+export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?: "ok" | "noradio" | "deaf" | null; p4?: boolean; nearby?: boolean; recheck?: boolean; lowMemory?: boolean }): Promise<void> {
   const client = appState.client;
   if (!client) return;
   for (const [name, , node, rssi, at] of FIXTURES) sims.push(await makeSim(name, node, rssi, at));
@@ -343,6 +353,10 @@ export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?
     // A sealed lamp with a touch sensor, also on too long: a touch confirms instead.
     const touch = await makeSim("", 0x4e05, -58, [1.6, 1.0, 2.2]);
     touch.nearby = { heardBy: sims[1]!.node, via: 1, rssi: -58, invitable: false, nonce: 0x4e05a004, kind: 0, touch: true };
+    if (opts.recheck) {
+      sims[3]!.nearby.refuseOnce = true;
+      ble.nearby.unheardUntil = Infinity;
+    }
     sims.push(ble, late, touch);
   }
   if (opts.bridge) await setupBridge(opts.bridge);
