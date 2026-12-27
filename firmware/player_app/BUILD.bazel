@@ -1307,6 +1307,19 @@ cc_test(
     deps = [":incident_ring"],
 )
 
+# Every software reset of the P4 (a panic's too) also resets the Ethernet MAC.
+cc_library(
+    name = "restart_eth_p4",
+    srcs = ["restart_eth_p4.cpp"],
+    linkopts = ["-Wl,--wrap=esp_restart_noos"],
+    target_compatible_with = select({
+        "@embedded//platforms:is_esp32p4": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = ["@embedded//libs/board:arduino_core"],
+    alwayslink = True,
+)
+
 # The firmware half: the ring in RTC no-init RAM, the snapshot, the panic wrap and the
 # shutdown handler. Linked by the C6 player, the C6 front end and the P4 player.
 cc_library(
@@ -2583,6 +2596,7 @@ P4_PLAYER_MODULES = select({
         ":mesh_grid",
         ":net_arena",
         ":player_ffi",
+        ":restart_eth_p4",
         ":ws_codec",
         "//firmware/landing:landing_page",
         "//firmware/netout:netout_ffi_hdr",
