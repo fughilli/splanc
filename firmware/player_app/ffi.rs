@@ -46,7 +46,7 @@ use ledmapper_view::ledmapper::v1 as pv;
 use pv::client_message::Msg as CArm;
 use ledmapper_store::{
     decode_submit_map_streamed, decode_submit_topology_streamed, dump, envelope_arm, groups,
-    parse_upload_chunk, BlockReader, StoreError, StoredAssociation, StoredTopoGeom,
+    parse_upload_chunk, submit_topology_digest, BlockReader, StoreError, StoredAssociation, StoredTopoGeom, TopoDigest,
     Str64, ARM_GET_STORED_MAP, ARM_SUBMIT_GROUPS, ARM_SUBMIT_MAP, ARM_SUBMIT_MODULE,
     ARM_SUBMIT_TOPOLOGY,
 };
@@ -141,6 +141,17 @@ static mut MAP_SAME: bool = false;
 /// The resident topology geometry (branch points + segments); the per-LED
 /// associations are folded into FX_LED_TOPO, not kept here. Borrows ARENA.
 static mut GEOM: Option<StoredTopoGeom<'static>> = None;
+/// [`TopoDigest`] of the live topology (with GEOM): get_stored_map serves topo.pb only
+/// when the file's digest is this one.
+static mut TOPO_DIGEST: Option<TopoDigest> = None;
+/// The stored map's generation: bumped by every change of the map, its topology or its
+/// groups (and by a failed upload of one). A get_stored_map pull is tied to the generation
+/// its first window (offset 0) saw; a later window of another one ends it with
+/// `map_changed`, never a bundle mixed from two maps.
+static mut STORE_GEN: u32 = 1;
+static mut PULL_GEN: u32 = 0;
+/// stored_layout()'s answer for STORE_GEN (it decodes the whole map file once per map).
+static mut LAYOUT: Option<(u32, Option<FileLayout>)> = None;
 /// The stored LED groups (docs/design/led-groups.md §2.6). Never resident: the
 /// submit_groups frame is persisted verbatim (main.cpp kGroupsPath) and the
 /// `LedGroups` body is read back out of it on demand (lm_groups_read) for
@@ -1511,6 +1522,11 @@ pub extern "C" fn lm_player_init(default_led_count: u32) {
         }
         *addr_of_mut!(MAP_META) = None;
         *addr_of_mut!(GEOM) = None;
+        TOPO_DIGEST = None;
+        #[cfg(feature = "host_store")]
+        {
+            *addr_of_mut!(HOST_FILE_LEN) = [None, None];
+        }
         groups_forget();
         gm::reset();
         FX_TOPO_READY = false;
@@ -2196,8 +2212,18 @@ pub unsafe extern "C" fn lm_player_handle(
         return n;
     }
     let reply = match envelope_arm(frame) {
-        Some(ARM_SUBMIT_MAP) => handle_map_upload(frame, frame.len()),
-        Some(ARM_SUBMIT_TOPOLOGY) => handle_topology_upload(frame, |r: &mut &[u8]| *r = frame, frame.len()),
+        Some(ARM_SUBMIT_MAP) => {
+            let r = handle_map_upload(frame, frame.len());
+            #[cfg(feature = "host_store")]
+            host_files_after_upload(ARM_SUBMIT_MAP, frame, &r);
+            r
+        }
+        Some(ARM_SUBMIT_TOPOLOGY) => {
+            let r = handle_topology_upload(frame, |r: &mut &[u8]| *r = frame, frame.len());
+            #[cfg(feature = "host_store")]
+            host_files_after_upload(ARM_SUBMIT_TOPOLOGY, frame, &r);
+            r
+        }
         // LED groups: checked in place (never decoded into a struct), persisted by main.cpp.
         Some(ARM_SUBMIT_GROUPS) => handle_submit_groups(frame),
         // A group module (feature "fx_link"): checked, bound to the loaded decks whose core
@@ -3245,6 +3271,8 @@ pub unsafe extern "C" fn lm_last_was_live_control() -> bool {
 /// Drop the resident topology (geometry + per-LED cache). The geometry
 /// borrows the arena, so this must run before the arena is reset.
 unsafe fn reset_topo_cache() {
+    store_changed();
+    TOPO_DIGEST = None;
     FX_MEMO_DIRTY = true; // led.seg/s/branch (and, via a map upload, pos/uv) change
     *addr_of_mut!(GEOM) = None;
     for e in topo_store().iter_mut() {
@@ -3263,6 +3291,7 @@ unsafe fn handle_map_upload<R: PbRead<Error = Infallible>>(
     // built on it (#1453).
     let prev = (*addr_of!(MAP_META)).clone().map(|(id, n)| (id, n, MAP_POS_HASH));
     MAP_SAME = false;
+    store_changed(); // the positions change in place from here on
     // The render keeps playing while this map decodes: a map uploaded in windows streams off
     // flash, and main.cpp (upload_refill_map) lets the render run during each block read
     // (~14 ms each on the C6; holding the player lock across them froze the render 0.86 ms
@@ -3274,11 +3303,7 @@ unsafe fn handle_map_upload<R: PbRead<Error = Infallible>>(
     mapped_store().fill(0);
     let mut pos_hash: u32 = 0x811c_9dc5;
     let res = decode_submit_map_streamed(reader, total, |_idx, led_count, led| {
-        for w in [led.id, led.xyz[0].to_bits(), led.xyz[1].to_bits(), led.xyz[2].to_bits()] {
-            for b in w.to_le_bytes() {
-                pos_hash = (pos_hash ^ u32::from(b)).wrapping_mul(0x0100_0193);
-            }
-        }
+        pos_hash = pos_hash_led(pos_hash, led);
         // Key by the LED's id, not its list position: a map with unmapped LEDs
         // omits them, so positions past the first gap would land in the wrong
         // slot. Ids past the strip (led_count) or the render cap aren't stored
@@ -3324,6 +3349,7 @@ unsafe fn handle_map_upload<R: PbRead<Error = Infallible>>(
             let reply = player().map_stored(map_id.as_str());
             *addr_of_mut!(MAP_META) = Some((map_id, led_count));
             MAP_POS_HASH = pos_hash;
+            store_changed();
             MAP_SAME = same && matches!(reply.r#msg, Some(pb::ServerMessage_::Msg::ResultReady(_)));
             reply
         }
@@ -3355,7 +3381,9 @@ unsafe fn handle_topology_upload<R: PbRead<Error = Infallible>>(
 ) -> pb::ServerMessage {
     reset_topo_cache();
     arena_mut().reset();
+    let mut assoc_hash = TopoDigest::HASH_SEED;
     let res = decode_submit_topology_streamed(&mut reader, rewind, total, arena_ref(), |a: &StoredAssociation| {
+        assoc_hash = TopoDigest::assoc(assoc_hash, a);
         let i = a.led_id as usize;
         if i < fx_cap() && a.segment_id <= i16::MAX as u32 {
             topo_store()[i] = FxLedTopo {
@@ -3371,6 +3399,12 @@ unsafe fn handle_topology_upload<R: PbRead<Error = Infallible>>(
         Ok(geom) => {
             let reply = player().topology_stored(geom.map_id.as_str());
             if matches!(reply.r#msg, Some(pb::ServerMessage_::Msg::ResultReady(_))) {
+                TOPO_DIGEST = Some(TopoDigest {
+                    map_id: geom.map_id.clone(),
+                    branch_points: geom.branch_points.len() as u32,
+                    segments: geom.segments.len() as u32,
+                    assoc_hash,
+                });
                 *addr_of_mut!(GEOM) = Some(geom); // FX_TOPO_READY stays false → resolved next frame
             } else {
                 drop(geom);
@@ -3416,6 +3450,7 @@ unsafe fn lm_groups_read(file_off: u32, out: *mut u8, cap: usize) -> i32 {
 
 /// Drop the stored groups (a new map, a clear, or a failed persist).
 unsafe fn groups_forget() {
+    store_changed();
     HAS_GROUPS = false;
     GROUPS_HASH = 0;
     GROUPS_BODY = (0, 0);
@@ -3494,6 +3529,7 @@ unsafe fn handle_submit_groups(frame: &[u8]) -> pb::ServerMessage {
                 (*addr_of_mut!(HOST_GROUPS))[..frame.len()].copy_from_slice(frame);
                 HOST_GROUPS_LEN = frame.len();
             }
+            store_changed();
             HAS_GROUPS = true;
             GROUPS_HASH = info.hash;
             GROUPS_BODY = (v.body_off as u32, v.body_len as u32);
@@ -3538,6 +3574,15 @@ unsafe fn handle_get_stored_map(frame: &[u8], out: *mut u8, out_cap: usize) -> i
     else {
         return encode_reply(&dump_error("no_map", "no stored map to dump"), out, out_cap);
     };
+    if let Err(e) = pull_check(offset) {
+        return encode_reply(&e, out, out_cap);
+    }
+    // The resident caches hold only the LEDs below this start's capacity: a map with more is
+    // served from its file (lm_stored_map_file) or not at all, never cut short (a pulled
+    // partial map saved back would replace the whole one).
+    if led_count as usize > fx_cap() {
+        return encode_reply(&map_unreadable(), out, out_cap);
+    }
     // Resolve the per-LED cache so FX_LED_TOPO.seg is the segment INDEX (not the
     // raw upload id); cheap after the first frame.
     fx_rebuild_topo();
@@ -3612,12 +3657,33 @@ unsafe fn handle_get_stored_map(frame: &[u8], out: *mut u8, out_cap: usize) -> i
     } else {
         0
     };
-    let has_topo = geom.is_some();
-    let groups_hash = if HAS_GROUPS { GROUPS_HASH } else { 0 };
+    encode_chunk(
+        total,
+        offset,
+        &chunk[..n],
+        geom.is_some(),
+        HAS_GROUPS,
+        if HAS_GROUPS { GROUPS_HASH } else { 0 },
+        out,
+        out_cap,
+    )
+}
 
-    // ServerMessage{ stored_map_chunk=15 { total_len=1, offset=2, data=3,
-    // has_topology=4, has_groups=5, groups_hash=6 (fixed32) } }. Proto3 implicit
-    // presence: omit fields at default.
+/// `ServerMessage{ stored_map_chunk=15 { total_len=1, offset=2, data=3, has_topology=4,
+/// has_groups=5, groups_hash=6 (fixed32) } }`, straight into `out` (proto3 implicit
+/// presence: fields at their default are omitted). `-2` if `out` is too small.
+#[allow(clippy::too_many_arguments)]
+unsafe fn encode_chunk(
+    total: usize,
+    offset: usize,
+    data: &[u8],
+    has_topo: bool,
+    has_groups: bool,
+    groups_hash: u32,
+    out: *mut u8,
+    out_cap: usize,
+) -> i32 {
+    let n = data.len();
     let mut inner_len = 0usize;
     if total > 0 {
         inner_len += 1 + varint_len(total as u64);
@@ -3631,7 +3697,7 @@ unsafe fn handle_get_stored_map(frame: &[u8], out: *mut u8, out_cap: usize) -> i
     if has_topo {
         inner_len += 2;
     }
-    if HAS_GROUPS {
+    if has_groups {
         inner_len += 2;
     }
     if groups_hash != 0 {
@@ -3660,7 +3726,7 @@ unsafe fn handle_get_stored_map(frame: &[u8], out: *mut u8, out_cap: usize) -> i
         ob[p] = (3 << 3) | 2;
         p += 1;
         wr_varint(ob, &mut p, n as u64);
-        ob[p..p + n].copy_from_slice(&chunk[..n]);
+        ob[p..p + n].copy_from_slice(data);
         p += n;
     }
     if has_topo {
@@ -3669,7 +3735,7 @@ unsafe fn handle_get_stored_map(frame: &[u8], out: *mut u8, out_cap: usize) -> i
         ob[p] = 1;
         p += 1;
     }
-    if HAS_GROUPS {
+    if has_groups {
         ob[p] = 5 << 3;
         p += 1;
         ob[p] = 1;
@@ -3682,6 +3748,368 @@ unsafe fn handle_get_stored_map(frame: &[u8], out: *mut u8, out_cap: usize) -> i
         p += 4;
     }
     p as i32
+}
+
+// -- get_stored_map from the stored files ---------------------------------------------
+//
+// A start with less capacity than the stored map has LEDs (an unconfigured lamp's 512, the
+// P4's safe start) keeps only the LEDs below it resident; map.pb and topo.pb stay whole.
+// So get_stored_map serves the map and the topology straight out of those files: the
+// bundle's `map` is the stored submit_map's OutputMap bytes and its `topology` the stored
+// submit_topology's Topology bytes, copied as they are (the client's own encoding, every
+// LED at full precision), and its groups come out of groups.pb as before. Nothing of it is
+// resident: a window reads only the bytes it covers.
+//
+// The files are served only when they are what is live: the map file's map_id, LED count
+// and position hash, and the topology file's digest, must be the resident ones (checked
+// once per stored generation by a pass over each file). Otherwise a map that is whole in
+// RAM is served from RAM as before (main.cpp falls back to the locked dump on
+// LM_STORED_RESIDENT); one that isn't answers `map_unreadable`, never a short list.
+
+/// Which stored file `lm_stored_read` reads (main.cpp kMapPath / kTopoPath).
+const FILE_MAP: u32 = 0;
+const FILE_TOPO: u32 = 1;
+
+/// lm_stored_map_file's answer when the files can't be served but RAM holds the whole map:
+/// main.cpp then answers with the locked dump (lm_player_handle).
+pub const LM_STORED_RESIDENT: i32 = -10;
+
+/// The C++ hooks that read the stored files: `lm_stored_size` is the file's length (< 0:
+/// missing or unreadable), `lm_stored_read` reads up to `cap` bytes from byte `off` (the
+/// bytes read; < 0 on an error). main.cpp keeps the file open until the request is
+/// answered. The host builds keep the files in RAM (`host_store`).
+#[cfg(not(feature = "host_store"))]
+extern "C" {
+    fn lm_stored_size(which: u32) -> i32;
+    fn lm_stored_read(which: u32, off: u32, out: *mut u8, cap: usize) -> i32;
+}
+
+/// The host builds' stored files: the last accepted submit_map / submit_topology frame,
+/// kept as main.cpp keeps map.pb / topo.pb (`host_file_*`).
+#[cfg(feature = "host_store")]
+const HOST_FILE_CAP: usize = FX_TOPO_CAP * 48 + 4096;
+#[cfg(feature = "host_store")]
+static mut HOST_FILES: [[u8; HOST_FILE_CAP]; 2] = [[0; HOST_FILE_CAP]; 2];
+/// Each file's length; None: no file.
+#[cfg(feature = "host_store")]
+static mut HOST_FILE_LEN: [Option<usize>; 2] = [None, None];
+/// The frame lm_decode_upload_stream is decoding (host builds), as it is read.
+#[cfg(feature = "host_store")]
+static mut HOST_TEE: [u8; HOST_FILE_CAP] = [0; HOST_FILE_CAP];
+#[cfg(feature = "host_store")]
+static mut HOST_TEE_LEN: usize = 0;
+
+#[cfg(feature = "host_store")]
+unsafe fn lm_stored_size(which: u32) -> i32 {
+    (*addr_of!(HOST_FILE_LEN))[which as usize].map_or(-1, |n| n as i32)
+}
+
+#[cfg(feature = "host_store")]
+unsafe fn lm_stored_read(which: u32, off: u32, out: *mut u8, cap: usize) -> i32 {
+    let Some(len) = (*addr_of!(HOST_FILE_LEN))[which as usize] else {
+        return -1;
+    };
+    let file = &(*addr_of!(HOST_FILES))[which as usize][..len];
+    let off = (off as usize).min(len);
+    let n = (len - off).min(cap);
+    core::ptr::copy_nonoverlapping(file.as_ptr().add(off), out, n);
+    n as i32
+}
+
+/// Host builds: store `frame` as file `which` (too big for the host's file: no file, like a
+/// failed write).
+#[cfg(feature = "host_store")]
+unsafe fn host_file_keep(which: u32, frame: &[u8]) {
+    let w = which as usize;
+    if frame.len() > HOST_FILE_CAP {
+        (*addr_of_mut!(HOST_FILE_LEN))[w] = None;
+        return;
+    }
+    (*addr_of_mut!(HOST_FILES))[w][..frame.len()].copy_from_slice(frame);
+    (*addr_of_mut!(HOST_FILE_LEN))[w] = Some(frame.len());
+}
+
+/// Host builds: what main.cpp persist_if_upload does with an upload's files.
+#[cfg(feature = "host_store")]
+unsafe fn host_files_after_upload(arm: u32, frame: &[u8], reply: &pb::ServerMessage) {
+    if !matches!(reply.r#msg, Some(pb::ServerMessage_::Msg::ResultReady(_))) {
+        return;
+    }
+    if arm == ARM_SUBMIT_MAP {
+        host_file_keep(FILE_MAP, frame);
+        if !MAP_SAME {
+            (*addr_of_mut!(HOST_FILE_LEN))[FILE_TOPO as usize] = None;
+        }
+    } else if arm == ARM_SUBMIT_TOPOLOGY {
+        host_file_keep(FILE_TOPO, frame);
+    }
+}
+
+/// Host builds, for a test: drop or cut stored file `which` (a missing / damaged file).
+///
+/// # Safety
+/// Single-threaded host tests only.
+#[cfg(feature = "host_store")]
+#[no_mangle]
+pub unsafe extern "C" fn lm_host_stored_truncate(which: u32, len: i32) {
+    let w = which as usize;
+    (*addr_of_mut!(HOST_FILE_LEN))[w] = if len < 0 {
+        None
+    } else {
+        (*addr_of!(HOST_FILE_LEN))[w].map(|n| n.min(len as usize))
+    };
+}
+
+/// Bump the stored generation (see STORE_GEN).
+unsafe fn store_changed() {
+    STORE_GEN = STORE_GEN.wrapping_add(1).max(1);
+}
+
+/// FNV-1a 32 step of one map LED entry (id, xyz bits): MAP_POS_HASH.
+fn pos_hash_led(h: u32, led: &ledmapper_store::StoredLed) -> u32 {
+    let mut h = h;
+    for w in [led.id, led.xyz[0].to_bits(), led.xyz[1].to_bits(), led.xyz[2].to_bits()] {
+        for b in w.to_le_bytes() {
+            h = (h ^ u32::from(b)).wrapping_mul(0x0100_0193);
+        }
+    }
+    h
+}
+
+fn map_unreadable() -> pb::ServerMessage {
+    dump_error("map_unreadable", "the stored map could not be read")
+}
+
+/// A pull's windows must all come from one stored map: the first (offset 0) takes the
+/// generation, a later one of another generation ends the pull.
+unsafe fn pull_check(offset: usize) -> Result<(), pb::ServerMessage> {
+    if offset == 0 {
+        PULL_GEN = STORE_GEN;
+        Ok(())
+    } else if PULL_GEN != STORE_GEN {
+        Err(dump_error("map_changed", "the stored map changed during the download: start again"))
+    } else {
+        Ok(())
+    }
+}
+
+/// Where the bundle's parts sit in the stored files: (offset, length) of the OutputMap in
+/// map.pb and of the Topology in topo.pb (None: no topology stored).
+#[derive(Clone, Copy)]
+struct FileLayout {
+    map: (u32, u32),
+    topo: Option<(u32, u32)>,
+}
+
+/// Read `buf.len()` bytes of file `which` from `off`; None on an error or a short file.
+unsafe fn file_read_exact(which: u32, off: usize, buf: &mut [u8]) -> Option<()> {
+    let mut got = 0usize;
+    while got < buf.len() {
+        let n = lm_stored_read(which, (off + got) as u32, buf[got..].as_mut_ptr(), buf.len() - got);
+        if n <= 0 {
+            return None;
+        }
+        got += n as usize;
+    }
+    Some(())
+}
+
+/// The (offset, length) of field `path[1]` inside field `path[0]` of the protobuf frame
+/// that file `which` holds (`size` bytes): the stored ClientMessage's arm, then its
+/// message. Reads only the field headers it walks.
+unsafe fn file_body(which: u32, size: usize, path: [u32; 2]) -> Option<(u32, u32)> {
+    let (mut pos, mut end) = (0usize, size);
+    let mut depth = 0;
+    while pos < end {
+        let mut hdr = [0u8; 20];
+        let n = (end - pos).min(hdr.len());
+        file_read_exact(which, pos, &mut hdr[..n])?;
+        let mut o = 0usize;
+        let tag = rd_varint(&hdr[..n], &mut o)?;
+        let (field, wt) = ((tag >> 3) as u32, (tag & 7) as u8);
+        let len = match wt {
+            0 => {
+                rd_varint(&hdr[..n], &mut o)?;
+                0
+            }
+            1 => 8,
+            5 => 4,
+            2 => rd_varint(&hdr[..n], &mut o)? as usize,
+            _ => return None,
+        };
+        let body = pos + o;
+        if body + len > end {
+            return None;
+        }
+        if wt == 2 && field == path[depth] {
+            if depth == 1 {
+                return Some((body as u32, len as u32));
+            }
+            depth = 1;
+            pos = body;
+            end = body + len;
+            continue;
+        }
+        pos = body + len;
+    }
+    None
+}
+
+/// A PbRead over stored file `which` from its start, in 512-byte blocks.
+fn file_refill(which: u32) -> impl FnMut(&mut [u8]) -> usize {
+    let mut off = 0usize;
+    move |b: &mut [u8]| {
+        // SAFETY: loop task, the request's own read of the stored file.
+        let n = unsafe { lm_stored_read(which, off as u32, b.as_mut_ptr(), b.len()) };
+        let n = n.max(0) as usize;
+        off += n;
+        n
+    }
+}
+
+/// The stored files' layout, if they hold exactly the live map and topology (see the
+/// section note); computed once per stored generation.
+unsafe fn stored_layout() -> Option<FileLayout> {
+    if let Some((gen, l)) = *addr_of!(LAYOUT) {
+        if gen == STORE_GEN {
+            return l;
+        }
+    }
+    let l = stored_layout_check();
+    *addr_of_mut!(LAYOUT) = Some((STORE_GEN, l));
+    l
+}
+
+unsafe fn stored_layout_check() -> Option<FileLayout> {
+    let (live_id, live_n) = (*addr_of!(MAP_META)).as_ref().map(|(id, n)| (id.clone(), *n))?;
+    let size = usize::try_from(lm_stored_size(FILE_MAP)).ok()?;
+    let mut block = [0u8; 512];
+    let mut hash = 0x811c_9dc5u32;
+    let (id, n) = decode_submit_map_streamed(BlockReader::new(&mut block, file_refill(FILE_MAP)), size, |_, _, led| {
+        hash = pos_hash_led(hash, led);
+        Ok(())
+    })
+    .ok()?;
+    if id != live_id || n != live_n || hash != MAP_POS_HASH {
+        return None;
+    }
+    let map = file_body(FILE_MAP, size, [ARM_SUBMIT_MAP, 1])?;
+    let topo = match (*addr_of!(TOPO_DIGEST)).as_ref() {
+        None => None,
+        Some(live) => {
+            let size = usize::try_from(lm_stored_size(FILE_TOPO)).ok()?;
+            let d = submit_topology_digest(BlockReader::new(&mut block, file_refill(FILE_TOPO)), size).ok()?;
+            if d != *live {
+                return None;
+            }
+            Some(file_body(FILE_TOPO, size, [ARM_SUBMIT_TOPOLOGY, 1])?)
+        }
+    };
+    Some(FileLayout { map, topo })
+}
+
+/// Length of a length-delimited field's header (tag + length varint) for `len` bytes.
+fn ld_hdr_len(field: u32, len: usize) -> usize {
+    varint_len(u64::from(field << 3)) + varint_len(len as u64)
+}
+
+/// get_stored_map served from the stored files (see the section note), called by main.cpp
+/// OUTSIDE the player lock: the window reads flash. Everything it reads is written only by
+/// the loop task's handlers, which run on this same task. Returns the encoded reply
+/// (chunk or error), [`LM_STORED_RESIDENT`] (answer with the locked dump instead), or -2
+/// if `out` is too small.
+///
+/// # Safety
+/// Loop task only; `frame` and `out` valid for their lengths.
+#[no_mangle]
+pub unsafe extern "C" fn lm_stored_map_file(frame: *const u8, len: usize, out: *mut u8, out_cap: usize) -> i32 {
+    let frame = core::slice::from_raw_parts(frame, len);
+    let Some(CArm::GetStoredMap(req)) = client_arm(frame) else {
+        return encode_reply(&upload_malformed(), out, out_cap);
+    };
+    let offset = req.offset().max(0) as usize;
+    let max_len = (req.max_len().max(1) as usize).min(1024);
+    let Some(led_count) = (*addr_of!(MAP_META)).as_ref().map(|(_, n)| *n) else {
+        return encode_reply(&dump_error("no_map", "no stored map to dump"), out, out_cap);
+    };
+    if let Err(e) = pull_check(offset) {
+        return encode_reply(&e, out, out_cap);
+    }
+    let gen = STORE_GEN;
+    let Some(layout) = stored_layout() else {
+        return if led_count as usize <= fx_cap() {
+            LM_STORED_RESIDENT
+        } else {
+            encode_reply(&map_unreadable(), out, out_cap)
+        };
+    };
+    // The bundle: [map hdr][OutputMap from map.pb][topology hdr][Topology from topo.pb]
+    // [groups hdr][LedGroups from groups.pb].
+    let (g_off, g_len) = GROUPS_BODY;
+    let parts: [(u32, u32, u32, bool); 3] = [
+        (1, layout.map.0, layout.map.1, true),
+        (2, layout.topo.map_or(0, |t| t.0), layout.topo.map_or(0, |t| t.1), layout.topo.is_some()),
+        (3, g_off, g_len, HAS_GROUPS),
+    ];
+    let total: usize =
+        parts.iter().filter(|p| p.3).map(|&(f, _, l, _)| ld_hdr_len(f, l as usize) + l as usize).sum();
+    let mut chunk = [0u8; 1024];
+    let end = (offset + max_len).min(total);
+    let mut w = 0usize; // bytes of the window written
+    let mut pos = 0usize; // bundle offset of the current part
+    for &(field, off, plen, present) in parts.iter() {
+        if !present {
+            continue;
+        }
+        let plen = plen as usize;
+        let mut hdr = [0u8; 12];
+        let mut hn = 0usize;
+        wr_varint(&mut hdr, &mut hn, u64::from(field << 3 | 2));
+        wr_varint(&mut hdr, &mut hn, plen as u64);
+        // The header bytes in the window.
+        let (lo, hi) = (pos.max(offset), (pos + hn).min(end));
+        if lo < hi {
+            chunk[w..w + (hi - lo)].copy_from_slice(&hdr[lo - pos..hi - pos]);
+            w += hi - lo;
+        }
+        pos += hn;
+        // The body bytes in the window, from the file.
+        let (lo, hi) = (pos.max(offset), (pos + plen).min(end));
+        if lo < hi {
+            let dst = &mut chunk[w..w + (hi - lo)];
+            let src = off as usize + (lo - pos);
+            let ok = match field {
+                1 => file_read_exact(FILE_MAP, src, dst),
+                2 => file_read_exact(FILE_TOPO, src, dst),
+                _ => {
+                    let n = lm_groups_read(src as u32, dst.as_mut_ptr(), dst.len());
+                    (n >= 0 && n as usize == dst.len()).then_some(())
+                }
+            };
+            if ok.is_none() {
+                return encode_reply(&map_unreadable(), out, out_cap);
+            }
+            w += hi - lo;
+        }
+        pos += plen;
+    }
+    if STORE_GEN != gen {
+        return encode_reply(
+            &dump_error("map_changed", "the stored map changed during the download: start again"),
+            out,
+            out_cap,
+        );
+    }
+    encode_chunk(
+        total,
+        offset,
+        &chunk[..w],
+        layout.topo.is_some(),
+        HAS_GROUPS,
+        if HAS_GROUPS { GROUPS_HASH } else { 0 },
+        out,
+        out_cap,
+    )
 }
 
 /// Bytes a base-128 varint of `v` occupies.
@@ -3852,8 +4280,29 @@ pub unsafe extern "C" fn lm_decode_upload_stream(
         return -1;
     }
     let mut block = [0u8; 512];
+    // Host builds keep the frame as main.cpp keeps the upload file (host_store).
+    #[cfg(feature = "host_store")]
+    let tee_pos = core::cell::Cell::new(0usize);
+    #[cfg(feature = "host_store")]
+    {
+        HOST_TEE_LEN = 0;
+    }
     let reader = BlockReader::new(&mut block, |b: &mut [u8]| {
-        refill(ctx, b.as_mut_ptr(), b.len())
+        let n = refill(ctx, b.as_mut_ptr(), b.len());
+        #[cfg(feature = "host_store")]
+        {
+            // The topology decode reads the frame twice: keep the bytes past the copy.
+            let got = n.min(b.len());
+            for (k, &v) in b[..got].iter().enumerate() {
+                let at = tee_pos.get() + k;
+                if at == HOST_TEE_LEN && at < HOST_FILE_CAP {
+                    (*addr_of_mut!(HOST_TEE))[at] = v;
+                    HOST_TEE_LEN += 1;
+                }
+            }
+            tee_pos.set(tee_pos.get() + got);
+        }
+        n
     });
     let reply = match arm as u32 {
         ARM_SUBMIT_MAP => handle_map_upload(reader, total_len),
@@ -3861,12 +4310,27 @@ pub unsafe extern "C" fn lm_decode_upload_stream(
             reader,
             |r: &mut BlockReader<_>| {
                 rewind(ctx);
+                #[cfg(feature = "host_store")]
+                {
+                    tee_pos.set(0);
+                }
                 r.reset();
             },
             total_len,
         ),
         _ => upload_malformed(),
     };
+    #[cfg(feature = "host_store")]
+    {
+        let tee = &(*addr_of!(HOST_TEE))[..HOST_TEE_LEN];
+        if HOST_TEE_LEN == total_len {
+            host_files_after_upload(arm as u32, tee, &reply);
+        } else if matches!(reply.r#msg, Some(pb::ServerMessage_::Msg::ResultReady(_))) {
+            // Too big for the host's file: none (a failed write).
+            let w = if arm as u32 == ARM_SUBMIT_MAP { FILE_MAP } else { FILE_TOPO };
+            (*addr_of_mut!(HOST_FILE_LEN))[w as usize] = None;
+        }
+    }
     encode_reply(&reply, out, out_cap)
 }
 

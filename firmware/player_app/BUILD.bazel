@@ -837,6 +837,20 @@ rr_rust_test(
     ],
 )
 
+# get_stored_map out of the stored files: every LED on a start with less capacity than the
+# map (the P4's safe start), map_changed during a pull, never a short list.
+rust_test(
+    name = "stored_map_file_test",
+    srcs = ["tests/stored_map_file.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
 # Sensor core through the C ABI over a fake MPU-6050 (shared with
 # //firmware/sensor): get_sensors / calibrate_sensors and the uniform pool.
 rust_test(

@@ -209,6 +209,16 @@ uint32_t lm_groups_hash(void);
 // Implemented by the app (main.cpp): `cap` bytes from byte `file_off` of the stored
 // submit_groups frame into `out`; the bytes read, < 0 on an error.
 int32_t lm_groups_read(uint32_t file_off, uint8_t *out, size_t cap);
+
+// get_stored_map out of the stored files (map.pb / topo.pb / groups.pb), for a map with
+// more LEDs than this start's capacity too. Called OUTSIDE the player lock, on the loop
+// task. Returns the encoded reply, LM_STORED_RESIDENT (answer with lm_player_handle under
+// the lock instead), or -2 if `out` is too small. It reads the files through these two
+// hooks (main.cpp): which 0 = map.pb, 1 = topo.pb.
+#define LM_STORED_RESIDENT (-10)
+int32_t lm_stored_map_file(const uint8_t *frame, size_t len, uint8_t *out, size_t out_cap);
+int32_t lm_stored_size(uint32_t which);
+int32_t lm_stored_read(uint32_t which, uint32_t off, uint8_t *out, size_t cap);
 // Group modules (feature "fx_link", ffi.rs gm.rs). After a submit_module that answered
 // result_ready: write req[*off .. *off + *len] as /lfs/gm/<*hash>.fxm and delete the module
 // *evict (0 = none); false when there is nothing to write.
