@@ -56,6 +56,9 @@ void eth_p4_hosted_bring_up(void);
 // tx_frames / tx_errors are left 0 (net_output fills them).
 void eth_p4_status(NetoutLinkStatus *st);
 
+// Report Ethernet as held off for `why` (a static string) without touching the hardware.
+void eth_p4_hold(const char *why);
+
 // The last bring-up error (an empty string when fine or disabled).
 const char *eth_p4_error(void);
 
