@@ -6522,6 +6522,9 @@ void netstack_console_hook(const char *line, size_t len) {
       xSemaphoreGive(player_mutex);
       Serial.printf("[clock] restarting (soft reset)\n");
       Serial.flush();
+#if CONFIG_IDF_TARGET_ESP32P4
+      lm_quiesce_for_restart();  // render, LED, DDP and Ethernet DMA stopped first
+#endif
       netstack_prepare_restart();  // a planned restart: leave the AP first (join_guard.h)
       esp_restart();
     }
@@ -7325,6 +7328,9 @@ void loop() {
   }
   if (g_reboot_at_ms && (int32_t)(millis() - g_reboot_at_ms) >= 0) {
     Log().printf("[led] restarting to resize the LED buffers\n");
+#if CONFIG_IDF_TARGET_ESP32P4
+    lm_quiesce_for_restart();  // render, LED, DDP and Ethernet DMA stopped first
+#endif
     netstack_prepare_restart();  // a planned restart: leave the AP first (join_guard.h)
     delay(50);  // let the log drain
     esp_restart();

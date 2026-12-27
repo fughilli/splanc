@@ -12,6 +12,9 @@
 
 // netstack_transport.h (weak: the vendor-stack bench images have no netstack).
 void netstack_prepare_restart(void) __attribute__((weak));
+#if CONFIG_IDF_TARGET_ESP32P4
+extern "C" void lm_quiesce_for_restart(void);  // main.cpp: render, LED, DDP and Ethernet DMA stop
+#endif
 
 namespace {
 
@@ -115,6 +118,9 @@ void safe_start_poll(bool way_out, bool rendering) {
       Log().printf("[safe] no way to reach this lamp since it started: restarting (failed %u)\n",
                    (unsigned)g_kept.fails);
       delay(100);  // let the log drain
+#if CONFIG_IDF_TARGET_ESP32P4
+      lm_quiesce_for_restart();
+#endif
       if (netstack_prepare_restart) netstack_prepare_restart();
       esp_restart();
   }
