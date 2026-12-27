@@ -1913,7 +1913,7 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
             let adv = s.neighbours.iter().flatten().find(|a| a.id == n.id);
             write!(
                 w,
-                "[mesh] nb id={:04x} mac={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} rssi={} rssi_avg={} age_ms={} first_ms={} rx={} tx_ok={} tx_fail={} retries={} ch={} advert={} advert_age_ms={} adv_ch={} pwr={} pwr_est={} pwr_windows={} pwr_changes={} pwr_jumps={}",
+                "[mesh] nb id={:04x} mac={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} rssi={} rssi_avg={} age_ms={} first_ms={} rx={} tx_ok={} tx_fail={} retries={} ch={} advert={} advert_age_ms={} adv_ch={} pwr={} pwr_est={} pwr_windows={} pwr_changes={}",
                 n.id,
                 n.mac[0],
                 n.mac[1],
@@ -1937,7 +1937,6 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
                 n.power.estimate(&b.cfg.power, n.power.level(&b.cfg.power)).map_or(-1, |e| e as i32),
                 n.power.windows,
                 n.power.changes,
-                n.power.jumps,
             )
         }
         (7, 0) => {
@@ -2013,8 +2012,8 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
             let t = &b.stats;
             write!(
                 w,
-                "[mesh] link queued={} full={} bcast={} ucast_ok={} ucast_fail={} attempts={} retries={} ack_to={} other={} nocompl={} refused={} fanouts={} fanout_ucasts={} fanout_bcast={} rx={} overheard={} own={} dup_retry={} not_env={} overflow={} unreadable={} other_kind={} trimmed={} slowed={} ch_changes={}",
-                t.tx_queued, t.tx_full, t.tx_bcast, t.tx_ucast_ok, t.tx_ucast_fail, t.attempts, t.retries, t.ack_timeouts, t.tx_other, t.no_completion, t.arm_refused, t.fanouts, t.fanout_ucasts, t.fanout_bcast, t.rx_frames, t.rx_overheard, t.rx_own, t.rx_dup_retry, t.rx_not_envelope, t.rx_overflow, t.rx_unreadable, t.rx_other_kind, t.rx_trimmed, t.slowed, t.channel_changes,
+                "[mesh] link queued={} full={} bcast={} ucast_ok={} ucast_fail={} attempts={} retries={} ack_to={} other={} nocompl={} refused={} fanouts={} fanout_ucasts={} fanout_bcast={} rx={} overheard={} own={} dup_retry={} not_env={} overflow={} unreadable={} other_kind={} trimmed={} slowed={} ch_changes={} pwr_moves={} pwr_jumps={}",
+                t.tx_queued, t.tx_full, t.tx_bcast, t.tx_ucast_ok, t.tx_ucast_fail, t.attempts, t.retries, t.ack_timeouts, t.tx_other, t.no_completion, t.arm_refused, t.fanouts, t.fanout_ucasts, t.fanout_bcast, t.rx_frames, t.rx_overheard, t.rx_own, t.rx_dup_retry, t.rx_not_envelope, t.rx_overflow, t.rx_unreadable, t.rx_other_kind, t.rx_trimmed, t.slowed, t.channel_changes, t.power_moves, t.power_jumps,
             )
         }
         (3, 0) => {

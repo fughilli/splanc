@@ -223,6 +223,8 @@ pub struct P2pStats {
     pub tx_bcast: u32,
     /// Adaptive TX power level changes, all links.
     pub power_moves: u32,
+    /// Of those, jumps up after a frame was given up (txpower.rs).
+    pub power_jumps: u32,
     pub tx_ucast_ok: u32,
     pub tx_ucast_fail: u32,
     /// Attempts on air, retries among them, ACK timeouts, other failure codes, attempts
@@ -918,6 +920,9 @@ impl WifiP2p {
                         if let Some(m) = n.power.on_attempt(&self.cfg.power, o == TxResult::Ok, rssi) {
                             if m != crate::txpower::Move::Hold {
                                 self.stats.power_moves += 1;
+                            }
+                            if m == crate::txpower::Move::Jump {
+                                self.stats.power_jumps += 1;
                             }
                         }
                     }

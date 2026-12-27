@@ -47,10 +47,10 @@ pub const RETRY_WINDOWS: u8 = 32;
 /// Units (0.25 dB each) a probe up climbs when the sequential test fails a level and nothing
 /// is known to hold the target (a given-up frame jumps to the top instead).
 pub const PROBE_UP: u8 = 2;
-/// Doublings of a failed level's memory after repeated failures (32 -> 256 windows).
-pub const MAX_BACKOFF: u8 = 3;
+/// Doublings of a failed level's memory after repeated failures (32 -> 128 windows).
+pub const MAX_BACKOFF: u8 = 2;
 /// Windows without a failure that reset the back-off.
-pub const BACKOFF_RESET_WINDOWS: u16 = 512;
+pub const BACKOFF_RESET_WINDOWS: u8 = 255;
 /// Above this average RSSI (dBm) the link has room to step down; below
 /// [`RSSI_FLOOR_DBM`] it never steps down.
 pub const RSSI_ROOM_DBM: i8 = -65;
@@ -121,6 +121,9 @@ pub enum Move {
     Up,
     /// Jumped to the lowest level known to hold the target.
     Best,
+    /// A frame was given up and nothing is known to hold the target: jumped up to the highest
+    /// level not known to fail.
+    Jump,
 }
 
 /// One link's controller state (32 bytes, kept in the neighbour slot).
@@ -147,27 +150,34 @@ pub struct LinkPower {
     /// Levels that failed the test (bit per level), forgotten with their estimate.
     failed: u16,
     /// A frame to this neighbour was given up after every try in the current window.
-    lost: bool,
+    /// bit 0: a frame was given up this window ([`LinkPower::on_given_up`]); bits 1-2: the
+    /// back-off doublings now (0..=MAX_BACKOFF).
+    bits: u8,
     /// Levels that failed on this link and have not passed the test since (bit per level): kept
     /// past their estimate (until BACKOFF_RESET_WINDOWS without a failure), so a jump on loss
     /// doesn't land on a level known to lose frames once its estimate aged out (the radios that
     /// lose 11-16 % at 0x14).
     long_failed: u16,
-    /// Failed levels left: the back-off doublings now, windows since the last, and how many.
-    backoff: u8,
-    since_fail: u16,
-    failures: u16,
-    /// Jumps on loss so far.
+    /// Windows since a failed level was last left (saturates at BACKOFF_RESET_WINDOWS: none
+    /// recent).
+    since_fail: u8,
+    /// Jumps on a given-up frame (host tests; the firmware counts them in P2pStats).
+    #[cfg(test)]
     pub jumps: u16,
 }
 
 impl Default for LinkPower {
     fn default() -> LinkPower {
-        LinkPower { level: 0, n: 0, ok: 0, est: [UNKNOWN; LEVELS], age: [0; LEVELS], last: Move::Hold, windows: 0, changes: 0, prior: UNKNOWN, llr: 0, failed: 0, lost: false, long_failed: 0, backoff: 0, since_fail: 0, failures: 0, jumps: 0 }
+        LinkPower { level: 0, n: 0, ok: 0, est: [UNKNOWN; LEVELS], age: [0; LEVELS], last: Move::Hold, windows: 0, changes: 0, prior: UNKNOWN, llr: 0, failed: 0, bits: 0, long_failed: 0, since_fail: BACKOFF_RESET_WINDOWS, #[cfg(test)] jumps: 0 }
     }
 }
 
 impl LinkPower {
+    /// The back-off doublings now (0..=MAX_BACKOFF).
+    pub fn backoff(&self) -> u8 {
+        (self.bits >> 1) & 3
+    }
+
     /// The level to transmit at now.
     pub fn level(&self, cfg: &PowerCfg) -> u8 {
         if !cfg.adaptive {
@@ -190,7 +200,7 @@ impl LinkPower {
     /// fails the current level at once (see the module doc).
     pub fn on_given_up(&mut self, cfg: &PowerCfg) {
         if cfg.adaptive {
-            self.lost = true;
+            self.bits |= 1;
         }
     }
 
@@ -216,11 +226,12 @@ impl LinkPower {
         let levels = cfg.levels();
         let idx = |l: u8| (l - cfg.min) as usize;
         // Age every estimate; forget stale ones (a failed level later, after jumps on loss).
-        self.since_fail = self.since_fail.saturating_add(1);
+        self.since_fail = self.since_fail.saturating_add(1).min(BACKOFF_RESET_WINDOWS);
         if self.since_fail >= BACKOFF_RESET_WINDOWS {
-            self.backoff = 0;
+            self.bits &= 1; // back-off 0
             self.long_failed = 0;
         }
+        let backoff = self.backoff();
         // The back-off only holds a failed level that has a level known to hold the target above
         // it (the walk down would re-enter it); a link with nothing good (a radio lossy at the
         // top two levels) keeps forgetting at RETRY_WINDOWS, so it still probes its way out.
@@ -229,7 +240,7 @@ impl LinkPower {
             if self.est[i] != UNKNOWN {
                 self.age[i] = self.age[i].saturating_add(1);
                 let held_off = self.failed & (1 << i) != 0 && good_above(i, &self.est, self.failed);
-                let keep = if held_off { (RETRY_WINDOWS as u16) << self.backoff } else { RETRY_WINDOWS as u16 };
+                let keep = if held_off { (RETRY_WINDOWS as u16) << backoff } else { RETRY_WINDOWS as u16 };
                 if self.age[i] as u16 > keep.min(u8::MAX as u16) {
                     self.est[i] = UNKNOWN;
                     self.failed &= !(1 << i);
@@ -248,7 +259,8 @@ impl LinkPower {
         self.est[i] = if old == UNKNOWN { pct } else { ((old as u16 + pct as u16) / 2) as u8 };
         self.age[i] = 0;
         self.windows = self.windows.wrapping_add(1);
-        let lost = core::mem::take(&mut self.lost);
+        let lost = self.bits & 1 != 0;
+        self.bits &= !1;
         if self.llr <= LLR_FAIL || lost {
             self.failed |= 1 << i;
             self.long_failed |= 1 << i;
@@ -284,8 +296,11 @@ impl LinkPower {
             // (a failure from the sequential test alone keeps the one-level probe below, so a
             // healthy link's window noise moves it no more than before) (the walk down brings the power back), and
             // remember this failure longer each time it happens again.
-            self.jumps = self.jumps.wrapping_add(1);
-            (up, Move::Up)
+            #[cfg(test)]
+            {
+                self.jumps = self.jumps.wrapping_add(1);
+            }
+            (up, Move::Jump)
         } else {
             // Missing it, nothing known to hold it: probe a neighbouring unknown level. Up
             // first (range), then down (radios that lose frames near full power).
@@ -314,10 +329,10 @@ impl LinkPower {
         if next.0 != cur && failing {
             // Left a failing level: if one failed before within BACKOFF_RESET_WINDOWS, remember
             // failures longer (the walk down stops above them that much longer).
-            if self.failures > 0 && self.since_fail < BACKOFF_RESET_WINDOWS {
-                self.backoff = (self.backoff + 1).min(MAX_BACKOFF);
+            if self.since_fail < BACKOFF_RESET_WINDOWS {
+                let b = (self.backoff() + 1).min(MAX_BACKOFF);
+                self.bits = (self.bits & 1) | (b << 1);
             }
-            self.failures = self.failures.wrapping_add(1);
             self.since_fail = 0;
         }
         if next.0 != cur {
@@ -597,12 +612,12 @@ mod tests {
         let (_, levels) = frames(&cfg, &mut l, curve, -26, 7, 20_000, 0);
         let visits = levels.windows(2).filter(|w| w[1] == 0x08 && w[0] != 0x08).count();
         // Without a back-off the walk would re-enter 0x08 every ~33 windows (~40 visits here);
-        // with it the gaps grow to 256 windows.
-        assert!(visits <= 12, "{visits} visits to the lossy level: failures {}", l.failures);
-        assert!(l.backoff == MAX_BACKOFF, "backoff {}", l.backoff);
+        // with it the gaps grow to 128 windows.
+        assert!(visits <= 12, "{visits} visits to the lossy level");
+        assert!(l.backoff() == MAX_BACKOFF, "backoff {}", l.backoff());
         // A clean spell resets it.
         let (_, _) = frames(&cfg, &mut l, |_, _| 99, -26, 9, 12_000, 20_000);
-        assert_eq!(l.backoff, 0);
+        assert_eq!(l.backoff(), 0);
     }
 
     #[test]
