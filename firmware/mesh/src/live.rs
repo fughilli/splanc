@@ -201,6 +201,20 @@ pub fn classify(inner: &[u8]) -> Option<Key> {
     (commit == Some(false) && seq != 0).then_some(key)
 }
 
+/// Does `set_uniforms` body `newer` set everything `older` sets: the same deck and effect, and
+/// a value for every slot `older` carries (stack.rs `same_setting`: a kept command it replaces).
+pub fn covers(older: &[u8], newer: &[u8]) -> bool {
+    let effect = |b: &[u8]| fields(b).flatten().find(|fl| fl.num == f::EFFECT_ID && fl.wt == 2).map(|fl| fnv(&b[fl.payload]));
+    if deck_of(older).is_none() || deck_of(older) != deck_of(newer) || effect(older) != effect(newer) {
+        return false;
+    }
+    fields(older).all(|fl| match fl {
+        Some(fl) if fl.num == f::VALUES && fl.wt == 2 => slot_of(&older[fl.payload]).is_some_and(|s| has_slot(newer, s)),
+        Some(_) => true,
+        None => false,
+    })
+}
+
 /// Does `values` (a body) carry a `UniformValue` for `slot`?
 fn has_slot(body: &[u8], slot: u32) -> bool {
     fields(body).flatten().any(|fl| fl.num == f::VALUES && fl.wt == 2 && slot_of(&body[fl.payload]) == Some(slot))
