@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 5769,
+    "test_cases": 5775,
     "test_cases_owned": 1035,
-    "test_cases_unowned": 4734,
+    "test_cases_unowned": 4740,
     "test_cases_quarantined": 0,
     "gaps": 75
   },
@@ -1785,6 +1785,15 @@
         "in_lane": true
       },
       "//firmware/player_app:net_arena_core_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
+      "//firmware/player_app:never_pins_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -4114,7 +4123,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1609,
+        "cases": 1614,
         "owned": 192,
         "quarantined": 0,
         "owners": [
@@ -11632,6 +11641,16 @@
     {
       "case": "//firmware/player_app:net_arena_core_test#[target]",
       "target": "//firmware/player_app:net_arena_core_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:never_pins_test#[target]",
+      "target": "//firmware/player_app:never_pins_test",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -32535,6 +32554,56 @@
       "status": "passed",
       "declared": [],
       "file": "pi/hitl/tests/test_p4_eth_runtime_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_frame_ab_core.FrameAbTest::test_broad_drift_fails_with_no_single_offender",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_p4_frame_ab_core.FrameAbTest::test_broad_drift_fails_with_no_single_offender",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_p4_frame_ab_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_frame_ab_core.FrameAbTest::test_equal_images_pass",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_p4_frame_ab_core.FrameAbTest::test_equal_images_pass",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_p4_frame_ab_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_frame_ab_core.FrameAbTest::test_frames_median_and_p95",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_p4_frame_ab_core.FrameAbTest::test_frames_median_and_p95",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_p4_frame_ab_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_frame_ab_core.FrameAbTest::test_one_effect_over_its_margin_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_p4_frame_ab_core.FrameAbTest::test_one_effect_over_its_margin_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_p4_frame_ab_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_frame_ab_core.FrameAbTest::test_rounds_take_the_median",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_p4_frame_ab_core.FrameAbTest::test_rounds_take_the_median",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_p4_frame_ab_core.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_reserve_faults_core::test_a_clean_run_passes",

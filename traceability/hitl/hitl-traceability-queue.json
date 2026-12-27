@@ -181,41 +181,25 @@
       "demanded_level": "analysis"
     },
     {
-      "kind": "pyramid",
-      "entity": "PR-52",
-      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
-      "route": "autonomous",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
-    },
-    {
-      "kind": "flaky",
-      "entity": "PR-53",
-      "message": "passed only on a retry: [target]",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
-    },
-    {
-      "kind": "pyramid",
-      "entity": "PR-53",
-      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
-      "route": "autonomous",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
-    },
-    {
       "kind": "failed",
-      "entity": "PR-54",
+      "entity": "PR-52",
       "message": "failing evidence: [target]",
       "route": "human-gate",
       "demanded_level": "hitl"
     },
     {
-      "kind": "flaky",
-      "entity": "PR-55",
-      "message": "passed only on a retry: [target]",
-      "route": "human-gate",
+      "kind": "pyramid",
+      "entity": "PR-53",
+      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
+      "route": "autonomous",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
+    },
+    {
+      "kind": "pyramid",
+      "entity": "PR-54",
+      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
+      "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "hitl"
     },
@@ -226,12 +210,6 @@
       "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "hitl"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "//pi/hitl/ci:hitl_verdict",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_invite failed and is owned by no requirement",
-      "route": "autonomous"
     },
     {
       "kind": "unattributed-failure",

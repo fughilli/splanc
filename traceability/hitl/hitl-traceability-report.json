@@ -9,8 +9,8 @@
     "user_needs": 10,
     "user_needs_validated": 0,
     "requirements": 53,
-    "requirements_verified": 2,
-    "requirements_under_verified": 2,
+    "requirements_verified": 4,
+    "requirements_under_verified": 0,
     "requirements_partial": 0,
     "requirements_failed": 1,
     "requirements_unverified": 29,
@@ -24,7 +24,7 @@
     "test_cases_owned": 60,
     "test_cases_unowned": 123,
     "test_cases_quarantined": 0,
-    "gaps": 167
+    "gaps": 164
   },
   "attribution": {
     "mode": "model",
@@ -3505,13 +3505,12 @@
       "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_invite",
       "owner": null,
       "via": null,
-      "status": "failed",
+      "status": "passed",
       "level": "hitl",
       "declared": [
         "PR-36"
       ],
-      "file": "pi/hitl/ci/hitl_verdict.py",
-      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-1; test failure (attempt 1: failed)"
+      "file": "pi/hitl/ci/hitl_verdict.py"
     },
     {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_join_admin",
@@ -4547,9 +4546,10 @@
       "path": "[target]",
       "owner": "PR-52",
       "via": "model",
-      "status": "passed",
+      "status": "error",
       "level": "hitl",
       "declared": [],
+      "message": "exited with error code 1",
       "synthetic": true
     },
     {
@@ -4602,10 +4602,9 @@
       "path": "[target]",
       "owner": "PR-54",
       "via": "model",
-      "status": "error",
+      "status": "passed",
       "level": "hitl",
       "declared": [],
-      "message": "exited with error code 1",
       "synthetic": true
     },
     {
@@ -4713,8 +4712,7 @@
       "status": "passed",
       "level": "hitl",
       "declared": [],
-      "synthetic": true,
-      "flaky": true
+      "synthetic": true
     },
     {
       "case": "//pi/hitl/harness:netstack_c5_5ghz#[target]",
@@ -4829,8 +4827,7 @@
       "status": "passed",
       "level": "hitl",
       "declared": [],
-      "synthetic": true,
-      "flaky": true
+      "synthetic": true
     },
     {
       "case": "//pi/hitl/harness:p4_reserve_faults#[target]",
@@ -4873,8 +4870,7 @@
       "status": "passed",
       "level": "hitl",
       "declared": [],
-      "synthetic": true,
-      "flaky": true
+      "synthetic": true
     },
     {
       "case": "//pi/hitl/harness:rig_isolation#hitl_rig_isolation::no_other_board_reachable_from_the_reservation",
@@ -5217,7 +5213,7 @@
     {
       "id": "UN-5",
       "title": "Commission and update devices from the browser",
-      "status": "FAILED",
+      "status": "PARTIAL",
       "description": "Users need to commission, name, discover, connect to, and update devices from the browser with minimal setup friction.",
       "basis": "derived",
       "derived_from": [
@@ -5267,7 +5263,7 @@
     {
       "id": "UN-6",
       "title": "Acceptable quality and predictable performance on device",
-      "status": "PARTIAL",
+      "status": "FAILED",
       "description": "Users need acceptable visual quality and predictable runtime performance on constrained device hardware.",
       "basis": "derived",
       "derived_from": [
@@ -5315,7 +5311,7 @@
     {
       "id": "UN-7",
       "title": "Stability during long sessions and networking/memory pressure",
-      "status": "FAILED",
+      "status": "PARTIAL",
       "description": "Users need the device and app to remain stable during long sessions, networking transitions, and memory pressure.",
       "basis": "derived",
       "derived_from": [
@@ -5407,7 +5403,7 @@
     {
       "id": "UN-9",
       "title": "Lights stay smooth while the system works in the background",
-      "status": "FAILED",
+      "status": "PARTIAL",
       "description": "Users need the lights to keep animating smoothly, without a visible stutter, freeze or frame-rate dip, while the system does its own work: unlocking, admitting or removing fixtures, re-keying a mesh, connecting clients or saving settings. Security and housekeeping are invisible on the lights.",
       "basis": "derived",
       "derived_from": [
@@ -19191,8 +19187,7 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "flaky": true
+          "level": "hitl"
         },
         {
           "case": null,
@@ -19916,15 +19911,15 @@
     {
       "id": "PR-52",
       "title": "A mesh changes together",
-      "status": "VERIFIED",
+      "status": "FAILED",
       "description": "When a change is sent to a whole mesh (an effect, a slider, brightness or a scheduled rule), every member present shall start it within 10 ms of the others, on the same frame of the show clock. This shall hold while a member serves a Bluetooth client, after a member rejoins Wi-Fi and after one restarts. A member that joins or restarts later shall catch up with the current effect and its settings within 60 s. Verified on HITL against the access point's beacons, never against a member's own error estimate.",
       "basis": "own",
       "set": {
         "complete": true,
         "members": 3,
-        "passed": 3,
+        "passed": 2,
         "failed": 0,
-        "error": 0,
+        "error": 1,
         "skipped": 0,
         "missing": 0,
         "not_run": 0,
@@ -19955,13 +19950,13 @@
           "target": "//pi/hitl/harness:mesh_effect",
           "selector": "*whole*",
           "via": "model",
-          "state": "passed",
+          "state": "error",
           "owned": true,
           "level": "hitl"
         }
       ],
       "demanded_level": "hitl",
-      "provided_level": "hitl",
+      "provided_level": null,
       "satisfies": [
         "UN-6"
       ],
@@ -19977,7 +19972,7 @@
     {
       "id": "PR-53",
       "title": "One connection controls the whole mesh",
-      "status": "UNDER-VERIFIED",
+      "status": "VERIFIED",
       "description": "Through a Wi-Fi or Bluetooth connection to one member, the user shall control every member of the mesh. With all members present, at least 90% of the changes shall be applied and confirmed by every one of them, a slider drag included. When a member is away (off, or updating), the connection shall stay open, no change shall be refused as busy, each result shall say truthfully which members applied the change, and the away member shall be controlled again once it is back. A lamp alone in its mesh shall still obey. Members shall refuse relayed commands that are the owner's alone, such as rename, firmware update and Wi-Fi settings.",
       "basis": "own",
       "set": {
@@ -20045,8 +20040,7 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "flaky": true
+          "level": "hitl"
         }
       ],
       "demanded_level": "hitl",
@@ -20068,15 +20062,15 @@
     {
       "id": "PR-54",
       "title": "Members join, leave and rejoin without disturbing the mesh",
-      "status": "FAILED",
+      "status": "VERIFIED",
       "description": "A fixture shall join a mesh only when the owner invites or approves it, and another mesh shall not be able to take a member. Members that hold the mesh's key shall form it within 15 s, and a member that rejoins Wi-Fi shall be back in the mesh within 45 s, after which at least 99% of acknowledged messages arrive. With the mesh on, a fixture shall render at 95% or more of its frame rate with the mesh off, and no fixture shall restart because another joins or leaves. While members are discovered and invited, the round trip of the open control connection shall grow by at most 2 ms at the median and 10 ms at the 99th percentile.",
       "basis": "own",
       "set": {
         "complete": true,
         "members": 3,
-        "passed": 2,
+        "passed": 3,
         "failed": 0,
-        "error": 1,
+        "error": 0,
         "skipped": 0,
         "missing": 0,
         "not_run": 0,
@@ -20098,7 +20092,7 @@
           "target": "//pi/hitl/harness:mesh_invite",
           "selector": "*whole*",
           "via": "model",
-          "state": "error",
+          "state": "passed",
           "owned": true,
           "level": "hitl"
         },
@@ -20113,7 +20107,7 @@
         }
       ],
       "demanded_level": "hitl",
-      "provided_level": null,
+      "provided_level": "hitl",
       "satisfies": [
         "UN-5",
         "UN-7",
@@ -20132,7 +20126,7 @@
     {
       "id": "PR-55",
       "title": "Ethernet can be switched on without losing the fixture",
-      "status": "UNDER-VERIFIED",
+      "status": "VERIFIED",
       "description": "On a fixture with Ethernet (an ESP32-P4 board with an ESP32-C6 for its radio), switching Ethernet off or on from the app shall take effect while the fixture runs. The fixture shall answer every request on the open connection throughout, and its link to the radio chip shall stay up. Ethernet shall then get a DHCP address that answers on the local network.",
       "basis": "own",
       "set": {
@@ -20155,8 +20149,7 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "flaky": true
+          "level": "hitl"
         }
       ],
       "demanded_level": "hitl",
@@ -20960,7 +20953,7 @@
     "fx_compiler": "PARTIAL",
     "pi/hitl": "FAILED",
     "pi/led_driver": "UNVERIFIED",
-    "pi/mesh_radio": "FAILED",
+    "pi/mesh_radio": "VERIFIED",
     "pi/provisioning": "UNVERIFIED",
     "pi/reconstruction": "UNVERIFIED",
     "pi/server": "PARTIAL",
@@ -21560,41 +21553,25 @@
       "lane_hint": "out of lane"
     },
     {
-      "kind": "pyramid",
-      "entity": "PR-52",
-      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
-      "route": "autonomous",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
-    },
-    {
-      "kind": "flaky",
-      "entity": "PR-53",
-      "message": "passed only on a retry: [target]",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
-    },
-    {
-      "kind": "pyramid",
-      "entity": "PR-53",
-      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
-      "route": "autonomous",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
-    },
-    {
       "kind": "failed",
-      "entity": "PR-54",
+      "entity": "PR-52",
       "message": "failing evidence: [target]",
       "route": "human-gate",
       "demanded_level": "hitl"
     },
     {
-      "kind": "flaky",
-      "entity": "PR-55",
-      "message": "passed only on a retry: [target]",
-      "route": "human-gate",
+      "kind": "pyramid",
+      "entity": "PR-53",
+      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
+      "route": "autonomous",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
+    },
+    {
+      "kind": "pyramid",
+      "entity": "PR-54",
+      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
+      "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "hitl"
     },
@@ -21605,12 +21582,6 @@
       "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "hitl"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "//pi/hitl/ci:hitl_verdict",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_invite failed and is owned by no requirement",
-      "route": "autonomous"
     },
     {
       "kind": "unattributed-failure",
