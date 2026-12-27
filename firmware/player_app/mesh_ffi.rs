@@ -80,8 +80,18 @@ const P: usize = 200;
 /// that fails first: a re-form after MESH OFF needs it fresh from a fragmented heap (the
 /// mesh_invite NO_MEMORY of train 1224-336: 172 B short with the leg in the block).
 type Stack = MeshStack<WithBle<WithIp, &'static mut BleLeg>, P, DevKey, EspRng, 16>;
-/// `MeshStack::tick` scratch (it needs `scratch_len()`, ~0.7 KB; checked at create).
-const SCRATCH: usize = 1024;
+/// The most `MeshStack::tick` writes into its scratch (`Node::scratch_len`): one outgoing
+/// packet body (`NetOf::<P>::MAX_FRAME`), the link frame around it (unicast header + body),
+/// and the backhaul frame (every leg's MTU is at most Wi-Fi's: `WithBle` and `WithIp` cap
+/// theirs at `wifi_p2p::MTU`). 225 + 240 + 250 = 715 B at P = 200.
+const SCRATCH_NEED: usize = {
+    let body = swarm_net::net::NetOf::<P>::MAX_FRAME;
+    body + (splanc_mesh::link::link_overhead(true, body) + body) + wifi_p2p::MTU
+};
+/// `MeshStack::tick` scratch: its need, to 16 B (was 1 KB: 309 B unused, in MESH ON's block).
+/// Still checked against `scratch_len()` at create.
+const SCRATCH: usize = (SCRATCH_NEED + 15) & !15;
+const _: () = assert!(SCRATCH_NEED == 715 && SCRATCH == 720, "the tick scratch's need moved: see SCRATCH_NEED");
 /// Test traffic: senders tracked per receiver, seqs per sender (bitmap).
 const TEST_PEERS: usize = 6;
 const TEST_SEQS: usize = 1024;
@@ -458,6 +468,10 @@ pub extern "C" fn ns_mesh_size() -> u32 {
 /// - (limit) 40,852: the whole allocation sized to a heap class start, with the tick's mutex in
 ///   it (mesh_block_class.h; the 96 B lock was its own allocation). Room under it: 92 B, 76 B
 ///   after #1200 (40,776, +16 B, under the 64 B rule).
+/// - 40,504: main 45952ee9 with the tick scratch sized to its need (`SCRATCH_NEED`, 715 B;
+///   720 B, was 1,024 B), -304 B of scratch (ns_mesh_size on the meshdev image). Room under
+///   the limit: 348 B, for mesh-only members (#1217, +32 B), invite retries (~40 B) and member
+///   updates (#1221, ~120 B).
 #[cfg(target_arch = "riscv32")]
 const BLOCK_HOLE: usize = 56_308;
 /// Kept free in that hole: the largest block moves by a few hundred bytes between runs. One
@@ -2447,6 +2461,20 @@ mod tests {
     }
 
     use super::*;
+
+    /// SCRATCH_NEED is what the stack asks for (Node::scratch_len), so the 720 B scratch
+    /// covers every tick.
+    #[test]
+    fn the_tick_scratch_is_sized_to_the_stacks_need() {
+        let mut block = vec![0u8; ns_mesh_size() as usize];
+        let mac = [0x8c, 0xfd, 0x49, 0x12, 0x31, 0x76];
+        let m = unsafe { ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 6, 0, 0) };
+        assert!(!m.is_null());
+        unsafe {
+            assert_eq!((*m).stack.scratch_len(), SCRATCH_NEED);
+            ns_mesh_destroy(m);
+        }
+    }
 
     /// Create, provision with the dev key, tick to membership, report, destroy: the FFI
     /// surface the transport drives, on the host.
