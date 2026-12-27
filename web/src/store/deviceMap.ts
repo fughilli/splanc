@@ -30,7 +30,7 @@
  */
 
 import type { MappingBundle } from "../net/proto";
-import { isPartialMap } from "../geom/mapComplete";
+import { isPartialMap, listedLeds } from "../geom/mapComplete";
 
 /** The parts of LedMapperClient this needs. */
 export interface StoredMapSource {
@@ -256,7 +256,8 @@ export class DeviceMapService {
     peeked.info.interpolated = counts.interpolated;
     if (isPartialMap(bundle.map)) {
       peeked.info.partial = true;
-      peeked.info.interpolated = 0;  // the missing LEDs are not interpolated ones
+      // The missing LEDs are not interpolated ones: only the listed unmapped LEDs are.
+      peeked.info.interpolated = listedLeds(bundle.map) - counts.mapped;
     }
     this.last = { key: peeked.key, info: peeked.info, bundle };
     return bundle;

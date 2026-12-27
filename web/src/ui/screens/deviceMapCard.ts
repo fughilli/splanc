@@ -83,7 +83,9 @@ export function deviceMapTitle(info: Pick<DeviceMapInfo, "deviceName">): string 
 export function deviceMapMeta(info: DeviceMapInfo): MapCardMeta {
   const detail = info.mapped === undefined
     ? `${Math.max(1, Math.round(info.totalLen / 1024))} KB`
-    : info.interpolated ? `${info.interpolated} interpolated` : "all mapped";
+    : info.partial
+      ? `${info.mapped + (info.interpolated ?? 0)} loaded`
+      : info.interpolated ? `${info.interpolated} interpolated` : "all mapped";
   return { ledCount: info.ledCount, detail, date: formatMapCardDate(info.createdAt, true) };
 }
 
@@ -312,7 +314,7 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
         );
         break;
     }
-    if (imu !== "none") {
+    if (imu !== "none" && !(s.kind === "unsaved" && s.info.partial)) {
       calibrate.disabled = imu !== "ready";
       actions.append(calibrate);
     }

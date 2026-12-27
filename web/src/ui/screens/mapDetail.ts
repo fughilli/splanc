@@ -349,7 +349,8 @@ export function MapDetailScreen(
     view.setMesh(rec.mesh ?? null);
     view.start();
     metaStrip.textContent =
-      `${map.ledCount} LEDs · rms ${(rec.rmsReprojPx || 0).toFixed(1)} px · ${new Date(rec.updatedAt).toLocaleDateString()}`;
+      `${map.ledCount} LEDs · rms ${(rec.rmsReprojPx || 0).toFixed(1)} px · ${new Date(rec.updatedAt).toLocaleDateString()}` +
+      (isPartialMap(map) ? ` · ${PARTIAL_MAP_TEXT}` : "");
 
     // Seed the toggle pressed-state from the view's grid/triad, which MapView
     // initialised from the Appearance defaults — so an on-by-default overlay

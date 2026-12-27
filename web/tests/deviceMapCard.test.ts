@@ -365,6 +365,7 @@ test("a partial map from the lamp is marked partial: viewable, its missing LEDs 
   assert.equal(st.info.mapped, 64);
   assert.equal(st.info.interpolated, 0);
   assert.equal(svc.lastPulled()?.bundle.map.leds.length, 64, "the preview still shows what was loaded");
+  assert.equal(deviceMapMeta(st.info).detail, "64 loaded");
 });
 
 test("a whole map is never marked partial", async () => {
