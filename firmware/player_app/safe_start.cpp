@@ -1,124 +1,134 @@
-#include "safe_start.h"
+#include "firmware/player_app/safe_start.h"
 
 #include <Arduino.h>
 #include <Preferences.h>
+#include <esp_attr.h>
 #include <esp_system.h>
+#include <stdlib.h>
 #include <string.h>
 
-#include <atomic>
+#include "firmware/player_app/player_ffi.h"
+#include "firmware/player_app/serial_log.h"
 
-#include "firmware/player_app/safe_start_core.h"
-#include "player_ffi.h"
-#include "serial_log.h"
+// netstack_transport.h (weak: the vendor-stack bench images have no netstack).
+void netstack_prepare_restart(void) __attribute__((weak));
 
 namespace {
 
 using namespace lm_safestart;
 
-__attribute__((section(".rtc_noinit.lm_kept.5_safe"))) Kept g_kept;
-SafeStart g_safe;
-Start g_start = Start::kNormal;
-bool g_remembered = false;
-std::atomic<bool> g_changed{false};
-uint32_t g_restart_at = 0;
-constexpr const char *kNs = "safe";
-constexpr const char *kKey = "on";
-constexpr uint32_t kReplyMs = 1500;  // the reply to the change goes out first
+// RTC no-init, kept across an OTA-loader stay (.rtc_noinit.lm_kept.*, ld/esp32c6_iram_to_flash.txt).
+__attribute__((section(".rtc_noinit.lm_kept.2_safe"))) Kept g_kept;
 
-Reset last_reset() {
+constexpr const char *kNs = "splanc_safe";
+constexpr const char *kKey = "cause";  // the remembered flag: why (Cause)
+
+SafeStart g_safe;
+volatile bool g_remembered = false;
+uint8_t g_cause = 0;
+uint8_t *g_msg = nullptr;  // the encoded SafeStart, only in a safe start
+size_t g_msg_len = 0;
+bool g_published = false;
+constexpr size_t kMsgCap = 128;
+
+Reset reset_kind() {
   switch (esp_reset_reason()) {
     case ESP_RST_PANIC:
     case ESP_RST_INT_WDT:
     case ESP_RST_TASK_WDT:
     case ESP_RST_WDT:
       return Reset::kCrash;
-    case ESP_RST_POWERON:
-    case ESP_RST_BROWNOUT:
-    case ESP_RST_UNKNOWN:
-      return Reset::kPower;
-    default:
+    case ESP_RST_SW:
       return Reset::kPlanned;
+    default:
+      return Reset::kPower;
   }
 }
 
-void remember(bool on) {
-  if (on == g_remembered) return;
+void remember(uint8_t cause) {
   Preferences p;
   if (!p.begin(kNs, false)) return;
-  if (on) p.putBool(kKey, true); else p.remove(kKey);
+  if (cause) {
+    p.putUChar(kKey, cause);
+  } else {
+    p.remove(kKey);
+  }
   p.end();
-  g_remembered = on;
-}
-
-// Welcome.safe_start, encoded once (SafeStart: reason = 1, off = 2, failed_starts = 3).
-void tell_the_app() {
-  static uint8_t msg[96];
-  static const char *const kOff[] = {"leds", "led_pins", "ethernet", "network_outputs", "tracker", "driver", "effect"};
-  size_t n = 0;
-  msg[n++] = 1 << 3;
-  msg[n++] = g_safe.cause() == Cause::kCrash ? 2 : 1;
-  for (const char *off : kOff) {
-    const size_t len = strlen(off);
-    msg[n++] = 2 << 3 | 2;
-    msg[n++] = (uint8_t)len;
-    memcpy(msg + n, off, len);
-    n += len;
-  }
-  if (g_safe.failed()) {
-    msg[n++] = 3 << 3;
-    msg[n++] = g_safe.failed() & 0x7F;
-  }
-  lm_player_set_safe_start(msg, n);
+  g_remembered = cause != 0;
 }
 
 }  // namespace
 
-void safe_start_boot(bool watch) {
+lm_safestart::Start safe_start_boot(bool watch, bool has_loader) {
   Preferences p;
-  if (p.begin(kNs, true)) {
-    g_remembered = p.getBool(kKey, false);
+  if (p.begin(kNs, true)) {  // no namespace on a healthy lamp
+    g_cause = p.getUChar(kKey, 0);
     p.end();
   }
-  g_start = g_safe.begin(g_kept, last_reset(), g_remembered, watch, /*has_loader=*/false);
-  if (g_start != Start::kSafe) {
-    if (g_safe.failed()) Log().printf("[safe] %u failed starts in a row\n", (unsigned)g_safe.failed());
-    return;
+  g_remembered = g_cause != 0;
+  const Start s = g_safe.begin(g_kept, reset_kind(), g_remembered, watch, has_loader);
+  if (g_safe.cause() != Cause::kNone) g_cause = (uint8_t)g_safe.cause();
+  if (g_safe.failed() || s != Start::kNormal) {
+    Log().printf("[safe] start=%s failed=%u cause=%u remembered=%d\n",
+                 s == Start::kSafe ? "safe" : s == Start::kLoader ? "loader" : "normal",
+                 (unsigned)g_safe.failed(), (unsigned)g_cause, (int)g_remembered);
   }
-  Log().printf("[safe] SAFE START (%s): the saved LEDs, pins, Ethernet, modules, driver and effect stay unused; "
-               "saving one of them tries them again\n",
-               g_remembered ? "as last time, nothing changed" : g_safe.cause() == Cause::kCrash ? "it kept crashing" : "no link to the radio");
+  if (s != Start::kSafe) return s;
+  // SafeStart { reason = 1; failed_starts = 3; } then `off` (2) as things are left off.
+  g_msg = static_cast<uint8_t *>(malloc(kMsgCap));
+  if (g_msg) {
+    const uint8_t head[] = {0x08, g_cause, 0x18, g_safe.failed()};
+    memcpy(g_msg, head, sizeof head);
+    g_msg_len = sizeof head;
+  }
+  return s;
 }
 
-bool safe_start_active(void) { return g_start == Start::kSafe; }
+bool safe_start_active(void) { return g_safe.safe(); }
+extern "C" bool lm_safe_start_active(void) { return g_safe.safe(); }
+
+void safe_start_left_off(const char *what) {
+  Log().printf("[safe] left off: %s\n", what);
+  const size_t n = strlen(what);
+  if (!g_msg || g_msg_len + 2 + n > kMsgCap) return;
+  g_msg[g_msg_len++] = 0x12;
+  g_msg[g_msg_len++] = (uint8_t)n;
+  memcpy(g_msg + g_msg_len, what, n);
+  g_msg_len += n;
+  if (g_published) lm_player_set_safe_start(g_msg, g_msg_len);
+}
+
+void safe_start_publish(void) {
+  g_published = true;
+  if (g_msg) lm_player_set_safe_start(g_msg, g_msg_len);
+}
 
 void safe_start_poll(bool way_out, bool rendering) {
-  static bool told = false;
-  if (!told && safe_start_active()) {
-    told = true;
-    tell_the_app();
-  }
-  const uint32_t now = millis();
-  if (g_changed.exchange(false)) {
-    remember(false);
-    if (safe_start_active() && !g_restart_at) {
-      Log().printf("[safe] a setting changed: restarting with the saved settings\n");
-      g_restart_at = (now + kReplyMs) | 1;
-    }
-  }
-  if (g_restart_at && (int32_t)(now - g_restart_at) >= 0) esp_restart();
-  switch (g_safe.poll(g_kept, now, way_out, rendering)) {
-    case Act::kRemember:
-      remember(true);
-      break;
-    case Act::kRestart:
-      Log().printf("[safe] no link to the radio: restarting\n");
-      delay(200);  // the log drains
-      esp_restart();
+  switch (g_safe.poll(g_kept, millis(), way_out, rendering)) {
     case Act::kNone:
-      break;
+      return;
+    case Act::kRemember:
+      if (!g_remembered) remember(g_cause ? g_cause : (uint8_t)Cause::kCrash);
+      Log().printf("[safe] this start works: safe starts until a setting changes\n");
+      return;
+    case Act::kRestart:
+      Log().printf("[safe] no way to reach this lamp since it started: restarting (failed %u)\n",
+                   (unsigned)g_kept.fails);
+      delay(100);  // let the log drain
+      if (netstack_prepare_restart) netstack_prepare_restart();
+      esp_restart();
   }
 }
 
+void safe_start_forget_count(void) { clear(g_kept); }
+
 void safe_start_settings_changed(void) {
-  if (g_remembered || safe_start_active()) g_changed = true;
+  if (g_remembered) remember(0);
+  if (!g_safe.safe()) return;
+  Log().printf("[safe] a setting changed: starting normally\n");
+  safe_start_request_restart();
+}
+
+void safe_start_file_written(const char *path) {
+  if ((g_remembered || g_safe.safe()) && holds_setting(path)) safe_start_settings_changed();
 }

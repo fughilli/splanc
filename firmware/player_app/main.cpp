@@ -109,7 +109,6 @@
 #include "firmware/player_app/ws2812.h"
 #include "firmware/player_app/ws_codec.h"
 #include "firmware/player_app/safe_start.h"
-#include "firmware/player_app/safe_start_core.h"
 #include "firmware/player_app/never_pins.h"
 #include "firmware/player_app/player_module.h"  // optional hardware modules (e.g. the P4 tracker)
 #if defined(LM_NETOUT)
@@ -364,6 +363,12 @@ static Rgb *leds = nullptr;
 // config is persisted; restart this long after, once the reply has gone out.
 static const uint32_t kResizeRebootDelayMs = 1500;
 static uint32_t g_reboot_at_ms = 0;
+#if CONFIG_IDF_TARGET_ESP32P4
+void safe_start_request_restart(void) {
+  g_reboot_at_ms = millis() + kResizeRebootDelayMs;
+  if (g_reboot_at_ms == 0) g_reboot_at_ms = 1;
+}
+#endif
 
 // --- async LED transmit (FUG-122 hill-climb) --------------------------------
 // The WS2812 strip write is ~30 µs/LED (256 LEDs ≈ 7.7 ms), and the transmit
@@ -908,8 +913,7 @@ static void fs_wq_supersede(const char *path);
 static void fs_changed(const char *path) {
   if (strcmp(path, kEffectPath) == 0) g_fx_gen++;
 #if CONFIG_IDF_TARGET_ESP32P4
-  for (const char *p : {kEffectPath, kEffectSelPath, kDriverPath, kSchedPath, kKioskCfgPath})
-    if (strcmp(path, p) == 0) safe_start_settings_changed();
+  safe_start_file_written(path);
 #endif
 }
 static bool fs_write_parts(const char *path, const uint8_t *data, size_t len, const uint8_t *more,
@@ -1519,7 +1523,11 @@ static void poll_hardware_config() {
   int g0 = lm_hw_gpio(0), g1 = lm_hw_gpio(1);
   if (g0 < 0) g0 = g_hw_gpio0;
   if (g1 < 0) g1 = g_hw_gpio1;
-  if (g0 != g_hw_gpio0 || g1 != g_hw_gpio1) {
+  bool drive = true;
+#if CONFIG_IDF_TARGET_ESP32P4
+  if (safe_start_active()) drive = false;  // saved below; tried at the restart that follows
+#endif
+  if (drive && (g0 != g_hw_gpio0 || g1 != g_hw_gpio1)) {
     g_hw_req_gpio0 = g0;
     g_hw_req_gpio1 = g1;
     g_hw_reconfig_req = true;  // written last — see the globals' note
@@ -1594,12 +1602,6 @@ static void poll_capture_profile() {
 static void hardware_config_begin() {
   int g0 = prefs.getInt("hw_gpio0", LED_DATA_PIN);
   int g1 = prefs.getInt("hw_gpio1", LED_DATA_PIN_2);
-#if CONFIG_IDF_TARGET_ESP32P4
-  if (safe_start_active()) {
-    g0 = LED_DATA_PIN;
-    g1 = LED_DATA_PIN_2;
-  }
-#endif
   // A stored pin that carries the radio link (firmware before 1.19.6 took it): never driven,
   // or this start would cut the lamp off. The stored value is left; the app shows the pin used.
   {
@@ -1643,6 +1645,13 @@ static void hardware_config_begin() {
   }
   // The strip was init'd on the led_config.h defaults; if NVS pins differ,
   // reconfigure the RMT channels now (synchronous — transmit task still idle).
+#if CONFIG_IDF_TARGET_ESP32P4
+  if (safe_start_active()) {  // the core keeps (and saves) the stored pins; the strips run on the defaults
+    if (g0 != g_hw_gpio0 || g1 != g_hw_gpio1) safe_start_left_off("led_pins");
+    g0 = g_hw_gpio0;
+    g1 = g_hw_gpio1;
+  }
+#endif
   if (g0 != g_hw_gpio0 || g1 != g_hw_gpio1) {
     if (ws2812_reconfigure(g0, g1)) {
       g_hw_gpio0 = g0;
@@ -2205,7 +2214,7 @@ static void fs_begin_and_restore() {
   // A kiosk boots into its attract snapshot (never a visitor's effect).
 #if CONFIG_IDF_TARGET_ESP32P4
   if (safe_start_active()) {
-    Log().printf("[safe] the saved effect is not loaded\n");
+    safe_start_left_off("effect");
   } else
 #endif
   if (kiosk_boot_attract()) {
@@ -5174,6 +5183,9 @@ static void schedule_begin() {
 // needs flash (the rules file for a trigger's name, a stored effect's record) here on the
 // loop task with the mutex released, and log. A busy render frame defers it (try-lock).
 static void poll_schedule() {
+#if CONFIG_IDF_TARGET_ESP32P4
+  if (safe_start_active()) return;  // the rules are loaded (an edit keeps them) and don't fire
+#endif
   if (xSemaphoreTake(player_mutex, 0) != pdTRUE) return;
   const int64_t now = (int64_t)millis();
   uint32_t bits = lm_sched_tick(now);
@@ -5288,6 +5300,9 @@ static void loop_push_all(int32_t n) {
 // released (below render), loading it onto the hidden deck; the crossfade starts on the
 // boundary's frame. A busy render frame defers it (try-lock).
 __attribute__((noinline)) static void poll_loop() {
+#if CONFIG_IDF_TARGET_ESP32P4
+  if (safe_start_active()) return;
+#endif
   if (xSemaphoreTake(player_mutex, 0) != pdTRUE) return;
   const int64_t now = (int64_t)millis();
 #if defined(LM_NETSTACK)
@@ -5413,7 +5428,11 @@ static void poll_power() {
   const uint32_t load = lm_power_take_load();
   if (load != 0) {
     lm_power_set_loading(true);
-    fs_replay(load == 1 ? kPowerOnFxPath : kPowerOffFxPath);
+    bool load_it = true;
+#if CONFIG_IDF_TARGET_ESP32P4
+    if (safe_start_active()) load_it = false;
+#endif
+    if (load_it) fs_replay(load == 1 ? kPowerOnFxPath : kPowerOffFxPath);
     lm_power_set_loading(false);
     lm_power_effect_loaded(millis());
   }
@@ -6252,7 +6271,10 @@ static void led_store_begin() {
   uint32_t cap = c0 + c1 + cnet > 0 ? c0 + c1 + cnet : kDefaultLedCapacity;
   if (cap > g_led_max_heap) cap = g_led_max_heap;  // a persisted config the heap outgrew
 #if CONFIG_IDF_TARGET_ESP32P4
-  if (safe_start_active() && cap > lm_safestart::kSafeLeds) cap = lm_safestart::kSafeLeds;
+  if (safe_start_active() && cap > kSafeStartLeds) {
+    cap = kSafeStartLeds;
+    safe_start_left_off("leds");
+  }
 #endif
   const uint32_t configured = c0 + c1 + cnet;
   for (;;) {
@@ -6730,8 +6752,11 @@ void setup() {
   // transmit task never reads `leds` while the render task fills it.
   boot_step(lm_bootmark::kLedStore);
 #if CONFIG_IDF_TARGET_ESP32P4
-  safe_start_boot(link_had_front_end());
-  if (safe_start_active()) g_n_modules = 0;
+  safe_start_boot(link_had_front_end(), /*has_loader=*/false);
+  if (safe_start_active() && g_n_modules > 0) {
+    g_n_modules = 0;
+    safe_start_left_off("tracker");
+  }
 #endif
   led_store_begin();
   // FX debugger (fxdbg.rs): the output stage its snapshots read back.
@@ -6776,6 +6801,9 @@ void setup() {
   player_mutex = xSemaphoreCreateMutex();
   tex_mutex = xSemaphoreCreateMutex();
   lm_player_init(g_led_cap);
+#if CONFIG_IDF_TARGET_ESP32P4
+  safe_start_publish();
+#endif
   lm_kiosk_set_rng(kiosk_rng);  // the kiosk's guest pass (D-715)
   lm_set_led_limits(g_led_cap, g_led_max_heap);
   // The longest channel the transmit buffer sends in parallel with the other (PARLIO:
@@ -6809,13 +6837,8 @@ void setup() {
 
   prefs.begin("ledmapper");
   clock_begin();  // the wall clock: the zone from NVS, the time across a soft reset
-#if CONFIG_IDF_TARGET_ESP32P4
-  if (!safe_start_active())
-#endif
-  {
-    schedule_begin();  // the rules from /lfs/sched.pb (they fire once the clock is valid)
-    loop_begin();  // the loops + a run in progress (it resumes in sync on the first poll)
-  }
+  schedule_begin();  // the rules from /lfs/sched.pb (they fire once the clock is valid)
+  loop_begin();  // the loops + a run in progress (it resumes in sync on the first poll)
 
   // Device identity: factory MAC (the same address the BLE advertisement uses)
   // + a display/BLE name. The default name "Led Widget <6-hex>" comes from an
@@ -6933,7 +6956,10 @@ void setup() {
     // Under the player mutex like a live submit_driver (render may already run).
     bool run_driver = fs_ok;
 #if CONFIG_IDF_TARGET_ESP32P4
-    if (safe_start_active()) run_driver = false;
+    if (safe_start_active()) {
+      run_driver = false;
+      safe_start_left_off("driver");
+    }
 #endif
     if (run_driver) {
       xSemaphoreTake(player_mutex, portMAX_DELAY);

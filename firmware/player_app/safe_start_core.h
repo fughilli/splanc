@@ -12,6 +12,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include <initializer_list>
 
@@ -161,5 +162,16 @@ class SafeStart {
   bool watch_ = false, started_ = false, told_ = false, had_way_ = false, stable_ = false;
   uint32_t last_ms_ = 0, without_ms_ = 0, good_ms_ = 0;
 };
+
+// The files whose contents a safe start leaves off (/lfs/<name>).
+inline bool holds_setting(const char *path) {
+  const char *n = strrchr(path, '/');
+  n = n ? n + 1 : path;
+  for (const char *p : {"map.pb", "topo.pb", "groups.pb", "gm", "fx.pb", "fx_sel.pb", "driver.pb",
+                        "loop", "sched.pb", "scenes.pb", "kiosk_fx.pb", "kiosk_un.pb", "mesh.bin",
+                        "pw_on.pb", "pw_off.pb"})
+    if (strncmp(n, p, strlen(p)) == 0) return true;
+  return false;
+}
 
 }  // namespace lm_safestart

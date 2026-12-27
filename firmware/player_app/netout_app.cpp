@@ -87,8 +87,15 @@ void netout_app_begin(uint32_t max_leds, SemaphoreHandle_t core_mutex) {
   apply(false);
 }
 
+static bool cfg_enabled() {
+  NetoutEthConfig cfg;
+  netout_config(&cfg);
+  return cfg.enabled;
+}
+
 void netout_app_start_ethernet(void) {
   if (safe_start_active()) {
+    if (cfg_enabled()) safe_start_left_off("ethernet");
     eth_p4_hold("safe_start");  // off for this start; what is stored stays
     return;
   }

@@ -30,8 +30,6 @@ void lm_set_led_limits(uint32_t capacity, uint32_t max_leds);
 // the other (0 = no limit). Two channels configured past it are answered reboot_required
 // too, like a count past `capacity`.
 void lm_set_led_parallel(uint32_t leds);
-// An encoded SafeStart, sent in every welcome (safe_start.h). `msg` is kept, not copied.
-void lm_player_set_safe_start(const uint8_t *msg, size_t len);
 bool lm_take_reboot_request(void);
 
 // Set the player's hardware identity (factory MAC + current display name),
@@ -53,6 +51,9 @@ void lm_player_set_last_reset(uint32_t reason);
 // A run-time feature appended to welcome.features and the agent manifest (the flash:
 // "flash_<jedec>_suspend_on|off").
 void lm_player_set_extra_feature(const uint8_t *f, size_t len);
+// This start left saved settings off (safe_start.cpp): an encoded SafeStart, served in every
+// welcome. `msg` stays where it is.
+void lm_player_set_safe_start(const uint8_t *msg, size_t len);
 // Render the agent discovery manifest (GET /.well-known/splanc.json, schema
 // "splanc-agent/1") into out (cap bytes); returns its length, or -2 when it
 // doesn't fit. cert_sha256: the TLS certificate's SHA-256, lowercase hex.

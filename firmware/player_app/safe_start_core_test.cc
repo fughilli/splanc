@@ -166,5 +166,10 @@ int main() {
       assert(s.begin(k, Reset::kCrash, false, true, true) == Start::kNormal && k.fails == 1);
     }
   }
+  assert(holds_setting("/lfs/map.pb") && holds_setting("/lfs/loop.3") && holds_setting("/lfs/gm.0"));
+  // Written on their own, or kept in force: never a reason to restart.
+  for (const char *p : {"/lfs/tls_id.bin", "/lfs/mesh_ctr.bin", "/lfs/mesh_look.bin", "/lfs/pose.pb",
+                        "/lfs/power.cfg", "/lfs/kiosk.cfg", "/lfs/colorcorr.lut", "/lfs/kp_a.0"})
+    assert(!holds_setting(p));
   puts("safe_start_core_test: ok");
 }

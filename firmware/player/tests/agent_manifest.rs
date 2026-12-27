@@ -97,6 +97,24 @@ fn a_run_time_feature_follows_the_static_ones() {
     assert_eq!(mf.last().unwrap(), "flash_464016_suspend_on");
 }
 
+/// A safe start's message, as safe_start.cpp encodes it, reaches the app in every welcome; a
+/// normal start has none.
+#[test]
+fn welcome_says_what_a_safe_start_left_off() {
+    let mut p = player();
+    let welcome = |p: &mut Player| match wire(p, CMsg::Hello(pb::Hello::default())) {
+        Some(SMsg::Welcome(w)) => w,
+        _ => panic!("welcome"),
+    };
+    assert!(welcome(&mut p).safe_start().is_none());
+    p.set_safe_start(b"\x08\x02\x18\x03\x12\x04leds\x12\x06effect");
+    let w = welcome(&mut p);
+    let s = w.safe_start().expect("safe_start");
+    assert_eq!((s.r#reason, s.r#failed_starts), (pb::SafeStart_::Reason::CrashLoop, 3));
+    assert_eq!(s.r#off.iter().map(|x| x.as_str()).collect::<Vec<_>>(), ["leds", "effect"]);
+    assert_eq!(w.r#features.len(), FEATURES.len(), "the rest of the welcome is unharmed");
+}
+
 /// Several run-time features (a P4 whose C6 front end is the mesh gateway: "mesh" and
 /// "mesh_gw") go comma-separated, and each is its own feature.
 #[test]
