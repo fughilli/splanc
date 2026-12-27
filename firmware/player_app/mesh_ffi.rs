@@ -63,6 +63,7 @@ use splanc_mesh::wallclock::{LocalWall, Zone};
 use splanc_mesh::wifi_p2p::{self, ChannelAction, ChannelRule, GroupPolicy, P2pConfig, Radio, RxVerdict, TxResult, WifiP2p};
 use splanc_mesh::NodeId;
 use swarm_net::update::Flash;
+use crate::mesh_heap::HeapBox;
 
 pub mod mesh_blob;
 pub mod mesh_disc;
@@ -97,6 +98,10 @@ const _: () = assert!(SCRATCH_NEED == 715 && SCRATCH == 720, "the tick scratch's
 /// Test traffic: senders tracked per receiver, seqs per sender (bitmap).
 const TEST_PEERS: usize = 6;
 const TEST_SEQS: usize = 1024;
+/// The test receive counters (MESH TESTRX): ~890 B on their own allocation, made by MESH
+/// TESTRESET and freed at MESH OFF, so a lamp that never runs a test stream does not carry them
+/// in MESH ON's block (`BLOCK_MAX`).
+type TestRxs = [Option<TestRx>; TEST_PEERS];
 /// The event log the transport drains after each tick.
 const LOG: usize = 1024;
 /// Test packet magic (first byte).
@@ -316,7 +321,8 @@ pub struct Mesh {
     tick_max_us: u32,
     tick_n: u32,
     test: TestJob,
-    test_rx: [Option<TestRx>; TEST_PEERS],
+    /// None until MESH TESTRESET (then counted until MESH OFF): see [`TestRxs`].
+    test_rx: Option<HeapBox<TestRxs>>,
     controls: u32,
     packets: u32,
     counter_writes: u32,
@@ -487,6 +493,9 @@ pub extern "C" fn ns_mesh_size() -> u32 {
 /// - 40,480: the stack's seven optional deadlines kept as i64 with i64::MIN for none (stack.rs
 ///   `OptUs`: 8 B, not 16 B, each) and the catch-up and renewal tuples packed the same way:
 ///   -72 B. Room under the limit: 372 B.
+/// - 39,592: the test receive counters (MESH TESTRX, 888 B) on their own allocation, made by
+///   MESH TESTRESET and freed at MESH OFF (`TestRxs`): -888 B. Room under the limit: 1,260 B,
+///   kept as margin (not to be filled on purpose).
 #[cfg(target_arch = "riscv32")]
 const BLOCK_HOLE: usize = 56_308;
 /// Kept free in that hole: the largest block moves by a few hundred bytes between runs. One
@@ -583,9 +592,7 @@ pub unsafe extern "C" fn ns_mesh_create(block: *mut u8, len: u32, mac: *const u8
     put(f!((*p).tick_max_us), || 0);
     put(f!((*p).tick_n), || 0);
     put(f!((*p).test), TestJob::default);
-    for i in 0..TEST_PEERS {
-        put(f!((*p).test_rx[i]), || None);
-    }
+    put(f!((*p).test_rx), || None);
     put(f!((*p).controls), || 0);
     put(f!((*p).packets), || 0);
     put(f!((*p).counter_writes), || 0);
@@ -1438,7 +1445,8 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
                 if body.len() >= 10 && body[0] == T_TEST {
                     let tag = body[1];
                     let seq = u32::from_le_bytes([body[2], body[3], body[4], body[5]]);
-                    let fresh = note_test(test_rx, origin, tag, port as u8, seq);
+                    // Not counted before MESH TESTRESET made the counters (logged all the same).
+                    let fresh = test_rx.as_deref_mut().map_or(true, |rx| note_test(rx, origin, tag, port as u8, seq));
                     if fresh && seq < 2 {
                         if let Some(s) = rx_log.iter_mut().find(|s| s.is_none()) {
                             *s = Some((origin, tag, port as u8, seq));
@@ -1571,7 +1579,7 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
     m.last_tick_us = now_us;
 }
 
-fn note_test(rx: &mut [Option<TestRx>; TEST_PEERS], origin: NodeId, tag: u8, port: u8, seq: u32) -> bool {
+fn note_test(rx: &mut TestRxs, origin: NodeId, tag: u8, port: u8, seq: u32) -> bool {
     let i = rx
         .iter()
         .position(|r| r.is_some_and(|r| r.origin == origin && r.tag == tag))
@@ -1865,10 +1873,26 @@ pub unsafe extern "C" fn ns_mesh_time_step(m: *mut Mesh, now_us: i64, delta_us: 
     u32::from((*m).stack.time.inject_step(now_us, delta_us))
 }
 
-/// Clear the test receive counters.
+/// Clear the test receive counters, making them on the first call (their own allocation,
+/// freed at MESH OFF: [`TestRxs`]). 0: no room for them (test packets are then not counted).
 #[no_mangle]
-pub unsafe extern "C" fn ns_mesh_test_reset(m: *mut Mesh) {
-    (*m).test_rx = [None; TEST_PEERS];
+pub unsafe extern "C" fn ns_mesh_test_reset(m: *mut Mesh) -> u32 {
+    unsafe fn empty(p: *mut TestRxs) {
+        for i in 0..TEST_PEERS {
+            core::ptr::addr_of_mut!((*p)[i]).write(None);
+        }
+    }
+    let m = &mut *m;
+    match m.test_rx.as_deref_mut() {
+        Some(rx) => empty(rx),
+        // SAFETY: empty writes every element of the fresh allocation.
+        None => m.test_rx = HeapBox::new_in_place(empty),
+    }
+    if m.test_rx.is_none() {
+        let n = core::mem::size_of::<TestRxs>();
+        m.log(format_args!("[mesh] testreset: no room for the test counters ({n} B)"));
+    }
+    u32::from(m.test_rx.is_some())
 }
 
 /// Re-send the last data frame verbatim `n` times (the envelope's replay check, HITL).
@@ -2209,7 +2233,7 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
             )
         }
         (4, i) => {
-            let Some(r) = m.test_rx.iter().flatten().nth(i as usize) else { return false };
+            let Some(r) = m.test_rx.as_deref().into_iter().flatten().flatten().nth(i as usize) else { return false };
             write!(w, "[mesh] testrx from={:04x} tag={} port={} uniq={} dups={} max_seq={} sent_here={}", r.origin, r.tag, r.port, r.uniq, r.dups, r.max_seq, m.test.sent)
         }
         // MESH TOPICS (mesh_topic.rs): what this member publishes, its publishers, its topics.
@@ -2895,6 +2919,66 @@ mod tests {
             let frees = crate::tests::heap::frees();
             assert_eq!(ns_mesh_destroy(m), raw);
             assert_eq!(crate::tests::heap::frees(), frees + own, "no topic state to free");
+        }
+    }
+
+    /// The test receive counters (MESH TESTRX, ~890 B) are not in MESH ON's block: a mesh has
+    /// none until MESH TESTRESET makes them (and reports none), a second reset clears them in
+    /// the same allocation, MESH OFF frees them, and with no room the reset says so (logged)
+    /// and the mesh goes on without them.
+    #[test]
+    fn test_counters_only_after_testreset_and_off_the_block() {
+        let mut block = vec![0u8; ns_mesh_size() as usize + 3];
+        let raw = unsafe { block.as_mut_ptr().add(3) };
+        let mac = [0x8c, 0xfd, 0x49, 0x12, 0x31, 0x70];
+        let line = |m: *mut Mesh, idx: u32| -> std::string::String {
+            let mut out = [0u8; 300];
+            let n = unsafe { ns_mesh_report(m, 4, idx, out.as_mut_ptr(), out.len() as u32, 0) };
+            std::string::String::from_utf8(out[..n as usize].to_vec()).unwrap()
+        };
+        unsafe {
+            let m = ns_mesh_create(raw, ns_mesh_size(), mac.as_ptr(), 1, 0, 0);
+            ns_mesh_dev_provision(m, 0x5350_4C33, [7u8; 32].as_ptr(), 1, 0);
+            let frees = crate::tests::heap::frees();
+            assert_eq!(ns_mesh_destroy(m), raw);
+            let own = crate::tests::heap::frees() - frees;
+            // 1. None at MESH ON: nothing to report.
+            let m = ns_mesh_create(raw, ns_mesh_size(), mac.as_ptr(), 1, 0, 0);
+            ns_mesh_dev_provision(m, 0x5350_4C33, [7u8; 32].as_ptr(), 1, 0);
+            assert!((*m).test_rx.is_none());
+            assert_eq!(line(m, 0), "");
+            // 2. TESTRESET makes them; a packet counts.
+            assert_eq!(ns_mesh_test_reset(m), 1);
+            let at = (*m).test_rx.as_deref().map(|r| r as *const TestRxs);
+            assert!(note_test((*m).test_rx.as_deref_mut().unwrap(), 7, 1, 18, 0));
+            assert!(line(m, 0).starts_with("[mesh] testrx from=0007 tag=1 port=18 uniq=1 dups=0 "), "{}", line(m, 0));
+            // 3. A second reset clears them in place.
+            assert_eq!(ns_mesh_test_reset(m), 1);
+            assert_eq!((*m).test_rx.as_deref().map(|r| r as *const TestRxs), at, "same allocation");
+            assert_eq!(line(m, 0), "", "cleared");
+            // 4. MESH OFF frees them (one free past the mesh's own).
+            let frees = crate::tests::heap::frees();
+            assert_eq!(ns_mesh_destroy(m), raw);
+            assert_eq!(crate::tests::heap::frees(), frees + own + 1, "the counters freed with the mesh");
+            // 5. No room: refused and logged, the mesh goes on; MESH OFF frees only its own.
+            let m = ns_mesh_create(raw, ns_mesh_size(), mac.as_ptr(), 1, 0, 0);
+            ns_mesh_dev_provision(m, 0x5350_4C33, [7u8; 32].as_ptr(), 1, 0);
+            crate::tests::heap::fail_next(1);
+            assert_eq!(ns_mesh_test_reset(m), 0, "no room");
+            assert!((*m).test_rx.is_none());
+            let mut t = 0;
+            while t < 6_000_000 {
+                t += 5_000;
+                ns_mesh_tick(m, t, 1, 1);
+            }
+            assert!((*m).stack.membership.is_member(), "the mesh does not need them");
+            let mut log = [0u8; LOG];
+            let n = ns_mesh_take_log(m, log.as_mut_ptr(), LOG as u32) as usize;
+            let log = core::str::from_utf8(&log[..n]).unwrap();
+            assert!(log.contains("[mesh] testreset: no room for the test counters"), "{log}");
+            let frees = crate::tests::heap::frees();
+            assert_eq!(ns_mesh_destroy(m), raw);
+            assert_eq!(crate::tests::heap::frees(), frees + own, "nothing more to free");
         }
     }
 

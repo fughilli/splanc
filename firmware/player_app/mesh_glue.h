@@ -109,7 +109,7 @@ void ns_mesh_dev_provision(void *m, uint32_t mesh_id, const uint8_t *secret, uin
 uint32_t ns_mesh_set(void *m, uint32_t what, uint32_t v) __attribute__((weak));
 uint32_t ns_mesh_test(void *m, uint16_t dst, uint8_t port, uint32_t n, uint32_t iv_us, uint16_t len,
                       uint32_t want_ack, uint8_t tag, int64_t now_us) __attribute__((weak));
-void ns_mesh_test_reset(void *m) __attribute__((weak));
+uint32_t ns_mesh_test_reset(void *m) __attribute__((weak));
 uint32_t ns_mesh_time_step(void *m, int64_t now_us, int64_t delta_us) __attribute__((weak));
 uint32_t ns_mesh_replay(void *m, uint32_t n) __attribute__((weak));
 uint64_t ns_mesh_replay_hold(void *m, uint32_t on) __attribute__((weak));
@@ -1296,8 +1296,8 @@ bool console(const char *line) {
     else if (!strcmp(v, "scope local") || !strcmp(v, "scope mesh")) ok = ns_mesh_set(g_mesh, 43, !strcmp(v, "scope mesh"));
     Console().printf("[mesh] %s topic %s\n", ok ? "ok" : "?", v);
   } else if (!strcmp(a, "TESTRESET")) {
-    ns_mesh_test_reset(g_mesh);
-    Console().printf("[mesh] ok testreset\n");
+    // The counters are their own allocation (made here, freed at MESH OFF): "?" = no room.
+    Console().printf("[mesh] %s testreset\n", ns_mesh_test_reset(g_mesh) ? "ok" : "? (no memory)");
 #if defined(LM_MESH_DEVKEY)
   } else if (!strncmp(a, "KEY ", 4)) {
     // DEV ONLY (desk #67): a site secret over the console, until M7's provisioning.
