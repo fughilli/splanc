@@ -86,6 +86,9 @@ in
     };
   };
 
+  # The Pi rigs run the NixOS firewall: the collectors take netconsole on end0.
+  networking.firewall.interfaces.${iface}.allowedUDPPorts = lib.mkIf collector [ port ];
+
   systemd.services.hitl-netconsole-rx = lib.mkIf collector {
     description = "Collect the rack's netconsole broadcasts into the journal";
     wantedBy = [ "multi-user.target" ];
