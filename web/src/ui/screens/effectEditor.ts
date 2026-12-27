@@ -140,6 +140,7 @@ import { openConnectionSheet } from "./deviceSheet";
 import { aiFixtureTurnOpts, deviceConnected, type AiFixtureView } from "./aiFixture";
 import { renderSettings } from "../../store/appearance";
 import { appState } from "../app/state";
+import { UPLOAD_HELP_TOAST_MS, UploadUnansweredError } from "../../net/client";
 import { Button, IconButton, Sheet, confirmDialog, icon, toast, type IconName } from "../kit";
 import { isImeComposing } from "../kit/keyboard";
 import { aiSummary, appFileBugHook, confirmFilingText } from "../../bugs/appBugReport";
@@ -2390,16 +2391,15 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     return withDeviceLock(() => pushBytecodeNow(bytecode));
   }
 
+  let pushSeq = 0;
   async function pushBytecodeNow(bytecode: Uint8Array): Promise<PushOutcome> {
     const c = appState.client;
     if (!c?.isConnected) return { kind: "not_connected", autoPush: autoPushCb.checked };
     devStatus.textContent = "Uploading…";
-    try {
-      // LED groups (led-groups §5.1): the fixture's group module first, so the
-      // load links the first frame.
-      const groupWarns = await linkGroupsBeforeSend(c, bytecode);
-      await c.submitEffect(effectId, bytecode, true);
-      toastGroupWarnings(groupWarns);
+    const push = ++pushSeq;
+    let groupWarns: Awaited<ReturnType<typeof linkGroupsBeforeSend>> | undefined;
+    const pushed = (): void => {
+      if (groupWarns) toastGroupWarnings(groupWarns);
       lastPushedFxb = bytecode; // flashed — auto-push dedupes against this
       lastPushedDevice = deviceStore.activeId();
       if (heldDraft !== null && bytesEqual(heldDraft, bytecode)) heldDraft = null;
@@ -2411,10 +2411,27 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       runningEffectId = effectId;
       refreshMismatch();
       devStatus.textContent = "Pushed · effect active.";
+    };
+    try {
+      // LED groups (led-groups §5.1): the fixture's group module first, so the
+      // load links the first frame.
+      groupWarns = await linkGroupsBeforeSend(c, bytecode);
+      await c.submitEffect(effectId, bytecode, true);
+      pushed();
       const name = c.welcome?.deviceName;
       return name ? { kind: "sent", device: name } : { kind: "sent" };
     } catch (e) {
-      devStatus.textContent = `push failed: ${msg(e)}`;
+      if (e instanceof UploadUnansweredError) {
+        devStatus.textContent = e.message;
+        // An auto-push can fail while the Device pane is closed: then as a toast.
+        if (!devStatus.offsetParent) toast(e.message, { error: true, ms: UPLOAD_HELP_TOAST_MS, until: e.late });
+        // The lamp loaded it after all: say so, unless a newer push reports for itself.
+        void e.late.then(() => {
+          if (push === pushSeq && appState.client === c && c.isConnected) pushed();
+        });
+      } else {
+        devStatus.textContent = `push failed: ${msg(e)}`;
+      }
       return { kind: "failed", error: msg(e) };
     }
   }

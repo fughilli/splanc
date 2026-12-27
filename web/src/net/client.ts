@@ -180,6 +180,9 @@ export interface SocketLike {
   /** Bytes queued but not yet handed to the network (WebSocket.bufferedAmount);
    * absent when the transport can't tell. Paces the live-control channel. */
   readonly bufferedAmount?: number;
+  /** The same for a transport whose queue must not pace live control (BLE): bytes accepted by
+   * `send` that haven't left yet. An upload's deadline runs only while nothing moves. */
+  readonly unsentBytes?: number;
   /** Set by a transport whose own flow control keeps the device's receive buffer from
    * overrunning (BLE writes without response, bleTransport.ts): sharded uploads use
    * `bytes` windows and keep `depth` of them in flight instead of awaiting each ack. */
@@ -202,9 +205,22 @@ export const AWAITED_RECONNECT_MAX_MS = 2000;
 // that OOMs the C6's handshake. A whole frame <= this is sent as one window.
 const CHUNK_BYTES = 4096;
 
-/** How long a pipelined upload window may wait for its chunk_ack (a map window's flash
- * append is tens of ms; past this the link or the device has lost it). */
+/** How long a pipelined upload window may wait for its chunk_ack once it has left the phone
+ * (a map window's flash append is tens of ms; past this the link or the device has lost it). */
 const CHUNK_ACK_TIMEOUT_MS = 20_000;
+/** How long an effect upload may stand still (nothing leaving the phone, no answer) before it
+ * counts as unanswered. The clock restarts with every byte that leaves, so a big effect on a
+ * weak link is never cut off while it moves; it counts seconds the page really ran, so a
+ * phone that slept doesn't use it up. A lamp short of memory can drop an upload without a
+ * word while the link stays up: without this the app said "Uploading…" for ever.
+ * An ESP32-C6 answers within 2.5 s of the last piece over Bluetooth (580 + 580 LEDs in a mesh,
+ * 41 uploads); a P4's front end gives its P4 10 s for a load, and passes on an answer up to
+ * 20 s late. One that is later still replaces the message ({@link UploadUnansweredError.late}). */
+export const UPLOAD_REPLY_TIMEOUT_MS = 20_000;
+/** How often a waiting upload checks whether it still moves. */
+export const UPLOAD_CHECK_MS = 1000;
+/** How long a toast with {@link UploadUnansweredError}'s message stays: three sentences to read. */
+export const UPLOAD_HELP_TOAST_MS = 12_000;
 
 /** Default deadline (ms) for a short request/reply RPC that opts into a timeout
  * (get/set hardware config). A firmware too old to know a request type, or one
@@ -349,6 +365,27 @@ export class RequestTimeoutError extends Error {
   ) {
     super(`timed out after ${timeoutMs} ms waiting for ${replyType}`);
     this.name = "RequestTimeoutError";
+  }
+}
+
+/** The lamp never answered an effect upload (see {@link UPLOAD_REPLY_TIMEOUT_MS}). Its
+ * message is for the user: what happened and what to do. Whether the lamp got the effect
+ * isn't known, so it doesn't claim either. `mesh`: the effect was for the whole mesh. */
+export class UploadUnansweredError extends RequestTimeoutError {
+  constructor(
+    replyType: string,
+    readonly mesh: boolean,
+    /** Resolves if the lamp confirms the upload after all (never rejects; may stay pending):
+     * the message is then wrong and must go. */
+    readonly late: Promise<ResultReadyMessage> = new Promise(() => undefined),
+  ) {
+    super(replyType, UPLOAD_REPLY_TIMEOUT_MS);
+    this.name = "UploadUnansweredError";
+    this.message = mesh
+      ? "The lamp didn't answer, so the effect may not have reached your fixtures. Try again. " +
+        "If that doesn't help, restart the lamp this app is connected to (switch it off and on), or pick a simpler effect."
+      : "The lamp didn't answer, so the effect may not have arrived. Try again. " +
+        "If that doesn't help, restart the lamp (switch it off and on), or pick a simpler effect.";
   }
 }
 
@@ -535,8 +572,20 @@ const KIOSK_ACTIVITY_TYPES = new Set([
 export function longWorkAllowance(msgType: string, replyType: string, timeoutMs = 0): number {
   const long = LONG_WORK_REPLIES.has(replyType) || msgType === "set_device_name";
   if (!long) return 0;
+  // An upload's deadline is longer than the grace: a dead link is still noticed as early.
+  if (replyType === "result_ready" || replyType === "chunk_ack") timeoutMs = Math.min(timeoutMs, LONG_WORK_GRACE_MS);
   if (timeoutMs > 0 && Number.isFinite(timeoutMs)) return timeoutMs;
   return msgType === "stop_mapping" && replyType === "result_ready" ? SOLVE_GRACE_MS : LONG_WORK_GRACE_MS;
+}
+
+interface UnansweredUpload {
+  /** What was sent: a second try of the same upload takes the first one's late answer. */
+  frame: Uint8Array;
+  /** The id its result_ready carries (null: unknown, a mesh share). */
+  id: string | null;
+  sock: SocketLike | null;
+  late: Promise<ResultReadyMessage>;
+  answered: (r: ResultReadyMessage) => void;
 }
 
 export class LedMapperClient {
@@ -583,6 +632,10 @@ export class LedMapperClient {
   private pendingBatches: DetectionRecord[][] = [];
 
   // Monotonic id grouping the frames of one sharded upload (see sendChunked).
+  /** Bytes handed to the socket (with its unsent count: how much has left the phone). */
+  private bytesQueued = 0;
+  /** The last effect upload the lamp didn't answer in time: its answer may still come. */
+  private unanswered: UnansweredUpload | null = null;
   private uploadSeq = 0;
   // Upload window size (see ClientOptions.uploadChunkBytes).
   private readonly chunkBytes: number;
@@ -1755,7 +1808,16 @@ export class LedMapperClient {
   async loadStoredEffect(effectId: string, deck = 0, activate = true): Promise<ResultReadyMessage> {
     this.live.resetDeck(deck);
     const msg: LoadStoredEffectMessage = { type: "load_stored_effect", effectId, deck, activate };
-    return (await this.request(msg as unknown as ClientMessage, "result_ready")) as ResultReadyMessage;
+    const wire = msg as unknown as ClientMessage;
+    if (this.unanswered) {
+      const done = await this.settleUnanswered(encodeClient(wire));
+      if (done) return done;
+    }
+    try {
+      return (await this.request(wire, "result_ready", UPLOAD_REPLY_TIMEOUT_MS, true)) as ResultReadyMessage;
+    } catch (e) {
+      throw this.uploadFailure(e, wire);
+    }
   }
 
   /** Remove an effect from the store (a deck it is loaded on keeps it). Reply: what
@@ -2123,7 +2185,7 @@ export class LedMapperClient {
         reject(new Error("not connected"));
         return;
       }
-      endLong = this.beginLongWork(wait);
+      endLong = this.beginLongWork(wait).end;
     });
   }
 
@@ -2888,7 +2950,9 @@ export class LedMapperClient {
       }
       if (route.kind !== "direct") this.noteRecent(msg);
       else if ((msg.type as string) === "mesh_send") this.directMeshAwaits = this.sendingFor;
-      this.sock.send(encodeClient(route.kind === "wrap" ? this.tagMeshSend(route.wire, msg) : msg));
+      const bytes = encodeClient(route.kind === "wrap" ? this.tagMeshSend(route.wire, msg) : msg);
+      this.sock.send(bytes);
+      this.bytesQueued += bytes.length;
       this.noteSent(msg.type as string);
       this.noteAwaitingReply(msg.type as string);
       if (route.kind === "large") meshLargeSender()?.share(this, msg, route.inner);
@@ -3032,6 +3096,7 @@ export class LedMapperClient {
       }
       return;
     }
+    if (msg.type === "result_ready" && this.takeLateAnswer(msg)) return;
     const w = this.waiters.get(msg.type);
     if (w) {
       this.waiters.delete(msg.type);
@@ -3121,13 +3186,15 @@ export class LedMapperClient {
   /** Long work went out: it suspends the watchdog for `allowanceMs` or until the returned
    * function is called (its reply, its failure). Past its allowance, unanswered, it counts
    * as an unanswered frame like any other. It arms no check of its own: the watchdog runs
-   * while the app sends (a long request alone has its own deadline, or is a caller's wait). */
-  private beginLongWork(allowanceMs: number): () => void {
+   * while the app sends (a long request alone has its own deadline, or is a caller's wait).
+   * `renew` starts the allowance again (an upload that is still leaving the phone). */
+  private beginLongWork(allowanceMs: number): { end: () => void; renew: () => void } {
     const sentAt = this.now();
     const w = { sentAt, until: sentAt + allowanceMs };
     this.longWork.add(w);
-    return () => {
-      this.longWork.delete(w);
+    return {
+      end: () => void this.longWork.delete(w),
+      renew: () => void (w.until = this.now() + allowanceMs),
     };
   }
 
@@ -3222,7 +3289,7 @@ export class LedMapperClient {
    */
   async checkAlive(timeoutMs = ALIVE_CHECK_TIMEOUT_MS): Promise<boolean> {
     if (!this.isConnected) return false;
-    if (this.waiters.size > 0 || this.otaFifo.length > 0) return true;
+    if (this.waiters.size > 0 || this.otaFifo.length > 0 || this.ackFifo.length > 0) return true;
     const sock = this.sock;
     const rx = this.rxCount;
     try {
@@ -3299,8 +3366,20 @@ export class LedMapperClient {
     const win = this.sock?.uploadWindow;
     const chunkBytes = win ? Math.max(win.bytes, 1) : this.chunkBytes;
     const depth = win ? Math.max(1, win.depth) : 1;
+    // An effect (or its group module) that gets no answer fails; a map keeps waiting (a solve
+    // may follow it).
+    const effect = kind === "EFFECT" || kind === "MODULE";
+    const replyMs = effect ? UPLOAD_REPLY_TIMEOUT_MS : 0;
+    if (effect && this.unanswered) {
+      const done = await this.settleUnanswered(frame);
+      if (done) return done;
+    }
     if (frame.length <= chunkBytes) {
-      return (await this.request(msg, "result_ready")) as ResultReadyMessage;
+      try {
+        return (await this.request(msg, "result_ready", replyMs, effect)) as ResultReadyMessage;
+      } catch (e) {
+        throw effect ? this.uploadFailure(e, msg) : e;
+      }
     }
     const uploadId = (this.uploadSeq = (this.uploadSeq + 1) >>> 0);
     const inFlight: Promise<void>[] = [];
@@ -3322,7 +3401,7 @@ export class LedMapperClient {
         if (depth > 1) {
           if (last) {
             await Promise.all(inFlight.splice(0)); // every window acked: the upload is whole
-            return (await this.request(chunk, "result_ready")) as ResultReadyMessage;
+            return (await this.request(chunk, "result_ready", replyMs, effect)) as ResultReadyMessage;
           }
           const p = this.sendWindow(chunk, uploadId, seq);
           p.catch(() => undefined); // awaited below; never an unhandled rejection meanwhile
@@ -3332,9 +3411,9 @@ export class LedMapperClient {
           continue;
         }
         if (last) {
-          return (await this.request(chunk, "result_ready")) as ResultReadyMessage;
+          return (await this.request(chunk, "result_ready", replyMs, effect)) as ResultReadyMessage;
         }
-        const ack = (await this.request(chunk, "chunk_ack")) as unknown as ChunkAckMessage;
+        const ack = (await this.request(chunk, "chunk_ack", replyMs, effect)) as unknown as ChunkAckMessage;
         if (ack.uploadId !== uploadId || ack.seq !== seq) {
           throw new Error(`chunk_ack mismatch: got ${ack.uploadId}/${ack.seq}, want ${uploadId}/${seq}`);
         }
@@ -3342,28 +3421,108 @@ export class LedMapperClient {
       }
     } catch (e) {
       // Windows of this upload still in flight are moot now.
+      const moot = this.ackFifo.filter((w) => w.uploadId === uploadId);
       this.ackFifo = this.ackFifo.filter((w) => w.uploadId !== uploadId);
-      throw e;
+      for (const w of moot) w.reject(e instanceof Error ? e : new Error(String(e)));
+      throw effect ? this.uploadFailure(e, msg) : e;
     }
     // Unreachable: the loop always sends a `last` window and returns from it.
     throw new Error("chunked upload produced no final frame");
   }
 
+  /** What a failed effect upload rejects with: words for the user when the lamp never
+   * answered. The link is checked too: if the lamp is gone, not just silent, the socket is
+   * recycled and the usual reconnect follows. */
+  private uploadFailure(e: unknown, msg: ClientMessage): unknown {
+    if (!(e instanceof RequestTimeoutError) || e instanceof UploadUnansweredError) return e;
+    const m = msg as unknown as { type: string; effectId?: string };
+    let answered!: (r: ResultReadyMessage) => void;
+    const late = new Promise<ResultReadyMessage>((resolve) => (answered = resolve));
+    this.unanswered = {
+      frame: encodeClient(msg),
+      id: m.type === "submit_module" ? "fxm:" : (m.effectId ?? null),
+      sock: this.sock,
+      late,
+      answered,
+    };
+    void this.checkAlive();
+    return new UploadUnansweredError(e.replyType, m.type === "mesh_send", late);
+  }
+
+  /** The answer to an upload already given up on? It goes there, never to the request now
+   * waiting for a result_ready of its own. */
+  private takeLateAnswer(msg: ServerMessage): boolean {
+    const u = this.unanswered;
+    if (u === null) return false;
+    if (u.sock !== this.sock) {
+      this.unanswered = null;
+      return false;
+    }
+    const id = (msg as ResultReadyMessage).mapId;
+    const known = u.id === "fxm:" ? id.startsWith("fxm:") : u.id !== null && id === u.id;
+    if (!known && (this.waiters.has("result_ready") || (u.id !== null && id !== ""))) return false;
+    this.unanswered = null;
+    u.answered(msg as ResultReadyMessage);
+    return true;
+  }
+
+  /** Before another upload follows one that got no answer: the lamp may still be loading that
+   * one, and its answer would pass for the new upload's. It answers in order, so its reply to
+   * a ping means nothing older is coming. Resolves with the late answer if it came and was for
+   * the same upload (nothing to send again); rejects if the lamp still doesn't answer. */
+  private async settleUnanswered(frame: Uint8Array): Promise<ResultReadyMessage | null> {
+    const u = this.unanswered!;
+    if (u.sock !== this.sock) {
+      this.unanswered = null;
+      return null;
+    }
+    let done: ResultReadyMessage | null = null;
+    void u.late.then((r) => (done = r));
+    try {
+      await this.ping(UPLOAD_REPLY_TIMEOUT_MS);
+    } catch (e) {
+      if (!(e instanceof RequestTimeoutError)) throw e;
+      if (done === null) throw new UploadUnansweredError("time_sync_pong", u.id === null, u.late);
+    }
+    if (this.unanswered === u) this.unanswered = null;
+    const same = frame.length === u.frame.length && frame.every((b, i) => b === u.frame[i]);
+    return same ? done : null;
+  }
+
   /** Send one non-final upload window; resolves on its chunk_ack (FIFO, see ackFifo). */
   private sendWindow(chunk: ClientMessage, uploadId: number, seq: number): Promise<void> {
     return new Promise((resolve, reject) => {
-      if (!this.send(chunk)) {
+      // Like the other upload windows: on a weak link one may take longer to leave than the
+      // reply watchdog waits.
+      this.sendingLong = true;
+      let sent: boolean;
+      try {
+        sent = this.send(chunk);
+      } finally {
+        this.sendingLong = false;
+      }
+      if (!sent) {
         reject(new Error("not connected"));
         return;
       }
-      const w = { uploadId, seq, resolve, reject };
+      const long = this.beginLongWork(LONG_WORK_GRACE_MS);
+      const w = {
+        uploadId,
+        seq,
+        resolve: () => {
+          long.end();
+          resolve();
+        },
+        reject: (e: Error) => {
+          long.end();
+          reject(e);
+        },
+      };
       this.ackFifo.push(w);
-      this.schedule(() => {
-        const i = this.ackFifo.indexOf(w);
-        if (i < 0) return;
-        this.ackFifo.splice(i, 1);
-        reject(new RequestTimeoutError("chunk_ack", CHUNK_ACK_TIMEOUT_MS));
-      }, CHUNK_ACK_TIMEOUT_MS);
+      this.whenStill(CHUNK_ACK_TIMEOUT_MS, () => !this.ackFifo.includes(w), long.renew, () => {
+        this.ackFifo.splice(this.ackFifo.indexOf(w), 1);
+        w.reject(new RequestTimeoutError("chunk_ack", CHUNK_ACK_TIMEOUT_MS));
+      });
     });
   }
 
@@ -3372,8 +3531,9 @@ export class LedMapperClient {
    * with a {@link RequestTimeoutError} and the waiter is reaped — otherwise a
    * firmware that never answers (too old to know the request, or a wedged link)
    * would leave it pending forever. Callers that may legitimately take a long
-   * time (map solve -> result_ready) pass no timeout and keep that behavior. */
-  private request(msg: ClientMessage, replyType: string, timeoutMs = 0): Promise<ServerMessage> {
+   * time (map solve -> result_ready) pass no timeout and keep that behavior. With `whileStill`
+   * the deadline runs only while none of the message leaves the phone (uploads). */
+  private request(msg: ClientMessage, replyType: string, timeoutMs = 0, whileStill = false): Promise<ServerMessage> {
     return new Promise((resolve, reject) => {
       if (this.waiters.has(replyType)) {
         reject(new Error(`request already pending for ${replyType}`));
@@ -3394,7 +3554,7 @@ export class LedMapperClient {
         return;
       }
       // Long work suspends the reply watchdog until it settles or its allowance passes.
-      const endLong = longMs > 0 ? this.beginLongWork(longMs) : null;
+      const long = longMs > 0 ? this.beginLongWork(longMs) : null;
       // Wrap resolve/reject so the first of {reply, timeout, disconnect} wins and
       // the timer firing after a resolve is a harmless no-op.
       let settled = false;
@@ -3402,25 +3562,52 @@ export class LedMapperClient {
         resolve: (m: ServerMessage) => {
           if (settled) return;
           settled = true;
-          endLong?.();
+          long?.end();
           resolve(m);
         },
         reject: (e: Error) => {
           if (settled) return;
           settled = true;
-          endLong?.();
+          long?.end();
           reject(e);
         },
       };
       this.waiters.set(replyType, waiter);
-      if (timeoutMs > 0 && Number.isFinite(timeoutMs)) {
-        this.schedule(() => {
-          // A later same-type request may have replaced our waiter; only reap ours.
-          if (this.waiters.get(replyType) === waiter) this.waiters.delete(replyType);
-          waiter.reject(new RequestTimeoutError(replyType, timeoutMs));
-        }, timeoutMs);
-      }
+      const expire = (): void => {
+        // A later same-type request may have replaced our waiter; only reap ours.
+        if (this.waiters.get(replyType) === waiter) this.waiters.delete(replyType);
+        waiter.reject(new RequestTimeoutError(replyType, timeoutMs));
+      };
+      if (whileStill) this.whenStill(timeoutMs, () => settled, () => long?.renew(), expire);
+      else if (timeoutMs > 0 && Number.isFinite(timeoutMs)) this.schedule(expire, timeoutMs);
     });
+  }
+
+  /** Bytes that have left the phone, as far as the transport can tell. */
+  private bytesLeft(): number {
+    return this.bytesQueued - (this.sock?.unsentBytes ?? this.sock?.bufferedAmount ?? 0);
+  }
+
+  /** The deadline of the message just sent: `expire` runs once none of it has left the phone
+   * for `ms` (all of it gone counts as still). Later messages don't extend it. */
+  private whenStill(ms: number, settled: () => boolean, moved: () => void, expire: () => void): void {
+    const end = this.bytesQueued;
+    let left = this.bytesLeft();
+    let still = 0;
+    const check = (): void => {
+      if (settled()) return;
+      const now = this.bytesLeft();
+      if (left < end && now > left) {
+        still = 0;
+        moved();
+      } else {
+        still += UPLOAD_CHECK_MS;
+      }
+      left = Math.max(left, now);
+      if (still >= ms) expire();
+      else this.schedule(check, UPLOAD_CHECK_MS);
+    };
+    this.schedule(check, UPLOAD_CHECK_MS);
   }
 
   private failWaiters(err: Error): void {
