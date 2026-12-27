@@ -16,6 +16,27 @@
 
 use crate::sha256::Sha256;
 
+/// The SHA-256 the MIC is built on. The loader uses this crate's own ([`Sha256`]); a player
+/// that already links one (the mbedtls-backed hardware SHA) passes that to [`Sender`], so its
+/// image carries no second SHA-256 for the tunnel.
+pub trait Hash {
+    fn new() -> Self;
+    fn update(&mut self, data: &[u8]);
+    fn finish(self) -> [u8; 32];
+}
+
+impl Hash for Sha256 {
+    fn new() -> Self {
+        Sha256::new()
+    }
+    fn update(&mut self, data: &[u8]) {
+        Sha256::update(self, data)
+    }
+    fn finish(self) -> [u8; 32] {
+        Sha256::finish(self)
+    }
+}
+
 /// Frame magic ("ST", splanc tunnel).
 pub const MAGIC: [u8; 2] = *b"ST";
 /// Header: magic 2, tag 4, seq 2, frag 1 (index << 4 | count), kind 1, len 2.
@@ -41,7 +62,11 @@ pub struct Session {
     pub tag: u32,
 }
 
-fn hmac8(key: &[u8; 16], head: &[u8], body: &[u8]) -> [u8; MIC] {
+/// A frame's MIC: HMAC-SHA256 over its header and payload, truncated.
+pub type Mac = fn(&[u8; 16], &[u8], &[u8]) -> [u8; MIC];
+
+/// The MIC on SHA-256 `H` (a [`Sender`] built with [`Sender::with_hash`] uses it).
+pub fn hmac8<H: Hash>(key: &[u8; 16], head: &[u8], body: &[u8]) -> [u8; MIC] {
     let mut k = [0u8; 64];
     k[..16].copy_from_slice(key);
     let mut ipad = [0x36u8; 64];
@@ -50,12 +75,12 @@ fn hmac8(key: &[u8; 16], head: &[u8], body: &[u8]) -> [u8; MIC] {
         ipad[i] ^= k[i];
         opad[i] ^= k[i];
     }
-    let mut h = Sha256::new();
+    let mut h = H::new();
     h.update(&ipad);
     h.update(head);
     h.update(body);
     let inner = h.finish();
-    let mut h = Sha256::new();
+    let mut h = H::new();
     h.update(&opad);
     h.update(&inner);
     let full = h.finish();
@@ -69,7 +94,7 @@ fn ct_eq(a: &[u8], b: &[u8]) -> bool {
 }
 
 /// Write one frame; returns its length (0 if `out` is too small).
-fn build(s: &Session, seq: u16, idx: u8, count: u8, kind: u8, payload: &[u8], out: &mut [u8]) -> usize {
+fn build(s: &Session, mac: Mac, seq: u16, idx: u8, count: u8, kind: u8, payload: &[u8], out: &mut [u8]) -> usize {
     let n = HEADER + payload.len() + MIC;
     if out.len() < n || payload.len() > FRAG {
         return 0;
@@ -81,7 +106,7 @@ fn build(s: &Session, seq: u16, idx: u8, count: u8, kind: u8, payload: &[u8], ou
     out[9] = kind;
     out[10..12].copy_from_slice(&(payload.len() as u16).to_le_bytes());
     out[HEADER..HEADER + payload.len()].copy_from_slice(payload);
-    let mic = hmac8(&s.key, &out[..HEADER], payload);
+    let mic = mac(&s.key, &out[..HEADER], payload);
     out[HEADER + payload.len()..n].copy_from_slice(&mic);
     n
 }
@@ -106,7 +131,7 @@ pub enum Reject {
     Mic,
 }
 
-fn parse<'a>(s: &Session, f: &'a [u8]) -> Result<Parsed<'a>, Reject> {
+fn parse<'a>(s: &Session, mac: Mac, f: &'a [u8]) -> Result<Parsed<'a>, Reject> {
     if f.len() < HEADER + MIC || f[0..2] != MAGIC {
         return Err(Reject::Shape);
     }
@@ -118,7 +143,7 @@ fn parse<'a>(s: &Session, f: &'a [u8]) -> Result<Parsed<'a>, Reject> {
         return Err(Reject::Session);
     }
     let payload = &f[HEADER..HEADER + len];
-    if !ct_eq(&hmac8(&s.key, &f[..HEADER], payload), &f[HEADER + len..]) {
+    if !ct_eq(&mac(&s.key, &f[..HEADER], payload), &f[HEADER + len..]) {
         return Err(Reject::Mic);
     }
     let (idx, count) = (f[8] >> 4, f[8] & 0x0f);
@@ -157,6 +182,7 @@ pub struct SendStats {
 #[derive(Clone, Copy, Debug)]
 pub struct Sender {
     pub session: Session,
+    mac: Mac,
     seq: u16,
     len: usize,
     next_frag: u8,
@@ -168,7 +194,12 @@ pub struct Sender {
 
 impl Sender {
     pub fn new(session: Session) -> Self {
-        Sender { session, seq: 0, len: 0, next_frag: 0, tries: 0, retry_at: 0, state: SendState::Idle, stats: SendStats::default() }
+        Self::with_hash::<Sha256>(session)
+    }
+
+    /// A sender whose MICs use SHA-256 `H` (a player passes its hardware one).
+    pub fn with_hash<H: Hash>(session: Session) -> Self {
+        Sender { session, mac: hmac8::<H>, seq: 0, len: 0, next_frag: 0, tries: 0, retry_at: 0, state: SendState::Idle, stats: SendStats::default() }
     }
 
     /// The sequence number of the message in flight (or last sent).
@@ -209,7 +240,7 @@ impl Sender {
         let count = frags(self.len);
         let i = self.next_frag as usize;
         let part = &msg[(i * FRAG).min(self.len)..((i + 1) * FRAG).min(self.len)];
-        let n = build(&self.session, self.seq, self.next_frag, count, KIND_MSG, part, out);
+        let n = build(&self.session, self.mac, self.seq, self.next_frag, count, KIND_MSG, part, out);
         self.next_frag += 1;
         if self.next_frag >= count {
             self.state = SendState::Waiting;
@@ -221,7 +252,7 @@ impl Sender {
 
     /// A frame from the receiver: the reply's payload if it answers the message in flight.
     pub fn on_frame<'a>(&mut self, f: &'a [u8]) -> Option<&'a [u8]> {
-        let p = match parse(&self.session, f) {
+        let p = match parse(&self.session, self.mac, f) {
             Ok(p) if p.kind == KIND_REPLY => p,
             Ok(_) => return None,
             Err(_) => {
@@ -280,7 +311,7 @@ impl Receiver {
     /// Take a frame; fragments go into `buf` (at least [`MAX_MSG`] bytes or the largest
     /// message expected).
     pub fn on_frame(&mut self, f: &[u8], buf: &mut [u8]) -> RxEvent {
-        let p = match parse(&self.session, f) {
+        let p = match parse(&self.session, hmac8::<Sha256>, f) {
             Ok(p) => p,
             Err(e) => {
                 self.stats.rejected += 1;
@@ -338,7 +369,7 @@ impl Receiver {
         }
         self.reply[..payload.len()].copy_from_slice(payload);
         self.reply_len = payload.len();
-        build(&self.session, self.done, 0, 1, KIND_REPLY, payload, out)
+        build(&self.session, hmac8::<Sha256>, self.done, 0, 1, KIND_REPLY, payload, out)
     }
 
     /// The cached reply again (for [`RxEvent::Duplicate`]); 0 if none was made.
@@ -346,7 +377,7 @@ impl Receiver {
         if self.reply_len == 0 {
             return 0;
         }
-        build(&self.session, self.done, 0, 1, KIND_REPLY, &self.reply[..self.reply_len], out)
+        build(&self.session, hmac8::<Sha256>, self.done, 0, 1, KIND_REPLY, &self.reply[..self.reply_len], out)
     }
 }
 

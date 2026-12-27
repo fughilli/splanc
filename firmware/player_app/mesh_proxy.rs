@@ -12,6 +12,22 @@ use splanc_ota::tunnel::{self, SendState, Sender, Session, MAX_FRAME, MAX_REPLY}
 
 use ledmapper_netstack::p2p;
 
+/// The player's SHA-256 (swarm_net's, mbedtls-backed on the C6: the hardware SHA) for the
+/// tunnel's MICs, so the image carries no second SHA-256 just for member updates.
+pub struct HwSha(swarm_net::crypto::Sha256);
+
+impl tunnel::Hash for HwSha {
+    fn new() -> Self {
+        HwSha(swarm_net::crypto::Sha256::new())
+    }
+    fn update(&mut self, data: &[u8]) {
+        self.0.update(data)
+    }
+    fn finish(self) -> [u8; 32] {
+        self.0.finish()
+    }
+}
+
 /// The largest OTA message the proxy carries (an `ota_chunk`: 4 KB + its envelope).
 pub const MSG_CAP: usize = tunnel::FRAG * 4;
 /// No tunnel traffic this long: the update is over (the member returns to its app).
@@ -61,7 +77,7 @@ impl Proxy {
         if buf.is_null() {
             return None;
         }
-        Some(Proxy { node, mac, sender: Sender::new(session), buf, msg_len: 0, frame_len: 0, reply: [0; MAX_REPLY], reply_len: 0, last_us: now_us, stats: ProxyStats::default() })
+        Some(Proxy { node, mac, sender: Sender::with_hash::<HwSha>(session), buf, msg_len: 0, frame_len: 0, reply: [0; MAX_REPLY], reply_len: 0, last_us: now_us, stats: ProxyStats::default() })
     }
 
     fn msg(&mut self) -> &mut [u8] {
