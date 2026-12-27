@@ -667,8 +667,16 @@ def run(args: argparse.Namespace) -> int:
                     max(0.0, t0 + (r + 1) * args.resend_gap_ms / 1000 - time.monotonic())
                 )
             status = {}
+            # With skip_gateway the gateway's direct reply is itself a result{opId, OK} with no
+            # members (mesh_gw.rs), which Gw files under results too: wait for the pushed one.
+            deadline = time.monotonic() + args.resend_timeout_ms / 1000 + 15.0
             for op in ops:
-                res = await gw.result(op, args.resend_timeout_ms / 1000 + 15.0)
+                res = None
+                while time.monotonic() < deadline:
+                    res = await gw.result(op, max(0.0, deadline - time.monotonic()))
+                    if res is None or res[1].get("members"):
+                        break
+                    await asyncio.sleep(0.1)
                 status[op] = member_status(res[1] if res else None).get(cid) or "NO_RESULT"
             await asyncio.sleep(1.0)
             after = gw_counts(gw_line(a))
