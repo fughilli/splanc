@@ -415,7 +415,7 @@ peak memory in the tests and comparing it with 512 MB, not by running out.</p>
 <section id="what-it-has-and-what-it-lacks">
 <h3>2.2 What it has, and what it lacks<a class="headerlink" href="#what-it-has-and-what-it-lacks" title="Link to this heading">¶</a></h3>
 <ul class="simple">
-<li><p><strong>Power:</strong> PoE from the rack switch (port 1). It always has Ethernet. The harness can
+<li><p><strong>Power:</strong> PoE from the rack switch (port 9 since 2026-12-27; port 1 before). It always has Ethernet. The harness can
 power-cycle that one port (§2.5), so a hard hang that the watchdogs don’t catch gets a cold
 boot without hands (§4.4).</p></li>
 <li><p><strong>Management link:</strong> its own Ethernet (<code class="docutils literal notranslate"><span class="pre">enu1u1u1</span></code>, 192.168.68.0/22, the rack LAN that rig-1’s
@@ -476,6 +476,13 @@ every OTA. <code class="docutils literal notranslate"><span class="pre">//pi/hit
 unrecorded, or more than 7 days older (by commit date) than what the bridge runs. The desk
 watchdog runs it, so a stale recovery shows up as a <code class="docutils literal notranslate"><span class="pre">RECOVERY-*</span></code> line. Re-seed from main when
 it fires.</p></li>
+<li><p><strong>Proven on hardware only since 2026-12-27.</strong> The first real run found that this path had
+never worked: stage 1 found no network (the 3B+’s LAN7515 shows up behind USB seconds after
+<code class="docutils literal notranslate"><span class="pre">udevadm</span> <span class="pre">settle</span></code>), and after the write a bare <code class="docutils literal notranslate"><span class="pre">wait</span></code> hung on stage 1’s own log job, so the
+bridge never rebooted. The hook now waits for the NIC, its link and a DHCP lease itself, waits
+only for its checksum job, and always ends in a reboot (30 min limit), logging each step to
+the console. A full run with no manual step then passed: forced at 05:17:35Z, lease and
+download 41 s later, back on SSH on the new card 305 s after the force.</p></li>
 <li><p><strong>Limit:</strong> the ROM only falls back when it can’t read <code class="docutils literal notranslate"><span class="pre">bootcode.bin</span></code>. If <code class="docutils literal notranslate"><span class="pre">bootcode.bin</span></code> is
 readable but corrupt, or a later file is bad (<code class="docutils literal notranslate"><span class="pre">start.elf</span></code>, <code class="docutils literal notranslate"><span class="pre">config.txt</span></code>, the kernel, the
 initrd), the Pi hangs. A PoE cycle (§2.5) gives it another boot, which helps a transient hang
@@ -488,12 +495,15 @@ but not a bad file on a readable card: that still needs hands.</p></li>
 rack LAN. <code class="docutils literal notranslate"><span class="pre">pi/hitl/harness/poe_switch.py</span></code> drives its web UI over HTTP: log in, read
 <code class="docutils literal notranslate"><span class="pre">PoeConfigRpm.htm</span></code>, post <code class="docutils literal notranslate"><span class="pre">poe_port_config.cgi</span></code>, log out.</p>
 <ul class="simple">
-<li><p><strong>One port only.</strong> rig-3 is on port 1, found read-only from the switch’s port counters: a
-3000-packet burst from rig-1 to rig-3 showed only on ports 1 and 10 (rig-1), and a burst to
-the gateway did not touch port 1. Port 1 is also the PoE port drawing a Pi 3B+’s 3.7 W. The
+<li><p><strong>One port only.</strong> The bridge is on port 9 (<code class="docutils literal notranslate"><span class="pre">BRIDGE_PORT</span></code>), found read-only from the switch’s
+port counters: on 2026-12-27, after the owner recabled it with rig-4, a 3000-packet burst from
+rig-1 to the bridge showed only on ports 9 and 10 (rig-1), and one to rig-4 only on 13 and 10.
+Port 9 is also the PoE port drawing a Pi 3B+’s ~3.5 W. (Until then it was port 1, found the
+same way on 2026-12-17.) After any recabling, find it the same way and change the constant. The
 port is a constant, not an argument, and the form builder refuses any other port. The form
 changes only the PoE state; priority and power limit are sent as the UI’s “no change”.</p></li>
-<li><p><strong>Guard:</strong> it won’t turn port 1 off when port 1 powers nothing (a recabled rack), and it
+<li><p><strong>Guard:</strong> it won’t turn the port off when it powers nothing, or powers something that
+doesn’t draw like a Pi 3B+ (1.5-6 W; a rig’s Pi 5 draws ~10 W): a recabled rack. And it
 always turns the port back on, even when the off step fails.</p></li>
 <li><p><strong>No flash save:</strong> a cycle ends with the port enabled, which is what the saved config says.</p></li>
 <li><p><strong>Reach:</strong> through a forward from a reservation on rig-1 (<code class="docutils literal notranslate"><span class="pre">Reservation.forward(switch,</span> <span class="pre">80)</span></code>).</p></li>
@@ -785,7 +795,7 @@ rollback reboot).</p></li>
 stage 1 is probably rewriting the card (§2.4). It has an address and no firewall; the booted
 bridge’s firewall drops such probes. Wait up to 15 minutes while that holds. To force this
 path from a working system, <code class="docutils literal notranslate"><span class="pre">rm</span> <span class="pre">/boot/firmware/bootcode.bin</span> <span class="pre">&amp;&amp;</span> <span class="pre">reboot</span></code>.</p></li>
-<li><p><strong>PoE cycle:</strong> power port 1 off for 10 s and on again (§2.5), then wait for steps 1 and 2 to
+<li><p><strong>PoE cycle:</strong> power the bridge’s port off for 10 s and on again (§2.5), then wait for steps 1 and 2 to
 play out again after the cold boot. Never more than one cycle per recovery.</p></li>
 <li><p><strong>Hands:</strong> still down, the test <strong>fails</strong> and names the unit (owner rule: a broken rig is a CI
 failure, never a skip). The harness cordons <code class="docutils literal notranslate"><span class="pre">pi-bridge-1</span></code> and files one desk TODO. DHCP can
