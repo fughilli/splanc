@@ -113,3 +113,24 @@ SCENARIOS += [
         expect=STORAGE_NOTE,
     ),
 ]
+
+# A lamp that couldn't start with its saved settings (`safestart`, Welcome.safe_start): the
+# device list and its page say so, with the way to the setting.
+SAFE_START = ".safe-start-card"
+SCENARIOS += [
+    Scenario(
+        "connect-50-safe-start-list",
+        "#/devices",
+        search="?demo=device,safestart",
+        steps=[("wait_for", SAFE_START, 15000)],
+        expect=SAFE_START,
+    ),
+    Scenario(
+        "connect-51-safe-start-lamp",
+        "#/maps",
+        search="?demo=device,safestart",
+        steps=[*DEVICE_DETAILS, ("wait_for", ".device-detail " + SAFE_START, 15000)],
+        root=".device-detail",
+        expect=".device-detail " + SAFE_START,
+    ),
+]
