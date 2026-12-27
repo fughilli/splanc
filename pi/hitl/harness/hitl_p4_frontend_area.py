@@ -17,6 +17,8 @@ On one P4 board with its C6 (rig-4's esp32p4-c6 units):
              boot record is switched: both slots now hold the new layout.
   downgrade  update the older package back (over two new-layout slots): it boots, the C6 comes up on that image's
              front end, settings kept.
+  late       this tree with a running effect, updated onto itself, perf reports between
+             chunks only (no resets): the late-frame comparison on its own.
   noareas    USB-flash this tree with a partition table that has an entry at 0x800000: the
              P4 refuses the areas, and an update keeps the front end after the image in
              the slot (as 1.19.x did) and still brings the C6 up. Then the board gets the
@@ -333,6 +335,25 @@ def scenario_noareas(res: Reservation, args, new_pkg: bytes) -> list[str]:
     return why
 
 
+def scenario_late(res: Reservation, args, new_pkg: bytes) -> list[str]:
+    """This tree at 1024+1024 with Ethernet and a running effect, updated onto itself with
+    perf reports between chunks: late frames while the area is written against while the
+    slot is (what an update does today)."""
+    log = flash(res, args.new_bundle, args.monitor_seconds)
+    host, port = dut_target(provision(res, log, args), "wss")
+    with res.forward(host, port) as local:
+        url = f"wss://localhost:{local}/ws"
+        os.environ.setdefault("HITL_FXB_RUNFILE", "_main/pi/hitl/harness/plasmaHueFixed.fxb")
+        asyncio.run(_configure(url, Shape(1024, 1024, 0)))
+        image = oc.split_package(new_pkg)[1]
+        split = core.bundle_at(image)
+        samples = asyncio.run(update(url, new_pkg, cuts=[], on_cut=None, perf=True))
+    late = core.late_by_phase(samples, split)
+    print(f"[late] slot {late.slot} area {late.area}", flush=True)
+    v = core.late_verdict(late)
+    return [f"late: {v}"] if v else []
+
+
 def run(args) -> int:
     old_pkg = open(args.old_ota, "rb").read()
     new_pkg = open(args.new_ota, "rb").read()
@@ -348,11 +369,14 @@ def run(args) -> int:
                 why += scenario_chain(res, args, old_pkg, new_pkg)
             elif name == "noareas":
                 why += scenario_noareas(res, args, new_pkg)
+            elif name == "late":
+                why += scenario_late(res, args, new_pkg)
             else:
                 raise HarnessError(f"no scenario {name!r}")
         except (HarnessError, ReserveError, oc.OtaError, subprocess.CalledProcessError) as e:
             why.append(f"{name}: {e}")
         finally:
+            print(f"[fe] after {name}: {why or 'all checks passed'}", flush=True)
             res.release()
             if why:
                 print(res.serial_tail(400), file=sys.stderr)
