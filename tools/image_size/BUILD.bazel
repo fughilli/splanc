@@ -18,6 +18,8 @@ py_test(
     name = "image_size_test",
     size = "small",
     srcs = ["image_size_test.py"],
+    data = ["//firmware/p4/frontend_area:frontend_area.h"],
+    env = {"FRONTEND_AREA_H": "$(rootpath //firmware/p4/frontend_area:frontend_area.h)"},
     deps = [":image_size"],
 )
 

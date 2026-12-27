@@ -22,7 +22,17 @@ import json
 import os
 import unittest
 
-from image_size import Check, ota_image, parse_table, read_bundle, smallest_ota_slot, space_at
+from image_size import (
+    AREA_SIZE,
+    Check,
+    areas_for,
+    ota_image,
+    parse_table,
+    read_bundle,
+    smallest_ota_slot,
+    space_at,
+    split_payload,
+)
 
 
 def rf(rel: str) -> str:
@@ -61,17 +71,19 @@ class ReleaseImageSizeTest(unittest.TestCase):
 
         def bundle(key, var):
             b = read_bundle(one(var, ".tar"))
+            areas = areas_for(b.chip, b.table)
             for off, img in sorted(b.images.items()):
-                what, space = space_at(b.table, off)
+                what, space = space_at(b.table, off, areas)
                 add(f"{key}: {b.names[off]}", f"{what} at {off:#x}", len(img), space)
             return b
 
-        def update(key, var, table, app):
+        def update(key, var, table, app, front_end=b""):
             pkg, manifest = one(var, ".ota"), one(var, ".manifest")
-            img = ota_image(pkg, len(manifest))
-            if pkg[: len(manifest)] != manifest or img != app:
+            img, after = split_payload(ota_image(pkg, len(manifest)))
+            if pkg[: len(manifest)] != manifest or img != app or after != front_end:
                 cls.problems.append(
                     f"{key}: the package is not the manifest followed by the bundle's app image"
+                    + (" and front end" if front_end else "")
                 )
             slot = smallest_ota_slot(table)
             add(
@@ -80,9 +92,33 @@ class ReleaseImageSizeTest(unittest.TestCase):
                 len(img),
                 slot.size,
             )
+            if front_end:
+                add(
+                    f"{key}: front end into the slot's area",
+                    "a front-end area",
+                    len(after),
+                    AREA_SIZE,
+                )
+                # A 1.19.x lamp writes the whole payload into its slot and refuses one that
+                # is bigger: until updates from 1.19.x are no longer supported, the payload
+                # (image + padding + front end) must fit one slot. Drop this check and its
+                # budget entry then (firmware/p4/frontend_area/frontend_area.h).
+                add(
+                    f"{key}: whole payload into a 1.19.x slot",
+                    f"partition {slot.label} (as 1.19.x writes it)",
+                    len(ota_image(pkg, len(manifest))),
+                    slot.size,
+                )
 
         p4 = bundle("P4 USB bundle", "P4_BUNDLE")
-        update("P4 update", "P4_OTA", p4.table, p4.images[smallest_ota_slot(p4.table).offset])
+        p4_app0 = smallest_ota_slot(p4.table).offset
+        update(
+            "P4 update",
+            "P4_OTA",
+            p4.table,
+            p4.images[p4_app0],
+            p4.images.get(min(areas_for(p4.chip, p4.table)), b""),
+        )
         bundle("C6 plain bundle", "C6_BUNDLE")
         c6o = bundle("C6 loader + app bundle", "C6_OTA_BUNDLE")
         update("C6 update", "C6_OTA", c6o.table, c6o.images[smallest_ota_slot(c6o.table).offset])
