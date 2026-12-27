@@ -239,6 +239,7 @@ py_library(
         "p4_big_lamp_core.py",
         "p4_eth_ddp_core.py",
         "p4_eth_runtime_core.py",
+        "p4_frame_ab_core.py",
         "p4_reserve_faults_core.py",
         "phase_timer.py",
         "poe_switch.py",
@@ -1618,6 +1619,35 @@ py_test(
         "hitl",
         "manual",
     ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# Frame times of two P4 images on one board at 1024+1024 LEDs with Ethernet on
+# (hitl_p4_frame_ab.py): each effect alone and in crossfades, rounds alternating A, B. For
+# changes that must not cost frame time (build flags). Pure verdict in p4_frame_ab_core.py.
+#   bazel run //pi/hitl/harness:p4_frame_ab -- --a A.tar --b B.tar --server http://hitl-rig-4:8087
+py_binary(
+    name = "p4_frame_ab",
+    srcs = [
+        "fx_bench.py",
+        "hitl_map_upload.py",
+        "hitl_p4_big_lamp.py",
+        "hitl_p4_eth_runtime.py",
+        "hitl_p4_frame_ab.py",
+    ],
+    data = [
+        "//firmware/fx_perf_bench:effect_sources",
+        "//fx_compiler:fx_compile",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    imports = ["."],
+    main = "hitl_p4_frame_ab.py",
+    tags = ["manual"],
     deps = [
         ":harness",
         "//pi/server",
