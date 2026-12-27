@@ -175,3 +175,76 @@ def test_m4loss_thrown_out_by_the_ap_fails_even_within_the_bound():
 
 def test_m4loss_that_never_took_fails():
     assert "injection never took" in _m4loss("")["problems"][0]
+
+
+# -- console fault injections: acknowledged, re-sent once, else a bench fault (train 1227-501) --
+
+
+class _Console:
+    """A fake probe console: answers each write with `acks` lines (None = lost)."""
+
+    def __init__(self, acks):
+        self.acks = list(acks)
+        self.lines = []
+        self.writes = []
+
+    def write(self, data):
+        self.writes.append(data)
+        ack = self.acks.pop(0) if self.acks else None
+        if ack:
+            self.lines.append((rejoin_probe.time.monotonic(), ack))
+        return True
+
+    def snapshot(self, since=0.0):
+        return [x for x in self.lines if x[0] >= since]
+
+
+DEAF_ACK = "[t=11223] [wifi] console: the next boot ignores auth answers to the factory MAC"
+
+
+def test_inject_acknowledged_first_time():
+    con = _Console([DEAF_ACK])
+    assert rejoin_probe.inject(con, "deaf", wait_s=0.05) == (True, 0)
+    assert con.writes == [b"WIFI DEAF\n"]
+
+
+def test_inject_lost_once_is_re_sent_and_counted():
+    con = _Console([None, DEAF_ACK])
+    assert rejoin_probe.inject(con, "deaf", wait_s=0.05) == (True, 1)
+    assert con.writes == [b"WIFI DEAF\n", b"WIFI DEAF\n"]
+
+
+def test_inject_lost_twice_is_reported():
+    con = _Console([None, None])
+    assert rejoin_probe.inject(con, "deaf", wait_s=0.05) == (False, 1)
+    # Another command's ack does not count.
+    con = _Console(["[t=1] [wifi] console: no sequence carry into the next boot", None])
+    assert rejoin_probe.inject(con, "deaf", wait_s=0.05)[0] is False
+
+
+def test_every_injecting_mode_has_a_command_and_an_ack():
+    for mode, names in rejoin_probe.INJECTIONS.items():
+        for n in names:
+            assert rejoin_probe.INJECTION_CMD[n].endswith(b"\n") and rejoin_probe.INJECTION_ACK[n]
+    assert rejoin_probe.INJECTIONS["deaf"] == ["deaf", "cold"]
+
+
+def test_grade_a_lost_injection_is_a_bench_fault_not_a_firmware_problem():
+    ok = [core.parse_probe(_probe("deaf", 13.0, serial=SERIAL_ALT, resends=0)) for _ in range(2)]
+    lost = core.parse_probe(_probe("deaf", 10.98, serial="", injection_lost="deaf", resends=1, i=2))
+    g = core.grade(ok + [lost], {"deaf": 18.0}, 3)
+    assert g["verdict"] == "FAIL"
+    assert (
+        g["problems"] == []
+    ), "not the firmware's: neither 'never left the factory MAC' nor too few"
+    assert g["bench"] == ["deaf: the DUT console lost deaf even after a re-send (rounds [2])"]
+    s = g["stats"]["deaf"]
+    assert (s["graded"], s["injections_lost"], s["console_resends"]) == (2, 1, 1)
+    assert "resends=1" in core.result_line("c6-11f914", g)
+
+
+def test_grade_a_re_sent_injection_that_took_passes_and_stays_visible():
+    rs = [core.parse_probe(_probe("deaf", 13.0, serial=SERIAL_ALT, resends=n)) for n in (0, 1, 0)]
+    g = core.grade(rs, {"deaf": 18.0}, 3)
+    assert g["verdict"] == "PASS" and g["bench"] == []
+    assert g["stats"]["deaf"]["console_resends"] == 1
