@@ -189,4 +189,4 @@ def test_recovered_bridge_that_refuses_the_key_names_the_rung(fake, key) -> None
     with pytest.raises(br.BridgeKeyRefused) as e:
         br.ensure_healthy(res, "a", key)
     msg = str(e.value.code)
-    assert "after its recovery (netboot)" in msg and "seed-bridge-recovery.sh" in msg
+    assert "after its recovery (netboot)" in msg and "golden.meta.json" in msg

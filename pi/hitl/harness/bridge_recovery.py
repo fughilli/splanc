@@ -165,22 +165,23 @@ class BridgeKeyMissing(SystemExit):
 
 class BridgeKeyRefused(SystemExit):
     """The bridge answers SSH but refuses this run's key: a key setup problem, not a down
-    bridge. No recovery runs (a reboot can't change it, and a netboot puts back the golden
-    card, which may predate the key); the message says how to put the key back."""
+    bridge. No recovery runs (a reboot can't change it); the message says where the key
+    comes from and how to put it back."""
 
 
 def key_refused_message(unit: str, key: str, rung: str | None = None) -> str:
     after = f" after its recovery ({rung})" if rung else ""
     return (
         f"[bridge_recovery] FAIL: {unit} answers SSH{after} but refuses the key {key}. "
-        "Its root logins come from /var/lib/splanc-ssh/authorized_keys (kept across reboots "
-        "and updates) and from the -hitl image; a bridge put back from rig-1's netboot "
-        "recovery image has the golden card, which may predate the bridge test key (D-967). "
-        f"Put it back: in a reservation of {unit}, log in with the rig deploy key and append "
-        "pi/bridge/image/hitl/bridge_test_key.pub to /var/lib/splanc-ssh/authorized_keys "
-        "(install -d -m 700 /var/lib/splanc-ssh first). For good: re-seed rig-1's recovery "
-        "image from a commit that has that .pub (pi/hitl/scripts/seed-bridge-recovery.sh; a "
-        "rig host change, owner approval). Not checking or recovering it further."
+        "Its root logins come from the -hitl image (pi/bridge/image/nix/hitl.nix lists "
+        "pi/bridge/image/hitl/bridge_test_key.pub) and /var/lib/splanc-ssh/authorized_keys. "
+        "rig-1's netboot recovery image carries the key since 12-27 (golden rev dad7d3d9, "
+        "D-967), so a refusal means the card holds an older image or the golden image was "
+        "re-seeded from a commit without the .pub: check "
+        "/var/lib/hitl-bridge-recovery/http/golden.meta.json on rig-1. "
+        f"Quick fix: in a reservation of {unit}, log in with the rig deploy key and append "
+        "the .pub to /var/lib/splanc-ssh/authorized_keys (install -d -m 700 "
+        "/var/lib/splanc-ssh first). Not checking or recovering it further."
     )
 
 
