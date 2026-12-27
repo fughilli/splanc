@@ -604,6 +604,82 @@ def run(args: argparse.Namespace) -> int:
                 await asyncio.sleep(max(0.0, 1.2 - (time.monotonic() - t0)))
             p["sent"], p["ok"] = sent, ok
 
+        # ---- resend proof (--resend-n): controls lost on a lossy link, sent again -------
+        # b leaves the air so c hears only a (no flood relay around the link under test); N
+        # controls to c alone, --resend-gap-ms apart and not awaited one by one (the app's
+        # pace), alternating two settings that never supersede each other back to back.
+        def gw_line(d: TimeDut) -> str:
+            m = d.mark()
+            d.send("MESH INFO")
+            try:
+                d.wait_raw(r"\[mesh\] infoend", 8.0, m)
+            except TimeoutError:
+                return ""
+            return next((t for t in d.since(m) if "[mesh] gw sends=" in t), "")
+
+        def gw_counts(line: str) -> dict:
+            keys = (
+                "ops",
+                "complete",
+                "timed_out",
+                "evicted",
+                "resent",
+                "resend_dropped",
+                "resealed",
+                "resend_superseded",
+                "resend_evicted",
+                "covered",
+            )
+            out = {}
+            for k in keys:
+                mm = re.search(rf"\b{k}=(\d+)", line)
+                if mm:
+                    out[k] = int(mm.group(1))
+            return out
+
+        async def resend(p: dict) -> None:
+            gw: Gw = st["gw"]
+            cid = st["ids"]["c"]
+            b.cmd("MESH AIR off", "ok", 5.0)
+            await asyncio.sleep(3.0)
+            before = gw_counts(gw_line(a))
+            inner = (
+                {"type": "set_brightness", "brightness": 0.55},
+                {"type": "set_crossfade", "position": 0.25, "mode": 0},
+                {"type": "set_brightness", "brightness": 0.45},
+                {"type": "set_crossfade", "position": 0.75, "mode": 0},
+            )
+            ops = [700 + r for r in range(args.resend_n)]
+            t0 = time.monotonic()
+            for r, op in enumerate(ops):
+                await gw.request(
+                    mesh_send(
+                        inner[r % 4],
+                        op,
+                        targets={"nodes": [cid], "skip_gateway": True},
+                        timeout_ms=args.resend_timeout_ms,
+                    )
+                )
+                await asyncio.sleep(
+                    max(0.0, t0 + (r + 1) * args.resend_gap_ms / 1000 - time.monotonic())
+                )
+            status = {}
+            for op in ops:
+                res = await gw.result(op, args.resend_timeout_ms / 1000 + 3.0)
+                status[op] = member_status(res[1] if res else None).get(cid) or "NO_RESULT"
+            await asyncio.sleep(1.0)
+            after = gw_counts(gw_line(a))
+            p["n"], p["gap_ms"], p["timeout_ms"] = (
+                args.resend_n,
+                args.resend_gap_ms,
+                args.resend_timeout_ms,
+            )
+            p["ok"] = sum(v == "MESH_MEMBER_OK" for v in status.values())
+            p["lost"] = [op for op, v in status.items() if v != "MESH_MEMBER_OK"]
+            p["lost_status"] = {str(op): status[op] for op in p["lost"]}
+            p["gw"] = {k: after.get(k, 0) - before.get(k, 0) for k in after}
+            b.cmd("MESH AIR on", "ok", 5.0)
+
         # ---- T2: a foreign mesh, and outside the pairing window -------------------------
         async def foreign(p: dict) -> None:
             e = st["c_entry"]
@@ -808,6 +884,21 @@ def run(args: argparse.Namespace) -> int:
         async def flow() -> None:
             if args.ble:
                 return await flow_ble()
+            if args.resend_n:
+                try:
+                    await phase("form", form)
+                    await phase("nearby", nearby)
+                    await phase("invite", invite)
+                    await phase("control", control)
+                    await phase("resend", resend)
+                finally:
+                    gw = st.get("gw")
+                    if gw is not None:
+                        try:
+                            await gw.close()
+                        except Exception:  # noqa: BLE001
+                            pass
+                return
             try:
                 await phase("form", form)
                 await phase("nearby", nearby)
@@ -891,6 +982,14 @@ def main() -> int:
     )
     ap.add_argument("--effect-ctl-s", type=float, default=2.4, help="control during the share")
     ap.add_argument("--leds", type=int, default=60)
+    ap.add_argument(
+        "--resend-n",
+        type=int,
+        default=0,
+        help="resend proof: controls to c with b off the air (0: off)",
+    )
+    ap.add_argument("--resend-gap-ms", type=int, default=300)
+    ap.add_argument("--resend-timeout-ms", type=int, default=3000)
     ap.add_argument("--form-timeout", type=float, default=40.0)
     ap.add_argument("--listed-timeout", type=float, default=60.0)
     ap.add_argument("--join-timeout", type=float, default=30.0)
