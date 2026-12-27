@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 5880,
+    "test_cases": 5886,
     "test_cases_owned": 1034,
-    "test_cases_unowned": 4846,
+    "test_cases_unowned": 4852,
     "test_cases_quarantined": 0,
     "gaps": 76
   },
@@ -4195,7 +4195,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1675,
+        "cases": 1681,
         "owned": 192,
         "quarantined": 0,
         "owners": [
@@ -25902,6 +25902,26 @@
       "file": "pi/hitl/tests/test_heavy_effect_reachability_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_a_boot_that_never_completes_gives_up_and_leaves_the_full_window",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_flash_post::test_a_boot_that_never_completes_gives_up_and_leaves_the_full_window",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_flash_post.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_a_complete_boot_needs_every_line_after_the_last_reset",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_flash_post::test_a_complete_boot_needs_every_line_after_the_last_reset",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_flash_post.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_a_plain_bundle_returns_once_its_steps_are_done",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_hitl_flash_post::test_a_plain_bundle_returns_once_its_steps_are_done",
@@ -26022,6 +26042,16 @@
       "file": "pi/hitl/tests/test_hitl_flash_post.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_tests_about_the_flash_or_the_boot_keep_the_second_boot",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_flash_post::test_tests_about_the_flash_or_the_boot_keep_the_second_boot",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_flash_post.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_the_caller_can_say_what_it_expects",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_hitl_flash_post::test_the_caller_can_say_what_it_expects",
@@ -26062,6 +26092,16 @@
       "file": "pi/hitl/tests/test_hitl_flash_post.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_the_watched_boot_ends_soon_after_its_last_line_on_one_open",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_flash_post::test_the_watched_boot_ends_soon_after_its_last_line_on_one_open",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_flash_post.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_toolbox_ships_the_file_and_the_shim_falls_back",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_hitl_flash_post::test_toolbox_ships_the_file_and_the_shim_falls_back",
@@ -26075,6 +26115,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_unanswered_steps_give_up_and_still_wait_for_valid",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_hitl_flash_post::test_unanswered_steps_give_up_and_still_wait_for_valid",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_flash_post.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_when_one_boot_is_enough",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_flash_post::test_when_one_boot_is_enough",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -33947,6 +33997,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_provision::test_stop_on_match_without_a_match_runs_to_the_capture_bound_and_keeps_its_rc",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_provision::test_stop_on_match_without_a_match_runs_to_the_capture_bound_and_keeps_its_rc",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_provision.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_provision::test_the_apps_first_line_proves_the_boot_without_the_rom_banner",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_provision::test_the_apps_first_line_proves_the_boot_without_the_rom_banner",
       "owner": null,
       "via": null,
       "status": "passed",
