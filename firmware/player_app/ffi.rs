@@ -1644,6 +1644,16 @@ pub unsafe extern "C" fn lm_player_set_extra_feature(f: *const u8, len: usize) {
     player().set_extra_feature(s);
 }
 
+/// This start left saved settings off (safe_start.cpp): `msg` is an encoded SafeStart, served
+/// in every welcome.
+///
+/// # Safety
+/// `msg` must point to `len` bytes that stay readable for good; after `lm_player_init`.
+#[no_mangle]
+pub unsafe extern "C" fn lm_player_set_safe_start(msg: *const u8, len: usize) {
+    player().set_safe_start(core::slice::from_raw_parts(msg, len));
+}
+
 /// The per-device TLS identity as the firmware last published it (lm_set_tls_info):
 /// "generating" | "ready" ("" = never published) + the cert pin.
 struct TlsIdentity {
