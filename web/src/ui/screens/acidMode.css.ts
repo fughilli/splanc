@@ -24,6 +24,16 @@ const CSS = `
   overflow: hidden;
   background: #05050a;
   animation: none;
+  /* Dark whatever the appearance is, so its text and lines keep the dark theme's colours
+     (tokens.css): the light ones are unreadable on it. */
+  color-scheme: dark;
+  --bg: #0e0e12;
+  --surface: #17171c;
+  --surface-2: #1f1f26;
+  --border: #2a2a33;
+  --text: #e8e8ea;
+  --text-dim: #9a9aa2;
+  color: var(--text);
 }
 
 /* Live LED preview fills the screen — the "acid" backdrop + the agent's eyes. */
