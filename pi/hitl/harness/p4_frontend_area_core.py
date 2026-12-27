@@ -103,17 +103,24 @@ class PhaseFrames:
 class Late:
     slot: PhaseFrames = field(default_factory=PhaseFrames)
     area: PhaseFrames = field(default_factory=PhaseFrames)
+    # The RESUME_SETTLE_S after each resume (either phase), reported on its own so that
+    # leaving it out of slot/area can't hide a slower restart.
+    resumed: PhaseFrames = field(default_factory=PhaseFrames)
 
 
 def late_by_phase(samples: list[PerfSample], split: int) -> Late:
     """Late frames between consecutive reports of one connection, put in the phase the
     transfer was in when the later one was taken: writing the slot (offset < split) or the
-    area. Pairs across a reset, and reports within RESUME_SETTLE_S of a resume, are left out."""
+    area. Pairs across a reset are left out; reports within RESUME_SETTLE_S of a resume go
+    to `resumed` instead."""
     out = Late()
     for prev, s in zip(samples, samples[1:]):
-        if s.session != prev.session or s.t < RESUME_SETTLE_S:
+        if s.session != prev.session:
             continue
-        ph = out.slot if s.offset <= split else out.area
+        if s.t < RESUME_SETTLE_S:
+            ph = out.resumed
+        else:
+            ph = out.slot if s.offset <= split else out.area
         ph.reports += 1
         ph.late += max(0, s.overruns - prev.overruns) + max(0, s.dropped - prev.dropped)
         ph.frame_max = max(ph.frame_max, s.frame_max)

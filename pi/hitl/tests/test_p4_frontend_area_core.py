@@ -72,6 +72,9 @@ class FrontEndAreaCoreTest(unittest.TestCase):
         self.assertEqual(late.slot.reports, 5)
         self.assertEqual(late.area.reports, 3 * 5)  # t >= 15 s only, never across a reset
         self.assertEqual(late.area.per_report(), 1.0)
+        # The reboots are reported on their own: 2 pairs per session (t 5 and 10 s), 9 late each.
+        self.assertEqual(late.resumed.reports, 3 * 2)
+        self.assertEqual(late.resumed.per_report(), 9.0)
         self.assertIsNone(late_verdict(late))
         # The same frames counted the old way (one connection, no settle) would fail it.
         flat = [

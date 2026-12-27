@@ -291,8 +291,14 @@ def scenario_chain(res: Reservation, args, old_pkg: bytes, new_pkg: bytes) -> li
         # upgrade: 1.19.x writes it all into its slot.
         _, mark = since(res, 0)
         n = len(oc.split_package(new_pkg)[1])
-        asyncio.run(
-            update(url, new_pkg, cuts=[int(n * 0.9)], on_cut=lambda _o: reset_p4(res), perf=False)
+        # Perf on: the older release's restart after the reset, for comparison with this
+        # tree's (late.resumed below).
+        up = asyncio.run(
+            update(url, new_pkg, cuts=[int(n * 0.9)], on_cut=lambda _o: reset_p4(res), perf=True)
+        )
+        print(
+            f"[late] older release, after its reset: {core.late_by_phase(up, n).resumed}",
+            flush=True,
         )
         boot = wait_boot(res, mark)
         why += [f"upgrade: {w}" for w in core.check_boot(boot, areas=True, from_slot=True)]
@@ -317,6 +323,7 @@ def scenario_chain(res: Reservation, args, old_pkg: bytes, new_pkg: bytes) -> li
         why += [f"area: {w}" for w in settings_kept(url, BIG)]
         late = core.late_by_phase(samples, split)
         print(f"[late] slot {late.slot} area {late.area}", flush=True)
+        print(f"[late] this tree, after its resets: {late.resumed}", flush=True)
         if v := core.late_verdict(late):
             why.append(f"area: {v}")
 
