@@ -364,6 +364,7 @@ void start_when_wanted() {
   } else {
     g_start_failed = true;  // logged by the service; off until the next boot
   }
+  lm_module_feature(trk::off_feature(g_started, g_start_failed));
 }
 
 // The head pose `dt_s` after the pose: constant acceleration and angular rate (world).

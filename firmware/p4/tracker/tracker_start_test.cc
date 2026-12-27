@@ -80,4 +80,12 @@ RR_CASE(starts_only_confirmed_configured_once) {
   RR_CHECK(!trk::want_start(false, true, true, true));    // failed: stays off until reboot
 }
 
+// The app hears "tracker_off" only after a start that had no memory. A lamp without a tracker
+// never starts the service (above), so it never says so.
+RR_CASE(says_off_only_after_a_failed_start) {
+  RR_CHECK(trk::off_feature(false, false) == nullptr);
+  RR_CHECK(trk::off_feature(true, false) == nullptr);
+  RR_CHECK(std::string(trk::off_feature(false, true)) == "tracker_off");
+}
+
 int main(int argc, char **argv) { return rr::RunCases(argc, argv, "tracker_start"); }

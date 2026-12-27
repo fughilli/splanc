@@ -31,3 +31,14 @@ def verdict(big: Lamp | None, after: Lamp | None, console: str, per: int) -> lis
     if PANIC_RE.search(console):
         why.append("the P4 panicked")
     return why
+
+
+def tracker_verdict(said: dict[str, bool]) -> list[str]:
+    """`said`: per step, did the welcome say "tracker_off"? Only the largest configuration
+    leaves the tracker no memory; a lamp without one, or with it running, never says so."""
+    want = {"fresh": False, "running": False, "largest": True}
+    return [
+        f"tracker_off at step {k!r}: {said.get(k)}, not {v}"
+        for k, v in want.items()
+        if said.get(k) != v
+    ]

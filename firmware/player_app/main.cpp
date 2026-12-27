@@ -119,6 +119,7 @@
 #endif
 #include "firmware/player_app/ws2812.h"
 #include "firmware/player_app/ws_codec.h"
+#include "firmware/player_app/extra_features.h"
 #include "firmware/player_app/player_module.h"  // optional hardware modules (e.g. the P4 tracker)
 #if defined(LM_NETOUT)
 // Ethernet + network LED outputs on the P4 (docs/design/p4-ethernet-ddp.md).
@@ -223,6 +224,9 @@ void lm_register_module(const LmPlayerModule *m) {
 }
 
 bool lm_module_boot_confirmed(void) { return !ota_app_pending(); }
+#if !defined(LM_LINK)
+void lm_module_feature(const char *) {}  // modules are the P4's
+#endif
 
 void lm_module_log(const char *fmt, ...) {
   // Big enough for the tracker's status line (~300 B). A longer line is cut, but keeps its
@@ -7810,21 +7814,28 @@ static uint32_t g_fe_bits = 0;
 static uint8_t g_fe_sha4[4] = {};
 static bool g_fe_known = false, g_fe_current = true;
 
+static const char *g_module_feature = nullptr;  // lm_module_feature
+
 static void frontend_features_apply() {
-  const bool mesh = g_fe_bits & 1;  // LK_FE_MESH
+  LmExtraFeatures x;
+  x.mesh = g_fe_bits & 1;  // LK_FE_MESH
   // LK_FE_MESH_GW: the front end is the mesh gateway too (relay_main.cpp mesh_send), so the
   // app may route whole-mesh control through this fixture ("mesh_gw"; 1.19 front ends: no).
-  const bool gw = mesh && (g_fe_bits & 2);
-  // The extra features, comma-separated (Player::set_extra_feature).
-  char f[64];
-  int n = snprintf(f, sizeof f, "%s", gw ? "mesh,mesh_gw" : mesh ? "mesh" : "");
-  if (g_fe_known) {
-    n += snprintf(f + n, sizeof f - n, "%sfe:%02x%02x%02x%02x%s", n ? "," : "", g_fe_sha4[0], g_fe_sha4[1],
-                  g_fe_sha4[2], g_fe_sha4[3], g_fe_current ? "" : ",fe_stale");
-  }
+  x.mesh_gw = g_fe_bits & 2;
+  x.fe_known = g_fe_known;
+  memcpy(x.fe_sha4, g_fe_sha4, sizeof x.fe_sha4);
+  x.fe_current = g_fe_current;
+  x.module = g_module_feature;
+  char f[kExtraFeaturesCap + 1];
+  lm_extra_features(x, f);
   xSemaphoreTake(player_mutex, portMAX_DELAY);
   lm_player_set_extra_feature(reinterpret_cast<const uint8_t *>(f), strlen(f));
   xSemaphoreGive(player_mutex);
+}
+
+void lm_module_feature(const char *word) {
+  g_module_feature = word;
+  frontend_features_apply();
 }
 
 extern "C" void lm_link_frontend_features(uint32_t bits) {

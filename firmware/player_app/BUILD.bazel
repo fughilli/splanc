@@ -1814,6 +1814,7 @@ cc_library(
         "unmapped_layout.h",
         "fs_write_queue.h",
         "restart_quiesce.h",
+        "extra_features.h",
         "player_module.h",
         "player_ffi.h",
         "sensor_bus.cpp",
@@ -2494,6 +2495,7 @@ P4_PLAYER_MODULES = select({
         "devlog_wire.h",
         "eth_p4.cpp",
         "eth_p4.h",
+        "extra_features.h",
         "fs_write_queue.h",
         "improv_ble.h",
         "led_config.h",
@@ -2717,6 +2719,7 @@ cc_binary(
         "devlog.h",
         "devlog_keep.h",
         "devlog_wire.h",
+        "extra_features.h",
         "fs_write_queue.h",
         "improv_ble.cpp",
         "improv_ble.h",
@@ -2811,6 +2814,7 @@ cc_binary(
         "devlog.h",
         "devlog_keep.h",
         "devlog_wire.h",
+        "extra_features.h",
         "fs_write_queue.h",
         "improv_ble.cpp",
         "improv_ble.h",
@@ -3071,6 +3075,16 @@ cc_test(
         ":boot_mark",
         "@rules_requirements//cc:case",
     ],
+)
+
+# The run-time feature words of a P4 lamp's Welcome.
+cc_test(
+    name = "extra_features_test",
+    srcs = [
+        "extra_features.h",
+        "extra_features_test.cc",
+    ],
+    deps = ["@rules_requirements//cc:case"],
 )
 
 cc_library(
@@ -3617,6 +3631,7 @@ py_test(
         "devlog.h",
         "devlog_keep.h",
         "devlog_wire.h",
+        "extra_features.h",
         "fs_write_queue.h",
         "main.cpp",
         "pdm.h",

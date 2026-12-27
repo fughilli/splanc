@@ -15,6 +15,9 @@ could reach it any more, to undo the setting either. On a seeded `esp32p4-c6` un
         --test_arg=--server=http://hitl-rig-4:8087
 
 --bundle runs a released image's .tar instead of this tree's.
+--tracker (an image built with --//firmware/p4:tracker) also checks the Welcome's
+"tracker_off": absent on a fresh lamp and while the tracker runs, there when the largest
+configuration left it no memory.
 """
 
 from __future__ import annotations
@@ -28,7 +31,7 @@ from hitl_client import Reservation, ReserveError
 from hitl_map_upload import _open_ws, _rpc
 from hitl_p4_eth_runtime import _ask, _bundle, flash, front_end_address
 from hitl_p4_eth_runtime import parse_args as eth_args
-from p4_big_lamp_core import Lamp, verdict
+from p4_big_lamp_core import Lamp, tracker_verdict, verdict
 from p4_eth_runtime_core import ETH_DHCP
 from provision import HarnessError, dut_target, provision_dut
 
@@ -66,6 +69,28 @@ async def _set_counts(ws_url: str) -> None:
         await sock.close()
 
 
+async def _tracker_off(ws_url: str) -> bool:
+    """Does a fresh connection's welcome say the tracker is off for lack of memory?"""
+    sock = await _open_ws(ws_url, True, time.monotonic() + RESTART_S)
+    try:
+        hello = {"type": "hello", "client": "hitl_p4_big_lamp", "app_version": "1"}
+        w = await _rpc(sock, hello, "welcome")
+        print(f"[big] features: {w.get('features')}", flush=True)
+        return "tracker_off" in w.get("features", [])
+    finally:
+        await sock.close()
+
+
+def _wake_tracker(res, host: str) -> None:
+    """What the host's lighthouse service does: any /lh/ OSC sets the tracker up."""
+    code = (
+        "import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); "
+        f"[s.sendto(b'/lh/hello\\0\\0\\0,\\0\\0\\0', ('{host}', 9000)) for _ in range(5)]"
+    )
+    res.ssh_serialized(f'python3 -c "{code}"', capture=True, timeout=30)
+    time.sleep(8)
+
+
 async def _set_ethernet(ws_url: str, seconds: float) -> str:
     """Save Ethernet on; the last state it reports."""
     sock = await _open_ws(ws_url, True, time.monotonic() + hitl_ws.CONNECT_SETTLE)
@@ -101,6 +126,7 @@ def run(args) -> int:
     big = after = None
     eth = ""
     errs: list[str] = []
+    said: dict[str, bool] = {}
     try:
         bundle = _bundle(args)
         res.acquire()
@@ -113,6 +139,10 @@ def run(args) -> int:
         host, port = dut_target(redirect, "wss")
         with res.forward(host, port) as local:
             url = f"wss://localhost:{local}/ws"
+            if args.tracker:
+                said["fresh"] = asyncio.run(_tracker_off(url))
+                _wake_tracker(res, host)
+                said["running"] = asyncio.run(_tracker_off(url))
             asyncio.run(_set_counts(url))
             time.sleep(8)  # it restarts to resize its buffers
             big = lamp(asyncio.run(_hardware(url, RESTART_S)))
@@ -125,12 +155,17 @@ def run(args) -> int:
                 sys.stdout.write((proc.stdout or "") + (proc.stderr or ""))
                 after = lamp(asyncio.run(_hardware(url, RESTART_S)))
                 print(f"RESULT restarted with Ethernet saved: {after}", flush=True)
+                if args.tracker and after is not None:
+                    time.sleep(10)  # it starts once the boot is confirmed
+                    said["largest"] = asyncio.run(_tracker_off(url))
     except (HarnessError, ReserveError) as e:
         print(f"\nFAIL: {e}", file=sys.stderr)
         errs.append(str(e))
     finally:
         res.release()
     why = errs + verdict(big, after, "\n".join(res.serial_logs.values()), PER_CHANNEL)
+    if args.tracker:
+        why += tracker_verdict(said)
     print(f"RESULT p4_big_lamp verdict={'FAIL' if why else 'PASS'} why={'; '.join(why) or '-'}")
     if why:
         print(res.serial_tail(), file=sys.stderr)
@@ -139,4 +174,7 @@ def run(args) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(run(eth_args()))
+    argv = sys.argv[1:]
+    ns = eth_args([a for a in argv if a != "--tracker"])
+    ns.tracker = "--tracker" in argv
+    sys.exit(run(ns))

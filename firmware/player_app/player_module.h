@@ -57,6 +57,11 @@ bool lm_module_osc_send(const uint8_t *data, size_t len);
 // itself without it. Loop task.
 bool lm_module_boot_confirmed(void);
 
+// A word for the Welcome's features, so the app can say what this module's state means
+// ("tracker_off"); null takes it back. One at a time, a string that stays. Apps see it at
+// their next connection. Loop task (poll).
+void lm_module_feature(const char *word);
+
 // The player's async console log (serial_log.h), for modules.
 void lm_module_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 

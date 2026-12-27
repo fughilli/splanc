@@ -22,6 +22,12 @@ inline bool want_start(bool started, bool failed, bool boot_confirmed, bool conf
   return !started && !failed && boot_confirmed && configured;
 }
 
+// The Welcome feature word for a tracker this lamp has set up but had no memory to run (every
+// failed start is one: tracker_service.cpp), else null: none set up, not tried yet, running.
+inline const char *off_feature(bool started, bool failed) {
+  return !started && failed ? "tracker_off" : nullptr;
+}
+
 struct QueueSpec {
   const char *name;
   unsigned depth;
