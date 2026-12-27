@@ -173,7 +173,8 @@ uint32_t ns_mesh_invite_held(void *m, int64_t now_us) __attribute__((weak));
 // The BLE leg (mesh-discovery-invite.md §7; mesh_disc.rs) and the BLE host's link
 // (blehost ble_ffi.rs, over netstack blemesh.rs).
 void ns_mesh_ble_event(void *m, uint32_t ev, const uint8_t *addr, int64_t now_us) __attribute__((weak));
-uint32_t ns_mesh_ble_rx(void *m, const uint8_t *frame, uint32_t len, int64_t now_us) __attribute__((weak));
+uint32_t ns_mesh_ble_rx(void *m, const uint8_t *frame, uint32_t len, int64_t now_us, int64_t event_us)
+    __attribute__((weak));
 uint32_t ns_mesh_ble_order(void *m, uint8_t *addr) __attribute__((weak));
 uint32_t ns_mesh_ble_flush(void *m, int64_t now_us, int64_t anchor_us, int64_t interval_us,
                            uint32_t (*send)(const uint8_t *, uint32_t), uint32_t (*ready)())
@@ -191,6 +192,10 @@ void lm_ble_mesh_beacon(const uint8_t *b) __attribute__((weak));
 void lm_ble_mesh_scan(uint32_t permille) __attribute__((weak));
 uint32_t lm_ble_mesh_take_beacon(uint8_t *out) __attribute__((weak));
 void lm_ble_mesh_addr(uint8_t *out) __attribute__((weak));
+// The link's queued frame to the controller now, and when the last connection event that
+// brought data began (esp_timer us, 0: none yet).
+void lm_ble_mesh_pump() __attribute__((weak));
+int64_t lm_ble_mesh_event_us() __attribute__((weak));
 // This lamp's kind for its beacon (0 C6 player; the P4's front end says 1).
 uint32_t lm_mesh_kind() __attribute__((weak));
 uint32_t lm_mesh_state_load(uint8_t *buf, uint32_t cap) __attribute__((weak));
@@ -696,12 +701,20 @@ void ble_pass_in(int64_t now) {
   for (int i = 0; i < 4; i++) {
     const uint32_t n = ns_ble_mesh_take_frame(f, sizeof f);
     if (!n) break;
-    ns_mesh_ble_rx(g_mesh, f, n, now);
+    ns_mesh_ble_rx(g_mesh, f, n, now, lm_ble_mesh_event_us ? lm_ble_mesh_event_us() : 0);
   }
 }
 
-// After the tick: the leg's order to the BLE host (connect, close), then what the tick queued
-// for the link. The link's connection-event anchor (coex's) stamps a time beacon's departure.
+// What the tick queued for the link goes to the controller. A time beacon's departure is the
+// next connection event, predicted from the last one that brought data.
+void ble_flush(int64_t now) {
+  if (!ns_mesh_ble_flush(g_mesh, now, lm_ble_mesh_event_us ? lm_ble_mesh_event_us() : 0,
+                         (int64_t)improv_ble_conn_interval() * 1250, ns_ble_mesh_send, ns_ble_mesh_ready))
+    return;
+  if (lm_ble_mesh_pump) lm_ble_mesh_pump();
+}
+
+// After the tick: the leg's order to the BLE host (connect, close), then what the tick queued.
 void ble_pass_out() {
   if (!ns_mesh_ble_order || !ns_mesh_ble_flush || !ns_ble_mesh_connect || !ns_ble_mesh_send || !ns_ble_mesh_ready) return;
   const int64_t now = esp_timer_get_time();
@@ -715,8 +728,7 @@ void ble_pass_out() {
       ns_ble_mesh_disconnect();
       break;
   }
-  ns_mesh_ble_flush(g_mesh, now, improv_ble_last_acl_us(), (int64_t)improv_ble_conn_interval() * 1250,
-                    ns_ble_mesh_send, ns_ble_mesh_ready);
+  ble_flush(now);
 }
 
 // Send what an app message just queued for the members now, before this fixture applies its
@@ -732,9 +744,7 @@ void send_now() {
     if (esp_timer_get_time() - t0 >= kSendNowBudgetUs) break;  // the rest: the next pass
   }
   if (ns_mesh_ip_flush) ns_mesh_ip_flush(g_mesh, esp_timer_get_time());
-  if (ns_mesh_ble_flush && ns_ble_mesh_send && ns_ble_mesh_ready)
-    ns_mesh_ble_flush(g_mesh, esp_timer_get_time(), improv_ble_last_acl_us(),
-                      (int64_t)improv_ble_conn_interval() * 1250, ns_ble_mesh_send, ns_ble_mesh_ready);
+  if (ns_mesh_ble_flush && ns_ble_mesh_send && ns_ble_mesh_ready) ble_flush(esp_timer_get_time());
 }
 
 // One loop pass while the mesh is on. `assoc`: associated to the AP (the join is DONE).

@@ -345,18 +345,27 @@ volatile uint32_t g_ble_last_acl_ms = 0;
 // The same anchor in esp_timer microseconds: the arbiter's phase math needs sub-ms precision
 // (a 48.75 ms interval rounded to 48 ms walks 0.75 ms per event off the real anchors).
 volatile int64_t g_ble_last_acl_us = 0;
+// When the last connection event that brought data began: the start of its first packet
+// (mesh time's stamps, docs/design/mesh.md §6.3). The packets of one event follow each other
+// within a few ms; the shortest interval is 7.5 ms.
+volatile int64_t g_ble_event_us = 0;
+constexpr int64_t kSameEventUs = 5000;
 
 // Controller -> host ACL (connection data, e.g. an ATT request): copy the packet out
 // of the mbuf chain, prepend the H4 ACL type, queue it, free the mbuf.
 int on_acl(void *om, void *) {
   g_ble_last_acl_ms = millis();  // connection-event phase anchor for the coex arbiter
-  g_ble_last_acl_us = esp_timer_get_time();
+  const int64_t now = esp_timer_get_time();
+  const bool same_event = now - g_ble_last_acl_us < kSameEventUs;
+  g_ble_last_acl_us = now;
   uint8_t hdr[4];
   if (r_os_mbuf_copydata(om, 0, 4, hdr) != 0) {
     r_os_mbuf_free_chain(om);
     return 0;
   }
   uint16_t total = 4 + (uint16_t)(hdr[2] | (hdr[3] << 8));
+  // Its air time on the 1M PHY: preamble, access address, header and CRC are 10 bytes more.
+  if (!same_event) g_ble_event_us = now - (total - 4 + 10) * 8;
   uint32_t at;
   uint8_t *d = total <= 268 ? ring_reserve((uint32_t)total + 1, &at) : nullptr;
   if (d != nullptr && r_os_mbuf_copydata(om, 0, total, d + 1) == 0) {
@@ -502,6 +511,22 @@ static void player_link_tune() {
 
 bool improv_ble_rx_pending() { return g_up && s_head != s_tail; }
 
+static void mesh_link_pump(uint8_t *out, uint32_t cap) {
+  for (int i = 0; i < 4; i++) {
+    const uint32_t k = ns_ble_mesh_poll(out, cap);
+    if (!k) break;
+    hci_send(out, k);
+  }
+}
+
+// A frame the mesh pass just queued goes to the controller now, not at the next loop pass (a
+// render later): it leaves at the connection event its time stamp names.
+extern "C" void lm_ble_mesh_pump() {
+  if (!g_up) return;
+  uint8_t out[268];
+  mesh_link_pump(out, sizeof out);
+}
+
 void improv_ble_poll() {
   if (!g_up) return;
 #if !defined(LM_CHIP_ESP32C3)
@@ -556,11 +581,7 @@ void improv_ble_poll() {
   if (uint32_t cn = ns_ble_player_credit_poll(out, sizeof out)) hci_send(out, cn);
   // The mesh link (another lamp): a close, the central's GATT setup, or a frame's chunks
   // (within the peer's credit), a few per pass.
-  for (int i = 0; i < 4; i++) {
-    const uint32_t k = ns_ble_mesh_poll(out, sizeof out);
-    if (!k) break;
-    hci_send(out, k);
-  }
+  mesh_link_pump(out, sizeof out);
   player_link_tune();
   // A host-initiated command the state machine has queued: a live rename's scan-response
   // refresh that had to wait for the previous one to complete (ns_ble_poll_cmd is idle
@@ -745,6 +766,7 @@ void improv_ble_request_supervision_timeout(uint32_t ms) {
 // BLE only in a tight window around each predicted connection event.
 uint32_t improv_ble_last_acl_ms() { return g_ble_last_acl_ms; }
 int64_t improv_ble_last_acl_us() { return g_ble_last_acl_us; }
+extern "C" int64_t lm_ble_mesh_event_us() { return g_ble_event_us; }
 uint32_t improv_ble_conn_interval() { return ns_ble_conn_interval(); }
 
 // The heapless Improv service drives its own current-state/error characteristics
