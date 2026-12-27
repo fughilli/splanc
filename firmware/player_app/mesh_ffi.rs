@@ -484,6 +484,9 @@ pub extern "C" fn ns_mesh_size() -> u32 {
 ///   and a 480-LED lamp that resumes never resumed (rig-5, 12-26). Room under the limit: 300 B,
 ///   for invite retries (~40 B), member updates (#1221, ~120 B) and the control resend's
 ///   second slot (~136 B).
+/// - 40,480: the stack's seven optional deadlines kept as i64 with i64::MIN for none (stack.rs
+///   `OptUs`: 8 B, not 16 B, each) and the catch-up and renewal tuples packed the same way:
+///   -72 B. Room under the limit: 372 B.
 #[cfg(target_arch = "riscv32")]
 const BLOCK_HOLE: usize = 56_308;
 /// Kept free in that hole: the largest block moves by a few hundred bytes between runs. One
