@@ -608,6 +608,8 @@ pub struct FanoutStats {
     pub resend_superseded: u32,
     /// Kept commands dropped for a newer one with every slot taken (stack.rs RESENDS).
     pub resend_evicted: u32,
+    /// Answers credited to an operation a newer one superseded (stack.rs `covered`).
+    pub covered: u32,
 }
 
 /// The gateway's member table and pending operations (`N` members).
@@ -635,7 +637,7 @@ impl<const N: usize> Fanout<N> {
             ops: [None; OPS],
             done: [None; DONE],
             last: None,
-            stats: FanoutStats { ops: 0, complete: 0, timed_out: 0, replies: 0, stray_replies: 0, statuses: 0, evicted: 0, leaving: 0, silent: 0, settled_away: 0, resent: 0, resend_dropped: 0, resealed: 0, resend_superseded: 0, resend_evicted: 0 },
+            stats: FanoutStats { ops: 0, complete: 0, timed_out: 0, replies: 0, stray_replies: 0, statuses: 0, evicted: 0, leaving: 0, silent: 0, settled_away: 0, resent: 0, resend_dropped: 0, resealed: 0, resend_superseded: 0, resend_evicted: 0, covered: 0 },
             gone: [None; GONE],
         }
     }
@@ -724,6 +726,16 @@ impl<const N: usize> Fanout<N> {
     pub fn still_waiting(&self, conn: usize, op_id: u32) -> Option<(usize, i64)> {
         let o = self.ops.iter().flatten().find(|o| o.op_id == op_id && o.conn == conn)?;
         Some((self.waiting(o), o.deadline_us))
+    }
+
+    /// Is operation `op_id` still open?
+    pub fn is_open(&self, op_id: u32) -> bool {
+        self.ops.iter().flatten().any(|o| o.op_id == op_id)
+    }
+
+    /// Does open operation `op_id` list `node` without its answer yet?
+    pub fn expects(&self, op_id: u32, node: NodeId) -> bool {
+        self.ops.iter().flatten().find(|o| o.op_id == op_id).is_some_and(|o| (0..o.n).any(|k| o.nodes[k] == node && o.status[k] == Status::Missing))
     }
 
     /// Is operation `op_id` (open, from connection `conn`) still waiting for `node`?

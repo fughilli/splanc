@@ -508,6 +508,10 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     /// the operation the next `send_admin` belongs to (set by `send_control_collect`).
     resend: [Option<Resend>; RESENDS],
     keep_for: Option<(usize, u32)>,
+    /// Operations whose kept command a newer one took the slot of ([`same_setting`]): (older,
+    /// newer) operation ids. A member's Ok to the newer also answers the older: it holds what
+    /// the older set (every member the older still waited for was a recipient of the newer).
+    covered: [Option<(u32, u32)>; gateway::OPS],
     /// This device's status as the firmware last reported it, and what was last broadcast.
     status_local: Option<StatusMsg>,
     status_sent: Option<StatusMsg>,
@@ -684,6 +688,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(fanout, Fanout::new());
         w!(resend, [None; RESENDS]);
         w!(keep_for, None);
+        w!(covered, [None; gateway::OPS]);
         w!(status_local, None);
         w!(status_sent, None);
         w!(next_status_us, None);
@@ -2070,6 +2075,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             Port::Reply if body.first() == Some(&gateway::T_REPLY) => {
                 if let Some(r) = ReplyMsg::decode(body) {
                     self.fanout.on_reply(now_us, origin, &r);
+                    if r.status == gateway::Status::Ok {
+                        self.credit_covered(now_us, origin, &r);
+                    }
                 }
             }
             Port::Control => {
@@ -2431,6 +2439,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                     self.resend[i] = None;
                     self.fanout.stats.resend_superseded += 1;
                     free = free.or(Some(i));
+                    self.cover(r.op_id, op_id);
                 }
             }
         }
@@ -2441,6 +2450,35 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         let mut r = Resend { conn, op_id, session, seq, due_us: now_us + RESEND_US, late_seq: 0, sealed_for, port, sent: 0, len: body.len() as u8, late_n: 0, held: false, late: [0; RESEND_LATE], body: [0; RESEND_BODY] };
         r.body[..body.len()].copy_from_slice(body);
         self.resend[i] = Some(r);
+    }
+
+    /// Note that operation `newer` answers for `older` ([`Self::covered`]); what `older` itself
+    /// answered for moves to `newer` too.
+    fn cover(&mut self, older: u32, newer: u32) {
+        for c in self.covered.iter_mut() {
+            match *c {
+                Some((o, _)) if !self.fanout.is_open(o) => *c = None,
+                Some((o, n)) if n == older => *c = Some((o, newer)),
+                _ => {}
+            }
+        }
+        let i = self.covered.iter().position(|c| c.is_none()).unwrap_or(0);
+        self.covered[i] = Some((older, newer));
+    }
+
+    /// Member `from` answered Ok to `r`: the open operations it covers ([`Self::cover`]) that
+    /// still wait for that member take the same answer.
+    fn credit_covered(&mut self, now_us: i64, from: NodeId, r: &ReplyMsg) {
+        for i in 0..self.covered.len() {
+            let Some((older, newer)) = self.covered[i] else { continue };
+            if newer == r.op_id && self.fanout.expects(older, from) {
+                self.fanout.on_reply(now_us, from, &ReplyMsg { op_id: older, ..*r });
+                self.fanout.stats.covered += 1;
+            }
+            if !self.fanout.is_open(older) {
+                self.covered[i] = None;
+            }
+        }
     }
 
     /// The gap after copy number `sent` (1: the first): [`RESEND_US`] doubling.
