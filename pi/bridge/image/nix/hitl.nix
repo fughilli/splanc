@@ -124,8 +124,12 @@ in
 
   config = lib.mkMerge [
     (lib.mkIf cfg.enable {
-      # SSH: always, for the rig deploy key.
-      users.users.root.openssh.authorizedKeys.keyFiles = [ ../hitl/deploy_key.pub ];
+      # SSH: always, for the rig deploy key and the bridge test key (D-967: CI's scheduled
+      # runs; it opens this HITL bridge only, never a user image or another Pi).
+      users.users.root.openssh.authorizedKeys.keyFiles = [
+        ../hitl/deploy_key.pub
+        ../hitl/bridge_test_key.pub
+      ];
       systemd.services.sshd.unitConfig.ConditionPathExists = lib.mkForce [ ];
 
       # Updates: TEST-signed channels over http, driven by the tests; no timers.
