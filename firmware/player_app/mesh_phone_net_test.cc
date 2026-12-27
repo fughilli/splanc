@@ -36,7 +36,8 @@ struct Lamp {
     }
   }
   // An allocation of `size` fails.
-  void refuse(uint32_t size, bool dma) { refused += is_bluetooth(size, dma); }
+  void refuse(uint32_t size, bool dma) { refused += counts(size, dma, true, phone); }
+  void refuse_wifi(uint32_t size) { refused += counts(size, true, false, phone); }  // its encryption
   void visit(bool short_of_memory, int64_t ms = 5000) {
     phone = true, run(1400);
     if (short_of_memory) refuse(324, true);
@@ -179,6 +180,67 @@ static void test_not_a_member() {
   assert(l.off == 0);
 }
 
+// Wi-Fi's encryption refused memory: with a phone connected the mesh goes off at once.
+static void test_wifi_encryption_with_a_phone() {
+  for (const uint32_t size : {1600u, 400u}) {
+    Lamp l;
+    l.phone = true, l.run(5000), l.refuse_wifi(size), l.run(1000);
+    assert(l.off == 1 && !l.phone);
+  }
+}
+
+// Without a phone never, however many; nor do they count when one connects right after.
+// Bluetooth's own three still do.
+static void test_wifi_encryption_without_a_phone() {
+  Lamp l;
+  for (int i = 0; i < 10000; i++) l.refuse_wifi(1600), l.refuse_wifi(400), l.run(100);
+  l.refuse_wifi(1600), l.phone = true, l.run(5000);
+  assert(l.off == 0);
+  l.phone = false, l.run(1000);
+  l.refuse(292, true), l.refuse_wifi(1600), l.run(1000), l.refuse(292, true), l.run(1000);
+  assert(l.off == 0);
+  l.refuse(292, true), l.run(1000);
+  assert(l.off == 1);
+}
+
+// An app that links the lamp, or takes it out of its mesh, while the net keeps the mesh off:
+// refused, so the stored membership stays; the mesh comes back to it.
+static void test_an_app_joins_during_the_pause() {
+  Lamp l;
+  int stored = 1;  // the mesh the lamp belongs to
+  const auto join = [&](int mesh) { return l.net.refuses_app() ? false : (stored = mesh, true); };
+  l.phone = true, l.run(1000), l.refuse(292, true), l.run(1000);
+  assert(l.off == 1);
+  for (int i = 0; i < 100; i++) l.phone = true, assert(!join(2) && !join(1)), l.run(10000);
+  l.phone = false, l.run(kWaitMs + 2 * kRetryMs);
+  assert(stored == 1 && l.member && !l.net.refuses_app() && join(2));
+}
+
+// Off with nothing stored (left over the console, or never saved): not refused for good.
+static void test_no_membership_is_not_stuck() {
+  Net n;
+  int64_t t = 1000000;
+  n.step({t, true, true, 0});
+  assert(n.step({t += 10, true, true, 1}) == Act::kTell && !n.refuses_app());
+  assert(n.step({t += kLeaveMs, true, true, 1}) == Act::kOff && n.refuses_app());
+  bool asked = false;
+  for (const int64_t end = t + kWaitMs + 1000; t < end && !asked; t += 100) {
+    assert(n.refuses_app());
+    asked = n.step({t, false, false, 1}) == Act::kOn;
+  }
+  assert(asked);
+  n.nothing_read(ENOMEM);  // the file didn't open for lack of memory: still a member, asked again
+  assert(n.refuses_app());
+  asked = false;
+  for (const int64_t end = t + 2 * kRetryMs; t < end && !asked; t += 100) asked = n.step({t, false, false, 1}) == Act::kOn;
+  assert(asked && n.refuses_app());
+  n.nothing_read(ENOENT);
+  assert(!n.refuses_app());
+  for (int i = 0; i < 100000; i++) assert(n.step({t += 100, false, i % 2 != 0, 1}) == Act::kNone);
+  n.step({t += 100, true, true, 1});  // a new mesh: the net works for it
+  assert(n.step({t += 100, true, true, 2}) == Act::kTell);
+}
+
 // The sizes of is_phone_buffer are the ones the Bluetooth host asks for.
 static void test_buffer_sizes() {
   std::ifstream f("firmware/blehost/ble_ffi.rs");
@@ -209,6 +271,10 @@ int main(int argc, char **argv) {
                           CASE(waits_double_and_are_forgotten),
                           CASE(never_off_for_good),
                           CASE(not_a_member),
+                          CASE(wifi_encryption_with_a_phone),
+                          CASE(wifi_encryption_without_a_phone),
+                          CASE(an_app_joins_during_the_pause),
+                          CASE(no_membership_is_not_stuck),
                           CASE(buffer_sizes),
                       });
 }

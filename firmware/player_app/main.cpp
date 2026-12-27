@@ -8236,7 +8236,8 @@ extern "C" uint32_t lm_mesh_leds_ok() {
 // task or an interrupt may be refused.
 static uint32_t g_bt_refused = 0;
 static void on_heap_refused(size_t size, uint32_t caps, const char *fn) {
-  if (lm_mesh_phone_net::is_bluetooth(size, caps & MALLOC_CAP_DMA)) __atomic_fetch_add(&g_bt_refused, 1, __ATOMIC_RELAXED);
+  if (lm_mesh_phone_net::counts(size, caps & MALLOC_CAP_DMA, caps & MALLOC_CAP_INTERNAL, improv_ble_central_connected()))
+    __atomic_fetch_add(&g_bt_refused, 1, __ATOMIC_RELAXED);
   on_heap_alloc_failed(size, caps, fn);
 }
 extern "C" uint32_t lm_heap_refused() {
