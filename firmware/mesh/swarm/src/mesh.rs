@@ -464,6 +464,22 @@ impl<const P: usize> MeshOf<P> {
         Some(id)
     }
 
+    /// Splanc, dev images: say the packet [`MeshOf::send`] queued last twice, the first time as
+    /// if another node had already repeated it. Whoever hears both drops its own repeat, as with
+    /// one more node in the room (mesh_ble_relay). False if it already went out.
+    pub fn repeat_newest(&mut self) -> bool {
+        let Some(o) = self.outbox.iter().flatten().find(|o| o.packet.header.id == self.next_id && o.tries == 0) else { return false };
+        let mut p = o.packet;
+        let Some(slot) = self.relays.iter().position(|r| r.is_none()) else { return false };
+        if p.header.hop_limit == 0 {
+            return false;
+        }
+        p.header.hop_limit -= 1;
+        self.relay_seq = self.relay_seq.wrapping_add(1);
+        self.relays[slot] = Some(Relay { packet: p, due_slot: self.slot, seq: self.relay_seq });
+        true
+    }
+
     /// Room in the outbox for another packet?
     pub fn can_send(&self) -> bool {
         self.outbox_slot().is_some()
@@ -844,6 +860,31 @@ pub(crate) mod tests {
                 .iter()
                 .filter(|e| matches!(e, Event::Deliver { packet, .. } if packet.header.origin == origin && packet.header.port == port))
                 .count()
+        }
+    }
+
+    /// [`MeshOf::repeat_newest`]: the packet goes out twice, the copy one hop on, and a node that
+    /// hears both drops its own repeat, unless it is owed ([`MeshOf::relays_owed`]).
+    #[test]
+    fn a_packet_sent_with_its_own_repeat_cancels_the_others() {
+        for owed in [false, true] {
+            let mut a = Mesh::new(1, MeshConfig::default(), 7);
+            let mut b = Mesh::new(2, MeshConfig::default(), 8);
+            b.relays_owed = owed;
+            assert!(!a.repeat_newest(), "nothing queued");
+            a.send(BROADCAST, 1, b"x", false).unwrap();
+            assert!(a.repeat_newest());
+            let mut hops = Vec::new();
+            let mut buf = [0u8; MAX_PACKET];
+            while let Some(n) = a.next_tx(0, &mut buf) {
+                hops.push(Packet::decode(&buf[..n]).unwrap().header.hop_limit);
+                b.on_rx(&buf[..n], -40.0);
+            }
+            assert_eq!(hops.len(), 2);
+            assert_eq!(hops[0] + 1, hops[1]);
+            assert!(!a.repeat_newest(), "it went out");
+            assert_eq!((b.stats.delivered, b.stats.duplicates), (1, 1));
+            assert_eq!(b.stats.relays_cancelled, !owed as u32);
         }
     }
 

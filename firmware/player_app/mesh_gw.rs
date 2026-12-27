@@ -2035,9 +2035,11 @@ pub unsafe extern "C" fn ns_mesh_pose(m: *mut Mesh, posed: u32, t: *const f32, q
 
 /// Dev image (`MESH CTL`): relay `inner` (a whole ClientMessage) to every member WITHOUT the
 /// gateway's allow-list check, collecting answers: how the HITL proves members refuse what
-/// the allow-list leaves out. Returns the op id, 0 if it could not be sent.
+/// the allow-list leaves out. `twice` (`MESH CTL2`): on the air also as another member's repeat,
+/// so every other member drops its own ([`swarm_net::mesh::MeshOf::repeat_newest`]).
+/// Returns the op id, 0 if it could not be sent.
 #[no_mangle]
-pub unsafe extern "C" fn ns_mesh_dev_ctl(m: *mut Mesh, inner: *const u8, len: u32, now_us: i64) -> u32 {
+pub unsafe extern "C" fn ns_mesh_dev_ctl(m: *mut Mesh, inner: *const u8, len: u32, twice: u32, now_us: i64) -> u32 {
     let m = &mut *m;
     let inner = core::slice::from_raw_parts(inner, len as usize);
     if !m.stack.gate.is_unlocked(CONSOLE_CONN) && m.stack.open_gateway(CONSOLE_CONN).is_err() {
@@ -2047,6 +2049,7 @@ pub unsafe extern "C" fn ns_mesh_dev_ctl(m: *mut Mesh, inner: *const u8, len: u3
     let op = m.gw.next_op;
     let arm = client_arm(inner).map_or(0, |a| a.0.min(255) as u8);
     match m.stack.send_control_collect(now_us, CONSOLE_CONN, op, Targets::All, inner, arm, REPLY_TIMEOUT_US) {
+        Ok(_) if twice != 0 && !m.stack.node.net.mesh.repeat_newest() => 0,
         Ok(_) => op,
         Err(_) => 0,
     }
