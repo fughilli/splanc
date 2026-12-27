@@ -67,6 +67,7 @@ SHIP = (
     "ios_serial_diag.py",
 )
 SHIP_HARNESS = ("serial_discovery.py",)
+WRAP_UP_S = 300.0  # stop the env runner and fetch its evidence
 
 
 def log(msg: str) -> None:
@@ -257,6 +258,10 @@ def main(argv: list[str] | None = None) -> int:
     # A partial gang (the phone held while a lamp is still queued) blocks merge-queue
     # jobs that want the phone: let go after 2 min, not the default 15, and retry.
     os.environ.setdefault("HITL_GANG_GATHER_S", "120")
+    # One reservation per unit, not one shaped reservation for all: a Mac bench gives a
+    # session its unit's environment by ssh key, and a shaped reservation has one key, so
+    # every member would see the first unit's board.
+    os.environ.setdefault("HITL_GANG_SHAPED", "0")
     from mesh_gang import acquire_gang
 
     web = a.web or runfile("_main/web/ios_payload")
@@ -287,26 +292,26 @@ def main(argv: list[str] | None = None) -> int:
     tar = stage(web, bundle)
 
     lamp_units = [x.unit for x in lamp_list]
-    phone_c6 = None
-    units = [a.phone_unit]
+    # The phone unit holds one C6 (android-qr: c6-blue); the other lamps are their own units.
+    park_units = [u for u in a.park.split(",") if u and u not in lamp_units]
+    units, phone_c6 = gang_units(a.phone_unit, lamp_units, park_units, catalog_components(a.server))
     with ExitStack() as stack:
-        # The phone unit holds one C6 (android-qr: c6-blue); the other lamps are their own units.
-        comp = catalog_components(a.server)
-        phone_c6 = next((c for c in comp.get(a.phone_unit, []) if c in lamp_units), None)
-        units += [u for u in lamp_units if u != phone_c6]
-        park_units = [u for u in a.park.split(",") if u and u not in lamp_units]
-        units += park_units
         log(f"reserving {units} on {a.server} (phone unit's lamp: {phone_c6})")
         res = acquire_gang(stack, units, a.server, a.owner, sku=None)
+        held_since = time.monotonic()
         by_unit = {r._unit: r for r in res}
         pres = by_unit[a.phone_unit]
         root = f"{pres.tmp}/ctrlsoak"
         ship(pres, tar, root)
         os.unlink(tar)
-        macs = {}
+        lamp_res = {
+            x.label: by_unit[a.phone_unit] if x.unit == phone_c6 else by_unit[x.unit]
+            for x in lamp_list
+        }
+        macs = {k: unit_env(r, "HITL_ADAPTER_SERIAL") for k, r in lamp_res.items()}
+        check_boards(macs)
         for x in lamp_list:
-            r = by_unit[a.phone_unit] if x.unit == phone_c6 else by_unit[x.unit]
-            macs[x.label] = unit_env(r, "HITL_ADAPTER_SERIAL")
+            r = lamp_res[x.label]
             if not a.no_flash:
                 log(f"{x.label} ({x.unit}): flashing")
                 # Every lamp's session can read the shipped bundle (one user on a Mac bench).
@@ -326,7 +331,12 @@ def main(argv: list[str] | None = None) -> int:
         pres.scp_to([f.name], remote_out)
         pres.ssh(f"mv {remote_out}/{os.path.basename(f.name)} {remote_plan}", timeout=60)
         os.unlink(f.name)
-        budget = len(scen) * (a.duration + 900) + 1800
+        budget = soak_budget_s(
+            len(scen),
+            a.duration,
+            float(os.environ.get("HITL_HOLD_MAX") or 0),
+            time.monotonic() - held_since,
+        )
         cmd = (
             f"cd {root}/phone && python3 -u ctrl_soak_env.py --out {remote_out} --web {root}/web "
             f"--lamps {shlex.quote(lamps_arg)} --plan {remote_plan}"
@@ -354,15 +364,50 @@ def main(argv: list[str] | None = None) -> int:
 
 def catalog_components(server: str) -> dict[str, list[str]]:
     """Unit -> its components, from the bench's catalog mirror in the repo (the daemon's
-    /status lists units, not what they are made of)."""
+    /status lists units, not what they are made of). A missing file is an error: without
+    it the phone unit's own C6 would be asked for a second time."""
     name = "catalog-mac-2.json" if "mac-2" in server else "catalog.json"
-    path = os.path.join(HERE, "..", "reserve", name)
-    try:
-        with open(path) as f:
-            cat = json.load(f)
-    except OSError:
-        return {}
+    with open(os.path.join(HERE, "..", "reserve", name)) as f:
+        cat = json.load(f)
     return {u["name"]: u.get("components") or [u["name"]] for u in cat.get("units", [])}
+
+
+def gang_units(
+    phone_unit: str, lamp_units: list[str], park: list[str], components: dict[str, list[str]]
+) -> tuple[list[str], str]:
+    """(the units to reserve, the lamp that comes with the phone unit). That lamp is
+    never its own reservation: the bench admits 3 at once, so asking for it again made
+    the gang of 3 a gang of 4 that could not start."""
+    held = components.get(phone_unit, [])
+    phone_c6 = next((c for c in held if c in lamp_units), None)
+    if phone_c6 is None:
+        raise SystemExit(
+            f"[ctrl-soak] {phone_unit} is made of {held or 'nothing the catalog knows'}: "
+            f"none of the lamps {lamp_units}"
+        )
+    units = [phone_unit] + [u for u in lamp_units if u != phone_c6]
+    return units + [u for u in park if u not in lamp_units], phone_c6
+
+
+def check_boards(macs: dict[str, str]) -> None:
+    """Every lamp is its own board (before anything is flashed)."""
+    if not all(macs.values()) or len(set(macs.values())) != len(macs):
+        raise SystemExit(f"[ctrl-soak] the lamps are not {len(macs)} different boards: {macs}")
+
+
+def soak_budget_s(scenarios: int, duration_s: float, hold_max_s: float, held_s: float) -> float:
+    """How long the env runner may take. `hold_max_s` (HITL_HOLD_MAX, 0 = none) is when
+    hitl_client ends the reservation; stop WRAP_UP_S before it, so the evidence is still
+    fetched. `held_s` is what flashing has used up already."""
+    budget = scenarios * (duration_s + 900) + 1800
+    if hold_max_s > 0:
+        budget = min(budget, hold_max_s - held_s - WRAP_UP_S)
+        if budget < duration_s:
+            raise SystemExit(
+                f"[ctrl-soak] {budget:.0f}s left of HITL_HOLD_MAX={hold_max_s:.0f}s: "
+                "not enough for one scenario"
+            )
+    return budget
 
 
 def flash_with(res, root: str, label: str) -> str:
