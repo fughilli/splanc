@@ -260,6 +260,39 @@ class Console:
             return [x for x in self.lines if x[0] >= since]
 
 
+# Console fault injections per mode, in order, and the line that acknowledges each
+# (netstack_transport.cpp's WIFI console). A command the console never acknowledged
+# did not take: the round would time an ordinary boot.
+INJECTIONS = {
+    "hard": [],
+    "cold": ["cold"],
+    "gap": ["cold"],
+    "deaf": ["deaf", "cold"],
+    "m4loss": ["m4loss"],
+}
+INJECTION_CMD = {"deaf": b"WIFI DEAF\n", "m4loss": b"WIFI M4LOSS\n", "cold": b"WIFI COLD\n"}
+INJECTION_ACK = {
+    "deaf": "[wifi] console: the next boot ignores auth answers",
+    "m4loss": "[wifi] console: the next boot loses its first message 4",
+    "cold": "[wifi] console: no sequence carry into the next boot",
+}
+ACK_WAIT_S = 1.0
+
+
+def inject(con, name: str, wait_s: float = ACK_WAIT_S) -> tuple[bool, int]:
+    """Send one console fault injection and wait for its acknowledgement; send it once more
+    if none came (a console line lost on the way in, train 1227-501). -> (acknowledged,
+    re-sends)."""
+    for sends in (1, 2):
+        t = time.monotonic()
+        if con.write(INJECTION_CMD[name]):
+            while time.monotonic() - t < wait_s:
+                if any(INJECTION_ACK[name] in ln for _, ln in con.snapshot(t)):
+                    return True, sends - 1
+                time.sleep(0.02)
+    return False, 1
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument(
@@ -312,15 +345,15 @@ def main() -> int:
     if a.mode == "soft":
         out["trigger_ok"] = con.write(b"CLOCK RESTART\n")
     else:
-        if a.mode == "deaf":
-            out["deaf_ok"] = con.write(b"WIFI DEAF\n")
-            time.sleep(0.2)
-        if a.mode == "m4loss":
-            out["m4loss_ok"] = con.write(b"WIFI M4LOSS\n")
-            time.sleep(0.2)
-        if a.mode in ("cold", "gap", "deaf"):
-            out["cold_ok"] = con.write(b"WIFI COLD\n")
-            time.sleep(0.3)
+        out["resends"] = 0
+        for name in INJECTIONS.get(a.mode, []):
+            ok, resent = inject(con, name)
+            out[f"{name}_ok"] = ok
+            out["resends"] += resent
+            if not ok and "injection_lost" not in out:
+                # The round still resets (the board must not carry a half-set fault into
+                # the next round), but it proves nothing: the gate reports a bench fault.
+                out["injection_lost"] = name
         con.release()
         if a.mode == "gap":
             # Into the ROM bootloader and stay there (no app, no radio) for the gap.

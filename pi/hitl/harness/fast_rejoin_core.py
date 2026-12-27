@@ -117,10 +117,14 @@ def grade(rounds: list[dict], bounds: dict[str, float], min_rounds: int) -> dict
     graded, but too few graded rounds FAIL (a DUT the bench can't reach is a bench
     fault to fix, never a SKIP; pi/hitl/ci/README.md)."""
     problems: list[str] = []
+    bench: list[str] = []
     stats: dict[str, dict] = {}
     for mode, bound in bounds.items():
         mine = [r for r in rounds if r.get("mode") == mode]
-        graded = [r for r in mine if r.get("baseline") == "ok"]
+        # A round whose fault injection the console never acknowledged (even after the
+        # probe's re-send) timed something else: not graded, and a bench fault.
+        lost = [r for r in mine if r.get("injection_lost")]
+        graded = [r for r in mine if r.get("baseline") == "ok" and not r.get("injection_lost")]
         wss = [r["wss_s"] for r in graded if r.get("wss_s") is not None]
         lease = [r["lease_s"] for r in graded if r.get("lease_s") is not None]
         late = [i for i, r in enumerate(graded) if r.get("wss_s") is None or r["wss_s"] > bound]
@@ -134,8 +138,15 @@ def grade(rounds: list[dict], bounds: dict[str, float], min_rounds: int) -> dict
             "lease_max_s": max(lease) if lease else None,
             "alt_mac_rounds": sum(1 for r in graded if r.get("alt_mac")),
             "bound_s": bound,
+            "console_resends": sum(int(r.get("resends") or 0) for r in mine),
+            "injections_lost": len(lost),
         }
-        if len(graded) < min_rounds:
+        if lost:
+            bench.append(
+                f"{mode}: the DUT console lost {', '.join(str(r.get('injection_lost')) for r in lost)}"
+                f" even after a re-send (rounds {[r.get('i') for r in lost]})"
+            )
+        if len(graded) < min_rounds and len(graded) + len(lost) < min_rounds:
             problems.append(
                 f"{mode}: only {len(graded)}/{len(mine)} rounds had a wss baseline (need {min_rounds})"
             )
@@ -171,15 +182,28 @@ def grade(rounds: list[dict], bounds: dict[str, float], min_rounds: int) -> dict
                 f"{mode}: {len(late)}/{len(graded)} rounds not back on wss within {bound:g} s "
                 f"(rounds {late[:10]}, wss_s {worst[:10]})"
             )
-    return {"verdict": "FAIL" if problems else "PASS", "problems": problems, "stats": stats}
+    return {
+        "verdict": "FAIL" if problems or bench else "PASS",
+        "problems": problems,
+        "bench": bench,
+        "stats": stats,
+    }
+
+
+# How the harness names a lost console command: pi/hitl/ci/verdict_core.py classifies it as
+# the bench's failure, not the firmware's (unless a real PROBLEM came first).
+BENCH_PREFIX = "DUT console lost a command: "
 
 
 def result_line(unit: str, g: dict) -> str:
     parts = [f"RESULT unit={unit}"]
     for mode, s in g["stats"].items():
-        parts.append(
+        part = (
             f"{mode}={s['back']}/{s['graded']} p50={s['wss_p50_s']} max={s['wss_max_s']} "
             f"bound={s['bound_s']:g} alt={s['alt_mac_rounds']}"
         )
+        if s.get("console_resends"):
+            part += f" resends={s['console_resends']}"
+        parts.append(part)
     parts.append(f"verdict={g['verdict']}")
     return " ".join(parts)
