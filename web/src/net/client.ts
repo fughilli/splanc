@@ -595,6 +595,10 @@ interface UnansweredUpload {
   answered: (r: ResultReadyMessage) => void;
 }
 
+/** How long the quiet "saving…" hint stays at most when the lamp never reports the save
+ * (a save superseded on the lamp, a lost push): it goes away by itself, never an error. */
+export const SAVING_SHOW_MS = 15_000;
+
 export class LedMapperClient {
   private sock: SocketLike | null = null;
   private readonly factory: SocketFactory;
@@ -746,6 +750,12 @@ export class LedMapperClient {
   private driverQueued = 0;
   // Lamp power: power_state replies AND the device's unsolicited pushes.
   private powerSubs = new Set<(s: PowerState) => void>();
+  // effect_saved (firmware feature): a deck-A effect this app loaded that isn't on the lamp's
+  // flash yet (the load's reply means "loaded"), and when each effect id was last reported
+  // saved (the push can come before the reply).
+  private saving_: { effectId: string; since: number } | null = null;
+  private savedAt = new Map<string, number>();
+  private savingSubs = new Set<(s: { effectId: string } | null) => void>();
 
   /**
    * A stop_mapping(solveOnHost=false) the device has not acknowledged (it timed
@@ -1451,7 +1461,8 @@ export class LedMapperClient {
     if (!hold) this.live.resetDeck(deck);
     // A sharded upload goes out as upload_chunk frames: count it as activity here.
     for (const fn of this.activitySubs) fn();
-    return this.sendChunked("EFFECT", {
+    const sentAt = this.now();
+    const r = await this.sendChunked("EFFECT", {
       type: "submit_effect",
       effectId,
       fxb,
@@ -1459,6 +1470,8 @@ export class LedMapperClient {
       deck,
       ...(hold ? { hold: true } : {}),
     } as unknown as ClientMessage);
+    if (deck === 0 && activate && !hold) this.noteSaving(effectId, sentAt);
+    return r;
   }
 
   /** Share a compiled effect with the whole mesh through this fixture (mesh M6;
@@ -1824,12 +1837,18 @@ export class LedMapperClient {
     this.live.resetDeck(deck);
     const msg: LoadStoredEffectMessage = { type: "load_stored_effect", effectId, deck, activate };
     const wire = msg as unknown as ClientMessage;
+    const sentAt = this.now();
     if (this.unanswered) {
       const done = await this.settleUnanswered(encodeClient(wire));
-      if (done) return done;
+      if (done) {
+        if (deck === 0 && activate) this.noteSaving(effectId, sentAt);
+        return done;
+      }
     }
     try {
-      return (await this.request(wire, "result_ready", UPLOAD_REPLY_TIMEOUT_MS, true)) as ResultReadyMessage;
+      const r = (await this.request(wire, "result_ready", UPLOAD_REPLY_TIMEOUT_MS, true)) as ResultReadyMessage;
+      if (deck === 0 && activate) this.noteSaving(effectId, sentAt);
+      return r;
     } catch (e) {
       throw this.uploadFailure(e, wire);
     }
@@ -2512,6 +2531,42 @@ export class LedMapperClient {
     } as unknown as ClientMessage);
   }
 
+  /** The deck-A effect this app loaded that the lamp hasn't reported on its flash yet
+   * (firmware feature "effect_saved"); null otherwise, and always on older firmware. Clears
+   * by itself after {@link SAVING_SHOW_MS}: a quiet hint, never an error. */
+  get saving(): { effectId: string } | null {
+    return this.saving_ ? { effectId: this.saving_.effectId } : null;
+  }
+
+  /** Subscribe to {@link saving} changes. Returns an unsubscribe fn. */
+  onSaving(fn: (s: { effectId: string } | null) => void): () => void {
+    this.savingSubs.add(fn);
+    return () => this.savingSubs.delete(fn);
+  }
+
+  /** A deck-A load of `effectId` (sent at `sentAt`) was answered: saving until the lamp says
+   * it's on its flash, unless it already did. */
+  private noteSaving(effectId: string, sentAt: number): void {
+    if (!(this.welcome_?.features ?? []).includes("effect_saved")) return;
+    if ((this.savedAt.get(effectId) ?? -Infinity) >= sentAt) return;
+    const since = this.now();
+    this.saving_ = { effectId, since };
+    for (const fn of this.savingSubs) fn(this.saving);
+    this.schedule(() => {
+      if (this.saving_?.since !== since) return;
+      this.saving_ = null;
+      for (const fn of this.savingSubs) fn(null);
+    }, SAVING_SHOW_MS);
+  }
+
+  private effectSaved(effectId: string): void {
+    this.savedAt.set(effectId, this.now());
+    if (this.savedAt.size > 16) this.savedAt.delete(this.savedAt.keys().next().value as string);
+    if (this.saving_?.effectId !== effectId) return;
+    this.saving_ = null;
+    for (const fn of this.savingSubs) fn(null);
+  }
+
   /** Subscribe to power_state frames: replies AND the unsolicited pushes (a lid
    * tap, another client, a transition settling). Returns an unsubscribe fn. */
   onPowerState(fn: (s: PowerState) => void): () => void {
@@ -3127,6 +3182,11 @@ export class LedMapperClient {
     }
     if ((msg.type as string) === "ota_status" && this.otaFifo.length > 0) {
       this.otaFifo.shift()!.resolve(msg);
+      return;
+    }
+    if ((msg.type as string) === "effect_saved") {
+      // A push, never a reply: nothing waits for it.
+      this.effectSaved(String((msg as unknown as { effectId?: string }).effectId ?? ""));
       return;
     }
     if ((msg.type as string) === "power_state" && this.powerSubs.size > 0) {

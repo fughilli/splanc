@@ -166,6 +166,7 @@ const SERVER_ARMS: Record<string, string> = {
   keypoint: "keypoint",
   tls_info: "tlsInfo",
   storage_info: "storageInfo",
+  effect_saved: "effectSaved",
   fps_state: "fpsState",
   sensor_state: "sensorState",
   i2c_scan_result: "i2cScanResult",

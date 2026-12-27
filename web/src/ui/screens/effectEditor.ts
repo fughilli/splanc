@@ -2410,7 +2410,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       // This effect is now the one running on the device → clears any mismatch.
       runningEffectId = effectId;
       refreshMismatch();
-      devStatus.textContent = "Pushed · effect active.";
+      showPushedStatus(c, effectId);
     };
     try {
       // LED groups (led-groups §5.1): the fixture's group module first, so the
@@ -2434,6 +2434,24 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       }
       return { kind: "failed", error: msg(e) };
     }
+  }
+
+  // "Pushed", with a quiet "· saving…" while the lamp hasn't reported the effect on its
+  // flash yet (firmware feature "effect_saved"; older firmware: just "Pushed"). It goes away
+  // by itself (client.saving clears on the lamp's push or after SAVING_SHOW_MS).
+  function showPushedStatus(c: NonNullable<typeof appState.client>, id: string): void {
+    const done = "Pushed · effect active.";
+    const saving = "Pushed · effect active · saving…";
+    if (c.saving?.effectId !== id) {
+      devStatus.textContent = done;
+      return;
+    }
+    devStatus.textContent = saving;
+    const off = c.onSaving((sv) => {
+      if (sv?.effectId === id) return;
+      off();
+      if (devStatus.textContent === saving) devStatus.textContent = done;
+    });
   }
 
   async function storeOnDevice(): Promise<void> {
