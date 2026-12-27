@@ -145,7 +145,7 @@ def _flash_first_boot(res, bundle: str, monitor_seconds: float) -> str:
     res.scp_to([bundle])
     _log(f"[flash] {os.path.basename(bundle)} --erase-fs (clean: no stored identity)")
     proc = res.ssh_serialized(
-        f"hitl-flash {remote} --erase-fs --monitor --monitor-seconds {monitor_seconds:g}",
+        f"HITL_FLASH_MONITOR=full hitl-flash {remote} --erase-fs --monitor --monitor-seconds {monitor_seconds:g}",
         capture=True,
         timeout=300,
     )

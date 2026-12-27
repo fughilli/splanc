@@ -54,7 +54,7 @@ def run(args) -> int:
         # PATH), with the board step forced on whatever unit this is. The DUT script
         # below then full-erase flashes again and puts the unit's own board back.
         fp = r.ssh_serialized(
-            f"HITL_FLASH_BOARD={args.board} hitl-flash {bundle} --erase-fs --monitor "
+            f"HITL_FLASH_BOARD={args.board} HITL_FLASH_MONITOR=full hitl-flash {bundle} --erase-fs --monitor "
             "--monitor-seconds 15",
             capture=True,
             timeout=300,
