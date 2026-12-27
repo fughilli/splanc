@@ -321,7 +321,9 @@ static inline uintptr_t heap_fail_first_pc() {
 }
 
 #if defined(LM_NETSTACK)
-extern "C" volatile uint32_t g_test_hook_ovf_pad;  // blehost.cpp, HITL trigger only
+#if !defined(LM_LINK)
+extern "C" volatile uint32_t g_test_hook_ovf_pad;  // improv_ble_netstack.cpp, HITL trigger only
+#endif
 // HITL trigger only: the next write of /lfs/fx.pb (on whichever task writes it) goes this many
 // bytes deeper after its data and before its sync and rename, and meets a failed allocation.
 static volatile uint32_t g_test_ovf_on_write = 0;
@@ -6568,6 +6570,7 @@ void netstack_console_hook(const char *line, size_t len) {
   // and meets a failed allocation (blehost.cpp test_deep_fail). REC: take every block until not
   // even 16 B is left, then fail one more: the hook's own line can't get its buffer.
   if (len >= 12 && strncasecmp(line, "TEST HOOKOVF", 12) == 0) {
+#if !defined(LM_LINK)
     if (len >= 16 && strncasecmp(line + 13, "BLE", 3) == 0) {
       unsigned pad = 1536;
       sscanf(line + 16, "%u", &pad);
@@ -6575,6 +6578,7 @@ void netstack_console_hook(const char *line, size_t len) {
       Serial.printf("[test] hookovf ble armed pad=%u (the next ACL packet)\n", (unsigned)g_test_hook_ovf_pad);
       return;
     }
+#endif
     if (len >= 16 && strncasecmp(line + 13, "REC", 3) == 0) {
       Serial.printf("[test] hookovf rec: taking the heap\n");
       Serial.flush();
