@@ -364,3 +364,67 @@ def forge_parts(frame_hex: str) -> list[str]:
     """The console lines that forge invite `frame_hex` on a dev image."""
     parts = [frame_hex[i : i + FORGE_PART_HEX] for i in range(0, len(frame_hex), FORGE_PART_HEX)]
     return [f"MESH FORGE INV+ {p}" for p in parts[:-1]] + [f"MESH FORGE INV {parts[-1]}"]
+
+
+# ---- mesh-only members (design §18, `--camp`) ------------------------------------------
+# The firmware's camp lines: the transport's (`[wifi] mesh-only: camping on ch 6 ...`) and
+# the mesh's (`[mesh] camp: on ch 6`, `[mesh] camp: home ch 6 (found by sweep; ...)`).
+CAMP_RE = re.compile(r"\[wifi\] mesh-only: camping on ch (\d+)|\[mesh\] camp: (?:on|home) ch (\d+)")
+# An association or a lease: a camped member never has either.
+_JOINED_AP = re.compile(r"auth ok -> assoc|assoc status=|DHCP LEASE ACQUIRED|DHCP reply: type=5")
+
+
+def camp_channel(lines: list[str]) -> int | None:
+    """The channel the first camp line names."""
+    for t in lines:
+        if m := CAMP_RE.search(t):
+            return int(m.group(1) or m.group(2))
+    return None
+
+
+def camp_home(line: str | None) -> int | None:
+    """`[mesh] camp: home ch 6 (...)` -> 6."""
+    m = re.search(r"\[mesh\] camp: home ch (\d+)", line or "")
+    return int(m.group(1)) if m else None
+
+
+def joined_ap(line: str) -> bool:
+    return bool(_JOINED_AP.search(line))
+
+
+def verdict_camp(
+    phases: dict, resets: dict[str, list[str]], errors: dict[str, str]
+) -> tuple[bool, list[str]]:
+    """Mesh-only members (design §18): c, invited, camps on the mesh channel with no AP,
+    takes relayed control, comes back camped after a reboot, and sweeps back to the mesh."""
+    g = Gate()
+    for k, v in errors.items():
+        g.reasons.append(f"phase {k} raised {v}")
+    for d, r in resets.items():
+        g.need(not r, f"{d} reset: {r[:2]}")
+    g.need(bool(phases.get("form", {}).get("formed")), "a and b did not form the mesh")
+    i = phases.get("invite", {})
+    g.need(bool(i.get("joined")), "c did not join after the invite")
+    cp = phases.get("camp", {})
+    g.need(bool(cp.get("camp_lines")), "c never camped after its invite")
+    g.need(
+        cp.get("camp_ch") == cp.get("mesh_ch"),
+        f"c camped on ch {cp.get('camp_ch')}, the mesh is on {cp.get('mesh_ch')}",
+    )
+    g.need(not cp.get("joins_after"), f"camped c joined the AP: {cp.get('joins_after')}")
+    for name in ("control", "control_reboot", "control_sweep"):
+        c = phases.get(name, {})
+        g.need(
+            c.get("ok", 0) == c.get("sent", -1) and c.get("sent", 0) > 0,
+            f"{name} to camped c: {c.get('ok')}/{c.get('sent')}",
+        )
+    r = phases.get("reboot", {})
+    g.need(bool(r.get("rebooted")), "c did not reboot")
+    g.need(bool(r.get("back_member")), "c did not come back camped in its mesh after a reboot")
+    g.need(
+        not r.get("joins_after"), f"c joined the saved AP after its reboot: {r.get('joins_after')}"
+    )
+    s = phases.get("sweep", {})
+    g.need(s.get("found_ch") == s.get("mesh_ch"), f"the sweep found ch {s.get('found_ch')}")
+    g.need(not s.get("joins_after"), f"c joined the AP while sweeping: {s.get('joins_after')}")
+    return not g.reasons, g.reasons

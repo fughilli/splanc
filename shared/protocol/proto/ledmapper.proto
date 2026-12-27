@@ -1813,6 +1813,9 @@ message MeshState {
   // and other meshes in range.
   repeated MeshNearby nearby = 35;
   repeated MeshNearbyMesh nearby_meshes = 36;
+  // Mesh-only (docs/design/mesh-discovery-invite.md §18): this fixture never joins an AP;
+  // its radio camps on the mesh channel (an invited fixture's default).
+  bool camp = 37;
   // Why this fixture, in no mesh, is or isn't listening for an open mesh to join (with the
   // mesh off; unset from firmware before it). 37 is mesh-only members' `camp` (#1217).
   MeshListen listen = 38;
