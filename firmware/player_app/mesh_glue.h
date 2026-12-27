@@ -205,6 +205,10 @@ void lm_ble_mesh_watch() __attribute__((weak));
 int64_t lm_ble_mesh_arrived_us() __attribute__((weak));
 // This lamp's kind for its beacon (0 C6 player; the P4's front end says 1).
 uint32_t lm_mesh_kind() __attribute__((weak));
+#ifndef LM_MESH_FRONTEND
+// May this LED setup turn the mesh on (main.cpp, mesh_led_limit.h)? Unset: yes.
+uint32_t lm_mesh_leds_ok() __attribute__((weak));
+#endif
 uint32_t lm_mesh_state_load(uint8_t *buf, uint32_t cap) __attribute__((weak));
 // safe_start.h (weak: the loader and the P4's front end have none).
 bool lm_safe_start_active(void) __attribute__((weak));
@@ -466,6 +470,14 @@ bool on() {
   }
   print_heap("before_on");
   uint32_t len = alloc_len();
+#ifndef LM_MESH_FRONTEND
+  if (lm_mesh_leds_ok && !lm_mesh_leds_ok()) {
+    Console().printf("[mesh] fail on: too many LEDs for the mesh and a phone\n");
+    g_on_fail_err = 10;
+    g_on_fail_value = len;
+    return false;
+  }
+#endif
   // A fresh block must leave the player's heap floor: on a lamp with many LEDs (its buffers
   // sized at boot) the block fits in one piece but left 10-20 KB free, and a phone's
   // Bluetooth connection (~10 KB) took the rest. A kept block (g_spare) is already held.
