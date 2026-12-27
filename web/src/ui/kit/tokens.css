@@ -323,6 +323,9 @@ a {
   pointer-events: none;
 }
 .k-toast {
+  /* A longer message wraps short of the screen's edges, at a readable width. */
+  max-width: min(36rem, calc(100vw - 2 * var(--sp-4)));
+  box-sizing: border-box;
   background: var(--surface-2);
   color: var(--text);
   border: 1px solid var(--border);

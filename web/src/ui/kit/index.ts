@@ -857,9 +857,10 @@ function ensureToastHost(): HTMLElement {
   return toastHost;
 }
 
+/** Show `message` for a moment (`until`: gone early once that resolves). */
 export function toast(
   message: string,
-  opts: { error?: boolean; ms?: number; action?: { label: string; onClick: () => void } } = {},
+  opts: { error?: boolean; ms?: number; until?: Promise<unknown>; action?: { label: string; onClick: () => void } } = {},
 ): void {
   logToast(message, opts.error === true); // diagnostics app log (never throws)
   const host = ensureToastHost();
@@ -882,6 +883,7 @@ export function toast(
     t.append(b);
   }
   host.append(t);
+  void opts.until?.then(() => t.remove());
   requestAnimationFrame(() => t.classList.add("k-toast--in"));
   setTimeout(() => {
     t.classList.remove("k-toast--in");
