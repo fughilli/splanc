@@ -482,13 +482,15 @@ fn randomized_offers_never_run_time_backwards_except_by_a_step() {
         let jitter = rnd((2 * err + 1) as u64) as i64 - err;
         let o = Offer::new(source, truth(m, 20) + jitter, m, err);
         let before = wc.now_us(m);
+        let on_first_sample = wc.status(m).gen == 1;
         match wc.offer(o, m) {
             Ok(Applied::Slew { delta_us }) => {
                 assert!(delta_us.abs() <= S);
                 assert_eq!(wc.now_us(m), before, "a slew never jumps");
             }
             Ok(Applied::Step { delta_us }) => {
-                assert!(delta_us.abs() > S);
+                // Small steps only fix a coarse first sample.
+                assert!(delta_us.abs() > S || on_first_sample);
                 assert_eq!(wc.now_us(m), Some(before.unwrap() + delta_us));
             }
             Ok(Applied::Initial) => assert!(before.is_none()),
@@ -497,4 +499,53 @@ fn randomized_offers_never_run_time_backwards_except_by_a_step() {
         }
         last = wc.now_us(m);
     }
+}
+
+// CI train 1227-500 (rig-4): the first SNTP round took 339 ms and set the clock
+// 110 ms behind (±176 ms, honest); the next took 76 ms (±44 ms). Slewed at
+// 500 ppm that 110 ms took ~220 s, with the lamp out of step all along.
+const FIRST_ERR: i64 = 176 * MS;
+const FINE_ERR: i64 = 44 * MS;
+
+#[test]
+fn a_clearly_better_second_sample_steps_a_coarse_first_one() {
+    let mut wc = WallClock::default();
+    assert_eq!(
+        wc.offer(sntp(T0 - 110 * MS, M0, FIRST_ERR), M0),
+        Ok(Applied::Initial)
+    );
+    let m = M0 + 3 * S;
+    let r = wc.offer(sntp(T0 + 3 * S, m, FINE_ERR), m);
+    assert_eq!(r, Ok(Applied::Step { delta_us: 110 * MS }));
+    assert_eq!(wc.now_us(m), Some(T0 + 3 * S));
+    assert_eq!(wc.status(m).slewing_us, 0);
+    assert!(wc.uncertainty_us(m).unwrap() <= FINE_ERR);
+    // From here on every correction under the threshold is slewed: no jumps.
+    let m2 = m + 64 * S;
+    let r = wc.offer(sntp(T0 + 3 * S + 64 * S + 20 * MS, m2, 2 * MS), m2);
+    assert_eq!(r, Ok(Applied::Slew { delta_us: 20 * MS }));
+}
+
+#[test]
+fn the_first_sample_step_needs_a_clearly_better_sample_soon() {
+    // Only somewhat better (not twice as certain): slewed as before.
+    let mut wc = WallClock::default();
+    wc.offer(sntp(T0 - 110 * MS, M0, FIRST_ERR), M0).unwrap();
+    let m = M0 + 3 * S;
+    let r = wc.offer(sntp(T0 + 3 * S, m, 100 * MS), m);
+    assert_eq!(r, Ok(Applied::Slew { delta_us: 110 * MS }));
+    // Twice as certain, but the first sample is over a minute old: slewed.
+    let mut wc = WallClock::default();
+    wc.offer(sntp(T0 - 110 * MS, M0, FIRST_ERR), M0).unwrap();
+    let m = M0 + 61 * S;
+    let r = wc.offer(sntp(T0 + 61 * S, m, FINE_ERR), m);
+    assert_eq!(r, Ok(Applied::Slew { delta_us: 110 * MS }));
+    // A second offer already taken: the third is slewed even if far better.
+    let mut wc = WallClock::default();
+    wc.offer(sntp(T0 - 110 * MS, M0, FIRST_ERR), M0).unwrap();
+    let m = M0 + 3 * S;
+    wc.offer(sntp(T0 + 3 * S - 100 * MS, m, 150 * MS), m).unwrap();
+    let m2 = m + 3 * S;
+    let r = wc.offer(sntp(T0 + 6 * S, m2, FINE_ERR), m2);
+    assert!(matches!(r, Ok(Applied::Slew { .. })), "{r:?}");
 }
