@@ -4279,6 +4279,9 @@ void netstack_loop() {
         } else if (plen >= 4 && strncasecmp(pbuf, "MINI", 4) == 0) {
           // The splanc.mini board driver (mini_board.cpp): MINI STATUS / RAIL / PORT / PD ...
           netstack_console_hook(pbuf, plen);
+        } else if (plen >= 3 && strncasecmp(pbuf, "MIC", 3) == 0) {
+          // The on-board microphone and the beat (audio_i2s.cpp): MIC / MIC RAW.
+          netstack_console_hook(pbuf, plen);
         } else if (plen >= 5 && strncasecmp(pbuf, "kiosk", 5) == 0) {
           // Kiosk mode (kiosk_ffi.rs): "kiosk off" (the recovery path) / "kiosk status".
           netstack_console_hook(pbuf, plen);

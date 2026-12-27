@@ -449,6 +449,18 @@ fn write_state(w: &mut PbOut, b: Option<&Block>, since: u32, now_us: i64) {
         w.uint(28, 1);
     }
     w.uint(29, lp.ingest_age_us as u64);
+    // The beat as the renderer sees it (its published snapshot, read without a lock).
+    let (active, dropped) = super::beat_ffi::status();
+    if active {
+        w.uint(34, 1);
+        if let Some(o) = super::beat_ffi::peek() {
+            w.float(30, o.bpm);
+            w.float(31, o.phase);
+            w.uint(32, o.count as u64);
+            w.float(33, o.conf);
+        }
+    }
+    w.uint(35, dropped as u64);
 }
 
 /// get_audio -> audio_state, zero-copy into `out`. `now_us`: local µs.

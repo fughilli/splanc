@@ -408,6 +408,44 @@ pub(crate) unsafe fn frame_out() -> Option<BeatOut> {
     out
 }
 
+/// The beat now, for diagnostics (get_audio, the MIC console), without touching the render
+/// task's last-good copy. Loop task.
+pub fn peek() -> Option<BeatOut> {
+    let p = BEAT.load(Ordering::Relaxed);
+    if p.is_null() {
+        return None;
+    }
+    // SAFETY: the loop task writes `snap`, and only it frees the block.
+    unsafe {
+        let s = addr_of!((*p).snap).read();
+        s.r.out(raw_mono_us() + s.off)
+    }
+}
+
+/// C: the beat for the console. `out` = {bpm, phase, conf, count}; `dropped` = ring drops.
+/// Returns 0 with no node, 1 with a node but no beat yet, 2 with a beat.
+///
+/// # Safety
+/// `out` points at 4 floats and `dropped` at a u32 (either may be null).
+#[no_mangle]
+pub unsafe extern "C" fn lm_beat_peek(out: *mut f32, dropped: *mut u32) -> i32 {
+    let (active, d) = status();
+    if !dropped.is_null() {
+        *dropped = d;
+    }
+    if !active {
+        return 0;
+    }
+    let Some(o) = peek() else { return 1 };
+    if !out.is_null() {
+        *out = o.bpm;
+        *out.add(1) = o.phase;
+        *out.add(2) = o.conf;
+        *out.add(3) = o.count as f32;
+    }
+    2
+}
+
 /// Diagnostics: (block allocated, ring drops).
 pub fn status() -> (bool, u32) {
     (!BEAT.load(Ordering::Relaxed).is_null(), DROPPED.load(Ordering::Relaxed))

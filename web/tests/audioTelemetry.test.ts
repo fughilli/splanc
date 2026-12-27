@@ -10,6 +10,8 @@ import {
   PeakHold,
   audioStatusLabel,
   bandLabel,
+  beatFlash,
+  beatLabel,
   decodeAudioFrames,
   fmtDbfs,
   heat,
@@ -144,4 +146,18 @@ test("labels", () => {
   assert.equal(audioStatusLabel(state(1, [])), "T5848 · 32 kHz capture → 16 kHz · mesh time");
   assert.equal(audioStatusLabel(state(1, [], { running: false })), "T5848 · 32 kHz capture → 16 kHz · not running (no samples)");
   assert.equal(audioStatusLabel(state(1, [], { supported: false })), "This board has no microphone.");
+});
+
+test("the beat line: not reported, no tracker, listening, a beat; the flash", () => {
+  assert.equal(beatLabel(state(1, [])).text, "Beat: not reported by this firmware");
+  assert.equal(beatLabel(state(1, [], { beatActive: false, beatBpm: 0 })).text, "Beat: no beat tracker yet (no sound or neighbour heard)");
+  assert.equal(beatLabel(state(1, [], { beatActive: true, beatBpm: 0 })).text, "Beat: listening, none found yet");
+  const b = beatLabel(state(1, [], { beatActive: true, beatBpm: 123.96, beatConf: 0.82, beatCount: 77, beatDropped: 0 }));
+  assert.equal(b.text, "Beat: 124.0 BPM · confidence 82 % · beat 77");
+  assert.equal(b.cls, "tm-ok");
+  assert.equal(beatLabel(state(1, [], { beatActive: true, beatBpm: 90, beatConf: 0.2, beatDropped: 3 })).cls, "tm-warn");
+  assert.equal(beatFlash(0), 1);
+  assert.equal(beatFlash(0.125), 0.5);
+  assert.equal(beatFlash(0.5), 0);
+  assert.equal(beatFlash(2.0), 1);
 });

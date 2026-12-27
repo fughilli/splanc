@@ -935,6 +935,20 @@ message AudioState {
   bool mesh_time = 28;
   // How old the newest hop was when the loop task took it, µs (capture to ingestion).
   uint32 ingest_age_us = 29;
+  // The beat (docs/design/beat-mesh.md) as the renderer sees it now, the same values as
+  // the audio_bpm / audio_beat_phase / audio_beat / audio_beat_conf uniforms. All 0 until
+  // a beat is tracked (this mic's or, on a mesh, a neighbour's).
+  float beat_bpm = 30;
+  // 0..1 through the current beat (0 = on the beat).
+  float beat_phase = 31;
+  // Beats so far (one count shared by every fixture on the mesh clock).
+  uint32 beat_count = 32;
+  // 0..1: how sure the tracker is.
+  float beat_conf = 33;
+  // The beat node is allocated (a hop or a BEAT packet has arrived), and the hops or
+  // packets it dropped because it fell behind.
+  bool beat_active = 34;
+  uint32 beat_dropped = 35;
 }
 
 // -- Kiosk mode (docs/design/kiosk-mode.md) -----------------------------------

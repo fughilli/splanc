@@ -162,6 +162,15 @@ bool console(const char *line, size_t len) {
       kMic.part, u[6] ? "running" : "STALLED", f[0], f[2], f[1], f[3], f[4], f[5], f[6], (unsigned long)u[0],
       (unsigned long)u[1], (unsigned long)u[2], (unsigned long)u[3], (unsigned long)u[4], (unsigned long)u[5],
       u[7] ? "mesh" : "local", (unsigned long)g_reads, (unsigned long)g_read_errors);
+  float b[4] = {0, 0, 0, 0};
+  uint32_t dropped = 0;
+  const int32_t k = lm_beat_peek(b, &dropped);
+  if (k == 2) {
+    Log().printf("[mic] beat %.1f BPM phase %.2f conf %.2f count %lu | dropped %lu\n", b[0], b[1], b[2],
+                 (unsigned long)b[3], (unsigned long)dropped);
+  } else {
+    Log().printf("[mic] beat: %s | dropped %lu\n", k == 1 ? "listening, none yet" : "no node", (unsigned long)dropped);
+  }
   return true;
 }
 
