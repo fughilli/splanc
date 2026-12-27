@@ -8,6 +8,7 @@
 #include <esp_image_format.h>
 #include <esp_ota_ops.h>
 #include <esp_partition.h>
+#include <esp_timer.h>
 #include <mbedtls/sha256.h>
 #include <stdio.h>
 #include <string.h>
@@ -24,27 +25,28 @@ int g_usable = -1;  // frontend_areas_usable(), once read
 // SHA-256 of `len` bytes of flash at `addr`, read in 4 KB pieces.
 bool flash_sha(uint32_t addr, uint32_t len, uint8_t out[32]) {
   // The read buffer lives in PSRAM only while hashing: a static one cost 4 KB of
-  // internal RAM for good (p4_internal_ram_budget_test), and nothing here is hot.
-  // Without PSRAM it falls back to a small stack buffer.
+  // internal RAM for good (p4_internal_ram_budget_test). This runs once, in
+  // netstack_setup() before the render task starts, so no frame waits on it. Without
+  // PSRAM it falls back to a small stack buffer (fe_area::for_each_chunk, host-tested).
   uint8_t small[256];
   uint8_t *buf = static_cast<uint8_t *>(heap_caps_malloc(4096, MALLOC_CAP_SPIRAM));
-  const uint32_t cap = buf ? 4096 : sizeof small;
-  if (!buf) buf = small;
+  const bool psram = buf != nullptr;
+  const uint32_t cap = psram ? 4096 : sizeof small;
+  if (!psram) buf = small;
+  const int64_t t0 = esp_timer_get_time();
   mbedtls_sha256_context c;
   mbedtls_sha256_init(&c);
   mbedtls_sha256_starts(&c, 0);
-  bool ok = true;
-  for (uint32_t o = 0; o < len; o += cap) {
-    const uint32_t n = len - o < cap ? len - o : cap;
-    if (esp_flash_read(nullptr, buf, addr + o, n) != ESP_OK) {
-      ok = false;
-      break;
-    }
-    mbedtls_sha256_update(&c, buf, n);
-  }
+  const bool ok = fe_area::for_each_chunk(
+      len, buf, cap,
+      [addr](uint32_t o, uint8_t *b, uint32_t n) { return esp_flash_read(nullptr, b, addr + o, n) == ESP_OK; },
+      [&c](const uint8_t *b, uint32_t n) { mbedtls_sha256_update(&c, b, n); });
   if (ok) mbedtls_sha256_finish(&c, out);
   mbedtls_sha256_free(&c);
-  if (buf != small) heap_caps_free(buf);
+  if (psram) heap_caps_free(buf);
+  printf("[c6] bundle hash at 0x%lx: %lu B in %lu us through a %lu B %s buffer%s\n", (unsigned long)addr,
+         (unsigned long)len, (unsigned long)(esp_timer_get_time() - t0), (unsigned long)cap,
+         psram ? "PSRAM" : "stack", ok ? "" : ", read failed");
   return ok;
 }
 

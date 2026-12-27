@@ -4,6 +4,7 @@
 
 #include <cassert>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 #include "rr_case.h"
@@ -94,6 +95,42 @@ static void test_areas_usable() {
   assert(areas_usable(16u << 20, after, 1));
 }
 
+// The bundle hash's chunked read: the 256 B fallback buffer and the 4 KB one feed the same
+// bytes in the same order, for a length that is no multiple of either, and a failed read
+// stops it.
+static void test_chunks() {
+  std::vector<uint8_t> flash(10000 + 4096 + 77);
+  for (size_t i = 0; i < flash.size(); i++) flash[i] = (uint8_t)(i * 131 + (i >> 8));
+  const uint32_t len = (uint32_t)flash.size();
+  auto run = [&](uint32_t cap, uint32_t fail_at, std::vector<uint8_t> *fed, uint32_t *max_n) {
+    std::vector<uint8_t> buf(cap);
+    *max_n = 0;
+    return for_each_chunk(
+        len, buf.data(), cap,
+        [&](uint32_t o, uint8_t *b, uint32_t n) {
+          if (o + n > fail_at) return false;
+          memcpy(b, flash.data() + o, n);
+          return true;
+        },
+        [&](const uint8_t *b, uint32_t n) {
+          fed->insert(fed->end(), b, b + n);
+          if (n > *max_n) *max_n = n;
+        });
+  };
+  for (uint32_t cap : {256u, 4096u, 1u}) {
+    std::vector<uint8_t> fed;
+    uint32_t max_n = 0;
+    assert(run(cap, len, &fed, &max_n));
+    assert(fed == flash);
+    assert(max_n == cap);
+  }
+  std::vector<uint8_t> fed;
+  uint32_t max_n = 0;
+  assert(!run(256, 1000, &fed, &max_n));
+  assert(fed.size() == 768);  // three whole chunks, then the read past 1000 fails
+  assert(!run(0, len, &fed, &max_n));
+}
+
 int main(int argc, char **argv) {
   return rr::RunCases(argc, argv, "frontend_area",
                       {
@@ -102,5 +139,6 @@ int main(int argc, char **argv) {
                           {"image_end_rejects", test_image_end_rejects},
                           {"route", test_route},
                           {"areas_usable", test_areas_usable},
+                          {"chunks", test_chunks},
                       });
 }

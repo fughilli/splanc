@@ -147,4 +147,19 @@ inline bool route(uint32_t offset, uint32_t bundle_at, bool* to_area, uint32_t* 
   return *at < kAreaSize;
 }
 
+// Reads `len` bytes in chunks of at most `cap` through `buf` and feeds each chunk to
+// `update`, in order: read(offset, buf, n) -> bool, update(buf, n). Stops at the first
+// failed read. The player hashes the carried bundle with it through a 4 KB PSRAM buffer,
+// or a 256 B stack one when PSRAM can't be had; the bytes fed are the same either way.
+template <class Read, class Update>
+inline bool for_each_chunk(uint32_t len, uint8_t *buf, uint32_t cap, Read read, Update update) {
+  if (!cap) return false;
+  for (uint32_t o = 0; o < len; o += cap) {
+    const uint32_t n = len - o < cap ? len - o : cap;
+    if (!read(o, buf, n)) return false;
+    update(buf, n);
+  }
+  return true;
+}
+
 }  // namespace fe_area
