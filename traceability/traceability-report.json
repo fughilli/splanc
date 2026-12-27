@@ -20,9 +20,9 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 5934,
+    "test_cases": 5937,
     "test_cases_owned": 1095,
-    "test_cases_unowned": 4839,
+    "test_cases_unowned": 4842,
     "test_cases_quarantined": 0,
     "gaps": 137
   },
@@ -4057,7 +4057,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1597,
+        "cases": 1600,
         "owned": 192,
         "quarantined": 0,
         "owners": [
@@ -34239,6 +34239,26 @@
       "file": "pi/hitl/tests/test_mesh_topics_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_txpower_core::test_464_busy_channel_hold_band_passes_with_its_cost_recorded",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_txpower_core::test_464_busy_channel_hold_band_passes_with_its_cost_recorded",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_txpower_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_txpower_core::test_464_numbers_with_a_stuck_loop_fail",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_txpower_core::test_464_numbers_with_a_stuck_loop_fail",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_txpower_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_txpower_core::test_a_busy_channel_holds_the_loop_to_its_target_not_to_fixed_power",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_txpower_core::test_a_busy_channel_holds_the_loop_to_its_target_not_to_fixed_power",
@@ -34292,6 +34312,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_txpower_core::test_paired_gap",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_txpower_core::test_paired_gap",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_txpower_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_txpower_core::test_quiet_channel_keeps_the_gap_rule_and_no_busy_limit",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_txpower_core::test_quiet_channel_keeps_the_gap_rule_and_no_busy_limit",
       "owner": null,
       "via": null,
       "status": "passed",
