@@ -458,9 +458,46 @@ _WIRE_ACK = "[wire] PROV received"
 
 def provision_dut(res, ssid: str, password: str, timeout: float, *args, **kwargs) -> str:
     """Provision the DUT onto WiFi over ImprovBLE; return its redirect URL (timed as
-    the `improv-provision` phase; see _provision_dut)."""
+    the `improv-provision` phase; see _provision_dut). A target whose BUILD env sets
+    HITL_JOIN=wire joins over the cable instead (_provision_by_wire)."""
+    if os.environ.get("HITL_JOIN", "").strip() == "wire":
+        return _provision_by_wire(res, ssid, password, timeout, *args, **kwargs)
     with phase_timer.phase("improv-provision"):
         return _provision_dut(res, ssid, password, timeout, *args, **kwargs)
+
+
+# The firmware's last boot line (setup() done); its console reads a PROV line soon after.
+_BOOT_DONE_LINE = r"\[heap\] boot done:"
+
+
+def _provision_by_wire(
+    res, ssid: str, password: str, timeout: float, attempts: int = 3, address: str | None = None
+) -> str:
+    """provision_dut for a test whose subject is not the join (HITL_JOIN=wire in its
+    BUILD env): each attempt resets the DUT, waits for its boot to end and sends the
+    credentials over the serial console.
+
+    The Bluetooth path holds the rig's AP lock while it joins, so it waits out every
+    other test's exclusive airtime first: 7.3 of the 12.0 h the CI runs of
+    2026-12-24..27 spent in it. The reset is the one the Bluetooth path makes too
+    (reserved_board_ble_mac): the test body starts from the same second boot. The
+    tests that keep the Bluetooth join are pinned in tests/test_ble_join_floor.py."""
+    last: HarnessError | None = None
+    for attempt in range(1, attempts + 1):
+        if attempt > 1:
+            print(f"[wire] retrying the join, attempt {attempt}/{attempts}…", flush=True)
+        res.ssh_serialized(
+            stop_on_match("hitl-monitor --reset --seconds 12", _BOOT_DONE_LINE, 1.0, BOOT_MARKER),
+            capture=True,
+            timeout=60,
+        )
+        try:
+            return wire_provision_dut(res, ssid, password, timeout)
+        except HarnessError as e:
+            last = e
+            print(f"[wire] provision attempt {attempt}/{attempts} failed: {e}", flush=True)
+    assert last is not None
+    raise last
 
 
 # A stop-on-match reader for a rig-side console capture (see stop_on_match). Runs the
