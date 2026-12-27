@@ -5507,6 +5507,7 @@ extern "C" void lm_planned_restart_prepare(void) {
 
 extern "C" void lm_planned_restart(void) {
   lm_planned_restart_prepare();
+  delay(50);  // let the log drain and the goodbye go out
   esp_restart();
 }
 
@@ -8102,7 +8103,6 @@ void loop() {
   }
   if (g_reboot_at_ms && (int32_t)(millis() - g_reboot_at_ms) >= 0) {
     Log().printf("[led] restarting to resize the LED buffers\n");
-    delay(50);  // let the log drain
     lm_planned_restart();
   }
 #if !defined(LM_NETSTACK)

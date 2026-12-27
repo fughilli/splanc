@@ -20,8 +20,9 @@ ALLOWED = {
 
 def code(path: Path) -> str:
     """The file without its comments."""
-    text = re.sub(r"/\*.*?\*/", "", path.read_text(), flags=re.S)
-    return re.sub(r"//[^\n]*", "", text)
+    # Line comments first: one with "/*" in it ("/lfs/gm/*") would open a block.
+    text = re.sub(r"//[^\n]*", "", path.read_text())
+    return re.sub(r"/\*.*?\*/", "", text, flags=re.S)
 
 
 def test_every_restart_is_the_shared_one() -> None:
@@ -33,6 +34,16 @@ def test_every_restart_is_the_shared_one() -> None:
     assert seen == ALLOWED, f"use lm_planned_restart() (planned_restart.h): {seen}"
 
 
+def test_all_of_main_is_read() -> None:
+    """A comment the stripping misreads would hide code: every function's opening line stays."""
+    raw = (HERE / "main.cpp").read_text()
+    heads = re.findall(r"^(?:static |extern )?[\w\"* ]+ \*?\w+\([^;{}]*\) \{", raw, flags=re.M)
+    heads = [re.sub(r"//[^\n]*|/\*.*?\*/", "", h, flags=re.S) for h in heads]
+    seen = code(HERE / "main.cpp")
+    assert len(heads) > 200, len(heads)
+    assert [h for h in heads if h not in seen] == []
+
+
 def test_the_shared_step_stops_the_p4_first() -> None:
     body = code(HERE / "main.cpp").split("void lm_planned_restart_prepare(void) {")[1]
     body = body.split("\n}")[0]
@@ -41,4 +52,5 @@ def test_the_shared_step_stops_the_p4_first() -> None:
 
 if __name__ == "__main__":
     test_every_restart_is_the_shared_one()
+    test_all_of_main_is_read()
     test_the_shared_step_stops_the_p4_first()
