@@ -54,6 +54,7 @@ py_test(
         "test_default_sku.py",
         "test_deploy_sync.py",
         "test_device_cert_core.py",
+        "test_dut_console.py",
         "test_dut_park.py",
         "test_e2e_phases.py",
         "test_effect_store_core.py",

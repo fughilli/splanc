@@ -40,11 +40,11 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shlex
 import subprocess
 import sys
 import time
 
+import dut_console
 import hitl_metrics
 import improv_fresh_join_core as core
 
@@ -70,15 +70,7 @@ def _console(res, line: str, seconds: float = 2.0) -> str:
     hitl_wifi_cadence recipe: attach the reader first, then write)."""
     # The write is bounded too: a tty write can block (seen on rig-2: the whole ssh hung
     # past its 62 s timeout), and an unbounded one would wedge the gate.
-    write = "timeout 5 sh -c {}".format(
-        shlex.quote("printf '%s\\n' {} > /dev/ttyACM0".format(shlex.quote(line)))
-    )
-    cmd = (
-        "stty -F /dev/ttyACM0 raw -echo 115200 2>/dev/null; "
-        + f"timeout {seconds:g} cat /dev/ttyACM0 & sleep 0.5; "
-        + write
-        + "; wait"
-    )
+    cmd = dut_console.window_cmd(seconds, line, write_timeout=5)
     try:
         proc = res.ssh_serialized(cmd, capture=True, timeout=seconds + 60)
     except subprocess.TimeoutExpired:

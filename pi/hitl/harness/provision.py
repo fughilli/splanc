@@ -579,7 +579,8 @@ a[2] = termios.CS8 | termios.CREAD | termios.CLOCAL
 a[4] = a[5] = termios.B115200
 termios.tcsetattr(fd, termios.TCSANOW, a)
 buf, acked, joined_at, wrote_at, outq_said = b"", False, None, None, False
-line = ("PROV %s %s\n" % (ssid, pw)).encode()
+# The line end first: it finishes characters already waiting there (dut_console.py).
+line = ("\nPROV %s %s\n" % (ssid, pw)).encode()
 start = time.time()
 while True:
     now = time.time()
