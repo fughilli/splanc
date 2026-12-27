@@ -3245,6 +3245,74 @@ fn a_clock_set_reaches_old_and_new_firmware() {
     }
 }
 
+/// The user opens the app and sets the clock at once, while the lamps are still coming into its
+/// session: each has it within 3 s of that, not with the refresh half a minute later.
+#[test]
+fn a_clock_set_right_after_opening_the_app_reaches_all() {
+    const UTC0: i64 = 1_795_600_000_000_000;
+    let mut w = clock_room(141, UTC0);
+    w.nodes[GW].stack.connection_changed(0);
+    for i in 0..4 {
+        w.nodes[i].stack.wall.clear();
+    }
+    w.run_ms(5_000);
+    let g = w.grant(GW, SESSION + 1);
+    let t = w.local(GW);
+    w.nodes[GW].stack.unlock(t, 0, &g, None).expect("grant");
+    let mut since = [None; 4];
+    let mut slowest = 0;
+    for _ in 0..1_000 {
+        feed_wall(&mut w, GW, &[1, 2, 3], UTC0);
+        w.run_ms(20);
+        for i in 1..4 {
+            if since[i].is_none() && w.nodes[i].synced(SESSION + 1) {
+                since[i] = Some(w.now());
+            }
+            if let (Some(t), None) = (since[i], w.nodes[i].stack.wall.rec) {
+                let ms = (w.now() - t) / 1_000;
+                assert!(ms < 3_000, "{i}: in the session for {ms} ms without a clock");
+                slowest = slowest.max(ms);
+            }
+        }
+    }
+    assert!((1..4).all(|i| w.nodes[i].stack.wall.rec.is_some()));
+    eprintln!("the clock came at most {slowest} ms after a lamp joined the session");
+}
+
+/// The longest zone a lamp takes, 64 bytes and a 64-byte name, reaches every lamp in one packet:
+/// over Wi-Fi, over the Bluetooth link between two lamps, and with 1.19 lamps on Wi-Fi (they have
+/// no such link; their frames, 250 bytes, and what a packet carries, 192, are ours).
+#[test]
+fn the_longest_zone_reaches_all_over_both_paths() {
+    use splanc_mesh::wallclock::{LocalWall, Zone, RECORD_MAX};
+    use splanc_mesh::{admin, wallclock};
+    let zone = Zone::new(b"<ABCDEF>-11:59:59<GHIJKL>-12:59:59,M10.1.0/02:59:59,M4.1.0/03:59", &[b'N'; 64]).unwrap();
+    for old in [false, true] {
+        let mut w = ble_world(142);
+        let c = creds(&w);
+        w.ble.range.clear();
+        let t = w.local(3);
+        w.nodes[3].stack.provision(t, &c, ProvisionSource::Invited);
+        w.ble_range(2, 3, -58);
+        w.run_until(30_000, |w| w.ble_linked(2, 3)).expect("a link");
+        w.nodes[1].stack.wall.v1 = old;
+        w.run_until(30_000, |w| w.nodes[3].synced(SESSION)).expect("lamp 3 in the session");
+        let room = w.nodes[GW].stack.node.max_payload();
+        assert_eq!(room, 192, "as in 1.19.5 and 1.19.6: their framing is the same");
+        assert!(admin::COMMAND_HEADER + admin::ENTRY_LEN + RECORD_MAX <= room && RECORD_MAX - wallclock::LATER == 150);
+        for _ in 0..250 {
+            let t = w.local(GW);
+            let unix = 1_795_600_000_000_000 + w.now();
+            w.nodes[GW].stack.set_local_wall(Some(LocalWall { unix_us: unix, at_us: t, err_us: 5_000, source: 3 }), zone);
+            w.run_ms(20);
+        }
+        assert!(w.ble_linked(2, 3), "lamp 3 hears the others over Bluetooth only");
+        for i in 0..4 {
+            assert_eq!(w.nodes[i].stack.wall.rec.map(|r| r.zone), Some(zone), "{i}");
+        }
+    }
+}
+
 /// A lamp founds its time on what it hears just then, and the others move on by less than a step
 /// right after. It is on their time when it counts as synced, not slewed to it for the next
 /// minute and a half (on boards one was 44 ms off that long).

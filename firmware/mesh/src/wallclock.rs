@@ -168,12 +168,21 @@ impl WallRecord {
     /// `ver ‖ gen ‖ origin ‖ wall−mesh ‖ err ‖ source ‖ rule_len ‖ rule ‖ name_len ‖ name ‖
     /// sent_ms ‖ set_by ‖ time_set ‖ zone_set`.
     ///
-    /// The last four ([`LATER`]) are not in firmware up to 1.19, which ignores them. `sent_ms`:
-    /// the sender's mesh time now, ms (wraps), so a member with another mesh time can tell
-    /// ([`WallMesh::to_ours`]). The other three are reserved, sent as 0 ("not stated") and
-    /// ignored, so that the record changes only once: `set_by`, whether the user set the time or
-    /// the zone, or went back to the automatic time; `time_set`, `zone_set`, when, in 1/16 s of
-    /// the sender's mesh time (the later change wins, whichever gateway it came through).
+    /// The last four ([`LATER`]) are not in firmware up to 1.19, which ignores them.
+    ///
+    /// - `sent_ms` (u32): the sender's mesh time now, ms (wraps), so a member with another mesh
+    ///   time can tell ([`WallMesh::to_ours`]).
+    ///
+    /// The other three are reserved for "what the user picks wins": sent as 0 ("not stated") and
+    /// ignored for now, so that the record changes only once.
+    ///
+    /// - `set_by` (u8): bits 0..1 the user's last decision about the time, bits 2..3 about the
+    ///   zone: 0 not stated, 1 picked by the user, 2 back to automatic, 3 reserved (read as 0).
+    ///   Bits 4..7 are sent as 0 and ignored.
+    /// - `time_set`, `zone_set` (u32): when that was decided, Unix seconds (UTC) on the clock of
+    ///   the phone it was decided on, not on a lamp's or in mesh time (which starts again when
+    ///   all lamps lose power). If the lamp it is decided on knows a decision that is not
+    ///   earlier, that one's plus 1. 0: not stated.
     pub fn encode(&self, sent_mesh_us: i64, out: &mut [u8]) -> Option<usize> {
         let mut w = W::new(out);
         w.u8(VERSION).u32(self.gen).u16(self.origin).i64(self.wall_minus_mesh_us).u32(self.err_us).u8(self.source);
@@ -238,6 +247,8 @@ struct Sent {
     wmm: i64,
     source: u8,
     zone: u32,
+    /// How many members it was signed for.
+    to: u8,
 }
 
 /// The mesh wall clock's state on one node (in the stack; ~0.5 KB).
@@ -297,14 +308,16 @@ impl WallMesh {
     }
 
     /// Whether `c` (from [`WallMesh::candidate`]) should go out now.
-    pub fn due(&self, now_us: i64, c: &WallRecord) -> bool {
+    /// `to`: how many members it would be signed for: ones that came into the session since the
+    /// last record don't wait for the refresh.
+    pub fn due(&self, now_us: i64, c: &WallRecord, to: u8) -> bool {
         let Some(s) = self.sent else { return true };
         let since = now_us - s.at_us;
         if !(0..REFRESH_US).contains(&since) {
             return true;
         }
         let changed = s.source != c.source || s.zone != c.zone.hash() || (c.wall_minus_mesh_us - s.wmm).abs() > MOVE_US;
-        (changed || self.again) && since >= MIN_GAP_US
+        (changed || self.again || to > s.to) && since >= MIN_GAP_US
     }
 
     /// Mesh time jumped here by `d_us` ([`crate::meshtime::MeshTime::take_yielded`]): the
@@ -318,11 +331,11 @@ impl WallMesh {
 
     /// `c` went out (or there was nobody to send it to) at `now_us`: it is the record in
     /// force here. Returns it with its generation and origin.
-    pub fn sent(&mut self, now_us: i64, me: NodeId, mut c: WallRecord) -> WallRecord {
+    pub fn sent(&mut self, now_us: i64, me: NodeId, mut c: WallRecord, to: u8) -> WallRecord {
         c.gen = self.rec.map_or(0, |r| r.gen).wrapping_add(1);
         c.origin = me;
         self.again = self.sent.is_some_and(|s| (c.wall_minus_mesh_us - s.wmm).abs() > STEP_US || s.zone != c.zone.hash());
-        self.sent = Some(Sent { at_us: now_us, wmm: c.wall_minus_mesh_us, source: c.source, zone: c.zone.hash() });
+        self.sent = Some(Sent { at_us: now_us, wmm: c.wall_minus_mesh_us, source: c.source, zone: c.zone.hash(), to });
         self.rec = Some(c);
         self.rec_us = now_us;
         self.own = true;
@@ -551,22 +564,22 @@ mod tests {
     fn due_rules() {
         let mut w = WallMesh::new();
         let c = WallRecord { gen: 0, origin: 0, ..rec() };
-        assert!(w.due(0, &c), "first");
-        let s = w.sent(0, 0x1001, c);
+        assert!(w.due(0, &c, 3), "first");
+        let s = w.sent(0, 0x1001, c, 3);
         assert_eq!((s.gen, s.origin), (1, 0x1001));
-        assert!(!w.due(1_000_000, &c), "unchanged");
+        assert!(!w.due(1_000_000, &c, 3), "unchanged");
         let moved = WallRecord { wall_minus_mesh_us: c.wall_minus_mesh_us + MOVE_US + 1, ..c };
-        assert!(!w.due(1_000_000, &moved), "moved, but within the minimum gap");
-        assert!(w.due(MIN_GAP_US, &moved), "moved");
+        assert!(!w.due(1_000_000, &moved, 3), "moved, but within the minimum gap");
+        assert!(w.due(MIN_GAP_US, &moved, 3), "moved");
         let small = WallRecord { wall_minus_mesh_us: c.wall_minus_mesh_us + MOVE_US, ..c };
-        assert!(!w.due(MIN_GAP_US, &small), "within the move threshold");
+        assert!(!w.due(MIN_GAP_US, &small, 3), "within the move threshold");
         let zone = WallRecord { zone: Zone::UTC, ..c };
-        assert!(w.due(MIN_GAP_US, &zone), "zone changed");
+        assert!(w.due(MIN_GAP_US, &zone, 3), "zone changed");
         let src = WallRecord { source: 1, ..c };
-        assert!(w.due(MIN_GAP_US, &src), "source changed");
-        assert!(w.due(REFRESH_US, &c), "refresh");
-        assert!(w.due(-1, &c), "the local clock went back past the send");
-        assert_eq!(w.sent(REFRESH_US, 0x1001, c).gen, 2);
+        assert!(w.due(MIN_GAP_US, &src, 3), "source changed");
+        assert!(w.due(REFRESH_US, &c, 3), "refresh");
+        assert!(w.due(-1, &c, 3), "the local clock went back past the send");
+        assert_eq!(w.sent(REFRESH_US, 0x1001, c, 3).gen, 2);
     }
 
     #[test]
@@ -577,7 +590,7 @@ mod tests {
         assert!(!m.take(0, 0x1001, rec()), "its own, looped back");
         assert_eq!(m.err_now(10_000_000, 30), Some(4_000 + 400 + 30));
         let mut g = WallMesh::new();
-        g.sent(0, 0x3003, rec());
+        g.sent(0, 0x3003, rec(), 3);
         assert!(!g.take(1_000, 0x3003, rec()), "originating: another gateway's is ignored");
         assert_eq!(g.stats.ignored, 1);
         assert!(g.take(OWN_HOLD_US, 0x3003, rec()), "stopped originating long ago");
@@ -666,18 +679,28 @@ mod tests {
     }
 
     #[test]
+    fn members_that_come_into_the_session_get_it_without_waiting_for_the_refresh() {
+        let mut w = WallMesh::new();
+        let c = WallRecord { gen: 0, origin: 0, ..rec() };
+        w.sent(0, 0x1001, c, 0);
+        assert!(!w.due(MIN_GAP_US - 1, &c, 2) && w.due(MIN_GAP_US, &c, 2));
+        w.sent(MIN_GAP_US, 0x1001, c, 2);
+        assert!(!w.due(3 * MIN_GAP_US, &c, 2) && !w.due(3 * MIN_GAP_US, &c, 1) && w.due(3 * MIN_GAP_US, &c, 3));
+    }
+
+    #[test]
     fn a_changed_clock_or_zone_goes_out_twice() {
         let mut w = WallMesh::new();
         let c = WallRecord { gen: 0, origin: 0, ..rec() };
-        w.sent(0, 0x1001, c);
-        assert!(!w.due(MIN_GAP_US, &c), "the first one: nobody holds another");
+        w.sent(0, 0x1001, c, 3);
+        assert!(!w.due(MIN_GAP_US, &c, 3), "the first one: nobody holds another");
         for n in [WallRecord { wall_minus_mesh_us: c.wall_minus_mesh_us + STEP_US + 1, ..c }, WallRecord { zone: Zone::UTC, ..c }] {
             let mut w = w;
-            assert!(w.due(MIN_GAP_US, &n));
-            w.sent(MIN_GAP_US, 0x1001, n);
-            assert!(!w.due(2 * MIN_GAP_US - 1, &n) && w.due(2 * MIN_GAP_US, &n));
-            w.sent(2 * MIN_GAP_US, 0x1001, n);
-            assert!(!w.due(3 * MIN_GAP_US, &n), "twice, then the refresh");
+            assert!(w.due(MIN_GAP_US, &n, 3));
+            w.sent(MIN_GAP_US, 0x1001, n, 3);
+            assert!(!w.due(2 * MIN_GAP_US - 1, &n, 3) && w.due(2 * MIN_GAP_US, &n, 3));
+            w.sent(2 * MIN_GAP_US, 0x1001, n, 3);
+            assert!(!w.due(3 * MIN_GAP_US, &n, 3), "twice, then the refresh");
         }
     }
 }

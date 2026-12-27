@@ -1858,7 +1858,8 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         }
         let Some(conn) = self.clock_conn() else { return };
         let Some(c) = self.wall.candidate(now_us, self.time.mesh_us(now_us), self.time.err_us) else { return };
-        if !self.wall.due(now_us, &c) {
+        let to = self.gateway.as_ref().map_or(0, |g| g.roster().count().min(255)) as u8;
+        if !self.wall.due(now_us, &c, to) {
             return;
         }
         let mut probe = c;
@@ -1870,9 +1871,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         let n = if self.wall.v1 { n - crate::wallclock::LATER } else { n };
         match self.send_admin(now_us, conn, Port::Clock, &b[..n], None) {
             // No member confirmed yet: it is still this node's clock (its schedules map
-            // through it); the next round tries the members again.
+            // through it); it goes out again once one is.
             Ok(_) | Err(SendError::NoRecipients) => {
-                self.wall.sent(now_us, self.me(), c);
+                self.wall.sent(now_us, self.me(), c, to);
             }
             Err(_) => {}
         }

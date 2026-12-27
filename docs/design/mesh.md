@@ -926,6 +926,26 @@ the sender's time is more than 3 s behind its own and it hears no other time yet
 long on its way looks like too. The zone doesn't wait. A record from firmware 1.19.x has no such
 stamp and is taken as it is.
 
+A lamp that comes into the session after the record went out gets it within 2 s, not with the
+refresh half a minute later.
+
+The record ends in 13 bytes that firmware up to 1.19.x ignores:
+
+| Field      | Bytes | Meaning                                                                    |
+| ---------- | ----- | -------------------------------------------------------------------------- |
+| `sent_ms`  | 4     | the sender's mesh time when it was sent, ms (wraps)                        |
+| `set_by`   | 1     | the user's last decision: bits 0–1 about the time, bits 2–3 about the zone |
+| `time_set` | 4     | when the user decided about the time                                       |
+| `zone_set` | 4     | when the user decided about the zone                                       |
+
+The last three are reserved: sent as 0 and ignored, until a time the user sets always wins over an
+automatic one. A decision is 0 not stated, 1 picked by the user, 2 back to automatic; 3 and bits
+4–7 are unused. "When" is in Unix seconds (UTC) on the clock of the phone the user decided on, 0 for
+not stated. It is neither mesh time, which starts again when all lamps lose power, nor a lamp's
+clock, which may be the thing being corrected. If the lamp the phone is connected to knows a
+decision that isn't earlier, the new one is that one plus 1, so a phone whose clock is slow still
+changes the time.
+
 ### 6.3 Mapping the show clock
 
 1. The app syncs with the gateway as today (`TimeSyncPing`/`Pong`, `web/src/net/clocksync.ts`)
