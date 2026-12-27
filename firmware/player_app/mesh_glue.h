@@ -95,6 +95,20 @@ static constexpr uint32_t kRxvSettleSpins = 2000;
 uint32_t ns_mesh_rx(void *m, const uint8_t *frame, uint32_t len, uint32_t have_rxv, int64_t reap_us)
     __attribute__((weak));
 void ns_mesh_look(void *m, int64_t now_us) __attribute__((weak));
+struct LastLook {  // mesh_blob.rs
+  uint8_t *frame;
+  uint32_t len, at_s;
+  uint8_t mesh_fx[32];
+  bool has_mesh_fx, loaded, seen;
+};
+uint32_t ns_mesh_going(void *m, uint32_t end_fetch) __attribute__((weak));
+void ns_mesh_take_last(void *m, int64_t now_us, LastLook *l) __attribute__((weak));
+uint32_t ns_mesh_last_look(const LastLook *l) __attribute__((weak));
+void lm_fs_hold(bool on) __attribute__((weak));  // main.cpp: queued files wait
+// main.cpp: while `on`, an effect the render task loaded for the mesh isn't saved but handed
+// out here; then its save.
+uint8_t *lm_mesh_unsaved(bool on) __attribute__((weak));
+void lm_mesh_save_effect(const uint8_t *frame, uint32_t len) __attribute__((weak));
 uint32_t ns_mesh_pump(void *m, int64_t now_us) __attribute__((weak));
 void ns_mesh_tick(void *m, int64_t now_us, uint8_t radio_ch, uint8_t ap_ch) __attribute__((weak));
 uint32_t ns_mesh_take_log(void *m, uint8_t *out, uint32_t cap) __attribute__((weak));
@@ -898,8 +912,12 @@ void phone_net() {
 #endif
   if (!ns_mesh_size || !lm_heap_refused) return;
   static int64_t say_ms = 0;
-  const lm_mesh_phone_net::In in = {esp_timer_get_time() / 1000, g_mesh != nullptr && !ns_mesh_get(g_mesh, 10),
-                                    improv_ble_central_connected(), lm_heap_refused()};
+  lm_mesh_phone_net::In in = {esp_timer_get_time() / 1000, g_mesh != nullptr && !ns_mesh_get(g_mesh, 10),
+                              improv_ble_central_connected(), lm_heap_refused()};
+  if (g_net.telling && in.member)
+    in.busy = ns_mesh_going(g_mesh, in.now_ms - g_net.tell_at >= lm_mesh_phone_net::kFetchMs) != 0;
+  LastLook last = {};
+  last.frame = lm_mesh_unsaved(g_net.telling);
   const int64_t t0 = esp_timer_get_time();
   switch (g_net.step(in)) {
     case Act::kTell:
@@ -908,6 +926,7 @@ void phone_net() {
       if (ns_mesh_leaving) ns_mesh_leaving(g_mesh);  // whoever controls the mesh stops waiting for this lamp
       break;
     case Act::kOff:
+      ns_mesh_take_last(g_mesh, t0, &last);
       persist();
       off();
       if (g_spare != nullptr) {
@@ -921,6 +940,19 @@ void phone_net() {
       }
       Console().printf("[mesh] phone net: mesh off in %lu us, back in %lu s without a phone\n",
                        (unsigned long)(esp_timer_get_time() - t0), (unsigned long)(g_net.wait / 1000));
+      if (last.frame != nullptr) {
+        uint32_t code = 0;
+        if (last.loaded) {
+          lm_mesh_save_effect(last.frame, last.len);
+        } else {  // not loaded in time: now, as this lamp's own
+          lm_mesh_member_dispatch(last.frame, last.len, &code);
+        }
+        Console().printf("[mesh] phone net: effect saved after the mesh loaded=%d code=%lu\n", last.loaded, (unsigned long)code);
+        memset(last.frame, 0, last.len);
+        free(last.frame);
+      }
+      Console().printf("[mesh] phone net: look at_s=%lu stored=%lu\n", (unsigned long)last.at_s,
+                       (unsigned long)ns_mesh_last_look(&last));
       break;
     case Act::kCut:
       Console().printf("[mesh] phone net: ending the phone's link (it may wait in vain: it connects again, with memory)\n");
@@ -939,6 +971,8 @@ void phone_net() {
     case Act::kNone:
       break;
   }
+  lm_mesh_unsaved(g_net.telling);
+  if (lm_fs_hold) lm_fs_hold(g_net.holds_files(in.now_ms));
   if (in.now_ms >= say_ms) {
     say_ms = in.now_ms + 30000;
     Console().printf("[mesh] phone net: fired=%lu back=%lu refused=%lu off=%d wait_s=%lu\n",
