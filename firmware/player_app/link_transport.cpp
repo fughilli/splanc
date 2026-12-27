@@ -198,6 +198,11 @@ void sdio_close() {
   if (g_essl) essl_sdio_deinit_dev(g_essl);
   g_essl = nullptr;
   sdmmc_host_deinit();
+  // sdmmc_card_init (SDMMC_HOST_FLAG_ALLOC_ALIGNED_BUF) allocates the card's aligned DMA
+  // buffer and nothing in IDF frees it; the next open's memset of g_card would lose it: 512 B
+  // of internal memory gone with every reconnect (as on main, #1791).
+  heap_caps_free(g_card.host.dma_aligned_buffer);
+  g_card.host.dma_aligned_buffer = nullptr;
 }
 
 // Card init, then ESSL. The C6's SDIO hardware answers card init before its firmware
