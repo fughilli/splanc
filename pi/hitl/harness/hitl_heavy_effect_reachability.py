@@ -39,7 +39,6 @@ import asyncio
 import base64
 import json
 import os
-import shlex
 import ssl
 import sys
 import threading
@@ -47,6 +46,7 @@ import time
 import uuid
 from urllib.parse import urlparse
 
+import dut_console
 import heavy_effect_reachability_core as core
 import hitl_ws
 
@@ -127,18 +127,7 @@ def _console(
     the Reservation's background capture is paused around it). With `tag`, the reader's
     pid lands in _pidfile(tag) once it runs: _await_console waits for it and
     _end_console ends the window early."""
-    write = (
-        "printf '%s\\n' {} > /dev/ttyACM0".format(shlex.quote(line))
-        if line
-        else "printf '\\n' > /dev/ttyACM0"
-    )
-    mark = f"echo $! > {_pidfile(tag)}; " if tag else ""
-    cmd = (
-        "stty -F /dev/ttyACM0 raw -echo 115200 2>/dev/null; "
-        + f"timeout {seconds:g} cat /dev/ttyACM0 & {mark}sleep {lead:g}; "
-        + write
-        + "; wait"
-    )
+    cmd = dut_console.window_cmd(seconds, line, lead, _pidfile(tag) if tag else None)
     proc = res.ssh_serialized(cmd, capture=True, timeout=seconds + 60)
     return (proc.stdout or "") + (proc.stderr or "")
 
