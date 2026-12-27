@@ -2631,6 +2631,12 @@ extern "C" int32_t lm_mesh_app(uint32_t conn, const uint8_t *in, size_t len, uin
     // -4: mesh_admin provision / leave (M7): the mesh comes on first, then handles it (a
     // join persists the state; leave erases it and turns the mesh off again).
     if (r != -4) return r;
+#ifndef LM_MESH_FRONTEND
+    // Off for a phone (mesh_phone_net.h): not for this either. NO_MEMORY: the app says to
+    // restart the lamp, which brings its mesh back.
+    if (lm_mesh::g_net.refuses_app())
+      return ns_mesh_admin_refuse ? ns_mesh_admin_refuse(in, (uint32_t)len, out, (uint32_t)cap, 10, lm_mesh::alloc_len()) : -2;
+#endif
     lm_mesh::BelowRender below;  // building the mesh (PR-40)
     // A new join is refused under the heap floor unless the app asked to join anyway
     // (MeshProvision.force, after saying what may happen): then it warns like MESH ON force.

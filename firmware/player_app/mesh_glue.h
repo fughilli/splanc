@@ -1208,7 +1208,11 @@ void phone_net() {
       improv_ble_request_disconnect();
       break;
     case Act::kOn:
-      if (!has_state()) break;  // it was taken out of its mesh meanwhile: discovery's business
+      errno = 0;
+      if (!has_state()) {  // taken out of its mesh meanwhile (discovery's business), or not readable now
+        g_net.nothing_read(errno);
+        break;
+      }
       if (on()) g_net.came_back();
       Console().printf("[mesh] phone net: mesh back %s in %lu us\n", g_mesh ? "ok" : "no room",
                        (unsigned long)(esp_timer_get_time() - t0));
@@ -1384,6 +1388,9 @@ bool console(const char *line) {
       ns_mesh_leave(g_mesh);  // the next pass erases the state and turns the mesh off
     } else if (lm_mesh_state_store) {
       Console().printf("[mesh] state erased %s\n", lm_mesh_state_store(nullptr, 0) ? "ok" : "FAILED");
+#ifndef LM_MESH_FRONTEND
+      g_net.no_membership();
+#endif
     }
     Console().printf("[mesh] ok leave\n");
     return true;

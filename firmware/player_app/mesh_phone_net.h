@@ -14,6 +14,7 @@
 // may not even get as far as a connection.
 #pragma once
 
+#include <cerrno>
 #include <cstdint>
 
 namespace lm_mesh_phone_net {
@@ -36,12 +37,18 @@ constexpr bool is_phone_buffer(uint32_t size) { return size == 3844 || size == 2
 constexpr bool is_bluetooth(uint32_t size, bool dma) {
   return (dma && size >= 100 && size <= 2048) || is_phone_buffer(size);
 }
+// Wi-Fi's encryption asks for DMA memory too (up to 1600 B), but not for internal memory by
+// name, as Bluetooth always does. Its refusals count only while a phone is connected: Wi-Fi
+// alone never switches the mesh off.
+constexpr bool counts(uint32_t size, bool dma, bool internal, bool phone) {
+  return is_bluetooth(size, dma) && (internal || phone);
+}
 
 struct In {
   int64_t now_ms;
   bool member;       // the mesh is on, as a member (not only listening)
   bool phone;        // a Bluetooth central is connected
-  uint32_t refused;  // refusals that are is_bluetooth, since boot
+  uint32_t refused;  // refusals that count, since boot
 };
 
 enum class Act { kNone, kTell, kOff, kCut, kOn };
@@ -107,6 +114,19 @@ struct Net {
 
   // The mesh starts: what was refused before is no reason now.
   void clear() { at[0] = at[1] = at[2] = kNever; }
+  // While it is off an app's join, create or leave is refused (netstack_transport.cpp
+  // lm_mesh_app): starting the mesh for it, short of memory, could miss the stored
+  // membership and the new one would replace it.
+  bool refuses_app() const { return off; }
+  // No stored membership could be read to come back to. Only when there is no file is the
+  // lamp free for a new mesh; one that didn't open (no memory for it) is tried again.
+  void nothing_read(int err) {
+    if (err == ENOENT) no_membership();
+  }
+  void no_membership() {
+    off = false;
+    clear();
+  }
   void came_back() {
     off = false;
     back++;
