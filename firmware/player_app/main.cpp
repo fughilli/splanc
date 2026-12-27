@@ -80,6 +80,7 @@
 #endif
 #include "firmware/player_app/build_info.h"  // generated: LM_GIT_COMMIT / LM_GIT_DIRTY
 #include "boot_mark.h"  // how far the last boot got (RTC no-init; the loader reads it too)
+#include "firmware/player_app/safe_start.h"
 #if defined(LM_NETSTACK)
 #include "firmware/player_app/agent_bundle.h"  // generated: LM_AGENT_BUNDLE_URL / _SHA256
 #endif
@@ -934,6 +935,7 @@ static bool fs_write_parts_(const char *path, const uint8_t *data, size_t len, c
 static void fs_wq_supersede(const char *path);
 static void fs_changed(const char *path) {
   if (strcmp(path, kEffectPath) == 0) g_fx_gen++;
+  safe_start_file_written(path);
 }
 static bool fs_write_parts(const char *path, const uint8_t *data, size_t len, const uint8_t *more,
                            size_t more_len) {
@@ -1645,7 +1647,8 @@ static void poll_hardware_config() {
   int g0 = lm_hw_gpio(0), g1 = lm_hw_gpio(1);
   if (g0 < 0) g0 = g_hw_gpio0;
   if (g1 < 0) g1 = g_hw_gpio1;
-  if (g0 != g_hw_gpio0 || g1 != g_hw_gpio1) {
+  // (A safe start keeps the default pins and restarts below.)
+  if ((g0 != g_hw_gpio0 || g1 != g_hw_gpio1) && !safe_start_active()) {
     g_hw_req_gpio0 = g0;
     g_hw_req_gpio1 = g1;
     g_hw_reconfig_req = true;  // written last — see the globals' note
@@ -1687,6 +1690,7 @@ static void poll_hardware_config() {
       Log().printf("[led] %d+%d LEDs outgrow this boot's %u-LED buffers: rebooting to resize\n",
                    (int)lm_led_count(0), (int)lm_led_count(1), (unsigned)g_led_cap);
     }
+    safe_start_settings_changed();
   } else {
     Log().printf("[hw] preview gpio=%d/%d (gen=%u)\n", g0, g1, gen);
   }
@@ -1772,7 +1776,9 @@ static void hardware_config_begin() {
   }
   // The strip was init'd on the led_config.h defaults; if NVS pins differ,
   // reconfigure the RMT channels now (synchronous — transmit task still idle).
-  if (g0 != g_hw_gpio0 || g1 != g_hw_gpio1) {
+  if (safe_start_active()) {
+    if (g0 != g_hw_gpio0 || g1 != g_hw_gpio1) safe_start_left_off("led_pins");
+  } else if (g0 != g_hw_gpio0 || g1 != g_hw_gpio1) {
     if (ws2812_reconfigure(g0, g1)) {
       g_hw_gpio0 = g0;
       g_hw_gpio1 = g1;
@@ -2188,6 +2194,7 @@ static void persist_if_upload(const uint8_t *req, size_t req_len,
     }
   } else if (reply_arm == kArmDriverState && req_arm == kArmRemoveDriver) {
     remove(kDriverPath);
+    safe_start_file_written(kDriverPath);
   } else if (reply_arm == kArmWelcome && req_arm == kArmSetFixturePose) {
     // A validated room pose (or a clear): persist the frame unless commit=false.
     if (lm_fixture_pose_commit()) fs_write_file(kPosePath, req, req_len);
@@ -2341,6 +2348,12 @@ static void fs_begin_and_restore() {
   fs_ok = true;
   lm_kp_set_store(kp_fs_read, kp_fs_write, kp_fs_remove);
   lm_fxs_set_store(kp_fs_read, fxs_fs_write, kp_fs_remove);  // same files, same base
+  if (safe_start_active()) {
+    kiosk_boot_attract();  // a locked kiosk stays locked
+    fs_replay(kPosePath);
+    safe_start_left_off("effect");
+    return;
+  }
   fs_replay(kMapPath);
   fs_replay(kTopoPath);
   fs_replay(kGroupsPath);  // LED groups: after the map they were checked against
@@ -2967,9 +2980,12 @@ static __attribute__((noinline)) int32_t process_upload_chunk_(const LmUploadChu
     if (rename(kUploadTmp, dest) != 0) {
       Log().printf("littlefs: rename %s -> %s failed\n", kUploadTmp, dest);
       remove(kUploadTmp);
-    } else if (upload_kind == 0 && !lm_map_kept_fixture()) {
-      fs_remove(kTopoPath);  // the previous topology no longer matches this map
-      groups_files_drop();  // ...nor do its LED groups (D-704); the stored map again keeps them (#1453)
+    } else {
+      if (upload_kind == 0 && !lm_map_kept_fixture()) {
+        fs_remove(kTopoPath);  // the previous topology no longer matches this map
+        groups_files_drop();  // ...nor do its LED groups (D-704); the stored map again keeps them (#1453)
+      }
+      safe_start_file_written(dest);
     }
 #if defined(LM_SENSORS)
     if (upload_kind == 0) lm_map_replaced();
@@ -5710,6 +5726,7 @@ static void schedule_begin() {
 // loop task with the mutex released, and log. A busy render frame defers it (try-lock).
 static void poll_schedule_();
 static void poll_schedule() {
+  if (safe_start_active()) return;  // the rules are loaded (an edit keeps them) and don't fire
   const uint32_t g0 = lm_fx_render_gen();
   g_load_ctx = lm_tm::kLoadSchedule;
   poll_schedule_();
@@ -5832,6 +5849,7 @@ static void loop_push_all(int32_t n) {
 // boundary's frame. A busy render frame defers it (try-lock).
 __attribute__((noinline)) static void poll_loop_();
 __attribute__((noinline)) static void poll_loop() {
+  if (safe_start_active()) return;
   const uint32_t g0 = lm_fx_render_gen();
   g_load_ctx = lm_tm::kLoadLoop;
   poll_loop_();
@@ -5971,7 +5989,7 @@ static void poll_power() {
   const uint32_t load = lm_power_take_load();
   if (load != 0) {
     lm_power_set_loading(true);
-    fs_replay(load == 1 ? kPowerOnFxPath : kPowerOffFxPath);
+    if (!safe_start_active()) fs_replay(load == 1 ? kPowerOnFxPath : kPowerOffFxPath);
     lm_power_set_loading(false);
     lm_power_effect_loaded(millis());
   }
@@ -6722,6 +6740,53 @@ static void run_fx_jit_bench() {
 }
 #endif  // LM_FX_JIT_BENCH
 
+void safe_start_request_restart(void) {
+  g_reboot_at_ms = millis() + kResizeRebootDelayMs;
+  if (g_reboot_at_ms == 0) g_reboot_at_ms = 1;
+}
+
+#if defined(LM_MESH_DEVKEY)
+// Dev images only (HITL safe_start_gate): one fault, kept over restarts and tied to the stored
+// LED count, as a real setting's would be. Console: SAFE FAULT <n> | SAFE CUT | SAFE.
+enum SafeFault : uint8_t {
+  kSafeFaultNone = 0,
+  kSafeFaultCrashEarly = 1,  // before anything is up
+  kSafeFaultCrashLate = 2,   // 5 s after setup, reachable by then
+  kSafeFaultHang = 3,        // interrupts off until the watchdog
+  kSafeFaultNoWayOut = 4,    // neither Bluetooth nor the network stack starts
+  kSafeFaultAlways = 5,      // crash early, in a safe start too
+};
+static bool safe_fault_armed(uint8_t kind) {
+  Preferences p;
+  if (!p.begin("ledmapper", true)) return false;
+  const uint8_t k = p.getUChar("sf_kind", 0);
+  const bool same = p.getInt("sf_len", -1) == p.getInt("hw_len0", 0);
+  p.end();
+  if (k == kSafeFaultAlways) return kind == kSafeFaultCrashEarly;
+  return k == kind && same && !safe_start_active();
+}
+static void safe_fault_at(uint8_t kind) {
+  if (!safe_fault_armed(kind)) return;
+  Serial.printf("[safe] fault %u\n", (unsigned)kind);
+  delay(100);
+  if (kind == kSafeFaultHang) {
+    portDISABLE_INTERRUPTS();
+    for (;;) {
+    }
+  }
+  abort();
+}
+static void safe_console(const char *a, size_t n) {
+  if (n > 6 && strncasecmp(a, "FAULT ", 6) == 0) {
+    prefs.putInt("sf_len", prefs.getInt("hw_len0", 0));
+    prefs.putUChar("sf_kind", (uint8_t)(a[6] - '0'));
+  } else if (n >= 3 && strncasecmp(a, "CUT", 3) == 0) {
+    safe_start_forget_count();  // what a power cut does to it
+  }
+  Serial.printf("[safe] active=%d fault=%u\n", (int)safe_start_active(), (unsigned)prefs.getUChar("sf_kind", 0));
+}
+#endif
+
 // The per-LED store (positions, topology). On the P4 in PSRAM: 19 B per LED, read in order as
 // the frame is shaded, so the caches hide it, and internal RAM goes to what needs it.
 static uint8_t *led_store_alloc(size_t bytes) {
@@ -6790,6 +6855,12 @@ static void led_store_begin() {
   }
 #endif
   boot.end();
+  if (safe_start_active()) {
+    if (n0 > (int)kSafeStartLeds || n1 > 0 || cnet > 0) safe_start_left_off("leds");
+    if (n0 <= 0 || n0 > (int)kSafeStartLeds) n0 = (int)kSafeStartLeds;
+    n1 = 0;
+    cnet = 0;
+  }
   const uint32_t kPerCh = LM_MAX_LEDS_PER_CHANNEL;
   uint32_t c0 = n0 > 0 ? ((uint32_t)n0 < kPerCh ? (uint32_t)n0 : kPerCh) : 0;
   uint32_t c1 = n1 > 0 ? ((uint32_t)n1 < kPerCh ? (uint32_t)n1 : kPerCh) : 0;
@@ -7187,6 +7258,12 @@ void netstack_console_hook(const char *line, size_t len) {
     return;
   }
 #endif
+#if defined(LM_MESH_DEVKEY)
+  if (len >= 4 && strncasecmp(line, "SAFE", 4) == 0) {
+    safe_console(line + (len > 5 ? 5 : 4), len > 5 ? len - 5 : 0);
+    return;
+  }
+#endif
   // "WIFI TXATTEN [<dB> [temp]]": the TX power cap, persisted (kTxAttenPath), "0" = full
   // power. "temp" applies it until the next reset without touching the persisted value, so
   // a test that lifts a rig's cap can't leave the board at full power if it dies: any reset
@@ -7394,6 +7471,14 @@ void setup() {
   // OTA (docs/design/ota.md): crash-loop guard + the health deadline of a fresh install.
   boot_step(lm_bootmark::kOtaBoot);
   ota_app_boot();
+#if !defined(LM_LINK)
+  // Safe start (docs/design/safe-start.md): after failed starts in a row, one without the
+  // saved settings that can cause them; then the loader.
+  if (safe_start_boot(true, ota_app_has_loader()) == lm_safestart::Start::kLoader) ota_app_to_loader();
+#endif
+#if defined(LM_MESH_DEVKEY)
+  safe_fault_at(kSafeFaultCrashEarly);
+#endif
 #if LM_OTA_FAULT == 1
   // Fault-injection build (HITL OTA gate): crash at boot, every boot.
   Log().printf("[ota] LM_OTA_FAULT=1: crashing at boot (fault-injection build)\n");
@@ -7454,6 +7539,7 @@ void setup() {
   player_mutex = xSemaphoreCreateMutex();
   tex_mutex = xSemaphoreCreateMutex();
   lm_player_init(g_led_cap);
+  safe_start_publish();
   lm_kiosk_set_rng(kiosk_rng);  // the kiosk's guest pass (D-715)
   lm_set_led_limits(g_led_cap, g_led_max_heap);
   // The longest channel the transmit buffer sends in parallel with the other (PARLIO:
@@ -7609,7 +7695,9 @@ void setup() {
                  cal_len ? cal : nullptr, cal_len);
     // The driver that was running (kDriverPath), now that the driver host is installed.
     // Under the player mutex like a live submit_driver (render may already run).
-    if (fs_ok) {
+    if (fs_ok && safe_start_active()) {
+      safe_start_left_off("driver");
+    } else if (fs_ok) {
       xSemaphoreTake(player_mutex, portMAX_DELAY);
       fs_replay(kDriverPath);
       xSemaphoreGive(player_mutex);
@@ -7620,8 +7708,12 @@ void setup() {
   // BLE Improv onboarding. On the netstack build this MUST run before netstack_setup()
   // (the BT controller has to init before we hijack the MAC so our radio config wins).
   boot_step(lm_bootmark::kBle);
-  improv_ble_begin(g_device_name,
-                   ssid.length() > 0 ? IMPROV_STATE_PROVISIONING : IMPROV_STATE_AUTHORIZED);
+#if defined(LM_MESH_DEVKEY)
+  const bool radio = !safe_fault_armed(kSafeFaultNoWayOut);
+  if (radio)
+#endif
+    improv_ble_begin(g_device_name,
+                     ssid.length() > 0 ? IMPROV_STATE_PROVISIONING : IMPROV_STATE_AUTHORIZED);
 
 #if !defined(LM_NETSTACK)
   http.on("/", []() {
@@ -7659,7 +7751,10 @@ void setup() {
   wifi_policy_begin();
   tx_atten_begin();  // the TX power cap (a HITL rig's close-range DUT), before the radio starts
   // Heapless transport: our own MAC/WPA2/CCMP/DHCP/TCP + the per-device TLS server on :443.
-  netstack_setup();
+#if defined(LM_MESH_DEVKEY)
+  if (radio)
+#endif
+    netstack_setup();
 #if defined(LM_NETOUT)
   netout_app_start_ethernet();  // after the link, whose driver it must not starve
 #endif
@@ -8080,6 +8175,18 @@ void loop() {
       seen_at = now_ms;
     }
     bool render_alive = seen_at != 0 && now_ms - seen_at < 2000;
+#if !defined(LM_LINK)
+    // A healthy lamp's Bluetooth is up whatever the router does.
+#if defined(LM_NETSTACK)
+    safe_start_poll(improv_ble_up() || netstack_leased(), render_alive);
+#else
+    safe_start_poll(improv_ble_up() || softap_up, render_alive);
+#endif
+#endif
+#if defined(LM_MESH_DEVKEY)
+    static const bool s_late = safe_fault_armed(kSafeFaultCrashLate), s_hang = safe_fault_armed(kSafeFaultHang);
+    if ((s_late || s_hang) && now_ms > 8000) safe_fault_at(s_late ? kSafeFaultCrashLate : kSafeFaultHang);
+#endif
 #if defined(LM_NETSTACK)
     // Offline / manual (outside a join window): the board isn't supposed to reach a
     // network, so a fresh update's health is judged on rendering alone — it must never

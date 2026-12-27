@@ -251,6 +251,7 @@ void improv_ble_set_name(const char *device_name) {
 void improv_ble_set_kiosk(uint8_t) {}
 
 bool improv_ble_central_connected() { return g_central_connected; }
+bool improv_ble_up() { return true; }
 
 // Bluedroid runs its own Bluetooth task; nothing to pump from the app loop.
 void improv_ble_poll() {}

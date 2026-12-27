@@ -49,6 +49,9 @@ void player_identify_start();
 // app defer BLE-disrupting work (soft-AP teardown, cert re-sign) until the peer
 // has taken the provisioning result and disconnected.
 bool improv_ble_central_connected();
+// The controller came up at boot, so a phone can find this lamp (whether or not it advertises
+// right now: it stops while a central is connected).
+bool improv_ble_up();
 
 // Gracefully disconnect the current BLE link (peripheral-initiated). No-op if not
 // connected; the host re-advertises afterward so the device stays connectable.
