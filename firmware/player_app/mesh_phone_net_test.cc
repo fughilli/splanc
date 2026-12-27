@@ -10,7 +10,7 @@ using namespace lm_mesh_phone_net;
 namespace {
 struct Lamp {
   Net net;
-  In in{0, true, false, 0, 0, false};
+  In in{0, true, false, 0, 0, false, false};
   bool room = true;
   uint32_t off = 0;
   // `ms` of loop passes, 10 ms apart, as mesh_glue.h runs them.
@@ -129,6 +129,85 @@ static void test_never_off_for_good() {
   assert(k.in.member);
 }
 
+// A lamp used over Wi-Fi: nobody connects over Bluetooth, and now and then something is refused.
+static void test_single_refusals_without_a_phone() {
+  Lamp l;
+  l.run(10);
+  for (int i = 0; i < 48; i++) l.in.refused++, l.run(3600 * 1000);
+  for (int i = 0; i < 1000; i++) l.in.refused++, l.run(kStaleMs + 10);
+  assert(l.off == 0);
+  l.in.refused++;  // three close together: a phone can't even connect
+  l.run(5000);
+  l.in.refused += 2;
+  l.run(kSettleMs + kLeaveMs + 20);
+  assert(l.off == 1);
+}
+
+// The same with a phone that stays connected and asks nothing.
+static void test_single_refusals_with_an_idle_phone() {
+  Lamp l;
+  l.in.phone = true;
+  l.run(10);
+  for (int i = 0; i < 48; i++) l.in.refused++, l.run(3600 * 1000);
+  assert(l.off == 0);
+}
+
+// Connections a day apart are no row.
+static void test_bad_connections_far_apart() {
+  Lamp l;
+  for (int i = 0; i < 20; i++) l.visit(1, false), l.run(kRowMs);
+  assert(l.off == 0);
+}
+
+// Refused again and again, never three seconds of quiet, the phone stays.
+static void test_refusals_that_do_not_stop() {
+  Lamp l;
+  l.in.phone = true;
+  l.run(1400);
+  for (int i = 0; i < 5; i++) l.in.refused++, l.run(2000);
+  assert(l.off == 0);
+  for (int i = 0; i < 2; i++) l.in.refused++, l.run(2000);
+  assert(l.off == 1);
+}
+
+// The small hello gets through, the answer the phone came for loses a piece, every time.
+static void hello_then(Lamp &l, bool lost, bool again) {
+  Answers a;
+  uint32_t pieces = 0;
+  const uint32_t d0 = l.in.delivered;
+  const auto pass = [&](bool wait) {
+    l.in.delivered = d0 + a.step(wait, l.in.phone, pieces);
+    l.in.holed = a.holed;
+    l.run(200);
+  };
+  l.in.phone = true;
+  pass(false);
+  pass(true);
+  pass(false);  // the hello
+  if (lost) l.in.refused++, pieces++;
+  pass(true);
+  pass(false);
+  if (again) pass(true), pass(false);
+  l.run(20000);
+  l.in.phone = false;
+  pass(false);
+  l.run(9000);
+}
+static void test_hello_answered_request_lost() {
+  Lamp l;
+  hello_then(l, true, false);
+  hello_then(l, true, false);
+  assert(l.off == 0);
+  hello_then(l, true, false);
+  assert(l.off == 1);
+  Lamp k;  // asked again and answered whole: fine
+  for (int i = 0; i < 20; i++) hello_then(k, true, true);
+  assert(k.off == 0);
+  Lamp m;  // a good connection ends the row
+  for (int i = 0; i < 20; i++) hello_then(m, i % 3 != 2, false);
+  assert(m.off == 0);
+}
+
 // What the board showed: some pieces of the answer lost, the rest acknowledged at once.
 static void test_a_partly_lost_answer_is_none() {
   Answers a;
@@ -181,6 +260,11 @@ int main(int argc, char **argv) {
                           {"comes_back_when_the_phones_have_gone", test_comes_back_when_the_phones_have_gone},
                           {"waits_double_and_are_forgotten", test_waits_double_and_are_forgotten},
                           {"never_off_for_good", test_never_off_for_good},
+                          {"single_refusals_without_a_phone", test_single_refusals_without_a_phone},
+                          {"single_refusals_with_an_idle_phone", test_single_refusals_with_an_idle_phone},
+                          {"bad_connections_far_apart", test_bad_connections_far_apart},
+                          {"refusals_that_do_not_stop", test_refusals_that_do_not_stop},
+                          {"hello_answered_request_lost", test_hello_answered_request_lost},
                           {"a_partly_lost_answer_is_none", test_a_partly_lost_answer_is_none},
                           {"refusals_before_the_first_step", test_refusals_before_the_first_step},
                           {"not_a_member", test_not_a_member},

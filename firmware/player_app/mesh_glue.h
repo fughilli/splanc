@@ -211,9 +211,9 @@ uint32_t lm_mesh_kind() __attribute__((weak));
 #ifndef LM_MESH_FRONTEND
 // May this LED setup turn the mesh on (main.cpp, mesh_led_limit.h)? Unset: yes.
 uint32_t lm_mesh_leds_ok() __attribute__((weak));
-// Heap refusals of up to `most` bytes since the first call, and how many of them lost a piece of
-// an answer on its way to the Bluetooth controller (main.cpp).
-uint32_t lm_heap_refused(uint32_t most, uint32_t *lost) __attribute__((weak));
+// Refusals of DMA memory from `least` to `most` bytes since the first call, and how many of them
+// lost a piece of an answer on its way to the Bluetooth controller (main.cpp).
+uint32_t lm_heap_refused(uint32_t least, uint32_t most, uint32_t *lost) __attribute__((weak));
 #endif
 uint32_t lm_mesh_state_load(uint8_t *buf, uint32_t cap) __attribute__((weak));
 // safe_start.h (weak: the loader and the P4's front end have none).
@@ -1184,13 +1184,15 @@ void phone_net() {
   constexpr uint32_t kStuck = (uint32_t)lm_mesh_phone_net::kStuckMs;
   const bool stuck = (wait[0] && !player_ble_notify_hold(ms, kStuck)) || (wait[1] && !improv_ble_notify_hold(ms, kStuck));
   uint32_t lost = 0;
-  const uint32_t refused = lm_heap_refused(lm_mesh_phone_net::kSmall, &lost);
+  const uint32_t refused = lm_heap_refused(lm_mesh_phone_net::kSmallest, lm_mesh_phone_net::kSmall, &lost);
+  const uint32_t delivered = answers.step(wait[0] || wait[1], phone, lost);
   lm_mesh_phone_net::In in = {esp_timer_get_time() / 1000,
                               g_mesh != nullptr && !ns_mesh_get(g_mesh, 10),
                               phone,
                               refused,
-                              answers.step(wait[0] || wait[1], phone, lost),
-                              stuck};
+                              delivered,
+                              stuck,
+                              answers.holed};
   const int64_t t0 = esp_timer_get_time();
   switch (g_net.step(in)) {
     case Act::kTell:
