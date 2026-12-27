@@ -919,7 +919,7 @@ impl<const N: usize> Fanout<N> {
             // operations: the stack's covered ones). It stays here, waiting for nobody, and
             // `settle_all` finishes it once the device has taken a result (or its deadline
             // does, into the full queue as before: held at most that long).
-            self.last = Some(o);
+            self.last = Some(OpResult { complete: o.answered() == o.n, ..o });
             return;
         }
         if o.answered() == o.n {
@@ -1404,7 +1404,9 @@ mod tests {
             f.take_done().map(|r| r.op_id)
         }).collect();
         assert_eq!(f.pending(), 0, "none held past its deadline");
-        assert!(got.contains(&11) && got.len() >= 2, "{got:?}");
+        // Nobody drained: the queue keeps the last two finished (which two depends on slot
+        // order), as before.
+        assert_eq!(got.len(), 2, "{got:?}");
     }
 
     /// ctrldrop C11 on hardware: the timeout that counts a member silent settled the two
