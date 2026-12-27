@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 5840,
+    "test_cases": 5838,
     "test_cases_owned": 1035,
-    "test_cases_unowned": 4805,
+    "test_cases_unowned": 4803,
     "test_cases_quarantined": 0,
     "gaps": 76
   },
@@ -3274,23 +3274,7 @@
         "synthetic": true,
         "ran": true
       },
-      "//pi/hitl/harness:netstack_c5_sta": {
-        "cases": 1,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": true,
-        "ran": true
-      },
       "//pi/hitl/harness:netstack_c5_sta_imports": {
-        "cases": 1,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": true,
-        "ran": true
-      },
-      "//pi/hitl/harness:netstack_c5_txrx": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -18668,28 +18652,8 @@
       "synthetic": true
     },
     {
-      "case": "//pi/hitl/harness:netstack_c5_sta#[target]",
-      "target": "//pi/hitl/harness:netstack_c5_sta",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
       "case": "//pi/hitl/harness:netstack_c5_sta_imports#[target]",
       "target": "//pi/hitl/harness:netstack_c5_sta_imports",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
-      "case": "//pi/hitl/harness:netstack_c5_txrx#[target]",
-      "target": "//pi/hitl/harness:netstack_c5_txrx",
       "path": "[target]",
       "owner": null,
       "via": null,
