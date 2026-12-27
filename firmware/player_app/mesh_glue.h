@@ -104,6 +104,7 @@ void ns_mac_rxv_settle(uint32_t *out, uint32_t spins);
 static constexpr uint32_t kRxvSettleSpins = 2000;
 uint32_t ns_mesh_rx(void *m, const uint8_t *frame, uint32_t len, uint32_t have_rxv, int64_t reap_us)
     __attribute__((weak));
+void ns_mesh_look(void *m, int64_t now_us) __attribute__((weak));
 uint32_t ns_mesh_pump(void *m, int64_t now_us) __attribute__((weak));
 void ns_mesh_tick(void *m, int64_t now_us, uint8_t radio_ch, uint8_t ap_ch) __attribute__((weak));
 uint32_t ns_mesh_take_log(void *m, uint8_t *out, uint32_t cap) __attribute__((weak));
@@ -862,6 +863,9 @@ void service(bool assoc) {
   if (ns_mesh_take_devlog) serve_devlog(x, xcap);
   // Effect sharing (M6): a scene's blobs applied (staged for the render task, or loaded),
   // the gateway's second phase and catch-ups; on loopTask's stack, like relayed control.
+#ifndef LM_MESH_FRONTEND
+  if (ns_mesh_look) ns_mesh_look(g_mesh, esp_timer_get_time());  // no copy of fx.pb left behind
+#endif
   if (ns_mesh_scenes) ns_mesh_scenes(g_mesh, esp_timer_get_time());
   // ... and the frames a scene dispatches (its effect if loaded now, its state frames).
   if (ns_mesh_take_dispatch && lm_mesh_member_dispatch) {

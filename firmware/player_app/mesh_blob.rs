@@ -1455,6 +1455,21 @@ fn load_reply(frame: &[u8], check: u32, out: &mut [u8]) -> Option<usize> {
     Some(4 + n)
 }
 
+/// Before [`after_tick`] on a C6 player: the same look at fx.pb, without keeping its copy.
+/// Kept for [`IDLE_US`] it took 2 KB from a phone that connects after a start or that just
+/// changed the effect. Only a copy read here goes: a share's slot stays, and a catch-up reads
+/// its own, kept while members fetch it.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_look(m: *mut Mesh, now_us: i64) {
+    let m = &mut *m;
+    let free = m.blobs.s.each_ref().map(|s| s.state == SlotState::Free);
+    observe_look(m, now_us, false);
+    for (s, _) in m.blobs.s.iter_mut().zip(free).filter(|(s, free)| *free && s.fxpb) {
+        s.release();
+    }
+    m.blobs.note();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1765,6 +1780,56 @@ mod tests {
         b.tick(4_000_000);
         let rec = b.m().bs.look.expect("a record");
         assert!(rec.hash == sha256(&e2) && rec.at_s == 300, "{rec:?}");
+    }
+
+    #[test]
+    fn the_look_keeps_no_copy_when_nobody_fetches() {
+        reset_fx();
+        let e1 = fx_pb(b'1', 0x10);
+        let mut b = Member::boot();
+        test_fx::write(&e1, true);
+        for (now, fx) in [(1_000_000, e1.clone()), (9_000_000, fx_pb(b'2', 0x80))] {
+            if fx != e1 {
+                test_fx::write(&fx, true); // the app changes the effect
+            }
+            unsafe { ns_mesh_look(b.m, now) };
+            b.tick(now);
+            assert_eq!(b.m().bs.look.map(|r| r.hash), Some(sha256(&fx)));
+            assert_eq!(b.m().blobs.total(), 0, "no copy left");
+        }
+        let reads = b.m().blobs.stats.allocs;
+        unsafe { ns_mesh_look(b.m, 10_000_000) };
+        b.tick(10_000_000);
+        assert_eq!(b.m().blobs.stats.allocs, reads, "not read again");
+    }
+
+    #[test]
+    fn a_copy_members_fetch_stays_until_they_are_done() {
+        reset_fx();
+        let e1 = fx_pb(b'1', 0x10);
+        let id = id_of(&sha256(&e1));
+        // The slot of a share: the look finds it, and leaves it.
+        let mut b = Member::boot();
+        b.m().blobs.put(&e1, false).expect("room");
+        test_fx::write(&e1, true);
+        unsafe { ns_mesh_look(b.m, 1_000_000) };
+        b.tick(1_000_000);
+        assert!(b.m().blobs.find(&id).is_some());
+        // A catch-up reads its own copy, once; every piece comes from it, looks in between.
+        let mut c = Member::boot();
+        unsafe { ns_mesh_look(c.m, 1_000_000) };
+        c.tick(1_000_000);
+        assert_eq!(c.m().blobs.total(), 0);
+        c.m().blobs.load_fxpb().expect("room");
+        let reads = c.m().blobs.stats.allocs;
+        for t in 2..30 {
+            unsafe { ns_mesh_look(c.m, t * 1_000_000) };
+            c.tick(t * 1_000_000);
+            assert_eq!(c.m().blobs.find(&id), Some(&e1[..]), "piece at {t} s");
+        }
+        assert_eq!(c.m().blobs.stats.allocs, reads);
+        c.tick(29_000_000 + IDLE_US);
+        assert_eq!(c.m().blobs.total(), 0, "gone after the last");
     }
 
     #[test]
