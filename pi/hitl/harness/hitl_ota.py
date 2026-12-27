@@ -295,7 +295,7 @@ def run(args) -> int:
     def flash(remote: str, erase: bool, seconds: float, name: str) -> str:
         flags = " --erase-fs" if erase else ""
         proc = res.ssh_serialized(
-            f"hitl-flash {remote}{flags} --monitor --monitor-seconds {seconds:g}",
+            f"HITL_FLASH_MONITOR=full hitl-flash {remote}{flags} --monitor --monitor-seconds {seconds:g}",
             capture=True,
             timeout=300 + seconds,
         )

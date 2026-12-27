@@ -321,7 +321,10 @@ def run(args) -> int:
         stack.callback(r.release)
         helpers = ("mesh_serial_bridge.py", "hitl_ble_player.py", "hitl_improv.py", "improv.py")
         r.scp_to([bundle, *(os.path.join(HERE, f) for f in helpers)])
-        flash = f"hitl-flash {r.tmp}/{os.path.basename(bundle)} --erase-fs --monitor --monitor-seconds 25"
+        flash = (
+            f"HITL_FLASH_MONITOR=full hitl-flash {r.tmp}/{os.path.basename(bundle)} "
+            "--erase-fs --monitor --monitor-seconds 25"
+        )
         fp = r.ssh_serialized(flash, capture=True, timeout=300)
         boot = fp.stdout or ""
         if fp.returncode != 0:

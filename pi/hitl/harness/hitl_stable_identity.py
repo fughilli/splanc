@@ -163,7 +163,7 @@ def _flash(res, remote: str, monitor_seconds: float) -> str:
     from provision import ensure_booted
 
     proc = res.ssh_serialized(
-        f"hitl-flash {remote} --erase-fs --monitor --monitor-seconds {monitor_seconds:g}",
+        f"HITL_FLASH_MONITOR=full hitl-flash {remote} --erase-fs --monitor --monitor-seconds {monitor_seconds:g}",
         capture=True,
         timeout=300 + monitor_seconds,
     )
