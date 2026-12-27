@@ -119,7 +119,7 @@ class P4InternalRamBudgetTest(unittest.TestCase):
         reserve = bhb.main_cpp_const(self.main_cpp, "kP4DmaReserve")
         rest = m["setup"]["bytes"] + m["link_driver"]["bytes"] + m["running"]["bytes"]
         self.assertGreaterEqual(reserve, rest + 8 * 1024, "kP4DmaReserve")
-        need = re.search(r"kDmaNeed = (\d+) \* 1024;", self.eth_cpp)
+        need = re.search(r"kDmaNeed = (\d+) \* 1024 \+ kDmaKeep;", self.eth_cpp)
         assert need, "kDmaNeed not found in eth_p4.cpp"
         # The least it was seen to start with (its task's stack is already taken by then).
         self.assertGreaterEqual(int(need.group(1)) * 1024, m["ethernet"]["started_with"])

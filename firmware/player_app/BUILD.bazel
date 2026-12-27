@@ -2330,6 +2330,9 @@ P4_PLAYER_MODULES = select({
         "player_ffi.h",
         "player_module.h",
         "restart_quiesce.h",
+        "safe_start.cpp",
+        "safe_start.h",
+        "safe_start_core.h",
         "sensor_bus.cpp",
         "sensor_bus.h",
         "serial_log.h",
@@ -2885,6 +2888,19 @@ cc_test(
     ],
 )
 
+# Safe start (docs/design/safe-start.md): after failed starts in a row, one without the saved
+# settings that can keep a lamp from being reached. The pure half of safe_start.cpp.
+cc_library(
+    name = "safe_start_core",
+    hdrs = ["safe_start_core.h"],
+)
+
+cc_test(
+    name = "safe_start_core_test",
+    srcs = ["safe_start_core_test.cc"],
+    deps = [":safe_start_core"],
+)
+
 cc_library(
     name = "identify_blink",
     hdrs = ["identify_blink.h"],
@@ -3199,6 +3215,70 @@ py_test(
     },
     main = "tests/test_boot_heap_budget.py",
     # Builds the firmware image, like stack_bound_test (Linux CI).
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
+# The P4's internal DMA heap (PSRAM can't stand in for it) must hold the LED buffers, the C6
+# link and Ethernet at once, and no permitted combination of settings may leave the link without
+# what a reconnect needs. Predicted from the ELF's static RAM and measured costs.
+py_test(
+    name = "p4_internal_ram_budget_test",
+    srcs = [
+        "tests/test_boot_heap_budget.py",
+        "tests/test_p4_internal_ram_budget.py",
+    ],
+    data = [
+        "eth_p4.cpp",
+        "link_transport.cpp",
+        "main.cpp",
+        "p4_internal_ram_budget.json",
+        ":esp32p4_player_c6_elf",
+        "//firmware/p4/link:link_codec.h",
+        "//firmware/p4/tracker:tracker_service.cpp",
+    ],
+    env = {
+        "ELF": "$(rlocationpath :esp32p4_player_c6_elf)",
+        "ETH_P4_CPP": "$(rlocationpath eth_p4.cpp)",
+        "LINK_CODEC_H": "$(rlocationpath //firmware/p4/link:link_codec.h)",
+        "LINK_TRANSPORT_CPP": "$(rlocationpath link_transport.cpp)",
+        "MAIN_CPP": "$(rlocationpath main.cpp)",
+        "MANIFEST": "$(rlocationpath p4_internal_ram_budget.json)",
+        "TRACKER_CPP": "$(rlocationpath //firmware/p4/tracker:tracker_service.cpp)",
+    },
+    imports = ["tests"],
+    main = "tests/test_p4_internal_ram_budget.py",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
+py_test(
+    name = "p4_reachable_test",
+    srcs = [
+        "tests/test_boot_heap_budget.py",
+        "tests/test_p4_internal_ram_budget.py",
+        "tests/test_p4_reachable.py",
+    ],
+    data = [
+        "eth_p4.cpp",
+        "link_transport.cpp",
+        "main.cpp",
+        "p4_internal_ram_budget.json",
+        ":esp32p4_player_c6_elf",
+        "//firmware/p4/link:link_codec.h",
+        "//firmware/p4/tracker:tracker_service.cpp",
+    ],
+    env = {
+        "ELF": "$(rlocationpath :esp32p4_player_c6_elf)",
+        "ETH_P4_CPP": "$(rlocationpath eth_p4.cpp)",
+        "LINK_CODEC_H": "$(rlocationpath //firmware/p4/link:link_codec.h)",
+        "LINK_TRANSPORT_CPP": "$(rlocationpath link_transport.cpp)",
+        "MAIN_CPP": "$(rlocationpath main.cpp)",
+        "MANIFEST": "$(rlocationpath p4_internal_ram_budget.json)",
+        "TRACKER_CPP": "$(rlocationpath //firmware/p4/tracker:tracker_service.cpp)",
+    },
+    imports = ["tests"],
+    main = "tests/test_p4_reachable.py",
     target_compatible_with = ["@platforms//os:linux"],
     deps = ["@rules_python//python/runfiles"],
 )

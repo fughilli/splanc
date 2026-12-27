@@ -1172,6 +1172,10 @@ extern "C" uint32_t lm_mesh_on_tick_stack(uint32_t (*fn)(void)) {
 
 // The OTA health check (ota_p4.cpp): the link is up to a front end running the image this
 // P4 carries: the ELF SHA-256 in the C6's HELLO.
+// This C6 has run our front end before: the lamp has a way out it can lose.
+bool link_had_front_end(void) { return c6_is_ours() || c6_is_bodged(); }
+bool link_front_end_up(void) { return g_up && host_alive(esp_timer_get_time()); }
+
 bool link_c6_current() {
   const uint8_t *want = c6_bundle_app_sha({reinterpret_cast<const uint8_t *>(c6_bundle_bin), c6_bundle_bin_len});
   return g_up && g_c6_sha_valid && want && memcmp(g_c6_sha, want, 32) == 0;

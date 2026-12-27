@@ -2403,6 +2403,25 @@ message Welcome {
   uint32 uptime_s = 17;
   // Why the device last restarted (esp_reset_reason at boot). UNKNOWN on older firmware.
   LastReset last_reset = 18;
+  // Set while the lamp runs with safe settings instead of its saved ones (docs/design/
+  // safe-start.md): it failed to start several times in a row. Absent = a normal start.
+  SafeStart safe_start = 19;
+}
+
+// Why and how a lamp started safely. Its saved settings are kept; changing one of those that
+// are off restarts it normally.
+message SafeStart {
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    NO_FRONT_END = 1;  // it had no way to be reached (P4: its radio chip didn't answer)
+    CRASH_LOOP = 2;    // it crashed soon after starting
+  }
+  Reason reason = 1;
+  // What is off: "leds" (only the first ones are driven), "led_pins", "ethernet",
+  // "network_outputs", "tracker", "driver", "effect". Ignore words you don't know.
+  repeated string off = 2;
+  // Failed starts in a row before this one (0 = not known, after a power cut).
+  uint32 failed_starts = 3;
 }
 
 // One LED output channel's hardware config, carried in hardware_config_state.
