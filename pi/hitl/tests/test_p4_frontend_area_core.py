@@ -47,39 +47,39 @@ class FrontEndAreaCoreTest(unittest.TestCase):
         self.assertEqual(out[64:66], b"\xeb\xeb")
 
     def test_late_by_phase(self):
+        # overruns are per report (the firmware resets them on each drain).
         s = [
-            PerfSample(o, ov, 0, 100, 50) for o, ov in [(0, 0), (10, 1), (20, 1), (30, 2), (40, 2)]
+            PerfSample(o, ov, 0, 100, 50) for o, ov in [(0, 0), (10, 1), (20, 1), (30, 2), (40, 0)]
         ]
         late = late_by_phase(s, 20)
-        self.assertEqual((late.slot.reports, late.slot.late), (2, 1))
-        self.assertEqual((late.area.reports, late.area.late), (2, 1))
+        self.assertEqual((late.slot.reports, late.slot.late), (3, 2))
+        self.assertEqual((late.area.reports, late.area.late), (2, 2))
         self.assertIn("too few", late_verdict(late))
-        more = [PerfSample(i * 10, 0, 0, 1, 1) for i in range(10)]
+        more = [PerfSample(i * 10, 1, 0, 1, 1) for i in range(10)]
         self.assertIsNone(late_verdict(late_by_phase(more, 45)))
-        worse = [PerfSample(i * 10, max(0, i - 5) * 3, 0, 1, 1) for i in range(10)]
+        # Late frames that go up and down per window still count: the area's 3 per report
+        # is worse than the slot's 1 though no report has more than its predecessor.
+        worse = [
+            PerfSample(i * 10, 1 if i < 5 else (5 if i % 2 else 1), 0, 1, 1) for i in range(10)
+        ]
         self.assertIn("area", late_verdict(late_by_phase(worse, 45)))
 
-    def test_late_by_phase_leaves_out_a_resets_reboot(self):
+    def test_late_by_phase_reports_a_resets_reboot_apart(self):
         # Slot: session 0, one late frame per report. Area: three forced resets, each new
-        # session late for its first 10 s (the reboot), then as quiet as the slot.
-        s = [PerfSample(i * 10, i, 0, 1, 1, 0, 20 + i) for i in range(6)]
-        ov = 0
+        # session 9 late per report for its first 10 s (the reboot), then 1 like the slot.
+        s = [PerfSample(i * 10, 1, 0, 1, 1, 0, 20 + i) for i in range(6)]
         for n in range(1, 4):
             for k in range(8):
-                ov += 9 if k < 3 else 1
-                s.append(PerfSample(100 + n * 100 + k, ov, 0, 1, 1, n, k * 5.0))
+                s.append(PerfSample(100 + n * 100 + k, 9 if k < 3 else 1, 0, 1, 1, n, k * 5.0))
         late = late_by_phase(s, 60)
-        self.assertEqual(late.slot.reports, 5)
-        self.assertEqual(late.area.reports, 3 * 5)  # t >= 15 s only, never across a reset
+        self.assertEqual(late.slot.reports, 6)
+        self.assertEqual(late.area.reports, 3 * 5)  # t >= 15 s
         self.assertEqual(late.area.per_report(), 1.0)
-        # The reboots are reported on their own: 2 pairs per session (t 5 and 10 s), 9 late each.
-        self.assertEqual(late.resumed.reports, 3 * 2)
+        self.assertEqual(late.resumed.reports, 3 * 3)  # t 0, 5, 10 s
         self.assertEqual(late.resumed.per_report(), 9.0)
         self.assertIsNone(late_verdict(late))
-        # The same frames counted the old way (one connection, no settle) would fail it.
-        flat = [
-            PerfSample(x.offset, i * 3 if x.offset > 60 else i, 0, 1, 1) for i, x in enumerate(s)
-        ]
+        # Without the settle the reboots would be charged to writing the area.
+        flat = [PerfSample(x.offset, x.overruns, 0, 1, 1) for x in s]
         self.assertIn("area", late_verdict(late_by_phase(flat, 60)))
 
     def test_check_boot(self):

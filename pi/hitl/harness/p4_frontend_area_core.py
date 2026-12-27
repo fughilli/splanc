@@ -74,7 +74,7 @@ class PerfSample:
     """One perf report taken between OTA chunks: where the transfer was, and the frames."""
 
     offset: int
-    overruns: int  # cumulative since perf was switched on
+    overruns: int  # this report's window (reset on each drain: ffi.rs "since-drain")
     dropped: int
     frame_max: int  # cycles, this report's window
     frame_mean: int
@@ -109,20 +109,18 @@ class Late:
 
 
 def late_by_phase(samples: list[PerfSample], split: int) -> Late:
-    """Late frames between consecutive reports of one connection, put in the phase the
-    transfer was in when the later one was taken: writing the slot (offset < split) or the
-    area. Pairs across a reset are left out; reports within RESUME_SETTLE_S of a resume go
-    to `resumed` instead."""
+    """Late frames per perf report, put in the phase the transfer was in when it was taken:
+    writing the slot (offset <= split) or the area. A report's overruns and dropped frames
+    are its own window's (the firmware resets them on each drain), so each report counts
+    once. Reports within RESUME_SETTLE_S of a resume go to `resumed` instead."""
     out = Late()
-    for prev, s in zip(samples, samples[1:]):
-        if s.session != prev.session:
-            continue
+    for s in samples:
         if s.t < RESUME_SETTLE_S:
             ph = out.resumed
         else:
             ph = out.slot if s.offset <= split else out.area
         ph.reports += 1
-        ph.late += max(0, s.overruns - prev.overruns) + max(0, s.dropped - prev.dropped)
+        ph.late += s.overruns + s.dropped
         ph.frame_max = max(ph.frame_max, s.frame_max)
         ph.frame_mean_max = max(ph.frame_mean_max, s.frame_mean)
     return out
