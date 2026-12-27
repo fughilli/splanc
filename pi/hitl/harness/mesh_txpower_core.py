@@ -55,8 +55,10 @@ LOSSY = 0.85
 # A busy channel gives up frames at fixed 0x14 too (train 1226-475, rig-4: ref 0x14 gave up 1
 # of 858 attempts, held 0x08 1 of 859, both 0.95 per attempt). So held is judged against the
 # interleaved reference on the same channel: it fails when it gave up more frames than 0x14
-# beyond chance, an exact one-sided test at this level (held 1 vs ref 0 is p = 0.5; 7 vs 0 fails).
-TX_FAIL_ALPHA = 0.01
+# beyond chance, an exact one-sided test at this level. At 5 %: 1 vs 0 passes (p = 0.5), 6 vs 0
+# fails (train 1226-484, rig-1: held 0x08-0x0a gave up 6 of 929 attempts, 0x14 none, p = 0.019);
+# at equal loss in both phases a run fails <= 3 % of the time (0.14 % at one frame each).
+TX_FAIL_ALPHA = 0.05
 # One-sided 1 % normal quantile: held is below TARGET only beyond its own binomial error.
 Z_1PCT = 2.326
 # One-sided 1 % Student t critical values by degrees of freedom (pairs - 1): a link that
