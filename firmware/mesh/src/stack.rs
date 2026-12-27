@@ -140,6 +140,35 @@ pub const RESEND_LATE: usize = 4;
 /// than at its next [`GRANT_EVERY_US`] broadcast, at most this often.
 pub const GRANT_PROMPT_US: i64 = 1_000_000;
 
+/// An optional time (µs) in 8 bytes: `Option<i64>` takes 16 in the mesh block, and the stack
+/// keeps several (its next advert, grant, status...). `i64::MIN` is none; no clock reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OptUs(i64);
+
+impl OptUs {
+    pub const NONE: OptUs = OptUs(i64::MIN);
+
+    pub const fn some(t: i64) -> OptUs {
+        OptUs(t)
+    }
+
+    pub fn get(self) -> Option<i64> {
+        (self.0 != i64::MIN).then_some(self.0)
+    }
+
+    /// The time, set to `t` first if none.
+    pub fn get_or_insert(&mut self, t: i64) -> i64 {
+        if self.0 == i64::MIN {
+            self.0 = t;
+        }
+        self.0
+    }
+
+    pub fn is_none_or(self, f: impl FnOnce(i64) -> bool) -> bool {
+        self.get().is_none_or(f)
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Resend {
     conn: usize,
@@ -402,9 +431,9 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     pub rng: E,
     pub neighbours: [Option<Neighbour>; NEIGHBOURS],
     cfg: StackConfig,
-    next_advert_us: Option<i64>,
-    next_grant_us: Option<i64>,
-    last_bulk_us: Option<i64>,
+    next_advert_us: OptUs,
+    next_grant_us: OptUs,
+    last_bulk_us: OptUs,
     /// The (mesh id, epoch, key) installed in the envelope.
     installed: Option<(u32, u8, [u8; 16])>,
     held: Option<Held<P>>,
@@ -425,7 +454,7 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     pub leaving_sent: u32,
     /// The most hops a packet took to reach us, and when (adaptive hop limit).
     hops_seen: (u8, i64),
-    next_probe_us: Option<i64>,
+    next_probe_us: OptUs,
     /// Session crypto waiting for [`MeshStack::run_crypto`]: the newest grant needing a
     /// verify, and member Acks needing an ECDH (gateway).
     pending_grant: Option<Grant>,
@@ -443,14 +472,16 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     /// precedes).
     pending_deleg: Option<Delegation>,
     pending_acks: [Option<SessionMsg>; CRYPTO_ACKS],
-    renewal_asked: Option<(u32, u32)>,
+    /// The grant (session, not_after) a renewal was last asked for; (0, 0): none (a grant
+    /// never expires at 0).
+    renewal_asked: (u32, u32),
     /// Session crypto jobs run so far (ECDSA verifies and ECDHs).
     pub crypto_jobs: u32,
     plain_tx: [u8; PLAIN_MAX],
     plain_sealed: [u8; PLAIN_MAX + 32],
     /// Mesh time (M4): time beacons, the neighbour fits, the show epoch.
     pub time: MeshTime,
-    next_time_us: Option<i64>,
+    next_time_us: OptUs,
     /// Gateway (M5): the member table and the relayed controls it collects answers for.
     pub fanout: Fanout<R>,
     /// Awaited commands kept to send again to members that have not answered (#955), and
@@ -460,12 +491,12 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     /// This device's status as the firmware last reported it, and what was last broadcast.
     status_local: Option<StatusMsg>,
     status_sent: Option<StatusMsg>,
-    next_status_us: Option<i64>,
+    next_status_us: OptUs,
     /// What this device can hold as the firmware reported it, what was last broadcast and
     /// when it goes out again ([`CapsMsg`]).
     caps_local: Option<CapsMsg>,
     caps_sent: Option<CapsMsg>,
-    next_caps_us: Option<i64>,
+    next_caps_us: OptUs,
     /// This device's room pose and when its topology goes out ([`crate::topo`]), and the hops
     /// of the application packet being delivered.
     pub topo: TopoLocal,
@@ -493,8 +524,8 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     /// can keep a look it loaded itself after that change ([`MeshStack::scene_changed`]).
     pub scene_s: u32,
     catchup: [Option<NodeId>; CATCHUPS],
-    /// The last catch-up started: (member, scene generation, when).
-    catchup_last: Option<(NodeId, u32, i64)>,
+    /// The last catch-up started: (member, scene generation, when; none: no catch-up yet).
+    catchup_last: (NodeId, u32, OptUs),
     pub scenes_in: u32,
     pub scenes_failed: u32,
     pub catchups: u32,
@@ -604,9 +635,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(rng, rng);
         w!(neighbours, [None; NEIGHBOURS]);
         w!(cfg, cfg);
-        w!(next_advert_us, None);
-        w!(next_grant_us, None);
-        w!(last_bulk_us, None);
+        w!(next_advert_us, OptUs::NONE);
+        w!(next_grant_us, OptUs::NONE);
+        w!(last_bulk_us, OptUs::NONE);
         w!(installed, None);
         w!(held, None);
         w!(live, crate::live::Table::new());
@@ -618,8 +649,8 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(leaving_sent, 0);
         w!(hops_seen, (0, 0));
         MeshTime::init_in(addr_of_mut!((*dst).time), me);
-        w!(next_time_us, None);
-        w!(next_probe_us, None);
+        w!(next_time_us, OptUs::NONE);
+        w!(next_probe_us, OptUs::NONE);
         w!(pending_grant, None);
         w!(pending_invite, None);
         w!(invite_rx, InviteRx::default());
@@ -628,7 +659,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(ble_want, None);
         w!(pending_deleg, None);
         w!(pending_acks, [None; CRYPTO_ACKS]);
-        w!(renewal_asked, None);
+        w!(renewal_asked, (0, 0));
         w!(crypto_jobs, 0);
         w!(plain_tx, [0; PLAIN_MAX]);
         w!(plain_sealed, [0; PLAIN_MAX + 32]);
@@ -637,10 +668,10 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(keep_for, None);
         w!(status_local, None);
         w!(status_sent, None);
-        w!(next_status_us, None);
+        w!(next_status_us, OptUs::NONE);
         w!(caps_local, None);
         w!(caps_sent, None);
-        w!(next_caps_us, None);
+        w!(next_caps_us, OptUs::NONE);
         w!(topo, TopoLocal::new());
         w!(rx_hops, 0);
         w!(epochs_refused, 0);
@@ -655,7 +686,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(scene_gen, 0);
         w!(scene_s, 0);
         w!(catchup, [None; CATCHUPS]);
-        w!(catchup_last, None);
+        w!(catchup_last, (0, 0, OptUs::NONE));
         w!(scenes_in, 0);
         w!(scenes_failed, 0);
         w!(catchups, 0);
@@ -737,7 +768,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         self.scene = None;
         self.dist = None;
         self.catchup = [None; CATCHUPS];
-        self.catchup_last = None;
+        self.catchup_last = (0, 0, OptUs::NONE);
     }
 
     /// Connection `conn` holds a grant for this gateway's live session (not envelope trust).
@@ -1140,7 +1171,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             return Err(SendError::QueueFull);
         }
         let id = self.send(BROADCAST, Port::Bulk, body, false)?;
-        self.last_bulk_us = Some(now_us);
+        self.last_bulk_us = OptUs::some(now_us);
         Ok(id)
     }
 
@@ -1308,10 +1339,10 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             }
         }
         // 3. Adverts while a member, with this node's capacity.
-        if self.membership.is_member() && now_us >= *self.next_advert_us.get_or_insert(now_us) {
+        if self.membership.is_member() && now_us >= self.next_advert_us.get_or_insert(now_us) {
             // Jittered like the beacon (a quarter of the period), so adverts never fall in step.
             let jitter = (self.rng.u32() as i64).rem_euclid((self.cfg.advert_us / 4).max(1));
-            self.next_advert_us = Some(now_us + self.cfg.advert_us - jitter);
+            self.next_advert_us = OptUs::some(now_us + self.cfg.advert_us - jitter);
             let mtu = (self.node.mtu() + self.node.guard.overhead()) as u16;
             let capacity = Capacity { class: self.cfg.class, credit: self.node.net.mesh.relay_room() as u8 };
             let epoch = self.node.guard.epoch().unwrap_or(0);
@@ -1322,9 +1353,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         }
         // 3b. The time beacon (M4): one hop, broadcast, its completion stamped.
         let period = self.cfg.time_beacon_us;
-        if period > 0 && self.membership.is_member() && now_us >= *self.next_time_us.get_or_insert(now_us) {
+        if period > 0 && self.membership.is_member() && now_us >= self.next_time_us.get_or_insert(now_us) {
             let jitter = (self.rng.u32() as i64).rem_euclid((period / 4).max(1));
-            self.next_time_us = Some(now_us + period - jitter);
+            self.next_time_us = OptUs::some(now_us + period - jitter);
             let b = self.time.beacon(now_us);
             let mut body = [0u8; BEACON_MAX];
             let sent = match b.encode(&mut body) {
@@ -1374,14 +1405,14 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             if let Some(g) = self.gateway.as_ref().map(|g| g.grant) {
                 // Ask for a renewal well before expiry, once per expiry.
                 let now_s = self.mesh_s(now_us);
-                if g.not_after.saturating_sub(now_s) <= RENEW_AHEAD_S && self.renewal_asked != Some((g.session, g.not_after)) {
-                    self.renewal_asked = Some((g.session, g.not_after));
+                if g.not_after.saturating_sub(now_s) <= RENEW_AHEAD_S && self.renewal_asked != (g.session, g.not_after) {
+                    self.renewal_asked = (g.session, g.not_after);
                     on(Event::GrantRenewalDue { session: g.session, not_after: g.not_after });
                 }
                 // Due, or the clock stepped back past the period (admin.rs due_ack).
-                let next = *self.next_grant_us.get_or_insert(now_us);
+                let next = self.next_grant_us.get_or_insert(now_us);
                 if now_us >= next || next - now_us > GRANT_EVERY_US {
-                    self.next_grant_us = Some(now_us + GRANT_EVERY_US);
+                    self.next_grant_us = OptUs::some(now_us + GRANT_EVERY_US);
                     self.send_grant(BROADCAST);
                     // The epoch this gateway originated goes again with the grant, for
                     // members that joined or rebooted since (M7).
@@ -1411,8 +1442,8 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             self.node.net.mesh.cfg.hop_limit = self.hop_limit(now_us);
             if self.cfg.adaptive_hops {
                 let first = now_us + (self.rng.u32() % 10_000_000) as i64;
-                if now_us >= *self.next_probe_us.get_or_insert(first) {
-                    self.next_probe_us = Some(now_us + PROBE_EVERY_US);
+                if now_us >= self.next_probe_us.get_or_insert(first) {
+                    self.next_probe_us = OptUs::some(now_us + PROBE_EVERY_US);
                     self.node.net.mesh.send_with_hops(BROADCAST, Port::Status as u8, &[T_PROBE], false, MAX_HOPS);
                 }
             }
@@ -1433,7 +1464,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             if let Some((dest, n)) = self.blobs.next(now_us, store, &mut b) {
                 let hops = if dest == BROADCAST || self.is_neighbour(now_us, dest) { 0 } else { self.node.net.mesh.cfg.hop_limit };
                 if self.node.net.mesh.send_with_hops(dest, Port::Bulk as u8, &b[..n], false, hops).is_some() {
-                    self.last_bulk_us = Some(now_us);
+                    self.last_bulk_us = OptUs::some(now_us);
                 }
             }
         }
@@ -1459,7 +1490,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                         if self.node.net.send(BROADCAST, Port::Status as u8, &b[..n], false).is_some() {
                             self.status_sent = Some(st);
                             let jitter = (self.rng.u32() as i64).rem_euclid(STATUS_EVERY_US / 4);
-                            self.next_status_us = Some(now_us + STATUS_EVERY_US - jitter);
+                            self.next_status_us = OptUs::some(now_us + STATUS_EVERY_US - jitter);
                             sent_status = true;
                         }
                     }
@@ -1529,7 +1560,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                         if self.node.net.send(BROADCAST, Port::Status as u8, &b[..n], false).is_some() {
                             self.caps_sent = Some(c);
                             let jitter = (self.rng.u32() as i64).rem_euclid(CAPS_EVERY_US / 4);
-                            self.next_caps_us = Some(now_us + CAPS_EVERY_US - jitter);
+                            self.next_caps_us = OptUs::some(now_us + CAPS_EVERY_US - jitter);
                         }
                     }
                 }
@@ -1560,7 +1591,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         if self.dist.is_none() {
             if let Some(node) = self.catchup.iter_mut().find_map(|c| c.take()) {
                 self.catchups += 1;
-                self.catchup_last = Some((node, self.scene_gen, now_us));
+                self.catchup_last = (node, self.scene_gen, OptUs::some(now_us));
                 on(Event::CatchUp { node });
             }
         }
@@ -1722,7 +1753,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     /// The time beacon period (µs; 0 stops mesh time beacons).
     pub fn set_time_beacon_us(&mut self, us: i64) {
         self.cfg.time_beacon_us = us.max(0);
-        self.next_time_us = None;
+        self.next_time_us = OptUs::NONE;
     }
 
     /// A show epoch (set, or cleared) for this device (§6.3), from `by`: originate the next
@@ -2192,7 +2223,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             let session = gs.grant.session;
             self.gate.drop_session(session);
             self.gateway = None;
-            self.next_grant_us = None;
+            self.next_grant_us = OptUs::NONE;
         }
         on(Event::Rekeyed { epoch: k.epoch });
     }
@@ -2242,9 +2273,8 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                     self.send_session(to, &conf, false);
                     // A member synced after the look changed (it joined, or rebooted): it
                     // gets the current scene (M6).
-                    let repeat = self.catchup_last.is_some_and(|(n, g, at)| {
-                        n == to && g == self.scene_gen && now_us - at < CATCHUP_REPEAT_US
-                    });
+                    let (n, g, at) = self.catchup_last;
+                    let repeat = at.get().is_some_and(|at| n == to && g == self.scene_gen && now_us - at < CATCHUP_REPEAT_US);
                     if self.scene_gen != 0 && !repeat {
                         self.queue_catch_up(to);
                     }
@@ -2273,12 +2303,12 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             // A renewal keeps the roster and its pairwise keys; members verify the new expiry.
             Some(gs) if gs.grant.session == grant.session => {
                 if gs.renew(*grant, delegation) {
-                    self.next_grant_us = Some(now_us);
+                    self.next_grant_us = OptUs::some(now_us);
                 }
             }
             _ => {
                 self.gateway = Some(GatewaySession::new(*grant, delegation));
-                self.next_grant_us = Some(now_us);
+                self.next_grant_us = OptUs::some(now_us);
             }
         }
         Ok(())
@@ -2493,9 +2523,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     /// Offer the gateway's grant now (a member it waits for has no roster entry), unless one
     /// went out less than [`GRANT_PROMPT_US`] ago.
     fn prompt_grant(&mut self, now_us: i64) {
-        if let Some(next) = self.next_grant_us {
+        if let Some(next) = self.next_grant_us.get() {
             if next - now_us <= GRANT_EVERY_US - GRANT_PROMPT_US {
-                self.next_grant_us = Some(now_us);
+                self.next_grant_us = OptUs::some(now_us);
             }
         }
     }
