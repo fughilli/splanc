@@ -1093,6 +1093,7 @@ cc_test(
     ],
     includes = ["link_sim"],
     deps = [
+        ":incident_ring",
         ":link_sim_c6",
         ":link_sim_fake_idf",
         ":link_sim_p4",
