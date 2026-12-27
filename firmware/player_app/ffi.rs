@@ -1990,6 +1990,15 @@ pub unsafe extern "C" fn lm_set_reserved_gpios(pins: *const i32, n: usize) {
     player().set_reserved_gpios(pins);
 }
 
+/// GPIOs that carry the radio link, USB or the flash (never_pins.h): `set_hardware_config`
+/// refuses them as LED data pins, whatever the board descriptor lists. `pins` must live as
+/// long as the program.
+#[no_mangle]
+pub unsafe extern "C" fn lm_set_never_gpios(pins: *const i32, n: usize) {
+    let pins: &'static [i32] = if pins.is_null() || n == 0 { &[] } else { core::slice::from_raw_parts(pins, n) };
+    player().set_never_gpios(pins);
+}
+
 /// Install this board's static capability descriptor: `data` is a serialized
 /// `BoardCapabilities` (the board textproto compiled to a binaryproto at build
 /// time and embedded in the image). Kept encoded and echoed in

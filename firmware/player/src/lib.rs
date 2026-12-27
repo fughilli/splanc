@@ -577,6 +577,8 @@ pub struct Player {
     /// GPIOs another output owns (the enabled Ethernet's RMII / MDIO pins),
     /// refused as LED data pins; -1 = unused slot. Set by the firmware.
     reserved_gpios: [i32; MAX_RESERVED_GPIOS],
+    /// GPIOs that are never an LED data pin on this chip ([`Player::set_never_gpios`]).
+    never_gpios: &'static [i32],
     /// LEDs (summed) this boot's per-LED buffers hold (0 = unbounded / not
     /// reported): a count change past it is accepted, persisted, and asks the
     /// firmware to reboot into the bigger size ([`Player::take_reboot_request`]).
@@ -635,6 +637,7 @@ impl Player {
             out_max_per_channel: 0,
             net_channels: 0,
             reserved_gpios: [-1; MAX_RESERVED_GPIOS],
+            never_gpios: &[],
             led_capacity: 0,
             reboot_request: false,
             led_parallel: 0,
@@ -1246,6 +1249,10 @@ impl Player {
             };
             if !ok {
                 return error("bad_message", "gpio out of range");
+            }
+            // Listed or not: driving one of these can cut the lamp off for good.
+            if self.never_gpios.contains(&gpio) {
+                return error("bad_message", "gpio carries the lamp's radio, USB or flash");
             }
             if self.reserved_gpios.contains(&gpio) {
                 return error("bad_message", "gpio in use by Ethernet");
@@ -1859,6 +1866,12 @@ impl Player {
         for (d, s) in self.reserved_gpios.iter_mut().zip(pins.iter().filter(|p| **p >= 0)) {
             *d = *s;
         }
+    }
+
+    /// The GPIOs that carry this lamp's radio link, USB or flash: refused as LED data pins
+    /// whatever the board descriptor lists. Call once at boot.
+    pub fn set_never_gpios(&mut self, pins: &'static [i32]) {
+        self.never_gpios = pins;
     }
 
     /// LED channels that carry LEDs: the GPIO channels, then the network ones.
