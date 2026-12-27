@@ -11,6 +11,8 @@ import { test } from "node:test";
 
 import {
   DEFAULT_TOUCH_TRIGGER,
+  DriverSetupError,
+  driverSetupMessage,
   TOUCH_MODE_MOMENTARY,
   TOUCH_MODE_TOGGLE,
   setUpTouch,
@@ -112,7 +114,10 @@ test("setUpTouch compiles, submits at 10 ms and binds the trigger (injected comp
       activeLow: false,
       mode: 0,
     }),
-    /unknown gpio_mode/,
+    (e: unknown) =>
+      e instanceof DriverSetupError &&
+      !/gpio_mode|compile/.test(e.message) &&
+      /unknown gpio_mode/.test(String((e.detail as Error).message)),
   );
   assert.deepEqual(calls, []);
   // A driver that didn't start never gets bound.
@@ -193,4 +198,55 @@ test("kits: the COIL kit + its booklet URL", () => {
   assert.equal(kitUrl("coil"), `https://splanc.io/app/#/kit/coil?v=${KIT_LINK_VERSION}`);
   assert.equal(kitUrl("coil", "http://localhost:5173/"), "http://localhost:5173/#/kit/coil?v=1");
   for (const k of Object.values(KITS)) assert.equal(touchConfigError(k.touch), null);
+});
+
+/** What the person setting up a sensor may read: no codes, heap, VM, buffers or bytes (D-966). */
+const IMPLEMENTATION = /no_memory|heap|\bVM\b|driver|buffer|\bbytes?\b|fxb|_/i;
+
+test("a refused setup says in plain words what happened and what to do", () => {
+  const refusal = Object.assign(new Error("no_memory: not enough heap for the driver VM"), {
+    name: "ServerErrorReply",
+    code: "no_memory",
+  });
+  const fresh = driverSetupMessage(refusal, false);
+  assert.doesNotMatch(fresh, IMPLEMENTATION);
+  assert.match(fresh, /try again/i);
+  assert.doesNotMatch(fresh, /off/);
+  // A sensor that ran before is stopped by the attempt: say so, and when it comes back.
+  const had = driverSetupMessage(refusal, true);
+  assert.doesNotMatch(had, IMPLEMENTATION);
+  assert.match(had, /sensor you had is off/);
+  assert.match(had, /lamp restarts/);
+  const late = driverSetupMessage(Object.assign(new Error("timed out after 15000 ms waiting for driver_state"), { name: "RequestTimeoutError" }), false);
+  assert.match(late, /didn't answer in time/);
+  assert.doesNotMatch(late, IMPLEMENTATION);
+  for (const code of ["unsupported", "not_a_driver", "bad_fxb", "driver_too_large", "no_bus", "something_new"]) {
+    const m = driverSetupMessage(Object.assign(new Error(`${code}: detail`), { name: "ServerErrorReply", code }), false);
+    assert.doesNotMatch(m, IMPLEMENTATION, code);
+    assert.match(m, /try again/i, code);
+  }
+});
+
+test("setUpTouch turns a refusal into a DriverSetupError that knows a sensor was running", async () => {
+  const refusal = Object.assign(new Error("no_memory: not enough heap for the driver VM"), { name: "ServerErrorReply", code: "no_memory" });
+  const calls: string[] = [];
+  const client = {
+    async getDriverState() {
+      calls.push("state");
+      return { running: true };
+    },
+    async submitDriver() {
+      calls.push("submit");
+      throw refusal;
+    },
+    async setPowerConfig(cfg: { toggleTrigger?: string }) {
+      calls.push("bind");
+      return { toggleTrigger: cfg.toggleTrigger ?? "" };
+    },
+  };
+  await assert.rejects(
+    setUpTouch(client, async () => ({ ok: true, bytecode: new Uint8Array([1]) }), { gpio: 3, activeLow: false, mode: 0 }),
+    (e: unknown) => e instanceof DriverSetupError && e.detail === refusal && /sensor you had is off/.test(e.message) && !IMPLEMENTATION.test(e.message),
+  );
+  assert.deepEqual(calls, ["state", "submit"], "a refused driver is never bound to power");
 });
