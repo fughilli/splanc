@@ -8468,6 +8468,17 @@ static uint32_t g_fs_writer_free_min = UINT32_MAX;  // its least free stack seen
 static uint32_t g_fs_async_n = 0;                    // ops queued / done in place (no room)
 static uint32_t g_fs_async_inplace = 0;
 static uint32_t g_fs_writer_refused = 0;  // writer tasks refused (no heap for the stack)
+// Aging: below everything that serves the network, the writer starved for seconds under load
+// (fx.pb 0.7-6.4 s from queued to written at 910 LEDs, 15-230 ms of it the write itself), and
+// for that long a power cut lost a change the app was told was done. When the queue hasn't
+// moved for kFsAgeMs, loopTask lifts the writer to its own priority (never render's) until
+// its next op is done; the writer then drops back. Under the writer's lock (the task handle
+// lives only while g_fs_writer_on).
+static constexpr uint32_t kFsAgeMs = 300;
+static TaskHandle_t g_fs_writer = nullptr;
+static uint32_t g_fs_wq_moved_ms = 0;  // the queue last moved (an op done, or work arrived)
+static bool g_fs_writer_lifted = false;
+static uint32_t g_fs_writer_lifts = 0;  // times aging lifted it
 
 static void fs_wq_lock() { xSemaphoreTake(g_fs_wq_mtx, portMAX_DELAY); }
 static void fs_wq_unlock() { xSemaphoreGive(g_fs_wq_mtx); }
@@ -8566,22 +8577,46 @@ static void fs_wq_apply(const fs_wq::Op &op) {
 static void fs_writer_task(void *) {
   for (;;) {
     const int r = fs_wq::step(g_fs_wq, fs_wq_lock, fs_wq_unlock, fs_wq_apply, fs_wq_free);
+    if (r > 0) {
+      fs_wq_lock();
+      g_fs_wq_moved_ms = millis();
+      const bool lifted = g_fs_writer_lifted;
+      g_fs_writer_lifted = false;
+      fs_wq_unlock();
+      if (lifted) vTaskPrioritySet(nullptr, kFsWriterPrio);  // its op is done: back below
+    }
     if (r < 0) {
       vTaskDelay(1);  // a drain on another task has an op in flight
     } else if (r == 0) {
       fs_usage_refresh();  // (the effect store's space check reads it: off loopTask too)
       fs_wq_lock();
       const bool done = g_fs_wq.idle();
-      if (done) g_fs_writer_on = false;  // (a put after this starts a new writer)
+      if (done) {
+        g_fs_writer_on = false;  // (a put after this starts a new writer)
+        g_fs_writer = nullptr;
+      }
       fs_wq_unlock();
       if (done) break;
     }
   }
   const uint32_t free_min = (uint32_t)uxTaskGetStackHighWaterMark(nullptr);
   if (free_min < g_fs_writer_free_min) g_fs_writer_free_min = free_min;
-  Log().printf("[fs] writer idle: %lu queued, %lu in place, stack free min %lu B\n", (unsigned long)g_fs_async_n,
-               (unsigned long)g_fs_async_inplace, (unsigned long)g_fs_writer_free_min);
+  Log().printf("[fs] writer idle: %lu queued, %lu in place, stack free min %lu B, lifted %lu\n",
+               (unsigned long)g_fs_async_n, (unsigned long)g_fs_async_inplace, (unsigned long)g_fs_writer_free_min,
+               (unsigned long)g_fs_writer_lifts);
   vTaskDelete(nullptr);
+}
+
+// A writer task (g_fs_writer_on already set by the caller): false when there is no heap for it.
+static bool fs_writer_spawn() {
+  TaskHandle_t h = nullptr;
+  fs_wq_lock();  // (held across the create: the task's first step waits for it, so the
+                 // handle is set before the task can finish and clear it)
+  const bool ok = xTaskCreate(fs_writer_task, "fsw", kFsWriterStack, nullptr, kFsWriterPrio, &h) == pdPASS;
+  g_fs_writer = ok ? h : nullptr;
+  g_fs_writer_lifted = false;
+  fs_wq_unlock();
+  return ok;
 }
 
 // Everything queued onto the flash on the calling task (a planned reboot, no heap for a
@@ -8638,6 +8673,7 @@ static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const ui
   const bool ok = next ? g_fs_wq.put_next(op, &gone, kEffectPath, kEffectSelPath) : g_fs_wq.put(op, &gone);
   const bool spawn = ok && !g_fs_writer_on;
   if (spawn) g_fs_writer_on = true;
+  if (ok && g_fs_wq.queued() == 1) g_fs_wq_moved_ms = millis();  // (work arrived: its wait starts)
   fs_wq_unlock();
   free(gone);
   if (!ok) {
@@ -8646,7 +8682,7 @@ static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const ui
   }
   g_fs_async_n++;
   fs_changed(path);
-  if (spawn && xTaskCreate(fs_writer_task, "fsw", kFsWriterStack, nullptr, kFsWriterPrio, nullptr) != pdPASS) {
+  if (spawn && !fs_writer_spawn()) {
     fs_wq_lock();
     g_fs_writer_on = false;
     fs_wq_unlock();
@@ -8672,11 +8708,20 @@ static void fs_wq_write_now(const char *path) {
 static void fs_wq_loop_pass() {
   if (g_fs_wq_mtx == nullptr) return;
   fs_wq_lock();
+  if (g_fs_writer != nullptr && !g_fs_writer_lifted && !g_fs_wq.idle() && millis() - g_fs_wq_moved_ms > kFsAgeMs) {
+    UBaseType_t p = uxTaskPriorityGet(nullptr);  // loopTask's (render - 1 or render)
+    if (p >= kRenderTaskPrio) p = kRenderTaskPrio - 1;
+    if (p > kFsWriterPrio) {
+      vTaskPrioritySet(g_fs_writer, p);
+      g_fs_writer_lifted = true;
+      g_fs_writer_lifts++;
+    }
+  }
   const bool work = !g_fs_wq.idle() && !g_fs_writer_on;
   if (work) g_fs_writer_on = true;
   fs_wq_unlock();
   if (!work) return;
-  if (xTaskCreate(fs_writer_task, "fsw", kFsWriterStack, nullptr, kFsWriterPrio, nullptr) == pdPASS) return;
+  if (fs_writer_spawn()) return;
   fs_wq_lock();
   g_fs_writer_on = false;
   fs_wq_unlock();
@@ -8711,10 +8756,10 @@ static void fs_remove_async(const char *path) {
 // the old effect's selection / uniforms go, in that order.
 static void fs_persist_effect(const uint8_t *frame, size_t len) {
   g_fx_crc = esp_rom_crc32_le(0, frame, len);  // (a later selection is tagged with it)
-  // As before: the frame, then the old selection's removal. With no writer task both are on
-  // the flash before the answer, in the same pass: a power cut between them (one removal, ~3 ms)
-  // leaves the new effect with the old selection. (Through the writer task that gap is the
-  // task's wait between two ops.) mesh_look.bin follows next (lm_mesh_look_store).
+  // The frame, then the old selection's removal. With no writer task both are on the flash
+  // before the answer, in the same pass. A power cut between them can't put the old selection
+  // on the new effect: a selection names the effect it was made for (fx_sel_tag.h).
+  // mesh_look.bin follows next (lm_mesh_look_store).
   fs_write_async(kEffectPath, frame, len);
   fs_remove_async(kEffectSelPath);
   fs_wq_write_now(kEffectPath);
