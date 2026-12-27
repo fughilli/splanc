@@ -15,7 +15,7 @@ class Bench:
             f=f'{img}.{name}.{i}'; subprocess.run(['cp',img,f],check=True); open(f'{f}.board','w').write('flashdev:\n    jedecId: 0x464016\n')
             y+=f'  {m}:\n    mcu: ESP32-C6\n    mac: "{MAC(i)}"\n    flash: {f}\n    overlay: {f}.board\n'
         y+='media:\n  - type: wifi\n    channel: 1\n    connect: ['+', '.join(f'{m}.wifi' for m in names)+']\n'
-        if ap: y+='    ap: { ssid: simnet, password: simpassword }\n'
+        if ap: y+='    ap: { ssid: simnet, password: simpassword }\n    gateway: {}\n'
         for i,m in enumerate(names): y+=f'  - type: uart\n    connect: [{m}.usj]\n    bridge: tcp:{port+i}\n'
         y+='timeout: 4000\n'; open(f'{out}/{name}.yaml','w').write(y); print(f'##### {name}\n{y}',flush=True)
         s.t0=time.time(); s.p=subprocess.Popen([sim,'run','--scenario',f'{out}/{name}.yaml','--real-time'],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors='replace')
@@ -71,25 +71,44 @@ def spike(ap):
             if '[mesh] rxv' in l: print(l[:330])
     for i in (0,1): print(f'last n{i}',b.lines[i][-3:])
     b.close()
+def syntax():
+    # which station does a forward reach, and what does a per-link loss rule look like? (error texts list the keys)
+    for nm,x in (('forward',"    gateway: { forward: [{ host: 24990, device: 443, bogus: 1 }] }\n"),('impairment',"    gateway: {}\n    impairment: { bogus: 1 }\n"),('rule',"    gateway: {}\n    impairment: { rules: [{ sender: n0, receiver: n1, bogus: 1 }] }\n")):
+        y='machines:\n  n0: { mcu: ESP32-C6, mac: "24:0a:c4:00:00:10" }\n  n1: { mcu: ESP32-C6, mac: "24:0a:c4:00:00:20" }\nmedia:\n  - type: wifi\n    channel: 1\n    connect: [n0.wifi, n1.wifi]\n    ap: { ssid: a, password: simpassword }\n'+x
+        open(f'{out}/s.yaml','w').write(y); p=subprocess.run([sim,'check','--scenario',f'{out}/s.yaml'],capture_output=True,text=True,timeout=60); print('##',nm,p.returncode,(p.stdout+p.stderr)[-900:],flush=True)
 def mesh(n):
     b=Bench(f'mesh{n}','mesh.tar',n,24300+10*n)
+    st=lambda: [int((re.findall(r'\[net\] t=(\d+)',' '.join(x)) or [0])[-1])/1000 for x in b.lines]
     if b.ok():
-        for i in range(n): print('boot',i,b.wait(i,r'\[stack\]|\[player-netstack\]',240))
-        for i in range(n): b.cmd(i,'PROV simnet simpassword',r'DHCP LEASE|TCP LISTEN',240)
-        mid,site='1a2b3c4d','6b'*32
-        for i in range(n): b.cmd(i,'MESH DISCOVER off',r'\[mesh\] discovery'); b.cmd(i,'MESH ON',r'\[mesh\] ok',60); b.cmd(i,f'MESH KEY {mid} {site}',r'\[mesh\] ok',60)
-        m=[len(x) for x in b.lines]; w0=time.time(); time.sleep(120)
-        for i in range(n):
-            for c in ('MESH INFO','MESH NB','MESH STATS','MESH TIME'): b.send(i,c); time.sleep(6)
-        for i in range(n):
+        N=range(n)
+        for i in N: print('boot',i,bool(b.wait(i,r'\[stack\]|\[player-netstack\]',240)))
+        for i in N: b.send(i,'PROV simnet simpassword')
+        for i in N: print('lease',i,b.wait(i,r'DHCP LEASE|TCP LISTEN',400))
+        print('sim s',st(),'wall',round(time.time()-b.t0)); mid,site='1a2b3c4d','6b'*32
+        def all_(t,rx,to):
+            m=[len(x) for x in b.lines]
+            for i in N: b.send(i,t)
+            for i in N: print(f'n{i}',t.split()[0:2],(b.wait(i,rx,to,m[i]) or 'None')[:150],flush=True)
+        all_('MESH DISCOVER off',r'discovery off',60); all_('MESH ON',r'\[mesh\] ok on',90); k=[len(x) for x in b.lines]; all_(f'MESH KEY {mid} {site}',r'\[mesh\] ok key',90)
+        for r in range(9):
+            time.sleep(45); m=[len(x) for x in b.lines]
+            for i in N: b.send(i,'MESH NB')
+            for i in N: b.wait(i,'nbend',60,m[i])
+            nb=[sum('nb id=' in l and 'advert=1' in l for l in b.lines[i][m[i]:]) for i in N]; print('round',r,'members seen',nb,'sim s',st(),'wall',round(time.time()-b.t0),flush=True)
+            if min(nb)==n-1 and r>3: break
+        m=[len(x) for x in b.lines]
+        for c,e in (('MESH INFO','infoend'),('MESH NB','nbend'),('MESH STATS','statsend'),('MESH TIME','timeend')):
+            q=[len(x) for x in b.lines]
+            for i in N: b.send(i,c)
+            for i in N: b.wait(i,e,60,q[i])
+        for i in N:
             print(f'== n{i}')
+            for l in b.lines[i][k[i]:m[i]]:
+                if re.search(r'\[mesh\] (joined|member)|\[mt\] state|rst:|panic',l): print('  ',l[:200])
             for l in b.lines[i][m[i]:]:
-                if re.search(r'\[mesh\] (info|nb|link|env|gw|membership|state|member|meshst)|\[mt\] (state|time)|rst:',l): print('  ',l[:420])
-            ts=[float(x) for l in b.lines[i] for x in re.findall(r'\[net\] t=(\d+)',l)]
-            print('   sim ms last',ts[-1:],'wall s',round(time.time()-b.t0))
+                if re.search(r'\[mesh\] (info|nb|link|env|meshst)|\[mt\] time|rst:',l): print('  ',l[:520])
     b.close()
 if __name__=='__main__':
-    for f in (lambda:spike(True),lambda:spike(False),lambda:mesh(2),lambda:mesh(3)):
+    for f in (syntax,lambda:mesh(3)):
         try: f()
         except Exception as e: import traceback; traceback.print_exc()
-        time.sleep(3)
