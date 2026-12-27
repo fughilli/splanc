@@ -1,14 +1,16 @@
-"""mesh_ble_relay: a Bluetooth-only lamp gets every change, whichever member is its parent.
+"""mesh_ble_relay: a Bluetooth-only lamp gets every change, also when its parent hears another
+member repeat the change first.
 
-Four real C6s on one rig, one dev mesh:
-  a        sends the changes (`MESH CTL`, brightness) and never links
-  b, c     members on Wi-Fi; each in turn is the only one that takes d's link (the other has
-           its Bluetooth leg off, and keeps repeating on the air)
+Three real C6s on one rig, one dev mesh:
+  a        sends the changes (brightness), each twice, the first time as if another member had
+           repeated it (`MESH CTL2`, dev image); never links
+  b        a member on Wi-Fi: the only one that takes d's link
   d        Bluetooth-only (`MESH AIR off`, `MESH IP off`)
 
 A member drops its repeat of a message when another repeats it first. While it is the only way
-to a linked lamp it must not: which of b and c repeats first depends on where they stand, so
-one of the two legs loses changes if it does. Counted by each lamp's own `ctl_ok` counter, not
+to a linked lamp it must not. With a fourth lamp as the other member, which of the two repeats
+first depends on where they stand; here b hears a repeat before its own is due every time, which
+its `duplicates` counter confirms. Changes are counted by each lamp's own `ctl_ok` counter, not
 by log lines (the console drops some). Pure logic: mesh_ble_relay_core.
 
     bazel run -c opt //pi/hitl/harness:mesh_ble_relay -- --server http://hitl-rig-1:8087
@@ -29,7 +31,7 @@ from hitl_mesh_apply_at_skew import TimeDut
 from hitl_mesh_ble_proof import ble_line
 from hitl_mesh_smoke import _wait_lease
 from hitl_mesh_spike import _flash, _runfile
-from mesh_ble_relay_core import leg_problems
+from mesh_ble_relay_core import problems
 from mesh_smoke_core import formed, is_reset
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -51,6 +53,18 @@ def ctl_ok(d) -> int | None:
     return None
 
 
+def duplicates(d) -> int | None:
+    """How many repeats of packets it already had d heard (MESH STATS' `meshst` line)."""
+    for _ in range(4):
+        m = d.mark()
+        d.send("MESH STATS")
+        try:
+            return int(d.mesh("meshst", m, 6.0)["duplicates"])
+        except (TimeoutError, KeyError, ValueError):
+            continue
+    return None
+
+
 def run(args: argparse.Namespace) -> int:
     from mesh_gang import acquire_gang
     from server import proto_wire
@@ -61,16 +75,16 @@ def run(args: argparse.Namespace) -> int:
     shipped = [
         os.path.join(_HERE, f) for f in ("mesh_serial_bridge.py", "hitl_improv.py", "improv.py")
     ]
-    rec: dict = {"units": {}, "legs": {}, "why": []}
+    rec: dict = {"units": {}, "why": []}
     why: list[str] = rec["why"]
     duts: list[TimeDut] = []
     with ExitStack() as stack:
         for i, r in enumerate(acquire_gang(stack, args.units, args.server, args.owner)):
             _log(f"reserved {r._unit} ({r.id})")
-            dut = TimeDut(r, "abcd"[i], args.out)
+            dut = TimeDut(r, "abd"[i], args.out)
             stack.callback(dut.close)
             duts.append(dut)
-        a, b, c, d = duts
+        a, b, d = duts
         rec["units"] = {x.label: x.res._unit for x in duts}
         wifi = a.res.wifi()
         if not wifi:
@@ -124,59 +138,53 @@ def run(args: argparse.Namespace) -> int:
         with ExitStack() as ap:
             if not args.no_ap_lock:
                 ap.enter_context(a.res.ap_lock("mesh_ble_relay"))
-            for x in (a, b, c):
+            for x in (a, b):
                 key(x)
             ids = {}
-            for x in (a, b, c):
+            for x in (a, b):
                 x.info3()
                 ids[x.label] = x.node_id
 
-            def all_formed() -> bool:
-                return all(formed(x.nb(), [ids[k] for k in ids if k != x.label]) for x in (a, b, c))
-
             end = time.monotonic() + args.form_timeout
-            while not all_formed():
+            while not (formed(a.nb(), [ids["b"]]) and formed(b.nb(), [ids["a"]])):
                 if time.monotonic() > end:
-                    raise SystemExit("bench: a, b and c never formed on Wi-Fi")
+                    raise SystemExit("bench: a and b never formed on Wi-Fi")
                 time.sleep(0.5)
             a.cmd("MESH BLE off", "ok", 5.0)
-            for parent, other in ((b, c), (c, b)):
-                leg = rec["legs"][parent.label] = {}
-                mesh_off(d)
-                other.cmd("MESH BLE off", "ok", 5.0)
-                parent.cmd("MESH BLE on", "ok", 5.0)
-                key(d)
-                t0 = time.monotonic()
-                while True:
-                    bl = ble_line(d)
-                    if bl.get("link") and bl.get("prove_ms", 0) > 0:
-                        break
-                    if time.monotonic() - t0 > args.link_timeout:
-                        break
-                    time.sleep(1.0)
-                leg["link_s"] = round(time.monotonic() - t0, 1)
-                leg["d_ble"] = bl
-                if not (bl.get("link") and ble_line(parent).get("link")):
-                    why.append(f"parent {parent.label}: d never linked to it")
-                    continue
+            key(d)
+            t0 = time.monotonic()
+            while True:
+                bl = ble_line(d)
+                if bl.get("link") and bl.get("prove_ms", 0) > 0:
+                    break
+                if time.monotonic() - t0 > args.link_timeout:
+                    break
+                time.sleep(1.0)
+            rec["link_s"] = round(time.monotonic() - t0, 1)
+            rec["d_ble"] = bl
+            if not (bl.get("link") and ble_line(b).get("link")):
+                why.append("d never linked to b")
+            else:
                 time.sleep(2.0)
-                before = {x.label: ctl_ok(x) for x in (b, c, d)}
+                before = {x.label: ctl_ok(x) for x in (b, d)}
+                heard = duplicates(b)
                 for k in range(args.changes):
                     msg = proto_wire.encode_client(
                         {"type": "set_brightness", "brightness": 0.2 + 0.01 * (k % 20)}
                     )
-                    a.send(f"MESH CTL {msg.hex()}")
+                    a.send(f"MESH CTL2 {msg.hex()}")
                     time.sleep(args.every_ms / 1000)
                 time.sleep(2.0)
-                after = {x.label: ctl_ok(x) for x in (b, c, d)}
-                applied = {
+                after = {x.label: ctl_ok(x) for x in (b, d)}
+                heard2 = duplicates(b)
+                rec["applied"] = applied = {
                     k: None if before[k] is None or after[k] is None else after[k] - before[k]
                     for k in after
                 }
-                leg["applied"] = applied
-                leg["parent_ble"] = ble_line(parent)
-                _log(f"parent {parent.label}: of {args.changes} changes applied {applied}")
-                why += leg_problems(parent.label, args.changes, applied)
+                rec["repeats"] = rep = None if heard is None or heard2 is None else heard2 - heard
+                rec["b_ble"] = ble_line(b)
+                _log(f"of {args.changes} changes applied {applied}; b heard {rep} repeats")
+                why += problems(args.changes, applied, rep)
             for x in duts:
                 rs = [t for t in x.since(start[x.label]) if is_reset(t)]
                 if rs:
@@ -195,7 +203,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--server", default=os.environ.get("HITL_SERVER"))
     ap.add_argument("--owner", default=os.environ.get("HITL_OWNER", "mesh_ble_relay"))
-    ap.add_argument("--units", nargs=4, default=[None] * 4)
+    ap.add_argument("--units", nargs=3, default=[None] * 3)
     ap.add_argument(
         "--bundle",
         default=os.environ.get(

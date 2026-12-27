@@ -1,28 +1,32 @@
-"""mesh_ble_relay's pure logic (no hardware): did every change reach the Bluetooth-only lamp,
-whichever member is its parent."""
+"""mesh_ble_relay's pure logic (no hardware): did every change reach the Bluetooth-only lamp (d),
+although its parent (b) heard each one repeated by another member first."""
 
 from __future__ import annotations
 
-# Changes one member may miss on the air (unacked broadcasts, no repeats here): not what this
-# test is about. The Bluetooth-only lamp may miss no more than its parent did.
+# Changes the parent may miss on the air, and repeats it may not hear: not what this test is
+# about. The Bluetooth-only lamp may miss no more changes than its parent did.
 AIR_MISS_MAX = 3
 
 
-def leg_problems(parent: str, sent: int, applied: dict[str, int | None]) -> list[str]:
-    """One leg: `sent` changes with `parent` linked to d; `applied` is what each lamp's own
-    counter (`ctl_ok`) says it applied, None if it could not be read."""
+def problems(sent: int, applied: dict[str, int | None], repeats: int | None) -> list[str]:
+    """`sent` changes; `applied` is what b's and d's own counter (`ctl_ok`) says each applied,
+    `repeats` how many repeats b heard meanwhile; None if a counter could not be read."""
     unread = sorted(k for k, v in applied.items() if v is None)
+    if repeats is None:
+        unread.append("b's repeats")
     if unread:
-        return [f"parent {parent}: no counter from {', '.join(unread)}"]
+        return [f"no counter from {', '.join(unread)}"]
     why = []
     for k, v in sorted(applied.items()):
         if v > sent:
-            why.append(f"parent {parent}: {k} applied {v} of {sent} changes (some twice)")
-        elif k != "d" and v < sent - AIR_MISS_MAX:
-            why.append(f"parent {parent}: member {k} got only {v} of {sent} changes")
-    if applied["d"] < applied[parent]:
+            why.append(f"{k} applied {v} of {sent} changes (some twice)")
+    if applied["b"] < sent - AIR_MISS_MAX:
+        why.append(f"the parent got only {applied['b']} of {sent} changes")
+    if repeats < sent - AIR_MISS_MAX:
+        why.append(f"the parent heard only {repeats} repeats of {sent} changes: nothing proven")
+    if applied["d"] < applied["b"]:
         why.append(
-            f"parent {parent}: the Bluetooth-only lamp got {applied['d']} of {sent} changes, "
-            f"its parent {applied[parent]}"
+            f"the Bluetooth-only lamp got {applied['d']} of {sent} changes, "
+            f"its parent {applied['b']}"
         )
     return why

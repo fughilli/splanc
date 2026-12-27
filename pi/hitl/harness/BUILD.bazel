@@ -3476,9 +3476,9 @@ py_test(
     ],
 )
 
-# A Bluetooth-only lamp with two other members gets every change, with each of the two as its
-# parent in turn (a member that repeats second used to drop the link's copy). 4 DUTs on one
-# rig, dev mesh image, about 3 min. Pure logic: mesh_ble_relay_core.
+# A Bluetooth-only lamp gets every change, although its parent hears each one repeated by
+# another member first (it used to drop the link's copy then). 3 DUTs on one rig, dev mesh
+# image, about 2 min. Pure logic: mesh_ble_relay_core.
 #   bazel run -c opt //pi/hitl/harness:mesh_ble_relay -- --server http://hitl-rig-1:8087
 py_test(
     name = "mesh_ble_relay",

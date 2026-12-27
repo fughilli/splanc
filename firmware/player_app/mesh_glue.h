@@ -55,6 +55,8 @@
 //   MESH CTL <hex>                (dev image) relay one encoded ClientMessage to every member
 //                                 WITHOUT the gateway's allow-list check, collecting answers
 //                                 (the HITL's proof that members refuse what it leaves out)
+//   MESH CTL2 <hex>               (dev image) the same, and on the air twice, the first time as
+//                                 if another member had repeated it (mesh_ble_relay)
 //   MESH LEAVE                    leave the mesh: erase its state (and admin key), mesh off
 //                                 (physical access: the recovery when the admin secret is lost)
 //   MESH DISCOVER [on|off]        open-mesh discovery (mesh.md §7.3a): a fixture in no mesh
@@ -149,7 +151,7 @@ void ns_mesh_status(void *m, uint32_t fps, uint32_t heap_free, uint32_t heap_min
 void ns_mesh_caps(void *m, uint32_t fx_max, const uint8_t *ipv4) __attribute__((weak));
 // Our leased IPv4 address (network order) into out[4]: true while leased (netstack_transport.cpp).
 bool lm_lan_ipv4(uint8_t out[4]) __attribute__((weak));
-uint32_t ns_mesh_dev_ctl(void *m, const uint8_t *inner, uint32_t len, int64_t now_us) __attribute__((weak));
+uint32_t ns_mesh_dev_ctl(void *m, const uint8_t *inner, uint32_t len, uint32_t twice, int64_t now_us) __attribute__((weak));
 // The mesh topology (splanc_mesh::topo, mesh_gw.rs): this device's room pose (posed 0 = none;
 // q may be null = identity). An unchanged pose is a compare; a change goes out at once.
 void ns_mesh_pose(void *m, uint32_t posed, const float *t, const float *q, const uint8_t *room, uint32_t room_len)
@@ -1436,19 +1438,20 @@ bool console(const char *line) {
       ok = ns_mesh_dev_forge(g_mesh, 1, d, 8, now);
     }
     Console().printf("[mesh] %s forge\n", ok ? "ok" : "fail");
-  } else if (!strncmp(a, "CTL ", 4)) {
+  } else if (!strncmp(a, "CTL ", 4) || !strncmp(a, "CTL2 ", 5)) {
     // Dev: relay raw ClientMessage bytes (hex) to every member, bypassing the gateway's
     // allow-list (members must refuse what it leaves out).
     uint32_t xcap = 0;
     uint8_t *inner = ns_mesh_xfer(g_mesh, &xcap);
     if (xcap > 200) xcap = 200;
-    const char *h = a + 4;
+    const bool twice = a[3] == '2';
+    const char *h = a + (twice ? 5 : 4);
     size_t hl = strlen(h);
     uint32_t n = (uint32_t)(hl / 2);
     if (hl % 2 || n == 0 || n > xcap || !parse_hex(h, inner, (int)n)) {
       Console().printf("[mesh] ? ctl wants <hex> (<= %u bytes)\n", (unsigned)xcap);
     } else {
-      uint32_t op = ns_mesh_dev_ctl(g_mesh, inner, n, now);
+      uint32_t op = ns_mesh_dev_ctl(g_mesh, inner, n, twice, now);
       Console().printf("[mesh] %s ctl op=%lu len=%lu\n", op ? "ok" : "fail", (unsigned long)op, (unsigned long)n);
     }
 #endif
