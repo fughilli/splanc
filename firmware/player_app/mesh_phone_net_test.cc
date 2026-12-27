@@ -2,271 +2,253 @@
 #include "firmware/player_app/mesh_phone_net.h"
 
 #include <cassert>
+#include <fstream>
+#include <sstream>
+#include <string>
 
 #include "rr_case.h"
 
 using namespace lm_mesh_phone_net;
 
 namespace {
+// The lamp as mesh_glue.h runs it: loop passes 10 ms apart, the real Answers and Net.
 struct Lamp {
   Net net;
-  In in{0, true, false, 0, 0, false, false};
-  bool room = true;
+  Answers answers;
+  Refused refused = {};
+  bool member = true, phone = false, wait = false, room = true, cut = false;
+  int64_t now = 1000, asked = 0;
   uint32_t off = 0;
-  // `ms` of loop passes, 10 ms apart, as mesh_glue.h runs them.
+
   void run(int64_t ms) {
-    for (const int64_t end = in.now_ms + ms; in.now_ms < end; in.now_ms += 10) {
-      const Act a = net.step(in);
-      if (a == Act::kOff) in.member = false, off++;
-      if (a == Act::kOn && room) in.member = true, net.came_back(in);
+    for (const int64_t end = now + ms; now < end; now += 10) {
+      answers.step(wait, phone, refused);
+      const Act a = net.step({now, member, phone, refused.all, answers.delivered, answers.broken, asked});
+      if (a == Act::kOff) {
+        member = false, off++;
+        if (answers.broken) cut = true;  // mesh_glue.h ends the link
+      }
+      if (a == Act::kOn && room) member = true, net.came_back();
     }
   }
-  // A phone's visit: refusals 1.4 s after it connects, the answer (if any) after them.
-  void visit(uint32_t refusals, bool answered, int64_t ms = 14000) {
-    in.phone = true;
-    run(1400);
-    in.refused += refusals;
-    run(600);
-    if (answered) in.delivered++;
-    run(ms - 2000);
-    in.phone = false;
-    run(1000);
+  void refuse(uint32_t n = 1) { refused.all += n; }
+  void lose_piece() { refused.all++, refused.pieces++; }
+  void refuse_buffer() { refused.all++, refused.buffers++; }
+  void connect() { phone = true, run(500); }
+  void leave() { phone = wait = false, run(9000); }
+  void ask() { asked = now, run(100); }
+  // An answer that the controller acknowledges after `ms`, whatever became of its pieces.
+  void answer(int64_t ms = 200) { wait = true, run(ms), wait = false, run(10); }
+  // A whole visit: hello, then a request; `lost`: a piece of that answer finds no memory.
+  void visit(bool lost, int64_t stays = 5000) {
+    connect(), ask(), answer(), ask();
+    if (lost) lose_piece();
+    answer(), run(stays), leave();
   }
 };
 }  // namespace
 
-static void test_silent_connection_fires_at_once() {
+// The three buffers of a connection, each refused once; the phone asks and stays.
+static void test_request_buffer_refused() {
   Lamp l;
-  l.in.phone = true;
-  l.run(1400);
-  l.in.refused += 3;
-  l.run(kSettleMs + kLeaveMs + 20);
-  assert(l.off == 1 && !l.in.member && l.net.fired == 1);
+  l.phone = true, l.refuse_buffer(), l.run(500);
+  l.ask();  // it arrives; the lamp can't read it
+  l.run(2 * kSilentMs + 1000);
+  assert(l.off == 1 && l.cut);
+}
+static void test_answer_buffer_refused() {
+  Lamp l;
+  l.phone = true, l.refuse_buffer(), l.run(500);
+  for (int i = 0; i < 5; i++) l.ask(), l.answer(), l.run(4000);  // "acknowledged", nothing was sent
+  assert(l.answers.delivered == 0 && l.off == 1 && l.cut);
+}
+static void test_frame_buffer_refused_on_every_pass() {
+  Lamp l;
+  l.connect(), l.ask();
+  for (int i = 0; i < 2200; i++) l.refuse_buffer(), l.run(10);
+  assert(l.off == 1 && l.cut);
 }
 
-// Refusals while no phone gets as far as a connection count too.
-static void test_no_connection_possible() {
+static void test_pieces_lost_the_rest_acknowledged() {
   Lamp l;
-  l.run(10);
-  l.in.refused += 3;
-  l.run(5000);
-  assert(l.off == 1);
+  l.connect(), l.ask(), l.lose_piece(), l.lose_piece(), l.answer();
+  l.run(2 * kSilentMs + 1000);
+  assert(l.answers.delivered == 0 && l.off == 1 && l.cut);
 }
 
-static void test_stuck_answer_fires_with_one_refusal() {
+static void test_hello_whole_the_answer_lost_every_time() {
   Lamp l;
-  l.in.phone = true;
-  l.in.stuck = true;  // a poor link alone: never
-  l.run(60000);
+  l.visit(true);
   assert(l.off == 0);
-  l.in.refused++;
-  l.run(1000);
+  l.visit(true);
+  assert(l.off == 1);
+  Lamp k;  // two minutes between the tries
+  k.visit(true), k.run(120000), k.visit(true);
+  assert(k.off == 1);
+}
+
+static void test_refusals_that_do_not_stop() {
+  Lamp l;
+  l.connect(), l.ask();
+  for (int i = 0; i < 22; i++) l.refuse(), l.run(1000);
   assert(l.off == 1);
 }
 
-static void test_three_silent_connections() {
+// An answer that waits to be acknowledged for good, after a whole one.
+static void test_stuck_answer() {
   Lamp l;
-  l.visit(1, false);
-  l.visit(1, false);
+  l.connect(), l.ask(), l.answer(), l.ask(), l.refuse(), l.wait = true;
+  l.run(2 * kSilentMs + 1000);
+  assert(l.off == 1);
+}
+
+// Connections that break before anything arrives.
+static void test_connections_that_come_to_nothing() {
+  Lamp l;
+  l.phone = true, l.refuse(), l.run(300), l.leave();
   assert(l.off == 0);
-  l.visit(1, false);
+  l.phone = true, l.refuse(), l.run(300), l.leave();
   assert(l.off == 1);
 }
 
-// 580+580 while requests are still answered: refusals, but every connection gets its answer.
-static void test_answering_lamp_never_fires() {
+// Wi-Fi setup: "provisioning" gets through, the result half a minute later doesn't.
+static void test_wifi_setup_result_lost() {
   Lamp l;
-  for (uint32_t i = 0; i < 500; i++) l.visit(i % 4, true);
+  l.connect(), l.ask(), l.answer(), l.run(32000), l.lose_piece(), l.answer(), l.run(2 * kSilentMs + 1000);
+  assert(l.off == 1 && l.cut);
+  Lamp k;  // and unanswered from the start
+  k.connect(), k.ask(), k.refuse(), k.run(2 * kSilentMs + 1000);
+  assert(k.off == 1);
+}
+
+// Wi-Fi only: uploads and single refusals, for days.
+static void test_no_phone_never_fires() {
+  Lamp l;
+  for (int i = 0; i < 48; i++) l.refuse(4), l.run(3600 * 1000);
+  for (int i = 0; i < 200; i++) l.refuse(), l.asked = l.now, l.run(1000);
   assert(l.off == 0 && l.net.fired == 0);
-  for (uint32_t i = 0; i < 50; i++) l.visit(0, false);  // a phone that only looks
+}
+
+static void test_no_shortage_never_fires() {
+  Lamp l;
+  for (int i = 0; i < 50; i++) l.connect(), l.run(20000), l.leave();           // only looks
+  for (int i = 0; i < 50; i++) l.connect(), l.ask(), l.run(45000), l.leave();  // a weak link: no answer
+  for (int i = 0; i < 50; i++) l.connect(), l.ask(), l.answer(40000), l.leave();
   assert(l.off == 0);
 }
+
+static void test_answered_in_the_end_never_fires() {
+  Lamp l;
+  for (int i = 0; i < 200; i++) {
+    l.connect(), l.ask(), l.refuse(i % 4), l.run(i % 9000), l.answer();  // refused with a fallback, slow, whole
+    l.ask(), l.lose_piece(), l.answer(), l.run(6000), l.ask(), l.answer();  // asked again, then whole
+    l.leave();
+  }
+  l.connect(), l.ask(), l.answer();  // a phone that stays and asks nothing
+  for (int i = 0; i < 500; i++) l.refuse(), l.run(60000);
+  assert(l.off == 0);
+}
+
+static void test_a_strike_wears_off() {
+  Lamp l;
+  for (int i = 0; i < 20; i++) l.visit(true), l.run(kRowMs);
+  assert(l.off == 0);
+  for (int i = 0; i < 20; i++) l.visit(true), l.visit(false);  // a good visit ends the row
+  assert(l.off == 0);
+}
+
+static void silent(Lamp &l) { l.connect(), l.ask(), l.lose_piece(), l.answer(), l.run(2 * kSilentMs + 1000); }
 
 static void test_comes_back_when_the_phones_have_gone() {
   Lamp l;
-  l.visit(3, false);
+  silent(l);
   assert(l.off == 1);
-  l.in.phone = true;  // a phone that stays is never cut off
-  l.run(3 * 3600 * 1000);
-  assert(!l.in.member);
-  l.in.phone = false;
-  l.run(1000);
-  assert(l.in.member && l.net.back == 1);  // off for over an hour: at once
+  l.run(3 * 3600 * 1000);  // a phone that stays is never cut off
+  assert(!l.member);
+  l.leave();
+  assert(l.member && l.net.back == 1);  // off for over an hour: at once
 }
 
 static void test_waits_double_and_are_forgotten() {
   Lamp l;
   const int64_t want[] = {3, 6, 12, 24, 30, 30};
   for (int64_t m : want) {
-    l.visit(3, false);
-    assert(!l.in.member);
-    l.run(m * 60000 - 2000);
-    assert(!l.in.member);
-    l.run(3000);
-    assert(l.in.member);
+    silent(l), l.leave();
+    assert(!l.member);
+    l.run(m * 60000 - 11000);
+    assert(!l.member);
+    l.run(4000);
+    assert(l.member);
   }
   l.run(kForgetMs);
-  l.visit(3, false);
-  l.run(kWaitMs + 1000);
-  assert(l.in.member);
+  silent(l), l.leave(), l.run(kWaitMs);
+  assert(l.member);
 }
 
 // Phones that look in every two minutes can't keep the mesh off, nor can a failed start.
 static void test_never_off_for_good() {
   Lamp l;
-  l.visit(3, false);
-  for (int i = 0; i < 29; i++) l.run(100000), l.visit(0, true, 4000);
-  assert(!l.in.member);
+  silent(l), l.leave();
+  for (int i = 0; i < 27; i++) l.run(100000), l.visit(false);
+  assert(!l.member);
   l.run(kOffMaxMs / 2);
-  assert(l.in.member);
+  assert(l.member);
   Lamp k;
   k.room = false;
-  k.visit(3, false);
-  k.run(2 * 3600 * 1000);
-  assert(!k.in.member);
+  silent(k), k.leave(), k.run(2 * 3600 * 1000);
+  assert(!k.member);
   k.room = true;
   k.run(kRetryMs + 20);
-  assert(k.in.member);
-}
-
-// A lamp used over Wi-Fi: nobody connects over Bluetooth, and now and then something is refused.
-static void test_single_refusals_without_a_phone() {
-  Lamp l;
-  l.run(10);
-  for (int i = 0; i < 48; i++) l.in.refused++, l.run(3600 * 1000);
-  for (int i = 0; i < 1000; i++) l.in.refused++, l.run(kStaleMs + 10);
-  assert(l.off == 0);
-  l.in.refused++;  // three close together: a phone can't even connect
-  l.run(5000);
-  l.in.refused += 2;
-  l.run(kSettleMs + kLeaveMs + 20);
-  assert(l.off == 1);
-}
-
-// The same with a phone that stays connected and asks nothing.
-static void test_single_refusals_with_an_idle_phone() {
-  Lamp l;
-  l.in.phone = true;
-  l.run(10);
-  for (int i = 0; i < 48; i++) l.in.refused++, l.run(3600 * 1000);
-  assert(l.off == 0);
-}
-
-// Connections a day apart are no row.
-static void test_bad_connections_far_apart() {
-  Lamp l;
-  for (int i = 0; i < 20; i++) l.visit(1, false), l.run(kRowMs);
-  assert(l.off == 0);
-}
-
-// Refused again and again, never three seconds of quiet, the phone stays.
-static void test_refusals_that_do_not_stop() {
-  Lamp l;
-  l.in.phone = true;
-  l.run(1400);
-  for (int i = 0; i < 5; i++) l.in.refused++, l.run(2000);
-  assert(l.off == 0);
-  for (int i = 0; i < 2; i++) l.in.refused++, l.run(2000);
-  assert(l.off == 1);
-}
-
-// The small hello gets through, the answer the phone came for loses a piece, every time.
-static void hello_then(Lamp &l, bool lost, bool again) {
-  Answers a;
-  uint32_t pieces = 0;
-  const uint32_t d0 = l.in.delivered;
-  const auto pass = [&](bool wait) {
-    l.in.delivered = d0 + a.step(wait, l.in.phone, pieces);
-    l.in.holed = a.holed;
-    l.run(200);
-  };
-  l.in.phone = true;
-  pass(false);
-  pass(true);
-  pass(false);  // the hello
-  if (lost) l.in.refused++, pieces++;
-  pass(true);
-  pass(false);
-  if (again) pass(true), pass(false);
-  l.run(20000);
-  l.in.phone = false;
-  pass(false);
-  l.run(9000);
-}
-static void test_hello_answered_request_lost() {
-  Lamp l;
-  hello_then(l, true, false);
-  hello_then(l, true, false);
-  assert(l.off == 0);
-  hello_then(l, true, false);
-  assert(l.off == 1);
-  Lamp k;  // asked again and answered whole: fine
-  for (int i = 0; i < 20; i++) hello_then(k, true, true);
-  assert(k.off == 0);
-  Lamp m;  // a good connection ends the row
-  for (int i = 0; i < 20; i++) hello_then(m, i % 3 != 2, false);
-  assert(m.off == 0);
-}
-
-// What the board showed: some pieces of the answer lost, the rest acknowledged at once.
-static void test_a_partly_lost_answer_is_none() {
-  Answers a;
-  assert(a.step(false, true, 0) == 0);
-  assert(a.step(true, true, 0) == 0 && a.step(false, true, 0) == 1);  // whole
-  assert(a.step(true, true, 2) == 1 && a.step(false, true, 2) == 1);  // two pieces lost
-  assert(a.step(true, true, 2) == 1 && a.step(true, true, 3) == 1);   // lost while waiting
-  assert(a.step(false, true, 3) == 1);
-  assert(a.step(false, true, 5) == 1);  // all of it lost: nothing ever waits
-  assert(a.step(true, true, 5) == 1 && a.step(false, true, 5) == 2);  // the next one is whole
-  assert(a.step(true, true, 5) == 2 && a.step(false, false, 5) == 2);  // the phone has gone
-  Lamp l;
-  l.in.phone = true;
-  l.run(1400);
-  l.in.refused += 3;
-  Answers b;
-  b.step(false, true, 0);
-  b.step(true, true, 3);
-  l.in.delivered = b.step(false, true, 3);
-  l.run(kSettleMs + kLeaveMs + 20);
-  assert(l.off == 1);
-}
-
-static void test_refusals_before_the_first_step() {
-  Lamp l;
-  l.in.refused = 8;
-  l.run(60000);
-  assert(l.off == 0);
+  assert(k.member);
 }
 
 // A lamp that isn't a member (listening, or no mesh) has nothing to give back here.
 static void test_not_a_member() {
   Lamp l;
-  l.in.member = false;
-  for (int i = 0; i < 20; i++) l.visit(4, false);
+  l.member = false;
+  for (int i = 0; i < 20; i++) l.visit(true);
   assert(l.off == 0);
-  l.in.member = true;  // joins now: old refusals don't count
-  l.run(60000);
+  l.member = true;  // joins now: old strikes don't count
+  l.run(60000), l.visit(true);
   assert(l.off == 0);
 }
 
+// The sizes of is_phone_buffer are the ones the Bluetooth host asks for.
+static void test_buffer_sizes() {
+  std::ifstream f("firmware/blehost/ble_ffi.rs");
+  std::stringstream ss;
+  ss << f.rdbuf();
+  const std::string s = ss.str();
+  const auto num = [&](const char *name) {
+    const size_t at = s.find(std::string("const ") + name + ":");
+    assert(at != std::string::npos);
+    return (uint32_t)std::stoul(s.substr(s.find('=', at) + 1));
+  };
+  const uint32_t frame = num("PLAYER_FRAME_MAX"), reply = num("PLAYER_REPLY_MAX"), ring = num("RING_BYTES");
+  assert(is_phone_buffer(frame) && is_phone_buffer(reply + 4) && is_phone_buffer(frame + 4 + ring));
+}
+
+#define CASE(name) {#name, test_##name}
 int main(int argc, char **argv) {
   return rr::RunCases(argc, argv, "mesh_phone_net",
                       {
-                          {"silent_connection_fires_at_once", test_silent_connection_fires_at_once},
-                          {"no_connection_possible", test_no_connection_possible},
-                          {"stuck_answer_fires_with_one_refusal", test_stuck_answer_fires_with_one_refusal},
-                          {"three_silent_connections", test_three_silent_connections},
-                          {"answering_lamp_never_fires", test_answering_lamp_never_fires},
-                          {"comes_back_when_the_phones_have_gone", test_comes_back_when_the_phones_have_gone},
-                          {"waits_double_and_are_forgotten", test_waits_double_and_are_forgotten},
-                          {"never_off_for_good", test_never_off_for_good},
-                          {"single_refusals_without_a_phone", test_single_refusals_without_a_phone},
-                          {"single_refusals_with_an_idle_phone", test_single_refusals_with_an_idle_phone},
-                          {"bad_connections_far_apart", test_bad_connections_far_apart},
-                          {"refusals_that_do_not_stop", test_refusals_that_do_not_stop},
-                          {"hello_answered_request_lost", test_hello_answered_request_lost},
-                          {"a_partly_lost_answer_is_none", test_a_partly_lost_answer_is_none},
-                          {"refusals_before_the_first_step", test_refusals_before_the_first_step},
-                          {"not_a_member", test_not_a_member},
+                          CASE(request_buffer_refused),
+                          CASE(answer_buffer_refused),
+                          CASE(frame_buffer_refused_on_every_pass),
+                          CASE(pieces_lost_the_rest_acknowledged),
+                          CASE(hello_whole_the_answer_lost_every_time),
+                          CASE(refusals_that_do_not_stop),
+                          CASE(stuck_answer),
+                          CASE(connections_that_come_to_nothing),
+                          CASE(wifi_setup_result_lost),
+                          CASE(no_phone_never_fires),
+                          CASE(no_shortage_never_fires),
+                          CASE(answered_in_the_end_never_fires),
+                          CASE(a_strike_wears_off),
+                          CASE(comes_back_when_the_phones_have_gone),
+                          CASE(waits_double_and_are_forgotten),
+                          CASE(never_off_for_good),
+                          CASE(not_a_member),
+                          CASE(buffer_sizes),
                       });
 }
