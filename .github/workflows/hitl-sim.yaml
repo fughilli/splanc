@@ -2,12 +2,12 @@ name: HITL on simulator
 on:
   workflow_dispatch:
     inputs:
-      tests: { description: unused, default: '' }
+      tests: { description: 'speed variants', default: 's1:chips=1,vsec=20' }
 permissions: { contents: read }
 jobs:
   probe:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 120
     env:
       SIM_NO_UPDATE_CHECK: '1'
     steps:
@@ -25,10 +25,17 @@ jobs:
           curl -fsSLo spike.tar $u/esp32c6_netstack_meshspike_flashbundle.tar
           curl -fsSLo mesh.tar $u/esp32c6_netstack_meshdev_flashbundle.tar
           { echo "PYRITE_SIM=$RUNNER_TEMP/sim-bin/sim"; echo "HITL_PYRITE_ESPTOOL=$RUNNER_TEMP/v/bin/python -m esptool"; echo "OUT=$GITHUB_WORKSPACE/out"; echo "HITL_PYRITE_LOGDIR=$GITHUB_WORKSPACE/out"; } >> "$GITHUB_ENV"
-      - name: Tickets
-        run: bash exp/run.sh 2>&1 | tee -a out-tickets.txt || true
-      - name: Several chips
-        run: timeout 2100 python3 -u exp/mesh.py 2>&1 | tee mesh.txt || true
+      - name: Speed variants
+        env:
+          VARIANTS: ${{ inputs.tests }}
+        run: |
+          # VARIANTS: "name:arg=v,arg=v;name2:..." (exp/speed.py)
+          IFS=';' read -ra V <<< "$VARIANTS"
+          for v in "${V[@]}"; do
+            n=${v%%:*}; args=${v#*:}; [ "$args" = "$v" ] && args=""
+            timeout 3000 python3 -u exp/speed.py "$n" ${args//,/ } 2>&1 | tee -a speed.txt || true
+          done
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: probe, path: "out\nmesh.txt\nout-tickets.txt", retention-days: 7 }
+        with:
+          { name: speed, path: "out\n!out/**/*.bin\n!out/**/*.board\nspeed.txt", retention-days: 7 }
