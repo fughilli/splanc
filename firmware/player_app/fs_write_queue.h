@@ -76,6 +76,24 @@ class Queue {
     return true;
   }
 
+  // put(), but queued right after the last queued op for `after_a` / `after_b` (either may be
+  // nullptr), or at the HEAD when neither is queued: written next, ahead of everything queued
+  // before it (a mesh_look.bin record follows its fx.pb with nothing in between). The other
+  // ops keep their order.
+  bool put_next(Op *op, Op **displaced, const char *after_a, const char *after_b) {
+    if (!put(op, displaced)) return false;
+    int at = 0;
+    for (int i = 0; i < n_ - 1; i++) {
+      if ((after_a != nullptr && strcmp(q_[i]->path, after_a) == 0) ||
+          (after_b != nullptr && strcmp(q_[i]->path, after_b) == 0)) {
+        at = i + 1;
+      }
+    }
+    for (int j = n_ - 1; j > at; j--) q_[j] = q_[j - 1];
+    q_[at] = op;
+    return true;
+  }
+
   // The newest pending op for `path` (queued, else in flight), or nullptr: read the flash.
   const Op *find(const char *path) const {
     for (int i = n_ - 1; i >= 0; i--) {
@@ -108,6 +126,21 @@ class Queue {
     for (int j = 0; j + 1 < n_; j++) q_[j] = q_[j + 1];
     n_--;
     return flight_;
+  }
+
+  // begin(), for the queued op of `path` (out of order; the others keep theirs): nullptr when
+  // it isn't queued or an op is already in flight.
+  Op *begin_path(const char *path) {
+    if (flight_ != nullptr) return nullptr;
+    for (int i = 0; i < n_; i++) {
+      if (strcmp(q_[i]->path, path) == 0) {
+        flight_ = q_[i];
+        for (int j = i; j + 1 < n_; j++) q_[j] = q_[j + 1];
+        n_--;
+        return flight_;
+      }
+    }
+    return nullptr;
   }
 
   // The in-flight op is on the flash: returned to be freed.
@@ -145,6 +178,23 @@ int step(Queue<N> &q, Lock lock, Unlock unlock, Apply apply, Free release) {
   lock();
   const bool busy = q.busy();
   Op *op = q.begin();
+  unlock();
+  if (op == nullptr) return busy ? -1 : 0;
+  apply(*op);
+  lock();
+  q.end();
+  unlock();
+  release(op);
+  return 1;
+}
+
+// step() for the queued op of `path` only (a save that must be on the flash before its
+// answer). 1: done; 0: not queued; -1: another op is in flight.
+template <int N, typename Lock, typename Unlock, typename Apply, typename Free>
+int step_path(Queue<N> &q, const char *path, Lock lock, Unlock unlock, Apply apply, Free release) {
+  lock();
+  const bool busy = q.busy();
+  Op *op = q.begin_path(path);
   unlock();
   if (op == nullptr) return busy ? -1 : 0;
   apply(*op);
