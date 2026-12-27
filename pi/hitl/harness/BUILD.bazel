@@ -355,6 +355,7 @@ py_test(
     env = {
         "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_flashbundle.tar",
         # esp32c6-only reservation (skip rig-3's esp32c3 DUT); see :e2e_netstack.
+        "HITL_JOIN": "wire",  # the join is not its subject: tests/test_ble_join_floor.py
         "HITL_SKU": "esp32c6",
     },
     imports = ["."],
@@ -438,6 +439,7 @@ py_test(
     env = {
         "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_flashbundle.tar",
         # esp32c6-only reservation (skip rig-3's esp32c3 DUT); see :e2e_netstack.
+        "HITL_JOIN": "wire",  # the join is not its subject: tests/test_ble_join_floor.py
         "HITL_SKU": "esp32c6",
     },
     imports = ["."],
@@ -591,6 +593,7 @@ py_test(
         "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_flashbundle.tar",
         "HITL_CHUNK_BYTES": "1024",
         # esp32c6-only reservation (skip rig-3's esp32c3 DUT); see :e2e_netstack.
+        "HITL_JOIN": "wire",  # the join is not its subject: tests/test_ble_join_floor.py
         "HITL_SKU": "esp32c6",
     },
     imports = ["."],
@@ -672,6 +675,7 @@ py_test(
         "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_flashbundle.tar",
         "HITL_CHUNK_BYTES": "1024",
         # esp32c6-only reservation (skip rig-3's esp32c3 DUT); see :e2e_netstack.
+        "HITL_JOIN": "wire",  # the join is not its subject: tests/test_ble_join_floor.py
         "HITL_SKU": "esp32c6",
     },
     imports = ["."],
@@ -804,6 +808,7 @@ py_test(
     env = {
         "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_flashbundle.tar",
         # esp32c6-only reservation (skip rig-3's esp32c3 DUT); see :e2e_netstack.
+        "HITL_JOIN": "wire",  # the join is not its subject: tests/test_ble_join_floor.py
         "HITL_SKU": "esp32c6",
     },
     imports = ["."],
