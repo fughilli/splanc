@@ -67,7 +67,7 @@ import time
 from contextlib import ExitStack
 
 from hitl_mesh_apply_at_skew import TimeDut, _hello
-from hitl_mesh_gateway import Gw, mesh_send
+from hitl_mesh_gateway import Gw, _enc, mesh_send
 from hitl_mesh_smoke import _load_effect, _wait_lease
 from hitl_mesh_spike import _flash, _runfile
 from mesh_apply_at_skew_core import agreement, ap_pairs
@@ -651,21 +651,24 @@ def run(args: argparse.Namespace) -> int:
             )
             ops = [700 + r for r in range(args.resend_n)]
             t0 = time.monotonic()
+            # Sent without waiting for each direct reply (the app's pace does not wait either;
+            # a host-side stream stall must not end the phase): the pushed results decide.
+            sent_at = {}
             for r, op in enumerate(ops):
-                await gw.request(
-                    mesh_send(
-                        inner[r % 4],
-                        op,
-                        targets={"nodes": [cid], "skip_gateway": True},
-                        timeout_ms=args.resend_timeout_ms,
-                    )
+                msg = mesh_send(
+                    inner[r % 4],
+                    op,
+                    targets={"nodes": [cid], "skip_gateway": True},
+                    timeout_ms=args.resend_timeout_ms,
                 )
+                await gw.sock.send(_enc(msg))
+                sent_at[op] = round(time.monotonic() - t0, 2)
                 await asyncio.sleep(
                     max(0.0, t0 + (r + 1) * args.resend_gap_ms / 1000 - time.monotonic())
                 )
             status = {}
             for op in ops:
-                res = await gw.result(op, args.resend_timeout_ms / 1000 + 3.0)
+                res = await gw.result(op, args.resend_timeout_ms / 1000 + 15.0)
                 status[op] = member_status(res[1] if res else None).get(cid) or "NO_RESULT"
             await asyncio.sleep(1.0)
             after = gw_counts(gw_line(a))
@@ -675,8 +678,16 @@ def run(args: argparse.Namespace) -> int:
                 args.resend_timeout_ms,
             )
             p["ok"] = sum(v == "MESH_MEMBER_OK" for v in status.values())
-            p["lost"] = [op for op, v in status.items() if v != "MESH_MEMBER_OK"]
-            p["lost_status"] = {str(op): status[op] for op in p["lost"]}
+            # Lost: the gateway's verdict that c never answered. No result: the gateway never
+            # ran the operation (it did not arrive), so it says nothing about the link.
+            p["lost"] = [op for op, v in status.items() if v == "MESH_MEMBER_MISSING"]
+            p["no_result"] = [op for op, v in status.items() if v == "NO_RESULT"]
+            p["other"] = {
+                str(op): v
+                for op, v in status.items()
+                if v not in ("MESH_MEMBER_OK", "MESH_MEMBER_MISSING", "NO_RESULT")
+            }
+            p["sent_at_s"] = sent_at
             p["gw"] = {k: after.get(k, 0) - before.get(k, 0) for k in after}
             b.cmd("MESH AIR on", "ok", 5.0)
 
