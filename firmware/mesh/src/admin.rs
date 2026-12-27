@@ -827,6 +827,11 @@ impl<const N: usize> GatewaySession<N> {
         self.roster().find(|e| e.node == node)
     }
 
+    /// The roster slot holding `node` (stable while it stays in the roster).
+    pub fn slot_of(&self, node: NodeId) -> Option<usize> {
+        self.roster.iter().position(|e| e.is_some_and(|e| e.node == node))
+    }
+
     pub fn len(&self) -> usize {
         self.roster().count()
     }

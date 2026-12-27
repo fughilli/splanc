@@ -118,24 +118,39 @@ pub const REPLY_TIMEOUT_US: i64 = 2_000_000;
 
 /// Awaited commands a gateway keeps to send again (#955): a relayed control goes out as one
 /// unacked broadcast, delivered to each neighbour by a few link attempts within ~15 ms, so a
-/// member deaf for longer than that (measured: a Pi bridge, 1 to 9 % of controls) never got it
-/// and the operation timed out. While the operation still waits for a member, the gateway
-/// sends the same sealed command again after [`RESEND_US`], then after twice that. A member
-/// that already took it refuses the copy (its sequence is not new: `admin::Sessions`), so
-/// nothing is applied twice; one that missed it takes it and answers. Only commands under a
-/// granted session that fit one packet of up to [`RESEND_BYTES`] are kept (envelope trust has
-/// no sequence check; the uniforms, power and effect switches measured are 60 to 100 B). One
-/// slot, the latest command: the mesh block has no room for more (mesh_ffi.rs BLOCK_MAX).
-pub const RESENDS: usize = 1;
+/// member deaf for longer than that (measured: a Pi bridge, 1 to 9 % of controls; a C6 in a
+/// Bluetooth connect, up to 4 s) never got it and the operation timed out. While the operation
+/// still waits for a member, the gateway sends the command again: [`RESEND_TRIES`] copies
+/// [`RESEND_US`] and then twice that apart, later ones each twice the last gap apart, and one
+/// last copy [`RESEND_LAST_US`] before the operation's deadline, so a member deaf for most of
+/// the deadline still gets it (1227 mesh_invite: op 506 lost to a 4 s deafness, its two copies
+/// both inside it). A copy goes only to the members still waiting and repeats the first copy's
+/// sequence, so a member that already took it refuses it (its sequence is not new:
+/// `admin::Sessions`) and nothing is applied twice; one that missed it takes it and answers.
+/// Only commands under a granted session sealed as one packet, with a body of up to
+/// [`RESEND_BODY`] bytes, are kept (envelope trust has no sequence check; the uniforms, power
+/// and effect switches measured are 40 to 80 B of body).
 pub const RESEND_US: i64 = 400_000;
 pub const RESEND_TRIES: u8 = 2;
-pub const RESEND_BYTES: usize = 192;
+pub const RESEND_LAST_US: i64 = RESEND_US / 2;
+pub const RESEND_BODY: usize = 96;
+/// Kept commands at once: an app sends a slider's release and then a button within a second,
+/// and with one slot the second dropped the first before its first copy (meshsim
+/// `study_controls_lost_to_a_deaf_member`). A newer command takes the slot of an older one only
+/// if it sets the same thing for every member the older still waits for ([`same_setting`]);
+/// otherwise a free slot, and only with none free the oldest (counted `resend_evicted`).
+pub const RESENDS: usize = 2;
 /// Members a kept command is sealed anew for at most (1225-424 mesh_invite): listed by the
 /// gateway (their status was heard) but not in its session roster when it sealed the command,
 /// so the command carried no entry for them and they dropped it as not theirs. They get one
 /// fresh sequence of their own (they never had the first, so nothing applies twice) and every
 /// later copy repeats it.
 pub const RESEND_LATE: usize = 4;
+/// A copy due while this gateway's own Bluetooth connect listens with the whole radio (an
+/// invite's delivery link, at most `ble_leg::DELIVER_CONNECT_US`) waits, looking again this
+/// often, and goes this long after the attempt ended (the controller cancels a little after the
+/// leg lets go). Never past the copy's last moment before the deadline.
+pub const RESEND_HOLD_US: i64 = 50_000;
 /// A gateway waiting for a member that is not in its roster offers its grant at once rather
 /// than at its next [`GRANT_EVERY_US`] broadcast, at most this often.
 pub const GRANT_PROMPT_US: i64 = 1_000_000;
@@ -144,15 +159,51 @@ pub const GRANT_PROMPT_US: i64 = 1_000_000;
 struct Resend {
     conn: usize,
     op_id: u32,
-    port: u8,
+    session: u32,
+    /// The first copy's sequence: every copy for its recipients repeats it.
+    seq: u64,
     due_us: i64,
-    left: u8,
-    len: u16,
-    buf: [u8; RESEND_BYTES],
     /// The members sealed anew ([`RESEND_LATE`]) and their sequence (0: none yet).
     late_seq: u64,
-    late: [NodeId; RESEND_LATE],
+    /// The session roster slots the first copy was sealed for (`GatewaySession::slot_of`).
+    sealed_for: u64,
+    port: u8,
+    /// Copies sent so far.
+    sent: u8,
+    len: u8,
     late_n: u8,
+    /// Waiting on this gateway's own Bluetooth connect ([`RESEND_HOLD_US`]).
+    held: bool,
+    late: [NodeId; RESEND_LATE],
+    body: [u8; RESEND_BODY],
+}
+
+impl Resend {
+    fn body(&self) -> &[u8] {
+        &self.body[..self.len as usize]
+    }
+}
+
+/// Does command body `newer` (a sealed control's body: `ControlHeader` and the inner message)
+/// set the same thing as `older`, so that `older` need not reach anyone `newer` reaches? Only
+/// for settings where the last value is all that counts: brightness and crossfade, and a
+/// committed `set_uniforms` on the same deck carrying every slot `older` carries. Anything else
+/// (an effect, a schedule rule, a loop step) is never taken for another.
+pub fn same_setting(older: &[u8], newer: &[u8]) -> bool {
+    use crate::gateway::arm;
+    let (Some((ho, io)), Some((hn, inn))) = (crate::ports::ControlHeader::decode(older), crate::ports::ControlHeader::decode(newer)) else { return false };
+    if ho.targets != hn.targets {
+        return false;
+    }
+    let (Some((ao, bo)), Some((an, bn))) = (crate::gateway::client_arm(io), crate::gateway::client_arm(inn)) else { return false };
+    if ao != an {
+        return false;
+    }
+    match ao {
+        arm::SET_BRIGHTNESS | arm::SET_CROSSFADE => true,
+        arm::SET_UNIFORMS => crate::live::covers(&io[bo], &inn[bn]),
+        _ => false,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2338,9 +2389,11 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             let len = admin::seal_command(mesh_id, session, seq, port as u8, body, chunk, &mut buf).ok_or(SendError::TooBig)?;
             self.node.net.send(BROADCAST, port as u8, &buf[..len], false).ok_or(SendError::QueueFull)?;
             packets += 1;
-            if packets == 1 && n <= per && len <= RESEND_BYTES {
+            if packets == 1 && n <= per && body.len() <= RESEND_BODY && R <= 64 {
                 if let Some((conn, op_id)) = self.keep_for {
-                    self.keep_resend(now_us, conn, op_id, port as u8, &buf[..len]);
+                    let gs = self.gateway.as_ref().filter(|g| g.grant.session == session);
+                    let sealed_for = chunk.iter().filter_map(|(node, _)| gs.and_then(|g| g.slot_of(*node))).fold(0u64, |m, i| m | 1 << i);
+                    self.keep_resend(now_us, conn, op_id, port as u8, session, seq, sealed_for, body);
                 }
             }
         }
@@ -2353,17 +2406,62 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         Ok(packets)
     }
 
-    /// Keep an awaited command to send again ([`RESEND_US`]): a free slot, else the oldest.
-    fn keep_resend(&mut self, now_us: i64, conn: usize, op_id: u32, port: u8, bytes: &[u8]) {
-        let i = self.resend.iter().position(|r| r.is_none()).unwrap_or_else(|| (0..RESENDS).min_by_key(|&i| self.resend[i].map_or(i64::MIN, |r| r.due_us)).unwrap_or(0));
-        let mut r = Resend { conn, op_id, port, due_us: now_us + RESEND_US, left: RESEND_TRIES, len: bytes.len() as u16, buf: [0; RESEND_BYTES], late_seq: 0, late: [0; RESEND_LATE], late_n: 0 };
-        r.buf[..bytes.len()].copy_from_slice(bytes);
+    /// Keep an awaited command to send again ([`RESEND_US`]): the slot of an older command it
+    /// sets the same thing as for every member that one still waits for, else a free slot (or
+    /// one whose operation finished), else the oldest.
+    #[allow(clippy::too_many_arguments)]
+    fn keep_resend(&mut self, now_us: i64, conn: usize, op_id: u32, port: u8, session: u32, seq: u64, sealed_for: u64, body: &[u8]) {
+        let mut free = None;
+        for i in 0..RESENDS {
+            let Some(r) = self.resend[i] else {
+                free = free.or(Some(i));
+                continue;
+            };
+            if !self.fanout.still_waiting(r.conn, r.op_id).is_some_and(|(w, _)| w > 0) {
+                self.resend[i] = None;
+                free = free.or(Some(i));
+                continue;
+            }
+            if r.port == port && r.session == session && same_setting(r.body(), body) {
+                // Every member it still waits for is a recipient of the newer one.
+                let mut wait = [0 as NodeId; R];
+                let nw = self.fanout.waiting_nodes(r.conn, r.op_id, &mut wait);
+                let gs = self.gateway.as_ref().filter(|g| g.grant.session == session);
+                if wait[..nw].iter().all(|&w| gs.and_then(|g| g.slot_of(w)).is_some_and(|k| sealed_for & (1 << k) != 0)) {
+                    self.resend[i] = None;
+                    self.fanout.stats.resend_superseded += 1;
+                    free = free.or(Some(i));
+                }
+            }
+        }
+        let i = free.unwrap_or_else(|| {
+            self.fanout.stats.resend_evicted += 1;
+            (0..RESENDS).min_by_key(|&i| self.resend[i].map_or(i64::MIN, |r| r.due_us)).unwrap_or(0)
+        });
+        let mut r = Resend { conn, op_id, session, seq, due_us: now_us + RESEND_US, late_seq: 0, sealed_for, port, sent: 0, len: body.len() as u8, late_n: 0, held: false, late: [0; RESEND_LATE], body: [0; RESEND_BODY] };
+        r.body[..body.len()].copy_from_slice(body);
         self.resend[i] = Some(r);
     }
 
+    /// The gap after copy number `sent` (1: the first): [`RESEND_US`] doubling.
+    fn resend_gap(sent: u8) -> i64 {
+        RESEND_US << sent.min(5)
+    }
+
+    /// Is this gateway's own Bluetooth connect listening with the whole radio (a discovery
+    /// link listens in short windows and leaves Wi-Fi its turns: not counted)?
+    fn own_connect_busy(&mut self) -> bool {
+        use crate::ble_leg::Why;
+        self.node.backhaul.ble_leg().is_some_and(|b| matches!(b.connecting, Some((_, why, _)) if why != Why::Discover))
+    }
+
     /// Send the kept commands that are due again while their operation still waits for a
-    /// member; forget those whose operation finished, ran out of tries or of time.
+    /// member; forget those whose operation finished or ran out of time.
     fn resend_due(&mut self, now_us: i64) {
+        if self.resend.iter().all(|r| r.is_none()) {
+            return;
+        }
+        let busy = self.own_connect_busy();
         for i in 0..RESENDS {
             let Some(r) = self.resend[i].as_mut() else { continue };
             let deadline = match self.fanout.still_waiting(r.conn, r.op_id) {
@@ -2373,70 +2471,103 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                     continue;
                 }
             };
-            if now_us < r.due_us {
-                continue;
-            }
-            // A copy that could not arrive and be answered before the deadline is airtime spent
-            // for nothing.
-            if now_us + RESEND_US / 2 >= deadline {
+            // The last moment a copy can still arrive and be answered before the deadline.
+            let last = deadline - RESEND_LAST_US;
+            if now_us > last {
                 self.resend[i] = None;
                 continue;
             }
-            let r = *r;
+            if now_us < r.due_us {
+                continue;
+            }
+            if busy && now_us < last {
+                // The radio listens for this gateway's own connect: wait for its end.
+                r.held = true;
+                r.due_us = (now_us + RESEND_HOLD_US).min(last);
+                continue;
+            }
+            if r.held {
+                r.held = false;
+                r.due_us = (now_us + RESEND_HOLD_US).min(last);
+                if r.due_us > now_us {
+                    continue;
+                }
+            }
+            let Some(r) = self.resend[i] else { continue };
             let (sent, late) = self.resend_copies(now_us, &r);
             let Some(slot) = self.resend[i].as_mut() else { continue };
             if let Some((seq, ids, n)) = late {
                 (slot.late_seq, slot.late, slot.late_n) = (seq, ids, n);
             }
-            let r = slot;
             match sent {
                 Some(true) => {
                     self.fanout.stats.resent += 1;
-                    r.left -= 1;
-                    r.due_us = now_us + 2 * RESEND_US;
-                    if r.left == 0 {
+                    slot.sent = slot.sent.saturating_add(1);
+                    let next = now_us + Self::resend_gap(slot.sent);
+                    if slot.sent < RESEND_TRIES || next <= last {
+                        slot.due_us = next;
+                    } else if now_us + RESEND_US / 2 < last {
+                        // One last copy just before the deadline.
+                        slot.due_us = last;
+                    } else {
                         self.resend[i] = None;
                     }
                 }
                 Some(false) => {
                     // No outbox room now: try again shortly (counted once per refusal).
                     self.fanout.stats.resend_dropped += 1;
-                    r.due_us = now_us + RESEND_US / 8;
+                    slot.due_us = now_us + RESEND_US / 8;
                 }
                 // Only members the roster does not hold yet wait (their handshake is running):
                 // look again shortly.
-                None => r.due_us = now_us + RESEND_US / 8,
+                None => slot.due_us = now_us + RESEND_US / 8,
             }
         }
     }
 
-    /// Send kept command `r` again: the same bytes if a member it was sealed for still waits,
-    /// and a copy sealed for the waiting members it had no entry for that are in the roster now
-    /// (their sequence fixed at the first such copy). Whether anything went out (None: nothing
-    /// to send yet; Some(false): the outbox refused it), and the late members' sequence and ids
-    /// if this call fixed them.
+    /// Send kept command `r` again: sealed under its first sequence for the waiting members it
+    /// was first sealed for, and under a sequence of their own for the waiting members it had
+    /// no entry for that are in the roster now (fixed at the first such copy). Whether anything
+    /// went out (None: nothing to send yet; Some(false): the outbox refused it), and the late
+    /// members' sequence and ids if this call fixed them.
     #[allow(clippy::type_complexity)]
     fn resend_copies(&mut self, now_us: i64, r: &Resend) -> (Option<bool>, Option<(u64, [NodeId; RESEND_LATE], u8)>) {
-        let Some(cmd) = admin::Command::parse(&r.buf[..r.len as usize]) else { return (None, None) };
         let mut wait = [0 as NodeId; R];
         let nw = self.fanout.waiting_nodes(r.conn, r.op_id, &mut wait);
         let wait = &wait[..nw];
+        let Some(gs) = self.gateway.as_ref().filter(|g| g.grant.session == r.session) else { return (None, None) };
+        let first = |w: &NodeId| gs.slot_of(*w).is_some_and(|k| r.sealed_for & (1 << k) != 0);
+        // The first copy's recipients still waiting, as long as they hold the same slot.
+        let mut rec = [(0u16, [0u8; 16]); R];
+        let mut k = 0;
+        for &w in wait.iter().filter(|w| first(w)) {
+            if let Some(e) = gs.entry(w) {
+                rec[k] = (w, e.key);
+                k += 1;
+            }
+        }
+        let mesh_id = self.node.guard.mesh_id;
+        let max = self.node.max_payload();
         let mut sent = None;
-        if wait.iter().any(|&w| cmd.recipients().any(|x| x == w)) {
-            sent = Some(self.node.net.send(BROADCAST, r.port, &r.buf[..r.len as usize], false).is_some());
+        let mut buf = [0u8; 256];
+        if k > 0 {
+            if let Some(len) = admin::seal_command(mesh_id, r.session, r.seq, r.port, r.body(), &rec[..k], &mut buf).filter(|&l| l <= max) {
+                sent = Some(self.node.net.send(BROADCAST, r.port, &buf[..len], false).is_some());
+            }
         }
         let (mut seq, mut ids, mut n, mut fixed) = (r.late_seq, r.late, r.late_n as usize, None);
-        let missing = |w: &NodeId| !cmd.recipients().any(|x| x == *w);
-        if n == 0 && wait.iter().any(missing) {
+        let Some(gs) = self.gateway.as_ref().filter(|g| g.grant.session == r.session) else { return (sent, None) };
+        let late = |w: &NodeId| !gs.slot_of(*w).is_some_and(|k| r.sealed_for & (1 << k) != 0);
+        if n == 0 && wait.iter().any(late) {
             // Fix the late set now: the waiting members with no entry that the roster holds.
-            let Some(gs) = self.gateway.as_ref().filter(|g| g.grant.session == cmd.session) else { return (sent, None) };
-            for &w in wait.iter().filter(|w| missing(w)) {
+            for &w in wait.iter().filter(|w| late(w)) {
                 if n < RESEND_LATE && gs.entry(w).is_some() {
                     ids[n] = w;
                     n += 1;
                 }
             }
-            if wait.iter().filter(|w| missing(w)).any(|&w| gs.entry(w).is_none()) {
+            let prompt = wait.iter().filter(|w| late(w)).any(|&w| gs.entry(w).is_none());
+            if prompt {
                 self.prompt_grant(now_us);
             }
             if n > 0 {
@@ -2446,7 +2577,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             }
         }
         if n > 0 && ids[..n].iter().any(|&l| wait.contains(&l)) {
-            let Some(gs) = self.gateway.as_ref().filter(|g| g.grant.session == cmd.session) else { return (sent, fixed) };
+            let Some(gs) = self.gateway.as_ref().filter(|g| g.grant.session == r.session) else { return (sent, fixed) };
             let mut rec = [(0u16, [0u8; 16]); RESEND_LATE];
             let mut k = 0;
             for &l in &ids[..n] {
@@ -2455,8 +2586,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                     k += 1;
                 }
             }
-            let mut buf = [0u8; 256];
-            if let Some(len) = admin::seal_command(self.node.guard.mesh_id, cmd.session, seq, r.port, cmd.body, &rec[..k], &mut buf).filter(|&l| l <= self.node.max_payload()) {
+            if let Some(len) = admin::seal_command(mesh_id, r.session, seq, r.port, r.body(), &rec[..k], &mut buf).filter(|&l| l <= max) {
                 let ok = self.node.net.send(BROADCAST, r.port, &buf[..len], false).is_some();
                 self.fanout.stats.resealed += ok as u32;
                 sent = Some(ok || sent == Some(true));

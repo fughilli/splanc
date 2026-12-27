@@ -604,6 +604,10 @@ pub struct FanoutStats {
     pub resend_dropped: u32,
     /// Copies sealed anew for members the command had no entry for (stack.rs RESEND_LATE).
     pub resealed: u32,
+    /// Kept commands a newer one setting the same thing replaced (stack.rs `same_setting`).
+    pub resend_superseded: u32,
+    /// Kept commands dropped for a newer one with every slot taken (stack.rs RESENDS).
+    pub resend_evicted: u32,
 }
 
 /// The gateway's member table and pending operations (`N` members).
@@ -631,7 +635,7 @@ impl<const N: usize> Fanout<N> {
             ops: [None; OPS],
             done: [None; DONE],
             last: None,
-            stats: FanoutStats { ops: 0, complete: 0, timed_out: 0, replies: 0, stray_replies: 0, statuses: 0, evicted: 0, leaving: 0, silent: 0, settled_away: 0, resent: 0, resend_dropped: 0, resealed: 0 },
+            stats: FanoutStats { ops: 0, complete: 0, timed_out: 0, replies: 0, stray_replies: 0, statuses: 0, evicted: 0, leaving: 0, silent: 0, settled_away: 0, resent: 0, resend_dropped: 0, resealed: 0, resend_superseded: 0, resend_evicted: 0 },
             gone: [None; GONE],
         }
     }

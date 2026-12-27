@@ -3482,6 +3482,66 @@ fn a_control_lost_to_a_deaf_member_is_sent_again() {
     assert!(r.complete && copies == 1 && w.nodes[GW].stack.fanout.stats.resent == 3, "{r:?}");
 }
 
+/// Two awaited commands `gap_ms` apart (a slider's release, then a button) while the member is
+/// deaf both ways for `deaf_ms` from the first send; each with deadline `deadline_us`. Whether
+/// each reached the member (its answer arrived in time), and the copies the gateway sent.
+fn two_awaited(seed: u64, deaf_ms: i64, gap_ms: i64, deadline_us: i64) -> ([bool; 2], u32) {
+    use splanc_mesh::gateway::Status;
+    let mut w = pair_mesh(seed);
+    let r0 = w.nodes[GW].stack.fanout.stats.resent;
+    let mut upto = [0, w.nodes[1].controls().len()];
+    let ops = [9_101u32, 9_102];
+    let msgs = [set_uniforms_msg(&[(3, 0.5)], true, 0), set_uniforms_msg(&[(4, 0.25)], true, 0)];
+    let alone = gap_ms >= 100_000;
+    let mut ok = [false, alone];
+    let mut done = [false, alone];
+    let mut ms = 0;
+    while !(done[0] && done[1]) {
+        w.air.link_loss(GW, 1, if ms < deaf_ms { 1.0 } else { 0.0 });
+        for k in 0..2 {
+            if ms == k as i64 * gap_ms && !(k == 1 && alone) {
+                let t = w.local(GW);
+                w.nodes[GW].stack.send_control_collect(t, CONN, ops[k], Targets::All, &msgs[k], 23, deadline_us).expect("sent");
+            }
+        }
+        w.run_ms(10);
+        ms += 10;
+        answer_commits(&mut w, &mut upto, 0);
+        while let Some(r) = w.nodes[GW].stack.fanout.take_done() {
+            if let Some(k) = ops.iter().position(|&o| o == r.op_id) {
+                done[k] = true;
+                ok[k] = r.status[0] == Status::Ok;
+            }
+        }
+        assert!(ms < 20_000, "no result");
+    }
+    if !(ok[0] && ok[1]) && std::env::var("STUDY_DEBUG").is_ok() {
+        let ss = w.nodes[1].stack.sessions.stats;
+        let f = w.nodes[GW].stack.fanout.stats;
+        let applied: Vec<u32> = w.nodes[1].controls().iter().map(|c| c.2).filter(|&o| o >= 9_100).collect();
+        eprintln!("DEBUG deaf {deaf_ms} gap {gap_ms}: ok {ok:?} member accepted {} late {} stale {} held {} applied {applied:?}; gw resent {} superseded {} evicted {} dropped {}", ss.accepted, ss.late, ss.stale, ss.held, f.resent - r0, f.resend_superseded, f.resend_evicted, f.resend_dropped);
+    }
+    (ok, w.nodes[GW].stack.fanout.stats.resent - r0)
+}
+
+/// Study (not a gate): how often a member's deafness loses an awaited command for good, alone
+/// and when a second command follows it, at the app's deadlines (2 s live, 4 s group writes).
+#[test]
+#[ignore]
+fn study_controls_lost_to_a_deaf_member() {
+    for deadline_ms in [2_000i64, 4_000] {
+        for gap_ms in [100_000i64, 300, 700, 1_500] {
+            let mut row = String::new();
+            for deaf_ms in [300i64, 800, 1_300, 1_800, 2_500, 3_500] {
+                let (ok, resent) = two_awaited(90 + deaf_ms as u64, deaf_ms, gap_ms, deadline_ms * 1_000);
+                let lost = |b: bool| if b { "." } else { "X" };
+                row += &format!(" deaf{deaf_ms:>5}:{}{} c{resent}", lost(ok[0]), lost(ok[1]));
+            }
+            eprintln!("STUDY deadline {deadline_ms} gap {:>6}:{row}", if gap_ms >= 100_000 { "alone".into() } else { gap_ms.to_string() });
+        }
+    }
+}
+
 /// The copy never applies a command twice: the member took the first copy but its answer was
 /// lost (the reply's own retry comes 1 s later), so the gateway sends the command again; the
 /// member refuses it as not new and the operation completes on the retried answer.
