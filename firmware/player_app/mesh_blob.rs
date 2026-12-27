@@ -104,6 +104,8 @@ pub struct GroupLook {
 
 impl GroupLook {
     pub const LEN: usize = 8 + 4;
+    /// In the id's last byte: a scene's (the rest is the scene's own hash).
+    pub const SCENE: u8 = 0x80;
 
     pub fn known(&self) -> bool {
         self.id != [0; 8]
@@ -112,12 +114,20 @@ impl GroupLook {
     /// An effect's id from a `submit_effect` frame: its effect id and program only. The app
     /// may load it here directly and share it with the others, in frames that differ in how
     /// it is to be loaded (deck, switch time).
+    ///
+    /// Bytes 0..4: the start of the program's SHA-256. Bytes 4..8, little-endian: FNV-1a (32
+    /// bit) of the `effect_id` without its top bit, so that an app knows its own effect again
+    /// without compiling it. The top bit is left for a scene ([`GroupLook::SCENE`]).
     pub fn id_of(frame: &[u8]) -> [u8; 8] {
         let Some((_, fxb)) = submit_field(frame, 2) else { return [0; 8] };
         let mut id = [0u8; 8];
-        id.copy_from_slice(&sha256(fxb)[..8]);
-        let h = effect_id(frame).iter().fold(u64::from_le_bytes(id), |h, &x| (h ^ u64::from(x)).wrapping_mul(0x100_0000_01b3));
-        h.max(1).to_le_bytes()
+        id[..4].copy_from_slice(&sha256(fxb)[..4]);
+        let h = effect_id(frame).iter().fold(0x811c_9dc5u32, |h, &x| (h ^ u32::from(x)).wrapping_mul(0x0100_0193));
+        id[4..].copy_from_slice(&(h & 0x7fff_ffff).to_le_bytes());
+        if id == [0; 8] {
+            id[0] = 1;
+        }
+        id
     }
 }
 
@@ -1958,6 +1968,20 @@ mod tests {
             test_fx::write(fx, true);
             self.tick(now_us + 10_000);
         }
+    }
+
+    /// The app computes the second half itself (FNV-1a of the effect id, top bit clear): the
+    /// layout is part of what it reads.
+    #[test]
+    fn an_effects_id_has_its_effect_id_in_the_second_half() {
+        let (a, b) = (fx_pb(b'1', 0x10), fx_pb(b'1', 0x80));
+        let fnv = effect_id(&a).iter().fold(0x811c_9dc5u32, |h, &x| (h ^ u32::from(x)).wrapping_mul(16_777_619));
+        let (ia, ib) = (GroupLook::id_of(&a), GroupLook::id_of(&b));
+        assert_eq!(ia[4..], (fnv & 0x7fff_ffff).to_le_bytes());
+        assert_eq!(ia[4..], ib[4..], "the same effect, edited");
+        assert_ne!(ia[..4], ib[..4]);
+        assert_ne!(ia[4..], GroupLook::id_of(&fx_pb(b'2', 0x10))[4..], "another effect");
+        assert_eq!(GroupLook::id_of(b"nothing"), [0; 8]);
     }
 
     /// A fixture's own effect leaves what it knows of the group alone, across a restart, and
