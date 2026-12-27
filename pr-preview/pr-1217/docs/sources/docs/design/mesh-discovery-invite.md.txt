@@ -153,8 +153,12 @@ connection event, so pairing the two gave 37–83 ms of skew in meshsim. Instead
 whose link peer has no other path sends that peer its own time beacon each period
 (`MeshTime::link_beacon`, unicast over the link only). That beacon's completion stamp is the
 link's: when the frame goes over the air at the connection event
-(`BleTx::departs_us`: the firmware predicts it from the connection anchor its coex already
-tracks; meshsim knows it). The link beacon's `prev` names the previous link beacon, so the
+(`BleTx::departs_us`: the firmware predicts it from the start of the last connection event
+that brought data; meshsim knows it). The frame goes to the controller in the same pass, or it
+would miss the event its stamp names. The receiver stamps the frame with the start of the
+event that brought it, not with the loop pass that took it: a pass is one 12.5 ms frame, a
+quarter of the 50 ms interval, so that wait was nearly the same every time and left the two
+clocks up to 6 ms apart. The link beacon's `prev` names the previous link beacon, so the
 peer pairs stamps with its own RX times as on the air. The link's constant latency
 (about 11 ms in meshsim: the frame's bytes at the link rate) cancels in the two-way
 exchange. A lamp with one neighbour (a BLE leaf) never has a quorum to correct its clock,
