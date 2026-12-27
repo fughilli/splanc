@@ -9,10 +9,11 @@ name: HITL control-link soak
 # every lamp's serial log and a screenshot, and classified into a failure taxonomy
 # (TAXONOMY.md in the artifact).
 #
-# NOT a PR gate: it holds a phone and four lamps for (scenarios x ~8 min), so it runs
-# once a day at a quiet hour and on demand. A failing soak fails this workflow; a
-# replay of one scenario is `--seed <seed> --only <index>` (both in the log and the
-# artifact). Reservations use the dev class: CI's gating runs go first.
+# NOT a PR gate: it holds a phone and three lamps (3 reservations, all hitl-rig-mac-2
+# admits at once) for ~40 min with 6 scenarios, so it runs once a day and on demand.
+# A failing soak fails this workflow; a replay of one scenario is `--seed <seed> --only
+# <index>` (both in the log and the artifact). Reservations use the dev class: CI's
+# gating runs go first.
 
 on:
   schedule:
@@ -62,6 +63,9 @@ jobs:
     env:
       HITL_PRIORITY: dev
       HITL_OWNER: ctrl-soak-ci
+      # The longest hold any CI test gets (hitl.yaml). 6 x 300 s took 39 min; a longer
+      # dispatch is stopped 5 min before this, and its finished scenarios are reported.
+      HITL_HOLD_MAX: '3600'
       HITL_CTRL_SOAK_SEED: ${{ github.event.inputs.seed }}
       HITL_CTRL_SOAK_SCENARIOS: ${{ github.event.inputs.scenarios || '6' }}
       HITL_CTRL_SOAK_DURATION: ${{ github.event.inputs.duration || '300' }}

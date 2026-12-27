@@ -3,7 +3,9 @@ taxonomy's classification of drop evidence."""
 
 import unittest
 
+import ctrl_soak as soak
 import ctrl_soak_plan as plan
+import ctrl_soak_runner as runner
 import ctrl_soak_taxonomy as tax
 
 LAMPS = plan.parse_lamps("a=c6-blue,b=c6-red,c=c6-green,d=p4-0:p4c6,e=p4-1:p4")
@@ -127,6 +129,15 @@ class TaxonomyTest(unittest.TestCase):
             tax.classify(x)[:2], ("gateway_refused_mesh_send", "BUSY=4 -> app 'error' state")
         )
 
+    def test_status_line_is_not_a_heap_failure(self):
+        status = "[player-netstack] map=0 leds heap=42336 max=28148 min=33720 rx16_low=0"
+        c = tax.classify(
+            inc(serial={"a": [(-1.0, status), (0.3, "[wss] closing: peer ws close (0) session 1")]})
+        )
+        self.assertEqual(c[0], "phone_closed_socket")
+        c = tax.classify(inc(serial={"a": [(0, "allocation failed: 4096 B")]}))
+        self.assertEqual(c[0], "gateway_heap")
+
     def test_rules_respect_their_window(self):
         # A TLS line 20 s after the drop is the reconnect, not the cause.
         x = inc(serial={"a": [(20.0, "[wss] handshake error -0x7780")]})
@@ -155,6 +166,47 @@ class TaxonomyTest(unittest.TestCase):
         self.assertEqual(s["rows"][0]["cause"], "gateway_crash")
         self.assertEqual(s["failures"], 2)
         self.assertIn("| 1 | no_recovery | gateway_crash | watchdog |", tax.render(s))
+
+
+class SettleTest(unittest.TestCase):
+    def test_a_late_cause_keeps_its_recovery_time(self):
+        """The power cut that ended as its scenario did: judged after RECOVER_S, not at once."""
+        cut = {"kind": "expected"}
+        self.assertEqual(runner.recovery_left_s(cut, 100.0, 101.0), runner.RECOVER_S - 1.0)
+        self.assertEqual(runner.recovery_left_s(cut, 100.0, 100.0 + runner.RECOVER_S), 0.0)
+
+    def test_nothing_to_wait_for(self):
+        self.assertEqual(runner.recovery_left_s(None, 100.0, 100.0), 0.0)
+        self.assertEqual(runner.recovery_left_s({"kind": "drop"}, 100.0, 100.0), 0.0)
+        self.assertEqual(runner.recovery_left_s({"kind": "expected"}, None, 100.0), 0.0)
+
+
+class GangTest(unittest.TestCase):
+    def units(self, components):
+        lamps = [x.unit for x in plan.parse_lamps(soak.DEFAULT_LAMPS)]
+        return soak.gang_units(soak.DEFAULT_PHONE_UNIT, lamps, [], components)
+
+    def test_defaults_are_three_reservations(self):
+        """hitl-rig-mac-2 admits 3 at once: the phone unit already holds one lamp."""
+        units, phone_c6 = self.units(soak.catalog_components(soak.DEFAULT_SERVER))
+        self.assertEqual(units, ["android-qr", "c6-red", "c6-green"])
+        self.assertEqual(phone_c6, "c6-blue")
+
+    def test_unknown_phone_unit_is_an_error(self):
+        with self.assertRaises(SystemExit):
+            self.units({})
+
+    def test_lamps_are_different_boards(self):
+        soak.check_boards({"a": "01", "b": "02", "c": "03"})
+        for macs in ({"a": "01", "b": "01"}, {"a": "01", "b": ""}):
+            with self.assertRaises(SystemExit):
+                soak.check_boards(macs)
+
+    def test_budget_ends_before_the_hold_limit(self):
+        self.assertEqual(soak.soak_budget_s(6, 300, 0, 100), 6 * 1200 + 1800)
+        self.assertEqual(soak.soak_budget_s(6, 300, 3600, 120), 3600 - 120 - soak.WRAP_UP_S)
+        with self.assertRaises(SystemExit):
+            soak.soak_budget_s(6, 300, 3600, 3200)
 
 
 if __name__ == "__main__":
