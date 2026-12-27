@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 5848,
+    "test_cases": 5865,
     "test_cases_owned": 1034,
-    "test_cases_unowned": 4814,
+    "test_cases_unowned": 4831,
     "test_cases_quarantined": 0,
     "gaps": 76
   },
@@ -1052,6 +1052,24 @@
         "quarantined": 0,
         "owners": [],
         "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
+      "//firmware/p4/frontend_area:frontend_area_py_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
+      "//firmware/p4/frontend_area:frontend_area_test": {
+        "cases": 6,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
         "ran": true,
         "in_lane": true
       },
@@ -4177,7 +4195,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1664,
+        "cases": 1674,
         "owned": 192,
         "quarantined": 0,
         "owners": [
@@ -9378,6 +9396,70 @@
       "status": "passed",
       "declared": [],
       "synthetic": true
+    },
+    {
+      "case": "//firmware/p4/frontend_area:frontend_area_py_test#[target]",
+      "target": "//firmware/p4/frontend_area:frontend_area_py_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/p4/frontend_area:frontend_area_test#frontend_area::areas_usable",
+      "target": "//firmware/p4/frontend_area:frontend_area_test",
+      "path": "frontend_area::areas_usable",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/p4/frontend_area:frontend_area_test#frontend_area::chunks",
+      "target": "//firmware/p4/frontend_area:frontend_area_test",
+      "path": "frontend_area::chunks",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/p4/frontend_area:frontend_area_test#frontend_area::image_end",
+      "target": "//firmware/p4/frontend_area:frontend_area_test",
+      "path": "frontend_area::image_end",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/p4/frontend_area:frontend_area_test#frontend_area::image_end_rejects",
+      "target": "//firmware/p4/frontend_area:frontend_area_test",
+      "path": "frontend_area::image_end_rejects",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/p4/frontend_area:frontend_area_test#frontend_area::route",
+      "target": "//firmware/p4/frontend_area:frontend_area_test",
+      "path": "frontend_area::route",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/p4/frontend_area:frontend_area_test#frontend_area::slot_areas",
+      "target": "//firmware/p4/frontend_area:frontend_area_test",
+      "path": "frontend_area::slot_areas",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
     },
     {
       "case": "//firmware/p4/link:link_codec_test#link_codec::bad_cobs",
@@ -32728,6 +32810,36 @@
       "file": "pi/hitl/tests/test_no_reboot_no_park_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_open_ws_player_unavailable::test_gives_up_at_the_settle_deadline",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_open_ws_player_unavailable::test_gives_up_at_the_settle_deadline",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_open_ws_player_unavailable.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_open_ws_player_unavailable::test_other_device_errors_still_fail_at_once",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_open_ws_player_unavailable::test_other_device_errors_still_fail_at_once",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_open_ws_player_unavailable.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_open_ws_player_unavailable::test_retries_while_the_p4_is_not_up",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_open_ws_player_unavailable::test_retries_while_the_p4_is_not_up",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_open_ws_player_unavailable.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_osc_deck_follow_core::test_check_tolerance_and_width",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_osc_deck_follow_core::test_check_tolerance_and_width",
@@ -33086,6 +33198,76 @@
       "status": "passed",
       "declared": [],
       "file": "pi/hitl/tests/test_p4_frame_ab_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_frontend_area_core.FrontEndAreaCoreTest::test_bundle_at",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_p4_frontend_area_core.FrontEndAreaCoreTest::test_bundle_at",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_p4_frontend_area_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_frontend_area_core.FrontEndAreaCoreTest::test_check_boot",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_p4_frontend_area_core.FrontEndAreaCoreTest::test_check_boot",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_p4_frontend_area_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_frontend_area_core.FrontEndAreaCoreTest::test_frames",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_p4_frontend_area_core.FrontEndAreaCoreTest::test_frames",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_p4_frontend_area_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_frontend_area_core.FrontEndAreaCoreTest::test_late_by_phase",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_p4_frontend_area_core.FrontEndAreaCoreTest::test_late_by_phase",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_p4_frontend_area_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_frontend_area_core.FrontEndAreaCoreTest::test_late_by_phase_reports_a_resets_reboot_apart",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_p4_frontend_area_core.FrontEndAreaCoreTest::test_late_by_phase_reports_a_resets_reboot_apart",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_p4_frontend_area_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_frontend_area_core.FrontEndAreaCoreTest::test_late_mark",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_p4_frontend_area_core.FrontEndAreaCoreTest::test_late_mark",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_p4_frontend_area_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_frontend_area_core.FrontEndAreaCoreTest::test_table_with",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_p4_frontend_area_core.FrontEndAreaCoreTest::test_table_with",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_p4_frontend_area_core.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_reserve_faults_core::test_a_clean_run_passes",
