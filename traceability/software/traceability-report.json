@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 5719,
+    "test_cases": 5720,
     "test_cases_owned": 1035,
-    "test_cases_unowned": 4684,
+    "test_cases_unowned": 4685,
     "test_cases_quarantined": 0,
     "gaps": 75
   },
@@ -4114,7 +4114,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1559,
+        "cases": 1560,
         "owned": 192,
         "quarantined": 0,
         "owners": [
@@ -34862,6 +34862,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_sim_lane::test_backend_runs_a_monitor_wrapped_in_stop_on_match",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_sim_lane::test_backend_runs_a_monitor_wrapped_in_stop_on_match",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_sim_lane.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_sim_lane::test_backend_serves_the_harness_own_wired_provisioning",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_sim_lane::test_backend_serves_the_harness_own_wired_provisioning",
       "owner": null,
       "via": null,
       "status": "passed",
