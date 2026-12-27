@@ -20,9 +20,9 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 5899,
+    "test_cases": 5934,
     "test_cases_owned": 1095,
-    "test_cases_unowned": 4804,
+    "test_cases_unowned": 4839,
     "test_cases_quarantined": 0,
     "gaps": 137
   },
@@ -4057,7 +4057,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1562,
+        "cases": 1597,
         "owned": 192,
         "quarantined": 0,
         "owners": [
@@ -24059,6 +24059,26 @@
       "file": "pi/hitl/tests/test_board_apply_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_board_apply_core::test_the_real_flash_path_held_until_valid_passes",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_board_apply_core::test_the_real_flash_path_held_until_valid_passes",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_board_apply_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_board_apply_core::test_the_real_flash_path_that_rolled_back_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_board_apply_core::test_the_real_flash_path_that_rolled_back_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_board_apply_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_board_caps::test_descriptor_for_declared_board",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_board_caps::test_descriptor_for_declared_board",
@@ -26603,6 +26623,16 @@
       "file": "pi/hitl/tests/test_esptool_reset.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_esptool_reset::test_hitl_flash_passes_before_explicitly",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_esptool_reset::test_hitl_flash_passes_before_explicitly",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_esptool_reset.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_esptool_reset::test_parse_probe",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_esptool_reset::test_parse_probe",
@@ -28111,6 +28141,186 @@
       "file": "pi/hitl/tests/test_heavy_effect_reachability_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_a_plain_bundle_returns_once_its_steps_are_done",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_flash_post::test_a_plain_bundle_returns_once_its_steps_are_done",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_flash_post.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_a_plain_bundle_with_nothing_to_send_never_opens_the_port",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_flash_post::test_a_plain_bundle_with_nothing_to_send_never_opens_the_port",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_flash_post.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_a_rolled_back_install_is_reported_as_the_loader",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_flash_post::test_a_rolled_back_install_is_reported_as_the_loader",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_flash_post.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_a_xiao_on_a_loader_bundle_opens_once_and_waits_for_valid",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_flash_post::test_a_xiao_on_a_loader_bundle_opens_once_and_waits_for_valid",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_flash_post.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_boot_state_reads_the_latest_line",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_flash_post::test_boot_state_reads_the_latest_line",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_flash_post.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_bundle_has_app_from_the_manifest",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_flash_post::test_bundle_has_app_from_the_manifest",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_flash_post.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_loader_layout_from_the_manifest",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_flash_post::test_loader_layout_from_the_manifest",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_flash_post.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_loader_verdict_separates_expected_rig_and_firmware",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_flash_post::test_loader_verdict_separates_expected_rig_and_firmware",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_flash_post.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_migrate_phase1_leaves_the_loader_serving_and_passes",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_flash_post::test_migrate_phase1_leaves_the_loader_serving_and_passes",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_flash_post.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_new_firmware_falling_back_fails_and_is_not_rig_trouble",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_flash_post::test_new_firmware_falling_back_fails_and_is_not_rig_trouble",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_flash_post.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_no_app_after_writing_an_app_stays_rig_trouble",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_flash_post::test_no_app_after_writing_an_app_stays_rig_trouble",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_flash_post.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_the_caller_can_say_what_it_expects",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_flash_post::test_the_caller_can_say_what_it_expects",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_flash_post.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_the_image_builds_its_hitl_flash_from_the_same_file",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_flash_post::test_the_image_builds_its_hitl_flash_from_the_same_file",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_flash_post.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_the_main_flow_fails_as_rig_trouble_on_the_loader",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_flash_post::test_the_main_flow_fails_as_rig_trouble_on_the_loader",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_flash_post.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_the_old_one_open_per_step_sequence_rolls_back",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_flash_post::test_the_old_one_open_per_step_sequence_rolls_back",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_flash_post.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_toolbox_ships_the_file_and_the_shim_falls_back",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_flash_post::test_toolbox_ships_the_file_and_the_shim_falls_back",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_flash_post.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_unanswered_steps_give_up_and_still_wait_for_valid",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_flash_post::test_unanswered_steps_give_up_and_still_wait_for_valid",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_flash_post.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_with_path_is_idempotent",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_flash_post::test_with_path_is_idempotent",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_flash_post.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_metrics::test_emit_never_raises_on_bad_input",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_hitl_metrics::test_emit_never_raises_on_bad_input",
@@ -28551,6 +28761,106 @@
       "file": "pi/hitl/tests/test_hitl_select.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_select::test_mesh_ble_relay_runs_for_what_it_proves[firmware/blehost/ble_ffi.rs-True]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_select::test_mesh_ble_relay_runs_for_what_it_proves[firmware/blehost/ble_ffi.rs-True]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_select.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_select::test_mesh_ble_relay_runs_for_what_it_proves[firmware/mesh/meshsim/src/scenarios.rs-False]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_select::test_mesh_ble_relay_runs_for_what_it_proves[firmware/mesh/meshsim/src/scenarios.rs-False]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_select.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_select::test_mesh_ble_relay_runs_for_what_it_proves[firmware/mesh/src/ble_leg.rs-True]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_select::test_mesh_ble_relay_runs_for_what_it_proves[firmware/mesh/src/ble_leg.rs-True]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_select.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_select::test_mesh_ble_relay_runs_for_what_it_proves[firmware/mesh/swarm/src/mesh.rs-True]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_select::test_mesh_ble_relay_runs_for_what_it_proves[firmware/mesh/swarm/src/mesh.rs-True]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_select.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_select::test_mesh_ble_relay_runs_for_what_it_proves[firmware/netstack/src/coex.rs-True]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_select::test_mesh_ble_relay_runs_for_what_it_proves[firmware/netstack/src/coex.rs-True]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_select.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_select::test_mesh_ble_relay_runs_for_what_it_proves[firmware/netstack/src/hci.rs-True]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_select::test_mesh_ble_relay_runs_for_what_it_proves[firmware/netstack/src/hci.rs-True]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_select.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_select::test_mesh_ble_relay_runs_for_what_it_proves[firmware/player_app/main.cpp-False]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_select::test_mesh_ble_relay_runs_for_what_it_proves[firmware/player_app/main.cpp-False]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_select.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_select::test_mesh_ble_relay_runs_for_what_it_proves[firmware/player_app/mesh_glue.h-True]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_select::test_mesh_ble_relay_runs_for_what_it_proves[firmware/player_app/mesh_glue.h-True]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_select.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_select::test_mesh_ble_relay_runs_for_what_it_proves[pi/hitl/harness/hitl_mesh_ble_relay.py-True]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_select::test_mesh_ble_relay_runs_for_what_it_proves[pi/hitl/harness/hitl_mesh_ble_relay.py-True]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_select.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_select::test_mesh_ble_relay_runs_for_what_it_proves[web/src/main.ts-False]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_select::test_mesh_ble_relay_runs_for_what_it_proves[web/src/main.ts-False]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_select.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_select::test_no_image_list_keeps_the_soaks",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_hitl_select::test_no_image_list_keeps_the_soaks",
@@ -28684,6 +28994,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_select::test_phone_lanes_keep_their_path_opt_ins[web/src/ui/screens/effects.ts-False-False]",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_hitl_select::test_phone_lanes_keep_their_path_opt_ins[web/src/ui/screens/effects.ts-False-False]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_select.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_select::test_push_and_dispatch_keep_mesh_ble_relay",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_select::test_push_and_dispatch_keep_mesh_ble_relay",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -35103,9 +35423,39 @@
       "file": "pi/hitl/tests/test_provision.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_provision::test_check_flash_fails_firmware_that_falls_back_by_itself",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_provision::test_check_flash_fails_firmware_that_falls_back_by_itself",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_provision.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_provision::test_check_flash_names_the_unit_and_reason_as_rig_trouble",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_provision::test_check_flash_names_the_unit_and_reason_as_rig_trouble",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_provision.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_provision::test_in_download_mode_detects_rom_downloader",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_provision::test_in_download_mode_detects_rom_downloader",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_provision.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_provision::test_loader_reason_reads_the_latest_boot",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_provision::test_loader_reason_reads_the_latest_boot",
       "owner": null,
       "via": null,
       "status": "passed",
