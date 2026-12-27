@@ -565,6 +565,8 @@ def evaluate(a) -> dict:
         if gconf
         else {}
     )
+    # A growth replay that ran over its own limit drops that day from the comparison.
+    skipped += growth_days_cut(gres, gbudget)
     for g in growths:
         k = f"x{g:g}"
         bk = banks[k]
@@ -765,9 +767,20 @@ NOT_COMPUTED = "NOT COMPUTED: the time budget ran out"
 
 def incomplete_sentence(skipped: list[str], budget_s: float) -> str:
     return (
-        f"INCOMPLETE: the replay used up its {budget_s / 60:.0f} min, so this is missing: "
-        f"{'; '.join(skipped)}."
+        f"INCOMPLETE: a time limit was reached (whole search: {budget_s / 60:.0f} min), so this "
+        f"is missing: {'; '.join(skipped)}."
     )
+
+
+def growth_days_cut(gres: dict, budget_s: float) -> list[str]:
+    """What the growth forecast is missing: the days on which a replay hit its own limit."""
+    cut = sorted({d for days in gres.values() for d, x in days.items() if x.get("timeout")})
+    if not cut:
+        return []
+    return [
+        f"demand growth forecast on {', '.join(cut)} (a replay ran over its "
+        f"{budget_s / 60:.0f} min: slow, or a queue that never drains)"
+    ]
 
 
 def middle_days(days: dict, n: int) -> set[str]:

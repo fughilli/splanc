@@ -112,6 +112,16 @@ class FleetAndCandidates(unittest.TestCase):
         self.assertIn("120 min", s)
         self.assertIn("buying order from step 3; demand growth forecast", s)
 
+    def test_a_growth_day_over_its_limit_is_named(self):
+        gres = {
+            "baseline@x1.5": {"2026-12-24": {"timeout": True}, "2026-12-22": {"start": {}}},
+            "bundle@x1.5": {"2026-12-24": {"start": {}}, "2026-12-22": {"start": {}}},
+        }
+        (s,) = rc.growth_days_cut(gres, 900)
+        self.assertIn("2026-12-24", s)
+        self.assertNotIn("2026-12-22", s)
+        self.assertEqual(rc.growth_days_cut({"a": {"2026-12-22": {"start": {}}}}, 900), [])
+
     def test_middle_days(self):
         days = {d: {"jobs": [0] * n} for d, n in (("a", 9), ("b", 1), ("c", 5), ("d", 4), ("e", 6))}
         self.assertEqual(rc.middle_days(days, 3), {"c", "d", "e"})
