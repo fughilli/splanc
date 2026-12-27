@@ -4,6 +4,7 @@
 #include "carried_bundle.h"
 
 #include <esp_flash.h>
+#include <esp_heap_caps.h>
 #include <esp_image_format.h>
 #include <esp_ota_ops.h>
 #include <esp_partition.h>
@@ -22,21 +23,29 @@ int g_usable = -1;  // frontend_areas_usable(), once read
 
 // SHA-256 of `len` bytes of flash at `addr`, read in 4 KB pieces.
 bool flash_sha(uint32_t addr, uint32_t len, uint8_t out[32]) {
-  static uint8_t buf[4096];
+  // The read buffer lives in PSRAM only while hashing: a static one cost 4 KB of
+  // internal RAM for good (p4_internal_ram_budget_test), and nothing here is hot.
+  // Without PSRAM it falls back to a small stack buffer.
+  uint8_t small[256];
+  uint8_t *buf = static_cast<uint8_t *>(heap_caps_malloc(4096, MALLOC_CAP_SPIRAM));
+  const uint32_t cap = buf ? 4096 : sizeof small;
+  if (!buf) buf = small;
   mbedtls_sha256_context c;
   mbedtls_sha256_init(&c);
   mbedtls_sha256_starts(&c, 0);
-  for (uint32_t o = 0; o < len; o += sizeof buf) {
-    const uint32_t n = len - o < sizeof buf ? len - o : sizeof buf;
+  bool ok = true;
+  for (uint32_t o = 0; o < len; o += cap) {
+    const uint32_t n = len - o < cap ? len - o : cap;
     if (esp_flash_read(nullptr, buf, addr + o, n) != ESP_OK) {
-      mbedtls_sha256_free(&c);
-      return false;
+      ok = false;
+      break;
     }
     mbedtls_sha256_update(&c, buf, n);
   }
-  mbedtls_sha256_finish(&c, out);
+  if (ok) mbedtls_sha256_finish(&c, out);
   mbedtls_sha256_free(&c);
-  return true;
+  if (buf != small) heap_caps_free(buf);
+  return ok;
 }
 
 bool holds_bundle(uint32_t addr) {
