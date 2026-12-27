@@ -74,7 +74,8 @@ RULES: list[tuple[str, str, str, re.Pattern, tuple[float, float]]] = [
         "alloc_failed",
         "gw",
         re.compile(
-            r"alloc(ation)? fail|out of memory|heap.*(low|exhaust)|-0x7F00|MBEDTLS_ERR_SSL_ALLOC_FAILED",
+            # Not `heap.*low`: the status line every 5 s reads "heap=42336 ... rx16_low=0".
+            r"alloc(ation)? fail|out of memory|\bheap (is )?(low|exhausted)\b|-0x7F00|MBEDTLS_ERR_SSL_ALLOC_FAILED",
             re.I,
         ),
         NEAR,
