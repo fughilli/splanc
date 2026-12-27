@@ -11,6 +11,9 @@ Wi-Fi (MESH KEY). c is a Bluetooth-only lamp (`MESH AIR off`, `MESH IP off`).
            both ends prove it (prove_ms > 0) and count each other (parent peers=2, other 1,
            c 1), and it holds with no foreign close. Repeated --genuine-n times (c's mesh
            off and on) for prove_ms's spread; each must prove inside half of PROVE_US.
+  clock    c, linked over Bluetooth only but still on the rig's AP, against a's mesh time at
+           the AP's beacons for --clock-s: p95 at most 5 ms. (A lamp invited into a mesh leaves
+           the AP; this can't measure that one.)
   stale    c's mesh goes off with its link up: its parent stops counting it (the link
            closes with c's mesh; before, the parent counted c for minutes).
 
@@ -32,7 +35,9 @@ from contextlib import ExitStack
 from hitl_mesh_apply_at_skew import TimeDut
 from hitl_mesh_smoke import _load_effect, _wait_lease
 from hitl_mesh_spike import _flash, _runfile
+from mesh_apply_at_skew_core import agreement, ap_pairs
 from mesh_ble_proof_core import (
+    clock_problem,
     colliding_id,
     foreign_problems,
     genuine_peers_problem,
@@ -453,6 +458,20 @@ def run(args: argparse.Namespace) -> int:
                     break
                 time.sleep(1.0)
 
+            # ---- clock: c on its Bluetooth link alone, against a ---------------------------
+            if par is not None:
+                time.sleep(args.clock_settle_s)
+                t0 = time.monotonic()
+                time.sleep(args.clock_s)
+                pairs = {d.label: ap_pairs(d.window(t0)) for d in (a, c)}
+                rec["clock"] = agreement(pairs).summary()
+                _log(f"clock: {rec['clock']}")
+                if not ble_line(c).get("link"):
+                    why.append("clock: c's link dropped during the measurement")
+                cp = clock_problem(rec["clock"])
+                if cp:
+                    why.append(cp)
+
             # ---- stale: c's mesh goes off with the link up --------------------------------
             s = rec["stale"] = {}
             if par is not None:
@@ -520,6 +539,8 @@ def main() -> int:
     ap.add_argument("--form-timeout", type=float, default=30.0)
     ap.add_argument("--link-timeout", type=float, default=120.0)
     ap.add_argument("--hold-s", type=float, default=20.0)
+    ap.add_argument("--clock-settle-s", type=float, default=15.0)
+    ap.add_argument("--clock-s", type=float, default=45.0)
     ap.add_argument("--stale-s", type=float, default=40.0)
     ap.add_argument("--settle-s", type=float, default=8.0)
     ap.add_argument(

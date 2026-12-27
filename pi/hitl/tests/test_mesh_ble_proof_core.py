@@ -5,6 +5,7 @@ import itertools
 
 from mesh_ble_proof_core import (
     PROVE_S,
+    clock_problem,
     colliding_id,
     foreign_problems,
     genuine_peers_problem,
@@ -119,3 +120,12 @@ def test_members_on_wifi_ask_for_no_link_as_they_join():
     assert "{'a': 1, 'b': 0}" in member_link_problem(
         before, {"a": {"connects": 1}, "b": {"connects": 2}}
     )
+
+
+def test_the_clock_of_a_bluetooth_only_lamp():
+    ok = {"beacons": 60, "c": {"p95_abs_us": 4_900}}
+    assert clock_problem(ok) is None
+    assert "limit 5 ms" in clock_problem({"beacons": 60, "c": {"p95_abs_us": 5_100}})
+    # Nothing to compare by is a failure, not a pass.
+    assert "not measured" in clock_problem({"beacons": 3, "c": {"p95_abs_us": 10}})
+    assert "not measured" in clock_problem({"beacons": 0})

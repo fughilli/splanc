@@ -9,6 +9,10 @@ import secrets
 # splanc_mesh::ble_leg::PROVE_US: an unproven member link closes after this.
 PROVE_S = 20.0
 
+# A Bluetooth-only lamp's mesh time against its parent's side of the mesh (design T5).
+CLOCK_MS = 5.0
+CLOCK_MIN_BEACONS = 20
+
 LINK_RX = re.compile(r"link=Some\(\((\w+), (\w+), (\d+), (-?\d+), (-?\d+), (\d+), (\d+)\)\)")
 PEERS_RX = re.compile(r"\[mesh\] topic .*?\bpeers=(\d+)")
 
@@ -107,6 +111,16 @@ def genuine_peers_problem(peers: dict, parent: str) -> str | None:
     other = "b" if parent == "a" else "a"
     if peers.get(parent) != 2 or peers.get(other) != 1 or peers.get("c") != 1:
         return f"genuine: peers {peers} (want {parent} 2, {other} 1, c 1)"
+    return None
+
+
+def clock_problem(agree: dict) -> str | None:
+    """c's mesh time against a's, at the AP beacons both heard (Agreement.summary())."""
+    n, c = agree.get("beacons") or 0, agree.get("c") or {}
+    if n < CLOCK_MIN_BEACONS:
+        return f"clock: only {n} common AP beacons (want {CLOCK_MIN_BEACONS}): not measured"
+    if c.get("p95_abs_us", 1e9) > CLOCK_MS * 1000:
+        return f"clock: c vs a p95 {c.get('p95_abs_us')} us (limit {CLOCK_MS:.0f} ms)"
     return None
 
 
