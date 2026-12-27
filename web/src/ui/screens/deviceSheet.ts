@@ -303,7 +303,7 @@ function deviceBrowserSection(title: string, body: HTMLElement): HTMLElement {
 }
 
 /** The connected lamp is in a safe start: why, what is off, and the way to the setting. */
-function safeStartCard(go: (hash: string) => void): HTMLElement | null {
+function safeStartCard(go: (hash: string) => void, name?: string): HTMLElement | null {
   const note = appState.client?.isConnected ? safeStartNote(appState.client.welcome as SafeStartFields | null) : null;
   if (!note) return null;
   const card = document.createElement("div");
@@ -312,7 +312,7 @@ function safeStartCard(go: (hash: string) => void): HTMLElement | null {
   card.style.borderColor = "var(--warn)";
   card.style.marginBottom = "var(--sp-3)";
   const title = document.createElement("strong");
-  title.textContent = note.title;
+  title.textContent = name ? `${name} started with safe settings` : note.title;
   const p = document.createElement("div");
   p.textContent = note.body;
   p.style.margin = "var(--sp-1) 0 var(--sp-2)";
@@ -376,9 +376,10 @@ function appendConnectionNotices(wrap: HTMLElement): void {
     wrap.append(card);
   }
   // -- a lamp that couldn't start with its saved settings (net/safeStart.ts).
+  const active = deviceStore.list().find((d) => d.id === deviceStore.activeId());
   const safe = safeStartCard((hash) => {
     location.hash = hash;
-  });
+  }, active?.label);
   if (safe) wrap.append(safe);
   if (status.error) {
     const e = document.createElement("div");
