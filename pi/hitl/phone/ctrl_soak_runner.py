@@ -41,6 +41,15 @@ def log(msg: str) -> None:
     print(f"[ctrl-soak] {time.strftime('%H:%M:%S')} {msg}", flush=True)
 
 
+def recovery_left_s(inc: dict | None, expect_end: float | None, now: float) -> float:
+    """How much of its RECOVER_S an open, harness-caused disconnect still has at `now`
+    (0: nothing to wait for). A cause may end just before, or after, the scenario's own
+    end; its recovery is judged on the same terms as any other's."""
+    if inc is None or inc["kind"] != "expected" or not expect_end:
+        return 0.0
+    return max(0.0, expect_end + RECOVER_S - now)
+
+
 class Monitor(threading.Thread):
     def __init__(self, ctx, scen, gw_url: str, out_dir: str) -> None:
         super().__init__(name="link-monitor", daemon=True)
@@ -289,6 +298,11 @@ class Monitor(threading.Thread):
             auto=inc.get("auto_recovered"),
         )
 
+    def settle(self) -> None:
+        """At a scenario's end: let an open expected disconnect use up its recovery time."""
+        while recovery_left_s(self.open_inc, self.expect_end, time.time()) > 0:
+            time.sleep(0.2)
+
     def finish(self) -> None:
         self.stop_ev.set()
         self.join(timeout=5)
@@ -532,6 +546,7 @@ def run_scenario(ctx, scen) -> dict:
                 reattach(ctx)
         time.sleep(rng.uniform(0.0, 0.3))
     t_end = time.time()
+    mon.settle()
     mon.finish()
 
     # -- results ------------------------------------------------------------------------

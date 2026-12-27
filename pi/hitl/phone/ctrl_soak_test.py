@@ -5,6 +5,7 @@ import unittest
 
 import ctrl_soak as soak
 import ctrl_soak_plan as plan
+import ctrl_soak_runner as runner
 import ctrl_soak_taxonomy as tax
 
 LAMPS = plan.parse_lamps("a=c6-blue,b=c6-red,c=c6-green,d=p4-0:p4c6,e=p4-1:p4")
@@ -128,6 +129,15 @@ class TaxonomyTest(unittest.TestCase):
             tax.classify(x)[:2], ("gateway_refused_mesh_send", "BUSY=4 -> app 'error' state")
         )
 
+    def test_status_line_is_not_a_heap_failure(self):
+        status = "[player-netstack] map=0 leds heap=42336 max=28148 min=33720 rx16_low=0"
+        c = tax.classify(
+            inc(serial={"a": [(-1.0, status), (0.3, "[wss] closing: peer ws close (0) session 1")]})
+        )
+        self.assertEqual(c[0], "phone_closed_socket")
+        c = tax.classify(inc(serial={"a": [(0, "allocation failed: 4096 B")]}))
+        self.assertEqual(c[0], "gateway_heap")
+
     def test_rules_respect_their_window(self):
         # A TLS line 20 s after the drop is the reconnect, not the cause.
         x = inc(serial={"a": [(20.0, "[wss] handshake error -0x7780")]})
@@ -156,6 +166,19 @@ class TaxonomyTest(unittest.TestCase):
         self.assertEqual(s["rows"][0]["cause"], "gateway_crash")
         self.assertEqual(s["failures"], 2)
         self.assertIn("| 1 | no_recovery | gateway_crash | watchdog |", tax.render(s))
+
+
+class SettleTest(unittest.TestCase):
+    def test_a_late_cause_keeps_its_recovery_time(self):
+        """The power cut that ended as its scenario did: judged after RECOVER_S, not at once."""
+        cut = {"kind": "expected"}
+        self.assertEqual(runner.recovery_left_s(cut, 100.0, 101.0), runner.RECOVER_S - 1.0)
+        self.assertEqual(runner.recovery_left_s(cut, 100.0, 100.0 + runner.RECOVER_S), 0.0)
+
+    def test_nothing_to_wait_for(self):
+        self.assertEqual(runner.recovery_left_s(None, 100.0, 100.0), 0.0)
+        self.assertEqual(runner.recovery_left_s({"kind": "drop"}, 100.0, 100.0), 0.0)
+        self.assertEqual(runner.recovery_left_s({"kind": "expected"}, None, 100.0), 0.0)
 
 
 class GangTest(unittest.TestCase):
