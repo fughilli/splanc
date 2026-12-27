@@ -65,13 +65,14 @@ One module: `firmware/player_app/safe_start.h` (pure, host-tested) and `safe_sta
 ### What counts as a failed start
 
 - A crash or watchdog restart within 60 s of boot. As today, but on every board.
-- 60 s after boot, the lamp has no way out:
+- 90 s after boot, the lamp hasn't had a way out:
   - P4: no HELLO from the C6 since boot;
-  - C6 and C3: the Bluetooth controller didn't start **and** the network stack didn't start. On a
-    lamp without stored Wi-Fi or set to offline, Bluetooth alone decides.
+  - C6 and C3: the Bluetooth controller didn't start, and the lamp has no address on a network. A
+    healthy lamp's Bluetooth is up whatever the router does.
 
 In the second case the lamp restarts itself. The count goes back to 0 after 60 s with the way out
-up and frames rendering, not as soon as the link comes up.
+up and frames rendering, not as soon as the link comes up. A way out that is lost later in a start
+doesn't count: a running show is never restarted for it.
 
 **Never counted**, because the lamp is healthy: the router is off or out of range, no address,
 nobody connected, a phone connected (advertising stops then), a C6 being updated by its P4, a
@@ -81,13 +82,13 @@ planned restart, a power cut.
 
 1. **Three failed starts in a row:** the next one is a safe start.
 2. **A safe start leaves off** the large LED buffers, stored LED pins, Ethernet and network
-   outputs, tracker, drivers, stored effect, kiosk show, loops, schedules and the mesh. Bluetooth,
-   Wi-Fi and updates run. Nothing stored changes: Wi-Fi details, name, map, effects and settings
-   stay. The first LEDs show a slow, dim pulse, so the lamp isn't dark.
+   outputs, tracker, drivers, the map, the stored effect, kiosk show, loops, schedules and the mesh.
+   Bluetooth, Wi-Fi and updates run. Nothing stored changes: Wi-Fi details, name, map, effects and
+   settings stay. The LEDs stay dark.
 3. **It works:** the settings were the cause. The lamp stores a hash of them (`safe_cfg`). While it
    matches, later starts are safe starts too, also after a power cut. Changing one of the settings
    restarts the lamp normally, and the count begins again.
-4. **It fails too:** the settings weren't the cause.
+4. **It fails too** (no way out once, or three crashes): the settings weren't the cause.
    - C6 with a loader: hand over to it, as today.
    - P4 and the older layout: normal starts until the next power-up, so the lights play.
 
@@ -118,8 +119,22 @@ runs in the frame.
 - **C6 pins:** the same for 9, 12 and 13, and for 18 and 19 on boards where they carry the flash.
 - **Memory:** a count that leaves no room for the lamp's way out is refused, naming the number
   that fits. A host test goes through every allowed combination against the memory budget.
-- **Brownouts (row 8):** counted separately. After three within 60 s of boot, the lamp starts at
-  20 % brightness and says why.
+
+## Depends on the hardware
+
+Rows 8 and 9 aren't safe-start cases: the settings are fine, the supply or the wiring isn't. No code
+yet. What the lamp can do about them:
+
+- **A weak supply (row 8).** The chip knows when it restarted because the voltage sagged. After
+  three of those within a minute of boot, it can start at 20 % brightness, keep the stored effect
+  and say why in the app. It can also start Bluetooth before the first bright frame, and fade the
+  light in over a second. It can't tell a weak supply from somebody pulling the plug if the
+  voltage just goes away, so it must not count those.
+- **A strip on GPIO 9 (row 9).** The chip reads that pin before any of our code runs, so the lamp
+  can't notice or repair it. It can only prevent it: refuse GPIO 9 for a new LED output, and warn
+  in the app when an old configuration still uses it. A resistor to 3.3 V on the pin avoids it in
+  new wiring. Switching the lamp off and on can start it normally if the strip doesn't pull the
+  pin low every time.
 
 ## Open: two owner decisions
 
@@ -159,5 +174,5 @@ start nobody asked for.
 
 1. P4: safe start, the refused pins and the memory check (firmware 1.19.6).
 2. `main`: the same module on the C6 and C3, ahead of the loader; the app's banner; the gate.
-3. Brownouts and the C6's pins.
+3. The weak supply and the C6's pins.
 4. The two owner decisions.
