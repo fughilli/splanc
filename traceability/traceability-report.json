@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 5840,
+    "test_cases": 5852,
     "test_cases_owned": 1035,
-    "test_cases_unowned": 4805,
+    "test_cases_unowned": 4817,
     "test_cases_quarantined": 0,
     "gaps": 76
   },
@@ -3749,7 +3749,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1656,
+        "cases": 1664,
         "owned": 192,
         "quarantined": 0,
         "owners": [
@@ -4670,7 +4670,7 @@
         "ran": true
       },
       "//web:client_test": {
-        "cases": 46,
+        "cases": 48,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -6705,7 +6705,7 @@
         "ran": true
       },
       "//web:touchDriver_test": {
-        "cases": 8,
+        "cases": 10,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -23561,6 +23561,16 @@
       "file": "pi/hitl/tests/test_fast_rejoin_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_fast_rejoin_core::test_every_injecting_mode_has_a_command_and_an_ack",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_fast_rejoin_core::test_every_injecting_mode_has_a_command_and_an_ack",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_fast_rejoin_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_fast_rejoin_core::test_find_lease_follows_the_boot_markers",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_fast_rejoin_core::test_find_lease_follows_the_boot_markers",
@@ -23574,6 +23584,26 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_fast_rejoin_core::test_find_lease_without_boot_markers",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_fast_rejoin_core::test_find_lease_without_boot_markers",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_fast_rejoin_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_fast_rejoin_core::test_grade_a_lost_injection_is_a_bench_fault_not_a_firmware_problem",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_fast_rejoin_core::test_grade_a_lost_injection_is_a_bench_fault_not_a_firmware_problem",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_fast_rejoin_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_fast_rejoin_core::test_grade_a_re_sent_injection_that_took_passes_and_stays_visible",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_fast_rejoin_core::test_grade_a_re_sent_injection_that_took_passes_and_stays_visible",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -23624,6 +23654,36 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_fast_rejoin_core::test_grade_rounds_without_baseline_are_not_graded_but_too_few_fail",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_fast_rejoin_core::test_grade_rounds_without_baseline_are_not_graded_but_too_few_fail",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_fast_rejoin_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_fast_rejoin_core::test_inject_acknowledged_first_time",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_fast_rejoin_core::test_inject_acknowledged_first_time",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_fast_rejoin_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_fast_rejoin_core::test_inject_lost_once_is_re_sent_and_counted",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_fast_rejoin_core::test_inject_lost_once_is_re_sent_and_counted",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_fast_rejoin_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_fast_rejoin_core::test_inject_lost_twice_is_reported",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_fast_rejoin_core::test_inject_lost_twice_is_reported",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -26519,6 +26579,26 @@
       "declared": [
         "PR-36"
       ],
+      "file": "pi/hitl/tests/test_hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_fast_rejoin_lost_console_command_alone_is_a_bench_failure",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_verdict::test_fast_rejoin_lost_console_command_alone_is_a_bench_failure",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_fast_rejoin_real_problem_next_to_a_lost_command_stays_a_test_failure",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_verdict::test_fast_rejoin_real_problem_next_to_a_lost_command_stays_a_test_failure",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
       "file": "pi/hitl/tests/test_hitl_verdict.py"
     },
     {
@@ -45385,6 +45465,26 @@
       "case": "//web:client_test#client::a reply before the deadline resolves; the later timeout fires harmlessly",
       "target": "//web:client_test",
       "path": "client::a reply before the deadline resolves; the later timeout fires harmlessly",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/client.test.js"
+    },
+    {
+      "case": "//web:client_test#client::a sensor setup tapped while a driver_state poll waits goes out after it, never refused",
+      "target": "//web:client_test",
+      "path": "client::a sensor setup tapped while a driver_state poll waits goes out after it, never refused",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/client.test.js"
+    },
+    {
+      "case": "//web:client_test#client::a sensor setup the lamp never answers fails after DRIVER_SETUP_TIMEOUT_MS",
+      "target": "//web:client_test",
+      "path": "client::a sensor setup the lamp never answers fails after DRIVER_SETUP_TIMEOUT_MS",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -65286,6 +65386,16 @@
       "file": "web/dist-test/tests/topology.test.js"
     },
     {
+      "case": "//web:touchDriver_test#touchDriver::a refused setup says in plain words what happened and what to do",
+      "target": "//web:touchDriver_test",
+      "path": "touchDriver::a refused setup says in plain words what happened and what to do",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/touchDriver.test.js"
+    },
+    {
       "case": "//web:touchDriver_test#touchDriver::active-low pulls up and compares to 0; the pin is substituted everywhere",
       "target": "//web:touchDriver_test",
       "path": "touchDriver::active-low pulls up and compares to 0; the pin is substituted everywhere",
@@ -65339,6 +65449,16 @@
       "case": "//web:touchDriver_test#touchDriver::setUpTouch compiles, submits at 10 ms and binds the trigger (injected compile)",
       "target": "//web:touchDriver_test",
       "path": "touchDriver::setUpTouch compiles, submits at 10 ms and binds the trigger (injected compile)",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/touchDriver.test.js"
+    },
+    {
+      "case": "//web:touchDriver_test#touchDriver::setUpTouch turns a refusal into a DriverSetupError that knows a sensor was running",
+      "target": "//web:touchDriver_test",
+      "path": "touchDriver::setUpTouch turns a refusal into a DriverSetupError that knows a sensor was running",
       "owner": null,
       "via": null,
       "status": "passed",
