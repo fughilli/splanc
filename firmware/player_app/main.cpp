@@ -44,7 +44,6 @@
 #include "driver/ppa.h"  // the experimental PPA crossfade (p4_ppa_xfade_*)
 #endif
 #if defined(CONFIG_IDF_TARGET_ESP32C6)
-#include "firmware/player_app/never_pins.h"
 #include "firmware/player_app/clock_watch.h"  // systimer step repair + [mono]
 #endif
 #include <freertos/FreeRTOS.h>
@@ -111,6 +110,7 @@
 #include "firmware/player_app/ws_codec.h"
 #include "firmware/player_app/safe_start.h"
 #include "firmware/player_app/safe_start_core.h"
+#include "firmware/player_app/never_pins.h"
 #include "firmware/player_app/player_module.h"  // optional hardware modules (e.g. the P4 tracker)
 #if defined(LM_NETOUT)
 // Ethernet + network LED outputs on the P4 (docs/design/p4-ethernet-ddp.md).
