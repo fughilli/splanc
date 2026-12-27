@@ -109,6 +109,7 @@
 #if defined(LM_FLASH_SUSPEND)
 #include "firmware/player_app/flash_suspend/lm_flash_suspend.h"
 #endif
+#include "firmware/player_app/driver_again.h"  // a driver refused for want of memory: once more
 #include "firmware/player_app/fs_write_queue.h"  // littlefs writes off loopTask (C13)
 #include "firmware/player_app/fx_sel_tag.h"  // fx_sel.pb names the fx.pb it belongs to
 #include "firmware/player_app/planned_restart.h"
@@ -2796,7 +2797,7 @@ static int dispatch_plain_(const uint8_t *msg, size_t len) {
     if (lm_last_was_live_control()) g_tr_cur->flags |= 1;
   }
 #endif
-  if (n > 0) persist_if_upload(msg, len, tx, (size_t)n);
+  if ((n = LM_DRIVER_AGAIN(msg, len, n)) > 0) persist_if_upload(msg, len, tx, (size_t)n);
   const uint32_t t3 = (uint32_t)micros();
   poll_after_message();
   {
@@ -9338,5 +9339,59 @@ extern "C" uint32_t lm_heap_refused(uint32_t most) {
     heap_caps_register_failed_alloc_callback(on_heap_refused);
   }
   return __atomic_load_n(&g_heap_refused, __ATOMIC_RELAXED);
+}
+
+// dispatch_plain's answer to a driver refused for want of memory (driver_again.h): the same
+// frame once more after the pending writes. Without the player mutex while it waits, so the
+// lights run on.
+__attribute__((noinline)) static int32_t driver_again(const uint8_t *msg, size_t len, int32_t n) {
+  if (n <= 0 || lm_envelope_arm(msg, len) != kArmSubmitDriver || memmem(tx, (size_t)n, "no_memory", 9) == nullptr)
+    return n;
+  const uint32_t ms = lm_driver_again::settle(
+      [] {
+        if (g_fs_wq_mtx == nullptr) return true;
+        fs_wq_lock();
+        const bool done = !g_fs_writer_on && g_fs_wq.idle();
+        fs_wq_unlock();
+        return done;
+      },
+      [] { return heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >= lm_driver_again::kRoom; },
+      [](uint32_t t) { vTaskDelay(pdMS_TO_TICKS(t)); });
+  const lm_driver_again::Out out = lm_driver_again::second_try(
+      [&] {
+        const int64_t now = (int64_t)millis();
+        xSemaphoreTake(player_mutex, portMAX_DELAY);
+        g_fs_defer = true;
+        n = lm_player_handle(msg, len, now, now, tx, sizeof tx);
+        g_fs_defer = false;
+        xSemaphoreGive(player_mutex);
+        return n > 0 && lm_envelope_arm(tx, (size_t)n) == kArmDriverState;
+      },
+      [&] {
+        // Its answer goes behind the refusal in tx, which is what the client gets.
+        FILE *f = n > 0 && (size_t)n < sizeof tx / 2 ? fs_open(kDriverPath, "rb") : nullptr;
+        if (f == nullptr) return false;
+        fseek(f, 0, SEEK_END);
+        const long size = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        uint8_t *buf = size > 0 && (size_t)size <= kRxCap ? rx_stage_get((size_t)size) : nullptr;
+        const bool got = buf != nullptr && fread(buf, 1, (size_t)size, f) == (size_t)size;
+        fclose(f);
+        int32_t r = 0;
+        uint8_t *re = tx + sizeof tx / 2;
+        if (got) {
+          xSemaphoreTake(player_mutex, portMAX_DELAY);
+          r = lm_player_replay(buf, (size_t)size, (int64_t)millis(), re, sizeof tx / 2);
+          xSemaphoreGive(player_mutex);
+        }
+        rx_stage_put(buf);
+        return r > 0 && lm_envelope_arm(re, (size_t)r) == kArmDriverState;
+      });
+  Log().printf("[drv] no memory for the driver: waited %lu ms for the pending writes, second try %s\n",
+               (unsigned long)ms,
+               out == lm_driver_again::Out::kLoaded    ? "ok"
+               : out == lm_driver_again::Out::kOldBack ? "refused, the stored driver is back"
+                                                       : "refused, no driver runs");
+  return n;
 }
 #endif
