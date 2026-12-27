@@ -13,13 +13,18 @@ Three C6s on one rig (`:esp32c6_netstack_meshdev`; the dev console's `MESH FORGE
              hash and nonce an invite names
   t3         control RTT on a's wss (time_sync_ping at 20 Hz), quiet (BLE scans capped to 0,
              Nearby off) vs busy (members scanning, Nearby watched, an invite in flight), in
-             interleaved blocks so the shared AP's own hiccups (a TCP retransmission timeout)
-             land on both: p50 within 2 ms, the median block p99 within 10 ms, no drops.
+             alternating 100-ping windows (ABBA, 3,000 pings each) so the shared AP's own
+             hiccups (a TCP retransmission timeout) land on both; window i of quiet is paired
+             with window i of busy. Fails on late pings (quiet median + 20 ms, capped 2 per
+             window; sign-flip p < 0.01), a shift (median pair difference > 1.5 ms, sign test
+             p < 0.01), a stall (>= 3 busy windows over quiet median + 250 ms and >= quiet's
+             + 3) or a drop (mesh_invite_core.t3_v2; the daily pooled check finds what one run
+             can't: pi/hitl/observability/t3pool). c's pairing window is re-opened after it.
              Timed at the rig: a's wss runs through rig_record_relay.py in a's reservation
              container, which stamps each ping and pong record on the rig's clock, so the
              runner's ssh tunnel (+100..+210 ms tails on a hosted runner, quiet and busy
              alike) is not in the comparison; the runner's own timings are kept as `tunnel`.
-             --t3-inject-stall-ms N holds a's loopTask N ms every second in busy blocks only
+             --t3-inject-stall-ms N holds a's loopTask N ms every second in busy windows only
              (fault injection: the gate must fail)
   invite    (T1b) an invite that names an old nonce is refused as one (#1814); then the owner
              signs an invite for c; the members that hear c deliver it; c joins by itself, then
