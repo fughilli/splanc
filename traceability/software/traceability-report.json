@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 5811,
+    "test_cases": 5820,
     "test_cases_owned": 1034,
-    "test_cases_unowned": 4777,
+    "test_cases_unowned": 4786,
     "test_cases_quarantined": 0,
     "gaps": 76
   },
@@ -5693,7 +5693,7 @@
         "in_lane": true
       },
       "//web:ethernet_test": {
-        "cases": 8,
+        "cases": 9,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -7161,6 +7161,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//web:safeStart_test": {
+        "cases": 6,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
       "//web:sampleNames_test": {
         "cases": 1,
         "owned": 0,
@@ -7482,6 +7491,15 @@
       },
       "//web:trace_test": {
         "cases": 5,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
+      "//web:trackerOff_test": {
+        "cases": 2,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -51302,6 +51320,16 @@
       "file": "web/dist-test/tests/ethernet.test.js"
     },
     {
+      "case": "//web:ethernet_test#ethernet::a lamp in a safe start says why Ethernet is off",
+      "target": "//web:ethernet_test",
+      "path": "ethernet::a lamp in a safe start says why Ethernet is off",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/ethernet.test.js"
+    },
+    {
       "case": "//web:ethernet_test#ethernet::busy pins and caps",
       "target": "//web:ethernet_test",
       "path": "ethernet::busy pins and caps",
@@ -63464,6 +63492,66 @@
       "file": "web/dist-test/tests/rollingStride.test.js"
     },
     {
+      "case": "//web:safeStart_test#safeStart::a normal start, or older firmware: nothing",
+      "target": "//web:safeStart_test",
+      "path": "safeStart::a normal start, or older firmware: nothing",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/safeStart.test.js"
+    },
+    {
+      "case": "//web:safeStart_test#safeStart::it names only what is off",
+      "target": "//web:safeStart_test",
+      "path": "safeStart::it names only what is off",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/safeStart.test.js"
+    },
+    {
+      "case": "//web:safeStart_test#safeStart::newer firmware: unknown words and reasons still make sense",
+      "target": "//web:safeStart_test",
+      "path": "safeStart::newer firmware: unknown words and reasons still make sense",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/safeStart.test.js"
+    },
+    {
+      "case": "//web:safeStart_test#safeStart::no way out, three things off",
+      "target": "//web:safeStart_test",
+      "path": "safeStart::no way out, three things off",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/safeStart.test.js"
+    },
+    {
+      "case": "//web:safeStart_test#safeStart::only the effect or the driver off: not the hardware page",
+      "target": "//web:safeStart_test",
+      "path": "safeStart::only the effect or the driver off: not the hardware page",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/safeStart.test.js"
+    },
+    {
+      "case": "//web:safeStart_test#safeStart::why and what is off, as the lamp's bytes decode",
+      "target": "//web:safeStart_test",
+      "path": "safeStart::why and what is off, as the lamp's bytes decode",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/safeStart.test.js"
+    },
+    {
       "case": "//web:sampleNames_test#sampleNames::name migration preserves custom names and edited tutorial source, and runs once",
       "target": "//web:sampleNames_test",
       "path": "sampleNames::name migration preserves custom names and edited tutorial source, and runs once",
@@ -65968,6 +66056,26 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/trace.test.js"
+    },
+    {
+      "case": "//web:trackerOff_test#trackerOff::only a lamp that says so",
+      "target": "//web:trackerOff_test",
+      "path": "trackerOff::only a lamp that says so",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/trackerOff.test.js"
+    },
+    {
+      "case": "//web:trackerOff_test#trackerOff::what is off and what to do, without figures",
+      "target": "//web:trackerOff_test",
+      "path": "trackerOff::what is off and what to do, without figures",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/trackerOff.test.js"
     },
     {
       "case": "//web:tracker_test#tracker::a moving blob keeps one track id",
