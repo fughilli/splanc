@@ -537,7 +537,8 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     /// Operations whose kept command a newer one took the slot of ([`same_setting`]): (older,
     /// newer) operation ids. A member's Ok to the newer also answers the older: it holds what
     /// the older set (every member the older still waited for was a recipient of the newer).
-    covered: [Option<(u32, u32)>; gateway::OPS],
+    /// (0, _): a free entry (8 B each, where an Option took 12).
+    covered: [(u32, u32); gateway::OPS],
     /// This member's last answers (ring, [`ANSWERED`]): a copy of a command it already ran
     /// (`RouteReject::Taken`) is answered again with the same status, never run again.
     answered: [Option<ReplyMsg>; ANSWERED],
@@ -718,7 +719,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(fanout, Fanout::new());
         w!(resend, [None; RESENDS]);
         w!(keep_for, None);
-        w!(covered, [None; gateway::OPS]);
+        w!(covered, [(0, 0); gateway::OPS]);
         w!(answered, [None; ANSWERED]);
         w!(answered_at, 0);
         w!(status_local, None);
@@ -2524,15 +2525,19 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     /// Note that operation `newer` answers for `older` ([`Self::covered`]); what `older` itself
     /// answered for moves to `newer` too.
     fn cover(&mut self, older: u32, newer: u32) {
+        if older == 0 {
+            return;
+        }
         for c in self.covered.iter_mut() {
             match *c {
-                Some((o, _)) if !self.fanout.is_open(o) => *c = None,
-                Some((o, n)) if n == older => *c = Some((o, newer)),
+                (0, _) => {}
+                (o, _) if !self.fanout.is_open(o) => *c = (0, 0),
+                (o, n) if n == older => *c = (o, newer),
                 _ => {}
             }
         }
-        let i = self.covered.iter().position(|c| c.is_none()).unwrap_or(0);
-        self.covered[i] = Some((older, newer));
+        let i = self.covered.iter().position(|c| c.0 == 0).unwrap_or(0);
+        self.covered[i] = (older, newer);
     }
 
     /// Member `from` answered Ok to `r`: the open operations it covers ([`Self::cover`]) that
@@ -2564,13 +2569,16 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
 
     fn credit_covered(&mut self, now_us: i64, from: NodeId, r: &ReplyMsg) {
         for i in 0..self.covered.len() {
-            let Some((older, newer)) = self.covered[i] else { continue };
+            let (older, newer) = self.covered[i];
+            if older == 0 {
+                continue;
+            }
             if newer == r.op_id && self.fanout.expects(older, from) {
                 self.fanout.on_reply(now_us, from, &ReplyMsg { op_id: older, ..*r });
                 self.fanout.stats.covered += 1;
             }
             if !self.fanout.is_open(older) {
-                self.covered[i] = None;
+                self.covered[i] = (0, 0);
             }
         }
     }
