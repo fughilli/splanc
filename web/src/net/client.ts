@@ -951,6 +951,14 @@ export class LedMapperClient {
     return this.takenOver_;
   }
 
+  /** Whether a caller is waiting for the device to come back ({@link waitForWelcome}:
+   * an OTA handoff, install reboot or health check). While it is, the device has said it
+   * is restarting and this client keeps reconnecting by itself until the waiter's own
+   * deadline, so a watchdog above it must not call the silence a lost session. */
+  get awaitingWelcome(): boolean {
+    return this.welcomeListeners.size > 0;
+  }
+
   /** Whether it stopped (or slowed) auto-retrying at the cert-trust limit. */
   get hasGivenUp(): boolean {
     return this.gaveUp;
