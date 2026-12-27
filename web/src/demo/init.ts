@@ -42,6 +42,8 @@
  *   meshnearby — `meshadmin` without the joiner: Stair Rail and two unnamed fixtures are in
  *                no mesh nearby, so the Mesh section lists them with a Join button each
  *                (docs/design/mesh-discovery-invite.md; one can't join until power-cycled).
+ *   meshrecheck — (with `meshnearby`) one of them was not heard lately enough to invite it,
+ *                and the first invite to Stair Rail comes too late: it is checked again.
  *   meshp4     — (with `meshall`) the connected lamp is an ESP32-P4 on firmware that can't
  *                be the mesh's gateway (no "mesh_gw"): the Mesh section says so instead of
  *                offering "Control the whole mesh".
@@ -180,7 +182,7 @@ export function initDemoMode(scenarios: Set<string>): void {
   if (scenarios.has("meshsim") || scenarios.has("meshadmin") || scenarios.has("meshall") || scenarios.has("meshnearby") || joinBridge) {
     const admin = scenarios.has("meshadmin") || scenarios.has("meshall") || scenarios.has("meshnearby") || !!joinBridge;
     const bridge = joinBridge ? ((joinBridge.split("-")[1] ?? "ok") as "ok" | "noradio" | "deaf") : null;
-    void import("./meshSim").then((m) => m.setupMeshSim({ admin, all: scenarios.has("meshall"), bridge, p4: scenarios.has("meshp4"), nearby: scenarios.has("meshnearby"), lowMemory: scenarios.has("meshjoinlow") }));
+    void import("./meshSim").then((m) => m.setupMeshSim({ admin, all: scenarios.has("meshall"), bridge, p4: scenarios.has("meshp4"), nearby: scenarios.has("meshnearby"), recheck: scenarios.has("meshrecheck"), lowMemory: scenarios.has("meshjoinlow") }));
   }
 }
 
