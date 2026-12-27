@@ -23,6 +23,7 @@ import threading
 import time
 
 import ctrl_soak_plan as plan_mod
+import ctrl_soak_taxonomy as tax
 from ctrl_soak_cdp import CdpClosed, CdpError
 from ctrl_soak_journeys import JourneyError, Journeys
 
@@ -329,7 +330,9 @@ def cut_evidence(ctx, inc: dict) -> None:
     d = os.path.join(ctx.out, inc["evidence_dir"])
     ev = {"serial": {}, "app": [], "logcat": []}
     for k, dut in ctx.duts.items():
-        lines = dut.window(t0, t1)
+        # A lamp still down from a reset we ordered: keep that reset in its window.
+        down = tax.down_since(dut.window(0.0, inc["t"]), inc["t"])
+        lines = dut.window(min(t0, down[0]) if down else t0, t1)
         ev["serial"][k] = lines
         with open(os.path.join(d, f"serial-{k}.log"), "w") as f:
             f.writelines(f"{t:.3f} {s}\n" for t, s in lines)

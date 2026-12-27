@@ -58,7 +58,14 @@ RULES: list[tuple[str, str, str, re.Pattern, tuple[float, float]]] = [
         BEFORE,
     ),
     ("gateway_crash", "brownout", "gw", re.compile(r"[Bb]rownout"), BEFORE),
-    ("gateway_crash", "reboot", "gw", re.compile(r"SPI_FAST_FLASH_BOOT"), BEFORE),
+    # 0x15 = reset over USB: that was the soak, never a crash.
+    (
+        "gateway_crash",
+        "reboot",
+        "gw",
+        re.compile(r"^(?!.*rst:0x15\b).*SPI_FAST_FLASH_BOOT"),
+        BEFORE,
+    ),
     # The gateway turned a mesh send away (mesh_gw.rs `[mesh] gw send op=N refused
     # err=E`, E = MeshSendError). Unawaited, the refusal reaches the app as a server
     # error: ctrldrop C1.
@@ -168,6 +175,46 @@ SEVERITY = {  # how bad one occurrence is (owner: the control link must never dr
 }
 
 
+ORDERED = re.compile(r"\[soak\] ACTION (reset|hard_off)")
+BOOTED = re.compile(r"SPI_FAST_FLASH_BOOT")
+ANSWERS = re.compile(r"WS UPGRADED")
+
+
+def down_since(lines: list, t: float) -> tuple[float, str] | None:
+    """(when, "gateway_reset" | "gateway_power_cut") if at `t` the lamp had not answered a
+    connection since a reset the soak itself ordered: from the lamp's own serial, so for as
+    long as it takes. None if it was up, or if it booted a second time or panicked since
+    (then it is the lamp's fault after all)."""
+    since, kind, boots = None, "", 0
+    for at, line in sorted(lines, key=lambda x: x[0]):
+        if at > t:
+            break
+        m = ORDERED.search(line)
+        if m:
+            # A power cut ends with a reset of its own: still the same outage.
+            if since is None or m.group(1) == "hard_off":
+                since = at
+                kind = "gateway_power_cut" if m.group(1) == "hard_off" else "gateway_reset"
+            boots = 0
+        elif ANSWERS.search(line):
+            since = None
+        elif BOOTED.search(line):
+            boots += 1
+        elif RULES[0][3].search(line):
+            boots = 2
+    return (since, kind) if since is not None and boots <= 1 else None
+
+
+def settle_kind(inc: dict) -> dict:
+    """The incident, as `expected` if it is the tail of a reset the soak ordered: the app can
+    take 10 s and more to notice that its connection died with the lamp."""
+    if inc.get("kind") not in ("drop", "stall") or not inc.get("auto_recovered"):
+        return inc
+    serial = (inc.get("evidence") or {}).get("serial") or {}
+    down = down_since(serial.get(inc.get("gateway", ""), []), inc.get("t", 0.0))
+    return {**inc, "kind": "expected", "cause_event": down[1]} if down else inc
+
+
 def classify(inc: dict) -> tuple[str, str, str]:
     """(cause, sub-cause, the evidence line that decided it) for one incident."""
     ev = inc.get("evidence") or {}
@@ -217,7 +264,7 @@ def summarize(results: list[dict], dirs: list[str] | None = None) -> dict:
             scen_n += 1
             hammer_s += sc.get("hammered_s", 0.0)
             lat.extend(sc.get("rtt_ms", []))
-            for inc in sc.get("incidents", []):
+            for inc in map(settle_kind, sc.get("incidents", [])):
                 cause, sub, line = classify(inc)
                 incidents.append(
                     {
