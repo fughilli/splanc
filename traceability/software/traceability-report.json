@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 5720,
+    "test_cases": 5722,
     "test_cases_owned": 1035,
-    "test_cases_unowned": 4685,
+    "test_cases_unowned": 4687,
     "test_cases_quarantined": 0,
     "gaps": 75
   },
@@ -4114,7 +4114,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1560,
+        "cases": 1562,
         "owned": 192,
         "quarantined": 0,
         "owners": [
@@ -35027,6 +35027,26 @@
       "status": "passed",
       "declared": [],
       "file": "pi/hitl/tests/test_sim_lane.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_sim_trend::test_a_shard_without_results_counts_and_ordinary_noise_does_not",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_sim_trend::test_a_shard_without_results_counts_and_ordinary_noise_does_not",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_sim_trend.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_sim_trend::test_a_sharp_drop_opens_one_issue_naming_the_tests",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_sim_trend::test_a_sharp_drop_opens_one_issue_naming_the_tests",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_sim_trend.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_spi_continuity_core::test_histogram_bins",
