@@ -42,6 +42,9 @@ constexpr size_t kFrameMax = LK_HEADER + LK_MTU;
 constexpr size_t kSendPayloadMax = 4092 - LK_HEADER;
 constexpr int64_t kHelloUs = 100 * 1000;
 constexpr int64_t kP4TimeoutUs = 350 * 1000;
+// A P4 not heard from for this long, since this chip started or since it was last up, did not
+// (re)start: its boot takes under 20 s, and one that updates this chip restarts it too.
+constexpr int64_t kP4StartUs = 60 * 1000 * 1000;
 
 bool g_up = false;
 uint8_t *g_rx_bufs[kRxBufs];
@@ -499,6 +502,12 @@ void frontend_link_poll() {
       g_ping_due_us = now;
     }
   }
+  static bool s_failed_noted = false;
+  if (up) s_failed_noted = false;
+  if (!s_failed_noted && frontend_p4_failed()) {
+    s_failed_noted = true;
+    if (lm_incident_capture) lm_incident_capture(lm_incident::kP4LinkLost, "p4_no_start", 0, 0);
+  }
   if (up && now >= g_ping_due_us) {
     g_ping_due_us = now + (g_clock.samples < LK_CLOCK_SAMPLES ? kPingFastUs : kPingUs);
     ping();
@@ -738,6 +747,7 @@ bool frontend_take_staged(uint32_t *id, uint8_t *r) {
 }
 
 uint32_t frontend_p4_ups() { return g_ups; }
+bool frontend_p4_failed() { return !frontend_p4_up() && esp_timer_get_time() - g_p4_seen_us > kP4StartUs; }
 
 bool frontend_p4_fx_gen(uint32_t *gen) {
   if (!g_p4_status_valid || !g_p4_status.has_ext || !frontend_p4_up()) return false;

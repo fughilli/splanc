@@ -836,6 +836,32 @@ fn per_channel_led_cap() {
     assert_eq!((b.r#max_leds, b.r#max_leds_per_channel), (2048, 600));
 }
 
+/// A pin the board lists but the lamp's radio, USB or flash hangs on is refused with a
+/// reason, on either channel, and changes nothing.
+#[test]
+fn a_pin_that_carries_the_radio_is_refused() {
+    let mut player = Player::new("esp32-0001", 64);
+    player.set_hw_defaults(0, 20, ledmapper_player::DEFAULT_COLOR_ORDER);
+    player.set_hw_defaults(1, 14, ledmapper_player::DEFAULT_COLOR_ORDER);
+    player.set_never_gpios(&[12, 13]);
+    let hw = |ch: i32, gpio: i32| {
+        let mut cfg = pb::SetHardwareConfig::default();
+        cfg.set_channel(ch);
+        cfg.set_gpio(gpio);
+        cfg.set_led_count(7);
+        cfg.set_commit(true);
+        CMsg::SetHardwareConfig(cfg)
+    };
+    let gen = player.hw_config_gen();
+    for (ch, gpio) in [(0, 12), (0, 13), (1, 12), (1, 13)] {
+        expect_error(send(&mut player, hw(ch, gpio), 1.0), "bad_message");
+    }
+    assert_eq!(player.hw_config_gen(), gen, "nothing to save");
+    let st = get_hw(&mut player);
+    assert_eq!((st.r#channels[0].r#gpio, st.r#channels[1].r#gpio), (20, 14));
+    assert!(matches!(send(&mut player, hw(0, 15), 2.0), Some(SMsg::HardwareConfigState(_))));
+}
+
 /// The per-LED buffers are sized at boot for the persisted counts
 /// (set_led_capacity): a change within them just applies; one past them (but
 /// within board.max_leds) is accepted, forced to persist and answered
@@ -886,6 +912,79 @@ fn growing_past_the_boot_capacity_asks_for_a_reboot() {
     // Past board.max_leds (1600): refused, nothing changes, no reboot.
     expect_error(send(&mut player, hw(0, 1000, true), 4.0), "bad_message");
     assert_eq!((player.led_count(0), player.led_count(1)), (Some(600), Some(1000)));
+    assert!(!player.take_reboot_request());
+}
+
+/// A stored configuration this boot has no room for (firmware 1.19.5 on the P4 starts with
+/// fewer LEDs and keeps the counts): it is reported as is, and each channel can be lowered on
+/// its own, though the total still doesn't fit; no restart is asked for, it wouldn't help.
+#[test]
+fn a_configuration_that_no_longer_fits_can_be_lowered() {
+    let mut player = Player::new("esp32-0001", 64);
+    player.set_hw_defaults(0, 20, ledmapper_player::DEFAULT_COLOR_ORDER);
+    player.set_hw_defaults(1, 14, ledmapper_player::DEFAULT_COLOR_ORDER);
+    player.set_output_caps(2, 900);
+    player.set_channel_cap(1024);
+    player.set_led_capacity(900);
+    player.seed_led_count(0, 1024);
+    player.seed_led_count(1, 1024);
+    assert_eq!((player.led_count(0), player.led_count(1)), (Some(1024), Some(1024)));
+    assert_eq!(get_hw(&mut player).r#led_capacity, 900);
+    let hw = |ch: i32, n: i32| {
+        let mut cfg = pb::SetHardwareConfig::default();
+        cfg.set_channel(ch);
+        cfg.set_led_count(n);
+        cfg.set_commit(true);
+        CMsg::SetHardwareConfig(cfg)
+    };
+    for (ch, n) in [(0, 600), (1, 1024), (1, 300)] {
+        let Some(SMsg::HardwareConfigState(st)) = send(&mut player, hw(ch, n), 1.0) else {
+            panic!("channel {ch} = {n} refused");
+        };
+        assert!(!st.r#reboot_required, "channel {ch} = {n}");
+        assert!(!player.take_reboot_request());
+    }
+    // It fits now; growing past it is still refused.
+    expect_error(send(&mut player, hw(1, 301), 2.0), "bad_message");
+}
+
+/// A single-channel lamp's transmit buffer holds just its LEDs (set_led_parallel: half of
+/// it goes out in parallel): a second channel the parallel layout can't fit asks for the
+/// reboot that resizes it, even within the boot capacity; one that fits doesn't.
+#[test]
+fn a_second_channel_past_the_parallel_layout_asks_for_a_reboot() {
+    let mut player = Player::new("esp32-0001", 64);
+    player.set_hw_defaults(0, 20, ledmapper_player::DEFAULT_COLOR_ORDER);
+    player.set_hw_defaults(1, 14, ledmapper_player::DEFAULT_COLOR_ORDER);
+    player.set_output_caps(2, 1600);
+    player.set_channel_cap(1024);
+    player.set_led_capacity(600); // booted 600+0: the buffer holds 600, 300 in parallel
+    player.set_led_parallel(300);
+    player.seed_led_count(0, 600);
+    let count = |ch: i32, n: i32| {
+        let mut m = pb::SetLedCount { r#led_count: n, ..Default::default() };
+        m.set_channel(ch);
+        CMsg::SetLedCount(m)
+    };
+    // 300+300: within the capacity and the parallel layout.
+    for (t, (ch, n)) in [(0, 300), (1, 300)].into_iter().enumerate() {
+        let Some(SMsg::LedCountState(s)) = send(&mut player, count(ch, n), 1.0 + t as f64) else {
+            panic!("led_count_state");
+        };
+        assert!(!s.r#reboot_required, "{ch}={n}");
+    }
+    assert!(!player.take_reboot_request());
+    // 400+200: still 600, but the longer channel is past the parallel layout.
+    let Some(SMsg::LedCountState(s)) = send(&mut player, count(0, 400), 3.0) else {
+        panic!("led_count_state");
+    };
+    assert!(s.r#reboot_required);
+    assert!(player.take_reboot_request());
+    // Back to one channel: nothing to send in parallel.
+    let Some(SMsg::LedCountState(s)) = send(&mut player, count(1, 0), 4.0) else {
+        panic!("led_count_state");
+    };
+    assert!(!s.r#reboot_required);
     assert!(!player.take_reboot_request());
 }
 

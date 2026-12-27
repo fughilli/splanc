@@ -219,6 +219,8 @@ fn main() -> std::io::Result<()> {
     // inline strings in every by-value ServerMessage.
     if firmware {
         g.configure(".ledmapper.v1.Welcome.features", Config::new().skip(true));
+        // Spliced in too (Player::encode_reply), ready-made: a healthy lamp has none.
+        g.configure(".ledmapper.v1.Welcome.safe_start", Config::new().skip(true));
     } else {
         // Host only (the firmware profile skips it): room for the ~35 features a full
         // netstack image advertises today, with headroom.
@@ -227,6 +229,8 @@ fn main() -> std::io::Result<()> {
             Config::new().max_len(48).max_bytes(32),
         );
     }
+
+    g.configure(".ledmapper.v1.SafeStart.off", Config::new().max_len(8).max_bytes(16));
 
     // Fixture pose: a short room name + four small float vectors (the default
     // max_len 4 fits xyz / a quaternion). The firmware splices welcome.pose at

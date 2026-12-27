@@ -391,12 +391,21 @@ async def find(address: str | None, name_filter: str, scan_seconds: float, name_
 
 
 async def _connect(
-    dev, tries: int, connect_timeout: float, rescan_timeout: float = 8.0, **client_kwargs
+    dev,
+    tries: int,
+    connect_timeout: float,
+    rescan_timeout: float = 8.0,
+    disconnected_callback=None,
+    **client_kwargs,
 ):
     """Open a BLE link to the DUT, retrying transient connect failures.
 
-    `client_kwargs` go to every BleakClient built (e.g. `disconnected_callback=`, so a
-    caller holding the link open can tell a dropped link from a slow reply).
+    `client_kwargs` go to every BleakClient built. `disconnected_callback` tells a caller
+    holding the link open that it dropped: only the link this returns, never one that
+    failed on the way here. BlueZ reports a connection that fails to establish (its first
+    packet lost on the air) as connected, then disconnected; bleak runs the callback for
+    that, retries inside connect() (le-connection-abort-by-local) and returns a good link.
+    ble_rename took that for a dropped link and hung up on a lamp that was answering.
 
     The FIRST connect to a freshly-(re)booted C6 fails ~half the time with a
     message-less connect timeout (bleak gives up after `connect_timeout` and the
@@ -434,13 +443,19 @@ async def _connect(
                 if i < tries:
                     await asyncio.sleep(1.0)
                 continue
-        client = BleakClient(dev, timeout=connect_timeout, **_adapter_kwargs(), **client_kwargs)
+        up: list[bool] = []  # set once this try's link is the one we return
+        kwargs = dict(client_kwargs)
+        if disconnected_callback is not None:
+            kwargs["disconnected_callback"] = lambda c, up=up: up and disconnected_callback(c)
+        client = BleakClient(dev, timeout=connect_timeout, **_adapter_kwargs(), **kwargs)
         try:
             # bleak's own timeout covers the connect; the outer bound also covers the
             # service resolution it waits for (BlueZ can leave that without a reply).
             await asyncio.wait_for(client.connect(), connect_timeout + GATT_OP_TIMEOUT_S)
+            up.append(True)  # before the check: a drop from here on is the caller's
             if client.is_connected:
                 return client
+            up.clear()
             raise BleakError("connect returned but link is not up")
         except _TRANSPORT_ERRORS as e:
             last = e

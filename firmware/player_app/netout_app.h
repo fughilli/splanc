@@ -12,11 +12,15 @@
 #include "freertos/semphr.h"
 #include "net_output.h"
 
-// Boot: load the settings from NVS, start the sender task (for up to `max_leds`
-// network LEDs) and bring Ethernet up if it is enabled. After lm_set_board_caps
-// and hardware_config_begin; before the render task starts. `core_mutex` is
-// main.cpp's player_mutex, held around calls into the player core.
+// Boot: load the settings from NVS and start the sender task (for up to `max_leds`
+// network LEDs). After lm_set_board_caps and hardware_config_begin; before the
+// render task starts. `core_mutex` is main.cpp's player_mutex, held around calls
+// into the player core.
 void netout_app_begin(uint32_t max_leds, SemaphoreHandle_t core_mutex);
+
+// Boot, once the link to the C6 has started: bring Ethernet up if it is enabled. Before
+// that, its buffers could leave the link none, and the lamp could not be reached.
+void netout_app_start_ethernet(void);
 
 // Answer an Ethernet request (arms 95-98) into out[0..cap). `led_gpio0/1` are the
 // strips' data pins, which Ethernet may not take. Returns the reply length, or 0

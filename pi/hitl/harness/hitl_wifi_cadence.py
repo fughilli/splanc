@@ -214,7 +214,7 @@ def run(args) -> int:
             with res.forward(urlparse(url).hostname, 443) as port:
                 asyncio.run(_load_effect(f"wss://localhost:{port}/ws", fxb, args.leds))
             with phase(f"{name}/settle"):
-                time.sleep(args.settle)
+                time.sleep(args.heavy_settle if name == "heavy" else args.settle)
             bogus = f"hitl-no-such-ap-{uuid.uuid4().hex[:6]}"
             lines = {
                 "steady": None,
@@ -314,6 +314,13 @@ def main() -> None:
     # ordinary tail as an excursion (desk D-425). The limits themselves are unchanged.
     ap.add_argument("--steady-seconds", type=float, default=22.0)
     ap.add_argument("--settle", type=float, default=4.0, help="after loading an effect (s)")
+    # The cache-lock prober settles in frames: kProbe unlocked + up to kTries x (relock +
+    # kProbe locked) = 44, 8.1 s of 183 ms heavy frames. Within 4 s its last relocks (a
+    # disturbed one locks fewer lines: 195 ms frames) ran into the steady capture, past the
+    # analyzer warm-up in train 1225-433's second attempt, and loosened the baseline.
+    ap.add_argument(
+        "--heavy-settle", type=float, default=10.0, help="after loading the heavy effect (s)"
+    )
     ap.add_argument("--lease-timeout", type=float, default=90.0)
     ap.add_argument("--gate", action="store_true", help="exit 1 on FAIL")
     ap.add_argument(

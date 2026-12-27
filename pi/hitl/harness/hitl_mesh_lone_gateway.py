@@ -131,21 +131,13 @@ def run(args: argparse.Namespace) -> int:
     def wire(d: TimeDut, tag: str) -> list:
         """The analyzer's read of d's LED wire, saved under --out. A failed capture raises
         RuntimeError (hitl_led_capture raises SystemExit, which would skip the verdict)."""
-        aborts = 0
         for attempt in (1, 2, 3):
             try:
+                # capture() acquires once more itself after an empty acquisition (an
+                # analyzer abort, led_capture_core.acquisition_aborted); anything else fails.
                 raw = capture(d.res, d.res._unit, args.samples)
             except SystemExit as e:
-                # The analyzer daemon reports sigrok exiting 0 with an EMPTY .sr (an fx2lafw
-                # USB acquisition abort on a busy rig bus) as "never fired" with no
-                # "after Ns"; a real no-trigger waits out its deadline and says "after".
-                # Only the abort is retried, once; the DUT is rendering throughout.
-                aborted = "never fired" in str(e) and " after " not in str(e)
-                aborts += 1
-                if aborts == 2 or attempt == 3 or not aborted:
-                    raise RuntimeError(f"wire {d.label} {tag}: {e}") from None
-                _log(f"wire {d.label} {tag}: analyzer acquisition aborted (empty capture); again")
-                continue
+                raise RuntimeError(f"wire {d.label} {tag}: {e}") from None
             # The capture can start mid-frame (the analyzer arms on any rising edge): grade
             # one whole frame, never the first --leds decoded pixels (whole_frame).
             px = whole_frame(raw, args.leds)

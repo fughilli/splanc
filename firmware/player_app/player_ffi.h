@@ -26,6 +26,10 @@ void lm_player_init(uint32_t default_led_count);
 // persisted and answered reboot_required; lm_take_reboot_request() then reads
 // true — restart once the reply has gone out.
 void lm_set_led_limits(uint32_t capacity, uint32_t max_leds);
+// After lm_set_led_limits: the longest channel the transmit buffer sends in parallel with
+// the other (0 = no limit). Two channels configured past it are answered reboot_required
+// too, like a count past `capacity`.
+void lm_set_led_parallel(uint32_t leds);
 bool lm_take_reboot_request(void);
 
 // Set the player's hardware identity (factory MAC + current display name),
@@ -47,6 +51,9 @@ void lm_player_set_last_reset(uint32_t reason);
 // A run-time feature appended to welcome.features and the agent manifest (the flash:
 // "flash_<jedec>_suspend_on|off").
 void lm_player_set_extra_feature(const uint8_t *f, size_t len);
+// This start left saved settings off (safe_start.cpp): an encoded SafeStart, served in every
+// welcome. `msg` stays where it is.
+void lm_player_set_safe_start(const uint8_t *msg, size_t len);
 // Render the agent discovery manifest (GET /.well-known/splanc.json, schema
 // "splanc-agent/1") into out (cap bytes); returns its length, or -2 when it
 // doesn't fit. cert_sha256: the TLS certificate's SHA-256, lowercase hex.
@@ -275,6 +282,8 @@ void lm_set_board_caps(const uint8_t *data, size_t len);
 // GPIOs another output owns (the enabled Ethernet's pins, netout_busy_pins):
 // set_hardware_config refuses them as LED data pins. Replaces the previous set.
 void lm_set_reserved_gpios(const int32_t *pins, size_t n);
+// GPIOs no LED strip may ever have on this chip (never_pins.h). `pins` is kept, not copied.
+void lm_set_never_gpios(const int32_t *pins, size_t n);
 uint32_t lm_hw_config_gen(void);
 int32_t lm_hw_config_commit(void);
 int32_t lm_hw_gpio(uint32_t channel);
