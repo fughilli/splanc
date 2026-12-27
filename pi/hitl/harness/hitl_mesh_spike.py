@@ -128,7 +128,7 @@ class Dut:
 
     def send(self, line: str, secret: bool = False) -> None:
         assert self.proc and self.proc.stdin
-        self.log.write(f"#> {'<redacted>' if secret else line}\n")
+        self.log.write(f"#> {'<redacted>' if secret else line} @{time.monotonic():.3f}\n")
         self.proc.stdin.write(line + "\n")
         self.proc.stdin.flush()
 
@@ -163,6 +163,13 @@ class Dut:
                         return p[1]
                 left = end - time.monotonic()
                 if left <= 0:
+                    tail = [
+                        f"{t:.3f} {x[:60]}"
+                        for t, x in self.lines[max(since, len(self.lines) - 8) :]
+                    ]
+                    self.log.write(
+                        f"#! timeout @{time.monotonic():.3f}; last lines (arrival): {tail}\n"
+                    )
                     raise TimeoutError(f"{self.label}: no [mesh] {kind} {match} in {timeout:.0f}s")
                 self.cv.wait(left)
 

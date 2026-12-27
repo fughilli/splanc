@@ -71,8 +71,14 @@ def main() -> int:
 
     def writer() -> None:
         for line in sys.stdin:
+            # Stamped on the rig's clock: when the line reached the rig, and how long the
+            # write to the DUT's USB console took (a slow console reply is then on the
+            # harness->rig side, the USB write, or the DUT).
+            t_in = time.monotonic_ns()
             s.write(line.rstrip("\n").encode() + b"\n")
             s.flush()
+            dt = (time.monotonic_ns() - t_in) // 1000
+            print(f"{stamp()} #bridge tx write_us={dt} {line.strip()[:24]}", flush=True)
         stop.set()
 
     threading.Thread(target=writer, daemon=True).start()
