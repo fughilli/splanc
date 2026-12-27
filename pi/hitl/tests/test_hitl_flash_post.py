@@ -455,6 +455,7 @@ def test_the_caller_can_say_what_it_expects(monkeypatch, tmp_path, capsys):
 
 BOOT = (
     "rst:0x15 (USB_UART_HPSYS),boot:0x6c (SPI_FAST_FLASH_BOOT)\n"
+    "[boot] reset_reason=USB (11)\n"
     '[ble] advertising "Led Widget 53DD5E" as cc:fd:49:10:ff:ce (Improv service)\n'
     "[heap] boot done: internal free 45028, largest block 27636; PSRAM free 0\n"
 )
@@ -463,11 +464,14 @@ BOOT = (
 def test_a_complete_boot_needs_every_line_after_the_last_reset():
     cb = _toolbox()["complete_boot"]
     assert cb(BOOT.encode())
-    for i in range(3):
+    for i in range(4):
         assert not cb("".join(BOOT.splitlines(True)[:i]).encode())
     without_ble = [ln for ln in BOOT.splitlines(True) if "[ble]" not in ln]
     assert not cb("".join(without_ble).encode())
-    # a reset after the evidence: only the new boot counts
+    # the ROM's banner lost while the USB re-enumerated (ab run, c6 on 2026-12-27)
+    assert cb("".join(BOOT.splitlines(True)[1:]).encode())
+    # a reset after the evidence: only the new boot counts, whichever line shows it
+    assert not cb((BOOT + BOOT.splitlines(True)[1]).encode())
     assert not cb((BOOT + BOOT.splitlines(True)[0]).encode())
     assert cb((BOOT + BOOT).encode())
     assert not cb((BOOT + "Guru Meditation Error: Core 0 panic'ed\n").encode())
@@ -506,7 +510,7 @@ def test_the_watched_boot_ends_soon_after_its_last_line_on_one_open(monkeypatch)
 def test_a_boot_that_never_completes_gives_up_and_leaves_the_full_window(monkeypatch):
     clock = _Clock()
     dut = _Dut(clock)
-    dut.pending_out = BOOT.splitlines(True)[:2]
+    dut.pending_out = BOOT.splitlines(True)[:3]
     t0 = clock.t
     assert not _watch(monkeypatch, dut, clock)
     assert dut.opens == 1 and 10.0 <= clock.t - t0 < 13

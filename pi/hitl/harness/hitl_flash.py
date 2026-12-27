@@ -253,7 +253,7 @@ def post_flash(
                     if not watch_boot:
                         return state
                     if boot_end is None:
-                        boot_end = now + BOOT_TIMEOUT_S
+                        boot_end = max(t0 + BOOT_TIMEOUT_S, now + BOOT_AFTER_STEPS_S)
                     if not complete_boot(buf):
                         whole_at = None
                     elif whole_at is None:
@@ -327,27 +327,35 @@ def post_flash(
             ser.close()
 
 
-# What one complete boot of a C6 player shows on its console: the ROM started the app
-# from flash, Bluetooth (Improv) is up, and setup() ran to its end. The same markers
-# provision.ensure_booted / ble_advertising look for, plus the firmware's last boot line.
+# What one complete boot of a C6 player shows on its console: the app started, Bluetooth
+# (Improv) is up, and setup() ran to its end. The ROM's own banner is not required: the
+# first open after a flash often comes too late for it (the USB re-enumerates), and only
+# the app can print BOOT_APP. provision.ensure_booted takes either line as proof too.
 BOOT_ROM = "SPI_FAST_FLASH_BOOT"
+BOOT_APP = "[boot] reset_reason="
 BOOT_BLE = "[ble] advertising"
 BOOT_DONE = "[heap] boot done:"
-# How long post_flash may keep its port open for the rest of that boot, and how long it
-# reads on after the last line (the settings just sent are written to flash by then).
+# How long post_flash waits for the rest of that boot: until the port has been open this
+# long (a boot takes ~5 s) or for this long after the last setting was confirmed (a boot
+# is over by then), whichever is later. Then how long it reads on after the last line
+# (the settings just sent are written to flash by then).
 BOOT_TIMEOUT_S = 10.0
+BOOT_AFTER_STEPS_S = 2.0
 BOOT_GRACE_S = 1.0
 
 
 def complete_boot(buf):
     """Whether the LATEST boot on the console `buf` is a complete one (pure). A reset
-    after the evidence starts over: only what follows the last ROM banner counts, and
-    a panic or the update loader in it is never a complete boot."""
+    after the evidence starts over: only what follows the last start (the ROM's
+    banner or the app's first line) counts, and a panic or the update loader in it is
+    never a complete boot."""
     text = buf.decode("utf-8", "replace")
-    at = text.rfind(BOOT_ROM)
+    at = max(text.rfind(BOOT_ROM), text.rfind(BOOT_APP))
     if at < 0:
         return False
     boot = text[at:]
+    if BOOT_APP not in boot:
+        return False
     if "Guru Meditation" in boot or "Backtrace" in boot or "[loader] recovery:" in boot:
         return False
     return BOOT_BLE in boot and BOOT_DONE in boot

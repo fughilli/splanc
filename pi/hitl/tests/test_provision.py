@@ -68,6 +68,14 @@ def test_already_booted_makes_no_reset():
     assert res.reset_calls == []  # booted on the first look — no retry
 
 
+def test_the_apps_first_line_proves_the_boot_without_the_rom_banner():
+    # A port opened just after a flash can miss the ROM's banner.
+    log = "[boot] reset_reason=USB (11)\n[ble] advertising\n"
+    res = FakeRes([])
+    assert ensure_booted(res, log, monitor_seconds=12) is log
+    assert res.reset_calls == []
+
+
 def test_recovers_from_download_mode_on_retry():
     # Initial flash landed in download mode; the first reset boots the app.
     res = FakeRes([BOOTED])

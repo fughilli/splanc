@@ -35,6 +35,9 @@ class HarnessError(RuntimeError):
 # USB downloader); the ROM prints one of the download-mode markers instead when
 # a reset lands in `wait usb download`. See pi/hitl/AGENTS.md "A typical E2E test".
 BOOT_MARKER = "SPI_FAST_FLASH_BOOT"
+# The app's own first line. It proves the same (the ROM downloader never runs the app),
+# and it is there when a port opened just after a flash missed the ROM's banner.
+APP_MARKER = "[boot] reset_reason="
 _DOWNLOAD_MODE_MARKERS = ("wait usb download", "USB_BOOT", "DOWNLOAD(USB")
 BOOT_ATTEMPTS = 3
 
@@ -76,7 +79,7 @@ def ensure_booted(res, log: str, monitor_seconds: float, attempts: int = BOOT_AT
     fault (a held BOOT button), surfaced with a distinct human-actionable message.
     """
     for attempt in range(1, attempts + 1):
-        if BOOT_MARKER in log:
+        if BOOT_MARKER in log or APP_MARKER in log:
             return log
         if attempt == attempts:
             if in_download_mode(log):
