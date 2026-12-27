@@ -225,7 +225,8 @@ def run(args) -> int:
     return 0
 
 
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+def parser() -> argparse.ArgumentParser:
+    """The P4 harnesses' common arguments (hitl_p4_tracker_bench.py adds its own)."""
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -241,7 +242,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     # hitl_test fan-out args (accepted, unused: this test is P4-only).
     ap.add_argument("--sku", help=argparse.SUPPRESS)
     ap.add_argument("--require-caps", help=argparse.SUPPRESS)
-    return ap.parse_args(argv)
+    return ap
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    return parser().parse_args(argv)
 
 
 if __name__ == "__main__":
