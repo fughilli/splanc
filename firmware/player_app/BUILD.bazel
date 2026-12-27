@@ -1156,6 +1156,7 @@ cc_test(
         "mesh_phone_net_test.cc",
     ],
     copts = ["-UNDEBUG"],  # its asserts are the test, -c opt too
+    data = ["//firmware/blehost:ble_ffi.rs"],
     deps = ["@rules_requirements//cc:case"],
 )
 
@@ -1901,6 +1902,7 @@ cc_library(
         "cache_lock.h",
         "main.cpp",
         "mesh_led_limit.h",
+        "mesh_phone_net.h",
         "safe_start.cpp",
         "safe_start.h",
         "safe_start_core.h",
@@ -2860,6 +2862,7 @@ cc_binary(
         "led_config.h",
         "main.cpp",
         "mesh_led_limit.h",
+        "mesh_phone_net.h",
         "never_pins.h",
         "pdm.h",
         "planned_restart.h",
@@ -2962,6 +2965,7 @@ cc_binary(
         "led_config.h",
         "main.cpp",
         "mesh_led_limit.h",
+        "mesh_phone_net.h",
         "never_pins.h",
         "pdm.h",
         "planned_restart.h",
@@ -3806,6 +3810,7 @@ py_test(
         "link_transport.cpp",
         "main.cpp",
         "mesh_led_limit.h",
+        "mesh_phone_net.h",
         "net_output.cpp",
         "pdm.h",
         "planned_restart.h",
@@ -3852,6 +3857,7 @@ py_test(
         "fx_sel_tag.h",
         "main.cpp",
         "mesh_led_limit.h",
+        "mesh_phone_net.h",
         "pdm.h",
         "planned_restart.h",
         "player_module.h",

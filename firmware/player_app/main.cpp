@@ -9311,6 +9311,7 @@ static int32_t fxs_fs_write(const uint8_t *name, size_t len, const uint8_t *a, s
 
 #if defined(LM_NETSTACK) && CONFIG_IDF_TARGET_ESP32C6
 #include "firmware/player_app/mesh_led_limit.h"
+#include "firmware/player_app/mesh_phone_net.h"
 // May this LED setup turn the mesh on (mesh_glue.h on())? The stored counts, as led_store_begin
 // reads them at the next boot, so a join is never granted that a restart would take back. (At
 // the end of the file: the P4's program, which has no use for it, keeps its line numbers.)
@@ -9326,28 +9327,27 @@ extern "C" uint32_t lm_mesh_leds_ok() {
   return lm_mesh_led_limit::fits(cap, led_dma_leds(cap, c0, c1)) ? 1 : 0;
 }
 
-// Refusals of DMA memory from `least` to `most` bytes since the first call (mesh_glue.h
-// phone_net): what the Bluetooth controller and the answers ask for. Any task or an interrupt
-// may be refused. `lost`: those of the task that calls here (loopTask, which sends the
-// answers): the block for a piece of an answer, which then never goes out (hci_send).
-static uint32_t g_heap_refused = 0, g_refused_least = 0, g_refused_most = 0, g_answer_lost = 0;
+// Heap refusals since the first call (mesh_glue.h phone_net). `pieces`: DMA memory refused to
+// the task that calls here (loopTask, which sends the answers): a piece of an answer, which then
+// never goes out (hci_send). `buffers`: is_phone_buffer. Any task or an interrupt may be refused.
+static uint32_t g_refused_all = 0, g_refused_pieces = 0, g_refused_buffers = 0;
 static TaskHandle_t g_answer_task = nullptr;
 static void on_heap_refused(size_t size, uint32_t caps, const char *fn) {
-  if ((caps & MALLOC_CAP_DMA) && size >= g_refused_least && size <= g_refused_most) {
-    __atomic_fetch_add(&g_heap_refused, 1, __ATOMIC_RELAXED);
-    if (!xPortInIsrContext() && xTaskGetCurrentTaskHandle() == g_answer_task) g_answer_lost++;
+  __atomic_fetch_add(&g_refused_all, 1, __ATOMIC_RELAXED);
+  if (!xPortInIsrContext() && xTaskGetCurrentTaskHandle() == g_answer_task) {
+    if (caps & MALLOC_CAP_DMA) g_refused_pieces++;
+    if (lm_mesh_phone_net::is_phone_buffer(size)) g_refused_buffers++;
   }
   on_heap_alloc_failed(size, caps, fn);
 }
-extern "C" uint32_t lm_heap_refused(uint32_t least, uint32_t most, uint32_t *lost) {
+extern "C" void lm_heap_refused(uint32_t *all, uint32_t *pieces, uint32_t *buffers) {
   if (g_answer_task == nullptr) {
     g_answer_task = xTaskGetCurrentTaskHandle();
-    g_refused_least = least;
-    g_refused_most = most;
     heap_caps_register_failed_alloc_callback(on_heap_refused);
   }
-  *lost = g_answer_lost;
-  return __atomic_load_n(&g_heap_refused, __ATOMIC_RELAXED);
+  *all = __atomic_load_n(&g_refused_all, __ATOMIC_RELAXED);
+  *pieces = g_refused_pieces;
+  *buffers = g_refused_buffers;
 }
 
 // dispatch_plain's answer to a driver refused for want of memory (driver_again.h): the same
