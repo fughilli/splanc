@@ -7021,6 +7021,38 @@ void IRAM_ATTR cw::tick_hook() {
 #if CONFIG_IDF_TARGET_ESP32P4
 // link_transport.cpp's (the C6 link); a P4 build without it has no front end to reset.
 __attribute__((weak)) void link_force_c6_reset(void) {}
+#ifdef LM_TRACKER_BENCH
+// The tracker bench (--//firmware/p4:tracker_bench only; a released image has none of it).
+// tracker_module.cpp's; an image without the tracker has none.
+__attribute__((weak)) bool tracker_module_synth(int) { return false; }
+// FLASH LOAD: until then, poll_flash_load() keeps a save in the writer.
+static int64_t g_flash_load_until_us = 0;
+// A 16 KB file saved again every 50 ms (latest wins in the queue: the writer is never idle),
+// then removed. Loop task, full pass (fs_wq_put's one caller).
+static void poll_flash_load() {
+  static int64_t last_us = 0;
+  static uint32_t saves = 0;
+  static uint8_t *buf = nullptr;
+  static const char kPath[] = "/lfs/bench_load.bin";
+  if (g_flash_load_until_us == 0) return;
+  const int64_t now = esp_timer_get_time();
+  if (now >= g_flash_load_until_us) {
+    g_flash_load_until_us = 0;
+    fs_wq_put(kPath, nullptr, 0, nullptr, 0, true);
+    Log().printf("[fs] flash load done: %u saves queued\n", (unsigned)saves);
+    saves = 0;
+    return;
+  }
+  if (now - last_us < 50000) return;
+  if (buf == nullptr) {
+    buf = static_cast<uint8_t *>(heap_caps_malloc(16384, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (buf == nullptr) return;
+  }
+  last_us = now;
+  memset(buf, (int)(saves & 0xff), 16384);
+  if (fs_wq_put(kPath, buf, 16384, nullptr, 0, false)) saves++;
+}
+#endif  // LM_TRACKER_BENCH
 #endif
 void netstack_console_hook(const char *line, size_t len) {
   // "kiosk off" / "kiosk status" (kiosk_ffi.rs): the USB recovery path.
@@ -7051,6 +7083,26 @@ void netstack_console_hook(const char *line, size_t len) {
     Log().printf("[link] console: resetting the front end\n");
     return;
   }
+  // The tracker bench (hitl_p4_tracker_bench.py): "TRACKER SYNTH INTERNAL|INTERNAL32|PSRAM"
+  // runs the tracker task on a synthetic tracker, its stack in internal RAM (as released),
+  // internal RAM at the old 32 KB (the reference), or PSRAM; "FLASH LOAD <s>" keeps the
+  // file writer saving to flash for <s> seconds, as a burst of saved settings does.
+#ifdef LM_TRACKER_BENCH
+  if (len >= 13 && strncasecmp(line, "TRACKER SYNTH", 13) == 0) {
+    const bool internal = len >= 22 && strncasecmp(line + 14, "INTERNAL", 8) == 0;
+    const int mode = !internal ? 1 : (len >= 24 && strncmp(line + 22, "32", 2) == 0) ? 3 : 2;
+    Log().printf("[tracker] console: synthetic tracker, stack in %s: %s\n",
+                 mode == 1 ? "PSRAM" : mode == 3 ? "internal RAM (32 KB)" : "internal RAM",
+                 tracker_module_synth(mode) ? "starting" : "not started (no tracker module, or already running)");
+    return;
+  }
+  if (len >= 10 && strncasecmp(line, "FLASH LOAD", 10) == 0) {
+    const int secs = len > 11 ? atoi(line + 11) : 0;
+    g_flash_load_until_us = esp_timer_get_time() + (int64_t)(secs > 0 && secs <= 600 ? secs : 30) * 1000000;
+    Log().printf("[fs] console: saving to flash for %d s\n", secs > 0 && secs <= 600 ? secs : 30);
+    return;
+  }
+#endif  // LM_TRACKER_BENCH
 #endif
   // "CLOCK STATUS" / "CLOCK RESTART" (clock_ffi.rs): the HITL / USB path. RESTART is a
   // soft reset (esp_restart) with a fresh carry record: the clock must survive it.
@@ -8000,6 +8052,9 @@ void loop() {
     if (g_modules[i]->poll) g_modules[i]->poll();
   }
   LOOP_TIMED("wifi_policy", poll_wifi_policy());
+#if CONFIG_IDF_TARGET_ESP32P4 && defined(LM_TRACKER_BENCH)
+  poll_flash_load();
+#endif
   loop_priority_follow_data_plane();
   LOOP_TIMED("mode_observe", mode_observe());
   // A held direct load done (persist it, free its copy) or never started (D-680). On the

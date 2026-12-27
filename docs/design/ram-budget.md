@@ -249,10 +249,11 @@ has 5.6 KB more):
 | --- | ---: |
 | 1024 + 1024 LEDs, C6 link | 53,668 |
 | 512 + 512 LEDs, C6 link, Ethernet | 40,608 |
-| 512 + 512 LEDs, C6 link, Vive tracker | 28,572 |
+| 512 + 512 LEDs, C6 link, Vive tracker | 61,348 |
+| 1024 + 1024 LEDs, C6 link, Vive tracker | 39,844 |
+| 512 + 512 LEDs, C6 link, Ethernet, Vive tracker | 37,528 |
 | 1024 + 1024 LEDs, C6 link, Ethernet | 19,104 |
-| 335 LEDs, C6 link, Ethernet, Vive tracker (known gap, below; no mesh load stack) | 15,773 |
-| 2048 LEDs, C6 link, Vive tracker (known gap, below; no mesh load stack) | 14,364 |
+| 1024 + 1024 LEDs, C6 link, Ethernet, Vive tracker (known gap, below; no mesh load stack) | 12,568 |
 
 Before the reserves, boards had 2 to 3.5 KB less than predicted at 1024 + 1024 with Ethernet
 (29.8 KB free, 25.5 KB on the released build).
@@ -312,25 +313,25 @@ The 16 KB floor now covers the file writer and a connected tracker's transfers (
 first boot after a full erase (about 3 KB less) and fragmentation. It no longer covers the link or
 Ethernet: their reserves hold their own peaks.
 
-**Known gap: tracker + Ethernet with 306 to 335 strip LEDs.** The tracker starts whenever it
-finds one 40 KB block and needs 46.6 KB, so it doesn't take LEDs, but it leaves less than 16 KB:
-15.8 KB at 335 LEDs. Main left 16 KB here, which its unbudgeted 16 KB load stack would then have
-taken. The mesh load stack is refused here, so in a mesh those lamps load shared effects late.
-Above 335 LEDs main is short of 16 KB too. From 692 LEDs this leaves less than what has to
-succeed after the tracker (~8.1 KB: the file writer's task and a connected tracker's USB
-transfers, the USB part estimated from the code); main does from about 721. The budget test
-gates the 335 LED profile at 14 KB (`known_floor`), so a real regression still fails it. Not tested on
-hardware: no rig has a tracker. The follow-up puts the tracker task's 32 KB stack in PSRAM, which
-removes the gap.
+**The tracker's stack is in PSRAM.** The tracker task's 32 KB stack took internal RAM that the
+LED buffers, the link and Ethernet need: a lamp with a tracker and Ethernet was short from 306
+strip LEDs, and one with a tracker alone at 1952 and more. The task runs no flash operation,
+which a PSRAM stack must not (the cache, and PSRAM with it, is off while one runs):
+`p4_stack_bound_test` walks every call from the task in the released image and fails if one
+reaches flash, lists the indirect calls it can't follow, and fails if a new one appears; IDF's
+flash-op entry asserts the caller's stack is internal at run time, and the test checks the
+released image keeps that assert. Its control block, the USB host's tasks and transfers stay
+internal: the tracker takes 13.8 KB there now, not 46.6 KB, and starts with 20 KB free and an
+8 KB block. `p4_tracker_bench` runs the task on a synthetic tracker on a rig P4 (none has a real
+one) with the stack in each placement: time per filter step and the lights' frame rate, quiet
+and while saving to flash.
 
-**Known gap: tracker without Ethernet at 1952 to 2048 strip LEDs.** It leaves 14.4 KB at 2048
-LEDs, so the mesh load stack is refused there and shared effects load when they arrive. Main
-takes its 16 KB load stack there and is left with about 1 KB, where saving a setting (the file
-writer's task) or a tracker transfer then fails; this keeps them working. The 3,048 B difference
-to main without Ethernet, measured from both boot logs: 1,456 B of the reserves' heap wrappers
-and tables (in IRAM, as the heap functions are in this configuration) and 1,592 B of the link's
-fixed reserve over what main's link driver used. Gated at 12 KB (`known_floor`). Not tested on
-hardware either; the same follow-up removes it.
+**Known gap: tracker + Ethernet above about 1500 strip LEDs.** With the mesh load stack less than
+16 KB is left, and from about 1866 LEDs the load stack is refused, so in a mesh those lamps load
+shared effects when they arrive. What has to succeed after the tracker (~8.1 KB: the file
+writer's task and a connected tracker's USB transfers) still fits at 2048 LEDs (12.6 KB). Not a
+step back: main can't start the tracker with Ethernet above 335 strip LEDs at all. Gated at
+10 KB (`known_floor`). Not tested with a real tracker.
 
 **What is not in this heap.** The per-LED store (positions and topology, 19 B per LED) is in
 PSRAM: it is read in order as a frame is shaded, and frames cost the same as with it in

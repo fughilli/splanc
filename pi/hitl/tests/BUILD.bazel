@@ -128,6 +128,7 @@ py_test(
         "test_p4_eth_runtime_core.py",
         "test_p4_frame_ab_core.py",
         "test_p4_reserve_faults_core.py",
+        "test_p4_tracker_bench_core.py",
         "test_phase_timer.py",
         "test_poe_switch.py",
         "test_pool.py",

@@ -27,6 +27,19 @@ config_setting(
     flag_values = {":tracker": "true"},
 )
 
+# The tracker bench (dev only, with --//firmware/p4:tracker): a synthetic tracker, the
+# console's TRACKER SYNTH / FLASH LOAD and its stack placement switch
+# (//pi/hitl/harness:p4_tracker_bench). Never in a release: about 21 KB of flash.
+bool_flag(
+    name = "tracker_bench",
+    build_setting_default = False,
+)
+
+config_setting(
+    name = "tracker_bench_on",
+    flag_values = {":tracker_bench": "true"},
+)
+
 cc_binary(
     name = "hello",
     srcs = ["hello.cpp"],

@@ -32,8 +32,8 @@
     "failed_with": 30664
   },
   "tracker": {
-    "bytes": 46600,
-    "source": "The Vive tracker once started at 512+512 LEDs (forced on, nothing on the USB port): 69,600 -> 23,020 B free. Its 32 KB task, the USB host's two 4 KB tasks and the host library. A connected tracker adds its transfers and endpoints (a few KB, not measured: no rig has one). It only starts with a 40 KB block free, after the link."
+    "bytes": 13832,
+    "source": "The Vive tracker once started at 512+512 LEDs (forced on, nothing on the USB port): 69,600 -> 23,020 B free, 46,600 B with its task's 32 KB stack in internal RAM. The stack is in PSRAM now (tracker_service.cpp; its control block stays internal): 46,600 less the 32,768 B stack and its 8 B heap header. What is left: the USB host's two 4 KB tasks, the host library and the task's control block. A connected tracker adds its transfers and endpoints (a few KB, not measured: no rig has one). It starts with 20 KB free and an 8 KB block."
   },
   "mesh_load": {
     "overhead": 128,
@@ -53,7 +53,7 @@
     "peak": 26208,
     "margin_pct": 10,
     "margin_min": 2048,
-    "source": "rig-4 p4-d 2026-12-26, released image (tracker in), bring-up on the DDP sender's task, 35840 B reserve, lowest free 9632 B (0 fallbacks) over p4_reserve_faults (Ethernet on at boot, four cable pulls, a C6 reset, 1024+1024), p4_eth_runtime (switched on after a boot without it) and p4_eth_ddp (343 + 1277 LEDs over DDP at 96 fps, 810+810, 1024+1024)"
+    "source": "rig-4 p4-d 2026-12-26, released image (tracker in), bring-up on the DDP sender's task, 29696 B reserve, lowest free 3684 B (0 fallbacks) over p4_reserve_faults (Ethernet on at boot, four cable pulls, a C6 reset, 1024+1024), p4_eth_runtime (switched on after a boot without it) and p4_eth_ddp (343 + 1277 LEDs over DDP at 96 fps, 810+810, 1024+1024)"
   },
   "profiles": [
     {
@@ -82,22 +82,27 @@
       "mesh": true
     },
     {
-      "name": "335 LEDs, C6 link, Ethernet, tracker",
-      "leds": 335,
-      "ethernet": true,
-      "tracker": true,
-      "mesh": false,
-      "known_gap": "tracker + Ethernet with 306-335 strip LEDs (the image with the tracker built in, as released): the tracker starts (it needs one 40 KB block) and leaves less than min_headroom, where main left 16 KB, which its unbudgeted 16 KB mesh load stack then took. Above 335 main is short too; from 692 this leaves less than what still has to succeed after the tracker (main: from about 721): the file writer's task (~3.5 KB) and a connected tracker's USB transfers (up to ~4.6 KB, from the code). The mesh load stack is refused here (kLoadStackFree): shared effects load when they arrive. Not tested on hardware (no rig has a tracker). Follow-up: the tracker task's 32 KB stack in PSRAM.",
-      "known_floor": 14336
-    },
-    {
-      "name": "2048 LEDs, C6 link, tracker",
+      "name": "1024+1024 LEDs, C6 link, tracker",
       "leds": 2048,
       "ethernet": false,
       "tracker": true,
+      "mesh": true
+    },
+    {
+      "name": "512+512 LEDs, C6 link, Ethernet, tracker",
+      "leds": 1024,
+      "ethernet": true,
+      "tracker": true,
+      "mesh": true
+    },
+    {
+      "name": "1024+1024 LEDs, C6 link, Ethernet, tracker",
+      "leds": 2048,
+      "ethernet": true,
+      "tracker": true,
       "mesh": false,
-      "known_gap": "tracker without Ethernet at 1952-2048 strip LEDs (released image): less than min_headroom, so the mesh load stack is refused (kLoadStackFree) and shared effects load when they arrive, not at their time. Main takes its 16 KB load stack here and is left with about 1 KB, below what saving a setting (the file writer's task, ~3.5 KB) and a connected tracker's transfers (~4.6 KB) need; this keeps 14.4 KB for them. The 3,048 B difference to main: 1,456 B of the reserves' heap wrappers and tables (in IRAM, as the heap functions are) and 1,592 B of the link's fixed reserve over main's measured driver use. Not tested on hardware (no rig has a tracker). Follow-up: the tracker task's 32 KB stack in PSRAM removes it.",
-      "known_floor": 12288
+      "known_gap": "tracker + Ethernet above about 1500 strip LEDs (released image): with the mesh load stack less than min_headroom is left, and from about 1866 the load stack is refused (kLoadStackFree): shared effects load when they arrive, not at their time. Still more than what has to succeed after the tracker (the file writer's task, ~3.5 KB, and a connected tracker's USB transfers, up to ~4.6 KB). Not a step back: main cannot start the tracker with Ethernet above 335 strip LEDs at all (it needs a 40 KB block). Not tested with a real tracker (no rig has one); p4_tracker_bench runs the task here on a synthetic one.",
+      "known_floor": 10240
     }
   ],
   "observed": [
