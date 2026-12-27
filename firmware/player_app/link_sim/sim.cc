@@ -15,6 +15,7 @@
 #include "fake_idf.h"
 #include "firmware/p4/c6flash/c6_bundle_frontend_res.h"
 #include "firmware/p4/c6flash/c6_flasher.h"
+#include "firmware/player_app/carried_bundle.h"
 #include "firmware/p4/c6flash/c6dfu_client.h"
 #include "nvs.h"
 #include "frontend_link.h"
@@ -348,6 +349,9 @@ static void restart_c6(int off_ms) {
 const unsigned char c6_bundle_bin[] = {0};
 const size_t c6_bundle_bin_len = sizeof c6_bundle_bin;
 const uint8_t *c6_bundle_app_sha(const C6Bundle &) { return kSha; }
+// carried_bundle.h: on the lamp, found in flash; here, the stand-in above.
+void carried_bundle_init() {}
+C6Bundle carried_bundle() { return {c6_bundle_bin, c6_bundle_bin_len}; }
 int c6_flash(const C6Pins &, const C6Bundle &, int (*)(const char *, ...), uint8_t *, size_t) { return -1; }
 int c6_migrate_hosted(const C6Pins &, const C6Bundle &, int (*)(const char *, ...)) { return C6_MIGRATE_NOT_HOSTED; }
 int c6_flash_huge_app(const C6Pins &pins, const C6Bundle &, int (*)(const char *, ...), uint8_t *, size_t,
