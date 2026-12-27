@@ -19,6 +19,7 @@
 #include "miniz.h"  // the ROM's tinfl (esp_rom)
 #include <Arduino.h>
 #include <Preferences.h>
+#include <esp_flash.h>
 #include <esp_image_format.h>
 #include <esp_ota_ops.h>
 #include <esp_partition.h>
@@ -32,6 +33,8 @@
 #include <string.h>
 
 #include "firmware/loader/ota_kat.h"
+#include "carried_bundle.h"
+#include "firmware/p4/frontend_area/frontend_area.h"
 #include "firmware/ota/ota_ffi.h"
 #include "firmware/ota/ota_key.h"
 #include "firmware/player_app/build_info.h"
@@ -228,6 +231,72 @@ bool slot_sha256(const esp_partition_t *p, uint32_t size, uint8_t out[32]) {
   return ok;
 }
 
+// -- the payload's split between the slot and its area (frontend_area.h) ----------------
+//
+// The payload is the app image, padded to 4 KB, then the C6 front-end bundle. The image
+// goes into the slot; what follows it goes into the slot's area, found by following the
+// image's headers as they stream in (fe_area::ImageEnd). An older image (1.19.x: the
+// bundle inside the image) has nothing after it, so all of it goes into the slot.
+struct Route {
+  fe_area::ImageEnd end;
+  uint32_t fed = 0;          // payload bytes `end` has seen
+  uint32_t bundle_at = 0;    // where the bundle starts in the payload; 0 until known
+  uint32_t area = 0;         // the flash address of g_next's area
+  uint32_t area_erased = 0;  // the area's bytes erased in this session, from its start
+} g_route;
+
+void route_feed(uint32_t offset, const uint8_t *d, size_t n) {
+  // No area (frontend_areas_usable): the whole payload goes into the slot, as 1.19.x wrote it.
+  if (!g_route.area || g_route.bundle_at || g_route.end.bad() || offset != g_route.fed) return;
+  g_route.end.feed(d, n);
+  g_route.fed += n;
+  if (const uint32_t len = g_route.end.length()) g_route.bundle_at = fe_area::bundle_offset(len);
+}
+
+// A new session, or one resumed at `offset`: the image bytes already in the slot tell
+// where the bundle starts.
+void route_begin(uint32_t offset) {
+  g_route = Route{};
+  g_route.area = g_next && frontend_areas_usable() ? fe_area::area_for_slot(g_next->address) : 0;
+  uint8_t buf[256];
+  const uint32_t upto = offset < g_next->size ? offset : g_next->size;
+  for (uint32_t o = 0; o < upto && !g_route.bundle_at && !g_route.end.bad(); o += sizeof buf) {
+    const uint32_t n = upto - o < sizeof buf ? upto - o : sizeof buf;
+    if (esp_partition_read(g_next, o, buf, n) != ESP_OK) break;
+    route_feed(o, buf, n);
+  }
+  // Resumed inside the area: what is written there stays. Erase from the next sector on:
+  // the bytes resent into the sector holding `offset` are the same as those already there
+  // (or still 0xFF), so writing them again without an erase changes nothing.
+  if (g_route.bundle_at && offset > g_route.bundle_at)
+    g_route.area_erased = fe_area::align_up(offset - g_route.bundle_at);
+}
+
+// Where the slot's part of the payload ends: the bundle's start once known, else the slot.
+uint32_t slot_part_end() { return g_route.bundle_at ? g_route.bundle_at : g_next->size; }
+
+// SHA-256 of the payload as written: `size` bytes, the slot's part then the area's.
+bool payload_sha256(uint32_t size, uint8_t out[32]) {
+  const uint32_t in_slot = size < slot_part_end() ? size : slot_part_end();
+  constexpr uint32_t kChunk = 4096;
+  uint8_t *buf = static_cast<uint8_t *>(malloc(kChunk));
+  if (!buf) return false;
+  mbedtls_sha256_context h;
+  mbedtls_sha256_init(&h);
+  bool ok = mbedtls_sha256_starts(&h, 0) == 0;
+  for (uint32_t off = 0; ok && off < size; off += kChunk) {
+    uint32_t n = size - off < kChunk ? size - off : kChunk;
+    if (off < in_slot && off + n > in_slot) n = in_slot - off;  // never straddle: in_slot is 4 KB aligned
+    ok = (off < in_slot ? esp_partition_read(g_next, off, buf, n)
+                        : esp_flash_read(nullptr, buf, g_route.area + (off - in_slot), n)) == ESP_OK &&
+         mbedtls_sha256_update(&h, buf, n) == 0;
+  }
+  ok = ok && mbedtls_sha256_finish(&h, out) == 0;
+  mbedtls_sha256_free(&h);
+  free(buf);
+  return ok;
+}
+
 // The running image's manifest version: what the receiver recorded for this slot, if the
 // slot still holds that image. Checked once, lazily (hashing 3 MB takes a moment).
 uint32_t app_version() {
@@ -317,7 +386,10 @@ int on_begin(const uint8_t *frame, const OtaClientMsg &m, uint8_t *out, size_t c
   uint8_t rec[OTA_RESUME_LEN];
   const bool resume = load_job(rec);
   // The chip id picks the board the core accepts: P4 player images only (board 16).
-  const char *err = ota_session_begin(mf, m.manifest_len, key_err == nullptr, g_next->size, OTA_CHIP_ESP32P4,
+  // Room for the payload: the slot for the image, the slot's area for the front end after it.
+  const uint32_t room =
+      g_next->size + (frontend_areas_usable() && fe_area::area_for_slot(g_next->address) ? fe_area::kAreaSize : 0);
+  const char *err = ota_session_begin(mf, m.manifest_len, key_err == nullptr, room, OTA_CHIP_ESP32P4,
                                       app_version(), m.allow_downgrade, resume ? rec : nullptr,
                                       resume ? sizeof rec : 0);
   if (err != nullptr) return refuse(err, out, cap);
@@ -327,6 +399,7 @@ int on_begin(const uint8_t *frame, const OtaClientMsg &m, uint8_t *out, size_t c
     ota_session_reset();
     return refuse("flash_error", out, cap);
   }
+  route_begin(ota_session_offset());
   g_error = nullptr;
   // A new install: the last one's rollback reason no longer applies.
   g_rb_why[0] = 0;
@@ -399,14 +472,45 @@ static ChunkTimes g_ct = {};
 // g_work.inflated are PSRAM) through a 32-byte stack buffer: a bus acquire + cache disable /
 // enable per 32 bytes, 128 per 4 KB. It was 37% of a P4 update (24.6 s of 66.7 s for
 // 3 MB). From internal RAM it writes the 4 KB in one go: so copy each 4 KB here first.
-esp_err_t write_via_internal(uint32_t at, const uint8_t *src, size_t len) {
-  if (!g_work.bounce) return esp_partition_write(g_next, at, src, len);
+// `to_area`: `at` is in the slot's area (a flash address there), else in the slot.
+esp_err_t write_via_internal(bool to_area, uint32_t at, const uint8_t *src, size_t len) {
+  auto put = [&](uint32_t a, const uint8_t *p, size_t n) {
+    return to_area ? esp_flash_write(nullptr, p, a, n) : esp_partition_write(g_next, a, p, n);
+  };
+  if (!g_work.bounce) return put(at, src, len);
   for (size_t o = 0; o < len; o += kBounce) {
     const size_t n = len - o < kBounce ? len - o : kBounce;
     memcpy(g_work.bounce, src + o, n);
-    if (const esp_err_t e = esp_partition_write(g_next, at + o, g_work.bounce, n); e != ESP_OK) return e;
+    if (const esp_err_t e = put(at + o, g_work.bounce, n); e != ESP_OK) return e;
   }
   return ESP_OK;
+}
+
+// Writes payload bytes [at, at + len): the slot's part into the slot, the rest into the
+// slot's area (erased ahead in 64 KB blocks). ESP_ERR_INVALID_SIZE: the image is bigger
+// than the slot, or the bundle than the area.
+esp_err_t write_payload(uint32_t at, const uint8_t *src, size_t len) {
+  const uint32_t split = slot_part_end();
+  if (at < split) {
+    const size_t n = len < split - at ? len : split - at;
+    if (at + n > g_next->size) return ESP_ERR_INVALID_SIZE;  // an image bigger than the slot
+    if (const esp_err_t e = write_via_internal(false, at, src, n); e != ESP_OK) return e;
+    at += n;
+    src += n;
+    len -= n;
+  }
+  if (len == 0) return ESP_OK;
+  if (!g_route.bundle_at || !g_route.area) return ESP_ERR_INVALID_SIZE;
+  const uint32_t off = at - g_route.bundle_at;
+  if (off + len > fe_area::kAreaSize) return ESP_ERR_INVALID_SIZE;
+  while (g_route.area_erased < off + len) {
+    const uint32_t n = fe_area::kAreaSize - g_route.area_erased < 0x10000 ? fe_area::kAreaSize - g_route.area_erased
+                                                                          : 0x10000;
+    if (const esp_err_t e = esp_flash_erase_region(nullptr, g_route.area + g_route.area_erased, n); e != ESP_OK)
+      return e;
+    g_route.area_erased += n;
+  }
+  return write_via_internal(true, g_route.area + off, src, len);
 }
 
 // Inflates m's data into g_work.inflated: its length, or 0 if it isn't exactly inflated_len
@@ -440,11 +544,18 @@ int on_chunk(const uint8_t *frame, const OtaClientMsg &m, uint8_t *out, size_t c
     if (strcmp(err, "bad_image") == 0 || strcmp(err, "wrong_chip") == 0) ota_session_reset();
     return refuse(err, out, cap);
   }
-  if (p.erase_len > 0 && esp_partition_erase_range(g_next, p.erase_off, p.erase_len) != ESP_OK)
+  route_feed(p.write_at, data, p.len);
+  // The plan's erase is in payload offsets: only the slot's part of it is the slot's (the
+  // area is erased as it is written, write_payload).
+  const uint32_t erase_end = p.erase_off + p.erase_len < slot_part_end() ? p.erase_off + p.erase_len : slot_part_end();
+  if (p.erase_len > 0 && erase_end > p.erase_off &&
+      esp_partition_erase_range(g_next, p.erase_off, erase_end - p.erase_off) != ESP_OK)
     return refuse("flash_error", out, cap);
   const int64_t t2 = esp_timer_get_time();
-  if (write_via_internal(p.write_at, data, p.len) != ESP_OK)
-    return refuse("flash_error", out, cap);
+  if (const esp_err_t e = write_payload(p.write_at, data, p.len); e != ESP_OK) {
+    if (e == ESP_ERR_INVALID_SIZE) ota_session_reset();
+    return refuse(e == ESP_ERR_INVALID_SIZE ? "too_large" : "flash_error", out, cap);
+  }
   const int64_t t3 = esp_timer_get_time();
   g_ct.erase_us += t2 - t1;
   g_ct.write_us += t3 - t2;
@@ -469,10 +580,16 @@ int on_finish(uint8_t *out, size_t cap) {
   uint8_t want[32], got[32];
   ota_session_sha256(want);
   const uint32_t size = ota_session_size(), v = ota_session_version(), t0 = millis();
-  const bool hash_ok = slot_sha256(g_next, size, got) && memcmp(got, want, 32) == 0;
+  const bool hash_ok = payload_sha256(size, got) && memcmp(got, want, 32) == 0;
+  // What the slot itself holds of it (the image; all of an older payload): the record the
+  // image checks at boot (app_version) is of those bytes.
+  const uint32_t in_slot = size < slot_part_end() ? size : slot_part_end();
+  uint8_t slot_digest[32];
+  const bool slot_ok = hash_ok && (in_slot == size ? (memcpy(slot_digest, got, 32), true)
+                                                   : slot_sha256(g_next, in_slot, slot_digest));
   esp_partition_pos_t pos = {g_next->address, g_next->size};
   esp_image_metadata_t md = {};
-  const bool image_ok = hash_ok && esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &pos, &md) == ESP_OK;
+  const bool image_ok = slot_ok && esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &pos, &md) == ESP_OK;
   log_line("verify %s: sha256=%s image=%s (%lu ms)", g_next->label, hash_ok ? "ok" : "MISMATCH",
            image_ok ? "ok" : "BAD", (unsigned long)(millis() - t0));
   if (!image_ok) {
@@ -495,8 +612,11 @@ int on_finish(uint8_t *out, size_t cap) {
   slot_key(kn, sizeof kn, 'n', g_next);
   slot_key(ks, sizeof ks, 's', g_next);
   g_ota.putUInt(kv, v);
-  g_ota.putUInt(kn, size);
-  g_ota.putBytes(ks, want, sizeof want);
+  g_ota.putUInt(kn, in_slot);
+  g_ota.putBytes(ks, slot_digest, sizeof slot_digest);
+  if (in_slot < size)
+    log_line("front end: %lu B into %s's area at 0x%lx", (unsigned long)(size - in_slot), g_next->label,
+             (unsigned long)g_route.area);
   if (esp_ota_set_boot_partition(g_next) != ESP_OK) {
     ota_session_reset();
     return refuse("flash_error", out, cap);

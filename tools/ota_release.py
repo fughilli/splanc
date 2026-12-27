@@ -15,8 +15,9 @@ Writes, for release X.Y.Z:
 With --target p4 (the ESP32-P4 player, docs/design/p4-c6-split.md section 5.1), from
 //firmware/player_app:esp32p4_player_c6_flashbundle:
   esp32p4-player-X.Y.Z.ota    the signed package (manifest with board 16 || the P4
-                              image, which carries its C6 front end's images too), what
-                              update_firmware / "Update over Wi-Fi" stream to a P4;
+                              payload: the image, then the C6 front end it carries,
+                              firmware/p4/frontend_area), what update_firmware /
+                              "Update over Wi-Fi" stream to a P4;
   esp32p4-player-X.Y.Z.tar    the P4's USB flash bundle with the same package inside.
 
 Refuses to sign when the key isn't the one whose public half is committed
@@ -50,6 +51,9 @@ TARGETS = {
         "package": "esp32p4-player",
         "bundle": "esp32p4-player",
         "app_offset": 0x10000,
+        # The C6 front end the P4 carries, in app0's area (firmware/p4/frontend_area): the
+        # package carries it after the image, padded to 4 KB (frontend_area/payload.py).
+        "front_end_offset": 0x700000,
     },
 }
 
@@ -103,6 +107,11 @@ def main():
     if len(app) != 1:
         sys.exit("ota_release: the bundle has no app image at the app offset")
     image = members[app[0]["file"]]
+    fe_off = target.get("front_end_offset")
+    fe = [i for i in manifest["images"] if fe_off is not None and int(i["offset"], 16) == fe_off]
+    if fe:
+        # The update payload: the image, 0xFF to the next 4 KB, then the front end.
+        image = image + b"\xff" * ((-len(image)) % 0x1000) + members[fe[0]["file"]]
 
     os.makedirs(a.out_dir, exist_ok=True)
     with tempfile.TemporaryDirectory() as d:

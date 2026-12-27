@@ -2,11 +2,25 @@
 
 import io
 import json
+import os
+import re
 import struct
 import tarfile
 import unittest
 
-from image_size import Check, ota_image, parse_table, read_bundle, smallest_ota_slot, space_at
+from image_size import (
+    AREA_SIZE,
+    P4_FRONTEND_AREAS,
+    Check,
+    areas_for,
+    image_len,
+    ota_image,
+    parse_table,
+    read_bundle,
+    smallest_ota_slot,
+    space_at,
+    split_payload,
+)
 
 
 def entry(label, typ, sub, off, size):
@@ -96,6 +110,53 @@ class ImageSizeTest(unittest.TestCase):
 
     def test_ota_image_follows_the_manifest(self):
         self.assertEqual(ota_image(b"M" * 108 + b"IMG", 108), b"IMG")
+
+
+class FrontEndAreaTest(unittest.TestCase):
+    """The P4's front-end areas (firmware/p4/frontend_area) and the update payload."""
+
+    def test_areas(self):
+        t = parse_table(TABLE)
+        areas = areas_for("esp32p4", t)
+        self.assertEqual(areas[0x700000], ("app0's front-end area", AREA_SIZE))
+        self.assertEqual(space_at(t, 0x900000, areas), ("app1's front-end area", AREA_SIZE))
+        self.assertEqual(areas_for("esp32c6", t), {})
+        with self.assertRaises(ValueError):
+            space_at(t, 0x900000)  # not without the areas
+
+    def test_area_inside_the_table_is_refused(self):
+        big = parse_table(
+            entry("app0", 0, 0x10, 0x10000, 0x300000) + entry("app1", 0, 0x11, 0x400000, 0x400000)
+        )
+        with self.assertRaises(ValueError):
+            areas_for("esp32p4", big)
+
+    def test_split_payload(self):
+        hdr = bytearray(24)
+        hdr[0], hdr[1], hdr[23] = 0xE9, 1, 1
+        img = bytes(hdr) + struct.pack("<II", 0x40000000, 5000) + b"a" * 5000
+        img += b"\0" * (((len(img) + 1 + 15) & ~15) - len(img)) + b"h" * 32
+        self.assertEqual(image_len(img), len(img))
+        bundle_blob = b"C6B1" + b"z" * 10
+        pay = img + b"\xff" * ((-len(img)) % 0x1000) + bundle_blob
+        self.assertEqual(split_payload(pay), (img, bundle_blob))
+        self.assertEqual(split_payload(img), (img, b""))  # an older payload: the image alone
+
+    def test_matches_the_firmware(self):
+        """The same areas as frontend_area.h, which the lamp uses."""
+        path = os.environ.get("FRONTEND_AREA_H")
+        if not path:
+            self.skipTest("FRONTEND_AREA_H not set")
+        with open(path) as f:
+            h = f.read()
+
+        def const(name):
+            return int(re.search(rf"{name} = (0x[0-9a-fA-F]+);", h).group(1), 16)
+
+        self.assertEqual(
+            P4_FRONTEND_AREAS, {const("kSlot0"): const("kArea0"), const("kSlot1"): const("kArea1")}
+        )
+        self.assertEqual(AREA_SIZE, const("kAreaSize"))
 
 
 if __name__ == "__main__":

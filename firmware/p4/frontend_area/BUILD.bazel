@@ -1,0 +1,66 @@
+"""Where the P4 keeps the C6 front end it carries: an area per app slot, outside the
+partition table (frontend_area.h; D-975, option A).
+
+frontend_area.h is header-only and dependency-free: the P4 player and the host tests use
+the same code. The P4 app links only the bundle's identity (c6_bundle_id.h); the bundle
+itself travels after the app image in the update payload and the USB flash
+(//firmware/player_app:esp32p4_player_c6_payload).
+"""
+
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+load("@rules_python//python:defs.bzl", "py_binary", "py_test")
+
+package(default_visibility = ["//visibility:public"])
+
+# For //tools/image_size, which checks its copy of the areas against this.
+exports_files(["frontend_area.h"])
+
+cc_library(
+    name = "frontend_area",
+    hdrs = ["frontend_area.h"],
+)
+
+cc_test(
+    name = "frontend_area_test",
+    srcs = ["frontend_area_test.cc"],
+    deps = [
+        ":frontend_area",
+        "@rules_requirements//cc:case",
+    ],
+)
+
+py_binary(
+    name = "bundle_id",
+    srcs = ["bundle_id.py"],
+)
+
+py_binary(
+    name = "payload",
+    srcs = ["payload.py"],
+)
+
+py_test(
+    name = "frontend_area_py_test",
+    srcs = [
+        "bundle_id.py",
+        "frontend_area_py_test.py",
+        "payload.py",
+    ],
+    imports = ["."],
+    main = "frontend_area_py_test.py",
+)
+
+# c6_bundle_id.h: the length and SHA-256 of the front-end bundle this build carries.
+genrule(
+    name = "c6_bundle_id_h",
+    srcs = ["//firmware/p4/c6flash:c6_bundle_frontend"],
+    outs = ["c6_bundle_id.h"],
+    cmd = "$(execpath :bundle_id) $(execpath //firmware/p4/c6flash:c6_bundle_frontend) $@",
+    tools = [":bundle_id"],
+)
+
+cc_library(
+    name = "c6_bundle_id",
+    hdrs = [":c6_bundle_id_h"],
+)
