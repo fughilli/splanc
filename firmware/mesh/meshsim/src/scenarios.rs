@@ -3473,25 +3473,47 @@ fn a_control_lost_to_a_deaf_member_is_sent_again() {
     assert_eq!(copies, 1);
     assert_eq!(st.resent, 1, "one copy, at RESEND_US");
     assert!(r.latency_ms[0] >= 400 && r.latency_ms[0] < 1_000, "{:?}", r.latency_ms);
-    // Deaf past the second copy (0.4 s and 1.2 s): still missing at the deadline, two copies.
+    // Deaf past the second copy (0.4 s and 1.2 s): the copy before the deadline (3 s, its last
+    // at 2.8 s) gets it there (1227 mesh_invite op 506: lost to a 4 s deafness).
+    let r0 = w.nodes[GW].stack.fanout.stats.resent;
     let (r, copies) = awaited(&mut w, 9_002, |w, ms| w.air.link_loss_oneway(GW, 1, if ms < 1_500 { 1.0 } else { 0.0 }));
+    let sent = w.nodes[GW].stack.fanout.stats.resent - r0;
+    eprintln!("deaf 1500 ms: complete {} latency {:?} ms, copies sent {sent}", r.complete, &r.latency_ms[..r.n]);
+    assert!(r.complete && r.status[0] == Status::Ok && copies == 1, "{r:?}");
+    assert!(r.latency_ms[0] >= 2_700 && r.latency_ms[0] < 3_000, "{:?}", r.latency_ms);
+    assert_eq!(sent, 3, "0.4 s, 1.2 s and 2.8 s");
+    // Deaf past the last copy: missing at the deadline, nothing applied.
+    let r0 = w.nodes[GW].stack.fanout.stats.resent;
+    let (r, copies) = awaited(&mut w, 9_003, |w, ms| w.air.link_loss_oneway(GW, 1, if ms < 2_900 { 1.0 } else { 0.0 }));
     assert!(!r.complete && r.status[0] == Status::Missing && copies == 0, "{r:?}");
-    assert_eq!(w.nodes[GW].stack.fanout.stats.resent, 3);
+    assert_eq!(w.nodes[GW].stack.fanout.stats.resent - r0, 3);
     // A healthy link: answered at once, nothing sent again.
-    let (r, copies) = awaited(&mut w, 9_003, |_, _| {});
-    assert!(r.complete && copies == 1 && w.nodes[GW].stack.fanout.stats.resent == 3, "{r:?}");
+    let r0 = w.nodes[GW].stack.fanout.stats.resent;
+    let (r, copies) = awaited(&mut w, 9_004, |_, _| {});
+    assert!(r.complete && copies == 1 && w.nodes[GW].stack.fanout.stats.resent == r0, "{r:?}");
 }
 
 /// Two awaited commands `gap_ms` apart (a slider's release, then a button) while the member is
 /// deaf both ways for `deaf_ms` from the first send; each with deadline `deadline_us`. Whether
 /// each reached the member (its answer arrived in time), and the copies the gateway sent.
-fn two_awaited(seed: u64, deaf_ms: i64, gap_ms: i64, deadline_us: i64) -> ([bool; 2], u32) {
+fn two_awaited(seed: u64, deaf_ms: i64, gap_ms: i64, deadline_us: i64, same: bool) -> ([bool; 2], splanc_mesh::gateway::FanoutStats) {
     use splanc_mesh::gateway::Status;
     let mut w = pair_mesh(seed);
-    let r0 = w.nodes[GW].stack.fanout.stats.resent;
+    // One command first, as on a lamp in use: a member never takes late a sequence below the
+    // first it accepted in a session (admin::Sessions), so without it the study measures that.
     let mut upto = [0, w.nodes[1].controls().len()];
+    let t = w.local(GW);
+    w.nodes[GW].stack.send_control_collect(t, CONN, 9_100, Targets::All, &set_uniforms_msg(&[(2, 0.75)], true, 0), 23, deadline_us).expect("sent");
+    let mut warm = 0;
+    while w.nodes[GW].stack.fanout.take_done().is_none() {
+        w.run_ms(10);
+        warm += 10;
+        answer_commits(&mut w, &mut upto, 0);
+        assert!(warm < 3_000, "warm-up command done");
+    }
+    let r0 = w.nodes[GW].stack.fanout.stats.resent;
     let ops = [9_101u32, 9_102];
-    let msgs = [set_uniforms_msg(&[(3, 0.5)], true, 0), set_uniforms_msg(&[(4, 0.25)], true, 0)];
+    let msgs = [set_uniforms_msg(&[(3, 0.5)], true, 0), set_uniforms_msg(&[(if same { 3 } else { 4 }, 0.25)], true, 0)];
     let alone = gap_ms >= 100_000;
     let mut ok = [false, alone];
     let mut done = [false, alone];
@@ -3518,10 +3540,12 @@ fn two_awaited(seed: u64, deaf_ms: i64, gap_ms: i64, deadline_us: i64) -> ([bool
     if !(ok[0] && ok[1]) && std::env::var("STUDY_DEBUG").is_ok() {
         let ss = w.nodes[1].stack.sessions.stats;
         let f = w.nodes[GW].stack.fanout.stats;
-        let applied: Vec<u32> = w.nodes[1].controls().iter().map(|c| c.2).filter(|&o| o >= 9_100).collect();
+        let applied: Vec<u32> = w.nodes[1].controls().iter().map(|c| c.2).filter(|&o| o > 9_100).collect();
         eprintln!("DEBUG deaf {deaf_ms} gap {gap_ms}: ok {ok:?} member accepted {} late {} stale {} held {} applied {applied:?}; gw resent {} superseded {} evicted {} dropped {}", ss.accepted, ss.late, ss.stale, ss.held, f.resent - r0, f.resend_superseded, f.resend_evicted, f.resend_dropped);
     }
-    (ok, w.nodes[GW].stack.fanout.stats.resent - r0)
+    let mut st = w.nodes[GW].stack.fanout.stats;
+    st.resent -= r0;
+    (ok, st)
 }
 
 /// Study (not a gate): how often a member's deafness loses an awaited command for good, alone
@@ -3533,13 +3557,37 @@ fn study_controls_lost_to_a_deaf_member() {
         for gap_ms in [100_000i64, 300, 700, 1_500] {
             let mut row = String::new();
             for deaf_ms in [300i64, 800, 1_300, 1_800, 2_500, 3_500] {
-                let (ok, resent) = two_awaited(90 + deaf_ms as u64, deaf_ms, gap_ms, deadline_ms * 1_000);
+                let (ok, st) = two_awaited(90 + deaf_ms as u64, deaf_ms, gap_ms, deadline_ms * 1_000, false);
+                let resent = st.resent;
                 let lost = |b: bool| if b { "." } else { "X" };
                 row += &format!(" deaf{deaf_ms:>5}:{}{} c{resent}", lost(ok[0]), lost(ok[1]));
             }
             eprintln!("STUDY deadline {deadline_ms} gap {:>6}:{row}", if gap_ms >= 100_000 { "alone".into() } else { gap_ms.to_string() });
         }
     }
+}
+
+/// 1227 rig-1 mesh_invite --ble (aa28): op 31250 Missing on both members, resent 0. One Wi-Fi
+/// copy of a control was lost and the next control, 300 ms later, took the one resend slot
+/// before its first copy was due (RESEND_US 400 ms). Two slots now: both arrive.
+#[test]
+fn a_lost_control_is_sent_again_when_the_next_follows_300_ms_later() {
+    let (ok, st) = two_awaited(97, 300, 300, 3_000_000, false);
+    eprintln!("lost once, next 300 ms later: ok {ok:?} resent {} evicted {}", st.resent, st.resend_evicted);
+    assert_eq!(ok, [true, true]);
+    assert_eq!(st.resend_evicted, 0);
+}
+
+/// A newer command that sets the same thing (a committed uniform, then the same uniform again)
+/// takes the older one's resend slot rather than another, and a member's answer to it answers
+/// the older too: it holds what the older set. The member is deaf past the older one's first
+/// copy, which is never sent (the newer took its slot first), and both operations end Ok.
+#[test]
+fn a_newer_command_setting_the_same_thing_answers_for_the_older() {
+    let (ok, st) = two_awaited(98, 1_000, 300, 3_000_000, true);
+    eprintln!("same setting, deaf 1 s: ok {ok:?} superseded {} covered {} resent {}", st.resend_superseded, st.covered, st.resent);
+    assert_eq!(ok, [true, true]);
+    assert_eq!((st.resend_superseded, st.covered), (1, 1));
 }
 
 /// The copy never applies a command twice: the member took the first copy but its answer was
