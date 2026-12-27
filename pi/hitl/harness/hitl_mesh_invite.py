@@ -190,7 +190,7 @@ def _mode_name(mode) -> str:
     return "closed"
 
 
-def run(args: argparse.Namespace) -> int:
+def run(args: argparse.Namespace, gang: list | None = None) -> int:
     os.makedirs(args.out, exist_ok=True)
     os.environ["HITL_SERIAL_CAPTURE"] = "0"  # the bridge owns the tty and logs every line
     bundle = _runfile(args.bundle)
@@ -236,7 +236,8 @@ def run(args: argparse.Namespace) -> int:
 
     with ExitStack() as stack:
         units = args.units or [None] * 3
-        for i, r in enumerate(acquire_gang(stack, units, args.server, args.owner)):
+        held = gang if gang is not None else acquire_gang(stack, units, args.server, args.owner)
+        for i, r in enumerate(held):
             _log(f"reserved {r._unit} ({r.id})")
             d = TimeDut(r, LABELS[i], args.out)
             d.url = ""
@@ -637,67 +638,178 @@ def run(args: argparse.Namespace) -> int:
                     out[k] = int(mm.group(1))
             return out
 
-        async def resend(p: dict) -> None:
+        # The radio knobs the proof makes the a<->c link lossy with (--resend-knobs), on a and c
+        # only; these are the firmware's defaults, put back after every block and on abort.
+        DEFAULT_KNOBS = ("TRIES 4", "RATE u 11", "PWR 20", "TXP min 8", "TXP start 18", "TXP auto")
+
+        def set_knobs(knobs: list[str]) -> None:
+            for d in (a, c):
+                for k in knobs:
+                    d.cmd(f"MESH {k}", "ok", 5.0)
+
+        def reset_knobs() -> None:
+            for d in (a, c):
+                for k in DEFAULT_KNOBS:
+                    try:
+                        d.cmd(f"MESH {k}", "ok", 5.0)
+                    except Exception as e:  # noqa: BLE001 — the MESH LEAVE below frees them too
+                        _log(f"{d.label}: knob reset {k!r}: {e!r}")
+
+        st["reset_knobs"] = reset_knobs
+
+        def nb_of(d: TimeDut, peer: int) -> dict:
+            """`d`'s MESH NB counters for neighbour `peer` (frame level)."""
+            m = d.mark()
+            d.send("MESH NB")
+            try:
+                d.wait_raw(r"\[mesh\] nbend", 8.0, m)
+            except TimeoutError:
+                pass
+            for t in d.since(m):
+                if f"[mesh] nb id={peer:04x} " in t:
+                    return {
+                        k: int(v)
+                        for k, v in re.findall(
+                            r"\b(rx|tx_ok|tx_fail|retries|rssi_avg|pwr)=(-?\d+)", t
+                        )
+                    }
+            return {}
+
+        def pct(xs: list[float], q: float):
+            if not xs:
+                return None
+            s = sorted(xs)
+            return s[min(len(s) - 1, int(round(q * (len(s) - 1))))]
+
+        async def resend_block(knobs: list[str], op0: int) -> dict:
             gw: Gw = st["gw"]
-            cid = st["ids"]["c"]
-            b.cmd("MESH AIR off", "ok", 5.0)
-            await asyncio.sleep(3.0)
-            before = gw_counts(gw_line(a))
+            cid, aid = st["ids"]["c"], st["ids"]["a"]
+            q: dict = {"knobs": knobs}
             inner = (
                 {"type": "set_brightness", "brightness": 0.55},
                 {"type": "set_crossfade", "position": 0.25, "mode": 0},
                 {"type": "set_brightness", "brightness": 0.45},
                 {"type": "set_crossfade", "position": 0.75, "mode": 0},
             )
-            ops = [700 + r for r in range(args.resend_n)]
-            t0 = time.monotonic()
-            # Sent without waiting for each direct reply (the app's pace does not wait either;
-            # a host-side stream stall must not end the phase): the pushed results decide.
-            sent_at = {}
-            for r, op in enumerate(ops):
-                msg = mesh_send(
-                    inner[r % 4],
-                    op,
-                    targets={"nodes": [cid], "skip_gateway": True},
-                    timeout_ms=args.resend_timeout_ms,
-                )
-                await gw.sock.send(_enc(msg))
-                sent_at[op] = round(time.monotonic() - t0, 2)
-                await asyncio.sleep(
-                    max(0.0, t0 + (r + 1) * args.resend_gap_ms / 1000 - time.monotonic())
-                )
-            status = {}
-            # With skip_gateway the gateway's direct reply is itself a result{opId, OK} with no
-            # members (mesh_gw.rs), which Gw files under results too: wait for the pushed one.
-            deadline = time.monotonic() + args.resend_timeout_ms / 1000 + 15.0
-            for op in ops:
-                res = None
-                while time.monotonic() < deadline:
-                    res = await gw.result(op, max(0.0, deadline - time.monotonic()))
-                    if res is None or res[1].get("members"):
-                        break
-                    await asyncio.sleep(0.1)
-                status[op] = member_status(res[1] if res else None).get(cid) or "NO_RESULT"
-            await asyncio.sleep(1.0)
-            after = gw_counts(gw_line(a))
+            ops = [op0 + r for r in range(args.resend_n)]
+            try:
+                set_knobs(knobs)
+                await asyncio.sleep(1.0)
+                before = gw_counts(gw_line(a))
+                nb0 = {"a": nb_of(a, cid), "c": nb_of(c, aid)}
+                ma, mc = a.mark(), c.mark()
+                t0 = time.monotonic()
+                # Sent without waiting for each direct reply (the app's pace does not wait
+                # either): the pushed results decide.
+                sent_at = {}
+                for r, op in enumerate(ops):
+                    msg = mesh_send(
+                        inner[r % 4],
+                        op,
+                        targets={"nodes": [cid], "skip_gateway": True},
+                        timeout_ms=args.resend_timeout_ms,
+                    )
+                    await gw.sock.send(_enc(msg))
+                    sent_at[op] = time.monotonic() - t0
+                    await asyncio.sleep(
+                        max(0.0, t0 + (r + 1) * args.resend_gap_ms / 1000 - time.monotonic())
+                    )
+                status, host_ms = {}, []
+                # With skip_gateway the gateway's direct reply is itself a result{opId, OK} with
+                # no members (mesh_gw.rs), which Gw files under results too: wait for the pushed one.
+                deadline = time.monotonic() + args.resend_timeout_ms / 1000 + 15.0
+                for op in ops:
+                    res = None
+                    while time.monotonic() < deadline:
+                        res = await gw.result(op, max(0.0, deadline - time.monotonic()))
+                        if res is None or res[1].get("members"):
+                            break
+                        await asyncio.sleep(0.1)
+                    status[op] = member_status(res[1] if res else None).get(cid) or "NO_RESULT"
+                    if res is not None and res[1].get("members"):
+                        host_ms.append((res[0] - t0 - sent_at[op]) * 1000)
+                await asyncio.sleep(1.0)
+                after = gw_counts(gw_line(a))
+                nb1 = {"a": nb_of(a, cid), "c": nb_of(c, aid)}
+            finally:
+                reset_knobs()
+            q["ok"] = sum(v == "MESH_MEMBER_OK" for v in status.values())
+            # Lost: the gateway's verdict that c never answered. No result: the gateway never
+            # ran the operation (it did not arrive), so it says nothing about the link.
+            q["lost"] = [op for op, v in status.items() if v == "MESH_MEMBER_MISSING"]
+            q["no_result"] = [op for op, v in status.items() if v == "NO_RESULT"]
+            q["other"] = {
+                str(op): v
+                for op, v in status.items()
+                if v not in ("MESH_MEMBER_OK", "MESH_MEMBER_MISSING", "NO_RESULT")
+            }
+            q["sent_at_s"] = {str(k): round(v, 2) for k, v in sent_at.items()}
+            q["gw"] = {k: after.get(k, 0) - before.get(k, 0) for k in after}
+            # Frame level: each side's unicast attempts to the other during the block.
+            q["frames"] = {
+                s: {
+                    k: nb1[s].get(k, 0) - nb0[s].get(k, 0)
+                    for k in ("rx", "tx_ok", "tx_fail", "retries")
+                }
+                | {"rssi_avg": nb1[s].get("rssi_avg"), "pwr": nb1[s].get("pwr")}
+                for s in ("a", "c")
+            }
+            # c executed: every op exactly once, in order (the replay guard and supersede may
+            # leave an older one out; that is not a duplicate).
+            applied = [
+                int(m.group(1))
+                for t in c.since(mc)
+                if (m := re.search(r"\[mesh\] ctl applied op=(\d+)", t))
+                and int(m.group(1)) in sent_at
+            ]
+            q["applied"] = len(applied)
+            q["duplicates"] = len(applied) - len(set(applied))
+            q["out_of_order"] = sum(
+                1 for i in range(1, len(applied)) if applied[i] < max(applied[:i])
+            )
+            # The harm out of order can do: an older value of the SAME setting (brightness:
+            # even r, crossfade: odd r) applied after a newer one, leaving the lamp wrong.
+            q["reverted"] = sum(
+                1
+                for i in range(1, len(applied))
+                if any(x > applied[i] and (x - applied[i]) % 2 == 0 for x in applied[:i])
+            )
+            gw_lat = [
+                float(m.group(2))
+                for t in a.since(ma)
+                if (m := re.search(r"gw result op=(\d+) .*?lat_ms=\[(\d+)", t))
+                and int(m.group(1)) in sent_at
+            ]
+            q["gw_lat_ms"] = {"p50": pct(gw_lat, 0.5), "p95": pct(gw_lat, 0.95), "n": len(gw_lat)}
+            q["host_lat_ms"] = {
+                "p50": pct(host_ms, 0.5) and round(pct(host_ms, 0.5)),
+                "p95": pct(host_ms, 0.95) and round(pct(host_ms, 0.95)),
+            }
+            return q
+
+        async def resend(p: dict) -> None:
+            b.cmd("MESH AIR off", "ok", 5.0)
+            await asyncio.sleep(3.0)
             p["n"], p["gap_ms"], p["timeout_ms"] = (
                 args.resend_n,
                 args.resend_gap_ms,
                 args.resend_timeout_ms,
             )
-            p["ok"] = sum(v == "MESH_MEMBER_OK" for v in status.values())
-            # Lost: the gateway's verdict that c never answered. No result: the gateway never
-            # ran the operation (it did not arrive), so it says nothing about the link.
-            p["lost"] = [op for op, v in status.items() if v == "MESH_MEMBER_MISSING"]
-            p["no_result"] = [op for op, v in status.items() if v == "NO_RESULT"]
-            p["other"] = {
-                str(op): v
-                for op, v in status.items()
-                if v not in ("MESH_MEMBER_OK", "MESH_MEMBER_MISSING", "NO_RESULT")
-            }
-            p["sent_at_s"] = sent_at
-            p["gw"] = {k: after.get(k, 0) - before.get(k, 0) for k in after}
-            b.cmd("MESH AIR on", "ok", 5.0)
+            # --resend-knobs: blocks separated by '|', each a ';'-list of MESH knobs ('' = defaults).
+            blocks = [
+                [k.strip() for k in s.split(";") if k.strip()] for s in args.resend_knobs.split("|")
+            ]
+            p["runs"] = []
+            try:
+                for j, knobs in enumerate(blocks):
+                    q = await resend_block(knobs, 700 + 100 * j)
+                    p["runs"].append(q)
+                    _log(f"resend block {j}: {json.dumps(q, default=str)[:1200]}")
+            finally:
+                b.cmd("MESH AIR on", "ok", 5.0)
+            last = p["runs"][-1] if p["runs"] else {}
+            for k in ("ok", "lost", "no_result", "other", "gw"):
+                p[k] = last.get(k)
 
         # ---- T2: a foreign mesh, and outside the pairing window -------------------------
         async def foreign(p: dict) -> None:
@@ -937,6 +1049,8 @@ def run(args: argparse.Namespace) -> int:
         try:
             asyncio.run(flow())
         finally:
+            if "reset_knobs" in st:
+                st["reset_knobs"]()
             for d in duts:
                 try:
                     d.cmd("MESH SCAN auto", "ok", 5.0)
@@ -1009,6 +1123,19 @@ def main() -> int:
     )
     ap.add_argument("--resend-gap-ms", type=int, default=300)
     ap.add_argument("--resend-timeout-ms", type=int, default=3000)
+    ap.add_argument(
+        "--resend-knobs",
+        default="",
+        help="resend blocks: '|'-separated, each a ';'-list of MESH radio knobs for a and c "
+        "(e.g. 'TXP fixed;TXP min 0;PWR 0;TRIES 1'); '' = one block at the defaults",
+    )
+    ap.add_argument(
+        "--ab-bundles",
+        default="",
+        help="base,fix flash bundles: alternate them in ONE reservation (--ab-rounds rounds, "
+        "ABBA order), each a full run into <out>/<k>-<tag>",
+    )
+    ap.add_argument("--ab-rounds", type=int, default=1)
     ap.add_argument("--form-timeout", type=float, default=40.0)
     ap.add_argument("--listed-timeout", type=float, default=60.0)
     ap.add_argument("--join-timeout", type=float, default=30.0)
@@ -1046,7 +1173,37 @@ def main() -> int:
     ap.add_argument(
         "--out", default=os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR", "/tmp/mesh_invite")
     )
-    return run(ap.parse_args())
+    args = ap.parse_args()
+    return run_ab(args) if args.ab_bundles else run(args)
+
+
+def run_ab(args: argparse.Namespace) -> int:
+    """Base and fix alternated (ABBA per two rounds) in one reservation: the air changes
+    over the minutes, so the pair must share it. Each run reflashes all three DUTs."""
+    import copy
+
+    bundles = dict(zip(("base", "fix"), args.ab_bundles.split(",")))
+    root = args.out
+    os.makedirs(root, exist_ok=True)
+    summary = []
+    with ExitStack() as stack:
+        gang = acquire_gang(stack, args.units or [None] * 3, args.server, args.owner)
+        for k in range(args.ab_rounds):
+            order = ("base", "fix") if k % 2 == 0 else ("fix", "base")
+            for tag in order:
+                a2 = copy.copy(args)
+                a2.bundle, a2.out = bundles[tag], os.path.join(root, f"{k}-{tag}")
+                try:
+                    rc = run(a2, gang)
+                except BaseException as e:  # noqa: BLE001 — the next run still gets the rig
+                    rc = repr(e)
+                    if isinstance(e, KeyboardInterrupt):
+                        raise
+                summary.append({"round": k, "tag": tag, "out": a2.out, "rc": rc})
+                with open(os.path.join(root, "ab.json"), "w") as f:
+                    json.dump(summary, f, indent=1)
+                _log(f"ab: round {k} {tag} rc={rc}")
+    return 0
 
 
 if __name__ == "__main__":
