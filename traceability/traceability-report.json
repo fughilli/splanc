@@ -20,9 +20,9 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 5958,
+    "test_cases": 5969,
     "test_cases_owned": 1095,
-    "test_cases_unowned": 4863,
+    "test_cases_unowned": 4874,
     "test_cases_quarantined": 0,
     "gaps": 139
   },
@@ -976,6 +976,14 @@
         "synthetic": true,
         "ran": true
       },
+      "//firmware/p4/tracker:synth_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
       "//firmware/p4/tracker:tracker_start_test": {
         "cases": 4,
         "owned": 0,
@@ -1303,6 +1311,14 @@
         "ran": true
       },
       "//firmware/player_app:effect_store_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//firmware/player_app:eh_frame_zero_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -3668,6 +3684,14 @@
         "synthetic": true,
         "ran": true
       },
+      "//pi/hitl/harness:p4_tracker_bench_imports": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
       "//pi/hitl/harness:preconnect_netstack": {
         "cases": 1,
         "owned": 1,
@@ -4089,7 +4113,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1614,
+        "cases": 1622,
         "owned": 192,
         "quarantined": 0,
         "owners": [
@@ -10030,6 +10054,16 @@
       "synthetic": true
     },
     {
+      "case": "//firmware/p4/tracker:synth_test#[target]",
+      "target": "//firmware/p4/tracker:synth_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//firmware/p4/tracker:tracker_start_test#tracker_start::a_later_queue_failing_releases_the_ones_made",
       "target": "//firmware/p4/tracker:tracker_start_test",
       "path": "tracker_start::a_later_queue_failing_releases_the_ones_made",
@@ -11062,6 +11096,16 @@
     {
       "case": "//firmware/player_app:effect_store_test#[target]",
       "target": "//firmware/player_app:effect_store_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:eh_frame_zero_test#[target]",
+      "target": "//firmware/player_app:eh_frame_zero_test",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -21969,6 +22013,16 @@
     {
       "case": "//pi/hitl/harness:p4_reserve_faults_imports#[target]",
       "target": "//pi/hitl/harness:p4_reserve_faults_imports",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//pi/hitl/harness:p4_tracker_bench_imports#[target]",
+      "target": "//pi/hitl/harness:p4_tracker_bench_imports",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -35405,6 +35459,86 @@
       "status": "passed",
       "declared": [],
       "file": "pi/hitl/tests/test_p4_reserve_faults_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_tracker_bench_core::test_a_boot_cut_at_its_start_line_still_reads",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_p4_tracker_bench_core::test_a_boot_cut_at_its_start_line_still_reads",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_p4_tracker_bench_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_tracker_bench_core::test_a_run_that_never_locked_or_crashed_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_p4_tracker_bench_core::test_a_run_that_never_locked_or_crashed_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_p4_tracker_bench_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_tracker_bench_core::test_fewer_frames_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_p4_tracker_bench_core::test_fewer_frames_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_p4_tracker_bench_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_tracker_bench_core::test_pairs_verdict",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_p4_tracker_bench_core::test_pairs_verdict",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_p4_tracker_bench_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_tracker_bench_core::test_psram_as_fast_as_internal_passes",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_p4_tracker_bench_core::test_psram_as_fast_as_internal_passes",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_p4_tracker_bench_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_tracker_bench_core::test_psram_clearly_slower_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_p4_tracker_bench_core::test_psram_clearly_slower_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_p4_tracker_bench_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_tracker_bench_core::test_the_next_boot_is_not_counted",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_p4_tracker_bench_core::test_the_next_boot_is_not_counted",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_p4_tracker_bench_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_tracker_bench_core::test_the_wrong_placement_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_p4_tracker_bench_core::test_the_wrong_placement_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_p4_tracker_bench_core.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_phase_timer::test_classify_remote",
