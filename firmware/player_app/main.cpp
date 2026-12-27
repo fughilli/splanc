@@ -871,6 +871,10 @@ static void ws_drop(uint16_t close_code) {
 static int fs_wq_open(const char *path, FILE **out);
 static void fs_wq_drain_here();
 static bool g_fs_writer_on = false;  // a writer task exists (or is being made)
+// With no heap for the writer task, the loop writes the queue one file per pass (answering
+// the phone in between) instead of all of it at once: one save held a C6's loopTask for up
+// to 1.7 s measured, over 2 s from its measured parts (fx.pb 1.26 s + mesh_look.bin 1.0 s).
+static void fs_wq_loop_pass();
 
 // Open a littlefs file with stdio buffering OFF. Every access here is a whole buffer
 // or a block-sized chunk and littlefs caches internally, so newlib's per-FILE 4 KB
@@ -1010,7 +1014,7 @@ static void fs_write_async(const char *path, const uint8_t *data, size_t len);
 static void fs_remove_async(const char *path);
 static void fs_persist_effect(const uint8_t *frame, size_t len);
 static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_len,
-                      bool remove_op);
+                      bool remove_op, bool next = false);
 
 #if defined(LM_NETSTACK)
 // The per-device TLS identity (device_cert.h): one blob, persisted through the same
@@ -1098,8 +1102,13 @@ extern "C" uint32_t lm_mesh_look_load(uint8_t *buf, uint32_t cap) {
 }
 
 extern "C" uint32_t lm_mesh_look_store(const uint8_t *buf, uint32_t len) {
-  if (buf == nullptr || len == 0) {
-    remove(kMeshLookPath);
+  // Queued, the removal too (an older queued record must not land after it), and written
+  // next after its fx.pb: ahead of anything queued before it (fs_wq::Queue::put_next).
+  // No heap for the op: in place, as before.
+  const bool gone = buf == nullptr || len == 0;
+  if (fs_wq_put(kMeshLookPath, buf, gone ? 0 : len, nullptr, 0, gone, true)) return 1;
+  if (gone) {
+    fs_remove(kMeshLookPath);
     return 1;
   }
   return fs_write_file(kMeshLookPath, buf, len) ? 1 : 0;
@@ -8224,6 +8233,7 @@ void loop() {
   }
   if (fs_ok) {
     LOOP_TIMED("fx_sel_save", flush_fx_sel_save());
+    LOOP_TIMED("fs_wq", fs_wq_loop_pass());
   }
   LOOP_TIMED("perf_report", emit_perf_report_if_due());
   emit_fps_lag_if_changed();
@@ -8430,6 +8440,7 @@ static constexpr UBaseType_t kFsWriterPrio = tskIDLE_PRIORITY + 2;
 static uint32_t g_fs_writer_free_min = UINT32_MAX;  // its least free stack seen (bytes)
 static uint32_t g_fs_async_n = 0;                    // ops queued / done in place (no room)
 static uint32_t g_fs_async_inplace = 0;
+static uint32_t g_fs_writer_refused = 0;  // writer tasks refused (no heap for the stack)
 
 static void fs_wq_lock() { xSemaphoreTake(g_fs_wq_mtx, portMAX_DELAY); }
 static void fs_wq_unlock() { xSemaphoreGive(g_fs_wq_mtx); }
@@ -8586,7 +8597,7 @@ static void fs_remove(const char *path) {
 // Queue a write of `a ++ b` (or a removal) of `path` for the writer task. false: not queued
 // (no heap, queue full): the caller does it in place, as before.
 static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_len,
-                      bool remove_op) {
+                      bool remove_op, bool next) {
   if (!fs_ok) return false;
   if (g_fs_wq_mtx == nullptr) {
     g_fs_wq_mtx = xSemaphoreCreateMutex();  // (loopTask: the only task that queues)
@@ -8597,7 +8608,7 @@ static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const ui
   if (op == nullptr) return false;
   fs_wq::Op *gone = nullptr;
   fs_wq_lock();
-  const bool ok = g_fs_wq.put(op, &gone);
+  const bool ok = next ? g_fs_wq.put_next(op, &gone, kEffectPath, kEffectSelPath) : g_fs_wq.put(op, &gone);
   const bool spawn = ok && !g_fs_writer_on;
   if (spawn) g_fs_writer_on = true;
   fs_wq_unlock();
@@ -8612,10 +8623,50 @@ static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const ui
     fs_wq_lock();
     g_fs_writer_on = false;
     fs_wq_unlock();
-    g_fs_async_inplace++;
-    fs_wq_drain_here();  // no heap for the task: write it here, as before
+    g_fs_writer_refused++;  // no heap for the task: the loop writes it, one file per pass
   }
   return true;
+}
+
+// No writer task: the queued op of `path` onto the flash now, on loopTask (an effect save's
+// answer waits for its fx.pb, as when the whole queue was written here).
+static void fs_wq_write_now(const char *path) {
+  fs_wq_lock();
+  const bool task = g_fs_writer_on;
+  fs_wq_unlock();
+  if (task) return;
+  const uint32_t prio = lm_prio_below_render();
+  if (fs_wq::step_path(g_fs_wq, path, fs_wq_lock, fs_wq_unlock, fs_wq_apply, fs_wq_free) > 0) g_fs_async_inplace++;
+  lm_prio_restore(prio);
+}
+
+// Each loop pass: queued ops and no writer task: try the task again (the heap may be back),
+// else write ONE op here, the oldest. The phone is answered between two of them.
+static void fs_wq_loop_pass() {
+  if (g_fs_wq_mtx == nullptr) return;
+  fs_wq_lock();
+  const bool work = !g_fs_wq.idle() && !g_fs_writer_on;
+  if (work) g_fs_writer_on = true;
+  fs_wq_unlock();
+  if (!work) return;
+  if (xTaskCreate(fs_writer_task, "fsw", kFsWriterStack, nullptr, kFsWriterPrio, nullptr) == pdPASS) return;
+  fs_wq_lock();
+  g_fs_writer_on = false;
+  fs_wq_unlock();
+  g_fs_writer_refused++;
+  const uint32_t prio = lm_prio_below_render();
+  const int r = fs_wq::step(g_fs_wq, fs_wq_lock, fs_wq_unlock, fs_wq_apply, fs_wq_free);
+  lm_prio_restore(prio);
+  if (r <= 0) return;
+  g_fs_async_inplace++;
+  fs_wq_lock();
+  const int left = g_fs_wq.queued();
+  fs_wq_unlock();
+  if (left == 0) {
+    Log().printf("[fs] loop wrote the queue: %lu queued, %lu in place, task refused %lu\n",
+                 (unsigned long)g_fs_async_n, (unsigned long)g_fs_async_inplace,
+                 (unsigned long)g_fs_writer_refused);
+  }
 }
 
 // The control link's writes (an effect change's fx.pb, the coalesced fx_sel.pb, keypoints,
@@ -8632,8 +8683,14 @@ static void fs_remove_async(const char *path) {
 // A new deck-A effect (an upload, a store load, a mesh share): its frame resumes at boot, and
 // the old effect's selection / uniforms go, in that order.
 static void fs_persist_effect(const uint8_t *frame, size_t len) {
+  // As before: the frame, then the old selection's removal. With no writer task both are on
+  // the flash before the answer, in the same pass: a power cut between them (one removal, ~3 ms)
+  // leaves the new effect with the old selection. (Through the writer task that gap is the
+  // task's wait between two ops.) mesh_look.bin follows next (lm_mesh_look_store).
   fs_write_async(kEffectPath, frame, len);
   fs_remove_async(kEffectSelPath);
+  fs_wq_write_now(kEffectPath);
+  fs_wq_write_now(kEffectSelPath);
 }
 
 // Uniform keypoint store hooks (ffi.rs lm_kp_set_store): one small file per
