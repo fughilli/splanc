@@ -32,7 +32,8 @@ pub unsafe extern "C" fn ns_mesh_discovery(m: *mut Mesh, now_us: i64, beacon: *m
     let orphan = m.stack.plan_ble(now_us, session);
     let linked = m.stack.node.backhaul.ble.link.is_some();
     let linkable = m.stack.node.backhaul.ble.linkable() && !session;
-    let d = duties(&Situation { in_mesh, gateway: in_mesh && session, session, linked, orphan, asked: m.stack.nearby_asked(now_us), invitable });
+    let relink = m.stack.node.backhaul.ble.relinking(now_us);
+    let d = duties(&Situation { in_mesh, gateway: in_mesh && session, session, linked, orphan, relink, asked: m.stack.nearby_asked(now_us), invitable });
     let s = &mut m.stack;
     s.disco.hello = d.hello;
     s.disco.flags = (invitable as u8 * HELLO_INVITABLE) | (d.busy as u8 * HELLO_BUSY) | (m.touch as u8 * HELLO_TOUCH);

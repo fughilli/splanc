@@ -3204,6 +3204,146 @@ fn ble_world_of(n: usize, seed: u64) -> World {
     w
 }
 
+/// A BLE-only member loses its link while the app's Nearby list is open and strangers are in
+/// range: its parent keeps the one connection free for it instead of reading the strangers'
+/// hellos one after the other (rig-2, 2026-12-27: away for 45 s, five strangers linked meanwhile).
+#[test]
+fn a_parent_that_lost_its_member_waits_for_it() {
+    let mut w = ble_world_of(10, 49);
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    w.run_until(15_000, |w| w.nodes[GW].stack.gw_nearby.get(id(3)).is_some_and(|l| l.e.has_key)).expect("listed");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(3)).unwrap();
+    let cmd = sign_invite(&w, &w.admin, id(3), l.e.key_hash, l.e.nonce);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_until(30_000, |w| is_member(w, 3)).expect("joined");
+    w.run_until(20_000, |w| w.nodes[3].synced(SESSION)).expect("c syncs");
+    assert!(w.ble_linked(2, 3));
+    // Strangers heard only over Bluetooth, each worth a discovery link.
+    for k in 4..10 {
+        for i in 0..k {
+            w.air.link(i, k, None);
+        }
+        w.ble_range(2, k, -50);
+        w.nodes[k].stack.disco.hello = true;
+        w.power_on(k, None);
+    }
+    w.run_ms(3_000);
+    let links = w.nodes[2].stack.node.backhaul.ble.stats.connects;
+    w.ble_drop(2);
+    // c is out of earshot for a while (a 3 % scan can miss a lamp for that long).
+    w.ble.range.retain(|&r, _| r != (2, 3) && r != (1, 3));
+    for _ in 0..20 {
+        let t = w.local(GW);
+        w.nodes[GW].stack.watch_nearby(t, true);
+        w.run_ms(1_000);
+        assert!(w.nodes[2].stack.node.backhaul.ble.linkable(), "b's connection is free");
+    }
+    assert_eq!(w.nodes[2].stack.node.backhaul.ble.stats.connects, links, "no stranger in between");
+    w.ble_range(2, 3, -58);
+    let back = w.run_until(10_000, |w| w.ble_linked(2, 3)).expect("linked again");
+    assert!(back < 5_000, "{back} ms after it was heard");
+}
+
+/// A weak Bluetooth link that keeps dropping: the lost member listens hard for at most 60 s in
+/// any 10 minutes (it may be on an AP, and each second costs it Wi-Fi), and still comes back
+/// every time.
+#[test]
+fn a_flapping_member_link_listens_hard_only_so_long() {
+    use splanc_mesh::discovery::{duties, Situation, SCAN_DUTY_RELINK};
+    // (seconds out of reach after each drop, seconds from drop to drop)
+    for (gone_s, every_s) in [(40, 60), (2, 20), (300, 330)] {
+        let mut w = ble_world(53);
+        let t = w.local(GW);
+        w.nodes[GW].stack.watch_nearby(t, true);
+        w.run_until(15_000, |w| w.nodes[GW].stack.gw_nearby.get(id(3)).is_some_and(|l| l.e.has_key)).expect("listed");
+        let l = *w.nodes[GW].stack.gw_nearby.get(id(3)).unwrap();
+        let cmd = sign_invite(&w, &w.admin, id(3), l.e.key_hash, l.e.nonce);
+        let t = w.local(GW);
+        w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+        w.run_until(30_000, |w| is_member(w, 3)).expect("joined");
+        w.run_until(20_000, |w| w.nodes[3].synced(SESSION)).expect("c syncs");
+        let (mut hard, mut back) = (Vec::new(), 0);
+        for s in 0..1_800 {
+            if s % every_s == 0 {
+                w.ble_drop(3);
+                w.ble.range.retain(|&r, _| r != (2, 3) && r != (1, 3));
+            }
+            if s % every_s == gone_s {
+                w.ble_range(2, 3, -58);
+            }
+            w.run_ms(1_000);
+            if s % every_s == every_s - 1 {
+                back += w.ble_linked(2, 3) as u32;
+            }
+            let t = w.local(3);
+            let ble = &w.nodes[3].stack.node.backhaul.ble;
+            let d = duties(&Situation { in_mesh: true, orphan: w.ble.wants_parent[3], relink: ble.relinking(t), ..Situation::default() });
+            hard.push((d.scan_permille == SCAN_DUTY_RELINK) as u32);
+        }
+        let worst = hard.windows(600).map(|x| x.iter().sum::<u32>()).max().unwrap();
+        let first = hard[..60].iter().sum::<u32>();
+        eprintln!("gone {gone_s} s every {every_s} s: listened hard {worst} s in the worst 10 min, {} s of 1800; back {back} times", hard.iter().sum::<u32>());
+        // (+ 2: counted in whole seconds.)
+        assert!(worst <= 62, "gone {gone_s} s every {every_s} s: {worst} s in 10 minutes");
+        assert!(first >= 1, "it does listen hard after a loss");
+        assert_eq!(back, 1_800 / every_s as u32, "gone {gone_s} s every {every_s} s: back each time");
+    }
+}
+
+/// While b keeps its connection free for the member it lost, the app's Nearby list stays as
+/// it is, and a lamp on it can be invited: an invite's link does not wait.
+#[test]
+fn nearby_works_while_a_parent_waits_for_its_member() {
+    let mut w = ble_world_of(5, 57);
+    w.ble.range.remove(&(1, 3)); // b is the only one that can link to c
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    w.run_until(15_000, |w| w.nodes[GW].stack.gw_nearby.get(id(3)).is_some_and(|l| l.e.has_key)).expect("listed");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(3)).unwrap();
+    // A second lamp in no mesh, heard only by b over Bluetooth.
+    for i in 0..4 {
+        w.air.link(i, 4, None);
+    }
+    w.ble_range(2, 4, -50);
+    w.nodes[4].stack.disco.hello = true;
+    w.power_on(4, None);
+    let t = w.local(4);
+    w.nodes[4].stack.invite_rx.window_until_us = t + splanc_mesh::invite::PAIRING_WINDOW_US;
+    let has_key = |w: &World| w.nodes[GW].stack.gw_nearby.get(id(4)).is_some_and(|l| l.e.has_key);
+    w.run_until(60_000, has_key).expect("the second is listed");
+    let cmd = sign_invite(&w, &w.admin, id(3), l.e.key_hash, l.e.nonce);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_until(30_000, |w| is_member(w, 3)).expect("joined");
+    w.run_until(20_000, |w| w.nodes[3].synced(SESSION)).expect("c syncs");
+    // Past the discovery link it was invited over: c on a member's link of its own.
+    w.run_ms(15_000);
+    w.run_until(60_000, |w| w.ble_linked(2, 3)).expect("c is b's");
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    w.run_ms(5_000);
+    w.run_until(60_000, has_key).expect("the second is still listed");
+    w.ble_drop(2);
+    w.ble.range.retain(|&r, _| r != (2, 3) && r != (1, 3));
+    for s in 0..10 {
+        let t = w.local(GW);
+        w.nodes[GW].stack.watch_nearby(t, true);
+        w.run_ms(1_000);
+        let t = w.local(GW);
+        assert!(w.nodes[GW].stack.gw_nearby.iter(t).any(|l| l.e.node == id(4) && l.e.has_key), "{s} s: still listed");
+    }
+    let t = w.local(2);
+    assert!(w.nodes[2].stack.node.backhaul.ble.relinking(t), "b still waits for c");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(4)).unwrap();
+    let cmd = sign_invite(&w, &w.admin, id(4), l.e.key_hash, l.e.nonce);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    let ms = w.run_until(30_000, |w| is_member(w, 4)).expect("invited meanwhile");
+    assert!(ms < 15_000, "joined after {ms} ms");
+}
+
 /// Lamps that have been on for a while get their mesh and join, all in each other's Bluetooth
 /// and Wi-Fi range: none asks another for a link (mesh_ble_proof in trains 1226-455 and -456, and
 /// with a grace that ran from the key instead of the join, on rig-1).

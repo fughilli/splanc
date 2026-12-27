@@ -1428,7 +1428,8 @@ impl World {
                     u.set_validated(true);
                 }
             }
-            if !self.ble.range.is_empty() {
+            // (Also with nobody in range any more: a lamp still scans and plans.)
+            if !self.ble.range.is_empty() || !self.ble.session.is_empty() {
                 self.ble_step();
             }
             // The app answers renewal requests in the background (Q11): same session, later

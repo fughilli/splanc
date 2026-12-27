@@ -575,6 +575,15 @@ it left the new member unreachable for 45 s on rig-2.) An invited lamp that has 
 of this mesh 20 s after the invite ended loses the link again. A lamp that joined (its beacon
 names this mesh) leaves the nearby table and any pending delivery.
 
+**After a member link drops,** both ends make room for the next one for up to 30 s. The lamp that
+lost its parent and hears no mesh on the air scans at 20 % instead of 3 % (an advert every 200 ms
+falls into a 3 % scan once in 7 s; on rig-2 such a lamp was gone for 45 s). Neither end uses its one
+connection to read a nearby lamp's hello meanwhile; an invite still goes out at once, and the Nearby
+list keeps what it has. The 30 s are a budget, because the lamp may also be on an access point: what
+the reconnect didn't use stays for the next loss, and used time comes back at 1 s per 20 s. A link
+that keeps dropping costs at most 60 s of such scanning in any 10 minutes. A lamp with a control
+session never scans.
+
 **What an attempt costs Wi-Fi.** The lamp hears no Wi-Fi while it listens for the peer's
 advert. A change the app sends has 150 ms to arrive, and mesh repeats come after 400 ms, so what
 counts is that a frame's quick radio retries reach past one window. Measured on six C6s (two
