@@ -7,11 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "firmware/player_app/planned_restart.h"
 #include "firmware/player_app/player_ffi.h"
 #include "firmware/player_app/serial_log.h"
-
-// netstack_transport.h (weak: the vendor-stack bench images have no netstack).
-void netstack_prepare_restart(void) __attribute__((weak));
 
 namespace {
 
@@ -115,8 +113,7 @@ void safe_start_poll(bool way_out, bool rendering) {
       Log().printf("[safe] no way to reach this lamp since it started: restarting (failed %u)\n",
                    (unsigned)g_kept.fails);
       delay(100);  // let the log drain
-      if (netstack_prepare_restart) netstack_prepare_restart();
-      esp_restart();
+      lm_planned_restart();
   }
 }
 

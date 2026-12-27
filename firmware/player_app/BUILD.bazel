@@ -1307,6 +1307,19 @@ cc_test(
     deps = [":incident_ring"],
 )
 
+# Every software reset of the P4 (a panic's too) also resets the Ethernet MAC.
+cc_library(
+    name = "restart_eth_p4",
+    srcs = ["restart_eth_p4.cpp"],
+    linkopts = ["-Wl,--wrap=esp_restart_noos"],
+    target_compatible_with = select({
+        "@embedded//platforms:is_esp32p4": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = ["@embedded//libs/board:arduino_core"],
+    alwayslink = True,
+)
+
 # The firmware half: the ring in RTC no-init RAM, the snapshot, the panic wrap and the
 # shutdown handler. Linked by the C6 player, the C6 front end and the P4 player.
 cc_library(
@@ -1828,6 +1841,7 @@ cc_library(
         "pdm.h",
         "unmapped_layout.h",
         "fs_write_queue.h",
+        "planned_restart.h",
         "restart_quiesce.h",
         "player_module.h",
         "player_ffi.h",
@@ -2528,6 +2542,7 @@ P4_PLAYER_MODULES = select({
         "ota_p4.cpp",
         "p4_health.h",
         "pdm.h",
+        "planned_restart.h",
         "player_ffi.h",
         "player_module.h",
         "restart_quiesce.h",
@@ -2581,6 +2596,7 @@ P4_PLAYER_MODULES = select({
         ":mesh_grid",
         ":net_arena",
         ":player_ffi",
+        ":restart_eth_p4",
         ":ws_codec",
         "//firmware/landing:landing_page",
         "//firmware/netout:netout_ffi_hdr",
@@ -2748,6 +2764,7 @@ cc_binary(
         "main.cpp",
         "never_pins.h",
         "pdm.h",
+        "planned_restart.h",
         "player_ffi.h",
         "player_module.h",
         "restart_quiesce.h",
@@ -2846,6 +2863,7 @@ cc_binary(
         "main.cpp",
         "never_pins.h",
         "pdm.h",
+        "planned_restart.h",
         "player_ffi.h",
         "player_module.h",
         "restart_quiesce.h",
@@ -3498,6 +3516,17 @@ py_test(
     deps = ["@rules_python//python/runfiles"],
 )
 
+# No restart of the player bypasses planned_restart.h.
+py_test(
+    name = "planned_restart_test",
+    srcs = ["tests/test_planned_restart.py"],
+    data = glob([
+        "*.cpp",
+        "*.h",
+    ]),
+    main = "tests/test_planned_restart.py",
+)
+
 # Boot-heap budget: the player image must leave enough heap at boot for 1024+1024 LEDs
 # (led_store_begin: LED buffers + kRuntimeHeapReserve + kHeapFloor). Predicted from the
 # ELF's static RAM against a HITL-measured calibration (boot_heap_budget.json); fails
@@ -3674,6 +3703,7 @@ py_test(
         "main.cpp",
         "net_output.cpp",
         "pdm.h",
+        "planned_restart.h",
         "restart_quiesce.h",
         "safe_start.cpp",
         "safe_start.h",
@@ -3715,6 +3745,7 @@ py_test(
         "fs_write_queue.h",
         "main.cpp",
         "pdm.h",
+        "planned_restart.h",
         "player_module.h",
         "restart_quiesce.h",
         "safe_start.cpp",
