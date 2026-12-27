@@ -1236,3 +1236,25 @@ def test_the_bep_duration_is_read_in_both_spellings():
 def test_path_limited_tests_are_exempt():
     text = '[soak.tests]\n"//a:soak" = ["x"]\n[gated.tests]\n"//a:gated" = ["y"]\n'
     assert vc.path_limited(text) == {"//a:soak", "//a:gated"}
+
+
+FAST_REJOIN_LOST_ONLY = """\
+reserved: id=fc4113c1b16b0994 on http://hitl-rig-2:8087 unit=c6-11f914 class=pr-ci waited=603s
+DUT console lost a command: deaf: the DUT console lost deaf even after a re-send (rounds [2])
+FAST_REJOIN_JSON {"verdict": "FAIL"}
+RESULT unit=c6-11f914 deaf=2/2 p50=12.168 max=15.8 bound=18 alt=2 resends=1 verdict=FAIL
+"""
+
+
+def test_fast_rejoin_lost_console_command_alone_is_a_bench_failure():
+    assert vc.classify_attempt(FAST_REJOIN_LOST_ONLY) == ("rig", "dut_console on hitl-rig-2")
+
+
+def test_fast_rejoin_real_problem_next_to_a_lost_command_stays_a_test_failure():
+    log = (
+        "reserved: id=x on http://hitl-rig-2:8087 unit=c6-11f914 class=pr-ci waited=1s\n"
+        "RESULT unit=c6-11f914 soft=2/3 p50=10 max=None bound=15 alt=0 verdict=FAIL\n"
+        "  PROBLEM: soft: 1/3 rounds not back on wss within 15 s\n"
+        "DUT console lost a command: deaf: the DUT console lost deaf even after a re-send\n"
+    )
+    assert vc.classify_attempt(log)[0] == "test"
