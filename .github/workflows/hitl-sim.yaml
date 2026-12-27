@@ -47,10 +47,14 @@ jobs:
           V: ${{ matrix.v }}
         run: |
           # V: "name:arg=v,arg=v" (exp/speed.py); one variant per runner so they do not share CPUs
-          n=${V%%:*}; args=${V#*:}; [ "$args" = "$V" ] && args=""
-          nproc; grep -m1 "model name" /proc/cpuinfo
-          timeout 3000 python3 -u exp/speed.py "$n" ${args//,/ } 2>&1 | tee speed.txt || true
-          echo "N=$n" >> "$GITHUB_ENV"
+          # several variants in one job ("a:..|b:..") run in turn on the same runner, so they compare
+          nproc; grep -m1 "model name" /proc/cpuinfo | tee speed.txt
+          IFS='|' read -ra L <<< "$V"
+          for v in "${L[@]}"; do
+            n=${v%%:*}; args=${v#*:}; [ "$args" = "$v" ] && args=""
+            timeout 3000 python3 -u exp/speed.py "$n" ${args//,/ } 2>&1 | tee -a speed.txt || true
+          done
+          echo "N=${V%%:*}" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
