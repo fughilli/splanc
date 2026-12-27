@@ -1865,7 +1865,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         probe.gen = self.wall.rec.map_or(0, |r| r.gen).wrapping_add(1);
         probe.origin = self.me();
         let mut b = [0u8; RECORD_MAX];
-        let Some(n) = probe.encode(&mut b) else { return };
+        let Some(n) = probe.encode(self.time.mesh_us(now_us), &mut b) else { return };
+        #[cfg(feature = "host")]
+        let n = if self.wall.v1 { n - crate::wallclock::LATER } else { n };
         match self.send_admin(now_us, conn, Port::Clock, &b[..n], None) {
             // No member confirmed yet: it is still this node's clock (its schedules map
             // through it); the next round tries the members again.
@@ -2021,11 +2023,14 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             // The wall clock (RTC PR-8). Admin-class: signed, or envelope trust on a dev mesh
             // (the router refuses envelope framing on a mesh that holds an admin key).
             Port::Clock => match WallRecord::decode(body) {
-                Some(r) => {
-                    if self.wall.holds_off(now_us, &r, self.time.disagrees()) {
-                        self.wall.stats.ignored += 1;
-                    } else if self.wall.take(now_us, self.me(), r) {
-                        on(Event::WallClock { gen: r.gen, origin: r.origin });
+                Some((r, sent_ms)) => {
+                    #[cfg(feature = "host")]
+                    let sent_ms = sent_ms.filter(|_| !self.wall.v1);
+                    let r = if self.time.shared() { self.wall.to_ours(self.time.mesh_us(now_us), self.time.gap_us(), r, sent_ms) } else { Some(r) };
+                    if let Some(r) = r {
+                        if self.wall.take(now_us, self.me(), r) {
+                            on(Event::WallClock { gen: r.gen, origin: r.origin });
+                        }
                     }
                 }
                 None => self.wall.stats.bad += 1,

@@ -917,9 +917,14 @@ What such a jump does to what the lamp plays:
 - The running effect isn't loaded again. Its `time` jumps to the show's; `dt` stays one frame.
 - Queued `apply_at` changes and glides move with the show epoch. Nothing is applied twice, and a
   change whose time has passed is applied with the next frame.
-- The wall clock, and with it the schedules, doesn't jump: the record in force is moved along, and
-  a member takes a record that moves its clock by more than 1 s only when a second one confirms it.
-  The gateway sends that one after 2 s.
+- The wall clock, and with it the schedules, doesn't jump: the record in force is moved along.
+
+A clock or a zone the user sets takes effect at once, also while two times are heard. The `CLOCK`
+record is made in the gateway's mesh time and says when it was sent in it, so a member whose mesh
+time is another one converts it. It waits for the record's second copy, 2 s later, in one case only:
+the sender's time is more than 3 s behind its own and it hears no other time yet, which a record
+long on its way looks like too. The zone doesn't wait. A record from firmware 1.19.x has no such
+stamp and is taken as it is.
 
 ### 6.3 Mapping the show clock
 

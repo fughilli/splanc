@@ -116,3 +116,25 @@ def test_mesh_times_afterwards() -> None:
     assert "apart at the end" in core.time_problems(core.time_apart(st))[0][0]
     st["d"] = st["d"][:5]
     assert core.time_problems(core.time_apart(st))[1]
+
+
+def set_lines(took: float = 700.0, late: float = 0.0, tz: str = "JST-9") -> list:
+    took_line = "[mt] clock taken gen=9 origin=ffcc wmm=1 err_us=9 src=3 zone_changed=1"
+    clock = f'[clock] valid=1 src=mesh unix_ms={int(9_003_000 - late)} local=x off=0 tz="{tz}"'
+    return [(1_000.0 + took, took_line), (4_000.0, clock)]
+
+
+def test_a_clock_the_user_sets() -> None:
+    def judge(off: float | None = -42.0, a: float = 0.0, **c) -> tuple:
+        lines = {"a": set_lines(late=a)[1:], "b": set_lines(), "c": set_lines(**c)}
+        return core.set_problems(1_000.0, lines, "JST-9", off)
+
+    assert judge() == ([], [])
+    assert "3.5 s" in judge(took=3_500.0)[0][0]
+    assert "apart" in judge(late=70.0)[0][0] and "zone" in judge(tz="UTC0")[0][0]
+    assert judge(off=3.0)[1] and judge(off=None)[1]
+    lines = {"a": set_lines()[1:], "b": []}
+    why, miss = core.set_problems(1_000.0, lines, "JST-9", 40.0)
+    assert "never" in why[0] and "printed no clock" in miss[0]
+    st = "[mt] st synced now=1 mesh=1 off=0 rep=synced qoff=-41250 qerr=80 spread=1 src=3/3"
+    assert core.own_off_ms(["x", st]) == -41.25 and core.own_off_ms([]) is None

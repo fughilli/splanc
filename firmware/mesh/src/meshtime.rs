@@ -580,7 +580,7 @@ pub struct MeshTime {
     old: bool,
 }
 
-/// Since when another time is heard, how far apart, and when that last shrank.
+/// Since when another time is heard, how far ahead of ours, and when that last shrank.
 #[derive(Clone, Copy, Debug)]
 struct Dissent {
     since_us: i64,
@@ -946,9 +946,9 @@ impl MeshTime {
             self.dissent = None;
             return None;
         };
-        let gap = (other.offset_us - mine).abs();
+        let gap = other.offset_us - mine;
         let d = self.dissent.get_or_insert(Dissent { since_us: now_us, gap_us: gap, shrunk_us: now_us });
-        if gap < d.gap_us / 10 * 9 {
+        if gap.abs() < d.gap_us.abs() / 10 * 9 || (gap < 0) != (d.gap_us < 0) {
             (d.gap_us, d.shrunk_us) = (gap, now_us);
         }
         let d = *d;
@@ -966,9 +966,16 @@ impl MeshTime {
         (loses && now_us - d.since_us >= hold || anyway).then_some(Estimate { offset_us: other.offset_us, err_us: other.err_us, agree: 1, confidence: Confidence::Low })
     }
 
-    /// Another time is heard in the mesh, and which one it will be is not settled.
-    pub fn disagrees(&self) -> bool {
-        self.dissent.is_some()
+    /// Another time is heard in the mesh and which one it will be is not settled: about how far
+    /// it is ahead of ours (0: none).
+    pub fn gap_us(&self) -> i64 {
+        self.dissent.map_or(0, |d| d.gap_us)
+    }
+
+    /// Ours is a time shared with others, not one still forming or a lone lamp's own (which gives
+    /// way at once).
+    pub fn shared(&self) -> bool {
+        self.state == SyncState::Synced && (self.met || self.followed)
     }
 
     /// How far this node's mesh time jumped when it left the time it shared with others (once
@@ -1091,11 +1098,14 @@ impl MeshTime {
                         }
                     } else {
                         let n = self.sources(now_us, SyncState::Forming, &mut s);
-                        let best = s[..n].iter().map(|x| x.offset_us).fold(i64::MIN, i64::max);
-                        if best > self.clock.offset_us + STEP_US {
-                            self.err_us = s[..n].iter().map(|x| x.err_us).max().unwrap_or(MIN_ERR_US);
-                            self.followed = true;
-                            adj = Some(self.step_to(now_us, best, SyncState::Forming));
+                        // (Stepped to, not slewed: at 0.5 ms/s a lamp would be out of step with
+                        // the others for up to 100 s, and count as synced for most of it.)
+                        if let Some(x) = s[..n].iter().max_by_key(|x| x.offset_us) {
+                            if x.offset_us - self.clock.offset_us > (2 * x.err_us).max(1_000) {
+                                self.err_us = x.err_us.max(MIN_ERR_US);
+                                self.followed = true;
+                                adj = Some(self.step_to(now_us, x.offset_us, SyncState::Forming));
+                            }
                         }
                     }
                 }

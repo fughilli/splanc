@@ -13,7 +13,8 @@ Per meeting, with an effect playing on all four and a new group schedule of one 
 
 Judged per meeting by mesh_meet_core.judge (one jump, on the right side only; the effect keeps
 running, on the wire too; every rule once, on time, on every lamp), then all four mesh times over
-the last minute. A meeting whose jump the logic analyzer missed counts as NOT MEASURED.
+the last minute. A meeting whose jump the logic analyzer missed counts as NOT MEASURED. At the end
+d is put 45 ms off and the user sets a time and a zone in the app (mesh_meet_core.set_problems).
 
     bazel run -c opt //pi/hitl/harness:mesh_meet -- --server http://<rig>:8087 --out /tmp/meet
 """
@@ -196,6 +197,48 @@ async def meet(
     return m
 
 
+async def user_sets(duts: dict, gw: cs.Conn, args, record: dict) -> tuple[list[str], list[str]]:
+    """An hour on and another zone, from the app, while d slews back from 45 ms off."""
+    a, d = duts["a"], duts["d"]
+    ntp = {"type": "set_clock_config", "ntp_enabled": False}  # else a keeps the internet's time
+    await gw.call(ntp, "clock_state")
+    d.send("MESH TIMESTEP 45000")
+    await until(gw, time.time() + 6.0)
+    off = core.own_off_ms([x.text for x in d.window(time.monotonic() - 4.0)])
+    marks, t0 = {n: x.mark() for n, x in duts.items()}, time.monotonic()
+    dev, rtt = await cs.sync(gw, args.pings)
+
+    def push(ahead_s: float, tz: str) -> dict:
+        return {
+            "type": "set_wall_clock",
+            "unix_ms": int(round((time.time() + ahead_s) * 1000.0)),
+            "at_device_ms": int(round(time.monotonic() * 1000.0 + dev)),
+            "err_ms": int(max(1.0, rtt / 2 + clk.HOST_ERR_MS)),
+            "pushed_by": "WALL_CLOCK_PUSHER_APP",
+            "tz": tz,
+        }
+
+    await gw.call(push(3600.0, "JST-9"), "clock_state")
+    set_line = a.wait_raw(r'\[clock\] valid=1 .*tz="JST-9"', 5.0, marks["a"])
+    set_ms = next(x.host_us for x in a.window(t0) if x.text == set_line) / 1e3
+    await until(gw, time.time() + core.SET_S)
+    for x in duts.values():
+        x.send("CLOCK STATUS")
+    await until(gw, time.time() + 2.0)
+    st, ahead = await cs.get_clock(gw)
+    lines = {n: [(x.host_us / 1e3, x.text) for x in m.window(t0)] for n, m in duts.items()}
+    why, miss = core.set_problems(set_ms, lines, "JST-9", off)
+    err = float(st.get("errMs") or 0)
+    if abs(ahead - 3_600_000.0) > err + core.CLOCK_SLACK_MS + 10.0:
+        why.append(f"set: the gateway is {ahead:.0f} ms ahead, not an hour (+-{err:.0f})")
+    record["set"] = {"off_ms": off, "ahead_ms": ahead, "problems": why, "missing": miss}
+    _log(f"the user sets the clock, d {off} ms off: {'; '.join(why + miss) or 'ok'}")
+    await gw.call(push(0.0, "UTC0"), "clock_state")
+    await gw.call({**ntp, "ntp_enabled": True}, "clock_state")
+    await until(gw, time.time() + 4.0)
+    return why, miss
+
+
 async def drive(duts: dict, args, record: dict) -> tuple[list[str], list[str]]:
     a = duts["a"]
     problems: list[str] = []
@@ -224,6 +267,7 @@ async def drive(duts: dict, args, record: dict) -> tuple[list[str], list[str]]:
             duts[n].wait_raw(r"\[mt\] clock taken", 40.0, marks[n])
         # c and d leave the AP for good (as an invited lamp does): mesh-only from here on.
         home = 0
+        record["camped"] = True
         for n in "cd":
             m = duts[n].mark()
             duts[n].send("MESH CAMP on")
@@ -252,6 +296,9 @@ async def drive(duts: dict, args, record: dict) -> tuple[list[str], list[str]]:
         lines = {n: [(x.host_us, x.text) for x in d.window(t0)] for n, d in duts.items()}
         record["apart_ms"] = core.time_apart({n: core.stamps(v) for n, v in lines.items()})
         why, miss = core.time_problems(record["apart_ms"])
+        problems += why
+        missing += miss
+        why, miss = await user_sets(duts, gw, args, record)
         problems += why
         missing += miss
         await gw.call(
@@ -283,8 +330,9 @@ def run(args: argparse.Namespace) -> int:
                     try:
                         m = duts[n].mark()
                         duts[n].send("MESH AIR on")
-                        duts[n].send("MESH CAMP off")
-                        cs._wait_lease(duts[n], m, 60.0)
+                        if record.get("camped"):  # else it never left the AP: no new lease
+                            duts[n].send("MESH CAMP off")
+                            cs._wait_lease(duts[n], m, 60.0)
                         asyncio.run(cs.member_ntp(duts[n].url, True, args.pings))
                     except Exception as e:  # noqa: BLE001 - best effort, logged
                         _log(f"{n}: not restored: {type(e).__name__}: {e}")

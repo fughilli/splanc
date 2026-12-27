@@ -3118,6 +3118,157 @@ fn halves_that_meet_share_one_time_and_no_wall_clock_jumps() {
     }
 }
 
+/// Four lamps, an admin's session on [`GW`], a show epoch, and a clock all of them have.
+fn clock_room(seed: u64, utc0: i64) -> World {
+    use splanc_mesh::stack::EpochSource;
+    let mut w = room(4, seed);
+    let c = creds(&w);
+    form(&mut w, &[0, 1, 2, 3], &c, 150, 20_000);
+    w.run_ms(15_000);
+    w.unlock_and_sync(GW, SESSION, &[1, 2, 3], 15_000).expect("session");
+    let epoch = w.nodes[GW].stack.time.mesh_us(w.local(GW)) + 1_000_000;
+    w.nodes[GW].stack.originate_epoch(EpochSource::Console, Some(epoch)).expect("epoch");
+    for _ in 0..50 {
+        feed_wall(&mut w, GW, &[1, 2, 3], utc0);
+        w.run_ms(200);
+    }
+    w
+}
+
+/// The user sets the clock `set_us` on and another time zone, on the gateway's app. Every lamp
+/// has both within 3 s ([`splanc_mesh::wallclock::MIN_GAP_US`] and the way there), and keeps them
+/// for the next `ms`; at no moment does one show a time that is neither the old nor the new one.
+/// Returns the slowest lamp's, ms.
+fn set_clock_reaches_all(w: &mut World, utc0: i64, set_us: i64, ms: i64) -> i64 {
+    use splanc_mesh::wallclock::{LocalWall, Zone};
+    let zone = Zone::new(b"JST-9", b"Asia/Tokyo").unwrap();
+    let t0 = w.now();
+    let mut slowest = 0;
+    while w.now() - t0 < ms * 1_000 {
+        feed_wall(w, GW, &[1, 2, 3], utc0 + set_us);
+        let t = w.local(GW);
+        let unix = utc0 + set_us + w.now() + 3_000;
+        w.nodes[GW].stack.set_local_wall(Some(LocalWall { unix_us: unix, at_us: t, err_us: 5_000, source: 3 }), zone);
+        w.run_ms(20);
+        let since = (w.now() - t0) / 1_000;
+        for i in 0..4 {
+            let t = w.local(i);
+            let off = t + w.nodes[i].stack.wall_map(t).expect("a record").0 - (utc0 + w.now() + 3_000);
+            let (new, old) = ((off - set_us).abs() < 60_000, off.abs() < 60_000);
+            assert!(new || old, "{i}, {since} ms on: {off} us, neither the old clock nor the new one");
+            if !new || w.nodes[i].stack.wall.rec.unwrap().zone != zone {
+                assert!(since < 3_000, "{i}: {since} ms on not the clock or the zone that was set ({off} us)");
+                slowest = slowest.max(since);
+            }
+        }
+    }
+    slowest
+}
+
+/// One lamp is 45 ms off and slews back, which takes a minute and a half. A clock and a zone the
+/// user sets meanwhile reach every lamp all the same (on boards the members kept the old ones
+/// for 70 s).
+#[test]
+fn a_clock_set_while_one_lamp_is_off_reaches_all() {
+    const UTC0: i64 = 1_795_600_000_000_000;
+    for set_us in [400_000, 3_600_000_000, -7_200_000_000] {
+        let mut w = clock_room(92, UTC0);
+        let t = w.local(3);
+        assert!(w.nodes[3].stack.time.inject_step(t, 45_000));
+        w.run_ms(3_000);
+        let ms = set_clock_reaches_all(&mut w, UTC0, set_us, 10_000);
+        assert!(skew_us(&w, 3) > 20_000, "still slewing: {} us", skew_us(&w, 3));
+        assert!(w.nodes[1].stack.time.gap_us() > 20_000, "and the others see it");
+        eprintln!("clock set by {set_us} us with one lamp 45 ms off: {ms} ms");
+    }
+}
+
+/// The same while two halves whose times are 20 s apart meet: before a lamp of the other half is
+/// heard at all, before it is settled who gives way, and after.
+#[test]
+fn a_clock_set_while_two_groups_meet_reaches_all() {
+    const UTC0: i64 = 1_795_600_000_000_000;
+    let across = [(0, 2), (0, 3), (1, 2), (1, 3)];
+    for (k, ahead_s) in [20i64, -20].into_iter().enumerate() {
+        for (n, wait_ms) in [0i64, 300, 1_000, 3_000, 7_000, 12_000].into_iter().enumerate() {
+            let mut w = clock_room(120 + (10 * k + n) as u64, UTC0);
+            for (i, j) in across {
+                w.air.link(i, j, None);
+            }
+            w.run_ms(5_000);
+            for i in [2, 3] {
+                let t = w.local(i);
+                assert!(w.nodes[i].stack.time.inject_step(t, ahead_s * 1_000_000));
+            }
+            for _ in 0..50 {
+                feed_wall(&mut w, GW, &[1, 2, 3], UTC0);
+                w.run_ms(200);
+            }
+            for (i, j) in across {
+                w.air.link(i, j, Some(0.0));
+            }
+            for _ in 0..wait_ms / 20 {
+                feed_wall(&mut w, GW, &[1, 2, 3], UTC0);
+                w.run_ms(20);
+            }
+            let set_us = if n % 2 == 0 { 3_600_000_000 } else { -600_000_000 };
+            let ms = set_clock_reaches_all(&mut w, UTC0, set_us, 25_000);
+            eprintln!("clock set {wait_ms} ms after halves {ahead_s} s apart met: {ms} ms");
+            for i in 1..4 {
+                assert!(skew_us(&w, i).abs() < 1_000, "{i}: {} us", skew_us(&w, i));
+            }
+        }
+    }
+}
+
+/// Lamps with firmware up to 1.19 among new ones, on either end of the clock record: the time
+/// and the zone the user sets reach all of them, and the longest record still fits a packet.
+#[test]
+fn a_clock_set_reaches_old_and_new_firmware() {
+    use splanc_mesh::{admin, wallclock::RECORD_MAX};
+    const UTC0: i64 = 1_795_600_000_000_000;
+    for old in [&[0usize][..], &[1, 3], &[1, 2, 3], &[0, 2]] {
+        let mut w = clock_room(140, UTC0);
+        assert!(admin::recipients_per_packet(w.nodes[GW].stack.node.max_payload(), RECORD_MAX) >= 1);
+        for &i in old {
+            w.nodes[i].stack.wall.v1 = true;
+        }
+        w.run_ms(2_000);
+        for (k, set_us) in [3_600_000_000i64, -86_400_000_000].into_iter().enumerate() {
+            let ms = set_clock_reaches_all(&mut w, UTC0, set_us, 10_000);
+            eprintln!("1.19 on {old:?}, set {k}: {ms} ms");
+            for _ in 0..40 {
+                feed_wall(&mut w, GW, &[1, 2, 3], UTC0);
+                w.run_ms(200);
+            }
+        }
+    }
+}
+
+/// A lamp founds its time on what it hears just then, and the others move on by less than a step
+/// right after. It is on their time when it counts as synced, not slewed to it for the next
+/// minute and a half (on boards one was 44 ms off that long).
+#[test]
+fn a_starting_lamp_the_others_moved_away_from_is_in_step_once_synced() {
+    use splanc_mesh::meshtime::SyncState;
+    // (Started so close together that all become synced within one beacon, as on the boards.)
+    for behind in [&[0usize][..], &[1], &[2], &[3], &[0, 1], &[2, 3]] {
+        let mut w = room(4, 300);
+        let c = creds(&w);
+        form(&mut w, &[0, 1, 2, 3], &c, 5, 20_000);
+        let state = |w: &World, s: SyncState| (0..4).all(|i| w.nodes[i].stack.time.state == s);
+        w.run_until(30_000, |w| state(w, SyncState::Forming)).expect("all forming");
+        for i in (0..4).filter(|i| !behind.contains(i)) {
+            let t = w.local(i);
+            assert!(w.nodes[i].stack.time.inject_step(t, 44_000));
+        }
+        w.run_until(30_000, |w| state(w, SyncState::Synced)).expect("all synced");
+        for i in 0..4 {
+            assert!(skew_us(&w, i).abs() < 1_000, "{i}: {} us, behind: {behind:?}", skew_us(&w, i));
+        }
+    }
+}
+
 /// A member that ran alone for longer than forming takes, then finds the mesh over Bluetooth.
 #[test]
 fn a_member_that_ran_alone_takes_the_mesh_time() {

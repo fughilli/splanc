@@ -27,13 +27,16 @@
 
 use crate::backhaul::NodeId;
 use crate::codec::{R, W};
+use crate::timesync::STEP_US;
 
 /// Longest POSIX rule / IANA name carried (the player's own limit).
 pub const TZ_MAX: usize = 64;
 /// The record's wire version.
 pub const VERSION: u8 = 1;
 /// The largest encoded record.
-pub const RECORD_MAX: usize = 1 + 4 + 2 + 8 + 4 + 1 + 1 + TZ_MAX + 1 + TZ_MAX;
+pub const RECORD_MAX: usize = 1 + 4 + 2 + 8 + 4 + 1 + 1 + TZ_MAX + 1 + TZ_MAX + LATER;
+/// What firmware after 1.19 appends: when it was sent, and who set it ([`WallRecord::encode`]).
+pub const LATER: usize = 4 + 1 + 4 + 4;
 /// The `ledmapper_clock::Source` wire value of a mesh-relayed sample (never re-originated).
 pub const SOURCE_MESH: u8 = 2;
 /// Re-send when the gateway's wall clock moved this far against mesh time.
@@ -42,8 +45,9 @@ pub const MOVE_US: i64 = 500;
 pub const MIN_GAP_US: i64 = 2_000_000;
 /// Re-send this often regardless (members that joined or rebooted since).
 pub const REFRESH_US: i64 = 30_000_000;
-/// A member's clock moves further than this only on a second record ([`WallMesh::holds_off`]).
-pub const JUMP_US: i64 = 1_000_000;
+/// A record whose sender's mesh time was further behind ours than this was made in another mesh
+/// time, or it was long on its way ([`WallMesh::to_ours`]).
+pub const LATE_US: i64 = 3_000_000;
 /// The device's own wall-clock report older than this is not used to originate.
 pub const LOCAL_STALE_US: i64 = 1_000_000;
 /// How fast a held record's error grows, ppm (the sender's crystal against mesh time).
@@ -161,16 +165,25 @@ pub struct WallRecord {
 }
 
 impl WallRecord {
-    /// `ver ‖ gen ‖ origin ‖ wall−mesh ‖ err ‖ source ‖ rule_len ‖ rule ‖ name_len ‖ name`.
-    pub fn encode(&self, out: &mut [u8]) -> Option<usize> {
+    /// `ver ‖ gen ‖ origin ‖ wall−mesh ‖ err ‖ source ‖ rule_len ‖ rule ‖ name_len ‖ name ‖
+    /// sent_ms ‖ set_by ‖ time_set ‖ zone_set`.
+    ///
+    /// The last four ([`LATER`]) are not in firmware up to 1.19, which ignores them. `sent_ms`:
+    /// the sender's mesh time now, ms (wraps), so a member with another mesh time can tell
+    /// ([`WallMesh::to_ours`]). The other three are reserved, sent as 0 ("not stated") and
+    /// ignored, so that the record changes only once: `set_by`, whether the user set the time or
+    /// the zone, or went back to the automatic time; `time_set`, `zone_set`, when, in 1/16 s of
+    /// the sender's mesh time (the later change wins, whichever gateway it came through).
+    pub fn encode(&self, sent_mesh_us: i64, out: &mut [u8]) -> Option<usize> {
         let mut w = W::new(out);
         w.u8(VERSION).u32(self.gen).u16(self.origin).i64(self.wall_minus_mesh_us).u32(self.err_us).u8(self.source);
-        w.u8(self.zone.rule_len).put(self.zone.rule()).u8(self.zone.name_len).put(self.zone.name());
+        w.u8(self.zone.rule_len).put(self.zone.rule()).u8(self.zone.name_len).put(self.zone.name()).u32((sent_mesh_us / 1000) as u32).u8(0).u32(0).u32(0);
         w.done()
     }
 
-    /// A later version may append fields: they are ignored.
-    pub fn decode(b: &[u8]) -> Option<WallRecord> {
+    /// The record, and when it was sent (the sender's mesh time, ms) if it says so. A later
+    /// version may append fields: they are ignored.
+    pub fn decode(b: &[u8]) -> Option<(WallRecord, Option<u32>)> {
         let mut r = R::new(b);
         if r.u8()? < VERSION {
             return None;
@@ -181,7 +194,7 @@ impl WallRecord {
         let m = r.u8()? as usize;
         let name = r.take(m)?;
         let zone = Zone::new(rule, name)?;
-        (source != SOURCE_MESH).then_some(WallRecord { gen, origin, wall_minus_mesh_us: wmm, err_us, source, zone })
+        (source != SOURCE_MESH).then_some((WallRecord { gen, origin, wall_minus_mesh_us: wmm, err_us, source, zone }, r.u32()))
     }
 
     /// UTC µs at mesh instant `mesh_us`.
@@ -242,25 +255,26 @@ pub struct WallMesh {
     pub reported: bool,
     pub zone: Zone,
     sent: Option<Sent>,
-    /// The record sent last moved the clock by more than [`JUMP_US`]: once more, soon.
+    /// The record sent last moved the clock by more than [`STEP_US`]: once more, soon.
     again: bool,
-    /// A record that would do that was held off at this time.
-    jump_us: Option<i64>,
+    /// How late (µs) a record came that waits for a second one ([`WallMesh::to_ours`]; 0: none).
+    doubt_us: i64,
     /// The clock status last broadcast, and when.
     status_sent: Option<(ClockStatus, i64)>,
     pub stats: WallStats,
+    /// Simulator: sends and reads records as firmware up to 1.19 does.
+    #[cfg(feature = "host")]
+    pub v1: bool,
 }
 
 impl WallMesh {
     pub const fn new() -> WallMesh {
-        WallMesh { rec: None, rec_us: 0, own: false, local: None, reported: false, zone: Zone::UTC, sent: None, again: false, jump_us: None, status_sent: None, stats: WallStats { sent: 0, taken: 0, ignored: 0, bad: 0 } }
+        WallMesh { rec: None, rec_us: 0, own: false, local: None, reported: false, zone: Zone::UTC, sent: None, again: false, doubt_us: 0, status_sent: None, stats: WallStats { sent: 0, taken: 0, ignored: 0, bad: 0 }, #[cfg(feature = "host")] v1: false }
     }
 
     /// Forget everything (left the mesh).
     pub fn clear(&mut self) {
-        let stats = self.stats;
-        *self = WallMesh::new();
-        self.stats = stats;
+        *self = WallMesh { stats: self.stats, #[cfg(feature = "host")] v1: self.v1, ..WallMesh::new() };
     }
 
     /// The device's wall clock now (None: invalid) and its zone.
@@ -307,7 +321,7 @@ impl WallMesh {
     pub fn sent(&mut self, now_us: i64, me: NodeId, mut c: WallRecord) -> WallRecord {
         c.gen = self.rec.map_or(0, |r| r.gen).wrapping_add(1);
         c.origin = me;
-        self.again = self.sent.is_some_and(|s| (c.wall_minus_mesh_us - s.wmm).abs() > JUMP_US);
+        self.again = self.sent.is_some_and(|s| (c.wall_minus_mesh_us - s.wmm).abs() > STEP_US || s.zone != c.zone.hash());
         self.sent = Some(Sent { at_us: now_us, wmm: c.wall_minus_mesh_us, source: c.source, zone: c.zone.hash() });
         self.rec = Some(c);
         self.rec_us = now_us;
@@ -316,30 +330,59 @@ impl WallMesh {
         c
     }
 
-    /// A member that has a record keeps it for now rather than take `r`: `r` may be made in a
-    /// mesh time that is not ours (two halves of a mesh that just met, `disputed` as soon as
-    /// that is seen). One that moves the clock by more than [`JUMP_US`] can come before the
-    /// first time beacon, so it takes a second one to confirm it (a gateway whose clock was set
-    /// sends that after [`MIN_GAP_US`]).
-    pub fn holds_off(&mut self, now_us: i64, r: &WallRecord, disputed: bool) -> bool {
-        let Some(have) = self.rec.filter(|_| !self.own) else { return false };
-        if disputed {
-            return true;
-        }
-        if (r.wall_minus_mesh_us - have.wall_minus_mesh_us).abs() <= JUMP_US {
-            self.jump_us = None;
-            return false;
-        }
-        match self.jump_us {
-            Some(t) if now_us - t >= MIN_GAP_US => {
-                self.jump_us = None;
-                false
+    /// A record on its way in, turned into this member's mesh time. The sender's can be another
+    /// one: two parts of a mesh that just met, not settled yet. Taken as it is, the record would
+    /// move the clock by the gap between the two; refused, a clock the user sets would not take
+    /// effect. Its stamp `sent_ms` tells them apart.
+    ///
+    /// `mesh_us`: our mesh time now; `gap_us`: the other time heard minus ours
+    /// ([`crate::meshtime::MeshTime::gap_us`]; 0: none). None: wait for the second copy, which
+    /// the gateway sends after [`MIN_GAP_US`]; only while no other time is heard and the sender's
+    /// is well behind ours, which one long on its way looks like too. Its zone is taken already.
+    pub fn to_ours(&mut self, mesh_us: i64, gap_us: i64, mut r: WallRecord, sent_ms: Option<u32>) -> Option<WallRecord> {
+        let waited = core::mem::take(&mut self.doubt_us);
+        // Firmware up to 1.19 doesn't say: as it always was.
+        let Some(sent_ms) = sent_ms else { return Some(r) };
+        // On its way for this long if made in our time, for `late + gap` if in the other.
+        let late = i64::from(((mesh_us / 1000) as u32).wrapping_sub(sent_ms) as i32) * 1000;
+        let fits = |l: i64| (-STEP_US..=LATE_US).contains(&l);
+        let had = self.rec.filter(|_| !self.own).map(|h| h.wall_minus_mesh_us);
+        let shift = if gap_us.abs() > STEP_US {
+            match (fits(late), fits(late + gap_us)) {
+                (false, true) => gap_us,
+                (true, true) => {
+                    // The times are close together: a refresh is the reading that leaves the
+                    // clock where it is, else the one that was faster here.
+                    let near = |d: i64| had.is_some_and(|h| (r.wall_minus_mesh_us + d - h).abs() < gap_us.abs() / 4);
+                    if near(gap_us) || !near(0) && gap_us < 0 {
+                        gap_us
+                    } else {
+                        0
+                    }
+                }
+                _ => 0,
             }
-            t => {
-                self.jump_us = t.or(Some(now_us));
-                true
+        } else if late < -STEP_US {
+            -late // from the future: another time, not heard yet; exact with the next record
+        } else if late > LATE_US && had.is_some_and(|h| (r.wall_minus_mesh_us - h).abs() > STEP_US) {
+            if waited == 0 {
+                self.doubt_us = late;
+                if let Some(h) = self.rec.as_mut() {
+                    (h.gen, h.zone) = (r.gen, r.zone); // (the firmware looks at a new generation)
+                }
+                return None;
             }
-        }
+            // As late again: that is no delay.
+            if (late - waited).abs() < LATE_US / 2 {
+                -late
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+        r.wall_minus_mesh_us = r.wall_minus_mesh_us.saturating_add(shift);
+        Some(r)
     }
 
     /// A signed record from the admin session (members). True if it is now in force.
@@ -416,26 +459,49 @@ mod tests {
         }
     }
 
+    /// `WallRecord::decode` of firmware 1.19.5 and 1.19.6, word for word.
+    fn decode_1_19(b: &[u8]) -> Option<WallRecord> {
+        let mut r = R::new(b);
+        if r.u8()? < VERSION {
+            return None;
+        }
+        let (gen, origin, wmm, err_us, source) = (r.u32()?, r.u16()?, r.i64()?, r.u32()?, r.u8()?);
+        let n = r.u8()? as usize;
+        let rule = r.take(n)?;
+        let m = r.u8()? as usize;
+        let name = r.take(m)?;
+        let zone = Zone::new(rule, name)?;
+        (source != SOURCE_MESH).then_some(WallRecord { gen, origin, wall_minus_mesh_us: wmm, err_us, source, zone })
+    }
+
     #[test]
     fn record_round_trip_and_forward_compat() {
         let r = rec();
         let mut b = [0u8; RECORD_MAX + 4];
-        let n = r.encode(&mut b).unwrap();
-        assert_eq!(n, 1 + 4 + 2 + 8 + 4 + 1 + 1 + 26 + 1 + 13);
-        assert_eq!(WallRecord::decode(&b[..n]), Some(r));
+        let n = r.encode(77_000_000, &mut b).unwrap();
+        assert_eq!(n, 1 + 4 + 2 + 8 + 4 + 1 + 1 + 26 + 1 + 13 + LATER);
+        assert_eq!(b[n - 9..n], [0; 9], "who set it and when: not stated");
+        assert_eq!(decode_1_19(&b[..n]), Some(r), "firmware up to 1.19 reads the same record");
+        assert_eq!(WallRecord::decode(&b[..n]), Some((r, Some(77_000))));
         // A later version's extra fields are ignored.
         b[0] = 2;
         b[n] = 0xaa;
-        assert_eq!(WallRecord::decode(&b[..n + 1]), Some(r));
+        assert_eq!(WallRecord::decode(&b[..n + 1]), Some((r, Some(77_000))));
+        // Firmware up to 1.19 ends after the zone.
+        b[0] = VERSION;
+        assert_eq!(WallRecord::decode(&b[..n - LATER]), Some((r, None)));
+        // Whoever sets the reserved fields later: ignored.
+        b[n - 9..n].fill(0xff);
+        assert_eq!(WallRecord::decode(&b[..n]), Some((r, Some(77_000))));
         // Truncated, or a mesh-sourced record (never re-originated): refused.
-        assert_eq!(WallRecord::decode(&b[..n - 1]), None);
+        assert_eq!(WallRecord::decode(&b[..n - LATER - 1]), None);
         let mut m = r;
         m.source = SOURCE_MESH;
-        let k = m.encode(&mut b).unwrap();
+        let k = m.encode(0, &mut b).unwrap();
         assert_eq!(WallRecord::decode(&b[..k]), None);
         // The largest fits the stated bound.
         let big = WallRecord { zone: Zone::new(&[b'x'; TZ_MAX], &[b'y'; TZ_MAX]).unwrap(), ..r };
-        assert_eq!(big.encode(&mut b), Some(RECORD_MAX));
+        assert_eq!(big.encode(0, &mut b), Some(RECORD_MAX));
         assert!(Zone::new(&[b'x'; TZ_MAX + 1], b"").is_none());
     }
 
@@ -539,5 +605,79 @@ mod tests {
         // The better origin goes quiet (its gateway left): the other takes over.
         assert!(n.take(1_000 + OWN_HOLD_US, 0x2003, a(27, 52_000)));
         assert_eq!(n.rec.map(|r| r.origin), Some(0x1a1a));
+    }
+
+    /// A member of the mesh time that is `gap` behind the sender's, holding [`rec`]; the record
+    /// `wall + d` (as in the sender's time) comes `late` after it was sent. What it then holds.
+    fn takes(gap: i64, known: bool, d: i64, late: i64) -> Option<i64> {
+        const NOW: i64 = 900_000_000; // the sender's
+        let mut m = WallMesh::new();
+        let base = rec().wall_minus_mesh_us;
+        assert!(m.take(0, 0x2002, WallRecord { wall_minus_mesh_us: base + gap, ..rec() }));
+        let r = WallRecord { wall_minus_mesh_us: base + d, zone: Zone::UTC, gen: 8, ..rec() };
+        let out = m.to_ours(NOW + late - gap, if known { gap } else { 0 }, r, Some((NOW / 1000) as u32));
+        if out.is_none() {
+            let h = m.rec.unwrap();
+            assert_eq!((h.zone, h.gen), (Zone::UTC, 8), "the zone doesn't wait");
+            // The second copy, as late as the first.
+            let r = m.to_ours(NOW + MIN_GAP_US + late - gap, 0, r, Some(((NOW + MIN_GAP_US) / 1000) as u32)).expect("the second one is taken");
+            return Some(r.wall_minus_mesh_us - (base + gap));
+        }
+        out.map(|r| r.wall_minus_mesh_us - (base + gap))
+    }
+
+    #[test]
+    fn a_clock_set_in_another_mesh_time_is_the_same_clock_here() {
+        for set in [0i64, 400_000, -400_000, 3_600_000_000, -86_400_000_000] {
+            for late in [0i64, 30_000, 900_000] {
+                // Our own time, whether or not another one is heard.
+                assert_eq!(takes(0, false, set, late), Some(set));
+                for gap in [20_000_000i64, -20_000_000, 7_000_000, -7_000_000] {
+                    assert_eq!(takes(gap, true, set, late), Some(set), "gap {gap}, {late} us on its way");
+                    // Not heard yet: right but for the time it took to get here.
+                    let off = takes(gap, false, set, late).unwrap() - set;
+                    assert!(off.abs() <= late, "gap {gap}, {late} us on its way: {off}");
+                }
+            }
+        }
+        // Close together: by the clock held (a refresh), or by the way it took.
+        for gap in [300_000i64, -300_000] {
+            for late in [0i64, 30_000, 900_000] {
+                assert_eq!(takes(gap, true, 0, late), Some(0), "a refresh, gap {gap}, {late}");
+            }
+            assert_eq!(takes(gap, true, 3_600_000_000, 30_000), Some(3_600_000_000), "gap {gap}");
+        }
+    }
+
+    #[test]
+    fn a_record_long_on_its_way_is_not_taken_for_another_time() {
+        let mut m = WallMesh::new();
+        assert!(m.take(0, 0x2002, rec()));
+        let set = |d: i64| WallRecord { wall_minus_mesh_us: rec().wall_minus_mesh_us + d, ..rec() };
+        // A refresh: taken as ever. A new time: with the next record, which was fast.
+        assert_eq!(m.to_ours(20_000_000, 0, set(100), Some(10_000)), Some(set(100)));
+        assert_eq!(m.to_ours(20_000_000, 0, set(60_000_000), Some(10_000)), None);
+        assert_eq!(m.to_ours(22_000_000, 0, set(60_000_000), Some(21_970)), Some(set(60_000_000)));
+        // Firmware up to 1.19 doesn't say when it sent one: taken as it is.
+        assert_eq!(m.to_ours(20_000_000, 9_000_000, set(60_000_000), None), Some(set(60_000_000)));
+        // The stamp wraps.
+        let wrap = (1i64 << 32) * 1000;
+        assert_eq!(m.to_ours(wrap + 20_000, 0, set(5_000_000), Some(u32::MAX - 9)), Some(set(5_000_000)));
+    }
+
+    #[test]
+    fn a_changed_clock_or_zone_goes_out_twice() {
+        let mut w = WallMesh::new();
+        let c = WallRecord { gen: 0, origin: 0, ..rec() };
+        w.sent(0, 0x1001, c);
+        assert!(!w.due(MIN_GAP_US, &c), "the first one: nobody holds another");
+        for n in [WallRecord { wall_minus_mesh_us: c.wall_minus_mesh_us + STEP_US + 1, ..c }, WallRecord { zone: Zone::UTC, ..c }] {
+            let mut w = w;
+            assert!(w.due(MIN_GAP_US, &n));
+            w.sent(MIN_GAP_US, 0x1001, n);
+            assert!(!w.due(2 * MIN_GAP_US - 1, &n) && w.due(2 * MIN_GAP_US, &n));
+            w.sent(2 * MIN_GAP_US, 0x1001, n);
+            assert!(!w.due(3 * MIN_GAP_US, &n), "twice, then the refresh");
+        }
     }
 }

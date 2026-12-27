@@ -8,7 +8,9 @@ own mesh time, meet again. The limits were fixed before the first run:
 - **the schedule's clock stays right**: every rule (one due while apart, one within seconds of the
   jump, one after it) applies exactly once on every lamp, none is skipped, on time on the lamp's own
   clock, at the harness's UTC, and at the same moment on all lamps;
-- **one time afterwards**: over the last minute all lamps agree to `TIME_MS`.
+- **one time afterwards**: over the last minute all lamps agree to `TIME_MS`;
+- **what the user sets takes effect at once**: with one lamp 45 ms off, a time (an hour on) and a
+  zone set in the app are in force on every lamp within `SET_S`, and the lamps' clocks then agree.
 
 What could not be measured (no capture, no jump in it) is `not_measured`: the run is then no PASS.
 """
@@ -31,6 +33,10 @@ ARRIVE_S = 1.0
 #: 5 ms less the method's own error (0.75 ms at most over a minute, against AP beacons).
 TIME_MS = 4.2
 MIN_STAMPS = 20
+#: The gateway sends a changed clock at most 2 s after its last record; the rest is the way there.
+SET_S = 3.0
+#: The lamp that is off must still be off by this much when the clock is set.
+SET_OFF_MS = 20.0
 
 _STEP = re.compile(r"\[mt\] step (-?\d+) us")
 _SKIP = re.compile(r"\[sched\] skip id=(\d+) why=(\d+)")
@@ -58,6 +64,45 @@ class Lamp:
     loads: list[str] = field(default_factory=list)
     skips: list[str] = field(default_factory=list)
     rules: list[Rule] = field(default_factory=list)
+
+
+_TAKEN = re.compile(r"\[mt\] clock taken .*zone_changed=1")
+_CLOCK = re.compile(r'\[clock\] valid=1 .*?unix_ms=(\d+) .*?tz="([^"]*)"')
+
+
+def own_off_ms(lines: Sequence[str]) -> float | None:
+    """How far a lamp measures itself off the others (its last `[mt] st` line)."""
+    q = [int(m[1]) for t in lines if (m := re.search(r"\[mt\] st .* qoff=(-?\d+) ", t))]
+    return q[-1] / 1000.0 if q else None
+
+
+def set_problems(
+    set_ms: float, members: dict[str, list], tz: str, off_ms: float | None
+) -> tuple[list[str], list[str]]:
+    """The clock the user set (`set_ms`: the gateway has it, on the rig's clock): `members` has
+    each lamp's (rig ms, line) since, the gateway "a" included."""
+    why, miss = [], []
+    if off_ms is None or abs(off_ms) < SET_OFF_MS:
+        miss.append(f"set: no lamp was {SET_OFF_MS:.0f} ms off when the clock was set ({off_ms})")
+    ahead = {}
+    for n, lines in sorted(members.items()):
+        if n != "a":
+            took = [t for t, x in lines if _TAKEN.search(x)]
+            if not took or took[0] - set_ms > SET_S * 1e3:
+                late = f"after {(took[0] - set_ms) / 1e3:.1f} s" if took else "never"
+                why.append(f"set: {n} had the new clock {late} (limit {SET_S:.0f} s)")
+        last = [(t, m) for t, x in lines if (m := _CLOCK.search(x))]
+        if not last:
+            miss.append(f"set: {n} printed no clock")
+            continue
+        t, m = last[-1]
+        ahead[n] = int(m[1]) - t
+        if m[2] != tz:
+            why.append(f"set: {n} has zone {m[2]!r}, not {tz!r}")
+    if ahead and max(ahead.values()) - min(ahead.values()) > APART_MS:
+        rel = {n: round(v - min(ahead.values())) for n, v in ahead.items()}
+        why.append(f"set: the lamps' clocks are apart: {rel} ms (limit {APART_MS:.0f})")
+    return why, miss
 
 
 @dataclass
