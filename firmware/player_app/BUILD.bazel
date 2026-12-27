@@ -766,11 +766,25 @@ rust_test(
     ],
 )
 
-# A newer direct load supersedes a mesh share still waiting for its deck's switch time (and
-# not the reverse). Own binary (FFI globals).
+# #1939: the later user choice wins over a mesh share (during its fetch or its wait), not
+# the reverse; automatic loads, other decks and failed loads are no choice. Own binary.
 rust_test(
     name = "direct_load_supersedes_share_test",
     srcs = ["tests/direct_load_supersedes_share.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
+# #1939: a loop step inside a share's wait is no user choice (the share still wins). Own binary.
+rust_test(
+    name = "share_vs_loop_step_test",
+    srcs = ["tests/share_vs_loop_step.rs"],
     edition = "2021",
     env = {"RUST_MIN_STACK": "100663296"},
     deps = [

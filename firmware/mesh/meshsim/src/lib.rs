@@ -851,7 +851,7 @@ impl From<Event<'_>> for Ev {
             Event::ShowEpoch(e) => Ev::ShowEpoch(e),
             Event::WallClock { gen, origin } => Ev::WallClock { gen, origin },
             Event::Ejected => Ev::Ejected,
-            Event::Scene { origin, msg } => Ev::Scene { origin, msg },
+            Event::Scene { origin, msg, .. } => Ev::Scene { origin, msg },
             Event::SceneFailed { origin, op_id, code } => Ev::SceneFailed { origin, op_id, code },
             Event::Blob(d) => Ev::Blob(d),
             Event::Fetched { op_id, have, of } => Ev::Fetched { op_id, have, of },

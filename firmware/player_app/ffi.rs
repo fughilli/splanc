@@ -2179,17 +2179,17 @@ pub unsafe extern "C" fn lm_player_handle(
     // A control change scheduled on the shared time base (apply_at_ms) waits in
     // SCHED for its frame boundary; the reply goes now.
     if let Some(n) = sched_intercept(frame, recv_ms, out, out_cap) {
+        // A timed choice counts when it arrived (the user's order), not when it applies.
+        note_user_choice(frame, n >= 0);
         // An untimed start of a held load ("fx_hold"): loaded now, before the reply goes.
         if core::mem::take(&mut *addr_of_mut!(HELD_LOAD_NOW)) {
             if let Some(s) = (*addr_of_mut!(STAGED)).take() {
                 let (deck_was, store_was) = (FX_LAST_DECK, effect_store::LAST_WAS_STORE);
                 kiosk_ffi::set_loading_scratch(s.scratch);
-                LOADING_STAGED = true;
                 let ok = matches!(
                     handle_submit_effect(core::slice::from_raw_parts(s.frame, s.len)).r#msg,
                     Some(pb::ServerMessage_::Msg::ResultReady(_))
                 );
-                LOADING_STAGED = false;
                 FX_LAST_DECK = deck_was;
                 effect_store::LAST_WAS_STORE = store_was;
                 held_done(s, ok);
@@ -2329,6 +2329,7 @@ pub unsafe extern "C" fn lm_player_handle(
             None => return 0,
         },
     };
+    note_user_choice(frame, matches!(reply.r#msg, Some(pb::ServerMessage_::Msg::ResultReady(_) | pb::ServerMessage_::Msg::PlaybackState(_))));
     encode_reply(&reply, out, out_cap)
 }
 
@@ -2685,17 +2686,19 @@ struct StagedLoad {
     direct: bool,
     /// A kiosk visitor's own effect (kiosk_ffi: unloaded on the return to the show).
     scratch: bool,
-    /// A newer direct load onto its deck came while it waited (supersede_staged): it is
-    /// handed back unloaded ([`STAGED_SUPERSEDED`]), never loaded over that newer effect.
-    superseded: bool,
+    /// A mesh share: when it was accepted on this lamp (esp_timer us). At its time it is
+    /// handed back unloaded ([`STAGED_SUPERSEDED`]) if the user chose something else for its
+    /// deck since (lm_fx_user_chose_since). Unused for a direct held load.
+    since_us: i64,
 }
 
 static mut STAGED: Option<StagedLoad> = None;
-/// lm_fx_staged_take outcome: not loaded, a newer direct load onto its deck replaced it.
+/// lm_fx_staged_take outcome: not loaded, the user chose something else for its deck after
+/// the share was accepted here (lm_fx_user_chose_since).
 pub const STAGED_SUPERSEDED: u32 = 3;
-/// Set while the staged / held frame itself loads (apply_staged, the held load): that
-/// load is not a newer one superseding it.
-static mut LOADING_STAGED: bool = false;
+/// lm_fx_stage's answer when the user chose something else for its deck after `since_us`:
+/// not staged (the share is older than that choice on this lamp).
+pub const STAGE_SUPERSEDED: i32 = 2;
 
 /// The deck a staged frame loads onto.
 unsafe fn staged_deck(s: &StagedLoad) -> usize {
@@ -2705,25 +2708,76 @@ unsafe fn staged_deck(s: &StagedLoad) -> usize {
     }
 }
 
-/// A direct load onto deck `d` just loaded (submit_effect from Wi-Fi or Bluetooth, a stored
-/// effect, a schedule's or a loop's): a mesh share still waiting for that deck is older
-/// than it, so it must not switch in over it at its due time and be saved (a confirmed
-/// newer change lost to an older one). It is handed back unloaded on the next frame. A share
-/// that arrives after this load stages as usual and wins at its time. A direct held load
-/// ("fx_hold") is the bridge's own and is left alone, as is a share for the other deck.
-unsafe fn supersede_staged(d: usize) {
-    if LOADING_STAGED {
+// -- the user's last choice per deck (#1939) ------------------------------------------
+// "The later user choice wins": a mesh share that reached this lamp (accepted by the gateway,
+// or first heard of by a member) BEFORE the user chose something else for its deck here never
+// switches in over that choice, at whatever stage it is (fetching, staged, loading now). A
+// share accepted after the choice wins as usual. Only the user's own orders count, by the
+// moment they arrived here: an app's or a relayed control's submit_effect / set_effect /
+// load_stored_effect (also a timed one, counted on arrival). Not a loop's or a schedule's step,
+// not the timed queue applying something sent earlier, not a share or catch-up dispatched by
+// the mesh, not a power transition's replay, not a kiosk visitor's own effect, not the boot
+// replay, and not a load that failed. Local monotonic time (esp_timer), never mesh time: it is
+// compared only on this lamp, and mesh time can restart near 0.
+
+/// esp_timer us when the user's last choice for deck A / B arrived (i64::MIN: none this boot).
+static mut USER_CHOICE_US: [i64; 2] = [i64::MIN; 2];
+/// Set by the transport around a dispatch that is the mesh's own (a share's or a catch-up's
+/// frames): not the user's choice.
+static mut LOADS_NOT_USER: bool = false;
+
+/// The transport: the frames it dispatches now are (true) or aren't the mesh's own.
+///
+/// # Safety
+/// Under the player mutex.
+#[no_mangle]
+pub unsafe extern "C" fn lm_fx_loads_not_user(on: bool) {
+    LOADS_NOT_USER = on;
+}
+
+/// Whether the user chose something for deck `deck` after `since_us` (esp_timer us): a mesh
+/// share accepted at `since_us` is then older than that choice here and must not switch in.
+///
+/// # Safety
+/// Under the player mutex (or a racy read of one i64, harmless: loopTask writes it).
+#[no_mangle]
+pub unsafe extern "C" fn lm_fx_user_chose_since(deck: u32, since_us: i64) -> bool {
+    (*addr_of!(USER_CHOICE_US)).get(deck as usize).is_some_and(|&t| t > since_us)
+}
+
+/// The deck `frame` chooses what shows on, if it is such an order (see above).
+fn choice_deck(frame: &[u8]) -> Option<usize> {
+    match client_arm(frame) {
+        Some(CArm::SubmitEffect(m)) if !m.store() && m.power_slot() == 0 && !m.hold() => Some(deck_index(m.deck())),
+        Some(CArm::SetEffect(m)) if !m.effect_id().is_empty() => Some(deck_index(m.deck())),
+        Some(CArm::LoadStoredEffect(m)) => Some(deck_index(m.deck())),
+        _ => None,
+    }
+}
+
+/// `frame` (answered `ok`) was handled now: if it is the user's choice for a deck, note when.
+unsafe fn note_user_choice(frame: &[u8], ok: bool) {
+    if !ok || LOADS_NOT_USER || REPLAYING {
         return;
     }
-    if let Some(s) = (*addr_of_mut!(STAGED)).as_mut() {
-        if !s.direct && !s.superseded && staged_deck(s) == d {
-            s.superseded = true;
-            if s.due > 0 {
-                s.due = 0; // due now: handed back on the next frame
+    if let Some(d) = choice_deck(frame) {
+        if !kiosk_ffi::deck_scratch(d) && !kiosk_ffi::msg_locked() {
+            if let Some(t) = (*addr_of_mut!(USER_CHOICE_US)).get_mut(d) {
+                *t = clock_ffi::raw_mono_us();
             }
         }
     }
 }
+
+/// A deck load that main.cpp did itself (load_stored_effect, lm_fxs_load): as above.
+pub(crate) unsafe fn note_user_load(d: usize, ok: bool) {
+    if ok && !LOADS_NOT_USER && !REPLAYING && !kiosk_ffi::deck_scratch(d) && !kiosk_ffi::msg_locked() {
+        if let Some(t) = (*addr_of_mut!(USER_CHOICE_US)).get_mut(d) {
+            *t = clock_ffi::raw_mono_us();
+        }
+    }
+}
+
 /// The applied staged frame, its length, its outcome (1 loaded, 2 refused, 3 superseded) and deck,
 /// until taken.
 static mut STAGED_DONE: Option<(*const u8, usize, u8, u8)> = None;
@@ -2777,16 +2831,14 @@ unsafe fn held_done(s: StagedLoad, ok: bool) {
 }
 
 unsafe fn apply_staged(s: StagedLoad) -> u32 {
-    if s.superseded {
+    if !s.direct && lm_fx_user_chose_since(staged_deck(&s) as u32, s.since_us) {
         *done_slot(s.direct) = Some((s.frame, s.len, STAGED_SUPERSEDED as u8, staged_deck(&s) as u8));
         return SCHED_APPLIED;
     }
     // The loopTask's persist step reads these after its own dispatches: keep them.
     let (deck_was, store_was) = (FX_LAST_DECK, effect_store::LAST_WAS_STORE);
     kiosk_ffi::set_loading_scratch(s.scratch);
-    LOADING_STAGED = true;
     let r = handle_submit_effect(core::slice::from_raw_parts(s.frame, s.len));
-    LOADING_STAGED = false;
     FX_LAST_DECK = deck_was;
     effect_store::LAST_WAS_STORE = store_was;
     let ok = matches!(r.r#msg, Some(pb::ServerMessage_::Msg::ResultReady(_)));
@@ -2810,21 +2862,33 @@ unsafe fn apply_staged(s: StagedLoad) -> u32 {
 }
 
 /// Stage `frame` (a submit_effect, `len` bytes, kept valid by the caller until it is
-/// taken back) to load at `apply_at_ms` on the shared time base. 1: staged (an earlier
-/// staged frame not yet applied is handed back in `*replaced`, refused); 0: its time
-/// has passed or there is no time base (dispatch it now instead); -1: refused.
+/// taken back) to load at `apply_at_ms` on the shared time base. `since_us`: when the share
+/// was accepted on this lamp (esp_timer us). 1: staged (an earlier staged frame not yet
+/// applied is handed back in `*replaced`, refused); 0: its time has passed or there is no
+/// time base (dispatch it now instead, after lm_fx_user_chose_since); -1: refused;
+/// [`STAGE_SUPERSEDED`]: the user chose something else for its deck since: not staged.
 ///
 /// # Safety
 /// Under the player mutex; `frame` valid for `len` bytes until taken back.
 #[no_mangle]
-pub unsafe extern "C" fn lm_fx_stage(frame: *const u8, len: usize, apply_at_ms: u32, now_ms: i64, replaced: *mut *const u8) -> i32 {
+pub unsafe extern "C" fn lm_fx_stage(
+    frame: *const u8,
+    len: usize,
+    apply_at_ms: u32,
+    now_ms: i64,
+    since_us: i64,
+    replaced: *mut *const u8,
+) -> i32 {
     if frame.is_null() || len == 0 {
         return -1;
     }
     // A deck load only (never the effect store: no flash writes on the render task).
-    match client_arm(core::slice::from_raw_parts(frame, len)) {
-        Some(CArm::SubmitEffect(m)) if !m.store() => {}
+    let deck = match client_arm(core::slice::from_raw_parts(frame, len)) {
+        Some(CArm::SubmitEffect(m)) if !m.store() => deck_index(m.deck()),
         _ => return -1,
+    };
+    if lm_fx_user_chose_since(deck as u32, since_us) {
+        return STAGE_SUPERSEDED;
     }
     // A direct upload held for its start ("fx_hold") is the bridge's: refused, as a
     // load the render task can't take now (the mesh then loads it on its control path).
@@ -2835,7 +2899,7 @@ pub unsafe extern "C" fn lm_fx_stage(frame: *const u8, len: usize, apply_at_ms: 
     if !replaced.is_null() {
         *replaced = (*addr_of!(STAGED)).map_or(core::ptr::null(), |s| s.frame);
     }
-    STAGED = Some(StagedLoad { due, frame, len, direct: false, scratch: kiosk_ffi::visitor_load(), superseded: false });
+    STAGED = Some(StagedLoad { due, frame, len, direct: false, scratch: kiosk_ffi::visitor_load(), since_us });
     1
 }
 
@@ -2948,7 +3012,7 @@ unsafe fn hold_frame(
         Some(s) => *replaced = s.frame,
         None => {}
     }
-    STAGED = Some(StagedLoad { due: HELD, frame, len, direct: true, scratch: kiosk_ffi::visitor_load(), superseded: false });
+    STAGED = Some(StagedLoad { due: HELD, frame, len, direct: true, scratch: kiosk_ffi::visitor_load(), since_us: 0 });
     DIRECT_HELD_AT = now_ms;
     let id = if pbview::has_field(m.as_bytes(), pv::SubmitEffectView::FIELD_EFFECT_ID) { m.effect_id() } else { "" };
     // The id borrows the held frame, which outlives the reply's encoding.
@@ -4309,12 +4373,6 @@ unsafe fn submit_effect_view(m: &pv::SubmitEffectView<'_>, d: usize, activate: b
             return fx_error("effect_too_large", "the two decks' buffers exceed the 24 KB fx arena")
         }
         Err(FxLoadError::Bad) => return fx_error("bad_fxb", "fxb failed to parse"),
-    }
-    // A mesh share still waiting for this deck is older than this load: never over it.
-    // (Not a power transition's replay, nor a kiosk visitor's own effect: neither is a new
-    // choice for the show, which the share is.)
-    if !power_ffi::loading() && !kiosk_ffi::deck_scratch(d) {
-        supersede_staged(d);
     }
     // activate=true takes over rendering now; false parks it (loaded + valid,
     // set_effect can activate later).

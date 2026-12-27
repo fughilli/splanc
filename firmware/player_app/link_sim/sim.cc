@@ -464,7 +464,8 @@ extern "C" void lm_mesh_status_fill(uint32_t *fps, uint32_t *brightness, uint32_
   *brightness = 255;
   *firmware = 1;
 }
-extern "C" int32_t lm_mesh_stage(const uint8_t *, uint32_t, uint32_t, const uint8_t **replaced) {
+extern "C" bool lm_mesh_user_chose_since(uint32_t, int64_t) { return false; }
+extern "C" int32_t lm_mesh_stage(const uint8_t *, uint32_t, uint32_t, int64_t, const uint8_t **replaced) {
   *replaced = nullptr;
   return 1;
 }

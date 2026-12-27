@@ -1,14 +1,17 @@
-//! A newer direct load onto a deck supersedes a mesh share still waiting for that deck's
-//! switch time (a9eada's forced shot, 1.19.6 and main alike): share A staged, then C loaded
-//! directly and answered result_ready; A switched in 0.6 s later and was saved over C. Now
-//! the waiting share is handed back unloaded (outcome 3). A share that comes after a direct
-//! load still wins at its time; a share for the other deck, a direct load that fails, and a
-//! direct held load are left as they were. Own binary: the FFI state is process-global.
+//! #1939: the later user choice wins over a mesh share, by when each reached this lamp
+//! (a9eada's forced shot, 1.19.6 and main alike: share A accepted, C loaded directly and
+//! answered result_ready, then A switched in over C and was saved). A share accepted before
+//! the user's choice for its deck never loads over it, whether the choice came during the
+//! fetch (lm_fx_stage refuses it) or while it waited (handed back unloaded at its time). A
+//! share accepted after the choice wins; automatic loads (the timed queue applying an order
+//! sent earlier, a mesh dispatch) are no choice; a failed load or another deck isn't either.
+//! Own binary: the FFI state is process-global.
 
 use ledmapper_pb::ledmapper_::v1_ as pb;
+use ledmapper_player_ffi::clock_ffi::lm_clock_test_set_mono_us;
 use ledmapper_player_ffi::{
-    lm_fx_shade, lm_fx_stage, lm_fx_staged_apply, lm_fx_staged_take, lm_fx_update, lm_player_handle, lm_player_init,
-    lm_sched_apply,
+    lm_fx_loads_not_user, lm_fx_shade, lm_fx_stage, lm_fx_staged_apply, lm_fx_staged_take, lm_fx_update,
+    lm_fx_user_chose_since, lm_player_handle, lm_player_init, lm_sched_apply, STAGE_SUPERSEDED, STAGED_SUPERSEDED,
 };
 use micropb::{MessageDecode, MessageEncode, PbEncoder};
 use pb::ClientMessage_::Msg as CMsg;
@@ -87,9 +90,22 @@ fn shown() -> f32 {
     rgb[0] as f32 / 255.0
 }
 
-fn stage(frame: &[u8], apply_at: u32, now: i64) {
+/// The device clock (ms) for both millis and esp_timer (the fake monotonic clock).
+fn at(now_ms: i64) {
+    unsafe { lm_clock_test_set_mono_us(now_ms * 1000) };
+}
+
+/// A share accepted here at `since_ms` staged now at `now`: lm_fx_stage's answer.
+fn stage(frame: &[u8], apply_at: u32, now: i64, since_ms: i64) -> i32 {
+    at(now);
     let mut replaced: *const u8 = core::ptr::null();
-    assert_eq!(unsafe { lm_fx_stage(frame.as_ptr(), frame.len(), apply_at, now, &mut replaced) }, 1, "staged");
+    unsafe { lm_fx_stage(frame.as_ptr(), frame.len(), apply_at, now, since_ms * 1000, &mut replaced) }
+}
+
+/// A frame from the app at `now` (handled now: the moment the order arrived here).
+fn app(frame: &[u8], now: i64) -> Option<SMsg> {
+    at(now);
+    raw_at(frame, now)
 }
 
 /// lm_fx_staged_take outcome 3 (ffi.rs STAGED_SUPERSEDED).
@@ -97,6 +113,7 @@ fn stage(frame: &[u8], apply_at: u32, now: i64) {
 /// The render task's frame at `now`: the staged load if due. Returns lm_fx_staged_apply's
 /// bits (0: nothing due).
 fn frame(now: i64) -> u32 {
+    at(now);
     if unsafe { lm_sched_apply(now) } & 8 == 0 {
         return 0;
     }
@@ -115,53 +132,76 @@ fn ready(m: Option<SMsg>) -> bool {
 }
 
 #[test]
-fn a_newer_direct_load_wins_over_an_older_waiting_share_and_not_the_reverse() {
+fn the_later_user_choice_wins_over_a_share_at_every_stage() {
     lm_player_init(16);
+    at(10_000);
     raw_at(&encode(CMsg::SetTimeBase(pb::SetTimeBase { r#epoch_ms: 10_000, ..Default::default() })), 10_000);
-    assert!(ready(raw_at(&submit("old", &shade("0.1")), 10_100)));
+    assert!(ready(app(&submit("old", &shade("0.1")), 10_100)));
 
-    // -- the forced shot: share A waits for 6_000 (device 16_000); C loads directly at 15_400
+    // -- during the fetch: share A accepted at 15_000, C loaded directly at 15_400, the fetch
+    // ends and A would stage at 16_000 for 16_250: not staged, C stays.
     let a = submit("a", &shade("0.3"));
-    stage(&a, 6_000, 15_000);
-    assert!(ready(raw_at(&submit("c", &shade("0.6")), 15_400)), "C answered");
-    assert!((shown() - 0.6).abs() < 0.01);
-    // Past A's time C still shows: A was never loaded over it (main: it was, and saved).
-    let mut loaded = 0;
-    for now in [15_410, 16_000, 16_600] {
-        loaded |= frame(now) & 4;
+    assert!(ready(app(&submit("c", &shade("0.6")), 15_400)));
+    assert!(unsafe { lm_fx_user_chose_since(0, 15_000_000) });
+    assert_eq!(stage(&a, 6_250, 16_000, 15_000), STAGE_SUPERSEDED, "older than the user's choice");
+    for now in [16_250, 16_600] {
+        assert_eq!(frame(now), 0, "nothing to switch in");
     }
     assert!((shown() - 0.6).abs() < 0.01, "C stays, not A: {}", shown());
-    assert_eq!(loaded, 0, "A not loaded");
-    // Handed back unloaded (3: superseded), so loopTask doesn't persist it.
-    assert_eq!(take(), (3, a.as_ptr(), 0), "superseded: not persisted");
 
-    // -- the reverse: C2 loaded directly first, then share B (newer) waits: B wins at its time
-    assert!(ready(raw_at(&submit("c2", &shade("0.2")), 20_000)));
-    let b = submit("b", &shade("0.8"));
-    stage(&b, 11_000, 20_100);
-    assert_eq!(frame(20_500), 0, "not before its time");
-    assert!((shown() - 0.2).abs() < 0.01);
-    assert_eq!(frame(21_000) & 4, 4, "B loads at its time");
-    assert_eq!(take(), (1, b.as_ptr(), 0));
+    // -- during the wait: share B accepted at 20_000, staged at 20_100 for 21_000; C2 loaded
+    // directly at 20_500: B is handed back unloaded at its time (3), C2 stays.
+    let b = submit("b", &shade("0.3"));
+    assert_eq!(stage(&b, 11_000, 20_100, 20_000), 1);
+    assert!(ready(app(&submit("c2", &shade("0.7")), 20_500)));
+    let mut loaded = 0;
+    for now in [20_600, 21_000, 21_600] {
+        loaded |= frame(now) & 4;
+    }
+    assert_eq!(loaded, 0, "B not loaded");
+    assert!((shown() - 0.7).abs() < 0.01, "C2 stays, not B: {}", shown());
+    assert_eq!(take(), (STAGED_SUPERSEDED, b.as_ptr(), 0), "superseded: not persisted");
+
+    // -- the reverse: C3 loaded at 22_000, share D accepted at 22_100 (a moment later): D wins
+    // at its time.
+    assert!(ready(app(&submit("c3", &shade("0.2")), 22_000)));
+    let d = submit("d", &shade("0.8"));
+    assert_eq!(stage(&d, 13_000, 22_200, 22_100), 1);
+    assert_eq!(frame(23_000) & 4, 4, "D loads at its time");
+    assert_eq!(take(), (1, d.as_ptr(), 0));
     assert!((shown() - 0.8).abs() < 0.01);
 
-    // -- a direct load onto the other deck leaves a deck-A share waiting
-    let d = submit("d", &shade("0.4"));
-    stage(&d, 13_000, 22_000);
-    assert!(ready(raw_at(&submit_deck("e", &shade("0.9"), 1), 22_100)));
-    assert_eq!(frame(22_200), 0, "still waiting");
-    assert_eq!(frame(23_000) & 4, 4, "loads at its time");
-    assert_eq!(take(), (1, d.as_ptr(), 0));
+    // -- an order sent BEFORE the share whose time falls in the share's wait: a timed
+    // set_effect for deck A sent at 24_000 for 25_500, share E accepted at 24_500 for 26_000.
+    // The timed order counts when it arrived (before E): E still wins at 26_000.
+    let mut body = len_field(1, b"d");
+    u_field(&mut body, 3, 15_500);
+    app(&len_field(22, &body), 24_000);
+    let e = submit("e", &shade("0.9"));
+    assert_eq!(stage(&e, 16_000, 24_600, 24_500), 1);
+    frame(25_500);
+    assert_eq!(frame(26_000) & 4, 4, "E loads at its time");
+    assert_eq!(take(), (1, e.as_ptr(), 0));
+    assert!((shown() - 0.9).abs() < 0.01, "E, not the earlier timed order: {}", shown());
 
-    // -- a direct load that fails (a bad fxb) leaves the share waiting
-    let g = submit("g", &shade("0.5"));
-    stage(&g, 15_000, 24_000);
-    let mut body = len_field(1, b"bad");
-    body.extend(len_field(2, &[1, 2, 3]));
-    u_field(&mut body, 3, 1);
-    assert!(!ready(raw_at(&len_field(21, &body), 24_100)), "refused");
-    assert_eq!(frame(24_200), 0, "still waiting");
-    assert_eq!(frame(25_000) & 4, 4, "loads at its time");
+    // -- the mesh's own dispatch (a share or catch-up loaded now) is no user choice
+    let f = submit("f", &shade("0.5"));
+    assert_eq!(stage(&f, 18_000, 27_000, 26_900), 1);
+    unsafe { lm_fx_loads_not_user(true) };
+    assert!(ready(app(&submit("meshnow", &shade("0.25")), 27_200)));
+    unsafe { lm_fx_loads_not_user(false) };
+    assert_eq!(frame(28_000) & 4, 4, "F loads at its time");
+    assert_eq!(take(), (1, f.as_ptr(), 0));
+
+    // -- a direct load onto the other deck, or one that fails, leaves a deck-A share
+    let g = submit("g", &shade("0.45"));
+    assert_eq!(stage(&g, 20_000, 29_000, 28_900), 1);
+    assert!(ready(app(&submit_deck("other", &shade("0.9"), 1), 29_100)));
+    let mut bad = len_field(1, b"bad");
+    bad.extend(len_field(2, &[1, 2, 3]));
+    u_field(&mut bad, 3, 1);
+    assert!(!ready(app(&len_field(21, &bad), 29_200)), "refused");
+    assert_eq!(frame(30_000) & 4, 4, "G loads at its time");
     assert_eq!(take(), (1, g.as_ptr(), 0));
-    assert!((shown() - 0.5).abs() < 0.01);
+    assert!((shown() - 0.45).abs() < 0.01);
 }

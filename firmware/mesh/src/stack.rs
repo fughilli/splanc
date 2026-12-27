@@ -265,7 +265,9 @@ pub enum Event<'a> {
     /// Member (M6): every blob `msg` names is held (fetched and hash-checked): apply it as
     /// the scene says (at `apply_at`, at once, or only hold it) and answer the gateway when
     /// it asked ([`MeshStack::reply`]).
-    Scene { origin: NodeId, msg: SceneMsg },
+    /// `since_us`: when this member first heard of the op (before its fetch): a choice its
+    /// user made here after that is newer than the scene (the firmware's rule, #1939).
+    Scene { origin: NodeId, msg: SceneMsg, since_us: i64 },
     /// Member (M6): a scene's blob could not be had (code: [`SceneFail`]); answered already.
     SceneFailed { origin: NodeId, op_id: u32, code: u16 },
     /// A blob fetch finished (M6; logging).
@@ -373,6 +375,8 @@ pub use scene_fail as SceneFail;
 struct PendingScene {
     origin: NodeId,
     msg: SceneMsg,
+    /// When this member first heard of the op (its first message, before any fetch).
+    since_us: i64,
 }
 
 /// A gateway's two-phase share (M6): fetch everywhere, then apply on one frame.
@@ -1643,7 +1647,16 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             }
         }
         self.scene = None;
-        on(Event::Scene { origin: p.origin, msg: p.msg });
+        on(Event::Scene { origin: p.origin, msg: p.msg, since_us: p.since_us });
+    }
+
+    /// When this member first heard of `msg`'s op: a repeat of the scene it is still working
+    /// on keeps the first arrival.
+    fn scene_since(&self, msg: &SceneMsg, now_us: i64) -> i64 {
+        match self.scene {
+            Some(p) if p.msg.op_id == msg.op_id => p.since_us,
+            _ => now_us,
+        }
     }
 
     /// The scene this member is fetching blobs for: (op id, blobs held, blobs named).
@@ -1972,7 +1985,8 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                     msg.flags &= !SceneMsg::VISITOR;
                     if msg.targets.includes(self.me(), &self.membership.groups()) {
                         self.scenes_in += 1;
-                        self.scene = Some(PendingScene { origin, msg });
+                        let since_us = self.scene_since(&msg, now_us);
+                        self.scene = Some(PendingScene { origin, msg, since_us });
                     }
                 }
             }
@@ -2594,7 +2608,8 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                     if msg.targets.includes(me, &groups) {
                         msg.flags |= SceneMsg::VISITOR;
                         self.scenes_in += 1;
-                        self.scene = Some(PendingScene { origin, msg });
+                        let since_us = self.scene_since(&msg, now_us);
+                        self.scene = Some(PendingScene { origin, msg, since_us });
                     }
                 }
             }

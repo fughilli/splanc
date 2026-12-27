@@ -104,7 +104,7 @@ fn a_late_idle_frame_and_an_on_time_frame_start_the_effect_at_the_same_instant()
     // Lamp A, idle: its last pass was at 15_900; the load is due at effect time 6_000.
     frame(15_900, 100);
     let a = submit("a");
-    assert_eq!(unsafe { lm_fx_stage(a.as_ptr(), a.len(), 6_000, 15_900, &mut replaced) }, 1);
+    assert_eq!(unsafe { lm_fx_stage(a.as_ptr(), a.len(), 6_000, 15_900, i64::MAX, &mut replaced) }, 1);
     // (1) Its next idle sleep ends just past the due time, not at the 100 ms poll.
     assert_eq!(unsafe { lm_sched_wake_ms(15_900, 100) }, 100, "104 ms away: the poll is shorter");
     assert_eq!(unsafe { lm_sched_wake_ms(15_950, 100) }, 54);
@@ -119,7 +119,7 @@ fn a_late_idle_frame_and_an_on_time_frame_start_the_effect_at_the_same_instant()
     // Lamp B (the same player, a second share), on time: due at 8_000, loaded at 18_004.
     frame(17_990, 12);
     let b = submit("b");
-    assert_eq!(unsafe { lm_fx_stage(b.as_ptr(), b.len(), 8_000, 17_990, &mut replaced) }, 1);
+    assert_eq!(unsafe { lm_fx_stage(b.as_ptr(), b.len(), 8_000, 17_990, i64::MAX, &mut replaced) }, 1);
     let (loaded, t, dt) = frame(18_004, 14);
     assert!(loaded);
     assert!((dt - 0.004).abs() < 1e-4, "dt {dt}");
