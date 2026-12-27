@@ -134,3 +134,23 @@ SCENARIOS += [
         expect=".device-detail " + SAFE_START,
     ),
 ]
+
+# A P4 lamp that left its tracker off (`trackeroff`, feature "tracker_off"): the same two places.
+TRACKER_OFF = ".tracker-off-card"
+SCENARIOS += [
+    Scenario(
+        "connect-52-tracker-off-list",
+        "#/devices",
+        search="?demo=device,trackeroff",
+        steps=[("wait_for", TRACKER_OFF, 15000)],
+        expect=TRACKER_OFF,
+    ),
+    Scenario(
+        "connect-53-tracker-off-lamp",
+        "#/maps",
+        search="?demo=device,trackeroff",
+        steps=[*DEVICE_DETAILS, ("wait_for", ".device-detail " + TRACKER_OFF, 15000)],
+        root=".device-detail",
+        expect=".device-detail " + TRACKER_OFF,
+    ),
+]

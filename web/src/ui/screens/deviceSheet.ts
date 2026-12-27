@@ -57,7 +57,8 @@ import { fixtureShareBody } from "../../store/shareAccess";
 import { openShareSheet } from "./shareSheet";
 import { uptimeRows } from "../../net/lastReset";
 import { FRONT_END_STALE_NOTICE, frontEndLabel, frontEndOf } from "../../net/frontEnd";
-import { safeStartNote, type SafeStartFields } from "../../net/safeStart";
+import { safeStartNote, type LampNote, type SafeStartFields } from "../../net/safeStart";
+import { trackerOffNote } from "../../net/trackerOff";
 import { librarySearchBar } from "./librarySearch";
 import { libraryCard } from "./libraryCard";
 import { openLibraryTextEditor } from "./libraryTextEditor";
@@ -302,22 +303,29 @@ function deviceBrowserSection(title: string, body: HTMLElement): HTMLElement {
   return section;
 }
 
-/** The connected lamp is in a safe start: why, what is off, and the way to the setting. */
-function safeStartCard(go: (hash: string) => void, name?: string): HTMLElement | null {
-  const note = appState.client?.isConnected ? safeStartNote(appState.client.welcome as SafeStartFields | null) : null;
-  if (!note) return null;
-  const card = document.createElement("div");
-  card.className = "k-card safe-start-card";
-  card.setAttribute("role", "alert");
-  card.style.borderColor = "var(--warn)";
-  card.style.marginBottom = "var(--sp-3)";
-  const title = document.createElement("strong");
-  title.textContent = name ? `${name} started with safe settings` : note.title;
-  const p = document.createElement("div");
-  p.textContent = note.body;
-  p.style.margin = "var(--sp-1) 0 var(--sp-2)";
-  card.append(title, p, Button({ label: note.action.label, onClick: () => go(note.action.hash) }));
-  return card;
+/** What the connected lamp says it had to leave off (a safe start, its tracker): why, and the
+ * way to the setting. With the lamp's name where the screen doesn't already show it. */
+function lampNoteCards(go: (hash: string) => void, name?: string): HTMLElement[] {
+  const w = appState.client?.isConnected ? appState.client.welcome : null;
+  const card = (cls: string, note: LampNote | null, title: string): HTMLElement[] => {
+    if (!note) return [];
+    const el = document.createElement("div");
+    el.className = `k-card ${cls}`;
+    el.setAttribute("role", "alert");
+    el.style.borderColor = "var(--warn)";
+    el.style.marginBottom = "var(--sp-3)";
+    const head = document.createElement("strong");
+    head.textContent = name ? title : note.title;
+    const p = document.createElement("div");
+    p.textContent = note.body;
+    p.style.margin = "var(--sp-1) 0 var(--sp-2)";
+    el.append(head, p, Button({ label: note.action.label, onClick: () => go(note.action.hash) }));
+    return [el];
+  };
+  return [
+    ...card("safe-start-card", safeStartNote(w as SafeStartFields | null), `${name} started with safe settings`),
+    ...card("tracker-off-card", trackerOffNote(w), `${name}: the tracker is off`),
+  ];
 }
 
 function appendConnectionNotices(wrap: HTMLElement): void {
@@ -375,12 +383,11 @@ function appendConnectionNotices(wrap: HTMLElement): void {
     card.textContent = FRONT_END_STALE_NOTICE;
     wrap.append(card);
   }
-  // -- a lamp that couldn't start with its saved settings (net/safeStart.ts).
+  // -- a lamp in a safe start, or without its tracker (net/safeStart.ts, net/trackerOff.ts).
   const active = deviceStore.list().find((d) => d.id === deviceStore.activeId());
-  const safe = safeStartCard((hash) => {
+  wrap.append(...lampNoteCards((hash) => {
     location.hash = hash;
-  }, active?.label);
-  if (safe) wrap.append(safe);
+  }, active?.label));
   if (status.error) {
     const e = document.createElement("div");
     e.className = "k-card";
@@ -954,8 +961,7 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
     logSlot.replaceChildren();
     if (!client) return;
     const w = client.welcome;
-    const safe = safeStartCard(navigate);
-    if (safe) live.append(safe);
+    live.append(...lampNoteCards(navigate));
     logSlot.append(SheetRow({
       label: "Device log",
       icon: "docs",
