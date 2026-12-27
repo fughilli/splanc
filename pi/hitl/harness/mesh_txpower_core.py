@@ -8,6 +8,7 @@ frame (MESH TRIES default 4)."""
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 from mesh_spike_core import parse_line
@@ -51,6 +52,13 @@ HEALTHY_REF = 0.96
 # rig-2: held 0.872 at 0x0a over 937 attempts against 0x14's 0.930, retry airtime 0.147 vs
 # 0.076, no frame given up), so how often the band costs double airtime is on the dashboard.
 LOSSY = 0.85
+# A busy channel gives up frames at fixed 0x14 too (train 1226-475, rig-4: ref 0x14 gave up 1
+# of 858 attempts, held 0x08 1 of 859, both 0.95 per attempt). So held is judged against the
+# interleaved reference on the same channel: it fails when it gave up more frames than 0x14
+# beyond chance, an exact one-sided test at this level. At 5 %: 1 vs 0 passes (p = 0.5), 6 vs 0
+# fails (train 1226-484, rig-1: held 0x08-0x0a gave up 6 of 929 attempts, 0x14 none, p = 0.019);
+# at equal loss in both phases a run fails <= 3 % of the time (0.14 % at one frame each).
+TX_FAIL_ALPHA = 0.05
 # One-sided 1 % normal quantile: held is below TARGET only beyond its own binomial error.
 Z_1PCT = 2.326
 # One-sided 1 % Student t critical values by degrees of freedom (pairs - 1): a link that
@@ -204,6 +212,17 @@ def below_target(p: Phase) -> bool:
     return below(p, TARGET)
 
 
+def gave_up_more(held: Phase, ref: Phase) -> float | None:
+    """When held gave up more frames than the reference, the one-sided p-value of that excess
+    under equal per-attempt loss (given both counts, held's share is binomial with p = held's
+    share of the attempts); None when it did not."""
+    h, f = held.tx_fail, ref.tx_fail
+    if h <= f or held.attempts + ref.attempts <= 0:
+        return None
+    n, p = h + f, held.attempts / (held.attempts + ref.attempts)
+    return sum(math.comb(n, k) * p**k * (1 - p) ** (n - k) for k in range(h, n + 1))
+
+
 def busy(r: Result) -> bool:
     """The interleaved reference shows a busy channel: fixed 0x14 under the healthy floor but
     at TARGET or above (below TARGET the link itself is ungraded)."""
@@ -242,14 +261,8 @@ def metrics(r: Result) -> list[dict]:
         },
         {"metric": "held_retry_airtime", "value": 100 * air_h, "unit": "pct", "phase": ch},
         {"metric": "ref_retry_airtime", "value": 100 * air_r, "unit": "pct", "phase": ch},
-        {
-            "metric": "held_tx_fail",
-            "value": r.held.tx_fail,
-            "unit": "count",
-            "phase": ch,
-            "limit": 0,
-            "cmp": "<=",
-        },
+        {"metric": "held_tx_fail", "value": r.held.tx_fail, "unit": "count", "phase": ch},
+        {"metric": "ref_tx_fail", "value": r.ref.tx_fail, "unit": "count", "phase": ch},
     ]
     if air_r > 0:
         out.append(
@@ -358,16 +371,19 @@ def verdict(r: Result) -> tuple[bool, list[str]]:
             )
     else:
         # Busy channel: the loop's own promise. It leaves a level its sequential test finds
-        # lossy (LOSSY), and gives up no frame; 85-90 % is the band it holds on purpose.
+        # lossy (LOSSY) and gives up no more frames than 0x14 on the same channel beyond chance
+        # (TX_FAIL_ALPHA); 85-90 % is the band it holds on purpose.
         if below(r.held, LOSSY):
             why.append(
                 f"held below the loop's {LOSSY} lossy rate on a busy channel, a level it should "
                 f"have left: {r.held.rate:.3f} over {r.held.attempts} attempts at "
                 f"0x{r.held.pwr_end:02x} ({busy_numbers(r)})"
             )
-        if r.held.tx_fail > 0:
+        pv = gave_up_more(r.held, r.ref)
+        if pv is not None and pv < TX_FAIL_ALPHA:
             why.append(
-                f"held gave up {r.held.tx_fail} frames on a busy channel ({busy_numbers(r)})"
+                f"held gave up {r.held.tx_fail} frames on a busy channel against "
+                f"{r.ref.tx_fail} at 0x14 (p={pv:.4f}; {busy_numbers(r)})"
             )
     if r.ref.rate < TARGET and r.held.rate < TARGET:
         why.append(
