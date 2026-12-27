@@ -531,16 +531,17 @@ crash but isn’t reachable. The guard also never questions the stored settings.
 <h3>What counts as a failed start<a class="headerlink" href="#what-counts-as-a-failed-start" title="Link to this heading">¶</a></h3>
 <ul class="simple">
 <li><p>A crash or watchdog restart within 60 s of boot. As today, but on every board.</p></li>
-<li><p>60 s after boot, the lamp has no way out:</p>
+<li><p>90 s after boot, the lamp hasn’t had a way out:</p>
 <ul>
 <li><p>P4: no HELLO from the C6 since boot;</p></li>
-<li><p>C6 and C3: the Bluetooth controller didn’t start <strong>and</strong> the network stack didn’t start. On a
-lamp without stored Wi-Fi or set to offline, Bluetooth alone decides.</p></li>
+<li><p>C6 and C3: the Bluetooth controller didn’t start, and the lamp has no address on a network. A
+healthy lamp’s Bluetooth is up whatever the router does.</p></li>
 </ul>
 </li>
 </ul>
 <p>In the second case the lamp restarts itself. The count goes back to 0 after 60 s with the way out
-up and frames rendering, not as soon as the link comes up.</p>
+up and frames rendering, not as soon as the link comes up. A way out that is lost later in a start
+doesn’t count: a running show is never restarted for it.</p>
 <p><strong>Never counted</strong>, because the lamp is healthy: the router is off or out of range, no address,
 nobody connected, a phone connected (advertising stops then), a C6 being updated by its P4, a
 planned restart, a power cut.</p>
@@ -550,13 +551,13 @@ planned restart, a power cut.</p>
 <ol class="arabic simple">
 <li><p><strong>Three failed starts in a row:</strong> the next one is a safe start.</p></li>
 <li><p><strong>A safe start leaves off</strong> the large LED buffers, stored LED pins, Ethernet and network
-outputs, tracker, drivers, stored effect, kiosk show, loops, schedules and the mesh. Bluetooth,
-Wi-Fi and updates run. Nothing stored changes: Wi-Fi details, name, map, effects and settings
-stay. The first LEDs show a slow, dim pulse, so the lamp isn’t dark.</p></li>
+outputs, tracker, drivers, the map, the stored effect, kiosk show, loops, schedules and the mesh.
+Bluetooth, Wi-Fi and updates run. Nothing stored changes: Wi-Fi details, name, map, effects and
+settings stay. The LEDs stay dark.</p></li>
 <li><p><strong>It works:</strong> the settings were the cause. The lamp stores a hash of them (<code class="docutils literal notranslate"><span class="pre">safe_cfg</span></code>). While it
 matches, later starts are safe starts too, also after a power cut. Changing one of the settings
 restarts the lamp normally, and the count begins again.</p></li>
-<li><p><strong>It fails too:</strong> the settings weren’t the cause.</p>
+<li><p><strong>It fails too</strong> (no way out once, or three crashes): the settings weren’t the cause.</p>
 <ul class="simple">
 <li><p>C6 with a loader: hand over to it, as today.</p></li>
 <li><p>P4 and the older layout: normal starts until the next power-up, so the lights play.</p></li>
@@ -591,8 +592,23 @@ state. Boot replaces such a stored pin with the default. The app stops offering 
 <li><p><strong>C6 pins:</strong> the same for 9, 12 and 13, and for 18 and 19 on boards where they carry the flash.</p></li>
 <li><p><strong>Memory:</strong> a count that leaves no room for the lamp’s way out is refused, naming the number
 that fits. A host test goes through every allowed combination against the memory budget.</p></li>
-<li><p><strong>Brownouts (row 8):</strong> counted separately. After three within 60 s of boot, the lamp starts at
-20 % brightness and says why.</p></li>
+</ul>
+</section>
+<section id="depends-on-the-hardware">
+<h2>Depends on the hardware<a class="headerlink" href="#depends-on-the-hardware" title="Link to this heading">¶</a></h2>
+<p>Rows 8 and 9 aren’t safe-start cases: the settings are fine, the supply or the wiring isn’t. No code
+yet. What the lamp can do about them:</p>
+<ul class="simple">
+<li><p><strong>A weak supply (row 8).</strong> The chip knows when it restarted because the voltage sagged. After
+three of those within a minute of boot, it can start at 20 % brightness, keep the stored effect
+and say why in the app. It can also start Bluetooth before the first bright frame, and fade the
+light in over a second. It can’t tell a weak supply from somebody pulling the plug if the
+voltage just goes away, so it must not count those.</p></li>
+<li><p><strong>A strip on GPIO 9 (row 9).</strong> The chip reads that pin before any of our code runs, so the lamp
+can’t notice or repair it. It can only prevent it: refuse GPIO 9 for a new LED output, and warn
+in the app when an old configuration still uses it. A resistor to 3.3 V on the pin avoids it in
+new wiring. Switching the lamp off and on can start it normally if the strip doesn’t pull the
+pin low every time.</p></li>
 </ul>
 </section>
 <section id="open-two-owner-decisions">
@@ -658,7 +674,7 @@ start nobody asked for.</p>
 <ol class="arabic simple">
 <li><p>P4: safe start, the refused pins and the memory check (firmware 1.19.6).</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">main</span></code>: the same module on the C6 and C3, ahead of the loader; the app’s banner; the gate.</p></li>
-<li><p>Brownouts and the C6’s pins.</p></li>
+<li><p>The weak supply and the C6’s pins.</p></li>
 <li><p>The two owner decisions.</p></li>
 </ol>
 </section>
@@ -712,6 +728,7 @@ start nobody asked for.</p>
 </ul>
 </li>
 <li><a class="reference internal" href="#refuse-at-the-source">Refuse at the source</a></li>
+<li><a class="reference internal" href="#depends-on-the-hardware">Depends on the hardware</a></li>
 <li><a class="reference internal" href="#open-two-owner-decisions">Open: two owner decisions</a></li>
 <li><a class="reference internal" href="#proof-on-boards">Proof on boards</a></li>
 <li><a class="reference internal" href="#order-of-work">Order of work</a></li>
