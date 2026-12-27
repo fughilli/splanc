@@ -1546,6 +1546,14 @@ pub unsafe extern "C" fn lm_set_led_parallel(leds: u32) {
     player().set_led_parallel(leds);
 }
 
+/// An encoded `SafeStart` for every welcome from now on (safe_start.cpp); `msg` must live as
+/// long as the program.
+#[no_mangle]
+pub unsafe extern "C" fn lm_player_set_safe_start(msg: *const u8, len: usize) {
+    let msg: &'static [u8] = if msg.is_null() || len == 0 { &[] } else { core::slice::from_raw_parts(msg, len) };
+    player().set_safe_start(msg);
+}
+
 /// Read + clear the player's reboot request: a count change outgrew this boot's
 /// LED buffers (its config is persisted); restart once the reply is out.
 ///

@@ -51,6 +51,9 @@ void eth_p4_status(NetoutLinkStatus *st);
 // The last bring-up error (an empty string when fine or disabled).
 const char *eth_p4_error(void);
 
+// Report Ethernet as held off for `why` (a static string) without touching the hardware.
+void eth_p4_hold(const char *why);
+
 // True when the link is up and the netif has an IPv4 address: DDP can go out.
 bool eth_p4_ready(void);
 

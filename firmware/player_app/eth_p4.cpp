@@ -389,6 +389,8 @@ void eth_p4_status(NetoutLinkStatus *st) {
 
 const char *eth_p4_error(void) { return s_error; }
 
+void eth_p4_hold(const char *why) { s_error = why; }
+
 uint32_t eth_p4_ip_nbo(void) {
   if (!read_lock()) return 0;
   esp_netif_ip_info_t ip = {};

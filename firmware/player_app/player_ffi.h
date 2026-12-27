@@ -30,6 +30,8 @@ void lm_set_led_limits(uint32_t capacity, uint32_t max_leds);
 // the other (0 = no limit). Two channels configured past it are answered reboot_required
 // too, like a count past `capacity`.
 void lm_set_led_parallel(uint32_t leds);
+// An encoded SafeStart, sent in every welcome (safe_start.h). `msg` is kept, not copied.
+void lm_player_set_safe_start(const uint8_t *msg, size_t len);
 bool lm_take_reboot_request(void);
 
 // Set the player's hardware identity (factory MAC + current display name),

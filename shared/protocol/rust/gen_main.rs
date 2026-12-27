@@ -235,6 +235,8 @@ fn main() -> std::io::Result<()> {
     g.configure(".ledmapper.v1.FixturePose.room", Config::new().max_bytes(32));
     if firmware {
         g.configure(".ledmapper.v1.Welcome.pose", Config::new().skip(true));
+        // Spliced in as ready-made bytes (Player::set_safe_start).
+        g.configure(".ledmapper.v1.Welcome.safe_start", Config::new().skip(true));
     }
 
     // Network time (SNTP, docs/design/wall-clock.md). Two override servers at most. The

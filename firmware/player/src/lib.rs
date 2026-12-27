@@ -585,6 +585,8 @@ pub struct Player {
     /// (0 = no such limit): two channels configured past it also ask for the reboot, so
     /// they go out together instead of one after the other.
     led_parallel: u32,
+    /// Welcome.safe_start's encoded body ([`Player::set_safe_start`]); empty = a normal start.
+    safe_start: &'static [u8],
 }
 
 impl Player {
@@ -635,6 +637,7 @@ impl Player {
             led_capacity: 0,
             reboot_request: false,
             led_parallel: 0,
+            safe_start: &[],
         }
     }
 
@@ -1604,7 +1607,10 @@ impl Player {
             .sum();
         let pose_len = self.pose.as_ref().map(|p| p.compute_size());
         let pose = pose_len.map_or(0, |n| 1 + sizeof_varint32(n as u32) + n);
-        let inner = wl.compute_size() + feats + pose;
+        // Welcome.safe_start = 19, a two-byte tag.
+        let sn = self.safe_start.len();
+        let safe = if sn > 0 { 2 + sizeof_varint32(sn as u32) + sn } else { 0 };
+        let inner = wl.compute_size() + feats + pose + safe;
         {
             let mut enc = PbEncoder::new(&mut w);
             // ServerMessage.welcome = 1; Welcome.features = 10, Welcome.pose = 12.
@@ -1620,6 +1626,13 @@ impl Player {
                 enc.encode_varint32(n as u32).ok()?;
                 p.encode(&mut enc).ok()?;
             }
+            if sn > 0 {
+                enc.encode_tag(Tag::from_parts(19, WIRE_TYPE_LEN)).ok()?;
+                enc.encode_varint32(sn as u32).ok()?;
+            }
+        }
+        if sn > 0 {
+            w.pb_write(self.safe_start).ok()?;
         }
         Some(cap - w.len())
     }
@@ -1877,6 +1890,12 @@ impl Player {
     /// `led_capacity`, that is persisted and answered `reboot_required`. Call once at boot.
     pub fn set_led_parallel(&mut self, leds: u32) {
         self.led_parallel = leds;
+    }
+
+    /// The lamp started without its saved settings: `msg`, an encoded `SafeStart`, goes into
+    /// every welcome.
+    pub fn set_safe_start(&mut self, msg: &'static [u8]) {
+        self.safe_start = msg;
     }
 
     /// Read + clear the reboot latch: a count change outgrew this boot's LED

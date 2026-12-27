@@ -2347,6 +2347,24 @@ message OtaStatus {
 // Server -> client messages (§7.2)
 // ---------------------------------------------------------------------------
 
+// Saved settings kept the lamp from starting, so it started without them. They are still
+// stored; saving one of them restarts the lamp and tries again.
+message SafeStart {
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    // The lamp could not reach its radio.
+    NO_FRONT_END = 1;
+    // It kept crashing.
+    CRASH_LOOP = 2;
+  }
+  Reason reason = 1;
+  // What is off: "leds" (only the first ones run), "led_pins", "ethernet",
+  // "network_outputs", "tracker", "driver", "effect". Ignore names you don't know.
+  repeated string off = 2;
+  // Failed starts in a row before this one; 0 = as the last time, nothing changed.
+  uint32 failed_starts = 3;
+}
+
 message Welcome {
   string session_id = 1;
   CodeParams code_params = 2;
@@ -2403,6 +2421,9 @@ message Welcome {
   uint32 uptime_s = 17;
   // Why the device last restarted (esp_reset_reason at boot). UNKNOWN on older firmware.
   LastReset last_reset = 18;
+  // This start left the saved settings unused so the lamp stays reachable. Unset = a normal
+  // start.
+  SafeStart safe_start = 19;
 }
 
 // One LED output channel's hardware config, carried in hardware_config_state.

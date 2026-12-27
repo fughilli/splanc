@@ -26,6 +26,9 @@ void netstack_setup(void);
 // LM_LINK (link_transport.cpp): take the link's buffers now, before the LED buffers are sized
 // from what is left. netstack_setup takes them itself otherwise. False: out of memory.
 bool link_reserve_buffers(void);
+// Whether this board's C6 ever ran our front end, and whether it answers now.
+bool link_had_front_end(void);
+bool link_front_end_up(void);
 
 // Service the transport once per loop(): RX drain + on_ip + DHCP + BLE-Improv join + TLS
 // handshake + WS pump. Non-blocking. Complete WS messages are handed to lm_ws_dispatch().
