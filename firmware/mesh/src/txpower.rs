@@ -5,13 +5,13 @@
 //! Why not just "full power": some C6 radios lose 11–16 % of mesh frames at the top power
 //! code (0x14) and almost none at 0x12 and below. Delivery is not monotonic in power, so
 //! this is not a "step up while losing" loop. It keeps a small per-level delivery estimate
-//! and moves to the lowest level known to hold the target, probing unknown levels one step
+//! and moves to the lowest level known to hold the target, probing unknown levels a step
 //! at a time. Lower power also means less interference when lamps are dense.
 //!
 //! Losing frames is handled at once, not walked out of: a window in which a frame was given up
 //! after every try fails its level, and with no level known to hold the target the link jumps
 //! straight to the highest level not known to fail; the walk down brings the power back. A
-//! level failed by the sequential test alone (no frame lost) still probes one level up.
+//! level failed by the sequential test alone (no frame lost) still probes up, [`PROBE_UP`] units.
 //! Train 1226-484 (rig-1): after a channel dip the loop climbed one 0.25 dB unit per window
 //! from 0x08 (its higher levels' estimates had aged out) and gave up 6 frames on the way where
 //! 0x14 gave up none. A lost mesh frame costs users more than a few seconds of extra power.
