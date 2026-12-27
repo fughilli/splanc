@@ -52,6 +52,9 @@
  *   meshleds   — (with `device`) a mesh-variant lamp in no mesh with 1024 LEDs configured: too
  *                little memory to listen for a mesh (MeshState.listen), so the Mesh section
  *                and Device information say so and what to do.
+ *   safestart  — (with `device`) a lamp that kept crashing with its saved settings and started
+ *                with safe ones (Welcome.safe_start): why, what is off, the way to the setting.
+ *   trackeroff — (with `device`) a P4 lamp without memory for its tracker (feature "tracker_off").
  *   meshlow    — (with `device`) a mesh-variant lamp of 1024 LEDs that was in a mesh before an
  *                update: it rejoined, short of memory (MeshState.listen state 7), so the Mesh
  *                section and Device information say so and what to do.
@@ -152,6 +155,8 @@ export function initDemoMode(scenarios: Set<string>): void {
   if (scenarios.has("imu")) setupImuDemo();
   if (scenarios.has("mesh") || scenarios.has("meshtopo") || scenarios.has("meshbridge")) setupMeshDemo(scenarios.has("meshtopo"), scenarios.has("meshbridge"));
   if (scenarios.has("meshleds")) setupMeshTooManyLeds();
+  if (scenarios.has("safestart")) setupSafeStart();
+  if (scenarios.has("trackeroff")) setupTrackerOff();
   if (scenarios.has("meshlow")) setupMeshMemberLowMemory();
   if (scenarios.has("discovered")) void setupDiscovered();
   if (scenarios.has("stale")) void setupStale();
@@ -372,6 +377,26 @@ function setupMeshDemo(more = false, bridge = false): void {
     c["meshState_"] = topology;
     return topology;
   };
+}
+
+/** `safestart`: the welcome of a lamp in a safe start (net/safeStart.ts). */
+function setupSafeStart(): void {
+  const client = appState.client;
+  if (!client) return;
+  const welcome = {
+    ...client.welcome,
+    safeStart: { reason: "CRASH_LOOP", off: ["leds", "led_pins", "effect"], failedStarts: 3 },
+  };
+  Object.defineProperty(client, "welcome", { configurable: true, get: () => welcome });
+}
+
+/** `trackeroff`: a P4 lamp that left its tracker off (net/trackerOff.ts). */
+function setupTrackerOff(): void {
+  const client = appState.client;
+  if (!client) return;
+  const base = client.welcome;
+  const welcome = { ...base, features: [...(base?.features ?? []), "tracker_off"] };
+  Object.defineProperty(client, "welcome", { configurable: true, get: () => welcome });
 }
 
 /** `meshlow`: a lamp of 1024 LEDs in a mesh before the update, rejoined short of memory
