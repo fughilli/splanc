@@ -177,18 +177,38 @@ def _gating_command():
     return gating[0]
 
 
-def test_ci_reserves_with_a_priority_class_from_the_event():
-    m = re.search(r"(?m)^\s*HITL_PRIORITY:\s*(.+?)\s*$", _text())
-    assert m, "the HITL job sets no HITL_PRIORITY (rig queue scheduling class)"
-    expr = m.group(1)
-    # merge_group runs and the post-merge push to main are merge-critical; the rest
-    # of CI is pr-ci. (dev is the default outside CI, never set here.)
-    assert "merge_group" in expr and "push" in expr and "'merge-queue'" in expr, expr
-    assert "'pr-ci'" in expr, expr
-    # Merge-train PRs gate merges: they reserve as merge-queue, not pr-ci.
-    assert "startsWith(github.head_ref, 'mergetrain/')" in expr, expr
-    # ... except a speculative follower (D-933): it yields to the chain head.
-    assert "!contains(github.event.pull_request.labels.*.name, 'hitl-speculative')" in expr, expr
+def _rig_class(event: str, head_ref: str = "", labels: tuple[str, ...] = ()) -> str:
+    """Evaluate the workflow's HITL_PRIORITY expression for one event (GitHub's `a && b || c`
+    returns the operand, as Python's `and`/`or` do)."""
+    expr = re.search(r"(?m)^\s*HITL_PRIORITY:\s*\$\{\{(.+?)\}\}\s*$", _text()).group(1)
+    ctx = {
+        "github.event_name": repr(event),
+        "github.head_ref": repr(head_ref),
+        "github.event.pull_request.labels.*.name": "LABELS",
+    }
+    py = expr
+    for k, v in ctx.items():
+        py = py.replace(k, v)
+    py = re.sub(r"startsWith\(([^,]+), ([^)]+)\)", r"(\1).startswith(\2)", py)
+    py = re.sub(r"contains\(([^,]+), ([^)]+)\)", r"(\2 in \1)", py)
+    py = py.replace("&&", " and ").replace("||", " or ").replace("!(", " not (")
+    assert "github." not in py, py
+    return eval(py, {"LABELS": list(labels)})  # noqa: S307 - the repo's own workflow text
+
+
+def test_ci_reserves_with_one_rule_who_waits_for_the_run():
+    # A merge waits: the merge queue and the train that is next to merge.
+    assert _rig_class("merge_group") == "merge-queue"
+    assert _rig_class("pull_request", "mergetrain/1226-1", ("hitl",)) == "merge-queue"
+    # ... not a speculative follower (D-933): it yields to the chain head.
+    assert _rig_class("pull_request", "mergetrain/1226-2", ("hitl", "hitl-speculative")) == "pr-ci"
+    # A person waits: a labelled PR.
+    assert _rig_class("pull_request", "fix/x", ("hitl",)) == "pr-ci"
+    # Nobody waits: main's run after a merge (whatever the train was, #1728 folded in) and the
+    # Mac's periodic runs (D-787). One rule, so train_gate no longer names a class.
+    assert _rig_class("push") == "dev"
+    assert _rig_class("workflow_dispatch") == "dev"
+    assert "outputs.class" not in _text()
     assert "--test_env=HITL_PRIORITY" in _gating_command(), "HITL_PRIORITY not forwarded to tests"
     assert re.search(r"(?m)^\s*merge_group:\s*$", _text()), "no merge_group trigger"
 
@@ -280,13 +300,8 @@ def test_a_merge_train_is_compared_with_its_own_base_and_anything_else_with_main
     assert "PR_BODY: ${{ github.event.pull_request.body }}" in step and "${{" not in script
 
 
-def test_only_mains_run_after_a_nohitl_train_leaves_the_top_rig_class():
+def test_mains_own_run_still_gates_main():
     text = _text()
-    expr = re.search(r"(?m)^\s*HITL_PRIORITY:\s*(.+?)\s*$", text).group(1)
-    # Anything but an explicit pr-ci (a broken or skipped gate gives nothing) keeps merge-queue.
-    assert "(github.event_name == 'push' && needs.train_gate.outputs.class != 'pr-ci')" in expr
-    gate = re.search(r"(?ms)^  train_gate:\n(.*?)(?=^  [a-z_]+:\n)", text).group(1)
-    assert "class: ${{ steps.gate.outputs.class }}" in gate
     # It is the same job with the same verdict, so a failure there is main's: no continue-on-error.
     hitl = re.search(r"(?ms)^  hitl_tests:\n(.*?)^    steps:", text).group(1)
     assert "continue-on-error" not in hitl

@@ -127,6 +127,10 @@ traffic):
 - **Once per link.** Each mesh packet (origin, id, attempt) crosses a link at most once: a
   copy that came over the link is never relayed back over it, and one already sent is not
   sent again (the last 24 per link).
+- **The link's copy is owed.** The flood lets a member drop its own relay when it hears another
+  member relay the packet first. While a member is linked to a lamp it does not hear on Wi-Fi,
+  it keeps its relays (`relays_owed`): that lamp hears nobody else. It costs one more short
+  broadcast per packet, from that member. (`//pi/hitl/harness:mesh_ble_relay`)
 - **Blobs from the parent.** A member that reaches the scene's origin only through its BLE
   link asks its link peer for the blob (one hop) rather than pulling every chunk across the
   mesh; the peer serves it once it holds it.
@@ -149,8 +153,12 @@ connection event, so pairing the two gave 37–83 ms of skew in meshsim. Instead
 whose link peer has no other path sends that peer its own time beacon each period
 (`MeshTime::link_beacon`, unicast over the link only). That beacon's completion stamp is the
 link's: when the frame goes over the air at the connection event
-(`BleTx::departs_us`: the firmware predicts it from the connection anchor its coex already
-tracks; meshsim knows it). The link beacon's `prev` names the previous link beacon, so the
+(`BleTx::departs_us`: the firmware predicts it from the start of the last connection event
+that brought data; meshsim knows it). The frame goes to the controller in the same pass, or it
+would miss the event its stamp names. The receiver stamps the frame with the start of the
+event that brought it, not with the loop pass that took it: a pass is one 12.5 ms frame, a
+quarter of the 50 ms interval, so that wait was nearly the same every time and left the two
+clocks up to 6 ms apart. The link beacon's `prev` names the previous link beacon, so the
 peer pairs stamps with its own RX times as on the air. The link's constant latency
 (about 11 ms in meshsim: the frame's bytes at the link rate) cancels in the two-way
 exchange. A lamp with one neighbour (a BLE leaf) never has a quorum to correct its clock,
@@ -252,7 +260,7 @@ as an amplifier.
 
 | Lamp | BLE beacon | BLE scan | Wi-Fi hello | Off-channel Wi-Fi |
 | --- | --- | --- | --- | --- |
-| In no mesh, no control session | yes, invitable during its pairing window | 3 %: 30 ms per second (it learns which meshes are near) | every 5 s | never |
+| In no mesh, no control session | yes, invitable during its pairing window | 3 %: 30 ms about once a second (it learns which meshes are near) | every 5 s | never |
 | In no mesh, phone connected (onboarding) | yes, busy | **no** | every 5 s (the phone's AP, so the phone is unaffected) | never |
 | Member, no control session | yes | none; 3 % for 60 s when the gateway asks (Nearby list open) | no (its mesh adverts already say it) | never |
 | Member with a control session | yes, busy | **no** | no | never |
@@ -263,6 +271,14 @@ blinds the 802.11 receiver. It runs only on lamps nobody is controlling directly
 that loses a broadcast during a window is covered by the flood's redundancy, and a unicast
 by the sender's MAC retries. A lamp with a BLE link (§7) scans only between its connection
 events (the controller schedules that).
+
+**The gap between windows is random:** 650–880 or 1120–1350 ms, 1 s on average
+(`scan_gap_ms`, `scan_tick` in `hci.rs`). It was exactly 1.000 s until 2026-12-26. A client
+repeats an unanswered connection request after about 1 s, then after more whole seconds. So a
+request that fell into a window fell into the next ones too, and the lamp could not be
+connected to although it answered everything else. With no gap near 1 s, the first retry
+always falls between two windows. The controller only knows fixed intervals, so the host
+restarts the scan for each window; the interval it is given (2 s) is only the fallback.
 
 **Measured (T7, rig-2, 2026-12-20).** Two members both scanning at 3 % ACKed 82–86 % of mesh
 unicast attempts at every TX power from 0x0C to 0x14. With scanning capped to 0 they ACKed
@@ -515,19 +531,38 @@ link picks the first reason that applies:
    holds the key: while it searches, and while it joins a mesh it heard on the air, the
    parent scan waits, for up to 20 s (`WIFI_JOIN_US`). The scan would take the shared radio
    and the BLE controller's heap from the join (HITL touch-r1). A search that heard no mesh
-   on Wi-Fi has already failed, so a BLE-only lamp looks for a parent at once.
+   on Wi-Fi has already failed, so a BLE-only lamp looks for a parent soon: 3 s after it
+   joined (`JOIN_LISTEN_US`), which is time enough to hear a member that is on Wi-Fi (they send
+   a beacon every 0.5 s).
 3. **Discover.** The app's Nearby list is open, and a linkable lamp in no mesh is heard
    only by its beacon, so its key hash is unknown. The link reads its hello, then closes.
 
 For Deliver and Discover several members may hear the same lamp. Each waits a delay that
 grows as its RSSI weakens (0 at −40 dBm, 4 s at −80 dBm), so the strongest links first. The
 peripheral takes one connection, and a loser's attempt times out. These attempts back off for
-2 minutes per (device, reason). An orphan tries the same parent again after 10 s, and a
+2 minutes per device (Discover) or 20 s (Deliver), and after a Discover attempt that found
+nobody no other starts for 30 s. An orphan tries the same parent again after 10 s, and a
 stronger one at once. A Deliver or Parent link stays while its peer has no other
 path (only the air or IP counts: the peer's own frames over the link make it a neighbour
-too). It closes after 5 minutes with no traffic once the peer is reachable elsewhere. A
+too). It closes once the peer is reachable elsewhere, 3 s after it came up at the earliest:
+until then neither lamp takes a phone's Bluetooth connection. A
 discovery link closes once the hello is in, or after 12 s. A lamp that joined (its beacon
 names this mesh) leaves the nearby table and any pending delivery.
+
+**What an attempt costs Wi-Fi.** The lamp hears no Wi-Fi while it listens for the peer's
+advert. A change the app sends has 150 ms to arrive, and mesh repeats come after 400 ms, so what
+counts is that a frame's quick radio retries reach past one window. Measured on six C6s (two
+rigs, 2026-12-26), the first copy of a change was lost 26 times in 35 with 30 ms windows back
+to back (19 changes never arrived), 7 times in 110 with 30 ms of every 60, and never in 431 with
+windows of 2.5 to 5 ms (12 to 33 % of the time). Short windows find the peer later: a link is up
+in 0.14 s (median) and 0.54 s at most with the whole radio, 0.5 s and 3.2 s with 3.75 ms of every
+15 (about 60 attempts each, −24 to −73 dBm). So each reason gets its own shape:
+
+- **Discover: 3.75 ms of every 15** (`CONNECT_GENTLE`), for up to 4 s. Nobody waits for it.
+- **Deliver: the whole radio, for 1 s at most** (`CONNECT_FULL`, `DELIVER_CONNECT_US`). Somebody
+  has just pressed Add. A change's copies go out 0, 400 and 1,200 ms after it is sent, so one of
+  them always falls outside.
+- **Parent: the whole radio**, for up to 4 s. Wi-Fi carries nothing for an orphan.
 
 Invites are delivered only to a target heard on Wi-Fi or over a live link. Previously, a
 beacon alone counted as "heard", which spent the delivery's tries on the air before a link
@@ -632,7 +667,7 @@ never fill the shared 8 × 268 B event/ACL ring: about 200 B static.
 - **Wi-Fi hellos** come only from lamps in no mesh, every 5 s: ~0.8 ms of air each at 1 Mb/s.
   Fifty unjoined lamps in range cost 0.8 % of one channel.
 - **Scan duty:** 3 % on lamps in no mesh; on members only for 60 s while a Nearby list is
-  open. Discovery latency at 3 % is a mean of ~7 s (one 30 ms window per second, against
+  open. Discovery latency at 3 % is a mean of ~7 s (about one 30 ms window per second, against
   adverts every 200 ms on one of three channels). A higher duty was dropped after T7
   measured what 3 % already costs (§5.3).
 - **Reports** scale with unjoined devices, not members (§5.6). They are capped by the

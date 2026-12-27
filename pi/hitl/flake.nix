@@ -38,7 +38,13 @@
     # The generalized reservation system. Not a flake (plain Go module source);
     # buildGoModule consumes it in nix/packages.nix. Kept in lockstep with the
     # @hitl_reserve git_override in //MODULE.bazel — bump both together. Now
-    # 8c1dd08 (hitl-reserve main: #43 dev work yields to waiting CI: no dev
+    # eb59a70 (hitl-reserve main: #49 an AP grant whose client went silent is not
+    # demand: a cancelled CI job's unprovisioned DUTs no longer take a healthy AP
+    # down; on 8df5993: #46 a reservation is bound to each board's USB
+    # serial, re-checked every second; a different board on its tty cuts the
+    # environment and fails it rig-down naming both serials; #45 a known board that
+    # leaves the bus stays listed and is suspended, a gang it blocks fails rig-down,
+    # and a stuck Espressif board gets at most 3 sysfs re-configures; on 8c1dd08: #43 dev work yields to waiting CI: no dev
     # backfill onto boards a queued CI request needs (--backfill-guard, default
     # dev) and the opt-in --dev-hold-limit, set per rig in nix/hitl-dev-yield.nix;
     # on 7821cc8: #41 provisioning-AP health check, a rig whose AP
@@ -51,7 +57,7 @@
     # until a catalog opts in), #31 runtime limits + restarts re-adopt running
     # reservations, #30 board identity, on #23-#29; see the MODULE.bazel comment).
     hitl-reserve = {
-      url = "github:fughilli/hitl-reserve/8c1dd0831177e25c3c79d7962b2048a710ba972e";
+      url = "github:fughilli/hitl-reserve/eb59a700f4a02021817b5b4dc975eef372069233";
       flake = false;
     };
   };
@@ -115,6 +121,9 @@
             ./nix/attic-substituter.nix
             # hitl-rig-1 only (inert elsewhere): recovery netboot for the bridge DUT.
             ./nix/hitl-bridge-netboot.nix
+            # Crash evidence on every Pi rig: panic-on-freeze sysctls + netconsole
+            # broadcast, collected on rig-1 and rig-2 (hitl-rig-4 02:26Z 12-27 reset).
+            ./nix/hitl-crashlog.nix
             # The Pi rigs run one daemon on :8087 — the default (empty) extra list
             # yields the alloy.alloy config verbatim.
             (import ./observability/alloy.nix { })

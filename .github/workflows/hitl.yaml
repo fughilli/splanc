@@ -23,6 +23,9 @@
 #   secrets.HITL_WIFI_PASS   provisioned onto. Unset by default: the DUT is
 #                            provisioned onto the rig's OWN AP (creds served by
 #                            the daemon), so no external WiFi is needed.
+#   secrets.BRIDGE_TEST_KEY    the bridge test key: an SSH private key that opens only the
+#                            HITL bridge DUT (pi-bridge-1), for bridge_mesh_join, in the
+#                            scheduled runs on main only (D-967; step "Bridge test key").
 #
 # When HITL runs. The rigs are a scarce shared bench (queues ran 70+ deep when every
 # PR push ran the full suite), so on pull_request it runs ONLY for a PR labelled
@@ -201,18 +204,25 @@ jobs:
       SERVER: ${{ github.event.inputs.server }}
       # Reservation scheduling class on the rigs (hitl-reserve priority classes;
       # reservations QUEUE and never preempt — a class only reorders the queue).
-      # merge-critical = the merge queue's merge_group runs, the merge-train PRs
-      # (mergetrain/* heads: the queue runner's batches, which gate every merge) and
-      # the post-merge run on main; everything else CI (labelled PRs, the Mac's
-      # periodic dispatch) = pr-ci. So is main's run after a `nohitl` train (train_gate's
-      # `class`): no merge waits for it, and it must not slow the trains that gate them. Without the train arm, trains queued behind every
-      # labelled PR's run and sat 2 h in HITL. Humans/agents outside CI default to dev.
-      # A SPECULATIVE train (label hitl-speculative: mergetrain.py sets it when a train
-      # ahead of it has not passed yet) reserves as pr-ci, so the chain head, the one
-      # train that can merge next, never queues behind its own followers (D-933). The
-      # daemon lets merge-queue overtake pr-ci arriving within 20 min, and followers are
-      # built seconds after the head. Older rig daemons ignore it (FIFO).
-      HITL_PRIORITY: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && needs.train_gate.outputs.class != 'pr-ci') || (startsWith(github.head_ref, 'mergetrain/') && !contains(github.event.pull_request.labels.*.name, 'hitl-speculative'))) && 'merge-queue' || 'pr-ci' }}
+      # One rule: the class says who is waiting for this run.
+      #   merge-queue — a merge waits: the merge queue's merge_group runs and the
+      #     merge-train PRs (mergetrain/* heads, the queue runner's batches). A
+      #     SPECULATIVE train (label hitl-speculative: mergetrain.py sets it while a
+      #     train ahead of it has not passed) is not next to merge, so it is pr-ci, and
+      #     the chain head never queues behind its own followers (D-933); the class file
+      #     below promotes it when it becomes the head.
+      #   pr-ci — a person waits: a labelled PR.
+      #   dev — nobody waits: the run on main after a merge (the trains already gated
+      #     it; a `nohitl` train's merge or a merge outside the trains still runs the
+      #     suite here, and a failure still turns main red) and the Mac's periodic
+      #     workflow_dispatch runs, which are repeat samples for flakiness (D-787:
+      #     "they should not block dev work"). The daemon's dev aging (60 min) still
+      #     gives them a turn, and the client's dev back-off is capped at 30 min, both
+      #     inside HITL_QUEUE_BUDGET_MIN. A dev hold the pool rigs release for waiting
+      #     CI (--dev-hold-limit 30m; mean holds are 3-11 min) ends as rig-lost, which
+      #     the verdict re-runs and excuses, not as a failure.
+      # Humans/agents outside CI default to dev too. Older rig daemons ignore it (FIFO).
+      HITL_PRIORITY: ${{ (github.event_name == 'merge_group' || (startsWith(github.head_ref, 'mergetrain/') && !contains(github.event.pull_request.labels.*.name, 'hitl-speculative'))) && 'merge-queue' || github.event_name == 'pull_request' && 'pr-ci' || 'dev' }}
       # Max time ONE test may HOLD a unit once active (the harness SIGTERMs itself and
       # releases). Replaces the old per-test 3600 s Bazel bound on the hold, now that
       # the Bazel timeout is raised to let tests wait in a progressing queue.
@@ -342,6 +352,9 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           SKIP_QUARANTINED: ${{ github.event_name != 'workflow_dispatch' || inputs.quarantined == false }}
+          # overrides.toml [scheduled] tests need the bridge key, which only the scheduled
+          # workflow_dispatch runs on main get (step "Bridge test key" below).
+          SKIP_SCHEDULED_ONLY: ${{ github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/main' }}
           BASE: ${{ steps.changes.outputs.base }}
           CHANGED: ${{ steps.changes.outputs.files }}
           TD_VERSION: v0.34.0
@@ -404,6 +417,8 @@ jobs:
           # Quarantined tests run only in the scheduled (workflow_dispatch) runs.
           skipq=""
           if [ "$SKIP_QUARANTINED" = "true" ]; then skipq="pi/hitl/ci/quarantine.toml"; fi
+          skips=""
+          if [ "$SKIP_SCHEDULED_ONLY" = "true" ]; then skips=1; fi
           # The DUT image the long soak tests flash: main-repo sources + BUILD/.bzl files
           # of their //firmware/... data deps (owner decision 2026-12-17: the soaks gate
           # only diffs that touch it; see [soak] in pi/hitl/ci/overrides.toml). Only
@@ -430,6 +445,7 @@ jobs:
             --impacted "$t/td.txt" --impact-error "$t/td.err" \
             --impact-universe "$t/hitl-universe.txt" \
             --force-all "$force" --base "$BASE" --head "$GITHUB_SHA" \
+            ${skips:+--skip-scheduled-only} \
             ${skipq:+--skip-quarantined "$skipq"} \
             --out-json "$t/hitl-selection.json" --out-pool "$t/hitl-selected.txt" \
             --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
@@ -528,6 +544,31 @@ jobs:
         with:
           mode: wait
 
+      # D-967 (owner: "Add the key to CI"): the bridge test key, which opens only the HITL
+      # bridge DUT (never another Pi), for //pi/hitl/harness:bridge_mesh_join, which reaches
+      # the bridge as root over SSH. Only
+      # the scheduled workflow_dispatch runs on main get it: never a pull request (fork or
+      # not), a push or a merge train, and the selection skips that test there (overrides.toml
+      # [scheduled], --skip-scheduled-only). The key goes from the secret into a private
+      # file under RUNNER_TEMP (never echoed; Actions masks the value too), the tests see
+      # only its path (BRIDGE_DEPLOY_KEY, forwarded by name with --test_env), and the file is
+      # removed after the suite. With the secret unset, bridge_mesh_join fails with
+      # "the bridge deploy key is not at ..." and this step says which secret to add.
+      - name: Bridge test key (scheduled runs on main only)
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        env:
+          KEY: ${{ secrets.BRIDGE_TEST_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error title=BRIDGE_TEST_KEY is not set:://pi/hitl/harness:bridge_mesh_join will fail: add the bridge test key (the private key that opens only the HITL bridge) as the secret BRIDGE_TEST_KEY, in the repository or the HITL environment"
+            exit 0
+          fi
+          umask 077
+          f="$RUNNER_TEMP/bridge-test-key"
+          printf '%s\n' "$KEY" > "$f"
+          chmod 600 "$f"
+          echo "BRIDGE_DEPLOY_KEY=$f" >> "$GITHUB_ENV"
+          echo "bridge test key written to a private file for this run"
       # Discover the on-hardware suite the same way the unit lane once did — query
       # the `hitl` tag over tests(//...) — and `bazel test` the set. The targets
       # are py_tests tagged ["manual","hitl"] (//pi/hitl/harness), each of which
@@ -651,6 +692,7 @@ jobs:
               --test_env=HITL_EXCLUDE_HOSTS \
               --test_env=TPLINK_USER \
               --test_env=TPLINK_PASS \
+              --test_env=BRIDGE_DEPLOY_KEY \
               --test_env=GITHUB_SHA \
               --build_event_json_file="$BEP" \
               "${server_arg[@]}"
@@ -889,6 +931,12 @@ jobs:
           fi
           exit $rc
 
+      # The bridge test key's file goes as soon as the suite is done, pass or fail.
+      - name: Remove the bridge test key
+        if: always() && env.BRIDGE_DEPLOY_KEY != ''
+        run: |
+          shred -u "$BRIDGE_DEPLOY_KEY" 2>/dev/null || rm -f "$BRIDGE_DEPLOY_KEY"
+          echo "BRIDGE_DEPLOY_KEY=" >> "$GITHUB_ENV"
       # The raw JUnit evidence (each test's final attempt, test.xml only) for the
       # published combined report (traceability-site.yaml). Resolved here, once:
       # the HITL tests ran with -c opt, and the `bazel run` of the report below
@@ -1115,7 +1163,6 @@ jobs:
       checks: read
     outputs:
       run: ${{ steps.gate.outputs.run }}
-      class: ${{ steps.gate.outputs.class }}
     steps:
       - name: Setup repository
         uses: actions/checkout@v4

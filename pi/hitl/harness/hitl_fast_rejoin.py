@@ -35,6 +35,7 @@ import os
 import shlex
 import sys
 
+import dut_console
 import fast_rejoin_core as core
 
 
@@ -71,7 +72,7 @@ def _improv_round(res, probe, ip, ssid, password, args, provision_dut) -> dict:
     r: dict = {"mode": "improv", "ip_before": ip, "baseline": "ok"}
     t0 = time.monotonic()
     proc = res.ssh_serialized(
-        f"printf 'WIFI COLD\\n' > {tty}; sleep 0.3; "
+        f"{dut_console.raw_cmd(tty)}; {dut_console.write_cmd('WIFI COLD', tty)}; sleep 0.3; "
         f"esptool --port {tty} --before {before} --after hard_reset run",
         capture=True,
         timeout=60,

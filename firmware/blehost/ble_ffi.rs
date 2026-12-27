@@ -740,15 +740,16 @@ unsafe fn player_handles() -> Option<Handles> {
     (h.rx != 0 && h.tx != 0 && h.credit != 0).then_some(h)
 }
 
-/// Connect to `addr` (a lamp's advertising address) for a mesh link: 1 if asked.
+/// Connect to `addr` (a lamp's advertising address) for a mesh link: 1 if asked. `gentle`: the
+/// attempt leaves Wi-Fi most of the radio (hci.rs `CONNECT_GENTLE`).
 #[no_mangle]
-pub extern "C" fn ns_ble_mesh_connect(addr: *const u8) -> u32 {
+pub extern "C" fn ns_ble_mesh_connect(addr: *const u8, gentle: u32) -> u32 {
     if addr.is_null() {
         return 0;
     }
     let a = unsafe { *(addr as *const [u8; 6]) };
     unsafe {
-        if !HOST.connect(a) {
+        if !HOST.connect(a, if gentle != 0 { hci::CONNECT_GENTLE } else { hci::CONNECT_FULL }) {
             return 0;
         }
         MESH_CONNECTING = true;
@@ -1086,6 +1087,13 @@ pub extern "C" fn ns_ble_set_beacon(b: *const u8) {
 #[no_mangle]
 pub extern "C" fn ns_ble_scan(permille: u32) {
     unsafe { HOST.set_scan(permille.min(1000) as u16) };
+}
+
+/// Open the next scan window when it is due (hci.rs `scan_tick`): before `ns_ble_poll_cmd`,
+/// every BLE poll.
+#[no_mangle]
+pub extern "C" fn ns_ble_scan_tick(now_ms: u32, rnd: u32) {
+    unsafe { HOST.scan_tick(now_ms, rnd) };
 }
 
 /// Whether the controller is scanning (as last commanded).

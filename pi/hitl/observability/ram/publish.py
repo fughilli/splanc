@@ -358,11 +358,16 @@ def _meta_row(state, sha):
     }
 
 
+def _less(a, b):
+    return a - b if a is not None and b is not None else None
+
+
 def history_rows(state):
     rows = []
     for target, snaps in sorted(state["static"].items()):
         for sha, s in snaps.items():
             b = s.get("budget") or {}
+            img = s.get("image") or {}
             row = {"target": target, **_meta_row(state, sha)}
             row.update({r: s["regions"].get(r, 0) for r in REGIONS})
             row.update(
@@ -375,6 +380,10 @@ def history_rows(state):
                     "headroom": b.get("headroom"),
                     "image_bytes": (s.get("image") or {}).get("bytes"),
                     "image_line": (s.get("image") or {}).get("line"),
+                    # The image's room in its slot, and what is left above the gate's fail and warn levels.
+                    "image_headroom": _less(img.get("slot"), img.get("bytes")),
+                    "image_margin_left": _less(img.get("line"), img.get("bytes")),
+                    "image_warn_left": _less(img.get("warn_line"), img.get("bytes")),
                 }
             )
             rows.append(row)
@@ -677,7 +686,8 @@ def compare(snap_dir, repo, top=12):
 
 def flash_compare(snaps, hist, repo, top=12, warn_below=16 * 1024):
     """Markdown: each image's flash size against the newest main build, the room left under
-    its size gate (the C6 app: //firmware/loader:layout_test) and the components that moved."""
+        its line in the image size gate (//tools/image_size:release_image_size_test: the slot less
+    its margin) and the components that moved."""
     out = [
         "",
         "### Flash (app image) vs main",
@@ -700,8 +710,10 @@ def flash_compare(snaps, hist, repo, top=12, warn_below=16 * 1024):
             left = img["line"] - n
             room = f"{left:+,d} B"
             if left < 0:
-                room += " **over: layout_test fails**"
-            elif left < warn_below:
+                room += " **over: the image size gate fails**"
+            elif img.get("warn_line") and n > img["warn_line"]:
+                room += f" **low: {n - img['warn_line']:,} B under the gate's warn level**"
+            elif not img.get("warn_line") and left < warn_below:
                 room += " (low)"
         out.append(
             f"| {t} | {f'{n:,}' if n else 'n/a'} | {dimg} | {d('flash_text')} "

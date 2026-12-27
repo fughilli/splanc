@@ -2,19 +2,24 @@
 the exact formats mesh_spike_impl.h prints."""
 
 import re
+from datetime import date, timedelta
 
 from mesh_spike_core import (
     DISCOVERY_ANSWER,
     IDLE_CHANNEL_FALLBACK,
+    KNOWN_BAD_PATHS,
+    BadPath,
     RxStat,
     Scenario,
     TxStat,
+    bad_path,
     discovery_state,
     full_power_short,
     parse_line,
     pick_idle_channel,
     rate_hist,
     retries_proven,
+    sound_pair,
     timestamp_found,
     verdict,
 )
@@ -152,3 +157,38 @@ def test_pick_idle_channel_falls_back():
         assert ch == IDLE_CHANNEL_FALLBACK
         assert "fallback" in why
     assert pick_idle_channel(None, fallback=1)[0] == 1
+
+
+DAY = date(2026, 12, 27)
+BAD = (BadPath(frozenset({"a", "b"}), DAY, DAY + timedelta(days=14), "evidence"),)
+
+
+def test_a_known_bad_path_is_the_pair_in_either_order_until_it_expires():
+    assert bad_path(["a", "b"], DAY, BAD) is bad_path(["b", "a"], DAY, BAD) is BAD[0]
+    assert bad_path(["a", "c"], DAY, BAD) is None, "each board is fine with another one"
+    assert bad_path(["a", "b"], DAY + timedelta(days=13), BAD) is BAD[0]
+    assert bad_path(["a", "b"], DAY + timedelta(days=14), BAD) is None
+
+
+def test_the_replacement_pair_is_sound_and_free_if_possible():
+    assert sound_pair({"a": True, "b": True, "c": True}, DAY, BAD) == ["a", "c"]
+    # c is busy: it waits for c, never for the bad pair.
+    assert sound_pair({"a": True, "b": True, "c": False}, DAY, BAD) == ["a", "c"]
+    assert sound_pair({"a": True, "b": True, "c": False, "d": True}, DAY, BAD) == ["a", "d"]
+    # Nothing but the bad pair: no pair, which the test reports as a rig fault.
+    assert sound_pair({"a": True, "b": True}, DAY, BAD) is None
+    assert sound_pair({"a": True}, DAY, BAD) is None
+
+
+def test_every_listed_path_is_two_boards_with_evidence_and_ends_within_14_days():
+    for p in KNOWN_BAD_PATHS:
+        assert len(p.units) == 2 and p.evidence
+        assert timedelta(0) < p.expires - p.found <= timedelta(days=14)
+
+
+def test_rig_2_keeps_sound_pairs_while_both_its_bad_paths_are_listed():
+    rig2 = {u: True for u in ("c6-003f08", "c6-10ffcc", "c6-11f914", "c6-fa0324")}
+    pair = sound_pair(rig2, DAY)
+    assert pair is not None and bad_path(pair, DAY) is None
+    for bad in (["c6-10ffcc", "c6-003f08"], ["c6-003f08", "c6-11f914"]):
+        assert bad_path(bad, DAY) is not None

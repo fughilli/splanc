@@ -37,6 +37,7 @@ BASE = "https://github.com/fughilli/splanc/releases/download/fxbench-data"
 SUMMARY_URL = f"{BASE}/hitl-metrics-summary.json"
 LIMITS_URL = f"{BASE}/hitl-limits.json"  # limit_audit.py
 MARGIN_URL = f"{BASE}/hitl-limits-margin.json"
+FAILURES_URL = f"{BASE}/hitl-limits-failures.json"
 # One asset per series (ingest_hitl_metrics.series_file): each repeated panel
 # fetches only its own series, points + limit/p50/p95 reference lines.
 SERIES_URL = BASE + "/hitlm-${series}.json"
@@ -272,25 +273,28 @@ def limits_table(y):
     """limit_audit.py's verdict per requirement limit; `ready` = can be tightened."""
     cols = [
         _col("what", "limit on", "string"),
-        _col("requirement", "requirement", "string"),
-        _col("unit", "unit", "string"),
-        _col("limit", "limit", "number"),
-        _col("worst", "worst in 30 days", "number"),
-        _col("typical", "typical", "number"),
-        _col("used_pct", "limit used %", "number"),
-        _col("runs", "runs", "number"),
+        _col("requirement", "req.", "string"),
         _col("status", "state", "string"),
-        _col("why", "why", "string"),
+        _col("limit", "limit", "number"),
+        _col("worst", "worst", "number"),
+        _col("typical", "typical", "number"),
+        _col("unit", "unit", "string"),
         _col("proposed", "proposed", "number"),
+        _col("used_pct", "used %", "number"),
+        _col("runs", "runs", "number"),
+        _col("failed", "failed", "number"),
+        _col("set_aside", "set aside", "number"),
+        _col("why", "why", "string"),
     ]
     return {
         "id": 4,
         "type": "table",
         "title": "Requirement limits: which can be tightened (main + merge trains, 30 days)",
         "description": "From pi/hitl/observability/metrics/limit_audit.py; the rule is in its README. "
-        "A share (unit pct) is 0 to 1.",
+        "A share (unit pct) is 0 to 1. A run set aside failed for a reason that was not main's "
+        "(the list below) and is not in the other numbers.",
         "datasource": INFINITY,
-        "gridPos": {"h": 9, "w": 14, "x": 0, "y": y},
+        "gridPos": {"h": 9, "w": 24, "x": 0, "y": y},
         "targets": [_target(LIMITS_URL, "$", cols)],
         "transformations": [_organize([c["text"] for c in cols])],
         "fieldConfig": {
@@ -315,9 +319,74 @@ def limits_table(y):
                     ],
                 },
                 {
-                    "matcher": {"id": "byName", "options": "runs"},
+                    "matcher": {"id": "byRegexp", "options": "^(runs|failed|set aside)$"},
                     "properties": [{"id": "decimals", "value": 0}],
                 },
+                {
+                    "matcher": {"id": "byName", "options": "limit on"},
+                    "properties": [{"id": "custom.width", "value": 360}],
+                },
+                {
+                    "matcher": {
+                        "id": "byRegexp",
+                        "options": "^(req.|unit|used %|runs|failed|set aside)$",
+                    },
+                    "properties": [{"id": "custom.width", "value": 75}],
+                },
+                {
+                    "matcher": {"id": "byRegexp", "options": "^(limit|worst|typical|proposed)$"},
+                    "properties": [{"id": "custom.width", "value": 95}],
+                },
+                {
+                    "matcher": {"id": "byName", "options": "state"},
+                    "properties": [{"id": "custom.width", "value": 110}],
+                },
+            ],
+        },
+        "options": {"showHeader": True},
+    }
+
+
+def failures_table(y):
+    """Every run that failed a requirement limit, and why; set aside or not."""
+    cols = [
+        _col("t", "time", "timestamp"),
+        _col("id", "limit", "string"),
+        _col("worst", "worst", "number"),
+        _col("unit", "unit", "string"),
+        _col("cause", "cause", "string"),
+        _col("counts", "counts", "string"),
+        _col("why", "why", "string"),
+        _col("branch", "branch", "string"),
+        _col("rig", "rig", "string"),
+        _col("run", "run", "string"),
+    ]
+    widths = {"time": 150, "limit": 190, "worst": 80, "unit": 60, "cause": 110}
+    widths |= {"counts": 65, "branch": 150, "rig": 95, "run": 110}
+    run_link = {
+        "title": "the run on GitHub",
+        "url": "https://github.com/fughilli/splanc/actions/runs/${__value.raw}",
+        "targetBlank": True,
+    }
+    return {
+        "id": 6,
+        "type": "table",
+        "title": "Runs that failed a requirement limit, and why",
+        "description": "From limit_failures.toml. counts = no: the failure was not main's (a bad PR "
+        "in a merge train, the bench, the measurement), so it is shown and not counted.",
+        "datasource": INFINITY,
+        "gridPos": {"h": 10, "w": 24, "x": 0, "y": y},
+        "targets": [_target(FAILURES_URL, "$", cols)],
+        "transformations": [_organize([c["text"] for c in cols])],
+        "fieldConfig": {
+            "defaults": {"custom": {"filterable": True}, "decimals": 0},
+            "overrides": [
+                {
+                    "matcher": {"id": "byName", "options": name},
+                    "properties": [{"id": "custom.width", "value": w}]
+                    + ([{"id": "links", "value": [run_link]}] if name == "run" else []),
+                }
+                for name, w in widths.items()
             ],
         },
         "options": {"showHeader": True},
@@ -336,7 +405,7 @@ def margin_panel(y):
         "title": "How much of each limit the worst run of the week used",
         "description": "100% is the limit. Falling lines are room to tighten.",
         "datasource": INFINITY,
-        "gridPos": {"h": 9, "w": 10, "x": 14, "y": y},
+        "gridPos": {"h": 8, "w": 24, "x": 0, "y": y},
         "targets": [_target(MARGIN_URL, "$", cols)],
         "transformations": [
             {
@@ -490,18 +559,19 @@ def dashboard():
         "panels": [
             doc_panel(0),
             limits_table(6),
-            margin_panel(6),
-            headroom_table(15),
+            margin_panel(15),
+            failures_table(23),
+            headroom_table(33),
             {
                 "id": 3,
                 "type": "row",
                 "title": "Per-metric history",
                 "collapsed": False,
-                "gridPos": {"h": 1, "w": 24, "x": 0, "y": 29},
+                "gridPos": {"h": 1, "w": 24, "x": 0, "y": 47},
                 "panels": [],
             },
-            series_panel(30),
-            per_rig_table(69),
+            series_panel(48),
+            per_rig_table(87),
         ],
     }
 

@@ -96,6 +96,11 @@ def main(argv=None) -> int:
     p.add_argument("--base", default="")
     p.add_argument("--head", default="")
     p.add_argument(
+        "--skip-scheduled-only",
+        action="store_true",
+        help="drop the overrides.toml [scheduled] tests (every run but the scheduled ones on main)",
+    )
+    p.add_argument(
         "--skip-quarantined",
         metavar="QUARANTINE_TOML",
         help="drop the tests this quarantine list names (PR, push and merge-queue runs)",
@@ -129,6 +134,14 @@ def main(argv=None) -> int:
         pool = _lines(a.pool)
         sel = select_core.select(pool, None, None, base=a.base, head=a.head)
         sel.fail_safe = f"selector error: {tb.strip().splitlines()[-1]}"
+
+    if a.skip_scheduled_only:
+        try:
+            with open(a.rules) as f:
+                sch = select_core.scheduled_only_tests(f.read())
+            sel = select_core.skip_scheduled_only(sel, sch)
+        except Exception as e:  # noqa: BLE001 - such a test then fails for want of its secret
+            print(f"could not read the [scheduled] tests from {a.rules}: {e}")
 
     if a.skip_quarantined:
         try:

@@ -45,10 +45,19 @@ static inline uint16_t eth_to_nbo16(uint16_t v) {
 // config replaces one still waiting. A failure shows in eth_p4_error() once the
 // bring-up has run ("phy_not_found", "emac_init", "netif", "bad_phy").
 void eth_p4_apply(const NetoutEthConfig &cfg);
+// HITL: the PHY powered down / up (a cable pulled and put back). False with no driver.
+bool eth_p4_phy_power(bool on);
+
+// Runs Ethernet's pending bring-up inside its reserve, until no config is waiting. Called on
+// the DDP sender's task (net_output_host_eth), never elsewhere.
+void eth_p4_hosted_bring_up(void);
 
 // The running state: link, speed, duplex, the address in use, the MAC.
 // tx_frames / tx_errors are left 0 (net_output fills them).
 void eth_p4_status(NetoutLinkStatus *st);
+
+// Report Ethernet as held off for `why` (a static string) without touching the hardware.
+void eth_p4_hold(const char *why);
 
 // The last bring-up error (an empty string when fine or disabled).
 const char *eth_p4_error(void);

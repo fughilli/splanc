@@ -51,6 +51,9 @@ void lm_player_set_last_reset(uint32_t reason);
 // A run-time feature appended to welcome.features and the agent manifest (the flash:
 // "flash_<jedec>_suspend_on|off").
 void lm_player_set_extra_feature(const uint8_t *f, size_t len);
+// This start left saved settings off (safe_start.cpp): an encoded SafeStart, served in every
+// welcome. `msg` stays where it is.
+void lm_player_set_safe_start(const uint8_t *msg, size_t len);
 // Render the agent discovery manifest (GET /.well-known/splanc.json, schema
 // "splanc-agent/1") into out (cap bytes); returns its length, or -2 when it
 // doesn't fit. cert_sha256: the TLS certificate's SHA-256, lowercase hex.
@@ -62,6 +65,9 @@ int32_t lm_agent_manifest(uint8_t *out, size_t cap, const uint8_t *cert_sha256,
 // Publish the per-device TLS identity: state "generating" | "ready", the cert's
 // SHA-256 (lowercase hex, empty while generating) and whether it is persisted in
 // flash. Read by get_tls_info, the manifest's tls block and the mDNS TXT "tls" key.
+// littlefs usage (bytes) for get_storage: in use, the filesystem's size, and the space a
+// saved effect must leave free (ffi.rs FS_USAGE).
+void lm_set_fs_usage(uint32_t used, uint32_t total, uint32_t reserve);
 void lm_set_tls_info(const uint8_t *state, size_t state_len, const uint8_t *sha,
                      size_t sha_len, bool persisted);
 // mDNS (_splanc._tcp, firmware/mdns): answer one UDP:5353 datagram from src_port.
@@ -279,6 +285,8 @@ void lm_set_board_caps(const uint8_t *data, size_t len);
 // GPIOs another output owns (the enabled Ethernet's pins, netout_busy_pins):
 // set_hardware_config refuses them as LED data pins. Replaces the previous set.
 void lm_set_reserved_gpios(const int32_t *pins, size_t n);
+// GPIOs no LED strip may ever have on this chip (never_pins.h). `pins` is kept, not copied.
+void lm_set_never_gpios(const int32_t *pins, size_t n);
 uint32_t lm_hw_config_gen(void);
 int32_t lm_hw_config_commit(void);
 int32_t lm_hw_gpio(uint32_t channel);

@@ -110,6 +110,22 @@ class PublishTest(unittest.TestCase):
         self.assertEqual([r["short"] for r in rows], ["a" * 9, "b" * 9])
         self.assertEqual(rows[1]["headroom"], -2164)
         self.assertEqual(rows[1]["static_ram"], 6500)
+        self.assertIsNone(rows[1]["image_headroom"])  # no image in this snapshot
+
+    def test_history_rows_image_headroom(self):
+        st = p.empty_state()
+        s = snap("a", "2026-12-01T00:00:00Z", 5000)
+        s["image"] = {
+            "bytes": 3_133_000,
+            "slot": 3_145_728,
+            "line": 3_137_536,
+            "warn_line": 3_129_344,
+        }
+        p.add_snapshot(st, s)
+        row = p.history_rows(st)[0]
+        self.assertEqual(row["image_headroom"], 12_728)
+        self.assertEqual(row["image_margin_left"], 4_536)
+        self.assertEqual(row["image_warn_left"], -3_656)
 
     def test_flash_compare(self):
         st = p.empty_state()
@@ -137,7 +153,11 @@ class PublishTest(unittest.TestCase):
             self.assertIn("| +4,096 | `rust:mesh` |", md)
             pr["image"]["bytes"] = 2_300_000
             md = "\n".join(p.flash_compare([pr], hist, "o/r"))
-            self.assertIn("-6,240 B **over: layout_test fails**", md)
+            self.assertIn("-6,240 B **over: the image size gate fails**", md)
+            # Two levels: passing, but above the warn line.
+            pr["image"] = {"bytes": 2_285_000, "line": 2_293_760, "warn_line": 2_285_568 - 8192}
+            md = "\n".join(p.flash_compare([pr], hist, "o/r"))
+            self.assertIn("+8,760 B **low: 7,624 B under the gate's warn level**", md)
         finally:
             p.release_asset = real
 

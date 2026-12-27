@@ -43,10 +43,11 @@ import { deviceImuAvailability, deviceSupportsImuCalibration, knownImuAvailabili
 import { inLoader } from "../../net/otaUpdate";
 import { WifiPolicySection } from "./wifiPolicySection";
 import { KioskSection } from "./kioskSection";
-import { MeshSection } from "./meshSection";
+import { MeshSection, meshListenNoteEl } from "./meshSection";
 import { deviceHasMesh, meshPeers } from "../../net/mesh";
 import { StoredEffectsSection } from "./storedEffectsSection";
 import { deviceHasEffectStore } from "../../net/effectStore";
+import { deviceHasStorage, storageSummary, type StorageSummary } from "../../net/storage";
 import { PowerSection } from "./powerSection";
 import { deviceHasPower } from "../../power/power";
 import { deviceHasKiosk } from "../../net/kiosk";
@@ -56,6 +57,8 @@ import { fixtureShareBody } from "../../store/shareAccess";
 import { openShareSheet } from "./shareSheet";
 import { uptimeRows } from "../../net/lastReset";
 import { FRONT_END_STALE_NOTICE, frontEndLabel, frontEndOf } from "../../net/frontEnd";
+import { safeStartNote, type LampNote, type SafeStartFields } from "../../net/safeStart";
+import { trackerOffNote } from "../../net/trackerOff";
 import { librarySearchBar } from "./librarySearch";
 import { libraryCard } from "./libraryCard";
 import { openLibraryTextEditor } from "./libraryTextEditor";
@@ -300,6 +303,31 @@ function deviceBrowserSection(title: string, body: HTMLElement): HTMLElement {
   return section;
 }
 
+/** What the connected lamp says it had to leave off (a safe start, its tracker): why, and the
+ * way to the setting. With the lamp's name where the screen doesn't already show it. */
+function lampNoteCards(go: (hash: string) => void, name?: string): HTMLElement[] {
+  const w = appState.client?.isConnected ? appState.client.welcome : null;
+  const card = (cls: string, note: LampNote | null, title: string): HTMLElement[] => {
+    if (!note) return [];
+    const el = document.createElement("div");
+    el.className = `k-card ${cls}`;
+    el.setAttribute("role", "alert");
+    el.style.borderColor = "var(--warn)";
+    el.style.marginBottom = "var(--sp-3)";
+    const head = document.createElement("strong");
+    head.textContent = name ? title : note.title;
+    const p = document.createElement("div");
+    p.textContent = note.body;
+    p.style.margin = "var(--sp-1) 0 var(--sp-2)";
+    el.append(head, p, Button({ label: note.action.label, onClick: () => go(note.action.hash) }));
+    return [el];
+  };
+  return [
+    ...card("safe-start-card", safeStartNote(w as SafeStartFields | null), `${name} started with safe settings`),
+    ...card("tracker-off-card", trackerOffNote(w), `${name}: the tracker is off`),
+  ];
+}
+
 function appendConnectionNotices(wrap: HTMLElement): void {
   const status = appState.status;
   // -- inline cert-trust (design doc §6.2): when the active device needs its
@@ -355,6 +383,11 @@ function appendConnectionNotices(wrap: HTMLElement): void {
     card.textContent = FRONT_END_STALE_NOTICE;
     wrap.append(card);
   }
+  // -- a lamp in a safe start, or without its tracker (net/safeStart.ts, net/trackerOff.ts).
+  const active = deviceStore.list().find((d) => d.id === deviceStore.activeId());
+  wrap.append(...lampNoteCards((hash) => {
+    location.hash = hash;
+  }, active?.label));
   if (status.error) {
     const e = document.createElement("div");
     e.className = "k-card";
@@ -844,7 +877,15 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
   infoTitle.textContent = "Device information";
   const facts = document.createElement("div");
   facts.className = "sheet-stack";
-  info.append(infoTitle, facts);
+  // Why this lamp can't join a mesh by itself (MeshSection's last state): with its facts.
+  const meshNote = document.createElement("div");
+  meshNote.className = "sheet-stack";
+  // How full the lamp's storage is (feature "storage"): a fact line, and a note only when
+  // saving new effects or keypoints is about to stop working.
+  const storageNote = document.createElement("div");
+  storageNote.className = "sheet-stack";
+  let storage: StorageSummary | null = null;
+  info.append(infoTitle, facts, storageNote, meshNote);
   // What happened to this lamp (restarts and why), with Report on anything
   // abnormal (deviceEventsSheet.ts). Kept on the phone, so offline lamps have it too.
   const history = document.createElement("div");
@@ -888,6 +929,15 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
     // An ESP32-P4 lamp's Wi-Fi chip (its C6 front end) and whether it is out of date.
     const fe = deviceStore.activeId() === cur.id && appState.client?.isConnected ? frontEndOf(appState.client.welcome) : null;
     if (fe) facts.append(deviceFact("Wi-Fi chip firmware", frontEndLabel(fe)));
+    const live = deviceStore.activeId() === cur.id && appState.client?.isConnected;
+    if (live && storage) facts.append(deviceFact("Storage", storage.text));
+  }
+
+  function showStorage(s: StorageSummary | null): void {
+    storage = s;
+    renderRecord();
+    storageNote.replaceChildren(...(s?.note ? [meshListenNoteEl(s.note)] : []));
+    if (s?.note) info.open = true;
   }
 
   let shownClient: typeof appState.client = null;
@@ -902,6 +952,8 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
 
     if (shownClient === client) return;
     shownClient = client;
+    storage = null;
+    storageNote.replaceChildren();
     renderRecord(); // the boot facts follow the connection
     live.replaceChildren();
     settings.replaceChildren();
@@ -909,6 +961,7 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
     logSlot.replaceChildren();
     if (!client) return;
     const w = client.welcome;
+    live.append(...lampNoteCards(navigate));
     logSlot.append(SheetRow({
       label: "Device log",
       icon: "docs",
@@ -994,6 +1047,10 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
       extras.append(MeshSection(client, {
         deviceId: cur.id,
         deviceName: cur.label,
+        onListenNote: (n) => {
+          meshNote.replaceChildren(...(n ? [meshListenNoteEl(n)] : []));
+          if (n?.tone === "warn") info.open = true;
+        },
         ...(actions.refresh ? { onChange: actions.refresh } : {}),
         navigate,
         connectTo: (id) => {
@@ -1012,6 +1069,14 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
           appState.connect(url, name);
         },
       }));
+    }
+    if (deviceHasStorage(w)) {
+      void client.getStorage().then(
+        (m) => {
+          if (!closed && shownClient === client) showStorage(storageSummary(m));
+        },
+        () => undefined, // an older or busy lamp: no storage line
+      );
     }
     if (deviceHasEffectStore(w)) extras.append(StoredEffectsSection(client));
     if (deviceHasKiosk(w)) extras.append(KioskSection(client));

@@ -376,6 +376,28 @@ fn closed_join_with_and_without_the_secret() {
     eprintln!("closed join: with the secret in {ms} ms; without, admitted {ams} ms after the admin's tap");
 }
 
+/// A member that missed a rotation (alone at epoch 1 when the others come up at epoch 2) follows
+/// the mesh: it waits for a second advert at the newer epoch (#1793: one damaged advert must not
+/// demote a member), then joins with the site secret. Prints how long it took.
+#[test]
+fn a_member_that_missed_a_rotation_follows_it() {
+    let mut w = room(5, 7);
+    let c = creds(&w);
+    w.power_on(4, Some((&c, ProvisionSource::Factory)));
+    w.run_until(12_000, |w| is_member(w, 4)).expect("a member at epoch 1, alone");
+    assert_eq!(w.nodes[4].stack.membership.state.unwrap().epoch, 1);
+    let rotated = Credentials { mesh_key: Some((2, [0x22; 16])), ..c };
+    for i in 0..4 {
+        w.power_on(i, Some((&rotated, ProvisionSource::App)));
+    }
+    let ms = w
+        .run_until(20_000, |w| is_member(w, 4) && w.nodes[4].stack.membership.state.unwrap().epoch == 2)
+        .expect("follows the rotation");
+    assert_eq!(w.nodes[4].stack.membership.state.unwrap().mesh_key, [0x22; 16]);
+    assert!(w.nodes[4].stack.membership.stats.newer_once >= 1);
+    eprintln!("missed rotation: a member at epoch 2 {ms} ms after the others came up");
+}
+
 /// The gateway alone in the mesh (every other member off) admits the fixture waiting to
 /// join: the admit has no roster to reach, but it is the gateway's own command (D-519 bench:
 /// refused with NoRecipients, MESH_ADMIN_NO_MEMBERS in the app).
@@ -2993,6 +3015,35 @@ fn ble_world_of(n: usize, seed: u64) -> World {
     w
 }
 
+/// Lamps that have been on for a while get their mesh and join, all in each other's Bluetooth
+/// and Wi-Fi range: none asks another for a link (mesh_ble_proof in trains 1226-455 and -456, and
+/// with a grace that ran from the key instead of the join, on rig-1).
+#[test]
+fn lamps_that_join_late_ask_no_member_for_a_link() {
+    for seed in 71..79 {
+        let mut w = room(3, seed);
+        for (i, j) in [(0, 1), (0, 2), (1, 2)] {
+            w.ble_range(i, j, -50);
+        }
+        w.ble.session = vec![false; 3];
+        for i in 0..3 {
+            w.power_on(i, None);
+        }
+        w.run_ms(45_000);
+        let c = creds(&w);
+        for i in 0..3 {
+            let t = w.local(i);
+            w.nodes[i].stack.provision(t, &c, ProvisionSource::Factory);
+            w.run_ms(150);
+        }
+        w.run_until(20_000, |w| all_members(w, &[0, 1, 2])).expect("joined");
+        w.run_ms(20_000);
+        for i in 0..3 {
+            assert_eq!(w.nodes[i].stack.node.backhaul.ble.stats.connects, 0, "seed {seed}, lamp {i}");
+        }
+    }
+}
+
 /// A lamp the members heard on Wi-Fi a moment ago, then only by its BLE beacon (it moved
 /// to another channel, or out of Wi-Fi range): an invite must not go out over the air to
 /// the stale hearing (three tries into the void, then given up) but over a BLE link.
@@ -3233,7 +3284,10 @@ fn a_ble_member_finds_a_new_parent() {
 /// The BLE-only lamp of [`ble_world`] (3) listed, invited over b and synced: a member whose
 /// only path is its BLE link.
 fn ble_member_joined(seed: u64) -> World {
-    let mut w = ble_world(seed);
+    ble_member_joined_in(ble_world(seed))
+}
+
+fn ble_member_joined_in(mut w: World) -> World {
     let t = w.local(GW);
     w.nodes[GW].stack.watch_nearby(t, true);
     w.run_until(15_000, |w| w.nodes[GW].stack.gw_nearby.get(id(3)).is_some_and(|l| l.e.has_key)).expect("listed");
@@ -3254,6 +3308,30 @@ fn ble_parent_of_3(w: &World) -> Option<usize> {
 }
 fn ble_counted_both(w: &World) -> bool {
     ble_parent_of_3(w).is_some_and(|p| w.nodes[3].stack.node.backhaul.ble.proven_peer() == Some(id(p)) && w.nodes[p].stack.node.backhaul.ble.proven_peer() == Some(id(3)))
+}
+
+/// A Bluetooth-only member gets every change once, however many other members hear and repeat
+/// it first. (Its parent used to cancel its own relay then, and with it the link's copy: with
+/// a gateway and two members in one room it lost most of what was sent.)
+#[test]
+fn a_ble_member_gets_every_change_whoever_relays_first() {
+    // Either member as its parent: which one repeats first depends on where they stand.
+    for parent in [1, 2] {
+        let mut w = ble_world(61);
+        w.ble.range.remove(&(3 - parent, 3));
+        let mut w = ble_member_joined_in(w);
+        assert!(w.ble_linked(parent, 3));
+        w.run_ms(2_000);
+        for k in 0..40u32 {
+            control(&mut w, 0x7d00 + k, Targets::All);
+            w.run_ms(250);
+        }
+        w.run_ms(1_000);
+        for i in 1..4 {
+            let got: Vec<u32> = w.nodes[i].controls().iter().map(|c| c.2).filter(|op| (0x7d00..0x7d28).contains(op)).collect();
+            assert_eq!(got, (0x7d00..0x7d28).collect::<Vec<u32>>(), "parent {parent}, member {i}: {} of 40", got.len());
+        }
+    }
 }
 
 /// Silence limit (#1200 forced-link HITL follow-up): a proven link must not flap on a weak
@@ -3323,6 +3401,9 @@ fn a_lamp_of_another_mesh_is_never_counted_and_never_holds_the_ble_link() {
     for f in [4, 5] {
         w.air.link(3, f, None);
     }
+    // The stranger doesn't hear b on Wi-Fi: a link to a lamp it does hear closes sooner anyway
+    // (SPARE_LINK_US).
+    w.air.link(2, 4, None);
     form(&mut w, &[4, 5], &other, 300, 15_000);
     w.ble_range(2, 4, -50);
     let t4 = w.local(4);

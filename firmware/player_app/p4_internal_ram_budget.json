@@ -32,30 +32,77 @@
     "failed_with": 30664
   },
   "tracker": {
-    "bytes": 46600,
-    "source": "The Vive tracker once started at 512+512 LEDs (forced on, nothing on the USB port): 69,600 -> 23,020 B free. Its 32 KB task, the USB host's two 4 KB tasks and the host library. A connected tracker adds its transfers and endpoints (a few KB, not measured: no rig has one). It only starts with a 40 KB block free, after the link."
+    "bytes": 13832,
+    "source": "The Vive tracker once started at 512+512 LEDs (forced on, nothing on the USB port): 69,600 -> 23,020 B free, 46,600 B with its task's 32 KB stack in internal RAM. The stack is in PSRAM now (tracker_service.cpp; its control block stays internal): 46,600 less the 32,768 B stack and its 8 B heap header. What is left: the USB host's two 4 KB tasks, the host library and the task's control block. A connected tracker adds its transfers and endpoints (a few KB, not measured: no rig has one). It starts with 20 KB free and an 8 KB block."
+  },
+  "mesh_load": {
+    "overhead": 128,
+    "source": "link_transport.cpp kLoadStack (stack_bound_p4.json mesh_load: lm_fx_staged_apply, 5,200 B bound), taken on the first staged share while 16 KB of internal RAM is free (kLoadStackFree), kept; plus its mutex. Was 16 KB, unbudgeted, unguarded."
+  },
+  "link_reserve": {
+    "peak": 1876,
+    "margin_pct": 50,
+    "margin_min": 1024,
+    "source": "rig-4 p4-c, p4_eth_ddp 2026-12-26: 4096 B reserve, lowest free 2220 B (0 fallbacks) through a C6 update with four SDIO open retries and every shape"
+  },
+  "eth_shared": {
+    "bytes": 4804,
+    "source": "What Ethernet takes from the shared heap, outside its reserve: lwIP's start, the default event loop's task and the handlers (eth_p4_apply makes them on the caller). rig-4 p4-c 2026-12-26 at 1024+1024 with Ethernet up, same 40 KB reserve: 19,588 B free with them inside the reserve, 14,784 with them outside"
+  },
+  "eth_reserve": {
+    "peak": 26208,
+    "margin_pct": 10,
+    "margin_min": 2048,
+    "source": "rig-4 p4-d 2026-12-26, released image (tracker in), bring-up on the DDP sender's task, 29696 B reserve, lowest free 3684 B (0 fallbacks) over p4_reserve_faults (Ethernet on at boot, four cable pulls, a C6 reset, 1024+1024), p4_eth_runtime (switched on after a boot without it) and p4_eth_ddp (343 + 1277 LEDs over DDP at 96 fps, 810+810, 1024+1024)"
   },
   "profiles": [
     {
       "name": "1024+1024 LEDs, C6 link",
       "leds": 2048,
-      "ethernet": false
+      "ethernet": false,
+      "mesh": true
     },
     {
       "name": "512+512 LEDs, C6 link, Ethernet",
       "leds": 1024,
-      "ethernet": true
+      "ethernet": true,
+      "mesh": true
     },
     {
       "name": "512+512 LEDs, C6 link, tracker",
       "leds": 1024,
       "ethernet": false,
-      "tracker": true
+      "tracker": true,
+      "mesh": true
     },
     {
       "name": "1024+1024 LEDs, C6 link, Ethernet",
       "leds": 2048,
-      "ethernet": true
+      "ethernet": true,
+      "mesh": true
+    },
+    {
+      "name": "1024+1024 LEDs, C6 link, tracker",
+      "leds": 2048,
+      "ethernet": false,
+      "tracker": true,
+      "mesh": true
+    },
+    {
+      "name": "512+512 LEDs, C6 link, Ethernet, tracker",
+      "leds": 1024,
+      "ethernet": true,
+      "tracker": true,
+      "mesh": true
+    },
+    {
+      "name": "1024+1024 LEDs, C6 link, Ethernet, tracker",
+      "leds": 2048,
+      "ethernet": true,
+      "tracker": true,
+      "mesh": false,
+      "known_gap": "tracker + Ethernet above about 1500 strip LEDs (released image): with the mesh load stack less than min_headroom is left, and from about 1866 the load stack is refused (kLoadStackFree): shared effects load when they arrive, not at their time. Still more than what has to succeed after the tracker (the file writer's task, ~3.5 KB, and a connected tracker's USB transfers, up to ~4.6 KB). Not a step back: main cannot start the tracker with Ethernet above 335 strip LEDs at all (it needs a 40 KB block). Not tested with a real tracker (no rig has one); p4_tracker_bench runs the task here on a synthetic one.",
+      "known_floor": 10240
     }
   ],
   "observed": [

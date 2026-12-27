@@ -93,19 +93,33 @@ pub unsafe extern "C" fn ns_mesh_ble_event(m: *mut Mesh, ev: u32, addr: *const u
     }
 }
 
-/// One mesh frame the BLE link delivered: 1 if the mesh took it.
+/// A frame is handed over at most this long after the connection event that brought it: a loop
+/// pass, or a slow one.
+const BLE_RX_LAG_MAX_US: i64 = 100_000;
+
+/// One mesh frame the BLE link delivered: 1 if the mesh took it. `event_us`: when the
+/// connection event that brought it began (0: unknown), which is its arrival for mesh time.
+/// `now_us` would add the wait for the loop pass: up to a render, and nearly the same every
+/// time, because a 50 ms interval is four 12.5 ms frames.
 #[no_mangle]
-pub unsafe extern "C" fn ns_mesh_ble_rx(m: *mut Mesh, frame: *const u8, len: u32, now_us: i64) -> u32 {
-    (*m).stack.node.backhaul.on_ble(now_us, core::slice::from_raw_parts(frame, len as usize)) as u32
+pub unsafe extern "C" fn ns_mesh_ble_rx(m: *mut Mesh, frame: *const u8, len: u32, now_us: i64, event_us: i64) -> u32 {
+    let known = event_us > 0 && (0..=BLE_RX_LAG_MAX_US).contains(&(now_us - event_us));
+    let rx_us = if known { event_us } else { now_us };
+    (*m).stack.node.backhaul.on_ble_at(now_us, rx_us, core::slice::from_raw_parts(frame, len as usize)) as u32
 }
 
-/// The BLE leg's next order: 1 connect to `addr`, 2 close the link (or the attempt), 0 none.
+/// The BLE leg's next order: 1 connect to `addr` (3: leaving Wi-Fi most of the radio), 2 close
+/// the link (or the attempt), 0 none.
 #[no_mangle]
 pub unsafe extern "C" fn ns_mesh_ble_order(m: *mut Mesh, addr: *mut u8) -> u32 {
     match (*m).stack.node.backhaul.ble.take_order() {
-        Some(Order::Connect { addr: a, .. }) => {
+        Some(Order::Connect { addr: a, gentle, .. }) => {
             core::ptr::copy_nonoverlapping(a.as_ptr(), addr, 6);
-            1
+            if gentle {
+                3
+            } else {
+                1
+            }
         }
         Some(Order::Disconnect) => 2,
         None => 0,
@@ -113,7 +127,7 @@ pub unsafe extern "C" fn ns_mesh_ble_order(m: *mut Mesh, addr: *mut u8) -> u32 {
 }
 
 /// The firmware's GATT pipe for [`WithBle::flush_ble`]: callbacks into the BLE host, and the
-/// link's connection-event timing (the coex arbiter's anchor) for the time stamp.
+/// link's connection-event timing for the time stamp.
 struct FwBle {
     send: extern "C" fn(*const u8, u32) -> u32,
     ready: extern "C" fn() -> u32,
@@ -124,7 +138,7 @@ struct FwBle {
 
 /// A frame handed over this close to the next connection event waits for the one after.
 const BLE_EVENT_MARGIN_US: i64 = 1_500;
-/// The predicted departure's error (the anchor is the host's RX time of the last packet).
+/// The predicted departure's error (the anchor comes from the host's RX time of a packet).
 const BLE_DEPART_ERR_US: i64 = 100;
 
 impl BleTx for FwBle {
@@ -146,7 +160,7 @@ impl BleTx for FwBle {
 }
 
 /// Send what the tick queued for the BLE link (after the tick, on loopTask, like the IP
-/// flush). `anchor_us` / `interval_us`: the link's last connection-event anchor and
+/// flush). `anchor_us` / `interval_us`: the start of the last connection event and the
 /// interval (0: unknown). Returns frames sent.
 #[no_mangle]
 pub unsafe extern "C" fn ns_mesh_ble_flush(

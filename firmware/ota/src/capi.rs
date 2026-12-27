@@ -604,20 +604,6 @@ pub unsafe extern "C" fn ota_loader_decide(
     }
 }
 
-/// This boot's crash counter (see boot::crash_count); `loop_tripped` set when
-/// it reached the limit.
-///
-/// # Safety
-/// `loop_tripped` is writable or null.
-#[no_mangle]
-pub unsafe extern "C" fn ota_crash_count(prev: u32, magic_ok: bool, reset: u8, loop_tripped: *mut bool) -> u32 {
-    let n = boot::crash_count(prev, magic_ok, reset_of(reset));
-    if !loop_tripped.is_null() {
-        *loop_tripped = boot::crash_loop(n);
-    }
-    n
-}
-
 #[repr(C)]
 pub struct OtaHealthC {
     pub uptime_ms: u32,

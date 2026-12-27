@@ -46,6 +46,7 @@ import esptool_reset
 import hitl_metrics
 import phase_timer
 import serial_capture
+import toolbox
 
 
 def _host_of(base_url: str) -> str:
@@ -776,6 +777,7 @@ class Reservation:
         self._reserve_body: dict | None = None  # kept so a lost queued slot can re-queue
         self._next_rebalance = 0.0  # next cross-rig work-stealing check (see _try_rebalance)
         self._hb_stop: threading.Event | None = None
+        self._held_id: str | None = None  # the active reservation this test holds
         self._hb_thread: threading.Thread | None = None
         self._keydir: str | None = None
         self._keyfile: str | None = None
@@ -783,6 +785,8 @@ class Reservation:
         # HITL_SERIAL_CAPTURE=0; `serial_logs` holds {log name: text} after release().
         self.serial_capture = os.environ.get("HITL_SERIAL_CAPTURE", "1") != "0"
         self._serial_on = False
+        # The harness's hitl-flash dir in the reservation (toolbox), first on PATH.
+        self._toolbox_dir: str | None = None
         self.serial_logs: dict[str, str] = {}
         # esptool --before for DUT 0, from the unit's catalog identity (see
         # esptool_reset); set at acquire(). Tests that run esptool themselves use it.
@@ -877,6 +881,7 @@ class Reservation:
         env = os.environ.get("HITL_ACTIVATE_TIMEOUT")
         self._await_active(float(env) if env else None)
         self._t_active = time.monotonic()
+        self._held_id = self.id
         phase_timer.record("reserve-wait", t_req, self._t_active)
         print(
             f"reserved: id={self.id} on {self.server} unit={self._unit} class={self.priority}"
@@ -888,6 +893,7 @@ class Reservation:
         self._start_hold_watchdog()
         self._serial_start()
         self._esptool_setup()
+        self._toolbox_setup()
 
     def _post_reserve(self, base: str, body: dict) -> dict:
         """POST /reserve, riding out a restarting daemon (daemon_call). A daemon that
@@ -1355,9 +1361,40 @@ class Reservation:
                     _post(f"{self.server}/reservation/{self.id}/heartbeat")
                 except Exception:  # noqa: BLE001
                     pass  # transient; the next tick retries, the reaper is the backstop
+                if self._gone_while_held():
+                    return
 
         self._hb_thread = threading.Thread(target=beat, daemon=True)
         self._hb_thread.start()
+
+    def _gone_while_held(self) -> bool:
+        """The daemon ended this reservation while the test still holds it. The likely
+        cause is a dev hold released for waiting CI (hitl-reserve --dev-hold-limit,
+        the pool rigs): CI's runs on main and the periodic runs reserve as dev. A
+        released reservation is removed, so the daemon answers 404. Say so as a rig
+        loss, which the verdict re-runs and excuses (verdict_core `rig-lost:`); the
+        test's next step against the stopped container would otherwise read as a
+        failure. Our own release() stops this thread first, and an unreachable daemon
+        (restarting; it re-adopts) is not a loss."""
+        rid, server = self._held_id, self.server
+        if not rid or not server or rid != self.id:
+            return False  # still queued (a lost queued slot re-queues itself), or done
+        try:
+            _get(f"{server}/reservation/{rid}")
+            return False
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                return False
+        except Exception:  # noqa: BLE001 - unreachable: the next tick asks again
+            return False
+        if self._held_id != rid or self._hb_stop is None or self._hb_stop.is_set():
+            return False  # our own release() got there first
+        print(
+            f"rig-lost: reservation {rid} on {server} was ended by the rig while the test "
+            f"held it (class {self.priority}; a dev hold yields to CI that has waited)",
+            flush=True,
+        )
+        return True
 
     def _start_hold_watchdog(self) -> None:
         """$HITL_HOLD_MAX (s): bound how long this process may HOLD the unit once
@@ -1403,6 +1440,7 @@ class Reservation:
                 m.release(outcome)
             except Exception as e:  # noqa: BLE001
                 print(f"release member {m._unit}: {e}", flush=True)
+        self._held_id = None
         if self._hb_stop:
             self._hb_stop.set()
         if self.id and self.server:
@@ -1501,6 +1539,27 @@ class Reservation:
             print(f"[esptool] {out[-1] if out else f'seed rc={q.returncode}'}", flush=True)
         except Exception as e:  # noqa: BLE001 — must never fail the test
             print(f"[esptool] reset selection unavailable: {e}", flush=True)
+
+    # --- the harness's hitl-flash (toolbox) ---------------------------------
+    def _toolbox_setup(self) -> None:
+        """Ship the harness's hitl-flash (hitl_flash.py, the same source the rig image
+        builds its copy from) into the reservation and put it first on PATH for every
+        command, so a flash fix applies on every rig as soon as it merges. Never fails
+        the test: without it the image's hitl-flash runs, as before."""
+        if not self.user or not self.id:
+            return
+        try:
+            rdir = f"{self.tmp}/toolbox"
+            p = self.ssh(toolbox.install_cmd(rdir), capture=True, timeout=60, _raw=True)
+            out = (p.stdout or "") + (p.stderr or "")
+            if p.returncode == 0 and toolbox.installed(out, rdir):
+                self._toolbox_dir = rdir
+                print("[toolbox] hitl-flash: the harness's copy", flush=True)
+            else:
+                last = out.strip().splitlines()[-1:] or [f"rc={p.returncode}"]
+                print(f"[toolbox] hitl-flash: the image's ({last[0][:120]})", flush=True)
+        except Exception as e:  # noqa: BLE001 - must never fail the test
+            print(f"[toolbox] hitl-flash: the image's ({e})", flush=True)
 
     @property
     def unit(self) -> str:
@@ -1628,6 +1687,7 @@ class Reservation:
         background serial capture paused around it."""
         if isinstance(remote_cmd, list):
             remote_cmd = shlex.join(remote_cmd)
+        remote_cmd = toolbox.with_path(remote_cmd, getattr(self, "_toolbox_dir", None))
         if not _raw and self._serial_on and serial_capture.needs_port(remote_cmd):
             remote_cmd = serial_capture.wrap_port_cmd(remote_cmd, self._serial_dir())
         argv = self._ssh_base() + [f"{self.user}@{self.host}", "sh", "-c", shlex.quote(remote_cmd)]
@@ -1871,6 +1931,7 @@ class Reservation:
     def _tmp_cleanup(self) -> None:
         path, self._tmp = self._tmp, None
         self._shipped.clear()
+        self._toolbox_dir = None  # it lived in the scratch dir
         if not path:
             return
         try:  # best effort: a container rig drops it anyway, a Mac would keep it
@@ -2113,6 +2174,7 @@ class GangMember(Reservation):
         self.priority = parent.priority
         self.members = [self]
         self._serial_start()
+        self._toolbox_setup()
 
     def wifi_stations(self, dut_ip: str | None = None) -> dict:
         # The daemon keys AP station ownership by the reservation, which is the

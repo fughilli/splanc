@@ -40,8 +40,9 @@ import time
 import urllib.parse
 import urllib.request
 from contextlib import ExitStack, nullcontext
+from datetime import datetime, timezone
 
-from hitl_client import Reservation
+from hitl_client import Reservation, ReserveError, _get, unit_health, with_ap_health
 from mesh_gang import acquire_gang, export_serial_log
 from mesh_spike_core import (
     AUTOCHAN_PORT,
@@ -51,16 +52,18 @@ from mesh_spike_core import (
     RxStat,
     Scenario,
     TxStat,
+    bad_path,
     discovery_state,
     full_power_short,
     lost_seqs,
     parse_line,
     pick_idle_channel,
     retries_proven,
+    sound_pair,
     timestamp_found,
     verdict,
 )
-from provision import ble_advertising
+from provision import DutInLoaderError, FlashError, ble_advertising, check_not_in_loader
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 GHOST = "0a:5c:4d:f3:00:99"  # locally administered unicast nobody answers
@@ -357,6 +360,10 @@ def _flash(res: Reservation, bundle: str, label: str) -> str:
         timeout=240,
     )
     text = (p.stdout or "") + (p.stderr or "")
+    try:
+        check_not_in_loader(text, res)
+    except (DutInLoaderError, FlashError) as e:
+        raise SystemExit(f"[mesh_spike] {label}: {e}") from None
     if p.returncode != 0:
         raise SystemExit(f"[mesh_spike] {label}: flash failed rc={p.returncode}: {text[-800:]}")
     return text
@@ -366,6 +373,67 @@ def _ble_hold(res: Reservation, address: str, seconds: float, out: list) -> None
     cmd = f"cd {res.tmp} && python3 -u mesh_ble_hold.py --address {address} --seconds {seconds:.0f}"
     p = res.ssh(cmd, capture=True, timeout=seconds + 120)
     out.append(((p.stdout or "") + (p.stderr or "")).strip())
+
+
+def _acquire_sound_pair(
+    stack: ExitStack, args: argparse.Namespace, results: dict
+) -> list[Reservation]:
+    """Two C6s of one rig with no known bad radio path between them (KNOWN_BAD_PATHS).
+
+    The daemon hands out any two. If that is a listed pair, it goes back and another pair of
+    that rig is reserved by name; the skip is logged and goes into the results. A rig with no
+    other pair fails as a rig fault. Boards named with --units are measured as asked."""
+    today = datetime.now(timezone.utc).date()
+    with ExitStack() as first:
+        res = acquire_gang(first, args.units or [None, None], args.server, args.owner)
+        names = [r._unit or "?" for r in res]
+        bad = bad_path(names, today)
+        if bad is None or args.units:
+            if bad is not None:
+                _log(f"[mesh_spike] NOTE {'/'.join(names)} is a known bad path: {bad.evidence}")
+            stack.enter_context(first.pop_all())
+            return res
+        base = res[0].server
+        st = with_ap_health(_get(f"{base}/status"))
+    skip = {
+        "units": sorted(names),
+        "found": str(bad.found),
+        "expires": str(bad.expires),
+        "evidence": bad.evidence,
+    }
+    results["skipped_paths"] = [skip]
+    # Free now (the two just let go count as free), or usable once its holder or a failing
+    # health probe is done; a suspended board never is.
+    usable = {
+        u["name"]: unit_health(u) == "ok" and (u.get("active") is None or u["name"] in names)
+        for u in st.get("units") or []
+        if u.get("type") == res[0].sku and unit_health(u) != "suspended"
+    }
+    pair = sound_pair(usable, today)
+    skip["instead"] = pair
+    _log(f"[mesh_spike] {_skip_line(skip)}")
+    if pair is None:
+        _write_results(args.out, results)
+        raise ReserveError(
+            f"no reachable rig can run 2 {res[0].sku} DUTs over a sound radio path: the only"
+            f" pair is a known bad one ({_skip_line(skip)}) (rig {base})"
+        )
+    return acquire_gang(stack, pair, base, args.owner)
+
+
+def _skip_line(skip: dict) -> str:
+    return (
+        f"SKIPPED known bad radio path {'/'.join(skip['units'])} (found {skip['found']}, measured"
+        f" again from {skip['expires']}): {skip['evidence']}; used instead:"
+        f" {'/'.join(skip['instead'] or []) or 'none, the rig has no other pair'}"
+    )
+
+
+def _write_results(out: str, results: dict) -> None:
+    with open(os.path.join(out, "results.json"), "w") as f:
+        json.dump(results, f, indent=1, default=str)
+    with open(os.path.join(out, "results.md"), "w") as f:
+        f.write(markdown(results))
 
 
 def run(args: argparse.Namespace) -> int:
@@ -380,9 +448,7 @@ def run(args: argparse.Namespace) -> int:
     with ExitStack() as stack:
         duts: list[Dut] = []
         # One rig's DUTs, all or none (mesh_gang: no split rigs, no deadlock in CI).
-        for i, r in enumerate(
-            acquire_gang(stack, args.units or [None, None], args.server, args.owner)
-        ):
+        for i, r in enumerate(_acquire_sound_pair(stack, args, results)):
             _log(f"[mesh_spike] reserved {r._unit} ({r.id})")
             d = Dut(r, "ab"[i], args.out)
             stack.callback(d.close)
@@ -644,10 +710,9 @@ def run(args: argparse.Namespace) -> int:
         if any(r["resets"] for r in render.values()):
             ok, why = False, why + ["a DUT reset during the run"]
         results["verdict"] = {"pass": ok, "reasons": why, "delivery_min": DELIVERY_MIN}
-        with open(os.path.join(args.out, "results.json"), "w") as f:
-            json.dump(results, f, indent=1, default=str)
-        with open(os.path.join(args.out, "results.md"), "w") as f:
-            f.write(markdown(results))
+        _write_results(args.out, results)
+        for skip in results.get("skipped_paths", []):
+            _log(f"[mesh_spike] {_skip_line(skip)}")
         _log(
             f"RESULT verdict={'PASS' if ok else 'FAIL'} retries_proven={results['retries_proven']} "
             f"timestamp_found={results['timestamp_found']} reasons={why}"
@@ -675,9 +740,10 @@ def markdown(r: dict) -> str:
         "air_p50",
     ]
     out = ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
-    for row in r["scenarios"].values():
+    for row in r.get("scenarios", {}).values():
         out.append("| " + " | ".join(str(row.get(c, "")) for c in cols) + " |")
-    return "\n".join(out) + "\n"
+    skips = [_skip_line(s) for s in r.get("skipped_paths", [])]
+    return "\n".join(skips + [""] * bool(skips) + out) + "\n"
 
 
 def main() -> int:

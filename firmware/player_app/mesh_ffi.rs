@@ -80,8 +80,18 @@ const P: usize = 200;
 /// that fails first: a re-form after MESH OFF needs it fresh from a fragmented heap (the
 /// mesh_invite NO_MEMORY of train 1224-336: 172 B short with the leg in the block).
 type Stack = MeshStack<WithBle<WithIp, &'static mut BleLeg>, P, DevKey, EspRng, 16>;
-/// `MeshStack::tick` scratch (it needs `scratch_len()`, ~0.7 KB; checked at create).
-const SCRATCH: usize = 1024;
+/// The most `MeshStack::tick` writes into its scratch (`Node::scratch_len`): one outgoing
+/// packet body (`NetOf::<P>::MAX_FRAME`), the link frame around it (unicast header + body),
+/// and the backhaul frame (every leg's MTU is at most Wi-Fi's: `WithBle` and `WithIp` cap
+/// theirs at `wifi_p2p::MTU`). 225 + 240 + 250 = 715 B at P = 200.
+const SCRATCH_NEED: usize = {
+    let body = swarm_net::net::NetOf::<P>::MAX_FRAME;
+    body + (splanc_mesh::link::link_overhead(true, body) + body) + wifi_p2p::MTU
+};
+/// `MeshStack::tick` scratch: its need, to 16 B (was 1 KB: 309 B unused, in MESH ON's block).
+/// Still checked against `scratch_len()` at create.
+const SCRATCH: usize = (SCRATCH_NEED + 15) & !15;
+const _: () = assert!(SCRATCH_NEED == 715 && SCRATCH == 720, "the tick scratch's need moved: see SCRATCH_NEED");
 /// Test traffic: senders tracked per receiver, seqs per sender (bitmap).
 const TEST_PEERS: usize = 6;
 const TEST_SEQS: usize = 1024;
@@ -458,6 +468,10 @@ pub extern "C" fn ns_mesh_size() -> u32 {
 /// - (limit) 40,852: the whole allocation sized to a heap class start, with the tick's mutex in
 ///   it (mesh_block_class.h; the 96 B lock was its own allocation). Room under it: 92 B, 76 B
 ///   after #1200 (40,776, +16 B, under the 64 B rule).
+/// - 40,504: main 45952ee9 with the tick scratch sized to its need (`SCRATCH_NEED`, 715 B;
+///   720 B, was 1,024 B), -304 B of scratch (ns_mesh_size on the meshdev image). Room under
+///   the limit: 348 B, for mesh-only members (#1217, +32 B), invite retries (~40 B) and member
+///   updates (#1221, ~120 B).
 #[cfg(target_arch = "riscv32")]
 const BLOCK_HOLE: usize = 56_308;
 /// Kept free in that hole: the largest block moves by a few hundred bytes between runs. One
@@ -873,6 +887,18 @@ pub unsafe extern "C" fn ns_mesh_destroy(m: *mut Mesh) -> *mut u8 {
     b
 }
 
+/// 1 if `mac` is a lamp proven in this mesh on the air (it sealed frames under our key, wifi_p2p
+/// `knows`): the dev console's WIFI SPOOF sends only to these, so never to another test's lamp
+/// or a neighbour's device (HITL ap_drop, #1793).
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_knows_mac(m: *const Mesh, mac: *const u8) -> u32 {
+    if m.is_null() || mac.is_null() {
+        return 0;
+    }
+    let mac = &*(mac as *const [u8; 6]);
+    (*m).stack.node.backhaul.air.knows(mac) as u32
+}
+
 /// The 92-byte buffer the transport reaps RX vectors into while the mesh is on.
 #[no_mangle]
 pub unsafe extern "C" fn ns_mesh_rxv(m: *mut Mesh) -> *mut u8 {
@@ -969,6 +995,10 @@ pub unsafe extern "C" fn ns_mesh_get(m: *mut Mesh, what: u32) -> u32 {
         15 => m.gw.stats.busy.wrapping_add(m.gw.stats.ctl_busy),
         // Link ranging is on (the transport settles RX-vector stamps then).
         17 => m.stack.node.backhaul.ranging.on() as u32,
+        // Frames waiting for the radio or on it (lm_mesh::send_now pumps until there are none).
+        18 => (m.stack.node.backhaul.air.tx_pending() + m.stack.node.backhaul.inflight() as usize) as u32,
+        // The app sends this gateway accepted (cumulative): one more = a change is queued.
+        19 => m.gw.stats.sends,
         _ => 0,
     }
 }
@@ -1161,6 +1191,18 @@ fn time_log(m: &mut Mesh, now_us: i64, adj_before: (u32, u32)) {
     }
     if now_us >= m.tstat_next_us {
         m.tstat_next_us = now_us + TSTAT_EVERY_US;
+        // A frame refused for its addresses since the last pass (wifi_p2p.rs `Refused`): a
+        // new MAC claimed a live neighbour's id. At most one line per pass, with the total and
+        // the RX vector's state bytes as read (#1793).
+        if let Some(r) = m.stack.node.backhaul.last_refused.take() {
+            let (st, mac, nb) = (m.stack.node.backhaul.stats, r.mac, m.stack.node.backhaul.neighbour(r.id).map(|n| n.mac));
+            let have = nb.unwrap_or([0; 6]);
+            m.log(format_args!(
+                "[p2p] refused id={:04x} mac={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} have={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} rx_state={} rxend_state={} rssi={} mac_conflict={}",
+                r.id, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], have[0], have[1], have[2], have[3], have[4], have[5],
+                r.rx_state, r.rxend_state, r.rssi, st.rx_mac_conflict
+            ));
+        }
         let t = &m.stack.time;
         let est = t.last_est;
         let c = m.stack.node.backhaul.clock.stats;
@@ -1183,6 +1225,20 @@ fn time_log(m: &mut Mesh, now_us: i64, adj_before: (u32, u32)) {
             q.offset_us, q.err_us, q.spread_us, q.agree, q.sources,
         ));
     }
+}
+
+/// Stage one more pass right now, on the radio and AP channels of the last one, with its
+/// slot due: what an app message just queued goes out in it. 0 (nothing staged) while a
+/// background sweep has the radio elsewhere, or before the first pass.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_stage_now(m: *mut Mesh, now_us: i64) -> u32 {
+    let m = &mut *m;
+    if m.staged.1 == 0 {
+        return 0;
+    }
+    m.staged.0 = now_us;
+    m.stack.node.slot_now();
+    1
 }
 
 /// Collect the in-flight frame's outcome without arming another (the STA path's wait in
@@ -1968,8 +2024,8 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
             let t = &b.stats;
             write!(
                 w,
-                "[mesh] link queued={} full={} bcast={} ucast_ok={} ucast_fail={} attempts={} retries={} ack_to={} other={} nocompl={} refused={} fanouts={} fanout_ucasts={} fanout_bcast={} rx={} overheard={} own={} dup_retry={} not_env={} overflow={} unreadable={} other_kind={} trimmed={} slowed={} ch_changes={}",
-                t.tx_queued, t.tx_full, t.tx_bcast, t.tx_ucast_ok, t.tx_ucast_fail, t.attempts, t.retries, t.ack_timeouts, t.tx_other, t.no_completion, t.arm_refused, t.fanouts, t.fanout_ucasts, t.fanout_bcast, t.rx_frames, t.rx_overheard, t.rx_own, t.rx_dup_retry, t.rx_not_envelope, t.rx_overflow, t.rx_unreadable, t.rx_other_kind, t.rx_trimmed, t.slowed, t.channel_changes,
+                "[mesh] link queued={} full={} bcast={} ucast_ok={} ucast_fail={} attempts={} retries={} ack_to={} other={} nocompl={} refused={} fanouts={} fanout_ucasts={} fanout_bcast={} rx={} overheard={} own={} dup_retry={} not_env={} overflow={} unreadable={} other_kind={} trimmed={} slowed={} ch_changes={} pwr_moves={}",
+                t.tx_queued, t.tx_full, t.tx_bcast, t.tx_ucast_ok, t.tx_ucast_fail, t.attempts, t.retries, t.ack_timeouts, t.tx_other, t.no_completion, t.arm_refused, t.fanouts, t.fanout_ucasts, t.fanout_bcast, t.rx_frames, t.rx_overheard, t.rx_own, t.rx_dup_retry, t.rx_not_envelope, t.rx_overflow, t.rx_unreadable, t.rx_other_kind, t.rx_trimmed, t.slowed, t.channel_changes, t.power_moves,
             )
         }
         (3, 0) => {
@@ -2073,6 +2129,14 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 
 // Host tests link the whole crate: stand-ins for the C side.
 /// The kiosk's answers on the host (tests set them; per test thread).
+#[cfg(test)]
+mod test_air {
+    // Frames handed to the radio, per test thread (stubs::ns_mac_send_p2p).
+    std::thread_local! {
+        pub static SENT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod test_kiosk {
     extern crate std;
@@ -2293,6 +2357,7 @@ mod stubs {
     }
     #[no_mangle]
     extern "C" fn ns_mac_send_p2p(_: *const u8, _: u32, _: u32, _: u32, _: u32, _: u32) -> u32 {
+        crate::test_air::SENT.with(|c| c.set(c.get() + 1));
         1
     }
     #[no_mangle]
@@ -2396,6 +2461,20 @@ mod tests {
     }
 
     use super::*;
+
+    /// SCRATCH_NEED is what the stack asks for (Node::scratch_len), so the 720 B scratch
+    /// covers every tick.
+    #[test]
+    fn the_tick_scratch_is_sized_to_the_stacks_need() {
+        let mut block = vec![0u8; ns_mesh_size() as usize];
+        let mac = [0x8c, 0xfd, 0x49, 0x12, 0x31, 0x76];
+        let m = unsafe { ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 6, 0, 0) };
+        assert!(!m.is_null());
+        unsafe {
+            assert_eq!((*m).stack.scratch_len(), SCRATCH_NEED);
+            ns_mesh_destroy(m);
+        }
+    }
 
     /// Create, provision with the dev key, tick to membership, report, destroy: the FFI
     /// surface the transport drives, on the host.

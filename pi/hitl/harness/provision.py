@@ -146,16 +146,91 @@ def no_ap(tag: str, res) -> int:
     return 1
 
 
+class DutInLoaderError(RuntimeError):
+    """The flash left the DUT in its update loader, not the app (a rolled-back
+    install). Rig trouble, named as such for the CI verdict (verdict_core
+    `dut_in_loader`, a RIG_DOWN), not left for a test to meet as "the device is in its
+    update loader" (rig-4's XIAOs, trains 1226-455/457)."""
+
+
+_LOADER_LINE = re.compile(r"\[loader\] (?:recovery: reason=|status reason=)([a-z_]+)")
+_VALID_LINE = re.compile(r"\[ota\] healthy after \d+ ms: marked valid")
+_RIG_FLASH_LOADER = re.compile(
+    r"hitl-flash: RIG: (DUT .*came up in its update loader after the flash.*)"
+)
+_LAYOUT_LINE = re.compile(r"\[ota\] layout=loader\+app\b.*\bpending=(\d)")
+
+
+def loader_reason(text: str) -> str | None:
+    """The update loader's reason when the latest boot state in a flash/console log is
+    the loader serving (its recovery / status lines; the one-retry line is not one),
+    else None. A later app boot ("[ota] layout=..." / "marked valid") clears it. The
+    rig side's hitl-flash reads the console the same way (nix/container.nix
+    boot_state)."""
+    reason = None
+    for ln in (text or "").splitlines():
+        m = _LOADER_LINE.search(ln)
+        if m:
+            reason = m.group(1)
+        elif _VALID_LINE.search(ln) or _LAYOUT_LINE.search(ln):
+            reason = None
+    return reason
+
+
+_FAIL_FLASH_LOADER = re.compile(r"hitl-flash: FAIL: (the flashed firmware .*fell back to .*)")
+_BOOT_DIED_RESET = re.compile(r"\[loader\] app boot died at step \d+.*?\breset=(\d+)")
+# esp_reset_reason_t of a host-caused reset (USB-Serial-JTAG, JTAG): hitl_flash.HOST_RESETS.
+_HOST_RESETS = (11, 12)
+
+
+def check_not_in_loader(text: str, res=None, expect_app: bool = True) -> None:
+    """When the flash output ends with the DUT in its update loader: raise
+    DutInLoaderError (rig trouble) if the flash did not land (reason no_app /
+    incomplete) or the host reset the new app out of its verify window (its last boot
+    died on a USB/JTAG reset); raise FlashError (a product FAIL, never rerun as rig
+    trouble) if the new firmware fell back to the loader by itself. hitl-flash
+    classifies the same way (hitl_flash.loader_verdict) and says which; this reads
+    its line first and only judges the console itself for an older hitl-flash.
+    `expect_app=False` (a bundle with no app): the loader serving is expected."""
+    text = text or ""
+    m = _RIG_FLASH_LOADER.search(text)
+    if m:  # hitl-flash said it itself (rc=4), naming the unit
+        raise DutInLoaderError(f"rig trouble: {m.group(1)}")
+    m = _FAIL_FLASH_LOADER.search(text)
+    if m:  # rc=5: the firmware's own fault
+        raise FlashError(f"FAIL: {m.group(1)}")
+    reason = loader_reason(text)
+    if reason is None or not expect_app:
+        return
+    unit = getattr(res, "_unit", None) or getattr(res, "unit", None) or "?"
+    server = getattr(res, "server", None)
+    rig = f" (rig {server})" if server else ""
+    resets = [int(x) for x in _BOOT_DIED_RESET.findall(text)]
+    host_reset = reason == "rolled_back" and resets and resets[-1] in _HOST_RESETS
+    if reason in ("no_app", "incomplete") or host_reset:
+        raise DutInLoaderError(
+            f"rig trouble: DUT {unit} came up in its update loader after the flash "
+            f"(reason={reason}), not the app{rig}"
+        )
+    died = f", last boot died with reset={resets[-1]}" if resets else ""
+    raise FlashError(
+        f"FAIL: the flashed firmware on DUT {unit} did not stay up: it fell back to its "
+        f"update loader (reason={reason}{died}){rig}"
+    )
+
+
 class FlashError(RuntimeError):
     """hitl-flash failed. Deliberately NOT a HarnessError, so no driver's bench
     handler can turn it into a SKIP: it propagates and fails the test."""
 
 
-def check_flash(proc, lines: int = 40):
+def check_flash(proc, lines: int = 40, res=None):
     """Raise FlashError (with the tail of hitl-flash's output) unless the flash
     succeeded; return `proc`. Wrap every `hitl-flash` call whose result a driver would
     otherwise ignore: a failed flash must FAIL, not test whatever image was already on
-    the board (owner rule, 2026-12-04; pi/hitl/ci/README.md)."""
+    the board (owner rule, 2026-12-04; pi/hitl/ci/README.md). A DUT left in its update
+    loader raises DutInLoaderError first (rig trouble; `res` names the unit)."""
+    check_not_in_loader((proc.stdout or "") + (proc.stderr or ""), res)
     if proc.returncode != 0:
         out = ((proc.stdout or "") + (proc.stderr or "")).strip().splitlines()[-lines:]
         raise FlashError(f"FAIL: flash failed rc={proc.returncode}\n" + "\n".join(out))
@@ -459,6 +534,105 @@ def wire_provision_dut(
         return _wire_provision_dut(res, ssid, password, timeout, stop_when_joined)
 
 
+# The rig-side wired-provisioning step (runs as `python3 -c` in the reservation
+# container; argv: tty ssid password timeout ack_s grace): open the DUT's tty ONCE (each
+# open toggles DTR), raw 115200, start reading, write the PROV line, and echo the console.
+# It says which device it wrote to (the catalog path, the host node it resolves to, its
+# char-dev number, USB serial and port) and how much of the line the kernel still held
+# 0.5 s later (TIOCOUTQ: >0 = the lamp isn't taking bytes off USB). With no sign within
+# `ack_s` that the lamp read the line (an ack, the scan latch, auth), it prints
+# "[wire] NO ACK ..." and exits 3, instead of waiting out the whole capture. It ends
+# `grace` s after a joined line, or at `timeout`.
+_WIRE_PY = r"""
+import errno, fcntl, os, re, select, struct, sys, termios, time
+dev, ssid, pw = sys.argv[1], sys.argv[2], sys.argv[3]
+timeout, ack_s, grace = float(sys.argv[4]), float(sys.argv[5]), float(sys.argv[6])
+joined = re.compile(sys.argv[7])
+q = re.escape(ssid)
+ack = re.compile(r"PROV received|\(ssid=" + q + r"\) (?:->|\u2014)|latched \"" + q + r"\"|auth ok")
+def say(m):
+    sys.stdout.write("[wire] " + m + "\n"); sys.stdout.flush()
+fd, t0 = None, time.time()
+while fd is None:
+    try:
+        fd = os.open(dev, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+    except OSError as e:
+        if e.errno not in (errno.ENXIO, errno.ENOENT, errno.EIO) or time.time() - t0 > 30:
+            say("cannot open %s: %s" % (dev, e)); sys.exit(4)
+        time.sleep(0.5)
+real = os.path.realpath(dev)
+rdev = os.fstat(fd).st_rdev
+serial = port = "?"
+try:
+    d = os.path.realpath("/sys/class/tty/%s/device" % os.path.basename(real))
+    while d not in ("/", "") and not os.path.exists(os.path.join(d, "busnum")):
+        d = os.path.dirname(d)
+    port = os.path.basename(d) or "?"
+    serial = open(os.path.join(d, "serial")).read().strip()
+except Exception:
+    pass
+where = "%s -> %s (char dev %d:%d, USB serial %s, port %s)" % (
+    dev, real, os.major(rdev), os.minor(rdev), serial, port)
+a = termios.tcgetattr(fd)
+a[0] = a[1] = a[3] = 0
+a[2] = termios.CS8 | termios.CREAD | termios.CLOCAL
+a[4] = a[5] = termios.B115200
+termios.tcsetattr(fd, termios.TCSANOW, a)
+buf, acked, joined_at, wrote_at, outq_said = b"", False, None, None, False
+# The line end first: it finishes characters already waiting there (dut_console.py).
+line = ("\nPROV %s %s\n" % (ssid, pw)).encode()
+start = time.time()
+while True:
+    now = time.time()
+    if wrote_at is None and now - start >= 0.5:
+        n = 0
+        try:
+            while n < len(line):
+                n += os.write(fd, line[n:])
+        except OSError as e:
+            say("write to %s failed after %d/%d bytes: %s" % (where, n, len(line), e)); sys.exit(4)
+        wrote_at = now
+        say("wrote the PROV line (%d bytes) to %s" % (n, where))
+    if wrote_at is not None and not outq_said and now - wrote_at >= 0.5:
+        outq_said = True
+        oq = struct.unpack("i", fcntl.ioctl(fd, termios.TIOCOUTQ, b"\0\0\0\0"))[0]
+        say("kernel out-queue 0.5 s after the write: %d bytes" % oq)
+    if wrote_at is not None and not acked and now - wrote_at > ack_s:
+        oq = struct.unpack("i", fcntl.ioctl(fd, termios.TIOCOUTQ, b"\0\0\0\0"))[0]
+        side = ("the host still holds them: the lamp is not taking bytes off USB" if oq
+                else "they left the host: the lamp received or dropped them")
+        say("NO ACK within %gs of writing the PROV line to %s; kernel out-queue %d bytes (%s)"
+            % (ack_s, where, oq, side))
+        sys.exit(3)
+    if joined_at is not None and now - joined_at >= grace or now - start >= timeout:
+        break
+    r, _, _ = select.select([fd], [], [], 0.1)
+    if not r:
+        continue
+    try:
+        chunk = os.read(fd, 4096)
+    except OSError as e:
+        if e.errno in (errno.EAGAIN, errno.EINTR):
+            continue
+        say("read from %s failed: %s" % (where, e)); sys.exit(4)
+    if not chunk:
+        continue
+    sys.stdout.buffer.write(chunk); sys.stdout.flush()
+    buf = (buf + chunk)[-8192:]
+    *done, buf = buf.split(b"\n")
+    for raw in done:
+        text = raw.decode("utf-8", "replace")
+        if wrote_at is not None and ack.search(text):
+            acked = True
+        if joined_at is None and joined.search(text):
+            joined_at = time.time()
+"""
+
+# How long after the PROV write the lamp has to show it read the line. It reads its
+# console every loop pass; on CI the ack follows the write within about a second.
+WIRE_ACK_S = 8.0
+
+
 def _wire_provision_dut(
     res, ssid: str, password: str, timeout: float, stop_when_joined: bool = True
 ) -> str:
@@ -466,44 +640,39 @@ def _wire_provision_dut(
 
     The firmware bakes no WiFi credentials: with no BLE central it just idles until it
     receives a `PROV <ssid> <pass>` line on its USB-serial console (netstack_transport.cpp).
-    The rig writes that line to the reserved DUT's tty (pinned to /dev/ttyACM0 in the
-    reservation's container, same as hitl_dut_id/hitl_led_freeze) and then captures the
-    console until the heapless stack reports a DHCP lease, from which we derive the same
-    `http://<ip>/` redirect the BLE path returns.
+    The rig writes that line to the reserved DUT's tty (/dev/ttyACM0 in the reservation's
+    container) and captures the console until the heapless stack reports a DHCP lease,
+    from which we derive the same `http://<ip>/` redirect the BLE path returns.
+
+    The reader is attached before the write, on the same descriptor (_WIRE_PY), so a board
+    already on this network answering at once ("PROV re-received at IP <ip>") is not
+    missed. A lamp that shows no sign of reading the line within WIRE_ACK_S fails then,
+    naming the device written to, not after the whole `timeout` (train 1226-452).
 
     An SSID may not contain a space (the firmware splits creds on the first space); a
-    password may. Both are shell-quoted; the whole command is base64'd by ssh_serialized,
-    so no quoting survives to bite us.
+    password may. The whole command is base64'd by ssh_serialized.
     """
     if " " in ssid:
         raise HarnessError(f"wired provisioning can't carry an SSID with a space: {ssid!r}")
     print(f"[wire] provisioning DUT over serial -> ssid={ssid!r}", flush=True)
-    # printf's format is a single-quoted literal; the creds ride in as %s args. `stty raw`
-    # keeps the tty from mangling the line; `timeout … cat` bounds the capture window.
-    prov = "printf 'PROV %s %s\\n' {} {} > /dev/ttyACM0".format(
-        shlex.quote(ssid), shlex.quote(password)
+    # stop_when_joined=False keeps the whole window after the PROV (live_latency): a
+    # joined line then never ends it early (an impossible pattern).
+    joined = _JOINED_LINE if stop_when_joined else r"(?!)"
+    cmd = shlex.join(
+        [
+            "python3",
+            "-c",
+            _WIRE_PY,
+            "/dev/ttyACM0",
+            ssid,
+            password,
+            f"{timeout:g}",
+            f"{WIRE_ACK_S:g}",
+            f"{WIRE_JOINED_GRACE_S:g}",
+            joined,
+        ]
     )
-    # Attach the reader BEFORE writing the PROV: a board already on this network (it
-    # rejoined from its stored credentials) answers at once with "PROV re-received at IP
-    # <ip>", which a reader started after the write would miss.
-    # Wait for the tty first: right after a flash the C6's USB-serial re-enumerates,
-    # and for a few seconds /dev/ttyACM0 answers ENXIO ("No such device or address"),
-    # so the PROV write and the reader both failed (android_journeys, PR #523). The
-    # `stty` that configures the tty is the probe — no extra open on the happy path
-    # (every open toggles DTR).
-    cmd = (
-        "for _ in $(seq 60); do stty -F /dev/ttyACM0 raw -echo 115200 2>/dev/null && break; "
-        + "sleep 0.5; done; "
-        + f"timeout {timeout:g} cat /dev/ttyACM0 & sleep 0.5; "
-        + prov
-        + "; wait"
-    )
-    # The capture used to run its whole `timeout` (60-240 s) even though the join takes
-    # ~4-8 s from the PROV; it now ends WIRE_JOINED_GRACE_S after the board reports it
-    # joined. `timeout` stays the deadline for a board that doesn't.
-    if stop_when_joined:
-        cmd = stop_on_match(cmd, _JOINED_LINE, WIRE_JOINED_GRACE_S)
-    proc = res.ssh_serialized(cmd, capture=True, timeout=timeout + 30)
+    proc = res.ssh_serialized(cmd, capture=True, timeout=timeout + 45)
     log = (proc.stdout or "") + (proc.stderr or "")
     sys.stdout.write(log)
     return parse_wire_log(log)
@@ -533,6 +702,9 @@ def parse_wire_log(log: str) -> str:
         url = f"http://{m.group(1)}/"
         print(f"[wire] OK — DUT joined WiFi, redirect={url}", flush=True)
         return url
+    no_ack = re.search(r"\[wire\] (NO ACK .*|write to .*|cannot open .*)", log)
+    if no_ack:
+        raise HarnessError("DUT never acked the wired PROV command: " + no_ack.group(1))
     if _WIRE_ACK not in log:
         raise HarnessError(
             "DUT never acked the wired PROV command (no '[wire] PROV received' in serial)"

@@ -340,7 +340,30 @@ void begin() {
                 g_mount_valid ? "loaded" : "not set", g_seen ? "a tracker was seen before" : "no tracker seen yet");
 }
 
+// The bench's request (console "TRACKER SYNTH ...", main.cpp): 1 the task's stack in PSRAM,
+// 2 in internal RAM (as released), 3 internal at the old 32 KB; started on the loop task
+// like the real one.
+#ifdef LM_TRACKER_BENCH
+volatile int g_synth_req = 0;
+#endif
+
 void start_when_wanted() {
+#ifdef LM_TRACKER_BENCH
+  if (g_synth_req && !g_started && !g_start_failed) {
+    const int mode = g_synth_req;
+    const bool internal = mode != 1;
+    g_synth_req = 0;
+    lm_module_log("[tracker] starting on the synthetic tracker (bench), stack in %s\n",
+                  internal ? "internal RAM" : "PSRAM");
+    // Not marked seen (NVS): a bench run must not start the tracker on later boots.
+    if (tracker_service_start_synth(7, 12, 1, internal, mode == 3 ? 32 * 1024 : 0)) {
+      g_started = true;
+    } else {
+      g_start_failed = true;
+    }
+    return;
+  }
+#endif
   const bool configured = g_mount_valid || g_lh_heard || g_seen;
   if (!trk::want_start(g_started, g_start_failed, lm_module_boot_confirmed(), configured)) return;
   lm_module_log("[tracker] starting: Vive tracker on the USB OTG port\n");
@@ -518,6 +541,10 @@ void status() {
                 pr.light_reports ? pr.light_late_sum_us / 1000.0f / pr.light_reports : 0.0f,
                 pr.light_late_max_us / 1000.0f, (unsigned)(p.sweeps - prev.sweeps),
                 (unsigned)(p.sweep_parts - prev.sweep_parts), p.streaming ? " (streamed)" : "");
+  uint32_t st[4];
+  tracker_service_stacks(st);
+  lm_module_log("[tracker] stacks: tracker %u of %u B used, worker %u of %u B used\n", (unsigned)(st[1] - st[0]),
+                (unsigned)st[1], (unsigned)(st[2] ? st[3] - st[2] : 0), (unsigned)st[3]);
   prev = p;
   prev_us = now;
 }
@@ -567,6 +594,17 @@ void poll() {
 // The tracker core's lines (lh_p4.rs, via usb_tracker.cpp's p4_log) into the player's
 // console, so they reach the console over Wi-Fi (udp/9001) too, in order with the rest.
 extern "C" void lm_tracker_console(const char *msg, size_t len) { lm_module_log("%.*s\n", (int)len, msg); }
+
+// The bench (main.cpp's console "TRACKER SYNTH PSRAM|INTERNAL"): run the tracker task on the
+// synthetic tracker, once per boot, so a P4 without a tracker measures it. False if it has
+// already started (a real one, or an earlier request).
+#ifdef LM_TRACKER_BENCH
+bool tracker_module_synth(int mode) {
+  if (g_started || g_start_failed || mode < 1 || mode > 3) return false;
+  g_synth_req = mode;
+  return true;
+}
+#endif
 
 namespace {
 

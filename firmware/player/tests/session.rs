@@ -836,6 +836,32 @@ fn per_channel_led_cap() {
     assert_eq!((b.r#max_leds, b.r#max_leds_per_channel), (2048, 600));
 }
 
+/// A pin the board lists but the lamp's radio, USB or flash hangs on is refused with a
+/// reason, on either channel, and changes nothing.
+#[test]
+fn a_pin_that_carries_the_radio_is_refused() {
+    let mut player = Player::new("esp32-0001", 64);
+    player.set_hw_defaults(0, 20, ledmapper_player::DEFAULT_COLOR_ORDER);
+    player.set_hw_defaults(1, 14, ledmapper_player::DEFAULT_COLOR_ORDER);
+    player.set_never_gpios(&[12, 13]);
+    let hw = |ch: i32, gpio: i32| {
+        let mut cfg = pb::SetHardwareConfig::default();
+        cfg.set_channel(ch);
+        cfg.set_gpio(gpio);
+        cfg.set_led_count(7);
+        cfg.set_commit(true);
+        CMsg::SetHardwareConfig(cfg)
+    };
+    let gen = player.hw_config_gen();
+    for (ch, gpio) in [(0, 12), (0, 13), (1, 12), (1, 13)] {
+        expect_error(send(&mut player, hw(ch, gpio), 1.0), "bad_message");
+    }
+    assert_eq!(player.hw_config_gen(), gen, "nothing to save");
+    let st = get_hw(&mut player);
+    assert_eq!((st.r#channels[0].r#gpio, st.r#channels[1].r#gpio), (20, 14));
+    assert!(matches!(send(&mut player, hw(0, 15), 2.0), Some(SMsg::HardwareConfigState(_))));
+}
+
 /// The per-LED buffers are sized at boot for the persisted counts
 /// (set_led_capacity): a change within them just applies; one past them (but
 /// within board.max_leds) is accepted, forced to persist and answered

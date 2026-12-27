@@ -684,6 +684,22 @@ message SetUniforms {
 // answers it. Reply: tls_info.
 message GetTlsInfo {}
 
+// How full the device's own storage (its littlefs: the map, saved effects, keypoints,
+// groups, settings) is (feature "storage"). Reply: storage_info.
+message GetStorage {}
+
+// Reply to get_storage. The device measures its filesystem after each write, outside
+// the render path, and answers from that measurement.
+message StorageInfo {
+  // Bytes in use and the filesystem's size. total_bytes 0: not measured (no filesystem).
+  uint32 used_bytes = 1;
+  uint32 total_bytes = 2;
+  // Space the device keeps free for replacing its map: a saved effect or keypoint is
+  // refused rather than eat into it. So the room left for new saved things is
+  // total_bytes - used_bytes - reserve_bytes.
+  uint32 reserve_bytes = 3;
+}
+
 // Override the effect framerate target (FUG-82; firmware advertising the "fps"
 // feature). By default the player autoscales the effect FPS on a 5-fps ladder
 // (25..80) keeping at least 5% of every frame period free; `target_fps` pins an
@@ -1512,6 +1528,8 @@ message ClientMessage {
     CueScene cue_scene = 171;
     StoreScene store_scene = 172;
     GetScenes get_scenes = 173;
+    // How full the device's storage is (feature "storage"). Reply: storage_info.
+    GetStorage get_storage = 174;
   }
 }
 
@@ -1795,6 +1813,31 @@ message MeshState {
   // and other meshes in range.
   repeated MeshNearby nearby = 35;
   repeated MeshNearbyMesh nearby_meshes = 36;
+  // Why this fixture, in no mesh, is or isn't listening for an open mesh to join (with the
+  // mesh off; unset from firmware before it). 37 is mesh-only members' `camp` (#1217).
+  MeshListen listen = 38;
+}
+
+// Whether a fixture in no mesh listens for an open mesh (show mode, mesh.md §7.3a), and if
+// not, why. Listening holds the mesh's block (~57 KB) and must leave the player's heap floor
+// plus a phone's Bluetooth connection besides; the LED buffers are sized at boot for the
+// configured LEDs (~40 B each), so a lamp with many LEDs may never have that room.
+message MeshListen {
+  // 0 unknown, 1 listening, 2 paused while a phone is connected over Bluetooth, 3 waiting
+  // for memory (it retries by itself), 4 turned off (MESH DISCOVER off), 5 in a mesh but
+  // the mesh can't turn on (not enough memory), 6 not started, 7 in its mesh and on, but
+  // with less free memory than the player keeps (many LEDs: a stored membership rejoins,
+  // warned; `free` is what was left, `needs` the floor). States 1-6 come with the mesh off,
+  // 7 with it on.
+  uint32 state = 1;
+  // The free heap at its last attempt and what it needed (bytes).
+  uint32 free = 2;
+  uint32 needs = 3;
+  // Never room at this LED count: even at boot, with no app or phone, the heap fell short.
+  bool too_many_leds = 4;
+  // The LEDs configured now, and about the most at which it would have room (0: unknown).
+  uint32 leds = 5;
+  uint32 max_leds = 6;
 }
 
 // The mesh gateway's replies: `result` answers mesh_send (and is pushed when its member
@@ -1842,6 +1885,12 @@ message MeshProvision {
   // The provisioner token this fixture issued when it was last provisioned (desk D-324):
   // re-provisions a fixture that holds an admin key without a grant.
   bytes provisioner_token = 7;
+  // Join even if the mesh would leave the fixture under its heap floor (many LEDs). The
+  // default answer there is error NO_MEMORY (value: the free bytes it needs); the app then
+  // says what may happen (the lamp can stop answering while a phone and the app are both
+  // connected) and offers to join anyway with this set. A fixture already in a mesh rejoins
+  // it without it.
+  bool force = 8;
 }
 
 // Unlock this fixture as the gateway: the admin's signed grant ("this fixture may command
@@ -2425,6 +2474,25 @@ message Welcome {
   uint32 uptime_s = 17;
   // Why the device last restarted (esp_reset_reason at boot). UNKNOWN on older firmware.
   LastReset last_reset = 18;
+  // Set while the lamp runs with safe settings instead of its saved ones (docs/design/
+  // safe-start.md): it failed to start several times in a row. Absent = a normal start.
+  SafeStart safe_start = 19;
+}
+
+// Why and how a lamp started safely. Its saved settings are kept; changing one of those that
+// are off restarts it normally.
+message SafeStart {
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    NO_FRONT_END = 1;  // it had no way to be reached (P4: its radio chip didn't answer)
+    CRASH_LOOP = 2;    // it crashed soon after starting
+  }
+  Reason reason = 1;
+  // What is off: "leds" (only the first ones are driven), "led_pins", "ethernet",
+  // "network_outputs", "tracker", "driver", "effect". Ignore words you don't know.
+  repeated string off = 2;
+  // Failed starts in a row before this one (0 = not known, after a power cut).
+  uint32 failed_starts = 3;
 }
 
 // One LED output channel's hardware config, carried in hardware_config_state.
@@ -3966,6 +4034,8 @@ message ServerMessage {
     // 78, 79: reserved (board power, audio).
     // Reply to cue_scene / store_scene / get_scenes (docs/design/mesh-messaging.md §4).
     SceneState scene_state = 85;
+    // Reply to get_storage.
+    StorageInfo storage_info = 86;
   }
 }
 

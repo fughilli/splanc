@@ -159,6 +159,27 @@ class ElfAttrTest(unittest.TestCase):
         self.assertEqual(sum(s["bytes"] for s in flash), 0x400)
         self.assertEqual(a["coverage"]["guessed_bytes"], 0x10 + 0x400)  # s_retain, flash_fn
 
+    def test_shared_local_names(self):
+        """A local name two inputs define is "<shared>" unless its size picks one input."""
+
+        def obj(size):
+            return make_elf(
+                [(".rodata", 1, ALLOC, 0, 0x40)], [("__func__.3", 0, size, OBJ, LOCAL, 1)]
+            )
+
+        idx = e.LinkIndex()
+        idx.add_path("external/x/sdk/esp32p4/lib/libbt.a", make_ar([("a.o", obj(0x10))]))
+        idx.add_path("external/x/sdk/esp32p4/lib/libmain.a", make_ar([("b.o", obj(0x10))]))
+        idx.add_path("external/x/sdk/esp32p4/lib/libspi.a", make_ar([("c.o", obj(0x18))]))
+        self.assertEqual(idx.lookup("__func__.3", 0x10, True), e.SHARED)
+        self.assertEqual(idx.lookup("__func__.3", 0x18, True), ("sdk:libspi.a", "c.o"))
+        # Same name, same size, one input (two members of one library): still that library.
+        one = e.LinkIndex()
+        one.add_path(
+            "external/x/sdk/esp32p4/lib/libbt.a", make_ar([("a.o", obj(0x10)), ("b.o", obj(0x10))])
+        )
+        self.assertEqual(one.lookup("__func__.3", 0x10, True)[0], "sdk:libbt.a")
+
     def test_component_names(self):
         self.assertEqual(
             e.component_of("bazel-out/k8-opt-ST-1/bin/firmware/netstack/libwifi_sta_ffi.a"),

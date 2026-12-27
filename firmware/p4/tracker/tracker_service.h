@@ -46,6 +46,13 @@ struct TrackerPose {
 // its light should reach the filter at once). Its queues go in PSRAM. False (logged, the
 // tracker off; the other calls here stay safe) when something couldn't be allocated.
 bool tracker_service_start(int prio, int tracking_prio, int usb_prio, int core);
+// The bench (dev only): the tracker task and its solve worker on a synthetic tracker
+// (lh_synth.rs) instead of the USB port, with the task's stack in PSRAM (as released) or,
+// `internal_stack`, in internal RAM, to compare their speed on a P4 without a tracker. Only in
+// the bench build (--//firmware/p4:tracker_bench).
+#ifdef LM_TRACKER_BENCH
+bool tracker_service_start_synth(int prio, int tracking_prio, int core, bool internal_stack, uint32_t stack_bytes);
+#endif
 // A consistent copy of the latest state; never blocks the tracker task for long.
 void tracker_service_get(TrackerPose* out);
 // How far behind the tracker task is: the age of the last report the kernel took, the
@@ -57,6 +64,8 @@ struct TrackerLag {
 void tracker_service_lag(TrackerLag* out);
 // Where the tracker task's time went since the previous call (lh_p4.h), which resets it.
 void tracker_service_profile(LhProfile* out);
+// The tracker task's and the solve worker's stacks: {least ever free, size} each, in bytes.
+void tracker_service_stacks(uint32_t out[4]);
 // Stream sweeps into the filter as their reports come (the default), or whole (any task;
 // the tracker task applies it).
 void tracker_service_stream(bool on);

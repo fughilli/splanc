@@ -324,6 +324,52 @@ def test_the_cli_skips_quarantined_tests(tmp_path):
     assert "pool_count=3" in gh.read_text()
 
 
+# --- scheduled-only tests (D-967: they need a secret only the scheduled runs get) ----
+
+
+def test_scheduled_only_tests_are_skipped_and_say_why(rules):
+    s = _sel(["web/src/main.ts"], [], rules, force_all="push to main: full suite")
+    out = sc.skip_scheduled_only(s, {"//pi/hitl/harness:rig_isolation"})
+    assert "//pi/hitl/harness:rig_isolation" not in out.pool
+    t = out.tests["//pi/hitl/harness:rig_isolation"]
+    assert not t["kept"] and t["why"][0]["stage"] == "scheduled-only"
+    assert out.stages[-1] == {
+        "stage": "scheduled-only",
+        "skipped": ["//pi/hitl/harness:rig_isolation"],
+    }
+    assert sc.skip_scheduled_only(s, set()) is s
+
+
+def test_the_bridge_mesh_join_test_is_scheduled_only_not_quarantined():
+    text = _repo_file("pi/hitl/ci/overrides.toml").read_text()
+    sc.load_rules(text)  # the [scheduled] table is a known top-level key
+    sch = sc.scheduled_only_tests(text)
+    assert "//pi/hitl/harness:bridge_mesh_join" in sch
+    q = sc.quarantined_tests(_repo_file("pi/hitl/ci/quarantine.toml").read_text())
+    assert not sch & q, "a scheduled-only test gates where it runs: never also quarantined"
+
+
+def test_the_cli_skips_scheduled_only_tests(tmp_path):
+    import hitl_select
+
+    pool = tmp_path / "pool.txt"
+    pool.write_text("".join(t + "\n" for t in POOL))
+    rules = tmp_path / "overrides.toml"
+    rules.write_text('[scheduled]\nwhy = "w"\ntests = ["//pi/hitl/harness:rig_isolation"]\n')
+    out = tmp_path / "sel.txt"
+    rc = hitl_select.main(
+        [
+            "--pool", str(pool),
+            "--rules", str(rules),
+            "--force-all", "push to main: the full suite",
+            "--skip-scheduled-only",
+            "--out-pool", str(out),
+        ]
+    )  # fmt: skip
+    assert rc == 0
+    assert "//pi/hitl/harness:rig_isolation" not in out.read_text().split()
+
+
 # --- soak gating (owner decision 2026-12-17) ---------------------------------
 
 SOAK = "//pi/hitl/harness:rejoin_loop"
@@ -460,6 +506,39 @@ def test_other_diffs_drop_the_gated_test(rules, gated, path):
 def test_push_and_dispatch_keep_the_gated_test(rules, gated):
     s = _gated_sel(["web/src/main.ts"], rules, gated, force_all="workflow_dispatch: the full suite")
     assert s.mode == sc.ALL and GATED in s.pool
+
+
+RELAY = "//pi/hitl/harness:mesh_ble_relay"
+
+
+@pytest.mark.parametrize(
+    "path,runs",
+    [
+        ("firmware/mesh/src/ble_leg.rs", True),
+        ("firmware/mesh/swarm/src/mesh.rs", True),
+        ("firmware/blehost/ble_ffi.rs", True),
+        ("firmware/netstack/src/coex.rs", True),
+        ("firmware/netstack/src/hci.rs", True),
+        ("firmware/player_app/mesh_glue.h", True),
+        ("pi/hitl/harness/hitl_mesh_ble_relay.py", True),
+        ("firmware/mesh/meshsim/src/scenarios.rs", False),
+        ("firmware/player_app/main.cpp", False),
+        ("web/src/main.ts", False),
+    ],
+)
+def test_mesh_ble_relay_runs_for_what_it_proves(rules, gated, path, runs):
+    """It needs four C6s of one rig at once, so other trains must not wait for it."""
+    pool = POOL + [RELAY]
+    s = sc.select(pool, [path], pool, rules=rules, stages=[sc.gated_stage(gated)])
+    assert (RELAY in s.pool) == runs
+
+
+def test_push_and_dispatch_keep_mesh_ble_relay(rules, gated):
+    pool = POOL + [RELAY]
+    why = "workflow_dispatch: the full suite"
+    stages = [sc.gated_stage(gated)]
+    s = sc.select(pool, ["web/src/main.ts"], pool, rules=rules, stages=stages, force_all=why)
+    assert RELAY in s.pool
 
 
 def test_malformed_gated_table_is_rejected():

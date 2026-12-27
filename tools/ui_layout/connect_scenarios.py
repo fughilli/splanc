@@ -78,3 +78,79 @@ SCENARIOS = [
         expect=".connect-modes",
     ),
 ]
+
+# How full the lamp's storage is (D-731, feature "storage"): one plain fact line in Device
+# information, and a note only when saving is about to stop working.
+STORAGE_FACT = '.device-detail details:has-text("Storage")'
+STORAGE_NOTE = '.device-detail .mesh-listen-note:has-text("Storage")'
+SCENARIOS += [
+    Scenario(
+        "connect-40-storage-ok",
+        "#/maps",
+        search="?demo=device,storage-ok",
+        steps=[
+            *DEVICE_DETAILS,
+            ("click", '.device-detail summary:has-text("Device information")'),
+            ("wait_for", STORAGE_FACT, 15000),
+        ],
+        root=".device-detail",
+        expect=STORAGE_FACT,
+    ),
+    Scenario(
+        "connect-41-storage-low",
+        "#/maps",
+        search="?demo=device,storage-low",
+        steps=[*DEVICE_DETAILS, ("wait_for", STORAGE_NOTE, 15000)],
+        root=".device-detail",
+        expect=STORAGE_NOTE,
+    ),
+    Scenario(
+        "connect-42-storage-full",
+        "#/maps",
+        search="?demo=device,storage-full",
+        steps=[*DEVICE_DETAILS, ("wait_for", STORAGE_NOTE, 15000)],
+        root=".device-detail",
+        expect=STORAGE_NOTE,
+    ),
+]
+
+# A lamp that couldn't start with its saved settings (`safestart`, Welcome.safe_start): the
+# device list and its page say so, with the way to the setting.
+SAFE_START = ".safe-start-card"
+SCENARIOS += [
+    Scenario(
+        "connect-50-safe-start-list",
+        "#/devices",
+        search="?demo=device,safestart",
+        steps=[("wait_for", SAFE_START, 15000)],
+        expect=SAFE_START,
+    ),
+    Scenario(
+        "connect-51-safe-start-lamp",
+        "#/maps",
+        search="?demo=device,safestart",
+        steps=[*DEVICE_DETAILS, ("wait_for", ".device-detail " + SAFE_START, 15000)],
+        root=".device-detail",
+        expect=".device-detail " + SAFE_START,
+    ),
+]
+
+# A P4 lamp that left its tracker off (`trackeroff`, feature "tracker_off"): the same two places.
+TRACKER_OFF = ".tracker-off-card"
+SCENARIOS += [
+    Scenario(
+        "connect-52-tracker-off-list",
+        "#/devices",
+        search="?demo=device,trackeroff",
+        steps=[("wait_for", TRACKER_OFF, 15000)],
+        expect=TRACKER_OFF,
+    ),
+    Scenario(
+        "connect-53-tracker-off-lamp",
+        "#/maps",
+        search="?demo=device,trackeroff",
+        steps=[*DEVICE_DETAILS, ("wait_for", ".device-detail " + TRACKER_OFF, 15000)],
+        root=".device-detail",
+        expect=".device-detail " + TRACKER_OFF,
+    ),
+]

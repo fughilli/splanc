@@ -12,11 +12,13 @@ import json
 import os
 import re
 import socket
+import subprocess
 import sys
 import threading
 from pathlib import Path
 
 import board_caps
+import dut_console
 import hitl_client
 import provision
 import pytest
@@ -329,6 +331,33 @@ def test_backend_runs_a_monitor_wrapped_in_stop_on_match(tmp_path):
     seen, grace = got["stop"]
     assert grace == 2.0
     assert not seen("LEASE\nBOOT") and seen("BOOT\nLEASE")
+
+
+def test_backend_serves_the_harness_own_wired_provisioning(tmp_path):
+    # #1803 gave the rig-side step a new form. The backend took it for a console read, wrote
+    # nothing, and 17 tests failed as if the lamp had not answered.
+    res = _backend(tmp_path)
+    sent = []
+
+    def console(data, window, pid=None):
+        sent.append((data, window))
+        log = "[wire] PROV received (ssid=net)\n*** DHCP LEASE ACQUIRED: IP 10.0.2.15\n"
+        return subprocess.CompletedProcess(["tty"], 0, log, "")
+
+    res._console = console
+    provision.wire_provision_dut(res, "net", "pass word", timeout=60)
+    assert sent == [(b"PROV net pass word\n", 60.0)]
+    # the console windows the tests build themselves
+    res.ssh(
+        "timeout 8 cat /dev/ttyACM0 & sleep 2; printf '%s\\n' 'CLOCK RESTART' > /dev/ttyACM0; wait"
+    )
+    assert sent[1] == (b"CLOCK RESTART\n", 8.0)
+    res.ssh(dut_console.window_cmd(8, "CLOCK RESTART", lead=2))
+    assert sent[2] == (b"\nCLOCK RESTART\n", 8.0)
+    res.ssh(dut_console.window_cmd(2, "WIFI SCANMISS 3", write_timeout=5))
+    assert sent[3] == (b"\nWIFI SCANMISS 3\n", 2.0)
+    with pytest.raises(NotImplementedError, match="on the tty"):
+        res.ssh("python3 -c 'something new' /dev/ttyACM0")
 
 
 def test_a_wait_for_timeout_is_sim_seconds(tmp_path):

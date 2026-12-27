@@ -107,7 +107,7 @@ flash-first: .text.unlikely._ZN20ledmapper_player_ffi14fx_shade_decks* .text._ZN
 # growth moves nothing that is pinned. Keep new main.cpp frame code in these two lines, and code from elsewhere above them.
 # The cache lock's per-frame hooks (#920, main.cpp fx_cache_lock_*): render_task runs the lock
 # policy around every frame.
-flash-first: .text._ZL16fx_cache_lock_doN13lm_cache_lock6Prober6ActionE .text._ZL17fx_cache_lock_all* .text._ZN13lm_cache_lock*
+flash-first: .text._ZL16fx_cache_lock_doN13lm_cache_lock6Prober6ActionE .text._ZL17fx_cache_lock_all* .text._ZN13lm_cache_lock* .text._ZNK13lm_cache_lock*
 # ...and the rest of each frame. render_once is inlined into render_task
 # (-O2, one caller), so `.text._ZL11render_oncev` above names no section and the frame's
 # ~4 KB body floated with main.cpp's link order. #674 (schedules) grew main.cpp ahead of it
@@ -144,8 +144,8 @@ rodata-first: .rodata._ZN12_GLOBAL__N_1L8kSamplesE .rodata._ZN12_GLOBAL__N_1L7kS
 # .rtc_noinit out of its heap; everything past it is overwritten on every loader boot (an
 # update, a crash-loop recovery, a rollback). What must survive that is pinned at the start,
 # in name order: .rtc_noinit.lm_kept.0_boot_mark (main.cpp), 1_incident (incident.cpp, the
-# incident ring), 2_crash (ota_app.cpp), 3_clock (main.cpp, the clock carry), 4_closes
-# (devlog.h, the close store): 1,212 B. The retained device log (devlog.h g_keep_store, 3 KB)
+# incident ring), 2_safe (safe_start.cpp), 3_clock (main.cpp, the clock carry), 4_closes
+# (devlog.h, the close store): 1,216 B. The retained device log (devlog.h g_keep_store, 3 KB)
 # does not fit and follows them; across a loader stay it is lost (its crc rejects it).
 # Gate: //firmware/player_app:rtc_keep_test.
 rtc-first: SORT_BY_NAME(.rtc_noinit.lm_kept.*)

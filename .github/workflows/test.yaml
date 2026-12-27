@@ -322,23 +322,32 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
-      # The ESP32-P4 player exactly as release.yaml builds it (the tracker module, an agent
-      # bundle URL and hash of a release's length), against its A/B OTA slots: firmware-v1.19.2
-      # shipped 1,744 B over and every P4 lamp refused it (too_large). Its own invocation, last in
-      # the job: the tracker flag reconfigures the build (bazel-bin then points at it).
-      # Gating: an image over the slot fails the job (and annotates the PR); the headroom goes
-      # to the job summary either way.
-      - name: ESP32-P4 player image fits its OTA slot (as released)
+      # Every image a release ships against the partition it is written into, built exactly
+      # as release.yaml builds them (the P4 with the tracker module, an agent bundle URL and
+      # hash of a release's length): the P4 player (USB and update), the C6 player in both
+      # layouts and its update, the C6 images the P4 carries for its own C6, the loader and
+      # the bootloaders. Sizes from the repo's partition tables; each image keeps the margin
+      # tools/image_size/image_size_budget.json gives it. firmware-v1.19.2 shipped a P4 image
+      # 1,744 B over its 3 MiB slot and every P4 lamp refused it (too_large); an image over the
+      # slot also boot-loops a USB-flashed lamp. These flags are the ones the gate's own
+      # transition (tools/transitions/release.bzl) sets, so the P4 build is shared with the
+      # steps below. Its own invocation, last in the job (the tracker flag reconfigures the
+      # build). The headroom goes to the job summary either way.
+      - name: Release images fit their partitions, with margin (as released)
         run: |
           set -o pipefail
-          bazel build -c opt --disk_cache="$HOME/.cache/bazel-disk" \
+          bazel test -c opt --disk_cache="$HOME/.cache/bazel-disk" --test_output=all \
             --//firmware/player_app:agent_bundle_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/firmware-v99.99.99/splanc-agent-99.99.99.tgz" \
             --//firmware/player_app:agent_bundle_sha256="$(printf '0%.0s' $(seq 64))" \
             --//firmware/p4:tracker \
-            //firmware/player_app:esp32p4_player_c6
-          python3 tools/image_slot_check.py \
-            bazel-bin/firmware/player_app/esp32p4_player_c6.bin firmware/p4/partitions_p4_ota.csv app0,app1 \
-            | tee -a "$GITHUB_STEP_SUMMARY"
+            //tools/image_size:release_image_size_test | tee "$RUNNER_TEMP/image-size.log"
+      # The headroom table, also when the gate fails.
+      - name: Release image headroom (summary)
+        if: always()
+        run: |
+          { echo "### Release image headroom"; echo; echo '```'
+            grep -E '^(ok|FAIL) ' "$RUNNER_TEMP/image-size.log" || echo "(the gate did not run)"
+            echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       # The same image's internal RAM: the tracker module's statics come out of the DMA heap
       # that the C6 link and Ethernet need (`bazel test //...` checks the default image).

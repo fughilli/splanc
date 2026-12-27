@@ -55,6 +55,8 @@
 //   MESH CTL <hex>                (dev image) relay one encoded ClientMessage to every member
 //                                 WITHOUT the gateway's allow-list check, collecting answers
 //                                 (the HITL's proof that members refuse what it leaves out)
+//   MESH CTL2 <hex>               (dev image) the same, and on the air twice, the first time as
+//                                 if another member had repeated it (mesh_ble_relay)
 //   MESH LEAVE                    leave the mesh: erase its state (and admin key), mesh off
 //                                 (physical access: the recovery when the admin secret is lost)
 //   MESH DISCOVER [on|off]        open-mesh discovery (mesh.md §7.3a): a fixture in no mesh
@@ -85,6 +87,7 @@
 extern "C" {
 // mesh_ffi.rs (weak: absent from the OTA loader).
 uint32_t ns_mesh_size() __attribute__((weak));
+uint32_t ns_mesh_knows_mac(const void *m, const uint8_t *mac) __attribute__((weak));  // WIFI SPOOF
 void *ns_mesh_create(uint8_t *block, uint32_t len, const uint8_t *mac, uint8_t channel, uint64_t counter_mark,
                      int64_t now_us) __attribute__((weak));
 uint8_t *ns_mesh_destroy(void *m) __attribute__((weak));
@@ -121,6 +124,7 @@ uint32_t ns_mesh_epoch(void *m, int64_t delta_ms, uint32_t clear, int64_t now_us
 uintptr_t *ns_mesh_aux(void *m) __attribute__((weak));
 void ns_mesh_stage(void *m, int64_t now_us, uint8_t radio_ch, uint8_t ap_ch) __attribute__((weak));
 void ns_mesh_tick_staged(void *m) __attribute__((weak));
+uint32_t ns_mesh_stage_now(void *m, int64_t now_us) __attribute__((weak));
 // The gateway and relayed control (M5, mesh_gw.rs).
 int32_t ns_mesh_app(void *m, uint32_t conn, const uint8_t *frame, uint32_t len, int64_t now_us, uint8_t *out,
                     uint32_t cap, const uint8_t **inner, uint32_t *inner_len) __attribute__((weak));
@@ -128,6 +132,14 @@ int32_t ns_mesh_app(void *m, uint32_t conn, const uint8_t *frame, uint32_t len, 
 int32_t ns_mesh_app_off(const uint8_t *frame, uint32_t len, uint8_t *out, uint32_t cap) __attribute__((weak));
 int32_t ns_mesh_admin_refuse(const uint8_t *frame, uint32_t len, uint8_t *out, uint32_t cap, uint32_t error, uint32_t value)
     __attribute__((weak));
+// A provision with MeshProvision.force: join even under the heap floor (mesh_gw.rs).
+bool ns_mesh_admin_force(const uint8_t *frame, uint32_t len) __attribute__((weak));
+// Why this fixture, with the mesh off, is or isn't listening (MeshState.listen; mesh_gw.rs).
+void ns_mesh_listen_set(uint32_t state, uint32_t free, uint32_t needs, bool too_many_leds, uint32_t leds,
+                        uint32_t max_leds) __attribute__((weak));
+// The LEDs this boot's buffers hold and their bytes (main.cpp led_store_begin).
+uint32_t lm_led_cap_now() __attribute__((weak));
+uint32_t lm_led_buffer_bytes_now() __attribute__((weak));
 void ns_mesh_gw_local_done(void *m, uint32_t status) __attribute__((weak));
 void ns_mesh_app_time_base(void *m, uint32_t conn) __attribute__((weak));
 void ns_mesh_conn_closed(void *m, uint32_t conn) __attribute__((weak));
@@ -139,7 +151,7 @@ void ns_mesh_status(void *m, uint32_t fps, uint32_t heap_free, uint32_t heap_min
 void ns_mesh_caps(void *m, uint32_t fx_max, const uint8_t *ipv4) __attribute__((weak));
 // Our leased IPv4 address (network order) into out[4]: true while leased (netstack_transport.cpp).
 bool lm_lan_ipv4(uint8_t out[4]) __attribute__((weak));
-uint32_t ns_mesh_dev_ctl(void *m, const uint8_t *inner, uint32_t len, int64_t now_us) __attribute__((weak));
+uint32_t ns_mesh_dev_ctl(void *m, const uint8_t *inner, uint32_t len, uint32_t twice, int64_t now_us) __attribute__((weak));
 // The mesh topology (splanc_mesh::topo, mesh_gw.rs): this device's room pose (posed 0 = none;
 // q may be null = identity). An unchanged pose is a compare; a change goes out at once.
 void ns_mesh_pose(void *m, uint32_t posed, const float *t, const float *q, const uint8_t *room, uint32_t room_len)
@@ -163,14 +175,15 @@ uint32_t ns_mesh_invite_held(void *m, int64_t now_us) __attribute__((weak));
 // The BLE leg (mesh-discovery-invite.md §7; mesh_disc.rs) and the BLE host's link
 // (blehost ble_ffi.rs, over netstack blemesh.rs).
 void ns_mesh_ble_event(void *m, uint32_t ev, const uint8_t *addr, int64_t now_us) __attribute__((weak));
-uint32_t ns_mesh_ble_rx(void *m, const uint8_t *frame, uint32_t len, int64_t now_us) __attribute__((weak));
+uint32_t ns_mesh_ble_rx(void *m, const uint8_t *frame, uint32_t len, int64_t now_us, int64_t event_us)
+    __attribute__((weak));
 uint32_t ns_mesh_ble_order(void *m, uint8_t *addr) __attribute__((weak));
 uint32_t ns_mesh_ble_flush(void *m, int64_t now_us, int64_t anchor_us, int64_t interval_us,
                            uint32_t (*send)(const uint8_t *, uint32_t), uint32_t (*ready)())
     __attribute__((weak));
 uint32_t ns_ble_mesh_event(uint8_t *addr) __attribute__((weak));
 uint32_t ns_ble_mesh_take_frame(uint8_t *out, uint32_t cap) __attribute__((weak));
-uint32_t ns_ble_mesh_connect(const uint8_t *addr) __attribute__((weak));
+uint32_t ns_ble_mesh_connect(const uint8_t *addr, uint32_t gentle) __attribute__((weak));
 void ns_ble_mesh_disconnect() __attribute__((weak));
 uint32_t ns_ble_mesh_send(const uint8_t *frame, uint32_t len) __attribute__((weak));
 uint32_t ns_ble_mesh_ready() __attribute__((weak));
@@ -181,9 +194,15 @@ void lm_ble_mesh_beacon(const uint8_t *b) __attribute__((weak));
 void lm_ble_mesh_scan(uint32_t permille) __attribute__((weak));
 uint32_t lm_ble_mesh_take_beacon(uint8_t *out) __attribute__((weak));
 void lm_ble_mesh_addr(uint8_t *out) __attribute__((weak));
+// The link's queued frame to the controller now, and when the last connection event that
+// brought data began (esp_timer us, 0: none yet).
+void lm_ble_mesh_pump() __attribute__((weak));
+int64_t lm_ble_mesh_event_us() __attribute__((weak));
 // This lamp's kind for its beacon (0 C6 player; the P4's front end says 1).
 uint32_t lm_mesh_kind() __attribute__((weak));
 uint32_t lm_mesh_state_load(uint8_t *buf, uint32_t cap) __attribute__((weak));
+// safe_start.h (weak: the loader and the P4's front end have none).
+bool lm_safe_start_active(void) __attribute__((weak));
 uint32_t lm_mesh_state_store(const uint8_t *buf, uint32_t len) __attribute__((weak));
 // main.cpp: drop the calling task (loopTask) strictly below the render task for a span of
 // mesh work, returning its priority for lm_prio_restore. Crypto never blocks render (PR-40):
@@ -350,6 +369,8 @@ void tick_on_stack() { ns_mesh_tick_staged(g_mesh); }
 // After each tick, keep the mesh TX queue moving for at most this long (one frame in flight
 // at a time: 1 Mb/s frames are ~2.5 ms each with the ACK).
 constexpr int64_t kPumpBudgetUs = 3000;
+// send_now's bound: one ACKed unicast per member, ~0.7 ms each, for a full mesh.
+constexpr int64_t kSendNowBudgetUs = 12000;
 
 // MESH ON builds the mesh on the tick's own stack (the tail of the heap block, idle until
 // the first tick): ns_mesh_create builds every field in place in a frame of its own, so its
@@ -419,6 +440,13 @@ void print_heap(const char *what) {
 // Why the last on() failed, for the app's answer (mesh_gw.rs aerr): 10 = NO_MEMORY (value:
 // the bytes it needed in one block), 9 = UNSUPPORTED (not built in, or the build refused).
 uint32_t g_on_fail_err = 0, g_on_fail_value = 0;
+// `MESH ON force` (console, dev): turn on even under the heap floor (on() below).
+bool g_on_force = false;
+// The mesh is on under the heap floor (a stored membership with many LEDs, or forced), and
+// what was left after its block: MeshState.listen state 7 for the app while it runs.
+bool g_on_low = false;
+uint32_t g_on_low_free = 0;
+bool has_state();
 
 bool on() {
   g_on_fail_err = 9;
@@ -433,6 +461,30 @@ bool on() {
   }
   print_heap("before_on");
   uint32_t len = alloc_len();
+  // A fresh block must leave the player's heap floor: on a lamp with many LEDs (its buffers
+  // sized at boot) the block fits in one piece but left 10-20 KB free, and a phone's
+  // Bluetooth connection (~10 KB) took the rest. A kept block (g_spare) is already held.
+  // A stored membership is never refused (lm_mesh_disc_pause::on_policy): it rejoins, warned.
+  const uint32_t free_before = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+  const bool stored = has_state();
+  const auto policy = lm_mesh_disc_pause::on_policy(free_before, len, stored, g_on_force, g_spare != nullptr);
+  g_on_low = false;
+  if (policy == lm_mesh_disc_pause::On::kWarn) {
+    Console().printf("[mesh] warn on: leaves %lu B free, under the %lu B heap floor (%s)\n",
+                     (unsigned long)(free_before > len ? free_before - len : 0),
+                     (unsigned long)lm_mesh_disc_pause::kHeapFloor,
+                     stored ? "a stored membership: it rejoins its mesh" : "MESH ON force");
+    g_on_low = true;
+    g_on_low_free = free_before > len ? free_before - len : 0;
+  } else if (policy == lm_mesh_disc_pause::On::kRefuse) {
+    Console().printf("[mesh] fail on: would leave %lu B free, under the %lu B heap floor (needs %lu free; MESH ON force to override)\n",
+                     (unsigned long)(free_before > len ? free_before - len : 0),
+                     (unsigned long)lm_mesh_disc_pause::kHeapFloor,
+                     (unsigned long)(len + lm_mesh_disc_pause::kHeapFloor));
+    g_on_fail_err = 10;
+    g_on_fail_value = len + lm_mesh_disc_pause::kHeapFloor;
+    return false;
+  }
   uint8_t *block = g_spare;
   const bool kept = block != nullptr;
   g_spare = nullptr;
@@ -505,6 +557,7 @@ bool on() {
 }
 
 void off() {
+  g_on_low = false;
   g_listen_only = false;
   g_listen_next_us = 0;
   // Discovery stops with the mesh: no beacon in the advert, no scanning.
@@ -652,26 +705,50 @@ void ble_pass_in(int64_t now) {
   for (int i = 0; i < 4; i++) {
     const uint32_t n = ns_ble_mesh_take_frame(f, sizeof f);
     if (!n) break;
-    ns_mesh_ble_rx(g_mesh, f, n, now);
+    ns_mesh_ble_rx(g_mesh, f, n, now, lm_ble_mesh_event_us ? lm_ble_mesh_event_us() : 0);
   }
 }
 
-// After the tick: the leg's order to the BLE host (connect, close), then what the tick queued
-// for the link. The link's connection-event anchor (coex's) stamps a time beacon's departure.
+// What the tick queued for the link goes to the controller. A time beacon's departure is the
+// next connection event, predicted from the last one that brought data.
+void ble_flush(int64_t now) {
+  if (!ns_mesh_ble_flush(g_mesh, now, lm_ble_mesh_event_us ? lm_ble_mesh_event_us() : 0,
+                         (int64_t)improv_ble_conn_interval() * 1250, ns_ble_mesh_send, ns_ble_mesh_ready))
+    return;
+  if (lm_ble_mesh_pump) lm_ble_mesh_pump();
+}
+
+// After the tick: the leg's order to the BLE host (connect, close), then what the tick queued.
 void ble_pass_out() {
   if (!ns_mesh_ble_order || !ns_mesh_ble_flush || !ns_ble_mesh_connect || !ns_ble_mesh_send || !ns_ble_mesh_ready) return;
   const int64_t now = esp_timer_get_time();
   uint8_t a[6];
-  switch (ns_mesh_ble_order(g_mesh, a)) {
+  switch (const uint32_t order = ns_mesh_ble_order(g_mesh, a)) {
     case 1:
-      if (!ns_ble_mesh_connect(a)) ns_mesh_ble_event(g_mesh, 3, a, now);  // not advertising: fails now
+    case 3:
+      if (!ns_ble_mesh_connect(a, order == 3)) ns_mesh_ble_event(g_mesh, 3, a, now);  // not advertising: fails now
       break;
     case 2:
       ns_ble_mesh_disconnect();
       break;
   }
-  ns_mesh_ble_flush(g_mesh, now, improv_ble_last_acl_us(), (int64_t)improv_ble_conn_interval() * 1250,
-                    ns_ble_mesh_send, ns_ble_mesh_ready);
+  ble_flush(now);
+}
+
+// Send what an app message just queued for the members now, before this fixture applies its
+// own part and before the reply to the app is written. Both can take over 100 ms (an effect
+// load, a phone on a slow link) in which no pass runs: a brightness sent 150 ms ahead then
+// reached a member after its apply time (mesh_app_e2e, train 1226-443).
+void send_now() {
+  if (!ns_mesh_stage_now) return;
+  const int64_t t0 = esp_timer_get_time();
+  if (!ns_mesh_stage_now(g_mesh, t0)) return;
+  esp_execute_shared_stack_function(tick_lock(), tick_stack(), kTickStack, tick_on_stack);
+  while (ns_mesh_pump(g_mesh, esp_timer_get_time()) || ns_mesh_get(g_mesh, 18)) {
+    if (esp_timer_get_time() - t0 >= kSendNowBudgetUs) break;  // the rest: the next pass
+  }
+  if (ns_mesh_ip_flush) ns_mesh_ip_flush(g_mesh, esp_timer_get_time());
+  if (ns_mesh_ble_flush && ns_ble_mesh_send && ns_ble_mesh_ready) ble_flush(esp_timer_get_time());
 }
 
 // One loop pass while the mesh is on. `assoc`: associated to the AP (the join is DONE).
@@ -879,6 +956,27 @@ struct DiscWait {
 };
 DiscWait g_disc_wait;
 
+// The boot's own discovery attempt: the free heap of a lamp with no app or phone yet, and
+// what an attempt needs. Short of it, there is never room at this LED count.
+struct BootRoom {
+  bool tried = false;
+  uint32_t free = 0, need = 0;
+};
+BootRoom g_boot_room;
+
+// Never room for discovery at this LED count (BootRoom), and about the most LEDs at which
+// there would be: the LED buffers are sized at boot for the configured LEDs, so each one
+// fewer frees its share of them (main.cpp led_buffer_bytes). 0 = unknown.
+bool too_many_leds() { return g_boot_room.tried && g_boot_room.free < g_boot_room.need; }
+uint32_t max_listen_leds() {
+  const uint32_t leds = lm_led_cap_now ? lm_led_cap_now() : 0;
+  const uint32_t bytes = lm_led_buffer_bytes_now ? lm_led_buffer_bytes_now() : 0;
+  if (!too_many_leds() || leds == 0 || bytes == 0) return 0;
+  const uint32_t per_led = (bytes + leds - 1) / leds;
+  const uint32_t fewer = (g_boot_room.need - g_boot_room.free + per_led - 1) / per_led;
+  return fewer >= leds ? 0 : (leds - fewer) / 10 * 10;
+}
+
 void discover(const char *why) {
   if (g_mesh || g_discover_off || !ns_mesh_size || !ns_mesh_set) {
     g_disc_wait.pending = false;
@@ -887,6 +985,11 @@ void discover(const char *why) {
   const uint32_t block = alloc_len();
   const uint32_t largest = (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
   const uint32_t free_now = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+  if (strcmp(why, "boot") == 0) {  // what an idle lamp has (no app, no phone yet): MeshState.listen
+    g_boot_room.tried = true;
+    g_boot_room.free = free_now;
+    g_boot_room.need = block + kDiscoverHeadroom;
+  }
   if (!g_spare && (largest < block || free_now < block + kDiscoverHeadroom)) {
     DiscWait &w = g_disc_wait;
     w.tries = w.pending ? w.tries + 1 : 0;
@@ -937,6 +1040,11 @@ void print_disc_state() {
   } else if (g_disc_paused) {
     Console().printf("[mesh] discovery: paused while a BLE central is connected\n");
   } else if (w.pending) {
+    if (too_many_leds()) {
+      Console().printf("[mesh] discovery: too many LEDs to listen (%lu configured; at boot %lu free, needs %lu; about %lu or fewer)\n",
+                       (unsigned long)(lm_led_cap_now ? lm_led_cap_now() : 0), (unsigned long)g_boot_room.free,
+                       (unsigned long)g_boot_room.need, (unsigned long)max_listen_leds());
+    }
     const int64_t left_ms = (w.at_us - esp_timer_get_time()) / 1000;
     Console().printf("[mesh] discovery: waiting for room (%s; largest free block %lu, free %lu; needs %lu and %lu); retry %lu in %ld ms\n",
                   w.short_block ? "no block in one piece" : "headroom", (unsigned long)w.largest,
@@ -947,6 +1055,47 @@ void print_disc_state() {
   } else {
     Console().printf("[mesh] discovery: off (not started)\n");
   }
+}
+
+// MeshState.listen for the app's get_mesh with the mesh off (mesh_gw.rs ns_mesh_listen_set):
+// the same states as print_disc_state.
+void push_listen() {
+  if (!ns_mesh_listen_set || g_mesh) return;
+  const DiscWait &w = g_disc_wait;
+  const uint32_t len = alloc_len();  // what on() checks
+  const uint32_t free_now = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+  uint32_t state = 6, free_v = free_now, needs = 0;
+  if (has_state()) {
+    state = 5, needs = len + lm_mesh_disc_pause::kHeapFloor;  // a member whose mesh is off
+  } else if (g_discover_off) {
+    state = 4;
+  } else if (g_disc_paused) {
+    state = 2;
+  } else if (w.pending) {
+    state = 3, free_v = w.free_now, needs = w.need_free;
+  }
+  ns_mesh_listen_set(state, free_v, needs, too_many_leds(), lm_led_cap_now ? lm_led_cap_now() : 0, max_listen_leds());
+}
+
+// MeshState.listen with the mesh on (mesh_gw.rs encodes only state 7 there): it runs under
+// the heap floor (on(): a stored membership with many LEDs, or MESH ON force), what was left
+// after its block, and about the most LEDs that would leave the floor; 0 clears it.
+void push_low() {
+  if (!ns_mesh_listen_set) return;
+  if (!g_mesh || !g_on_low) {
+    if (g_mesh) ns_mesh_listen_set(0, 0, 0, false, 0, 0);
+    return;
+  }
+  const uint32_t floor = lm_mesh_disc_pause::kHeapFloor;
+  const uint32_t leds = lm_led_cap_now ? lm_led_cap_now() : 0;
+  const uint32_t bytes = lm_led_buffer_bytes_now ? lm_led_buffer_bytes_now() : 0;
+  uint32_t max_leds = 0;
+  if (leds && bytes && g_on_low_free < floor) {
+    const uint32_t per_led = (bytes + leds - 1) / leds;
+    const uint32_t fewer = (floor - g_on_low_free + per_led - 1) / per_led;
+    max_leds = fewer >= leds ? 0 : (leds - fewer) / 10 * 10;
+  }
+  ns_mesh_listen_set(7, g_on_low_free, floor, true, leds, max_leds);
 }
 
 // Discovery pauses while a BLE central sets the lamp up (#1360): an Improv write or a player
@@ -998,6 +1147,10 @@ void boot() {
   return;
 #endif
   if (g_mesh || !ns_mesh_size || !lm_mesh_state_load || !ns_mesh_state_len) return;
+  if (lm_safe_start_active && lm_safe_start_active()) {
+    Console().printf("[mesh] boot: off in a safe start\n");
+    return;
+  }
   uint8_t probe[8];
   if (lm_mesh_state_load(probe, sizeof probe) == 0) {
     discover("boot");
@@ -1005,7 +1158,12 @@ void boot() {
   }
   memset(probe, 0, sizeof probe);
   Console().printf("[mesh] boot: this fixture is in a mesh; turning it on\n");
-  if (on() && lm_mesh_state_load(probe, sizeof probe) == 0) off();  // its state was unusable
+  // A member keeps its mesh even under the heap floor (warned): refusing would drop a lamp
+  // with many LEDs out of the mesh it was in before this firmware.
+  g_on_force = true;
+  const bool up = on();
+  g_on_force = false;
+  if (up && lm_mesh_state_load(probe, sizeof probe) == 0) off();  // its state was unusable
   memset(probe, 0, sizeof probe);
 }
 
@@ -1038,8 +1196,10 @@ const char *arg(const char *s, const char *key) {
 bool console(const char *line) {
   if (strncmp(line, "MESH ", 5) != 0) return false;
   const char *a = line + 5;
-  if (!strcmp(a, "ON")) {
+  if (!strcmp(a, "ON") || !strcmp(a, "ON force")) {
+    g_on_force = a[2] != 0;
     on();
+    g_on_force = false;
     return true;
   }
   if (!strcmp(a, "OFF")) {
@@ -1294,19 +1454,20 @@ bool console(const char *line) {
       ok = ns_mesh_dev_forge(g_mesh, 1, d, 8, now);
     }
     Console().printf("[mesh] %s forge\n", ok ? "ok" : "fail");
-  } else if (!strncmp(a, "CTL ", 4)) {
+  } else if (!strncmp(a, "CTL ", 4) || !strncmp(a, "CTL2 ", 5)) {
     // Dev: relay raw ClientMessage bytes (hex) to every member, bypassing the gateway's
     // allow-list (members must refuse what it leaves out).
     uint32_t xcap = 0;
     uint8_t *inner = ns_mesh_xfer(g_mesh, &xcap);
     if (xcap > 200) xcap = 200;
-    const char *h = a + 4;
+    const bool twice = a[3] == '2';
+    const char *h = a + (twice ? 5 : 4);
     size_t hl = strlen(h);
     uint32_t n = (uint32_t)(hl / 2);
     if (hl % 2 || n == 0 || n > xcap || !parse_hex(h, inner, (int)n)) {
       Console().printf("[mesh] ? ctl wants <hex> (<= %u bytes)\n", (unsigned)xcap);
     } else {
-      uint32_t op = ns_mesh_dev_ctl(g_mesh, inner, n, now);
+      uint32_t op = ns_mesh_dev_ctl(g_mesh, inner, n, twice, now);
       Console().printf("[mesh] %s ctl op=%lu len=%lu\n", op ? "ok" : "fail", (unsigned long)op, (unsigned long)n);
     }
 #endif

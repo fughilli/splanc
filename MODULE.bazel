@@ -571,7 +571,7 @@ git_override(
     # nix/hitl-app.nix passes 2 fleet-wide), PR #4 (--net-host), PR #3 (--mount dbus).
     # Backward-compatible. Keep in lockstep with the hitl-reserve rev in
     # pi/hitl/flake.nix / flake.lock (bump all three together).
-    commit = "8c1dd0831177e25c3c79d7962b2048a710ba972e",
+    commit = "eb59a700f4a02021817b5b4dc975eef372069233",
     remote = "https://github.com/fughilli/hitl-reserve.git",
 )
 
@@ -650,6 +650,12 @@ archive_override(
         # mbedtls-trim: every device is a TLS 1.2 server with an EC P-256 identity, so no
         # TLS client, no RSA, and no camellia/aria/EC J-PAKE/PKCS#5/#12 (-45 KB C6 app).
         "//patches:embedded-mbedtls-trim.patch",
+        # image-zero-sections: firmware_binary's `image_zero_sections` cuts ELF sections to
+        # one zero word in the flashed esp32 image while the ELF keeps them. The C6 and P4
+        # players cut .eh_frame (18 KB on the C6): nothing unwinds at run time, startup's
+        # __register_frame_info reads the zero and stops, and a crash decodes with the ELF.
+        # Upstream next.
+        "//patches:embedded-image-zero-sections.patch",
     ],
     strip_prefix = "embedded-ef9ba302d1c2def669eed62e42664945e7514cf2",
     urls = ["https://github.com/fughilli/embedded/archive/ef9ba302d1c2def669eed62e42664945e7514cf2.tar.gz"],

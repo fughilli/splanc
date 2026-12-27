@@ -25,8 +25,18 @@ load("//firmware/p4:flash_baud.bzl", "P4_FLASH_BAUD")
 load("//tools:flash_bundle.bzl", "flash_bundle")
 load("//tools:ram_chart.bzl", "ram_chart")
 load("//tools/build_info:build_info.bzl", "build_info_file")
+load("//tools/transitions:p4_release.bzl", "p4_bench_files", "p4_release_files")
 load(":agent_bundle.bzl", "agent_bundle_info")
 load(":led_caps.bzl", "host_player_rustc_env", "led_cap_defines", "led_cap_rustc_env")
+
+# Cut to one zero word in the flashed C6 and P4 images, kept whole in the ELF
+# (patches/embedded-image-zero-sections.patch). .eh_frame is the unwind table libgcc's
+# unwinder would read, but nothing unwinds at run time: C++ exceptions are off (a throw in
+# libstdc++ ends in abort either way), Rust panics abort, and the panic handler prints a
+# stack dump without it. Startup registers it (start_cpu0 -> __register_frame_info), which
+# reads its first word and stops at 0. It ends the rodata segment, so the image is 18 KB
+# shorter and every address stays the same; a crash decodes with the unchanged ELF.
+IMAGE_ZERO_SECTIONS = [".eh_frame"]
 
 package(default_visibility = ["//visibility:public"])
 
@@ -144,6 +154,8 @@ rust_static_library(
         "@embedded//platforms:is_esp32p4": [
             "--cfg=lm_cpu_400m",
             "--cfg=lm_ota_inapp",
+            "-Copt-level=s",  # as on the C6 (its 3 MiB OTA slot: //tools/image_size)
+            "-Ccodegen-units=1",
         ],
         "@embedded//platforms:is_esp32c6": [
             "--cfg=lm_mesh",
@@ -1053,6 +1065,7 @@ cc_library(
     deps = [
         ":incident_ring",
         ":link_sim_fake_idf",
+        ":net_arena_host",
         ":player_ffi_hdr",
         "//firmware/p4/c6flash:c6_sdio_ready",
         "//firmware/p4/link:link_codec",
@@ -1396,6 +1409,60 @@ cc_library(
     alwayslink = True,
 )
 
+# The P4's memory reserves for the C6 link and Ethernet (net_arena.h, docs/design/ram-budget.md
+# "Reserves"): the host-tested routing table, the --wrap shims that serve a routed task's
+# allocations from its reserve, and the host build for link_sim.
+cc_library(
+    name = "net_arena_core",
+    hdrs = ["net_arena_core.h"],
+)
+
+cc_test(
+    name = "net_arena_core_test",
+    srcs = ["net_arena_core_test.cc"],
+    copts = ["-UNDEBUG"],  # its asserts are the test, -c opt too
+    deps = [":net_arena_core"],
+)
+
+cc_library(
+    name = "net_arena",
+    srcs = ["net_arena.cpp"],
+    hdrs = ["net_arena.h"],
+    # Every IDF heap entry point a caller reaches across objects (newlib's malloc / realloc /
+    # free / _malloc_r / _free_r tail-jump into the *_default / heap_caps_free ones, calloc
+    # calls heap_caps_malloc_default), and task creation (a routed task's tasks inherit).
+    linkopts = [
+        "-Wl,--wrap=heap_caps_malloc_default",
+        "-Wl,--wrap=heap_caps_realloc_default",
+        "-Wl,--wrap=heap_caps_malloc",
+        "-Wl,--wrap=heap_caps_calloc",
+        "-Wl,--wrap=heap_caps_realloc",
+        "-Wl,--wrap=heap_caps_aligned_alloc",
+        "-Wl,--wrap=heap_caps_aligned_calloc",
+        "-Wl,--wrap=heap_caps_free",
+        "-Wl,--wrap=heap_caps_get_allocated_size",
+        "-Wl,--wrap=xTaskCreatePinnedToCore",
+        "-Wl,--wrap=vTaskDelete",
+    ],
+    target_compatible_with = select({
+        "@embedded//platforms:is_esp32p4": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = [
+        ":net_arena_core",
+        "@embedded//libs/board:arduino_core",
+    ],
+    alwayslink = True,
+)
+
+cc_library(
+    name = "net_arena_host",
+    testonly = True,
+    srcs = ["net_arena_host.cc"],
+    hdrs = ["net_arena.h"],
+    deps = [":net_arena_core"],
+)
+
 cc_library(
     name = "improv_codec",
     hdrs = ["improv_codec.h"],
@@ -1565,6 +1632,7 @@ _TRANSPORT_TWINS = ("_ctrltrace", "_meshspike", "_meshdev")
 # the linker takes mesh_ffi in.
 _MESH_FFI_SYMS = [
     "ns_mesh_size",
+    "ns_mesh_knows_mac",
     "ns_mesh_create",
     "ns_mesh_destroy",
     "ns_mesh_rxv",
@@ -1584,6 +1652,7 @@ _MESH_FFI_SYMS = [
     "ns_mesh_block",
     "ns_mesh_aux",
     "ns_mesh_stage",
+    "ns_mesh_stage_now",
     "ns_mesh_tick_staged",
     # The gateway and relayed control (mesh M5, mesh_gw.rs).
     "ns_mesh_app",
@@ -1745,10 +1814,14 @@ cc_library(
         # with the OTA loader.)
         "led_config.h",
         "board_id.h",
+        "never_pins.h",
         "clock_watch.h",
         "systimer_guard.h",
         "cache_lock.h",
         "main.cpp",
+        "safe_start.cpp",
+        "safe_start.h",
+        "safe_start_core.h",
         "telemetry.h",  # render health (#1424)
         "telemetry_record.h",
         "boot_mark.h",
@@ -1984,6 +2057,7 @@ firmware_binary(
     name = "esp32c6_frontend",
     binary = ":player_app_frontend",
     board = "esp32c6",
+    image_zero_sections = IMAGE_ZERO_SECTIONS,
     opt_mode = "opt",
     tags = ["manual"],
 )
@@ -2047,6 +2121,7 @@ cc_library(
 [cc_library(
     name = "netstack_transport" + sfx,
     srcs = [
+        "ap_drop.h",
         "ble_address.h",
         "console_watch.h",
         "devlog.h",
@@ -2171,6 +2246,7 @@ firmware_binary(
     name = "esp32c6_netstack",
     binary = ":player_app_netstack",
     board = "esp32c6",
+    image_zero_sections = IMAGE_ZERO_SECTIONS,
     opt_mode = "opt",
     tags = ["manual"],
 )
@@ -2256,6 +2332,7 @@ OTA_BUNDLE_JSON = json.encode({
     name = "esp32c6_netstack" + sfx,
     binary = ":player_app_netstack" + sfx,
     board = "esp32c6",
+    image_zero_sections = IMAGE_ZERO_SECTIONS,
     opt_mode = "opt",
     tags = ["manual"],
 ) for sfx, _ in NETSTACK_VARIANTS if sfx]
@@ -2446,6 +2523,7 @@ P4_PLAYER_MODULES = select({
         "netout_app.cpp",
         "netout_app.h",
         "netstack_transport.h",
+        "never_pins.h",
         "ota_app.h",
         "ota_p4.cpp",
         "p4_health.h",
@@ -2453,6 +2531,9 @@ P4_PLAYER_MODULES = select({
         "player_ffi.h",
         "player_module.h",
         "restart_quiesce.h",
+        "safe_start.cpp",
+        "safe_start.h",
+        "safe_start_core.h",
         "sensor_bus.cpp",
         "sensor_bus.h",
         "serial_log.h",
@@ -2498,6 +2579,7 @@ P4_PLAYER_MODULES = select({
         ":improv_codec",
         ":incident",  # the incident ring (docs/design/device-log.md)
         ":mesh_grid",
+        ":net_arena",
         ":player_ffi",
         ":ws_codec",
         "//firmware/landing:landing_page",
@@ -2528,6 +2610,7 @@ firmware_binary(
     binary = ":player_app_link_sdio",
     board = "esp32p4",
     flash_size = "16MB",
+    image_zero_sections = IMAGE_ZERO_SECTIONS,
     opt_mode = "opt",
     tags = ["manual"],
 )
@@ -2564,6 +2647,7 @@ firmware_binary(
     binary = ":player_app_link_sdio_fxdg",
     board = "esp32p4",
     flash_size = "16MB",
+    image_zero_sections = IMAGE_ZERO_SECTIONS,
     opt_mode = "opt",
     tags = ["manual"],
 )
@@ -2662,10 +2746,14 @@ cc_binary(
         "improv_ble.h",
         "led_config.h",
         "main.cpp",
+        "never_pins.h",
         "pdm.h",
         "player_ffi.h",
         "player_module.h",
         "restart_quiesce.h",
+        "safe_start.cpp",
+        "safe_start.h",
+        "safe_start_core.h",
         "serial_log.h",
         "systimer_guard.h",
         "telemetry.h",  # render health (#1424)
@@ -2756,10 +2844,14 @@ cc_binary(
         "improv_ble.h",
         "led_config.h",
         "main.cpp",
+        "never_pins.h",
         "pdm.h",
         "player_ffi.h",
         "player_module.h",
         "restart_quiesce.h",
+        "safe_start.cpp",
+        "safe_start.h",
+        "safe_start_core.h",
         "serial_log.h",
         "systimer_guard.h",
         "telemetry.h",  # render health (#1424)
@@ -3013,6 +3105,19 @@ cc_test(
     ],
 )
 
+# Safe start (docs/design/safe-start.md): after failed starts in a row, one without the saved
+# settings that can keep a lamp from being reached. The pure half of safe_start.cpp.
+cc_library(
+    name = "safe_start_core",
+    hdrs = ["safe_start_core.h"],
+)
+
+cc_test(
+    name = "safe_start_core_test",
+    srcs = ["safe_start_core_test.cc"],
+    deps = [":safe_start_core"],
+)
+
 cc_library(
     name = "identify_blink",
     hdrs = ["identify_blink.h"],
@@ -3124,6 +3229,18 @@ cc_test(
     ],
 )
 
+py_test(
+    name = "never_pins_test",
+    srcs = ["tests/test_never_pins.py"],
+    data = [
+        "board_caps.textproto",
+        "board_caps_p4.textproto",
+        "never_pins.h",
+        "//firmware/netout:src/config.rs",
+    ],
+    main = "tests/test_never_pins.py",
+)
+
 cc_library(
     name = "sta_mac",
     hdrs = ["sta_mac.h"],
@@ -3170,6 +3287,22 @@ cc_test(
 cc_library(
     name = "psk_reject",
     hdrs = ["psk_reject.h"],
+)
+
+# A deauth / disassoc from our AP: a reserved reason is ignored, a group one re-checked (#1793).
+cc_library(
+    name = "ap_drop",
+    hdrs = ["ap_drop.h"],
+)
+
+cc_test(
+    name = "ap_drop_test",
+    srcs = ["ap_drop_test.cc"],
+    copts = ["-UNDEBUG"],
+    deps = [
+        ":ap_drop",
+        "@rules_requirements//cc:case",
+    ],
 )
 
 cc_test(
@@ -3242,6 +3375,37 @@ filegroup(
     name = "esp32c6_netstack_elf",
     srcs = [":esp32c6_netstack"],
     output_group = "elf",
+)
+
+filegroup(
+    name = "esp32c6_netstack_meshdev_elf",
+    srcs = [":esp32c6_netstack_meshdev"],
+    output_group = "elf",
+)
+
+# The dev console's test-frame commands (WIFI SPOOF, HITL ap_drop, #1793) are in the dev mesh
+# image only: none of their strings in any release image, all of them in the dev one.
+py_test(
+    name = "release_strings_test",
+    srcs = ["tests/test_release_strings.py"],
+    data = [
+        ":esp32c6_frontend_elf",
+        ":esp32c6_netstack_elf",
+        ":esp32c6_netstack_meshdev_elf",
+        ":esp32p4_player_c6_elf",
+    ],
+    env = {
+        "DEV_ELF": "$(rlocationpath :esp32c6_netstack_meshdev_elf)",
+        "RELEASE_ELFS": " ".join([
+            "$(rlocationpath :esp32c6_netstack_elf)",
+            "$(rlocationpath :esp32c6_frontend_elf)",
+            "$(rlocationpath :esp32p4_player_c6_elf)",
+        ]),
+    },
+    main = "tests/test_release_strings.py",
+    # Builds the firmware images, like boot_heap_budget_test (Linux CI).
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
 )
 
 # The OTA loader links the same :netstack_transport; tls_abi_test checks it too.
@@ -3357,6 +3521,32 @@ py_test(
     deps = ["@rules_python//python/runfiles"],
 )
 
+# The images carry .eh_frame as one zero word, their ELFs the whole table
+# (IMAGE_ZERO_SECTIONS above): start_cpu0 reads that word at every boot.
+py_test(
+    name = "eh_frame_zero_test",
+    size = "small",
+    srcs = ["eh_frame_zero_test.py"],
+    data = [
+        ":esp32c6_frontend",
+        ":esp32c6_frontend_elf",
+        ":esp32c6_netstack",
+        ":esp32c6_netstack_elf",
+        ":esp32p4_player_c6",
+        ":esp32p4_player_c6_elf",
+    ],
+    env = {"PAIRS": " ".join([
+        "$(rlocationpath :%s_elf)=$(rlocationpath :%s)" % (n, n)
+        for n in [
+            "esp32c6_frontend",
+            "esp32c6_netstack",
+            "esp32p4_player_c6",
+        ]
+    ])},
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
 filegroup(
     name = "esp32c6_frontend_elf",
     srcs = [":esp32c6_frontend"],
@@ -3416,6 +3606,27 @@ filegroup(
 # C6 link and Ethernet at once. Predicted from the ELF's static RAM and a measured
 # calibration, as boot_heap_budget_test is for the C6; the consumers are named line items in
 # p4_internal_ram_budget.json. test.yaml also runs it on the image as released (tracker).
+# The P4 image as released (tracker module in): what the RAM gate reads, whatever the
+# invocation's flags (tools/transitions/p4_release.bzl).
+p4_release_files(
+    name = "esp32p4_player_c6_elf_released",
+    srcs = [":esp32p4_player_c6_elf"],
+)
+
+# The same for the USB flash bundle: what the P4 Ethernet and reserve HITL tests flash.
+p4_release_files(
+    name = "esp32p4_player_c6_flashbundle_released",
+    srcs = [":esp32p4_player_c6_flashbundle"],
+)
+
+# The released image with the tracker bench in (--//firmware/p4:tracker_bench): what
+# //pi/hitl/harness:p4_tracker_bench flashes. Never shipped.
+p4_bench_files(
+    name = "esp32p4_player_c6_flashbundle_bench",
+    srcs = [":esp32p4_player_c6_flashbundle"],
+    tags = ["manual"],
+)
+
 py_test(
     name = "p4_internal_ram_budget_test",
     srcs = [
@@ -3423,20 +3634,20 @@ py_test(
         "tests/test_p4_internal_ram_budget.py",
     ],
     data = [
-        "eth_p4.cpp",
         "link_transport.cpp",
         "main.cpp",
+        "net_arena.h",
         "p4_internal_ram_budget.json",
-        ":esp32p4_player_c6_elf",
+        ":esp32p4_player_c6_elf_released",
         "//firmware/p4/link:link_codec.h",
     ],
     env = {
-        "ELF": "$(rlocationpath :esp32p4_player_c6_elf)",
-        "ETH_P4_CPP": "$(rlocationpath eth_p4.cpp)",
+        "ELF": "$(rlocationpath :esp32p4_player_c6_elf_released)",
         "LINK_CODEC_H": "$(rlocationpath //firmware/p4/link:link_codec.h)",
         "LINK_TRANSPORT_CPP": "$(rlocationpath link_transport.cpp)",
         "MAIN_CPP": "$(rlocationpath main.cpp)",
         "MANIFEST": "$(rlocationpath p4_internal_ram_budget.json)",
+        "NET_ARENA_H": "$(rlocationpath net_arena.h)",
     },
     imports = ["tests"],
     main = "tests/test_p4_internal_ram_budget.py",
@@ -3457,11 +3668,16 @@ py_test(
         "devlog.h",
         "devlog_keep.h",
         "devlog_wire.h",
+        "eth_p4.cpp",
         "fs_write_queue.h",
+        "link_transport.cpp",
         "main.cpp",
         "net_output.cpp",
         "pdm.h",
         "restart_quiesce.h",
+        "safe_start.cpp",
+        "safe_start.h",
+        "safe_start_core.h",
         "serial_log.h",
         "stack_bound.json",
         "stack_bound_p4.json",
@@ -3469,11 +3685,12 @@ py_test(
         "telemetry_record.h",
         "unmapped_layout.h",
         "wled_discovery.cpp",
-        ":esp32p4_player_c6_elf",
+        ":esp32p4_player_c6_elf_released",
+        "//firmware/p4/tracker:tracker_service.cpp",  # the tracker's stacks (psram_stack roots)
         "@embedded//tools:riscv_objdump",
     ],
     env = {
-        "ELF": "$(rlocationpath :esp32p4_player_c6_elf)",
+        "ELF": "$(rlocationpath :esp32p4_player_c6_elf_released)",
         "OBJDUMP": "$(rlocationpath @embedded//tools:riscv_objdump)",
         "ROOTS": "$(rlocationpath stack_bound_p4.json)",
     },
@@ -3500,6 +3717,9 @@ py_test(
         "pdm.h",
         "player_module.h",
         "restart_quiesce.h",
+        "safe_start.cpp",
+        "safe_start.h",
+        "safe_start_core.h",
         "sensor_bus.cpp",
         "serial_log.h",
         "stack_bound.json",

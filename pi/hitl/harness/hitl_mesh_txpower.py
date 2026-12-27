@@ -14,8 +14,9 @@ running, keys them into one mesh, and streams ACKed unicasts a -> b in three pha
 Pass (mesh_txpower_core.verdict), with no resets and no render cadence drop: on a clean
 channel (the interleaved 0x14 reference at or above the healthy 0.96 floor) held delivers no
 worse than that reference (a gap over 2 points that the block pairs show beyond noise); on a
-busy channel (reference below 0.96) held delivers at least the 90 % target per attempt within
-its own error and gives up no frame, and the gap and retry airtime are reported as numbers;
+busy channel (reference below 0.96) held stays above the loop's 85 % lossy rate within its own
+error and gives up no more frames than the 0x14 reference beyond chance (1 %), and the gap and
+retry airtime are reported as numbers;
 on a channel where 0x14 delivers >= 93 % the loop must also leave 0x14, settle at or below 0x12
 and change level at most 4 times. A reference below 90 % FAILS as
 ungraded (the link, not the loop, lost the frames) with the channel evidence: never a SKIP
@@ -43,6 +44,7 @@ import sys
 import time
 from contextlib import ExitStack
 
+import hitl_metrics
 from hitl_mesh_range import RangeDut, _bring_up, _effect, _key
 from mesh_smoke_core import is_reset, render
 from mesh_txpower_core import (
@@ -52,6 +54,7 @@ from mesh_txpower_core import (
     attempt_rate,
     link,
     markdown,
+    metrics,
     paired_gap,
     verdict,
 )
@@ -266,6 +269,9 @@ def run(args: argparse.Namespace) -> int:
             d.send("MESH OFF")
             time.sleep(1.0)
     ok, why = verdict(R)
+    for m in metrics(R):
+        m = dict(m)
+        hitl_metrics.emit("mesh_txpower", m.pop("metric"), m.pop("value"), m.pop("unit"), **m)
     record["result"] = {
         "ok": ok,
         "why": why,
@@ -275,6 +281,7 @@ def run(args: argparse.Namespace) -> int:
         "render_adaptive": R.render_adaptive,
         "resets": R.resets,
         "errors": R.errors,
+        "metrics": metrics(R),
     }
     with open(os.path.join(args.out, "results.json"), "w") as f:
         json.dump(record, f, indent=1, default=str)

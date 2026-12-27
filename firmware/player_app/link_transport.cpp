@@ -40,6 +40,7 @@
 #include "firmware/p4/link/link_mesh.h"
 #include "netstack_transport.h"
 #include "firmware/player_app/incident.h"
+#include "firmware/player_app/net_arena.h"
 #include "p4_health.h"
 #include "player_ffi.h"
 
@@ -99,10 +100,15 @@ constexpr int64_t kSelfStallUs = 500 * 1000;
 
 bool g_up = false;  // the SDIO link is open
 SemaphoreHandle_t g_tx_mux = nullptr;
-uint8_t *g_tx_wire = nullptr;  // LK_HEADER + LK_MTU
+// The link's two DMA buffers: one frame out, and the stream the host reads (kStreamCap, up to
+// five frames ESSL joined). Static, so no LED count, effect or later allocation can take them
+// (docs/design/ram-budget.md, "Reserves"); p4_internal_ram_budget_test counts them with the
+// image's static RAM. Cache-line aligned for the SDMMC DMA.
+constexpr size_t kStreamCap = 5 * (LK_HEADER + LK_MTU);
+alignas(64) uint8_t g_tx_wire[LK_HEADER + LK_MTU];
 uint16_t g_tx_seq[2] = {0, 0};
 
-uint8_t *g_rx_wire = nullptr;  // kStreamCap
+alignas(64) uint8_t g_rx_wire[kStreamCap];
 uint8_t *g_msg = nullptr;  // PLAYER / MESH reassembly (kMsgCap)
 size_t g_msg_len = 0;
 bool g_msg_overflow = false;
@@ -165,8 +171,17 @@ Staged g_staged[kStagedMax] = {};
 int g_n_staged = 0;
 // The load runs at the frame's start on the render task, on a stack deep enough for a load
 // (the render task's 5 KB is not; the C6 players use the mesh's tick stack): allocated on
-// the first staged share, kept.
-constexpr size_t kLoadStack = 16 * 1024;
+// the first staged share, kept. Sized like the held load's (main.cpp kHeldLoadStack), which
+// runs the same lm_fx_staged_apply: stack_bound_p4.json "mesh_load" bounds it. Internal RAM:
+// a load can read flash (a due schedule frame's set_effect bakes a map source from littlefs,
+// gm_read), which a PSRAM stack must not.
+constexpr size_t kLoadStack = 7168;
+// Taken only while this much of the internal heap is free, so it never takes what has to
+// succeed after it: the file writer's task (~3.5 KB) and a connected tracker's USB transfers
+// (up to ~4.6 KB). Every setup in p4_internal_ram_budget.json has more; without it a share
+// loads when it arrives instead of at its time (logged once).
+constexpr size_t kLoadStackFree = 16 * 1024;
+bool g_load_stack_logged = false;
 uint8_t *g_load_stack = nullptr;
 SemaphoreHandle_t g_load_lock = nullptr;
 uint32_t (*g_load_fn)(void) = nullptr;
@@ -198,11 +213,18 @@ bool g_c6_sha_valid = false;
 uint8_t g_c6_features = 0;  // LK_FE_* from its HELLO (LK_FE_DFU: it obeys LK_OP_DFU)
 uint8_t g_c6_link_ver = 0;  // the link protocol version in the front end's HELLO
 int64_t g_polled_us = 0;
+volatile bool g_force_c6_reset = false;  // link_force_c6_reset
 
 void sdio_close() {
   if (g_essl) essl_sdio_deinit_dev(g_essl);
   g_essl = nullptr;
   sdmmc_host_deinit();
+  // sdmmc_card_init (SDMMC_HOST_FLAG_ALLOC_ALIGNED_BUF) allocates the card's aligned DMA
+  // buffer and nothing in IDF frees it; the next open's memset of g_card would lose it. Every
+  // relink, and every open retry that got past card init, leaked one (the link reserve ran
+  // dry after a C6 update's four retries).
+  heap_caps_free(g_card.host.dma_aligned_buffer);
+  g_card.host.dma_aligned_buffer = nullptr;
 }
 
 // Card init, then ESSL. The C6's SDIO hardware answers card init before its firmware
@@ -210,6 +232,9 @@ void sdio_close() {
 // too early never gets ready: redo the whole sequence until ESSL answers, for up to
 // `timeout_ms` (a first boot generates its TLS key first).
 bool sdio_open_once() {
+  // What the SDIO host and ESSL allocate (and free again in sdio_close) comes out of the
+  // link's reserve, never the shared heap the LED buffers left (net_arena.h).
+  NetArenaScope reserve(lm_arena::kLink);
   sdmmc_host_t host = SDMMC_HOST_DEFAULT();
   host.slot = SDMMC_HOST_SLOT_1;
   host.max_freq_khz = SDMMC_FREQ_DEFAULT;
@@ -256,7 +281,6 @@ bool sdio_open(int timeout_ms = 8000) {
   return false;
 }
 
-constexpr size_t kStreamCap = 5 * (LK_HEADER + LK_MTU);
 
 void on_frame(const lk_header &h, const uint8_t *p);
 
@@ -486,11 +510,20 @@ void on_mesh_req(uint16_t session, const uint8_t *msg, size_t len) {
       uint32_t replaced_id = 0;
       if (len > LK_STAGE_HDR && g_n_staged < kStagedMax) {
         if (!g_load_stack) {
-          g_load_stack = static_cast<uint8_t *>(heap_caps_malloc(kLoadStack, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+          const size_t free_now = heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+          if (free_now >= kLoadStackFree) {
+            g_load_stack = static_cast<uint8_t *>(heap_caps_malloc(kLoadStack, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+          }
           g_load_lock = g_load_stack ? xSemaphoreCreateMutex() : nullptr;
           if (g_load_stack && !g_load_lock) {
             free(g_load_stack);
             g_load_stack = nullptr;
+          }
+          if (!g_load_stack && !g_load_stack_logged) {
+            g_load_stack_logged = true;
+            printf("[mesh] no room for the %u B load stack (%u B internal RAM free, needs %u): shared effects "
+                   "load when they arrive, not at their time\n",
+                   (unsigned)kLoadStack, (unsigned)free_now, (unsigned)kLoadStackFree);
           }
         }
         const uint32_t id = lk_get32(msg + 1), at = lk_get32(msg + 5);
@@ -885,20 +918,19 @@ static bool c6_update_older(const uint8_t *want) {
 
 void netstack_prepare_restart(void) {}
 
-// The link's buffers. main.cpp calls it before the LED buffers: this link is the only way to
-// reach the lamp, so a configuration that doesn't fit costs LEDs, never the link. (Up to
-// firmware 1.19.4 the link came last: 1024+1024 LEDs with Ethernet saved on left it nothing,
-// and only a USB erase got such a lamp back.) What is missing is taken again on a later call.
+// What the link still allocates at run time: its reassembly buffer (PSRAM) and its mutex. Its
+// DMA buffers are static and its drivers allocate from the link's reserve (net_arena.h), so
+// no LED count can take them. (Up to firmware 1.19.4 the buffers were taken after the LED
+// buffers: 1024+1024 LEDs with Ethernet saved on left them nothing, and only a USB erase got
+// such a lamp back; #1638 took them first.) What is missing is taken again on a later call.
 bool link_reserve_buffers(void) {
   const auto take = [](uint8_t *&p, size_t n, uint32_t caps) {
     if (!p) p = static_cast<uint8_t *>(heap_caps_malloc(n, caps));
     return p != nullptr;
   };
   if (!g_tx_mux) g_tx_mux = xSemaphoreCreateMutex();
-  const bool tx = take(g_tx_wire, LK_HEADER + LK_MTU, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-  const bool rx = take(g_rx_wire, kStreamCap, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
   const bool msg = take(g_msg, kMsgCap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  return g_tx_mux && tx && rx && msg;
+  return g_tx_mux && msg;
 }
 
 void netstack_setup(void) {
@@ -1092,6 +1124,10 @@ static void poll_console() {
   }
 }
 
+// HITL: the next netstack_loop pass tears the link down and resets the C6, the path a lost
+// link takes (console "LINK RESET").
+void link_force_c6_reset(void) { g_force_c6_reset = true; }
+
 void netstack_loop(void) {
   poll_console();
   if (!g_up) {
@@ -1120,9 +1156,11 @@ void netstack_loop(void) {
   // and let sdio_retry bring it back, instead of polling a dead card forever. Silent while
   // the bus still answers is a front end that runs but is blocked: kWedgedUs.
   const int64_t heard = g_host_seen_us > g_back_us ? g_host_seen_us : g_back_us;
-  if (g_host_seen_us != 0 && now - heard > kLinkLostUs) {
+  const bool forced = g_force_c6_reset;
+  g_force_c6_reset = false;
+  if (g_host_seen_us != 0 && (forced || now - heard > kLinkLostUs)) {
     const bool bus_errors = g_stats.bus_err != g_err_at_seen;
-    if (!bus_errors && now - heard < kWedgedUs) {
+    if (!forced && !bus_errors && now - heard < kWedgedUs) {
       if (!g_quiet_logged) {
         g_quiet_logged = true;
         printf("[link] front end quiet for %lld ms, its SDIO slave still answers: keeping the link\n",
@@ -1133,7 +1171,7 @@ void netstack_loop(void) {
     // Reopening against a slave that kept running desynchronises the link (kWedgedUs): reset
     // the C6 first when it never left the bus, or when the last reopen didn't take.
     const bool flapping = g_relinked_us != 0 && now - g_relinked_us < kFlapUs;
-    const bool reset = c6_is_ours() && (!bus_errors || flapping);
+    const bool reset = forced || (c6_is_ours() && (!bus_errors || flapping));
     printf("[link] front end silent for %lld ms (%u SDIO errors, %u bus): reopening the link%s\n",
            (long long)((now - heard) / 1000), (unsigned)g_stats.sdio_err, (unsigned)(g_stats.bus_err - g_err_at_seen),
            reset ? ", resetting the C6" : "");
@@ -1181,6 +1219,9 @@ extern "C" uint32_t lm_mesh_on_tick_stack(uint32_t (*fn)(void)) {
   return g_load_ret;
 }
 
+bool link_had_front_end(void) { return c6_is_ours() || c6_is_bodged(); }
+bool link_front_end_up(void) { return g_up && host_alive(esp_timer_get_time()); }
+
 // The OTA health check (ota_p4.cpp): the link is up to a front end running the image this
 // P4 carries: the ELF SHA-256 in the C6's HELLO.
 bool link_c6_current() {
@@ -1211,6 +1252,7 @@ bool netstack_creds_ready(void) { return true; }
 bool netstack_leased(void) { return g_up && host_alive(esp_timer_get_time()); }
 void netstack_restore_credentials(const char *, const char *) {}
 uint32_t netstack_rekey_count(void) { return 0; }
+void netstack_console_rx(uint32_t *bytes, uint32_t *lines) { *bytes = *lines = 0; }
 
 int netstack_net_stats(char *buf, size_t cap) {
   return snprintf(buf, cap,

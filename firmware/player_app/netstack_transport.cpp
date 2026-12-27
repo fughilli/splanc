@@ -49,6 +49,7 @@
 #include "sta_mac.h"        // stable (factory) vs opt-in random station MAC
 #include "join_guard.h"     // rejoin after a reset: seq carry/jumps, goodbye, MAC ladder, assoc retries
 #include "psk_reject.h"     // Improv: report a password the AP rejects (4-way M2 refused)
+#include "ap_drop.h"        // a deauth / disassoc from our AP: a reserved reason is a damaged frame (#1793)
 #include "rate_ctl.h"       // adaptive data TX rate (Minstrel-like, legacy rates)
 #include "serial_log.h"     // Console(): the ordered, lossless log ring (identity lines)
 #include "devlog_keep.h"    // the device log's session-close records (docs/design/device-log.md)
@@ -2618,12 +2619,18 @@ extern "C" int32_t lm_mesh_app(uint32_t conn, const uint8_t *in, size_t len, uin
   // The mesh off (no block): this player still answers its own arms (get_mesh state{on: false},
   // mesh_send result{error: NO_MESH}; ns_mesh_app_off), so the app's mesh section stays hidden.
   if (!g_mesh || !ns_mesh_app) {
+    lm_mesh::push_listen();  // get_mesh says why it isn't listening (MeshState.listen)
     int32_t r = ns_mesh_app_off ? ns_mesh_app_off(in, (uint32_t)len, out, (uint32_t)cap) : -2;
     // -4: mesh_admin provision / leave (M7): the mesh comes on first, then handles it (a
     // join persists the state; leave erases it and turns the mesh off again).
     if (r != -4) return r;
     lm_mesh::BelowRender below;  // building the mesh (PR-40)
-    if (!lm_mesh::on()) {
+    // A new join is refused under the heap floor unless the app asked to join anyway
+    // (MeshProvision.force, after saying what may happen): then it warns like MESH ON force.
+    lm_mesh::g_on_force = ns_mesh_admin_force && ns_mesh_admin_force(in, (uint32_t)len);
+    const bool up = lm_mesh::on();
+    lm_mesh::g_on_force = false;
+    if (!up) {
       // Say why (NO_MEMORY with the bytes it needed, or UNSUPPORTED), as a mesh_admin
       // result: falling through to the player core answered a bare error{unsupported}.
       return ns_mesh_admin_refuse ? ns_mesh_admin_refuse(in, (uint32_t)len, out, (uint32_t)cap,
@@ -2637,8 +2644,13 @@ extern "C" int32_t lm_mesh_app(uint32_t conn, const uint8_t *in, size_t len, uin
   // late (mesh_effect deck_b, #867: one 21 ms frame as the gateway sent the crossfade's op).
   // No deadline: the app's mesh_send waits on its reply, not on a handshake timer. A mesh_send's
   // inner (-3) is dispatched by the caller after this returns, at loopTask's own priority.
+  lm_mesh::push_low();  // get_mesh says when it runs under the heap floor (listen state 7)
   lm_mesh::BelowRender below;
-  return ns_mesh_app(g_mesh, conn, in, (uint32_t)len, esp_timer_get_time(), out, (uint32_t)cap, inner, inner_len);
+  const uint32_t sends = ns_mesh_get(g_mesh, 19);
+  const int32_t r =
+      ns_mesh_app(g_mesh, conn, in, (uint32_t)len, esp_timer_get_time(), out, (uint32_t)cap, inner, inner_len);
+  if (ns_mesh_get(g_mesh, 19) != sends) lm_mesh::send_now();  // the members first
+  return r;
 }
 // The kiosk's return to the show, relayed to the group a visitor played (D-720): the device
 // ms (millis()) it applies at here, `now` without a mesh.
@@ -2753,9 +2765,24 @@ bool netstack_console_inject(const char *line, size_t len) {
 
 static bool console_available() { return g_inject_at < g_inject_len || Serial.available() > 0; }
 
+// Bytes and lines the app has read off its USB-serial console (not injected ones), for the
+// status line: a wired PROV the host wrote but the app never read shows as no change here
+// (train 1226-452: the rig wrote it, the lamp never acted on it). 8 bytes of RAM.
+static uint32_t g_console_rx_bytes, g_console_rx_lines;
+
 static int console_read() {
   if (g_inject_at < g_inject_len) return (uint8_t)g_inject[g_inject_at++];
-  return Serial.read();
+  const int c = Serial.read();
+  if (c >= 0) {
+    ++g_console_rx_bytes;
+    if (c == '\n') ++g_console_rx_lines;
+  }
+  return c;
+}
+
+void netstack_console_rx(uint32_t *bytes, uint32_t *lines) {
+  *bytes = g_console_rx_bytes;
+  *lines = g_console_rx_lines;
 }
 
 // Leave the AP now (disassoc + deauth, each until ACKed): before a planned restart, going
@@ -3321,6 +3348,23 @@ static bool takeover_finish(bool slot_open) {
   g_s->bio_tx = g_s->bio_rx = 0;
   g_s->takeover.relistened();
   Console().println("*** SERVER re-listening for the new client ***");
+  return true;
+}
+
+// A deauth / disassoc that should not drop the link (ap_drop.h): a reserved reason code (a
+// frame damaged on the air), or a group-addressed one while the AP still ACKs a null-data
+// frame from us (it still holds our association; a real drop answers that frame with a
+// unicast deauth). Counted and logged (the first 8, then every 64th); the link stays up.
+// A deauth / disassoc with a reserved reason code: a frame damaged on the air, not from our
+// AP (ap_drop.h). Counted and logged (the first 64, then every 64th); the link stays up.
+static uint32_t g_ap_drop_ignored = 0;
+static bool ap_drop_ignore(const uint8_t *rx, uint32_t n) {
+  if (lm_join::ap_drop_check(rx, n) == lm_join::ApDrop::kAct) return false;
+  const uint32_t k = g_ap_drop_ignored++;
+  if (k < 64 || k % 64 == 0)
+    Console().printf("[t=%lu] [wifi] ignored a %s (reason=%u len=%u: reserved reason, damaged on the air) n=%u\n",
+                     (unsigned long)millis(), rx[0] == 0xc0 ? "deauth" : "disassoc",
+                     (unsigned)((n >= 26) ? (rx[24] | (rx[25] << 8)) : 0), (unsigned)n, (unsigned)(k + 1));
   return true;
 }
 
@@ -3928,7 +3972,9 @@ void netstack_loop() {
         Console().printf("[t=%lu] [join] AP %s (reason=%u) while authenticating\n", (unsigned long)millis(),
                       rx[0] == 0xc0 ? "deauth" : "disassoc",
                       (unsigned)((n >= 26) ? (rx[24] | (rx[25] << 8)) : 0));
-    } else if ((rx[0] == 0xc0 || rx[0] == 0xa0) && st != AUTH) { // deauth / disassoc from our AP
+    } else if ((rx[0] == 0xc0 || rx[0] == 0xa0) && st != AUTH && !ap_drop_ignore(rx, n)) {
+      // deauth / disassoc from our AP (one damaged on the air, a reserved reason code, is
+      // ignored above: ap_drop.h)
       // The AP dropped us mid-session (missed beacons under heavy FULL-perf render load,
       // an AP inactivity/keepalive timeout, roaming, or RF). Nothing used to handle this:
       // `st` stayed DONE, so TX kept going into the void and RX was dead — we never
@@ -4173,12 +4219,18 @@ void netstack_loop() {
         } else if (plen >= 6 && strncasecmp(pbuf, "CLOCK ", 6) == 0) {
           // The wall clock (clock_ffi.rs): CLOCK STATUS / CLOCK RESTART, main.cpp's hook.
           netstack_console_hook(pbuf, plen);
+#if defined(LM_MESH_DEVKEY)
+        } else if (plen >= 4 && strncasecmp(pbuf, "SAFE", 4) == 0) {
+          // Dev images: arm a start fault (main.cpp safe_console, HITL safe_start_gate).
+          netstack_console_hook(pbuf, plen);
+#endif
         } else if (plen >= 5 && strncasecmp(pbuf, "BOARD", 5) == 0) {
           // Which board this is (board_id.h): BOARD [xiao-c6|default], main.cpp's hook.
           netstack_console_hook(pbuf, plen);
         } else if (plen >= 5 && strncmp(pbuf, "WIFI ", 5) == 0) {
           // Link diagnostics on the console (the HITL wifi_cadence gate drives each
           // recovery path on demand to time the LED output across it):
+          //   WIFI MAC     print the station's MAC in use (it may change per boot)
           //   WIFI SCAN    run one background sweep now
           //   WIFI DHCP    drop the lease and re-DISCOVER (the DHCP retry path)
           //   WIFI GIVEUP  re-join on the next MAC of the ladder (alternate, then random)
@@ -4194,10 +4246,14 @@ void netstack_loop() {
           //   WIFI DELACK 0|1     delayed TCP ACKs (default on)
           //   WIFI SCANMISS <n>  the next n sweeps hear nothing (0 clears): the HITL
           //                improv_fresh_join gate's "AP not seen by the first sweeps"
+          //   WIFI SPOOF ...  (dev image) a deauth / disassoc as if from our AP (HITL ap_drop)
           // Anything else goes to the app's console hook (Wi-Fi policy: WIFI MODE …).
           const char *arg = pbuf + 5;
           uint32_t nowc = (uint32_t)millis();
-          if (strcmp(arg, "SCAN") == 0) {
+          if (strcmp(arg, "MAC") == 0) {
+            Console().printf("[wifi] mac %02x:%02x:%02x:%02x:%02x:%02x\n", OUR_MAC[0], OUR_MAC[1], OUR_MAC[2],
+                             OUR_MAC[3], OUR_MAC[4], OUR_MAC[5]);
+          } else if (strcmp(arg, "SCAN") == 0) {
             g_force_sweep = true;
             Console().printf("[t=%lu] [wifi] console: sweep requested\n", (unsigned long)nowc);
           } else if (strcmp(arg, "DHCP") == 0) {
@@ -4243,6 +4299,42 @@ void netstack_loop() {
             Console().printf("[t=%lu] [wifi] console: the next boot ignores auth answers to the "
                              "factory MAC\n", (unsigned long)nowc);
 #if defined(LM_MESH_DEVKEY)
+          } else if (strncmp(arg, "SPOOF ", 6) == 0) {
+            // DEV ONLY (HITL ap_drop): WIFI SPOOF deauth|disassoc <mac> <reason>
+            // sends one deauth / disassoc to <mac> as if from our AP (A2 = A3 = its BSSID),
+            // unicast (the target ACKs it). A reserved reason (0, or past 66) stands for a frame
+            // damaged on the air (ap_drop.h, #1793). Unicast only: a group-addressed one would
+            // reach every lamp on the rig's AP. And only to a lamp this one hears in its own
+            // mesh (ns_mesh_knows_mac: the HITL run's mesh, formed with that run's key), so
+            // never to another test's lamp or anyone else's device.
+            char kind[10] = {0};
+            unsigned m[6] = {0}, reason = 0;
+            int got = sscanf(arg + 6, "%9s %x:%x:%x:%x:%x:%x %u", kind, &m[0], &m[1], &m[2], &m[3], &m[4], &m[5],
+                             &reason);
+            const bool deauth = strcmp(kind, "deauth") == 0, disassoc = strcmp(kind, "disassoc") == 0;
+            uint8_t to[6];
+            for (int i = 0; i < 6; i++) to[i] = uint8_t(m[i]);
+            if (got < 8 || !(deauth || disassoc) || (m[0] & 1) || reason > 0xffff) {
+              Console().printf("[t=%lu] [wifi] console: SPOOF deauth|disassoc <unicast mac> <reason>\n",
+                               (unsigned long)nowc);
+            } else if (!g_mesh || !ns_mesh_knows_mac || !ns_mesh_knows_mac(g_mesh, to)) {
+              Console().printf("[t=%lu] [wifi] console: SPOOF refused: %02x:%02x:%02x:%02x:%02x:%02x is no lamp "
+                               "this one hears in its mesh\n",
+                               (unsigned long)nowc, m[0], m[1], m[2], m[3], m[4], m[5]);
+            } else {
+              uint8_t f[26] = {uint8_t(deauth ? 0xc0 : 0xa0), 0x00};
+              memcpy(f + 4, to, 6);
+              memcpy(f + 10, g_bssid, 6);
+              memcpy(f + 16, g_bssid, 6);
+              f[24] = uint8_t(reason);
+              f[25] = uint8_t(reason >> 8);
+              // Until the target ACKs it (up to 4 attempts): a frame lost on the air would read
+              // as "the lamp ignored a genuine deauth" (ap_drop run 12261731).
+              const bool acked = mgmt_send_acked(f, sizeof f, 4);
+              Console().printf("[t=%lu] [wifi] console: spoofed %s to %02x:%02x:%02x:%02x:%02x:%02x reason=%u "
+                               "submit=1 acked=%u\n",
+                               (unsigned long)millis(), kind, m[0], m[1], m[2], m[3], m[4], m[5], reason, acked ? 1u : 0u);
+            }
           } else if (strncmp(arg, "TXHOLD ", 7) == 0) {
             uint32_t ms = strtoul(arg + 7, nullptr, 10);
             ms = ms < 1 ? 1 : ms > 60000 ? 60000 : ms;

@@ -80,6 +80,7 @@
 #endif
 #include "firmware/player_app/build_info.h"  // generated: LM_GIT_COMMIT / LM_GIT_DIRTY
 #include "boot_mark.h"  // how far the last boot got (RTC no-init; the loader reads it too)
+#include "firmware/player_app/safe_start.h"
 #if defined(LM_NETSTACK)
 #include "firmware/player_app/agent_bundle.h"  // generated: LM_AGENT_BUNDLE_URL / _SHA256
 #endif
@@ -119,10 +120,15 @@
 #endif
 #include "firmware/player_app/ws2812.h"
 #include "firmware/player_app/ws_codec.h"
+#include "firmware/player_app/never_pins.h"
 #include "firmware/player_app/player_module.h"  // optional hardware modules (e.g. the P4 tracker)
 #if defined(LM_NETOUT)
 // Ethernet + network LED outputs on the P4 (docs/design/p4-ethernet-ddp.md).
 #include "firmware/player_app/netout_app.h"
+#endif
+#if CONFIG_IDF_TARGET_ESP32P4
+// The C6 link's and Ethernet's memory reserves (docs/design/ram-budget.md, "Reserves").
+#include "firmware/player_app/net_arena.h"
 #endif
 
 // FUG-125: executable-memory primitives for the on-device JIT. The Rust FFI
@@ -929,6 +935,7 @@ static bool fs_write_parts_(const char *path, const uint8_t *data, size_t len, c
 static void fs_wq_supersede(const char *path);
 static void fs_changed(const char *path) {
   if (strcmp(path, kEffectPath) == 0) g_fx_gen++;
+  safe_start_file_written(path);
 }
 static bool fs_write_parts(const char *path, const uint8_t *data, size_t len, const uint8_t *more,
                            size_t more_len) {
@@ -1640,7 +1647,8 @@ static void poll_hardware_config() {
   int g0 = lm_hw_gpio(0), g1 = lm_hw_gpio(1);
   if (g0 < 0) g0 = g_hw_gpio0;
   if (g1 < 0) g1 = g_hw_gpio1;
-  if (g0 != g_hw_gpio0 || g1 != g_hw_gpio1) {
+  // (A safe start keeps the default pins and restarts below.)
+  if ((g0 != g_hw_gpio0 || g1 != g_hw_gpio1) && !safe_start_active()) {
     g_hw_req_gpio0 = g0;
     g_hw_req_gpio1 = g1;
     g_hw_reconfig_req = true;  // written last — see the globals' note
@@ -1682,6 +1690,7 @@ static void poll_hardware_config() {
       Log().printf("[led] %d+%d LEDs outgrow this boot's %u-LED buffers: rebooting to resize\n",
                    (int)lm_led_count(0), (int)lm_led_count(1), (unsigned)g_led_cap);
     }
+    safe_start_settings_changed();
   } else {
     Log().printf("[hw] preview gpio=%d/%d (gen=%u)\n", g0, g1, gen);
   }
@@ -1724,6 +1733,16 @@ static void hardware_config_begin() {
       g1 = b1;
     }
   }
+  // A stored pin that carries the radio link (firmware before 1.19.6 took it): never driven,
+  // or this start would cut the lamp off. The stored value is left; the app shows the pin used.
+  {
+    const int s0 = lm_pins::usable(g0, LED_DATA_PIN), s1 = lm_pins::usable(g1, LED_DATA_PIN_2);
+    if (s0 != g0 || s1 != g1) {
+      Log().printf("[hw] stored gpio %d/%d carries the radio link: using %d/%d\n", g0, g1, s0, s1);
+      g0 = s0;
+      g1 = s1;
+    }
+  }
   String o0 = prefs.getString("hw_ord0", "GRB");
   String o1 = prefs.getString("hw_ord1", "GRB");
   int n0 = prefs.getInt("hw_len0", 0);
@@ -1757,7 +1776,9 @@ static void hardware_config_begin() {
   }
   // The strip was init'd on the led_config.h defaults; if NVS pins differ,
   // reconfigure the RMT channels now (synchronous — transmit task still idle).
-  if (g0 != g_hw_gpio0 || g1 != g_hw_gpio1) {
+  if (safe_start_active()) {
+    if (g0 != g_hw_gpio0 || g1 != g_hw_gpio1) safe_start_left_off("led_pins");
+  } else if (g0 != g_hw_gpio0 || g1 != g_hw_gpio1) {
     if (ws2812_reconfigure(g0, g1)) {
       g_hw_gpio0 = g0;
       g_hw_gpio1 = g1;
@@ -2173,6 +2194,7 @@ static void persist_if_upload(const uint8_t *req, size_t req_len,
     }
   } else if (reply_arm == kArmDriverState && req_arm == kArmRemoveDriver) {
     remove(kDriverPath);
+    safe_start_file_written(kDriverPath);
   } else if (reply_arm == kArmWelcome && req_arm == kArmSetFixturePose) {
     // A validated room pose (or a clear): persist the frame unless commit=false.
     if (lm_fixture_pose_commit()) fs_write_file(kPosePath, req, req_len);
@@ -2326,6 +2348,12 @@ static void fs_begin_and_restore() {
   fs_ok = true;
   lm_kp_set_store(kp_fs_read, kp_fs_write, kp_fs_remove);
   lm_fxs_set_store(kp_fs_read, fxs_fs_write, kp_fs_remove);  // same files, same base
+  if (safe_start_active()) {
+    kiosk_boot_attract();  // a locked kiosk stays locked
+    fs_replay(kPosePath);
+    safe_start_left_off("effect");
+    return;
+  }
   fs_replay(kMapPath);
   fs_replay(kTopoPath);
   fs_replay(kGroupsPath);  // LED groups: after the map they were checked against
@@ -2952,9 +2980,12 @@ static __attribute__((noinline)) int32_t process_upload_chunk_(const LmUploadChu
     if (rename(kUploadTmp, dest) != 0) {
       Log().printf("littlefs: rename %s -> %s failed\n", kUploadTmp, dest);
       remove(kUploadTmp);
-    } else if (upload_kind == 0 && !lm_map_kept_fixture()) {
-      fs_remove(kTopoPath);  // the previous topology no longer matches this map
-      groups_files_drop();  // ...nor do its LED groups (D-704); the stored map again keeps them (#1453)
+    } else {
+      if (upload_kind == 0 && !lm_map_kept_fixture()) {
+        fs_remove(kTopoPath);  // the previous topology no longer matches this map
+        groups_files_drop();  // ...nor do its LED groups (D-704); the stored map again keeps them (#1453)
+      }
+      safe_start_file_written(dest);
     }
 #if defined(LM_SENSORS)
     if (upload_kind == 0) lm_map_replaced();
@@ -5357,6 +5388,10 @@ static void fx_cache_lock_do(lm_cache_lock::Prober::Action a) {
 static UBaseType_t s_fxl_prio = 0;
 static bool s_fxl_boosted = false;
 static void fx_cache_lock_begin() {
+  // A cut's retry waits out littlefs writes, and a heavy effect retries only when its worst
+  // lock still fits the current rung's frame period (cache_lock.h). Under the player_mutex,
+  // like the render telemetry's budget above.
+  s_fxl.set_context(g_fs_writer_on, lm_fps_budget_cycles());
   const lm_cache_lock::Prober::Action a = s_fxl.begin(lm_fx_render_gen());
   if (a == lm_cache_lock::Prober::kUnlockInvalidate && s_fxl.boost_relock() && !s_fxl_boosted) {
     s_fxl_prio = uxTaskPriorityGet(nullptr);
@@ -5375,13 +5410,13 @@ static void fx_cache_lock_end(uint32_t c) {
   if (v.decided) {
     // keep = two relocks agreed; keep-last = the last try, faster than unlocked but unconfirmed.
     Log().printf(
-        "[cachelock] gen=%u %s u=%u l=%u best=%u r=%u try=%u kept=%u rejected=%u redone=%u reprobed=%u cut=%u retries=%u\n",
+        "[cachelock] gen=%u %s u=%u l=%u best=%u r=%u try=%u kept=%u rejected=%u redone=%u reprobed=%u cut=%u retries=%u unquiet=%u\n",
         (unsigned)s_fxl.gen(),
         v.keep ? (v.agreed ? "keep" : "keep-last") : v.retry ? "retry" : v.cut ? "cut" : "reject",
         (unsigned)s_fxl.u(), (unsigned)s_fxl.l(), (unsigned)s_fxl.best(), (unsigned)s_fxl.r(),
         (unsigned)s_fxl.tries(), (unsigned)s_fxl.kept(), (unsigned)s_fxl.rejected(), (unsigned)s_fxl.redone(),
         (unsigned)s_fxl.reprobed(), (unsigned)s_fxl.cut(),
-        (unsigned)s_fxl.retries());
+        (unsigned)s_fxl.retries(), (unsigned)s_fxl.unquiet());
   }
 }
 #endif
@@ -5695,6 +5730,7 @@ static void schedule_begin() {
 // loop task with the mutex released, and log. A busy render frame defers it (try-lock).
 static void poll_schedule_();
 static void poll_schedule() {
+  if (safe_start_active()) return;  // the rules are loaded (an edit keeps them) and don't fire
   const uint32_t g0 = lm_fx_render_gen();
   g_load_ctx = lm_tm::kLoadSchedule;
   poll_schedule_();
@@ -5817,6 +5853,7 @@ static void loop_push_all(int32_t n) {
 // boundary's frame. A busy render frame defers it (try-lock).
 __attribute__((noinline)) static void poll_loop_();
 __attribute__((noinline)) static void poll_loop() {
+  if (safe_start_active()) return;
   const uint32_t g0 = lm_fx_render_gen();
   g_load_ctx = lm_tm::kLoadLoop;
   poll_loop_();
@@ -5956,7 +5993,7 @@ static void poll_power() {
   const uint32_t load = lm_power_take_load();
   if (load != 0) {
     lm_power_set_loading(true);
-    fs_replay(load == 1 ? kPowerOnFxPath : kPowerOffFxPath);
+    if (!safe_start_active()) fs_replay(load == 1 ? kPowerOnFxPath : kPowerOffFxPath);
     lm_power_set_loading(false);
     lm_power_effect_loaded(millis());
   }
@@ -6707,6 +6744,53 @@ static void run_fx_jit_bench() {
 }
 #endif  // LM_FX_JIT_BENCH
 
+void safe_start_request_restart(void) {
+  g_reboot_at_ms = millis() + kResizeRebootDelayMs;
+  if (g_reboot_at_ms == 0) g_reboot_at_ms = 1;
+}
+
+#if defined(LM_MESH_DEVKEY)
+// Dev images only (HITL safe_start_gate): one fault, kept over restarts and tied to the stored
+// LED count, as a real setting's would be. Console: SAFE FAULT <n> | SAFE CUT | SAFE.
+enum SafeFault : uint8_t {
+  kSafeFaultNone = 0,
+  kSafeFaultCrashEarly = 1,  // before anything is up
+  kSafeFaultCrashLate = 2,   // 5 s after setup, reachable by then
+  kSafeFaultHang = 3,        // interrupts off until the watchdog
+  kSafeFaultNoWayOut = 4,    // neither Bluetooth nor the network stack starts
+  kSafeFaultAlways = 5,      // crash early, in a safe start too
+};
+static bool safe_fault_armed(uint8_t kind) {
+  Preferences p;
+  if (!p.begin("ledmapper", true)) return false;
+  const uint8_t k = p.getUChar("sf_kind", 0);
+  const bool same = p.getInt("sf_len", -1) == p.getInt("hw_len0", 0);
+  p.end();
+  if (k == kSafeFaultAlways) return kind == kSafeFaultCrashEarly;
+  return k == kind && same && !safe_start_active();
+}
+static void safe_fault_at(uint8_t kind) {
+  if (!safe_fault_armed(kind)) return;
+  Serial.printf("[safe] fault %u\n", (unsigned)kind);
+  delay(100);
+  if (kind == kSafeFaultHang) {
+    portDISABLE_INTERRUPTS();
+    for (;;) {
+    }
+  }
+  abort();
+}
+static void safe_console(const char *a, size_t n) {
+  if (n > 6 && strncasecmp(a, "FAULT ", 6) == 0) {
+    prefs.putInt("sf_len", prefs.getInt("hw_len0", 0));
+    prefs.putUChar("sf_kind", (uint8_t)(a[6] - '0'));
+  } else if (n >= 3 && strncasecmp(a, "CUT", 3) == 0) {
+    safe_start_forget_count();  // what a power cut does to it
+  }
+  Serial.printf("[safe] active=%d fault=%u\n", (int)safe_start_active(), (unsigned)prefs.getUChar("sf_kind", 0));
+}
+#endif
+
 // The per-LED store (positions, topology). On the P4 in PSRAM: 19 B per LED, read in order as
 // the frame is shaded, so the caches hide it, and internal RAM goes to what needs it.
 static uint8_t *led_store_alloc(size_t bytes) {
@@ -6755,6 +6839,10 @@ static uint32_t led_dma_leds(uint32_t cap, uint32_t c0, uint32_t c1) {
   return dma > kMaxLeds ? kMaxLeds : dma;
 }
 
+// This boot's LED buffers, for the mesh's "too many LEDs to listen" (mesh_glue.h).
+extern "C" uint32_t lm_led_cap_now() { return g_led_cap; }
+extern "C" uint32_t lm_led_buffer_bytes_now() { return g_led_cap ? led_buffer_bytes(g_led_cap, g_led_dma) : 0; }
+
 static void led_store_begin() {
   Preferences boot;
   boot.begin("ledmapper", true);  // read-only peek at the persisted counts
@@ -6771,13 +6859,26 @@ static void led_store_begin() {
   }
 #endif
   boot.end();
+  if (safe_start_active()) {
+    if (n0 > (int)kSafeStartLeds || n1 > 0 || cnet > 0) safe_start_left_off("leds");
+    if (n0 <= 0 || n0 > (int)kSafeStartLeds) n0 = (int)kSafeStartLeds;
+    n1 = 0;
+    cnet = 0;
+  }
   const uint32_t kPerCh = LM_MAX_LEDS_PER_CHANNEL;
   uint32_t c0 = n0 > 0 ? ((uint32_t)n0 < kPerCh ? (uint32_t)n0 : kPerCh) : 0;
   uint32_t c1 = n1 > 0 ? ((uint32_t)n1 < kPerCh ? (uint32_t)n1 : kPerCh) : 0;
 #if CONFIG_IDF_TARGET_ESP32P4
-  // The link to the C6 first: it is the only way to reach this lamp. The LED buffers get
-  // what is left of the internal DMA heap (esp_get_free_heap_size counts the PSRAM too).
+  // The link to the C6 first: it is the only way to reach this lamp. Its DMA buffers and its
+  // drivers' reserve are static; this takes the rest (PSRAM). Then Ethernet's reserve, when
+  // Ethernet is configured: it is how the network LEDs get their data, so a configuration
+  // that doesn't fit costs strip LEDs, never Ethernet (net_arena.h). The LED buffers get what
+  // is left of the internal DMA heap (esp_get_free_heap_size counts the PSRAM too).
   if (!link_reserve_buffers()) Log().printf("[led] no room for the C6 link's buffers\n");
+#if defined(LM_NETOUT)
+  if (!safe_start_active() && netout_app_stored_ethernet() && !net_arena_take_eth())
+    Log().printf("[led] no room for Ethernet's reserve (%u B)\n", (unsigned)kNetArenaEthBytes);
+#endif
   const uint32_t heap = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
   const uint32_t reserve = kP4DmaReserve;
 #else
@@ -6992,6 +7093,42 @@ void IRAM_ATTR cw::tick_hook() {
 }
 #endif
 
+#if CONFIG_IDF_TARGET_ESP32P4
+// link_transport.cpp's (the C6 link); a P4 build without it has no front end to reset.
+__attribute__((weak)) void link_force_c6_reset(void) {}
+#ifdef LM_TRACKER_BENCH
+// The tracker bench (--//firmware/p4:tracker_bench only; a released image has none of it).
+// tracker_module.cpp's; an image without the tracker has none.
+__attribute__((weak)) bool tracker_module_synth(int) { return false; }
+// FLASH LOAD: until then, poll_flash_load() keeps a save in the writer.
+static int64_t g_flash_load_until_us = 0;
+// A 16 KB file saved again every 50 ms (latest wins in the queue: the writer is never idle),
+// then removed. Loop task, full pass (fs_wq_put's one caller).
+static void poll_flash_load() {
+  static int64_t last_us = 0;
+  static uint32_t saves = 0;
+  static uint8_t *buf = nullptr;
+  static const char kPath[] = "/lfs/bench_load.bin";
+  if (g_flash_load_until_us == 0) return;
+  const int64_t now = esp_timer_get_time();
+  if (now >= g_flash_load_until_us) {
+    g_flash_load_until_us = 0;
+    fs_wq_put(kPath, nullptr, 0, nullptr, 0, true);
+    Log().printf("[fs] flash load done: %u saves queued\n", (unsigned)saves);
+    saves = 0;
+    return;
+  }
+  if (now - last_us < 50000) return;
+  if (buf == nullptr) {
+    buf = static_cast<uint8_t *>(heap_caps_malloc(16384, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (buf == nullptr) return;
+  }
+  last_us = now;
+  memset(buf, (int)(saves & 0xff), 16384);
+  if (fs_wq_put(kPath, buf, 16384, nullptr, 0, false)) saves++;
+}
+#endif  // LM_TRACKER_BENCH
+#endif
 void netstack_console_hook(const char *line, size_t len) {
   // "kiosk off" / "kiosk status" (kiosk_ffi.rs): the USB recovery path.
   if (len >= 5 && strncasecmp(line, "kiosk", 5) == 0) {
@@ -7006,6 +7143,42 @@ void netstack_console_hook(const char *line, size_t len) {
     poll_kiosk_config();  // persist an "off" now
     return;
   }
+#if CONFIG_IDF_TARGET_ESP32P4
+  // HITL faults for the P4's reserves (net_arena.h): "ETH PHY OFF" / "ETH PHY ON" (a cable
+  // pulled and put back), "LINK RESET" (the C6 reset a lost link takes).
+#if defined(LM_NETOUT)
+  if (len >= 7 && strncasecmp(line, "ETH PHY", 7) == 0) {
+    const bool on = len >= 10 && strncasecmp(line + 8, "ON", 2) == 0;
+    Log().printf("[eth] console: PHY %s %s\n", on ? "on" : "off", eth_p4_phy_power(on) ? "ok" : "failed");
+    return;
+  }
+#endif
+  if (len >= 10 && strncasecmp(line, "LINK RESET", 10) == 0) {
+    link_force_c6_reset();
+    Log().printf("[link] console: resetting the front end\n");
+    return;
+  }
+  // The tracker bench (hitl_p4_tracker_bench.py): "TRACKER SYNTH INTERNAL|INTERNAL32|PSRAM"
+  // runs the tracker task on a synthetic tracker, its stack in internal RAM (as released),
+  // internal RAM at the old 32 KB (the reference), or PSRAM; "FLASH LOAD <s>" keeps the
+  // file writer saving to flash for <s> seconds, as a burst of saved settings does.
+#ifdef LM_TRACKER_BENCH
+  if (len >= 13 && strncasecmp(line, "TRACKER SYNTH", 13) == 0) {
+    const bool internal = len >= 22 && strncasecmp(line + 14, "INTERNAL", 8) == 0;
+    const int mode = !internal ? 1 : (len >= 24 && strncmp(line + 22, "32", 2) == 0) ? 3 : 2;
+    Log().printf("[tracker] console: synthetic tracker, stack in %s: %s\n",
+                 mode == 1 ? "PSRAM" : mode == 3 ? "internal RAM (32 KB)" : "internal RAM",
+                 tracker_module_synth(mode) ? "starting" : "not started (no tracker module, or already running)");
+    return;
+  }
+  if (len >= 10 && strncasecmp(line, "FLASH LOAD", 10) == 0) {
+    const int secs = len > 11 ? atoi(line + 11) : 0;
+    g_flash_load_until_us = esp_timer_get_time() + (int64_t)(secs > 0 && secs <= 600 ? secs : 30) * 1000000;
+    Log().printf("[fs] console: saving to flash for %d s\n", secs > 0 && secs <= 600 ? secs : 30);
+    return;
+  }
+#endif  // LM_TRACKER_BENCH
+#endif
   // "CLOCK STATUS" / "CLOCK RESTART" (clock_ffi.rs): the HITL / USB path. RESTART is a
   // soft reset (esp_restart) with a fresh carry record: the clock must survive it.
   // "CLOCK SNTP [NOW]" (sntp_ffi.rs): the network-time client's state / run a round now.
@@ -7086,6 +7259,12 @@ void netstack_console_hook(const char *line, size_t len) {
     }
     board_apply_live(want);
     Serial.printf("[board] %s applied (saved for the next boot)\n", lm_board::name(want));
+    return;
+  }
+#endif
+#if defined(LM_MESH_DEVKEY)
+  if (len >= 4 && strncasecmp(line, "SAFE", 4) == 0) {
+    safe_console(line + (len > 5 ? 5 : 4), len > 5 ? len - 5 : 0);
     return;
   }
 #endif
@@ -7296,6 +7475,21 @@ void setup() {
   // OTA (docs/design/ota.md): crash-loop guard + the health deadline of a fresh install.
   boot_step(lm_bootmark::kOtaBoot);
   ota_app_boot();
+  // Safe start (docs/design/safe-start.md): after failed starts in a row, one without the
+  // saved settings that can cause them; then the loader.
+#if defined(LM_LINK)
+  // A P4's way out is its C6, once that has run our front end. No loader to hand over to.
+  safe_start_boot(link_had_front_end(), /*has_loader=*/false);
+  if (safe_start_active() && g_n_modules > 0) {
+    g_n_modules = 0;
+    safe_start_left_off("tracker");
+  }
+#else
+  if (safe_start_boot(true, ota_app_has_loader()) == lm_safestart::Start::kLoader) ota_app_to_loader();
+#endif
+#if defined(LM_MESH_DEVKEY)
+  safe_fault_at(kSafeFaultCrashEarly);
+#endif
 #if LM_OTA_FAULT == 1
   // Fault-injection build (HITL OTA gate): crash at boot, every boot.
   Log().printf("[ota] LM_OTA_FAULT=1: crashing at boot (fault-injection build)\n");
@@ -7356,12 +7550,14 @@ void setup() {
   player_mutex = xSemaphoreCreateMutex();
   tex_mutex = xSemaphoreCreateMutex();
   lm_player_init(g_led_cap);
+  safe_start_publish();
   lm_kiosk_set_rng(kiosk_rng);  // the kiosk's guest pass (D-715)
   lm_set_led_limits(g_led_cap, g_led_max_heap);
   // The longest channel the transmit buffer sends in parallel with the other (PARLIO:
   // ws2812_init's max_leds / 2; 0 = no such limit): two channels past it ask for a
   // restart to resize.
   lm_set_led_parallel(ws2812_parallel_leds());
+  lm_set_never_gpios(lm_pins::kNever, sizeof lm_pins::kNever / sizeof *lm_pins::kNever);
   // Install this board's static capability descriptor (GPIO safety catalog + LED
   // modes), compiled from board_caps.textproto and embedded in the image, so the
   // app's Hardware Setup pin picker reflects THIS board. Ignored if it can't
@@ -7504,12 +7700,15 @@ void setup() {
     // The hardware RTC's config and last write-back (rtc_ffi.rs), probed in sensor_begin.
     lm_rtc_configure(prefs.getUShort("rtc_cfg", 0), prefs.getLong64("rtc_wb", 0));
     sensor_begin(prefs.getInt("sens_en", LM_SENSOR_ENABLED) != 0,
-                 prefs.getInt("sens_sda", LM_SENSOR_SDA), prefs.getInt("sens_scl", LM_SENSOR_SCL),
-                 prefs.getInt("sens_int", LM_SENSOR_INT), g_hw_gpio0, g_hw_gpio1,
+                 lm_pins::usable(prefs.getInt("sens_sda", LM_SENSOR_SDA), LM_SENSOR_SDA),
+                 lm_pins::usable(prefs.getInt("sens_scl", LM_SENSOR_SCL), LM_SENSOR_SCL),
+                 lm_pins::usable(prefs.getInt("sens_int", LM_SENSOR_INT), LM_SENSOR_INT), g_hw_gpio0, g_hw_gpio1,
                  cal_len ? cal : nullptr, cal_len);
     // The driver that was running (kDriverPath), now that the driver host is installed.
     // Under the player mutex like a live submit_driver (render may already run).
-    if (fs_ok) {
+    if (fs_ok && safe_start_active()) {
+      safe_start_left_off("driver");
+    } else if (fs_ok) {
       xSemaphoreTake(player_mutex, portMAX_DELAY);
       fs_replay(kDriverPath);
       xSemaphoreGive(player_mutex);
@@ -7520,8 +7719,12 @@ void setup() {
   // BLE Improv onboarding. On the netstack build this MUST run before netstack_setup()
   // (the BT controller has to init before we hijack the MAC so our radio config wins).
   boot_step(lm_bootmark::kBle);
-  improv_ble_begin(g_device_name,
-                   ssid.length() > 0 ? IMPROV_STATE_PROVISIONING : IMPROV_STATE_AUTHORIZED);
+#if defined(LM_MESH_DEVKEY)
+  const bool radio = !safe_fault_armed(kSafeFaultNoWayOut);
+  if (radio)
+#endif
+    improv_ble_begin(g_device_name,
+                     ssid.length() > 0 ? IMPROV_STATE_PROVISIONING : IMPROV_STATE_AUTHORIZED);
 
 #if !defined(LM_NETSTACK)
   http.on("/", []() {
@@ -7559,7 +7762,10 @@ void setup() {
   wifi_policy_begin();
   tx_atten_begin();  // the TX power cap (a HITL rig's close-range DUT), before the radio starts
   // Heapless transport: our own MAC/WPA2/CCMP/DHCP/TCP + the per-device TLS server on :443.
-  netstack_setup();
+#if defined(LM_MESH_DEVKEY)
+  if (radio)
+#endif
+    netstack_setup();
 #if defined(LM_NETOUT)
   netout_app_start_ethernet();  // after the link, whose driver it must not starve
 #endif
@@ -7952,6 +8158,9 @@ void loop() {
     if (g_modules[i]->poll) g_modules[i]->poll();
   }
   LOOP_TIMED("wifi_policy", poll_wifi_policy());
+#if CONFIG_IDF_TARGET_ESP32P4 && defined(LM_TRACKER_BENCH)
+  poll_flash_load();
+#endif
   loop_priority_follow_data_plane();
   LOOP_TIMED("mode_observe", mode_observe());
   // A held direct load done (persist it, free its copy) or never started (D-680). On the
@@ -7977,6 +8186,20 @@ void loop() {
       seen_at = now_ms;
     }
     bool render_alive = seen_at != 0 && now_ms - seen_at < 2000;
+#if defined(LM_LINK)
+    safe_start_poll(link_front_end_up(), render_alive);
+#else
+    // A healthy lamp's Bluetooth is up whatever the router does.
+#if defined(LM_NETSTACK)
+    safe_start_poll(improv_ble_up() || netstack_leased(), render_alive);
+#else
+    safe_start_poll(improv_ble_up() || softap_up, render_alive);
+#endif
+#endif
+#if defined(LM_MESH_DEVKEY)
+    static const bool s_late = safe_fault_armed(kSafeFaultCrashLate), s_hang = safe_fault_armed(kSafeFaultHang);
+    if ((s_late || s_hang) && now_ms > 8000) safe_fault_at(s_late ? kSafeFaultCrashLate : kSafeFaultHang);
+#endif
 #if defined(LM_NETSTACK)
     // Offline / manual (outside a join window): the board isn't supposed to reach a
     // network, so a fresh update's health is judged on rendering alone — it must never
@@ -8050,17 +8273,21 @@ void loop() {
     // big for a slot (up to 16 KB) that borrowed the heap / were refused, and the lowest
     // free heap right after such a borrow (tls_region_policy.h).
     // mode=: the memory-mode tracker (state code, accepted / refused / unmodeled events).
+    // con_rx=<bytes>/<lines>: what the app has read off its USB-serial console since boot
+    // (a wired PROV the host wrote that never moves it never reached the app).
     const TlsRegionStats &tls = tls_region_stats();
+    uint32_t con_rx_bytes, con_rx_lines;
+    netstack_console_rx(&con_rx_bytes, &con_rx_lines);
     Log().printf("[player-netstack] map=%lu leds heap=%u max=%u min=%u rekeys=%u "
                  "tls=%u/%u slots=%u/%u slots_peak=%u big=%u fb=%u rx16=%u/%u rx16_low=%u "
-                 "mode=0x%02x/%u/%u/%u\n",
+                 "mode=0x%02x/%u/%u/%u con_rx=%u/%u\n",
                  map_leds, (unsigned)esp_get_free_heap_size(), heap_largest(),
                  (unsigned)esp_get_minimum_free_heap_size(), (unsigned)netstack_rekey_count(),
                  (unsigned)tls.small_peak, (unsigned)tls.small_size, (unsigned)tls.slots_used,
                  (unsigned)tls.slots, (unsigned)tls.slots_peak, (unsigned)tls.largest_request, (unsigned)tls.fallbacks,
                  (unsigned)tls.big_borrows, (unsigned)tls.big_refused, (unsigned)tls.big_low,
                  (unsigned)LM_MODE.state, (unsigned)LM_MODE.accepted, (unsigned)LM_MODE.refused,
-                 (unsigned)LM_MODE.unmodeled);
+                 (unsigned)LM_MODE.unmodeled, (unsigned)con_rx_bytes, (unsigned)con_rx_lines);
     char net[352];  // the [net] fields run past 300 B with large counters (the txq_* and stall_us last)
     netstack_net_stats(net, sizeof net);
     Log().printf("[net] t=%lu %s mtx_wait_max=%uus handle_max=%uus\n", (unsigned long)millis(),
@@ -8115,6 +8342,24 @@ void loop() {
     Log().printf("[ram] DMA heap free=%u min=%u\n",
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),
                  (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+    {
+      // The link's and Ethernet's reserves (net_arena.h): low is the high-water mark's mirror,
+      // fallbacks the requests a reserve couldn't serve (0, or it is too small).
+      NetArenaStats l, e;
+      net_arena_stats(lm_arena::kLink, &l);
+      net_arena_stats(lm_arena::kEth, &e);
+      Log().printf("[ram] reserve link=%u/%u low=%u fb=%u eth=%u/%u low=%u fb=%u\n", (unsigned)l.free,
+                   (unsigned)l.size, (unsigned)l.min_free, (unsigned)l.fallbacks, (unsigned)e.free, (unsigned)e.size,
+                   (unsigned)e.min_free, (unsigned)e.fallbacks);
+      // What a reserve refused: in all, the largest request and whose, the first few: sizes it.
+      for (const NetArenaStats *a : {&l, &e}) {
+        if (!a->fallbacks) continue;
+        const uint16_t *f = a->fb_first;
+        Log().printf("[ram] reserve %s refused %u B in all, largest %u B (%s), first %u %u %u %u %u %u %u %u\n",
+                     a == &l ? "link" : "eth", (unsigned)a->fb_bytes, (unsigned)a->fb_largest, a->fb_task, f[0], f[1],
+                     f[2], f[3], f[4], f[5], f[6], f[7]);
+      }
+    }
 #endif
 #if defined(LM_CONSOLE_TX_WATCH)
     // A console TX stall the drain task's watchdog cleared since the last status line
@@ -8398,6 +8643,23 @@ static bool fs_defer(const char *path, const uint8_t *a, size_t a_len, const uin
   return fs_wq_put(path, a, a_len, b, b_len, remove_op);
 }
 
+static const size_t kFsUploadReserve = 128 * 1024;
+static const size_t kFsMapMax = 128 * 1024;
+static const size_t kFsBlock = 4096;
+// Space a saved effect or keypoint must leave free (fxs_fs_write): kFsUploadReserve plus,
+// while the map is smaller than the largest one, the difference.
+static size_t fs_map_reserve(size_t map) {
+  return kFsUploadReserve + (map < kFsMapMax ? kFsMapMax - map : 0);
+}
+static size_t fs_map_size() {
+  FILE *mf = fs_open(kMapPath, "rb");
+  if (mf == nullptr) return 0;
+  fseek(mf, 0, SEEK_END);
+  long sz = ftell(mf);
+  fclose(mf);
+  return sz > 0 ? (size_t)sz : 0;
+}
+
 static void fs_usage_refresh() {
   if (!g_fs_usage_stale || !fs_ok) return;
   g_fs_usage_stale = false;
@@ -8406,6 +8668,8 @@ static void fs_usage_refresh() {
   if (esp_littlefs_info(kFsPartition, &total, &used) == ESP_OK) {
     g_fs_total = total;
     g_fs_used = used;
+    // get_storage: what is used, the size, and what a saved effect must leave free.
+    lm_set_fs_usage((uint32_t)used, (uint32_t)total, (uint32_t)fs_map_reserve(fs_map_size()));
   }
   lm_prio_restore(prio);
 }
@@ -8733,9 +8997,6 @@ static void kp_fs_remove(const uint8_t *name, size_t len) {
 // upload.tmp next to the old. So a store is refused (-2, store_no_space) unless, after
 // it, the filesystem keeps kFsUploadReserve free plus, while the map is smaller than the
 // largest one, the difference.
-static const size_t kFsUploadReserve = 128 * 1024;
-static const size_t kFsMapMax = 128 * 1024;
-static const size_t kFsBlock = 4096;
 static int32_t fxs_fs_write(const uint8_t *name, size_t len, const uint8_t *a, size_t a_len, const uint8_t *b,
                             size_t b_len) {
   char path[48];
@@ -8754,16 +9015,8 @@ static int32_t fxs_fs_write(const uint8_t *name, size_t len, const uint8_t *a, s
     // plus one block of metadata slack.
     size_t need = ((a_len + b_len + kFsBlock - 1) / kFsBlock + 1) * kFsBlock;
     size_t map = g_pre_map_size > 0 ? (size_t)g_pre_map_size : 0;
-    if (g_pre_map_size < 0) {  // not read ahead (never for the store arms)
-      FILE *mf = fs_open(kMapPath, "rb");
-      if (mf != nullptr) {
-        fseek(mf, 0, SEEK_END);
-        long sz = ftell(mf);
-        fclose(mf);
-        map = sz > 0 ? (size_t)sz : 0;
-      }
-    }
-    size_t reserve = kFsUploadReserve + (map < kFsMapMax ? kFsMapMax - map : 0);
+    if (g_pre_map_size < 0) map = fs_map_size();  // not read ahead (never for the store arms)
+    size_t reserve = fs_map_reserve(map);
     size_t free_b = total > used ? total - used : 0;
     if (free_b < need + reserve) {
       Log().printf("[fxs] store refused: %u B free of %u, need %u + %u reserved for a map upload\n",

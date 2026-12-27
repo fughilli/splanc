@@ -8,6 +8,7 @@ frame (MESH TRIES default 4)."""
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 from mesh_spike_core import parse_line
@@ -42,6 +43,22 @@ CLEAN_REF = 0.93
 # ones 3 points under 0x14 (0.901 vs 0.930) with no frame lost, a trade of retry airtime for
 # power the design makes. The gap and the retry airtime are reported there, not gated.
 HEALTHY_REF = 0.96
+# The loop's lossy rate (txpower.rs LLR_*: H1 85 % per attempt against H0 95 %). It leaves a
+# level only once that sequential test decides "lossy"; a level delivering 85-90 % is held on
+# purpose (#1511: one-window verdicts flapped healthy links), so at 87 % the ratio takes ~250
+# attempts to fail it. On a busy channel the gate holds the loop to that promise: held below
+# LOSSY beyond its own error is a loop that didn't act. Between LOSSY and TARGET is the band
+# the design accepts; its shortfall and retry airtime are recorded as metrics (train 1226-464,
+# rig-2: held 0.872 at 0x0a over 937 attempts against 0x14's 0.930, retry airtime 0.147 vs
+# 0.076, no frame given up), so how often the band costs double airtime is on the dashboard.
+LOSSY = 0.85
+# A busy channel gives up frames at fixed 0x14 too (train 1226-475, rig-4: ref 0x14 gave up 1
+# of 858 attempts, held 0x08 1 of 859, both 0.95 per attempt). So held is judged against the
+# interleaved reference on the same channel: it fails when it gave up more frames than 0x14
+# beyond chance, an exact one-sided test at this level. At 5 %: 1 vs 0 passes (p = 0.5), 6 vs 0
+# fails (train 1226-484, rig-1: held 0x08-0x0a gave up 6 of 929 attempts, 0x14 none, p = 0.019);
+# at equal loss in both phases a run fails <= 3 % of the time (0.14 % at one frame each).
+TX_FAIL_ALPHA = 0.05
 # One-sided 1 % normal quantile: held is below TARGET only beyond its own binomial error.
 Z_1PCT = 2.326
 # One-sided 1 % Student t critical values by degrees of freedom (pairs - 1): a link that
@@ -182,12 +199,81 @@ class Result:
     errors: dict = field(default_factory=dict)
 
 
-def below_target(p: Phase) -> bool:
-    """`p` delivers less than TARGET per attempt beyond its own binomial error."""
+def below(p: Phase, rate: float) -> bool:
+    """`p` delivers less than `rate` per attempt beyond its own binomial error."""
     if p.attempts <= 0:
         return True
     se = (p.rate * (1 - p.rate) / p.attempts) ** 0.5
-    return p.rate + Z_1PCT * se < TARGET
+    return p.rate + Z_1PCT * se < rate
+
+
+def below_target(p: Phase) -> bool:
+    """`p` delivers less than TARGET per attempt beyond its own binomial error."""
+    return below(p, TARGET)
+
+
+def gave_up_more(held: Phase, ref: Phase) -> float | None:
+    """When held gave up more frames than the reference, the one-sided p-value of that excess
+    under equal per-attempt loss (given both counts, held's share is binomial with p = held's
+    share of the attempts); None when it did not."""
+    h, f = held.tx_fail, ref.tx_fail
+    if h <= f or held.attempts + ref.attempts <= 0:
+        return None
+    n, p = h + f, held.attempts / (held.attempts + ref.attempts)
+    return sum(math.comb(n, k) * p**k * (1 - p) ** (n - k) for k in range(h, n + 1))
+
+
+def busy(r: Result) -> bool:
+    """The interleaved reference shows a busy channel: fixed 0x14 under the healthy floor but
+    at TARGET or above (below TARGET the link itself is ungraded)."""
+    return r.ref is not None and TARGET <= r.ref.rate < HEALTHY_REF
+
+
+def metrics(r: Result) -> list[dict]:
+    """What the run measured, as hitl_metrics.emit() keyword sets (gate mesh_txpower): held
+    and reference rates, held's shortfall under TARGET and both phases' retry airtime, with
+    `phase` "busy" or "clean" by the reference. Gated values carry their limit."""
+    if not (r.held and r.ref and r.held.rate > 0 and r.ref.rate > 0):
+        return []
+    ch = "busy" if busy(r) else "clean"
+    air_h, air_r = retry_airtime(r.held), retry_airtime(r.ref)
+    out = [
+        {
+            "metric": "held_ack_rate",
+            "value": 100 * r.held.rate,
+            "unit": "pct",
+            "phase": ch,
+            "n": r.held.attempts,
+            **({"limit": 100 * LOSSY, "cmp": ">="} if ch == "busy" else {}),
+        },
+        {
+            "metric": "ref_ack_rate",
+            "value": 100 * r.ref.rate,
+            "unit": "pct",
+            "phase": ch,
+            "n": r.ref.attempts,
+        },
+        {
+            "metric": "held_target_shortfall",
+            "value": 100 * max(0.0, TARGET - r.held.rate),
+            "unit": "pct",
+            "phase": ch,
+        },
+        {"metric": "held_retry_airtime", "value": 100 * air_h, "unit": "pct", "phase": ch},
+        {"metric": "ref_retry_airtime", "value": 100 * air_r, "unit": "pct", "phase": ch},
+        {"metric": "held_tx_fail", "value": r.held.tx_fail, "unit": "count", "phase": ch},
+        {"metric": "ref_tx_fail", "value": r.ref.tx_fail, "unit": "count", "phase": ch},
+    ]
+    if air_r > 0:
+        out.append(
+            {
+                "metric": "retry_airtime_ratio",
+                "value": 100 * air_h / air_r,
+                "unit": "pct",
+                "phase": ch,
+            }
+        )
+    return out
 
 
 def retry_airtime(p: Phase) -> float:
@@ -226,6 +312,12 @@ def notes(r: Result) -> list[str]:
     if not (r.ref and r.converge and r.held):
         return []
     out = [busy_numbers(r)] if r.ref.rate < HEALTHY_REF else []
+    if busy(r) and below_target(r.held) and not below(r.held, LOSSY):
+        out.append(
+            f"held in the loop's hold band ({LOSSY}-{TARGET}): {r.held.rate:.3f}, "
+            f"{100 * (TARGET - r.held.rate):.1f} points under the target, retry airtime "
+            f"{retry_airtime(r.held):.3f} vs {retry_airtime(r.ref):.3f} at 0x14"
+        )
     if r.ref.rate >= CLEAN_REF and no_room(r):
         out.append(
             f"no RSSI room (rssi {r.rssi} dBm < {RSSI_ROOM}): the loop holds its level by design"
@@ -268,7 +360,7 @@ def verdict(r: Result) -> tuple[bool, list[str]]:
     if not r.ref or len(r.pairs) < 2:
         why.append("no interleaved fixed-power reference")
         return False, why
-    if r.ref.rate >= HEALTHY_REF or r.ref.rate < TARGET:
+    if not busy(r):
         # Clean channel, or one where fixed power itself misses TARGET (ungraded below): worse
         # than fixed power on the same channel, beyond SLACK and beyond the blocks' noise.
         gap, se, t = paired_gap(r.pairs)
@@ -278,15 +370,20 @@ def verdict(r: Result) -> tuple[bool, list[str]]:
                 f"(gap {gap:.3f} +- {se:.3f} over {len(r.pairs)} interleaved block pairs)"
             )
     else:
-        # Busy channel: the loop's own promise, TARGET per attempt with no frame given up.
-        if below_target(r.held):
+        # Busy channel: the loop's own promise. It leaves a level its sequential test finds
+        # lossy (LOSSY) and gives up no more frames than 0x14 on the same channel beyond chance
+        # (TX_FAIL_ALPHA); 85-90 % is the band it holds on purpose.
+        if below(r.held, LOSSY):
             why.append(
-                f"held below the {TARGET} target on a busy channel: {r.held.rate:.3f} over "
-                f"{r.held.attempts} attempts at 0x{r.held.pwr_end:02x} ({busy_numbers(r)})"
+                f"held below the loop's {LOSSY} lossy rate on a busy channel, a level it should "
+                f"have left: {r.held.rate:.3f} over {r.held.attempts} attempts at "
+                f"0x{r.held.pwr_end:02x} ({busy_numbers(r)})"
             )
-        if r.held.tx_fail > 0:
+        pv = gave_up_more(r.held, r.ref)
+        if pv is not None and pv < TX_FAIL_ALPHA:
             why.append(
-                f"held gave up {r.held.tx_fail} frames on a busy channel ({busy_numbers(r)})"
+                f"held gave up {r.held.tx_fail} frames on a busy channel against "
+                f"{r.ref.tx_fail} at 0x14 (p={pv:.4f}; {busy_numbers(r)})"
             )
     if r.ref.rate < TARGET and r.held.rate < TARGET:
         why.append(

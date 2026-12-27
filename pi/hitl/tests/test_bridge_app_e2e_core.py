@@ -1,0 +1,94 @@
+"""Unit tests for the bridge_app_e2e HITL's pure logic (bridge_app_e2e_core)."""
+
+from __future__ import annotations
+
+import copy
+import json
+
+import bridge_app_e2e_core as core
+
+
+def stages(state: str = "ok") -> list[dict]:
+    return [{"name": t, "text": "", "state": state} for t in core.STAGE_TITLES]
+
+
+def good() -> dict:
+    return {
+        "connect": {"ok": True},
+        "pair": {"ok": True},
+        "create": {"ok": True},
+        "offer": {"ok": True},
+        "add": {"ok": True, "done": True, "stages": stages()},
+        "bridge": {"phase": "member", "mesh_match": True},
+        "map": {"listed": True},
+        "ai_send": {
+            "result": {
+                "members": [
+                    {"node": 0x2001, "status": "MESH_MEMBER_OK"},
+                    {"node": 0x7B01, "status": "MESH_MEMBER_OK"},
+                ]
+            }
+        },
+        "restore": {"left": True, "agent_active": True, "relay_restored": True},
+    }
+
+
+def test_good_run_passes() -> None:
+    assert core.verdict(good(), 2) == (True, [])
+
+
+def test_missing_evidence_fails() -> None:
+    ok, why = core.verdict({}, 2)
+    assert not ok and len(why) >= 9
+
+
+def test_failed_stage_fails() -> None:
+    s = good()
+    s["add"]["stages"][2] = {"name": "Admitted", "text": "no fixture heard it", "state": "err"}
+    ok, why = core.verdict(s, 2)
+    assert not ok and any("Admitted" in w for w in why)
+
+
+def test_stages_out_of_order_fail() -> None:
+    s = good()
+    s["add"]["stages"] = list(reversed(stages()))
+    assert not core.verdict(s, 2)[0]
+
+
+def test_ai_send_needs_every_member() -> None:
+    s = copy.deepcopy(good())
+    s["ai_send"]["result"]["members"].pop()
+    ok, why = core.verdict(s, 2)
+    assert not ok and any("ai_send" in w for w in why)
+    s = copy.deepcopy(good())
+    s["ai_send"]["result"]["members"][1]["status"] = "MESH_MEMBER_TIMEOUT"
+    assert not core.verdict(s, 2)[0]
+    s = copy.deepcopy(good())
+    s["ai_send"] = {"fail": "RuntimeError: relay down"}
+    assert not core.verdict(s, 2)[0]
+
+
+def test_restore_is_gated() -> None:
+    s = good()
+    s["restore"]["relay_restored"] = False
+    assert not core.verdict(s, 2)[0]
+
+
+def test_mesh_ids_and_route() -> None:
+    assert core.route_mesh_id("#/mesh/bridge/1a2b3c4d?from=dev-x") == "1a2b3c4d"
+    assert core.route_mesh_id("#/mesh/topology") == ""
+    assert core.mesh_id_int("1a2b3c4d") == 0x1A2B3C4D == core.mesh_id_int(0x1A2B3C4D)
+    assert core.mesh_id_int(None) == 0 and core.mesh_id_int("zz") == 0
+
+
+def test_mcp_reply_parsing() -> None:
+    body = {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "result": {"content": [{"type": "text", "text": '{"members": []}'}]},
+    }
+    assert core.sse_json(json.dumps(body)) == [body]
+    assert core.sse_json(f"event: message\ndata: {json.dumps(body)}\n\n") == [body]
+    assert core.mcp_result(body) == {"members": []}
+    err = {"result": {"isError": True, "content": [{"type": "text", "text": "no gateway"}]}}
+    assert core.mcp_result(err) == {"error": "no gateway"}

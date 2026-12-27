@@ -31,10 +31,15 @@ import urllib.parse
 import urllib.request
 
 SWITCH_ADDR = "192.168.68.75"  # TL-SG1428PE, rack LAN
-# rig-3's port, found read-only from the switch's port counters: a 3000-packet burst from
-# rig-1 to rig-3 showed only on ports 1 (rig-3) and 10 (rig-1); a burst to the gateway did not
-# touch port 1. Port 1 is also the one PoE port drawing a Pi 3B+'s ~3.7 W.
-BRIDGE_PORT = 1
+# The bridge's port, found read-only from the switch's port counters. It moved on 2026-12-27
+# (the owner recabled it with rig-4): a 3000-packet burst from rig-1 to the bridge showed only
+# on ports 9 (the bridge) and 10 (rig-1); one to rig-4 only on 13 and 10. Port 9 is also the
+# PoE port drawing a Pi 3B+'s ~3.5-3.7 W. (Until 12-27 it was port 1.) If the rack is recabled
+# again, find it the same way (docs/design/hitl-bridge-unit.md §2.5) and change this constant.
+BRIDGE_PORT = 9
+# A Pi 3B+, running or hung, draws ~2-4 W; a rig's Pi 5 draws ~10 W. Outside this range (0.1 W
+# units) the port is powering something else: refuse to cycle it.
+BRIDGE_DRAW_DW = (15, 60)
 BRIDGE_MAC = "b8:27:eb:ee:d8:ad"
 DEFAULT_ENV = "/workspace/credentials/tplink_switch.env"
 
@@ -69,9 +74,10 @@ def _js_array(html: str, key: str) -> list[int]:
     return [int(x) for x in m.group(1).split(",") if x.strip()]
 
 
-def poe_port(html: str, port: int = BRIDGE_PORT) -> dict:
+def poe_port(html: str, port: int | None = None) -> dict:
     """One port's row of PoeConfigRpm.htm's portConfig (state 1 = enabled; power in 0.1 W;
     powerstatus 2 = delivering)."""
+    port = BRIDGE_PORT if port is None else port
     out = {}
     for k in ("state", "power", "powerstatus", "priority", "powerlimit"):
         a = _js_array(html, k)
@@ -79,9 +85,9 @@ def poe_port(html: str, port: int = BRIDGE_PORT) -> dict:
     return out
 
 
-def port_state_form(enable: bool, port: int = BRIDGE_PORT) -> dict[str, str]:
+def port_state_form(enable: bool, port: int | None = None) -> dict[str, str]:
     """The poe_port_config.cgi form that sets BRIDGE_PORT's PoE state and nothing else."""
-    if port != BRIDGE_PORT:
+    if port is not None and port != BRIDGE_PORT:
         raise SwitchError(f"refusing port {port}: this tool only touches port {BRIDGE_PORT}")
     return {
         f"sel_{BRIDGE_PORT}": "1",
@@ -167,14 +173,21 @@ class Switch:
 
 
 def cycle(sw: Switch, off_s: float = 10.0, log=print) -> dict:
-    """Power the bridge off for off_s, then on. Refuses when port 1 isn't powering a device
-    (a cabling change would make it someone else's port). Always leaves the port enabled."""
+    """Power the bridge off for off_s, then on. Refuses when BRIDGE_PORT isn't powering a
+    device, or powers one that doesn't draw like a Pi 3B+ (a cabling change would make it
+    someone else's port). Always leaves the port enabled."""
     before = sw.bridge_port()
     log(f"[poe] port {BRIDGE_PORT} before: {before}")
     if before["state"] == 1 and before["powerstatus"] != 2:
         raise SwitchError(
             f"port {BRIDGE_PORT} is enabled but powers nothing ({before}); "
             "is the bridge still on it? not cycling"
+        )
+    lo, hi = BRIDGE_DRAW_DW
+    if before["state"] == 1 and not lo <= before.get("power", 0) <= hi:
+        raise SwitchError(
+            f"port {BRIDGE_PORT} draws {before.get('power', 0) / 10:.1f} W, not a Pi 3B+'s "
+            f"{lo / 10:.1f}-{hi / 10:.1f} W ({before}); is the bridge still on it? not cycling"
         )
     rec: dict = {"port": BRIDGE_PORT, "before": before}
     try:

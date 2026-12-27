@@ -35,15 +35,9 @@ extern "C" bool verifyRollbackLater() { return true; }
 namespace {
 
 constexpr const char *kOtaNs = "splanc_ota";
-constexpr uint32_t kCrashMagic = 0x4f54414c;  // "OTAL"
-
-// RTC no-init, kept across an OTA-loader stay (.rtc_noinit.lm_kept.*, ld/esp32c6_iram_to_flash.txt).
-__attribute__((section(".rtc_noinit.lm_kept.2_crash"))) uint32_t s_crash_magic;
-__attribute__((section(".rtc_noinit.lm_kept.2_crash"))) uint32_t s_crash_count;
 
 bool g_pending = false;          // this boot is a fresh install, pending verify
 bool g_network_required = false; // the loader was online when it booted us
-bool g_stable = false;           // crash counter cleared for this boot
 const esp_partition_t *g_loader = nullptr;
 const esp_partition_t *g_slot = nullptr;
 uint32_t g_handoff_at = 0;       // restart into the loader then (0 = none)
@@ -52,27 +46,6 @@ bool g_version_checked = false;
 char g_last[24] = "";
 uint32_t g_loader_version = 0;
 uint32_t g_key_epoch = 0, g_revoked = 0, g_floor = 0;  // the loader's key state (NVS)
-
-uint8_t reset_class() {
-  switch (esp_reset_reason()) {
-    case ESP_RST_POWERON:
-    case ESP_RST_EXT:
-    case ESP_RST_USB:
-      return 0;
-    case ESP_RST_BROWNOUT:
-      return 1;
-    case ESP_RST_SW:
-      return 2;
-    case ESP_RST_PANIC:
-      return 3;
-    case ESP_RST_INT_WDT:
-    case ESP_RST_TASK_WDT:
-    case ESP_RST_WDT:
-      return 4;
-    default:
-      return 5;
-  }
-}
 
 // The RTC (LP) watchdog: independent of the CPU and every task, so a pending app that
 // hangs anywhere still resets — and a reset while pending verify rolls back. The
@@ -219,28 +192,26 @@ void ota_app_boot() {
               st == ESP_OTA_IMG_PENDING_VERIFY;
   if (g_pending) arm_health_deadline(OTA_WATCHDOG_MS);
 
-  bool magic_ok = s_crash_magic == kCrashMagic;
-  bool tripped = false;
-  s_crash_count = ota_crash_count(magic_ok ? s_crash_count : 0, magic_ok, reset_class(), &tripped);
-  s_crash_magic = kCrashMagic;
-  Log().printf("[ota] layout=%s slot=%s pending=%d net_required=%d crash_count=%lu last=%s\n",
+  Log().printf("[ota] layout=%s slot=%s pending=%d net_required=%d last=%s\n",
                ota_layout() ? "loader+app" : "legacy", g_slot ? g_slot->label : "-", g_pending,
-               g_network_required, (unsigned long)s_crash_count, g_last);
-  if (tripped && ota_layout() && !g_pending) {
-    // Valid, but it keeps dying soon after boot: rollback no longer covers it, so hand
-    // the fixture to the loader (recovery, reason crash_loop) instead of looping.
-    Log().printf("[ota] crash loop (%lu crash resets in a row): handing over to the loader\n",
-                 (unsigned long)s_crash_count);
-    s_crash_count = 0;
-    Preferences w;
-    if (w.begin(kOtaNs, false)) {
-      w.putUChar("handoff", OTA_HANDOFF_CRASH_LOOP);
-      w.end();
-    }
-    delay(100);
-    esp_ota_set_boot_partition(g_loader);
-    esp_restart();
+               g_network_required, g_last);
+}
+
+// A pending install that crashes is the bootloader's to roll back.
+bool ota_app_has_loader() { return ota_layout() && !g_pending; }
+
+// It keeps dying soon after boot, with safe settings too, and rollback covers only a fresh
+// install: hand the fixture to the loader (recovery, reason crash_loop) instead of looping.
+void ota_app_to_loader() {
+  Log().printf("[ota] crash loop: handing over to the loader\n");
+  Preferences w;
+  if (w.begin(kOtaNs, false)) {
+    w.putUChar("handoff", OTA_HANDOFF_CRASH_LOOP);
+    w.end();
   }
+  delay(100);
+  esp_ota_set_boot_partition(g_loader);
+  esp_restart();
 }
 
 bool ota_app_pending() { return g_pending; }
@@ -254,10 +225,6 @@ void ota_app_poll(bool render_alive, bool tls_ready, bool leased) {
     planned_restart_prep();
     if (g_loader) esp_ota_set_boot_partition(g_loader);
     esp_restart();
-  }
-  if (!g_stable && now >= OTA_STABLE_UPTIME_MS) {
-    g_stable = true;
-    s_crash_count = 0;
   }
   if (!g_pending) return;
   OtaHealthC h = {now, render_alive, tls_ready, g_network_required, leased};

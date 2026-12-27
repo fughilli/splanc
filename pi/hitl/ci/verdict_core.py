@@ -89,6 +89,9 @@ _RIG_DOWN = [
     # The rig could not resolve a network DUT's mDNS name (hitl_client.assert_reachable):
     # the rig's avahi is down.
     ("rig_mdns", re.compile(r"\brig could not resolve DUT name\b")),
+    # The flash left a DUT in its update loader, not the app (provision.check_not_in_loader,
+    # hitl-flash's own "RIG:" line): rig trouble, named with the unit and the loader's reason.
+    ("dut_in_loader", re.compile(r"\bcame up in its update loader after the flash\b")),
 ]
 # The rig went away UNDER a running test (hitl_client.RigLost: the holder's container
 # or reservation vanished mid-test — a daemon restart that could not re-adopt it, a
@@ -222,6 +225,7 @@ class Attempt:
     n: int
     status: str  # PASSED / FAILED / TIMEOUT / ...
     log: str  # path to the attempt's test.log ('' if none)
+    seconds: float = 0.0  # its duration, the wait for a board included
 
 
 @dataclasses.dataclass
@@ -233,6 +237,16 @@ class Outcome:
 
 def _file(uri: str) -> str:
     return uri[len("file://") :] if uri.startswith("file://") else ""
+
+
+def _seconds(result: Mapping) -> float:
+    """A testResult event's duration (newer Bazel: "12.3s"; older: milliseconds)."""
+    try:
+        if "testAttemptDuration" in result:
+            return float(str(result["testAttemptDuration"]).rstrip("s"))
+        return float(result.get("testAttemptDurationMillis", 0)) / 1000
+    except ValueError:
+        return 0.0
 
 
 def parse_bep(lines: Iterable[str]) -> dict[str, Outcome]:
@@ -262,6 +276,7 @@ def parse_bep(lines: Iterable[str]) -> dict[str, Outcome]:
                     int(eid["testResult"].get("attempt", 1)),
                     ev["testResult"].get("status", "NO_STATUS"),
                     log,
+                    _seconds(ev["testResult"]),
                 )
             )
         elif "testSummary" in eid and "testSummary" in ev:
@@ -391,6 +406,40 @@ def verdict(
         else:
             results.append(Result(label, v, status, why, "", all_rows or rows))
     return results
+
+
+# A pool test that runs on every change may hold a board this long per suite. Above it, share
+# one reservation or gate it by path (overrides.toml [soak] / [gated]): p4_tracker_bench took
+# ~80 min on the two P4s with Ethernet in each of three trains (2026-12-27).
+BOARD_BUDGET_MIN = 15.0
+_WAITED = re.compile(r"(?m)^reserved: id=\S+ .*\bwaited=(\d+)s")
+
+
+def path_limited(overrides: str) -> set[str]:
+    """The tests overrides.toml already keeps to the changes they test."""
+    doc = tomllib.loads(overrides)
+    return {t for k in ("soak", "gated") for t in doc.get(k, {}).get("tests", {})}
+
+
+def over_board_budget(
+    runs: Iterable[Mapping[str, Outcome]], read_log: Callable[[str], str], exempt: Iterable[str]
+) -> dict[str, float]:
+    """{label: minutes} of the passing tests that held boards over BOARD_BUDGET_MIN (the
+    attempt's duration without its waits for a board)."""
+    skip, out = set(exempt), {}
+    for run in runs:
+        for label, o in run.items():
+            for a in o.attempts:
+                if label in skip or a.status != "PASSED" or a.seconds <= BOARD_BUDGET_MIN * 60:
+                    continue
+                try:
+                    own = read_log(a.log).split(_SERIAL_TAIL)[0]
+                except OSError:
+                    continue
+                held = (a.seconds - sum(map(int, _WAITED.findall(own)))) / 60
+                if held > BOARD_BUDGET_MIN:
+                    out[label] = max(held, out.get(label, 0.0))
+    return out
 
 
 TEST_FAILURE_WHY = "test failure ("

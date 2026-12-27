@@ -1,12 +1,15 @@
 """Unit tests for mesh_txpower_core (HITL T7, D-906)."""
 
 from mesh_txpower_core import (
+    TX_FAIL_ALPHA,
     Pair,
     Phase,
     Result,
     attempt_rate,
+    gave_up_more,
     link,
     markdown,
+    metrics,
     notes,
     paired_gap,
     verdict,
@@ -212,17 +215,17 @@ def test_a_busy_channel_holds_the_loop_to_its_target_not_to_fixed_power():
         and "gap +0.029" in n[0]
         and "retry airtime 0.110 vs 0.075" in n[0]
     ), n
-    # A loop that settles at a level that misses the target still fails on a busy channel.
+    # A loop stuck at a level its own sequential test calls lossy fails on a busy channel.
     r = _busy()
-    r.held.rate = 0.85
-    r.pairs = _pairs([85, 86, 84, 85, 86, 85, 84, 86], [93, 92, 94, 93, 93, 92, 94, 93])
+    r.held.rate = 0.80
+    r.pairs = _pairs([80, 81, 79, 80, 81, 80, 79, 80], [93, 92, 94, 93, 93, 92, 94, 93])
     ok, why = verdict(r)
-    assert not ok and any("held below the 0.9 target" in w for w in why), why
-    # So does one that gives up a frame.
+    assert not ok and any("below the loop's 0.85 lossy rate" in w for w in why), why
+    # So does one that gives up frames 0x14 did not, beyond chance.
     r = _busy()
-    r.held.tx_fail = 1
+    r.held.tx_fail = 7
     ok, why = verdict(r)
-    assert not ok and any("gave up 1 frames" in w for w in why), why
+    assert not ok and any("gave up 7 frames on a busy channel against 0" in w for w in why), why
     # Just under the target but within its own error: held, not failed.
     r = _busy()
     r.held.rate = 0.89
@@ -233,3 +236,117 @@ def test_a_busy_channel_holds_the_loop_to_its_target_not_to_fixed_power():
     r.pairs = _pairs([93, 94, 93, 92, 93, 94, 93, 92], [96, 97, 96, 95, 96, 97, 96, 95])
     r.held.rate = 0.93
     assert "worse than fixed" in " ".join(verdict(r)[1])
+
+
+# Train 1226-464 attempt 1 (rig-2, channel 11): the sender's own per-block counters, held
+# (loop on) and ref (0x14) blocks interleaved ABBA. Held settled at 0x08, stepped to 0x09 and
+# 0x0a as blocks missed, and held 0x0a at 86-94 %: the band the loop keeps on purpose.
+T464_HELD = [
+    (102, 114),
+    (101, 113),
+    (102, 128),
+    (100, 115),
+    (103, 120),
+    (104, 119),
+    (104, 111),
+    (101, 117),
+]
+T464_REF = [
+    (102, 111),
+    (103, 117),
+    (103, 112),
+    (102, 111),
+    (103, 107),
+    (101, 103),
+    (102, 105),
+    (101, 113),
+]
+
+
+def _t464() -> Result:
+    r = _busy()
+    r.fixed = Phase("fixed", 0.9256, 551, 0x14)
+    r.converge = Phase("converge", 0.9332, 434, 0x08, 12)
+    r.held = Phase("held", 817 / 937, 937, 0x0A, 2)
+    r.ref = Phase("ref", 817 / 879, 879, 0x14)
+    r.pairs = [Pair(h, ha, f, fa) for (h, ha), (f, fa) in zip(T464_HELD, T464_REF)]
+    r.rssi = -23
+    return r
+
+
+def test_464_busy_channel_hold_band_passes_with_its_cost_recorded():
+    r = _t464()
+    ok, why = verdict(r)
+    assert ok, why
+    n = " ".join(notes(r))
+    assert "hold band (0.85-0.9): 0.872, 2.8 points under the target" in n, n
+    assert "retry airtime 0.147 vs 0.076" in n, n
+    m = {x["metric"]: x for x in metrics(r)}
+    assert all(x["phase"] == "busy" for x in m.values())
+    assert round(m["held_ack_rate"]["value"], 1) == 87.2 and m["held_ack_rate"]["limit"] == 85
+    assert round(m["held_target_shortfall"]["value"], 1) == 2.8
+    assert round(m["held_retry_airtime"]["value"], 1) == 14.7
+    assert round(m["ref_retry_airtime"]["value"], 1) == 7.6
+    assert round(m["retry_airtime_ratio"]["value"]) == 194
+    assert m["held_tx_fail"]["value"] == 0 and m["ref_tx_fail"]["value"] == 0
+
+
+def test_464_numbers_with_a_stuck_loop_fail():
+    # The same channel, but the loop stays on a level delivering 80 % (its sequential test
+    # fails such a level within ~53 attempts): over 937 attempts that is a loop that didn't act.
+    r = _t464()
+    r.held = Phase("held", 0.80, 937, 0x08, 0)
+    ok, why = verdict(r)
+    assert not ok and any("a level it should have left" in w for w in why), why
+    # Frames given up beyond what 0x14 gave up still fail inside the band.
+    r = _t464()
+    r.held.tx_fail = 7
+    assert not verdict(r)[0]
+
+
+def test_484_busy_channel_loop_that_gave_up_six_frames_fails():
+    """Train 1226-484, rig-1: held 0.876 at 0x0a (2 level changes) gave up 6 frames over 929
+    attempts, 0x14 none over 862; the loop climbed one unit at a time after a channel dip."""
+    r = _t464()
+    r.held = Phase("held", 0.8762, 929, 0x0A, 2, tx_fail=6)
+    r.ref = Phase("ref", 0.9443, 862, 0x14, 0, tx_fail=0)
+    ok, why = verdict(r)
+    assert not ok and any("gave up 6 frames on a busy channel against 0" in w for w in why), why
+    # 484's other run: 2 vs 0 at 0.948 vs 0.955 is the channel (p = 0.25).
+    r = _t464()
+    r.held = Phase("held", 0.9477, 860, 0x08, 2, tx_fail=2)
+    r.ref = Phase("ref", 0.9553, 850, 0x14, 0, tx_fail=0)
+    assert verdict(r)[0], verdict(r)[1]
+
+
+def test_475_busy_channel_frame_given_up_at_both_powers_passes():
+    """Train 1226-475, rig-4: 0.95 per attempt at both powers, and 0x14 gave up a frame too.
+    One frame each is the channel, not the loop."""
+    r = _t464()
+    r.held = Phase("held", 0.9499, 859, 0x08, 0, tx_fail=1)
+    r.ref = Phase("ref", 0.9487, 858, 0x14, 0, tx_fail=1)
+    ok, why = verdict(r)
+    assert ok, why
+    m = {x["metric"]: x for x in metrics(r)}
+    assert m["held_tx_fail"]["value"] == 1 and m["ref_tx_fail"]["value"] == 1
+    assert "limit" not in m["held_tx_fail"]
+
+
+def test_gave_up_more_is_an_exact_one_sided_test():
+    held, ref = Phase("held", 0.95, 900, 0x08, 0), Phase("ref", 0.95, 900, 0x14, 0)
+    assert gave_up_more(held, ref) is None
+    held.tx_fail, ref.tx_fail = 1, 1
+    assert gave_up_more(held, ref) is None
+    held.tx_fail, ref.tx_fail = 1, 0
+    assert abs(gave_up_more(held, ref) - 0.5) < 1e-9
+    held.tx_fail = 4  # 0.5**4 = 0.0625: not beyond chance at 5 %
+    assert gave_up_more(held, ref) > TX_FAIL_ALPHA
+    held.tx_fail = 5  # 0.031
+    assert gave_up_more(held, ref) < TX_FAIL_ALPHA
+
+
+def test_quiet_channel_keeps_the_gap_rule_and_no_busy_limit():
+    r = _clean()
+    assert verdict(r)[0]
+    m = {x["metric"]: x for x in metrics(r)}
+    assert m["held_ack_rate"]["phase"] == "clean" and "limit" not in m["held_ack_rate"]

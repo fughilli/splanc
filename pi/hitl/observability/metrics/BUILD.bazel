@@ -18,7 +18,10 @@ py_library(
         "limit_audit.py",
         "//pi/hitl:observability/fxbench/ingest_fx_bench.py",
     ],
-    data = ["limits.toml"],
+    data = [
+        "limit_failures.toml",
+        "limits.toml",
+    ],
     imports = ["."],
     deps = [
         "//pi/hitl/ci:infra_incidents",

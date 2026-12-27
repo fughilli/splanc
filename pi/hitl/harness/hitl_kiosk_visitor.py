@@ -63,7 +63,7 @@ vec3 shade(Led led) { return vec3(1.0, 1.0, 0.0); }
 ADV_SCAN = """
 import asyncio, json, sys
 from bleak import BleakScanner
-from hitl_improv import _adapter_kwargs
+from hitl_improv import _adapter_kwargs, _adapter_lock
 want = sys.argv[sys.argv.index("--address") + 1].lower()
 async def main():
     reports, name, seen = [], None, False
@@ -82,7 +82,13 @@ async def main():
             return {"ok": True, "seen": True, "mfr": reports[-1] if reports else {},
                     "reports": reports, "name": name}
     return {"ok": False, "seen": False, "error": "DUT not seen in 4 scans"}
-print(json.dumps(asyncio.run(main())))
+# The rig's adapter lock, as provisioning takes it (BlueZ refuses a second discovery:
+# org.bluez.Error.InProgress, which failed other runs' provisioning on the same rig).
+try:
+    with _adapter_lock(timeout=60):
+        print(json.dumps(asyncio.run(main())))
+except Exception as e:
+    print(json.dumps({"ok": False, "seen": False, "error": f"transport: {type(e).__name__}: {e}"}))
 """
 
 # Rig-side: a BLE visitor that plays (frames, argv --frames-b64) and then idles: how long
@@ -90,7 +96,7 @@ print(json.dumps(asyncio.run(main())))
 BLE_HOLD = """
 import asyncio, base64, json, sys, time
 from hitl_ble_player import PLAYER_RX, PLAYER_TX, WRITE_CHUNK, Reassembler, frame_with_length
-from hitl_improv import _connect, find
+from hitl_improv import _adapter_lock, _connect, find
 argv = sys.argv
 want = argv[argv.index("--address") + 1]
 frames = [base64.b64decode(f) for f in argv[argv.index("--frames-b64") + 1].split(",") if f]
@@ -121,7 +127,8 @@ async def main():
         pass
     return {"ok": True, "replies_b64": replies, "released_after_s": dt}
 try:
-    print(json.dumps(asyncio.run(main())))
+    with _adapter_lock(timeout=90):  # the scan and the link: as provisioning (above)
+        print(json.dumps(asyncio.run(main())))
 except Exception as e:
     print(json.dumps({"ok": False, "error": f"transport: {type(e).__name__}: {e}"}))
 """
