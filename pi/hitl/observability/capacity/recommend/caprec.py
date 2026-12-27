@@ -21,9 +21,11 @@ import math
 import multiprocessing
 import os
 import random
+import re
 import signal
 import statistics
 from collections import defaultdict
+from datetime import datetime
 
 STD_C6_CAPS = ["flash", "improv", "jtag", "led-strip", "wss-app"]
 LA_CAPS = ["logic-analyzer", "logic-analyzer-led-strip"]
@@ -104,10 +106,96 @@ def fleet_from_status(hosts: list[dict], catalog: dict) -> dict:
                     "domains": [ap],
                 }
             )
-    return {"domains": domains, "units": units}
+    limits = {
+        h["host"]: h["max_concurrent_per_class"]["esp32c6"]
+        for h in hosts
+        if "esp32c6" in (h.get("max_concurrent_per_class") or {})
+    }
+    return {"domains": domains, "units": units, "c6_limits": limits}
 
 
 # --------------------------------------------------------------------- demand
+
+SHAPE = re.compile(r"(\d+)x\[([^\]]*)\]")
+
+
+def shaped_jobs(lines) -> tuple[list[dict], set[str]]:
+    """(jobs, ids) of the shared group reservations in journal lines: one reservation that
+    holds several boards ("shape=3x[type=esp32c6] within=rf", active with "units=[a b c]").
+    The simulator's own journal reader predates them and takes each for ONE board, so the
+    caller leaves these ids out of what it hands to that reader."""
+    rows: dict[str, dict] = {}
+    for line in lines:
+        i = re.search(r"\bid=([0-9a-f]{16})\b", line)
+        if not i:
+            continue
+        r = rows.setdefault(i.group(1), {"id": i.group(1)})
+        head = line.split(" ", 2)
+        try:
+            t = datetime.fromisoformat(head[0]).timestamp()
+        except ValueError:
+            continue
+        if " reserve: " in line:
+            m = re.search(r"\bshape=(.*?)(?: within=\S+)?(?: queued| active|$)", line)
+            if m:
+                owner = re.search(r'owner="([^"]*)"', line)
+                cls = re.search(r"class=(\S+)", line)
+                r.update(
+                    shape=m.group(1),
+                    reserve=t,
+                    host=head[1],
+                    owner=(owner.group(1) if owner else "").split("@")[0],
+                    prio=cls.group(1) if cls else "pr-ci",
+                )
+        elif " reconcile: " in line and " active " in line:
+            r["active"] = t
+            u = re.search(r"\bunits?=(?:\[([^\]]*)\]|(\S+))", line)
+            r["units"] = (u.group(1) or u.group(2) or "").split() if u else []
+        elif " release: " in line:
+            r["release"] = t
+            r["held"] = "wasActive=true" in line
+            r["dead"] = "lease expired" in line
+    jobs = []
+    for r in rows.values():
+        if "shape" not in r or not r.get("held") or "active" not in r:
+            continue
+        n, typ, pins, caps = 0, "", [], set()
+        for k, body in SHAPE.findall(r["shape"]):
+            n += int(k)
+            for part in re.split(r"[ ,]+", body):
+                key, _, val = part.partition("=")
+                if key == "type":
+                    typ = val
+                elif key == "unit":
+                    pins.append(val)
+                elif key in ("cap", "caps") and val != "chip:esp32c6":
+                    caps.add(val)
+        if not n:
+            continue
+        jobs.append(
+            {
+                "id": r["id"],
+                "owner": r["owner"],
+                "prio": r["prio"],
+                "arrival": r["reserve"],
+                "n": n,
+                "type": typ,
+                "caps": sorted(caps),
+                "pins": sorted(pins) if len(pins) == n else [],
+                "coloc": "rig" if n > 1 else "any",
+                "work": r["release"] - r["active"],
+                "dead_lease": r["dead"],
+                "obs": {
+                    "host": r["host"],
+                    "units": r["units"],
+                    "wait": r["active"] - r["reserve"],
+                    "idle_held": 0.0,
+                    "attempts": 1,
+                    "start": r["active"],
+                },
+            }
+        )
+    return jobs, {i for i, r in rows.items() if "shape" in r}
 
 
 def job_shape(job: dict) -> str:
@@ -458,6 +546,10 @@ def expand_candidates(catalog: dict, fleet: dict) -> list[dict]:
                         d += ", each with a logic analyzer" if n > 1 else " with a logic analyzer"
                     if atten:
                         d += ", with a programmable attenuator between them"
+                    limit = fleet.get("c6_limits", {}).get(host)
+                    have = sum(u["host"] == host and u["type"] == "esp32c6" for u in fleet["units"])
+                    if typ == "esp32c6" and limit is not None and have + n > limit:
+                        d += f" (only helps once {host}'s limit of {limit} C6s at a time is raised)"
                     out.append(
                         {
                             "id": cid,

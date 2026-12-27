@@ -119,8 +119,8 @@
     "scarce_penalty_s": 300
   },
   "search": {
-    "growth": [1.0, 1.5],
-    "growth_budget_s": 900,
+    "growth": [1.0, 1.2],
+    "growth_budget_s": 1800,
     "growth_days": 3,
     "time_budget_s": 6000,
     "bundle_steps": 3,
