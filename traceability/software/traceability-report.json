@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 5879,
+    "test_cases": 5880,
     "test_cases_owned": 1034,
-    "test_cases_unowned": 4845,
+    "test_cases_unowned": 4846,
     "test_cases_quarantined": 0,
     "gaps": 76
   },
@@ -4195,7 +4195,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1674,
+        "cases": 1675,
         "owned": 192,
         "quarantined": 0,
         "owners": [
@@ -26960,6 +26960,16 @@
       "status": "passed",
       "declared": [],
       "file": "pi/hitl/tests/test_hitl_select.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_a_board_left_unrestored_is_rig_down_and_a_failed_gate_stays_the_tests",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_verdict::test_a_board_left_unrestored_is_rig_down_and_a_failed_gate_stays_the_tests",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_verdict.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_a_failure_in_an_earlier_invocation_makes_the_pass_flaky",
@@ -81968,7 +81978,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_hitl_verdict.py",
-          "line": 618,
+          "line": 635,
           "symbol": "def test_lane_junit_one_case_per_requested_test_rig_down_fails_flake_classified"
         },
         {
@@ -81977,7 +81987,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_hitl_verdict.py",
-          "line": 651,
+          "line": 668,
           "symbol": "def test_lane_junit_applies_quarantine_but_never_hides_a_down_rig"
         },
         {
@@ -81986,7 +81996,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_hitl_verdict.py",
-          "line": 668,
+          "line": 685,
           "symbol": "def test_lane_junit_is_read_by_rules_requirements"
         },
         {
@@ -81995,7 +82005,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_hitl_verdict.py",
-          "line": 688,
+          "line": 705,
           "symbol": "def test_cli_writes_the_lane_junit"
         },
         {
