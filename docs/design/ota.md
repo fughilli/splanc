@@ -108,8 +108,9 @@ loader (firmware/loader/loader_main.cpp), every boot:
      a refused offer.
 
 app (firmware/player_app/ota_app.cpp):
-  boot: crash-loop guard (RTC no-init counter of consecutive panic/WDT resets;
-        3 -> hand over to the loader, reason crash_loop). Pending verify -> arm the
+  boot: crash-loop guard (safe_start.cpp, docs/design/safe-start.md: 3 failed starts in a
+        row -> a safe start with small settings; 3 crashes in that too -> hand over to
+        the loader, reason crash_loop). Pending verify -> arm the
         RTC (LP) watchdog for 150 s; Arduino's verifyRollbackLater() returns true,
         so nothing is marked valid at boot.
   loop: health (boot.rs health): up >= 20 s AND render task ticking AND TLS identity

@@ -90,9 +90,12 @@ class Console:
         self.proc.stdin.write(line + "\n")
         self.proc.stdin.flush()
 
-    def ask(self, line: str, pattern: str, timeout: float) -> re.Match | None:
+    def ask(
+        self, line: str, pattern: str, timeout: float, since: float | None = None
+    ) -> re.Match | None:
         """Send `line` until something matches: a restart can swallow either."""
-        end, t0, sent = time.monotonic() + timeout, time.monotonic(), 0.0
+        end, sent = time.monotonic() + timeout, 0.0
+        t0 = time.monotonic() if since is None else since
         while time.monotonic() < end:
             if time.monotonic() - sent > 4:
                 self.send(line)
@@ -149,11 +152,43 @@ class Gate:
 
         return asyncio.run(go())
 
-    def map_sha(self) -> str:
+    def stored_map(self) -> bytes:
         import hitl_ota
+        import ota_core as oc
 
         self.tunnel()
-        return asyncio.run(hitl_ota._device_state(self.port)).get("map_sha", "")
+
+        async def go() -> bytes:
+            link, _ = await hitl_ota._session(self.port)
+            data = b""
+            try:
+                while True:
+                    ask = oc.pb.GetStoredMap(offset=len(data), max_len=1024)
+                    c = await oc.rpc(link, oc.client(get_stored_map=ask), "stored_map_chunk")
+                    data += c.data
+                    if not c.data or len(data) >= c.total_len:
+                        return data
+            finally:
+                await link.close()
+
+        return asyncio.run(go())
+
+    def same_map(self, want: bytes, what: str) -> None:
+        got = self.stored_map()
+        if not self.check(got == want, what):
+            import ota_core as oc
+
+            for n, d in (("before", want), ("now", got)):
+                b = oc.pb.MappingBundle.FromString(d)
+                parts = {
+                    f.name: len(v) if hasattr(v, "__len__") else str(v)[:120]
+                    for f, v in b.ListFields()
+                }
+                _log(f"map {n}: {len(d)} B, {len(b.map.leds)} LEDs, {parts}")
+            at = next(
+                (i for i, (a, b) in enumerate(zip(want, got)) if a != b), min(len(want), len(got))
+            )
+            _log(f"first difference at {at}: {want[at:at+16].hex()} / {got[at:at+16].hex()}")
 
     def ble_led_count(self, n: int) -> dict:
         import ota_core as oc
@@ -178,7 +213,7 @@ class Gate:
         self.con.send("CLOCK RESTART")
         time.sleep(3)
 
-    def fault(self, kind: int, want_map: str) -> None:
+    def fault(self, kind: int, want_map: bytes) -> None:
         name = core.FAULTS[kind]
         _log(f"--- {name}")
         self.check(
@@ -193,6 +228,11 @@ class Gate:
         w = self.welcome()
         for why in core.judge_safe(w, kind, NAME, LEDS):
             self.check(False, f"{name}: {why}")
+        # It is remembered once it has proved itself: a minute after a crash (kStableMs).
+        self.check(
+            self.con.ask("SAFE", r"safe starts until a setting changes", 90, since=t0) is not None,
+            f"{name}: remembered",
+        )
         self.con.ask("SAFE CUT", r"\[safe\] active=1", 20)
         time.sleep(1)
         self.restart()
@@ -207,10 +247,13 @@ class Gate:
         if self.check(self.active(0, 60), f"{name}: a normal start after the correction"):
             w = self.welcome()
             self.check(not w["safe"], f"{name}: the app is told nothing any more")
-            self.check(self.map_sha() == want_map, f"{name}: the map is back")
         self.con.ask("SAFE FAULT 0", r"\[safe\] active=0 fault=0", 30)
+        # The lamp only returns the map of the LEDs it drives: compare with all of them back.
         self.ble_led_count(LEDS)
         time.sleep(3)
+        self.restart()
+        if self.check(self.active(0, 60), f"{name}: a normal start with all LEDs"):
+            self.same_map(want_map, f"{name}: the map is back")
 
     def healthy(self) -> None:
         _log("--- a healthy lamp")
@@ -246,6 +289,7 @@ def run(args) -> int:
     from hitl_client import Reservation
     from provision import wire_provision_dut
 
+    os.environ["HITL_SERIAL_CAPTURE"] = "0"  # the console bridge owns the tty and logs it all
     bundle = _runfile(args.bundle)
     with ExitStack() as stack:
         r = Reservation(server=args.server or None, owner=args.owner, device=args.unit or None)
@@ -278,10 +322,11 @@ def run(args) -> int:
             assert r0.get("ok"), f"set-up over Bluetooth failed: {r0}"
             asyncio.run(core.rename(hitl_ota.WssLink(g.tunnel), NAME))
             time.sleep(35)  # fresh installs prove themselves; writes land
-            want = g.map_sha()
+            want = g.stored_map()
             assert want, "no map stored"
             if "healthy" in args.phases:
                 g.healthy()
+                g.same_map(want, "the map after plain restarts")
             for kind in (1, 2, 3, 4):
                 if str(kind) in args.phases:
                     g.fault(kind, want)
