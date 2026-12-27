@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 5768,
+    "test_cases": 5769,
     "test_cases_owned": 1035,
-    "test_cases_unowned": 4733,
+    "test_cases_unowned": 4734,
     "test_cases_quarantined": 0,
     "gaps": 75
   },
@@ -4114,7 +4114,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1608,
+        "cases": 1609,
         "owned": 192,
         "quarantined": 0,
         "owners": [
@@ -29954,6 +29954,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_ble_proof_core::test_genuine_peer_counts",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_ble_proof_core::test_genuine_peer_counts",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_ble_proof_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_ble_proof_core::test_members_on_wifi_ask_for_no_link_as_they_join",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_ble_proof_core::test_members_on_wifi_ask_for_no_link_as_they_join",
       "owner": null,
       "via": null,
       "status": "passed",
