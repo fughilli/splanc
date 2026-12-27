@@ -990,6 +990,15 @@ def test_mesh_gang_restart_give_up_is_a_rig_failure_not_a_test_fail():
     assert why == "no_matching_unit on hitl-rig-2"
 
 
+def test_mesh_spike_with_only_a_known_bad_pair_is_a_rig_failure():
+    log = (
+        "hitl_client.ReserveError: no reachable rig can run 2 esp32c6 DUTs over a sound radio"
+        " path: the only pair is a known bad one (SKIPPED known bad radio path a/b)"
+        " (rig http://hitl-rig-2:8087)\n"
+    )
+    assert vc.classify_attempt(log) == ("rig", "no_matching_unit on hitl-rig-2")
+
+
 SUSPENDED_ONLY = """\
 Traceback (most recent call last):
 hitl_client.ReserveError: no reachable host with a matching unit (device=any, \

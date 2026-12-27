@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from datetime import date
+from itertools import combinations
 
 # §4.4 exit: frames flow both ways in both cases with >= 95 % delivery at one hop.
 DELIVERY_MIN = 0.95
@@ -23,6 +25,50 @@ DELIVERY_MIN = 0.95
 # and judged on that; the full-power result stays in results.json as `<name>.full_pwr`.
 NEAR_PWR = 0x0C  # power byte (the sweep's middle step: ~8 dB under the template's 0x14;
 # the #1036 sweep delivered 98-100 % both ways there)
+
+
+@dataclass(frozen=True)
+class BadPath:
+    """Two boards whose radio path is known to lose frames, whatever the firmware."""
+
+    units: frozenset[str]
+    found: date
+    expires: date  # the first day the pair is measured again
+    evidence: str
+
+
+# mesh_spike judges the firmware over a sound path, so it does not measure over these.
+# An entry needs the control runs that clear both boards, and ends by itself: a rig changes.
+KNOWN_BAD_PATHS = (
+    BadPath(
+        frozenset({"c6-10ffcc", "c6-003f08"}),
+        found=date(2026, 12, 27),
+        expires=date(2027, 1, 10),
+        evidence="c6-10ffcc -> c6-003f08 delivers 49-89 % of broadcasts on the rig AP's channel"
+        " (train 1227-485 and 4 direct runs), 96-99 % the other way; the same day c6-10ffcc ->"
+        " c6-fa0324 99 %, c6-fa0324 -> c6-003f08 99.5 %, c6-11f914 -> c6-003f08 100 %",
+    ),
+)
+
+
+def bad_path(
+    units: list[str], today: date, known: tuple[BadPath, ...] = KNOWN_BAD_PATHS
+) -> BadPath | None:
+    """The entry that rules out measuring between these two units today, if any."""
+    pair = frozenset(units)
+    return next((p for p in known if p.units == pair and p.found <= today < p.expires), None)
+
+
+def sound_pair(
+    units: dict[str, bool], today: date, known: tuple[BadPath, ...] = KNOWN_BAD_PATHS
+) -> list[str] | None:
+    """Two of a rig's usable units ({name: free now}) with no known bad path between them:
+    the pair with the most free units, else by name. None if the rig has no such pair."""
+    pairs = [
+        list(p) for p in combinations(sorted(units), 2) if bad_path(list(p), today, known) is None
+    ]
+    return max(pairs, key=lambda p: sum(units[u] for u in p), default=None)
+
 
 # The idle (AP-less) phase's channel when the rig's hitl-autochan estimate can't be read:
 # the firmware's AP-less mesh default. It is NOT a good bench channel (see
