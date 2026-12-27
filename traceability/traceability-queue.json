@@ -35,10 +35,10 @@
     {
       "kind": "incomplete",
       "entity": "PR-14",
-      "message": "5/9 passed; 4 not run (//pi/hitl/harness:mdns_rename, //pi/hitl/harness:stable_identity)",
+      "message": "6/8 passed; 2 not run (//pi/hitl/harness:mdns_rename)",
       "route": "human-gate",
       "demanded_level": "hil",
-      "provided_level": "simulation"
+      "provided_level": "hitl"
     },
     {
       "kind": "incomplete",
@@ -106,10 +106,10 @@
     {
       "kind": "incomplete",
       "entity": "PR-27",
-      "message": "62/68 passed; 6 not run (//pi/hitl/harness:fx_bench_groups_netstack, //pi/hitl/harness:fx_bench_jit_netstack, //pi/hitl/harness:fx_bench_netstack)",
+      "message": "63/67 passed; 4 not run (//pi/hitl/harness:fx_bench_jit_netstack, //pi/hitl/harness:fx_bench_netstack)",
       "route": "human-gate",
       "demanded_level": "hil",
-      "provided_level": "simulation"
+      "provided_level": "hitl"
     },
     {
       "kind": "incomplete",
@@ -124,14 +124,6 @@
       "entity": "PR-29",
       "message": "28/38 passed; 10 not run (//pi/hitl/harness:fast_rejoin, //pi/hitl/harness:improv_fresh_join, //pi/hitl/harness:improv_wrong_password, //pi/hitl/harness:rejoin_loop, //pi/hitl/harness:upgrade_keeps_wifi)",
       "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "simulation"
-    },
-    {
-      "kind": "incomplete",
-      "entity": "PR-30",
-      "message": "25/27 passed; 2 not run (//pi/hitl/harness:rig_isolation)",
-      "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "simulation"
     },
@@ -500,12 +492,6 @@
     {
       "kind": "high-risk-open",
       "entity": "RISK-4",
-      "message": "high risk; mitigation is PARTIAL",
-      "route": "human-gate"
-    },
-    {
-      "kind": "high-risk-open",
-      "entity": "RISK-5",
       "message": "high risk; mitigation is PARTIAL",
       "route": "human-gate"
     },

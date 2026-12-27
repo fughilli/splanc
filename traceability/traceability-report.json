@@ -9,22 +9,22 @@
     "user_needs": 10,
     "user_needs_validated": 0,
     "requirements": 53,
-    "requirements_verified": 16,
+    "requirements_verified": 17,
     "requirements_under_verified": 5,
     "requirements_partial": 0,
     "requirements_failed": 0,
     "requirements_unverified": 9,
-    "requirements_incomplete": 23,
+    "requirements_incomplete": 22,
     "requirements_invalid": 0,
     "risks": 16,
-    "risks_mitigated": 3,
+    "risks_mitigated": 4,
     "mitigations": 16,
-    "mitigations_verified": 3,
-    "test_cases": 5852,
-    "test_cases_owned": 1035,
+    "mitigations_verified": 4,
+    "test_cases": 5856,
+    "test_cases_owned": 1039,
     "test_cases_unowned": 4817,
     "test_cases_quarantined": 0,
-    "gaps": 76
+    "gaps": 74
   },
   "attribution": {
     "mode": "model",
@@ -2657,12 +2657,14 @@
         "ran": true
       },
       "//pi/hitl/harness:fx_bench_groups_netstack": {
-        "cases": 0,
-        "owned": 0,
+        "cases": 1,
+        "owned": 1,
         "quarantined": 0,
-        "owners": [],
-        "synthetic": false,
-        "ran": false
+        "owners": [
+          "PR-27"
+        ],
+        "synthetic": true,
+        "ran": true
       },
       "//pi/hitl/harness:fx_bench_groups_netstack_imports": {
         "cases": 1,
@@ -3242,23 +3244,7 @@
         "synthetic": true,
         "ran": true
       },
-      "//pi/hitl/harness:netstack_c5_5ghz": {
-        "cases": 1,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": true,
-        "ran": true
-      },
       "//pi/hitl/harness:netstack_c5_5ghz_imports": {
-        "cases": 1,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": true,
-        "ran": true
-      },
-      "//pi/hitl/harness:netstack_c5_rx_sniff": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -3275,6 +3261,14 @@
         "ran": true
       },
       "//pi/hitl/harness:netstack_c5_sta_imports": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//pi/hitl/harness:netstack_c5_txrx": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -3451,12 +3445,14 @@
         "ran": true
       },
       "//pi/hitl/harness:rig_isolation": {
-        "cases": 0,
-        "owned": 0,
+        "cases": 3,
+        "owned": 2,
         "quarantined": 0,
-        "owners": [],
+        "owners": [
+          "PR-30"
+        ],
         "synthetic": false,
-        "ran": false
+        "ran": true
       },
       "//pi/hitl/harness:rig_isolation_imports": {
         "cases": 1,
@@ -3483,12 +3479,14 @@
         "ran": true
       },
       "//pi/hitl/harness:stable_identity": {
-        "cases": 0,
-        "owned": 0,
+        "cases": 1,
+        "owned": 1,
         "quarantined": 0,
-        "owners": [],
-        "synthetic": false,
-        "ran": false
+        "owners": [
+          "PR-14"
+        ],
+        "synthetic": true,
+        "ran": true
       },
       "//pi/hitl/harness:stable_identity_imports": {
         "cases": 1,
@@ -7044,9 +7042,9 @@
       }
     ],
     "granularity": {
-      "owned_by_literal": 252,
+      "owned_by_literal": 254,
       "owned_by_pattern": 775,
-      "owned_by_whole": 8,
+      "owned_by_whole": 10,
       "owned_by_tag": 0,
       "coarse_claims": 0
     }
@@ -18171,6 +18169,17 @@
       "synthetic": true
     },
     {
+      "case": "//pi/hitl/harness:fx_bench_groups_netstack#[target]",
+      "target": "//pi/hitl/harness:fx_bench_groups_netstack",
+      "path": "[target]",
+      "owner": "PR-27",
+      "via": "model",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//pi/hitl/harness:fx_bench_groups_netstack_imports#[target]",
       "target": "//pi/hitl/harness:fx_bench_groups_netstack_imports",
       "path": "[target]",
@@ -18612,28 +18621,8 @@
       "synthetic": true
     },
     {
-      "case": "//pi/hitl/harness:netstack_c5_5ghz#[target]",
-      "target": "//pi/hitl/harness:netstack_c5_5ghz",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
       "case": "//pi/hitl/harness:netstack_c5_5ghz_imports#[target]",
       "target": "//pi/hitl/harness:netstack_c5_5ghz_imports",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
-      "case": "//pi/hitl/harness:netstack_c5_rx_sniff#[target]",
-      "target": "//pi/hitl/harness:netstack_c5_rx_sniff",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -18654,6 +18643,16 @@
     {
       "case": "//pi/hitl/harness:netstack_c5_sta_imports#[target]",
       "target": "//pi/hitl/harness:netstack_c5_sta_imports",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//pi/hitl/harness:netstack_c5_txrx#[target]",
+      "target": "//pi/hitl/harness:netstack_c5_txrx",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -18792,6 +18791,43 @@
       "synthetic": true
     },
     {
+      "case": "//pi/hitl/harness:rig_isolation#hitl_rig_isolation::no_other_board_reachable_from_the_reservation",
+      "target": "//pi/hitl/harness:rig_isolation",
+      "path": "hitl_rig_isolation::no_other_board_reachable_from_the_reservation",
+      "owner": "PR-30",
+      "via": "model",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-30"
+      ],
+      "file": "pi/hitl/harness/hitl_rig_isolation.py"
+    },
+    {
+      "case": "//pi/hitl/harness:rig_isolation#hitl_rig_isolation::reserved_board_is_the_catalog_unit",
+      "target": "//pi/hitl/harness:rig_isolation",
+      "path": "hitl_rig_isolation::reserved_board_is_the_catalog_unit",
+      "owner": "PR-30",
+      "via": "model",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-30"
+      ],
+      "file": "pi/hitl/harness/hitl_rig_isolation.py"
+    },
+    {
+      "case": "//pi/hitl/harness:rig_isolation#hitl_rig_isolation::usb_duts_have_distinct_advertised_identities",
+      "target": "//pi/hitl/harness:rig_isolation",
+      "path": "hitl_rig_isolation::usb_duts_have_distinct_advertised_identities",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [],
+      "file": "pi/hitl/harness/hitl_rig_isolation.py"
+    },
+    {
       "case": "//pi/hitl/harness:rig_isolation_imports#[target]",
       "target": "//pi/hitl/harness:rig_isolation_imports",
       "path": "[target]",
@@ -18818,6 +18854,17 @@
       "owner": null,
       "via": null,
       "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//pi/hitl/harness:stable_identity#[target]",
+      "target": "//pi/hitl/harness:stable_identity",
+      "path": "[target]",
+      "owner": "PR-14",
+      "via": "model",
+      "status": "passed",
+      "level": "hitl",
       "declared": [],
       "synthetic": true
     },
@@ -73181,13 +73228,13 @@
       "basis": "own",
       "set": {
         "complete": false,
-        "members": 9,
-        "passed": 5,
+        "members": 8,
+        "passed": 6,
         "failed": 0,
         "error": 0,
         "skipped": 0,
         "missing": 0,
-        "not_run": 4,
+        "not_run": 2,
         "moved": 0,
         "quarantined": 0
       },
@@ -73258,28 +73305,17 @@
           "reason": "//pi/hitl/harness:mdns_rename has no evidence in this report"
         },
         {
-          "case": null,
+          "case": "//pi/hitl/harness:stable_identity#[target]",
           "target": "//pi/hitl/harness:stable_identity",
           "selector": "*whole*",
           "via": "model",
-          "state": "not-run",
-          "owned": false,
-          "level": "hitl",
-          "reason": "//pi/hitl/harness:stable_identity has no evidence in this report"
-        },
-        {
-          "case": "//pi/hitl/harness:stable_identity#[target]",
-          "target": "//pi/hitl/harness:stable_identity",
-          "selector": "lock",
-          "via": "lock",
-          "state": "not-run",
-          "owned": false,
-          "level": "simulation",
-          "reason": "//pi/hitl/harness:stable_identity has no evidence in this report"
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
         }
       ],
       "demanded_level": "hil",
-      "provided_level": "simulation",
+      "provided_level": "hitl",
       "satisfies": [
         "UN-5"
       ],
@@ -76380,13 +76416,13 @@
       "basis": "own",
       "set": {
         "complete": false,
-        "members": 68,
-        "passed": 62,
+        "members": 67,
+        "passed": 63,
         "failed": 0,
         "error": 0,
         "skipped": 0,
         "missing": 0,
-        "not_run": 6,
+        "not_run": 4,
         "moved": 0,
         "quarantined": 0
       },
@@ -76419,24 +76455,13 @@
           "level": "simulation"
         },
         {
-          "case": null,
+          "case": "//pi/hitl/harness:fx_bench_groups_netstack#[target]",
           "target": "//pi/hitl/harness:fx_bench_groups_netstack",
           "selector": "*whole*",
           "via": "model",
-          "state": "not-run",
-          "owned": false,
-          "level": "hitl",
-          "reason": "//pi/hitl/harness:fx_bench_groups_netstack has no evidence in this report"
-        },
-        {
-          "case": "//pi/hitl/harness:fx_bench_groups_netstack#[target]",
-          "target": "//pi/hitl/harness:fx_bench_groups_netstack",
-          "selector": "lock",
-          "via": "lock",
-          "state": "not-run",
-          "owned": false,
-          "level": "simulation",
-          "reason": "//pi/hitl/harness:fx_bench_groups_netstack has no evidence in this report"
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
         },
         {
           "case": null,
@@ -77011,7 +77036,7 @@
         }
       ],
       "demanded_level": "hil",
-      "provided_level": "simulation",
+      "provided_level": "hitl",
       "satisfies": [
         "UN-6"
       ],
@@ -77999,19 +78024,19 @@
     {
       "id": "PR-30",
       "title": "Isolate per-DUT USB/serial/debug by stable physical identity",
-      "status": "INCOMPLETE",
+      "status": "VERIFIED",
       "description": "Isolate USB/serial/debug resources by stable physical identity while preserving compatibility, so multi-DUT runs never flash/reset/inspect the wrong board.",
       "category": "risk-control",
       "basis": "own",
       "set": {
-        "complete": false,
+        "complete": true,
         "members": 27,
-        "passed": 25,
+        "passed": 27,
         "failed": 0,
         "error": 0,
         "skipped": 0,
         "missing": 0,
-        "not_run": 2,
+        "not_run": 0,
         "moved": 0,
         "quarantined": 0
       },
@@ -78021,20 +78046,18 @@
           "target": "//pi/hitl/harness:rig_isolation",
           "selector": "hitl_rig_isolation::no_other_board_reachable_from_the_reservation",
           "via": "model",
-          "state": "not-run",
-          "owned": false,
-          "level": "simulation",
-          "reason": "//pi/hitl/harness:rig_isolation has no evidence in this report"
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
         },
         {
           "case": "//pi/hitl/harness:rig_isolation#hitl_rig_isolation::reserved_board_is_the_catalog_unit",
           "target": "//pi/hitl/harness:rig_isolation",
           "selector": "hitl_rig_isolation::reserved_board_is_the_catalog_unit",
           "via": "model",
-          "state": "not-run",
-          "owned": false,
-          "level": "simulation",
-          "reason": "//pi/hitl/harness:rig_isolation has no evidence in this report"
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
         },
         {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_catalog_stable_identity::test_esp_duts_address_boards_by_stable_identity",
@@ -78263,7 +78286,7 @@
         }
       ],
       "demanded_level": "hitl",
-      "provided_level": "simulation",
+      "provided_level": "hitl",
       "satisfies": [
         "UN-8"
       ],
@@ -83178,7 +83201,7 @@
     {
       "id": "MIT-5",
       "title": "Isolate per-DUT USB/serial/debug by stable physical identity",
-      "status": "PARTIAL",
+      "status": "VERIFIED",
       "description": "Risk control for RISK-5 (Cross-device interference in multi-DUT environments); FUG-88 prose mitigation, specified as PR-30.",
       "basis": "derived",
       "derived_from": [
@@ -83641,7 +83664,7 @@
     {
       "id": "RISK-5",
       "title": "Cross-device interference in multi-DUT environments",
-      "status": "PARTIAL",
+      "status": "MITIGATED",
       "description": "The wrong board is flashed, reset, or inspected, harming UN-8 and invalidating automation confidence.",
       "basis": "derived",
       "derived_from": [
@@ -83878,7 +83901,6 @@
     "RISK-2",
     "RISK-3",
     "RISK-4",
-    "RISK-5",
     "RISK-13",
     "RISK-14"
   ],
@@ -83920,10 +83942,10 @@
     {
       "kind": "incomplete",
       "entity": "PR-14",
-      "message": "5/9 passed; 4 not run (//pi/hitl/harness:mdns_rename, //pi/hitl/harness:stable_identity)",
+      "message": "6/8 passed; 2 not run (//pi/hitl/harness:mdns_rename)",
       "route": "human-gate",
       "demanded_level": "hil",
-      "provided_level": "simulation"
+      "provided_level": "hitl"
     },
     {
       "kind": "incomplete",
@@ -83991,10 +84013,10 @@
     {
       "kind": "incomplete",
       "entity": "PR-27",
-      "message": "62/68 passed; 6 not run (//pi/hitl/harness:fx_bench_groups_netstack, //pi/hitl/harness:fx_bench_jit_netstack, //pi/hitl/harness:fx_bench_netstack)",
+      "message": "63/67 passed; 4 not run (//pi/hitl/harness:fx_bench_jit_netstack, //pi/hitl/harness:fx_bench_netstack)",
       "route": "human-gate",
       "demanded_level": "hil",
-      "provided_level": "simulation"
+      "provided_level": "hitl"
     },
     {
       "kind": "incomplete",
@@ -84009,14 +84031,6 @@
       "entity": "PR-29",
       "message": "28/38 passed; 10 not run (//pi/hitl/harness:fast_rejoin, //pi/hitl/harness:improv_fresh_join, //pi/hitl/harness:improv_wrong_password, //pi/hitl/harness:rejoin_loop, //pi/hitl/harness:upgrade_keeps_wifi)",
       "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "simulation"
-    },
-    {
-      "kind": "incomplete",
-      "entity": "PR-30",
-      "message": "25/27 passed; 2 not run (//pi/hitl/harness:rig_isolation)",
-      "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "simulation"
     },
@@ -84385,12 +84399,6 @@
     {
       "kind": "high-risk-open",
       "entity": "RISK-4",
-      "message": "high risk; mitigation is PARTIAL",
-      "route": "human-gate"
-    },
-    {
-      "kind": "high-risk-open",
-      "entity": "RISK-5",
       "message": "high risk; mitigation is PARTIAL",
       "route": "human-gate"
     },
