@@ -8,6 +8,7 @@ from p4_frontend_area_core import (
     PerfSample,
     bundle_at,
     check_boot,
+    frames,
     image_len,
     late_by_phase,
     late_mark,
@@ -95,6 +96,21 @@ class FrontEndAreaCoreTest(unittest.TestCase):
         self.assertIn("too few", late_mark(late_by_phase(few, 50)))
         # No reset before session 0: its first seconds count (no settle).
         self.assertEqual(late_by_phase([PerfSample(0, 1, 0, 1, 1, 0, 0.0)], 50).slot.reports, 1)
+
+    def test_frames(self):
+        s = [
+            PerfSample(-1, 1, 0, 0, 0, 0, 1.0, [100, 200, 300]),
+            PerfSample(-1, 0, 1, 0, 0, 0, 2.0, [13_000_000]),
+        ]
+        f = frames(s)
+        self.assertEqual(
+            (f.reports, f.frames, f.median, f.worst, f.late, f.over_31ms),
+            (2, 4, 300, 13_000_000, 2, 1),
+        )
+        self.assertEqual(frames([]).frames, 0)
+        # The late scenario's phases keep their reports for these stats.
+        late = late_by_phase([PerfSample(10, 0, 0, 1, 1), PerfSample(90, 0, 0, 1, 1)], 50)
+        self.assertEqual((len(late.slot_samples), len(late.area_samples)), (1, 1))
 
     def test_check_boot(self):
         ok_area = (

@@ -113,6 +113,38 @@ async def _arm(sock, want: str, timeout: float = 30.0):
             raise oc.OtaError(msg.code or "error", msg.message)
 
 
+def _perf_sample(r, offset: int, session: int, t: float) -> core.PerfSample:
+    # BASIC fills the per-frame ticks; the report's own rollups stay 0.
+    fc = [x.frame_cycles for x in r.ticks if x.frame_cycles]
+    return core.PerfSample(
+        offset,
+        r.overruns,
+        r.dropped_frames,
+        max(fc, default=r.frame_cycles_max),
+        sum(fc) // len(fc) if fc else r.frame_cycles_mean,
+        session,
+        t,
+        fc,
+    )
+
+
+async def idle(url: str, seconds: float) -> list[core.PerfSample]:
+    """Perf reports once a second for `seconds` with nothing being written: the baseline."""
+    sock, _ = await _sock(url, RESTART_S)
+    out: list[core.PerfSample] = []
+    try:
+        await sock.send(oc.client(set_perf=oc.pb.SetPerf(mode=1, interval_ms=0)))
+        await _arm(sock, "perf_report")
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < seconds:
+            await asyncio.sleep(1.0)
+            await sock.send(oc.client(get_perf_report=oc.pb.GetPerfReport()))
+            out.append(_perf_sample(await _arm(sock, "perf_report"), -1, 0, time.monotonic() - t0))
+    finally:
+        await sock.close()
+    return out
+
+
 async def update(
     url: str, pkg: bytes, *, cuts: list[int], on_cut, perf: bool, downgrade: bool = False
 ) -> list[core.PerfSample]:
@@ -157,19 +189,7 @@ async def update(
                     last_perf = time.monotonic()
                     await sock.send(oc.client(get_perf_report=oc.pb.GetPerfReport()))
                     r = await _arm(sock, "perf_report")
-                    # BASIC fills the per-frame ticks; the report's own rollups stay 0.
-                    fc = [t.frame_cycles for t in r.ticks if t.frame_cycles]
-                    samples.append(
-                        core.PerfSample(
-                            offset,
-                            r.overruns,
-                            r.dropped_frames,
-                            max(fc, default=r.frame_cycles_max),
-                            sum(fc) // len(fc) if fc else r.frame_cycles_mean,
-                            session,
-                            time.monotonic() - t0,
-                        )
-                    )
+                    samples.append(_perf_sample(r, offset, session, time.monotonic() - t0))
                     x = samples[-1]
                     print(
                         f"[perf] s{x.session} +{x.t:.0f}s at {x.offset} overruns {x.overruns}"
@@ -386,6 +406,8 @@ def scenario_late(res: Reservation, args, new_pkg: bytes) -> list[str]:
         url = f"wss://localhost:{local}/ws"
         os.environ.setdefault("HITL_FXB_RUNFILE", "_main/pi/hitl/harness/plasmaHueFixed.fxb")
         configure(url, BIG)
+        time.sleep(20)  # the resize reboot's own work
+        base = asyncio.run(idle(url, 90))
         for n in range(2):
             _, mark = since(res, 0)
             samples += asyncio.run(update(url, new_pkg, cuts=[], on_cut=None, perf=True))
@@ -394,6 +416,12 @@ def scenario_late(res: Reservation, args, new_pkg: bytes) -> list[str]:
                 raise HarnessError(f"update {n + 1}: the C6 never came up after it")
             time.sleep(20)  # the boot's own work, before the next update's reports
     late = core.late_by_phase(samples, split)
+    for name, ph in (
+        ("idle", core.frames(base)),
+        ("slot", core.frames(late.slot_samples)),
+        ("area", core.frames(late.area_samples)),
+    ):
+        print(f"[frames] {name}: {ph}", flush=True)
     print(
         f"[late] slot {late.slot} spread {late.slot.spread():.2f} counts {late.slot.counts}\n"
         f"[late] area {late.area} spread {late.area.spread():.2f} counts {late.area.counts}",

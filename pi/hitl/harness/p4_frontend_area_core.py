@@ -80,6 +80,7 @@ class PerfSample:
     frame_mean: int
     session: int = 0  # which connection (a forced reset starts the next one)
     t: float = 1e9  # seconds since that connection's update resumed
+    frames: list[int] = field(default_factory=list, repr=False)  # each frame's cycles
 
 
 # A forced reset's own reboot (Ethernet bring-up with DHCP, the effect starting, the session
@@ -115,6 +116,8 @@ class Late:
     # The RESUME_SETTLE_S after each resume (either phase), reported on its own so that
     # leaving it out of slot/area can't hide a slower restart.
     resumed: PhaseFrames = field(default_factory=PhaseFrames)
+    slot_samples: list = field(default_factory=list, repr=False)
+    area_samples: list = field(default_factory=list, repr=False)
 
 
 def late_by_phase(samples: list[PerfSample], split: int) -> Late:
@@ -128,6 +131,7 @@ def late_by_phase(samples: list[PerfSample], split: int) -> Late:
             ph = out.resumed
         else:
             ph = out.slot if s.offset <= split else out.area
+            (out.slot_samples if ph is out.slot else out.area_samples).append(s)
         ph.reports += 1
         ph.late += s.overruns + s.dropped
         ph.counts.append(s.overruns + s.dropped)
@@ -150,6 +154,45 @@ def late_verdict(late: Late, slack: float = 0.5, ratio: float = 1.25) -> str | N
             f"over 10% above the slot's ({late.slot.frame_mean_max})"
         )
     return None
+
+
+@dataclass
+class Frames:
+    """Frame times over a set of reports, for idle vs writing the slot vs the area."""
+
+    reports: int
+    frames: int
+    median: int  # cycles, over every frame
+    p99: int
+    worst: int
+    late: int  # overruns + dropped frames
+    over_31ms: int  # frames longer than 31 ms (the frame time at 1024 LEDs per output)
+
+    def __str__(self) -> str:
+        return (
+            f"{self.reports} reports, {self.frames} frames: median {self.median} p99 {self.p99}"
+            f" worst {self.worst} cycles, late {self.late}, over 31 ms {self.over_31ms}"
+        )
+
+
+CYCLES_PER_MS = 400_000  # the P4 (eco6) CPU at 400 MHz
+
+
+def frames(samples: list[PerfSample]) -> Frames:
+    fs = sorted(f for s in samples for f in s.frames)
+
+    def q(p: float) -> int:
+        return fs[min(len(fs) - 1, int(p * len(fs)))] if fs else 0
+
+    return Frames(
+        len(samples),
+        len(fs),
+        q(0.5),
+        q(0.99),
+        fs[-1] if fs else 0,
+        sum(s.overruns + s.dropped for s in samples),
+        sum(1 for f in fs if f > 31 * CYCLES_PER_MS),
+    )
 
 
 # The late scenario's pass mark, set before its run (coordinator, 2026-12-27): writing the
