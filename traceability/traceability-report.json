@@ -20,9 +20,9 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 5887,
+    "test_cases": 5896,
     "test_cases_owned": 1095,
-    "test_cases_unowned": 4792,
+    "test_cases_unowned": 4801,
     "test_cases_quarantined": 0,
     "gaps": 137
   },
@@ -1112,6 +1112,14 @@
         "synthetic": true,
         "ran": true
       },
+      "//firmware/player_app:ap_drop_test": {
+        "cases": 3,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
       "//firmware/player_app:apply_at_test": {
         "cases": 1,
         "owned": 0,
@@ -1685,6 +1693,14 @@
         "ran": true
       },
       "//firmware/player_app:relay_ffi_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//firmware/player_app:release_strings_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -2422,6 +2438,14 @@
         "quarantined": 0,
         "owners": [],
         "synthetic": false,
+        "ran": true
+      },
+      "//pi/hitl/harness:ap_drop_imports": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
         "ran": true
       },
       "//pi/hitl/harness:ble_capture_e2e_netstack": {
@@ -4033,7 +4057,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1555,
+        "cases": 1559,
         "owned": 192,
         "quarantined": 0,
         "owners": [
@@ -10126,6 +10150,33 @@
       "synthetic": true
     },
     {
+      "case": "//firmware/player_app:ap_drop_test#ap_drop::damaged_reserved_reason_ignored",
+      "target": "//firmware/player_app:ap_drop_test",
+      "path": "ap_drop::damaged_reserved_reason_ignored",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:ap_drop_test#ap_drop::group_addressed_acts",
+      "target": "//firmware/player_app:ap_drop_test",
+      "path": "ap_drop::group_addressed_acts",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:ap_drop_test#ap_drop::unicast_defined_reason_acts",
+      "target": "//firmware/player_app:ap_drop_test",
+      "path": "ap_drop::unicast_defined_reason_acts",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
       "case": "//firmware/player_app:apply_at_test#[target]",
       "target": "//firmware/player_app:apply_at_test",
       "path": "[target]",
@@ -12505,6 +12556,16 @@
     {
       "case": "//firmware/player_app:relay_ffi_test#[target]",
       "target": "//firmware/player_app:relay_ffi_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:release_strings_test#[target]",
+      "target": "//firmware/player_app:release_strings_test",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -20204,6 +20265,16 @@
       "file": "pi/hitl/ci/hitl_verdict.py"
     },
     {
+      "case": "//pi/hitl/harness:ap_drop_imports#[target]",
+      "target": "//pi/hitl/harness:ap_drop_imports",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//pi/hitl/harness:ble_capture_e2e_netstack#[target]",
       "target": "//pi/hitl/harness:ble_capture_e2e_netstack",
       "path": "[target]",
@@ -23166,6 +23237,46 @@
       "status": "passed",
       "declared": [],
       "file": "pi/hitl/tests/test_agent_manifest_check.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ap_drop_core::test_damaged_phase_fails_on_a_drop_or_a_closed_session_or_no_evidence",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ap_drop_core::test_damaged_phase_fails_on_a_drop_or_a_closed_session_or_no_evidence",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_ap_drop_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ap_drop_core::test_damaged_phase_passes_when_ignored_and_link_stays",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ap_drop_core::test_damaged_phase_passes_when_ignored_and_link_stays",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_ap_drop_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ap_drop_core::test_genuine_phase_fails_when_the_lamp_ignores_it",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ap_drop_core::test_genuine_phase_fails_when_the_lamp_ignores_it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_ap_drop_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ap_drop_core::test_genuine_phase_times_the_drop_and_the_rejoin",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ap_drop_core::test_genuine_phase_times_the_drop_and_the_rejoin",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_ap_drop_core.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ap_lock::test_a_deadline_hit_while_waiting_for_the_rig_locks_is_rig_side",
