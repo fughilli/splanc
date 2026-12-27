@@ -500,6 +500,7 @@ static void player_link_tune() {
   }
 }
 
+bool improv_ble_up() { return g_up; }
 bool improv_ble_rx_pending() { return g_up && s_head != s_tail; }
 
 void improv_ble_poll() {

@@ -194,6 +194,8 @@ void lm_ble_mesh_addr(uint8_t *out) __attribute__((weak));
 // This lamp's kind for its beacon (0 C6 player; the P4's front end says 1).
 uint32_t lm_mesh_kind() __attribute__((weak));
 uint32_t lm_mesh_state_load(uint8_t *buf, uint32_t cap) __attribute__((weak));
+// safe_start.h (weak: the loader and the P4's front end have none).
+bool lm_safe_start_active(void) __attribute__((weak));
 uint32_t lm_mesh_state_store(const uint8_t *buf, uint32_t len) __attribute__((weak));
 // main.cpp: drop the calling task (loopTask) strictly below the render task for a span of
 // mesh work, returning its priority for lm_prio_restore. Crypto never blocks render (PR-40):
@@ -1132,6 +1134,10 @@ void boot() {
   return;
 #endif
   if (g_mesh || !ns_mesh_size || !lm_mesh_state_load || !ns_mesh_state_len) return;
+  if (lm_safe_start_active && lm_safe_start_active()) {
+    Console().printf("[mesh] boot: off in a safe start\n");
+    return;
+  }
   uint8_t probe[8];
   if (lm_mesh_state_load(probe, sizeof probe) == 0) {
     discover("boot");

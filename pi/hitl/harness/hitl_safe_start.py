@@ -1,0 +1,310 @@
+"""HITL gate: a lamp whose saved settings stop it from starting comes back by itself
+(docs/design/safe-start.md).
+
+One C6 with the update loader, in one reservation. The dev image can arm one fault that stays
+over restarts and is tied to the stored LED count, as a real setting's fault would be. For each
+kind of failed start:
+
+  1. arm it and restart; touch nothing. The lamp must reach a safe start on its own.
+  2. over wss: Welcome.safe_start says why and what is off; name, map and LED count are kept.
+  3. forget the count (what a power cut does) and restart: a safe start at once.
+  4. correct the setting over BLUETOOTH: the lamp restarts normally, with its map.
+
+Faults: a crash before anything is up, a crash 8 s after boot (reachable by then), a hang until
+the watchdog, and a start with neither Bluetooth nor the network stack. Last, a crash that
+safe settings don't cure: the lamp must end in its update loader, still on Wi-Fi.
+
+And it must never trigger on a healthy lamp: planned restarts in quick succession, resets from
+outside, and two minutes with Wi-Fi off.
+
+    bazel test //pi/hitl/harness:safe_start_gate
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import base64
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import threading
+import time
+from contextlib import ExitStack
+
+import safe_start_gate_core as core
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+LEDS = 300  # more than a safe start drives
+NAME = "Safe start gate"
+
+
+def _log(s: str) -> None:
+    print(f"[safe-gate] {s}", flush=True)
+
+
+def _runfile(path: str) -> str | None:
+    if os.path.exists(path):
+        return path
+    from python.runfiles import runfiles
+
+    return runfiles.Create().Rlocation(path)
+
+
+class Console:
+    """The DUT's console, across its restarts: the bridge ends when the port re-enumerates, so
+    the rig starts it again until our end closes."""
+
+    def __init__(self, res, out: str | None) -> None:
+        self.res = res
+        self.lines: list[tuple[float, str]] = []
+        self.lock = threading.Lock()
+        self.log = open(os.path.join(out, "safe-start-serial.log"), "w") if out else None
+        loop = (
+            f"for i in $(seq 400); do python3 -u {res.tmp}/mesh_serial_bridge.py --seconds 7200; "
+            "sleep 0.3; done"
+        )
+        argv = res._ssh_base() + [f"{res.user}@{res.host}", "sh", "-c", shlex.quote(loop)]
+        self.proc = subprocess.Popen(
+            argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+        )
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self) -> None:
+        for raw in self.proc.stdout:
+            text = raw.rstrip("\n").partition(" ")[2]
+            with self.lock:
+                self.lines.append((time.monotonic(), text))
+            if self.log:
+                self.log.write(raw)
+                self.log.flush()
+
+    def since(self, t: float) -> list[str]:
+        with self.lock:
+            return [x for at, x in self.lines if at >= t]
+
+    def send(self, line: str) -> None:
+        self.proc.stdin.write(line + "\n")
+        self.proc.stdin.flush()
+
+    def ask(self, line: str, pattern: str, timeout: float) -> re.Match | None:
+        """Send `line` until something matches: a restart can swallow either."""
+        end, t0, sent = time.monotonic() + timeout, time.monotonic(), 0.0
+        while time.monotonic() < end:
+            if time.monotonic() - sent > 4:
+                self.send(line)
+                sent = time.monotonic()
+            for x in self.since(t0):
+                if m := re.search(pattern, x):
+                    return m
+            time.sleep(0.3)
+        return None
+
+    def close(self) -> None:
+        self.proc.kill()
+        if self.log:
+            self.log.close()
+
+
+class Gate:
+    def __init__(self, res, stack: ExitStack, con: Console) -> None:
+        self.res, self.stack, self.con = res, stack, con
+        self.ip, self.port, self.ble = "", 0, ""
+        self.fails: list[str] = []
+
+    def check(self, ok: bool, what: str) -> bool:
+        _log(f"{'ok  ' if ok else 'FAIL'} {what}")
+        if not ok:
+            self.fails.append(what)
+        return ok
+
+    def tunnel(self) -> int:
+        """Where the lamp is now: an unplanned restart can move it to another address."""
+        ip = core.last_lease(self.con.since(0))
+        if ip and ip != self.ip:
+            self.ip, self.port = ip, self.stack.enter_context(self.res.forward(ip, 443))
+        return self.port
+
+    def welcome(self, timeout: float = 90) -> dict:
+        import hitl_ota
+        import ota_core as oc
+
+        async def go() -> dict:
+            link = hitl_ota.WssLink(self.tunnel)
+            try:
+                w = await link.open(time.monotonic() + timeout)
+                hw = None
+                if not oc.in_loader(w):
+                    hw = await oc.rpc(
+                        link,
+                        oc.client(get_hardware_config=oc.pb.GetHardwareConfig()),
+                        "hardware_config_state",
+                    )
+                return core.welcome_dict(w, hw, oc.in_loader(w))
+            finally:
+                await link.close()
+
+        return asyncio.run(go())
+
+    def map_sha(self) -> str:
+        import hitl_ota
+
+        self.tunnel()
+        return asyncio.run(hitl_ota._device_state(self.port)).get("map_sha", "")
+
+    def ble_led_count(self, n: int) -> dict:
+        import ota_core as oc
+
+        frame = oc.client(set_hardware_config=oc.pb.SetHardwareConfig(channel=0, led_count=n))
+        rt = self.res.tmp
+        p = self.res.ssh_serialized(
+            f"PYTHONPATH={rt} python3 {rt}/hitl_ble_player.py exchange "
+            f"--frames-b64 {base64.b64encode(frame).decode()} --address {shlex.quote(self.ble)}",
+            capture=True,
+            timeout=240,
+        )
+        for line in reversed((p.stdout or "").splitlines()):
+            if line.startswith("{"):
+                return json.loads(line)
+        return {"ok": False, "error": (p.stderr or "")[-300:]}
+
+    def active(self, want: int, timeout: float) -> bool:
+        return self.con.ask("SAFE", rf"\[safe\] active={want} ", timeout) is not None
+
+    def restart(self) -> None:
+        self.con.send("CLOCK RESTART")
+        time.sleep(3)
+
+    def fault(self, kind: int, want_map: str) -> None:
+        name = core.FAULTS[kind]
+        _log(f"--- {name}")
+        self.check(
+            self.con.ask(f"SAFE FAULT {kind}", rf"\[safe\] active=0 fault={kind}", 30) is not None,
+            f"{name}: armed",
+        )
+        t0 = time.monotonic()
+        self.restart()
+        if not self.check(self.active(1, core.LIMIT_S), f"{name}: a safe start by itself"):
+            return
+        _log(f"{name}: back after {time.monotonic() - t0:.0f} s")
+        w = self.welcome()
+        for why in core.judge_safe(w, kind, NAME, LEDS):
+            self.check(False, f"{name}: {why}")
+        self.con.ask("SAFE CUT", r"\[safe\] active=1", 20)
+        time.sleep(1)
+        self.restart()
+        t0 = time.monotonic()
+        self.check(
+            self.active(1, 40) and core.starts(self.con.since(t0 - 3)) <= 1,
+            f"{name}: safe at once after a power cut",
+        )
+        r = self.ble_led_count(LEDS - 1)
+        self.check(bool(r.get("ok")), f"{name}: corrected over Bluetooth ({r.get('error', 'ok')})")
+        time.sleep(5)
+        if self.check(self.active(0, 60), f"{name}: a normal start after the correction"):
+            w = self.welcome()
+            self.check(not w["safe"], f"{name}: the app is told nothing any more")
+            self.check(self.map_sha() == want_map, f"{name}: the map is back")
+        self.con.ask("SAFE FAULT 0", r"\[safe\] active=0 fault=0", 30)
+        self.ble_led_count(LEDS)
+        time.sleep(3)
+
+    def healthy(self) -> None:
+        _log("--- a healthy lamp")
+        for _ in range(6):
+            self.restart()
+            self.con.ask("SAFE", r"\[safe\] active=", 20)
+        self.check(self.active(0, 40), "planned restarts in quick succession: normal")
+        t0 = time.monotonic()
+        self.con.ask("WIFI MODE offline force", r"\[wifi\] policy -> offline", 20)
+        time.sleep(130)
+        self.check(core.starts(self.con.since(t0)) == 0, "two minutes with Wi-Fi off: no restart")
+        self.check(self.active(0, 20), "Wi-Fi off: normal")
+        self.con.ask("WIFI MODE auto", r"\[wifi\] policy -> auto", 20)
+        self.con.ask("WIFI", core.LEASE.pattern, 90)
+
+    def loader(self) -> None:
+        _log("--- a crash that safe settings don't cure")
+        self.con.ask("SAFE FAULT 5", r"fault=5", 30)
+        t0 = time.monotonic()
+        self.restart()
+        got = self.con.ask("", r"recovery: reason=crash_loop", core.LIMIT_S)
+        self.check(got is not None, "it ends in the update loader")
+        self.check(core.starts(self.con.since(t0)) >= 6, "after three safe starts were tried")
+        try:
+            w = self.welcome(120)
+            self.check(w["loader"], "the loader answers over Wi-Fi")
+        except Exception as e:  # noqa: BLE001
+            self.check(False, f"the loader answers over Wi-Fi ({e})")
+
+
+def run(args) -> int:
+    import hitl_ota
+    from hitl_client import Reservation
+    from provision import wire_provision_dut
+
+    bundle = _runfile(args.bundle)
+    with ExitStack() as stack:
+        r = Reservation(server=args.server or None, owner=args.owner, device=args.unit or None)
+        r.acquire()
+        stack.callback(r.release)
+        helpers = ("mesh_serial_bridge.py", "hitl_ble_player.py", "hitl_improv.py", "improv.py")
+        r.scp_to([bundle, *(os.path.join(HERE, f) for f in helpers)])
+        flash = f"hitl-flash {r.tmp}/{os.path.basename(bundle)} --erase-fs --monitor --monitor-seconds 25"
+        fp = r.ssh_serialized(flash, capture=True, timeout=300)
+        boot = fp.stdout or ""
+        if fp.returncode != 0:
+            _log(boot[-3000:])
+            raise SystemExit(f"[safe-gate] FAIL: flash rc={fp.returncode}")
+        wire_provision_dut(r, *r.wifi(), 60)
+        con = Console(r, args.out)
+        stack.callback(con.close)
+        g = Gate(r, stack, con)
+        g.ble = core.ble_address(boot)
+        assert g.ble, "no Bluetooth address in the boot log"
+        try:
+            # Its settings: a map, a name and an LED count that a safe start doesn't drive.
+            g.restart()
+            assert con.ask("SAFE", r"\[safe\] active=0", 60), "no console"
+            deadline = time.monotonic() + 60
+            while not core.last_lease(con.since(0)) and time.monotonic() < deadline:
+                time.sleep(1)
+            g.tunnel()
+            asyncio.run(hitl_ota._upload_map(g.port, LEDS))
+            r0 = g.ble_led_count(LEDS)
+            assert r0.get("ok"), f"set-up over Bluetooth failed: {r0}"
+            asyncio.run(core.rename(hitl_ota.WssLink(g.tunnel), NAME))
+            time.sleep(35)  # fresh installs prove themselves; writes land
+            want = g.map_sha()
+            assert want, "no map stored"
+            if "healthy" in args.phases:
+                g.healthy()
+            for kind in (1, 2, 3, 4):
+                if str(kind) in args.phases:
+                    g.fault(kind, want)
+            if "loader" in args.phases:
+                g.loader()
+        finally:
+            con.close()
+            # The next user of this board gets a lamp without the fault.
+            r.ssh_serialized(flash.replace("25", "5"), capture=True, timeout=300)
+        _log(f"RESULT {'FAIL ' + '; '.join(g.fails) if g.fails else 'PASS'}")
+        return 1 if g.fails else 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--server", default=os.environ.get("HITL_SERVER"))
+    ap.add_argument("--owner", default=os.environ.get("HITL_OWNER", "safe_start"))
+    ap.add_argument("--unit", default=os.environ.get("HITL_DEVICE"), help="pin a DUT by name")
+    ap.add_argument("--bundle", default=os.environ.get("HITL_BUNDLE_RUNFILE", core.BUNDLE))
+    ap.add_argument("--phases", nargs="+", default=["healthy", "1", "2", "3", "4", "loader"])
+    ap.add_argument("--out", default=os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR"))
+    return run(ap.parse_args())
+
+
+if __name__ == "__main__":
+    sys.exit(main())
