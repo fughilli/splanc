@@ -28,6 +28,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import verdict_core as vc  # noqa: E402
 
+_OVERRIDES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "overrides.toml")
 _DEFAULT_Q = os.path.join(os.path.dirname(os.path.abspath(__file__)), "quarantine.toml")
 
 
@@ -113,6 +114,16 @@ def main(argv=None) -> int:
             print(f"::warning title=HITL flaky {r.label}::{r.why}")
         elif r.verdict == vc.QUARANTINED and r.quarantined_outcome != vc.PASS:
             print(f"::warning title=HITL quarantined {r.label}::{r.quarantined_outcome}: {r.why}")
+    try:
+        exempt = vc.path_limited(_read(_OVERRIDES))
+    except (OSError, ValueError):
+        exempt = set()
+    for label, minutes in sorted(vc.over_board_budget(runs, _read, exempt).items()):
+        print(
+            f"::warning title=HITL board time {label}::held a board for {minutes:.0f} min; the "
+            f"budget is {vc.BOARD_BUDGET_MIN:.0f} min per suite. Share one reservation, or gate it "
+            "by path (pi/hitl/ci/overrides.toml [gated])"
+        )
     if a.summary:
         with open(a.summary, "a") as f:
             f.write(md)

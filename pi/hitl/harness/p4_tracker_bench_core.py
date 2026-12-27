@@ -165,6 +165,29 @@ def verdict(internal: Run, psram: Run) -> list[str]:
     return why
 
 
+STACK = 12288  # the released stack (tracker_service.cpp kTaskStack)
+
+
+def pair_order(pairs: int) -> list[str]:
+    """The boots of the comparison: pairs of both modes, the first of a pair alternating (a
+    board that drifts over the run then favours neither)."""
+    a, b = "INTERNAL", "INTERNAL32"
+    return [m for k in range(pairs) for m in ((a, b) if k % 2 == 0 else (b, a))]
+
+
+def verdict_start(r: Run) -> list[str]:
+    """Why the released tracker task does not run here; empty = pass."""
+    if r.placement != "internal RAM" or r.stack != STACK:
+        return [
+            f"not started in internal RAM with {STACK} B ({r.placement or 'not started'}, {r.stack})"
+        ]
+    if r.panic:
+        return [f"crashed: {r.panic}"]
+    if not r.locked or not r.quiet.fps or not r.quiet.pose_us:
+        return ["it never locked onto the synthetic tracker, or the lights stopped"]
+    return []
+
+
 @dataclass
 class PairsVerdict:
     why: list[str]
@@ -180,7 +203,7 @@ def verdict_pairs(pairs: list[tuple[Run, Run]]) -> PairsVerdict:
     with its standard error: mean - 2 * SE must stay above -MAX_FPS_DROP."""
     why = []
     for k, (new, ref) in enumerate(pairs):
-        for name, r, want in (("12 KB", new, 12288), ("32 KB", ref, 32768)):
+        for name, r, want in (("12 KB", new, STACK), ("32 KB", ref, 32768)):
             tag = f"pair {k + 1} {name}"
             if r.placement != "internal RAM" or r.stack != want:
                 why.append(
