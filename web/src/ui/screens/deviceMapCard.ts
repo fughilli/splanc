@@ -26,6 +26,7 @@ import { learnDeviceMap } from "../../store/previewMap";
 import { sampleMapCardTitle } from "../../store/sampleNames";
 import { appState } from "../app/state";
 import { Button, icon, toast } from "../kit";
+import { PARTIAL_MAP_TEXT, PartialMapError } from "../../geom/mapComplete";
 import type { Router } from "../app/router";
 import { loadCreds } from "./bridgeLive";
 import { formatMapCardDate, renderMapCardMeta, type MapCardMeta } from "./libraryCard";
@@ -82,7 +83,9 @@ export function deviceMapTitle(info: Pick<DeviceMapInfo, "deviceName">): string 
 export function deviceMapMeta(info: DeviceMapInfo): MapCardMeta {
   const detail = info.mapped === undefined
     ? `${Math.max(1, Math.round(info.totalLen / 1024))} KB`
-    : info.interpolated ? `${info.interpolated} interpolated` : "all mapped";
+    : info.partial
+      ? `${info.mapped + (info.interpolated ?? 0)} loaded`
+      : info.interpolated ? `${info.interpolated} interpolated` : "all mapped";
   return { ledCount: info.ledCount, detail, date: formatMapCardDate(info.createdAt, true) };
 }
 
@@ -101,9 +104,14 @@ export async function calibrateFromDevice(
     navigate(route);
   } catch (e) {
     const code = (e as { code?: string }).code;
-    toast(code === "no_map" ? "This device has no map to calibrate against yet" : `Couldn't copy the map: ${msg(e)}`, {
-      error: true,
-    });
+    toast(
+      code === "no_map"
+        ? "This device has no map to calibrate against yet"
+        : e instanceof PartialMapError
+          ? PARTIAL_MAP_TEXT
+          : `Couldn't copy the map: ${msg(e)}`,
+      { error: true },
+    );
   }
 }
 
@@ -203,7 +211,7 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
       toast("Map saved to library");
       router.navigate(`/map/${id}`);
     } catch (e) {
-      toast(`Couldn't copy the map: ${msg(e)}`, { error: true });
+      toast(e instanceof PartialMapError ? e.message : `Couldn't copy the map: ${msg(e)}`, { error: true });
       void probe();
     }
   }
@@ -289,13 +297,24 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
         renderMapCardMeta(meta, deviceMapMeta(s.info));
         info.append(badge("Not in library", "warn"));
         if (s.bundle) void thumbFromBundle(thumb, s.bundle);
+        if (s.info.partial) {
+          // Viewable, never saved (store/mapStore.ts refuses it too): saved, it could be sent
+          // back and replace the full map on the lamp.
+          const note = document.createElement("p");
+          note.className = "devmap-note metric";
+          note.textContent = PARTIAL_MAP_TEXT;
+          info.append(note);
+        } else {
+          actions.append(
+            Button({ label: "Save to library", icon: "download", onClick: () => run("Copying the map…", save) }),
+          );
+        }
         actions.append(
-          Button({ label: "Save to library", icon: "download", onClick: () => run("Copying the map…", save) }),
           Button({ label: "Preview", icon: "eye", variant: "quiet", onClick: () => run("Reading the map…", preview) }),
         );
         break;
     }
-    if (imu !== "none") {
+    if (imu !== "none" && !(s.kind === "unsaved" && s.info.partial)) {
       calibrate.disabled = imu !== "ready";
       actions.append(calibrate);
     }
