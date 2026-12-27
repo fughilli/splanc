@@ -9,14 +9,6 @@
       "provided_level": "simulation"
     },
     {
-      "kind": "stale",
-      "entity": "PR-13",
-      "message": "passing evidence recorded against another build than the current one: hitl_e2e.flash_boot::ble_advertising, hitl_e2e.improv_provision::provisioned, hitl_e2e.websocket_checks::agent_manifest, hitl_e2e.websocket_checks::cert_page, hitl_e2e.websocket_checks::rename, hitl_e2e.websocket_checks::time_sync, hitl_e2e.websocket_checks::ws_connect",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
-    },
-    {
       "kind": "under-verified",
       "entity": "PR-18",
       "message": "demands hil, best passing evidence is simulation",
@@ -30,22 +22,6 @@
       "message": "demands hil but has no analysis/simulation evidence backing the physical result",
       "route": "autonomous",
       "demanded_level": "hil",
-      "provided_level": "hitl"
-    },
-    {
-      "kind": "flaky",
-      "entity": "PR-21",
-      "message": "passed only on a retry: [target]",
-      "route": "human-gate",
-      "demanded_level": "hil",
-      "provided_level": "hitl"
-    },
-    {
-      "kind": "stale",
-      "entity": "PR-23",
-      "message": "passing evidence recorded against another build than the current one: hitl_e2e.run::completed",
-      "route": "human-gate",
-      "demanded_level": "hitl",
       "provided_level": "hitl"
     },
     {
@@ -63,14 +39,6 @@
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "simulation"
-    },
-    {
-      "kind": "stale",
-      "entity": "PR-35",
-      "message": "passing evidence recorded against another build than the current one: hitl_e2e.websocket_checks::board_caps, hitl_e2e.websocket_checks::build_info",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
     },
     {
       "kind": "incomplete",
@@ -117,6 +85,14 @@
       "entity": "PR-40",
       "message": "no source annotation implements it",
       "route": "autonomous"
+    },
+    {
+      "kind": "flaky",
+      "entity": "PR-41",
+      "message": "passed only on a retry: [target]",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
     },
     {
       "kind": "no-implementation",
@@ -239,21 +215,16 @@
       "route": "autonomous"
     },
     {
-      "kind": "failed",
+      "kind": "flaky",
       "entity": "PR-53",
-      "message": "failing evidence: [target]",
+      "message": "passed only on a retry: [target]",
       "route": "human-gate",
-      "demanded_level": "hitl"
-    },
-    {
-      "kind": "no-implementation",
-      "entity": "PR-53",
-      "message": "no source annotation implements it",
-      "route": "autonomous"
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
     },
     {
       "kind": "pyramid",
-      "entity": "PR-54",
+      "entity": "PR-53",
       "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
       "route": "autonomous",
       "demanded_level": "hitl",
@@ -261,9 +232,30 @@
     },
     {
       "kind": "no-implementation",
+      "entity": "PR-53",
+      "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
+      "kind": "failed",
+      "entity": "PR-54",
+      "message": "failing evidence: [target]",
+      "route": "human-gate",
+      "demanded_level": "hitl"
+    },
+    {
+      "kind": "no-implementation",
       "entity": "PR-54",
       "message": "no source annotation implements it",
       "route": "autonomous"
+    },
+    {
+      "kind": "flaky",
+      "entity": "PR-55",
+      "message": "passed only on a retry: [target]",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
     },
     {
       "kind": "pyramid",
@@ -282,13 +274,19 @@
     {
       "kind": "unattributed-failure",
       "entity": "//pi/hitl/ci:hitl_verdict",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_gateway_absent failed and is owned by no requirement",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_invite failed and is owned by no requirement",
       "route": "autonomous"
     },
     {
       "kind": "unattributed-failure",
       "entity": "//pi/hitl/harness:bridge_mesh_join",
       "message": "//pi/hitl/harness:bridge_mesh_join#[target] error and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ap_drop declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
@@ -534,6 +532,12 @@
     {
       "kind": "unclaimed-tag",
       "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_ble_relay declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
       "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_clock_schedule declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
@@ -547,6 +551,12 @@
       "kind": "unclaimed-tag",
       "entity": "PR-36",
       "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_gateway declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_gateway_absent declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
@@ -691,6 +701,12 @@
       "kind": "unclaimed-tag",
       "entity": "PR-36",
       "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:p4_eth_runtime declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:p4_reserve_faults declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
