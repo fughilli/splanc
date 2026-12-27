@@ -70,6 +70,21 @@
     "C6 flasher carried by the P4: into the C6's flasher": {
       "margin": 16384,
       "why": "As //firmware/p4/c6flash:layout_test."
+    },
+    "P4 USB bundle: c6_bundle.bin": {
+      "margin": 262144,
+      "warn": 524288,
+      "why": "The C6 front end the P4 carries, in its slot's area after the partition table (firmware/p4/frontend_area: 2 MB each). Fail under 256 KiB, warn under 512 KiB: the front end is ~1.0 MB compressed and grows with the C6 app; the areas can only grow by moving the second one, which an update can do (nothing else lives there)."
+    },
+    "P4 update: front end into the slot's area": {
+      "margin": 262144,
+      "warn": 524288,
+      "why": "The C6 front end the P4 carries, in its slot's area after the partition table (firmware/p4/frontend_area: 2 MB each). Fail under 256 KiB, warn under 512 KiB: the front end is ~1.0 MB compressed and grows with the C6 app; the areas can only grow by moving the second one, which an update can do (nothing else lives there)."
+    },
+    "P4 update: whole payload into a 1.19.x slot": {
+      "margin": 32768,
+      "warn": 65536,
+      "why": "A 1.19.x lamp writes the whole update payload (image, padding to 4 KB, C6 front end) into its 3 MB slot and refuses a bigger one: while updates from 1.19.x are supported, this is the P4's real limit, not the app slot (whose levels stay at 88/92 KiB so the room the front end left can be used). Fail under 32 KiB, warn under 64 KiB. Remove this entry and its check when updating from 1.19.x is dropped (clients would then route 1.19.x lamps through a bridge release)."
     }
   }
 }
