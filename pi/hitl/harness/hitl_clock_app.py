@@ -29,11 +29,11 @@ import argparse
 import asyncio
 import json
 import os
-import shlex
 import sys
 import time
 
 import clock_app_core as core
+import dut_console
 import hitl_ws
 from hitl_effect_store import _b64, _rlocation, compile_src, connect, hello, line_map
 
@@ -222,11 +222,7 @@ def run(args) -> int:
 
         def restart() -> str:
             # The USB console: a soft reset (esp_restart) with a fresh carry record.
-            cmd = (
-                "stty -F /dev/ttyACM0 raw -echo 115200 2>/dev/null; "
-                "timeout 8 cat /dev/ttyACM0 & sleep 2; "
-                f"printf '%s\\n' {shlex.quote('CLOCK RESTART')} > /dev/ttyACM0; wait"
-            )
+            cmd = dut_console.window_cmd(8, "CLOCK RESTART", lead=2)
             p = r.ssh_serialized(cmd, capture=True, timeout=60)
             out = (p.stdout or "") + (p.stderr or "")
             _log("[clk] console:\n" + out[-1200:])
