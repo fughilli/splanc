@@ -273,6 +273,23 @@ def test_a_rig_ble_stall_is_rig_down_naming_the_rig():
     assert vc.classify_attempt(log) == ("rig", "rig_ble on hitl-rig-2")
 
 
+def test_a_board_left_unrestored_is_rig_down_and_a_failed_gate_stays_the_tests():
+    # safe_start_gate on rig-1 (train 1227-503): every check passed, then the flash that
+    # puts the board back to a plain image ran out of time. Never a pass (the next user
+    # would get the fault image), named as the rig's, after the test's RESULT.
+    log = (
+        "reserved: id=c0dba19951f7db87 on http://hitl-rig-1:8087 unit=c6-711f48 class=pr-ci\n"
+        "[safe-gate] ok   the loader answers over Wi-Fi\n"
+        "[restore] flash still running after 300 s; its output so far:\n"
+        "[safe-gate] RESULT PASS\n"
+        "rig could not restore DUT c6-711f48 after the test: the restore flash ran out of "
+        "time (300 s)\n"
+    )
+    assert vc.classify_attempt(log) == ("rig", "dut_restore on hitl-rig-1")
+    failed = log.replace("[safe-gate] RESULT PASS", "[safe-gate] RESULT FAIL x\n[safe-gate] FAIL x")
+    assert vc.classify_attempt(failed)[0] == "test"
+
+
 def test_a_failure_marker_beats_a_rig_line():
     log = OFF_MARGIN + "hitl_client.ReserveError: reservation y did not activate within 60s\n"
     assert vc.classify_attempt(log)[0] == "test"

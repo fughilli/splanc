@@ -95,6 +95,10 @@ _RIG_DOWN = [
     # The flash left a DUT in its update loader, not the app (provision.check_not_in_loader,
     # hitl-flash's own "RIG:" line): rig trouble, named with the unit and the loader's reason.
     ("dut_in_loader", re.compile(r"\bcame up in its update loader after the flash\b")),
+    # A test that left its board with a fault image could not flash it back (the restore
+    # after the test; hitl_safe_start.restore): the next user would get a broken lamp. A
+    # failure marker before this line still makes it the test's own failure.
+    ("dut_restore", re.compile(r"\brig could not restore DUT \S+ after the test\b")),
 ]
 # The rig went away UNDER a running test (hitl_client.RigLost: the holder's container
 # or reservation vanished mid-test — a daemon restart that could not re-adopt it, a
