@@ -1159,8 +1159,11 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             return None;
         };
         let heard = self.neighbours.iter().flatten().map(|n| n.last_us).max();
-        // This lamp's own Bluetooth connect holds the radio: not listening on the channel.
-        let listening = !self.node.backhaul.ble_leg().is_some_and(|b| b.connecting.is_some());
+        // This lamp's own full-duty Bluetooth connect holds the radio: not listening on the
+        // channel. A gentle one (a quarter of the air) leaves Wi-Fi the radio, so it counts.
+        let listening = !self.node.backhaul.ble_leg().is_some_and(|b| {
+            matches!(b.connecting, Some((crate::ble_leg::Order::Connect { gentle: false, .. }, _, _)))
+        });
         let step = self.camp.step(now_us, s.channel, heard, self.heard_channel(now_us), listening);
         if let Some(h) = step.home {
             self.set_channel(h);

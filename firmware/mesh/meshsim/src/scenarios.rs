@@ -3665,12 +3665,12 @@ fn a_camped_member_deaf_in_its_own_bluetooth_connect_does_not_sweep() {
     w.nodes[2].radio_ch = 0;
     w.run_until(15_000, |w| w.nodes[2].synced(SESSION)).expect("c syncs");
     w.run_ms(2_000);
-    // 8.5 s in its own connects (two ran back to back on rig-2, then nothing was heard until
+    // 8.5 s in its own full-duty connects (two ran back to back on rig-2, then nothing was heard until
     // the next advert): deaf to the mesh both ways, longer than CAMP_LOST_US.
     for ms in (0..8_500).step_by(10) {
         let t = w.local(2);
         if let Some(b) = w.nodes[2].stack.node.backhaul.ble_leg() {
-            b.connecting = Some((Order::Connect { addr: [9; 6], node: 0x2002 }, Why::Discover, t));
+            b.connecting = Some((Order::Connect { addr: [9; 6], node: 0x2002, gentle: false }, Why::Parent, t));
         }
         for i in 0..2 {
             w.air.link_loss(i, 2, if ms < 8_500 { 1.0 } else { 0.0 });
