@@ -15,11 +15,18 @@
 
 namespace lm_mesh_phone_net {
 
-constexpr uint32_t kSmall = 2048;           // refusals up to this size count (an effect's 3 KB scratch has a fallback)
+// What counts as a refusal (main.cpp): DMA memory of these sizes, which is what the Bluetooth
+// controller asks for (116 to 324 B seen). Not an effect's 3 KB scratch or the 2 KB of a Wi-Fi
+// upload, which have fallbacks, nor the 24 B refused now and then on a healthy lamp on Wi-Fi.
+constexpr uint32_t kSmallest = 100;
+constexpr uint32_t kSmall = 2048;
 constexpr uint32_t kRefusals = 3;           // this many since the last delivered answer...
 constexpr int64_t kSettleMs = 3000;         // ...and none delivered this long after the latest: fire
+constexpr int64_t kNoEndMs = 10000;         // ...or, when they don't stop, this long after the first: fire
 constexpr int64_t kStuckMs = 10000;         // one refusal, and an answer waits this long to be taken: fire
-constexpr uint32_t kBadConns = 3;           // connections in a row with a refusal and no answer: fire
+constexpr uint32_t kBadConns = 3;           // connections in a row that ended without their answer: fire
+constexpr int64_t kStaleMs = 30 * 1000;     // refusals this long after the previous one start a new count
+constexpr int64_t kRowMs = 120 * 1000;      // no phone for this long ends the row of connections
 constexpr int64_t kLeaveMs = 400;           // from telling the mesh to going off (the note's airtime)
 constexpr int64_t kWaitMs = 3 * 60 * 1000;  // no phone for this long: the mesh may come back
 constexpr int64_t kWaitMaxMs = 30 * 60 * 1000;     // doubled when it fires again, up to this
@@ -31,9 +38,10 @@ struct In {
   int64_t now_ms;
   bool member;         // the mesh is on, as a member (not only listening)
   bool phone;          // a Bluetooth central is connected
-  uint32_t refused;    // refusals of kSmall or less since boot
+  uint32_t refused;    // refusals (kSmallest to kSmall) since boot
   uint32_t delivered;  // answers the phone has acknowledged whole since boot (Answers)
   bool stuck;          // an answer has waited kStuckMs to be acknowledged
+  bool holed;          // the latest answer lost a piece (Answers)
 };
 
 // Counts the answers that arrived whole. The controller acknowledges the pieces it was given;
@@ -41,13 +49,15 @@ struct In {
 // nothing (580+580 short of memory: every connection silent, every one "acknowledged").
 struct Answers {
   bool waiting = false, whole = true;
+  bool holed = false;  // the latest answer on this connection lost a piece
   uint32_t lost0 = 0, delivered = 0;
 
   // Each loop pass: is an answer waiting to be acknowledged, a phone there, pieces lost since boot.
   uint32_t step(bool wait, bool phone, uint32_t lost) {
-    if (lost != lost0) whole = false;
+    if (!phone) holed = false;
+    if (lost != lost0) whole = false, holed = phone;
     lost0 = lost;
-    if (waiting && !wait && phone && whole) delivered++;
+    if (waiting && !wait && phone && whole) delivered++, holed = false;
     if (!wait) whole = true;
     waiting = wait;
     return delivered;
@@ -58,11 +68,11 @@ enum class Act { kNone, kTell, kOff, kOn };
 
 struct Net {
   bool started = false;
-  // since the last delivered answer
+  // since the last delivered answer, none more than kStaleMs after the one before
   uint32_t refused0 = 0, delivered0 = 0, seen = 0;
-  int64_t last_refusal = 0;
+  int64_t first_refusal = 0, last_refusal = 0;
   // this connection
-  bool phone = false;
+  bool phone = false, holed = false;
   uint32_t conn_refused0 = 0, conn_delivered0 = 0;
   uint32_t bad_conns = 0;
   // off
@@ -81,9 +91,10 @@ struct Net {
     if (in.delivered != delivered0) {
       delivered0 = in.delivered;
       refused0 = seen = in.refused;
-      bad_conns = 0;
     }
+    if (in.now_ms - last_refusal >= kStaleMs) refused0 = seen;
     if (in.refused != seen) {
+      if (seen == refused0) first_refusal = in.now_ms;
       seen = in.refused;
       last_refusal = in.now_ms;
     }
@@ -92,9 +103,16 @@ struct Net {
       conn_delivered0 = in.delivered;
     } else if (!in.phone && phone) {
       quiet_since = in.now_ms;
-      if (in.refused != conn_refused0 && in.delivered == conn_delivered0) bad_conns++;
+      if (holed || (in.refused != conn_refused0 && in.delivered == conn_delivered0)) {
+        bad_conns++;
+      } else if (in.delivered != conn_delivered0) {
+        bad_conns = 0;
+      }
+    } else if (!in.phone && in.now_ms - quiet_since >= kRowMs) {
+      bad_conns = 0;
     }
     phone = in.phone;
+    holed = in.holed;
 
     if (off) {
       if (in.member) {  // on again some other way (the app's join)
@@ -120,7 +138,8 @@ struct Net {
       return Act::kOff;
     }
     const uint32_t n = in.refused - refused0;
-    const bool silent = n >= kRefusals && in.now_ms - last_refusal >= kSettleMs;
+    const bool silent =
+        n >= kRefusals && (in.now_ms - last_refusal >= kSettleMs || in.now_ms - first_refusal >= kNoEndMs);
     if (!silent && !(n >= 1 && in.stuck) && bad_conns < kBadConns) return Act::kNone;
     wait = fired != 0 && in.now_ms - fired_at < kForgetMs ? (wait * 2 < kWaitMaxMs ? wait * 2 : kWaitMaxMs) : first;
     fired++;
