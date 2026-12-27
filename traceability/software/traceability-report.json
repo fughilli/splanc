@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 5833,
+    "test_cases": 5835,
     "test_cases_owned": 1034,
-    "test_cases_unowned": 4799,
+    "test_cases_unowned": 4801,
     "test_cases_quarantined": 0,
     "gaps": 76
   },
@@ -4168,7 +4168,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1654,
+        "cases": 1656,
         "owned": 192,
         "quarantined": 0,
         "owners": [
@@ -30993,6 +30993,16 @@
       "file": "pi/hitl/tests/test_mesh_invite_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_invite_core::test_camp_lines",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_invite_core::test_camp_lines",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_invite_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_invite_core::test_forge_parts_fit_the_console_line",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_invite_core::test_forge_parts_fit_the_console_line",
@@ -31046,6 +31056,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_invite_core::test_verdict_ble",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_invite_core::test_verdict_ble",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_invite_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_invite_core::test_verdict_camp",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_invite_core::test_verdict_camp",
       "owner": null,
       "via": null,
       "status": "passed",
