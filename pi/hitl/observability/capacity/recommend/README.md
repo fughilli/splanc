@@ -23,7 +23,7 @@ candidate, and compares the same jobs.
 | `fleet_status_snapshot.json`                     | the rigs' `/status` on 2026-12-16, used when a rig cannot be reached                                                                                                                               |
 | `test_caprec.py`                                 | unit tests; the replay test needs `SCHEDSIM_DIR`                                                                                                                                                   |
 | `../gen_dashboard.py`                            | the "What to add to the pool?" section of the `hitl-capacity` dashboard                                                                                                                            |
-| `.github/workflows/hitl-capacity-recommend.yaml` | the daily refresh                                                                                                                                                                                  |
+| `.github/workflows/hitl-capacity-recommend.yaml` | the weekly refresh                                                                                                                                                                                 |
 
 The simulator is **not copied**. It is the scheduler simulator in hitl-reserve
 (`tools/schedsim`, PR #24), imported from a checkout (`--schedsim` or `SCHEDSIM_DIR`; the
@@ -67,7 +67,8 @@ it) and counted as unserved.
    of build (a reduction of at least `min_reduction_pct` whose 90% interval excludes
    zero). The **buying order** is greedy: add the best-value item, re-replay with it
    bought, repeat (`bundle_steps` deep, the `bundle_width` best-value candidates each
-   step). The top recommendations and the bundle are also replayed at ×1.5 and ×2 demand.
+   step). The top recommendation and the bundle are also replayed at ×1.5 demand, on the
+   `growth_days` days in the middle by job count: on a busy day ×1.5 never drains.
 
 ## Output: `recommendations.json`
 
@@ -98,10 +99,19 @@ python3 run_caprec.py evaluate --bank bank.json.gz --schedsim $S \
     --status-hosts hitl-rig-1,hitl-rig-2,hitl-rig-4,hitl-rig-5 --out recommendations.json
 ```
 
-A full run (7 days, ~30 candidates, a 4-step bundle, growth ×1.5/×2) takes about
-15–25 min on 6 cores. The heaviest days dominate.
+**Keep the search small.** One fleet over 7 days costs about 3 min on a CI runner (16,000
+jobs, December 2026), and the cost grows much faster than the number of jobs. All
+seven days are replayed all the same: the busiest one is when boards are missing. With 22 candidates
+the workflow hit its 90 min limit on every scheduled run. So `catalog.json` lists one size
+per build (the buying order adds them up) and leaves out what never helped: an analyzer
+added to an existing C6 (at most 1%), analyzers on P4 boards, and phones (their demand is
+not in the bank). To ask about one of those, add its template and run `evaluate`. After
+`time_budget_s` (100 min; the job's limit is 150) no further buying step or growth level
+starts, so a result is always written. What was cut off is named in `skipped`, in the first
+of the `sentences`, as a "NOT COMPUTED" row in the dashboard table it is missing from
+(`bundle.steps`, `growth`) and as a warning on the run.
 
-The daily workflow reads `/status` over the tailnet and, when Tailscale SSH lets the CI tag
+The weekly workflow reads `/status` over the tailnet and, when Tailscale SSH lets the CI tag
 in, the journals too. Otherwise it reuses `caprec-bank.json.gz` from the release, scaled by
 the change in daily demand board-hours that the capacity model measures live
 (`--live-scale`, once the bank is 2 days old). **Refresh the bank by hand** (the `bank`

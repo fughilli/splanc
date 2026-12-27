@@ -349,7 +349,7 @@ def recommend_panels(L):
                 )
             ],
             description="The days of reservations replayed and when the journals were last read. A stale "
-            "'journals read' means the daily workflow could not read the rigs' journals; the bank is then "
+            "'journals read' means the weekly workflow could not read the rigs' journals; the bank is then "
             "scaled by the live demand drift (README).",
         ),
         8,
@@ -499,7 +499,7 @@ def recommend_panels(L):
     )
     L.add(
         table(
-            "Demand growth: mean wait at ×1 / ×1.5 / ×2 demand",
+            "Demand growth: mean wait on typical days",
             [
                 rec_target(
                     "growth",
