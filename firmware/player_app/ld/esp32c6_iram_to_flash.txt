@@ -107,7 +107,7 @@ flash-first: .text.unlikely._ZN20ledmapper_player_ffi14fx_shade_decks* .text._ZN
 # growth moves nothing that is pinned. Keep new main.cpp frame code in these two lines, and code from elsewhere above them.
 # The cache lock's per-frame hooks (#920, main.cpp fx_cache_lock_*): render_task runs the lock
 # policy around every frame.
-flash-first: .text._ZL16fx_cache_lock_doN13lm_cache_lock6Prober6ActionE .text._ZL17fx_cache_lock_all* .text._ZN13lm_cache_lock*
+flash-first: .text._ZL16fx_cache_lock_doN13lm_cache_lock6Prober6ActionE .text._ZL17fx_cache_lock_all* .text._ZN13lm_cache_lock* .text._ZNK13lm_cache_lock*
 # ...and the rest of each frame. render_once is inlined into render_task
 # (-O2, one caller), so `.text._ZL11render_oncev` above names no section and the frame's
 # ~4 KB body floated with main.cpp's link order. #674 (schedules) grew main.cpp ahead of it
