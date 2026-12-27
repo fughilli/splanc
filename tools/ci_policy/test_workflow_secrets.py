@@ -35,6 +35,9 @@ SECRET_SCOPES = {
     "APP_STORE_CONNECT_KEY_ID": {"macos.yaml"},
     "APP_STORE_CONNECT_KEY_P8_BASE64": {"macos.yaml"},
     "BRIDGE_NIX_SIGNING_KEY": {"pi-bridge-image.yml"},
+    # The SSH key that opens only the HITL bridge DUT (owner D-967): hitl.yaml's scheduled
+    # or dispatched run on main only (SECRET_STEP_CONDITIONS).
+    "BRIDGE_TEST_KEY": {"hitl.yaml"},
     "CACHIX_AUTH_TOKEN": {"pi-bridge-image.yml"},
     "CLOUDFLARE_ACCOUNT_ID": {"deploy-relay.yml", "deploy-web.yml", "release.yaml"},
     "CLOUDFLARE_API_TOKEN": {"deploy-relay.yml", "deploy-web.yml", "release.yaml"},
@@ -58,6 +61,16 @@ SECRET_SCOPES = {
     "TS_AUTHKEY": {"hitl.yaml", "hitl-capacity-recommend.yaml", "hitl-ctrl-soak.yaml"},
     "WIN_CSC_KEY_PASSWORD": {"pi-bridge-image.yml"},
     "WIN_CSC_LINK": {"pi-bridge-image.yml"},
+}
+
+# secret -> terms that every step using it must AND in its `if:` (and no `||`), so the
+# value only reaches the runs named there. The secret must not appear outside such steps
+# (not in a job's or workflow's env, not in another step).
+SECRET_STEP_CONDITIONS = {
+    "BRIDGE_TEST_KEY": (
+        "github.event_name == 'workflow_dispatch'",
+        "github.ref == 'refs/heads/main'",
+    ),
 }
 
 # Workflows that still run with the repository's default GITHUB_TOKEN scope: may
@@ -152,6 +165,62 @@ def test_each_secret_is_used_only_by_the_workflows_of_its_role():
     assert not unknown, f"secrets with no listed scope (add them to SECRET_SCOPES): {unknown}"
     wider = {s: sorted(w - SECRET_SCOPES[s]) for s, w in used.items() if w - SECRET_SCOPES[s]}
     assert not wider, f"secrets used outside their listed workflows: {wider}"
+
+
+def _step_condition_problems(wf, doc, secret, terms):
+    """Where `secret` is used in `doc` outside a step whose `if:` ANDs every term."""
+    out = []
+    top = {k: v for k, v in doc.items() if k != "jobs"}
+    if secret in _secrets(top):
+        out.append(f"{wf}: used outside any job")
+    for name, job in (doc.get("jobs") or {}).items():
+        rest = {k: v for k, v in job.items() if k != "steps"}
+        if secret in _secrets(rest):
+            out.append(f"{wf}:{name}: used at job level")
+        for i, step in enumerate(job.get("steps") or []):
+            if secret not in _secrets(step):
+                continue
+            cond = str(step.get("if") or "")
+            missing = [t for t in terms if t not in cond]
+            if missing or "||" in cond:
+                out.append(f"{wf}:{name} step {step.get('name', i)!r}: if {cond!r} lacks {missing}")
+    return out
+
+
+def test_step_scoped_secrets_reach_only_the_named_runs():
+    problems = []
+    for secret, terms in SECRET_STEP_CONDITIONS.items():
+        uses = 0
+        for wf, doc in WORKFLOWS.items():
+            if secret in _secrets(doc):
+                uses += 1
+                problems += _step_condition_problems(wf, doc, secret, terms)
+        assert uses, f"{secret} is listed in SECRET_STEP_CONDITIONS but no workflow uses it"
+    assert not problems, "step-scoped secrets used outside their condition:\n" + "\n".join(problems)
+
+
+@pytest.mark.parametrize(
+    "step_if, ok",
+    [
+        ("github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'", True),
+        ("github.event_name == 'workflow_dispatch'", False),
+        (
+            "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
+            " || github.event_name == 'pull_request'",
+            False,
+        ),
+        (None, False),
+    ],
+)
+def test_the_step_condition_reader(step_if, ok):
+    step = {"name": "k", "env": {"KEY": "${{ secrets.BRIDGE_TEST_KEY }}"}}
+    if step_if:
+        step["if"] = step_if
+    doc = {"on": "workflow_dispatch", "jobs": {"j": {"steps": [step]}}}
+    terms = SECRET_STEP_CONDITIONS["BRIDGE_TEST_KEY"]
+    assert (not _step_condition_problems("w", doc, "BRIDGE_TEST_KEY", terms)) is ok
+    job_level = {"on": "push", "jobs": {"j": {"env": {"K": "${{ secrets.BRIDGE_TEST_KEY }}"}}}}
+    assert _step_condition_problems("w", job_level, "BRIDGE_TEST_KEY", terms)
 
 
 def test_no_secret_reaches_a_pull_request_job_unless_the_job_is_guarded():
