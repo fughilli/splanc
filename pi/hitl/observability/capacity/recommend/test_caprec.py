@@ -17,6 +17,21 @@ import caprec as cr  # noqa: E402
 import run_caprec as rc  # noqa: E402
 
 CATALOG = json.load(open(os.path.join(HERE, "catalog.json")))
+# catalog.json keeps few templates (each costs CI minutes); the tests cover every kind.
+FULL = dict(
+    CATALOG,
+    candidates=[
+        dict(t, count=[1, 2]) if t["key"] in ("c6", "c6-la") else t for t in CATALOG["candidates"]
+    ]
+    + [
+        {
+            "key": "la-retrofit",
+            "title": "logic analyzer on an existing C6",
+            "retrofit": True,
+            "placements": "existing",
+        }
+    ],
+)
 SCHEDSIM = os.environ.get("SCHEDSIM_DIR", "")
 
 
@@ -61,7 +76,7 @@ class FleetAndCandidates(unittest.TestCase):
         self.assertEqual(self.fleet["domains"]["ap:rig-2"]["kind"], "rf")
 
     def test_candidates_costs_and_slots(self):
-        cands = {c["id"]: c for c in cr.expand_candidates(CATALOG, self.fleet)}
+        cands = {c["id"]: c for c in cr.expand_candidates(FULL, self.fleet)}
         self.assertIn("c6:x1@rig-1", cands)
         self.assertIn("c6-la:x2@rig-1", cands)
         # rig-2 has 5 of its 6 slots used: x1 fits, x2 does not
@@ -83,8 +98,37 @@ class FleetAndCandidates(unittest.TestCase):
         self.assertEqual({u["domains"][0] for u in host["add_units"]}, {"ap:rig-new"})
         self.assertIn("ap:rig-new", host["new_domains"])
 
+    def test_ci_search_stays_small(self):
+        """Each candidate costs ~2 min of CI: 22 of them ran into the 90 min limit."""
+        cands = cr.expand_candidates(CATALOG, self.fleet)
+        self.assertLessEqual(len(cands), 10)
+        self.assertEqual(
+            {c["key"] for c in cands} & {"c6", "c6-la", "host"}, {"c6", "c6-la", "host"}
+        )
+
+    def test_a_cut_search_says_so(self):
+        s = rc.incomplete_sentence(["buying order from step 3", "demand growth forecast"], 7200)
+        self.assertIn("INCOMPLETE", s)
+        self.assertIn("120 min", s)
+        self.assertIn("buying order from step 3; demand growth forecast", s)
+
+    def test_a_growth_day_over_its_limit_is_named(self):
+        gres = {
+            "baseline@x1.5": {"2026-12-24": {"timeout": True}, "2026-12-22": {"start": {}}},
+            "bundle@x1.5": {"2026-12-24": {"start": {}}, "2026-12-22": {"start": {}}},
+        }
+        (s,) = rc.growth_days_cut(gres, 900)
+        self.assertIn("2026-12-24", s)
+        self.assertNotIn("2026-12-22", s)
+        self.assertEqual(rc.growth_days_cut({"a": {"2026-12-22": {"start": {}}}}, 900), [])
+
+    def test_middle_days(self):
+        days = {d: {"jobs": [0] * n} for d, n in (("a", 9), ("b", 1), ("c", 5), ("d", 4), ("e", 6))}
+        self.assertEqual(rc.middle_days(days, 3), {"c", "d", "e"})
+        self.assertEqual(rc.middle_days(days, 0), set(days))
+
     def test_apply_candidates(self):
-        cands = {c["id"]: c for c in cr.expand_candidates(CATALOG, self.fleet)}
+        cands = {c["id"]: c for c in cr.expand_candidates(FULL, self.fleet)}
         f = cr.apply_candidates(
             self.fleet, [cands["c6:x1@rig-1"], cands["c6:x1@rig-1"], cands["la-retrofit@rig-1"]]
         )
@@ -302,7 +346,7 @@ class Replay(unittest.TestCase):
         base = cr.replay_day(sim, tr, fleet, CATALOG["policy"])
         self.assertIn("g", base["unserved"])  # 3 boards in one domain: impossible on 2 boards
         self.assertIn("pin", base["unserved"])  # pinned to a board that does not exist
-        cands = {c["id"]: c for c in cr.expand_candidates(CATALOG, fleet)}
+        cands = {c["id"]: c for c in cr.expand_candidates(FULL, fleet)}
         f = cr.apply_candidates(fleet, [cands["c6:x2@rig-1"]])
         var = cr.replay_day(sim, tr, f, CATALOG["policy"])
         self.assertIn("g", var["start"])  # now the 3-board gang fits

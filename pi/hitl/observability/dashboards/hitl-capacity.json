@@ -1210,7 +1210,7 @@
     {
       "type": "table",
       "title": "Replayed demand",
-      "description": "The days of reservations replayed and when the journals were last read. A stale 'journals read' means the daily workflow could not read the rigs' journals; the bank is then scaled by the live demand drift (README).",
+      "description": "The days of reservations replayed and when the journals were last read. A stale 'journals read' means the weekly workflow could not read the rigs' journals; the bank is then scaled by the live demand drift (README).",
       "targets": [
         {
           "refId": "A",
@@ -2083,7 +2083,7 @@
     },
     {
       "type": "table",
-      "title": "Demand growth: mean wait at ×1 / ×1.5 / ×2 demand",
+      "title": "Demand growth: mean wait on typical days",
       "description": "Each growth level is compared on the days every fleet finished. A day listed as never drained is an overloaded queue at that demand (its replay hit the time budget).",
       "targets": [
         {
