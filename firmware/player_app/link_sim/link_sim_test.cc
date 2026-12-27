@@ -608,6 +608,8 @@ RR_CASE(wedged_front_end_is_reset_and_the_link_recovers) {
   linksim::run_ms(12000);
   RR_CHECK(p4_stat("c6resets") == 1);
   RR_CHECK(p4_stat("relinks") == 1);
+  // Every open retry and the relink ran card init: only the open link's buffer is left.
+  RR_CHECK(linksim::card_buffers() == 1);
   linksim::run_ms(8000);  // sdio_retry's next look
   RR_CHECK(frontend_p4_up());
   RR_CHECK(p4_stat("noise") == 0);

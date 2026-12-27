@@ -32,11 +32,12 @@ volatile bool s_link = false;
 volatile uint32_t s_speed = 0;
 volatile bool s_full_duplex = false;
 const char *s_error = "";
-// The least internal DMA memory a bring-up starts with. Measured: it takes 31 KB at its peak
-// and 29 KB for good, started with 32,768 B free and failed at 30,664 B, giving all of it
-// back. Nothing is kept on top: the C6 link has its buffers by then, and link and output ran
-// on with 16 KB free in pieces under 1 KB.
-constexpr size_t kDmaNeed = 32 * 1024;
+// The least internal DMA memory a bring-up starts with. Measured (#1703): it takes 31 KB at
+// its peak and 29 KB for good, started with 32,768 B free and failed at 30,664 B, giving all
+// of it back. kDmaKeep stays for the C6 link: its own buffers are taken by then, but every
+// reconnect allocates about 2 KB again, and without it Wi-Fi and Bluetooth stay gone.
+constexpr size_t kDmaKeep = 8 * 1024;
+constexpr size_t kDmaNeed = 32 * 1024 + kDmaKeep;
 
 // Held by the bring-up task while it changes the driver and netif (seconds: the PHY
 // reset, the driver install), and by readers for a moment. A reader never waits on a
