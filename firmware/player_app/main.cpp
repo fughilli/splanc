@@ -110,6 +110,7 @@
 #include "firmware/player_app/flash_suspend/lm_flash_suspend.h"
 #endif
 #include "firmware/player_app/fs_write_queue.h"  // littlefs writes off loopTask (C13)
+#include "firmware/player_app/fx_sel_tag.h"  // fx_sel.pb names the fx.pb it belongs to
 #include "firmware/player_app/planned_restart.h"
 #include "firmware/player_app/restart_quiesce.h"  // planned restart: DMA users stop first
 #if defined(LM_SENSORS)
@@ -913,6 +914,9 @@ static bool g_fs_usage_stale = true;
 // end, whose mesh holds a copy of the frame (link_transport.cpp, lm_link_fx_gen); a C6
 // player's mesh reads it (lm_mesh_fx_gen) to notice a new deck-A effect.
 static uint32_t g_fx_gen = 0;
+// CRC-32 of the persisted deck-A effect's frame (fx.pb; 0: none), what a stored selection is
+// tagged with (fx_sel_tag.h): set at boot from the file, and by every effect save.
+static uint32_t g_fx_crc = 0;
 // Render health and the member telemetry record (telemetry.h, telemetry_record.h; #1424).
 static lm_tm::Telemetry g_tm;
 // Who is dispatching now (telemetry_record.h LoadSource): this fixture's client unless a
@@ -2040,7 +2044,11 @@ static void queue_fx_sel_save(const uint8_t *data, size_t len) {
 static void flush_fx_sel_save() {
   if (!fx_sel_dirty || millis() - fx_sel_dirty_at < kFxSelSaveQuietMs) return;
   if (millis() - fx_live_at < kFxSelSaveQuietMs) return;  // controls still moving
-  fs_write_async(kEffectSelPath, pending_fx_sel, pending_fx_sel_len);
+  uint8_t tag[fx_sel_tag::kLen];
+  fx_sel_tag::encode(g_fx_crc, tag);  // the effect it belongs to
+  if (!fs_wq_put(kEffectSelPath, tag, sizeof tag, pending_fx_sel, pending_fx_sel_len, false)) {
+    fs_write_parts(kEffectSelPath, tag, sizeof tag, pending_fx_sel, pending_fx_sel_len);  // (in place)
+  }
   fx_sel_dirty = false;
   free(pending_fx_sel);
   pending_fx_sel = nullptr;
@@ -2264,7 +2272,9 @@ static void upload_rewind(void *ctx) { fseek(static_cast<FILE *>(ctx), 0, SEEK_S
 // live upload takes. map/topology can be big, so they stream off flash block by
 // block (no whole-frame buffer); everything else (effect, selection, uniforms)
 // is control-sized and decodes in one pass through a staged copy (rx_stage_get).
-static void fs_replay(const char *path) {
+// `crc`: the CRC-32 of the file (for fx.pb). `sel`: the file is a stored selection: replayed
+// only when its tag matches fx.pb (fx_sel_tag.h).
+static void fs_replay(const char *path, uint32_t *crc = nullptr, bool sel = false) {
   FILE *f = fs_open(path, "rb");
   if (f == nullptr) return;
   fseek(f, 0, SEEK_END);
@@ -2285,9 +2295,17 @@ static void fs_replay(const char *path) {
   } else if ((size_t)n <= kRxCap) {
     uint8_t *buf = rx_stage_get((size_t)n);
     size_t got = buf ? fread(buf, 1, (size_t)n, f) : 0;
-    if (got == (size_t)n) {
-      lm_player_replay(buf, got, now, tx, sizeof tx);  // reply discarded (a stored hold loads)
-      Log().printf("littlefs: restored %s (%ld B)\n", path, n);
+    size_t off = 0;
+    const fx_sel_tag::Replay how =
+        sel && got == (size_t)n ? fx_sel_tag::check(buf, got, g_fx_crc, &off) : fx_sel_tag::Replay::kLegacy;
+    if (crc != nullptr && got == (size_t)n) *crc = esp_rom_crc32_le(0, buf, got);
+    if (how == fx_sel_tag::Replay::kStale) {
+      // Made for another effect (a power cut between an effect save's two writes): its
+      // values mean nothing to this one.
+      Log().printf("littlefs: %s belongs to another effect: not restored\n", path);
+    } else if (got == (size_t)n) {
+      lm_player_replay(buf + off, got - off, now, tx, sizeof tx);  // reply discarded (a stored hold loads)
+      Log().printf("littlefs: restored %s (%ld B%s)\n", path, n, how == fx_sel_tag::Replay::kMatch ? ", tagged" : "");
     } else if (buf == nullptr) {
       Log().printf("littlefs: no heap to restore %s (%ld B)\n", path, n);
     }
@@ -2385,8 +2403,8 @@ static void fs_begin_and_restore() {
     poll_brightness();
     Log().printf("[kiosk] enabled: booted into the attract show\n");
   } else {
-    fs_replay(kEffectPath);
-    fs_replay(kEffectSelPath);
+    fs_replay(kEffectPath, &g_fx_crc);
+    fs_replay(kEffectSelPath, nullptr, true);
   }
   fs_replay(kPosePath);
 }
@@ -8683,6 +8701,7 @@ static void fs_remove_async(const char *path) {
 // A new deck-A effect (an upload, a store load, a mesh share): its frame resumes at boot, and
 // the old effect's selection / uniforms go, in that order.
 static void fs_persist_effect(const uint8_t *frame, size_t len) {
+  g_fx_crc = esp_rom_crc32_le(0, frame, len);  // (a later selection is tagged with it)
   // As before: the frame, then the old selection's removal. With no writer task both are on
   // the flash before the answer, in the same pass: a power cut between them (one removal, ~3 ms)
   // leaves the new effect with the old selection. (Through the writer task that gap is the
