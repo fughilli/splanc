@@ -258,6 +258,10 @@ def main(argv: list[str] | None = None) -> int:
     # A partial gang (the phone held while a lamp is still queued) blocks merge-queue
     # jobs that want the phone: let go after 2 min, not the default 15, and retry.
     os.environ.setdefault("HITL_GANG_GATHER_S", "120")
+    # One reservation per unit, not one shaped reservation for all: a Mac bench gives a
+    # session its unit's environment by ssh key, and a shaped reservation has one key, so
+    # every member would see the first unit's board.
+    os.environ.setdefault("HITL_GANG_SHAPED", "0")
     from mesh_gang import acquire_gang
 
     web = a.web or runfile("_main/web/ios_payload")
@@ -300,10 +304,14 @@ def main(argv: list[str] | None = None) -> int:
         root = f"{pres.tmp}/ctrlsoak"
         ship(pres, tar, root)
         os.unlink(tar)
-        macs = {}
+        lamp_res = {
+            x.label: by_unit[a.phone_unit] if x.unit == phone_c6 else by_unit[x.unit]
+            for x in lamp_list
+        }
+        macs = {k: unit_env(r, "HITL_ADAPTER_SERIAL") for k, r in lamp_res.items()}
+        check_boards(macs)
         for x in lamp_list:
-            r = by_unit[a.phone_unit] if x.unit == phone_c6 else by_unit[x.unit]
-            macs[x.label] = unit_env(r, "HITL_ADAPTER_SERIAL")
+            r = lamp_res[x.label]
             if not a.no_flash:
                 log(f"{x.label} ({x.unit}): flashing")
                 # Every lamp's session can read the shipped bundle (one user on a Mac bench).
@@ -379,6 +387,12 @@ def gang_units(
         )
     units = [phone_unit] + [u for u in lamp_units if u != phone_c6]
     return units + [u for u in park if u not in lamp_units], phone_c6
+
+
+def check_boards(macs: dict[str, str]) -> None:
+    """Every lamp is its own board (before anything is flashed)."""
+    if not all(macs.values()) or len(set(macs.values())) != len(macs):
+        raise SystemExit(f"[ctrl-soak] the lamps are not {len(macs)} different boards: {macs}")
 
 
 def soak_budget_s(scenarios: int, duration_s: float, hold_max_s: float, held_s: float) -> float:

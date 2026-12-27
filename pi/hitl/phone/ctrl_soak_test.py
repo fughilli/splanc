@@ -173,6 +173,12 @@ class GangTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.units({})
 
+    def test_lamps_are_different_boards(self):
+        soak.check_boards({"a": "01", "b": "02", "c": "03"})
+        for macs in ({"a": "01", "b": "01"}, {"a": "01", "b": ""}):
+            with self.assertRaises(SystemExit):
+                soak.check_boards(macs)
+
     def test_budget_ends_before_the_hold_limit(self):
         self.assertEqual(soak.soak_budget_s(6, 300, 0, 100), 6 * 1200 + 1800)
         self.assertEqual(soak.soak_budget_s(6, 300, 3600, 120), 3600 - 120 - soak.WRAP_UP_S)
