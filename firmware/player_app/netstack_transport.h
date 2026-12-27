@@ -23,6 +23,11 @@ void netstack_mesh_leaving(void);
 // the heapless STA RX bring-up + TLS server init.
 void netstack_setup(void);
 
+// LM_LINK (link_transport.cpp): whether this board's C6 ever ran our front end, so the lamp has
+// a way out it can lose; and whether it answers now (safe_start.h).
+bool link_had_front_end(void);
+bool link_front_end_up(void);
+
 // LM_LINK (link_transport.cpp): take the link's buffers now, before the LED buffers are sized
 // from what is left. netstack_setup takes them itself otherwise. False: out of memory.
 bool link_reserve_buffers(void);
