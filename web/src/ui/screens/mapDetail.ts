@@ -45,6 +45,7 @@ import {
   knownImuAvailability,
 } from "../../store/deviceMap";
 import { calibrateFromDevice, deviceMaps, devicePreviewRecord } from "./deviceMapCard";
+import { isPartialMap, PARTIAL_MAP_SEND_TEXT, PARTIAL_MAP_TEXT } from "../../geom/mapComplete";
 
 // The five raw ExtractOptions and the single-knob "Cleanup" curve over them.
 // Cleanup 0..1 sweeps the two perceptually-dominant knobs (radius + prune);
@@ -465,7 +466,10 @@ export function MapDetailScreen(
 
     const note = document.createElement("p");
     note.className = "detail-preview-note";
-    note.textContent = `Preview of the map on ${counts?.deviceName ?? "the device"}. It hasn't been saved to your library.`;
+    const partial = isPartialMap(map);
+    note.textContent = partial
+      ? PARTIAL_MAP_TEXT
+      : `Preview of the map on ${counts?.deviceName ?? "the device"}. It hasn't been saved to your library.`;
     const save = Button({
       label: "Save to library",
       icon: "download",
@@ -495,6 +499,11 @@ export function MapDetailScreen(
         if (rec) void exportMap(rec, currentTopology ?? null);
       }),
     );
+    if (partial) {
+      // Never saved (it could be sent back and replace the full map on the lamp).
+      controls.prepend(Card(note));
+      return;
+    }
     addCalibrationAction(tools, "Calibrate", () => void calibrateFromDevice((r) => router.navigate(r)));
     controls.prepend(Card(note, save));
   }
@@ -1080,6 +1089,12 @@ export function MapDetailScreen(
       return;
     }
     if (rec === null) return;
+    if (isPartialMap(rec.map)) {
+      // A lamp's partial copy (saved before the library refused them, or imported): sent,
+      // it would replace the full map on the lamp.
+      toast(PARTIAL_MAP_SEND_TEXT, { error: true });
+      return;
+    }
     try {
       // Owner (§9 Q3): the device should get both the 3D map AND the topology.
       await client.submitMap(rec.map);
