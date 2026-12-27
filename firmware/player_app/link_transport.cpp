@@ -1219,6 +1219,9 @@ extern "C" uint32_t lm_mesh_on_tick_stack(uint32_t (*fn)(void)) {
   return g_load_ret;
 }
 
+bool link_had_front_end(void) { return c6_is_ours() || c6_is_bodged(); }
+bool link_front_end_up(void) { return g_up && host_alive(esp_timer_get_time()); }
+
 // The OTA health check (ota_p4.cpp): the link is up to a front end running the image this
 // P4 carries: the ELF SHA-256 in the C6's HELLO.
 bool link_c6_current() {

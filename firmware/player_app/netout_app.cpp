@@ -7,6 +7,7 @@
 #include "eth_p4.h"
 #include "firmware/netout/netout_ffi.h"
 #include "player_ffi.h"
+#include "firmware/player_app/safe_start.h"
 #include "serial_log.h"
 #include "wled_discovery.h"
 
@@ -24,7 +25,7 @@ SemaphoreHandle_t s_core = nullptr;  // main.cpp's player_mutex
 void apply(bool eth_changed) {
   NetoutEthConfig cfg;
   netout_config(&cfg);
-  if (eth_changed) {
+  if (eth_changed && !safe_start_active()) {  // in a safe start: saved, tried after the restart
     eth_p4_apply(cfg);
     wled_discovery_forget();
   }
@@ -49,6 +50,7 @@ void save() {
   if (!p.begin(kNvsNamespace, false)) return;
   p.putBytes(kNvsKey, blob, n);
   p.end();
+  safe_start_settings_changed();
 }
 
 bool same_eth(const NetoutEthConfig &a, const NetoutEthConfig &b) {
@@ -97,6 +99,13 @@ void netout_app_begin(uint32_t max_leds, SemaphoreHandle_t core_mutex) {
 void netout_app_start_ethernet(void) {
   NetoutEthConfig cfg;
   netout_config(&cfg);
+  if (safe_start_active()) {  // off for this start; what is stored stays
+    if (cfg.enabled) {
+      safe_start_left_off("ethernet");
+      eth_p4_hold("safe_start");
+    }
+    return;
+  }
   eth_p4_apply(cfg);
 }
 
