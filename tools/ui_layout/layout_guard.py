@@ -245,6 +245,7 @@ class Scenario:
     steps:   interaction after load: ("click", selector) | ("fill", selector, text)
              | ("click_if", selector) (only when it is on the page: a tab that
              exists at one viewport and not the other)
+             | ("select", selector, part of the option's label)
              | ("check", selector) | ("wait", ms) | ("wait_for", selector)
              | ("relaunch",) (loads the current URL without its route hash)
              | ("press", selector, key) | ("hover", selector) (forced: the pointer
@@ -356,6 +357,10 @@ def run_step(page, st: tuple) -> None:
         loc = page.locator(sel)
         if loc.count() > 0:
             _ready(what, lambda: loc.first.click(timeout=T))
+    elif op == "select":  # a <select>'s option, by a part of its label
+        opt = page.locator(sel).first.locator("option", has_text=st[2]).first
+        value = opt.get_attribute("value", timeout=T)
+        _ready(what, lambda: page.locator(sel).first.select_option(value, timeout=T))
     elif op == "fill":
         _ready(what, lambda: page.locator(sel).first.fill(st[2], timeout=T))
     elif op == "check":

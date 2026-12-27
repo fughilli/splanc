@@ -157,7 +157,8 @@ SCENARIOS += [
 
 # A P4 lamp of 1024 + 1024 LEDs and firmware that can't start with Ethernet on as well
 # (net/oldFirmware.ts): switching it on leads to the update; a lamp that has both already says
-# so before it restarts; and going back to such firmware turns Ethernet off first.
+# so before it restarts; and going back to such firmware turns Ethernet off first,
+# or over USB deletes the lamp's settings.
 RISK = ".restart-risk-card"
 SCENARIOS += [
     Scenario(
@@ -191,5 +192,32 @@ SCENARIOS += [
         ],
         root=".k-sheet",
         expect='button:has-text("Turn Ethernet off and install")',
+    ),
+    Scenario(
+        "connect-57-p4-going-back-usb",
+        "#/maps",
+        search="?demo=device,newp4",
+        steps=[
+            *DEVICE_DETAILS,
+            ("click", '.device-detail button:has-text("Firmware")'),
+            ("click", '.k-sheet button:has-text("(USB)"):has-text("Connect a board")'),
+            ("wait_for", 'button:has-text("Delete them and install 1.19.5")', 15000),
+        ],
+        root=".k-sheet",
+        expect='button:has-text("Delete them and install 1.19.5")',
+    ),
+    Scenario(
+        "connect-58-p4-going-back-usb-newer",
+        "#/maps",
+        search="?demo=device,newp4-both",
+        steps=[
+            *DEVICE_DETAILS,
+            ("click", '.device-detail button:has-text("Firmware")'),
+            ("select", '.k-sheet select:has(option:has-text("1.19.5"))', "1.19.5"),
+            ("click", '.k-sheet button:has-text("(USB)"):has-text("Connect a board")'),
+            ("wait_for", 'button:has-text("Delete them and install 1.19.5")', 15000),
+        ],
+        root=".k-sheet",
+        expect='button:has-text("Install 1.19.6 instead")',
     ),
 ]

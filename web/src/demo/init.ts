@@ -58,7 +58,8 @@
  *   oldp4 / oldp4-risk / newp4 — (with `device`) a P4 lamp of 1024 + 1024 LEDs
  *                (net/oldFirmware.ts): on 1.19.5 with Ethernet off, on 1.19.5 with it on (and
  *                not restarted since), on 1.19.6 with it on
- *                (the release list then holds only 1.19.5, so that is what Firmware offers).
+ *                (the release list then holds only 1.19.5, so that is what Firmware offers);
+ *                newp4-both lists 1.19.6 and 1.19.5.
  *   meshlow    — (with `device`) a mesh-variant lamp of 1024 LEDs that was in a mesh before an
  *                update: it rejoined, short of memory (MeshState.listen state 7), so the Mesh
  *                section and Device information say so and what to do.
@@ -164,6 +165,7 @@ export function initDemoMode(scenarios: Set<string>): void {
   if (scenarios.has("oldp4")) setupP4Firmware("1.19.5", false);
   if (scenarios.has("oldp4-risk")) setupP4Firmware("1.19.5", true);
   if (scenarios.has("newp4")) setupP4Firmware("1.19.6", true);
+  if (scenarios.has("newp4-both")) setupP4Firmware("1.19.6", true, ["1.19.6", "1.19.5"]);
   if (scenarios.has("meshlow")) setupMeshMemberLowMemory();
   if (scenarios.has("discovered")) void setupDiscovered();
   if (scenarios.has("stale")) void setupStale();
@@ -398,7 +400,11 @@ function setupSafeStart(): void {
 }
 
 /** `oldp4`, `oldp4-risk`, `newp4`: the lamp's answers, under the client's own checks. */
-function setupP4Firmware(fwVersion: string, enabled: boolean): void {
+function setupP4Firmware(
+  fwVersion: string,
+  enabled: boolean,
+  releases = [fwVersion === "1.19.6" ? "1.19.5" : "1.19.6"],
+): void {
   const client = appState.client;
   if (!client) return;
   const welcome = { ...client.welcome, fwVersion, features: [...(client.welcome?.features ?? []), "ota", "ota_inapp"] };
@@ -427,7 +433,7 @@ function setupP4Firmware(fwVersion: string, enabled: boolean): void {
   const real = globalThis.fetch.bind(globalThis);
   globalThis.fetch = (input, init) =>
     String(input).startsWith("https://api.github.com/")
-      ? Promise.resolve(new Response(JSON.stringify([fwVersion === "1.19.6" ? "1.19.5" : "1.19.6"].map(release))))
+      ? Promise.resolve(new Response(JSON.stringify(releases.map(release))))
       : real(input, init);
 }
 

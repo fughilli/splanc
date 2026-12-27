@@ -48,6 +48,7 @@ import {
   entriesForBoard,
   entryFitsBoard,
   fitProblem,
+  newestForBoard,
   otaEntryFor,
   unsupportedMessage,
   updateState,
@@ -556,15 +557,29 @@ class ClearFirstError extends Error {
 }
 
 function renderClearFirst(sheet: SheetHandle, index: FirmwareIndex, entry: FirmwareEntry, filters: SerialPortFilter[]): void {
+  // Firmware that keeps the settings, when this list has it: the way to go for most people.
+  const newest = newestForBoard(index.entries, "esp32p4");
+  const keeps = newest?.version && !needsClear(newest) ? newest : null;
   sheet.body.replaceChildren(
     note(
-      `Firmware ${entry.version} can't start with every setting a lamp may have, so installing it over USB ` +
-        "clears the lamp: its Wi-Fi, name, map and effects. Firmware 1.19.6 and newer keeps them.",
+      `Installing firmware ${entry.version} over USB deletes the lamp's map, effects, LED setup and other settings. ` +
+        "Otherwise you might not be able to reach the lamp afterwards. To keep them, install 1.19.6 or newer instead.",
     ),
     buttonStack(
+      ...(keeps
+        ? [
+            Button({
+              label: `Install ${keeps.version} instead`,
+              icon: "chip",
+              variant: "primary",
+              block: true,
+              onClick: () => void startFlash(sheet, index, keeps, filters),
+            }),
+          ]
+        : []),
       Button({
-        label: "Clear the lamp and install",
-        icon: "chip",
+        label: `Delete them and install ${entry.version}`,
+        variant: "danger",
         block: true,
         onClick: () => void startFlash(sheet, index, entry, filters, true),
       }),
