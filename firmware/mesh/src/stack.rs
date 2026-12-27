@@ -41,7 +41,7 @@ use crate::msg::GuestHello;
 use crate::discovery::{mesh_tag, Beacon, Disco, Hello, Kind, Role as LampRole, T_HELLO};
 use crate::invite::{Decide, Delivery, Invite, InviteCmd, InviteRx, InviteState, Inviting, INVITE_FOR_US, INVITING, T_INVITE};
 use crate::ble_leg::{Why, BLE_BACKHAUL, LINK_LONG_US, ORPHAN_US, PARENT_DELAY_MAX_US, PARENT_HEARD_US, PARENT_RETRY_US, DELIVER_RETRY_US};
-use crate::nearby::{GatewayNearby, NearbyAsk, NearbyDevices, NearbyEntry, NearbyMeshes, NearbyReport, Reporter, Via, T_NEARBY, T_NEARBY_ASK};
+use crate::nearby::{GatewayNearby, NearbyAsk, NearbyDevices, NearbyEntry, NearbyMeshes, NearbyReport, Reporter, Via, NONCE_OLD_US, NONCE_RENEW_US, T_NEARBY, T_NEARBY_ASK};
 
 /// Nearby table sizes (design §5.4): a lamp's own view, other meshes, a gateway's merge.
 pub const NEARBY_DEVICES: usize = 8;
@@ -316,6 +316,9 @@ pub enum SendError {
     /// Only the admin key's own session may do this (a delegate's may not): switching the
     /// mesh between open and closed (§7.3a).
     AdminOnly,
+    /// An invite names a nonce its lamp may no longer honour: nothing was sent, and the members
+    /// were asked for the lamp's hello of now.
+    StaleNonce,
 }
 
 /// Where a custodian keeps relays its C6-side queue cannot hold: P4 RAM over SDIO, or a Pi's
@@ -892,7 +895,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         let peer_dev = peer.and_then(|p| self.nearby.get(p)).copied();
         // Its frames over the link make it a neighbour too: only the air (or IP) counts.
         let peer_elsewhere = peer.is_some_and(|p| peer_dev.is_some_and(|d| d.wifi_heard(now_us, ORPHAN_US)) || self.node.backhaul.reaches_directly(p, now_us));
-        let discovered = peer_dev.is_some_and(|d| d.key_hash.is_some());
+        let discovered = peer_dev.is_some_and(|d| d.key_within(now_us, NONCE_RENEW_US));
         let may_orphan = self.may_orphan(now_us, session);
         if let Some(b) = self.node.backhaul.ble_leg() {
             // Until it may be an orphan at all: a lamp that got its key still joins for some seconds.
@@ -920,15 +923,16 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                 let tried = self.node.backhaul.ble_leg().is_some_and(|b| b.tried_within(parent.map_or(0, |o| o.node), Why::Parent, now_us, PARENT_RETRY_US));
                 want = parent.filter(|_| !tried).map(|o| (o.addr, o.node, o.rssi, Why::Parent));
             }
-            // 3. While the app's Nearby list is open: read a BLE-only device's hello.
+            // 3. While the app's Nearby list is open: read a BLE-only device's hello, and again
+            //    before its nonce is too old to invite with.
             if want.is_none() && asked {
                 let leg = self.node.backhaul.ble_leg();
                 let tried = |n: NodeId| leg.as_ref().is_some_and(|b| b.tried_recently(n, Why::Discover, now_us));
                 want = self
                     .nearby
                     .iter(now_us)
-                    .filter(|x| x.role == LampRole::None && x.key_hash.is_none() && x.linkable && x.ble_addr != [0; 6] && !tried(x.node))
-                    .max_by_key(|x| x.rssi)
+                    .filter(|x| x.role == LampRole::None && !x.key_within(now_us, NONCE_RENEW_US) && x.linkable && x.ble_addr != [0; 6] && !tried(x.node))
+                    .max_by_key(|x| (x.key_hash.is_none(), x.rssi))
                     .map(|x| (x.ble_addr, x.node, x.rssi, Why::Discover));
             }
         }
@@ -974,14 +978,22 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     /// Invite a nearby lamp (design §6): the admin's signed command to every member, which
     /// admits the lamp's key and has members that hear it deliver the invite.
     /// The command goes out again until the lamp is a member ([`MeshStack::keep_inviting`]).
+    /// Refused ([`SendError::StaleNonce`]) if the lamp has given out a newer nonce or this one
+    /// is too old: the lamp could drop it, and would tell nobody (issue #1814).
     pub fn invite(&mut self, now_us: i64, conn: usize, c: InviteCmd) -> Result<usize, SendError> {
-        let r = self.command(now_us, conn, &MemberCommand::Invite(c))?;
-        let mut i = Inviting::new(c.target, conn, now_us, self.rng.u32());
-        // X honours a nonce for minutes after it changed, but this gateway cannot tell for how
-        // many. One it gives out now outlasts INVITE_FOR_US.
-        if self.gw_nearby.get(c.target).is_some_and(|l| l.e.has_key && l.e.nonce != c.nonce) {
-            i.state = InviteState::Expired;
+        // A lamp that isn't listed goes out unchecked, on purpose: a member may still hear it.
+        let known = self.gw_nearby.get(c.target).filter(|l| l.e.has_key);
+        if known.is_some_and(|l| l.e.nonce != c.nonce || !l.invitable_key(now_us)) {
+            // Only for one who may invite: a stranger must not make the members listen.
+            if self.gate.session(conn).is_none() {
+                return Err(SendError::Locked);
+            }
+            self.gw_nearby.ask_now(now_us);
+            return Err(SendError::StaleNonce);
         }
+        let nonce_s = known.map_or(0, |l| l.nonce_age_s(now_us));
+        let r = self.command(now_us, conn, &MemberCommand::Invite(c))?;
+        let i = Inviting::new(c.target, conn, nonce_s, now_us, self.rng.u32());
         let slot = (self.inviting.iter())
             .position(|x| x.is_some_and(|x| x.target == c.target))
             .or_else(|| self.inviting.iter().position(|x| x.is_none_or(|x| x.state != InviteState::Asking)))
@@ -1000,6 +1012,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     fn keep_inviting(&mut self, now_us: i64) {
         for k in 0..self.inviting.len() {
             let Some(mut i) = self.inviting[k].filter(|i| matches!(i.state, InviteState::Asking | InviteState::Expired)) else { continue };
+            let was = i.state;
             // A member: it answered this session's grant (removing a lamp drops its entry), or
             // a status it sealed came after the invite went out.
             let age = i.age_ms(now_us);
@@ -1011,6 +1024,8 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                 continue;
             } else if age as i64 * 1000 > INVITE_FOR_US || self.gate.session(i.conn as usize).is_none() || cmd.is_none() {
                 i.state = InviteState::GaveUp;
+            } else if (i.nonce_s as i64) * 1_000_000 + age as i64 * 1000 >= NONCE_OLD_US {
+                i.state = InviteState::Expired;
             } else if i.due(now_us) && self.resend.iter().all(|r| r.is_none()) {
                 if let Some(c) = cmd {
                     if self.command(now_us, i.conn as usize, &MemberCommand::Invite(c)).is_ok() {
@@ -1018,6 +1033,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                         i.sent(now_us, self.rng.u32());
                     }
                 }
+            }
+            if i.state == InviteState::Expired && was != i.state {
+                self.gw_nearby.ask_now(now_us);
             }
             self.inviting[k] = Some(i);
         }

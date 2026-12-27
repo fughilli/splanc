@@ -189,6 +189,10 @@ def verdict(
     g.need(bool(n.get("listed")), "c never appeared in the gateway's Nearby list")
     g.need(bool(n.get("invitable")), "c's Nearby entry has no key hash / nonce / invitable flag")
     i = phases.get("invite", {})
+    g.need(
+        i.get("stale_error") == "MESH_ADMIN_STALE_NONCE",
+        f"an invite with an old nonce was not refused as one: {i.get('stale_error')}",
+    )
     g.need(i.get("error") == "MESH_ADMIN_OK", f"invite refused by the gateway: {i.get('error')}")
     g.need(bool(i.get("joined")), "c did not join after the invite")
     g.need(i.get("c_mesh_id") == i.get("mesh_id"), "c joined another mesh")
@@ -304,6 +308,10 @@ def verdict_ble(
     g.need(e.get("via") == VIA_BLE, f"T1: c listed via {e.get('via')}, not Bluetooth")
     g.need(invitable(e), "T1: c's entry has no key hash / nonce (the discovery link)")
     i = phases.get("invite", {})
+    g.need(
+        i.get("stale_error") == "MESH_ADMIN_STALE_NONCE",
+        f"an invite with an old nonce was not refused as one: {i.get('stale_error')}",
+    )
     g.need(i.get("error") == "MESH_ADMIN_OK", f"invite refused by the gateway: {i.get('error')}")
     g.need(bool(i.get("joined")), "T1: c did not join after the invite")
     g.need(i.get("c_mesh_id") == i.get("mesh_id"), "c joined another mesh")

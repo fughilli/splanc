@@ -235,8 +235,9 @@ pub enum InviteState {
     Joined = 2,
     /// Not in time, or the app that asked is gone.
     GaveUp = 3,
-    /// It names a nonce X no longer gives out, so X may refuse it, and would tell nobody. Sent
-    /// once, not repeated: the app signs a new one with X's nonce of now.
+    /// X did not join before the nonce it names got too old ([`crate::nearby::NONCE_OLD_US`]):
+    /// X may refuse it, and would tell nobody. Not repeated: the app signs a new one with X's
+    /// nonce of now.
     Expired = 4,
 }
 
@@ -249,14 +250,16 @@ pub struct Inviting {
     /// Sends so far (saturating).
     pub sends: u8,
     pub state: InviteState,
+    /// How old its nonce was when it was sent (s).
+    pub nonce_s: u8,
     pub since_ms: u32,
     pub next_ms: u32,
 }
 
 impl Inviting {
-    pub fn new(target: NodeId, conn: usize, now_us: i64, rnd: u32) -> Inviting {
+    pub fn new(target: NodeId, conn: usize, nonce_s: u8, now_us: i64, rnd: u32) -> Inviting {
         let now = ms(now_us);
-        let mut i = Inviting { target, conn: conn as u8, sends: 0, state: InviteState::Asking, since_ms: now, next_ms: now };
+        let mut i = Inviting { target, conn: conn as u8, sends: 0, state: InviteState::Asking, nonce_s, since_ms: now, next_ms: now };
         i.sent(now_us, rnd);
         i
     }
@@ -451,7 +454,7 @@ mod tests {
 
     #[test]
     fn a_gateway_spaces_its_repeats() {
-        let mut i = Inviting::new(7, 0, 0, 0);
+        let mut i = Inviting::new(7, 0, 0, 0, 0);
         let (mut t, mut at) = (0i64, vec![]);
         while t < INVITE_FOR_US {
             if i.due(t) {

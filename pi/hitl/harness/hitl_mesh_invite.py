@@ -21,8 +21,9 @@ Three C6s on one rig (`:esp32c6_netstack_meshdev`; the dev console's `MESH FORGE
              alike) is not in the comparison; the runner's own timings are kept as `tunnel`.
              --t3-inject-stall-ms N holds a's loopTask N ms every second in busy blocks only
              (fault injection: the gate must fail)
-  invite    (T1b) the owner signs an invite for c; the members that hear c deliver it; c joins
-             by itself, then answers mesh_send
+  invite    (T1b) an invite that names an old nonce is refused as one (#1814); then the owner
+             signs an invite for c; the members that hear c deliver it; c joins by itself, then
+             answers mesh_send
   foreign    (T2) a second admin's mesh F invites c (now in A): refused as foreign, c stays
   held       (T2) c leaves; with its pairing window closed, A's invite is held, not taken;
              MESH CONFIRM (the touch) lets it in. With --touch, a simulated touch on c's
@@ -546,25 +547,42 @@ def run(args: argparse.Namespace) -> int:
         # ---- T1b: the invite ------------------------------------------------------------
         async def invite(p: dict) -> None:
             gw: Gw = st["gw"]
-            e = st["c_entry"]
             s = st["state"]
             mode, ch = _mode_name(s.get("mode")), int(s.get("channel", 0))
             p["mesh_id"] = tool.mesh_id
             before = {d.label: info(d)[2] for d in duts}
-            sig = tool.invite(ch, mode, e["node"], e["key_hash"], e["nonce"])["sig"]
+
+            async def ask(flip: int = 0) -> tuple[dict, str | None]:
+                # c's entry of now, as the app reads it on Join: T3 ran for minutes since the
+                # last, and the gateway refuses an invite that names an old nonce.
+                e = await wait_listed(p, args.listed_timeout, VIA_BLE if args.ble else None)
+                if not invitable(e):
+                    raise RuntimeError("c not listed with a nonce of now")
+                nonce = e["nonce"] ^ flip
+                sig = tool.invite(ch, mode, e["node"], e["key_hash"], nonce)["sig"]
+                _, rep = await gw.request(
+                    admin_msg(
+                        "invite",
+                        node=e["node"],
+                        key_hash=_b64(e["key_hash"]),
+                        nonce=nonce,
+                        not_after=0,
+                        sig=_b64(sig),
+                    )
+                )
+                return e, admin_error(rep)
+
+            # A nonce that is not c's newest: refused, with an error of its own (#1814).
+            _, p["stale_error"] = await ask(0x5A5A5A5A)
             mc = c.mark()
             t0 = time.monotonic()
-            _, rep = await gw.request(
-                admin_msg(
-                    "invite",
-                    node=e["node"],
-                    key_hash=_b64(e["key_hash"]),
-                    nonce=e["nonce"],
-                    not_after=0,
-                    sig=_b64(sig),
-                )
-            )
-            p["error"] = admin_error(rep)
+            e, p["error"] = await ask()
+            if p["error"] == "MESH_ADMIN_STALE_NONCE":
+                # c gave out its next nonce (one a minute) between the read and the invite: the
+                # app asks once more too.
+                p["asked_again"] = True
+                e, p["error"] = await ask()
+            st["c_entry"] = e
             joined = False
             while time.monotonic() - t0 < args.join_timeout:
                 mm, mi, _ = info(c)

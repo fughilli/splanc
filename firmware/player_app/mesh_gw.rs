@@ -419,7 +419,7 @@ pub(crate) fn send_err(e: SendError) -> u32 {
         SendError::NoRecipients => err::NO_MEMBERS,
         SendError::TooBig => err::TOO_BIG,
         SendError::QueueFull | SendError::Counter => err::BUSY,
-        SendError::BadOrder => err::BAD_REQUEST,
+        SendError::BadOrder | SendError::StaleNonce => err::BAD_REQUEST,
         SendError::AdminOnly => err::LOCKED,
     }
 }
@@ -692,7 +692,9 @@ fn encode_state_page(m: &Mesh, conn: usize, now_us: i64, out: &mut [u8], topo: O
                     let e = &l.e;
                     st.msg(35, |n| {
                         n.u(1, e.node.into());
-                        if e.has_key {
+                        // With an old nonce it can't be invited yet: listed like a lamp that
+                        // has not said who it is.
+                        if l.invitable_key(now_us) {
                             n.bytes(2, &e.key_hash);
                             n.u(3, e.nonce.into());
                         }
@@ -1039,6 +1041,7 @@ pub mod aerr {
     pub const UNSUPPORTED: u32 = 9;
     pub const NO_MEMORY: u32 = 10;
     pub const ADMIN_ONLY: u32 = 11;
+    pub const STALE_NONCE: u32 = 12;
 }
 
 /// A parsed `MeshAdmin`: its op, and the op's fields by number (varints in `v`, bytes in
@@ -1155,6 +1158,7 @@ fn admin_err(e: SendError) -> u32 {
         SendError::QueueFull | SendError::Counter => aerr::BUSY,
         SendError::BadOrder => aerr::BAD_ORDER,
         SendError::AdminOnly => aerr::ADMIN_ONLY,
+        SendError::StaleNonce => aerr::STALE_NONCE,
     }
 }
 
@@ -2333,17 +2337,25 @@ mod tests {
         let a = parse_admin(&frame).expect("parsed");
         assert_eq!((a.op, a.v[1], a.v[3], a.v[4]), (op::INVITE, 0x2222, 5, 7));
         assert_eq!((a.by[2].map(|b| b.len()), a.by[5].map(|b| b.len())), (Some(8), Some(64)));
-        // Sent (this dev mesh trusts any connection). It names nonce 5, not the one the lamp's
-        // hello gave: the state says so.
+        // It names nonce 5, not the one the lamp's hello gave: refused, with an error of its own.
         let n = unsafe { ns_mesh_app(m, 0, frame.as_ptr(), frame.len() as u32, t, out.as_mut_ptr(), out.len() as u32, &mut inner, &mut inner_len) };
-        assert!(n > 0);
-        let n = encode_state(unsafe { &mut *m }, 0, t + 2_000_000, &mut out, None);
-        let mut sm = pb::ServerMessage::default();
-        sm.decode_from_bytes(&out[..n]).expect("decodes");
-        let Some(pb::ServerMessage_::Msg::Mesh(i)) = sm.msg else { panic!() };
-        let Some(pb::MeshInfo_::Info::State(st)) = i.info else { panic!() };
-        assert_eq!(st.invites.len(), 1);
-        assert_eq!((st.invites[0].node, st.invites[0].state, st.invites[0].age_s), (0x2222, pb::MeshInviteState::MeshInviteExpired, 2));
+        assert_eq!(hex(&out[..n as usize]), "ba03061a040809100c", "admin{{op 9, STALE_NONCE}}");
+        assert_eq!(pb::MeshAdminError::MeshAdminStaleNonce.0 as u32, aerr::STALE_NONCE);
+        // Some minutes on, with no hello since: listed, but not as one an invite can name.
+        let mut list = |t: i64| {
+            let mm = unsafe { &mut *m };
+            mm.stack.nearby.hear_beacon(t, [2; 6], -48, &splanc_mesh::discovery::Beacon { node: 0x2222, invitable: true, linkable: true, ..Default::default() });
+            unsafe { ns_mesh_app(m, 0, watch.as_ptr(), watch.len() as u32, t, out.as_mut_ptr(), out.len() as u32, &mut inner, &mut inner_len) };
+            unsafe { crate::ns_mesh_tick(m, t, 1, 1) };
+            let n = encode_state(unsafe { &mut *m }, 0, t, &mut out, None);
+            let mut sm = pb::ServerMessage::default();
+            sm.decode_from_bytes(&out[..n]).expect("decodes");
+            let Some(pb::ServerMessage_::Msg::Mesh(i)) = sm.msg else { panic!() };
+            let Some(pb::MeshInfo_::Info::State(st)) = i.info else { panic!() };
+            st.nearby.iter().map(|e| (e.node, e.nonce, e.key_hash.len())).collect::<std::vec::Vec<_>>()
+        };
+        assert_eq!(list(t + 100_000_000), [(0x2222, 0x0102_0304, 8)]);
+        assert_eq!(list(t + 151_000_000), [(0x2222, 0, 0)]);
         unsafe { crate::ns_mesh_destroy(m) };
     }
 

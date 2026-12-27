@@ -8,7 +8,7 @@
 use crate::backhaul::NodeId;
 use crate::codec::{R, W};
 use crate::crypto::KeyHash;
-use crate::discovery::{mesh_tag, Beacon, Hello, Kind, Role, HELLO_BUSY, HELLO_INVITABLE, HELLO_LINKABLE, HELLO_TOUCH};
+use crate::discovery::{mesh_tag, Beacon, Hello, Kind, Role, HELLO_BUSY, HELLO_INVITABLE, HELLO_LINKABLE, HELLO_TOUCH, NONCES, NONCE_EVERY_US};
 use crate::membership::Mode;
 
 /// A member's nearby report to the gateways (`STATUS` port).
@@ -17,6 +17,25 @@ pub const T_NEARBY: u8 = 0x26;
 pub const T_NEARBY_ASK: u8 = 0x27;
 /// A nearby entry not heard for this long is dropped.
 pub const NEARBY_STALE_US: i64 = 120_000_000;
+/// An invite may name a nonce this long after a hello gave it. The lamp honours its last
+/// [`NONCES`]: one heard just before the next replaced it is good for 3 minutes more. Less what
+/// an invite takes to reach the lamp. A beacon does not renew it.
+pub const NONCE_OLD_US: i64 = 150_000_000;
+const _: () = assert!(NONCE_OLD_US + 30_000_000 <= (NONCES as i64 - 1) * NONCE_EVERY_US);
+/// While the app's list is open, a member reads a Bluetooth-only lamp's hello again once its
+/// nonce is this old: before it is too old to invite with.
+pub const NONCE_RENEW_US: i64 = 120_000_000;
+
+/// The local clock in ms, wrapping (what the tables have room for).
+fn ms(us: i64) -> u32 {
+    (us / 1000) as u32
+}
+
+/// Since `at_ms` (µs).
+fn since_us(now_us: i64, at_ms: u32) -> i64 {
+    ms(now_us).wrapping_sub(at_ms) as i64 * 1000
+}
+
 /// A `NearbyAsk` is in force this long after it was heard.
 pub const ASK_TTL_US: i64 = 60_000_000;
 /// Outside an ask, a member reports a newly seen device at most this often.
@@ -59,6 +78,8 @@ pub struct Device {
     pub firmware: u32,
     pub key_hash: Option<KeyHash>,
     pub nonce: u32,
+    /// When a hello gave the nonce (ms of the local clock, wrapping).
+    nonce_ms: u32,
     pub channel: u8,
     pub rssi: i8,
     pub via: Via,
@@ -72,6 +93,11 @@ impl Device {
     pub fn wifi_heard(&self, now_us: i64, within_us: i64) -> bool {
         self.wifi_us != 0 && now_us - self.wifi_us < within_us
     }
+
+    /// It said who it is, and gave its nonce less than `within_us` ago.
+    pub fn key_within(&self, now_us: i64, within_us: i64) -> bool {
+        self.key_hash.is_some() && since_us(now_us, self.nonce_ms) < within_us
+    }
 }
 
 /// The lamps this one hears, at most `N`, strongest and freshest kept.
@@ -81,7 +107,8 @@ pub struct NearbyDevices<const N: usize> {
     new: bool,
     /// Anything was heard or learned since [`NearbyDevices::changed`].
     dirty: bool,
-    /// A device's key hash was learned (a hello, maybe over a BLE link) since the last report.
+    /// A device's key hash was learned, or its nonce renewed after [`NONCE_RENEW_US`] (a hello,
+    /// maybe over a BLE link), since the last report.
     learned: bool,
     pub evicted: u32,
 }
@@ -133,6 +160,11 @@ impl<const N: usize> NearbyDevices<N> {
         d.busy = b.busy;
         d.linkable = b.linkable;
         d.ble_addr = addr;
+        // A beacon carries no nonce: once the last one is too old to invite with, the lamp
+        // counts as one that has not said who it is, until its next hello.
+        if !d.key_within(now_us, NONCE_OLD_US) {
+            d.key_hash = None;
+        }
         if d.via == Via::Ble || now_us - d.last_us > 10_000_000 || rssi > d.rssi {
             d.via = Via::Ble;
             d.rssi = rssi;
@@ -148,9 +180,10 @@ impl<const N: usize> NearbyDevices<N> {
         d.mesh_tag = 0;
         d.kind = h.kind;
         d.firmware = h.firmware;
-        self.learned |= d.key_hash.is_none();
+        self.learned |= !d.key_within(now_us, NONCE_RENEW_US);
         d.key_hash = Some(h.key_hash);
         d.nonce = h.nonce;
+        d.nonce_ms = ms(now_us);
         d.channel = h.channel;
         d.invitable = h.flags & HELLO_INVITABLE != 0;
         d.busy = h.flags & HELLO_BUSY != 0;
@@ -162,17 +195,6 @@ impl<const N: usize> NearbyDevices<N> {
         d.last_us = now_us;
         if via == Via::Wifi {
             d.wifi_us = now_us;
-        }
-    }
-
-    /// Fill in what a link learned about `node` (its key hash and nonce, over BLE).
-    pub fn learn(&mut self, node: NodeId, key_hash: KeyHash, nonce: u32, firmware: u32) {
-        if let Some(d) = self.e.iter_mut().flatten().find(|d| d.node == node) {
-            self.dirty = true;
-            self.learned |= d.key_hash.is_none();
-            d.key_hash = Some(key_hash);
-            d.nonce = nonce;
-            d.firmware = firmware;
         }
     }
 
@@ -318,16 +340,19 @@ pub struct NearbyEntry {
     pub mesh_tag: u16,
     /// Seconds since the reporter last heard it.
     pub age_s: u8,
+    /// How old the nonce is: 0 not said (firmware before it), else 1 + the age in 2 s steps.
+    nonce_age: u8,
 }
 
 impl NearbyEntry {
     pub const LEN: usize = 25;
 
     pub fn of(d: &Device, now_us: i64) -> NearbyEntry {
+        let key_hash = d.key_hash.filter(|_| d.key_within(now_us, NONCE_OLD_US));
         NearbyEntry {
             node: d.node,
-            key_hash: d.key_hash.unwrap_or([0; 8]),
-            has_key: d.key_hash.is_some(),
+            key_hash: key_hash.unwrap_or([0; 8]),
+            has_key: key_hash.is_some(),
             kind: d.kind,
             firmware: d.firmware,
             nonce: d.nonce,
@@ -340,7 +365,13 @@ impl NearbyEntry {
             role: d.role,
             mesh_tag: d.mesh_tag,
             age_s: ((now_us - d.last_us).max(0) / 1_000_000).min(255) as u8,
+            nonce_age: if key_hash.is_some() { 1 + ((since_us(now_us, d.nonce_ms) + 1_999_999) / 2_000_000).min(126) as u8 } else { 0 },
         }
+    }
+
+    /// When its nonce was given out (ms of the receiver's clock), if the reporter said.
+    fn nonce_at(&self, now_us: i64) -> Option<u32> {
+        (self.has_key && self.nonce_age != 0).then(|| ms(now_us).wrapping_sub((self.nonce_age as u32 - 1) * 2_000))
     }
 
     fn flags(&self) -> u8 {
@@ -348,7 +379,7 @@ impl NearbyEntry {
     }
 
     fn write(&self, w: &mut W<'_>) {
-        w.u16(self.node).put(&self.key_hash).u8(self.kind as u8).u32(self.firmware).u32(self.nonce).u8(self.rssi as u8).u8(self.flags()).u16(self.mesh_tag).u8(self.age_s).u8(self.touch as u8);
+        w.u16(self.node).put(&self.key_hash).u8(self.kind as u8).u32(self.firmware).u32(self.nonce).u8(self.rssi as u8).u8(self.flags()).u16(self.mesh_tag).u8(self.age_s).u8(self.touch as u8 | self.nonce_age << 1);
     }
 
     fn read(r: &mut R<'_>) -> Option<NearbyEntry> {
@@ -378,6 +409,7 @@ impl NearbyEntry {
             role: Role::from_u8(f >> 4),
             mesh_tag,
             age_s,
+            nonce_age: f2 >> 1,
         })
     }
 }
@@ -484,13 +516,14 @@ impl Reporter {
         }
     }
 
-    /// Another member's report passed by: what it reports stronger than we hear it, we don't.
+    /// Another member's report passed by: what it reports stronger than we hear it, we don't,
+    /// unless we know who the lamp is and the report does not.
     pub fn overheard<const N: usize>(&mut self, rep: &NearbyReport, mine: &NearbyDevices<N>) {
         if self.due_us.is_none() {
             return;
         }
         for e in rep.entries() {
-            if mine.get(e.node).is_some_and(|d| e.rssi >= d.rssi) && !self.suppressed.contains(&Some(e.node)) {
+            if mine.get(e.node).is_some_and(|d| e.rssi >= d.rssi && (e.has_key || d.key_hash.is_none())) && !self.suppressed.contains(&Some(e.node)) {
                 if let Some(s) = self.suppressed.iter_mut().find(|s| s.is_none()) {
                     *s = Some(e.node);
                 }
@@ -546,9 +579,36 @@ impl Reporter {
 /// One device as the gateway lists it (design §5.4): the best reporter's view.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Listed {
+    /// `has_key`: ask [`Listed::invitable_key`], a key hash is of use only with a nonce.
     pub e: NearbyEntry,
     pub heard_by: NodeId,
     pub last_us: i64,
+    /// When the lamp gave out `e.nonce` (ms of the local clock, wrapping).
+    nonce_ms: u32,
+}
+
+impl Listed {
+    /// An invite can name it: its key hash is known, with a nonce it still honours.
+    pub fn invitable_key(&self, now_us: i64) -> bool {
+        self.e.has_key && since_us(now_us, self.nonce_ms) < NONCE_OLD_US
+    }
+
+    /// How old the nonce is (s, saturating).
+    pub fn nonce_age_s(&self, now_us: i64) -> u8 {
+        (since_us(now_us, self.nonce_ms) / 1_000_000).min(255) as u8
+    }
+
+    /// Whether `e`, reported by `by`, brings a newer nonce than this entry has.
+    fn newer_nonce(&self, now_us: i64, by: NodeId, e: &NearbyEntry) -> bool {
+        match e.nonce_at(now_us) {
+            _ if !e.has_key => false,
+            _ if !self.e.has_key => true,
+            Some(at) => at.wrapping_sub(self.nonce_ms) as i32 > 0,
+            // No age (older firmware): the same nonce is no newer for being reported again,
+            // and one from another member may be older than ours.
+            None => e.nonce != self.e.nonce && (by == self.heard_by || !self.invitable_key(now_us)),
+        }
+    }
 }
 
 /// The gateway's merged list: per device, the strongest recent reporter.
@@ -575,26 +635,25 @@ impl<const N: usize> GatewayNearby<N> {
     }
 
     /// Merge one reported entry (from member `by`, or this gateway's own table).
-    pub fn merge(&mut self, now_us: i64, by: NodeId, mut e: NearbyEntry) {
+    pub fn merge(&mut self, now_us: i64, by: NodeId, e: NearbyEntry) {
         let heard_us = now_us - e.age_s as i64 * 1_000_000;
         if let Some(l) = self.e.iter_mut().flatten().find(|l| l.e.node == e.node) {
             let fresher = heard_us > l.last_us + 10_000_000;
+            // Who it is and its nonce come from the report with the newest nonce, whoever
+            // hears the lamp best: a beacon-only report must not lose them, nor an old nonce
+            // replace a newer one.
+            let nonce_at = if l.newer_nonce(now_us, by, &e) { Some(e.nonce_at(now_us).unwrap_or(ms(heard_us))) } else { None };
+            let old = *l;
             if l.heard_by == by || e.rssi > l.e.rssi || fresher {
-                if !e.has_key && l.e.has_key && l.e.node == e.node {
-                    // A beacon-only report must not lose the key hash a hello gave.
-                    e.key_hash = l.e.key_hash;
-                    e.has_key = true;
-                    e.nonce = l.e.nonce;
-                    e.firmware = l.e.firmware;
-                }
-                *l = Listed { e, heard_by: by, last_us: heard_us.max(l.last_us) };
-            } else if e.has_key && !l.e.has_key {
-                // A weaker reporter linked to it and read its hello: keep the stronger
-                // reporter, take the key hash (what an invite names).
-                l.e.key_hash = e.key_hash;
-                l.e.has_key = true;
-                l.e.nonce = e.nonce;
-                l.e.firmware = e.firmware;
+                *l = Listed { e, heard_by: by, last_us: heard_us.max(l.last_us), nonce_ms: l.nonce_ms };
+            }
+            let k = if nonce_at.is_some() { &e } else { &old.e };
+            (l.e.has_key, l.e.key_hash, l.e.nonce) = (k.has_key, k.key_hash, k.nonce);
+            if k.has_key {
+                l.e.firmware = k.firmware;
+            }
+            if let Some(at) = nonce_at {
+                l.nonce_ms = at;
             }
             return;
         }
@@ -605,7 +664,7 @@ impl<const N: usize> GatewayNearby<N> {
                 _ => return,
             },
         };
-        self.e[i] = Some(Listed { e, heard_by: by, last_us: heard_us });
+        self.e[i] = Some(Listed { e, heard_by: by, last_us: heard_us, nonce_ms: e.nonce_at(now_us).unwrap_or(ms(heard_us)) });
     }
 
     /// A member joined (or is listed as one): it is not "nearby, can join" any more.
@@ -637,7 +696,7 @@ impl<const N: usize> GatewayNearby<N> {
             all[n] = Some(l);
             n += 1;
         }
-        all[..n].sort_unstable_by_key(|l| l.map(|l| (!l.e.has_key, core::cmp::Reverse(l.e.rssi), l.e.node)));
+        all[..n].sort_unstable_by_key(|l| l.map(|l| (!l.invitable_key(now_us), core::cmp::Reverse(l.e.rssi), l.e.node)));
         let k = n.min(out.len());
         out[..k].copy_from_slice(&all[..k]);
         k
@@ -649,6 +708,12 @@ impl<const N: usize> GatewayNearby<N> {
         if on && now_us >= self.next_ask_us.min(now_us + 1) {
             self.next_ask_us = now_us; // ask at once
         }
+    }
+
+    /// An invite named an old nonce: ask the members now, whenever the last ask was.
+    pub fn ask_now(&mut self, now_us: i64) {
+        self.watch_until_us = self.watch_until_us.max(now_us + ASK_TTL_US);
+        self.next_ask_us = now_us;
     }
 
     /// The ask to flood now, if watched and due.
@@ -718,6 +783,93 @@ mod tests {
         assert!(t.get(5).is_some(), "a stale slot is reused even by a weak device");
     }
 
+    /// A lamp heard only by its Bluetooth beacon stays listed, but a beacon brings no nonce: the
+    /// one its last hello gave ages, and past [`NONCE_OLD_US`] an invite can't name it.
+    #[test]
+    fn a_beacon_only_lamps_nonce_ages_out() {
+        const S: i64 = 1_000_000;
+        let mut t: NearbyDevices<4> = NearbyDevices::new();
+        let mut g: GatewayNearby<4> = GatewayNearby::new();
+        // By way of a report, as from a member.
+        let report = |t: &NearbyDevices<4>, now: i64| {
+            let mut rep = NearbyReport { n: 1, ..NearbyReport::default() };
+            rep.e[0] = NearbyEntry::of(t.get(8).unwrap(), now);
+            let mut b = [0u8; NearbyReport::MAX_LEN];
+            let n = rep.encode(&mut b).unwrap();
+            NearbyReport::decode(&b[..n]).unwrap().e[0]
+        };
+        let hello = |nonce| Hello { node: 8, key_hash: [7; 8], nonce, flags: HELLO_INVITABLE | HELLO_LINKABLE, ..Hello::default() };
+        t.hear_hello(0, -50, Via::Ble, &hello(42));
+        for s in 1..148 {
+            t.hear_beacon(s * S, [8; 6], -45, &beacon(8));
+            // The gateway heard of it late: the nonce is no younger for that.
+            if s > 100 {
+                g.merge(s * S, 0x0a, report(&t, s * S));
+                assert!(g.get(8).unwrap().invitable_key(s * S), "at {s} s");
+            }
+        }
+        // Renewed before that, if a link can be had.
+        assert!(!t.get(8).unwrap().key_within(120 * S, NONCE_RENEW_US));
+        for s in 148..400 {
+            t.hear_beacon(s * S, [8; 6], -45, &beacon(8));
+            g.merge(s * S, 0x0a, report(&t, s * S));
+            assert!(s < 150 || !g.get(8).unwrap().invitable_key(s * S), "at {s} s");
+        }
+        assert_eq!(g.iter(399 * S).count(), 1, "still listed");
+        assert!(t.get(8).unwrap().key_hash.is_none());
+        // The next hello is news, and makes it one that can be invited.
+        let _ = t.take_learned();
+        t.hear_hello(400 * S, -50, Via::Ble, &hello(43));
+        assert!(t.take_learned());
+        g.merge(400 * S, 0x0a, report(&t, 400 * S));
+        assert!(g.get(8).unwrap().invitable_key(400 * S) && g.get(8).unwrap().e.nonce == 43);
+    }
+
+    /// A nonce renewed after minutes is news, reported once at once (the last ask was answered);
+    /// one renewed by the next hello of a lamp heard all the time is not.
+    #[test]
+    fn a_renewed_nonce_is_reported_once() {
+        let mut t: NearbyDevices<4> = NearbyDevices::new();
+        let mut hear = |at: i64, nonce| {
+            t.hear_hello(at, -50, Via::Ble, &Hello { node: 8, key_hash: [7; 8], nonce, ..Hello::default() });
+            (t.take_learned(), t.take_learned())
+        };
+        assert_eq!(hear(0, 1), (true, false));
+        assert_eq!(hear(60_000_000, 2), (false, false));
+        assert_eq!(hear(60_000_000 + NONCE_RENEW_US, 3), (true, false));
+        assert_eq!(hear(61_000_000 + NONCE_RENEW_US, 3), (false, false));
+    }
+
+    /// The newest nonce counts, whoever hears the lamp best.
+    #[test]
+    fn the_newest_nonce_is_listed_not_the_strongest_reporters() {
+        const S: i64 = 1_000_000;
+        let hear = |nonce, at: i64, rssi| {
+            let mut t: NearbyDevices<1> = NearbyDevices::new();
+            t.hear_hello(at, rssi, Via::Wifi, &Hello { node: 8, key_hash: [7; 8], nonce, ..Hello::default() });
+            // Its beacon is heard all along.
+            t.hear_beacon(200 * S, [8; 6], rssi, &beacon(8));
+            t
+        };
+        let mut g: GatewayNearby<4> = GatewayNearby::new();
+        let now = 200 * S;
+        g.merge(now, 0x0a, NearbyEntry::of(hear(1, 100 * S, -40).get(8).unwrap(), now));
+        g.merge(now, 0x0b, NearbyEntry::of(hear(2, 190 * S, -70).get(8).unwrap(), now));
+        let l = *g.get(8).unwrap();
+        assert_eq!((l.heard_by, l.e.rssi, l.e.nonce), (0x0a, -40, 2));
+        g.merge(now + S, 0x0a, NearbyEntry::of(hear(1, 100 * S, -40).get(8).unwrap(), now + S));
+        assert_eq!(g.get(8).unwrap().e.nonce, 2, "the old one does not come back");
+        // Firmware that does not say how old: the same nonce again is not a new one, and
+        // another member's is taken only once ours is too old.
+        let old = |nonce| NearbyEntry { node: 8, key_hash: [7; 8], has_key: true, nonce, rssi: -30, ..NearbyEntry::default() };
+        g.merge(now + 2 * S, 0x0c, old(1));
+        assert_eq!(g.get(8).unwrap().e.nonce, 2);
+        g.merge(now + 139 * S, 0x0c, old(2));
+        assert!(!g.get(8).unwrap().invitable_key(now + 140 * S));
+        g.merge(now + 140 * S, 0x0d, old(3));
+        assert!(g.get(8).unwrap().e.nonce == 3 && g.get(8).unwrap().invitable_key(now + 140 * S));
+    }
+
     #[test]
     fn nearby_meshes_learn_ids_and_count_members() {
         let mut m: NearbyMeshes<2> = NearbyMeshes::new();
@@ -757,7 +909,7 @@ mod tests {
         // Asked: due after the jitter; device 2 overheard stronger elsewhere is left out.
         r.on_ask(10, &NearbyAsk { gen: 7 }, 500);
         let mut other = NearbyReport { gen: 7, n: 1, ..NearbyReport::default() };
-        other.e[0] = NearbyEntry { node: 2, rssi: -20, ..NearbyEntry::default() };
+        other.e[0] = NearbyEntry { node: 2, rssi: -20, has_key: true, ..NearbyEntry::default() };
         r.overheard(&other, &mine);
         assert!(r.poll(100, &mut mine).is_none());
         let a = r.poll(600, &mut mine).unwrap();

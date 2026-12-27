@@ -396,10 +396,20 @@ T_INVITE (0x06), plain, ~150 B:
   Repeats are harmless: a member carries an invite once per nonce, and X takes one only while
   it is in no mesh.
 - **The gateway knows when X joined:** a frame X sealed arrives (its first status goes out as
-  soon as it may send). `MeshState.invites` tells the app: asking, joined, or gave up. A fourth
-  answer, expired, comes at once when the invite names an older nonce than X gives out now: X
-  may refuse it and tells nobody (#1814), so the app signs a new one by itself, once. The
-  gateway keeps two invites going at once; a third replaces the oldest, which reads gave up.
+  soon as it may send). `MeshState.invites` tells the app: asking, joined, or gave up.
+- **Old nonces are refused, not sent** (#1814). X honours its last four nonces, so one is good
+  for 3 minutes at least after the hello that gave it; past that X drops the invite and tells
+  nobody. Only a hello (Wi-Fi, or a Bluetooth link) gives a nonce, not a beacon, so a lamp heard
+  only by its beacon stays listed while its nonce ages. Members therefore stamp each nonce and
+  report its age (spare bits of the entry's flags; 0 from firmware before it), and the gateway
+  keeps the newest, whoever hears X best. An invite that names an older nonce than the newest
+  known, or one over 150 s old (`NONCE_OLD_US`: 30 s are left for the invite's way), gets
+  `MESH_ADMIN_STALE_NONCE`: nothing is sent, and the gateway asks its members at once. Until
+  X's next hello the list shows X without a key hash, as one that can't be invited yet, which
+  every app understands. While the list is open a member reads a Bluetooth-only X's hello again
+  after 2 minutes. An invite whose nonce gets too old while the gateway still asks reads
+  expired. Either way the app asks again by itself, once.
+- The gateway keeps two invites going at once; a third replaces the oldest, which reads gave up.
 
 ### 6.3 How X decides
 
