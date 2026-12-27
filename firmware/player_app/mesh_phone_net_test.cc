@@ -47,6 +47,7 @@ static void test_silent_connection_fires_at_once() {
 // Refusals while no phone gets as far as a connection count too.
 static void test_no_connection_possible() {
   Lamp l;
+  l.run(10);
   l.in.refused += 3;
   l.run(5000);
   assert(l.off == 1);
@@ -128,6 +129,36 @@ static void test_never_off_for_good() {
   assert(k.in.member);
 }
 
+// What the board showed: some pieces of the answer lost, the rest acknowledged at once.
+static void test_a_partly_lost_answer_is_none() {
+  Answers a;
+  assert(a.step(false, true, 0) == 0);
+  assert(a.step(true, true, 0) == 0 && a.step(false, true, 0) == 1);  // whole
+  assert(a.step(true, true, 2) == 1 && a.step(false, true, 2) == 1);  // two pieces lost
+  assert(a.step(true, true, 2) == 1 && a.step(true, true, 3) == 1);   // lost while waiting
+  assert(a.step(false, true, 3) == 1);
+  assert(a.step(false, true, 5) == 1);  // all of it lost: nothing ever waits
+  assert(a.step(true, true, 5) == 1 && a.step(false, true, 5) == 2);  // the next one is whole
+  assert(a.step(true, true, 5) == 2 && a.step(false, false, 5) == 2);  // the phone has gone
+  Lamp l;
+  l.in.phone = true;
+  l.run(1400);
+  l.in.refused += 3;
+  Answers b;
+  b.step(false, true, 0);
+  b.step(true, true, 3);
+  l.in.delivered = b.step(false, true, 3);
+  l.run(kSettleMs + kLeaveMs + 20);
+  assert(l.off == 1);
+}
+
+static void test_refusals_before_the_first_step() {
+  Lamp l;
+  l.in.refused = 8;
+  l.run(60000);
+  assert(l.off == 0);
+}
+
 // A lamp that isn't a member (listening, or no mesh) has nothing to give back here.
 static void test_not_a_member() {
   Lamp l;
@@ -150,6 +181,8 @@ int main(int argc, char **argv) {
                           {"comes_back_when_the_phones_have_gone", test_comes_back_when_the_phones_have_gone},
                           {"waits_double_and_are_forgotten", test_waits_double_and_are_forgotten},
                           {"never_off_for_good", test_never_off_for_good},
+                          {"a_partly_lost_answer_is_none", test_a_partly_lost_answer_is_none},
+                          {"refusals_before_the_first_step", test_refusals_before_the_first_step},
                           {"not_a_member", test_not_a_member},
                       });
 }

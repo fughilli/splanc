@@ -32,13 +32,32 @@ struct In {
   bool member;         // the mesh is on, as a member (not only listening)
   bool phone;          // a Bluetooth central is connected
   uint32_t refused;    // refusals of kSmall or less since boot
-  uint32_t delivered;  // answers the phone has acknowledged since boot
+  uint32_t delivered;  // answers the phone has acknowledged whole since boot (Answers)
   bool stuck;          // an answer has waited kStuckMs to be acknowledged
+};
+
+// Counts the answers that arrived whole. The controller acknowledges the pieces it was given;
+// a piece that found no memory was never given to it, so the acknowledgement alone says
+// nothing (580+580 short of memory: every connection silent, every one "acknowledged").
+struct Answers {
+  bool waiting = false, whole = true;
+  uint32_t lost0 = 0, delivered = 0;
+
+  // Each loop pass: is an answer waiting to be acknowledged, a phone there, pieces lost since boot.
+  uint32_t step(bool wait, bool phone, uint32_t lost) {
+    if (lost != lost0) whole = false;
+    lost0 = lost;
+    if (waiting && !wait && phone && whole) delivered++;
+    if (!wait) whole = true;
+    waiting = wait;
+    return delivered;
+  }
 };
 
 enum class Act { kNone, kTell, kOff, kOn };
 
 struct Net {
+  bool started = false;
   // since the last delivered answer
   uint32_t refused0 = 0, delivered0 = 0, seen = 0;
   int64_t last_refusal = 0;
@@ -54,6 +73,11 @@ struct Net {
   uint32_t fired = 0, back = 0;
 
   Act step(const In &in) {
+    if (!started) {  // what was refused before the first step is no reason
+      started = true;
+      delivered0 = in.delivered;
+      reset(in);
+    }
     if (in.delivered != delivered0) {
       delivered0 = in.delivered;
       refused0 = seen = in.refused;
