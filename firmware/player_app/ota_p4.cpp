@@ -39,8 +39,7 @@
 #include "firmware/player_app/serial_log.h"
 #include "netstack_transport.h"
 
-// main.cpp: stop the DMA users (render/LED, DDP, Ethernet) before a planned restart.
-extern "C" void lm_quiesce_for_restart(void);
+#include "firmware/player_app/planned_restart.h"
 #include "p4_health.h"
 
 // link_transport.cpp: the link to the C6 front end (p4_health.h), and its image vs the one
@@ -572,8 +571,7 @@ void ota_app_poll(bool render_alive, bool, bool) {
   if (g_restart_at != 0 && (int32_t)(now - g_restart_at) >= 0) {
     g_restart_at = 0;
     delay(50);
-    lm_quiesce_for_restart();  // render, LED, DDP and Ethernet DMA stopped first
-    esp_restart();
+    lm_planned_restart();
   }
   if (!g_pending) return;
   // Healthy = it renders, and the link is up to a front end that speaks this link protocol
@@ -605,7 +603,7 @@ void ota_app_poll(bool render_alive, bool, bool) {
     // For the boot after the rollback, which reports it (loader_reason).
     if (g_nvs) g_ota.putString("rbwhy", code);
     delay(100);
-    lm_quiesce_for_restart();
+    lm_planned_restart_prepare();
     const esp_err_t e = esp_ota_mark_app_invalid_rollback_and_reboot();
     // It returns only when it refuses: "no suitable app" when the previous image was
     // USB-flashed (blank otadata: no entry for its slot). 1.19.0 then retried it every
