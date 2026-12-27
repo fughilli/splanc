@@ -48,6 +48,16 @@ KNOWN_BAD_PATHS = (
         " (train 1227-485 and 4 direct runs), 96-99 % the other way; the same day c6-10ffcc ->"
         " c6-fa0324 99 %, c6-fa0324 -> c6-003f08 99.5 %, c6-11f914 -> c6-003f08 100 %",
     ),
+    BadPath(
+        frozenset({"c6-11f914", "c6-003f08"}),
+        found=date(2026, 12, 27),
+        expires=date(2027, 1, 10),
+        evidence="c6-003f08 -> c6-11f914 delivers 64-94 % of broadcasts on the idle channel in"
+        " all 6 CI runs of the pair since 2026-12-24 (trains 1224-346, 1224-359, 1225-368,"
+        " 1225-385, 1227-500 and main), 98-100 % the other way (one run lost that phase); the"
+        " same week c6-10ffcc -> c6-11f914 99.5-100 %, c6-fa0324 -> c6-11f914 98-99.5 %,"
+        " c6-003f08 -> c6-10ffcc 97.5-99.5 %, c6-003f08 -> c6-fa0324 100 %",
+    ),
 )
 
 
