@@ -12,7 +12,7 @@ export interface SafeStartFields {
   safeStart?: { reason?: string | number; off?: string[]; failedStarts?: number } | null;
 }
 
-export interface SafeStartNote {
+export interface LampNote {
   title: string;
   body: string;
   /** Where the setting that is most likely to blame lives. */
@@ -51,7 +51,7 @@ function forNow(off: string[]): string {
 }
 
 /** What to tell the owner, or null for a lamp that started normally (or older firmware). */
-export function safeStartNote(w: SafeStartFields | null | undefined): SafeStartNote | null {
+export function safeStartNote(w: SafeStartFields | null | undefined): LampNote | null {
   const s = w?.safeStart;
   if (!s) return null;
   const why =
