@@ -8233,16 +8233,24 @@ extern "C" uint32_t lm_mesh_leds_ok() {
 
 // Heap refusals of up to `most` bytes since the first call (mesh_glue.h phone_net): what the
 // Bluetooth controller and the answers ask for. Any task or an interrupt may be refused.
-static uint32_t g_heap_refused = 0, g_heap_refused_most = 0;
+// `lost`: those of the task that calls here (loopTask, which sends the answers) for DMA memory:
+// the controller's block for a piece of an answer, which then never goes out (hci_send).
+static uint32_t g_heap_refused = 0, g_heap_refused_most = 0, g_answer_lost = 0;
+static TaskHandle_t g_answer_task = nullptr;
 static void on_heap_refused(size_t size, uint32_t caps, const char *fn) {
-  if (size <= g_heap_refused_most) __atomic_fetch_add(&g_heap_refused, 1, __ATOMIC_RELAXED);
+  if (size <= g_heap_refused_most) {
+    __atomic_fetch_add(&g_heap_refused, 1, __ATOMIC_RELAXED);
+    if ((caps & MALLOC_CAP_DMA) && !xPortInIsrContext() && xTaskGetCurrentTaskHandle() == g_answer_task) g_answer_lost++;
+  }
   on_heap_alloc_failed(size, caps, fn);
 }
-extern "C" uint32_t lm_heap_refused(uint32_t most) {
+extern "C" uint32_t lm_heap_refused(uint32_t most, uint32_t *lost) {
   if (g_heap_refused_most == 0) {
+    g_answer_task = xTaskGetCurrentTaskHandle();
     g_heap_refused_most = most;
     heap_caps_register_failed_alloc_callback(on_heap_refused);
   }
+  *lost = g_answer_lost;
   return __atomic_load_n(&g_heap_refused, __ATOMIC_RELAXED);
 }
 

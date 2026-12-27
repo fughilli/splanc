@@ -162,8 +162,9 @@ uint32_t lm_mesh_kind() __attribute__((weak));
 #ifndef LM_MESH_FRONTEND
 // May this LED setup turn the mesh on (main.cpp, mesh_led_limit.h)? Unset: yes.
 uint32_t lm_mesh_leds_ok() __attribute__((weak));
-// Heap refusals of up to `most` bytes since boot; the first call starts the count (main.cpp).
-uint32_t lm_heap_refused(uint32_t most) __attribute__((weak));
+// Heap refusals of up to `most` bytes since the first call, and how many of them lost a piece of
+// an answer on its way to the Bluetooth controller (main.cpp).
+uint32_t lm_heap_refused(uint32_t most, uint32_t *lost) __attribute__((weak));
 #endif
 uint32_t lm_mesh_state_load(uint8_t *buf, uint32_t cap) __attribute__((weak));
 uint32_t lm_mesh_state_store(const uint8_t *buf, uint32_t len) __attribute__((weak));
@@ -890,23 +891,20 @@ void phone_net() {
   if (g_net_disabled) return;
 #endif
   if (!ns_mesh_size || !lm_heap_refused) return;
-  static uint32_t delivered = 0;
-  static bool waiting[2] = {false, false};
+  static lm_mesh_phone_net::Answers answers;
   static int64_t say_ms = 0;
   const uint32_t ms = (uint32_t)millis();
   const bool phone = improv_ble_central_connected();
   const bool wait[2] = {player_ble_notify_hold(ms, UINT32_MAX), improv_ble_notify_hold(ms, UINT32_MAX)};
   constexpr uint32_t kStuck = (uint32_t)lm_mesh_phone_net::kStuckMs;
   const bool stuck = (wait[0] && !player_ble_notify_hold(ms, kStuck)) || (wait[1] && !improv_ble_notify_hold(ms, kStuck));
-  for (int i = 0; i < 2; i++) {
-    if (waiting[i] && !wait[i] && phone) delivered++;  // the phone acknowledged it
-    waiting[i] = wait[i];
-  }
+  uint32_t lost = 0;
+  const uint32_t refused = lm_heap_refused(lm_mesh_phone_net::kSmall, &lost);
   lm_mesh_phone_net::In in = {esp_timer_get_time() / 1000,
                               g_mesh != nullptr && !ns_mesh_get(g_mesh, 10),
                               phone,
-                              lm_heap_refused(lm_mesh_phone_net::kSmall),
-                              delivered,
+                              refused,
+                              answers.step(wait[0] || wait[1], phone, lost),
                               stuck};
   const int64_t t0 = esp_timer_get_time();
   switch (g_net.step(in)) {
@@ -941,8 +939,9 @@ void phone_net() {
   }
   if (in.now_ms >= say_ms) {
     say_ms = in.now_ms + 30000;
-    Console().printf("[mesh] phone net: fired=%lu back=%lu refused=%lu off=%d wait_s=%lu\n", (unsigned long)g_net.fired,
-                     (unsigned long)g_net.back, (unsigned long)in.refused, g_net.off ? 1 : 0,
+    Console().printf("[mesh] phone net: fired=%lu back=%lu refused=%lu lost=%lu answered=%lu off=%d wait_s=%lu\n",
+                     (unsigned long)g_net.fired, (unsigned long)g_net.back, (unsigned long)in.refused,
+                     (unsigned long)lost, (unsigned long)in.delivered, g_net.off ? 1 : 0,
                      (unsigned long)(g_net.wait / 1000));
   }
 }
