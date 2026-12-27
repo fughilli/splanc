@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 5839,
+    "test_cases": 5840,
     "test_cases_owned": 1035,
-    "test_cases_unowned": 4804,
+    "test_cases_unowned": 4805,
     "test_cases_quarantined": 0,
     "gaps": 76
   },
@@ -3765,7 +3765,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1653,
+        "cases": 1654,
         "owned": 192,
         "quarantined": 0,
         "owners": [
@@ -31186,6 +31186,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_spike_core::test_pick_idle_channel_ties_and_partial_estimates",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_spike_core::test_pick_idle_channel_ties_and_partial_estimates",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_spike_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_spike_core::test_rig_2_keeps_sound_pairs_while_both_its_bad_paths_are_listed",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_spike_core::test_rig_2_keeps_sound_pairs_while_both_its_bad_paths_are_listed",
       "owner": null,
       "via": null,
       "status": "passed",
