@@ -3605,6 +3605,160 @@ fn a_resent_control_is_not_applied_twice() {
     assert!(st.resent >= 1 && w.nodes[1].stack.sessions.stats.stale > stale0, "the copy was sent and refused");
 }
 
+/// `ClientMessage` arm `field` wrapping `body` (a length-delimited field, as protobuf-es).
+fn client_msg(field: u32, body: &[u8]) -> Vec<u8> {
+    fn varint(mut v: u64, b: &mut Vec<u8>) {
+        loop {
+            let x = (v & 0x7f) as u8;
+            v >>= 7;
+            b.push(if v == 0 { x } else { x | 0x80 });
+            if v == 0 {
+                return;
+            }
+        }
+    }
+    let mut m = vec![];
+    varint(((field as u64) << 3) | 2, &mut m);
+    varint(body.len() as u64, &mut m);
+    m.extend_from_slice(body);
+    m
+}
+
+/// `set_effect{name: "fire"}`, `set_brightness{0.5}`.
+fn set_effect_msg() -> Vec<u8> {
+    client_msg(splanc_mesh::gateway::arm::SET_EFFECT, b"\x0a\x04fire")
+}
+fn set_brightness_msg() -> Vec<u8> {
+    let mut b = vec![0x0d];
+    b.extend_from_slice(&0.5f32.to_le_bytes());
+    client_msg(splanc_mesh::gateway::arm::SET_BRIGHTNESS, &b)
+}
+
+/// Awaited commands to the one member of [`pair_mesh`] after a warm-up: `(send at ms, op,
+/// inner, arm)`. `lose(w, ms)` runs every 10 ms; the member answers what it runs with
+/// `status(op)` (None: it never answers). Every result, and the ops in the order the member
+/// ran them.
+#[allow(clippy::type_complexity)]
+fn awaited_ops(
+    w: &mut World,
+    ops: &[(i64, u32, Vec<u8>, u8)],
+    mut lose: impl FnMut(&mut World, i64),
+    status: impl Fn(u32) -> Option<splanc_mesh::gateway::Status>,
+) -> (Vec<splanc_mesh::gateway::OpResult<64>>, Vec<u32>) {
+    use splanc_mesh::gateway::{ReplyMsg, Status};
+    let mut upto = [0, w.nodes[1].controls().len()];
+    let t = w.local(GW);
+    w.nodes[GW].stack.send_control_collect(t, CONN, 9_100, Targets::All, &set_uniforms_msg(&[(2, 0.75)], true, 0), 23, 3_000_000).expect("sent");
+    let mut ms = 0;
+    while w.nodes[GW].stack.fanout.take_done().is_none() {
+        w.run_ms(10);
+        ms += 10;
+        answer_commits(w, &mut upto, 0);
+        assert!(ms < 3_000, "warm-up command done");
+    }
+    let first = w.nodes[1].controls().len();
+    let (mut done, mut ms) = (vec![], 0);
+    while done.len() < ops.len() {
+        lose(w, ms);
+        for (at, op, inner, arm) in ops {
+            if *at == ms {
+                let t = w.local(GW);
+                w.nodes[GW].stack.send_control_collect(t, CONN, *op, Targets::All, inner, *arm, 3_000_000).expect("sent");
+            }
+        }
+        w.run_ms(10);
+        ms += 10;
+        let cs = w.nodes[1].controls();
+        for (_, origin, op, _) in &cs[upto[1]..] {
+            if let Some(st) = status(*op) {
+                let _ = w.nodes[1].stack.reply(*origin, &ReplyMsg { op_id: *op, status: st, arm: 23, code: (st != Status::Ok) as u16 });
+            }
+        }
+        upto[1] = cs.len();
+        while let Some(r) = w.nodes[GW].stack.fanout.take_done() {
+            done.push(r);
+        }
+        assert!(ms < 10_000, "no result");
+    }
+    let ran = w.nodes[1].controls()[first..].iter().map(|c| c.2).collect();
+    (done, ran)
+}
+
+/// Resend PR (a): a copy of a command the member already ran, sent because the member's answer
+/// was lost on the way back, is answered again from the member's last answers, with the status
+/// it had (here Failed, never turned into Ok), and is not run again. The answer comes with the
+/// first copy (400 ms), not the reply's own retry 1 s later.
+#[test]
+fn a_copy_of_a_command_run_is_answered_again_as_it_was() {
+    use splanc_mesh::gateway::Status;
+    let mut w = pair_mesh(83);
+    let ops = [(0, 9_201, set_uniforms_msg(&[(3, 0.5)], true, 0), 23)];
+    let (r, ran) = awaited_ops(&mut w, &ops, |w, ms| w.air.link_loss_oneway(1, GW, if ms < 300 { 1.0 } else { 0.0 }), |_| Some(Status::Failed));
+    let st = w.nodes[1].stack.fanout.stats;
+    eprintln!("answer lost 300 ms: status {:?} latency {:?} ms, re-answered {}, ran {ran:?}", &r[0].status[..1], &r[0].latency_ms[..1], st.reanswered);
+    assert_eq!(r[0].status[0], Status::Failed, "the answer it had, not Ok");
+    assert!(r[0].latency_ms[0] < 900, "answered at the first copy, not the reply's retry: {:?}", &r[0].latency_ms[..1]);
+    assert!(st.reanswered >= 1);
+    assert_eq!(ran, vec![9_201], "ran once");
+}
+
+/// Negative control for the above: a copy of a command the member ran but never answered (its
+/// firmware reported nothing) gets no answer from the cache: nothing is made up, and the
+/// operation ends Missing at its deadline.
+#[test]
+fn a_copy_of_a_command_never_answered_is_not_answered() {
+    use splanc_mesh::gateway::Status;
+    let mut w = pair_mesh(84);
+    let ops = [(0, 9_202, set_uniforms_msg(&[(3, 0.5)], true, 0), 23)];
+    let (r, ran) = awaited_ops(&mut w, &ops, |_, _| {}, |_| None);
+    let st = w.nodes[1].stack.fanout.stats;
+    assert_eq!(r[0].status[0], Status::Missing);
+    assert_eq!(st.reanswered, 0);
+    assert_eq!(ran, vec![9_202], "ran once");
+}
+
+/// Resend PR (b): an effect change lost once (the member deaf for 300 ms) and its uniforms sent
+/// 100 ms later: without order the uniforms land first and the change's copy (400 ms) then
+/// resets them. The gateway holds the uniforms for that member until it answered the change, so
+/// the member runs the change first; both end Ok, the uniforms within the deadline.
+#[test]
+fn uniforms_never_land_before_the_effect_change_sent_ahead_of_them() {
+    use splanc_mesh::gateway::Status;
+    let mut w = pair_mesh(85);
+    let ops = [(0, 9_301, set_effect_msg(), 22), (100, 9_302, set_uniforms_msg(&[(3, 0.5)], true, 0), 23)];
+    let (r, ran) = awaited_ops(&mut w, &ops, |w, ms| w.air.link_loss_oneway(GW, 1, if ms < 300 { 1.0 } else { 0.0 }), |_| Some(Status::Ok));
+    let st = w.nodes[GW].stack.fanout.stats;
+    let lat: Vec<_> = r.iter().map(|r| (r.op_id, r.status[0], r.latency_ms[0])).collect();
+    eprintln!("effect lost 300 ms, uniforms +100 ms: ran {ran:?} results {lat:?} ordered {} resent {}", st.ordered, st.resent);
+    assert_eq!(ran, vec![9_301, 9_302], "the change first");
+    assert!(r.iter().all(|r| r.status[0] == Status::Ok), "{lat:?}");
+    assert_eq!(st.ordered, 1);
+}
+
+/// Negative controls for the above: the reverse order (uniforms, then an effect change) and a
+/// command that does not follow the effect (brightness) are never held: each goes at once, and
+/// the brightness runs before the lost change's copy. (Lost uniforms overtaken by a newer effect
+/// change are refused by the member's late rule, as before.)
+#[test]
+fn only_what_follows_an_effect_change_waits_for_it() {
+    use splanc_mesh::gateway::Status;
+    let mut w = pair_mesh(86);
+    let ops = [(0, 9_401, set_uniforms_msg(&[(3, 0.5)], true, 0), 23), (100, 9_402, set_effect_msg(), 22)];
+    let (r, ran) = awaited_ops(&mut w, &ops, |w, ms| w.air.link_loss_oneway(GW, 1, if ms < 50 { 1.0 } else { 0.0 }), |_| Some(Status::Ok));
+    assert_eq!(w.nodes[GW].stack.fanout.stats.ordered, 0, "uniforms then effect: nothing held");
+    // The lost uniforms' copy arrives after the newer effect change: the member's late rule
+    // (late.rs) refuses it whole, so it never resets the new effect either.
+    assert_eq!(ran, vec![9_402], "the change at once, the older uniforms never after it");
+    let st = |op: u32| r.iter().find(|r| r.op_id == op).map(|r| r.status[0]);
+    assert_eq!((st(9_401), st(9_402)), (Some(Status::Missing), Some(Status::Ok)));
+    let mut w = pair_mesh(87);
+    let ops = [(0, 9_501, set_effect_msg(), 22), (100, 9_502, set_brightness_msg(), 31)];
+    let (r, ran) = awaited_ops(&mut w, &ops, |w, ms| w.air.link_loss_oneway(GW, 1, if ms < 50 { 1.0 } else { 0.0 }), |_| Some(Status::Ok));
+    assert!(r.iter().all(|r| r.status[0] == Status::Ok));
+    assert_eq!(w.nodes[GW].stack.fanout.stats.ordered, 0, "brightness: nothing held");
+    assert_eq!(ran, vec![9_502, 9_501], "brightness at once, the change by its copy");
+}
+
 /// 1225-424 mesh_invite (`control to c: 7/8`): a member the gateway lists (its status was
 /// heard) but whose session handshake has not run yet, because the gateway broadcasts its grant
 /// every GRANT_EVERY_US, so up to 5 s after a join. The gateway waits for that member's answer, but

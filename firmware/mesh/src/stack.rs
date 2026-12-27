@@ -151,9 +151,32 @@ pub const RESEND_LATE: usize = 4;
 /// often, and goes this long after the attempt ended (the controller cancels a little after the
 /// leg lets go). Never past the copy's last moment before the deadline.
 pub const RESEND_HOLD_US: i64 = 50_000;
+/// A member's last answers, kept to answer a gateway's copy again (the copy of a command it
+/// ran, sent because its answer was lost): the copies of one command come within its deadline
+/// (2 to 4 s), while the app sends a command every 300 ms at most for long.
+pub const ANSWERED: usize = 8;
 /// A gateway waiting for a member that is not in its roster offers its grant at once rather
 /// than at its next [`GRANT_EVERY_US`] broadcast, at most this often.
 pub const GRANT_PROMPT_US: i64 = 1_000_000;
+
+/// The arm of control body `b` (`ControlHeader` and the inner message), if it parses.
+fn control_arm(b: &[u8]) -> Option<u32> {
+    let (_, inner) = crate::ports::ControlHeader::decode(b)?;
+    crate::gateway::client_arm(inner).map(|(a, _)| a)
+}
+
+/// An effect change: what a following [`follows_effect`] command is meant for.
+fn changes_effect(b: &[u8]) -> bool {
+    use crate::gateway::arm;
+    matches!(control_arm(b), Some(arm::SET_EFFECT | arm::LOAD_STORED_EFFECT))
+}
+
+/// Uniforms or a keypoint blend: meant for the effect running when it was sent, so it must not
+/// land before an effect change sent ahead of it (the change would then reset what it set).
+fn follows_effect(b: &[u8]) -> bool {
+    use crate::gateway::arm;
+    matches!(control_arm(b), Some(arm::SET_UNIFORMS | arm::BLEND_KEYPOINTS))
+}
 
 #[derive(Clone, Copy)]
 struct Resend {
@@ -174,6 +197,9 @@ struct Resend {
     late_n: u8,
     /// Waiting on this gateway's own Bluetooth connect ([`RESEND_HOLD_US`]).
     held: bool,
+    /// Held for the members it was not sealed for until operation `after` (an effect change
+    /// they still had to answer) is answered or ends ([`MeshStack::held_behind`]); 0: none.
+    after: u32,
     late: [NodeId; RESEND_LATE],
     body: [u8; RESEND_BODY],
 }
@@ -512,6 +538,10 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     /// newer) operation ids. A member's Ok to the newer also answers the older: it holds what
     /// the older set (every member the older still waited for was a recipient of the newer).
     covered: [Option<(u32, u32)>; gateway::OPS],
+    /// This member's last answers (ring, [`ANSWERED`]): a copy of a command it already ran
+    /// (`RouteReject::Taken`) is answered again with the same status, never run again.
+    answered: [Option<ReplyMsg>; ANSWERED],
+    answered_at: u8,
     /// This device's status as the firmware last reported it, and what was last broadcast.
     status_local: Option<StatusMsg>,
     status_sent: Option<StatusMsg>,
@@ -689,6 +719,8 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(resend, [None; RESENDS]);
         w!(keep_for, None);
         w!(covered, [None; gateway::OPS]);
+        w!(answered, [None; ANSWERED]);
+        w!(answered_at, 0);
         w!(status_local, None);
         w!(status_sent, None);
         w!(next_status_us, None);
@@ -1948,6 +1980,20 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                 }
                 return None;
             }
+            Err(RouteReject::Taken { op_id }) => {
+                // A copy of a command run here: its answer was lost on the way back. Answer
+                // again, as then (never run twice); not cached (evicted, or not answered yet):
+                // nothing, as before.
+                if let Some(r) = self.answered.iter().flatten().find(|r| r.op_id == op_id).copied() {
+                    let mut b = [0u8; gateway::REPLY_LEN];
+                    if let Some(n) = r.encode(&mut b) {
+                        if self.send(origin, Port::Reply, &b[..n], true).is_ok() {
+                            self.fanout.stats.reanswered += 1;
+                        }
+                    }
+                }
+                return None;
+            }
             Err(_) => return None,
         };
         // Sealed by a member: it is not "nearby, can join" any more, and what was heard of it
@@ -2365,12 +2411,33 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             }
             return Ok(1);
         }
+        let per = admin::recipients_per_packet(self.node.max_payload(), body.len());
+        // Order: uniforms or a keypoint blend never reach a member before the effect change
+        // sent ahead of them that it has not answered yet (a copy of the change could land
+        // after them and reset what they set). Those members are left out of this send and get
+        // it, under a sequence of their own, once they answered the change or it ended
+        // ([`Self::held_behind`]); the others get it now. Only a command kept to send again
+        // (one packet, a few such members) can wait.
+        let mut held = [0 as NodeId; R];
+        let (after, mut nh) = if port == Port::Control && self.keep_for.is_some() && body.len() <= RESEND_BODY && R <= 64 { self.held_behind(session, body, &mut held) } else { (0, 0) };
         let gs = self.gateway.as_ref().filter(|g| g.grant.session == session).ok_or(SendError::Locked)?;
+        let targeted = |e: &&admin::RosterEntry| only.is_none_or(|o| o.contains(&e.node));
+        if nh > RESEND_LATE || gs.roster().filter(targeted).count() > per {
+            nh = 0;
+        }
         let mut rec = [(0u16, [0u8; 16]); R];
         let mut n = 0;
-        for e in gs.roster().filter(|e| only.is_none_or(|o| o.contains(&e.node))) {
+        for e in gs.roster().filter(targeted).filter(|e| !held[..nh].contains(&e.node)) {
             rec[n] = (e.node, e.key);
             n += 1;
+        }
+        if n == 0 && nh > 0 {
+            // Every target waits for the effect change: nothing goes out now.
+            if let Some((conn, op_id)) = self.keep_for {
+                self.keep_resend(now_us, conn, op_id, port as u8, session, 0, 0, body);
+                self.hold_after(op_id, after);
+            }
+            return Ok(0);
         }
         if n == 0 {
             // No other member online: a membership command (admit, eject, block, groups) is
@@ -2385,7 +2452,6 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             }
             return Err(SendError::NoRecipients);
         }
-        let per = admin::recipients_per_packet(self.node.max_payload(), body.len());
         if per == 0 {
             return Err(SendError::TooBig);
         }
@@ -2402,6 +2468,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                     let gs = self.gateway.as_ref().filter(|g| g.grant.session == session);
                     let sealed_for = chunk.iter().filter_map(|(node, _)| gs.and_then(|g| g.slot_of(*node))).fold(0u64, |m, i| m | 1 << i);
                     self.keep_resend(now_us, conn, op_id, port as u8, session, seq, sealed_for, body);
+                    if nh > 0 {
+                        self.hold_after(op_id, after);
+                    }
                 }
             }
         }
@@ -2447,7 +2516,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             self.fanout.stats.resend_evicted += 1;
             (0..RESENDS).min_by_key(|&i| self.resend[i].map_or(i64::MIN, |r| r.due_us)).unwrap_or(0)
         });
-        let mut r = Resend { conn, op_id, session, seq, due_us: now_us + RESEND_US, late_seq: 0, sealed_for, port, sent: 0, len: body.len() as u8, late_n: 0, held: false, late: [0; RESEND_LATE], body: [0; RESEND_BODY] };
+        let mut r = Resend { conn, op_id, session, seq, due_us: now_us + RESEND_US, late_seq: 0, sealed_for, port, sent: 0, len: body.len() as u8, late_n: 0, held: false, after: 0, late: [0; RESEND_LATE], body: [0; RESEND_BODY] };
         r.body[..body.len()].copy_from_slice(body);
         self.resend[i] = Some(r);
     }
@@ -2468,6 +2537,31 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
 
     /// Member `from` answered Ok to `r`: the open operations it covers ([`Self::cover`]) that
     /// still wait for that member take the same answer.
+    /// For a command `body` about to go out on `session`: the newest kept effect change it
+    /// [`follows_effect`] that still waits for members, and those members (into `out`).
+    fn held_behind(&self, session: u32, body: &[u8], out: &mut [NodeId; R]) -> (u32, usize) {
+        if !follows_effect(body) {
+            return (0, 0);
+        }
+        let mut best: Option<&Resend> = None;
+        for r in self.resend.iter().flatten() {
+            if r.port == Port::Control as u8 && r.session == session && changes_effect(r.body()) && best.is_none_or(|b| r.seq >= b.seq) {
+                best = Some(r);
+            }
+        }
+        let Some(r) = best else { return (0, 0) };
+        (r.op_id, self.fanout.waiting_nodes(r.conn, r.op_id, out))
+    }
+
+    /// Kept command `op_id` waits for operation `after` ([`Resend::after`]).
+    fn hold_after(&mut self, op_id: u32, after: u32) {
+        if let Some(r) = self.resend.iter_mut().flatten().find(|r| r.op_id == op_id) {
+            r.after = after;
+            r.due_us = i64::MAX;
+            self.fanout.stats.ordered += 1;
+        }
+    }
+
     fn credit_covered(&mut self, now_us: i64, from: NodeId, r: &ReplyMsg) {
         for i in 0..self.covered.len() {
             let Some((older, newer)) = self.covered[i] else { continue };
@@ -2514,6 +2608,13 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             if now_us > last {
                 self.resend[i] = None;
                 continue;
+            }
+            if r.after != 0 {
+                // Held behind an effect change: free once it no longer waits for anyone.
+                match self.fanout.still_waiting(r.conn, r.after) {
+                    Some((w, d)) if w > 0 && now_us < d => continue,
+                    _ => (r.after, r.due_us) = (0, now_us),
+                }
             }
             if now_us < r.due_us {
                 continue;
@@ -2773,6 +2874,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
 
     /// A member's answer to relayed control `op_id` from `gateway` (ACKed unicast, desk #70).
     pub fn reply(&mut self, gateway: NodeId, r: &ReplyMsg) -> Result<u16, SendError> {
+        let i = self.answered_at as usize % ANSWERED;
+        self.answered[i] = Some(*r);
+        self.answered_at = ((i + 1) % ANSWERED) as u8;
         let mut b = [0u8; gateway::REPLY_LEN];
         let n = r.encode(&mut b).ok_or(SendError::TooBig)?;
         self.send(gateway, Port::Reply, &b[..n], true)

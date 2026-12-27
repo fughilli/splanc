@@ -610,6 +610,11 @@ pub struct FanoutStats {
     pub resend_evicted: u32,
     /// Answers credited to an operation a newer one superseded (stack.rs `covered`).
     pub covered: u32,
+    /// Member side: copies of a command already run, answered again from `answered` (stack.rs).
+    pub reanswered: u32,
+    /// Gateway side: commands held for a member until the effect change before them reached
+    /// it (stack.rs `held_behind`).
+    pub ordered: u32,
 }
 
 /// The gateway's member table and pending operations (`N` members).
@@ -637,7 +642,7 @@ impl<const N: usize> Fanout<N> {
             ops: [None; OPS],
             done: [None; DONE],
             last: None,
-            stats: FanoutStats { ops: 0, complete: 0, timed_out: 0, replies: 0, stray_replies: 0, statuses: 0, evicted: 0, leaving: 0, silent: 0, settled_away: 0, resent: 0, resend_dropped: 0, resealed: 0, resend_superseded: 0, resend_evicted: 0, covered: 0 },
+            stats: FanoutStats { ops: 0, complete: 0, timed_out: 0, replies: 0, stray_replies: 0, statuses: 0, evicted: 0, leaving: 0, silent: 0, settled_away: 0, resent: 0, resend_dropped: 0, resealed: 0, resend_superseded: 0, resend_evicted: 0, covered: 0, reanswered: 0, ordered: 0 },
             gone: [None; GONE],
         }
     }

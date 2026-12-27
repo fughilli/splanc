@@ -287,6 +287,9 @@ pub enum RouteReject {
     NotTargeted,
     /// Envelope-trust framing ([`SESSION_ENVELOPE`]) on a mesh that holds an admin key.
     Untrusted,
+    /// A `CONTROL` command whose sequence this member already took: a gateway's copy (stack.rs
+    /// resend) after its answer was lost. Not run again; answered again from the stack's cache.
+    Taken { op_id: u32 },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -353,7 +356,7 @@ impl Router {
             Err(RouteReject::Reserved) => s.reserved += 1,
             Err(RouteReject::Malformed) => s.malformed += 1,
             Err(RouteReject::Held { .. }) => s.held += 1,
-            Err(RouteReject::Refused(_)) => s.refused += 1,
+            Err(RouteReject::Refused(_)) | Err(RouteReject::Taken { .. }) => s.refused += 1,
             Err(RouteReject::GuestForbidden) => s.guest_forbidden += 1,
             Err(RouteReject::Unsigned) => s.unsigned += 1,
             Err(RouteReject::NotTargeted) => s.not_targeted += 1,
@@ -398,6 +401,10 @@ impl Router {
                 Verdict::Late => true,
                 Verdict::NotForMe => return Err(RouteReject::NotTargeted),
                 Verdict::Hold { session } => return Err(RouteReject::Held { session }),
+                Verdict::Reject(crate::admin::CommandReject::Stale) if p == Port::Control && sessions.taken(c.session, c.seq) => {
+                    let (h, _) = ControlHeader::decode(c.body).ok_or(RouteReject::Malformed)?;
+                    return Err(RouteReject::Taken { op_id: h.op_id });
+                }
                 Verdict::Reject(r) => return Err(RouteReject::Refused(r)),
             };
             Some(Cmd { session: c.session, seq: c.seq, late })
@@ -486,7 +493,8 @@ mod tests {
         assert!(got.admin);
         let (h, inner) = ControlHeader::decode(got.body).unwrap();
         assert_eq!((h.op_id, inner), (9, &b"set_uniforms"[..]));
-        assert_eq!(r.route(&c, &mut s, 1, 16, &p), Err(RouteReject::Refused(CommandReject::Stale)));
+        // Its copy (the same sequence again): taken already, named so the stack answers again.
+        assert_eq!(r.route(&c, &mut s, 1, 16, &p), Err(RouteReject::Taken { op_id: 9 }));
         let mut bad = p.clone();
         *bad.last_mut().unwrap() ^= 1;
         assert_eq!(r.route(&c, &mut s, 1, 16, &bad), Err(RouteReject::Refused(CommandReject::BadMac)));

@@ -482,6 +482,16 @@ impl Sessions {
         self.s.iter().flatten().find(|s| s.session == session)
     }
 
+    /// Whether `session`'s sequence `seq` was already taken here (the last, or one marked in
+    /// the window below it): a gateway's copy of a command this member ran (stack.rs
+    /// `answered`).
+    pub fn taken(&self, session: u32, seq: u64) -> bool {
+        self.get(session).is_some_and(|s| {
+            let back = s.last_seq.wrapping_sub(seq);
+            seq == s.last_seq || (seq < s.last_seq && back <= LATE_WINDOW && s.seen & (1 << (back - 1)) != 0)
+        })
+    }
+
     /// Whether a grant's signer is known here (the admin key, or a certificate held).
     pub fn knows_signer(&self, g: &Grant) -> bool {
         g.by.is_none_or(|h| self.delegation(&h).is_some())
