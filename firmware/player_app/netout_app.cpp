@@ -104,6 +104,10 @@ void netout_app_start_ethernet(void) {
   eth_p4_apply(cfg);
 }
 
+// link_transport.cpp's last resort when it has no memory to reach the C6.
+extern "C" void lm_link_drop_ethernet(void) { eth_p4_give_up_memory(); }
+extern "C" void lm_link_restart(void) { safe_start_no_memory(); }
+
 int netout_app_dispatch(const uint8_t *msg, size_t len, uint8_t *out, size_t cap, int led_gpio0,
                         int led_gpio1) {
   const int32_t arm = netout_arm(msg, len);

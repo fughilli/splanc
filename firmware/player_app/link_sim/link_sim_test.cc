@@ -16,6 +16,7 @@
 #include "frontend_link.h"
 #include "link_sim.h"
 #include "firmware/player_app/p4_health.h"
+#include "firmware/player_app/safe_start_core.h"
 #include "rr_case.h"
 
 // link_transport.cpp's OTA health view (ota_p4.cpp's input) and its image check.
@@ -612,8 +613,8 @@ RR_CASE(wedged_front_end_is_reset_and_the_link_recovers) {
   RR_CHECK(frontend_p4_up());
   RR_CHECK(p4_stat("noise") == 0);
   RR_CHECK(forward(1, message(150, 33), 1000) > 0);
-  // Every open retry and the relink ran card init: only the open link's buffer is left.
-  RR_CHECK(linksim::card_buffers() == 1);
+  // Every open retry and the relink ran card init, none of them left a buffer behind.
+  RR_CHECK(linksim::card_buffers() == 0);
   RR_CHECK(linksim::lost_to_c6() == 0);
 }
 
@@ -631,8 +632,148 @@ RR_CASE(restarted_front_end_is_reopened_without_a_reset) {
   RR_CHECK(p4_stat("noise") == 0);
   RR_CHECK(forward(1, message(70, 34), 1000) > 0);
   RR_CHECK(linksim::c6_resets() == resets_at_boot);
-  // Every open retry and the relink ran card init: only the open link's buffer is left.
-  RR_CHECK(linksim::card_buffers() == 1);
+  // Every open retry and the relink ran card init, none of them left a buffer behind.
+  RR_CHECK(linksim::card_buffers() == 0);
+}
+
+// The radio chip restarts while the P4's internal memory is used up (a tracker, Ethernet and a
+// stored effect at once): the link comes back all the same, every time, because a reopen takes
+// none. It gave its driver back before, and then nothing could reach the lamp.
+RR_CASE(reopens_with_no_memory_left) {
+  RR_CHECK(boot_dfu_front_end());
+  const int inits = linksim::host_inits();
+  linksim::set_p4_out_of_dma(true);
+  linksim::set_freed_memory_is_taken(true);
+  for (int i = 0; i < 5; i++) {
+    linksim::c6_restart_ms(800);
+    linksim::run_ms(40000);
+    RR_CHECK(frontend_p4_up());
+    RR_CHECK(forward(1, message(70, 40 + i), 1000) > 0);
+  }
+  RR_CHECK(p4_stat("noise") == 0);
+  RR_CHECK(linksim::lost_to_c6() == 0);
+  RR_CHECK(linksim::host_inits() == inits);
+  RR_CHECK(linksim::last_resort().empty());
+  linksim::set_p4_out_of_dma(false);
+  linksim::set_freed_memory_is_taken(false);
+}
+
+// A kept driver that doesn't get through is set up from nothing after two tries.
+RR_CASE(a_kept_driver_that_fails_twice_is_set_up_again) {
+  RR_CHECK(boot_dfu_front_end());
+  const int inits = linksim::host_inits(), resets = linksim::host_resets();
+  linksim::fail_host_resets(2);
+  linksim::c6_restart_ms(100);
+  linksim::run_ms(12000);
+  RR_CHECK(frontend_p4_up());
+  RR_CHECK(linksim::host_resets() == resets + 2);
+  RR_CHECK(linksim::host_inits() == inits + 1);
+  RR_CHECK(forward(1, message(70, 50), 1000) > 0);
+}
+
+// ...and with no memory for that: Ethernet off first, then a restart, once each.
+RR_CASE(no_memory_for_the_driver_drops_ethernet_then_restarts) {
+  RR_CHECK(boot_dfu_front_end());
+  linksim::set_p4_out_of_dma(true);
+  linksim::set_freed_memory_is_taken(true);
+  linksim::fail_host_resets(2);
+  linksim::c6_restart_ms(100);
+  linksim::run_ms(25000);
+  RR_CHECK(!frontend_p4_up());
+  RR_CHECK(linksim::last_resort() == "ethernet ");
+  linksim::run_ms(200000);
+  RR_CHECK(linksim::last_resort() == "ethernet restart ");
+  linksim::set_p4_out_of_dma(false);
+  linksim::set_freed_memory_is_taken(false);
+  linksim::run_ms(320000);
+  RR_CHECK(frontend_p4_up());
+}
+
+// Memory that Ethernet gave up is enough: no restart, and the count starts again.
+RR_CASE(memory_back_after_ethernet_went_off_needs_no_restart) {
+  RR_CHECK(boot_dfu_front_end());
+  linksim::set_p4_out_of_dma(true);
+  linksim::set_freed_memory_is_taken(true);
+  linksim::fail_host_resets(2);
+  linksim::c6_restart_ms(100);
+  linksim::run_ms(25000);
+  RR_CHECK(linksim::last_resort() == "ethernet ");
+  linksim::set_p4_out_of_dma(false);
+  linksim::set_freed_memory_is_taken(false);
+  linksim::run_ms(60000);
+  RR_CHECK(frontend_p4_up());
+  RR_CHECK(linksim::last_resort() == "ethernet ");
+}
+
+// A lack of memory is not the C6's fault: it is neither reset nor written for it, though the
+// link misses round after round. (A silent one is: a_silent_radio_chip_is_no_lack_of_memory.)
+RR_CASE(no_memory_leaves_the_radio_chip_alone) {
+  RR_CHECK(boot_dfu_front_end());
+  linksim::set_p4_out_of_dma(true);
+  linksim::set_freed_memory_is_taken(true);
+  linksim::fail_host_resets(2);
+  linksim::c6_restart_ms(100);
+  const int resets = linksim::c6_resets(), straps = linksim::c6_updates().straps, rom = linksim::c6_updates().rom_tries;
+  linksim::run_ms(25000);
+  RR_CHECK(linksim::last_resort() == "ethernet ");
+  linksim::run_ms(600000);  // past the restart that isn't one here: round 7 and more
+  RR_CHECK(linksim::last_resort() == "ethernet restart ");
+  RR_CHECK(linksim::c6_resets() == resets);
+  RR_CHECK(linksim::c6_updates().straps == straps);
+  RR_CHECK(linksim::c6_updates().rom_tries == rom);
+}
+
+// Three starts in a row lose the link and have no memory for it, and so does the safe start
+// after them: back to the settings, and no restart any more. The link is still looked for, for
+// good: when there is memory again, hours later, the lamp is back without a restart or a power cut.
+RR_CASE(no_memory_in_a_safe_start_either_keeps_looking_for_good) {
+  using namespace lm_safestart;
+  Kept rtc = {};
+  const Start want[] = {Start::kNormal, Start::kNormal, Start::kNormal, Start::kSafe, Start::kNormal};
+  for (int i = 0; i < 5; i++) {
+    SafeStart s;
+    RR_CHECK(s.begin(rtc, i ? Reset::kPlanned : Reset::kPower, false, true, false) == want[i]);
+    linksim::set_p4_out_of_dma(false);
+    linksim::set_freed_memory_is_taken(false);
+    RR_CHECK(boot_dfu_front_end());
+    linksim::set_p4_out_of_dma(true);
+    linksim::set_freed_memory_is_taken(true);
+    linksim::fail_host_resets(2);
+    linksim::c6_restart_ms(100);
+    // (The link code's pause between two looks is not back at 5 s: only the lamp starts anew here.)
+    for (int t = 0; t < 60 && linksim::last_resort() != "ethernet restart "; t++) linksim::run_ms(60000);
+    RR_CHECK(linksim::last_resort() == "ethernet restart ");  // lm_link_restart asks no_memory()
+    RR_CHECK(s.no_memory(rtc) == (i < 4));
+  }
+  linksim::run_ms(3 * 3600 * 1000);
+  RR_CHECK(!frontend_p4_up());
+  RR_CHECK(linksim::last_resort() == "ethernet restart ");
+  linksim::set_p4_out_of_dma(false);
+  linksim::set_freed_memory_is_taken(false);
+  linksim::run_ms(330000);  // the longest pause between two looks is 320 s
+  RR_CHECK(frontend_p4_up());
+  RR_CHECK(linksim::last_resort() == "ethernet restart ");
+}
+
+// A radio chip that stays silent for ten minutes is not a lack of memory, whether there is
+// plenty or none: Ethernet stays on, the lamp isn't restarted.
+RR_CASE(a_silent_radio_chip_is_no_lack_of_memory) {
+  for (bool out : {false, true}) {
+    RR_CHECK(boot_dfu_front_end());
+    const int resets = linksim::c6_resets(), straps = linksim::c6_updates().straps;
+    linksim::set_c6_dead(true);
+    linksim::run_ms(300000);
+    RR_CHECK(linksim::c6_resets() > resets);           // the third miss
+    RR_CHECK(linksim::c6_updates().straps > straps);  // the sixth
+    if (out) linksim::set_p4_out_of_dma(true);
+    linksim::run_ms(290000);
+    RR_CHECK(!frontend_p4_up());
+    RR_CHECK(linksim::last_resort().empty());
+    linksim::set_p4_out_of_dma(false);
+    linksim::set_c6_dead(false);
+    linksim::run_ms(330000);
+    RR_CHECK(frontend_p4_up());
+  }
 }
 
 // A P4 with no internal memory for the link's buffers (firmware 1.19.4 with 1024+1024 LEDs and

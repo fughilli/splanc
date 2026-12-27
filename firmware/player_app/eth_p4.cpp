@@ -17,6 +17,8 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
+#include "firmware/p4/tracker/dma_claim.h"
+
 namespace {
 
 esp_eth_handle_t s_eth = nullptr;
@@ -56,6 +58,7 @@ constexpr const char *kNoMemory = "no_memory";
 constexpr uint32_t kTaskStack = 6144;
 NetoutEthConfig s_last = {};
 esp_timer_handle_t s_retry = nullptr;
+bool s_gave_up = false;  // eth_p4_give_up_memory
 
 size_t dma_free() { return heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL); }
 
@@ -166,8 +169,9 @@ const char *apply_now(const NetoutEthConfig &cfg) {
   }
   // The driver's buffers come from the internal DMA heap that the LED output lives on too:
   // don't take the last of it for a start that will fail.
-  const size_t room = dma_free();
-  if (room < kDmaNeed) {
+  // Nor what the tracker is about to take (dma_claim.h; bring_up_task ends the announcement).
+  size_t room = 0;
+  if (!dma_claim::take(dma_claim::kEth, kDmaNeed - kDmaKeep, kDmaNeed, [&] { return room = dma_free(); })) {
     Log().printf("[eth] not started: %u B of internal DMA memory free, it needs %u\n", (unsigned)room,
                  (unsigned)kDmaNeed);
     return s_error = kNoMemory;
@@ -210,6 +214,8 @@ const char *apply_now(const NetoutEthConfig &cfg) {
     stop();
     return s_error = kNoMemory;
   }
+  // Its buffers are taken. What follows is small, but can take seconds (the PHY).
+  dma_claim::set(dma_claim::kEth, 2 * 1024);
   eth_phy_config_t phy_config = ETH_PHY_DEFAULT_CONFIG();
   phy_config.phy_addr = cfg.phy_addr < 0 ? ESP_ETH_PHY_ADDR_AUTO : cfg.phy_addr;
   phy_config.reset_gpio_num = cfg.reset;
@@ -298,7 +304,7 @@ void bring_up_task(void *) {
   for (;;) {
     xSemaphoreTake(s_pend_mu, portMAX_DELAY);
     if (!s_has_pending) {
-      s_worker = false;
+      dma_claim::g_eth_starting = s_worker = false;
       xSemaphoreGive(s_pend_mu);
       vTaskDelete(nullptr);
       return;
@@ -310,6 +316,7 @@ void bring_up_task(void *) {
     xSemaphoreTake(s_mu, portMAX_DELAY);
     const int64_t t0 = esp_timer_get_time();
     apply_now(cfg);
+    dma_claim::set(dma_claim::kEth, 0);  // up or failed
     const int64_t ms = (esp_timer_get_time() - t0) / 1000;
     xSemaphoreGive(s_mu);
     s_busy = false;
@@ -339,22 +346,40 @@ void eth_p4_apply(const NetoutEthConfig &cfg) {
     return;
   }
   s_pending = s_last = cfg;
+  s_gave_up = false;
   s_has_pending = true;
   s_error = "";
   bool start = !s_worker;
-  if (start) s_worker = true;
+  if (start) dma_claim::g_eth_starting = s_worker = true;
   xSemaphoreGive(s_pend_mu);
   if (!start) return;
   // Above the loop task (1), so a bring-up isn't starved by it; it mostly waits on the PHY.
   if (xTaskCreatePinnedToCore(bring_up_task, "eth_up", kTaskStack, nullptr, 2, nullptr, tskNO_AFFINITY) != pdPASS) {
     xSemaphoreTake(s_pend_mu, portMAX_DELAY);
-    s_worker = false;
+    dma_claim::g_eth_starting = s_worker = false;
     s_has_pending = false;
     xSemaphoreGive(s_pend_mu);
     s_error = kNoMemory;
     Log().printf("[eth] no memory for the bring-up task\n");
     retry_later();
   }
+}
+
+void eth_p4_give_up_memory(void) {
+  if (!s_mu) return;
+  xSemaphoreTake(s_pend_mu, portMAX_DELAY);
+  s_pending = s_last = NetoutEthConfig{};
+  s_has_pending = s_worker;  // a bring-up that runs turns it off when it is done
+  s_error = "";              // (retry() does nothing now)
+  s_gave_up = true;
+  const bool here = !s_worker;
+  xSemaphoreGive(s_pend_mu);
+  if (!here) return;
+  xSemaphoreTake(s_mu, portMAX_DELAY);
+  stop();
+  xSemaphoreGive(s_mu);
+  Log().printf("[eth] off until the next restart: the link to the C6 needs the memory; %u B free\n",
+               (unsigned)dma_free());
 }
 
 int eth_p4_stop_for_restart(void) {
@@ -387,7 +412,7 @@ void eth_p4_status(NetoutLinkStatus *st) {
   xSemaphoreGive(s_mu);
 }
 
-const char *eth_p4_error(void) { return s_error; }
+const char *eth_p4_error(void) { return s_gave_up ? kNoMemory : s_error; }
 
 void eth_p4_hold(const char *why) { s_error = why; }
 

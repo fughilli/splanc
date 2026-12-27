@@ -80,4 +80,13 @@ RR_CASE(starts_only_confirmed_configured_once) {
   RR_CHECK(!trk::want_start(false, true, true, true));    // failed: stays off until reboot
 }
 
+// Ethernet first, but a bring-up that never ends (a PHY that hangs) only delays the tracker.
+RR_CASE(waits_for_ethernet_but_not_forever) {
+  RR_CHECK(!trk::want_start(false, false, true, true, true, 0));
+  RR_CHECK(!trk::want_start(false, false, true, true, true, trk::kEthWaitUs - 1));
+  RR_CHECK(trk::want_start(false, false, true, true, true, trk::kEthWaitUs));
+  RR_CHECK(trk::want_start(false, false, true, true, false, 0));  // ended, or no Ethernet
+  RR_CHECK(!trk::want_start(false, false, false, true, false, trk::kEthWaitUs));
+}
+
 int main(int argc, char **argv) { return rr::RunCases(argc, argv, "tracker_start"); }

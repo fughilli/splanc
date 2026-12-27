@@ -18,6 +18,8 @@ struct TrackerReport {
 // `reports` (a queue of TrackerReport), stamped when their transfer completes.
 // False when a task or the semaphore couldn't be made (no memory).
 bool tracker_usb_start(QueueHandle_t reports, int prio);
+// The USB host has taken its memory (or failed to): nothing more until a device is plugged in.
+bool tracker_usb_settled();
 // Opens a newly attached device and claims its HID interfaces. True when a
 // device was opened (vid/pid filled in).
 bool tracker_usb_open(uint16_t* vid, uint16_t* pid);

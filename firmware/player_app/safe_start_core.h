@@ -135,6 +135,12 @@ class SafeStart {
     without_ms_ += step;
     if (without_ms_ < kNoWayMs) return Act::kNone;
     without_ms_ = 0;
+    no_way_out(k);
+    return Act::kRestart;
+  }
+
+  // This start can't be reached and will be restarted: counted here, once per start.
+  void no_way_out(Kept &k) {
     k.cause = (uint8_t)Cause::kNoWayOut;
     k.flags = kOurs;
     if (start_ == Start::kSafe) {
@@ -144,8 +150,15 @@ class SafeStart {
       k.fails++;
     }
     seal(k);
-    watch_ = false;  // once per start
-    return Act::kRestart;
+    watch_ = false;
+  }
+
+  // A P4's link to its C6 finds no memory, though it may have been up in this start: restart?
+  // Not when a safe start had none either: no restart helps then, and they would never end.
+  bool no_memory(Kept &k) {
+    if (k.given_up) return false;
+    no_way_out(k);
+    return true;
   }
 
   Start start() const { return start_; }

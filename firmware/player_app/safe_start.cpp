@@ -126,6 +126,16 @@ void safe_start_poll(bool way_out, bool rendering) {
   }
 }
 
+#if CONFIG_IDF_TARGET_ESP32P4
+void safe_start_no_memory(void) {
+  if (g_safe.no_memory(g_kept)) {
+    safe_start_request_restart();
+  } else {
+    Log().printf("[safe] a safe start had no memory for the link either: not restarting again\n");
+  }
+}
+#endif
+
 void safe_start_forget_count(void) { clear(g_kept); }
 
 void safe_start_settings_changed(void) {

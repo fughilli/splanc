@@ -20,6 +20,12 @@
 #define SD_IO_CCCR_FN_READY 0x03
 #endif
 
+// The card's aligned DMA buffer. sdmmc_card_init would allocate one per open
+// (SDMMC_HOST_FLAG_ALLOC_ALIGNED_BUF) and nothing in IDF frees it: every update of the C6 lost
+// 528 B of internal memory. One for the player's link, the flasher client and the ROM path: all
+// three run on the loop task (or setup), each only once the one before has closed the bus.
+alignas(128) inline uint8_t c6_card_buf[512];
+
 inline bool c6_sdio_fn1_ready(sdmmc_card_t *card, int timeout_ms) {
   constexpr uint8_t kFn1 = 1 << 1;  // CCCR I/O enable / ready bit of function 1
   uint8_t ioe = 0, ior = 0;

@@ -30,6 +30,7 @@ usb_host_client_handle_t g_client = nullptr;
 usb_device_handle_t g_dev = nullptr;
 volatile uint8_t g_new_addr = 0;
 volatile bool g_gone = false;
+volatile bool g_settled = false;  // tracker_usb_settled
 volatile uint32_t g_dropped = 0;  // reports lost to a full queue
 QueueHandle_t g_reports = nullptr;
 SemaphoreHandle_t g_ctrl_done = nullptr;
@@ -60,7 +61,10 @@ void host_lib_task(void*) {
   cfg.peripheral_map = 0;  // the default: the high-speed peripheral on the P4
   const esp_err_t err = usb_host_install(&cfg);
   printf("usb: host install: %s\n", esp_err_to_name(err));
-  if (err != ESP_OK) vTaskDelete(nullptr);
+  if (err != ESP_OK) {
+    g_settled = true;
+    vTaskDelete(nullptr);
+  }
   while (true) {
     uint32_t flags = 0;
     usb_host_lib_handle_events(portMAX_DELAY, &flags);
@@ -75,6 +79,7 @@ void client_task(void*) {
   cfg.async.client_event_callback = client_event;
   cfg.async.callback_arg = nullptr;
   while (usb_host_client_register(&cfg, &g_client) != ESP_OK) vTaskDelay(pdMS_TO_TICKS(10));
+  g_settled = true;
   while (true) usb_host_client_handle_events(g_client, portMAX_DELAY);
 }
 
@@ -252,6 +257,8 @@ void tracker_usb_stream() {
 }
 
 bool tracker_usb_gone() { return g_gone; }
+
+bool tracker_usb_settled() { return g_settled; }
 
 uint32_t tracker_usb_dropped() { return g_dropped; }
 

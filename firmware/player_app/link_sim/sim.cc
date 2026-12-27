@@ -42,6 +42,7 @@ std::deque<ToP4> g_to_p4;
 std::deque<void *> g_finished;
 int g_send_queue_size = 0;  // the C6's sdio_slave_config_t.send_queue_size
 bool g_c6_started = false;
+bool g_c6_dead = false;  // set_c6_dead: no reset brings it back
 
 // The counters behind the bus, as the hardware keeps them. The slave's are cumulative from
 // its sdio_slave_start (bytes it queued; receive buffers it loaded); the host's ESSL ones
@@ -109,7 +110,7 @@ bool g_cut_next_rom_write = false;
 std::map<std::string, uint32_t> g_nvs;
 
 void run_c6_once() {
-  if (!g_c6_started && g_c6_off_until != 0 && g_now >= g_c6_off_until) {
+  if (!g_c6_dead && !g_c6_started && g_c6_off_until != 0 && g_now >= g_c6_off_until) {
     g_c6_off_until = 0;
     g_c6_started = true;  // its SDIO slave up again, counters from 0
   }
@@ -229,9 +230,27 @@ esp_err_t sdio_slave_send_get_finished(void **arg, TickType_t) {
   return ESP_OK;
 }
 
-esp_err_t sdmmc_host_init(void) { return ESP_OK; }
-esp_err_t sdmmc_host_init_slot(int, const sdmmc_slot_config_t *) { return ESP_OK; }
-esp_err_t sdmmc_host_deinit(void) { return ESP_OK; }
+// The driver holds memory from init to deinit, as in IDF. With the heap used up (g_no_dma_heap)
+// only what it gave back is there for the next init, unless something else took it first.
+static bool g_host_on = false, g_host_had = false, g_freed_is_taken = false;
+static bool driver_memory() { return !g_no_dma_heap || (g_host_had && !g_freed_is_taken); }
+static int g_host_inits = 0, g_host_resets = 0, g_fail_resets = 0;
+esp_err_t sdmmc_host_init(void) {
+  if (g_host_on) return ESP_OK;
+  if (!driver_memory()) return ESP_ERR_NO_MEM;
+  g_host_on = g_host_had = true;
+  g_host_inits++;
+  return ESP_OK;
+}
+extern "C" esp_err_t sdmmc_host_reset(void) {
+  g_host_resets++;
+  return g_fail_resets > 0 && g_fail_resets-- ? ESP_ERR_TIMEOUT : ESP_OK;
+}
+esp_err_t sdmmc_host_init_slot(int, const sdmmc_slot_config_t *) { return g_host_on ? ESP_OK : ESP_FAIL; }
+esp_err_t sdmmc_host_deinit(void) {
+  g_host_on = false;
+  return ESP_OK;
+}
 // Like IDF: the card keeps a copy of the host config and, with ALLOC_ALIGNED_BUF, gets a
 // freshly allocated aligned DMA buffer before anything is asked of the card; the caller frees it.
 std::set<void *> g_card_bufs;
@@ -241,6 +260,8 @@ esp_err_t sdmmc_card_init(const sdmmc_host_t *host, sdmmc_card_t *card) {
     card->host.dma_aligned_buffer = malloc(512);
     g_card_bufs.insert(card->host.dma_aligned_buffer);
   }
+  if (!card->host.dma_aligned_buffer) return ESP_FAIL;  // IDF: small transfers need it
+  if (g_c6_started) g_handle_gen = g_slave_gen;  // (this slave's card, opened)
   return g_c6_started ? ESP_OK : ESP_FAIL;
 }
 void heap_caps_free(void *p) {
@@ -262,8 +283,8 @@ struct essl_dev_t {
 };
 static essl_dev_t g_essl_dev;
 esp_err_t essl_sdio_init_dev(essl_handle_t *out, const essl_sdio_config_t *) {
+  if (!driver_memory()) return ESP_ERR_NO_MEM;
   *out = &g_essl_dev;
-  g_handle_gen = g_slave_gen;
   g_host_got = 0;
   g_host_sent = 0;
   return ESP_OK;
@@ -273,6 +294,22 @@ esp_err_t essl_init(essl_handle_t, uint32_t) { return g_c6_started ? ESP_OK : ES
 
 // A handle opened before the slave restarted talks to a card that must be opened again.
 static bool bus_ok() { return g_c6_started && g_handle_gen == g_slave_gen; }
+
+esp_err_t essl_reset_cnt(essl_handle_t) {
+  g_host_got = 0;
+  g_host_sent = 0;
+  return ESP_OK;
+}
+esp_err_t essl_get_tx_buffer_num(essl_handle_t, uint32_t *out, uint32_t) {
+  if (!bus_ok()) return ESP_ERR_TIMEOUT;
+  *out = (uint32_t)(g_slave_tokens - g_host_sent);
+  return ESP_OK;
+}
+
+// netout_app.cpp: the link's last resort.
+static std::string g_last_resort;
+extern "C" void lm_link_drop_ethernet(void) { g_last_resort += "ethernet "; }
+extern "C" void lm_link_restart(void) { g_last_resort += "restart "; }
 
 esp_err_t essl_get_rx_data_size(essl_handle_t, uint32_t *out, uint32_t) {
   if (!bus_ok()) return ESP_ERR_TIMEOUT;
@@ -482,6 +519,7 @@ void lm_kiosk_drop(uint8_t) {}
 namespace linksim {
 
 bool boot() {
+  g_last_resort.clear();
   if (!frontend_link_begin()) return false;
   netstack_setup();  // waits (vTaskDelay, running the C6) for the C6's HELLO
   const bool up = netstack_leased();
@@ -551,8 +589,17 @@ void inject_to_p4(const lk_header &h, const uint8_t *payload) {
 
 void c6_stall_ms(int ms) { g_c6_stall_until = g_now + ms * 1000LL; }
 void c6_restart_ms(int ms) { restart_c6(ms); }
+void set_c6_dead(bool dead) {
+  g_c6_dead = dead;
+  restart_c6(300);
+}
 int c6_resets() { return g_c6_resets; }
 int card_buffers() { return (int)g_card_bufs.size(); }
+int host_inits() { return g_host_inits; }
+int host_resets() { return g_host_resets; }
+void fail_host_resets(int n) { g_fail_resets = n; }
+void set_freed_memory_is_taken(bool taken) { g_freed_is_taken = taken; }
+std::string last_resort() { return g_last_resort; }
 uint32_t lost_to_c6() { return g_lost_to_c6; }
 
 int c6_slots_busy() { return c6_slots_queued(); }

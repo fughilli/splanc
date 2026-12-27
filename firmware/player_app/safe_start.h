@@ -39,6 +39,10 @@ void safe_start_settings_changed(void);
 // The same for a file that was written, if it holds such a setting.
 void safe_start_file_written(const char *path);
 
+// P4: the link to the C6 finds no memory, even with Ethernet off. A planned restart that counts
+// as a failed start: three in a row lead to a safe start.
+void safe_start_no_memory(void);
+
 // Dev consoles: what a power cut does to the count.
 void safe_start_forget_count(void);
 

@@ -96,7 +96,7 @@ struct sdmmc_host_t {
   int slot;
   int max_freq_khz;
   uint32_t flags;
-  void *dma_aligned_buffer;  // sdmmc_card_init allocates it (ALLOC_ALIGNED_BUF); IDF never frees it
+  void *dma_aligned_buffer;  // the caller's, or sdmmc_card_init allocates it (ALLOC_ALIGNED_BUF); IDF never frees it
 };
 #define SDMMC_HOST_DEFAULT() (sdmmc_host_t{0, SDMMC_FREQ_DEFAULT, 0, nullptr})
 struct sdmmc_slot_config_t {
@@ -111,6 +111,7 @@ struct sdmmc_card_t {
 esp_err_t sdmmc_host_init(void);
 esp_err_t sdmmc_host_init_slot(int slot, const sdmmc_slot_config_t *cfg);
 esp_err_t sdmmc_host_deinit(void);
+extern "C" esp_err_t sdmmc_host_reset(void);
 esp_err_t sdmmc_card_init(const sdmmc_host_t *host, sdmmc_card_t *card);
 #define SD_IO_CCCR_FN_ENABLE 0x02
 #define SD_IO_CCCR_FN_READY 0x03
@@ -126,6 +127,8 @@ struct essl_sdio_config_t {
 esp_err_t essl_sdio_init_dev(essl_handle_t *out, const essl_sdio_config_t *cfg);
 esp_err_t essl_sdio_deinit_dev(essl_handle_t h);
 esp_err_t essl_init(essl_handle_t h, uint32_t wait_ms);
+esp_err_t essl_reset_cnt(essl_handle_t h);
+esp_err_t essl_get_tx_buffer_num(essl_handle_t h, uint32_t *out, uint32_t wait_ms);
 esp_err_t essl_get_rx_data_size(essl_handle_t h, uint32_t *out, uint32_t wait_ms);
 esp_err_t essl_get_packet(essl_handle_t h, void *out, size_t size, size_t *got, uint32_t wait_ms);
 esp_err_t essl_send_packet(essl_handle_t h, const void *start, size_t len, uint32_t wait_ms);

@@ -43,6 +43,10 @@
 #include "p4_health.h"
 #include "player_ffi.h"
 
+extern "C" esp_err_t sdmmc_host_reset(void);  // IDF, esp_driver_sdmmc: what sdmmc_host_init uses
+// netout_app.cpp: Ethernet off until the next restart; restart the lamp the planned way.
+extern "C" void lm_link_drop_ethernet(void);
+extern "C" void lm_link_restart(void);
 extern "C" void lm_link_identity(const char *mac, const char *name);  // main.cpp
 // main.cpp: the front end's LK_FE_* features (its HELLO), for the Welcome's features.
 extern "C" void lm_link_frontend_features(uint32_t bits);
@@ -194,15 +198,33 @@ uint8_t g_c6_features = 0;  // LK_FE_* from its HELLO (LK_FE_DFU: it obeys LK_OP
 uint8_t g_c6_link_ver = 0;  // the link protocol version in the front end's HELLO
 int64_t g_polled_us = 0;
 
-void sdio_close() {
-  if (g_essl) essl_sdio_deinit_dev(g_essl);
-  g_essl = nullptr;
+// The bus driver and ESSL's objects stay across a reopen: what they give back, something else
+// may take before the link asks again, and then the lamp can't be reached. A reopen allocates
+// nothing; it resets the controller, and sdmmc_host_init_slot sets the pins, clock and width.
+essl_handle_t g_essl_kept = nullptr;  // g_essl, or what it is once the link is open again
+bool g_host_kept = false;
+int g_kept_misses = 0;   // opens in a row that failed on the kept driver
+bool g_no_mem = false;   // the last open failed for memory
+int g_no_mem_rounds = 0;  // ...rounds of them in a row (out_of_memory)
+
+void sdio_close() { g_essl = nullptr; }
+
+// Close and give the driver back: for the C6's update (which brings its own), and for a kept
+// one that doesn't get through.
+void sdio_free() {
+  sdio_close();
+  if (g_essl_kept) essl_sdio_deinit_dev(g_essl_kept);
+  g_essl_kept = nullptr;
   sdmmc_host_deinit();
-  // sdmmc_card_init (SDMMC_HOST_FLAG_ALLOC_ALIGNED_BUF) allocates the card's aligned DMA
-  // buffer and nothing in IDF frees it; the next open's memset of g_card would lose it: 512 B
-  // of internal memory gone with every reconnect (as on main, #1791).
-  heap_caps_free(g_card.host.dma_aligned_buffer);
-  g_card.host.dma_aligned_buffer = nullptr;
+  g_host_kept = false;
+}
+
+// Before the C6's update: no other task is on the bus, or gets there (send_msg).
+void sdio_hand_over() {
+  xSemaphoreTake(g_tx_mux, portMAX_DELAY);
+  g_up = false;
+  sdio_free();
+  xSemaphoreGive(g_tx_mux);
 }
 
 // Card init, then ESSL. The C6's SDIO hardware answers card init before its firmware
@@ -213,7 +235,8 @@ bool sdio_open_once() {
   sdmmc_host_t host = SDMMC_HOST_DEFAULT();
   host.slot = SDMMC_HOST_SLOT_1;
   host.max_freq_khz = SDMMC_FREQ_DEFAULT;
-  host.flags = SDMMC_HOST_FLAG_4BIT | SDMMC_HOST_FLAG_ALLOC_ALIGNED_BUF;
+  host.flags = SDMMC_HOST_FLAG_4BIT;
+  host.dma_aligned_buffer = c6_card_buf;
   sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();
   slot.clk = (gpio_num_t)kWaveshareP4Wifi6.clk;
   slot.cmd = (gpio_num_t)kWaveshareP4Wifi6.cmd;
@@ -224,20 +247,46 @@ bool sdio_open_once() {
   slot.d4 = slot.d5 = slot.d6 = slot.d7 = GPIO_NUM_NC;
   slot.width = 4;
   slot.flags = SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
-  if (sdmmc_host_init() != ESP_OK || sdmmc_host_init_slot(SDMMC_HOST_SLOT_1, &slot) != ESP_OK) {
-    sdmmc_host_deinit();
-    return false;
-  }
+  const bool keep = g_host_kept && g_kept_misses < 2;
+  if (!keep) sdio_free();
+  g_kept_misses = keep ? g_kept_misses + 1 : 0;
+  esp_err_t e = keep ? sdmmc_host_reset() : sdmmc_host_init();
+  g_host_kept = keep || e == ESP_OK;
+  if (e == ESP_OK) e = sdmmc_host_init_slot(SDMMC_HOST_SLOT_1, &slot);
   memset(&g_card, 0, sizeof g_card);
   essl_sdio_config_t cfg = {&g_card, (int)kC6RxBuf};
+  if (e == ESP_OK) e = sdmmc_card_init(&host, &g_card);
   // c6_sdio_fn1_ready first: essl_init alone never returns on a C6 that doesn't start its
   // SDIO slave (a hung front end), and the player could then never recover it (§2.2).
-  if (sdmmc_card_init(&host, &g_card) == ESP_OK && c6_sdio_fn1_ready(&g_card, 300) &&
-      essl_sdio_init_dev(&g_essl, &cfg) == ESP_OK && essl_init(g_essl, 300) == ESP_OK) {
-    return true;
+  if (e == ESP_OK && !c6_sdio_fn1_ready(&g_card, 300)) e = ESP_FAIL;
+  if (e == ESP_OK && !g_essl_kept) e = essl_sdio_init_dev(&g_essl_kept, &cfg);
+  if (e == ESP_OK) e = essl_init(g_essl_kept, 300);
+  if (e == ESP_OK) {
+    // As a new ESSL starts: its counters at 0, and the C6's read again (kept, they are the last
+    // session's: a send would count on receive buffers that aren't free).
+    uint32_t n;
+    essl_reset_cnt(g_essl_kept);
+    e = essl_get_tx_buffer_num(g_essl_kept, &n, 100);
+    if (e == ESP_OK) e = essl_get_rx_data_size(g_essl_kept, &n, 100);
   }
-  sdio_close();
-  return false;
+  g_no_mem = e == ESP_ERR_NO_MEM;
+  if (e != ESP_OK) return false;
+  g_kept_misses = g_no_mem_rounds = 0;
+  g_essl = g_essl_kept;
+  return true;
+}
+
+// A round of opens failed. For memory, and only then (a silent C6 or no router never gets
+// here): Ethernet gives its memory up, then the lamp restarts; the link comes first in a boot.
+void out_of_memory() {
+  g_no_mem_rounds = g_no_mem ? g_no_mem_rounds + 1 : 0;
+  if (g_no_mem_rounds == 3) {
+    printf("[link] no memory to reach the C6: turning Ethernet off until the next restart\n");
+    lm_link_drop_ethernet();
+  } else if (g_no_mem_rounds == 6) {
+    printf("[link] still no memory to reach the C6: restarting\n");
+    lm_link_restart();
+  }
 }
 
 bool sdio_open(int timeout_ms = 8000) {
@@ -252,7 +301,8 @@ bool sdio_open(int timeout_ms = 8000) {
     }
     vTaskDelay(pdMS_TO_TICKS(200));
   } while (esp_timer_get_time() < end);
-  printf("[link] SDIO: no front end after %d tries\n", tries);
+  printf("[link] SDIO: no front end after %d tries%s\n", tries, g_no_mem ? ": no memory" : "");
+  out_of_memory();
   return false;
 }
 
@@ -801,8 +851,7 @@ enum C6Via { C6_VIA_FLASHER, C6_VIA_COMMAND, C6_VIA_STRAP, C6_VIA_ROM };
 static int c6_update(C6Via via) {
   const C6Bundle bundle = {reinterpret_cast<const uint8_t *>(c6_bundle_bin), c6_bundle_bin_len};
   if (via == C6_VIA_ROM) {
-    g_up = false;
-    sdio_close();
+    sdio_hand_over();
     const size_t free0 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     // The link's idle receive buffer is the bounce buffer (no internal allocation mid-boot).
     // The wire is remembered as soon as the ROM answers, before anything is written, so a
@@ -821,8 +870,7 @@ static int c6_update(C6Via via) {
     send_link(LK_OP_DFU, nullptr, 0);
     vTaskDelay(pdMS_TO_TICKS(300));  // the front end erases otadata and restarts
   }
-  g_up = false;
-  sdio_close();
+  sdio_hand_over();
   if (via == C6_VIA_STRAP) {
     printf("[link] no front end: holding the SDIO D2 strap across a C6 reset (its flasher)\n");
     c6dfu_strap_reset(kWaveshareP4Wifi6);
@@ -984,7 +1032,9 @@ static void sdio_retry() {
   next = now + backoff_us;
   g_c6_sha_valid = false;
   ++misses;
-  if (c6_is_ours() && misses % 6 == 0) {
+  if (g_no_mem) {
+    // The C6 isn't the problem: neither reset nor written (out_of_memory acts).
+  } else if (c6_is_ours() && misses % 6 == 0) {
     printf("[link] front end still not answering: recovering the C6 through its flasher\n");
     c6_update(C6_VIA_STRAP);
   } else if (!c6_is_ours() && c6_is_bodged() && misses % 6 == 0) {

@@ -2,6 +2,7 @@
 // esp-serial-flasher's protocol_sdio.c (Apache-2.0), which was the reference; the code
 // here is ours.
 #include "firmware/p4/c6flash/c6_flasher.h"
+#include "firmware/p4/c6flash/c6_sdio_ready.h"
 
 #include <driver/gpio.h>
 #include <driver/sdmmc_host.h>
@@ -164,7 +165,8 @@ bool host_up(Ctx& c, const C6Pins& p) {
   sdmmc_host_t host = SDMMC_HOST_DEFAULT();
   host.slot = SDMMC_HOST_SLOT_1;
   host.max_freq_khz = SDMMC_FREQ_DEFAULT;
-  host.flags = SDMMC_HOST_FLAG_4BIT | SDMMC_HOST_FLAG_ALLOC_ALIGNED_BUF;
+  host.flags = SDMMC_HOST_FLAG_4BIT;
+  host.dma_aligned_buffer = c6_card_buf;
   sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();
   slot.clk = (gpio_num_t)p.clk;
   slot.cmd = (gpio_num_t)p.cmd;

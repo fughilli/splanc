@@ -15,6 +15,8 @@ struct Lamp {
   uint32_t settings_crash_ms = 0;         // the saved settings crash this long after boot
   uint32_t always_crash_ms = 0;           // it crashes whatever the settings
   uint32_t way_ms = 3000;                 // a healthy way out needs this long
+  uint32_t no_memory_ms = 0;              // the link is lost, and has no memory, this long after boot
+  bool safe_no_memory = false;            // ...in a safe start too
   Reset why = Reset::kPower;
   int starts = 0, safe = 0;
   uint64_t ms = 0;
@@ -38,7 +40,12 @@ struct Lamp {
         why = Reset::kCrash;
         return false;
       }
-      const bool way = !radio_dead && !(settings_block && normal) && t > way_ms;
+      const bool lost = no_memory_ms && (normal || safe_no_memory) && t >= no_memory_ms;
+      const bool way = !radio_dead && !(settings_block && normal) && t > way_ms && !lost;
+      if (lost && t == no_memory_ms && s.no_memory(rtc)) {
+        why = Reset::kPlanned;
+        return false;
+      }
       const Act a = s.poll(rtc, t, way, t > 500);
       if (a == Act::kRemember) remembered = true;
       if (a == Act::kRestart) {
@@ -120,6 +127,35 @@ int main() {
     l.settle();
     l.why = Reset::kCrash;
     assert(l.start() && l.s.safe());
+  }
+  {  // A P4's link is lost and has no memory (it was up before): three restarts, then a safe start.
+    Lamp l;
+    l.no_memory_ms = 45 * 1000;
+    assert(l.settle() == Start::kSafe && l.starts == kFails + 1);
+    assert(l.s.cause() == Cause::kNoWayOut && l.s.failed() == kFails && l.remembered);
+  }
+  {  // A planned restart in between (an update, a new LED count) clears the count, as ever.
+    Lamp l;
+    l.no_memory_ms = 45 * 1000;
+    for (int i = 0; i < 6; i++) {
+      assert(!l.start() && !l.start() && l.rtc.fails == 2);
+      assert(l.start(10 * 1000));
+      l.why = Reset::kPlanned;
+    }
+    assert(l.safe == 0);
+  }
+  {  // Reachable for a minute first: a good start, each time. Never adds up.
+    Lamp l;
+    l.no_memory_ms = 70 * 1000;
+    for (int i = 0; i < 20; i++) assert(!l.start() && l.rtc.fails == 1);
+    assert(l.safe == 0);
+  }
+  {  // A safe start has no memory for it either: back to the settings, and no more restarts.
+    Lamp l;
+    l.no_memory_ms = 45 * 1000;
+    l.safe_no_memory = true;
+    assert(l.settle() == Start::kNormal && l.starts == kFails + 2 && l.safe == 1);
+    assert(l.rtc.given_up == 1 && !l.s.no_memory(l.rtc));
   }
   {  // A dead radio: not the settings. Back to them, and left alone until power is cut.
     Lamp l;

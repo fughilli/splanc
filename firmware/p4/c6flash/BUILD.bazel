@@ -54,7 +54,10 @@ cc_library(
     ],
     hdrs = ["c6_flasher.h"],
     target_compatible_with = _P4_ONLY,
-    deps = ["@embedded//libs/board:arduino_core"],
+    deps = [
+        ":c6_sdio_ready",
+        "@embedded//libs/board:arduino_core",
+    ],
 )
 
 # A bounded wait for the C6's SDIO function 1 before essl_init (whose own wait has no limit).

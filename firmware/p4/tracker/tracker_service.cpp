@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "firmware/p4/tracker/dma_claim.h"
 #include "firmware/p4/tracker/lh_p4.h"
 #include "firmware/p4/tracker/tracker_start.h"
 #include "firmware/p4/tracker/usb_tracker.h"
@@ -292,8 +293,14 @@ void task(void*) {
   // The task watchdog (main.cpp task_wdt_setup, 15 s): a stuck tracker loop reboots the
   // lamp. Not when the kernel solves on this task (no worker): a solve takes ~11 s.
   const bool wdt = g_worker && esp_task_wdt_add(nullptr) == ESP_OK;
+  bool taking = true;  // announced at the start (tracker_service_start)
   while (true) {
     if (wdt) esp_task_wdt_reset();
+    // This stack is taken (we run); the USB host's memory is, once it has settled.
+    if (taking && tracker_usb_settled()) {
+      dma_claim::set(dma_claim::kTracker, 0);
+      taking = false;
+    }
     const int64_t iter_us = esp_timer_get_time();
     if (!open && tracker_usb_open(&vid, &pid)) {
       open = true;
@@ -413,7 +420,8 @@ bool tracker_service_start(int prio, int tracking_prio, int usb_prio, int core) 
   // again on every reconnect: with Ethernet on too, the tracker must not take the last of it.
   constexpr size_t kTakes = 47 * 1024, kKeep = 9 * 1024;
   if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < 40 * 1024 ||
-      heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) < kTakes + kKeep) {
+      !dma_claim::take(dma_claim::kTracker, kTakes, kTakes + kKeep,
+                       [] { return heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA); })) {
     printf("[tracker] internal RAM short (largest block %u, free %u): tracker off\n",
            (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
@@ -444,10 +452,12 @@ bool tracker_service_start(int prio, int tracking_prio, int usb_prio, int core) 
   }
   if (!tracker_usb_start(g_reports, usb_prio)) {
     printf("[tracker] USB host tasks not started (no memory): tracker off\n");
+    dma_claim::set(dma_claim::kTracker, 0);
     return false;
   }
   if (xTaskCreatePinnedToCore(task, "tracker", 32 * 1024, nullptr, prio, nullptr, core) != pdPASS) {
     printf("[tracker] no memory for the tracker task: tracker off\n");
+    dma_claim::set(dma_claim::kTracker, 0);
     return false;
   }
   return true;

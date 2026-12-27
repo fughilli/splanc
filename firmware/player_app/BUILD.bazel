@@ -1004,6 +1004,7 @@ cc_test(
         ":link_sim_fake_idf",
         ":link_sim_p4",
         ":player_ffi_hdr",
+        ":safe_start_core",
         "//firmware/p4/link:link_codec",
         "@rules_requirements//cc:case",
     ],
@@ -2470,6 +2471,7 @@ P4_PLAYER_MODULES = select({
         "//firmware/p4/c6flash:c6dfu_client",
         "//firmware/p4/link:link_codec",
         "//firmware/p4/link:link_mesh",
+        "//firmware/p4/tracker:dma_claim",
         "@embedded//libs/board:arduino_core",
         "@embedded//libs/vendor:preferences",
     ] + P4_PLAYER_MODULES + extra_deps,
@@ -2987,6 +2989,7 @@ cc_library(
 cc_test(
     name = "safe_start_core_test",
     srcs = ["safe_start_core_test.cc"],
+    copts = ["-UNDEBUG"],  # its asserts are the test, -c opt too
     deps = [":safe_start_core"],
 )
 

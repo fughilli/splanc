@@ -11,15 +11,19 @@
 #pragma once
 
 #include <stddef.h>
+#include <stdint.h>
 
 namespace trk {
 
 // Start the service now? Not before the running image is confirmed (an OTA trial boot
 // proves itself without it), and only on a lamp with a tracker set up: a saved mount, a
 // tracker seen on the USB port before (NVS), or the host's lighthouse service talking to
-// it (/lh/* OSC).
-inline bool want_start(bool started, bool failed, bool boot_confirmed, bool configured) {
-  return !started && !failed && boot_confirmed && configured;
+// it (/lh/* OSC). Ethernet's bring-up goes first, so the check sees what it left; at most
+// kEthWaitUs, or a PHY that hangs would keep the tracker off (dma_claim.h covers the rest).
+constexpr int64_t kEthWaitUs = 10 * 1000 * 1000;
+inline bool want_start(bool started, bool failed, bool boot_confirmed, bool configured, bool eth_starting = false,
+                       int64_t waited_us = 0) {
+  return !started && !failed && boot_confirmed && configured && (!eth_starting || waited_us >= kEthWaitUs);
 }
 
 struct QueueSpec {

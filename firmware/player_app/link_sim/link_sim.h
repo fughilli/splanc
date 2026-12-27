@@ -101,8 +101,19 @@ void c6_restart_ms(int ms);
 // How often the P4 reset its C6 (c6_reset_normal), and P4 -> C6 packets lost to a link
 // whose two ends' counters disagree.
 int c6_resets();
-// SDMMC aligned DMA buffers allocated by card init and not freed (one while the link is open).
+// SDMMC aligned DMA buffers allocated by card init and not freed: none, all use c6_card_buf.
 int card_buffers();
+// The P4's SDMMC driver: set up from nothing (which allocates), and reset where it stands. The
+// next `n` resets fail.
+int host_inits();
+int host_resets();
+void fail_host_resets(int n);
+// Out of memory, something else takes what the driver gives back before it can have it again.
+void set_freed_memory_is_taken(bool taken);
+// What the link did for want of memory, in order: "ethernet " (off), "restart ".
+std::string last_resort();
+// The C6 is silent from now on, whatever resets it; false: it starts again.
+void set_c6_dead(bool dead);
 uint32_t lost_to_c6();
 
 // The current virtual time, in microseconds.

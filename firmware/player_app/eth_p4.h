@@ -44,6 +44,11 @@ static inline uint16_t eth_to_nbo16(uint16_t v) {
 // bring-up has run ("phy_not_found", "emac_init", "netif", "bad_phy").
 void eth_p4_apply(const NetoutEthConfig &cfg);
 
+// The link to the C6 has no memory left: Ethernet off, on this task (a bring-up task wouldn't
+// get its stack now), and no retry of its own. What is stored stays: on again at the next
+// restart, or when a new config is applied. eth_p4_error() says "no_memory" until then.
+void eth_p4_give_up_memory(void);
+
 // The running state: link, speed, duplex, the address in use, the MAC.
 // tx_frames / tx_errors are left 0 (net_output fills them).
 void eth_p4_status(NetoutLinkStatus *st);

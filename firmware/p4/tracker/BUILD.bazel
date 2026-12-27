@@ -15,9 +15,9 @@ load("@rules_cc//cc:cc_test.bzl", "cc_test")
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_static_library", "rust_test")
 load("//firmware/p4:flash_baud.bzl", "P4_FLASH_BAUD")
 
-exports_files(["tracker_service.cpp"])
-
 package(default_visibility = ["//visibility:public"])
+
+exports_files(["tracker_service.cpp"])
 
 _P4_ONLY = select({
     "@embedded//platforms:is_esp32p4": [],
@@ -73,6 +73,20 @@ rust_static_library(
 # The tracker inside the P4 player (//firmware/player_app:esp32p4_player_c6): the task
 # and the latest pose, for the uniform pool.
 cc_library(
+    name = "dma_claim",
+    hdrs = ["dma_claim.h"],
+)
+
+cc_test(
+    name = "dma_claim_test",
+    srcs = ["dma_claim_test.cc"],
+    deps = [
+        ":dma_claim",
+        "@rules_requirements//cc:case",
+    ],
+)
+
+cc_library(
     name = "tracker_service",
     srcs = [
         "lh_p4.h",
@@ -84,6 +98,7 @@ cc_library(
     hdrs = ["tracker_service.h"],
     target_compatible_with = _P4_ONLY,
     deps = [
+        ":dma_claim",
         ":lh_p4",
         "@embedded//libs/board:arduino_core",
     ],
@@ -109,6 +124,7 @@ cc_library(
     ],
     target_compatible_with = _P4_ONLY,
     deps = [
+        ":dma_claim",
         ":tracker_service",
         "//firmware/player_app:player_ffi_hdr",
         "//firmware/player_app:player_module_hdr",

@@ -52,6 +52,7 @@
 #include <string.h>
 
 #include "firmware/p4/tracker/tracker_service.h"
+#include "firmware/p4/tracker/dma_claim.h"
 #include "firmware/p4/tracker/tracker_start.h"
 #include "firmware/player_app/player_ffi.h"
 #include "firmware/player_app/player_module.h"
@@ -342,7 +343,13 @@ void begin() {
 
 void start_when_wanted() {
   const bool configured = g_mount_valid || g_lh_heard || g_seen;
-  if (!trk::want_start(g_started, g_start_failed, lm_module_boot_confirmed(), configured)) return;
+  const bool confirmed = lm_module_boot_confirmed();
+  static int64_t since = 0;  // when it could first have started
+  if (since == 0 && confirmed && configured) since = esp_timer_get_time();
+  if (!trk::want_start(g_started, g_start_failed, confirmed, configured, dma_claim::g_eth_starting,
+                       since ? esp_timer_get_time() - since : 0)) {
+    return;
+  }
   lm_module_log("[tracker] starting: Vive tracker on the USB OTG port\n");
   // Until the tracker is configured: below render (10) and the loop (9). Configured (tracking
   // or not): above render and the transmit task (11), so light goes into the kernel at once
