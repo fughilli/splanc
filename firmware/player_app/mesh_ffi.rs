@@ -1913,7 +1913,7 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
             let adv = s.neighbours.iter().flatten().find(|a| a.id == n.id);
             write!(
                 w,
-                "[mesh] nb id={:04x} mac={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} rssi={} rssi_avg={} age_ms={} first_ms={} rx={} tx_ok={} tx_fail={} retries={} ch={} advert={} advert_age_ms={} adv_ch={} pwr={} pwr_est={} pwr_windows={} pwr_changes={}",
+                "[mesh] nb id={:04x} mac={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} rssi={} rssi_avg={} age_ms={} first_ms={} rx={} tx_ok={} tx_fail={} retries={} ch={} advert={} advert_age_ms={} adv_ch={} pwr={} pwr_est={} pwr_windows={} pwr_changes={} pwr_jumps={}",
                 n.id,
                 n.mac[0],
                 n.mac[1],
@@ -1937,6 +1937,7 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
                 n.power.estimate(&b.cfg.power, n.power.level(&b.cfg.power)).map_or(-1, |e| e as i32),
                 n.power.windows,
                 n.power.changes,
+                n.power.jumps,
             )
         }
         (7, 0) => {

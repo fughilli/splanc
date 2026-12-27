@@ -910,6 +910,11 @@ impl WifiP2p {
                 if let (Some(o), Some(n)) = (outcome, nb.and_then(|i| self.neighbours[i].as_mut())) {
                     if !matches!(o, TxResult::Other(_)) {
                         let rssi = n.rssi_avg();
+                        // The last try unanswered: the frame is given up, and the window this
+                        // attempt closes (or the next) fails the level at once (txpower.rs).
+                        if o == TxResult::AckTimeout && c.attempt >= self.cfg.tries.max(1) {
+                            n.power.on_given_up(&self.cfg.power);
+                        }
                         if let Some(m) = n.power.on_attempt(&self.cfg.power, o == TxResult::Ok, rssi) {
                             if m != crate::txpower::Move::Hold {
                                 self.stats.power_moves += 1;

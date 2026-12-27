@@ -8,9 +8,23 @@
 //! and moves to the lowest level known to hold the target, probing unknown levels one step
 //! at a time. Lower power also means less interference when lamps are dense.
 //!
+//! Losing is handled at once, not walked out of: a level that fails (its sequential test, or any
+//! frame given up after every try in the window) with no level known to hold the target jumps
+//! straight to the highest level not known to fail, and the walk down brings the power back.
+//! Train 1226-484 (rig-1): after a channel dip the loop climbed one 0.25 dB unit per window
+//! from 0x08 (its higher levels' estimates had aged out) and gave up 6 frames on the way where
+//! 0x14 gave up none. A lost mesh frame costs users more than a few seconds of extra power.
+//!
 //! The loop is bounded:
 //! - one decision per window of [`WINDOW`] unicast attempts to that neighbour;
-//! - at most one level per decision, always inside `[min, max]`;
+//! - at most one level per decision walking (a jump on loss goes straight up), always inside
+//!   `[min, max]`;
+//! - after leaving a failing level (a jump, or a move to a level known to hold) the walk down
+//!   stops above it until its estimate is fresh and good again; its failure is remembered
+//!   [`RETRY_WINDOWS`] windows, doubled on each further failure up to [`MAX_BACKOFF`]
+//!   doublings, and the back-off resets once the link has gone [`BACKOFF_RESET_WINDOWS`]
+//!   windows without one (so a link that keeps dipping is not walked back into the dip every
+//!   32 windows);
 //! - a level that missed the target is not retried for [`RETRY_WINDOWS`] windows (estimates
 //!   go stale and are forgotten, so a link that changed is re-learned);
 //! - no estimate or no traffic: the link stays where it is.
@@ -29,6 +43,10 @@ pub const TARGET_PCT: u8 = 90;
 /// Windows before a level that missed the target may be probed again, and before any
 /// estimate is forgotten.
 pub const RETRY_WINDOWS: u8 = 32;
+/// Doublings of a failed level's memory after repeated failures (32 -> 256 windows).
+pub const MAX_BACKOFF: u8 = 3;
+/// Windows without a failure that reset the back-off.
+pub const BACKOFF_RESET_WINDOWS: u16 = 512;
 /// Above this average RSSI (dBm) the link has room to step down; below
 /// [`RSSI_FLOOR_DBM`] it never steps down.
 pub const RSSI_ROOM_DBM: i8 = -65;
@@ -124,11 +142,24 @@ pub struct LinkPower {
     llr: i16,
     /// Levels that failed the test (bit per level), forgotten with their estimate.
     failed: u16,
+    /// A frame to this neighbour was given up after every try in the current window.
+    lost: bool,
+    /// Levels that failed on this link and have not passed the test since (bit per level): kept
+    /// past their estimate (until BACKOFF_RESET_WINDOWS without a failure), so a jump on loss
+    /// doesn't land on a level known to lose frames once its estimate aged out (the radios that
+    /// lose 11-16 % at 0x14).
+    long_failed: u16,
+    /// Failed levels left: the back-off doublings now, windows since the last, and how many.
+    backoff: u8,
+    since_fail: u16,
+    failures: u16,
+    /// Jumps on loss so far.
+    pub jumps: u16,
 }
 
 impl Default for LinkPower {
     fn default() -> LinkPower {
-        LinkPower { level: 0, n: 0, ok: 0, est: [UNKNOWN; LEVELS], age: [0; LEVELS], last: Move::Hold, windows: 0, changes: 0, prior: UNKNOWN, llr: 0, failed: 0 }
+        LinkPower { level: 0, n: 0, ok: 0, est: [UNKNOWN; LEVELS], age: [0; LEVELS], last: Move::Hold, windows: 0, changes: 0, prior: UNKNOWN, llr: 0, failed: 0, lost: false, long_failed: 0, backoff: 0, since_fail: 0, failures: 0, jumps: 0 }
     }
 }
 
@@ -149,6 +180,14 @@ impl LinkPower {
     pub fn estimate(&self, cfg: &PowerCfg, level: u8) -> Option<u8> {
         let i = level.checked_sub(cfg.min)? as usize;
         self.est.get(i).copied().filter(|&e| e != UNKNOWN)
+    }
+
+    /// A unicast frame to this neighbour was given up after every try: the window it falls in
+    /// fails the current level at once (see the module doc).
+    pub fn on_given_up(&mut self, cfg: &PowerCfg) {
+        if cfg.adaptive {
+            self.lost = true;
+        }
     }
 
     /// One unicast attempt's outcome at the current level (ACKed or not). `rssi_avg`: the
@@ -172,11 +211,22 @@ impl LinkPower {
         let cur = self.level(cfg);
         let levels = cfg.levels();
         let idx = |l: u8| (l - cfg.min) as usize;
-        // Age every estimate; forget stale ones.
+        // Age every estimate; forget stale ones (a failed level later, after jumps on loss).
+        self.since_fail = self.since_fail.saturating_add(1);
+        if self.since_fail >= BACKOFF_RESET_WINDOWS {
+            self.backoff = 0;
+            self.long_failed = 0;
+        }
+        // The back-off only holds a failed level that has a level known to hold the target above
+        // it (the walk down would re-enter it); a link with nothing good (a radio lossy at the
+        // top two levels) keeps forgetting at RETRY_WINDOWS, so it still probes its way out.
+        let good_above = |j: usize, est: &[u8; LEVELS], failed: u16| ((j + 1)..levels).any(|k| est[k] != UNKNOWN && est[k] >= TARGET_PCT && failed & (1 << k) == 0);
         for i in 0..levels {
             if self.est[i] != UNKNOWN {
                 self.age[i] = self.age[i].saturating_add(1);
-                if self.age[i] > RETRY_WINDOWS {
+                let held_off = self.failed & (1 << i) != 0 && good_above(i, &self.est, self.failed);
+                let keep = if held_off { (RETRY_WINDOWS as u16) << self.backoff } else { RETRY_WINDOWS as u16 };
+                if self.age[i] as u16 > keep.min(u8::MAX as u16) {
                     self.est[i] = UNKNOWN;
                     self.failed &= !(1 << i);
                 }
@@ -194,11 +244,17 @@ impl LinkPower {
         self.est[i] = if old == UNKNOWN { pct } else { ((old as u16 + pct as u16) / 2) as u8 };
         self.age[i] = 0;
         self.windows = self.windows.wrapping_add(1);
-        if self.llr <= LLR_FAIL {
+        let lost = core::mem::take(&mut self.lost);
+        if self.llr <= LLR_FAIL || lost {
             self.failed |= 1 << i;
+            self.long_failed |= 1 << i;
+            if lost {
+                self.llr = self.llr.min(LLR_FAIL);
+            }
         } else if self.llr >= LLR_CAP {
             // Strong healthy evidence again: the level recovered.
             self.failed &= !(1 << i);
+            self.long_failed &= !(1 << i);
         }
         let failing = self.failed & (1 << i) != 0;
         let failed = self.failed;
@@ -218,6 +274,12 @@ impl LinkPower {
         } else if let Some(best) = (cfg.min..=cfg.top()).find(|&l| l != cur && good_at(idx(l), self.est[idx(l)])) {
             // Missing the target, and a level is known to hold it: the lowest such.
             (best, Move::Best)
+        } else if let Some(up) = (cur < cfg.top()).then(|| ((cur + 1)..=cfg.top()).rev().find(|&l| (failed | self.long_failed) & (1 << idx(l)) == 0)).flatten() {
+            // Missing it, nothing known to hold it, and more power is not known to fail: jump
+            // to the highest level not known to fail on this link at once (the walk down brings the power back), and
+            // remember this failure longer each time it happens again.
+            self.jumps = self.jumps.wrapping_add(1);
+            (up, Move::Up)
         } else {
             // Missing it, nothing known to hold it: probe a neighbouring unknown level. Up
             // first (range), then down (radios that lose frames near full power).
@@ -243,6 +305,15 @@ impl LinkPower {
                 }
             }
         };
+        if next.0 != cur && failing {
+            // Left a failing level: if one failed before within BACKOFF_RESET_WINDOWS, remember
+            // failures longer (the walk down stops above them that much longer).
+            if self.failures > 0 && self.since_fail < BACKOFF_RESET_WINDOWS {
+                self.backoff = (self.backoff + 1).min(MAX_BACKOFF);
+            }
+            self.failures = self.failures.wrapping_add(1);
+            self.since_fail = 0;
+        }
         if next.0 != cur {
             self.changes = self.changes.wrapping_add(1);
             self.prior = self.est[i];
@@ -342,9 +413,11 @@ mod tests {
         let cfg = PowerCfg::default();
         let (_, trace) = run(&cfg, |_| 100, -75, 10);
         assert!(trace.iter().all(|&v| v == cfg.start), "{trace:x?}");
-        // Losing at the start level and better above: climbs to where it holds.
-        let (_, trace) = run(&cfg, |l| if l >= 0x13 { 99 } else { 70 }, -82, 10);
-        assert_eq!(*trace.last().unwrap(), 0x13, "{trace:x?}");
+        // Losing at the start level, nothing known above: jumps to the top at once (a weak link
+        // has no room to walk down, so it stays where it holds).
+        let (l, trace) = run(&cfg, |l| if l >= 0x13 { 99 } else { 70 }, -82, 10);
+        assert_eq!(*trace.last().unwrap(), cfg.max, "{trace:x?}");
+        assert_eq!(l.jumps, 1, "{trace:x?}");
     }
 
     #[test]
@@ -399,7 +472,11 @@ mod tests {
     /// 96 % 40 / 3.3 / 0.1 %. This Rust test measures 15, 2, 1, 0, 0 of 1000 at 93-97 %.
     #[test]
     fn a_healthy_flat_link_does_not_flap_on_window_noise() {
-        for (pct, max_flappy) in [(93u8, 20usize), (94, 5), (95, 2), (96, 1), (97, 1)] {
+        // 93 %: 15 of 1000 before the jump on loss, 21 with it. A level the sequential test
+        // fails with nothing known good above now jumps to the top and walks down (~12 changes)
+        // instead of probing one level up (1-2 changes); at 93 % per attempt that happens in
+        // ~0.6 % more seeds. The healthier links (94-97 %) are unchanged.
+        for (pct, max_flappy) in [(93u8, 25usize), (94, 5), (95, 2), (96, 1), (97, 1)] {
             let flappy = (0..1000).filter(|&s| t7(|_| pct, -47, s).0 > 4).count();
             assert!(flappy <= max_flappy, "{pct} %: {flappy}/1000 seeds changed level more than 4 times while held");
         }
@@ -414,6 +491,119 @@ mod tests {
             flappy += (changes > 4) as usize;
         }
         assert!(flappy <= 20, "{flappy}/200 seeds changed level more than 4 times while held");
+    }
+
+    /// The HITL T7 shape with frames: every frame takes up to `tries` attempts (MESH TRIES 4),
+    /// each delivered with `curve(level, frame)` per cent; a frame whose every try misses is
+    /// given up. Returns (frames given up, the level per frame).
+    fn frames(cfg: &PowerCfg, l: &mut LinkPower, curve: impl Fn(u8, usize) -> u8, rssi: i8, seed: u32, n: usize, from: usize) -> (u32, Vec<u8>) {
+        let mut rng = Rng(seed.wrapping_mul(2654435761).max(1));
+        let (mut lost, mut levels) = (0, Vec::with_capacity(n));
+        for f in from..from + n {
+            levels.push(l.level(cfg));
+            let mut ok = false;
+            for t in 0..4 {
+                ok = rng.chance(curve(l.level(cfg), f));
+                if !ok && t == 3 {
+                    l.on_given_up(cfg);
+                    lost += 1;
+                }
+                l.on_attempt(cfg, ok, rssi);
+                if ok {
+                    break;
+                }
+            }
+            let _ = ok;
+        }
+        (lost, levels)
+    }
+
+    /// Train 1226-484 (rig-1, -26 dBm, sender c6-107950): converged to 0x08 on a 95 % channel and
+    /// held it; then the channel dipped and 0x08-0x09 lost about half their attempts (5 frames given
+    /// up in one ~100-frame block there, so ~55 % per attempt), 0x0a ~88 %, 0x14 ~95 %. The loop climbed one unit a window (its higher levels
+    /// had aged out) and gave up 6 frames where 0x14 gave up none. Now: one window at the
+    /// failing level, then the top; the walk down stops above the level that failed.
+    #[test]
+    fn a_dip_on_a_held_low_level_jumps_to_the_top_and_loses_few_frames() {
+        let cfg = PowerCfg { start: 0x14, ..PowerCfg::default() };
+        let dip_at = 900;
+        let curve = |lvl: u8, f: usize| match (f >= dip_at, lvl) {
+            (false, _) => 95,
+            (true, 0x08..=0x09) => 55,
+            (true, 0x0A..=0x0B) => 88,
+            (true, _) => 95,
+        };
+        let mut worst = 0;
+        let mut recover = Vec::new();
+        let mut lost_all = Vec::new();
+        for seed in 0..200 {
+            let mut l = LinkPower::default();
+            let (_, before) = frames(&cfg, &mut l, curve, -26, seed, dip_at, 0);
+            assert!(*before.last().unwrap() <= 0x0A, "seed {seed}: held low before the dip: {before:x?}");
+            let (lost, after) = frames(&cfg, &mut l, curve, -26, seed ^ 0x5a5a, 900, dip_at);
+            worst = worst.max(lost);
+            lost_all.push(lost);
+            // Frames until the link sits above the dipped levels (0x0c and up hold 95 %).
+            recover.push(after.iter().position(|&v| v >= 0x0C).unwrap_or(after.len()));
+            // The walk down stops above the level that failed while its failure is remembered
+            // (RETRY_WINDOWS, ~500 frames here): it may probe 0x09, never 0x08 again that soon.
+            let r = recover[recover.len() - 1];
+            let back = after.iter().take(r + 480).skip(r).filter(|&&v| v == 0x08).count();
+            assert_eq!(back, 0, "seed {seed}: walked back onto the failed level: {after:x?}");
+        }
+        recover.sort();
+        let median = recover[recover.len() / 2];
+        // One 16-attempt window (~12 frames at 75 % per attempt) to notice, then the jump.
+        // main's loop on the same replay (200 seeds): never back above 0x0b (median 395 frames
+        // at 0x0a's 88 %), 2 frames given up (worst 5). This one: median 16 frames, worst 43.
+        assert!(median <= 24, "median frames to recover {median}: {recover:?}");
+        assert!(*recover.last().unwrap() <= 60, "worst frames to recover: {recover:?}");
+        lost_all.sort();
+        eprintln!("dip: frames to recover median {median} worst {}; frames given up median {} worst {worst}", recover.last().unwrap(), lost_all[lost_all.len() / 2]);
+        assert!(lost_all[lost_all.len() / 2] <= 1 && worst <= 4, "frames given up after the dip: median {} worst {worst}", lost_all[lost_all.len() / 2]);
+    }
+
+    /// A steady clean channel (95 % per attempt at every level, the rigs' healthy floor): no
+    /// jump, and the power the loop settles at is today's (the lowest level, 0x08), so the
+    /// average power is no higher than before.
+    #[test]
+    fn a_steady_clean_channel_never_jumps_and_settles_as_low_as_before() {
+        let cfg = PowerCfg { start: 0x14, ..PowerCfg::default() };
+        let mut total_jumps = 0u32;
+        let mut avg_tail = 0f64;
+        for seed in 0..200 {
+            let mut l = LinkPower::default();
+            let (lost, levels) = frames(&cfg, &mut l, |_, _| 95, -26, seed, 3000, 0);
+            total_jumps += l.jumps as u32;
+            let tail = &levels[1000..];
+            avg_tail += tail.iter().map(|&v| v as f64).sum::<f64>() / tail.len() as f64;
+            assert!(lost <= 1, "seed {seed}: {lost} frames given up on a clean channel");
+        }
+        avg_tail /= 200.0;
+        // A given-up frame (0.05^4 = 6 in a million) is the only jump trigger here: over 600k
+        // frames that is a handful of jumps at most.
+        assert!(total_jumps <= 10, "{total_jumps} jumps over 200 clean runs");
+        assert!(avg_tail <= 0x08 as f64 + 0.25, "average level after settling: {avg_tail:.2}");
+    }
+
+    /// A link that keeps dipping is not walked back into the dip every RETRY_WINDOWS: the failed
+    /// level is remembered longer after each failure, up to MAX_BACKOFF doublings, and the
+    /// back-off resets after BACKOFF_RESET_WINDOWS windows without one.
+    #[test]
+    fn repeated_jumps_back_off_and_the_back_off_resets() {
+        let cfg = PowerCfg { start: 0x14, ..PowerCfg::default() };
+        let mut l = LinkPower::default();
+        // 0x08 always lossy (75 %), everything else clean.
+        let curve = |lvl: u8, _f: usize| if lvl == 0x08 { 75 } else { 99 };
+        let (_, levels) = frames(&cfg, &mut l, curve, -26, 7, 20_000, 0);
+        let visits = levels.windows(2).filter(|w| w[1] == 0x08 && w[0] != 0x08).count();
+        // Without a back-off the walk would re-enter 0x08 every ~33 windows (~40 visits here);
+        // with it the gaps grow to 256 windows.
+        assert!(visits <= 12, "{visits} visits to the lossy level: failures {}", l.failures);
+        assert!(l.backoff == MAX_BACKOFF, "backoff {}", l.backoff);
+        // A clean spell resets it.
+        let (_, _) = frames(&cfg, &mut l, |_, _| 99, -26, 9, 12_000, 20_000);
+        assert_eq!(l.backoff, 0);
     }
 
     #[test]
