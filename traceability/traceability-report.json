@@ -9,22 +9,22 @@
     "user_needs": 10,
     "user_needs_validated": 1,
     "requirements": 53,
-    "requirements_verified": 36,
+    "requirements_verified": 35,
     "requirements_under_verified": 8,
     "requirements_partial": 0,
     "requirements_failed": 1,
     "requirements_unverified": 4,
-    "requirements_incomplete": 4,
+    "requirements_incomplete": 5,
     "requirements_invalid": 0,
     "risks": 16,
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 5989,
-    "test_cases_owned": 1095,
-    "test_cases_unowned": 4894,
+    "test_cases": 5994,
+    "test_cases_owned": 1094,
+    "test_cases_unowned": 4900,
     "test_cases_quarantined": 0,
-    "gaps": 139
+    "gaps": 141
   },
   "attribution": {
     "mode": "model",
@@ -907,8 +907,8 @@
         "ran": true
       },
       "//firmware/ota:ota_test": {
-        "cases": 28,
-        "owned": 28,
+        "cases": 27,
+        "owned": 27,
         "quarantined": 0,
         "owners": [
           "PR-39"
@@ -1757,6 +1757,14 @@
         "ran": true
       },
       "//firmware/player_app:rtc_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//firmware/player_app:safe_start_core_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -3764,6 +3772,14 @@
         "synthetic": true,
         "ran": true
       },
+      "//pi/hitl/harness:safe_start_gate_imports": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
       "//pi/hitl/harness:schedule_fire_netstack": {
         "cases": 1,
         "owned": 0,
@@ -4113,7 +4129,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1642,
+        "cases": 1646,
         "owned": 192,
         "quarantined": 0,
         "owners": [
@@ -8401,7 +8417,7 @@
     ],
     "granularity": {
       "owned_by_literal": 264,
-      "owned_by_pattern": 776,
+      "owned_by_pattern": 775,
       "owned_by_whole": 55,
       "owned_by_tag": 0,
       "coarse_claims": 0
@@ -9666,16 +9682,6 @@
       "case": "//firmware/ota:ota_test#ota_test::chunks_must_arrive_in_order_and_in_bounds",
       "target": "//firmware/ota:ota_test",
       "path": "ota_test::chunks_must_arrive_in_order_and_in_bounds",
-      "owner": "PR-39",
-      "via": "model",
-      "status": "passed",
-      "level": "simulation",
-      "declared": []
-    },
-    {
-      "case": "//firmware/ota:ota_test#ota_test::crash_loop_counts_consecutive_crash_resets",
-      "target": "//firmware/ota:ota_test",
-      "path": "ota_test::crash_loop_counts_consecutive_crash_resets",
       "owner": "PR-39",
       "via": "model",
       "status": "passed",
@@ -12740,6 +12746,16 @@
     {
       "case": "//firmware/player_app:rtc_test#[target]",
       "target": "//firmware/player_app:rtc_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:safe_start_core_test#[target]",
+      "target": "//firmware/player_app:safe_start_core_test",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -22133,6 +22149,16 @@
     {
       "case": "//pi/hitl/harness:rig_isolation_imports#[target]",
       "target": "//pi/hitl/harness:rig_isolation_imports",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//pi/hitl/harness:safe_start_gate_imports#[target]",
+      "target": "//pi/hitl/harness:safe_start_gate_imports",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -32975,6 +33001,16 @@
       "file": "pi/hitl/tests/test_mesh_ble_relay_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_ble_relay_core::test_a_run_whose_parent_heard_no_repeats_proves_nothing",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_ble_relay_core::test_a_run_whose_parent_heard_no_repeats_proves_nothing",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_ble_relay_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_ble_relay_core::test_every_change_arrived",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_ble_relay_core::test_every_change_arrived",
@@ -38151,6 +38187,36 @@
       "status": "passed",
       "declared": [],
       "file": "pi/hitl/tests/test_running_caps.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_safe_start_gate_core::test_a_safe_start_that_kept_everything_passes",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_safe_start_gate_core::test_a_safe_start_that_kept_everything_passes",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_safe_start_gate_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_safe_start_gate_core::test_console_lines",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_safe_start_gate_core::test_console_lines",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_safe_start_gate_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_safe_start_gate_core::test_each_thing_lost_or_untold_is_named",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_safe_start_gate_core::test_each_thing_lost_or_untold_is_named",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_safe_start_gate_core.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_schedule_core::test_fail_reasons",
@@ -83864,17 +83930,17 @@
     {
       "id": "PR-39",
       "title": "Firmware updates over the air with a recoverable loader",
-      "status": "VERIFIED",
+      "status": "INCOMPLETE",
       "description": "An ESP32-C6 player with the loader + app flash layout shall take a firmware update over Wi-Fi (web app, agent update_firmware, bridge) without USB: a small loader in the factory slot verifies the image against an ECDSA P-256 signed manifest before booting it; a new app must prove healthy before it is marked valid, and an app that crashes, hangs or fails its health check rolls back to the loader, which stays reachable to take another image. A transfer interrupted by a dropped link or a reset resumes. Wi-Fi credentials, the TLS identity and the stored map survive both the one-time USB migration from the legacy layout and every update (docs/design/ota.md).",
       "basis": "own",
       "set": {
-        "complete": true,
+        "complete": false,
         "members": 68,
-        "passed": 68,
+        "passed": 67,
         "failed": 0,
         "error": 0,
         "skipped": 0,
-        "missing": 0,
+        "missing": 1,
         "not_run": 0,
         "moved": 0,
         "quarantined": 0
@@ -83982,11 +84048,12 @@
         {
           "case": "//firmware/ota:ota_test#ota_test::crash_loop_counts_consecutive_crash_resets",
           "target": "//firmware/ota:ota_test",
-          "selector": "*",
-          "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "simulation"
+          "selector": "lock",
+          "via": "lock",
+          "state": "missing",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//firmware/ota:ota_test ran without it"
         },
         {
           "case": "//firmware/ota:ota_test#ota_test::every_power_cut_point_resumes_to_the_exact_image",
@@ -86540,6 +86607,20 @@
       "kind": "no-implementation",
       "entity": "PR-38",
       "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
+      "kind": "incomplete",
+      "entity": "PR-39",
+      "message": "67/68 passed; 1 missing (//firmware/ota:ota_test)",
+      "route": "autonomous",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
+    },
+    {
+      "kind": "missing-case",
+      "entity": "PR-39",
+      "message": "lock entry 'ota_test::crash_loop_counts_consecutive_crash_resets' of //firmware/ota:ota_test matched no case (//firmware/ota:ota_test ran without it); nearest existing case: 'ota_test::the_network_only_counts_when_the_loader_had_it'",
       "route": "autonomous"
     },
     {

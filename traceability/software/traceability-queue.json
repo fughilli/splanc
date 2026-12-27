@@ -73,6 +73,20 @@
       "route": "autonomous"
     },
     {
+      "kind": "incomplete",
+      "entity": "PR-39",
+      "message": "66/69 passed; 1 missing (//firmware/ota:ota_test); 2 not run (//pi/hitl/harness:ota_gate)",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "simulation"
+    },
+    {
+      "kind": "missing-case",
+      "entity": "PR-39",
+      "message": "lock entry 'ota_test::crash_loop_counts_consecutive_crash_resets' of //firmware/ota:ota_test matched no case (//firmware/ota:ota_test ran without it); nearest existing case: 'ota_test::the_network_only_counts_when_the_loader_had_it'",
+      "route": "autonomous"
+    },
+    {
       "kind": "no-implementation",
       "entity": "PR-40",
       "message": "no source annotation implements it",
