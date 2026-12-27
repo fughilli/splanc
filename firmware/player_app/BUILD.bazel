@@ -3073,6 +3073,19 @@ cc_test(
     ],
 )
 
+# Safe start (docs/design/safe-start.md): after failed starts in a row, one without the saved
+# settings that can keep a lamp from being reached. The pure half of safe_start.cpp.
+cc_library(
+    name = "safe_start_core",
+    hdrs = ["safe_start_core.h"],
+)
+
+cc_test(
+    name = "safe_start_core_test",
+    srcs = ["safe_start_core_test.cc"],
+    deps = [":safe_start_core"],
+)
+
 cc_library(
     name = "identify_blink",
     hdrs = ["identify_blink.h"],
