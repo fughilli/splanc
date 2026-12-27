@@ -92,6 +92,15 @@ def foreign_problems(
     return why
 
 
+def member_link_problem(before: dict, after: dict) -> str | None:
+    """a and b, both on Wi-Fi, never ask each other for a Bluetooth link: `connects` of their
+    [ble] lines before they were keyed and once they formed."""
+    made = {k: after[k].get("connects", 0) - before[k].get("connects", 0) for k in after}
+    if any(made.values()):
+        return f"bench: a member on Wi-Fi asked for a Bluetooth parent as it joined: {made}"
+    return None
+
+
 def genuine_peers_problem(peers: dict, parent: str) -> str | None:
     """The genuine case's counts: the parent counts its other member and c, the other
     member only the parent, c only its parent."""
