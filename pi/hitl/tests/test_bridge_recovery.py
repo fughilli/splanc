@@ -76,9 +76,14 @@ def fake(monkeypatch):
         def bridge_ssh(_res, _addr, cmd, _key, timeout=60.0):
             res.cmds.append(cmd)
             units = cur["s"][1]
+            if len(cur["s"]) > 2 and cur["s"][2] == "refused":
+                return None
             if cmd.startswith("systemctl is-active"):
                 return None if units is None else "\n".join(units[u] for u in br.REQUIRED_UNITS)
             return ""
+
+        def key_refused(_res, _addr, _key):
+            return len(cur["s"]) > 2 and cur["s"][2] == "refused"
 
         def recover(_res, _addr, *a, **k):
             res.cmds.append("LADDER")
@@ -87,6 +92,7 @@ def fake(monkeypatch):
         monkeypatch.setattr(br, "probe", probe)
         monkeypatch.setattr(br, "bridge_ssh", bridge_ssh)
         monkeypatch.setattr(br, "recover", recover)
+        monkeypatch.setattr(br, "key_refused", key_refused)
         monkeypatch.setattr(br, "wait_ssh", lambda *a, **k: None)
         monkeypatch.setattr(br, "REBOOT_SETTLE_S", 0.0)
         return res
@@ -163,3 +169,24 @@ def test_missing_key_fails_fast_without_recovery(fake, tmp_path) -> None:
 def test_key_problem() -> None:
     assert "not at" in br.key_problem("")
     assert "not at" in br.key_problem("/nonexistent/deploy_key")
+
+
+def test_refused_key_fails_clearly_without_recovery(fake, key) -> None:
+    # sshd answers but turns the key down: no reboot, no ladder (a netboot would put back a
+    # card without the key), and the message says how to put the key back.
+    res = fake([(True, None, "refused")])
+    with pytest.raises(br.BridgeKeyRefused) as e:
+        br.ensure_healthy(res, "a", key, unit="pi-bridge-1")
+    msg = str(e.value.code)
+    assert "refuses the key" in msg and "bridge_test_key.pub" in msg and "RIG DOWN" not in msg
+    assert "LADDER" not in res.cmds and "systemctl reboot" not in res.cmds
+    log = "reserved: id=abc on http://hitl-rig-1:8087 unit=pi-bridge-1 class=ci\n" + msg + "\n"
+    assert verdict_core.classify_attempt(log)[0] != "rig"
+
+
+def test_recovered_bridge_that_refuses_the_key_names_the_rung(fake, key) -> None:
+    res = fake([(False, None), (True, None, "refused")], [{"step": "netboot", "ssh": True}])
+    with pytest.raises(br.BridgeKeyRefused) as e:
+        br.ensure_healthy(res, "a", key)
+    msg = str(e.value.code)
+    assert "after its recovery (netboot)" in msg and "golden.meta.json" in msg

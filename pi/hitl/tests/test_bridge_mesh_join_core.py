@@ -57,3 +57,18 @@ def test_bridge_neighbour() -> None:
     assert core.bridge_neighbour(st, GW)["rssi"] == -41
     assert core.bridge_neighbour(st, 99) == {}
     assert core.bridge_neighbour({}, GW) == {}
+
+
+def test_reservation_plan_holds_both_together_when_the_daemon_can() -> None:
+    plan = core.reservation_plan(["shape", "quote"], None, "pi-bridge-1")
+    # One request, all or none: the C6 (any free one) is member 0, the bridge member 1.
+    assert plan == {"mode": "shape", "shape": [None, "pi-bridge-1"]}
+    named = core.reservation_plan(["shape"], "c6-123170", "pi-bridge-1")
+    assert named["shape"] == ["c6-123170", "pi-bridge-1"]
+
+
+def test_reservation_plan_takes_the_c6_first_otherwise() -> None:
+    # Never the bridge first: it would sit held while the C6 queue drains.
+    for features in (None, [], ["quote"]):
+        plan = core.reservation_plan(features, None, "pi-bridge-1")
+        assert plan["mode"] == "c6_first" and plan["order"] == ["c6", "bridge"]

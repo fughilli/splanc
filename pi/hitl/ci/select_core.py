@@ -86,7 +86,7 @@ def load_rules(text: str) -> list[Rule]:
         doc = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
         raise RulesError(f"overrides: {e}") from e
-    unknown_top = set(doc) - {"rule", "soak", "gated"}
+    unknown_top = set(doc) - {"rule", "soak", "gated", "scheduled"}
     if unknown_top:
         raise RulesError(f"overrides: unknown top-level keys {sorted(unknown_top)}")
     rules, seen = [], set()
@@ -460,14 +460,38 @@ def skip_quarantined(sel: Selection, quarantined: set[str]) -> Selection:
     runs skip them; the scheduled workflow_dispatch runs on main, or one forced with the
     `quarantined` input, still run and report them). Each dropped test stays in `tests`
     with the reason."""
-    skipped = sorted(t for t in sel.pool if t in quarantined)
+    return _skip(
+        sel,
+        quarantined,
+        "quarantine",
+        "quarantined (pi/hitl/ci/quarantine.toml): runs only in the scheduled runs",
+    )
+
+
+def scheduled_only_tests(text: str) -> set[str]:
+    """overrides.toml [scheduled] tests: they need what only the scheduled runs on main get
+    (a repository secret, e.g. the bridge test key, D-967), so every other run skips
+    them. Unlike a quarantined test they GATE where they run."""
+    sch = tomllib.loads(text).get("scheduled", {})
+    return {str(t) for t in sch.get("tests", [])} - {""}
+
+
+def skip_scheduled_only(sel: Selection, tests: set[str]) -> Selection:
+    """Drop the [scheduled] tests from `sel`: every run but the scheduled ones on main."""
+    return _skip(
+        sel,
+        tests,
+        "scheduled-only",
+        "needs a secret only the scheduled runs on main get (overrides.toml [scheduled])",
+    )
+
+
+def _skip(sel: Selection, names: set[str], stage: str, why: str) -> Selection:
+    skipped = sorted(t for t in sel.pool if t in names)
     if not skipped:
         return sel
-    ev = {
-        "stage": "quarantine",
-        "why": "quarantined (pi/hitl/ci/quarantine.toml): runs only in the scheduled runs",
-    }
-    pool = [t for t in sel.pool if t not in quarantined]
+    ev = {"stage": stage, "why": why}
+    pool = [t for t in sel.pool if t not in names]
     tests = dict(sel.tests)
     for t in skipped:
         tests[t] = {"lane": "pool", "kept": False, "why": [ev]}
@@ -478,7 +502,7 @@ def skip_quarantined(sel: Selection, quarantined: set[str]) -> Selection:
         mode=mode,
         pool=pool,
         tests=tests,
-        stages=sel.stages + [{"stage": "quarantine", "skipped": skipped}],
+        stages=sel.stages + [{"stage": stage, "skipped": skipped}],
     )
 
 

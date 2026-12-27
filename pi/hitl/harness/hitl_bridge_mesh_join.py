@@ -40,12 +40,13 @@ import secrets
 import shlex
 import subprocess
 import sys
+import threading
 import time
 from contextlib import ExitStack, contextmanager
 
 import bridge_recovery
-from bridge_mesh_join_core import bridge_neighbour, verdict
-from hitl_client import Reservation
+from bridge_mesh_join_core import bridge_neighbour, reservation_plan, verdict
+from hitl_client import Reservation, _get
 from hitl_mesh_apply_at_skew import TimeDut, _hello
 from hitl_mesh_gateway import Gw, mesh_send
 from hitl_mesh_join_admin import Tool, _b64, _unb64, admin_msg
@@ -122,6 +123,42 @@ class Bridge:
         return False
 
 
+def _features(server: str | None) -> list[str]:
+    """The daemon's /status features ([] when unknown: no server named, or no answer)."""
+    if not server:
+        return []
+    try:
+        return list(_get(f"{server}/status").get("features") or [])
+    except Exception:  # noqa: BLE001 — unknown: the plain order still works
+        return []
+
+
+def _hold_pair(stack: ExitStack, args: argparse.Namespace, record: dict):
+    """The bridge and the C6, held so neither idles while the other queues
+    (bridge_mesh_join_core.reservation_plan). Returns (bridge, c6) handles."""
+    plan = reservation_plan(_features(args.server), args.unit, args.bridge_unit)
+    record["reservation_plan"] = plan["mode"]
+    if plan["mode"] == "shape":
+        g = Reservation(
+            server=args.server, owner=args.owner, sku="esp32c6", shape=plan["shape"], colocate=None
+        )
+        stack.enter_context(g)
+        return g.members[1], g
+    r = Reservation(server=args.server, owner=args.owner, device=args.unit, sku="esp32c6")
+    stack.enter_context(r)
+    rb = Reservation(server=args.server, owner=args.owner, device=args.bridge_unit, sku="pi-bridge")
+    # Bounded: a bridge busy elsewhere ends the run instead of holding the C6 for hours.
+    t = threading.Timer(
+        args.bridge_wait_s, rb.abort, [f"the bridge stayed busy for {args.bridge_wait_s:.0f} s"]
+    )
+    t.start()
+    try:
+        stack.enter_context(rb)
+    finally:
+        t.cancel()
+    return rb, r
+
+
 def run(args: argparse.Namespace) -> int:
     os.makedirs(args.out, exist_ok=True)
     os.environ["HITL_SERIAL_CAPTURE"] = "0"  # the bridge owns the tty and logs every line
@@ -134,10 +171,7 @@ def run(args: argparse.Namespace) -> int:
     t_start = time.time()
 
     with ExitStack() as stack:
-        rb = Reservation(
-            server=args.server, owner=args.owner, device=args.bridge_unit, sku="pi-bridge"
-        )
-        stack.enter_context(rb)
+        rb, r = _hold_pair(stack, args, record)
         addr = rb.ssh(
             'printf %s "${HITL_ADDRESS:-$HITL_DUT_ADDR}"', capture=True, timeout=30
         ).stdout.strip()
@@ -149,8 +183,6 @@ def run(args: argparse.Namespace) -> int:
         if not br.wait_up(120):
             raise SystemExit(f"[bridge_mesh_join] can't reach the bridge at {addr} over SSH")
         _log(f"reserved {rb._unit} ({rb.id}) at {addr}")
-        r = Reservation(server=args.server, owner=args.owner, device=args.unit, sku="esp32c6")
-        stack.enter_context(r)
         _log(f"reserved {r._unit} ({r.id})")
         d = TimeDut(r, "a", args.out)
         d.url = ""
@@ -492,6 +524,12 @@ def main() -> int:
     ap.add_argument("--owner", default=os.environ.get("HITL_OWNER", "bridge_mesh_join"))
     ap.add_argument("--unit", default=None, help="the C6 unit (any free one by default)")
     ap.add_argument("--bridge-unit", default="pi-bridge-1")
+    ap.add_argument(
+        "--bridge-wait-s",
+        type=float,
+        default=900.0,
+        help="without shaped reservations: how long to wait for the bridge once the C6 is held",
+    )
     ap.add_argument(
         "--restart-mesh",
         action="store_true",
