@@ -199,11 +199,11 @@ async def _name(url: str, name: str | None) -> str:
         await sock.close()
 
 
-# The older release runs at 512+512, not 1024+1024: 1.19.5 on a P4 whose Ethernet is
-# linked can't keep its C6 link at 1024+1024 (the link's DMA buffers come after the LED
-# buffers there; "[link] out of memory", fixed by #1638/#1703 after 1.19.5), so the lamp
-# answers nothing but "player unavailable" and the gate could only pass on a board
-# without an Ethernet cable. 512+512 is that image's boot size (no resize reboot).
+# The older release runs at 512+512, not 1024+1024: 1.19.5 with Ethernet switched on
+# (as _configure does) can't keep its C6 link at 1024+1024 after the resize reboot (the
+# link's DMA buffers came after the LED buffers and Ethernet; "[link] out of memory",
+# fixed by #1638/#1703 after 1.19.5), so the lamp answers nothing but "player
+# unavailable". 512+512 is that image's boot size (no resize reboot).
 OLD = Shape(512, 512, 0)
 BIG = Shape(1024, 1024, 0)
 
