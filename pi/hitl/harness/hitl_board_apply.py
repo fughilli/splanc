@@ -1,9 +1,11 @@
 """board_apply_gate: a console BOARD change must not cost a fresh install its verify window.
 
-Reserves a C6, runs board_apply_dut.py in the reservation (full-erase flash of the
-loader-layout bundle, `BOARD xiao-c6` on probation, one USB port reset, watch), and gates
-on board_apply_core.verdict. Any C6 serves: the BOARD command exists on every C6 player
-with its own radio, and the DUT script puts the unit's own setting back afterwards.
+Reserves a C6 and runs two phases: the real flash path (hitl-flash --erase-fs --monitor of
+the loader-layout bundle with the board step forced on: board_apply_core.flash_path_verdict),
+then board_apply_dut.py in the reservation (full-erase flash, `BOARD xiao-c6` on probation,
+one USB port reset, watch: board_apply_core.verdict). Both must pass. Any C6 serves: the
+BOARD command exists on every C6 player with its own radio, and the DUT script puts the
+unit's own setting back afterwards.
 
 Reproduces rig-4's 2026-12-24 failure: firmware that restarted to apply BOARD left the XIAO
 C6s in the loader's recovery after every full-erase flash of a loader-layout bundle.
@@ -48,6 +50,23 @@ def run(args) -> int:
         r.scp_to([args.bundle, args.dut_script])
         bundle = f"{r.tmp}/{os.path.basename(args.bundle)}"
         script = f"{r.tmp}/{os.path.basename(args.dut_script)}"
+        # Phase 1: the real flash path, as CI flashes (hitl-flash, the harness's copy on
+        # PATH), with the board step forced on whatever unit this is. The DUT script
+        # below then full-erase flashes again and puts the unit's own board back.
+        fp = r.ssh_serialized(
+            f"HITL_FLASH_BOARD={args.board} hitl-flash {bundle} --erase-fs --monitor "
+            "--monitor-seconds 15",
+            capture=True,
+            timeout=300,
+        )
+        ftext = (fp.stdout or "") + (fp.stderr or "")
+        if args.out:
+            with open(os.path.join(args.out, "board-apply-hitl-flash.log"), "w") as f:
+                f.write(ftext)
+        fstatus, fwhy = core.flash_path_verdict(ftext, fp.returncode, args.board)
+        _log(f"[board-apply] hitl-flash path: {fstatus} {fwhy}")
+        if fstatus != "PASS":
+            _log("\n".join(ftext.splitlines()[-80:]))
         # "$HITL_TTY" in the command marks it as a port user: the background serial
         # capture steps aside while it runs.
         res = r.ssh_serialized(
@@ -62,6 +81,8 @@ def run(args) -> int:
             with open(os.path.join(args.out, "board-apply-serial.log"), "w") as f:
                 f.write(text)
         status, why = core.verdict(text, args.board)
+        if status == "PASS" and fstatus != "PASS":
+            status, why = fstatus, fwhy
         _log(core.result_line(status, why))
         if status != "PASS":
             _log("\n".join(text.splitlines()[-80:]))
