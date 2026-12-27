@@ -1160,6 +1160,22 @@ cc_test(
     deps = ["@rules_requirements//cc:case"],
 )
 
+# Where a phone's Bluetooth buffers come from on the C6 (phone_buffer.h).
+cc_test(
+    name = "phone_buffer_test",
+    srcs = [
+        "mesh_phone_net.h",
+        "phone_buffer.h",
+        "phone_buffer_test.cc",
+        "testing/phone_buffer/esp_heap_caps.h",
+    ],
+    copts = [
+        "-UNDEBUG",  # its asserts are the test, -c opt too
+        "-Ifirmware/player_app/testing/phone_buffer",
+    ],
+    deps = ["@rules_requirements//cc:case"],
+)
+
 # When mesh discovery pauses for a BLE central (#1360; mesh_glue.h discovery_central).
 cc_test(
     name = "mesh_disc_pause_test",
@@ -2119,7 +2135,7 @@ cc_binary(
         ":flash_suspend",  # the SPI1 lock (flash auto-suspend, D-459): littlefs writes never stall
         ":identify_blink",
         ":mesh_grid",
-        ":improv_ble_netstack",
+        ":improv_ble_netstack_frontend",
         ":improv_codec",
         ":incident",  # the incident ring (docs/design/device-log.md)
         # The mesh node (docs/design/mesh.md §8.2): the C6 front end runs the mesh layer
@@ -2297,8 +2313,8 @@ cc_library(
 # The BLE side of the transport's improv_ble.h seam: Improv provisioning + the BLE player
 # transport on the heapless host (native HCI, no Bluedroid). The player links it; the OTA
 # loader links a no-BLE stub instead (docs/design/ota.md: ~250 KB it can't spare).
-cc_library(
-    name = "improv_ble_netstack",
+[cc_library(
+    name = "improv_ble_netstack" + sfx,
     srcs = [
         "ble_address.h",
         "ble_retire.h",
@@ -2307,6 +2323,7 @@ cc_library(
         "devlog_keep.h",
         "devlog_wire.h",
         "improv_ble_netstack.cpp",
+        "phone_buffer.h",
         "serial_log.h",
     ],
     hdrs = ["improv_ble.h"],
@@ -2314,7 +2331,7 @@ cc_library(
     includes = ["."],
     local_defines = select({
         "@embedded//platforms:is_esp32c3": ["LM_CHIP_ESP32C3"],
-        "//conditions:default": [],
+        "//conditions:default": lp,
     }),
     target_compatible_with = select({
         "@embedded//platforms:is_esp32c6": [],
@@ -2323,12 +2340,21 @@ cc_library(
     }),
     deps = [
         ":improv_codec",
-        "//firmware/blehost:ble_ffi",  # heapless BLE host (GAP/GATT/ATT/Improv), no Bluedroid
         "@embedded//libs/board:arduino_core",
         "@embedded//libs/vendor:ble",
-    ],
+    ] + select({
+        # heapless BLE host (GAP/GATT/ATT/Improv), no Bluedroid
+        "@embedded//platforms:is_esp32c3": ["//firmware/blehost:ble_ffi"],
+        "//conditions:default": ["//firmware/blehost:ble_ffi" + ("_phone_lp" if lp else "")],
+    }),
     alwayslink = True,
-)
+) for sfx, lp in [
+    (
+        "",
+        ["LM_PHONE_BUFFERS_LP"],
+    ),
+    ("_frontend", []),  # the P4's radio chip: no LEDs, plenty of memory
+]]
 
 firmware_binary(
     name = "esp32c6_netstack",
