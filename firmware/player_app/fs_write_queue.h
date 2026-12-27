@@ -220,4 +220,15 @@ bool drain(Queue<N> &q, Lock lock, Unlock unlock, Apply apply, Free release, Wai
   }
 }
 
+// Aging (main.cpp fs_wq_loop_pass): the priority a starved writer task is lifted to, given
+// loopTask's current priority, the render task's and the writer's own. Never render's or
+// above (loopTask runs AT render's priority during a wss session, #371: a writer there would
+// take turns with frames), and 0 when that is no lift at all (the writer already runs there).
+inline unsigned lift_prio(unsigned loop_prio, unsigned render_prio, unsigned writer_prio) {
+  unsigned p = loop_prio;
+  if (render_prio == 0) return 0;
+  if (p >= render_prio) p = render_prio - 1;
+  return p > writer_prio ? p : 0;
+}
+
 }  // namespace fs_wq

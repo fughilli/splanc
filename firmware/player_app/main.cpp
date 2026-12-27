@@ -8731,9 +8731,9 @@ static void fs_wq_loop_pass() {
   if (g_fs_wq_mtx == nullptr) return;
   fs_wq_lock();
   if (g_fs_writer != nullptr && !g_fs_writer_lifted && !g_fs_wq.idle() && millis() - g_fs_wq_moved_ms > kFsAgeMs) {
-    UBaseType_t p = uxTaskPriorityGet(nullptr);  // loopTask's (render - 1 or render)
-    if (p >= kRenderTaskPrio) p = kRenderTaskPrio - 1;
-    if (p > kFsWriterPrio) {
+    // loopTask's (render - 1, or render during a wss session): never render's (fs_wq::lift_prio)
+    const UBaseType_t p = fs_wq::lift_prio(uxTaskPriorityGet(nullptr), kRenderTaskPrio, kFsWriterPrio);
+    if (p != 0) {
       vTaskPrioritySet(g_fs_writer, p);
       g_fs_writer_lifted = true;
       g_fs_writer_lifts++;

@@ -59,6 +59,16 @@ auto nolock = [] {};
 }  // namespace
 
 int main() {
+  {  // aging's lift: below render in every case (render = 10, writer = idle + 2 = 2)
+    assert(fs_wq::lift_prio(10, 10, 2) == 9);  // loopTask AT render's priority (a wss session)
+    assert(fs_wq::lift_prio(11, 10, 2) == 9);  // (above it: still below render)
+    assert(fs_wq::lift_prio(9, 10, 2) == 9);   // loopTask below render (a phone link settled)
+    assert(fs_wq::lift_prio(5, 10, 2) == 5);   // its own priority otherwise
+    assert(fs_wq::lift_prio(2, 10, 2) == 0);   // nothing to lift to
+    assert(fs_wq::lift_prio(1, 10, 2) == 0);
+    for (unsigned lp = 0; lp < 25; lp++) assert(fs_wq::lift_prio(lp, 10, 2) < 10);
+  }
+
   {  // make: a write of a ++ b, a removal, a path too long.
     const uint8_t a[] = {'h', 'e'}, b[] = {'y'};
     Op *op = fs_wq::make(count_alloc, "/lfs/x", a, 2, b, 1, false);
