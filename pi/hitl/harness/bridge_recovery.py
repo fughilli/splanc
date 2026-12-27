@@ -163,6 +163,51 @@ class BridgeKeyMissing(SystemExit):
     run, not a down bridge. Raised before any recovery step, which would all need the key."""
 
 
+class BridgeKeyRefused(SystemExit):
+    """The bridge answers SSH but refuses this run's key: a key setup problem, not a down
+    bridge. No recovery runs (a reboot can't change it, and a netboot puts back the golden
+    card, which may predate the key); the message says how to put the key back."""
+
+
+def key_refused_message(unit: str, key: str, rung: str | None = None) -> str:
+    after = f" after its recovery ({rung})" if rung else ""
+    return (
+        f"[bridge_recovery] FAIL: {unit} answers SSH{after} but refuses the key {key}. "
+        "Its root logins come from /var/lib/splanc-ssh/authorized_keys (kept across reboots "
+        "and updates) and from the -hitl image; a bridge put back from rig-1's netboot "
+        "recovery image has the golden card, which may predate the bridge test key (D-967). "
+        f"Put it back: in a reservation of {unit}, log in with the rig deploy key and append "
+        "pi/bridge/image/hitl/bridge_test_key.pub to /var/lib/splanc-ssh/authorized_keys "
+        "(install -d -m 700 /var/lib/splanc-ssh first). For good: re-seed rig-1's recovery "
+        "image from a commit that has that .pub (pi/hitl/scripts/seed-bridge-recovery.sh; a "
+        "rig host change, owner approval). Not checking or recovering it further."
+    )
+
+
+def key_refused(res, addr: str, key: str) -> bool:
+    """True when the bridge's sshd answers and turns this key down (publickey refused)."""
+    import subprocess
+
+    try:
+        with res.forward(addr, 22) as port:
+            argv = ["ssh", "-i", key, "-p", str(port)]
+            for o in (
+                "IdentitiesOnly=yes",
+                "StrictHostKeyChecking=no",
+                "UserKnownHostsFile=/dev/null",
+                "ConnectTimeout=10",
+                "BatchMode=yes",
+                "PasswordAuthentication=no",
+            ):
+                argv += ["-o", o]
+            p = subprocess.run(
+                argv + ["root@127.0.0.1", "true"], capture_output=True, text=True, timeout=40
+            )
+            return p.returncode != 0 and "Permission denied" in (p.stderr or "")
+    except Exception:  # noqa: BLE001 — unreachable: not a refusal
+        return False
+
+
 def key_problem(key: str) -> str:
     """Why `key` can't be used to log in to the bridge, or "" if it can (it is a readable
     file). The default is pi/provisioning/secrets/deploy_key under the workspace, which is
@@ -242,10 +287,13 @@ def bridge_ssh(res, addr: str, cmd: str, key: str, timeout: float = 60.0) -> str
 
 
 def check(res, addr: str, key: str) -> tuple[str, list[str]]:
-    """The bridge's health now."""
+    """The bridge's health now; 'key_refused' when sshd answers but turns the key down."""
     if not probe(res, addr).ssh:
         return health(False, None)
-    return health(True, parse_units(bridge_ssh(res, addr, _units_cmd(), key) or ""))
+    out = bridge_ssh(res, addr, _units_cmd(), key)
+    if out is None and key_refused(res, addr, key):
+        return "key_refused", ["sshd refuses this key"]
+    return health(True, parse_units(out or ""))
 
 
 def ensure_healthy(
@@ -271,6 +319,9 @@ def ensure_healthy(
             f"deploy key. Not checking or recovering {unit}: every step needs the key."
         )
     state, why = check(res, addr, key)
+    if state == "key_refused":
+        _log(f"precheck {unit} at {addr}: key refused")
+        raise BridgeKeyRefused(key_refused_message(unit, key))
     plan = precheck_plan(state)
     rec: dict = {"initial": state, "reasons": why, "plan": plan}
     _log(f"precheck {unit} at {addr}: {state} {why}")
@@ -292,6 +343,8 @@ def ensure_healthy(
             rec["ladder"] = out
         final, fwhy = check(res, addr, key)
         _log(f"precheck {unit}: after {action}: {final} {fwhy}")
+        if final == "key_refused":
+            raise BridgeKeyRefused(key_refused_message(unit, key, recovered_by(action, steps)))
         if final == "healthy":
             rung = recovered_by(action, steps)
             break
