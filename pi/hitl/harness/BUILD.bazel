@@ -215,6 +215,7 @@ py_library(
         "mesh_apply_at_skew_core.py",
         "mesh_ble_proof_core.py",
         "mesh_ble_relay_core.py",
+        "mesh_busy_app_core.py",
         "mesh_clock_schedule_core.py",
         "mesh_effect_core.py",
         "mesh_gang.py",
@@ -4165,6 +4166,45 @@ py_test(
         "hitl",
         "manual",
     ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "//tools/ui_layout:layout_guard",
+        "@rules_python//python/runfiles",
+        requirement("playwright"),
+        requirement("websockets"),
+    ],
+)
+
+# PR #1931 visit (run by hand, never in the hitl lane): two C6s on the RELEASED firmware
+# (--bundle the release asset), the real app in headless Chromium per --web payload (this
+# tree's //web:ios_payload = `fix`; `old=<app-v1.22.0 webapp tarball>`). Whole-mesh control,
+# member b cut unannounced (ROM download loop), >= 6 committed slider changes: the gateway
+# refuses some as busy; PASS iff the last value of every uniform is on both lamps (read over
+# the harness's own wss after the page closes) and no toast showed. Pure logic:
+# mesh_busy_app_core.
+py_binary(
+    name = "mesh_busy_app",
+    srcs = [
+        "hitl_led_capture.py",
+        "hitl_led_timing.py",
+        "hitl_mesh_app_e2e.py",
+        "hitl_mesh_apply_at_skew.py",
+        "hitl_mesh_busy_app.py",
+        "hitl_mesh_smoke.py",
+        "hitl_mesh_spike.py",
+    ],
+    data = [
+        "ab_demo/meshStorm.fx",
+        "hitl_improv.py",
+        "improv.py",
+        "mesh_serial_bridge.py",
+        ":mesh_gateway_fxbs",
+        "//web:ios_payload",
+    ],
+    imports = ["."],
+    main = "hitl_mesh_busy_app.py",
+    tags = ["manual"],
     deps = [
         ":harness",
         "//pi/server",

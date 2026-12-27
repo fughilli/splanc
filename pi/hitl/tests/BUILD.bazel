@@ -102,6 +102,7 @@ py_test(
         "test_mesh_apply_at_skew_core.py",
         "test_mesh_ble_proof_core.py",
         "test_mesh_ble_relay_core.py",
+        "test_mesh_busy_app_core.py",
         "test_mesh_clock_schedule_core.py",
         "test_mesh_effect_core.py",
         "test_mesh_gang.py",
