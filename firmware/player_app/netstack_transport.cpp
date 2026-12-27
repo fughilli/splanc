@@ -4055,6 +4055,9 @@ void netstack_loop() {
   // paused mesh isn't serviced.
   lm_mesh::discovery_central(improv_ble_central_connected());
   lm_mesh::discovery_retry();  // a discovery that found no room tries again (bounded backoff)
+#ifndef LM_MESH_FRONTEND
+  lm_mesh::phone_net();  // no memory left to answer a phone: a member's mesh goes off for it
+#endif
   if (g_mesh) lm_mesh::service(st == DONE);
   probe.mark(kSegMesh);
 

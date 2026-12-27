@@ -75,6 +75,9 @@
 #include <esp_expression_with_stack.h>  // the tick runs on its own stack (in the mesh block)
 #include "mesh_block_class.h"           // the block on a heap size class (a freed block comes back)
 #include "mesh_disc_pause.h"            // discovery pauses while a BLE central is connected (#1360)
+#ifndef LM_MESH_FRONTEND
+#include "mesh_phone_net.h"  // a member's mesh goes off when a phone gets no answer
+#endif
 #include <mbedtls/ecdh.h>                // the device key's ECDH (M7)
 #include <mbedtls/ecp.h>
 
@@ -159,6 +162,8 @@ uint32_t lm_mesh_kind() __attribute__((weak));
 #ifndef LM_MESH_FRONTEND
 // May this LED setup turn the mesh on (main.cpp, mesh_led_limit.h)? Unset: yes.
 uint32_t lm_mesh_leds_ok() __attribute__((weak));
+// Heap refusals of up to `most` bytes since boot; the first call starts the count (main.cpp).
+uint32_t lm_heap_refused(uint32_t most) __attribute__((weak));
 #endif
 uint32_t lm_mesh_state_load(uint8_t *buf, uint32_t cap) __attribute__((weak));
 uint32_t lm_mesh_state_store(const uint8_t *buf, uint32_t len) __attribute__((weak));
@@ -314,6 +319,12 @@ uint32_t alloc_len() {
 // 14068 B remainder and a 14324 B next-largest hole). Kept until the next MESH ON or a reboot:
 // off holds what on held, never more.
 uint8_t *g_spare = nullptr;
+#ifndef LM_MESH_FRONTEND
+// The first bytes of a block given back to a phone (phone_net): held so the block grows again
+// in place, which needs only its own bytes free, not a hole a heap size class up.
+constexpr size_t kStub = 16;
+uint8_t *g_stub = nullptr;
+#endif
 uint8_t *tick_stack() { return ns_mesh_block(g_mesh) + block_len(); }
 SemaphoreHandle_t tick_lock() { return reinterpret_cast<SemaphoreHandle_t>(ns_mesh_aux(g_mesh)[0]); }
 void tick_on_stack() { ns_mesh_tick_staged(g_mesh); }
@@ -409,6 +420,14 @@ bool on() {
     g_on_fail_err = 10;
     g_on_fail_value = len;
     return false;
+  }
+#endif
+#ifndef LM_MESH_FRONTEND
+  if (g_stub != nullptr) {  // given back to a phone (phone_net): grown again where it was
+    if (void *b = heap_caps_realloc(g_stub, len, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL)) {
+      g_spare = static_cast<uint8_t *>(b);
+      g_stub = nullptr;
+    }
   }
 #endif
   uint8_t *block = g_spare;
@@ -857,6 +876,78 @@ void print_disc_state() {
 // never paused: only a mesh that is just listening (ns_mesh_get 10). The policy is
 // mesh_disc_pause.h, host-tested. (g_disc_paused: above, with the retry.)
 
+#ifndef LM_MESH_FRONTEND
+lm_mesh_phone_net::Net g_net;
+#if defined(LM_MESH_DEVKEY)
+bool g_net_disabled = false;  // MESH NET off (tests)
+#endif
+
+// Each loop pass: a member whose memory runs out while a phone wants an answer turns its mesh
+// off and gives the block back (mesh_phone_net.h). The membership stays stored.
+void phone_net() {
+  using lm_mesh_phone_net::Act;
+#if defined(LM_MESH_DEVKEY)
+  if (g_net_disabled) return;
+#endif
+  if (!ns_mesh_size || !lm_heap_refused) return;
+  static uint32_t delivered = 0;
+  static bool waiting[2] = {false, false};
+  static int64_t say_ms = 0;
+  const uint32_t ms = (uint32_t)millis();
+  const bool phone = improv_ble_central_connected();
+  const bool wait[2] = {player_ble_notify_hold(ms, UINT32_MAX), improv_ble_notify_hold(ms, UINT32_MAX)};
+  constexpr uint32_t kStuck = (uint32_t)lm_mesh_phone_net::kStuckMs;
+  const bool stuck = (wait[0] && !player_ble_notify_hold(ms, kStuck)) || (wait[1] && !improv_ble_notify_hold(ms, kStuck));
+  for (int i = 0; i < 2; i++) {
+    if (waiting[i] && !wait[i] && phone) delivered++;  // the phone acknowledged it
+    waiting[i] = wait[i];
+  }
+  lm_mesh_phone_net::In in = {esp_timer_get_time() / 1000,
+                              g_mesh != nullptr && !ns_mesh_get(g_mesh, 10),
+                              phone,
+                              lm_heap_refused(lm_mesh_phone_net::kSmall),
+                              delivered,
+                              stuck};
+  const int64_t t0 = esp_timer_get_time();
+  switch (g_net.step(in)) {
+    case Act::kTell:
+      Console().printf("[mesh] phone net: no memory to answer a phone: the mesh goes off (refused=%lu)\n",
+                       (unsigned long)in.refused);
+      if (ns_mesh_leaving) ns_mesh_leaving(g_mesh);  // whoever controls the mesh stops waiting for this lamp
+      break;
+    case Act::kOff:
+      persist();
+      off();
+      if (g_spare != nullptr) {
+        void *s = heap_caps_realloc(g_spare, kStub, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+        if (s != nullptr) {
+          g_stub = static_cast<uint8_t *>(s);
+        } else {
+          free(g_spare);
+        }
+        g_spare = nullptr;
+      }
+      Console().printf("[mesh] phone net: mesh off in %lu us, back in %lu s without a phone\n",
+                       (unsigned long)(esp_timer_get_time() - t0), (unsigned long)(g_net.wait / 1000));
+      break;
+    case Act::kOn:
+      if (!has_state()) break;  // it was taken out of its mesh meanwhile: discovery's business
+      if (on()) g_net.came_back(in);
+      Console().printf("[mesh] phone net: mesh back %s in %lu us\n", g_mesh ? "ok" : "no room",
+                       (unsigned long)(esp_timer_get_time() - t0));
+      break;
+    case Act::kNone:
+      break;
+  }
+  if (in.now_ms >= say_ms) {
+    say_ms = in.now_ms + 30000;
+    Console().printf("[mesh] phone net: fired=%lu back=%lu refused=%lu off=%d wait_s=%lu\n", (unsigned long)g_net.fired,
+                     (unsigned long)g_net.back, (unsigned long)in.refused, g_net.off ? 1 : 0,
+                     (unsigned long)(g_net.wait / 1000));
+  }
+}
+#endif
+
 void discovery_central(bool central) {
   const bool listening = g_mesh != nullptr && ns_mesh_get(g_mesh, 10) != 0;
   switch (lm_mesh_disc_pause::step(central, listening, g_disc_paused)) {
@@ -957,6 +1048,38 @@ bool console(const char *line) {
     print_disc_state();  // with the mesh off: why it isn't listening
     return true;
   }
+#if defined(LM_MESH_DEVKEY) && !defined(LM_MESH_FRONTEND)
+  if (!strncmp(a, "STARVE ", 7)) {
+    // MESH STARVE <bytes>: holds DMA memory until that much is free (0: gives it back).
+    static void *held = nullptr;
+    const uint32_t want = (uint32_t)strtoul(a + 7, nullptr, 10);
+    while (want == 0 && held != nullptr) {
+      void *next = *static_cast<void **>(held);
+      free(held);
+      held = next;
+    }
+    while (want != 0 && heap_caps_get_free_size(MALLOC_CAP_DMA) > want + 140) {
+      void **b = static_cast<void **>(heap_caps_malloc(128, MALLOC_CAP_DMA));
+      if (b == nullptr) break;
+      *b = held;
+      held = b;
+    }
+    Console().printf("[mesh] starve: DMA free %lu largest %lu\n", (unsigned long)heap_caps_get_free_size(MALLOC_CAP_DMA),
+                     (unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_DMA));
+    return true;
+  }
+  if (!strncmp(a, "NET wait ", 9)) {  // MESH NET wait <s>: afresh, with this first wait
+    g_net = {};
+    g_net.first = (int64_t)strtoul(a + 9, nullptr, 10) * 1000;
+    Console().printf("[mesh] phone net: first wait %s s\n", a + 9);
+    return true;
+  }
+  if (!strncmp(a, "NET ", 4)) {  // MESH NET on|off: the phone net (tests compare without it)
+    g_net_disabled = strcmp(a + 4, "on") != 0;
+    Console().printf("[mesh] phone net %s\n", g_net_disabled ? "disabled" : "enabled");
+    return true;
+  }
+#endif
   if (!strcmp(a, "LEAVE")) {
     if (g_mesh && ns_mesh_leave) {
       ns_mesh_leave(g_mesh);  // the next pass erases the state and turns the mesh off

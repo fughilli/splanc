@@ -8230,4 +8230,19 @@ extern "C" uint32_t lm_mesh_leds_ok() {
   const uint32_t cap = c0 + c1 > kDefaultLedCapacity ? c0 + c1 : kDefaultLedCapacity;
   return lm_mesh_led_limit::fits(cap, led_dma_leds(cap, c0, c1)) ? 1 : 0;
 }
+
+// Heap refusals of up to `most` bytes since the first call (mesh_glue.h phone_net): what the
+// Bluetooth controller and the answers ask for. Any task or an interrupt may be refused.
+static uint32_t g_heap_refused = 0, g_heap_refused_most = 0;
+static void on_heap_refused(size_t size, uint32_t caps, const char *fn) {
+  if (size <= g_heap_refused_most) __atomic_fetch_add(&g_heap_refused, 1, __ATOMIC_RELAXED);
+  on_heap_alloc_failed(size, caps, fn);
+}
+extern "C" uint32_t lm_heap_refused(uint32_t most) {
+  if (g_heap_refused_most == 0) {
+    g_heap_refused_most = most;
+    heap_caps_register_failed_alloc_callback(on_heap_refused);
+  }
+  return __atomic_load_n(&g_heap_refused, __ATOMIC_RELAXED);
+}
 #endif

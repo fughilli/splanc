@@ -1031,6 +1031,17 @@ cc_test(
     deps = ["@rules_requirements//cc:case"],
 )
 
+# When a member's mesh goes off for a phone that gets no answer (mesh_glue.h phone_net).
+cc_test(
+    name = "mesh_phone_net_test",
+    srcs = [
+        "mesh_phone_net.h",
+        "mesh_phone_net_test.cc",
+    ],
+    copts = ["-UNDEBUG"],  # its asserts are the test, -c opt too
+    deps = ["@rules_requirements//cc:case"],
+)
+
 # When mesh discovery pauses for a BLE central (#1360; mesh_glue.h discovery_central).
 cc_test(
     name = "mesh_disc_pause_test",
@@ -1959,6 +1970,7 @@ cc_library(
         "mesh_block_class.h",
         "mesh_disc_pause.h",
         "mesh_glue.h",
+        "mesh_phone_net.h",
         "mesh_spike_impl.h",
         "netstack_transport.cpp",
         "psk_reject.h",
@@ -3356,6 +3368,7 @@ py_test(
         "mesh_block_class.h",
         "mesh_disc_pause.h",
         "mesh_glue.h",
+        "mesh_phone_net.h",
         "relay_main.cpp",
         "serial_log.h",
         "stack_bound.json",
