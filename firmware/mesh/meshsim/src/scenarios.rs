@@ -3628,7 +3628,11 @@ fn an_invited_member_camps_and_follows_the_mesh_to_a_new_channel() {
     });
     let st = w.nodes[2].stack.camp.stats;
     eprintln!("camp: found the mesh on ch {to} {ms} ms after the move; {st:?}");
-    assert!(ms <= 25_000, "found within 25 s: {ms} ms");
+    // The design's worst case (§18.2): lost clock, the home dwell, then the 12 other channels;
+    // plus one advert period for the dwell that finds it.
+    use splanc_mesh::camp::{CAMP_LOST_US, HOME_DWELL_US, SWEEP_DWELL_US};
+    let promise = (CAMP_LOST_US + HOME_DWELL_US + 12 * SWEEP_DWELL_US) / 1_000 + 1_000;
+    assert!(ms <= promise, "found within {promise} ms: {ms} ms");
     assert_eq!((st.sweeps, st.found), (1, 1));
     // Controls reach it on the new channel.
     w.run_ms(3_000);
@@ -3639,6 +3643,54 @@ fn an_invited_member_camps_and_follows_the_mesh_to_a_new_channel() {
     w.run_until(15_000, |w| is_member(w, 2)).expect("member after the reboot");
     assert_eq!(w.nodes[2].stack.membership.state.unwrap().channel, to);
     assert_eq!(w.nodes[2].stack.camp.stats.sweeps, 0, "no sweep needed after the reboot");
+}
+
+/// Train 1227-485 mesh_invite attempt 1: the camped member's own Bluetooth connects (two,
+/// ~7 s) kept its radio deaf; the lost clock ran through them, it swept off the mesh's channel
+/// and lost every control for the rest of the phase. Its own connect is not a lost mesh: no
+/// sweep, and the next control reaches it on home.
+#[test]
+fn a_camped_member_deaf_in_its_own_bluetooth_connect_does_not_sweep() {
+    use splanc_mesh::ble_leg::{Order, Why};
+    let mut w = room(3, 52);
+    let c = creds(&w);
+    form(&mut w, &[0, 1], &c, 300, 15_000);
+    let home = w.nodes[GW].stack.membership.state.unwrap().channel;
+    for i in 0..3 {
+        w.nodes[i].radio_ch = home;
+    }
+    w.unlock_and_sync(GW, SESSION, &[1], 10_000).expect("b syncs");
+    invite_join(&mut w, 2);
+    assert!(w.nodes[2].stack.membership.state.unwrap().camp);
+    w.nodes[2].radio_ch = 0;
+    w.run_until(15_000, |w| w.nodes[2].synced(SESSION)).expect("c syncs");
+    w.run_ms(2_000);
+    // 8.5 s in its own connects (two ran back to back on rig-2, then nothing was heard until
+    // the next advert): deaf to the mesh both ways, longer than CAMP_LOST_US.
+    for ms in (0..8_500).step_by(10) {
+        let t = w.local(2);
+        if let Some(b) = w.nodes[2].stack.node.backhaul.ble_leg() {
+            b.connecting = Some((Order::Connect { addr: [9; 6], node: 0x2002 }, Why::Discover, t));
+        }
+        for i in 0..2 {
+            w.air.link_loss(i, 2, if ms < 8_500 { 1.0 } else { 0.0 });
+        }
+        w.run_ms(10);
+    }
+    if let Some(b) = w.nodes[2].stack.node.backhaul.ble_leg() {
+        b.connecting = None;
+    }
+    for i in 0..2 {
+        w.air.link_loss(i, 2, 0.0);
+    }
+    // Then 5 s more of listening.
+    w.run_ms(5_000);
+    let st = w.nodes[2].stack.camp.stats;
+    eprintln!("own connect 8.5 s: camp {st:?}, chan {}", w.air.chan(w.nodes[2].index));
+    assert_eq!(st.sweeps, 0, "its own connect counted as a lost mesh: {st:?}");
+    assert_eq!(w.air.chan(w.nodes[2].index), home);
+    let sent = control(&mut w, 0x5c11, Targets::All);
+    w.run_until(3_000, |w| w.nodes[2].controls().iter().any(|c| c.2 == 0x5c11)).unwrap_or_else(|| panic!("no control after its connect (sent at {sent})"));
 }
 
 /// Camp off (the admin's set_camp, or new Wi-Fi credentials): the lamp's radio is the
