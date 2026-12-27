@@ -4,6 +4,7 @@ import os
 import pty
 import re
 import subprocess
+import sys
 
 import dut_console
 import pytest
@@ -32,7 +33,10 @@ def test_no_line_writes_only_a_line_end():
 def test_raw_cmd_turns_echo_off():
     master, slave = pty.openpty()
     try:
-        subprocess.run(["sh", "-c", dut_console.raw_cmd(os.ttyname(slave))], check=True)
+        cmd = dut_console.raw_cmd(os.ttyname(slave))
+        if sys.platform == "darwin":  # the rigs' GNU stty names the port with -F, BSD's with -f
+            cmd = cmd.replace("stty -F ", "stty -f ")
+        subprocess.run(["sh", "-c", cmd], check=True)
         os.write(master, b"log")
         os.set_blocking(master, False)
         with pytest.raises(BlockingIOError):  # nothing sent back

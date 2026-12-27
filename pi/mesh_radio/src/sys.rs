@@ -153,9 +153,7 @@ pub fn parse_mac(s: &str) -> Option<[u8; 6]> {
     it.next().is_none().then_some(m)
 }
 
-pub fn fmt_mac(m: &[u8; 6]) -> String {
-    m.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(":")
-}
+pub use crate::fmt_mac;
 
 #[repr(C)]
 struct timespec {

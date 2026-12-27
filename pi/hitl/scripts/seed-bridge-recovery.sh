@@ -24,7 +24,9 @@ RIG="${1:?rig host}"; PAYLOAD="${2:?payload store path}"; IMG="${3:?golden .img.
 SUM="$IMG.sha256"
 [ -f "$IMG" ] && [ -f "$SUM" ] || { echo "need $IMG and $SUM" >&2; exit 1; }
 want="$(cut -d' ' -f1 "$SUM")"
-got="$(sha256sum "$IMG" | cut -d' ' -f1)"
+# macOS has shasum, not sha256sum.
+if command -v sha256sum >/dev/null; then sum=(sha256sum); else sum=(shasum -a 256); fi
+got="$("${sum[@]}" "$IMG" | cut -d' ' -f1)"
 [ "$want" = "$got" ] || { echo "$IMG does not match $SUM" >&2; exit 1; }
 
 name="$(basename "$IMG")"
