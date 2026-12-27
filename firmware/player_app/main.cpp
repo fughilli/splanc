@@ -110,6 +110,7 @@
 #include "firmware/player_app/flash_suspend/lm_flash_suspend.h"
 #endif
 #include "firmware/player_app/fs_write_queue.h"  // littlefs writes off loopTask (C13)
+#include "firmware/player_app/planned_restart.h"
 #include "firmware/player_app/restart_quiesce.h"  // planned restart: DMA users stop first
 #if defined(LM_SENSORS)
 #include "firmware/player_app/sensor_bus.h"  // sensor core: I2C IMU probe + task
@@ -5463,11 +5464,11 @@ static void render_task(void *) {
 #if defined(LM_NETOUT)
 #include "firmware/player_app/eth_p4.h"
 #endif
-// The OTA hand-off restart (ota_p4.cpp): stop the DMA users before esp_restart, in order, each
-// with a bounded wait (restart_quiesce.h has why). Called on the loop task.
+// Stop the DMA users before a planned restart, in order, each with a bounded wait
+// (restart_quiesce.h has why). Called on the loop task.
 static int s_quiet_eth_rc = -1;  // esp_eth_stop's result (-1: no Ethernet / not asked)
 
-extern "C" void lm_quiesce_for_restart(void) {
+static void quiesce_for_restart() {
   using lm_restart_quiesce::Step;
   static const Step kSteps[] = {
       {"render", [] { g_render_quiesce = true; }, [] { return (bool)g_render_parked; }, 300},
@@ -5482,12 +5483,12 @@ extern "C" void lm_quiesce_for_restart(void) {
   constexpr int kN = sizeof kSteps / sizeof kSteps[0];
   const auto r = lm_restart_quiesce::run(
       kSteps, kN, [] { return (uint32_t)millis(); }, [](uint32_t ms) { vTaskDelay(pdMS_TO_TICKS(ms ? ms : 1)); });
-  Log().printf("[ota] quiet for restart in %u ms (render %u, led %u, ddp %u, eth %u rc=%d)%s\n",
+  Log().printf("[restart] quiet in %u ms (render %u, led %u, ddp %u, eth %u rc=%d)%s\n",
                (unsigned)r.total_ms, (unsigned)r.step_ms[0], (unsigned)r.step_ms[1], (unsigned)r.step_ms[2],
                (unsigned)r.step_ms[3], s_quiet_eth_rc, r.timed_out ? " TIMED OUT" : "");
   if (r.timed_out) {
     for (int i = 0; i < kN; i++)
-      if (r.timed_out & (1u << i)) Log().printf("[ota] %s did not stop in %u ms\n", kSteps[i].name, (unsigned)kSteps[i].budget_ms);
+      if (r.timed_out & (1u << i)) Log().printf("[restart] %s did not stop in %u ms\n", kSteps[i].name, (unsigned)kSteps[i].budget_ms);
   }
   // Let these lines reach the console before the restart (they are the evidence the DMA
   // users stopped; the device log's keep ring has them across the restart too): the drain
@@ -5496,6 +5497,19 @@ extern "C" void lm_quiesce_for_restart(void) {
   delay(10);
 }
 #endif
+
+extern "C" void lm_planned_restart_prepare(void) {
+#if CONFIG_IDF_TARGET_ESP32P4
+  quiesce_for_restart();
+#endif
+  netstack_prepare_restart();
+}
+
+extern "C" void lm_planned_restart(void) {
+  lm_planned_restart_prepare();
+  delay(50);  // let the log drain and the goodbye go out
+  esp_restart();
+}
 
 // -- perf: unsolicited PerfReport push ----------------------------------------
 // While a perf mode is active with interval_ms > 0, the phone asked us to push
@@ -7216,8 +7230,7 @@ void netstack_console_hook(const char *line, size_t len) {
       xSemaphoreGive(player_mutex);
       Serial.printf("[clock] restarting (soft reset)\n");
       Serial.flush();
-      netstack_prepare_restart();  // a planned restart: leave the AP first (join_guard.h)
-      esp_restart();
+      lm_planned_restart();
     }
     char cl[240];
     xSemaphoreTake(player_mutex, portMAX_DELAY);
@@ -8090,9 +8103,7 @@ void loop() {
   }
   if (g_reboot_at_ms && (int32_t)(millis() - g_reboot_at_ms) >= 0) {
     Log().printf("[led] restarting to resize the LED buffers\n");
-    netstack_prepare_restart();  // a planned restart: leave the AP first (join_guard.h)
-    delay(50);  // let the log drain
-    esp_restart();
+    lm_planned_restart();
   }
 #if !defined(LM_NETSTACK)
   if (sta_relisten_pending) {

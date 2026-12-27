@@ -18,14 +18,13 @@
 #include "firmware/ota/ota_ffi.h"
 #include "firmware/player_app/serial_log.h"
 
-// netstack_transport.h (weak: the vendor-stack bench images have no netstack): leave the
-// AP and keep the MAC across a planned restart, so the IP survives the handoff.
-void netstack_prepare_restart(void) __attribute__((weak));
+// main.cpp (weak: some bench images link this without the player).
+extern "C" void lm_planned_restart_prepare(void) __attribute__((weak));
 // netstack_transport.cpp (weak, as above): a mesh member tells its gateway it is leaving.
 void netstack_mesh_leaving(void) __attribute__((weak));
 
 static void planned_restart_prep() {
-  if (netstack_prepare_restart) netstack_prepare_restart();
+  if (lm_planned_restart_prepare) lm_planned_restart_prepare();
 }
 
 // Arduino's initArduino() marks a pending app valid at boot unless this says the app
@@ -211,7 +210,7 @@ void ota_app_to_loader() {
   }
   delay(100);
   esp_ota_set_boot_partition(g_loader);
-  esp_restart();
+  esp_restart();  // in setup(): nothing runs yet that would have to stop
 }
 
 bool ota_app_pending() { return g_pending; }
