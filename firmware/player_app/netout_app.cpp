@@ -81,7 +81,13 @@ void netout_app_begin(uint32_t max_leds, SemaphoreHandle_t core_mutex) {
   }
   s_gen = netout_gen();
   net_output_begin(max_leds);
-  apply(true);
+  apply(false);
+}
+
+void netout_app_start_ethernet(void) {
+  NetoutEthConfig cfg;
+  netout_config(&cfg);
+  eth_p4_apply(cfg);
 }
 
 int netout_app_dispatch(const uint8_t *msg, size_t len, uint8_t *out, size_t cap, int led_gpio0,

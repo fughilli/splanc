@@ -39,6 +39,11 @@ struct Delivered {
 // C6's HELLO). True when the P4 reports the link up.
 bool boot();
 
+// The P4's internal DMA heap is used up: allocations from it fail.
+void set_p4_out_of_dma(bool out);
+// boot(), with the P4 out of internal DMA memory from its first allocation on.
+bool boot_p4_out_of_dma();
+
 // The C6 runs a front-end image other than the one the P4 carries, and the P4's reflash
 // of it fails (a board whose C6 can't be put into its downloader, an older front end).
 // Set it before boot().

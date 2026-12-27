@@ -971,6 +971,7 @@ cc_library(
     ],
     hdrs = ["netstack_transport.h"],
     deps = [
+        ":incident_ring",
         ":link_sim_fake_idf",
         ":player_ffi_hdr",
         "//firmware/p4/c6flash:c6_sdio_ready",

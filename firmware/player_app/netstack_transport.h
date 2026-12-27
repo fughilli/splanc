@@ -23,6 +23,10 @@ void netstack_mesh_leaving(void);
 // the heapless STA RX bring-up + TLS server init.
 void netstack_setup(void);
 
+// LM_LINK (link_transport.cpp): take the link's buffers now, before the LED buffers are sized
+// from what is left. netstack_setup takes them itself otherwise. False: out of memory.
+bool link_reserve_buffers(void);
+
 // Service the transport once per loop(): RX drain + on_ip + DHCP + BLE-Improv join + TLS
 // handshake + WS pump. Non-blocking. Complete WS messages are handed to lm_ws_dispatch().
 void netstack_loop(void);

@@ -631,4 +631,33 @@ RR_CASE(restarted_front_end_is_reopened_without_a_reset) {
   RR_CHECK(linksim::c6_resets() == resets_at_boot);
 }
 
+// A P4 with no internal memory for the link's buffers (firmware 1.19.4 with 1024+1024 LEDs and
+// Ethernet): it never came up, the C6 said "retry in a moment" for good, and the P4 polled the
+// bus into a null buffer. The C6 now says the player failed to start, and the P4 takes the
+// link up as soon as there is room.
+RR_CASE(p4_out_of_memory_for_the_link_is_reported_and_recovers) {
+  RR_CHECK(linksim::boot_p4_out_of_dma());
+  linksim::run_ms(30000);
+  RR_CHECK(!frontend_p4_up());
+  RR_CHECK(!frontend_p4_failed());  // could still be booting
+  linksim::run_ms(35000);
+  RR_CHECK(frontend_p4_failed());
+  linksim::set_p4_out_of_dma(false);
+  linksim::run_ms(10000);
+  RR_CHECK(frontend_p4_up());
+  RR_CHECK(!frontend_p4_failed());
+  RR_CHECK(forward(1, message(100, 35), 1000) > 0);
+}
+
+// The same after it had been up: a restart (a new LED count) that never comes back.
+RR_CASE(p4_that_does_not_come_back_is_reported) {
+  RR_CHECK(boot_dfu_front_end());
+  RR_CHECK(!frontend_p4_failed());
+  linksim::p4_stall_ms(90000);
+  linksim::run_ms(20000);
+  RR_CHECK(!frontend_p4_up() && !frontend_p4_failed());
+  linksim::run_ms(45000);
+  RR_CHECK(frontend_p4_failed());
+}
+
 int main(int argc, char **argv) { return rr::RunCases(argc, argv, "link_sim"); }
