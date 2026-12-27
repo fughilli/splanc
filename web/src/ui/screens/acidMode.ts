@@ -108,6 +108,9 @@ function msg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+/** What an upload the lamp never answered returns (it may have arrived). */
+const UNANSWERED = "unanswered";
+
 export interface AcidModeOptions {
   /** `#/acid?play=1`: a visitor at a kiosk install — minimal chrome, a Halloween
    * persona, the free AI with a one-request turn budget, and guarded uploads. */
@@ -761,7 +764,11 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
     if (c?.isConnected) {
       const up = await uploadToDevice(c, r.bytecode, r.uniforms);
       deviceNote =
-        up === null ? "SENT: uploaded and now playing on your device" : `NOT SENT: the upload failed (${up}) — it is NOT on the lights`;
+        up === null
+          ? "SENT: uploaded and now playing on your device"
+          : up === UNANSWERED
+            ? "NOT CONFIRMED: the device didn't answer, so it may or may not be on the lights (don't say it's playing). The user was told how to try again"
+            : `NOT SENT: the upload failed (${up}) — it is NOT on the lights`;
     } else {
       appendMsg("think", "💡 Wrote it — it'll go to your lights when one connects");
     }
@@ -820,6 +827,7 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
           note.remove();
           if (upload === uploadSeq && appState.client === c && c.isConnected) sent();
         });
+        return UNANSWERED;
       } else {
         appendMsg("think", "⚠️ Couldn't reach your device");
       }
