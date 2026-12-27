@@ -382,6 +382,7 @@ uint8_t *g_spare = nullptr;
 // in place, which needs only its own bytes free, not a hole a heap size class up.
 constexpr size_t kStub = 16;
 uint8_t *g_stub = nullptr;
+lm_mesh_phone_net::Net g_net;
 #endif
 uint8_t *tick_stack() { return ns_mesh_block(g_mesh) + block_len(); }
 SemaphoreHandle_t tick_lock() { return reinterpret_cast<SemaphoreHandle_t>(ns_mesh_aux(g_mesh)[0]); }
@@ -556,6 +557,9 @@ bool on() {
     return false;
   }
   g_mesh = j.result;
+#ifndef LM_MESH_FRONTEND
+  g_net.strikes = 0;  // however it started: what a phone went without before is no reason now
+#endif
   ns_mesh_aux(g_mesh)[0] = reinterpret_cast<uintptr_t>(lock);
   memset(tick_stack(), 0xA5, kTickStack);  // painted: MESH INFO reports its high water
   ns_mesh_set(g_mesh, 5, probe_tsf(true));
@@ -1162,7 +1166,6 @@ void push_low() {
 // mesh_disc_pause.h, host-tested. (g_disc_paused: above, with the retry.)
 
 #ifndef LM_MESH_FRONTEND
-lm_mesh_phone_net::Net g_net;
 #if defined(LM_MESH_DEVKEY)
 bool g_net_disabled = false;  // MESH NET off (tests)
 #endif

@@ -213,6 +213,25 @@ static void test_not_a_member() {
   assert(l.off == 0);
 }
 
+// One strike, then the mesh goes off and starts again (a join, the net itself), or the lamp
+// restarts: the next bad visit is the first.
+static void test_a_start_clears_the_strikes() {
+  Lamp l;
+  l.visit(true);
+  assert(l.net.strikes == 1);
+  l.member = false, l.run(10), l.member = true, l.run(10);
+  assert(l.net.strikes == 0);
+  l.visit(true);
+  assert(l.off == 0);
+  l.visit(true);
+  assert(l.off == 1);
+  l.run(kWaitMs);
+  assert(l.member && l.net.strikes == 0);
+  l.visit(true);
+  assert(l.off == 1);
+  assert(Net{}.strikes == 0);
+}
+
 // The sizes of is_phone_buffer are the ones the Bluetooth host asks for.
 static void test_buffer_sizes() {
   std::ifstream f("firmware/blehost/ble_ffi.rs");
@@ -249,6 +268,7 @@ int main(int argc, char **argv) {
                           CASE(waits_double_and_are_forgotten),
                           CASE(never_off_for_good),
                           CASE(not_a_member),
+                          CASE(a_start_clears_the_strikes),
                           CASE(buffer_sizes),
                       });
 }
