@@ -29,6 +29,15 @@ load("//tools/transitions:p4_release.bzl", "p4_release_files")
 load(":agent_bundle.bzl", "agent_bundle_info")
 load(":led_caps.bzl", "host_player_rustc_env", "led_cap_defines", "led_cap_rustc_env")
 
+# Cut to one zero word in the flashed C6 and P4 images, kept whole in the ELF
+# (patches/embedded-image-zero-sections.patch). .eh_frame is the unwind table libgcc's
+# unwinder would read, but nothing unwinds at run time: C++ exceptions are off (a throw in
+# libstdc++ ends in abort either way), Rust panics abort, and the panic handler prints a
+# stack dump without it. Startup registers it (start_cpu0 -> __register_frame_info), which
+# reads its first word and stops at 0. It ends the rodata segment, so the image is 18 KB
+# shorter and every address stays the same; a crash decodes with the unchanged ELF.
+IMAGE_ZERO_SECTIONS = [".eh_frame"]
+
 package(default_visibility = ["//visibility:public"])
 
 # WS2812 backend (ws2812.h). The C6 drives the strip from PARLIO+GDMA so ISR
@@ -2042,6 +2051,7 @@ firmware_binary(
     name = "esp32c6_frontend",
     binary = ":player_app_frontend",
     board = "esp32c6",
+    image_zero_sections = IMAGE_ZERO_SECTIONS,
     opt_mode = "opt",
     tags = ["manual"],
 )
@@ -2230,6 +2240,7 @@ firmware_binary(
     name = "esp32c6_netstack",
     binary = ":player_app_netstack",
     board = "esp32c6",
+    image_zero_sections = IMAGE_ZERO_SECTIONS,
     opt_mode = "opt",
     tags = ["manual"],
 )
@@ -2315,6 +2326,7 @@ OTA_BUNDLE_JSON = json.encode({
     name = "esp32c6_netstack" + sfx,
     binary = ":player_app_netstack" + sfx,
     board = "esp32c6",
+    image_zero_sections = IMAGE_ZERO_SECTIONS,
     opt_mode = "opt",
     tags = ["manual"],
 ) for sfx, _ in NETSTACK_VARIANTS if sfx]
@@ -2588,6 +2600,7 @@ firmware_binary(
     binary = ":player_app_link_sdio",
     board = "esp32p4",
     flash_size = "16MB",
+    image_zero_sections = IMAGE_ZERO_SECTIONS,
     opt_mode = "opt",
     tags = ["manual"],
 )
@@ -2624,6 +2637,7 @@ firmware_binary(
     binary = ":player_app_link_sdio_fxdg",
     board = "esp32p4",
     flash_size = "16MB",
+    image_zero_sections = IMAGE_ZERO_SECTIONS,
     opt_mode = "opt",
     tags = ["manual"],
 )
@@ -3460,6 +3474,32 @@ py_test(
     },
     main = "tests/test_boot_heap_budget.py",
     # Builds the firmware image, like stack_bound_test (Linux CI).
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
+# The images carry .eh_frame as one zero word, their ELFs the whole table
+# (IMAGE_ZERO_SECTIONS above): start_cpu0 reads that word at every boot.
+py_test(
+    name = "eh_frame_zero_test",
+    size = "small",
+    srcs = ["eh_frame_zero_test.py"],
+    data = [
+        ":esp32c6_frontend",
+        ":esp32c6_frontend_elf",
+        ":esp32c6_netstack",
+        ":esp32c6_netstack_elf",
+        ":esp32p4_player_c6",
+        ":esp32p4_player_c6_elf",
+    ],
+    env = {"PAIRS": " ".join([
+        "$(rlocationpath :%s_elf)=$(rlocationpath :%s)" % (n, n)
+        for n in [
+            "esp32c6_frontend",
+            "esp32c6_netstack",
+            "esp32p4_player_c6",
+        ]
+    ])},
     target_compatible_with = ["@platforms//os:linux"],
     deps = ["@rules_python//python/runfiles"],
 )
