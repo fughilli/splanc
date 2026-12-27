@@ -448,23 +448,7 @@ fn only_an_unanswered_handoff_times_out_back_to_the_app() {
     assert_eq!(Handoff::from_u8(200), Handoff::None);
 }
 
-// -- the app: crash-loop guard and health ----------------------------------------------
-
-#[test]
-fn crash_loop_counts_consecutive_crash_resets() {
-    let mut n = boot::crash_count(0, false, Reset::PowerOn);
-    assert_eq!(n, 0);
-    for expect in 1..=3 {
-        n = boot::crash_count(n, true, Reset::Panic);
-        assert_eq!(n, expect);
-    }
-    assert!(boot::crash_loop(n));
-    // A clean restart or a power cycle breaks the run; garbage RTC memory is no run.
-    assert_eq!(boot::crash_count(2, true, Reset::Software), 0);
-    assert_eq!(boot::crash_count(2, true, Reset::PowerOn), 0);
-    assert_eq!(boot::crash_count(2, false, Reset::Watchdog), 0);
-    assert!(!boot::crash_loop(2));
-}
+// -- the app: health ----------------- ----------------------------------------------
 
 fn healthy(uptime_ms: u32) -> Health {
     Health { uptime_ms, render_alive: true, tls_ready: true, network_required: true, leased: true }

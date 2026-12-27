@@ -4219,6 +4219,11 @@ void netstack_loop() {
         } else if (plen >= 6 && strncasecmp(pbuf, "CLOCK ", 6) == 0) {
           // The wall clock (clock_ffi.rs): CLOCK STATUS / CLOCK RESTART, main.cpp's hook.
           netstack_console_hook(pbuf, plen);
+#if defined(LM_MESH_DEVKEY)
+        } else if (plen >= 4 && strncasecmp(pbuf, "SAFE", 4) == 0) {
+          // Dev images: arm a start fault (main.cpp safe_console, HITL safe_start_gate).
+          netstack_console_hook(pbuf, plen);
+#endif
         } else if (plen >= 5 && strncasecmp(pbuf, "BOARD", 5) == 0) {
           // Which board this is (board_id.h): BOARD [xiao-c6|default], main.cpp's hook.
           netstack_console_hook(pbuf, plen);
