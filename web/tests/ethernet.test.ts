@@ -109,6 +109,8 @@ test("status wording", () => {
   assert.match(statusText(on), /No PHY answered/);
   const down = stateFromWire({ config: configToWire(CFG) });
   assert.match(statusText(down), /No link/);
+  // 1.19.6 switches Ethernet off when its radio link has no memory left: say what helps.
+  assert.match(statusText({ ...on, error: "no_memory" }), /stays reachable\. Restart the lamp/);
 });
 
 test("busy pins and caps", () => {
