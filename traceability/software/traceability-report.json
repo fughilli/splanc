@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 5760,
+    "test_cases": 5768,
     "test_cases_owned": 1035,
-    "test_cases_unowned": 4725,
+    "test_cases_unowned": 4733,
     "test_cases_quarantined": 0,
     "gaps": 75
   },
@@ -4114,7 +4114,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1600,
+        "cases": 1608,
         "owned": 192,
         "quarantined": 0,
         "owners": [
@@ -29861,6 +29861,16 @@
       "file": "pi/hitl/tests/test_mesh_app_e2e_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_apply_at_skew_core::test_a_console_line_that_arrives_late_stays_in_its_own_round",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_apply_at_skew_core::test_a_console_line_that_arrives_late_stays_in_its_own_round",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_apply_at_skew_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_apply_at_skew_core::test_a_rebooted_device_must_report_synced_mesh_time",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_apply_at_skew_core::test_a_rebooted_device_must_report_synced_mesh_time",
@@ -31137,9 +31147,29 @@
       "file": "pi/hitl/tests/test_mesh_reform_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_reform_core::test_field_lamp_end_trails_the_resume",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_reform_core::test_field_lamp_end_trails_the_resume",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_reform_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_reform_core::test_field_never_paused_but_went_off_fails",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_reform_core::test_field_never_paused_but_went_off_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_reform_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_reform_core::test_field_phone_drop_is_not_the_lamp_ending_it",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_reform_core::test_field_phone_drop_is_not_the_lamp_ending_it",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -31160,6 +31190,46 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_reform_core::test_heap_floor_check_reads_the_lamps_minimum",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_reform_core::test_heap_floor_check_reads_the_lamps_minimum",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_reform_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_reform_core::test_heap_margin_is_the_tightest_cycle",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_reform_core::test_heap_margin_is_the_tightest_cycle",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_reform_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_reform_core::test_heap_trace_decline_is_the_after_visit",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_reform_core::test_heap_trace_decline_is_the_after_visit",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_reform_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_reform_core::test_heap_trace_field_never_paused_has_only_before",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_reform_core::test_heap_trace_field_never_paused_has_only_before",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_reform_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_reform_core::test_heap_trace_milestones",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_reform_core::test_heap_trace_milestones",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -31260,6 +31330,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_reform_core::test_session_must_be_open",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_reform_core::test_session_must_be_open",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_reform_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_reform_core::test_tlsf_need_rounds_up_to_the_class",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_reform_core::test_tlsf_need_rounds_up_to_the_class",
       "owner": null,
       "via": null,
       "status": "passed",
