@@ -3,6 +3,7 @@ taxonomy's classification of drop evidence."""
 
 import unittest
 
+import ctrl_soak as soak
 import ctrl_soak_plan as plan
 import ctrl_soak_taxonomy as tax
 
@@ -155,6 +156,28 @@ class TaxonomyTest(unittest.TestCase):
         self.assertEqual(s["rows"][0]["cause"], "gateway_crash")
         self.assertEqual(s["failures"], 2)
         self.assertIn("| 1 | no_recovery | gateway_crash | watchdog |", tax.render(s))
+
+
+class GangTest(unittest.TestCase):
+    def units(self, components):
+        lamps = [x.unit for x in plan.parse_lamps(soak.DEFAULT_LAMPS)]
+        return soak.gang_units(soak.DEFAULT_PHONE_UNIT, lamps, [], components)
+
+    def test_defaults_are_three_reservations(self):
+        """hitl-rig-mac-2 admits 3 at once: the phone unit already holds one lamp."""
+        units, phone_c6 = self.units(soak.catalog_components(soak.DEFAULT_SERVER))
+        self.assertEqual(units, ["android-qr", "c6-red", "c6-green"])
+        self.assertEqual(phone_c6, "c6-blue")
+
+    def test_unknown_phone_unit_is_an_error(self):
+        with self.assertRaises(SystemExit):
+            self.units({})
+
+    def test_budget_ends_before_the_hold_limit(self):
+        self.assertEqual(soak.soak_budget_s(6, 300, 0, 100), 6 * 1200 + 1800)
+        self.assertEqual(soak.soak_budget_s(6, 300, 3600, 120), 3600 - 120 - soak.WRAP_UP_S)
+        with self.assertRaises(SystemExit):
+            soak.soak_budget_s(6, 300, 3600, 3200)
 
 
 if __name__ == "__main__":

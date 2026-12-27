@@ -511,6 +511,9 @@ py_binary(
     data = [
         "//firmware/player_app:esp32c6_netstack_flashbundle",  # flashed onto every lamp
         "//web:ios_payload",  # the app + the effect compiler's wasm, served to the phone
+        # Which C6 the phone unit contains (catalog_components).
+        "//pi/hitl/reserve:catalog.json",
+        "//pi/hitl/reserve:catalog-mac-2.json",
         # --ota: the test-key loader on the lamps, a test-signed B package in the app.
         "//firmware/player_app:esp32c6_ota_testkey_flashbundle",
         "//firmware/player_app:esp32c6_netstack_ota_b_testsigned",
@@ -530,8 +533,16 @@ py_binary(
 
 py_test(
     name = "ctrl_soak_test",
-    srcs = ["ctrl_soak_test.py"],
+    srcs = [
+        "ctrl_soak.py",
+        "ctrl_soak_test.py",
+    ],
+    data = [
+        "//pi/hitl/reserve:catalog.json",
+        "//pi/hitl/reserve:catalog-mac-2.json",
+    ],
     imports = ["."],
+    main = "ctrl_soak_test.py",
     deps = [":ctrl_soak_lib"],
 )
 
