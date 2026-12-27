@@ -168,6 +168,44 @@ class TaxonomyTest(unittest.TestCase):
         self.assertIn("| 1 | no_recovery | gateway_crash | watchdog |", tax.render(s))
 
 
+class OrderedResetTest(unittest.TestCase):
+    """From seed 1001 (2026-12-20): the app noticed a gateway reset 15.7 s later."""
+
+    RESET = [(-15.7, "[soak] ACTION reset"), (-15.5, "rst:0x15 boot:0x8 (SPI_FAST_FLASH_BOOT)")]
+    UP = [(2.3, "*** WS UPGRADED")]
+
+    def kind(self, lines, **kw):
+        x = inc(serial={"a": lines})
+        x.update({"auto_recovered": True, **kw})
+        res = tax.summarize([{"scenarios": [{"index": 0, "incidents": [x]}]}])
+        return res["rows"][0]["kind"], res["rows"][0]["cause"], res["failures"]
+
+    def test_expected_until_the_lamp_answers(self):
+        self.assertEqual(self.kind(self.RESET + self.UP)[::2], ("expected", 0))
+        late = [(t - 60, s) for t, s in self.RESET]
+        self.assertEqual(self.kind(late + self.UP)[::2], ("expected", 0))
+
+    def test_power_cut(self):
+        cut = [(-20.0, "[soak] ACTION hard_off 2.2s")] + self.RESET
+        self.assertEqual(tax.down_since(cut, 0.0), (-20.0, "gateway_power_cut"))
+
+    def test_a_drop_after_it_answered_counts(self):
+        lines = self.RESET + [(-3.0, "*** WS UPGRADED")]
+        self.assertEqual(self.kind(lines), ("drop", "unattributed", 1))
+
+    def test_a_crash_after_the_reset_counts(self):
+        again = self.RESET + [(-8.0, "rst:0xc boot:0x8 (SPI_FAST_FLASH_BOOT)")]
+        self.assertEqual(self.kind(again), ("drop", "gateway_crash", 1))
+        panic = self.RESET + [(-8.0, "Guru Meditation Error: Core 0 panic'ed")]
+        self.assertEqual(self.kind(panic), ("drop", "gateway_crash", 1))
+
+    def test_no_recovery_counts(self):
+        self.assertEqual(self.kind(self.RESET, auto_recovered=False)[::2], ("drop", 1))
+
+    def test_a_reset_after_the_drop_is_no_excuse(self):
+        self.assertEqual(self.kind([(t + 17, s) for t, s in self.RESET])[::2], ("drop", 1))
+
+
 class SettleTest(unittest.TestCase):
     def test_a_late_cause_keeps_its_recovery_time(self):
         """The power cut that ended as its scenario did: judged after RECOVER_S, not at once."""
