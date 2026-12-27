@@ -20,9 +20,9 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 5882,
+    "test_cases": 5887,
     "test_cases_owned": 1095,
-    "test_cases_unowned": 4787,
+    "test_cases_unowned": 4792,
     "test_cases_quarantined": 0,
     "gaps": 137
   },
@@ -1579,6 +1579,14 @@
         "ran": true
       },
       "//firmware/player_app:mesh_spike_ffi_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//firmware/player_app:net_arena_core_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -3596,6 +3604,14 @@
         "synthetic": true,
         "ran": true
       },
+      "//pi/hitl/harness:p4_reserve_faults_imports": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
       "//pi/hitl/harness:preconnect_netstack": {
         "cases": 1,
         "owned": 1,
@@ -4017,7 +4033,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1552,
+        "cases": 1555,
         "owned": 192,
         "quarantined": 0,
         "owners": [
@@ -11596,9 +11612,9 @@
       "file": "firmware/player_app/link_sim/link_sim_test.cc"
     },
     {
-      "case": "//firmware/player_app:link_sim_test#link_sim::p4_out_of_memory_for_the_link_is_reported_and_recovers",
+      "case": "//firmware/player_app:link_sim_test#link_sim::p4_out_of_dma_memory_still_brings_the_link_up",
       "target": "//firmware/player_app:link_sim_test",
-      "path": "link_sim::p4_out_of_memory_for_the_link_is_reported_and_recovers",
+      "path": "link_sim::p4_out_of_dma_memory_still_brings_the_link_up",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -12086,6 +12102,16 @@
     {
       "case": "//firmware/player_app:mesh_spike_ffi_test#[target]",
       "target": "//firmware/player_app:mesh_spike_ffi_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:net_arena_core_test#[target]",
+      "target": "//firmware/player_app:net_arena_core_test",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -21703,6 +21729,16 @@
     {
       "case": "//pi/hitl/harness:p4_eth_runtime_imports#[target]",
       "target": "//pi/hitl/harness:p4_eth_runtime_imports",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//pi/hitl/harness:p4_reserve_faults_imports#[target]",
+      "target": "//pi/hitl/harness:p4_reserve_faults_imports",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -34580,6 +34616,36 @@
       "status": "passed",
       "declared": [],
       "file": "pi/hitl/tests/test_p4_eth_runtime_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_reserve_faults_core::test_a_clean_run_passes",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_p4_reserve_faults_core::test_a_clean_run_passes",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_p4_reserve_faults_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_reserve_faults_core::test_a_fallback_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_p4_reserve_faults_core::test_a_fallback_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_p4_reserve_faults_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_reserve_faults_core::test_missing_events_fail",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_p4_reserve_faults_core::test_missing_events_fail",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_p4_reserve_faults_core.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_phase_timer::test_classify_remote",
