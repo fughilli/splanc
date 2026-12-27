@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 5886,
+    "test_cases": 5902,
     "test_cases_owned": 1034,
-    "test_cases_unowned": 4852,
+    "test_cases_unowned": 4868,
     "test_cases_quarantined": 0,
     "gaps": 76
   },
@@ -4195,7 +4195,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1681,
+        "cases": 1697,
         "owned": 192,
         "quarantined": 0,
         "owners": [
@@ -21228,6 +21228,166 @@
       "status": "passed",
       "declared": [],
       "file": "pi/hitl/tests/test_ble_connect.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ble_join_floor::test_a_failed_wired_join_resets_and_retries_then_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ble_join_floor::test_a_failed_wired_join_resets_and_retries_then_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_ble_join_floor.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ble_join_floor::test_hitl_join_picks_the_path",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ble_join_floor::test_hitl_join_picks_the_path",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_ble_join_floor.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ble_join_floor::test_only_the_named_targets_join_over_the_cable",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ble_join_floor::test_only_the_named_targets_join_over_the_cable",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_ble_join_floor.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ble_join_floor::test_the_floor_still_joins_over_bluetooth[e2e_netstack-hitl_e2e.py]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ble_join_floor::test_the_floor_still_joins_over_bluetooth[e2e_netstack-hitl_e2e.py]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_ble_join_floor.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ble_join_floor::test_the_floor_still_joins_over_bluetooth[fx_bench_groups_netstack-fx_bench.py]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ble_join_floor::test_the_floor_still_joins_over_bluetooth[fx_bench_groups_netstack-fx_bench.py]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_ble_join_floor.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ble_join_floor::test_the_floor_still_joins_over_bluetooth[fx_debug_netstack-hitl_fx_debug.py]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ble_join_floor::test_the_floor_still_joins_over_bluetooth[fx_debug_netstack-hitl_fx_debug.py]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_ble_join_floor.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ble_join_floor::test_the_floor_still_joins_over_bluetooth[improv_e2e-hitl_improv_e2e.py]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ble_join_floor::test_the_floor_still_joins_over_bluetooth[improv_e2e-hitl_improv_e2e.py]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_ble_join_floor.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ble_join_floor::test_the_floor_still_joins_over_bluetooth[improv_fresh_join-hitl_improv_fresh_join.py]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ble_join_floor::test_the_floor_still_joins_over_bluetooth[improv_fresh_join-hitl_improv_fresh_join.py]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_ble_join_floor.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ble_join_floor::test_the_floor_still_joins_over_bluetooth[improv_wrong_password-hitl_improv_wrong_password.py]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ble_join_floor::test_the_floor_still_joins_over_bluetooth[improv_wrong_password-hitl_improv_wrong_password.py]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_ble_join_floor.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ble_join_floor::test_the_floor_still_joins_over_bluetooth[loaded_tls_netstack-hitl_loaded_tls.py]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ble_join_floor::test_the_floor_still_joins_over_bluetooth[loaded_tls_netstack-hitl_loaded_tls.py]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_ble_join_floor.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ble_join_floor::test_the_floor_still_joins_over_bluetooth[map_upload_netstack-hitl_map_upload.py]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ble_join_floor::test_the_floor_still_joins_over_bluetooth[map_upload_netstack-hitl_map_upload.py]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_ble_join_floor.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ble_join_floor::test_the_floor_still_joins_over_bluetooth[p4_eth_runtime-hitl_p4_eth_runtime.py]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ble_join_floor::test_the_floor_still_joins_over_bluetooth[p4_eth_runtime-hitl_p4_eth_runtime.py]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_ble_join_floor.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ble_join_floor::test_the_floor_still_joins_over_bluetooth[preconnect_netstack-hitl_preconnect.py]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ble_join_floor::test_the_floor_still_joins_over_bluetooth[preconnect_netstack-hitl_preconnect.py]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_ble_join_floor.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ble_join_floor::test_the_floor_still_joins_over_bluetooth[tls_churn_netstack-hitl_tls_churn.py]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ble_join_floor::test_the_floor_still_joins_over_bluetooth[tls_churn_netstack-hitl_tls_churn.py]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_ble_join_floor.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ble_join_floor::test_the_floor_still_joins_over_bluetooth[video_latency_netstack-hitl_video_latency.py]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ble_join_floor::test_the_floor_still_joins_over_bluetooth[video_latency_netstack-hitl_video_latency.py]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_ble_join_floor.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ble_join_floor::test_the_floor_still_joins_over_bluetooth[video_stream_netstack-hitl_video_stream.py]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ble_join_floor::test_the_floor_still_joins_over_bluetooth[video_stream_netstack-hitl_video_stream.py]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_ble_join_floor.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ble_lock_core::test_busy_lock_wait_is_measured_and_logged",
