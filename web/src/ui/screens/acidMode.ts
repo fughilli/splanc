@@ -519,6 +519,7 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
     freeNote.hidden = provider === undefined;
     busyCard.hidden = true;
     clearContinue();
+    notSent = null;
     appendMsg("you", text);
 
     // Ground the turn in the current effect (if any) so refinements build on it.
@@ -649,7 +650,8 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
         setState("idle", "Stopped before finishing");
       } else {
         replyEl = appendMsg("agent", finalText || "Done.");
-        setState("done");
+        if (notSent !== null) setState("idle", notSent);
+        else setState("done");
       }
     } catch (e) {
       clearThinking();
@@ -803,11 +805,16 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
   }
 
   let uploadSeq = 0;
+  /** The last upload didn't make it (or wasn't confirmed): the turn doesn't end in "Done". */
+  let notSent: string | null = null;
   /** Upload a compiled program + its default uniforms; null on success, else the
    * error. Shared by set_script and the push-on-connect path. */
   async function uploadToDevice(c: NonNullable<typeof appState.client>, bytecode: Uint8Array, uniforms: FxUniform[]): Promise<string | null> {
     const upload = ++uploadSeq;
+    notSent = null;
     const sent = (): void => {
+      if (notSent !== null && !busy && el.dataset["state"] === "idle") setState("done");
+      notSent = null;
       uploadedFxb = bytecode;
       uploadedTo = deviceStore.activeId();
       // Defaults, except colours the user has picked live since (same program).
@@ -820,6 +827,7 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
       sent();
       return null;
     } catch (e) {
+      notSent = e instanceof UploadUnansweredError ? "No answer from your lights" : "Not sent to your lights";
       if (e instanceof UploadUnansweredError) {
         const note = appendMsg("think", `⚠️ ${e.message}`);
         // The lamp loaded it after all: say so, unless a newer upload reports for itself.
