@@ -17,10 +17,10 @@
 
 import { Button, Sheet, Switch, confirmDialog, toast } from "../kit";
 import { deviceCanGateway, isBridgeFirmware, MESH_GATEWAY_LAMPS, type MeshAdminOp, type MeshAdminResultInfo, type MeshStateInfo } from "../../net/mesh";
-import { admitPending, ejectMember, ensureUnlocked, inviteNearby, leaveMesh, revokeMembers, setMeshMode, watchNearby, MeshAdminFailure } from "../../net/meshAdmin";
+import { admitPending, canInvite, ejectMember, ensureUnlocked, inviteNearby, leaveMesh, revokeMembers, setMeshMode, watchNearby, MeshAdminFailure } from "../../net/meshAdmin";
 import { keepRevoked, meshStore, type MeshRecord } from "../../store/meshStore";
 import { lastMeshResult, meshSignerLookup, onMeshResults, rememberMeshAll } from "../../store/meshSession";
-import { meshModeLine, meshResultSummary, meshSectionModel, nodeLabel, pendingLabel, inviteExpired, withInvites, type InviteTry, type MeshListenNote, type MeshMemberRow, type MeshResultSummary, type MeshSectionModel } from "./meshModel";
+import { meshModeLine, meshResultSummary, meshSectionModel, nodeLabel, pendingLabel, checkAgain, CHECK_FOR_MS, inviteExpired, withInvites, type InviteTry, type MeshListenNote, type MeshMemberRow, type MeshResultSummary, type MeshSectionModel } from "./meshModel";
 import { installMeshStyles } from "./meshUi.css";
 import { toHex } from "../../net/meshKeys";
 import { openShareMeshSheet } from "./shareMeshSheet";
@@ -90,7 +90,6 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
   const go = (hash: string): void => (opts.navigate ? opts.navigate(hash) : void (location.hash = hash));
   let lastKey = "";
   let busy = false;
-  // The gateway's last state (what an invite is signed against) and the Nearby watch.
   /** The invites sent from this section, by node. */
   const tries = new Map<number, InviteTry>();
   let watchedAt = 0;
@@ -491,24 +490,21 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
       row.append(text);
       box.append(row);
       if (!n.action || !n.info) continue;
-      const info = n.info;
       const join = Button({
         label: n.action,
         variant: n.canJoin ? "primary" : "quiet",
         onClick: () =>
           void act(join, async () => {
+            // The row says how it goes from here on, until it has joined or gave up.
+            const t: InviteTry = { node: n.node, title: n.title, needsTouch: n.needsTouch, atMs: Date.now() };
             // Its entry as the gateway has it now: a fixture honours a nonce for 3 to 4 minutes,
             // and this row may be older (the phone was in a pocket).
-            const now = await client.getMesh();
-            const fresh = now.nearby?.find((x) => x.node === n.node) ?? info;
-            const signer = await meshStore.signer(rec.meshId);
-            await inviteNearby(client, signer, now, fresh);
-            // The row says how it goes from here on, until it has joined or gave up.
-            tries.set(n.node, { node: n.node, title: n.title, needsTouch: n.needsTouch, atMs: Date.now() });
+            await ask(t, await client.getMesh(), rec);
+            tries.set(n.node, t);
           }),
       });
       join.disabled = !n.canJoin;
-      join.setAttribute("aria-label", n.invite === "asking" ? `${n.title} is joining` : `${n.invite === "gaveUp" ? "Try again: join" : "Join"} ${n.title} to this mesh`);
+      join.setAttribute("aria-label", n.invite === "asking" ? `${n.title} is joining` : n.invite === "checking" ? `Checking ${n.title} again` : `${n.invite === "gaveUp" ? "Try again: join" : "Join"} ${n.title} to this mesh`);
       row.append(join);
     }
     if (m.nearbyMeshes) {
@@ -745,20 +741,46 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
     opts.onShown?.(false);
   };
 
-  // An invite the gateway calls expired: asked again with the fixture's entry of now, once.
-  const renewExpired = async (s: MeshStateInfo, rec: MeshRecord): Promise<void> => {
-    for (const t of tries.values()) {
-      if (t.renewed || !inviteExpired(t.node, s)) continue;
-      t.renewed = true;
-      const fresh = s.nearby?.find((x) => x.node === t.node);
-      if (!fresh) continue;
+  // Invite `t` with its entry in `s`. If that is too old to name (or the mesh has not heard the
+  // fixture again yet), the mesh is listening for it: `renew` asks once more when it has.
+  const ask = async (t: InviteTry, s: MeshStateInfo, rec: MeshRecord): Promise<void> => {
+    const n = s.nearby?.find((x) => x.node === t.node);
+    if (n && canInvite(n)) {
       try {
-        await inviteNearby(client, await meshStore.signer(rec.meshId), s, fresh);
+        await inviteNearby(client, await meshStore.signer(rec.meshId), s, n);
         t.atMs = Date.now();
+        delete t.checkingMs;
+        // `s` still says how the last invite went.
         if (s.invites) s.invites = s.invites.filter((i) => i.node !== t.node);
+        return;
       } catch (e) {
-        console.warn(`mesh section: inviting ${t.title} again failed: ${(e as Error)?.message ?? String(e)}`);
+        if (!(e instanceof MeshAdminFailure) || e.code !== "MESH_ADMIN_STALE_NONCE") throw e;
       }
+    }
+    checkAgain(t, n?.nonce, Date.now());
+    watchedAt = Date.now();
+    await watchNearby(client, true).catch(() => undefined);
+  };
+
+  // An invite that was refused or expired for its old nonce: asked again, once, with the
+  // fixture's entry of now.
+  const renew = async (s: MeshStateInfo, rec: MeshRecord): Promise<void> => {
+    for (const t of tries.values()) {
+      if (t.unheard) continue;
+      const n = s.nearby?.find((x) => x.node === t.node);
+      if (t.checkingMs === undefined) {
+        if (t.renewed || !inviteExpired(t.node, s)) continue;
+        checkAgain(t, undefined, Date.now());
+      }
+      if (n && canInvite(n) && n.nonce !== t.oldNonce) {
+        try {
+          await ask(t, s, rec);
+        } catch (e) {
+          // The mesh is busy: the next poll asks.
+          console.warn(`mesh section: inviting ${t.title} again failed: ${(e as Error)?.message ?? String(e)}`);
+        }
+      }
+      if (t.checkingMs !== undefined && Date.now() - t.checkingMs > CHECK_FOR_MS) checkAgain(t, undefined, Date.now());
     }
   };
 
@@ -786,7 +808,7 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
       if (tok) held = { meshId: s.meshId >>> 0, node: s.node };
       tok?.fill(0);
     }
-    if (rec?.role === "admin") await renewExpired(s, rec);
+    if (rec?.role === "admin") await renew(s, rec);
     const model = meshSectionModel(s, rec, opts.deviceName);
     if (model.kind === "admin" && rec?.role === "admin") model.nearby = withInvites(model.nearby, tries.values(), s, Date.now());
     render(model, rec, s.on ? [] : meshes, last, held);

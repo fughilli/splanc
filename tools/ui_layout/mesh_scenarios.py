@@ -345,4 +345,21 @@ SCENARIOS += [
         root=".device-detail",
         expect='.mesh-nearby-row:has-text("Joined.")',
     ),
+    # A lamp the mesh has not heard lately enough to invite waits; one whose invite came too late
+    # is checked again (and then asked once more by itself).
+    Scenario(
+        "mesh-43-nearby-checking",
+        "#/maps",
+        search="?demo=device,meshnearby,meshrecheck",
+        steps=[
+            *DEVICE_DETAILS,
+            ("wait_for", '.mesh-nearby button:has-text("Join")', 20000),
+            ("click", '.mesh-nearby-row:has-text("Strong signal") button:has-text("Join")'),
+            ("wait_for", '.mesh-nearby-row button:has-text("Checking")', 10000),
+            ("hover", ".mesh-nearby .mesh-nearby-row >> nth=1"),
+            ("wait", 300),
+        ],
+        root=".device-detail",
+        expect='.mesh-nearby-row:has-text("Checking the lamp again")',
+    ),
 ]

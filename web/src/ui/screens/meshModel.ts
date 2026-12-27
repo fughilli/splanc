@@ -82,18 +82,41 @@ export interface InviteTry {
   needsTouch: boolean;
   /** Date.now() of the last press of Join. */
   atMs: number;
-  /** It expired and this app asked again by itself (it does so once). */
+  /** This app asks again by itself (it does so once): the gateway refused the invite, or it
+   * expired. */
   renewed?: boolean;
+  /** Date.now() since when this app waits for the fixture to be heard again, to ask then. */
+  checkingMs?: number;
+  /** The nonce that was refused. */
+  oldNonce?: number;
+  /** It was not heard again in time, or the second invite was refused too. */
+  unheard?: boolean;
 }
 
-/** Whether the gateway says the invite is no use: it named a nonce the fixture no longer gives
- * out, which the fixture may refuse without a word (issue #1814). */
+/** The invite of `t` needs a nonce of now: check the lamp again, then ask once more. */
+export function checkAgain(t: InviteTry, oldNonce: number | undefined, nowMs: number): void {
+  if (t.renewed) {
+    delete t.checkingMs;
+    t.unheard = true;
+    return;
+  }
+  t.renewed = true;
+  t.checkingMs = nowMs;
+  if (oldNonce !== undefined) t.oldNonce = oldNonce;
+}
+
+/** How long to wait for a fixture to be heard again: over Bluetooth a member has to win a link
+ * to it first. */
+export const CHECK_FOR_MS = 45_000;
+
+/** Whether the gateway says the invite is no use any more: the nonce it named got too old, so the
+ * fixture may refuse it without a word (issue #1814). */
 export function inviteExpired(node: number, s: MeshStateInfo): boolean {
   const st = s.invites?.find((i) => i.node === node)?.state;
   return st === 4 || st === "MESH_INVITE_EXPIRED";
 }
 
-export type InviteOutcome = "asking" | "joined" | "gaveUp";
+export type InviteOutcome = "asking" | "checking" | "joined" | "gaveUp";
 
 /** How long the gateway keeps inviting (firmware invite.rs INVITE_FOR_US), and how long after
  * the press a fixture that joined keeps its row. */
@@ -104,11 +127,13 @@ export const JOINED_SHOWN_MS = 120_000;
  * with firmware that does not say, given up once it has had its time. */
 export function inviteOutcome(t: InviteTry, s: MeshStateInfo, nowMs: number): InviteOutcome {
   if ((s.members ?? []).some((m) => m.node === t.node)) return "joined";
+  if (t.unheard) return "gaveUp";
+  if (t.checkingMs !== undefined) return "checking";
   const st = s.invites?.find((i) => i.node === t.node)?.state;
   if (st === 2 || st === "MESH_INVITE_JOINED") return "joined";
   if (st === 3 || st === "MESH_INVITE_GAVE_UP") return "gaveUp";
-  // Asked again by itself with the nonce of now (meshSection); given up if that expired too.
-  if (inviteExpired(t.node, s)) return t.renewed ? "gaveUp" : "asking";
+  // Asked again by itself with a nonce of now (meshSection); given up if that expired too.
+  if (inviteExpired(t.node, s)) return t.renewed ? "gaveUp" : "checking";
   return nowMs - t.atMs > INVITE_FOR_MS ? "gaveUp" : "asking";
 }
 
@@ -134,6 +159,10 @@ export function withInvites(rows: MeshNearbyRow[], tries: Iterable<InviteTry>, s
         ? { ...base, detail: "", canJoin: false, action: "", hint: "Joined. It is in this mesh now." }
         : invite === "asking"
           ? { ...base, detail: row?.detail ?? "", canJoin: false, action: "Joining…", hint: t.needsTouch ? "Touch the lamp now to let it join." : "Asking it to join. This can take up to a minute and a half." }
+          : invite === "checking"
+            ? { ...base, detail: row?.detail ?? "", canJoin: false, action: "Checking…", hint: "Checking the lamp again…" }
+          : t.unheard && row && !row.canJoin
+            ? { ...base, detail: row.detail, canJoin: false, action: "Try again", hint: "It didn't answer just now. Check that it is switched on; you can try again as soon as it does." }
           : row
             ? { ...base, detail: row.detail, canJoin: row.canJoin, action: "Try again", hint: row.canJoin ? "It didn't join yet. Try again, or move it closer to a fixture of this mesh first." : `It didn't join yet. ${row.hint}` }
             : { ...base, detail: "", canJoin: false, action: "", hint: "It didn't join yet, and the mesh doesn't hear it any more. Check that it is switched on; it shows up here again when it is heard." };
@@ -155,13 +184,16 @@ export function nearbyRows(list: MeshNearbyInfo[] | undefined, name: (node: numb
   return (list ?? []).map((n) => {
     const who = `${KIND_NAME[n.kind ?? 0] ?? KIND_NAME[0]} ${n.node.toString(16).toUpperCase().padStart(4, "0")}`;
     const parts = [signalWord(n.rssi), n.via === 2 ? "over Bluetooth" : "over Wi-Fi", n.heardBy ? `heard by ${name(n.heardBy)}` : ""].filter(Boolean);
+    // A mesh heard from it before, but not lately enough to invite it: it is asked again.
     const known = canInvite(n);
     // Outside its pairing window a fixture holds the invite for a minute, for a touch on it.
     // One without a touch sensor can't be touched: say how to open the window instead.
     const needsTouch = !n.invitable && !!n.touch;
     const canJoin = known && !n.busy && (!!n.invitable || needsTouch);
     const hint = !known
-      ? "Still finding out what it is. It can be added in a moment."
+      ? n.firmware
+        ? "Checking on it. You can add it in a moment."
+        : "Still finding out what it is. It can be added in a moment."
       : n.busy
         ? "Someone is using it from their phone right now."
         : n.invitable

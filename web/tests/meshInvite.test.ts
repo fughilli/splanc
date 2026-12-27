@@ -130,11 +130,11 @@ test("an invited fixture's row says how it goes, until it joined or gave up", ()
   assert.equal(row({ nearby: [lamp] }, t0 + 5000)!.invite, "asking");
   assert.equal(row({ nearby: [lamp] }, t0 + INVITE_FOR_MS + 1)!.invite, "gaveUp");
   assert.equal(row({ nearby: [], members: [{ node: 0x52c7 }] }, t0 + 5000)!.invite, "joined");
-  // Expired (an old nonce): the app asks again by itself, once, so it still reads asking;
+  // Expired (its nonce got too old): the lamp is checked again, and asked again once;
   // expired again, it is over.
   const old: MeshStateInfo = { nearby: [lamp], invites: [{ node: 0x52c7, state: "MESH_INVITE_EXPIRED", ageS: 0 }] };
   assert.ok(inviteExpired(0x52c7, old) && !inviteExpired(0x52c7, asking));
-  assert.equal(row(old, t0 + 1000)!.invite, "asking");
+  assert.equal(row(old, t0 + 1000)!.invite, "checking");
   assert.deepEqual([row(old, t0 + 1000, [{ ...t, renewed: true }])!.invite, row(old, t0 + 1000, [{ ...t, renewed: true }])!.action], ["gaveUp", "Try again"]);
   // Reopened meanwhile: the gateway's word is enough. A touch is asked for where one is needed.
   assert.equal(row(asking, t0, [])!.invite, "asking");
