@@ -1,10 +1,11 @@
-# Make a rig's next unexplained restart explainable (hitl-rig-4 2026-12-27 02:26:47Z:
-# the journal just stops, no oops/OOM/voltage line, cause power or freeze unknown).
+# Make a rig's next unexplained restart explainable (a journal that just stops, no oops/OOM/voltage
+# line, says nothing about power vs. a freeze).
 #
 # 1. A freeze becomes a logged panic and a 10 s reboot instead of a silent
 #    hardware-watchdog reset (systemd's RuntimeWatchdog, 21 s dw_wdt on RK3399):
-#    kernel.panic=10, softlockup_panic=1, hung_task_panic=1 (hung tasks are
-#    reported after the kernel's default 120 s in D state).
+#    kernel.panic=10, softlockup_panic=1. hung_task_panic stays 0: a stalled SD
+#    write must not reboot a rig nobody can reach (hung tasks are still logged,
+#    and netconsole carries that line).
 # 2. netconsole: the kernel log leaves the box as it is written, so the last lines
 #    before a hang or power loss survive. Every rig broadcasts it on its rack-LAN
 #    interface (UDP 6666 to the subnet broadcast address, so no collector address or
@@ -68,7 +69,6 @@ in
   boot.kernel.sysctl = {
     "kernel.panic" = 10;
     "kernel.softlockup_panic" = 1;
-    "kernel.hung_task_panic" = 1;
   };
 
   boot.kernelModules = [ "netconsole" ];
