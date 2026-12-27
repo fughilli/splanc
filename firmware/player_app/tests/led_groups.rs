@@ -140,7 +140,7 @@ fn pull(window: i32) -> (Vec<u8>, bool, u32) {
     let mut assembled = Vec::new();
     let mut first: Option<(bool, u32)> = None;
     loop {
-        let g = pb::GetStoredMap { r#offset: assembled.len() as i32, r#max_len: window };
+        let g = pb::GetStoredMap { r#offset: assembled.len() as i32, r#max_len: window, ..Default::default() };
         let SMsg::StoredMapChunk(c) = handle(&encode(CMsg::GetStoredMap(g))) else {
             panic!("stored_map_chunk expected");
         };
@@ -160,7 +160,7 @@ fn pull(window: i32) -> (Vec<u8>, bool, u32) {
 
 /// The first stored_map chunk's (has_topology, has_groups).
 fn pull_head() -> (bool, bool) {
-    let g = pb::GetStoredMap { r#offset: 0, r#max_len: 64 };
+    let g = pb::GetStoredMap { r#offset: 0, r#max_len: 64, ..Default::default() };
     let SMsg::StoredMapChunk(c) = handle(&encode(CMsg::GetStoredMap(g))) else {
         panic!("stored_map_chunk expected");
     };

@@ -51,7 +51,15 @@ fn handle(frame: &[u8]) -> SMsg {
 /// A get_stored_map window as main.cpp answers it: from the files, else (LM_STORED_RESIDENT)
 /// the locked dump.
 fn window(offset: usize, file: bool) -> Result<SMsg, i32> {
-    let req = encode(CMsg::GetStoredMap(pb::GetStoredMap { r#offset: offset as i32, r#max_len: 1024 }));
+    window_gen(offset, file, 0)
+}
+
+fn window_gen(offset: usize, file: bool, generation: u32) -> Result<SMsg, i32> {
+    let req = encode(CMsg::GetStoredMap(pb::GetStoredMap {
+        r#offset: offset as i32,
+        r#max_len: 1024,
+        r#generation: generation,
+    }));
     if !file {
         return Ok(handle(&req));
     }
@@ -214,6 +222,17 @@ fn stored_map_comes_from_the_files_whole() {
     submit_map(&map_of("other", 0.25));
     let Ok(SMsg::Error(e)) = window(1024, true) else { panic!("map_changed expected") };
     assert_eq!(e.r#code.as_str(), "map_changed");
+    // A client that sends the generation back is held to its own pull exactly, even when
+    // another pull started on the new map in between.
+    let Ok(SMsg::StoredMapChunk(fresh)) = window(0, true) else { panic!("chunk expected") };
+    assert!(first.r#generation != 0 && fresh.r#generation != first.r#generation);
+    let Ok(SMsg::Error(e)) = window_gen(1024, true, first.r#generation) else {
+        panic!("map_changed expected for the old generation")
+    };
+    assert_eq!(e.r#code.as_str(), "map_changed");
+    let Ok(SMsg::StoredMapChunk(_)) = window_gen(1024, true, fresh.r#generation) else {
+        panic!("the current generation's window expected")
+    };
     // A new pull starts over and gets the new map.
     let b = bundle(&pull().expect("new pull"));
     assert_eq!(b.map().unwrap().r#map_id.as_str(), "other");

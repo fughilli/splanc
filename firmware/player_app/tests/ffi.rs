@@ -239,6 +239,7 @@ fn full_device_flow_through_the_c_abi() {
         let g = pb::GetStoredMap {
             r#offset: assembled.len() as i32,
             r#max_len: 40, // small chunk to exercise the windowed encoder
+            ..Default::default()
         };
         let Some(SMsg::StoredMapChunk(c)) = handle(&encode(CMsg::GetStoredMap(g)), 3600.0) else {
             panic!("stored_map_chunk expected");

@@ -502,6 +502,10 @@ message GetFrameTiming {}
 message GetStoredMap {
   int32 offset = 1;
   int32 max_len = 2;
+  // The generation the pull's first chunk carried (StoredMapChunk.generation; 0 = not
+  // sent): a later window of another generation answers error map_changed, so a map
+  // replaced during a pull is never assembled from two maps.
+  uint32 generation = 3;
 }
 
 // Sharded upload of a large submit_map / submit_topology, so no single frame
@@ -3082,6 +3086,9 @@ message StoredMapChunk {
   // LedGroups bytes (0 = none); hosts use this hash, never a re-encode's.
   bool has_groups = 5;
   fixed32 groups_hash = 6;
+  // The stored map's generation: it changes with every change of the map, its topology or
+  // its groups. Send it back in every later GetStoredMap of the same pull.
+  uint32 generation = 7;
 }
 
 // A declared 2D texture input (buffer kind=1) of the active effect. Lets a

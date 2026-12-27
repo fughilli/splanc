@@ -30,6 +30,7 @@ import asyncio
 import base64
 import json
 import os
+import re
 import sys
 import time
 
@@ -320,6 +321,26 @@ async def drive(url: str, args, pulls: Pulls) -> None:
             pass
 
 
+_SLOW_WS = re.compile(r"\[loop\] slow ws (\d+) ms: in (\d+) B dispatch (\d+)")
+_SLOW_NS = re.compile(r"\[loop\] slow ns (\d+) ms")
+
+
+def window_passes(text: str) -> list[int]:
+    """ms of each logged loop pass (>= 50 ms) that served a get_stored_map window."""
+    out = []
+    pending = False
+    for line in text.splitlines():
+        m = _SLOW_WS.search(line)
+        if m:
+            pending = 6 <= int(m.group(2)) <= 9
+            continue
+        m = _SLOW_NS.search(line)
+        if m and pending:
+            out.append(int(m.group(1)))
+            pending = False
+    return out
+
+
 def run(args) -> int:
     from hitl_client import Reservation, ReserveError
     from provision import HarnessError, dut_target, no_ap, setup_failed, wire_provision_dut
@@ -368,14 +389,27 @@ def run(args) -> int:
         r.release()  # fetches the DUT serial log
     if not reached:
         return setup_failed("whole", f"the DUT was never reached ({bench or 'no error recorded'})")
-    lines = frc.stamped("\n".join(r.serial_logs.values()))
+    text = "\n".join(r.serial_logs.values())
+    lines = frc.stamped(text)
+    # The loop passes that served a get_stored_map window. The status lines' loop_gap_max
+    # covers 5 s and so the uploads next to a pull too (their decode is the map-upload
+    # path's, not this one): reported, not judged. A window's own pass is the `[loop] slow
+    # ns` line right after its `[loop] slow ws ... in N B` line (a GetStoredMap is 6-9 B;
+    # nothing else that small is sent here); passes under 50 ms aren't logged.
+    passes = window_passes(text)
+    worst = max(passes, default=0)
+    _log(
+        f"RESULT get_stored_map windows: {len(passes)} loop passes of 50 ms or more, "
+        f"worst {worst} ms (shorter ones aren't logged)"
+    )
+    check(worst <= frc.LOOP_GAP_BUDGET_US // 1000, f"every window's loop pass {worst} ms <= 200 ms")
     gaps, late = [], []
     for label, a, b in pulls.spans:
         da, db = frc.day_seconds(a), frc.day_seconds(b)
         g = [w for w in frc.loop_gaps(lines) if w["a"] < db and w["b"] > da]
         lf = [x for x in frc.late_frames(lines) if da <= x["t"] <= db]
-        worst = max((w["gap_us"] for w in g), default=None)
-        gaps.append({"pull": label, "windows": len(g), "worst_gap_us": worst})
+        gw = max((w["gap_us"] for w in g), default=None)
+        gaps.append({"pull": label, "windows": len(g), "status_gap_us": gw})
         late.append(
             {
                 "pull": label,
@@ -384,17 +418,10 @@ def run(args) -> int:
             }
         )
         _log(
-            f"RESULT pull {label}: worst loop gap "
-            f"{'none seen' if worst is None else f'{worst / 1000:.0f} ms'} over {len(g)} status windows; "
+            f"RESULT pull {label}: status-window loop gap (5 s, uploads included) "
+            f"{'none seen' if gw is None else f'{gw / 1000:.0f} ms'}; "
             f"late frames {late[-1]['late']} worst {late[-1]['worst_us']} us"
         )
-        if worst is not None:
-            check(
-                worst <= frc.LOOP_GAP_BUDGET_US,
-                f"pull {label}: loop gap {worst / 1000:.0f} ms <= 200 ms",
-            )
-    if not any(x["windows"] for x in gaps):
-        FAILS.append("no loop-gap status line inside any pull")
     rtt = sorted(pulls.rtt_ms)
     if rtt:
         _log(

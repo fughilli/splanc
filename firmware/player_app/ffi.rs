@@ -3574,7 +3574,7 @@ unsafe fn handle_get_stored_map(frame: &[u8], out: *mut u8, out_cap: usize) -> i
     else {
         return encode_reply(&dump_error("no_map", "no stored map to dump"), out, out_cap);
     };
-    if let Err(e) = pull_check(offset) {
+    if let Err(e) = pull_check(offset, req.generation()) {
         return encode_reply(&e, out, out_cap);
     }
     // The resident caches hold only the LEDs below this start's capacity: a map with more is
@@ -3670,7 +3670,7 @@ unsafe fn handle_get_stored_map(frame: &[u8], out: *mut u8, out_cap: usize) -> i
 }
 
 /// `ServerMessage{ stored_map_chunk=15 { total_len=1, offset=2, data=3, has_topology=4,
-/// has_groups=5, groups_hash=6 (fixed32) } }`, straight into `out` (proto3 implicit
+/// has_groups=5, groups_hash=6 (fixed32), generation=7 } }`, straight into `out` (proto3 implicit
 /// presence: fields at their default are omitted). `-2` if `out` is too small.
 #[allow(clippy::too_many_arguments)]
 unsafe fn encode_chunk(
@@ -3703,6 +3703,8 @@ unsafe fn encode_chunk(
     if groups_hash != 0 {
         inner_len += 5;
     }
+    let gen = STORE_GEN;
+    inner_len += 1 + varint_len(u64::from(gen));
     let need = 1 + varint_len(inner_len as u64) + inner_len;
     if need > out_cap {
         return -2;
@@ -3747,6 +3749,9 @@ unsafe fn encode_chunk(
         ob[p..p + 4].copy_from_slice(&groups_hash.to_le_bytes());
         p += 4;
     }
+    ob[p] = 7 << 3;
+    p += 1;
+    wr_varint(ob, &mut p, u64::from(gen));
     p as i32
 }
 
@@ -3882,8 +3887,12 @@ fn map_unreadable() -> pb::ServerMessage {
 
 /// A pull's windows must all come from one stored map: the first (offset 0) takes the
 /// generation, a later one of another generation ends the pull.
-unsafe fn pull_check(offset: usize) -> Result<(), pb::ServerMessage> {
-    if offset == 0 {
+unsafe fn pull_check(offset: usize, req_gen: u32) -> Result<(), pb::ServerMessage> {
+    if req_gen != 0 && req_gen != STORE_GEN {
+        // A client that sends the generation back (GetStoredMap.generation) knows its pull
+        // exactly; the rest are tied to the generation of the last offset-0 window.
+        Err(dump_error("map_changed", "the stored map changed during the download: start again"))
+    } else if offset == 0 {
         PULL_GEN = STORE_GEN;
         Ok(())
     } else if PULL_GEN != STORE_GEN {
@@ -4032,7 +4041,7 @@ pub unsafe extern "C" fn lm_stored_map_file(frame: *const u8, len: usize, out: *
     let Some(led_count) = (*addr_of!(MAP_META)).as_ref().map(|(_, n)| *n) else {
         return encode_reply(&dump_error("no_map", "no stored map to dump"), out, out_cap);
     };
-    if let Err(e) = pull_check(offset) {
+    if let Err(e) = pull_check(offset, req.generation()) {
         return encode_reply(&e, out, out_cap);
     }
     let gen = STORE_GEN;
