@@ -10,6 +10,7 @@ from p4_frontend_area_core import (
     check_boot,
     image_len,
     late_by_phase,
+    late_mark,
     late_verdict,
     table_with,
 )
@@ -81,6 +82,19 @@ class FrontEndAreaCoreTest(unittest.TestCase):
         # Without the settle the reboots would be charged to writing the area.
         flat = [PerfSample(x.offset, x.overruns, 0, 1, 1) for x in s]
         self.assertIn("area", late_verdict(late_by_phase(flat, 60)))
+
+    def test_late_mark(self):
+        # Slot 20 reports alternating 0/2 (mean 1, spread ~1.03); area at 2.0 is within
+        # 1 + 1.03, at 2.2 it isn't; 19 area reports are too few.
+        slot = [PerfSample(i, 2 * (i % 2), 0, 1, 1) for i in range(20)]
+        ok = slot + [PerfSample(100 + i, 2, 0, 1, 1) for i in range(20)]
+        self.assertIsNone(late_mark(late_by_phase(ok, 50)))
+        bad = slot + [PerfSample(100 + i, 3 if i < 4 else 2, 0, 1, 1) for i in range(20)]
+        self.assertIn("spread", late_mark(late_by_phase(bad, 50)))
+        few = slot + [PerfSample(100 + i, 0, 0, 1, 1) for i in range(19)]
+        self.assertIn("too few", late_mark(late_by_phase(few, 50)))
+        # No reset before session 0: its first seconds count (no settle).
+        self.assertEqual(late_by_phase([PerfSample(0, 1, 0, 1, 1, 0, 0.0)], 50).slot.reports, 1)
 
     def test_check_boot(self):
         ok_area = (

@@ -371,21 +371,35 @@ def scenario_noareas(res: Reservation, args, new_pkg: bytes) -> list[str]:
 
 
 def scenario_late(res: Reservation, args, new_pkg: bytes) -> list[str]:
-    """This tree at 1024+1024 with Ethernet and a running effect, updated onto itself with
-    perf reports between chunks: late frames while the area is written against while the
-    slot is (what an update does today)."""
+    """This tree at 1024+1024 with Ethernet and a running effect, updated onto itself twice
+    (into each slot) with perf reports between chunks and no resets: late frames while the
+    area is written against while the slot is (what an update does today). Two updates so
+    each side has core.MIN_REPORTS reports; the verdict is core.late_mark."""
     log = flash(res, args.new_bundle, args.monitor_seconds)
     host, port = dut_target(provision(res, log, args), "wss")
+    image = oc.split_package(new_pkg)[1]
+    split = core.bundle_at(image)
+    if split is None:
+        raise HarnessError("the new package carries no front end after its image")
+    samples: list[core.PerfSample] = []
     with res.forward(host, port) as local:
         url = f"wss://localhost:{local}/ws"
         os.environ.setdefault("HITL_FXB_RUNFILE", "_main/pi/hitl/harness/plasmaHueFixed.fxb")
-        asyncio.run(_configure(url, Shape(1024, 1024, 0)))
-        image = oc.split_package(new_pkg)[1]
-        split = core.bundle_at(image)
-        samples = asyncio.run(update(url, new_pkg, cuts=[], on_cut=None, perf=True))
+        configure(url, BIG)
+        for n in range(2):
+            _, mark = since(res, 0)
+            samples += asyncio.run(update(url, new_pkg, cuts=[], on_cut=None, perf=True))
+            boot = wait_boot(res, mark)
+            if not core.C6_UP.search(boot):
+                raise HarnessError(f"update {n + 1}: the C6 never came up after it")
+            time.sleep(20)  # the boot's own work, before the next update's reports
     late = core.late_by_phase(samples, split)
-    print(f"[late] slot {late.slot} area {late.area}", flush=True)
-    v = core.late_verdict(late)
+    print(
+        f"[late] slot {late.slot} spread {late.slot.spread():.2f} counts {late.slot.counts}\n"
+        f"[late] area {late.area} spread {late.area.spread():.2f} counts {late.area.counts}",
+        flush=True,
+    )
+    v = core.late_mark(late)
     return [f"late: {v}"] if v else []
 
 

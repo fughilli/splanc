@@ -94,9 +94,18 @@ class PhaseFrames:
     late: int = 0  # overruns + dropped frames during the phase
     frame_max: int = 0
     frame_mean_max: int = 0
+    counts: list[int] = field(default_factory=list, repr=False)  # late frames per report
 
     def per_report(self) -> float:
         return self.late / self.reports if self.reports else 0.0
+
+    def spread(self) -> float:
+        """Sample standard deviation of the late frames per report."""
+        n = len(self.counts)
+        if n < 2:
+            return 0.0
+        m = sum(self.counts) / n
+        return (sum((c - m) ** 2 for c in self.counts) / (n - 1)) ** 0.5
 
 
 @dataclass
@@ -115,12 +124,13 @@ def late_by_phase(samples: list[PerfSample], split: int) -> Late:
     once. Reports within RESUME_SETTLE_S of a resume go to `resumed` instead."""
     out = Late()
     for s in samples:
-        if s.t < RESUME_SETTLE_S:
+        if s.session > 0 and s.t < RESUME_SETTLE_S:  # session 0: no reset before it
             ph = out.resumed
         else:
             ph = out.slot if s.offset <= split else out.area
         ph.reports += 1
         ph.late += s.overruns + s.dropped
+        ph.counts.append(s.overruns + s.dropped)
         ph.frame_max = max(ph.frame_max, s.frame_max)
         ph.frame_mean_max = max(ph.frame_mean_max, s.frame_mean)
     return out
@@ -139,6 +149,22 @@ def late_verdict(late: Late, slack: float = 0.5, ratio: float = 1.25) -> str | N
             f"frame time while writing the area (worst mean {late.area.frame_mean_max} cycles) "
             f"over 10% above the slot's ({late.slot.frame_mean_max})"
         )
+    return None
+
+
+# The late scenario's pass mark, set before its run (coordinator, 2026-12-27): writing the
+# area may cost at most as many late frames per report as writing the slot plus the spread
+# between the slot's reports, with at least this many reports on each side.
+MIN_REPORTS = 20
+
+
+def late_mark(late: Late) -> str | None:
+    """None when the area's late frames per report are within the slot's mean + its spread."""
+    if late.slot.reports < MIN_REPORTS or late.area.reports < MIN_REPORTS:
+        return f"too few perf reports (slot {late.slot.reports}, area {late.area.reports}; need {MIN_REPORTS})"
+    a, s, sd = late.area.per_report(), late.slot.per_report(), late.slot.spread()
+    if a > s + sd:
+        return f"late frames per report while writing the area {a:.2f} > slot {s:.2f} + spread {sd:.2f}"
     return None
 
 
