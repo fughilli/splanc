@@ -3568,3 +3568,156 @@ fn a_control_reaches_a_member_listed_before_its_session_handshake() {
     assert_eq!(st.resealed, 1, "sealed anew for c once");
     assert!(r.latency_ms[1] < 1_000, "c answered the copy at RESEND_US: {:?}", r.latency_ms);
 }
+
+// ---- Mesh-only members, "camp" (docs/design/mesh-discovery-invite.md §18) ----
+
+/// Invite lamp `x` (fresh, on the mesh's channel) through the gateway and wait for it to join.
+fn invite_join(w: &mut World, x: usize) {
+    w.nodes[x].stack.disco.hello = true;
+    w.power_on(x, None);
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    w.run_until(12_000, |w| w.nodes[GW].stack.gw_nearby.get(id(x)).is_some_and(|l| l.e.has_key)).expect("listed");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(x)).unwrap();
+    let cmd = sign_invite(w, &w.admin, id(x), l.e.key_hash, l.e.nonce);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_until(20_000, |w| is_member(w, x)).expect("joined");
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, false);
+}
+
+/// An invited lamp camps (§18): it never needs the AP, its radio sits on the mesh channel,
+/// a reboot brings it back camped, and when the AP (so the gateway and the app-provisioned
+/// member) moves channel it finds the mesh again by sweeping and takes controls there.
+#[test]
+fn an_invited_member_camps_and_follows_the_mesh_to_a_new_channel() {
+    let mut w = room(3, 51);
+    let c = creds(&w);
+    form(&mut w, &[0, 1], &c, 300, 15_000);
+    let home = w.nodes[GW].stack.membership.state.unwrap().channel;
+    assert!(!w.nodes[GW].stack.membership.state.unwrap().camp, "app-provisioned lamps do not camp");
+    // The AP's channel: the gateway and b are associated there; c is on it too (fresh).
+    for i in 0..3 {
+        w.nodes[i].radio_ch = home;
+    }
+    w.unlock_and_sync(GW, SESSION, &[1], 10_000).expect("b syncs");
+    invite_join(&mut w, 2);
+    let s = w.nodes[2].stack.membership.state.unwrap();
+    assert!(s.camp, "an invited lamp camps");
+    assert_eq!(s.channel, home);
+    w.nodes[2].radio_ch = 0; // it is on no AP: only camping tunes its radio
+    w.run_until(15_000, |w| w.nodes[2].synced(SESSION)).expect("c syncs");
+    assert_eq!(w.air.chan(w.nodes[2].index), home, "camped on the mesh channel");
+
+    // A reboot: back camped (through the persisted bytes), a member again on the same channel.
+    w.reboot(2);
+    w.run_until(15_000, |w| is_member(w, 2) && w.nodes[2].synced(SESSION)).expect("back as a member");
+    assert!(w.nodes[2].stack.membership.state.unwrap().camp, "camp survives a reboot");
+    assert_eq!(w.air.chan(w.nodes[2].index), home);
+
+    // The AP moves to another channel: the gateway and b follow it (as the firmware's
+    // ChannelRule `Followed` does); c, camped on the old one, hears nothing and sweeps.
+    let to = if home == 11 { 1 } else { 11 };
+    for i in 0..2 {
+        w.nodes[i].radio_ch = to;
+        w.nodes[i].stack.set_channel(to);
+    }
+    let ms = w.run_until(40_000, |w| w.nodes[2].stack.membership.state.is_some_and(|s| s.channel == to) && w.air.chan(w.nodes[2].index) == to).unwrap_or_else(|| {
+        panic!("c never found the mesh on {to}: camp {:?} chan {}", w.nodes[2].stack.camp.stats, w.air.chan(w.nodes[2].index))
+    });
+    let st = w.nodes[2].stack.camp.stats;
+    eprintln!("camp: found the mesh on ch {to} {ms} ms after the move; {st:?}");
+    // The design's worst case (§18.2): lost clock, the home dwell, then the 12 other channels;
+    // plus one advert period for the dwell that finds it.
+    use splanc_mesh::camp::{CAMP_LOST_US, HOME_DWELL_US, SWEEP_DWELL_US};
+    let promise = (CAMP_LOST_US + HOME_DWELL_US + 12 * SWEEP_DWELL_US) / 1_000 + 1_000;
+    assert!(ms <= promise, "found within {promise} ms: {ms} ms");
+    assert_eq!((st.sweeps, st.found), (1, 1));
+    // Controls reach it on the new channel.
+    w.run_ms(3_000);
+    let sent = control(&mut w, 0x5c01, Targets::All);
+    w.run_until(3_000, |w| w.nodes[2].controls().iter().any(|c| c.2 == 0x5c01)).unwrap_or_else(|| panic!("no control on the new channel (sent at {sent})"));
+    // The new channel is persisted: a reboot comes back on it.
+    w.reboot(2);
+    w.run_until(15_000, |w| is_member(w, 2)).expect("member after the reboot");
+    assert_eq!(w.nodes[2].stack.membership.state.unwrap().channel, to);
+    assert_eq!(w.nodes[2].stack.camp.stats.sweeps, 0, "no sweep needed after the reboot");
+}
+
+/// Train 1227-485 mesh_invite attempt 1: the camped member's own Bluetooth connects (two,
+/// ~7 s) kept its radio deaf; the lost clock ran through them, it swept off the mesh's channel
+/// and lost every control for the rest of the phase. Its own connect is not a lost mesh: no
+/// sweep, and the next control reaches it on home.
+#[test]
+fn a_camped_member_deaf_in_its_own_bluetooth_connect_does_not_sweep() {
+    use splanc_mesh::ble_leg::{Order, Why};
+    let mut w = room(3, 52);
+    let c = creds(&w);
+    form(&mut w, &[0, 1], &c, 300, 15_000);
+    let home = w.nodes[GW].stack.membership.state.unwrap().channel;
+    for i in 0..3 {
+        w.nodes[i].radio_ch = home;
+    }
+    w.unlock_and_sync(GW, SESSION, &[1], 10_000).expect("b syncs");
+    invite_join(&mut w, 2);
+    assert!(w.nodes[2].stack.membership.state.unwrap().camp);
+    w.nodes[2].radio_ch = 0;
+    w.run_until(15_000, |w| w.nodes[2].synced(SESSION)).expect("c syncs");
+    w.run_ms(2_000);
+    // 8.5 s in its own full-duty connects (two ran back to back on rig-2, then nothing was heard until
+    // the next advert): deaf to the mesh both ways, longer than CAMP_LOST_US.
+    for ms in (0..8_500).step_by(10) {
+        let t = w.local(2);
+        if let Some(b) = w.nodes[2].stack.node.backhaul.ble_leg() {
+            b.connecting = Some((Order::Connect { addr: [9; 6], node: 0x2002, gentle: false }, Why::Parent, t));
+        }
+        for i in 0..2 {
+            w.air.link_loss(i, 2, if ms < 8_500 { 1.0 } else { 0.0 });
+        }
+        w.run_ms(10);
+    }
+    if let Some(b) = w.nodes[2].stack.node.backhaul.ble_leg() {
+        b.connecting = None;
+    }
+    for i in 0..2 {
+        w.air.link_loss(i, 2, 0.0);
+    }
+    // Then 5 s more of listening.
+    w.run_ms(5_000);
+    let st = w.nodes[2].stack.camp.stats;
+    eprintln!("own connect 8.5 s: camp {st:?}, chan {}", w.air.chan(w.nodes[2].index));
+    assert_eq!(st.sweeps, 0, "its own connect counted as a lost mesh: {st:?}");
+    assert_eq!(w.air.chan(w.nodes[2].index), home);
+    let sent = control(&mut w, 0x5c11, Targets::All);
+    w.run_until(3_000, |w| w.nodes[2].controls().iter().any(|c| c.2 == 0x5c11)).unwrap_or_else(|| panic!("no control after its connect (sent at {sent})"));
+}
+
+/// Camp off (the admin's set_camp, or new Wi-Fi credentials): the lamp's radio is the
+/// device's again; camp on: it tunes to the mesh channel.
+#[test]
+fn set_camp_turns_mesh_only_mode_off_and_on() {
+    let mut w = room(3, 53);
+    let c = creds(&w);
+    form(&mut w, &[0, 1], &c, 300, 15_000);
+    let home = w.nodes[GW].stack.membership.state.unwrap().channel;
+    for i in 0..3 {
+        w.nodes[i].radio_ch = home;
+    }
+    w.unlock_and_sync(GW, SESSION, &[1], 10_000).expect("b syncs");
+    invite_join(&mut w, 2);
+    assert!(w.nodes[2].stack.membership.set_camp(false), "changed");
+    assert!(!w.nodes[2].stack.membership.set_camp(false), "unchanged");
+    w.nodes[2].radio_ch = 6;
+    w.run_ms(500);
+    assert_eq!(w.air.chan(w.nodes[2].index), 6, "not camping: the device's channel");
+    let t = w.local(2);
+    assert!(w.nodes[2].stack.camp_step(t).is_none());
+    assert!(w.nodes[2].stack.membership.set_camp(true));
+    w.run_ms(500);
+    assert_eq!(w.air.chan(w.nodes[2].index), home, "camping: the mesh channel");
+    // Leaving the mesh drops camp with the state.
+    w.nodes[2].stack.leave();
+    let t = w.local(2);
+    assert!(w.nodes[2].stack.camp_step(t).is_none());
+}
