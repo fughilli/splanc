@@ -63,8 +63,13 @@ enum {
   LK_MQ_CANCEL = 2,
   // The persisted deck-A effect frame (/lfs/fx.pb). REPLY: its bytes (empty: none).
   LK_MQ_EFFECT_FILE = 3,
+  // LK_MQ_STAGE with the share's age (#1939): op, id (u32), apply_at_ms (u32), age_ms (u32:
+  // how long ago the share reached the front end, its fetch included), then the frame. A
+  // user choice on the P4 since then wins over it (REPLY result 2). Sent only to a P4 whose
+  // status has LK_ST_STAGE_AGE (an older P4 answers an unknown op with an empty REPLY).
+  LK_MQ_STAGE_AGED = 4,
 };
-enum { LK_STAGE_HDR = 9, LK_STAGE_RESULT_LEN = 5 };
+enum { LK_STAGE_HDR = 9, LK_STAGE_AGED_HDR = 13, LK_STAGE_RESULT_LEN = 5 };
 
 // Header `flags`.
 enum {
@@ -155,7 +160,9 @@ enum {
   // The session is owner-unlocked (kiosk_unlock on it; the P4's kiosk gate is per session):
   // the BLE central, and wss sessions 1..3 (lk_unlock_bit).
   LK_ST_UNLOCKED_BLE = 1 << 1,
-  LK_ST_UNLOCKED_WS1 = 1 << 2,
+  LK_ST_UNLOCKED_WS1 = 1 << 2,  // .. 1 << 4 (sessions 1..3)
+  // The P4 takes LK_MQ_STAGE_AGED (#1939).
+  LK_ST_STAGE_AGE = 1 << 5,
 };
 
 // The LK_ST_UNLOCKED_* bit of front-end session `session` (0: none, never unlocked).
@@ -249,8 +256,9 @@ static inline bool lk_timebase_parse(const uint8_t *p, size_t n, lk_timebase *t)
 }
 
 // The REPLY to LK_MQ_STAGE: the P4's lm_mesh_stage result (1 staged, 0 its time has passed
-// or there is no time base: dispatch it now, -1 refused), then the id of an earlier staged
-// frame it replaced (0: none).
+// or there is no time base: dispatch it now, -1 refused, 2 the user chose something else
+// for its deck since the share arrived: only ever to LK_MQ_STAGE_AGED), then the id of an
+// earlier staged frame it replaced (0: none).
 static inline void lk_stage_result_pack(int8_t r, uint32_t replaced_id, uint8_t out[LK_STAGE_RESULT_LEN]) {
   out[0] = (uint8_t)r;
   lk_put32(out + 1, replaced_id);
@@ -258,7 +266,7 @@ static inline void lk_stage_result_pack(int8_t r, uint32_t replaced_id, uint8_t 
 static inline bool lk_stage_result_parse(const uint8_t *p, size_t n, int8_t *r, uint32_t *replaced_id) {
   if (n != LK_STAGE_RESULT_LEN) return false;
   *r = (int8_t)p[0];
-  if (*r < -1 || *r > 1) return false;
+  if (*r < -1 || *r > 2) return false;
   *replaced_id = lk_get32(p + 1);
   return true;
 }

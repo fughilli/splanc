@@ -465,9 +465,14 @@ extern "C" void lm_mesh_status_fill(uint32_t *fps, uint32_t *brightness, uint32_
   *firmware = 1;
 }
 extern "C" bool lm_mesh_user_chose_since(uint32_t, int64_t) { return false; }
-extern "C" int32_t lm_mesh_stage(const uint8_t *, uint32_t, uint32_t, int64_t, const uint8_t **replaced) {
+static int32_t g_stage_result = 1;
+static int64_t g_stage_since = 0;
+static size_t g_stage_len = 0;
+extern "C" int32_t lm_mesh_stage(const uint8_t *, uint32_t len, uint32_t, int64_t since_us, const uint8_t **replaced) {
   *replaced = nullptr;
-  return 1;
+  g_stage_since = since_us;
+  g_stage_len = len;
+  return g_stage_result;
 }
 extern "C" uint32_t lm_mesh_staged_take(const uint8_t **) { return 0; }
 extern "C" void lm_mesh_staged_cancel() {}
@@ -541,6 +546,10 @@ const std::vector<std::vector<uint8_t>> &osc_received() { return g_osc; }
 std::vector<uint8_t> reply_for(size_t len) {
   return {'O', 'K', (uint8_t)len, (uint8_t)(len >> 8), (uint8_t)(len >> 16), (uint8_t)(len >> 24)};
 }
+
+void p4_stage_result(int32_t r) { g_stage_result = r; }
+int64_t p4_stage_since_us() { return g_stage_since; }
+size_t p4_stage_len() { return g_stage_len; }
 
 void inject_to_p4(const lk_header &h, const uint8_t *payload) {
   std::vector<uint8_t> f(LK_HEADER + h.len);

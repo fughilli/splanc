@@ -153,7 +153,7 @@ bool g_tls_persisted = false;
 struct {
   uint32_t forwarded, unavailable, local, mesh_app, mesh_ctl, mesh_ctl_failed, mesh_sends, mesh_local_failed,
       mesh_uploads, mesh_upload_nomem;
-  uint32_t staged, stage_late, stage_refused, stage_unsent, loaded, load_refused, fx_fetches, kiosk_refused;
+  uint32_t staged, stage_late, stage_refused, stage_superseded, stage_unsent, loaded, load_refused, fx_fetches, kiosk_refused;
 } g_stats;
 // The lowest free internal heap seen since the last status line (sampled every loop).
 uint32_t g_heap_window_min = UINT32_MAX;
@@ -530,10 +530,11 @@ void poll_staged_reports() {
 void stage_remove(int i) { g_stage[i] = g_stage[--g_n_stage]; }
 }  // namespace
 
-// The P4 holds the user's choices (#1939): it checks them when the stage reaches it.
+// The P4 holds the user's choices (#1939): the stage carries the share's age there
+// (frontend_mesh_stage), and the P4 answers 2 for one the user chose over since.
 extern "C" bool lm_mesh_user_chose_since(uint32_t, int64_t) { return false; }
 
-extern "C" int32_t lm_mesh_stage(const uint8_t *frame, uint32_t len, uint32_t apply_at_ms, int64_t,
+extern "C" int32_t lm_mesh_stage(const uint8_t *frame, uint32_t len, uint32_t apply_at_ms, int64_t since_us,
                                  const uint8_t **replaced) {
   *replaced = nullptr;
   poll_staged_reports();
@@ -547,7 +548,9 @@ extern "C" int32_t lm_mesh_stage(const uint8_t *frame, uint32_t len, uint32_t ap
   const uint32_t id = g_stage_id;
   int8_t r = -1;
   uint32_t replaced_id = 0;
-  if (frontend_mesh_stage(id, apply_at_ms, frame, len, &r, &replaced_id) != 0) {
+  const int64_t age_ms = (esp_timer_get_time() - since_us) / 1000;
+  const uint32_t age = age_ms <= 0 ? 0 : age_ms >= (int64_t)UINT32_MAX ? UINT32_MAX : (uint32_t)age_ms;
+  if (frontend_mesh_stage(id, apply_at_ms, age, frame, len, &r, &replaced_id) != 0) {
     g_stats.stage_unsent++;
     return 0;
   }
@@ -563,6 +566,8 @@ extern "C" int32_t lm_mesh_stage(const uint8_t *frame, uint32_t len, uint32_t ap
     g_stats.staged++;
   } else if (r == 0) {
     g_stats.stage_late++;
+  } else if (r == 2) {
+    g_stats.stage_superseded++;
   } else {
     g_stats.stage_refused++;
   }
@@ -1103,11 +1108,13 @@ void log_status() {
     }
     if (g_stats.mesh_app || g_stats.mesh_ctl || lm_mesh_on_now()) {
       snprintf(line, sizeof line,
-               "[relay] mesh app=%u ctl=%u ctl_failed=%u kiosk_refused=%u staged=%u late=%u refused=%u unsent=%u "
+               "[relay] mesh app=%u ctl=%u ctl_failed=%u kiosk_refused=%u staged=%u late=%u refused=%u chosen_over=%u "
+               "unsent=%u "
                "loaded=%u load_refused=%u fx=%s%u/%u fetches=%u\n",
                (unsigned)g_stats.mesh_app, (unsigned)g_stats.mesh_ctl, (unsigned)g_stats.mesh_ctl_failed,
                (unsigned)g_stats.kiosk_refused, (unsigned)g_stats.staged, (unsigned)g_stats.stage_late,
-               (unsigned)g_stats.stage_refused, (unsigned)g_stats.stage_unsent, (unsigned)g_stats.loaded,
+               (unsigned)g_stats.stage_refused, (unsigned)g_stats.stage_superseded, (unsigned)g_stats.stage_unsent,
+               (unsigned)g_stats.loaded,
                (unsigned)g_stats.load_refused, fx_current() ? "" : "stale:", (unsigned)g_fx_len, (unsigned)g_fx_gen,
                (unsigned)g_stats.fx_fetches);
       Log().print(line);

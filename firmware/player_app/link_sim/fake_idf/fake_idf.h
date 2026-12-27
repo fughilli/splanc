@@ -35,7 +35,8 @@ inline void *heap_caps_malloc(size_t n, uint32_t caps) {
   return (caps & MALLOC_CAP_DMA) && g_no_dma_heap ? nullptr : malloc(n);
 }
 void heap_caps_free(void *p);  // sim.cc: counts the card's aligned buffers
-inline size_t heap_caps_get_free_size(uint32_t) { return 0; }
+// 64 KiB free (room for the P4's shared-effect load stack), none of DMA when g_no_dma_heap.
+inline size_t heap_caps_get_free_size(uint32_t caps) { return (caps & MALLOC_CAP_DMA) && g_no_dma_heap ? 0 : 64 * 1024; }
 inline size_t heap_caps_get_largest_free_block(uint32_t) { return 0; }
 
 // -- FreeRTOS (one thread: mutexes always succeed; a delay runs the other chip) --------
