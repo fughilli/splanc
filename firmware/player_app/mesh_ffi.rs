@@ -2289,6 +2289,8 @@ pub(crate) mod test_fx {
         pub static MESH_S: Cell<Option<u32>> = const { Cell::new(None) };
         /// fx.pb is there but lm_mesh_effect_file can't read it (no heap).
         pub static UNREAD: Cell<bool> = const { Cell::new(false) };
+        /// lm_mesh_effect_file calls (each one costs the loop when memory is short).
+        pub static READS: Cell<u32> = const { Cell::new(0) };
     }
     /// fx.pb is written (the counter moves); `known`: the mesh can read it now.
     pub fn write(bytes: &[u8], known: bool) {
@@ -2326,7 +2328,8 @@ mod stubs {
     }
     #[no_mangle]
     extern "C" fn lm_mesh_effect_file(buf: *mut u8, cap: u32) -> u32 {
-        use crate::test_fx::{FILE, KNOWN, UNREAD};
+        use crate::test_fx::{FILE, KNOWN, READS, UNREAD};
+        READS.with(|r| r.set(r.get() + 1));
         if !KNOWN.with(|k| k.get()) || UNREAD.with(|u| u.get()) {
             return 0;
         }

@@ -572,6 +572,8 @@ pub struct BlobState {
     /// The last synced mesh second + 1 this run saw (a record made without synced time
     /// came after it: [`LocalLook::observe`]).
     pub look_floor_s: u32,
+    /// fx.pb couldn't be read on the last try (no heap): the next try waits LOOK_POLL_US.
+    pub look_unread: bool,
     pub mesh_fx: Option<Hash>,
     pub catchups_kept: u32,
     /// A catch-up waiting for fx.pb to be known (its op, since when), and how many timed out.
@@ -984,26 +986,31 @@ fn observe_look(m: &mut Mesh, now_us: i64, force: bool) {
     if known && m.bs.look_gen == Some(gen) {
         return;
     }
-    if !force && !known && now_us - m.bs.look_tried_us < LOOK_POLL_US {
+    if !force && (!known || m.bs.look_unread) && now_us - m.bs.look_tried_us < LOOK_POLL_US {
         return;
     }
     m.bs.look_tried_us = now_us;
     if !known {
         return;
     }
+    m.bs.look_unread = false;
     m.blobs.now_us = now_us;
     let n = unsafe { lm_mesh_effect_file(core::ptr::null_mut(), 0) } as usize;
     let rec = if n == 0 {
         if unsafe { lm_mesh_effect_unread() } != 0 {
             // Not readable now (no heap): no effect is NOT what that says, and dropping the
             // record would lose the ordering rule's time for the effect still showing. Again
-            // on the next call.
+            // in LOOK_POLL_US, not every tick (short of memory, each try costs the loop).
+            m.bs.look_unread = true;
             return;
         }
         None
     } else {
         // Not readable as a blob now (no heap, too big): try again next time it moves.
-        let Some(i) = m.blobs.load_fxpb() else { return };
+        let Some(i) = m.blobs.load_fxpb() else {
+            m.bs.look_unread = true; // (as above: again in LOOK_POLL_US)
+            return;
+        };
         let now_s = look_now_s(m, now_us);
         Some(LocalLook::observe(m.bs.look, m.blobs.s[i].hash, m.bs.mesh_fx, now_s, m.bs.look_floor_s))
     };
@@ -1743,7 +1750,15 @@ mod tests {
         test_fx::write(&e2, true);
         test_fx::UNREAD.with(|u| u.set(true));
         b.tick(2_000_000);
+        // Not again every tick while it can't be read (short of memory each try costs the
+        // loop): once per LOOK_POLL_US.
+        let reads = test_fx::READS.with(|r| r.get());
+        for t in 1..10 {
+            b.tick(2_000_000 + t * 100_000);
+        }
+        assert_eq!(test_fx::READS.with(|r| r.get()), reads, "no tries within LOOK_POLL_US");
         b.tick(3_000_000);
+        assert!(test_fx::READS.with(|r| r.get()) > reads, "tried again after LOOK_POLL_US");
         assert_eq!(b.m().bs.look, Some(old));
         assert_eq!(stored_record(), Some(old), "not removed");
         test_fx::UNREAD.with(|u| u.set(false));

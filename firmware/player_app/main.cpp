@@ -870,6 +870,7 @@ static void ws_drop(uint16_t close_code) {
 // are at the end of this file (out of the code ahead of render_task, whose flash-cache
 // layout is load-bearing: docs/design/flash-auto-suspend.md "Code layout").
 static int fs_wq_open(const char *path, FILE **out);
+static int32_t fs_wq_len(const char *path);
 static void fs_wq_drain_here();
 static bool g_fs_writer_on = false;  // a writer task exists (or is being made)
 // With no heap for the writer task, the loop writes the queue one file per pass (answering
@@ -1129,6 +1130,10 @@ extern "C" uint32_t lm_mesh_effect_unread() { return g_fx_file_unread ? 1 : 0; }
 extern "C" uint32_t lm_mesh_effect_file(uint8_t *buf, uint32_t cap) {
   g_fx_file_unread = false;
   if (!fs_ok) return 0;
+  if (buf == nullptr) {  // its size: a queued write's length, without copying it (fs_wq_open)
+    int32_t q = fs_wq_len(kEffectPath);
+    if (q >= 0) return (uint32_t)q;
+  }
   FILE *f = fs_open(kEffectPath, "rb");
   if (f == nullptr) {
     g_fx_file_unread = errno != ENOENT;
@@ -8514,6 +8519,16 @@ static int fsmem_close(void *c) {
 
 // 1: `path` is pending: *out is a FILE over its data, or nullptr for a pending removal.
 // 0: not pending (read the flash). -1: pending but no heap for the copy.
+// The length of `path`'s pending write (0: a pending removal), or -1 when nothing is pending.
+static int32_t fs_wq_len(const char *path) {
+  if (g_fs_wq_mtx == nullptr) return -1;
+  fs_wq_lock();
+  const fs_wq::Op *op = g_fs_wq.find(path);
+  const int32_t n = op == nullptr ? -1 : op->remove ? 0 : (int32_t)op->len;
+  fs_wq_unlock();
+  return n;
+}
+
 static int fs_wq_open(const char *path, FILE **out) {
   *out = nullptr;
   if (g_fs_wq_mtx == nullptr) return 0;
@@ -8528,7 +8543,14 @@ static int fs_wq_open(const char *path, FILE **out) {
       errno = ENOENT;
       return 1;
     }
-    FsMem *m = static_cast<FsMem *>(malloc(offsetof(FsMem, d) + (len ? len : 1)));
+    // Short of memory, a read of a pending file fails without trying: a failed malloc logs
+    // its backtrace (the heap-failure hook), and the mesh asks again every tick. At 570+570
+    // with the phone net about to fire that was 96 failed 932 B copies of a queued fx.pb in
+    // 4 s, 26,206 log lines dropped, and the writer task starved of CPU behind them (fx.pb
+    // took 6.56 s to write).
+    const size_t need = offsetof(FsMem, d) + (len ? len : 1);
+    if (heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) < need) return -1;
+    FsMem *m = static_cast<FsMem *>(malloc(need));
     if (m == nullptr) return -1;
     fs_wq_lock();
     op = g_fs_wq.find(path);  // (the writer may have finished it meanwhile)
