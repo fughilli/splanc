@@ -25,7 +25,7 @@
 
 #include "firmware/p4/link/link_codec.h"
 #include "firmware/p4/link/link_mesh.h"
-#include "incident.h"  // P4 link loss: an incident record (weak: absent in the host sim)
+#include "incident.h"  // P4 link loss: an incident record (weak: an image may lack the ring)
 #include "netstack_transport.h"
 
 namespace {

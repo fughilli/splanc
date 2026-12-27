@@ -128,6 +128,17 @@ struct WsSend {
 const std::vector<WsSend> &ws_sends();
 void clear_ws_sends();
 
+// The telemetry record the stand-in player puts in the P4's HEARTBEAT (lm_link_telemetry).
+std::vector<uint8_t> p4_telemetry();
+
+// The incident records either chip's link code took (lm_incident_capture), oldest first.
+struct Incident {
+  uint8_t kind;  // lm_incident::Kind
+  std::string tag;
+  int32_t arg;
+};
+const std::vector<Incident> &incidents();
+
 // C6 send slots in use right now (queued, not yet read by the P4).
 int c6_slots_busy();
 

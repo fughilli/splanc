@@ -14,5 +14,8 @@ cc_test(
         "-g",
     ],
     linkopts = ["-fsanitize=address"],
+    # The dynamic-buffer port hooks mbedtls with the ELF linker's --wrap, as on the
+    # device; Apple's linker has no such option.
+    target_compatible_with = ["@platforms//os:linux"],
     deps = ["@embedded//nix:mbedtls_host_asan"],
 )

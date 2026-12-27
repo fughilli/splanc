@@ -286,7 +286,7 @@ def test_ble_advertising_accepts_either_boot_marker():
 # --- stop_on_match: the generated reader, run for real under sh --------------------
 
 # A console that keeps printing until its own 20 s bound (the fake DUT's periodic lines).
-_TICKS = "timeout 20 sh -c 'while :; do printf \"tick\\n\"; sleep 0.1; done'"
+_TICKS = "i=0; while [ $i -lt 200 ]; do printf 'tick\\n'; sleep 0.1; i=$((i+1)); done"
 
 
 def _run_wrapped(cmd: str, timeout: float = 30.0):

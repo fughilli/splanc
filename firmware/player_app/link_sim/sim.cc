@@ -19,6 +19,7 @@
 #include "firmware/p4/c6flash/c6dfu_client.h"
 #include "nvs.h"
 #include "frontend_link.h"
+#include "incident.h"
 #include "netstack_transport.h"
 #include "player_ffi.h"
 
@@ -142,6 +143,7 @@ void run_p4_once() {
 
 std::vector<linksim::Delivered> g_delivered;
 std::vector<std::vector<uint8_t>> g_osc;
+std::vector<linksim::Incident> g_incidents;
 uint8_t g_reply[16];
 
 const uint8_t kSha[32] = {0x5a, 0x5a, 0x5a, 0x5a, 1, 2, 3, 4};
@@ -459,6 +461,18 @@ extern "C" void lm_link_frontend_features(uint32_t) {}
 extern "C" void lm_link_frontend_image(const uint8_t *, int) {}
 extern "C" void lm_link_timebase(bool, int64_t, int32_t, bool) {}
 extern "C" uint32_t lm_link_fx_gen() { return 0; }
+// Weak in the link code (an image may leave them out). Defined here: Apple's linker rejects a
+// weak reference nothing defines, and without them neither path runs.
+extern "C" uint32_t lm_link_telemetry(uint8_t *out, uint32_t cap) {
+  const std::vector<uint8_t> t = linksim::p4_telemetry();
+  if (t.size() > cap) return 0;
+  memcpy(out, t.data(), t.size());
+  return (uint32_t)t.size();
+}
+bool lm_incident_capture(uint8_t kind, const char *tag, int32_t arg, uint8_t) {
+  g_incidents.push_back({kind, tag, arg});
+  return true;
+}
 extern "C" int32_t lm_mesh_member_dispatch(const uint8_t *, uint32_t, uint32_t *code) {
   *code = 0;
   return 0;
@@ -540,6 +554,12 @@ void p4_refuse_len(size_t len) { g_refuse_len = len; }
 int64_t now_us() { return g_now; }
 const std::vector<Delivered> &delivered() { return g_delivered; }
 const std::vector<std::vector<uint8_t>> &osc_received() { return g_osc; }
+const std::vector<Incident> &incidents() { return g_incidents; }
+std::vector<uint8_t> p4_telemetry() {
+  std::vector<uint8_t> t(40);
+  for (size_t i = 0; i < t.size(); i++) t[i] = (uint8_t)(i * 5 + 3);
+  return t;
+}
 
 std::vector<uint8_t> reply_for(size_t len) {
   return {'O', 'K', (uint8_t)len, (uint8_t)(len >> 8), (uint8_t)(len >> 16), (uint8_t)(len >> 24)};
