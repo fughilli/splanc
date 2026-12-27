@@ -238,6 +238,9 @@ export interface MeshStateInfo {
   nearbyMeshes?: MeshNearbyMeshInfo[];
   /** With the mesh off: whether it listens for an open mesh and, if not, why. */
   listen?: MeshListenInfo;
+  /** The invites this gateway sent lately; it repeats one until the fixture has joined, for
+   * 90 s (absent on older firmware). */
+  invites?: MeshInviteInfo[];
 }
 
 /** MeshListen: why a fixture in no mesh is or isn't listening for an open mesh to join. */
@@ -253,6 +256,14 @@ export interface MeshListenInfo {
   leds?: number;
   /** About the most LEDs at which it would have room (0: unknown). */
   maxLeds?: number;
+}
+
+/** MeshInviteStatus. */
+export interface MeshInviteInfo {
+  node: number;
+  /** MeshInviteState: 1 asking, 2 joined, 3 gave up, 4 expired (the nonce it named got too old). */
+  state?: string | number;
+  ageS?: number;
 }
 
 /** A fixture in no mesh this mesh hears (MeshNearby). */
@@ -404,6 +415,7 @@ const ADMIN_ERRORS: Record<string, string> = {
   MESH_ADMIN_UNSUPPORTED: "this fixture cannot do that",
   MESH_ADMIN_NO_MEMORY: "the fixture does not have enough free memory to turn its mesh on",
   MESH_ADMIN_ADMIN_ONLY: "only the mesh's owner can do that",
+  MESH_ADMIN_STALE_NONCE: "that fixture has to be heard again first, try again in a moment",
 };
 const ADMIN_ERROR_NUM = ["", ...Object.keys(ADMIN_ERRORS)];
 
