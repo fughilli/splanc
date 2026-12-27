@@ -4,10 +4,10 @@ updates across that change leave a working lamp (firmware/p4/frontend_area).
 On one P4 board with its C6 (rig-4's esp32p4-c6 units):
 
   upgrade    USB-flash the older release (1.19.x, test-trusted build), provision it, name
-             it and set 1024+1024 LEDs; update it to this tree's package, resetting the P4
-             once near the end of the transfer. The new image boots, uses the front end
-             from after the image (1.19.x wrote the whole payload into the slot), the C6
-             comes up, and the name and LED counts are kept.
+             it and set 512+512 LEDs (see OLD); update it to this tree's package, resetting
+             the P4 once near the end of the transfer. The new image boots, uses the front
+             end from after the image (1.19.x wrote the whole payload into the slot), the
+             C6 comes up, and the name and LED counts are kept. Then 1024+1024.
   area       update this tree's package onto itself (the other slot): the P4 is reset at
              three points while it writes the front end into that slot's area, resuming
              each time; it boots from the area with the C6 up. Perf reports taken between
@@ -15,8 +15,8 @@ On one P4 board with its C6 (rig-4's esp32p4-c6 units):
              writes the slot (what an update does today).
   area 2     once more, into the first slot, reset after the last chunk and before the
              boot record is switched: both slots now hold the new layout.
-  downgrade  update the older package back (over two new-layout slots): it boots, the C6 comes up on that image's
-             front end, settings kept.
+  downgrade  back to 512+512, then update the older package back (over two new-layout
+             slots): it boots, the C6 comes up on that image's front end, settings kept.
   late       this tree with a running effect, updated onto itself, perf reports between
              chunks only (no resets): the late-frame comparison on its own.
   noareas    USB-flash this tree with a partition table that has an entry at 0x800000: the
@@ -199,14 +199,33 @@ async def _name(url: str, name: str | None) -> str:
         await sock.close()
 
 
-def settings_kept(url: str) -> list[str]:
+# The older release runs at 512+512, not 1024+1024: 1.19.5 on a P4 whose Ethernet is
+# linked can't keep its C6 link at 1024+1024 (the link's DMA buffers come after the LED
+# buffers there; "[link] out of memory", fixed by #1638/#1703 after 1.19.5), so the lamp
+# answers nothing but "player unavailable" and the gate could only pass on a board
+# without an Ethernet cable. 512+512 is that image's boot size (no resize reboot).
+OLD = Shape(512, 512, 0)
+BIG = Shape(1024, 1024, 0)
+
+
+def counts(s: Shape) -> tuple[int, int]:
+    return (s.gpio0, s.gpio1)
+
+
+def configure(url: str, shape: Shape) -> None:
+    asyncio.run(_configure(url, shape))
+    if (got := lamp(asyncio.run(_hardware(url, RESTART_S)))) is None or got.counts != counts(shape):
+        raise HarnessError(f"not at {shape.gpio0}+{shape.gpio1}: {got}")
+
+
+def settings_kept(url: str, shape: Shape) -> list[str]:
     why = []
     name = asyncio.run(_name(url, None))
     if name != NAME:
         why.append(f"device name {name!r}, not {NAME!r}")
-    big = lamp(asyncio.run(_hardware(url, RESTART_S)))
-    if big is None or big.counts != (1024, 1024):
-        why.append(f"LED counts not kept: {big}")
+    got = lamp(asyncio.run(_hardware(url, RESTART_S)))
+    if got is None or got.counts != counts(shape):
+        why.append(f"LED counts not kept ({shape.gpio0}+{shape.gpio1}): {got}")
     return why
 
 
@@ -255,14 +274,8 @@ def scenario_chain(res: Reservation, args, old_pkg: bytes, new_pkg: bytes) -> li
     with res.forward(host, port) as local:
         url = f"wss://localhost:{local}/ws"
         asyncio.run(_name(url, NAME))
-        # 1024+1024 with Ethernet and a running effect: the frames the late-frame check reads.
         os.environ.setdefault("HITL_FXB_RUNFILE", "_main/pi/hitl/harness/plasmaHueFixed.fxb")
-        asyncio.run(_configure(url, Shape(1024, 1024, 0)))
-        if (big := lamp(asyncio.run(_hardware(url, RESTART_S)))) is None or big.counts != (
-            1024,
-            1024,
-        ):
-            raise HarnessError(f"not at 1024+1024: {big}")
+        configure(url, OLD)
 
         # upgrade: 1.19.x writes it all into its slot.
         _, mark = since(res, 0)
@@ -272,7 +285,9 @@ def scenario_chain(res: Reservation, args, old_pkg: bytes, new_pkg: bytes) -> li
         )
         boot = wait_boot(res, mark)
         why += [f"upgrade: {w}" for w in core.check_boot(boot, areas=True, from_slot=True)]
-        why += [f"upgrade: {w}" for w in settings_kept(url)]
+        why += [f"upgrade: {w}" for w in settings_kept(url, OLD)]
+        # 1024+1024 with Ethernet and a running effect: the frames the late-frame check reads.
+        configure(url, BIG)
 
         # area: this tree onto itself, reset three times inside the area's part.
         image = oc.split_package(new_pkg)[1]
@@ -288,7 +303,7 @@ def scenario_chain(res: Reservation, args, old_pkg: bytes, new_pkg: bytes) -> li
         if not core.INTO_AREA.search(boot):
             why.append("area: the receiver never wrote the front end into an area")
         why += [f"area: {w}" for w in core.check_boot(boot, areas=True, from_slot=False)]
-        why += [f"area: {w}" for w in settings_kept(url)]
+        why += [f"area: {w}" for w in settings_kept(url, BIG)]
         late = core.late_by_phase(samples, split)
         print(f"[late] slot {late.slot} area {late.area}", flush=True)
         if v := core.late_verdict(late):
@@ -305,14 +320,16 @@ def scenario_chain(res: Reservation, args, old_pkg: bytes, new_pkg: bytes) -> li
         if not core.INTO_AREA.search(boot):
             why.append("area 2: the receiver never wrote the front end into an area")
         why += [f"area 2: {w}" for w in core.check_boot(boot, areas=True, from_slot=False)]
-        why += [f"area 2: {w}" for w in settings_kept(url)]
+        why += [f"area 2: {w}" for w in settings_kept(url, BIG)]
 
-        # downgrade: the older package back, over two slots of the new layout.
+        # downgrade: the older package back, over two slots of the new layout (at the
+        # older release's size, see OLD).
+        configure(url, OLD)
         _, mark = since(res, 0)
         asyncio.run(update(url, old_pkg, cuts=[], on_cut=None, perf=False, downgrade=True))
         boot = wait_boot(res, mark)
         why += [f"downgrade: {w}" for w in core.check_old_boot(boot)]
-        why += [f"downgrade: {w}" for w in settings_kept(url)]
+        why += [f"downgrade: {w}" for w in settings_kept(url, OLD)]
     return why
 
 
@@ -360,10 +377,18 @@ def run(args) -> int:
     why: list[str] = []
     board = args.device
     for name in args.scenarios.split(","):
-        res = Reservation(server=args.server, owner=args.owner, sku="esp32p4-c6", device=board)
+        # Every scenario runs at 1024+1024 with Ethernet: only a board with the Ethernet
+        # cap can hold that (and later scenarios stay on the board the first one got).
+        res = Reservation(
+            server=args.server,
+            owner=args.owner,
+            sku="esp32p4-c6",
+            device=board,
+            require_caps=["ethernet"],
+        )
         try:
             res.acquire()
-            board = board or res.device
+            board = board or res.unit or None
             print(f"[fe] {name} on {board}", flush=True)
             if name == "chain":
                 why += scenario_chain(res, args, old_pkg, new_pkg)
@@ -379,6 +404,7 @@ def run(args) -> int:
             oc.OtaError,
             subprocess.CalledProcessError,
             RuntimeError,
+            SystemExit,  # hitl_map_upload gives up on a lamp that never answers this way
         ) as e:
             why.append(f"{name}: {e}")
         finally:
