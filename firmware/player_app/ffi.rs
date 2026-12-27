@@ -2771,11 +2771,19 @@ unsafe fn note_user_choice(frame: &[u8], ok: bool) {
 
 /// A deck load that main.cpp did itself (load_stored_effect, lm_fxs_load): as above.
 pub(crate) unsafe fn note_user_load(d: usize, ok: bool) {
+    note_user_load_at(d, ok, clock_ffi::raw_mono_us());
+}
+
+/// As [`note_user_load`], at `at_us` (a scene cue notes both decks at its own arrival).
+/// Whether it counted as the user's.
+pub(crate) unsafe fn note_user_load_at(d: usize, ok: bool, at_us: i64) -> bool {
     if ok && !LOADS_NOT_USER && !REPLAYING && !kiosk_ffi::deck_scratch(d) && !kiosk_ffi::msg_locked() {
         if let Some(t) = (*addr_of_mut!(USER_CHOICE_US)).get_mut(d) {
-            *t = clock_ffi::raw_mono_us();
+            *t = at_us;
+            return true;
         }
     }
+    false
 }
 
 /// The applied staged frame, its length, its outcome (1 loaded, 2 refused, 3 superseded) and deck,
