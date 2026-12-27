@@ -211,8 +211,8 @@ uint32_t lm_mesh_kind() __attribute__((weak));
 #ifndef LM_MESH_FRONTEND
 // May this LED setup turn the mesh on (main.cpp, mesh_led_limit.h)? Unset: yes.
 uint32_t lm_mesh_leds_ok() __attribute__((weak));
-// Heap refusals since the first call (main.cpp).
-void lm_heap_refused(uint32_t *all, uint32_t *pieces, uint32_t *buffers) __attribute__((weak));
+// Refusals of the memory Bluetooth asks for (is_bluetooth) since the first call (main.cpp).
+uint32_t lm_heap_refused() __attribute__((weak));
 #endif
 uint32_t lm_mesh_state_load(uint8_t *buf, uint32_t cap) __attribute__((weak));
 // safe_start.h (weak: the loader and the P4's front end have none).
@@ -558,7 +558,7 @@ bool on() {
   }
   g_mesh = j.result;
 #ifndef LM_MESH_FRONTEND
-  g_net.strikes = 0;  // however it started: what a phone went without before is no reason now
+  g_net.clear();
 #endif
   ns_mesh_aux(g_mesh)[0] = reinterpret_cast<uintptr_t>(lock);
   memset(tick_stack(), 0xA5, kTickStack);  // painted: MESH INFO reports its high water
@@ -1178,18 +1178,9 @@ void phone_net() {
   if (g_net_disabled) return;
 #endif
   if (!ns_mesh_size || !lm_heap_refused) return;
-  static lm_mesh_phone_net::Answers answers;
   static int64_t say_ms = 0;
-  const uint32_t ms = (uint32_t)millis();
-  const bool phone = improv_ble_central_connected();
-  const bool wait[2] = {player_ble_notify_hold(ms, UINT32_MAX), improv_ble_notify_hold(ms, UINT32_MAX)};
-  lm_mesh_phone_net::Refused refused;
-  lm_heap_refused(&refused.all, &refused.pieces, &refused.buffers);
-  answers.step(wait[0] || wait[1], phone, refused);
-  const int64_t now = esp_timer_get_time() / 1000;
-  lm_mesh_phone_net::In in = {now,         g_mesh != nullptr && !ns_mesh_get(g_mesh, 10), phone,
-                              refused.all, answers.delivered,                             answers.broken,
-                              now - (uint32_t)(ms - improv_ble_last_acl_ms())};
+  const lm_mesh_phone_net::In in = {esp_timer_get_time() / 1000, g_mesh != nullptr && !ns_mesh_get(g_mesh, 10),
+                                    improv_ble_central_connected(), lm_heap_refused()};
   const int64_t t0 = esp_timer_get_time();
   switch (g_net.step(in)) {
     case Act::kTell:
@@ -1209,9 +1200,12 @@ void phone_net() {
         }
         g_spare = nullptr;
       }
-      if (answers.broken) improv_ble_request_disconnect();  // it waits in vain: it connects again, with memory
       Console().printf("[mesh] phone net: mesh off in %lu us, back in %lu s without a phone\n",
                        (unsigned long)(esp_timer_get_time() - t0), (unsigned long)(g_net.wait / 1000));
+      break;
+    case Act::kCut:
+      Console().printf("[mesh] phone net: ending the phone's link (it may wait in vain: it connects again, with memory)\n");
+      improv_ble_request_disconnect();
       break;
     case Act::kOn:
       if (!has_state()) break;  // it was taken out of its mesh meanwhile: discovery's business
@@ -1224,10 +1218,9 @@ void phone_net() {
   }
   if (in.now_ms >= say_ms) {
     say_ms = in.now_ms + 30000;
-    Console().printf("[mesh] phone net: fired=%lu back=%lu refused=%lu lost=%lu answered=%lu off=%d wait_s=%lu\n",
+    Console().printf("[mesh] phone net: fired=%lu back=%lu refused=%lu off=%d wait_s=%lu\n",
                      (unsigned long)g_net.fired, (unsigned long)g_net.back, (unsigned long)in.refused,
-                     (unsigned long)(refused.pieces + refused.buffers), (unsigned long)in.delivered, g_net.off ? 1 : 0,
-                     (unsigned long)(g_net.wait / 1000));
+                     g_net.off ? 1 : 0, (unsigned long)(g_net.wait / 1000));
   }
 }
 #endif
