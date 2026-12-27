@@ -10,7 +10,7 @@
 use core::mem::MaybeUninit;
 
 use ledmapper_netstack::ble::att::AttPdu;
-use ledmapper_netstack::blemesh::{self, Handles, MeshLink, Rx as MeshRx};
+use ledmapper_netstack::blemesh::{self, Handles, LinkStats, MeshLink, Rx as MeshRx};
 use ledmapper_netstack::gatt::{GATT_RSP_MAX, GATT_VAL_MAX};
 use ledmapper_netstack::ble::{AclPacket, L2capReassembler};
 use ledmapper_netstack::hci::{self, acl, BleHost, HostState, H4_ACL, H4_EVT, LINK_2M};
@@ -516,7 +516,14 @@ pub extern "C" fn ns_ble_on_hci(pkt: *const u8, len: u32, out: *mut u8, cap: u32
                         // central asks no connection parameters (it chose them).
                         MESH_CONNECTING = false;
                         if let Some(h) = player_handles() {
-                            MESH.start_central(h);
+                            match mesh_make() {
+                                Some(m) => m.start_central(h),
+                                None => {
+                                    // No room for the link: close it, as a failed setup.
+                                    MESH_CLOSE = true;
+                                    mesh_event(MESH_EV_DOWN, [0; 6]);
+                                }
+                            }
                         }
                         return if n == 0 { 0 } else { copy_out(b.as_slice(), out, cap) };
                     }
@@ -537,10 +544,10 @@ pub extern "C" fn ns_ble_on_hci(pkt: *const u8, len: u32, out: *mut u8, cap: u32
                     PLAYER_RX.release();
                     PLAYER_TX_BUF.free();
                     PLAYER_TX_OFF = 0;
-                    if MESH.active {
+                    if mesh().is_some_and(|m| m.active) {
                         mesh_event(MESH_EV_DOWN, HOST.peer());
-                        MESH.reset();
                     }
+                    mesh_free();
                     MESH_CLOSE = false;
                 }
             }
@@ -587,10 +594,11 @@ pub extern "C" fn ns_ble_on_hci(pkt: *const u8, len: u32, out: *mut u8, cap: u32
             let Some(pdu) = AttPdu::parse(&l2[4..]) else {
                 return 0;
             };
-            if unsafe { MESH.active && MESH.central } && matches!(pdu.opcode, 0x01 | 0x03 | 0x0b | 0x13 | 0x1b) {
+            let central_link = unsafe { mesh().filter(|m| m.active && m.central) };
+            if let (Some(m), true) = (central_link, matches!(pdu.opcode, 0x01 | 0x03 | 0x0b | 0x13 | 0x1b)) {
                 // The mesh link's GATT client: the peer's responses and notifications.
                 unsafe {
-                    match MESH.on_att(pdu.opcode, pdu.params) {
+                    match m.on_att(pdu.opcode, pdu.params) {
                         MeshRx::Data(v) => PLAYER_RX.push(v),
                         MeshRx::Up => mesh_event(MESH_EV_UP_CENTRAL, HOST.peer()),
                         MeshRx::Failed => MESH_CLOSE = true,
@@ -613,11 +621,17 @@ pub extern "C" fn ns_ble_on_hci(pkt: *const u8, len: u32, out: *mut u8, cap: u32
                     PLAYER_RX.push(&pdu.params[2..]);
                     PLAYER_WRITES = PLAYER_WRITES.wrapping_add(1);
                     PLAYER_ACTIVITY = PLAYER_ACTIVITY.wrapping_add(1);
-                    if !MESH.active && blemesh::frame_head(PLAYER_RX.buf.as_slice()).is_some_and(|(mesh, _)| mesh) {
+                    if !mesh().is_some_and(|m| m.active) && blemesh::frame_head(PLAYER_RX.buf.as_slice()).is_some_and(|(mesh, _)| mesh) {
                         // Another lamp linked to this one for the mesh (it writes mesh frames).
                         if let Some(h) = player_handles() {
-                            MESH.start_peripheral(h, svc.db.att_mtu());
-                            mesh_event(MESH_EV_UP_PERIPHERAL, HOST.peer());
+                            match mesh_make() {
+                                Some(m) => {
+                                    m.start_peripheral(h, svc.db.att_mtu());
+                                    mesh_event(MESH_EV_UP_PERIPHERAL, HOST.peer());
+                                }
+                                // No room for the link: close it, as a failed setup.
+                                None => MESH_CLOSE = true,
+                            }
                         }
                     }
                 }
@@ -712,8 +726,43 @@ pub extern "C" fn ns_ble_poll_notify(out: *mut u8, cap: u32) -> u32 {
 /// and sends it via ns_ble_player_notify.
 // --- The mesh's BLE link (docs/design/mesh-discovery-invite.md §7; netstack blemesh.rs) ---
 
-/// The link (one per lamp: one BLE connection).
-static mut MESH: MeshLink = MeshLink::new();
+/// The link (one per lamp: one BLE connection), on the heap only while a mesh link is up
+/// (made when this lamp connects as central for the mesh, or a central writes mesh frames;
+/// freed when the connection ends). Null otherwise: ~330 B of static RAM a lamp paid at every
+/// boot before MESH ON's block, which no longer fit at 580+580 LEDs on a C6. Without room the
+/// link is refused (closed; MESH INFO counts it in `setup_failed`), as a failed setup is.
+static mut MESH: *mut MeshLink = core::ptr::null_mut();
+/// The link's counters while no link is up (they run on across links).
+static mut MESH_STATS: LinkStats = LinkStats { frames_tx: 0, writes: 0, notifies: 0, credit_waits: 0, setup_failed: 0 };
+
+/// The mesh link, if one is up.
+unsafe fn mesh() -> Option<&'static mut MeshLink> {
+    MESH.as_mut()
+}
+
+/// The mesh link, made now (None: no room; counted as a failed setup).
+unsafe fn mesh_make() -> Option<&'static mut MeshLink> {
+    if MESH.is_null() {
+        let p = malloc(core::mem::size_of::<MeshLink>()) as *mut MeshLink;
+        if p.is_null() {
+            MESH_STATS.setup_failed = MESH_STATS.setup_failed.wrapping_add(1);
+            return None;
+        }
+        p.write(MeshLink::new());
+        (*p).stats = MESH_STATS;
+        MESH = p;
+    }
+    MESH.as_mut()
+}
+
+/// The connection ended: keep the counters, free the link.
+unsafe fn mesh_free() {
+    if let Some(m) = mesh() {
+        MESH_STATS = m.stats;
+        free(MESH as *mut u8);
+        MESH = core::ptr::null_mut();
+    }
+}
 /// A mesh connection attempt is outstanding, and the host's failure count seen last.
 static mut MESH_CONNECTING: bool = false;
 static mut MESH_FAILED_SEEN: u32 = 0;
@@ -762,7 +811,7 @@ pub extern "C" fn ns_ble_mesh_connect(addr: *const u8, gentle: u32) -> u32 {
 #[no_mangle]
 pub extern "C" fn ns_ble_mesh_disconnect() {
     unsafe {
-        if MESH.active {
+        if mesh().is_some_and(|m| m.active) {
             MESH_CLOSE = true;
         } else if HOST.connecting() {
             HOST.cancel_connect();
@@ -792,13 +841,13 @@ pub extern "C" fn ns_ble_mesh_event(addr: *mut u8) -> u32 {
 /// The current connection carries the mesh (it is not an app's session).
 #[no_mangle]
 pub extern "C" fn ns_ble_mesh_link() -> u32 {
-    unsafe { (MESH.active || HOST.connecting()) as u32 }
+    unsafe { (mesh().is_some_and(|m| m.active) || HOST.connecting()) as u32 }
 }
 
 /// A frame can be queued on the link now.
 #[no_mangle]
 pub extern "C" fn ns_ble_mesh_ready() -> u32 {
-    unsafe { MESH.ready() as u32 }
+    unsafe { mesh().is_some_and(|m| m.ready()) as u32 }
 }
 
 /// Queue one mesh frame on the link: 1 if taken.
@@ -807,7 +856,7 @@ pub extern "C" fn ns_ble_mesh_send(frame: *const u8, len: u32) -> u32 {
     if frame.is_null() {
         return 0;
     }
-    unsafe { MESH.queue(core::slice::from_raw_parts(frame, len as usize)) as u32 }
+    unsafe { mesh().is_some_and(|m| m.queue(core::slice::from_raw_parts(frame, len as usize))) as u32 }
 }
 
 /// One mesh frame the link delivered (into `out`): its length, 0 if none.
@@ -831,14 +880,12 @@ pub extern "C" fn ns_ble_mesh_poll(out: *mut u8, cap: u32) -> u32 {
             return if HOST.disconnect_cmd(&mut b) > 0 { copy_out(b.as_slice(), out, cap) } else { 0 };
         }
         let Some(conn) = HOST.conn_handle() else { return 0 };
-        if !MESH.active {
-            return 0;
-        }
+        let Some(m) = mesh().filter(|m| m.active) else { return 0 };
         let mut att = [0u8; GATT_RSP_MAX];
-        let mut n = MESH.poll_setup(&mut att);
+        let mut n = m.poll_setup(&mut att);
         // A peripheral's notifications share the TX characteristic: never mid-reply.
-        if n == 0 && (MESH.central || PLAYER_TX_OFF >= PLAYER_TX_BUF.len()) {
-            n = MESH.poll_tx(&mut att);
+        if n == 0 && (m.central || PLAYER_TX_OFF >= PLAYER_TX_BUF.len()) {
+            n = m.poll_tx(&mut att);
         }
         if n == 0 {
             return 0;
@@ -855,15 +902,12 @@ pub extern "C" fn ns_ble_mesh_stats(out: *mut u32) {
         return;
     }
     let o = unsafe { core::slice::from_raw_parts_mut(out, 6) };
-    let m = unsafe { &*core::ptr::addr_of!(MESH) };
-    o.copy_from_slice(&[
-        m.active as u32 | (m.central as u32) << 1 | (m.setup as u32) << 4,
-        m.mtu() as u32,
-        m.stats.frames_tx,
-        m.stats.writes,
-        m.stats.notifies,
-        m.stats.credit_waits,
-    ]);
+    // No link up: the counters kept since the last one, flags 0, the default MTU.
+    let (flags, mtu, st) = match unsafe { mesh() } {
+        Some(m) => (m.active as u32 | (m.central as u32) << 1 | (m.setup as u32) << 4, m.mtu() as u32, m.stats),
+        None => (0, 23, unsafe { MESH_STATS }),
+    };
+    o.copy_from_slice(&[flags, mtu, st.frames_tx, st.writes, st.notifies, st.credit_waits]);
 }
 
 #[no_mangle]

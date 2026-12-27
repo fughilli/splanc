@@ -3269,8 +3269,10 @@ __attribute__((noinline)) static int scene_message(const uint8_t *in, size_t len
   int32_t n = lm_scene_handle(msg, len, file, flen, next, LM_SCENE_FILE_CAP, &nlen, (int64_t)millis(), tx, sizeof tx);
   const bool cue = lm_envelope_arm(msg, len) == kArmCueScene;
   if (cue && line != nullptr) lm_scene_status_line(reinterpret_cast<uint8_t *>(line), 128);
+  const uint32_t scene_no_room = lm_scene_take_no_room();
   xSemaphoreGive(player_mutex);
   fs_prefetch_drop();
+  if (scene_no_room != 0) Log().printf("[scene] no room for the scene state (%u B): refused, busy\n", (unsigned)scene_no_room);
   if (cue && line != nullptr) Log().printf("%s\n", line);
   free(line);
   if (nlen != SIZE_MAX) {
@@ -5949,8 +5951,10 @@ static void schedule_begin() {
   uint8_t *scenes = fs_ok ? scene_read_file(&slen) : nullptr;
   if (scenes != nullptr && slen > 0) {
     xSemaphoreTake(player_mutex, portMAX_DELAY);
-    lm_scene_boot(scenes, slen);
+    const bool room = lm_scene_boot(scenes, slen);
+    const uint32_t need = lm_scene_take_no_room();
     xSemaphoreGive(player_mutex);
+    if (!room) Log().printf("[scene] boot: no room for the scene state (%u B): scenes unavailable until a store or cue\n", (unsigned)need);
   }
   free(scenes);
 }
