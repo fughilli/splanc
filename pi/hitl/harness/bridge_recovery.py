@@ -7,7 +7,7 @@
                known-good image (§2.4). That only happens on a boot, by itself; the sign of it
                is a bridge that answers ping (the recovery stage 1 has the LAN) but not SSH.
                While that holds, wait for the rewrite and the reboot.
-  3. poe       still down: power-cycle its PoE port (poe_switch, port 1 only). A cold boot
+  3. poe       still down: power-cycle its PoE port (poe_switch, the bridge's port only). A cold boot
                re-enters 1 and 2: a firmware or kernel hang gets another boot, a card that
                can't be read netboots. Wait again.
 
