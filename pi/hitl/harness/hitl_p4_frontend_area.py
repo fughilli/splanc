@@ -59,8 +59,11 @@ NAME = "fe-area-gate"
 
 
 def live_serial(res: Reservation) -> str:
-    """The reservation's serial capture so far, without resetting anything."""
-    p = res.ssh(serial_capture.fetch_cmd(res._serial_dir()), capture=True, timeout=60, _raw=True)
+    """The reservation's serial capture so far, read in place: the capture keeps running
+    (serial_capture.fetch_cmd would stop it, and every boot after would go unseen)."""
+    d = res._serial_dir()
+    cmd = f'for f in {d}/*.log; do echo "{serial_capture.FILE_MARK}${{f##*/}}"; cat "$f"; done'
+    p = res.ssh(cmd, capture=True, timeout=60, _raw=True)
     return "\n".join(serial_capture.parse_fetch(p.stdout or "").values())
 
 
@@ -147,13 +150,15 @@ async def update(
                     last_perf = time.monotonic()
                     await sock.send(oc.client(get_perf_report=oc.pb.GetPerfReport()))
                     r = await _arm(sock, "perf_report")
+                    # BASIC fills the per-frame ticks; the report's own rollups stay 0.
+                    fc = [t.frame_cycles for t in r.ticks if t.frame_cycles]
                     samples.append(
                         core.PerfSample(
                             offset,
                             r.overruns,
                             r.dropped_frames,
-                            r.frame_cycles_max,
-                            r.frame_cycles_mean,
+                            max(fc, default=r.frame_cycles_max),
+                            sum(fc) // len(fc) if fc else r.frame_cycles_mean,
                         )
                     )
             if not cut and cuts and offset >= cuts[0]:

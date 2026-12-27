@@ -118,6 +118,11 @@ def late_verdict(late: Late, slack: float = 0.5, ratio: float = 1.25) -> str | N
     a, s = late.area.per_report(), late.slot.per_report()
     if a > s * ratio + slack:
         return f"late frames per report while writing the area {a:.2f} > slot {s:.2f}"
+    if late.slot.frame_mean_max and late.area.frame_mean_max > late.slot.frame_mean_max * 1.10:
+        return (
+            f"frame time while writing the area (worst mean {late.area.frame_mean_max} cycles) "
+            f"over 10% above the slot's ({late.slot.frame_mean_max})"
+        )
     return None
 
 
