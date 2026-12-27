@@ -1121,10 +1121,19 @@ extern "C" uint32_t lm_mesh_look_store(const uint8_t *buf, uint32_t len) {
 // Effect sharing (mesh M6, mesh_blob.rs): the persisted deck-A frame is a blob a member may
 // already hold (and what a gateway's catch-up sends), a shared effect is staged for the
 // render task, and the loaded one is persisted here (loopTask) like a deck-A upload.
+// Set when the last lm_mesh_effect_file found fx.pb but couldn't read it (no heap for the
+// read of a queued write): its 0 then means "not now", never "no effect" (which would drop
+// the LocalLook record, mesh_blob.rs observe_look).
+static bool g_fx_file_unread = false;
+extern "C" uint32_t lm_mesh_effect_unread() { return g_fx_file_unread ? 1 : 0; }
 extern "C" uint32_t lm_mesh_effect_file(uint8_t *buf, uint32_t cap) {
+  g_fx_file_unread = false;
   if (!fs_ok) return 0;
   FILE *f = fs_open(kEffectPath, "rb");
-  if (f == nullptr) return 0;
+  if (f == nullptr) {
+    g_fx_file_unread = errno != ENOENT;
+    return 0;
+  }
   uint32_t n = 0;
   if (buf == nullptr) {
     if (fseek(f, 0, SEEK_END) == 0) {

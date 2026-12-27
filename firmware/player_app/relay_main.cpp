@@ -634,7 +634,7 @@ void poll_fx_copy() {
     Log().print(line);
     frontend_link_log(line);  // on the P4's console too, where the rig reads it
   }
-  if (n < 0) {
+  if (n < 0 || n == 1) {  // no answer, or (1 byte) the P4 couldn't read fx.pb now: ask again
     free(b);
     return;
   }
@@ -650,6 +650,8 @@ void poll_fx_copy() {
 }
 }  // namespace
 
+// The copy is only made current from a whole answer (poll_fx_copy), so its 0 is "no effect".
+extern "C" uint32_t lm_mesh_effect_unread() { return 0; }
 extern "C" uint32_t lm_mesh_effect_file(uint8_t *buf, uint32_t cap) {
   if (!fx_current() || g_fx_len == 0) return 0;
   if (buf == nullptr) return g_fx_len;
