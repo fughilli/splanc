@@ -23,7 +23,10 @@
 //! [`UNCONFIRMED_QUICK`] times in a row: a fresh lamp has no clock until a
 //! round confirms one, and every minute without it misses schedules. A
 //! random 0..1/8 of the interval is added so a room of lamps doesn't poll in
-//! lockstep.
+//! lockstep. A good round on a new network whose error bound is over
+//! [`FINE_ERR_US`] (a slow round trip at boot) is followed by another after
+//! [`COARSE_RETRY_S`], up to [`COARSE_QUICK`] times, so the clock gets a fine
+//! sample within seconds instead of a minute (the clock takes the better one).
 //!
 //! The caller drives it on one task: [`Client::poll`] until it returns `None`
 //! (each `Some` is a datagram to send), [`Client::on_udp`] for every datagram
@@ -70,6 +73,13 @@ pub const FAIL_MAX_S: u32 = 300;
 /// retry, s, and how many in a row before the normal backoff.
 pub const UNCONFIRMED_RETRY_S: u32 = 3;
 pub const UNCONFIRMED_QUICK: u8 = 2;
+/// A sample less certain than this (µs) leaves the lamp out of step with the
+/// others: on a new network the next round follows after [`COARSE_RETRY_S`].
+pub const FINE_ERR_US: i64 = 50_000;
+/// The wait after a coarse good round, s.
+pub const COARSE_RETRY_S: u32 = 3;
+/// Quick rounds after coarse ones per network (until a fine sample).
+pub const COARSE_QUICK: u8 = 2;
 /// The wait after a kiss-o'-death, s.
 pub const KOD_WAIT_S: u32 = 300;
 
@@ -322,12 +332,16 @@ pub struct Client {
     deadline: i64,
     sport: u16,
     floor: RxFloor,
-    /// The synced backoff interval, s (0: no good round on this network yet).
+    /// The synced backoff interval, s (0: no good round on this network yet, or
+    /// only coarse ones followed by a quick round).
     interval_s: u32,
     /// The last accepted sample: (UTC − mono, at mono).
     last_offset: Option<(i64, i64)>,
     /// Quick retries after unconfirmed rounds since the last good round.
     quick: u8,
+    /// Quick rounds left after coarse good rounds on this network (0 once a
+    /// fine sample came).
+    coarse_left: u8,
     outcome: Option<Outcome>,
     rng: u32,
     pub stats: Stats,
@@ -356,6 +370,7 @@ impl Client {
             interval_s: 0,
             last_offset: None,
             quick: 0,
+            coarse_left: COARSE_QUICK,
             outcome: None,
             rng: if seed == 0 { 0x9e37_79b9 } else { seed },
             stats: Stats {
@@ -461,6 +476,7 @@ impl Client {
         self.interval_s = 0;
         self.stats.fails_in_row = 0;
         self.quick = 0;
+        self.coarse_left = COARSE_QUICK;
         self.phase = self.idle_phase();
         self.next_at = now + SEC;
     }
@@ -477,6 +493,7 @@ impl Client {
         self.interval_s = 0;
         self.stats.fails_in_row = 0;
         self.quick = 0;
+        self.coarse_left = COARSE_QUICK;
         self.phase = self.idle_phase();
         self.next_at = now + FIRST_DELAY_US;
     }
@@ -854,18 +871,28 @@ impl Client {
         match outcome {
             Outcome::Synced(s) => {
                 self.last_offset = Some((s.unix_us - s.at_mono_us, s.at_mono_us));
-                self.interval_s = if self.interval_s == 0 {
-                    SYNCED_FIRST_S
+                // A coarse sample on a new network: ask again in a few seconds, and
+                // leave the backoff where it was (the quick round is not a step of it).
+                let repoll = s.err_us > FINE_ERR_US && self.coarse_left > 0;
+                if repoll {
+                    self.coarse_left -= 1;
                 } else {
-                    (self.interval_s.saturating_mul(2)).min(SYNCED_MAX_S)
-                };
+                    if s.err_us <= FINE_ERR_US {
+                        self.coarse_left = 0;
+                    }
+                    self.interval_s = if self.interval_s == 0 {
+                        SYNCED_FIRST_S
+                    } else {
+                        (self.interval_s.saturating_mul(2)).min(SYNCED_MAX_S)
+                    };
+                }
                 self.stats.synced += 1;
                 self.stats.fails_in_row = 0;
                 self.quick = 0;
                 self.stats.last_server = s.server;
                 self.stats.last_delay_us = s.delay_us;
                 self.stats.last_sync_mono_us = Some(now);
-                let iv = self.interval_s;
+                let iv = if repoll { COARSE_RETRY_S } else { self.interval_s };
                 self.next_at = now + iv as i64 * SEC + self.jitter_us(iv);
             }
             Outcome::Failed(f) => {

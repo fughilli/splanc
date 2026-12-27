@@ -20,7 +20,12 @@
 //! An offer is taken when its current uncertainty is lower than that of the
 //! clock's sample (rank breaks ties), or when the clock's sample has gone stale. A taken offer
 //! steps the clock when the correction is over `step_threshold_us` (or the clock
-//! was invalid) and slews it otherwise.
+//! was invalid) and slews it otherwise. One exception: while the clock still
+//! runs on its first sample (no later offer taken, at most
+//! `first_step_window_us` old), an offer from the same source that is at least
+//! twice as certain steps it too, so a coarse first SNTP sample (a slow round
+//! trip at boot) is not slewed out for minutes. Every later correction under
+//! the threshold, and any from another source, is slewed.
 
 use crate::carry::CarryRecord;
 use crate::civil::DateTime;
@@ -164,6 +169,10 @@ impl Offer {
 pub struct Config {
     /// Corrections larger than this step the clock; smaller ones slew, µs.
     pub step_threshold_us: i64,
+    /// While the first sample is at most this old and no other offer was
+    /// taken since, an offer from its source at least twice as certain steps
+    /// the clock, µs.
+    pub first_step_window_us: i64,
     /// Fastest slew, ppm (500 ppm: 1 s takes ~33 min).
     pub max_slew_ppm: u32,
     /// An offer that disagrees with a fresh, better-ranked source by more than
@@ -189,6 +198,7 @@ pub struct Config {
 impl Config {
     pub const DEFAULT: Config = Config {
         step_threshold_us: 1_000_000,
+        first_step_window_us: 60_000_000,
         max_slew_ppm: 500,
         sanity_window_us: 60_000_000,
         // 2026-01-01T00:00:00Z: nothing earlier is plausible for this firmware.
@@ -405,7 +415,13 @@ impl WallClock {
                         current_err_us: cur_unc,
                     });
                 }
-                if delta.saturating_abs() > self.cfg.step_threshold_us {
+                // The clock still runs on its first sample, and this one from the
+                // same source is clearly better: correct it now, not over minutes.
+                let first_fix = self.gen == 1
+                    && offer.source == cur.source
+                    && now_mono_us.saturating_sub(cur.at_mono_us) <= self.cfg.first_step_window_us
+                    && new_unc.saturating_mul(2) <= cur_unc;
+                if delta.saturating_abs() > self.cfg.step_threshold_us || (first_fix && delta != 0) {
                     self.slew_r0_us = 0;
                     Applied::Step { delta_us: delta }
                 } else {

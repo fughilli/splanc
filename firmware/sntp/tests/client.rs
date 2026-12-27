@@ -2,7 +2,7 @@
 //! the pool through DNS), the two-server cross-check, backoff, kiss-o'-death, stray
 //! and spoofed replies, and the RX-stamp correction.
 
-use ledmapper_sntp::client::{Name, DEFAULT_SERVER};
+use ledmapper_sntp::client::{Name, COARSE_QUICK, COARSE_RETRY_S, DEFAULT_SERVER, FINE_ERR_US};
 use ledmapper_sntp::ntp;
 use ledmapper_sntp::{Client, Config, Fail, Network, Outcome, Phase, Tx};
 
@@ -551,4 +551,63 @@ fn names() {
     assert!(Name::new(&[b'a'; 65]).is_none());
     assert!(Name::new(b"").unwrap().is_empty());
     assert_eq!(DEFAULT_SERVER, b"pool.ntp.org");
+}
+
+/// CI train 1227-500 (rig-4): both pool servers answered the first round after
+/// 339 ms, biased 110 ms (the lamp's clock ±176 ms); the next round took 76 ms.
+fn coarse_first_round() -> Srv {
+    Srv::Good {
+        err_us: -110_000,
+        owd_us: 169_500,
+    }
+}
+
+#[test]
+fn a_coarse_first_round_is_followed_by_a_quick_one() {
+    let mut w = World::new(
+        vec![(POOL_A, coarse_first_round()), (POOL_B, coarse_first_round())],
+        Some(vec![POOL_A, POOL_B]),
+    );
+    let mut c = Client::new(41);
+    c.set_network(net(&[]), w.now);
+    let s = synced(w.run_round(&mut c, 10));
+    assert!((338_000..=341_000).contains(&s.delay_us), "{s:?}");
+    assert!(s.err_us > FINE_ERR_US, "{s:?}");
+    let n = c.next_in_s(w.now).unwrap();
+    assert!(n <= COARSE_RETRY_S + 1, "{n}");
+    assert_eq!(c.interval_s(), 0, "the quick round is not a backoff step");
+    w.servers.iter_mut().for_each(|s| s.1 = good(38_000));
+    let s = synced(w.run_round(&mut c, 10));
+    assert!((75_000..=78_000).contains(&s.delay_us), "{s:?}");
+    assert!(s.err_us <= FINE_ERR_US, "{s:?}");
+    // Fine: the normal schedule, which a later coarse round doesn't shorten.
+    assert_eq!(c.interval_s(), 64);
+    assert!((63..=73).contains(&c.next_in_s(w.now).unwrap()));
+    w.servers.iter_mut().for_each(|s| s.1 = coarse_first_round());
+    synced(w.run_round(&mut c, 100));
+    assert_eq!(c.interval_s(), 128);
+    assert!(c.next_in_s(w.now).unwrap() >= 127);
+}
+
+#[test]
+fn quick_rounds_after_coarse_ones_are_bounded() {
+    let mut w = World::new(
+        vec![(POOL_A, coarse_first_round()), (POOL_B, coarse_first_round())],
+        Some(vec![POOL_A, POOL_B]),
+    );
+    let mut c = Client::new(43);
+    c.set_network(net(&[]), w.now);
+    let mut waits = vec![];
+    for _ in 0..=COARSE_QUICK {
+        synced(w.run_round(&mut c, 100));
+        waits.push(c.next_in_s(w.now).unwrap());
+    }
+    assert!(waits[..COARSE_QUICK as usize].iter().all(|&n| n <= COARSE_RETRY_S + 1), "{waits:?}");
+    assert!((63..=73).contains(&waits[COARSE_QUICK as usize]), "{waits:?}");
+    // A new network may ask quickly again.
+    let mut n2 = net(&[]);
+    n2.ip = [10, 42, 0, 78];
+    c.set_network(n2, w.now);
+    synced(w.run_round(&mut c, 100));
+    assert!(c.next_in_s(w.now).unwrap() <= COARSE_RETRY_S + 1);
 }
