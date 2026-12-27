@@ -207,7 +207,7 @@ pub(crate) fn report_invite(m: &Mesh, now: i64, w: &mut Buf<'_>) -> bool {
     let st = &x.stats;
     write!(
         w,
-        "[inv] window_ms={} held={} heard={} not_mine={} stale={} foreign={} held_n={} confirmed={} bad_sig={} accepted={} carried={} delivered={}",
+        "[inv] window_ms={} held={} heard={} not_mine={} stale={} foreign={} held_n={} confirmed={} bad_sig={} accepted={} carried={} delivered={} repeated={} inviting={:?}",
         (x.window_until_us - now).max(0) / 1000,
         x.held.is_some_and(|(_, until)| now < until) as u8,
         st.heard,
@@ -220,6 +220,8 @@ pub(crate) fn report_invite(m: &Mesh, now: i64, w: &mut Buf<'_>) -> bool {
         st.accepted,
         st.carried,
         st.delivered,
+        st.repeated,
+        m.stack.invites().next().map(|i| (i.target, i.state, i.sends)),
     )
     .is_ok()
 }
