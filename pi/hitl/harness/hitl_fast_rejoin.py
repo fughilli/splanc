@@ -170,6 +170,11 @@ def run(args) -> int:
                 rounds.append(r)
                 serial = r.pop("serial", "")
                 _log("ROUND_JSON " + json.dumps(r))
+                if r.get("resends"):
+                    _log(
+                        f"[fast_rejoin] round {i} {mode}: the console missed a command, re-sent"
+                        f" {r['resends']}x ({'lost' if r.get('injection_lost') else 'then acknowledged'})"
+                    )
                 if args.log_dir:
                     os.makedirs(args.log_dir, exist_ok=True)
                     with open(os.path.join(args.log_dir, f"round{i:02d}-{mode}.log"), "w") as f:
@@ -181,10 +186,20 @@ def run(args) -> int:
     finally:
         res.release()
     g = core.grade(rounds, bounds, min(args.rounds, args.min_rounds))
+    # verdict_core judges the failure markers (the RESULT line's verdict=FAIL) only before
+    # the first bench line: a lost console command alone is the bench's failure, but one
+    # next to a real problem must not hide it, so then the bench lines come last.
+    bench = [core.BENCH_PREFIX + b for b in g["bench"]]
+    if not g["problems"]:
+        for b in bench:
+            _log(b)
     _log("FAST_REJOIN_JSON " + json.dumps(g))
     _log(core.result_line(res._unit, g))
     for p in g["problems"]:
         _log(f"  PROBLEM: {p}")
+    if g["problems"]:
+        for b in bench:
+            _log(b)
     return 0 if g["verdict"] == "PASS" else 1
 
 
