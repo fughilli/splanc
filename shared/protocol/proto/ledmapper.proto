@@ -1819,6 +1819,9 @@ message MeshState {
   // Why this fixture, in no mesh, is or isn't listening for an open mesh to join (with the
   // mesh off; unset from firmware before it). 37 is mesh-only members' `camp` (#1217).
   MeshListen listen = 38;
+  // The invites sent from this gateway lately (at most two, the newest per fixture). It sends
+  // an invite again until the fixture is a member, for 90 s (design §6.2).
+  repeated MeshInviteStatus invites = 39;
 }
 
 // Whether a fixture in no mesh listens for an open mesh (show mode, mesh.md §7.3a), and if
@@ -1999,7 +2002,7 @@ message MeshNearbyWatch {
 message MeshNearby {
   uint32 node = 1;
   // Its device-key hash and a nonce it gave out (what an invite names); empty until a hello
-  // (Wi-Fi) or a link (BLE) gave them.
+  // (Wi-Fi) or a link (BLE) gave them, and again while the nonce is too old to invite with.
   bytes key_hash = 2;
   uint32 nonce = 3;
   uint32 firmware = 4;
@@ -2016,6 +2019,26 @@ message MeshNearby {
   // It has a touch sensor: outside its pairing window an invite waits a minute for a touch
   // on the lamp (otherwise it needs a power cycle first).
   bool touch = 12;
+}
+
+enum MeshInviteState {
+  MESH_INVITE_UNKNOWN = 0;
+  // Sent, and sent again until the fixture has joined.
+  MESH_INVITE_ASKING = 1;
+  // It is a member: the gateway hears it in the mesh.
+  MESH_INVITE_JOINED = 2;
+  // It did not join in time (or the app that invited it is gone): invite it again.
+  MESH_INVITE_GAVE_UP = 3;
+  // It did not join before the nonce the invite names got too old, so the fixture may refuse
+  // it: read MeshState.nearby and invite it again.
+  MESH_INVITE_EXPIRED = 4;
+}
+
+message MeshInviteStatus {
+  uint32 node = 1;
+  MeshInviteState state = 2;
+  // Since the invite.
+  uint32 age_s = 3;
 }
 
 // Another mesh in range (design §5.4).
@@ -2058,6 +2081,10 @@ enum MeshAdminError {
   MESH_ADMIN_NO_MEMORY = 10;
   // Only the mesh's owner (the admin key's own grant) may do this; a delegate may not.
   MESH_ADMIN_ADMIN_ONLY = 11;
+  // invite: the fixture has given out a newer nonce, or gave this one out minutes ago, and
+  // may no longer honour it. Nothing was sent; the members listen for the fixture again
+  // now. Read MeshState.nearby and invite it with the nonce there.
+  MESH_ADMIN_STALE_NONCE = 12;
 }
 
 message MeshAdminResult {

@@ -1076,7 +1076,11 @@ impl Membership {
                 if s.mode == Mode::Locked {
                     s.allow.add(key_hash);
                 }
-                let slot = self.admitted.iter().position(|a| a.is_none_or(|(_, until)| now_us >= until)).unwrap_or(0);
+                // The same lamp's own slot (a repeated command must not push others out), else
+                // a free one, else the one that ends first.
+                let slot = (self.admitted.iter().position(|a| a.is_some_and(|(k, _)| k == key_hash)))
+                    .or_else(|| (0..ADMITTED).min_by_key(|&i| self.admitted[i].map_or(i64::MIN, |(_, until)| until)))
+                    .unwrap_or(0);
                 self.admitted[slot] = Some((key_hash, now_us + ADMITTED_US));
                 self.gateway_pending.iter_mut().for_each(|p| {
                     if p.is_some_and(|p| p.key_hash == key_hash) {
@@ -1425,6 +1429,25 @@ mod tests {
             assert_eq!(j.hear(t + 2, 1, &acc).1, Note::KeysChanged);
             assert_eq!(j.m.state.unwrap().mesh_key, m.m.state.unwrap().mesh_key);
         }
+    }
+
+    /// The gateway repeats an invite until its lamp joins: one admission, however often it is
+    /// said. More lamps than there is room for push out the one that ends first.
+    #[test]
+    fn a_repeated_admission_keeps_the_others() {
+        let mut m = Dev::new(1);
+        m.m.provision(&creds(true), ProvisionSource::Factory, 0);
+        let mut admit = |t: i64, k: u8| m.m.on_command(t, &Command::Admit { node: k as NodeId, key_hash: [k; 8] });
+        admit(1, 1);
+        for t in 2..20 {
+            admit(t, 2);
+        }
+        for (t, k) in [(20, 3), (21, 4), (22, 5)] {
+            admit(t, k);
+        }
+        let mut left: Vec<u8> = m.m.admitted.iter().flatten().map(|(k, _)| k[0]).collect();
+        left.sort();
+        assert_eq!(left, [2, 3, 4, 5]);
     }
 
     /// Locked: a valid site-secret proof is not enough; the allow-list is.

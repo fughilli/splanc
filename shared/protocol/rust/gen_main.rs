@@ -576,6 +576,7 @@ fn main() -> std::io::Result<()> {
         // The mesh topology (the app's mesh map): mesh_gw.rs encodes it.
         (".ledmapper.v1.MeshMember.neighbours", 8, false),
         (".ledmapper.v1.MeshState.neighbours", 8, false),
+        (".ledmapper.v1.MeshState.invites", 2, false),
     ] {
         if firmware {
             g.configure(field, Config::new().skip(true));
