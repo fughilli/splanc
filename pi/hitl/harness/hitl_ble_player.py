@@ -41,7 +41,7 @@ from bleak.exc import BleakError  # noqa: E402 — after the D-Bus env is set
 
 # Reuse the Improv scan filter + deflaked connect + adapter helpers so this test
 # finds and links the SAME device the onboarding flow does.
-from hitl_improv import _adapter_kwargs, _connect, find  # noqa: E402,F401
+from hitl_improv import _adapter_kwargs, _adapter_lock, _connect, find  # noqa: E402,F401
 
 # Player-transport GATT UUIDs — must match improv_ble.cpp / bleTransport.ts.
 PLAYER_SVC = "9f5b0000-8a2e-4c1d-9b3a-1f0e2d3c4b5a"
@@ -367,21 +367,25 @@ def main() -> int:
     a = ap.parse_args()
     try:
         frames = [base64.b64decode(f) for f in a.frames_b64.split(",") if f]
-        result = asyncio.run(
-            exchange(
-                frames,
-                a.address,
-                a.name,
-                a.scan_seconds,
-                a.timeout,
-                a.connect_tries,
-                a.connect_timeout,
-                a.gap_ms,
-                a.max_link_losses,
-                a.upload_start,
-                a.find_seconds,
+        # The rig's adapter lock for the scan and the link, as Improv provisioning takes it:
+        # BlueZ refuses a second discovery on the adapter (org.bluez.Error.InProgress), so
+        # an unlocked exchange failed other runs' provisioning on the same rig.
+        with _adapter_lock(timeout=90):
+            result = asyncio.run(
+                exchange(
+                    frames,
+                    a.address,
+                    a.name,
+                    a.scan_seconds,
+                    a.timeout,
+                    a.connect_tries,
+                    a.connect_timeout,
+                    a.gap_ms,
+                    a.max_link_losses,
+                    a.upload_start,
+                    a.find_seconds,
+                )
             )
-        )
     except Exception as e:  # noqa: BLE001 — report to the harness as a failed result
         result = {"ok": False, "error": f"{type(e).__name__}: {e}"}
     print(json.dumps(result), flush=True)
