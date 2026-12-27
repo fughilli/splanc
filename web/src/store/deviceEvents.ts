@@ -13,6 +13,8 @@
  * And scenes (net/scenes.ts): one saved, cued or deleted from this phone, with each mesh
  * lamp's answer, so a lamp that refused a cue can be looked up later (owner rule: device
  * events, not toasts).
+ * And a change that didn't reach the mesh (net/client.ts): the gateway kept refusing it as
+ * busy and the app's own re-sends gave up (owner rule: device events, not toasts).
  * The record is open for more kinds (a failed join, an OTA, a crash dump): add
  * a kind, its `abnormal` rule and its sheet line.
  *
@@ -30,7 +32,7 @@ import { closeSignature, isAbnormalClose, type SocketCloseInfo } from "../net/cl
 import type { IncidentRecord } from "../net/deviceLogRecords";
 
 /** Event kinds. Add new kinds here (and to {@link isAbnormal} and the sheet). */
-export type DeviceEventKind = "restart" | "connection" | "address" | "incident" | "scene";
+export type DeviceEventKind = "restart" | "connection" | "address" | "incident" | "scene" | "change";
 
 interface DeviceEventBase {
   /** Unique per event (restart: the device + its boot). */
@@ -120,7 +122,15 @@ export interface SceneEvent extends DeviceEventBase {
   members?: { node: number; name: string; ok: boolean; text: string }[];
 }
 
-export type DeviceEvent = RestartEvent | ConnectionEvent | AddressEvent | IncidentEvent | SceneEvent;
+/** A whole-mesh change the gateway kept refusing (busy) after the app's re-sends
+ * (net/client.ts MESH_BUSY_GIVE_UP_MS): the lamps may still show the value before it. */
+export interface ChangeEvent extends DeviceEventBase {
+  kind: "change";
+  /** "the mesh is busy, try again". */
+  line: string;
+}
+
+export type DeviceEvent = RestartEvent | ConnectionEvent | AddressEvent | IncidentEvent | SceneEvent | ChangeEvent;
 
 /** Repeats of the same close this close together are one entry (sliding). */
 export const COALESCE_MS = 2 * 60_000;
@@ -143,6 +153,8 @@ export function isAbnormal(e: DeviceEvent): boolean {
       return false;
     case "scene":
       return !e.ok;
+    case "change":
+      return true;
   }
 }
 
@@ -165,6 +177,11 @@ export function sceneEvent(
     line: o.line,
     ...(o.members?.length ? { members: o.members.map((m) => ({ ...m })) } : {}),
   };
+}
+
+/** The Events entry for a whole-mesh change that didn't get through (the mesh stayed busy). */
+export function changeEvent(deviceId: string, line: string, nowMs: number): ChangeEvent {
+  return { id: `${deviceId}:change:${nowMs}`, deviceId, kind: "change", at: nowMs, seenAt: nowMs, line };
 }
 
 /** The Events entry for a lamp found at a new address. */

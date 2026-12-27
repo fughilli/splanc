@@ -1,8 +1,8 @@
 /**
  * A whole-mesh change the gateway refuses as busy (MESH_SEND_BUSY: its queue full for a
  * moment, e.g. while a member is restarting) and that nothing awaits (a committed slider
- * value, a brightness) is sent again by itself, with its newest value: no toast, no error
- * state. The user hears of it only when the mesh keeps refusing it for MESH_BUSY_GIVE_UP_MS.
+ * value) is sent again by itself, with its newest value: no toast, no error state. Only when
+ * the mesh keeps refusing it for MESH_BUSY_GIVE_UP_MS does the lamp's Events list say so.
  * An older value never overwrites a newer one that went out meanwhile.
  */
 
@@ -60,6 +60,7 @@ async function meshClient() {
   let timers: { at: number; fn: () => void }[] = [];
   const sockets: FakeSocket[] = [];
   const strays: string[] = [];
+  const lost: string[] = [];
   const client = new LedMapperClient("wss://lamp.test/ws", {
     socketFactory: () => {
       const s = new FakeSocket();
@@ -71,7 +72,7 @@ async function meshClient() {
       timers.push({ at: now + ms, fn });
     },
   });
-  client.events = { onServerError: (code: string) => strays.push(code) };
+  client.events = { onServerError: (code: string) => strays.push(code), onMeshChangeLost: (m: string) => lost.push(m) };
   const p = client.connect();
   const s = sockets[0]!;
   s.open();
@@ -90,7 +91,7 @@ async function meshClient() {
     }
     now = end;
   };
-  return { client, s, strays, advance };
+  return { client, s, strays, lost, advance };
 }
 
 /** The uniform slots a whole-mesh send carried (the client remembers what it relayed). */
@@ -142,21 +143,31 @@ test("an older refused value never overwrites a newer one sent meanwhile", async
   assert.deepEqual(strays, []);
 });
 
-test("the user hears of it only when the mesh keeps refusing it", async () => {
-  const { client, s, strays, advance } = await meshClient();
+test("the lamp's Events hear of it only when the mesh keeps refusing it (no toast)", async () => {
+  const { client, s, strays, lost, advance } = await meshClient();
   client.setUniforms([{ slot: 1, value: [0.5] }], true);
   let m = s.last();
   let tries = 0;
   for (;;) {
     const n = s.sent.length;
     s.refuse(m);
-    if (strays.length > 0) break;
+    if (lost.length > 0) break;
     advance(1000);
     assert.equal(s.sent.length, n + 1, "re-sent");
     m = s.last();
     tries++;
     assert.ok(tries < 20, "gives up in the end");
   }
-  assert.deepEqual(strays, ["mesh"]);
+  assert.equal(lost.length, 1, "one Events entry");
+  assert.deepEqual(strays, [], "no stray error (no toast)");
   assert.ok(tries >= MESH_BUSY_GIVE_UP_MS / 1000 - 1, `gave up after ${tries} re-sends`);
+});
+
+test("a lost change is an abnormal Events entry with its own title", async () => {
+  const { changeEvent, isAbnormal } = await import("../src/store/deviceEvents");
+  const { eventTitle, eventMeta } = await import("../src/ui/screens/deviceEventsSheet");
+  const e = changeEvent("dev-1", "the mesh is busy, try again", 5000);
+  assert.equal(isAbnormal(e), true);
+  assert.equal(eventTitle(e), "A change didn't reach the other lamps");
+  assert.ok(eventMeta(e, 6000).includes("The mesh kept refusing it: the mesh is busy, try again"));
 });

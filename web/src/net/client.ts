@@ -446,6 +446,9 @@ export interface ClientEvents {
   onConnecting?: (attempt: number, url: string) => void;
   /** Any server error message not consumed by a pending request. */
   onServerError?: (code: string, message: string) => void;
+  /** A fire-and-forget whole-mesh change the gateway kept refusing as busy, after the
+   * app's own re-sends (MESH_BUSY_GIVE_UP_MS): for the lamp's Events, not a toast. */
+  onMeshChangeLost?: (message: string) => void;
   /** Fired when we stop auto-retrying a never-connected cert-trust target (see
    * coldRetryLimit): the UI should show the "trust the cert" affordance and wait
    * for the user rather than expect a background reconnect. */
@@ -2907,8 +2910,8 @@ export class LedMapperClient {
 
   /** A fire-and-forget whole-mesh change `op` the gateway refused as busy: send it again
    * after a moment, with only the settings no newer change has sent since (none left: the
-   * newer one carries the newest value; nothing to do). false: give up and let the user
-   * know (MESH_BUSY_GIVE_UP_MS of refusals), or a scheduled change (its moment has passed). */
+   * newer one carries the newest value; nothing to do). false: give up (MESH_BUSY_GIVE_UP_MS
+   * of refusals, or a scheduled change whose moment has passed): the lamp's Events say so. */
   private resendBusy(op: number, msg: ClientMessage): boolean {
     const m = msg as unknown as Record<string, unknown>;
     if (m.applyAtMs !== undefined) return false;
@@ -3009,7 +3012,8 @@ export class LedMapperClient {
         // poll, a uniforms read): that used to reject whichever waiter came first, and a
         // refused slider move then failed, e.g., the update's get_ota_status, whose failure
         // drops the socket. Unknown ops (sent before a reconnect) fail nothing either.
-        if (code === "MESH_SEND_BUSY" && sent && tagged?.awaits === null && this.resendBusy(op, sent)) {
+        if (code === "MESH_SEND_BUSY" && sent && tagged?.awaits === null) {
+          if (!this.resendBusy(op, sent)) this.events.onMeshChangeLost?.(err ?? code);
           for (const fn of this.meshSubs) fn(info.result);
           return;
         }

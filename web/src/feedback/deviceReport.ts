@@ -81,6 +81,8 @@ export function eventSummary(e: DeviceEvent): string {
       return e.line;
     case "scene":
       return `Scene ${e.sceneName || e.sceneId} ${e.action}: ${e.line}`;
+    case "change":
+      return `A whole-mesh change didn't get through: ${e.line}`;
   }
 }
 
@@ -154,7 +156,9 @@ export function buildDeviceReport(input: DeviceReportInput): FeedbackReport {
             ? e.incident.kindName
             : e.kind === "scene"
               ? `scene_${e.action}`
-              : e.close.cause,
+              : e.kind === "change"
+                ? "mesh_change_lost"
+                : e.close.cause,
     flags: "",
     firmware: firmware ?? "none",
   };
@@ -178,7 +182,9 @@ export function buildDeviceReport(input: DeviceReportInput): FeedbackReport {
             ? incidentFields(e)
             : e.kind === "scene"
               ? { action: e.action, scene_id: e.sceneId, ok: e.ok, line: e.line, members: e.members ?? [] }
-              : connectionFields(e)),
+              : e.kind === "change"
+                ? { line: e.line }
+                : connectionFields(e)),
       firmware_then: e.firmware ?? null,
       ...nearbyIncidents(e, input.related ?? []),
       // The firmware has no crash record to send (no core dump over the protocol).
