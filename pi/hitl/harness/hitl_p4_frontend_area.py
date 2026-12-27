@@ -373,7 +373,13 @@ def run(args) -> int:
                 why += scenario_late(res, args, new_pkg)
             else:
                 raise HarnessError(f"no scenario {name!r}")
-        except (HarnessError, ReserveError, oc.OtaError, subprocess.CalledProcessError) as e:
+        except (
+            HarnessError,
+            ReserveError,
+            oc.OtaError,
+            subprocess.CalledProcessError,
+            RuntimeError,
+        ) as e:
             why.append(f"{name}: {e}")
         finally:
             print(f"[fe] after {name}: {why or 'all checks passed'}", flush=True)

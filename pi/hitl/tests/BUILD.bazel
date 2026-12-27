@@ -121,6 +121,7 @@ py_test(
         "test_netstack_c5_sta_core.py",
         "test_netstack_c5_txrx_core.py",
         "test_no_reboot_no_park_core.py",
+        "test_open_ws_player_unavailable.py",
         "test_osc_deck_follow_core.py",
         "test_ota_core.py",
         "test_p4_big_lamp_core.py",
