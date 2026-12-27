@@ -119,7 +119,8 @@ uint32_t lm_sched_wake_ms(int64_t now_ms, uint32_t sleep_ms);
 // render task (inside lm_sched_apply, bit 4) at the first frame at/after apply_at_ms. All
 // under the player mutex. lm_fx_stage: 1 staged (*replaced: an earlier staged frame handed
 // back), 0 its time has passed (dispatch it now), -1 refused. lm_fx_staged_take: the applied
-// frame (1 loaded, 2 refused; 0 none yet). lm_fx_stage_cancel: the staged frame, forgotten.
+// frame (1 loaded, 2 refused, 3 superseded by a newer direct load onto its deck: not loaded;
+// 0 none yet). lm_fx_stage_cancel: the staged frame, forgotten.
 int32_t lm_fx_stage(const uint8_t *frame, size_t len, uint32_t apply_at_ms, int64_t now_ms, const uint8_t **replaced);
 uint32_t lm_fx_staged_take(const uint8_t **frame, size_t *len, uint32_t *deck);
 const uint8_t *lm_fx_stage_cancel(void);

@@ -519,7 +519,7 @@ void poll_staged_reports() {
   uint8_t r = 0;
   while (frontend_take_staged(&id, &r)) {
     for (int i = 0; i < g_n_stage; i++) {
-      if (g_stage[i].id == id && !g_stage[i].done) g_stage[i].done = r == 1 ? 1 : 2;
+      if (g_stage[i].id == id && !g_stage[i].done) g_stage[i].done = r == 1 || r == 3 ? r : 2;
     }
   }
   for (int i = 0; i < g_n_stage; i++) {
@@ -565,7 +565,8 @@ extern "C" int32_t lm_mesh_stage(const uint8_t *frame, uint32_t len, uint32_t ap
   return r;
 }
 
-// The staged frame the P4's render task loaded (1) or refused (2): handed back to the mesh.
+// The staged frame the P4's render task loaded (1), refused (2) or dropped for a newer direct
+// load onto its deck (3): handed back to the mesh.
 extern "C" uint32_t lm_mesh_staged_take(const uint8_t **frame) {
   *frame = nullptr;
   poll_staged_reports();

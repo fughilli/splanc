@@ -545,6 +545,8 @@ pub struct BlobState {
     pub staged: u32,
     pub loaded: u32,
     pub refused: u32,
+    /// Staged shares a newer direct load onto their deck replaced before their time.
+    pub superseded: u32,
     pub catchups_sent: u32,
     /// The queued frames are a kiosk visitor's play (D-720): gated as one.
     pub dq_visitor: bool,
@@ -1027,10 +1029,10 @@ unsafe fn staged_poll(m: &mut Mesh, now_us: i64) {
                 s.state = SlotState::Held;
                 s.used_us = now_us;
             }
-            if r == 1 {
-                m.bs.loaded += 1;
-            } else {
-                m.bs.refused += 1;
+            match r {
+                1 => m.bs.loaded += 1,
+                3 => m.bs.superseded += 1, // a newer direct load: not loaded over it
+                _ => m.bs.refused += 1,
             }
             m.log(format_args!("[mesh] staged effect r={r}"));
         }
