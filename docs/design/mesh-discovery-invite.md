@@ -569,7 +569,10 @@ stronger one at once. A Deliver or Parent link stays while its peer has no other
 path (only the air or IP counts: the peer's own frames over the link make it a neighbour
 too). It closes once the peer is reachable elsewhere, 3 s after it came up at the earliest:
 until then neither lamp takes a phone's Bluetooth connection. A
-discovery link closes once the hello is in, or after 12 s. A lamp that joined (its beacon
+discovery link closes once the hello is in, or after 12 s. An invite delivered over it makes
+it a Deliver link: the lamp joins over it, and it may be that lamp's only path. (Closed at 12 s,
+it left the new member unreachable for 45 s on rig-2.) An invited lamp that has shown no frame
+of this mesh 20 s after the invite ended loses the link again. A lamp that joined (its beacon
 names this mesh) leaves the nearby table and any pending delivery.
 
 **What an attempt costs Wi-Fi.** The lamp hears no Wi-Fi while it listens for the peer's

@@ -42,7 +42,9 @@ run checks the BLE leg instead (design §13):
   effect     mesh_send{submit_effect meshStorm} through the gateway with control every
              300 ms meanwhile: c applies it within 2 s of the share, every control reaches
              c, and neither b nor c drops a time or control frame on the link
-  time       (T5) c's mesh time against a's at the rig AP's beacons: p95 <= 5 ms
+  time       (T5) c's mesh time against a's at the rig AP's beacons: p95 <= 5 ms; a c that
+             camps (it left the AP) has none: it must be on b's mesh time (how far off it
+             is, nothing measures yet)
 
 The effect keeps running throughout; every DUT's serial log is under --out. Writes
 results.json + results.md; exit 0 iff mesh_invite_core.verdict passes.
@@ -823,11 +825,13 @@ def run(args: argparse.Namespace) -> int:
             ag = agreement({"a": ap_pairs(a.window(t0)), "c": ap_pairs(c.window(t0))})
             p["agree"] = ag.summary()
             p["c_time"] = c.time_report()
+            p["c_camps"] = bool(camp_lines(st["invite_mark"]))
 
         async def flow_ble() -> None:
             try:
                 await phase("form", form)
                 await phase("nearby", nearby)
+                st["invite_mark"] = c.mark()
                 await phase("invite", invite)
                 if args.ble:
                     air_off(c)  # the join may have restarted the mesh block

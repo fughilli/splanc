@@ -3233,6 +3233,47 @@ fn lamps_that_join_late_ask_no_member_for_a_link() {
     }
 }
 
+/// The invite comes while the deliverer still has its discovery link to the lamp (it was
+/// reading its hello again): the lamp joins over that link, and has no other path. The link
+/// must stay past discovery's 12 s: on real lamps it was closed 7 s after the join, and the
+/// new member heard no control for 45 s (rig run, 2026-12-27).
+#[test]
+fn an_invite_over_the_discovery_link_keeps_the_link() {
+    use splanc_mesh::ble_leg::{Why, DISCOVER_LINK_US};
+    let mut w = ble_world(47);
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    w.run_until(15_000, |w| w.nodes[GW].stack.gw_nearby.get(id(3)).is_some_and(|l| l.e.has_key)).expect("listed");
+    w.run_until(5_000, |w| !w.ble_linked(2, 3)).expect("discovery link closed");
+    let why = |w: &World| w.nodes[2].stack.node.backhaul.ble.link.map(|l| l.why);
+    // The app keeps its list open; b links again for a newer nonce.
+    let mut again = false;
+    for _ in 0..60 {
+        let t = w.local(GW);
+        w.nodes[GW].stack.watch_nearby(t, true);
+        if w.run_until(5_000, |w| why(w) == Some(Why::Discover)).is_some() {
+            again = true;
+            break;
+        }
+    }
+    assert!(again, "b reads the hello again");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(3)).unwrap();
+    let cmd = sign_invite(&w, &w.admin, id(3), l.e.key_hash, l.e.nonce);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_until(DISCOVER_LINK_US / 1_000 + 5_000, |w| is_member(w, 3)).expect("joined");
+    let connects = w.nodes[2].stack.node.backhaul.ble.stats.connects;
+    w.run_until(20_000, |w| w.nodes[3].synced(SESSION)).expect("c syncs");
+    for k in 0..30u32 {
+        w.run_ms(1_000);
+        assert!(w.ble_linked(2, 3), "{k} s after the sync: c's only path is gone ({:?})", w.nodes[2].stack.node.backhaul.ble.stats);
+        let op = 0x7b00 + k;
+        control(&mut w, op, Targets::All);
+        w.run_until(3_000, |w| w.nodes[3].controls().iter().any(|c| c.2 == op)).unwrap_or_else(|| panic!("control {k} never reached c"));
+    }
+    assert_eq!(w.nodes[2].stack.node.backhaul.ble.stats.connects, connects, "one link all the way");
+}
+
 /// A lamp the members heard on Wi-Fi a moment ago, then only by its BLE beacon (it moved
 /// to another channel, or out of Wi-Fi range): an invite must not go out over the air to
 /// the stale hearing (three tries into the void, then given up) but over a BLE link.
@@ -3476,7 +3517,7 @@ fn a_ble_member_finds_a_new_parent() {
     let cmd = sign_invite(&w, &w.admin, id(3), l.e.key_hash, l.e.nonce);
     let t = w.local(GW);
     w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
-    w.run_until(30_000, |w| is_member(w, 3)).expect("joined");
+w.run_until(30_000, |w| is_member(w, 3)).expect("joined");
     w.run_until(20_000, |w| w.nodes[3].synced(SESSION)).unwrap_or_else(|| {
         panic!(
             "c syncs: linked b-c {} a-c {}; b link {:?} a link {:?}; c leg {:?}; c orphan parent {:?}; c state {:?}",

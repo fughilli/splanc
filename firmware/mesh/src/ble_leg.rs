@@ -197,7 +197,8 @@ pub enum Why {
     Deliver,
     /// Carry a member that hears no mesh on Wi-Fi.
     Parent,
-    /// Another lamp linked to this one (the peripheral's view).
+    /// Another lamp linked to this one (the peripheral's view), or it joined over a link made
+    /// to discover it (the central's).
     Child,
 }
 
@@ -450,6 +451,11 @@ impl BleLeg {
         }
         l.proven_us = Some(now_us);
         l.ours = true;
+        if l.why == Why::Discover {
+            // It joined while this lamp was reading its hello (another member's invite): a
+            // member now, and this may be its only path.
+            l.why = Why::Child;
+        }
         if let Some(mac) = l.mac {
             l.node.get_or_insert(node_id_from_mac(&mac));
         }
@@ -603,8 +609,9 @@ impl BleLeg {
     }
 
     /// Housekeeping: connection timeouts, and closing links that are no longer needed.
-    /// `peer_elsewhere`: the peer is reachable without the link.
-    pub fn poll(&mut self, now_us: i64, peer_elsewhere: bool, discovered: bool) {
+    /// `peer_elsewhere`: the peer is reachable without the link. `inviting`: an invite for it
+    /// is being delivered (a discovery link stays for that).
+    pub fn poll(&mut self, now_us: i64, peer_elsewhere: bool, discovered: bool, inviting: bool) {
         self.now_us = self.now_us.max(now_us);
         if let Some((_, why, since)) = self.connecting {
             if now_us - since > if why == Why::Deliver { DELIVER_CONNECT_US } else { CONNECT_TIMEOUT_US } {
@@ -615,6 +622,15 @@ impl BleLeg {
                 self.order = Some(Order::Disconnect);
                 self.stats.connect_timeouts += 1;
             }
+        }
+        if let Some(l) = self.link.as_mut().filter(|_| inviting) {
+            // The invite goes over this link, whatever it was made for, and the lamp joins over
+            // it: discovery's time limit is over. It has PROVE_US from the invite's end to
+            // show that it is a member (its beacon says so seconds before its first frame opens).
+            if l.why == Why::Discover {
+                l.why = Why::Deliver;
+            }
+            l.wait_from_us = now_us;
         }
         let Some(l) = self.link else { return };
         if self.order.is_some() {
@@ -630,7 +646,8 @@ impl BleLeg {
         // (it may have linked to this one as its parent, or been chosen by a colliding
         // beacon tag). Closed, so it never keeps this mesh's members off the connection.
         let member = matches!(self.readable, crate::backhaul::Readable::Mesh(_));
-        if member && matches!(l.why, Why::Child | Why::Parent) && !l.ours && now_us - l.wait_from_us > PROVE_US {
+        // The same for an invited lamp that never joined.
+        if member && l.why != Why::Discover && !l.ours && now_us - l.wait_from_us > PROVE_US {
             self.order_close();
             self.stats.closed_foreign += 1;
             return;
@@ -1361,7 +1378,7 @@ mod tests {
         assert!(a.ble.request(0, [9; 6], 0x2002, Why::Discover));
         assert!(!a.ble.request(0, [7; 6], 0x3003, Why::Parent), "one at a time");
         assert!(matches!(a.ble.take_order(), Some(Order::Connect { gentle: true, .. })));
-        a.ble.poll(CONNECT_TIMEOUT_US + 1, false, false);
+        a.ble.poll(CONNECT_TIMEOUT_US + 1, false, false, false);
         assert_eq!(a.ble.take_order(), Some(Order::Disconnect));
         assert!(!a.ble.busy());
         assert!(a.ble.tried_recently(0x2002, Why::Discover, CONNECT_TIMEOUT_US + 1));
@@ -1372,9 +1389,9 @@ mod tests {
         let t = CONNECT_TIMEOUT_US + 2;
         a.ble.request(t, [9; 6], 0x2002, Why::Deliver);
         assert!(matches!(a.ble.take_order(), Some(Order::Connect { gentle: false, .. })));
-        a.ble.poll(t + DELIVER_CONNECT_US, false, false);
+        a.ble.poll(t + DELIVER_CONNECT_US, false, false, false);
         assert_eq!(a.ble.take_order(), None);
-        a.ble.poll(t + DELIVER_CONNECT_US + 1, false, false);
+        a.ble.poll(t + DELIVER_CONNECT_US + 1, false, false, false);
         assert_eq!(a.ble.take_order(), Some(Order::Disconnect));
         let copies: i64 = (0..crate::stack::RESEND_TRIES as u32).map(|k| crate::stack::RESEND_US << k).sum();
         assert!(DELIVER_CONNECT_US + 100_000 < copies);
@@ -1383,18 +1400,33 @@ mod tests {
         // A discovery link closes once the hello arrived.
         a.ble.request(RETRY_US + 2, [9; 6], 0x2002, Why::Discover);
         a.ble.link_up(RETRY_US + 3, LinkRole::Central, [9; 6], -60);
-        a.ble.poll(RETRY_US + 4, false, false);
+        a.ble.poll(RETRY_US + 4, false, false, false);
         assert_eq!(a.ble.take_order(), None);
-        a.ble.poll(RETRY_US + 5, false, true);
+        a.ble.poll(RETRY_US + 5, false, true, false);
         assert_eq!(a.ble.take_order(), Some(Order::Disconnect));
         a.ble.link_down(RETRY_US + 6);
+        // Not while an invite goes over it, however long the lamp takes; then as before.
+        let t = RETRY_US + 10;
+        a.ble.request(t, [9; 6], 0x2002, Why::Discover);
+        a.ble.link_up(t, LinkRole::Central, [9; 6], -60);
+        a.ble.poll(t + DISCOVER_LINK_US + 1, false, true, true);
+        assert_eq!(a.ble.take_order(), None, "the invite's only way");
+        // The invite is over (its beacon says it joined, or it ran out): time to prove it.
+        a.ble.readable = crate::backhaul::Readable::Mesh(1);
+        let end = t + DISCOVER_LINK_US + 1 + PROVE_US;
+        a.ble.poll(end, false, true, false);
+        assert_eq!(a.ble.take_order(), None);
+        a.ble.poll(end + 1, false, false, false);
+        assert_eq!(a.ble.take_order(), Some(Order::Disconnect), "it never joined");
+        a.ble.link_down(end + 2);
+        a.ble.readable = crate::backhaul::Readable::Any;
         // A parent link stays while its peer has no other path.
         let t = RETRY_US * 2;
         a.ble.request(t, [7; 6], 0x3003, Why::Parent);
         a.ble.link_up(t, LinkRole::Central, [7; 6], -60);
-        a.ble.poll(t + IDLE_CLOSE_US * 2, false, false);
+        a.ble.poll(t + IDLE_CLOSE_US * 2, false, false, false);
         assert_eq!(a.ble.take_order(), None);
-        a.ble.poll(t + IDLE_CLOSE_US * 2, true, false);
+        a.ble.poll(t + IDLE_CLOSE_US * 2, true, false, false);
         assert_eq!(a.ble.take_order(), Some(Order::Disconnect));
         // Orphan: a member that opened nothing from the air for 30 s.
         a.ble.link_down(t);
@@ -1442,7 +1474,7 @@ mod tests {
         let (mut a, mut attempts, mut trying) = (lamp(A), 0, 0);
         for k in 0..6_000 {
             let now = 60 * S + k * S / 10;
-            a.ble.poll(now, false, false);
+            a.ble.poll(now, false, false, false);
             if let Some(n) = (1..=10).find(|&n| !a.ble.tried_recently(n, Why::Discover, now)) {
                 attempts += a.ble.request(now, [n as u8; 6], n, Why::Discover) as u32;
             }
@@ -1455,7 +1487,7 @@ mod tests {
         let now = 700 * S;
         a.ble.link_down(now);
         a.ble.request(now, [9; 6], 9, Why::Discover);
-        a.ble.poll(now + CONNECT_TIMEOUT_US + 1, false, false);
+        a.ble.poll(now + CONNECT_TIMEOUT_US + 1, false, false, false);
         a.ble.link_down(now + CONNECT_TIMEOUT_US + 1);
         assert!(!a.ble.request(now + 5 * S, [8; 6], 8, Why::Discover));
         assert!(a.ble.request(now + 5 * S, [7; 6], 7, Why::Parent));
@@ -1470,11 +1502,11 @@ mod tests {
         assert!(a.ble.request(t, [9; 6], 0x2002, Why::Parent));
         a.ble.take_order();
         a.ble.link_up(t, LinkRole::Central, [9; 6], -60);
-        a.ble.poll(t + SPARE_LINK_US, true, false);
+        a.ble.poll(t + SPARE_LINK_US, true, false, false);
         assert_eq!(a.ble.take_order(), None);
-        a.ble.poll(t + SPARE_LINK_US + 1, false, false);
+        a.ble.poll(t + SPARE_LINK_US + 1, false, false, false);
         assert_eq!(a.ble.take_order(), None, "its only path to the mesh: kept");
-        a.ble.poll(t + SPARE_LINK_US + 2, true, false);
+        a.ble.poll(t + SPARE_LINK_US + 2, true, false, false);
         assert_eq!(a.ble.take_order(), Some(Order::Disconnect));
     }
 
@@ -1521,9 +1553,9 @@ mod tests {
         assert!(b.on_ble(t + 2_100_000, &link_frame(&STRANGER, 0x0BAD_0BAD, true)));
         assert!(b.recv(&mut buf).is_some());
         assert_eq!(counted(&b, t + 2_200_000), 0);
-        b.ble.poll(t + PROVE_US, false, false);
+        b.ble.poll(t + PROVE_US, false, false, false);
         assert_eq!(b.ble.take_order(), None, "kept until PROVE_US");
-        b.ble.poll(t + PROVE_US + 1, false, false);
+        b.ble.poll(t + PROVE_US + 1, false, false, false);
         assert_eq!(b.ble.take_order(), Some(Order::Disconnect));
         assert_eq!(b.ble.stats.closed_foreign, 1);
         b.ble.link_down(t + PROVE_US + 50_000);
@@ -1543,7 +1575,7 @@ mod tests {
         assert!(b.recv(&mut buf).is_some(), "this mesh's sealed frames go to the stack");
         assert_eq!((b.ble.peer(), counted(&b, t + PROVE_US)), (None, 0), "not opened yet");
         for k in 1..=30 {
-            b.ble.poll(t + k * 1_000_000, false, false);
+            b.ble.poll(t + k * 1_000_000, false, false, false);
             assert_eq!(b.ble.take_order(), None, "kept at {k} s");
         }
         // Another member's frame carried over the link (the peer relays it unchanged, or a
@@ -1572,16 +1604,16 @@ mod tests {
         for k in 1..=30 {
             last = t + 100_000 + k * 1_000_000;
             b.ble.opened_from_link(last, 0x1001);
-            b.ble.poll(last, false, false);
+            b.ble.poll(last, false, false, false);
             assert_eq!(b.ble.take_order(), None, "kept at {k} s");
             assert_eq!(counted(&b, last), 1);
         }
         // Quiet from here (the connection stays up).
         assert_eq!((counted(&b, last + SILENT_US), b.ble.proven_peer()), (1, Some(0x1001)));
-        b.ble.poll(last + SILENT_US, false, false);
+        b.ble.poll(last + SILENT_US, false, false, false);
         assert_eq!(b.ble.take_order(), None, "kept until SILENT_US");
         assert_eq!(counted(&b, last + SILENT_US + 1), 0, "no neighbour once quiet");
-        b.ble.poll(last + SILENT_US + 1, false, false);
+        b.ble.poll(last + SILENT_US + 1, false, false, false);
         assert_eq!(b.ble.proven_peer(), None);
         assert_eq!(b.ble.take_order(), Some(Order::Disconnect));
         assert_eq!((b.ble.stats.closed_silent, b.ble.stats.closed_foreign), (1, 0));
@@ -1589,10 +1621,10 @@ mod tests {
         // (the HITL saw closed_foreign climb by one each loop pass).
         let closed = last + SILENT_US + 1;
         for k in 1..=10 {
-            b.ble.poll(closed + k * 100_000, false, false);
+            b.ble.poll(closed + k * 100_000, false, false, false);
             assert_eq!(b.ble.take_order(), None, "not again at {k}00 ms");
         }
-        b.ble.poll(closed + CLOSE_RETRY_US + 1, false, false);
+        b.ble.poll(closed + CLOSE_RETRY_US + 1, false, false, false);
         assert_eq!(b.ble.take_order(), Some(Order::Disconnect), "again after CLOSE_RETRY_US");
         assert_eq!(b.ble.stats.closed_silent, 1);
         b.ble.link_down(closed + CLOSE_RETRY_US + 50_000);
@@ -1607,9 +1639,9 @@ mod tests {
         let mut b = lamp(B);
         b.set_readable(crate::backhaul::Readable::Plain);
         b.ble.link_up(t, LinkRole::Peripheral, [7; 6], -45);
-        b.ble.poll(t + 2 * PROVE_US, false, false);
+        b.ble.poll(t + 2 * PROVE_US, false, false, false);
         b.set_readable(crate::backhaul::Readable::Mesh(MESH));
-        b.ble.poll(t + 2 * PROVE_US + 100_000, false, false);
+        b.ble.poll(t + 2 * PROVE_US + 100_000, false, false, false);
         assert_eq!(b.ble.take_order(), None, "just joined: the wait starts now");
         assert!(b.on_ble(t + 2 * PROVE_US + 600_000, &link_frame(&A, MESH, false)));
         b.ble.opened_from_link(t + 2 * PROVE_US + 600_000, 0x1001);
@@ -1626,7 +1658,7 @@ mod tests {
         b.ble.link_up(t, LinkRole::Peripheral, [7; 6], -45);
         assert!(b.on_ble(t + 100_000, &link_frame(&A, MESH, true)));
         assert!(!b.on_ble(t + 200_000, &link_frame(&A, MESH, false)), "sealed: no key");
-        b.ble.poll(t + 3 * PROVE_US, false, false);
+        b.ble.poll(t + 3 * PROVE_US, false, false, false);
         assert_eq!(b.ble.take_order(), None);
     }
 }

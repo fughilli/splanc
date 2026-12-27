@@ -169,6 +169,20 @@ def test_verdict_ble():
     assert not ok and "T5" in why[0]
     ok, why = verdict_ble(_ble_phases(time={"agree": {}}), {}, {})
     assert not ok and "T5" in why[0]
+    # A c that camps left the AP: no beacons to compare, but it must be on b's mesh time.
+    synced = {"time": {"st": "synced"}, "peers": [{"st": "synced"}]}
+    camped = {"agree": {"beacons": 0}, "c_camps": True}
+    ok, why = verdict_ble(_ble_phases(time={**camped, "c_time": synced}), {}, {})
+    assert ok, why
+    for bad in ({}, {**synced, "peers": []}, {**synced, "time": {"st": "forming"}}):
+        ok, why = verdict_ble(_ble_phases(time={**camped, "c_time": bad}), {}, {})
+        assert not ok and "T5" in why[0], bad
+    # Beacons there: measured, camped or not.
+    far = {"beacons": 40, "c": {"p95_abs_us": 9000}}
+    ok, why = verdict_ble(
+        _ble_phases(time={"agree": far, "c_camps": True, "c_time": synced}), {}, {}
+    )
+    assert not ok and "5000" in why[0]
     # The effect: too slow, never applied, a control lost, a control frame dropped.
     ok, why = verdict_ble(_ble_phases(effect={"c_applied_s": 2.6}), {}, {})
     assert not ok and "2.6 s" in why[0]

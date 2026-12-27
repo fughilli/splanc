@@ -295,7 +295,7 @@ def verdict_ble(
     link by the member that hears it, b, not the gateway), T4 (control 8/8, topology shows the BLE leg), the effect (the
     BLE member applies a shared effect within GATE_BLE_EFFECT_S; control sent meanwhile
     all reaches it; no time or control frame dropped on the link), T5 (mesh-time agreement
-    c vs a within GATE_BLE_SKEW_US)."""
+    c vs a within GATE_BLE_SKEW_US; a c that camps has no AP beacons to compare: synced)."""
     g = Gate()
     for k, v in errors.items():
         g.reasons.append(f"phase {k} raised {v}")
@@ -351,9 +351,21 @@ def verdict_ble(
             g.need(
                 d[0] == 0 and d[1] == 0, f"effect: {x} dropped time/control frames on the link {d}"
             )
-    ts = phases.get("time", {}).get("agree", {})
+    tm = phases.get("time", {})
+    ts = tm.get("agree", {})
     c_ag = ts.get("c") or {}
-    if not ts.get("beacons"):
+    if not ts.get("beacons") and tm.get("c_camps"):
+        # Nothing to measure against: an invited lamp has left the AP (design §18), so it logs
+        # no beacon of it. Here: c is on mesh time, and with b, its only path. That says
+        # nothing about how accurate it is; no test measures that yet (comparing both lamps'
+        # `[mt] st` lines on the rig's clock would).
+        rep = tm.get("c_time") or {}
+        g.need(
+            (rep.get("time") or {}).get("st") == "synced"
+            and any(p.get("st") == "synced" for p in rep.get("peers") or []),
+            "T5: c is not on b's mesh time",
+        )
+    elif not ts.get("beacons"):
         g.reasons.append("T5: no common AP beacons to compare c's mesh time against a's")
     else:
         g.need(

@@ -896,6 +896,8 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         // Its frames over the link make it a neighbour too: only the air (or IP) counts.
         let peer_elsewhere = peer.is_some_and(|p| peer_dev.is_some_and(|d| d.wifi_heard(now_us, ORPHAN_US)) || self.node.backhaul.reaches_directly(p, now_us));
         let discovered = peer_dev.is_some_and(|d| d.key_within(now_us, NONCE_RENEW_US));
+        // An invite for the peer is on its way: over this link, whatever it was made for.
+        let inviting = self.deliveries.iter().flatten().any(|d| Some(d.cmd.target) == peer && d.live(now_us, mesh_s));
         let may_orphan = self.may_orphan(now_us, session);
         if let Some(b) = self.node.backhaul.ble_leg() {
             // Until it may be an orphan at all: a lamp that got its key still joins for some seconds.
@@ -954,7 +956,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             }
         };
         let Some(b) = self.node.backhaul.ble_leg() else { return false };
-        b.poll(now_us, peer_elsewhere, discovered);
+        b.poll(now_us, peer_elsewhere, discovered, inviting);
         if let (true, Some((addr, node, _, why))) = (ready, want) {
             if node != me && !b.busy() && b.request(now_us, addr, node, why) {
                 self.ble_want = None;
