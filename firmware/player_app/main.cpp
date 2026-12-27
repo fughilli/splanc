@@ -320,6 +320,19 @@ static inline uintptr_t heap_fail_first_pc() {
   return 0;
 }
 
+#if defined(LM_NETSTACK)
+extern "C" volatile uint32_t g_test_hook_ovf_pad;  // blehost.cpp, HITL trigger only
+// HITL trigger only: the next write of /lfs/fx.pb (on whichever task writes it) goes this many
+// bytes deeper after its data and before its sync and rename, and meets a failed allocation.
+static volatile uint32_t g_test_ovf_on_write = 0;
+__attribute__((noinline)) static void test_deep_fail_here(uint32_t pad) {
+  volatile uint8_t deep[pad];
+  for (uint32_t i = 0; i < pad; i += 16) deep[i] = (uint8_t)i;
+  void *p = heap_caps_malloc(0x7FFFFFF0u, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (p) heap_caps_free(p);
+  deep[0] = deep[pad - 1];
+}
+#endif
 static void on_heap_alloc_failed(size_t size, uint32_t caps, const char *fn) {
   heap_fail::record(g_heap_fails, (uint32_t)size, caps, fn ? fn : "?", (uint32_t)esp_get_free_heap_size(),
                     heap_fail_first_pc());
@@ -961,6 +974,14 @@ static bool fs_write_parts_(const char *path, const uint8_t *data, size_t len, c
   size_t w = fwrite(data, 1, len, f);
   if (w == len && more_len > 0) w += fwrite(more, 1, more_len, f);
   len += more_len;
+#if defined(LM_NETSTACK)
+  if (g_test_ovf_on_write && strcmp(path, "/lfs/fx.pb") == 0) {  // HITL trigger only
+    const uint32_t pad = g_test_ovf_on_write;
+    g_test_ovf_on_write = 0;
+    fflush(f);  // the new file's bytes are on flash, not yet synced nor renamed
+    test_deep_fail_here(pad);
+  }
+#endif
   // Force the data + its metadata out to flash before we swap it in. Without
   // this the rename can commit ahead of the file's own contents, so a reset in
   // the window would leave the new name pointing at a short/empty file.
@@ -6541,6 +6562,51 @@ void netstack_console_hook(const char *line, size_t len) {
     poll_kiosk_config();  // persist an "off" now
     return;
   }
+#if defined(LM_NETSTACK)
+  // HITL TEST TRIGGER ONLY (tmp/hook-ovf-trigger-1196, never shipped): the heap-failure hook's
+  // two faults, for real. BLE <pad>: the next ACL packet on ble_ll_task goes <pad> bytes deeper
+  // and meets a failed allocation (blehost.cpp test_deep_fail). REC: take every block until not
+  // even 16 B is left, then fail one more: the hook's own line can't get its buffer.
+  if (len >= 12 && strncasecmp(line, "TEST HOOKOVF", 12) == 0) {
+    if (len >= 16 && strncasecmp(line + 13, "BLE", 3) == 0) {
+      unsigned pad = 1536;
+      sscanf(line + 16, "%u", &pad);
+      g_test_hook_ovf_pad = pad < 64 ? 64 : (pad > 4096 ? 4096 : pad);
+      Serial.printf("[test] hookovf ble armed pad=%u (the next ACL packet)\n", (unsigned)g_test_hook_ovf_pad);
+      return;
+    }
+    if (len >= 16 && strncasecmp(line + 13, "REC", 3) == 0) {
+      Serial.printf("[test] hookovf rec: taking the heap\n");
+      Serial.flush();
+      void *head = nullptr;
+      for (size_t sz = 32768; sz >= 16; sz /= 2) {
+        void *p;
+        while ((p = heap_caps_malloc(sz, MALLOC_CAP_8BIT)) != nullptr) {
+          *(void **)p = head;
+          head = p;
+        }
+      }
+      void *last = heap_caps_malloc(16, MALLOC_CAP_8BIT);  // the hook runs with nothing left
+      while (head) {
+        void *n = *(void **)head;
+        heap_caps_free(head);
+        head = n;
+      }
+      if (last) heap_caps_free(last);
+      Serial.printf("[test] hookovf rec: survived (no recursion)\n");
+      return;
+    }
+    if (len >= 18 && strncasecmp(line + 13, "WRITE", 5) == 0) {
+      unsigned pad = 3072;
+      sscanf(line + 18, "%u", &pad);
+      g_test_ovf_on_write = pad < 64 ? 64 : (pad > 8192 ? 8192 : pad);
+      Serial.printf("[test] hookovf write armed pad=%u (the next /lfs/fx.pb write)\n", (unsigned)g_test_ovf_on_write);
+      return;
+    }
+    Serial.printf("[test] console: TEST HOOKOVF BLE [pad] | TEST HOOKOVF REC | TEST HOOKOVF WRITE [pad]\n");
+    return;
+  }
+#endif
   // "CLOCK STATUS" / "CLOCK RESTART" (clock_ffi.rs): the HITL / USB path. RESTART is a
   // soft reset (esp_restart) with a fresh carry record: the clock must survive it.
   // "CLOCK SNTP [NOW]" (sntp_ffi.rs): the network-time client's state / run a round now.

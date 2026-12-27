@@ -21,6 +21,7 @@
 #include <cstring>
 
 #include "esp_bt.h"
+#include "esp_heap_caps.h"
 #include "esp_mac.h"
 #include "esp_random.h"
 #include "esp_timer.h"
@@ -302,7 +303,26 @@ volatile int64_t g_ble_last_acl_us = 0;
 
 // Controller -> host ACL (connection data, e.g. an ATT request): copy the packet out
 // of the mbuf chain, prepend the H4 ACL type, queue it, free the mbuf.
+// HITL TEST TRIGGER ONLY (branch tmp/hook-ovf-trigger-1196, never shipped): the next ACL packet
+// the controller hands over (on ble_ll_task's stack) takes `pad` more bytes of stack, as the
+// deeper controller paths do by calculation, then makes one allocation that fails, so the
+// heap-failure hook runs right there. Armed by the console's TEST HOOKOVF BLE <pad>.
+extern "C" volatile uint32_t g_test_hook_ovf_pad;
+volatile uint32_t g_test_hook_ovf_pad = 0;
+__attribute__((noinline)) static void test_deep_fail(uint32_t pad) {
+  volatile uint8_t deep[pad];
+  for (uint32_t i = 0; i < pad; i += 16) deep[i] = (uint8_t)i;
+  void *p = heap_caps_malloc(0x7FFFFFF0u, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (p) heap_caps_free(p);
+  deep[0] = deep[pad - 1];
+}
+
 int on_acl(void *om, void *) {
+  if (g_test_hook_ovf_pad) {
+    const uint32_t pad = g_test_hook_ovf_pad;
+    g_test_hook_ovf_pad = 0;
+    test_deep_fail(pad);
+  }
   g_ble_last_acl_ms = millis();  // connection-event phase anchor for the coex arbiter
   g_ble_last_acl_us = esp_timer_get_time();
   uint8_t hdr[4];
