@@ -106,3 +106,28 @@ def test_pairs_verdict():
     assert any("may cost" in w for w in verdict_pairs(worse).why)
     noisy = [(run(12288, 30), run(32768, 39)), (run(12288, 39), run(32768, 30))]
     assert any("may cost" in w for w in verdict_pairs(noisy).why)
+
+
+def test_pair_order_alternates_the_first_mode():
+    from p4_tracker_bench_core import pair_order
+
+    assert pair_order(3) == [
+        *("INTERNAL", "INTERNAL32"),
+        *("INTERNAL32", "INTERNAL"),
+        *("INTERNAL", "INTERNAL32"),
+    ]
+
+
+def test_the_start_check():
+    from p4_tracker_bench_core import verdict_start
+
+    def run(stack, **kw):
+        log = boot("internal RAM", 13176, 3800, 3700, 28, 6, **kw)
+        return read(log.replace("stack 32768 B", f"stack {stack} B"))
+
+    assert verdict_start(run(12288)) == []
+    assert "not started in internal RAM" in verdict_start(run(32768))[0]
+    assert "not started" in verdict_start(read("[tracker] internal RAM short: tracker off"))[0]
+    assert "never locked" in verdict_start(run(12288, locked=False))[0]
+    crashed = run(12288).__class__(**{**vars(run(12288)), "panic": "abort() was called"})
+    assert "crashed" in verdict_start(crashed)[0]

@@ -1188,3 +1188,42 @@ def test_the_verdict_names_a_rig_whose_ap_is_down(tmp_path, capsys):
     )  # fmt: skip
     assert "::warning title=HITL rig AP down on hitl-rig-5::ap0:" in capsys.readouterr().out
     assert "Rig AP down (1)" in summary.read_text()
+
+
+# --- board time budget -----------------------------------------------------------
+
+
+def _held(label, seconds, *waits, status="PASSED"):
+    log = "".join(
+        f"reserved: id={i} on http://hitl-rig-4:8087 unit=p4-c class=pr-ci waited={w}s\n"
+        for i, w in enumerate(waits)
+    )
+    return {label: vc.Outcome(label, status, [vc.Attempt(1, status, log, seconds)])}
+
+
+def test_a_test_over_the_board_budget_is_flagged_without_its_queue_wait():
+    # Six reservations of 13 min that each waited 14 min (p4_tracker_bench, 2026-12-27).
+    slow = _held(E2E, 6 * (13 + 14) * 60, *[14 * 60] * 6)
+    # 40 min, 35 of them queued: 5 min on the board.
+    queued = _held(FX, 40 * 60, 35 * 60)
+    runs = [slow | queued]
+    assert vc.over_board_budget(runs, lambda log: log, ()) == {E2E: 78.0}
+    assert vc.over_board_budget(runs, lambda log: log, {E2E}) == {}
+
+
+def test_the_bep_duration_is_read_in_both_spellings():
+    def bep(**kw):
+        return json.dumps(
+            {
+                "id": {"testResult": {"label": E2E, "attempt": 1}},
+                "testResult": dict(status="PASSED", **kw),
+            }
+        )
+
+    for line in (bep(testAttemptDuration="12.5s"), bep(testAttemptDurationMillis="12500")):
+        assert vc.parse_bep([line])[E2E].attempts[0].seconds == 12.5
+
+
+def test_path_limited_tests_are_exempt():
+    text = '[soak.tests]\n"//a:soak" = ["x"]\n[gated.tests]\n"//a:gated" = ["y"]\n'
+    assert vc.path_limited(text) == {"//a:soak", "//a:gated"}

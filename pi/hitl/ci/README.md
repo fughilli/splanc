@@ -159,6 +159,14 @@ tested in `//pi/hitl/tests:hitl_test`):
 Run it by hand with `python3 pi/hitl/ci/file_flakes.py --flakes hitl-flakes.json
 --dry-run` (with GITHUB_TOKEN/GITHUB_REPOSITORY set, it reads the existing issues too).
 
+## Board time budget
+
+A pool test may hold a board for 15 minutes per suite (`BOARD_BUDGET_MIN` in
+`verdict_core.py`), its wait for the board not counted. A passing test above that gets a
+`HITL board time` warning on the run (it doesn't gate): run its steps in one reservation,
+or limit it to the changes it tests with `[gated]` in `overrides.toml`. Tests already listed
+under `[soak]` or `[gated]` are not flagged.
+
 ## Flake budget
 
 Measured with `flake_report.py` over the trailing 7 days of hitl.yaml runs (main
