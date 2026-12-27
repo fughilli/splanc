@@ -1337,7 +1337,7 @@ pub unsafe extern "C" fn ns_mesh_pump(m: *mut Mesh, now_us: i64) -> u32 {
 }
 
 /// Relayed control copied out of the tick (M5): (origin, op, flags, len, body).
-type CtlIn = (NodeId, u32, u8, u8, [u8; P]);
+type CtlIn = (NodeId, u32, u8, bool, u8, [u8; P]);
 
 /// One loop pass: channel rule, the stack (RX, timers, beacons, the mesh slot, delivery),
 /// test traffic, the counter mark. `radio_ch`: the channel the radio is on (0: a background
@@ -1433,7 +1433,8 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
                     let mut b = [0u8; P];
                     let n = inner.len().min(P);
                     b[..n].copy_from_slice(&inner[..n]);
-                    *slot = Some((origin, header.op_id, header.flags, n as u8, b));
+                    let whole = matches!(header.targets, splanc_mesh::ports::Targets::All) && !header.visitor();
+                    *slot = Some((origin, header.op_id, header.flags, whole, n as u8, b));
                 }
             }
             Event::Packet { origin, port: Port::Topic, body, .. } => {
@@ -1535,7 +1536,11 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
     }
     m.controls += ctl;
     m.packets += pkt;
-    for (origin, op, flags, n, b) in ctl_in.into_iter().flatten() {
+    for (origin, op, flags, whole, n, b) in ctl_in.into_iter().flatten() {
+        if whole {
+            let a = splanc_mesh::gateway::client_arm(&b[..n as usize]).map_or(0, |a| a.0);
+            mesh_blob::note_group_control(m, a, now_us);
+        }
         let (want, visitor) = (flags & ControlHeader::WANT_REPLY != 0, flags & ControlHeader::VISITOR != 0);
         mesh_gw::on_control(m, origin, op, want, visitor, &b[..n as usize]);
     }
