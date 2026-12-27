@@ -942,9 +942,16 @@ The last three are reserved: sent as 0 and ignored, until a time the user sets a
 automatic one. A decision is 0 not stated, 1 picked by the user, 2 back to automatic; 3 and bits
 4–7 are unused. "When" is in Unix seconds (UTC) on the clock of the phone the user decided on, 0 for
 not stated. It is neither mesh time, which starts again when all lamps lose power, nor a lamp's
-clock, which may be the thing being corrected. If the lamp the phone is connected to knows a
-decision that isn't earlier, the new one is that one plus 1, so a phone whose clock is slow still
-changes the time.
+clock, which may be the thing being corrected.
+
+A phone's clock can be wrong, so the lamp the user decides on never stamps a decision earlier than
+the latest one it knows plus 1. A later choice made where the earlier one is known therefore always
+wins, whether either phone is a year ahead or a year behind. A phone's time after 2097 is taken as
+2097, so there is always room for a later choice.
+
+If two choices are made on lamps that don't know of each other's, nobody can tell which came later.
+Then the phones' clocks decide once the lamps meet, even if one of them is wrong, and in the same
+second the values do, so every lamp picks the same one. The next choice wins over both.
 
 ### 6.3 Mapping the show clock
 
