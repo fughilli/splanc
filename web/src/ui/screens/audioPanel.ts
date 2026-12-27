@@ -13,6 +13,8 @@ import {
   PeakHold,
   audioStatusLabel,
   bandLabel,
+  beatFlash,
+  beatLabel,
   fmtDbfs,
   heat,
   hopCpuPct,
@@ -115,12 +117,35 @@ export function AudioPanel(): AudioPanel {
   axis.className = "tm-plot-head";
   const nums = document.createElement("div");
   nums.className = "tm-note";
+  // The beat: a dot that flashes on each beat (phase extrapolated between polls) + the line.
+  const beatRow = document.createElement("div");
+  beatRow.className = "tm-note";
+  beatRow.style.display = "flex";
+  beatRow.style.alignItems = "center";
+  beatRow.style.gap = "8px";
+  const dot = document.createElement("span");
+  dot.style.cssText = "width:12px;height:12px;border-radius:50%;background:var(--ok);opacity:0.15;flex:none";
+  const beatText = document.createElement("span");
+  beatRow.append(dot, beatText);
   const body = document.createElement("div");
-  body.append(vu, spec, axis, nums);
+  body.append(vu, spec, axis, beatRow, nums);
   body.hidden = true;
   const el = Card(head, status, body);
 
   const history = new AudioHistory(HISTORY);
+  // The last beat reading and when it came, to animate the dot between polls.
+  let beat = { bpm: 0, phase: 0, at: 0 };
+  let raf = 0;
+  const animate = (): void => {
+    raf = 0;
+    if (beat.bpm <= 0 || !el.isConnected) {
+      dot.style.opacity = "0.15";
+      return;
+    }
+    const phase = beat.phase + ((performance.now() - beat.at) / 60_000) * beat.bpm;
+    dot.style.opacity = String(0.15 + 0.85 * beatFlash(phase));
+    raf = requestAnimationFrame(animate);
+  };
   const hold = new PeakHold();
   let clipUntil = 0;
 
@@ -145,6 +170,11 @@ export function AudioPanel(): AudioPanel {
       drawSpectrogram(spec, history.frames);
       const edges = s.bandEdgesHz;
       axis.textContent = edges.length === AUDIO_BANDS + 1 ? `bottom ${bandLabel(edges, 0)} · top ${bandLabel(edges, AUDIO_BANDS - 1)} · 4 s · blue: onset` : "";
+      const b = beatLabel(s);
+      beatText.textContent = b.text;
+      beatText.className = b.cls;
+      beat = { bpm: s.beatBpm ?? 0, phase: s.beatPhase ?? 0, at: performance.now() };
+      if (!raf) raf = requestAnimationFrame(animate);
       const cpu = hopCpuPct(s.hopCycles, s.hopUs);
       nums.textContent = [
         `level ${fmtDbfs(s.levelDbfs)} (floor ${fmtDbfs(s.floorDbfs)}, ceiling ${fmtDbfs(s.ceilingDbfs)})`,

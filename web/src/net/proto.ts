@@ -1677,6 +1677,17 @@ export interface AudioStateMessage {
   meshTime: boolean;
   /** Capture → loop-task ingestion, µs. */
   ingestAgeUs: number;
+  /** The beat as the renderer sees it (the audio_bpm / audio_beat_phase / audio_beat /
+   * audio_beat_conf uniforms); all 0 until a beat is tracked. */
+  beatBpm?: number;
+  /** 0..1 through the current beat. */
+  beatPhase?: number;
+  beatCount?: number;
+  /** 0..1 tracker confidence. */
+  beatConf?: number;
+  /** The beat node is allocated (a hop or a BEAT packet arrived). */
+  beatActive?: boolean;
+  beatDropped?: number;
 }
 
 /** proto FxLinkState (StoredEffect.link), as its JSON name. */

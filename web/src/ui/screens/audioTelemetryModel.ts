@@ -140,6 +140,26 @@ export function hopCpuPct(hopCycles: number, hopUs: number, cpuHz = 160e6): numb
 }
 
 /** The panel's status line. */
+/** The beat line (get_audio's beat fields): what the audio_bpm / audio_beat* uniforms hold
+ * now. `cls` marks a confident beat. Firmware without the fields reads as "not reported". */
+export function beatLabel(s: AudioStateMessage): { text: string; cls: string } {
+  if (s.beatActive === undefined && s.beatBpm === undefined) return { text: "Beat: not reported by this firmware", cls: "" };
+  if (!s.beatActive) return { text: "Beat: no beat tracker yet (no sound or neighbour heard)", cls: "" };
+  const bpm = s.beatBpm ?? 0;
+  if (bpm <= 0) return { text: "Beat: listening, none found yet", cls: "" };
+  const conf = s.beatConf ?? 0;
+  const parts = [`Beat: ${bpm.toFixed(1)} BPM`, `confidence ${Math.round(conf * 100)} %`, `beat ${s.beatCount ?? 0}`];
+  if (s.beatDropped) parts.push(`${s.beatDropped} dropped`);
+  return { text: parts.join(" · "), cls: conf >= 0.5 ? "tm-ok" : "tm-warn" };
+}
+
+/** The beat dot's brightness at `phase` (0 = on the beat): a flash that decays over the
+ * first quarter of the beat. */
+export function beatFlash(phase: number): number {
+  const p = phase - Math.floor(phase);
+  return p < 0.25 ? 1 - p / 0.25 : 0;
+}
+
 export function audioStatusLabel(s: AudioStateMessage): string {
   if (!s.supported) return "This board has no microphone.";
   const head = `${s.mic || "Microphone"} · ${s.captureRateHz / 1000} kHz capture → ${s.sampleRateHz / 1000} kHz`;
