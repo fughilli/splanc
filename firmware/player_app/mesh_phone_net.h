@@ -22,6 +22,9 @@ namespace lm_mesh_phone_net {
 constexpr int64_t kConnectMs = 1000;     // a refusal this long before the phone shows as connected is its own
 constexpr int64_t kAloneMs = 30 * 1000;  // without a phone: three refusals within this
 constexpr int64_t kLeaveMs = 400;           // from telling the mesh to going off (the note's airtime)
+constexpr int64_t kFetchMs = 1000;          // an effect on its way to the mesh: its fetch ends then ...
+constexpr int64_t kBusyMs = 1700;           // ... and the mesh goes off then, loaded or not
+constexpr int64_t kHoldMs = 1500;           // files wait for the phone's link to end, at most this long
 constexpr int64_t kCutMs = 500;             // the link hasn't ended: ask again after this
 constexpr int64_t kWaitMs = 3 * 60 * 1000;  // no phone for this long: the mesh may come back
 constexpr int64_t kWaitMaxMs = 30 * 60 * 1000;     // doubled when it fires again, up to this
@@ -49,6 +52,7 @@ struct In {
   bool member;       // the mesh is on, as a member (not only listening)
   bool phone;        // a Bluetooth central is connected
   uint32_t refused;  // refusals that count, since boot
+  bool busy = false;  // an effect the phone was told about is on its way, or not loaded yet
 };
 
 enum class Act { kNone, kTell, kOff, kCut, kOn };
@@ -96,7 +100,7 @@ struct Net {
       return Act::kNone;
     }
     if (telling) {
-      if (in.now_ms - tell_at < kLeaveMs) return Act::kNone;
+      if (in.now_ms - tell_at < (in.busy ? kBusyMs : kLeaveMs)) return Act::kNone;
       telling = false;
       off = true;
       cut = in.phone;
@@ -114,6 +118,8 @@ struct Net {
 
   // The mesh starts: what was refused before is no reason now.
   void clear() { at[0] = at[1] = at[2] = kNever; }
+  // Files wait in the queue: writing one can hold the loop for a second, and the phone waits.
+  bool holds_files(int64_t now_ms) const { return telling || (cut && now_ms - off_at < kHoldMs); }
   // While it is off an app's join, create or leave is refused (netstack_transport.cpp
   // lm_mesh_app): starting the mesh for it, short of memory, could miss the stored
   // membership and the new one would replace it.

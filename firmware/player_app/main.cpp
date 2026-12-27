@@ -1176,6 +1176,21 @@ extern "C" int32_t lm_mesh_stage(const uint8_t *frame, uint32_t len, uint32_t ap
 
 static void keep_deckb_frame(const uint8_t *req, size_t len);  // deck B for a catch-up (below)
 
+#if !defined(LM_LINK)
+// The phone net is about to turn the mesh off (mesh_glue.h phone_net): an effect loaded now is
+// handed to it, and saved once the mesh's memory is free.
+static bool g_mesh_going = false;
+static uint8_t *g_mesh_unsaved = nullptr;
+extern "C" uint8_t *lm_mesh_unsaved(bool on) {
+  g_mesh_going = on;
+  if (!on) g_mesh_unsaved = nullptr;
+  return g_mesh_unsaved;
+}
+extern "C" void lm_mesh_save_effect(const uint8_t *frame, uint32_t len) {
+  if (fs_ok && !lm_kiosk_msg_locked()) fs_persist_effect(frame, len);
+}
+#endif
+
 // The staged frame the render task applied (try-lock: the mesh asks again next pass).
 extern "C" uint32_t lm_mesh_staged_take(const uint8_t **frame) {
   *frame = nullptr;
@@ -1185,6 +1200,12 @@ extern "C" uint32_t lm_mesh_staged_take(const uint8_t **frame) {
   uint32_t r = lm_fx_staged_take(frame, &len, &deck);
   xSemaphoreGive(player_mutex);
   if (r == 1) g_tm.set_load(lm_tm::kLoadMeshShare, lm_fx_render_gen(), esp_timer_get_time(), g_stage_apply_at);
+#if !defined(LM_LINK)
+  if (r == 1 && deck == 0 && g_mesh_going) {
+    g_mesh_unsaved = const_cast<uint8_t *>(*frame);
+    return r;
+  }
+#endif
   if (r == 1 && deck == 0 && fs_ok && !lm_kiosk_msg_locked()) {
     // As a deck-A upload (persist_if_upload): it resumes at boot; the old selection goes.
     // (Queued for the writer task, C13: us= is loopTask's share; the write logs its own [fs].)
@@ -8863,6 +8884,9 @@ static void fs_remove_async(const char *path) {
 // A new deck-A effect (an upload, a store load, a mesh share): its frame resumes at boot, and
 // the old effect's selection / uniforms go, in that order.
 static void fs_persist_effect(const uint8_t *frame, size_t len) {
+#if !defined(LM_LINK)
+  g_mesh_unsaved = nullptr;  // this one is newer
+#endif
   g_fx_crc = esp_rom_crc32_le(0, frame, len);  // (a later selection is tagged with it)
   // The frame, then the old selection's removal. With no writer task both are on the flash
   // before the answer, in the same pass. A power cut between them can't put the old selection

@@ -257,6 +257,27 @@ static void test_buffer_sizes() {
 }
 
 #define CASE(name) {#name, test_##name}
+static void test_an_effect_on_its_way_goes_first() {
+  // Without one 0.4 s, as ever; with one the mesh stays until it is through, 1.7 s at most.
+  for (const int64_t busy_ms : {0, 700, 1500, 60000}) {
+    Net n;
+    int64_t off = -1;
+    assert(n.step({1000, true, true, 0}) == Act::kNone);
+    assert(n.step({1010, true, true, 1}) == Act::kTell && n.holds_files(1010));
+    for (int64_t t = 10; off < 0; t += 10) {
+      assert(t < 5000);
+      const Act a = n.step({1010 + t, true, true, 1, t < busy_ms});
+      if (a == Act::kOff) off = t;
+    }
+    assert(off == (busy_ms < 400 ? 400 : busy_ms < 1700 ? busy_ms : 1700));
+    // Files wait until the link has ended, and never for long.
+    const int64_t at = 1010 + off;
+    assert(n.holds_files(at) && !n.holds_files(at + 1500));
+    assert(n.step({at + 10, false, true, 1}) == Act::kCut && n.holds_files(at + 10));
+    assert(n.step({at + 20, false, false, 1}) == Act::kNone && !n.holds_files(at + 20));
+  }
+}
+
 int main(int argc, char **argv) {
   return rr::RunCases(argc, argv, "mesh_phone_net",
                       {
@@ -276,5 +297,6 @@ int main(int argc, char **argv) {
                           CASE(an_app_joins_during_the_pause),
                           CASE(no_membership_is_not_stuck),
                           CASE(buffer_sizes),
+                          CASE(an_effect_on_its_way_goes_first),
                       });
 }
