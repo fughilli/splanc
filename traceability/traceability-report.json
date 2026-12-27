@@ -20,9 +20,9 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 5876,
+    "test_cases": 5882,
     "test_cases_owned": 1095,
-    "test_cases_unowned": 4781,
+    "test_cases_unowned": 4787,
     "test_cases_quarantined": 0,
     "gaps": 137
   },
@@ -6886,6 +6886,14 @@
       },
       "//web:staggerLink_sim_test": {
         "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
+      "//web:storage_test": {
+        "cases": 6,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -66571,6 +66579,66 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/staggerLink_sim.test.js"
+    },
+    {
+      "case": "//web:storage_test#storage::almost full warns, in plain words, only with little room left",
+      "target": "//web:storage_test",
+      "path": "storage::almost full warns, in plain words, only with little room left",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/storage.test.js"
+    },
+    {
+      "case": "//web:storage_test#storage::an unmeasured filesystem shows nothing",
+      "target": "//web:storage_test",
+      "path": "storage::an unmeasured filesystem shows nothing",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/storage.test.js"
+    },
+    {
+      "case": "//web:storage_test#storage::full means a save would be refused, and says what to do",
+      "target": "//web:storage_test",
+      "path": "storage::full means a save would be refused, and says what to do",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/storage.test.js"
+    },
+    {
+      "case": "//web:storage_test#storage::only lamps that report storage get the line",
+      "target": "//web:storage_test",
+      "path": "storage::only lamps that report storage get the line",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/storage.test.js"
+    },
+    {
+      "case": "//web:storage_test#storage::storage arms round-trip",
+      "target": "//web:storage_test",
+      "path": "storage::storage arms round-trip",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/storage.test.js"
+    },
+    {
+      "case": "//web:storage_test#storage::the percentage is of the space saved things can use, and there is no note while there is room",
+      "target": "//web:storage_test",
+      "path": "storage::the percentage is of the space saved things can use, and there is no note while there is room",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/storage.test.js"
     },
     {
       "case": "//web:strayServerError_test#strayServerError::a P4 lamp whose P4 is starting keeps the session and is asked again (no reconnect)",
