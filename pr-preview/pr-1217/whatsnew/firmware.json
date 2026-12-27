@@ -296,7 +296,7 @@
           {
            "t": "br"
           },
-          "\nlamp, 512 and 560 LEDs on one output worked, and 600 and 1,024 did not."
+          "\nlamp, 512 and 560 LEDs on one output worked, and 600 and 1,024 did not. That was right after a restart; above about 512 LEDs, a lamp may need another restart after a Bluetooth session before it can be invited."
          ]
         }
        ]
