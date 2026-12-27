@@ -94,7 +94,7 @@ jobs:
     needs: [test, observe]
     if: always() && needs.test.result == 'success' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 150 # past time_budget_s (catalog.json, 100 min) no new step starts
     permissions:
       contents: write # the hitl-capacity-data release
     steps:

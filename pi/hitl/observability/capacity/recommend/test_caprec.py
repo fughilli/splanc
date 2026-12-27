@@ -106,6 +106,12 @@ class FleetAndCandidates(unittest.TestCase):
             {c["key"] for c in cands} & {"c6", "c6-la", "host"}, {"c6", "c6-la", "host"}
         )
 
+    def test_a_cut_search_says_so(self):
+        s = rc.incomplete_sentence(["buying order from step 3", "demand growth forecast"], 7200)
+        self.assertIn("INCOMPLETE", s)
+        self.assertIn("120 min", s)
+        self.assertIn("buying order from step 3; demand growth forecast", s)
+
     def test_middle_days(self):
         days = {d: {"jobs": [0] * n} for d, n in (("a", 9), ("b", 1), ("c", 5), ("d", 4), ("e", 6))}
         self.assertEqual(rc.middle_days(days, 3), {"c", "d", "e"})

@@ -120,9 +120,9 @@
   },
   "search": {
     "growth": [1.0, 1.5],
-    "growth_budget_s": 240,
+    "growth_budget_s": 900,
     "growth_days": 3,
-    "time_budget_s": 1800,
+    "time_budget_s": 6000,
     "bundle_steps": 3,
     "bundle_width": 2,
     "min_reduction_pct": 1.0,

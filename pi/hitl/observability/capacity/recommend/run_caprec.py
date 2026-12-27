@@ -149,10 +149,20 @@ def cmd_bank(a) -> int:
     return 0
 
 
-def fetch_runs(repo: str, token: str, since_day: str) -> list[dict]:
+def runs_with_jobs(repo: str, token: str, since_day: str) -> list[tuple[dict, list[dict]]]:
+    """[(run, its jobs)] of every hitl.yaml run since a day. One request per run, so eight
+    at a time (one at a time took 5 min for a week's 1000 runs)."""
+    from concurrent.futures import ThreadPoolExecutor
+
     import sources as src
 
-    out = []
+    def jobs(run):
+        return src._request(
+            f"{src.API}/repos/{repo}/actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs?per_page=50",
+            token=token,
+        ).get("jobs", [])
+
+    runs = []
     for page in range(1, 20):
         r = src._request(
             f"{src.API}/repos/{repo}/actions/workflows/hitl.yaml/runs"
@@ -160,24 +170,25 @@ def fetch_runs(repo: str, token: str, since_day: str) -> list[dict]:
             token=token,
         )
         w = r.get("workflow_runs", [])
-        for run in w:
-            jobs = src._request(
-                f"{src.API}/repos/{repo}/actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs?per_page=50",
-                token=token,
-            ).get("jobs", [])
-            out.append(
-                {k: run[k] for k in ("id", "event", "head_branch", "conclusion")}
-                | {
-                    "jobs": [
-                        {k: j[k] for k in ("name", "started_at", "completed_at")}
-                        for j in jobs
-                        if j["name"] == "hitl_tests"
-                    ]
-                }
-            )
+        runs += w
         if len(w) < 100:
             break
-    return out
+    with ThreadPoolExecutor(8) as ex:
+        return list(zip(runs, ex.map(jobs, runs)))
+
+
+def fetch_runs(repo: str, token: str, since_day: str) -> list[dict]:
+    return [
+        {k: run[k] for k in ("id", "event", "head_branch", "conclusion")}
+        | {
+            "jobs": [
+                {k: j[k] for k in ("name", "started_at", "completed_at")}
+                for j in jobs
+                if j["name"] == "hitl_tests"
+            ]
+        }
+        for run, jobs in runs_with_jobs(repo, token, since_day)
+    ]
 
 
 # ---------------------------------------------------------------------- labels
@@ -238,27 +249,13 @@ def job_log_lines(repo: str, token: str, job_id: int):
 def cmd_labels(a) -> int:
     from concurrent.futures import ThreadPoolExecutor
 
-    import sources as src
-
     token = os.environ["GITHUB_TOKEN"]
-    job_ids = []
-    for page in range(1, 20):
-        r = src._request(
-            f"{src.API}/repos/{a.repo}/actions/workflows/hitl.yaml/runs"
-            f"?created=%3E%3D{a.since}&per_page=100&page={page}",
-            token=token,
-        )
-        w = r.get("workflow_runs", [])
-        for run in w:
-            jobs = src._request(
-                f"{src.API}/repos/{a.repo}/actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs?per_page=50",
-                token=token,
-            ).get("jobs", [])
-            job_ids += [
-                j["id"] for j in jobs if j["name"] == "hitl_tests" and j.get("completed_at")
-            ]
-        if len(w) < 100:
-            break
+    job_ids = [
+        j["id"]
+        for _, jobs in runs_with_jobs(a.repo, token, a.since)
+        for j in jobs
+        if j["name"] == "hitl_tests" and j.get("completed_at")
+    ]
     log(f"{len(job_ids)} hitl_tests job logs to read")
 
     def one(jid):
@@ -412,13 +409,16 @@ def evaluate(a) -> dict:
     if a.demand_scale != 1.0:
         log(f"live demand scale x{a.demand_scale:.2f} applied to the bank")
     # The search must end well inside the workflow's limit however much the demand grows:
-    # past time_budget_s no further buying step or growth level starts.
+    # past time_budget_s no further buying step or growth level starts. The result says so.
     time_budget = float(search.get("time_budget_s", 0)) or float("inf")
+
+    skipped: list[str] = []
 
     def out_of_time(what: str) -> bool:
         late = time.time() - t_start > time_budget
         if late:
             log(f"time budget of {time_budget:.0f}s used up: {what} skipped")
+            skipped.append(what)
         return late
 
     # Higher demand is replayed on a few typical days only (by job count, the middle ones).
@@ -505,7 +505,7 @@ def evaluate(a) -> dict:
             break
         if step == 0:
             cand_res = {r["id"]: res[r["id"]] for r in pool}
-        elif out_of_time(f"buying steps from {step + 1}"):
+        elif out_of_time(f"buying order from step {step + 1}"):
             break
         else:
             cfgs = [
@@ -547,7 +547,8 @@ def evaluate(a) -> dict:
     recs = pick_recommendations(rows, rank_by, min_red, int(search.get("recommendations", 5)))
     growth_rows = []
     gconf = []
-    if out_of_time("demand growth"):
+    no_growth = out_of_time("demand growth forecast")
+    if no_growth:
         growths = [1.0]
     for g in growths:
         if g == 1.0:
@@ -609,6 +610,9 @@ def evaluate(a) -> dict:
                 }
             )
 
+    if no_growth:
+        growth_rows.append({"growth": None, "config": NOT_COMPUTED})
+
     top = recs[0] if recs else None
     bars = []
     top_res = res.get(top["id"]) if top and top["id"] in res else base
@@ -657,12 +661,19 @@ def evaluate(a) -> dict:
                 "benefits": s["cmp"]["benefits"][:5],
             }
             for s in steps
-        ],
+        ]
+        + (
+            [{"step": len(steps) + 1, "id": None, "describe": NOT_COMPUTED}]
+            if any(x.startswith("buying order") for x in skipped)
+            else []
+        ),
         "sentence": cr.bundle_sentence(steps),
         "cost_usd": round(sum(s["cost_usd"] for s in steps), 2),
     }
     if bundle["sentence"]:
         sentences.append(bundle["sentence"])
+    if skipped:
+        sentences.insert(0, incomplete_sentence(skipped, time_budget))
     rows.sort(key=lambda r: (-r["mean_pct"], r["cost_usd"]))
     for i, r in enumerate(rows):
         r["rank_impact"] = i + 1
@@ -691,6 +702,7 @@ def evaluate(a) -> dict:
         "baseline": {k: v for k, v in base_sum.items()},
         "recommendations": recs,
         "sentences": sentences,
+        "skipped": skipped,
         "bundle": bundle,
         "candidates": rows,
         "bars": bars,
@@ -746,6 +758,16 @@ ASSUMPTIONS = [
     ),
     "Prices and lead times are placeholders in catalog.json (owner-tunable).",
 ]
+
+
+NOT_COMPUTED = "NOT COMPUTED: the time budget ran out"
+
+
+def incomplete_sentence(skipped: list[str], budget_s: float) -> str:
+    return (
+        f"INCOMPLETE: the replay used up its {budget_s / 60:.0f} min, so this is missing: "
+        f"{'; '.join(skipped)}."
+    )
 
 
 def middle_days(days: dict, n: int) -> set[str]:
@@ -920,6 +942,8 @@ def cmd_publish(a) -> int:
     write_json(out, rec, indent=None)
     for s in rec["sentences"]:
         print("-", s)
+    if rec["skipped"]:
+        log(f"::warning title=Recommendations incomplete::{rec['sentences'][0]}")
     if a.upload_release:
         files = {"recommendations.json": open(out, "rb").read()}
         if a.upload_bank:

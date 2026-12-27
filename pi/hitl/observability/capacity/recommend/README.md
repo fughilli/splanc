@@ -99,14 +99,17 @@ python3 run_caprec.py evaluate --bank bank.json.gz --schedsim $S \
     --status-hosts hitl-rig-1,hitl-rig-2,hitl-rig-4,hitl-rig-5 --out recommendations.json
 ```
 
-**Keep the search small.** One fleet over 7 days costs about 2 min on a CI runner (16,000
-jobs, December 2026), and the cost grows faster than the number of jobs. With 22 candidates
+**Keep the search small.** One fleet over 7 days costs about 3 min on a CI runner (16,000
+jobs, December 2026), and the cost grows much faster than the number of jobs. All
+seven days are replayed all the same: the busiest one is when boards are missing. With 22 candidates
 the workflow hit its 90 min limit on every scheduled run. So `catalog.json` lists one size
 per build (the buying order adds them up) and leaves out what never helped: an analyzer
 added to an existing C6 (at most 1%), analyzers on P4 boards, and phones (their demand is
 not in the bank). To ask about one of those, add its template and run `evaluate`. After
-`time_budget_s` no further buying step or growth level starts, so a result is always
-written.
+`time_budget_s` (100 min; the job's limit is 150) no further buying step or growth level
+starts, so a result is always written. What was cut off is named in `skipped`, in the first
+of the `sentences`, as a "NOT COMPUTED" row in the dashboard table it is missing from
+(`bundle.steps`, `growth`) and as a warning on the run.
 
 The weekly workflow reads `/status` over the tailnet and, when Tailscale SSH lets the CI tag
 in, the journals too. Otherwise it reuses `caprec-bank.json.gz` from the release, scaled by
