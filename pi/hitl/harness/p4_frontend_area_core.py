@@ -78,6 +78,14 @@ class PerfSample:
     dropped: int
     frame_max: int  # cycles, this report's window
     frame_mean: int
+    session: int = 0  # which connection (a forced reset starts the next one)
+    t: float = 1e9  # seconds since that connection's update resumed
+
+
+# A forced reset's own reboot (Ethernet bring-up with DHCP, the effect starting, the session
+# re-opened) is not the cost of writing the area: reports this soon after a resume, and
+# pairs that span a reset, count for neither phase.
+RESUME_SETTLE_S = 15.0
 
 
 @dataclass
@@ -98,10 +106,13 @@ class Late:
 
 
 def late_by_phase(samples: list[PerfSample], split: int) -> Late:
-    """Late frames between consecutive reports, put in the phase the transfer was in when
-    the later one was taken: writing the slot (offset < split) or the area."""
+    """Late frames between consecutive reports of one connection, put in the phase the
+    transfer was in when the later one was taken: writing the slot (offset < split) or the
+    area. Pairs across a reset, and reports within RESUME_SETTLE_S of a resume, are left out."""
     out = Late()
     for prev, s in zip(samples, samples[1:]):
+        if s.session != prev.session or s.t < RESUME_SETTLE_S:
+            continue
         ph = out.slot if s.offset <= split else out.area
         ph.reports += 1
         ph.late += max(0, s.overruns - prev.overruns) + max(0, s.dropped - prev.dropped)

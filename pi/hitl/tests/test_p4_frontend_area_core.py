@@ -59,6 +59,26 @@ class FrontEndAreaCoreTest(unittest.TestCase):
         worse = [PerfSample(i * 10, max(0, i - 5) * 3, 0, 1, 1) for i in range(10)]
         self.assertIn("area", late_verdict(late_by_phase(worse, 45)))
 
+    def test_late_by_phase_leaves_out_a_resets_reboot(self):
+        # Slot: session 0, one late frame per report. Area: three forced resets, each new
+        # session late for its first 10 s (the reboot), then as quiet as the slot.
+        s = [PerfSample(i * 10, i, 0, 1, 1, 0, 20 + i) for i in range(6)]
+        ov = 0
+        for n in range(1, 4):
+            for k in range(8):
+                ov += 9 if k < 3 else 1
+                s.append(PerfSample(100 + n * 100 + k, ov, 0, 1, 1, n, k * 5.0))
+        late = late_by_phase(s, 60)
+        self.assertEqual(late.slot.reports, 5)
+        self.assertEqual(late.area.reports, 3 * 5)  # t >= 15 s only, never across a reset
+        self.assertEqual(late.area.per_report(), 1.0)
+        self.assertIsNone(late_verdict(late))
+        # The same frames counted the old way (one connection, no settle) would fail it.
+        flat = [
+            PerfSample(x.offset, i * 3 if x.offset > 60 else i, 0, 1, 1) for i, x in enumerate(s)
+        ]
+        self.assertIn("area", late_verdict(late_by_phase(flat, 60)))
+
     def test_check_boot(self):
         ok_area = (
             "Loaded app from partition at offset 0x400000\n"

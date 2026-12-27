@@ -121,8 +121,11 @@ async def update(
     manifest, image, m = oc.split_package(pkg)
     cuts = sorted(cuts)
     samples: list[core.PerfSample] = []
+    session = -1
     while True:
         sock, _ = await _sock(url, RESTART_S)
+        session += 1
+        t0 = time.monotonic()
         try:
             if perf:
                 await sock.send(oc.client(set_perf=oc.pb.SetPerf(mode=1, interval_ms=0)))
@@ -163,7 +166,15 @@ async def update(
                             r.dropped_frames,
                             max(fc, default=r.frame_cycles_max),
                             sum(fc) // len(fc) if fc else r.frame_cycles_mean,
+                            session,
+                            time.monotonic() - t0,
                         )
+                    )
+                    x = samples[-1]
+                    print(
+                        f"[perf] s{x.session} +{x.t:.0f}s at {x.offset} overruns {x.overruns}"
+                        f" dropped {x.dropped} max {x.frame_max} mean {x.frame_mean}",
+                        flush=True,
                     )
             if not cut and cuts and offset >= cuts[0]:
                 cuts.pop(0)  # everything written, the boot record not yet switched
