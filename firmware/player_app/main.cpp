@@ -8213,3 +8213,21 @@ static int32_t fxs_fs_write(const uint8_t *name, size_t len, const uint8_t *a, s
   if (fs_defer(path, a, a_len, b, b_len, false)) return 0;
   return fs_write_parts(path, a, a_len, b, b_len) ? 0 : -1;
 }
+
+#if defined(LM_NETSTACK) && CONFIG_IDF_TARGET_ESP32C6
+#include "firmware/player_app/mesh_led_limit.h"
+// May this LED setup turn the mesh on (mesh_glue.h on())? The stored counts, as led_store_begin
+// reads them at the next boot, so a join is never granted that a restart would take back. (At
+// the end of the file: the P4's program, which has no use for it, keeps its line numbers.)
+extern "C" uint32_t lm_mesh_leds_ok() {
+  Preferences p;
+  p.begin("ledmapper", true);
+  const int n0 = p.getInt("hw_len0", 0), n1 = p.getInt("hw_len1", 0);
+  p.end();
+  const uint32_t most = LM_MAX_LEDS_PER_CHANNEL;
+  const uint32_t c0 = n0 > 0 ? ((uint32_t)n0 < most ? (uint32_t)n0 : most) : 0;
+  const uint32_t c1 = n1 > 0 ? ((uint32_t)n1 < most ? (uint32_t)n1 : most) : 0;
+  const uint32_t cap = c0 + c1 > kDefaultLedCapacity ? c0 + c1 : kDefaultLedCapacity;
+  return lm_mesh_led_limit::fits(cap, led_dma_leds(cap, c0, c1)) ? 1 : 0;
+}
+#endif

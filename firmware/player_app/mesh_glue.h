@@ -156,6 +156,10 @@ uint32_t lm_ble_mesh_take_beacon(uint8_t *out) __attribute__((weak));
 void lm_ble_mesh_addr(uint8_t *out) __attribute__((weak));
 // This lamp's kind for its beacon (0 C6 player; the P4's front end says 1).
 uint32_t lm_mesh_kind() __attribute__((weak));
+#ifndef LM_MESH_FRONTEND
+// May this LED setup turn the mesh on (main.cpp, mesh_led_limit.h)? Unset: yes.
+uint32_t lm_mesh_leds_ok() __attribute__((weak));
+#endif
 uint32_t lm_mesh_state_load(uint8_t *buf, uint32_t cap) __attribute__((weak));
 uint32_t lm_mesh_state_store(const uint8_t *buf, uint32_t len) __attribute__((weak));
 // main.cpp: drop the calling task (loopTask) strictly below the render task for a span of
@@ -399,6 +403,14 @@ bool on() {
   }
   print_heap("before_on");
   uint32_t len = alloc_len();
+#ifndef LM_MESH_FRONTEND
+  if (lm_mesh_leds_ok && !lm_mesh_leds_ok()) {
+    Console().printf("[mesh] fail on: too many LEDs for the mesh and a phone\n");
+    g_on_fail_err = 10;
+    g_on_fail_value = len;
+    return false;
+  }
+#endif
   uint8_t *block = g_spare;
   const bool kept = block != nullptr;
   g_spare = nullptr;

@@ -1020,6 +1020,17 @@ cc_test(
     deps = ["@rules_requirements//cc:case"],
 )
 
+# Which LED setups may turn the mesh on (mesh_led_limit.h; main.cpp lm_mesh_leds_ok).
+cc_test(
+    name = "mesh_led_limit_test",
+    srcs = [
+        "mesh_led_limit.h",
+        "mesh_led_limit_test.cc",
+    ],
+    copts = ["-UNDEBUG"],  # its asserts are the test, -c opt too
+    deps = ["@rules_requirements//cc:case"],
+)
+
 # When mesh discovery pauses for a BLE central (#1360; mesh_glue.h discovery_central).
 cc_test(
     name = "mesh_disc_pause_test",
@@ -1641,6 +1652,7 @@ cc_library(
         "systimer_guard.h",
         "cache_lock.h",
         "main.cpp",
+        "mesh_led_limit.h",
         "telemetry.h",  # render health (#1424)
         "boot_mark.h",
         "pdm.h",
@@ -2556,6 +2568,7 @@ cc_binary(
         "improv_ble.h",
         "led_config.h",
         "main.cpp",
+        "mesh_led_limit.h",
         "never_pins.h",
         "pdm.h",
         "player_ffi.h",
@@ -2649,6 +2662,7 @@ cc_binary(
         "improv_ble.h",
         "led_config.h",
         "main.cpp",
+        "mesh_led_limit.h",
         "never_pins.h",
         "pdm.h",
         "player_ffi.h",
@@ -3382,6 +3396,7 @@ py_test(
         "devlog_wire.h",
         "fs_write_queue.h",
         "main.cpp",
+        "mesh_led_limit.h",
         "net_output.cpp",
         "pdm.h",
         "restart_quiesce.h",
@@ -3419,6 +3434,7 @@ py_test(
         "devlog_wire.h",
         "fs_write_queue.h",
         "main.cpp",
+        "mesh_led_limit.h",
         "pdm.h",
         "player_module.h",
         "restart_quiesce.h",
