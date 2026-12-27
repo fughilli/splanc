@@ -80,6 +80,7 @@ import { appState } from "../app/state";
 import { aiFixtureTurnOpts, deviceConnected, type AiFixtureView } from "./aiFixture";
 import { deviceStore } from "../../store/deviceStore";
 import { shouldPushOnConnect } from "../../effects/editor/autoPush";
+import { UploadUnansweredError } from "../../net/client";
 import { StatusPill, confirmDialog, icon, toast, type PillState } from "../kit";
 import { aiSummary, appFileBugHook, confirmFilingText } from "../../bugs/appBugReport";
 import { TurnHistory, TurnRecorder } from "../../feedback/agentTrace";
@@ -807,7 +808,7 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
       appendMsg("think", "📤 Sent it to your lights");
       return null;
     } catch (e) {
-      appendMsg("think", "⚠️ Couldn't reach your device");
+      appendMsg("think", e instanceof UploadUnansweredError ? `⚠️ ${e.message}` : "⚠️ Couldn't reach your device");
       return msg(e);
     }
   }

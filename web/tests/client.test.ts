@@ -17,6 +17,8 @@ import {
   RequestTimeoutError,
   ServerErrorReply,
   TooManyCountingBlocksError,
+  UPLOAD_REPLY_TIMEOUT_MS,
+  UploadUnansweredError,
   WS_CLOSE_TAKEN_OVER,
   type SocketLike,
 } from "../src/net/client";
@@ -956,6 +958,89 @@ test("submitEffect shards a large .fxb into EFFECT windows sized by uploadChunkB
       activate: true,
     } as unknown as Parameters<typeof encodeClient>[0]),
   );
+});
+
+/** A connected client whose deadlines the test fires by their length. */
+async function uploadClient(uploadChunkBytes: number) {
+  const sockets: FakeSocket[] = [];
+  const timers: Array<{ fn: () => void; ms: number }> = [];
+  const client = new LedMapperClient("wss://device.test/ws", {
+    socketFactory: () => {
+      const s = new FakeSocket();
+      sockets.push(s);
+      return s;
+    },
+    now: () => 1000,
+    schedule: (fn, ms) => void timers.push({ fn, ms }),
+    uploadChunkBytes,
+  });
+  const p = client.connect();
+  const s = sockets[0]!;
+  s.open();
+  s.receive({ type: "welcome", sessionId: "s-1", codeParams: CODE_PARAMS, solverBenchMs: null });
+  await p;
+  const fire = (ms: number): void => {
+    for (const t of timers.splice(0)) if (t.ms === ms) t.fn();
+  };
+  return { client, s, timers, fire };
+}
+const settleTasks = () => new Promise((r) => setImmediate(r));
+
+test("an effect the lamp never answers fails with what to do, and the next one can go", async () => {
+  const { client, s, fire } = await uploadClient(8192);
+  const lost = assert.rejects(client.submitEffect("fx-a", new Uint8Array(900), true), (e: unknown) => {
+    assert.ok(e instanceof UploadUnansweredError && e instanceof RequestTimeoutError);
+    assert.equal(e.mesh, false);
+    assert.match(e.message, /didn't answer.*Try again.*restart the lamp.*simpler effect/);
+    return true;
+  });
+  await settleTasks();
+  assert.equal(s.lastSent().type, "submit_effect");
+  fire(UPLOAD_REPLY_TIMEOUT_MS);
+  await lost;
+  assert.equal(s.lastSent().type, "time_sync_ping", "is the lamp gone, or only silent?");
+  assert.ok(client.isConnected, "a silent refusal keeps the link");
+
+  const next = client.submitEffect("fx-b", new Uint8Array(900), true);
+  await settleTasks();
+  assert.equal(s.lastSent().type, "submit_effect");
+  s.receive({ type: "result_ready", mapId: "fx-b" });
+  assert.equal((await next).mapId, "fx-b");
+  client.close();
+});
+
+test("a sharded effect fails when a window gets no answer", async () => {
+  const { client, s, fire } = await uploadClient(256);
+  const lost = assert.rejects(client.submitEffect("fx-a", new Uint8Array(900), true), UploadUnansweredError);
+  await settleTasks();
+  assert.equal(s.lastSent().type, "upload_chunk");
+  fire(UPLOAD_REPLY_TIMEOUT_MS);
+  await lost;
+  client.close();
+});
+
+test("a whole-mesh effect that gets no answer says it may not have reached the fixtures", async () => {
+  const { client, s, fire } = await uploadClient(8192);
+  client.setMeshAll(true);
+  const lost = assert.rejects(client.submitEffect("fx-a", new Uint8Array(900), true), (e: unknown) => {
+    assert.ok(e instanceof UploadUnansweredError);
+    assert.equal(e.mesh, true);
+    assert.match(e.message, /may not have reached your fixtures/);
+    return true;
+  });
+  await settleTasks();
+  assert.equal(s.lastSent().type, "mesh_send");
+  fire(UPLOAD_REPLY_TIMEOUT_MS);
+  await lost;
+  client.close();
+});
+
+test("a map upload keeps waiting for its answer", async () => {
+  const { client, timers } = await uploadClient(8192);
+  timers.length = 0;
+  void client.submitMap({ leds: [] } as unknown as Parameters<typeof client.submitMap>[0]).catch(() => undefined);
+  await settleTasks();
+  assert.equal(timers.filter((t) => t.ms === UPLOAD_REPLY_TIMEOUT_MS).length, 0);
 });
 
 test("certApprovalUrl points cross-origin wss targets at the player origin", () => {

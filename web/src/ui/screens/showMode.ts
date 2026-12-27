@@ -79,7 +79,7 @@ import type { UniformValueFlat } from "../../net/proto";
 import type { FixtureLayout } from "./effectFixturePreview";
 import { meshSectionModel, nodeLabel, type MeshSectionModel } from "./meshModel";
 import { deviceCanGateway, deviceHasMesh, isBridgeFirmware, MESH_TARGET_NODES_MAX } from "../../net/mesh";
-import { ServerErrorReply, type LedMapperClient } from "../../net/client";
+import { ServerErrorReply, UPLOAD_HELP_TOAST_MS, UploadUnansweredError, type LedMapperClient } from "../../net/client";
 import { ensureUnlocked, isMemberOf, type MeshAdminClient } from "../../net/meshAdmin";
 import { meshAllPref, meshSignerLookup } from "../../store/meshSession";
 import { meshStore } from "../../store/meshStore";
@@ -503,7 +503,8 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
       void strips[deck].refresh(); // this effect's keypoints, off the device
       return true;
     } catch (err) {
-      toast(`Cue failed: ${String(err)}`, { error: true });
+      if (err instanceof UploadUnansweredError) toast(err.message, { error: true, ms: UPLOAD_HELP_TOAST_MS });
+      else toast(`Cue failed: ${String(err)}`, { error: true });
       return false;
     }
   }

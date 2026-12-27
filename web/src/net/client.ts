@@ -205,6 +205,12 @@ const CHUNK_BYTES = 4096;
 /** How long a pipelined upload window may wait for its chunk_ack (a map window's flash
  * append is tens of ms; past this the link or the device has lost it). */
 const CHUNK_ACK_TIMEOUT_MS = 20_000;
+/** Deadline (ms) for a lamp's answer to an effect upload (each window, and the load itself).
+ * Twice a P4's slowest load (10 s). A lamp short of memory can drop an upload without a word
+ * while the link stays up: without a deadline the app said "Uploading…" for ever. */
+export const UPLOAD_REPLY_TIMEOUT_MS = 20_000;
+/** How long a toast with {@link UploadUnansweredError}'s message stays: three sentences to read. */
+export const UPLOAD_HELP_TOAST_MS = 12_000;
 
 /** Default deadline (ms) for a short request/reply RPC that opts into a timeout
  * (get/set hardware config). A firmware too old to know a request type, or one
@@ -339,6 +345,24 @@ export class RequestTimeoutError extends Error {
   ) {
     super(`timed out after ${timeoutMs} ms waiting for ${replyType}`);
     this.name = "RequestTimeoutError";
+  }
+}
+
+/** The lamp never answered an effect upload (see {@link UPLOAD_REPLY_TIMEOUT_MS}). Its
+ * message is for the user: what happened and what to do. Whether the lamp got the effect
+ * isn't known, so it doesn't claim either. `mesh`: the effect was for the whole mesh. */
+export class UploadUnansweredError extends RequestTimeoutError {
+  constructor(
+    replyType: string,
+    readonly mesh: boolean,
+  ) {
+    super(replyType, UPLOAD_REPLY_TIMEOUT_MS);
+    this.name = "UploadUnansweredError";
+    this.message = mesh
+      ? "The lamp didn't answer, so the effect may not have reached your fixtures. Try again. " +
+        "If that doesn't help, restart the lamp this app is connected to (switch it off and on), or pick a simpler effect."
+      : "The lamp didn't answer, so the effect may not have arrived. Try again. " +
+        "If that doesn't help, restart the lamp (switch it off and on), or pick a simpler effect.";
   }
 }
 
@@ -525,6 +549,8 @@ const KIOSK_ACTIVITY_TYPES = new Set([
 export function longWorkAllowance(msgType: string, replyType: string, timeoutMs = 0): number {
   const long = LONG_WORK_REPLIES.has(replyType) || msgType === "set_device_name";
   if (!long) return 0;
+  // An upload's deadline is longer than the grace: a dead link is still noticed as early.
+  if (replyType === "result_ready" || replyType === "chunk_ack") timeoutMs = Math.min(timeoutMs, LONG_WORK_GRACE_MS);
   if (timeoutMs > 0 && Number.isFinite(timeoutMs)) return timeoutMs;
   return msgType === "stop_mapping" && replyType === "result_ready" ? SOLVE_GRACE_MS : LONG_WORK_GRACE_MS;
 }
@@ -1742,7 +1768,12 @@ export class LedMapperClient {
   async loadStoredEffect(effectId: string, deck = 0, activate = true): Promise<ResultReadyMessage> {
     this.live.resetDeck(deck);
     const msg: LoadStoredEffectMessage = { type: "load_stored_effect", effectId, deck, activate };
-    return (await this.request(msg as unknown as ClientMessage, "result_ready")) as ResultReadyMessage;
+    const wire = msg as unknown as ClientMessage;
+    try {
+      return (await this.request(wire, "result_ready", UPLOAD_REPLY_TIMEOUT_MS)) as ResultReadyMessage;
+    } catch (e) {
+      throw this.uploadFailure(e, wire);
+    }
   }
 
   /** Remove an effect from the store (a deck it is loaded on keeps it). Reply: what
@@ -3258,8 +3289,16 @@ export class LedMapperClient {
     const win = this.sock?.uploadWindow;
     const chunkBytes = win ? Math.max(win.bytes, 1) : this.chunkBytes;
     const depth = win ? Math.max(1, win.depth) : 1;
+    // An effect (or its group module) that gets no answer fails; a map keeps waiting (a solve
+    // may follow it).
+    const effect = kind === "EFFECT" || kind === "MODULE";
+    const replyMs = effect ? UPLOAD_REPLY_TIMEOUT_MS : 0;
     if (frame.length <= chunkBytes) {
-      return (await this.request(msg, "result_ready")) as ResultReadyMessage;
+      try {
+        return (await this.request(msg, "result_ready", replyMs)) as ResultReadyMessage;
+      } catch (e) {
+        throw effect ? this.uploadFailure(e, msg) : e;
+      }
     }
     const uploadId = (this.uploadSeq = (this.uploadSeq + 1) >>> 0);
     const inFlight: Promise<void>[] = [];
@@ -3281,7 +3320,7 @@ export class LedMapperClient {
         if (depth > 1) {
           if (last) {
             await Promise.all(inFlight.splice(0)); // every window acked: the upload is whole
-            return (await this.request(chunk, "result_ready")) as ResultReadyMessage;
+            return (await this.request(chunk, "result_ready", replyMs)) as ResultReadyMessage;
           }
           const p = this.sendWindow(chunk, uploadId, seq);
           p.catch(() => undefined); // awaited below; never an unhandled rejection meanwhile
@@ -3291,9 +3330,9 @@ export class LedMapperClient {
           continue;
         }
         if (last) {
-          return (await this.request(chunk, "result_ready")) as ResultReadyMessage;
+          return (await this.request(chunk, "result_ready", replyMs)) as ResultReadyMessage;
         }
-        const ack = (await this.request(chunk, "chunk_ack")) as unknown as ChunkAckMessage;
+        const ack = (await this.request(chunk, "chunk_ack", replyMs)) as unknown as ChunkAckMessage;
         if (ack.uploadId !== uploadId || ack.seq !== seq) {
           throw new Error(`chunk_ack mismatch: got ${ack.uploadId}/${ack.seq}, want ${uploadId}/${seq}`);
         }
@@ -3302,10 +3341,19 @@ export class LedMapperClient {
     } catch (e) {
       // Windows of this upload still in flight are moot now.
       this.ackFifo = this.ackFifo.filter((w) => w.uploadId !== uploadId);
-      throw e;
+      throw effect ? this.uploadFailure(e, msg) : e;
     }
     // Unreachable: the loop always sends a `last` window and returns from it.
     throw new Error("chunked upload produced no final frame");
+  }
+
+  /** What a failed effect upload rejects with: words for the user when the lamp never
+   * answered. The link is checked too: if the lamp is gone, not just silent, the socket is
+   * recycled and the usual reconnect follows. */
+  private uploadFailure(e: unknown, msg: ClientMessage): unknown {
+    if (!(e instanceof RequestTimeoutError) || e instanceof UploadUnansweredError) return e;
+    void this.checkAlive();
+    return new UploadUnansweredError(e.replyType, (msg.type as string) === "mesh_send");
   }
 
   /** Send one non-final upload window; resolves on its chunk_ack (FIFO, see ackFifo). */

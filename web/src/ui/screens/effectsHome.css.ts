@@ -192,6 +192,12 @@ const CSS = `
 /* -- tune sheet -- */
 .fxtune { display: flex; flex-direction: column; gap: var(--sp-4); }
 .fxtune-action:empty { display: none; }
+.fxtune-help {
+  margin: 0 0 var(--sp-4);
+  font-size: var(--f-body);
+  line-height: 1.5;
+  color: var(--text);
+}
 .fxtune-heading {
   margin: 0 0 var(--sp-2);
   font-size: var(--f-caption);

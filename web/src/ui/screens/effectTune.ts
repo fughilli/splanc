@@ -19,7 +19,7 @@ import { nowPlaying } from "../../store/nowPlaying";
 import { effectStore, isBuiltinEffect, type StoredEffect } from "../../store/effectStore";
 import type { FxCompiled } from "../../fx/preview";
 import { appState } from "../app/state";
-import type { LedMapperClient } from "../../net/client";
+import { UploadUnansweredError, type LedMapperClient } from "../../net/client";
 import { meshPeers } from "../../net/mesh";
 import { openDeviceSheet } from "./deviceSheet";
 import { openFolderPicker } from "./folders";
@@ -238,8 +238,18 @@ export function openEffectTune(router: Router, e: StoredEffect, onChange: () => 
       setStatus("connected", peers ? `Playing on ${fixtureName()} + ${peers} fixture${peers === 1 ? "" : "s"}` : `Playing on ${fixtureName()}`);
     } catch (err) {
       if (!current()) return;
-      setStatus("error", `Couldn't start it on ${fixtureName()}: ${msg(err)}`);
-      actionSlot.replaceChildren(Button({ label: "Try again", variant: "quiet", block: true, onClick: () => void play(attempt) }));
+      const help: HTMLElement[] = [];
+      if (err instanceof UploadUnansweredError) {
+        // The lamp stayed silent: a short status, and what to do right above the button.
+        setStatus("error", `No answer from ${fixtureName()}`);
+        const p = document.createElement("p");
+        p.className = "fxtune-help";
+        p.textContent = err.message;
+        help.push(p);
+      } else {
+        setStatus("error", `Couldn't start it on ${fixtureName()}: ${msg(err)}`);
+      }
+      actionSlot.replaceChildren(...help, Button({ label: "Try again", variant: "quiet", block: true, onClick: () => void play(attempt) }));
     } finally {
       attempt.pending = false;
     }

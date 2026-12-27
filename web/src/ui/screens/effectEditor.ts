@@ -140,6 +140,7 @@ import { openConnectionSheet } from "./deviceSheet";
 import { aiFixtureTurnOpts, deviceConnected, type AiFixtureView } from "./aiFixture";
 import { renderSettings } from "../../store/appearance";
 import { appState } from "../app/state";
+import { UPLOAD_HELP_TOAST_MS, UploadUnansweredError } from "../../net/client";
 import { Button, IconButton, Sheet, confirmDialog, icon, toast, type IconName } from "../kit";
 import { isImeComposing } from "../kit/keyboard";
 import { aiSummary, appFileBugHook, confirmFilingText } from "../../bugs/appBugReport";
@@ -2414,7 +2415,13 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       const name = c.welcome?.deviceName;
       return name ? { kind: "sent", device: name } : { kind: "sent" };
     } catch (e) {
-      devStatus.textContent = `push failed: ${msg(e)}`;
+      if (e instanceof UploadUnansweredError) {
+        devStatus.textContent = e.message;
+        // An auto-push can fail while the Device pane is closed: then as a toast.
+        if (!devStatus.offsetParent) toast(e.message, { error: true, ms: UPLOAD_HELP_TOAST_MS });
+      } else {
+        devStatus.textContent = `push failed: ${msg(e)}`;
+      }
       return { kind: "failed", error: msg(e) };
     }
   }
