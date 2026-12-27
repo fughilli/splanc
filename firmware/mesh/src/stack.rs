@@ -2540,8 +2540,6 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         self.covered[i] = (older, newer);
     }
 
-    /// Member `from` answered Ok to `r`: the open operations it covers ([`Self::cover`]) that
-    /// still wait for that member take the same answer.
     /// For a command `body` about to go out on `session`: the newest kept effect change it
     /// [`follows_effect`] that still waits for members, and those members (into `out`).
     fn held_behind(&self, session: u32, body: &[u8], out: &mut [NodeId; R]) -> (u32, usize) {
@@ -2567,6 +2565,8 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         }
     }
 
+    /// Member `from` answered Ok to `r`: the open operations it covers ([`Self::cover`]) that
+    /// still wait for that member take the same answer.
     fn credit_covered(&mut self, now_us: i64, from: NodeId, r: &ReplyMsg) {
         for i in 0..self.covered.len() {
             let (older, newer) = self.covered[i];
@@ -3169,7 +3169,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     /// (controls, replies, acks, status), no live update is pending, no relayed control or
     /// share still collects answers.
     pub fn control_queue_idle(&self) -> bool {
-        self.node.net.mesh.outbox_used() == 0 && self.live.is_empty() && self.fanout.pending() == 0 && self.dist.is_none()
+        self.node.net.mesh.outbox_used() == 0 && self.live.is_empty() && self.fanout.awaiting() == 0 && self.dist.is_none()
     }
 
     /// Gateway: read member `ask.node`'s device log for app connection `conn`

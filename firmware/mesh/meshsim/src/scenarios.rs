@@ -3590,6 +3590,75 @@ fn a_newer_command_setting_the_same_thing_answers_for_the_older() {
     assert_eq!((st.resend_superseded, st.covered), (1, 1));
 }
 
+/// Commands sent `gap_ms` apart, each setting uniform `keys[k]`, while the member is deaf for
+/// `deaf_ms` (after a warm-up command, as [`two_awaited`]): each one's status Ok, and the
+/// gateway's counters.
+fn chain_awaited(seed: u64, deaf_ms: i64, gap_ms: i64, keys: &[u32]) -> (Vec<bool>, splanc_mesh::gateway::FanoutStats) {
+    use splanc_mesh::gateway::Status;
+    let mut w = pair_mesh(seed);
+    let mut upto = [0, w.nodes[1].controls().len()];
+    let t = w.local(GW);
+    w.nodes[GW].stack.send_control_collect(t, CONN, 9_200, Targets::All, &set_uniforms_msg(&[(2, 0.75)], true, 0), 23, 3_000_000).expect("sent");
+    let mut warm = 0;
+    while w.nodes[GW].stack.fanout.take_done().is_none() {
+        w.run_ms(10);
+        warm += 10;
+        answer_commits(&mut w, &mut upto, 0);
+        assert!(warm < 3_000, "warm-up command done");
+    }
+    let s0 = w.nodes[GW].stack.fanout.stats;
+    let n = keys.len();
+    let (mut ok, mut done) = (vec![false; n], vec![false; n]);
+    let mut ms = 0;
+    while done.iter().any(|d| !d) {
+        w.air.link_loss(GW, 1, if ms < deaf_ms { 1.0 } else { 0.0 });
+        for (k, &key) in keys.iter().enumerate() {
+            if ms == k as i64 * gap_ms {
+                let t = w.local(GW);
+                let msg = set_uniforms_msg(&[(key, 0.1 * (k + 1) as f32)], true, 0);
+                w.nodes[GW].stack.send_control_collect(t, CONN, 9_201 + k as u32, Targets::All, &msg, 23, 3_000_000).expect("sent");
+            }
+        }
+        w.run_ms(10);
+        ms += 10;
+        answer_commits(&mut w, &mut upto, 0);
+        while let Some(r) = w.nodes[GW].stack.fanout.take_done() {
+            if let Some(k) = r.op_id.checked_sub(9_201).map(|k| k as usize).filter(|&k| k < n) {
+                done[k] = true;
+                ok[k] = r.status[0] == Status::Ok;
+            }
+        }
+        assert!(ms < 20_000, "no result");
+    }
+    let mut st = w.nodes[GW].stack.fanout.stats;
+    st.resent -= s0.resent;
+    st.covered -= s0.covered;
+    st.resend_superseded -= s0.resend_superseded;
+    (ok, st)
+}
+
+/// The covered table passes an answer down a chain (89e3916c43 re-laid it: op 0 is a free
+/// entry): three commands setting the same uniform while the member is deaf; each newer one
+/// takes the older's slot, and the member's answer to the newest answers all three.
+#[test]
+fn an_answer_to_the_newest_of_three_same_settings_answers_all_three() {
+    let (ok, st) = chain_awaited(99, 1_300, 300, &[3, 3, 3]);
+    eprintln!("same setting x3, deaf 1.3 s: ok {ok:?} superseded {} covered {} resent {}", st.resend_superseded, st.covered, st.resent);
+    assert_eq!(ok, [true, true, true]);
+    assert_eq!((st.resend_superseded, st.covered), (2, 2));
+}
+
+/// Negative control for the chain: the third command sets another uniform, so it neither takes
+/// the slot nor answers for the first two; all three still end Ok (the first two through the
+/// second's answer, the third on its own copies).
+#[test]
+fn an_answer_to_another_setting_answers_only_itself() {
+    let (ok, st) = chain_awaited(99, 1_300, 300, &[3, 3, 4]);
+    eprintln!("same, same, other, deaf 1.3 s: ok {ok:?} superseded {} covered {} resent {}", st.resend_superseded, st.covered, st.resent);
+    assert_eq!(ok, [true, true, true]);
+    assert_eq!((st.resend_superseded, st.covered), (1, 1));
+}
+
 /// The copy never applies a command twice: the member took the first copy but its answer was
 /// lost (the reply's own retry comes 1 s later), so the gateway sends the command again; the
 /// member refuses it as not new and the operation completes on the retried answer.

@@ -281,6 +281,9 @@ def run(args: argparse.Namespace, gang: list | None = None) -> int:
                 boot[d.label] = (p.stdout or "") + (p.stderr or "")
             with open(os.path.join(args.out, f"flash-{d.label}.log"), "w") as f:
                 f.write(boot[d.label])
+            # The image's own build stamp (its boot line), so a run says which commit it ran.
+            m = re.search(r"\[player\] identity .* build (\S+)", boot[d.label])
+            record.setdefault("build", {})[d.label] = m.group(1) if m else None
             if not ble_advertising(boot[d.label]):
                 raise SystemExit(f"[mesh_invite] {d.label}: app never came up")
             d.res.scp_to(shipped)

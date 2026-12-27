@@ -716,8 +716,14 @@ impl<const N: usize> Fanout<N> {
             if !self.done.iter().any(|d| d.is_none()) {
                 return;
             }
-            if let Some(o) = self.ops[i] {
-                if self.waiting(&o) == 0 {
+            if let Some(mut o) = self.ops[i] {
+                if o.answered() == o.n {
+                    // Answered by all while the queue was full (`on_reply`).
+                    self.ops[i] = None;
+                    o.complete = true;
+                    self.stats.complete += 1;
+                    self.finish(o);
+                } else if self.waiting(&o) == 0 {
                     self.ops[i] = None;
                     self.stats.settled_away += 1;
                     self.finish(o);
@@ -908,6 +914,14 @@ impl<const N: usize> Fanout<N> {
         o.code[k] = r.code;
         o.latency_ms[k] = ((now_us - o.started_us).max(0) / 1_000).min(u16::MAX as i64) as u16;
         let o = *o;
+        if (o.answered() == o.n || self.waiting(&o) == 0) && !self.done.iter().any(|d| d.is_none()) {
+            // Finished, but the results queue is full (one answer can finish several
+            // operations: the stack's covered ones). It stays here, waiting for nobody, and
+            // `settle_all` finishes it once the device has taken a result (or its deadline
+            // does, into the full queue as before: held at most that long).
+            self.last = Some(o);
+            return;
+        }
         if o.answered() == o.n {
             let mut o = self.ops[i].take().expect("found");
             o.complete = true;
@@ -925,7 +939,14 @@ impl<const N: usize> Fanout<N> {
     pub fn poll(&mut self, now_us: i64) {
         for i in 0..OPS {
             if self.ops[i].is_some_and(|o| now_us >= o.deadline_us) {
-                let o = self.ops[i].take().expect("due");
+                let mut o = self.ops[i].take().expect("due");
+                if o.answered() == o.n {
+                    // Answered by all, held for room the device never made: complete.
+                    o.complete = true;
+                    self.stats.complete += 1;
+                    self.finish(o);
+                    continue;
+                }
                 self.stats.timed_out += 1;
                 // A member that let it time out without being heard at all since it was sent
                 // (bounded: SILENT_MISSES operations in a row) is counted away until heard.
@@ -972,8 +993,26 @@ impl<const N: usize> Fanout<N> {
     /// Finished operation `op_id`, taken out of the queue (an operation the device consumes
     /// itself: the first phase of an effect share, M6).
     pub fn take_done_op(&mut self, op_id: u32) -> Option<OpResult<N>> {
-        let i = self.done.iter().position(|d| d.is_some_and(|d| d.op_id == op_id))?;
-        self.done[i].take()
+        if let Some(i) = self.done.iter().position(|d| d.is_some_and(|d| d.op_id == op_id)) {
+            return self.done[i].take();
+        }
+        // Finished but held for room in the queue (`on_reply`): taken straight from its slot.
+        let i = self.ops.iter().position(|o| o.is_some_and(|o| o.op_id == op_id && self.waiting(&o) == 0))?;
+        let mut o = self.ops[i].take()?;
+        o.complete = o.answered() == o.n;
+        if o.complete {
+            self.stats.complete += 1;
+        } else {
+            self.stats.settled_away += 1;
+        }
+        self.last = Some(o);
+        Some(o)
+    }
+
+    /// Operations still waiting for a member's answer (not those finished and held for room
+    /// in the results queue).
+    pub fn awaiting(&self) -> usize {
+        self.ops.iter().flatten().filter(|o| self.waiting(o) > 0).count()
     }
 
     pub fn pending(&self) -> usize {
@@ -1314,6 +1353,58 @@ mod tests {
         ok(&mut f, t + 10, 2, 2);
         let r = f.take_done().unwrap();
         assert_eq!((r.complete, r.n), (true, 1));
+    }
+
+    /// One answer can finish three operations (the stack credits the covered ones), more than
+    /// the results queue holds: the one that finds it full stays open, answered, and is
+    /// finished as complete once the device has taken a result; none is lost, none timed out.
+    #[test]
+    fn an_answer_into_a_full_results_queue_waits_for_room() {
+        let mut f = Fanout::<4>::new();
+        f.touch(0, 2);
+        for op in [1u32, 2, 3] {
+            f.begin(0, 0, op, 23, &Targets::All, 3_000_000, 1);
+        }
+        let ok = |op| ReplyMsg { op_id: op, status: Status::Ok, arm: 0, code: 0 };
+        f.on_reply(10_000, 2, &ok(3));
+        f.on_reply(10_000, 2, &ok(1));
+        f.on_reply(10_000, 2, &ok(2));
+        assert!(f.is_open(2), "no room: still open");
+        assert_eq!(f.awaiting(), 0, "but waiting for nobody");
+        f.poll(20_000);
+        let mut got = vec![f.take_done().unwrap().op_id, f.take_done().unwrap().op_id];
+        f.poll(30_000);
+        let r = f.take_done().unwrap();
+        assert!(r.complete && r.status[0] == Status::Ok);
+        got.push(r.op_id);
+        assert_eq!(got, [3, 1, 2]);
+        assert_eq!((f.stats.complete, f.stats.timed_out), (3, 0));
+    }
+
+    /// A results queue nobody drains (the firmware takes one result per loop whether or not an app
+    /// is connected, so this is the worst case, not the usual one): answered operations held
+    /// for room never exceed the OPS slots, a new control always gets a slot (the oldest is
+    /// finished early, as before), a held one is finished at its deadline at the latest (as
+    /// complete, into the full queue as before), and none is ever counted timed out.
+    #[test]
+    fn a_results_queue_never_drained_holds_at_most_ops_and_never_blocks_a_control() {
+        let mut f = Fanout::<4>::new();
+        f.touch(0, 2);
+        for op in 0..12u32 {
+            let t = i64::from(op) * 100_000;
+            assert_eq!(f.begin(t, 1, op, 23, &Targets::All, 3_000_000, 1), 1, "op {op} gets a slot");
+            ok(&mut f, t + 10_000, 2, op);
+            f.poll(t + 20_000);
+            assert!(f.pending() <= OPS);
+        }
+        f.poll(10_000_000);
+        assert_eq!(f.stats.timed_out, 0, "held answered ones are not timed out");
+        let got: Vec<u32> = (0..10).filter_map(|k| {
+            f.poll(10_000_000 + k);
+            f.take_done().map(|r| r.op_id)
+        }).collect();
+        assert_eq!(f.pending(), 0, "none held past its deadline");
+        assert!(got.contains(&11) && got.len() >= 2, "{got:?}");
     }
 
     /// ctrldrop C11 on hardware: the timeout that counts a member silent settled the two
