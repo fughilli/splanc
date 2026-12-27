@@ -8232,27 +8232,20 @@ extern "C" uint32_t lm_mesh_leds_ok() {
   return lm_mesh_led_limit::fits(cap, led_dma_leds(cap, c0, c1)) ? 1 : 0;
 }
 
-// Heap refusals since the first call (mesh_glue.h phone_net). `pieces`: DMA memory refused to
-// the task that calls here (loopTask, which sends the answers): a piece of an answer, which then
-// never goes out (hci_send). `buffers`: is_phone_buffer. Any task or an interrupt may be refused.
-static uint32_t g_refused_all = 0, g_refused_pieces = 0, g_refused_buffers = 0;
-static TaskHandle_t g_answer_task = nullptr;
+// Refusals of the memory Bluetooth asks for since the first call (mesh_glue.h phone_net). Any
+// task or an interrupt may be refused.
+static uint32_t g_bt_refused = 0;
 static void on_heap_refused(size_t size, uint32_t caps, const char *fn) {
-  __atomic_fetch_add(&g_refused_all, 1, __ATOMIC_RELAXED);
-  if (!xPortInIsrContext() && xTaskGetCurrentTaskHandle() == g_answer_task) {
-    if (caps & MALLOC_CAP_DMA) g_refused_pieces++;
-    if (lm_mesh_phone_net::is_phone_buffer(size)) g_refused_buffers++;
-  }
+  if (lm_mesh_phone_net::is_bluetooth(size, caps & MALLOC_CAP_DMA)) __atomic_fetch_add(&g_bt_refused, 1, __ATOMIC_RELAXED);
   on_heap_alloc_failed(size, caps, fn);
 }
-extern "C" void lm_heap_refused(uint32_t *all, uint32_t *pieces, uint32_t *buffers) {
-  if (g_answer_task == nullptr) {
-    g_answer_task = xTaskGetCurrentTaskHandle();
+extern "C" uint32_t lm_heap_refused() {
+  static bool watching = false;
+  if (!watching) {
+    watching = true;
     heap_caps_register_failed_alloc_callback(on_heap_refused);
   }
-  *all = __atomic_load_n(&g_refused_all, __ATOMIC_RELAXED);
-  *pieces = g_refused_pieces;
-  *buffers = g_refused_buffers;
+  return __atomic_load_n(&g_bt_refused, __ATOMIC_RELAXED);
 }
 
 // dispatch_plain's answer to a driver refused for want of memory (driver_again.h): the same
