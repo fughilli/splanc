@@ -41,6 +41,7 @@ SNAPSHOT = os.path.join(HERE, "fleet_status_snapshot.json")
 RELEASE_TAG = "hitl-capacity-data"
 VALUE_SLACK = 0.15  # see pick_recommendations
 GROWTH_TOP = 1  # recommendations also replayed at higher demand (the costly part of a run)
+STATUS_KEYS = ("host", "units", "max_concurrent_per_class")
 DEFAULT_HOSTS = ["hitl-rig-1", "hitl-rig-2", "hitl-rig-4", "hitl-rig-5"]
 
 
@@ -107,6 +108,16 @@ def cmd_bank(a) -> int:
             stdout=subprocess.DEVNULL,
         )
         resv = json.load(open(rpath))
+    lines = []
+    for name in sorted(os.listdir(jdir)):
+        if name.endswith(".txt"):
+            with open(os.path.join(jdir, name), encoding="utf-8", errors="replace") as f:
+                lines += f
+    shaped, shaped_ids = cr.shaped_jobs(lines)
+    shaped_day = defaultdict(list)
+    for j in shaped:
+        shaped_day[iso(j["arrival"])[:10]].append(j)
+    log(f"{len(shaped)} group reservations, {sum(j['n'] for j in shaped)} boards")
     resv = [r for r in resv if "reserve" in r]
     by_day = defaultdict(list)
     for r in resv:
@@ -114,7 +125,16 @@ def cmd_bank(a) -> int:
     days = sorted(by_day)[-a.days :]
     out_days, counts = {}, {}
     for d in days:
-        tr = trace.build(by_day[d])
+        single = [r for r in by_day[d] if r["id"] not in shaped_ids]
+        tr = {"jobs": [], "dropped": {}}
+        if any(r.get("wasActive") for r in single):
+            tr = trace.build(single)
+        jobs = sorted(tr["jobs"] + shaped_day[d], key=lambda j: (j["arrival"], j["id"]))
+        if not jobs:
+            continue
+        tr["jobs"] = jobs
+        tr["t0"] = jobs[0]["arrival"]
+        tr["t1"] = max(j["obs"]["start"] + j["work"] for j in jobs)
         out_days[d] = {"t0": tr["t0"], "t1": tr["t1"], "jobs": tr["jobs"], "dropped": tr["dropped"]}
         counts[d] = {
             "reservations": len(by_day[d]),
@@ -283,7 +303,7 @@ def load_fleet(catalog: dict, hosts: list[str] | None, status_dir: str = "") -> 
         if path and os.path.exists(path) and os.path.getsize(path) > 0:
             try:
                 d = read_json(path)
-                docs.append({"host": d["host"], "units": d["units"]})
+                docs.append({k: d[k] for k in STATUS_KEYS if k in d})
                 src[h] = "live"
                 continue
             except (ValueError, KeyError) as e:
@@ -296,7 +316,7 @@ def load_fleet(catalog: dict, hosts: list[str] | None, status_dir: str = "") -> 
         try:
             with urllib.request.urlopen(f"http://{h}:8087/status", timeout=10) as r:
                 d = json.loads(r.read())
-            docs.append({"host": d["host"], "units": d["units"]})
+            docs.append({k: d[k] for k in STATUS_KEYS if k in d})
             src[h] = "live"
         except (OSError, ValueError) as e:
             log(f"/status {h}: {e}; using the committed snapshot")
@@ -542,7 +562,7 @@ def evaluate(a) -> dict:
             f"bundle step {step + 1}: {c['id']} (+{best[2]:.1f}%, cumulative {cmp['mean_pct']:.1f}%)"
         )
 
-    # demand growth: baseline, the top recommendation and the bundle at x1.5 / x2
+    # demand growth: baseline, the top recommendation and the bundle at higher demand
     rank_by = search.get("rank_by", "value")
     recs = pick_recommendations(rows, rank_by, min_red, int(search.get("recommendations", 5)))
     growth_rows = []
