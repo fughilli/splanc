@@ -1,13 +1,16 @@
 //! The P4's dual-core frame (fx_smp.rs, docs/design/p4-dual-core.md) gives
 //! exactly lm_fx_shade's colours: after lm_fx_smp_begin says yes, two threads
-//! (standing in for the P4's two cores) take 16-LED chunks from a shared counter
-//! and shade them with lm_fx_smp_batch. One deck, a memo-cached deck, two decks
-//! crossfading (RGB and HSV) with a diverging program (scalar fallback on each
-//! core's VM copy); a state-writing program and lm_fx_smp(0) stay on one core.
+//! (standing in for the P4's two cores) shade 16-LED chunks with lm_fx_smp_batch.
+//! Every split frame runs twice: with the lamp's dynamic split (a shared chunk
+//! counter; same colours, every chunk once) and with a fixed share (core 1 the
+//! even chunks, core 0 the odd), on which the per-core assertions hold whatever
+//! the host's scheduling (see [`Split`]). One deck, a memo-cached deck, two decks crossfading (RGB and HSV) with a diverging
+//! program (scalar fallback on a core's VM copy); a state-writing program and
+//! lm_fx_smp(0) stay on one core.
 //!
 //! Own binary: the player is process-global.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 
 use ledmapper_pb::ledmapper_::v1_ as pb;
 use ledmapper_player_ffi::{
@@ -120,14 +123,42 @@ struct Out(*mut Option<[u8; 3]>);
 unsafe impl Send for Out {}
 unsafe impl Sync for Out {}
 
-/// One core's share: 16-LED chunks from `next` until none are left.
-fn share(core: u32, next: &AtomicUsize, out: Out) {
+/// How the two threads divide a frame's 16-LED chunks.
+#[derive(Clone, Copy)]
+enum Split<'a> {
+    /// As the lamp does (main.cpp s_smp_next): each core takes the next chunk from
+    /// a shared counter until none are left. Which core shades which chunk is up to
+    /// the scheduler, so only what holds for every split is asserted: the same
+    /// colours as one core, and every chunk shaded exactly once.
+    Dynamic(&'a AtomicUsize, &'a [AtomicU8]),
+    /// A fixed share: core 1 the even chunks (from LED 0), core 0 the odd ones.
+    /// The test's one diverging batch (LEDs 0-15 of the first two-deck frame) is
+    /// then core 1's in every run, so "core 1 ran scalar fallbacks" is asserted on
+    /// this split; on the dynamic one it failed whenever core 0 took that chunk
+    /// (core 1 started late under load).
+    Fixed,
+}
+
+/// One core's chunks of the frame under `split`.
+fn share(core: u32, split: Split, out: Out) {
+    let mut fixed = if core == 1 { 0 } else { 16 };
     loop {
-        let i0 = next.fetch_add(16, Ordering::Relaxed);
+        let i0 = match split {
+            Split::Dynamic(next, _) => next.fetch_add(16, Ordering::Relaxed),
+            Split::Fixed => {
+                fixed += 32;
+                fixed - 32
+            }
+        };
         if i0 >= N {
             break;
         }
         let m = 16.min(N - i0);
+        if let Split::Dynamic(_, seen) = split {
+            for s in &seen[i0..i0 + m] {
+                s.fetch_add(1, Ordering::Relaxed);
+            }
+        }
         let xyz: Vec<f32> = (i0..i0 + m).flat_map(pos).collect();
         let mut rgb = vec![0u8; 3 * m];
         let ok = unsafe { lm_fx_smp_batch(core, i0 as u32, m as u32, xyz.as_ptr(), rgb.as_mut_ptr()) };
@@ -139,8 +170,20 @@ fn share(core: u32, next: &AtomicUsize, out: Out) {
     }
 }
 
+/// Both "cores" through lm_fx_smp_batch under `split`, at once; the colours.
+fn run_split(split: Split) -> Vec<Option<[u8; 3]>> {
+    let mut got = vec![None; N];
+    let out = Out(got.as_mut_ptr());
+    std::thread::scope(|s| {
+        s.spawn(move || share(1, split, out));
+        share(0, split, out);
+    });
+    got
+}
+
 /// One frame: update, every LED through lm_fx_shade, then (when the frame may
-/// split, which must equal `split`) both "cores" through lm_fx_smp_batch.
+/// split, which must equal `split`) both "cores" through lm_fx_smp_batch, once
+/// with the fixed share and once with the lamp's dynamic one.
 fn check_frame(f: u32, split: bool, what: &str) {
     assert!(unsafe { lm_fx_update(10.0 + f as f32 / 30.0, 1.0 / 30.0, f, N as u32) });
     let mut want = vec![None; N];
@@ -156,16 +199,16 @@ fn check_frame(f: u32, split: bool, what: &str) {
     if !split {
         return;
     }
-    let mut got = vec![None; N];
-    let out = Out(got.as_mut_ptr());
-    let next = AtomicUsize::new(0);
-    std::thread::scope(|s| {
-        let nx = &next;
-        s.spawn(move || share(1, nx, out));
-        share(0, &next, out);
-    });
+    let got = run_split(Split::Fixed);
     for i in 0..N {
-        assert_eq!(got[i], want[i], "{what}: frame {f} LED {i}");
+        assert_eq!(got[i], want[i], "{what}: frame {f} LED {i} (fixed share)");
+    }
+    let next = AtomicUsize::new(0);
+    let seen: Vec<AtomicU8> = (0..N).map(|_| AtomicU8::new(0)).collect();
+    let got = run_split(Split::Dynamic(&next, &seen));
+    for i in 0..N {
+        assert_eq!(seen[i].load(Ordering::Relaxed), 1, "{what}: frame {f} LED {i}: shaded once (dynamic split)");
+        assert_eq!(got[i], want[i], "{what}: frame {f} LED {i} (dynamic split)");
     }
 }
 
