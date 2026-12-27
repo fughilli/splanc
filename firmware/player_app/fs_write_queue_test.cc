@@ -299,6 +299,53 @@ int main() {
     assert(f.log.back() == "wr /lfs/mesh_look.bin=LB");
     for (const auto &l : f.log) assert(l != "wr /lfs/mesh_look.bin=LA");
   }
+  {  // The phone net's hold (main.cpp lm_fs_hold): while held nothing is written, puts are
+     // taken; a second effect during the hold: only the newest lands, in save order; a restart
+     // during the hold writes everything (the drain ignores it); a refused allocation is
+     // written in place by the caller and supersedes the queued op of its path.
+    const char *FX = "/lfs/fx.pb", *SEL = "/lfs/fx_sel.pb", *LOOK = "/lfs/mesh_look.bin";
+    Op *gone = nullptr;
+    auto save = [&](Queue<8> &q, const char *e) {  // hold on: no step_path, no pass
+      put(q, w(FX, e));
+      put(q, rm(SEL));
+      assert(q.put_next(w(LOOK, std::string("L") + e), &gone, FX, SEL));
+      release(gone);
+    };
+    {  // hold, second effect, release: one file per pass afterwards, in order
+      Queue<8> q;
+      Flash f;
+      put(q, w("/lfs/kp_1", "k"));
+      save(q, "A");
+      save(q, "B");
+      assert(f.log.empty() && q.queued() == 4);
+      while (fs_wq::step(q, nolock, nolock, [&](const Op &o) { f.apply(o); }, release) == 1) {
+      }
+      assert(f.log.size() == 4 && f.log[0] == "wr /lfs/kp_1=k" && f.log[1] == "wr /lfs/fx.pb=B" &&
+             f.log[2] == "rm /lfs/fx_sel.pb" && f.log[3] == "wr /lfs/mesh_look.bin=LB");
+    }
+    {  // a restart during the hold
+      Queue<8> q;
+      Flash f;
+      save(q, "A");
+      assert(fs_wq::drain(q, nolock, nolock, [&](const Op &o) { f.apply(o); }, release, [] {}, 0));
+      assert(f.log.size() == 3 && f.log[0] == "wr /lfs/fx.pb=A" && f.log[1] == "rm /lfs/fx_sel.pb" &&
+             f.log[2] == "wr /lfs/mesh_look.bin=LA");
+    }
+    {  // a refused allocation during the hold: the caller writes in place, superseding the queued op
+      Queue<8> q;
+      Flash f;
+      save(q, "A");
+      assert(fs_wq::make([](size_t) -> void * { return nullptr; }, FX, nullptr, 0, nullptr, 0, false) == nullptr);
+      release(q.drop(FX));  // fs_write_file -> fs_wq_supersede
+      Op *inplace = w(FX, "B");  // (in place)
+      f.apply(*inplace);
+      release(inplace);
+      while (fs_wq::step(q, nolock, nolock, [&](const Op &o) { f.apply(o); }, release) == 1) {
+      }
+      assert(f.files[FX] == "B");
+      for (const auto &l : f.log) assert(l != "wr /lfs/fx.pb=A");
+    }
+  }
   assert(g_live == 0);
   printf("fs_write_queue_test: PASS\n");
   return 0;

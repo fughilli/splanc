@@ -867,6 +867,9 @@ static bool g_fs_writer_on = false;  // a writer task exists (or is being made)
 #if !CONFIG_IDF_TARGET_ESP32P4
 #define LM_FS_ONE_PER_PASS 1
 static void fs_wq_loop_pass();
+// lm_fs_hold: while the phone net switches the mesh off (mesh_glue.h phone_net), nothing is
+// written: no writer task starts, a running one takes no new op, the loop writes nothing.
+static bool g_fs_hold = false;
 #endif
 
 // Open a littlefs file with stdio buffering OFF. Every access here is a whole buffer
@@ -7742,6 +7745,13 @@ static void fs_wq_apply(const fs_wq::Op &op) {
 
 static void fs_writer_task(void *) {
   for (;;) {
+#if LM_FS_ONE_PER_PASS
+    fs_wq_lock();
+    const bool held = g_fs_hold;
+    if (held) g_fs_writer_on = false;  // (the release starts the writing again)
+    fs_wq_unlock();
+    if (held) break;
+#endif
     const int r = fs_wq::step(g_fs_wq, fs_wq_lock, fs_wq_unlock, fs_wq_apply, fs_wq_free);
     if (r < 0) {
       vTaskDelay(1);  // a drain on another task has an op in flight
@@ -7822,7 +7832,11 @@ static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const ui
 #else
   const bool ok = g_fs_wq.put(op, &gone);
 #endif
+#if LM_FS_ONE_PER_PASS
+  const bool spawn = ok && !g_fs_writer_on && !g_fs_hold;
+#else
   const bool spawn = ok && !g_fs_writer_on;
+#endif
   if (spawn) g_fs_writer_on = true;
   fs_wq_unlock();
   free(gone);
@@ -7847,11 +7861,26 @@ static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const ui
 }
 
 #if LM_FS_ONE_PER_PASS
+// The phone net's hold (mesh_glue.h phone_net, each loop pass with its state): on from telling
+// the mesh until the phone's link has ended. Off starts the writing at once. A planned restart
+// or an update writes everything anyway (fs_wq_on_restart ignores the hold).
+extern "C" void lm_fs_hold(bool on) {
+  if (g_fs_wq_mtx == nullptr) {
+    g_fs_hold = on;
+    return;
+  }
+  fs_wq_lock();
+  const bool was = g_fs_hold;
+  g_fs_hold = on;
+  fs_wq_unlock();
+  if (was && !on) fs_wq_loop_pass();
+}
+
 // No writer task: the queued op of `path` onto the flash now, on loopTask (an effect save's
 // answer waits for its fx.pb, as when the whole queue was written here).
 static void fs_wq_write_now(const char *path) {
   fs_wq_lock();
-  const bool task = g_fs_writer_on;
+  const bool task = g_fs_writer_on || g_fs_hold;  // (held: it stays queued)
   fs_wq_unlock();
   if (task) return;
   const uint32_t prio = lm_prio_below_render();
@@ -7864,7 +7893,7 @@ static void fs_wq_write_now(const char *path) {
 static void fs_wq_loop_pass() {
   if (g_fs_wq_mtx == nullptr) return;
   fs_wq_lock();
-  const bool work = !g_fs_wq.idle() && !g_fs_writer_on;
+  const bool work = !g_fs_wq.idle() && !g_fs_writer_on && !g_fs_hold;
   if (work) g_fs_writer_on = true;
   fs_wq_unlock();
   if (!work) return;
@@ -8358,6 +8387,7 @@ __attribute__((noinline)) static int32_t driver_again(const uint8_t *msg, size_t
       [] {
         if (g_fs_wq_mtx == nullptr) return true;
 #if LM_FS_ONE_PER_PASS
+        if (g_fs_hold) return true;  // held writes: not now
         fs_wq_loop_pass();  // no writer task: this wait is on the loop that writes them
 #endif
         fs_wq_lock();
