@@ -108,7 +108,9 @@
 #endif
 #include "firmware/player_app/ws2812.h"
 #include "firmware/player_app/ws_codec.h"
+#if CONFIG_IDF_TARGET_ESP32P4
 #include "firmware/player_app/safe_start.h"
+#endif
 #include "firmware/player_app/never_pins.h"
 #include "firmware/player_app/player_module.h"  // optional hardware modules (e.g. the P4 tracker)
 #if defined(LM_NETOUT)
