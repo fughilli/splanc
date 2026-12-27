@@ -808,7 +808,10 @@ impl From<Event<'_>> for Ev {
     fn from(e: Event<'_>) -> Ev {
         match e {
             Event::Control { origin, header, inner } => Ev::Control { origin, op_id: header.op_id, want_reply: header.want_reply(), inner: inner.to_vec() },
-            Event::Scene { origin, msg } => Ev::Scene { origin, msg },
+            // `since_us` (#1939: when the share reached this node) is not used here: the bridge's
+            // fixture (player_rs HostFixture) keeps no record of its user's choices yet, so a
+            // Pi player does not apply "the later user choice wins" (named in #1939).
+            Event::Scene { origin, msg, .. } => Ev::Scene { origin, msg },
             Event::PersistCounter(c) => Ev::PersistCounter(c),
             Event::Joined { epoch } => Ev::Joined(epoch),
             Event::Rekeyed { epoch } => Ev::Rekeyed(epoch),
