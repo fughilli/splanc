@@ -51,8 +51,10 @@ import ota_core as oc
 import p4_frontend_area_core as core
 import serial_capture
 from hitl_client import Reservation, ReserveError
-from hitl_p4_big_lamp import RESTART_S, _hardware, _set_counts, lamp
+from hitl_p4_big_lamp import RESTART_S, _hardware, lamp
+from hitl_p4_eth_ddp import _configure
 from hitl_p4_eth_runtime import flash, front_end_address
+from p4_eth_ddp_core import Shape
 from provision import HarnessError, dut_target, provision_dut
 
 NAME = "fe-area-gate"
@@ -251,8 +253,9 @@ def scenario_chain(res: Reservation, args, old_pkg: bytes, new_pkg: bytes) -> li
     with res.forward(host, port) as local:
         url = f"wss://localhost:{local}/ws"
         asyncio.run(_name(url, NAME))
-        asyncio.run(_set_counts(url))
-        time.sleep(8)  # it restarts to resize its buffers
+        # 1024+1024 with Ethernet and a running effect: the frames the late-frame check reads.
+        os.environ.setdefault("HITL_FXB_RUNFILE", "_main/pi/hitl/harness/plasmaHueFixed.fxb")
+        asyncio.run(_configure(url, Shape(1024, 1024, 0)))
         if (big := lamp(asyncio.run(_hardware(url, RESTART_S)))) is None or big.counts != (
             1024,
             1024,
