@@ -731,6 +731,9 @@ uint32_t lm_audio_feed(const int32_t *slots, size_t n, int64_t t_read_us);
 void lm_audio_overflow(void);
 void lm_audio_drain(int64_t now_us);
 bool lm_audio_status(uint32_t u[8], float f[7], int64_t now_us);
+// The beat for the console (beat_ffi.rs): out = {bpm, phase, conf, count}. 0: no beat node,
+// 1: a node but no beat yet, 2: a beat.
+int32_t lm_beat_peek(float out[4], uint32_t *dropped);
 // Bench (LM_SENSOR_SIM): the driver polls' cycle breakdown since the last call,
 // {lm_drv_poll, run_poll, bus calls incl. the wire, staging, polls}; resets it.
 void lm_drv_prof_take(uint32_t out[5]);
