@@ -271,7 +271,8 @@ void a_light_cut_is_probed_once_more_later() {
   frames(p, 4, 1, 172551, &acts);
   auto v = frames(p, 4, Prober::kCutFrames, 112643, &acts);
   assert(v.decided && v.cut && p.state() == Prober::kOff);
-  frames(p, 4, Prober::kRetryFrames - 1, 167000, &acts);
+  // kRetryFrames, the last of them the first of the quiet stretch, then the rest of it.
+  frames(p, 4, Prober::kRetryFrames + Prober::kQuietFrames - 2, 167000, &acts);
   assert(p.state() == Prober::kOff && p.retries() == 0);
   frames(p, 4, 1, 167000, &acts);
   assert(p.state() == Prober::kProbeU && p.retries() == 1 && p.tries() == 0);
@@ -284,7 +285,7 @@ void a_light_cut_is_probed_once_more_later() {
   frames(q, 4, Prober::kProbe, 50000, &acts);
   frames(q, 4, 1, 170000, &acts);
   frames(q, 4, Prober::kCutFrames, 112000, &acts);
-  frames(q, 4, Prober::kRetryFrames, 50000, &acts);
+  frames(q, 4, Prober::kRetryFrames + Prober::kQuietFrames - 1, 50000, &acts);
   frames(q, 4, Prober::kProbe, 50000, &acts);
   frames(q, 4, 1, 170000, &acts);
   v = frames(q, 4, Prober::kCutFrames, 112000, &acts);
@@ -292,6 +293,91 @@ void a_light_cut_is_probed_once_more_later() {
   frames(q, 4, 10 * Prober::kRetryFrames, 50000, &acts);
   assert(q.state() == Prober::kOff && q.retries() == 1);
   assert(q.begin(5) == Prober::kNone && q.state() == Prober::kProbeU && "a new one probes");
+}
+
+// grp_helper, fx_bench_groups train 1226-474 on c6-ca3a70 (gen 4): u=572k, a good first lock
+// (554k, not yet confirmed), then a relock disturbed by littlefs writes and slow loop passes
+// held the wrong lines (981k) and was cut. A heavy effect used to stay unlocked from there
+// (590.8k for the whole measurement); it now probes once more after a quiet stretch.
+constexpr uint32_t kGrpU = 572222, kGrpL = 554054, kGrpBad = 981070;
+constexpr uint32_t kBudget30 = 160000000 / 30;  // one 30 fps frame at 160 MHz
+
+void cut_grp_helper(Prober &p, std::vector<A> *acts) {
+  frames(p, 4, Prober::kProbe, kGrpU, acts);
+  auto v = relock(p, 4, 612296, kGrpL, acts);
+  assert(v.decided && v.retry && !v.cut);
+  frames(p, 4, 1, 662232, acts);  // the disturbed relock frame
+  v = frames(p, 4, Prober::kCutFrames, kGrpBad, acts);
+  assert(v.decided && v.cut && p.state() == Prober::kOff && p.cut() == 1);
+}
+
+void a_heavy_cut_is_probed_once_more_after_a_quiet_stretch() {
+  Prober p;
+  std::vector<A> acts;
+  p.set_context(false, kBudget30);
+  assert(!p.boost_relock());
+  cut_grp_helper(p, &acts);
+  // Flash writes and disturbed frames hold the retry back: busy frames and frames that don't
+  // agree within 1/kSteady never complete a quiet stretch.
+  frames(p, 4, Prober::kRetryFrames - 1, 590766, &acts);
+  p.set_context(true, kBudget30);
+  frames(p, 4, 20, 590766, &acts);
+  p.set_context(false, kBudget30);
+  for (int i = 0; i < 20; i++) frames(p, 4, 1, i % 2 ? 700000 : 590766, &acts);
+  assert(p.state() == Prober::kOff && p.retries() == 0 && "not while writing or disturbed");
+  acts.clear();
+  frames(p, 4, Prober::kQuietFrames, 590766, &acts);
+  assert(p.state() == Prober::kProbeU && p.retries() == 1);
+  for (A a : acts) assert(a == Prober::kNone && "waiting and probing touch no lock");
+  frames(p, 4, Prober::kProbe, kGrpU, &acts);
+  assert(p.state() == Prober::kRelock && !p.boost_relock() && "heavy: relocks unboosted");
+  relock(p, 4, 612296, kGrpL, &acts);
+  auto v = relock(p, 4, 640396, 555902, &acts);
+  assert(v.keep && v.agreed && p.locked() && p.l() == 555902);
+}
+
+void a_heavy_cut_waits_for_quiet_only_so_long() {
+  Prober p;
+  std::vector<A> acts;
+  p.set_context(true, kBudget30);  // the writer never goes idle
+  cut_grp_helper(p, &acts);
+  frames(p, 4, Prober::kRetryFrames + Prober::kQuietMaxFrames, kGrpU, &acts);
+  assert(p.state() == Prober::kOff && p.retries() == 0 && p.unquiet() == 1);
+  p.set_context(false, kBudget30);
+  frames(p, 4, 10 * Prober::kRetryFrames, kGrpU, &acts);
+  assert(p.state() == Prober::kOff && p.retries() == 0 && "given up for this generation");
+}
+
+void a_heavy_cut_retries_only_when_its_worst_lock_fits_a_frame() {
+  // signf2M, train 1226-448: u=2.33M, every relock 5.8M. At 30 fps (5.33M cycles a frame) two
+  // such frames would start late: no retry. Nor without a known frame budget.
+  Prober p;
+  std::vector<A> acts;
+  p.set_context(false, kBudget30);
+  frames(p, 35, Prober::kProbe, 2325209, &acts);
+  relock(p, 35, 2373678, 2315338, &acts);
+  frames(p, 35, 1, 2542786, &acts);
+  auto v = frames(p, 35, Prober::kCutFrames, 5807072, &acts);
+  assert(v.cut);
+  frames(p, 35, 10 * Prober::kRetryFrames, 2325209, &acts);
+  assert(p.state() == Prober::kOff && p.retries() == 0 && p.unquiet() == 0);
+
+  Prober q;
+  q.set_context(false, 0);
+  cut_grp_helper(q, &acts);
+  frames(q, 4, 10 * Prober::kRetryFrames, kGrpU, &acts);
+  assert(q.state() == Prober::kOff && q.retries() == 0 && "no budget, no heavy retry");
+
+  // The retry's fresh u decides again: grown past the budget, it probes but never relocks.
+  Prober r;
+  r.set_context(false, kBudget30);
+  cut_grp_helper(r, &acts);
+  frames(r, 4, Prober::kRetryFrames + Prober::kQuietFrames - 1, kGrpU, &acts);
+  assert(r.state() == Prober::kProbeU && r.retries() == 1);
+  acts.clear();
+  frames(r, 4, Prober::kProbe, 2400000, &acts);
+  assert(r.state() == Prober::kOff && !r.locked());
+  for (A a : acts) assert(a == Prober::kNone);
 }
 
 void one_slow_locked_frame_does_not_cut_a_lock() {
@@ -355,6 +441,9 @@ int main() {
   a_lock_that_fills_the_cache_is_cut_and_not_retried();
   one_slow_locked_frame_does_not_cut_a_lock();
   a_light_cut_is_probed_once_more_later();
+  a_heavy_cut_is_probed_once_more_after_a_quiet_stretch();
+  a_heavy_cut_waits_for_quiet_only_so_long();
+  a_heavy_cut_retries_only_when_its_worst_lock_fits_a_frame();
   a_new_generation_unlocks_and_probes_again();
   a_kept_lock_that_turns_slow_is_reprobed();
   the_first_frame_starts_a_probe();
