@@ -60,7 +60,7 @@ peak memory in the tests and comparing it with 512 MB, not by running out.
 
 ### 2.2 What it has, and what it lacks
 
-- **Power:** PoE from the rack switch (port 1). It always has Ethernet. The harness can
+- **Power:** PoE from the rack switch (port 9 since 2026-12-27; port 1 before). It always has Ethernet. The harness can
   power-cycle that one port (§2.5), so a hard hang that the watchdogs don't catch gets a cold
   boot without hands (§4.4).
 - **Management link:** its own Ethernet (`enu1u1u1`, 192.168.68.0/22, the rack LAN that rig-1's
@@ -120,6 +120,13 @@ every 3B+ ships, so no OTP change is needed. rig-1 serves a recovery boot to rig
   unrecorded, or more than 7 days older (by commit date) than what the bridge runs. The desk
   watchdog runs it, so a stale recovery shows up as a `RECOVERY-*` line. Re-seed from main when
   it fires.
+- **Proven on hardware only since 2026-12-27.** The first real run found that this path had
+  never worked: stage 1 found no network (the 3B+'s LAN7515 shows up behind USB seconds after
+  `udevadm settle`), and after the write a bare `wait` hung on stage 1's own log job, so the
+  bridge never rebooted. The hook now waits for the NIC, its link and a DHCP lease itself, waits
+  only for its checksum job, and always ends in a reboot (30 min limit), logging each step to
+  the console. A full run with no manual step then passed: forced at 05:17:35Z, lease and
+  download 41 s later, back on SSH on the new card 305 s after the force.
 - **Limit:** the ROM only falls back when it can't read `bootcode.bin`. If `bootcode.bin` is
   readable but corrupt, or a later file is bad (`start.elf`, `config.txt`, the kernel, the
   initrd), the Pi hangs. A PoE cycle (§2.5) gives it another boot, which helps a transient hang
@@ -131,12 +138,15 @@ The rack switch is a TP-Link TL-SG1428PE (Easy Smart: a web UI, no API), at 192.
 rack LAN. `pi/hitl/harness/poe_switch.py` drives its web UI over HTTP: log in, read
 `PoeConfigRpm.htm`, post `poe_port_config.cgi`, log out.
 
-- **One port only.** rig-3 is on port 1, found read-only from the switch's port counters: a
-  3000-packet burst from rig-1 to rig-3 showed only on ports 1 and 10 (rig-1), and a burst to
-  the gateway did not touch port 1. Port 1 is also the PoE port drawing a Pi 3B+'s 3.7 W. The
+- **One port only.** The bridge is on port 9 (`BRIDGE_PORT`), found read-only from the switch's
+  port counters: on 2026-12-27, after the owner recabled it with rig-4, a 3000-packet burst from
+  rig-1 to the bridge showed only on ports 9 and 10 (rig-1), and one to rig-4 only on 13 and 10.
+  Port 9 is also the PoE port drawing a Pi 3B+'s ~3.5 W. (Until then it was port 1, found the
+  same way on 2026-12-17.) After any recabling, find it the same way and change the constant. The
   port is a constant, not an argument, and the form builder refuses any other port. The form
   changes only the PoE state; priority and power limit are sent as the UI's "no change".
-- **Guard:** it won't turn port 1 off when port 1 powers nothing (a recabled rack), and it
+- **Guard:** it won't turn the port off when it powers nothing, or powers something that
+  doesn't draw like a Pi 3B+ (1.5-6 W; a rig's Pi 5 draws ~10 W): a recabled rack. And it
   always turns the port back on, even when the off step fails.
 - **No flash save:** a cycle ends with the port enabled, which is what the saved config says.
 - **Reach:** through a forward from a reservation on rig-1 (`Reservation.forward(switch, 80)`).
@@ -354,7 +364,7 @@ When SSH doesn't come back, `pi/hitl/harness/bridge_recovery.py` walks the ladde
    stage 1 is probably rewriting the card (§2.4). It has an address and no firewall; the booted
    bridge's firewall drops such probes. Wait up to 15 minutes while that holds. To force this
    path from a working system, `rm /boot/firmware/bootcode.bin && reboot`.
-3. **PoE cycle:** power port 1 off for 10 s and on again (§2.5), then wait for steps 1 and 2 to
+3. **PoE cycle:** power the bridge's port off for 10 s and on again (§2.5), then wait for steps 1 and 2 to
    play out again after the cold boot. Never more than one cycle per recovery.
 4. **Hands:** still down, the test **fails** and names the unit (owner rule: a broken rig is a CI
    failure, never a skip). The harness cordons `pi-bridge-1` and files one desk TODO. DHCP can
