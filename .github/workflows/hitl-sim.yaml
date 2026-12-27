@@ -6,6 +6,7 @@ on:
 permissions: { contents: read }
 jobs:
   plan:
+    if: inputs.tests != 'ELF'
     runs-on: ubuntu-24.04
     outputs:
       v: ${{ steps.p.outputs.v }}
@@ -16,6 +17,7 @@ jobs:
         run: echo "v=$(python3 -c 'import json,os;print(json.dumps([x for x in os.environ["T"].split(";") if x]))')" >> "$GITHUB_OUTPUT"
   probe:
     needs: plan
+    if: inputs.tests != 'ELF'
     strategy:
       fail-fast: false
       matrix:
@@ -57,3 +59,46 @@ jobs:
             path: "out\n!out/**/*.bin\n!out/**/*.board\nspeed.txt",
             retention-days: 7,
           }
+  # tests=ELF: the symbols of the published sim image (hitl-sim-images-1.19.4 meshdev), to name
+  # the PCs of a PYRITE_PC_HIST profile. Same steps as test.yaml's firmware job, at the tag.
+  elf:
+    if: inputs.tests == 'ELF'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: firmware-v1.19.4 }
+      - uses: ./.github/actions/free-disk
+        with: { mode: start }
+      - uses: ./.github/actions/install-nix
+      - uses: nix-community/cache-nix-action@v6
+        with:
+          primary-key: nix-${{ runner.os }}-firmware-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-firmware-
+          save: false
+      - uses: bazel-contrib/setup-bazel@0.15.0
+        with:
+          bazelisk-cache: true
+          repository-cache: true
+          bazelrc: |
+            startup --host_jvm_args=-Xmx4g
+            build --jobs=4 --local_resources=memory=HOST_RAM*.67
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/bazel-disk
+          key: bazel-disk-fw-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}-x
+          restore-keys: |
+            bazel-disk-fw-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}-
+            bazel-disk-fw-${{ runner.os }}-
+      - uses: ./.github/actions/free-disk
+        with: { mode: wait }
+      - name: Build
+        run: |
+          bazel build -c opt --disk_cache="$HOME/.cache/bazel-disk" --output_groups=+elf \
+            //firmware/player_app:esp32c6_netstack_meshdev
+          mkdir elf && cp $(find bazel-bin/firmware/player_app -maxdepth 1 -name 'esp32c6_netstack_meshdev*' \( -name '*.elf' -o -name '*.bin' -o -name '*.map' \)) elf/
+          ls -la elf; sha256sum elf/*.bin
+          curl -fsSL https://github.com/fughilli/splanc/releases/download/hitl-sim-images-1.19.4/esp32c6_netstack_meshdev_flashbundle.tar | tar xO esp32c6_netstack_meshdev.bin | sha256sum
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: elf, path: elf, retention-days: 7 }
