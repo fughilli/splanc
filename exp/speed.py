@@ -114,9 +114,9 @@ def pump():
     nxt = 5.0
     for ln in p.stdout:
         w = time.time() - t0
-        m = re.match(r"\[n(\d+)\] \[(\d+\.\d+)s\]", ln)
+        m = re.match(r"(?:\[n(\d+)\] )?\[(\d+\.\d+)s\]", ln)
         if m:
-            i, v = int(m.group(1)), float(m.group(2))
+            i, v = int(m.group(1) or 0), float(m.group(2))
             if i < n:
                 virt[i] = v
             if i == 0 and v >= nxt:
@@ -174,16 +174,25 @@ def console(i):
             elif step == 1 and re.search(r"DHCP LEASE|TCP LISTEN", ln):
                 step = 2
                 mark(i, "lease")
+                q = ["MESH DISCOVER off"]
                 if a["mesh"] == "1":
-                    q = ["MESH DISCOVER off", "MESH ON", KEY]
+                    q += ["MESH ON", KEY, "KICK"]
             elif step == 2 and "[mesh] ok key" in ln:
                 step = 3
+                q = []
                 mark(i, "mesh keyed")
             elif re.search(r"rst:|panic|abort\(\)", ln):
                 mark(i, "!! " + ln[:120])
-            if q and virt[i] - last > 1.0:
+            if q and virt[i] - last > (3.0 if q[0] == "KICK" else 1.0):
                 last = virt[i]
-                send(q.pop(0))
+                t = q.pop(0)
+                if t == "KICK":
+                    # last night the KEY line (92 B) was only acted on when the next command came:
+                    # a newline 3 s later says whether the rest of a long line sits in the console
+                    s.sendall(b"\n")
+                    mark(i, "> newline (no key reply after 3 s)")
+                else:
+                    send(t)
         f.flush()
 
 

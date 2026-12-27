@@ -5,7 +5,22 @@ on:
       tests: { description: 'speed variants', default: 's1:chips=1,vsec=20' }
 permissions: { contents: read }
 jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      v: ${{ steps.p.outputs.v }}
+    steps:
+      - id: p
+        env:
+          T: ${{ inputs.tests }}
+        run: echo "v=$(python3 -c 'import json,os;print(json.dumps([x for x in os.environ["T"].split(";") if x]))')" >> "$GITHUB_OUTPUT"
   probe:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        v: ${{ fromJSON(needs.plan.outputs.v) }}
+    name: ${{ matrix.v }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
@@ -27,15 +42,18 @@ jobs:
           { echo "PYRITE_SIM=$RUNNER_TEMP/sim-bin/sim"; echo "HITL_PYRITE_ESPTOOL=$RUNNER_TEMP/v/bin/python -m esptool"; echo "OUT=$GITHUB_WORKSPACE/out"; echo "HITL_PYRITE_LOGDIR=$GITHUB_WORKSPACE/out"; } >> "$GITHUB_ENV"
       - name: Speed variants
         env:
-          VARIANTS: ${{ inputs.tests }}
+          V: ${{ matrix.v }}
         run: |
-          # VARIANTS: "name:arg=v,arg=v;name2:..." (exp/speed.py)
-          IFS=';' read -ra V <<< "$VARIANTS"
-          for v in "${V[@]}"; do
-            n=${v%%:*}; args=${v#*:}; [ "$args" = "$v" ] && args=""
-            timeout 3000 python3 -u exp/speed.py "$n" ${args//,/ } 2>&1 | tee -a speed.txt || true
-          done
+          # V: "name:arg=v,arg=v" (exp/speed.py); one variant per runner so they do not share CPUs
+          n=${V%%:*}; args=${V#*:}; [ "$args" = "$V" ] && args=""
+          nproc; grep -m1 "model name" /proc/cpuinfo
+          timeout 3000 python3 -u exp/speed.py "$n" ${args//,/ } 2>&1 | tee speed.txt || true
+          echo "N=$n" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          { name: speed, path: "out\n!out/**/*.bin\n!out/**/*.board\nspeed.txt", retention-days: 7 }
+          {
+            name: 'speed-${{ env.N }}',
+            path: "out\n!out/**/*.bin\n!out/**/*.board\nspeed.txt",
+            retention-days: 7,
+          }
