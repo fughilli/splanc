@@ -411,12 +411,25 @@ def evaluate(a) -> dict:
     growths = [float(g) for g in search.get("growth", [1.0])]
     if a.demand_scale != 1.0:
         log(f"live demand scale x{a.demand_scale:.2f} applied to the bank")
+    # The search must end well inside the workflow's limit however much the demand grows:
+    # past time_budget_s no further buying step or growth level starts.
+    time_budget = float(search.get("time_budget_s", 0)) or float("inf")
+
+    def out_of_time(what: str) -> bool:
+        late = time.time() - t_start > time_budget
+        if late:
+            log(f"time budget of {time_budget:.0f}s used up: {what} skipped")
+        return late
+
+    # Higher demand is replayed on a few typical days only (by job count, the middle ones).
+    gdays = middle_days(days, int(search.get("growth_days", 0)))
     banks_raw = {}
     for g in growths:
         m = g * a.demand_scale
         banks_raw[f"x{g:g}"] = {
             d: dict(tr, jobs=cr.scale_jobs(tr["jobs"], m, seed=int(d.replace("-", "")) % 1000))
             for d, tr in days.items()
+            if g == 1.0 or d in gdays
         }
     banks = {k: cr.Bank(v, raw.get("labels"), raw.get("runs")) for k, v in banks_raw.items()}
     b1 = banks["x1"]
@@ -492,6 +505,8 @@ def evaluate(a) -> dict:
             break
         if step == 0:
             cand_res = {r["id"]: res[r["id"]] for r in pool}
+        elif out_of_time(f"buying steps from {step + 1}"):
+            break
         else:
             cfgs = [
                 (r["id"], "x1", cr.apply_candidates(fleet, chosen + [by_id[r["id"]]])) for r in pool
@@ -532,6 +547,8 @@ def evaluate(a) -> dict:
     recs = pick_recommendations(rows, rank_by, min_red, int(search.get("recommendations", 5)))
     growth_rows = []
     gconf = []
+    if out_of_time("demand growth"):
+        growths = [1.0]
     for g in growths:
         if g == 1.0:
             continue
@@ -569,8 +586,8 @@ def evaluate(a) -> dict:
         ok_days = cr.stable_days(*[rr for _, rr, _ in entries])
         for name, rr, _ in entries:
             unstable = sorted(d for d, x in rr.items() if x.get("timeout"))
-            rr = cr.only_days(rr, ok_days)
-            gb_ok = cr.only_days(gb, ok_days)
+            rr = cr.only_days(rr, ok_days & gdays)
+            gb_ok = cr.only_days(gb, ok_days & gdays)
             s = cr.summarize(bk, rr, fleet)
             cmpg = (
                 cr.compare(bk, gb_ok, rr, 0)
@@ -587,7 +604,7 @@ def evaluate(a) -> dict:
                     "unserved": s["unserved"],
                     "mean_pct_vs_baseline": cmpg["mean_pct"],
                     "ci_wall_mean_min": s["ci"].get("mean_min"),
-                    "days_compared": len(ok_days),
+                    "days_compared": len(ok_days & gdays),
                     "unstable_days": ", ".join(unstable),
                 }
             )
@@ -715,7 +732,8 @@ ASSUMPTIONS = [
         " unless catalog.json demand_overrides is enabled."
     ),
     (
-        "Growth x1.5 / x2 copies whole 30-minute bursts of each class at a random offset within the "
+        "Demand growth is replayed on the few middle days by job count. "
+        "It copies whole 30-minute bursts of each class at a random offset within the "
         "next hour."
     ),
     (
@@ -728,6 +746,15 @@ ASSUMPTIONS = [
     ),
     "Prices and lead times are placeholders in catalog.json (owner-tunable).",
 ]
+
+
+def middle_days(days: dict, n: int) -> set[str]:
+    """The n days in the middle by job count (all of them for n = 0)."""
+    order = sorted(days, key=lambda d: (len(days[d]["jobs"]), d))
+    if n <= 0 or n >= len(order):
+        return set(order)
+    lo = (len(order) - n) // 2
+    return set(order[lo : lo + n])
 
 
 def min_red_pct(search: dict) -> float:

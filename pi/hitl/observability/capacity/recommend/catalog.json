@@ -119,10 +119,12 @@
     "scarce_penalty_s": 300
   },
   "search": {
-    "growth": [1.0, 1.5, 2.0],
-    "growth_budget_s": 600,
-    "bundle_steps": 4,
-    "bundle_width": 6,
+    "growth": [1.0, 1.5],
+    "growth_budget_s": 240,
+    "growth_days": 3,
+    "time_budget_s": 1800,
+    "bundle_steps": 3,
+    "bundle_width": 2,
     "min_reduction_pct": 1.0,
     "bootstrap": 400,
     "rank_by": "value",
@@ -133,7 +135,7 @@
       "key": "c6",
       "title": "plain C6 DUT",
       "board": "c6_devkit",
-      "count": [1, 2],
+      "count": [1],
       "logic_analyzer": [false],
       "placements": "existing"
     },
@@ -141,14 +143,8 @@
       "key": "c6-la",
       "title": "C6 DUT with a logic analyzer",
       "board": "c6_devkit",
-      "count": [1, 2],
+      "count": [1],
       "logic_analyzer": [true],
-      "placements": "existing"
-    },
-    {
-      "key": "la-retrofit",
-      "title": "logic analyzer on an existing C6",
-      "retrofit": true,
       "placements": "existing"
     },
     {
@@ -156,7 +152,7 @@
       "title": "XIAO C6 pair with a programmable attenuator between them",
       "board": "xiao_c6",
       "count": [2],
-      "logic_analyzer": [false, true],
+      "logic_analyzer": [true],
       "attenuator_pair": true,
       "placements": ["hitl-rig-4"]
     },
@@ -167,7 +163,7 @@
       "type": "esp32p4-c6",
       "caps": ["flash", "monitor", "led-strip", "led-strip-16", "p4", "c6-coproc"],
       "count": [2],
-      "logic_analyzer": [false, true],
+      "logic_analyzer": [false],
       "attenuator_pair": false,
       "placements": ["hitl-rig-5"]
     },
@@ -175,24 +171,10 @@
       "key": "host",
       "title": "new Pi host rig",
       "board": "c6_devkit",
-      "count": [2, 4],
+      "count": [4],
       "logic_analyzer": [false],
       "new_host": true,
       "parts": ["pi5_host"]
-    },
-    {
-      "key": "phone-android",
-      "title": "Android phone unit",
-      "phone": "android-phone",
-      "parts": ["android_phone"],
-      "placements": ["hitl-rig-mac-2"]
-    },
-    {
-      "key": "phone-ios",
-      "title": "iPhone unit",
-      "phone": "ios-phone",
-      "parts": ["iphone"],
-      "placements": ["hitl-rig-mac-2"]
     }
   ]
 }

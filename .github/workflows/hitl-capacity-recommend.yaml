@@ -1,5 +1,5 @@
 # HITL capacity recommender: "what exactly should I add to the pool?"
-# (pi/hitl/observability/capacity/recommend). Daily: replay the measured HITL demand
+# (pi/hitl/observability/capacity/recommend). Weekly: replay the measured HITL demand
 # through the approved scheduler (hitl-reserve tools/schedsim, pinned below) on the live
 # fleet and on the fleet plus each buildable candidate (recommend/catalog.json), then
 # upload recommendations.json to the `hitl-capacity-data` release, which the
@@ -13,11 +13,12 @@
 #     (caprec-bank.json.gz, refreshed with `run_caprec.py bank --ssh ...` from a tailnet
 #     host) scaled by the live demand drift from capacity.json.
 #   - CI history for run attribution: GitHub API (GITHUB_TOKEN).
-# PRs that touch the recommender only run its unit tests.
+# PRs that touch the recommender only run its unit tests. A dispatch on a branch runs the
+# branch's code in full, but only main uploads to the release.
 name: HITL capacity recommender
 on:
   schedule:
-    - cron: '23 6 * * *'
+    - cron: '23 6 * * 1'
   workflow_dispatch:
   push:
     branches: [main]
@@ -98,8 +99,6 @@ jobs:
       contents: write # the hitl-capacity-data release
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: main
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -113,9 +112,9 @@ jobs:
         with:
           name: observe
           path: observe
-      # Finished replays are keyed by (fleet, policy, day's jobs): an unchanged bank and
-      # fleet re-use yesterday's replays and the run takes minutes instead of ~45.
-      - uses: actions/cache@v4
+      # Finished replays are keyed by (fleet, policy, day's jobs), so running again on the
+      # same days re-uses them. Saved below even when this job is cut short.
+      - uses: actions/cache/restore@v4
         with:
           path: replay-cache
           key: caprec-replays-${{ github.run_id }}
@@ -129,17 +128,26 @@ jobs:
           export SCHEDSIM_DIR="$GITHUB_WORKSPACE/schedsim-src/tools/schedsim"
           mkdir -p out
           BANK_ARGS=(--bank-from-release --live-scale)
+          UPLOAD=() UPLOAD_BANK=()
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            UPLOAD=(--upload-release) UPLOAD_BANK=(--upload-bank)
+          fi
           if [ -n "$(ls observe/journal/*.txt 2>/dev/null)" ] && [ "$(cat observe/journal/*.txt | wc -l)" -gt 1000 ]; then
             # Fresh journals: rebuild the bank (labels from the CI logs of the same days).
             python3 "$R" labels --repo "${{ github.repository }}" --since "$(date -u -d '-8 days' +%F)" --out out/labels.json || echo '[]' > out/labels.json
             python3 "$R" bank --journal-dir observe/journal --days 7 --repo "${{ github.repository }}" --labels out/labels.json --out out/caprec-bank.json.gz
-            BANK_ARGS=(--bank out/caprec-bank.json.gz --upload-bank)
+            BANK_ARGS=(--bank out/caprec-bank.json.gz "${UPLOAD_BANK[@]}")
           fi
           python3 "$R" publish --repo "${{ github.repository }}" "${BANK_ARGS[@]}" \
             --status-hosts "$HOSTS" --status-dir observe/status \
-            --procs "$(nproc)" --cache replay-cache --out-dir out --upload-release | tee out/summary.txt
+            --procs "$(nproc)" --cache replay-cache --out-dir out "${UPLOAD[@]}" | tee out/summary.txt
           find replay-cache -name '*.json' -mtime +14 -delete
           {
             echo '### HITL capacity recommendations'
             sed 's/^/    /' out/summary.txt
           } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: replay-cache
+          key: caprec-replays-${{ github.run_id }}-${{ github.run_attempt }}
