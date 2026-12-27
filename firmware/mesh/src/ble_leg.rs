@@ -785,6 +785,12 @@ impl<B: Backhaul + LegHost, L: BorrowMut<BleLeg>> WithBle<B, L> {
     /// the stack chose (or that chose this lamp), and the stack decides as for the air
     /// (sealed frames must open, plain ones are hellos, invites and joins).
     pub fn on_ble(&mut self, now_us: i64, frame: &[u8]) -> bool {
+        self.on_ble_at(now_us, now_us, frame)
+    }
+
+    /// [`WithBle::on_ble`] for a frame that arrived at `rx_us`, before this pass took it: a
+    /// time beacon is paired with its arrival.
+    pub fn on_ble_at(&mut self, now_us: i64, rx_us: i64, frame: &[u8]) -> bool {
         let b: &mut BleLeg = self.ble.borrow_mut();
         b.now_us = b.now_us.max(now_us);
         b.stats.rx += 1;
@@ -822,7 +828,7 @@ impl<B: Backhaul + LegHost, L: BorrowMut<BleLeg>> WithBle<B, L> {
         l.ours |= h.epoch != crate::envelope::EPOCH_PLAIN && matches!(b.readable, crate::backhaul::Readable::Mesh(id) if id == h.mesh_id);
         l.last_rx_us = now_us;
         l.rx += 1;
-        let meta = RxMeta { len: p.payload.len(), rssi_dbm: l.rssi, rx_us: now_us, src_mac: p.sa, backhaul: BLE_BACKHAUL };
+        let meta = RxMeta { len: p.payload.len(), rssi_dbm: l.rssi, rx_us, src_mac: p.sa, backhaul: BLE_BACKHAUL };
         if !self.inner.inject_rx(meta, p.payload, AIR_RESERVE) {
             self.ble.borrow_mut().stats.rx_full += 1;
             return false;
@@ -1206,7 +1212,9 @@ mod tests {
         let mut s2 = Sent::default();
         assert_eq!(b.flush_ble(3_000, &mut s2), 1);
         assert_eq!(b.inner.tx_pending(), 0, "nothing on b's air");
-        assert!(a.on_ble(3_100, &s2.0[0]));
+        // Taken by a loop pass 9 ms after it arrived: the stack gets the arrival.
+        assert!(a.on_ble_at(12_100, 3_100, &s2.0[0]));
+        assert_eq!(a.ble.link.unwrap().last_rx_us, 12_100);
         // Another source on the same link is refused.
         let mut other = s2.0[0].clone();
         other[10..16].copy_from_slice(&[0x02, 0, 0, 0, 0x30, 0x03]);
