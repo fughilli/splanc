@@ -7,7 +7,8 @@ No rig has a Vive tracker. The released image runs the tracker task on a synthet
 with the `ethernet` cap (rig-4's p4-c / p4-d), with Ethernet on, a running effect and
 512+512 LEDs, boots alternate 12 KB and 32 KB (`--pairs-per-session` pairs per reservation,
 `--sessions` reservations on the same board, the first mode alternating between sessions);
-each boot runs ~50 s with the task locked and quiet. Boot-to-boot frame rates vary by
+each boot runs ~50 s with the task locked and quiet, after one uncounted warm-up boot per
+session. Boot-to-boot frame rates vary by
 several frames/s, so the verdict is on the mean per-pair change and its standard error
 (p4_tracker_bench_core.verdict_pairs): the 12 KB stack must cost under 3% of the frame rate
 with a standard error under 1.5% (else inconclusive), and its filter step under 25%.
@@ -111,8 +112,11 @@ def run(args) -> int:
     for k in range(args.sessions):
         # Alternating, and the first mode alternating between sessions too.
         a, b = ("INTERNAL", "INTERNAL32") if k % 2 == 0 else ("INTERNAL32", "INTERNAL")
-        order = [a, b] * args.pairs_per_session
+        # A warm-up boot first, not counted: the first boot after the flash and provisioning
+        # read low twice (33.0 and 36.2 frames/s against ~36-37 for the boots after it).
+        order = [a] + [a, b] * args.pairs_per_session
         runs, w = session(args, order)
+        runs = runs[1:]
         why += [f"session {k + 1}: {x}" for x in w]
         if w:
             break
@@ -133,8 +137,8 @@ def run(args) -> int:
 
 def parse_args(argv):
     ap = eth_parser()
-    ap.add_argument("--sessions", type=int, default=4, help="reservations, each a run of pairs")
-    ap.add_argument("--pairs-per-session", type=int, default=3)
+    ap.add_argument("--sessions", type=int, default=6, help="reservations, each a run of pairs")
+    ap.add_argument("--pairs-per-session", type=int, default=2)
     return ap.parse_args(argv)
 
 
