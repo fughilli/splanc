@@ -8529,17 +8529,20 @@ extern "C" void lm_bootmark_on_panic(uint32_t pc, uint16_t exception) {
 static void boot_mark_report() {
   esp_register_shutdown_handler(boot_mark_on_restart);
 #if defined(SOC_RTC_DRAM_LOW)
-  extern char _rtc_noinit_end[];
-  // The retained device log goes last on purpose (too big for the kept prefix; it is lost
-  // across a loader stay): everything before it must fit (tests/test_rtc_keep.py).
-  const uintptr_t log_at = (uintptr_t)&lm_devlog::g_keep_store;
-  const uintptr_t end = log_at + sizeof lm_devlog::g_keep_store == (uintptr_t)_rtc_noinit_end
-                            ? log_at
-                            : (uintptr_t)_rtc_noinit_end;
-  const uintptr_t used = end - (uintptr_t)SOC_RTC_DRAM_LOW;
-  if (used > lm_bootmark::kKeepBytes)
-    Log().printf("[boot] WARNING: .rtc_noinit records end at %u B but the loader keeps %u: lost across it\n",
-                 (unsigned)used, (unsigned)lm_bootmark::kKeepBytes);
+  // Where the records that must survive a loader stay end (the linker's marker after the
+  // `rtc-first:` pins, ld/iram_to_flash.py; tests/test_rtc_keep.py gates it at build time).
+  // What follows them (the retained device log, the radio's join records) is lost across a
+  // loader stay by design and is not counted. Weak: an image without the pins has no marker.
+  // Read through a data word: a code reference to an undefined weak symbol can't be relaxed
+  // (GP-relative relocation truncated), a 32-bit data relocation can.
+  extern char _lm_rtc_kept_end[] __attribute__((weak));
+  static char *const volatile kept_end = _lm_rtc_kept_end;
+  if (kept_end) {
+    const uintptr_t used = (uintptr_t)kept_end - (uintptr_t)SOC_RTC_DRAM_LOW;
+    if (used > lm_bootmark::kKeepBytes)
+      Log().printf("[boot] WARNING: kept .rtc_noinit records end at %u B but the loader keeps %u: lost across it\n",
+                   (unsigned)used, (unsigned)lm_bootmark::kKeepBytes);
+  }
 #endif
   if (!lm_bootmark::died(g_boot_prev)) return;
   lm_bootmark::Mark m = g_boot_prev;

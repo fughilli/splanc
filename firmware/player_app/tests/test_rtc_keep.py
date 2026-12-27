@@ -64,6 +64,25 @@ def rtc_noinit_objects(path):
     return rtc_addr, out
 
 
+def symbol_value(path, name):
+    """The value of the ELF symbol `name` (any type, any section), or None."""
+    with open(path, "rb") as fh:
+        f = fh.read()
+    shoff = struct.unpack_from("<I", f, 0x20)[0]
+    shentsize, shnum, shstrndx = struct.unpack_from("<HHH", f, 0x2E)
+    secs = [struct.unpack_from("<10I", f, shoff + i * shentsize) for i in range(shnum)]
+    strtab = secs[shstrndx][4]
+    names = [f[strtab + s[0] : f.index(b"\0", strtab + s[0])].decode() for s in secs]
+    symtab = secs[names.index(".symtab")]
+    str_off = secs[symtab[6]][4]
+    want = name.encode()
+    for o in range(symtab[4], symtab[4] + symtab[5], 16):
+        st_name, value = struct.unpack_from("<II", f, o)
+        if f[str_off + st_name : f.index(b"\0", str_off + st_name)] == want:
+            return value
+    return None
+
+
 def keep_bytes():
     with open(runfile(os.environ["BOOT_MARK_H"])) as fh:
         src = fh.read()
@@ -104,6 +123,23 @@ class RtcKeepTest(unittest.TestCase):
             "give them an `.rtc_noinit.lm_kept.N` section (ld/esp32c6_iram_to_flash.txt)"
             % self.keep,
         )
+
+    def test_kept_end_marker(self):
+        # `_lm_rtc_kept_end` (ld/iram_to_flash.py, after the `rtc-first:` pins) is what the
+        # app's boot check reads: it must lie inside the kept prefix, and every record that
+        # must survive a loader stay must end at or before it.
+        marker = symbol_value(runfile(os.environ["ELF"]), "_lm_rtc_kept_end")
+        self.assertIsNotNone(marker, "no _lm_rtc_kept_end: the rtc-first rule did not run")
+        self.assertLessEqual(marker - self.base, self.keep)
+        past = [
+            "%s ends at +%d" % (n, a + s - self.base)
+            for n, a, s in self.objs
+            if a + s > marker and not any(x in n for x in ALLOW_PAST)
+        ]
+        self.assertEqual(past, [], "kept records past _lm_rtc_kept_end")
+        for want in MUST_KEEP:
+            ends = [a + s for n, a, s in self.objs if want in n]
+            self.assertTrue(ends and max(ends) <= marker, "%s not before the marker" % want)
 
     def test_player_records_are_kept(self):
         names = [n for n, _, _ in self.objs]

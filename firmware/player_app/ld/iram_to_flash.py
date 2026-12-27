@@ -44,8 +44,8 @@ misses (the per-LED fx shade path):
      start of .rtc_noinit, right after its `_rtc_noinit_start = ABSOLUTE(.);`, so those
      input sections open the app's RTC no-init block whatever the link order. The OTA
      loader keeps only the block's first boot_mark.h kKeepBytes out of its heap: what must
-     survive a loader stay (the boot mark, the incident ring, ...) is pinned there
-     (tests/test_rtc_keep.py).
+     survive a loader stay (the boot mark, the incident ring, ...) is pinned there, and
+     `_lm_rtc_kept_end` marks where it ends (tests/test_rtc_keep.py, main.cpp's boot check).
 
   7. a `rodata-first:` rule adds one statement at the start of .flash.rodata, right after its
      `_flash_rodata_start = ABSOLUTE(.);` (several rules: one statement each, in rule order): the
@@ -214,6 +214,9 @@ def flash_first(src, rules, hits):
 
 RTC_NOINIT = re.compile(r"^\s*\.rtc_noinit\s*(\(NOLOAD\))?\s*:")
 RTC_NOINIT_START = re.compile(r"^\s*_rtc_noinit_start\s*=\s*ABSOLUTE\(\.\)\s*;")
+# Where the pinned (loader-kept) records end: the app's boot check and tests/test_rtc_keep.py
+# hold it to boot_mark.h kKeepBytes. A symbol only: no bytes.
+RTC_KEPT_END = "    _lm_rtc_kept_end = ABSOLUTE(.);\n"
 
 
 def rtc_first(src, rules, hits):
@@ -235,6 +238,8 @@ def rtc_first(src, rules, hits):
                         hits[r] += 1
                         if add not in lines and add not in adds:
                             adds.append(add)
+                    if RTC_KEPT_END not in lines:
+                        adds.append(RTC_KEPT_END)
                     lines[k + 1 : k + 1] = adds
                     return "".join(lines)
                 k += 1
