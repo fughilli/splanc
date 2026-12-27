@@ -12,6 +12,29 @@ export class FxPreview {
         wasm.__wbg_fxpreview_free(ptr, 0);
     }
     /**
+     * The buffer arena, raw (as sized by the last update()).
+     * @returns {Uint8Array}
+     */
+    arena() {
+        const ret = wasm.fxpreview_arena(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
+     * Buffer `id`'s region of the arena for `led_count` LEDs, raw bytes
+     * (empty when there is no such buffer or the arena is not sized yet).
+     * @param {number} id
+     * @param {number} led_count
+     * @returns {Uint8Array}
+     */
+    buffer(id, led_count) {
+        const ret = wasm.fxpreview_buffer(this.__wbg_ptr, id, led_count);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
      * Unbind the group module: every group query reads its default.
      */
     clear_link() {
@@ -79,6 +102,15 @@ export class FxPreview {
         return this;
     }
     /**
+     * Restore an arena from [`Self::arena`] (rebound on the next update()).
+     * @param {Uint8Array} bytes
+     */
+    set_arena(bytes) {
+        const ptr0 = passArray8ToWasm0(bytes, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.fxpreview_set_arena(this.__wbg_ptr, ptr0, len0);
+    }
+    /**
      * Provide the topology graph (per-segment length + endpoint node ids) so the
      * graph-query intrinsics (seg_len/node_seg/…) work in the preview — the
      * browser mirror of the device's set_graph. Pass empty slices to clear.
@@ -94,6 +126,15 @@ export class FxPreview {
         const ptr2 = passArray32ToWasm0(seg_b, wasm.__wbindgen_malloc);
         const len2 = WASM_VECTOR_LEN;
         wasm.fxpreview_set_graph(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2);
+    }
+    /**
+     * Restore [`Self::state`]'s words.
+     * @param {Uint32Array} words
+     */
+    set_state(words) {
+        const ptr0 = passArray32ToWasm0(words, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.fxpreview_set_state(this.__wbg_ptr, ptr0, len0);
     }
     /**
      * Stream a full-resolution RGBA frame into texture `tex_index`'s arena
@@ -160,6 +201,17 @@ export class FxPreview {
         var v2 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
         wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
         return v2;
+    }
+    /**
+     * The state words (SECTION_STATE layout: `state` slots, then the
+     * flood_from field), raw bits.
+     * @returns {Uint32Array}
+     */
+    state() {
+        const ret = wasm.fxpreview_state(this.__wbg_ptr);
+        var v1 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
     }
     /**
      * Advance one frame: sets time/dt/frame and runs update().
