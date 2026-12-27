@@ -155,7 +155,7 @@ SCENARIOS += [
     ),
 ]
 
-# A P4 lamp of 1024 + 1024 LEDs and firmware that can't start with Ethernet on as well
+# A P4 lamp and firmware that may not come back from a restart with Ethernet on
 # (net/oldFirmware.ts): switching it on leads to the update; a lamp that has both already says
 # so before it restarts; and going back to such firmware turns Ethernet off first,
 # or over USB deletes the lamp's settings.

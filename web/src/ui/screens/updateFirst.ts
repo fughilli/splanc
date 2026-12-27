@@ -1,5 +1,5 @@
 /**
- * A P4 lamp on firmware that can't start with Ethernet on and many LEDs
+ * A P4 lamp on firmware that may not come back from a restart with Ethernet on
  * (net/oldFirmware.ts): the sheet shown instead of sending such a change, and the card for
  * a lamp that already has these settings and hasn't restarted yet. Both lead to the
  * update, and the change the user was making carries on after it.
@@ -8,7 +8,7 @@
 import { Button, Sheet, toast } from "../kit";
 import { appState } from "../app/state";
 import type { LedMapperClient } from "../../net/client";
-import { atRisk, isOldP4Version, LampNeedsUpdateError, P4_ALWAYS_REACHABLE, readSetup } from "../../net/oldFirmware";
+import { isOldP4Version, LampNeedsUpdateError, locksOut, P4_ALWAYS_REACHABLE, readSetup } from "../../net/oldFirmware";
 import { deviceBoard, versionNumber } from "../../net/otaUpdate";
 import type { FirmwareEntry, FirmwareIndex } from "../../flash/manifest";
 
@@ -91,7 +91,7 @@ export function restartRiskCard(client: LedMapperClient, opts: { name?: string; 
   if (deviceBoard(client.welcome) !== "esp32p4" || !isOldP4Version(version)) return slot;
   void readSetup(client)
     .then((s) => {
-      if (!atRisk(version, s)) return;
+      if (!locksOut(version, s)) return;
       const card = document.createElement("div");
       card.className = "k-card restart-risk-card";
       card.setAttribute("role", "alert");
@@ -101,8 +101,8 @@ export function restartRiskCard(client: LedMapperClient, opts: { name?: string; 
       head.textContent = `Update ${opts.name ?? "this lamp"} before it restarts`;
       const p = document.createElement("div");
       p.textContent =
-        "With Ethernet on and this many LEDs, nothing can reach it after a restart. " +
-        "Keep it switched on and update it, or turn Ethernet off.";
+        "With Ethernet on, you might not be able to reach it after a restart. " +
+        "Don't unplug the lamp: update it now, or turn Ethernet off.";
       p.style.margin = "var(--sp-1) 0 var(--sp-2)";
       card.append(
         head,

@@ -1,12 +1,16 @@
 /**
- * Settings a P4 lamp can keep but firmware before 1.19.6 can't start with: Ethernet on with
- * many LEDs. That firmware started Ethernet and the link to its Wi-Fi chip at the same time,
- * out of the same memory; with too many LEDs the link got none, and after a restart neither
- * Wi-Fi nor Bluetooth reached the lamp (only USB did). Newer firmware can't get into that.
+ * A P4 lamp on firmware before 1.19.6 may not come back from a restart with Ethernet on.
+ * That firmware started Ethernet and the link to its Wi-Fi chip at the same time, out of the
+ * same memory; when the link got too little, neither Wi-Fi nor Bluetooth reached the lamp
+ * afterwards (only USB did). How much was left depended on the LEDs, but also on the mesh,
+ * the map, the effect, a sensor driver and the tracker: on 1.19.5, 1,620 LEDs came back
+ * without those and not with them. So there is one rule, and it has no LED count in it:
+ * Ethernet on, on such firmware, is unsafe.
  *
- * One rule for every way there: installing older firmware (net/otaUpdate.ts, so the app and
- * the agent's update_firmware), and raising LED counts or switching Ethernet on while older
- * firmware runs (net/client.ts, so every screen). Making it better always goes through.
+ * It holds for every way there: installing older firmware (net/otaUpdate.ts, so the app and
+ * the agent's update_firmware), and switching Ethernet on or raising LED counts with it on
+ * while older firmware runs (net/client.ts, so every screen). Switching it off and lowering
+ * LED counts always go through.
  *
  * Pure (no DOM): unit-tested in tests/oldFirmware.test.ts.
  */
@@ -14,10 +18,8 @@
 import type { EthernetConfig } from "./ethernet";
 import type { SafeStartFields } from "./safeStart";
 
-/** The first P4 firmware that stays reachable with every setting it accepts (1.19.6). */
+/** The first P4 firmware that keeps the link's memory apart (1.19.6). */
 export const P4_ALWAYS_REACHABLE = 1_019_006;
-/** Older than this (1.19.4) nothing was measured: Ethernet counts as unsafe at any size. */
-const P4_MEASURED_FROM = 1_019_004;
 
 /** What the rule needs to know about a lamp's settings. */
 export interface LampSetup {
@@ -34,48 +36,22 @@ export interface SetupReader {
   getEthernetState?(): Promise<{ config: EthernetConfig }>;
 }
 
-/** LEDs a lamp with no counts set makes room for (kDefaultLedCapacity). */
-const DEFAULT_LEDS = 512;
-const MAX_LEDS = 2048;
-
-/** Memory 1.19.5 takes for the LEDs before the link gets its share, in bytes, as its
- * led_buffer_bytes does: 31 per LED, plus 9 for each LED of the send buffer, which holds
- * twice the longer of the lamp's own two outputs. So one output of 1,000 LEDs weighs more
- * than two of 500. */
-export function ledLoad(channels: LampSetup["channels"]): number {
-  const n = (c: { ledCount: number }): number => Math.max(0, c.ledCount || 0);
-  const total = channels.reduce((s, c) => s + n(c), 0);
-  const leds = Math.min(MAX_LEDS, total || DEFAULT_LEDS);
-  const longest = Math.max(0, ...channels.filter((c) => c.channel < 2).map(n));
-  return 31 * leds + 9 * Math.min(MAX_LEDS, Math.max(2 * longest, leds));
-}
-
-/** PLACEHOLDER until measured. */
-export const MAX_LOAD_WITH_ETHERNET = 40 * 1620;
-
-/** Whether a P4 with these settings can't be reached any more after a restart into
- * firmware `version` (a manifest number, 1.19.5 = 1019005; null or 0 = a development
- * build, taken as current). */
-export function locksOut(version: number | null, s: LampSetup): boolean {
-  if (!isOldP4Version(version) || !s.ethernet) return false;
-  return version! < P4_MEASURED_FROM || ledLoad(s.channels) > MAX_LOAD_WITH_ETHERNET;
-}
-
+/** Whether firmware `version` is a P4 release with the fault (a manifest number, 1.19.5 =
+ * 1019005; null or 0 = a development build, taken as current). */
 export function isOldP4Version(version: number | null): boolean {
   return !!version && version < P4_ALWAYS_REACHABLE;
 }
 
-/** A lamp already running with these settings may not come back from a restart. For
- * unmeasured firmware only the measured limit counts: it did start with them before. */
-export function atRisk(version: number | null, s: LampSetup): boolean {
-  return isOldP4Version(version) && s.ethernet && ledLoad(s.channels) > MAX_LOAD_WITH_ETHERNET;
+/** Whether a P4 with these settings may not be reachable after a restart into `version`. */
+export function locksOut(version: number | null, s: LampSetup): boolean {
+  return isOldP4Version(version) && s.ethernet;
 }
 
-/** The change must not be sent: it leads to (or further into) settings that lock out. */
+/** The change must not be sent: Ethernet goes on, or an output gets more LEDs with it on. */
 export function changeLocksOut(version: number | null, now: LampSetup, next: LampSetup): boolean {
   if (!locksOut(version, next)) return false;
-  // Fewer LEDs, or the same with other details, is always let through.
-  return !now.ethernet || ledLoad(next.channels) > ledLoad(now.channels);
+  const before = (ch: number): number => now.channels.find((c) => c.channel === ch)?.ledCount ?? 0;
+  return !now.ethernet || next.channels.some((c) => c.ledCount > before(c.channel));
 }
 
 /** The lamp's settings, read from it. Throws when it doesn't say. */
@@ -126,15 +102,15 @@ export async function installProblem(
   return {
     code: "unsafe_settings",
     message:
-      `With Ethernet on and this many LEDs, nothing could reach this lamp any more on firmware ` +
+      `With Ethernet on, you might not be able to reach this lamp any more on firmware ` +
       `${versionText(version)}. Turn Ethernet off first.`,
   };
 }
 
-/** Thrown instead of sending a setting the lamp's old firmware can't start with. */
+/** Thrown instead of sending a setting the lamp's old firmware may not start with. */
 export class LampNeedsUpdateError extends Error {
   constructor() {
-    super("Update this lamp first, so it can use Ethernet with this many LEDs.");
+    super("Update this lamp first, so you can still reach it with Ethernet on.");
     this.name = "LampNeedsUpdateError";
   }
 }
