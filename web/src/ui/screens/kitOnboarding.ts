@@ -15,10 +15,10 @@ import { openAddDevice } from "./addDevice";
 import { kitById, type KitDef } from "../../kits/kits";
 import type { PowerState } from "../../net/proto";
 import { CountWatch, deviceHasPower } from "../../power/power";
-import { setUpTouch, type DriverCompile } from "../../power/touchDriver";
+import { DriverSetupError, setUpTouch, type DriverCompile } from "../../power/touchDriver";
 import { describeTouch } from "../../power/sensorAgent";
 import { workerDriverCompile } from "./driverCompile";
-import { checkList } from "./sensors";
+import { checkList, setupFailureText, setupProblem } from "./sensors";
 import { installPowerStyles } from "./power.css";
 
 export type KitStep = "welcome" | "connect" | "touch" | "transitions" | "test" | "done";
@@ -31,6 +31,8 @@ export function KitOnboardingScreen(router: Router, id: string | undefined, deps
   const kit = kitById(id);
   let step: KitStep = "welcome";
   let busy = false;
+  /** The lid setup that didn't work, in plain words (shown with "Try again"). */
+  let touchError: string | null = null;
   let power: PowerState | null = null;
   let testOk = false;
   const watch = new CountWatch();
@@ -59,15 +61,16 @@ export function KitOnboardingScreen(router: Router, id: string | undefined, deps
     p.textContent = `${kit?.name ?? "Kit"} setup · step ${i + 1} of ${KIT_STEPS.length}`;
     return p;
   }
-  function footer(primary: HTMLButtonElement, back?: KitStep, extra?: HTMLButtonElement): HTMLElement {
+  function footer(primary: HTMLButtonElement | null, back?: KitStep, extra?: HTMLButtonElement): HTMLElement {
     const f = document.createElement("div");
     f.className = "pw-footer";
     if (back) f.append(Button({ label: "Back", variant: "quiet", onClick: () => go(back) }));
     if (extra) f.append(extra);
-    f.append(primary);
+    if (primary) f.append(primary);
     return f;
   }
   function go(s: KitStep): void {
+    if (s !== step) touchError = null;
     step = s;
     render();
   }
@@ -162,9 +165,11 @@ export function KitOnboardingScreen(router: Router, id: string | undefined, deps
         disposeCompile = w.dispose;
       }
       await setUpTouch(c, compile, k.touch);
+      touchError = null;
       go("transitions");
     } catch (e) {
-      toast(`Couldn't set up the lid sensor: ${e instanceof Error ? e.message : String(e)}`, { error: true });
+      console.warn("[kit] lid setup failed", e instanceof DriverSetupError ? e.detail : e);
+      touchError = setupFailureText(e);
     } finally {
       busy = false;
       render();
@@ -182,15 +187,20 @@ export function KitOnboardingScreen(router: Router, id: string | undefined, deps
     wait.className = "pw-tile-hint";
     wait.textContent = "Built it yourself? Check the board's pads below. Either way: don't touch the lid for about 1 s after the lamp powers up.";
     card.append(wait, checkList());
-    return [
-      progress(),
-      ...h("Turn on the touch lid", "A tap on the top of the lamp will switch it on and off."),
-      card,
+    const out = [progress(), ...h("Turn on the touch lid", "A tap on the top of the lamp will switch it on and off."), card];
+    if (touchError) {
+      // The retry is the primary action then; the footer keeps Back only.
+      out.push(setupProblem(touchError, () => void applyTouch(k), busy));
+      out.push(footer(null, "connect"));
+      return out;
+    }
+    out.push(
       footer(
         Button({ label: busy ? "Setting up…" : "Set up the lid", variant: "primary", disabled: busy, onClick: () => void applyTouch(k) }),
         "connect",
       ),
-    ];
+    );
+    return out;
   }
 
   async function applyTransitions(k: KitDef): Promise<void> {

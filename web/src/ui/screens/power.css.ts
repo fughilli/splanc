@@ -82,6 +82,19 @@ const CSS = `
 }
 .pw-summary-title { font-weight: 600; }
 .pw-summary-val { color: var(--text-dim); }
+.pw-err {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  color: var(--err);
+  border: 1px solid color-mix(in srgb, var(--err) 45%, transparent);
+  background: color-mix(in srgb, var(--err) 8%, transparent);
+  border-radius: var(--r-ctrl);
+  padding: var(--sp-3);
+}
+.pw-err-text { margin: 0; flex: 1 1 16rem; line-height: 1.4; }
 .pw-footer {
   display: flex;
   flex-wrap: wrap;
