@@ -1159,7 +1159,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             return None;
         };
         let heard = self.neighbours.iter().flatten().map(|n| n.last_us).max();
-        let step = self.camp.step(now_us, s.channel, heard, self.heard_channel(now_us));
+        // This lamp's own Bluetooth connect holds the radio: not listening on the channel.
+        let listening = !self.node.backhaul.ble_leg().is_some_and(|b| b.connecting.is_some());
+        let step = self.camp.step(now_us, s.channel, heard, self.heard_channel(now_us), listening);
         if let Some(h) = step.home {
             self.set_channel(h);
         }
