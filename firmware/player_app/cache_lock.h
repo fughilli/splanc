@@ -100,14 +100,29 @@ int lock_range(Regs &r, uint32_t start, uint32_t end, bool unlock) {
 // slower. It is dropped at once and the generation runs unlocked: such a lock comes back on
 // every relock of that generation (fx_bench trains 1226-432..448: 49 of 68 generations that
 // hit one hit it again on the next try, and all 19 light effects that hit one rejected after
-// four), and each try cost 8 frames at that speed, ~1 s of a heavy effect at half its rate
-// and, on fx_bench, a measurement taken from those frames (+10 % on a random effect per run).
-// A light effect (u <= kBoostMaxCycles) gets one more probe kRetryFrames later, from a fresh
-// u: its cut can be a u measured on lighter frames than the effect settles to (an OSC deck or
-// a kiosk look whose input arrives after the load: u=50k, every lock 112k, and the next
-// generation of the same look probed u=167k and kept that 112k lock). Its relock frame is
-// boosted and ~1 ms, so the retry costs no visible frame. A heavy effect gains ~0.3 % from a
-// lock (fx_bench medians) and its relock frame can't be boosted: no retry.
+// four), and each try used to cost 8 frames at that speed; since kCutFrames it costs 2.
+//
+// A cut gets one more probe kRetryFrames later, from a fresh u: its cut can be a u measured on
+// lighter frames than the effect settles to (an OSC deck or a kiosk look whose input arrives
+// after the load: u=50k, every lock 112k, and the next generation of the same look probed
+// u=167k and kept that 112k lock), or a relock frame that something disturbed. Heavy effects
+// (u > kBoostMaxCycles) get it too: their relock frame is not boosted, so other work can share
+// it, and the lock is worth far more than it looked. fx_bench_groups, train 1226-474 on
+// c6-ca3a70: grp_helper's first lock probed 554k against 572k unlocked, its second relock ran
+// right after 400 ms of littlefs writes and slow loop passes, held the wrong lines (981k) and
+// was cut; with no retry the effect then ran 590.8k for the rest of the generation, 6 % slower
+// than the 555.8k it ran locked on the next board. The group effects gain 4-8 % from a kept
+// lock (helper_base 571k locked vs 621k unlocked, base 404k vs 433k), not the ~0.3 % assumed
+// before for heavy effects.
+//
+// The retry must not cost a visible frame, and must not relock into the same disturbance:
+//  - it waits for a quiet stretch first: kQuietFrames frames in a row that agree within
+//    1/kSteady (no preemption, no flash stall in them) with no flash write in progress
+//    (set_context busy: the littlefs writer task), at most kQuietMaxFrames frames; a lamp
+//    that never gets quiet keeps running unlocked;
+//  - a heavy effect retries only when even the worst lock (2.5x u, above) and the cold relock
+//    frame fit in one frame period (set_context budget): a bad retry then costs two slower
+//    frames that still start on time, never a late frame. Without a budget it does not retry.
 class Prober {
  public:
   static constexpr uint32_t kProbe = 8;
@@ -120,8 +135,13 @@ class Prober {
   // Locked frames that must all run past 3/2 of u before a lock is cut (one frame can be a
   // Wi-Fi burst on a light effect).
   static constexpr uint32_t kCutFrames = 2;
-  // Frames after a light effect's cut before its one more probe (~2 s at 30 fps).
+  // Frames after a cut before its one more probe (~2 s at 30 fps).
   static constexpr uint32_t kRetryFrames = 60;
+  // The retry's quiet stretch: kQuietFrames frames in a row within 1/kSteady of u with no flash
+  // write in progress, waited for at most kQuietMaxFrames frames (~10 s at 30 fps).
+  static constexpr uint32_t kQuietFrames = 8;
+  static constexpr uint32_t kSteady = 8;
+  static constexpr uint32_t kQuietMaxFrames = 300;
   enum State : uint8_t { kProbeU, kRelock, kProbeL, kKeep, kOff };
   enum Action : uint8_t {
     kNone,
@@ -137,6 +157,10 @@ class Prober {
     bool cut = false;     // dropped early, the generation runs unlocked (kCutFrames)
   };
 
+  // What the render loop knows each frame: a flash write is in progress (`busy`), and the
+  // cycles one frame period holds at the current rate (`budget`, 0 = unknown).
+  void set_context(bool busy, uint32_t budget) { busy_ = busy, budget_ = budget; }
+
   // Before the frame: what to do given the render generation.
   Action begin(uint32_t gen) {
     Action a = kNone;
@@ -145,7 +169,7 @@ class Prober {
       gen_ = gen;
       a = locked_ ? kUnlock : kNone;
       locked_ = false;
-      retried_ = false, retry_wait_ = 0;
+      retried_ = false, in_retry_ = false, retry_wait_ = 0, quiet_ = 0, quiet_waited_ = 0;
       start_probe();
     }
     if (state_ == kRelock) {
@@ -161,7 +185,11 @@ class Prober {
     switch (state_) {
       case kProbeU:
         if (cycles < u_) u_ = cycles;
-        if (++k_ >= kProbe) state_ = kRelock;
+        if (++k_ >= kProbe) {
+          // A retry's fresh u decides again whether its worst lock still fits a frame period.
+          state_ = in_retry_ && !retry_fits() ? kOff : kRelock;
+          in_retry_ = false;
+        }
         return kNone;
       case kRelock:
         r_ = cycles;
@@ -199,7 +227,7 @@ class Prober {
         }
         if (cut) {
           cut_++;
-          if (!retried_ && u_ <= kBoostMaxCycles) retry_wait_ = kRetryFrames;
+          if (!retried_ && retry_fits()) retry_wait_ = kRetryFrames, quiet_ = 0, quiet_waited_ = 0;
         }
         locked_ = false;
         state_ = v->retry ? kRelock : kOff;
@@ -213,10 +241,34 @@ class Prober {
         start_probe();
         return kUnlock;
       case kOff:
-        if (retry_wait_ > 0 && --retry_wait_ == 0) {
-          retried_ = true;
-          retries_++;
-          start_probe();
+        if (retry_wait_ > 1) {
+          retry_wait_--;
+        } else if (retry_wait_ == 1) {
+          // The quiet stretch: frames in a row that agree within 1/kSteady of the stretch's
+          // lightest (not the pre-cut u: the retry exists for a u probed on lighter frames).
+          if (busy_) {
+            quiet_ = 0;
+          } else if (quiet_ == 0) {
+            quiet_ = 1, qmin_ = qmax_ = cycles;
+          } else {
+            const uint32_t lo = cycles < qmin_ ? cycles : qmin_;
+            const uint32_t hi = cycles > qmax_ ? cycles : qmax_;
+            if (hi <= lo + lo / kSteady) {
+              quiet_++, qmin_ = lo, qmax_ = hi;
+            } else {
+              quiet_ = 1, qmin_ = qmax_ = cycles;  // a disturbed frame: start over from it
+            }
+          }
+          if (quiet_ >= kQuietFrames && retry_fits()) {
+            retry_wait_ = 0;
+            retried_ = true, in_retry_ = true;
+            retries_++;
+            start_probe();
+          } else if (++quiet_waited_ >= kQuietMaxFrames) {
+            retry_wait_ = 0;  // never quiet: this generation stays unlocked
+            retried_ = true;
+            unquiet_++;
+          }
         }
         return kNone;
     }
@@ -238,9 +290,17 @@ class Prober {
   uint32_t rejected() const { return rejected_; }
   uint32_t reprobed() const { return reprobed_; }
   uint32_t cut() const { return cut_; }  // locks dropped early (kCutFrames)
-  uint32_t retries() const { return retries_; }  // light effects probed again after a cut
+  uint32_t retries() const { return retries_; }  // probed again after a cut
+  uint32_t unquiet() const { return unquiet_; }  // retries given up: no quiet stretch came
 
  private:
+  // A retry may run: a light effect always (its relock frame is boosted, ~1 ms), a heavy one
+  // only when its worst lock (5/2 u) fits in one frame period.
+  bool retry_fits() const {
+    if (u_ <= kBoostMaxCycles) return true;
+    return budget_ > 0 && (uint64_t)u_ * 5 / 2 <= budget_;
+  }
+
   void start_probe() {
     state_ = kProbeU, k_ = 0, u_ = UINT32_MAX, tries_ = 0, best_ = UINT32_MAX;
   }
@@ -253,7 +313,11 @@ class Prober {
   uint32_t seen_[kTries] = {};  // each relock's l this generation, seen_[0..tries_-1]
   uint32_t kept_ = 0, rejected_ = 0, reprobed_ = 0, redone_ = 0, cut_ = 0, retries_ = 0;
   bool retried_ = false;     // this generation already had its retry after a cut
-  uint32_t retry_wait_ = 0;  // frames until it
+  bool in_retry_ = false;    // probing u for that retry
+  uint32_t retry_wait_ = 0;  // frames until it (1: waiting for the quiet stretch)
+  uint32_t quiet_ = 0, quiet_waited_ = 0, unquiet_ = 0, qmin_ = 0, qmax_ = 0;
+  bool busy_ = false;
+  uint32_t budget_ = 0;
 };
 
 }  // namespace lm_cache_lock
