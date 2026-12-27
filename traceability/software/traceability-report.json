@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 5878,
+    "test_cases": 5879,
     "test_cases_owned": 1034,
-    "test_cases_unowned": 4844,
+    "test_cases_unowned": 4845,
     "test_cases_quarantined": 0,
     "gaps": 76
   },
@@ -1709,7 +1709,7 @@
         "in_lane": true
       },
       "//firmware/player_app:link_sim_test": {
-        "cases": 32,
+        "cases": 33,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -11318,6 +11318,16 @@
       "case": "//firmware/player_app:link_sim_test#link_sim::p4_refusal_is_an_error_reply_not_a_drop",
       "target": "//firmware/player_app:link_sim_test",
       "path": "link_sim::p4_refusal_is_an_error_reply_not_a_drop",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/player_app/link_sim/link_sim_test.cc"
+    },
+    {
+      "case": "//firmware/player_app:link_sim_test#link_sim::p4_telemetry_reaches_the_front_end",
+      "target": "//firmware/player_app:link_sim_test",
+      "path": "link_sim::p4_telemetry_reaches_the_front_end",
       "owner": null,
       "via": null,
       "status": "passed",
