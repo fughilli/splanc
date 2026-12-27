@@ -98,7 +98,16 @@ class SoakPhone(AndroidBleProvisioner):
     def start_logcat(self) -> None:
         self._adb("logcat", "-c")
         f = open(os.path.join(self.out, "phone.logcat"), "a", encoding="utf-8")
-        cmd = ["adb", "-s", self.serial, "logcat", "-v", "epoch", "-b", "main,system,events,crash"]
+        cmd = [
+            "adb",
+            "-s",
+            self.serial,
+            "logcat",
+            "-v",
+            "epoch",
+            "-b",
+            "main,radio,system,events,crash",
+        ]
         self.logcat = subprocess.Popen(cmd, stdout=f, stderr=subprocess.STDOUT)
 
     def serve(self, web_dir: str) -> None:
