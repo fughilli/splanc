@@ -14,8 +14,9 @@ running, keys them into one mesh, and streams ACKed unicasts a -> b in three pha
 Pass (mesh_txpower_core.verdict), with no resets and no render cadence drop: on a clean
 channel (the interleaved 0x14 reference at or above the healthy 0.96 floor) held delivers no
 worse than that reference (a gap over 2 points that the block pairs show beyond noise); on a
-busy channel (reference below 0.96) held delivers at least the 90 % target per attempt within
-its own error and gives up no frame, and the gap and retry airtime are reported as numbers;
+busy channel (reference below 0.96) held stays above the loop's 85 % lossy rate within its own
+error and gives up no more frames than the 0x14 reference beyond chance (1 %), and the gap and
+retry airtime are reported as numbers;
 on a channel where 0x14 delivers >= 93 % the loop must also leave 0x14, settle at or below 0x12
 and change level at most 4 times. A reference below 90 % FAILS as
 ungraded (the link, not the loop, lost the frames) with the channel evidence: never a SKIP
