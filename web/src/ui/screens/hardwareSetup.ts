@@ -27,6 +27,7 @@
  * page on open.
  */
 
+import { offerUpdateFirst, restartRiskCard } from "./updateFirst";
 import { Button, Card, confirmDialog, toast } from "../kit";
 import type { Router, Screen } from "../app/router";
 import { appState } from "../app/state";
@@ -58,6 +59,7 @@ import {
   addOutputCard,
   ethernetCard,
   networkChannels,
+  unsentHint,
   outputCard,
   resetNetworkSection,
   type NetworkDeps,
@@ -376,9 +378,13 @@ export function HardwareSetupScreen(_router: Router): Screen {
     return channels.reduce((sum, x) => sum + Math.max(0, x.ledCount || 0), 0);
   }
 
+  // LED counts entered but not sent (the lamp needs an update first): kept on the page.
+  const unsentLeds = new Map<number, number>();
+
   async function setLedCount(ch: number, ledCount: number): Promise<boolean> {
     const c = connectedClient();
     if (!c) return false;
+    unsentLeds.delete(ch);
     try {
       const st = await c.setHardwareConfig({ channel: ch, ledCount, commit: true });
       channels = st.channels.map((x) => ({ ...x }));
@@ -397,7 +403,14 @@ export function HardwareSetupScreen(_router: Router): Screen {
             : `Channel ${ch} LED count cleared`,
       );
       return true;
-    } catch {
+    } catch (err) {
+      const again = async (): Promise<string> =>
+        (await setLedCount(ch, ledCount)) ? `Channel ${ch} now has ${ledCount} LEDs.` : `Set channel ${ch}'s LED count again.`;
+      if (offerUpdateFirst(err, again)) {
+        unsentLeds.set(ch, ledCount);
+        render();
+        return false;
+      }
       toast("Failed to set LED count", { error: true });
       return false;
     }
@@ -509,6 +522,7 @@ export function HardwareSetupScreen(_router: Router): Screen {
       channels,
       maxLeds: boardCaps?.maxLeds ?? 0,
       setLedCount,
+      unsentLeds,
       onState: (st) => {
         ethState = st;
         render();
@@ -524,6 +538,9 @@ export function HardwareSetupScreen(_router: Router): Screen {
 
   function render(): void {
     const parts: HTMLElement[] = [];
+    if (configState === "ok" && appState.client?.isConnected) {
+      parts.push(restartRiskCard(appState.client, { onChange: () => void hydrate() }));
+    }
     if (channels.length === 0) parts.push(emptyNote());
     else {
       const net = netDeps();
@@ -826,6 +843,10 @@ export function HardwareSetupScreen(_router: Router): Screen {
 
   /** Number input for a channel's LED count; commits on change (0/empty clears). */
   function ledCountInput(cfg: HardwareChannel): HTMLElement {
+    const shown = (): string => {
+      const n = unsentLeds.get(cfg.channel) ?? cfg.ledCount;
+      return n > 0 ? String(n) : "";
+    };
     const input = document.createElement("input");
     input.type = "number";
     input.className = "hw-select";
@@ -836,7 +857,7 @@ export function HardwareSetupScreen(_router: Router): Screen {
     // The per-channel cap when the board reports one, else the total.
     const max = boardCaps?.maxLedsPerChannel || boardCaps?.maxLeds || 0;
     if (max > 0) input.max = String(max);
-    input.value = cfg.ledCount > 0 ? String(cfg.ledCount) : "";
+    input.value = shown();
     input.addEventListener("change", () => {
       const raw = input.value.trim();
       const n = raw === "" ? 0 : Math.round(Number(raw));
@@ -844,11 +865,11 @@ export function HardwareSetupScreen(_router: Router): Screen {
         toast(max > 0 ? `LED count must be 0–${max}` : "LED count must be 0 or more", {
           error: true,
         });
-        input.value = cfg.ledCount > 0 ? String(cfg.ledCount) : "";
+        input.value = shown();
         return;
       }
       void setLedCount(cfg.channel, n).then((ok) => {
-        if (!ok) input.value = cfg.ledCount > 0 ? String(cfg.ledCount) : "";
+        if (!ok) input.value = shown();
       });
     });
     return input;
@@ -870,6 +891,7 @@ export function HardwareSetupScreen(_router: Router): Screen {
           "every channel's LEDs.",
         ledCountInput(cfg),
       ),
+      ...unsentHint(unsentLeds.has(cfg.channel)),
       row(
         "LED type",
         ledHint,

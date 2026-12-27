@@ -17,6 +17,7 @@
  *    applied at once, since every change restarts the port.
  */
 
+import { offerUpdateFirst } from "./updateFirst";
 import { Button, Card, toast } from "../kit";
 import type { LedMapperClient } from "../../net/client";
 import type { HardwareChannel } from "../../net/proto";
@@ -60,6 +61,8 @@ export interface NetworkDeps {
   maxLeds: number;
   /** Sets a channel's LED count (the host page's set_hardware_config path). */
   setLedCount: (channel: number, n: number) => Promise<boolean>;
+  /** LED counts entered but not sent: the lamp needs an update first. */
+  unsentLeds: ReadonlyMap<number, number>;
   /** A new state arrived: store it and re-render. */
   onState: (st: EthernetState) => void;
   /** Re-render without new state (a draft or scan changed). */
@@ -102,6 +105,15 @@ export function freeChannel(used: number[], netChannels: number): number | null 
     if (!used.includes(ch)) return ch;
   }
   return null;
+}
+
+/** Under a value that is only on this page so far (updateFirst.ts). */
+export function unsentHint(show: boolean): HTMLElement[] {
+  if (!show) return [];
+  const p = document.createElement("div");
+  p.className = "hw-row-hint";
+  p.textContent = "Not sent to the lamp yet: it needs the update first.";
+  return [p];
 }
 
 /** Why an output can't be saved as it stands, or "". */
@@ -238,11 +250,12 @@ export function outputCard(d: NetworkDeps, ch: number): HTMLElement {
     row(
       "LED count",
       "How many LEDs this controller drives. They follow the channels before it in the LED order.",
-      numberInput(leds > 0 ? String(leds) : "", 0, d.maxLeds || 100000, (v) => {
+      numberInput((d.unsentLeds.get(ch) ?? leds) > 0 ? String(d.unsentLeds.get(ch) ?? leds) : "", 0, d.maxLeds || 100000, (v) => {
         void d.setLedCount(ch, v ?? 0);
       }, "not set"),
     ),
   );
+  g.append(...unsentHint(d.unsentLeds.has(ch)));
   const cap = d.captureModeRow(ch);
   if (cap) g.append(cap);
   const cfg = d.channels.find((c) => c.channel === ch);
@@ -612,7 +625,15 @@ async function applyEthernet(d: NetworkDeps, c: EthernetConfig): Promise<void> {
     ethDraft = null;
     d.onState(st);
     if (c.enabled && !st.error) await followBringUp(d, client, st);
-  } catch {
+  } catch (err) {
+    const again = async (): Promise<string> => {
+      const st = await client.setEthernetConfig(c);
+      if (st.error) throw new Error(errorText(st.error));
+      ethDraft = null;
+      d.onState(st);
+      return "Ethernet is on.";
+    };
+    if (offerUpdateFirst(err, again)) return;
     toast("Failed to apply the Ethernet settings", { error: true });
   }
 }

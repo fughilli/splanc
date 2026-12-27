@@ -13,6 +13,8 @@
  * until someone actually opens this flow.
  */
 
+import { installProblem, isOldP4Version } from "../../net/oldFirmware";
+import { buttonStack, ethernetOff } from "./updateFirst";
 import { Button, Sheet, toast, type SheetHandle } from "../kit";
 import {
   loadFirmwareIndex,
@@ -63,6 +65,7 @@ import {
   OtaError,
   pullsImage,
   updateFirmware,
+  versionNumber,
   updatesInApp,
   type OtaProgress,
 } from "../../net/otaUpdate";
@@ -138,7 +141,14 @@ function renderDemoFlash(sheet: SheetHandle): void {
   sheet.body.append(status, bar, log);
 }
 
-export async function openFlashSheet(): Promise<void> {
+export async function openFlashSheet(
+  opts: {
+    /** Install this on the connected lamp straight away (the user pressed Update). */
+    install?: { index: FirmwareIndex; entry: FirmwareEntry };
+    /** Then carry on with what the user was doing; returns what was done. */
+    after?: () => Promise<string>;
+  } = {},
+): Promise<void> {
   if (openHandle) return;
 
   // Warm the offline cache with the latest release in the background (idempotent,
@@ -177,6 +187,12 @@ export async function openFlashSheet(): Promise<void> {
 
   const sheet = Sheet("Flash firmware", { onClose: () => (openHandle = null) });
   openHandle = sheet;
+
+  const target = opts.install ? otaTarget() : null;
+  if (opts.install && target) {
+    void startOtaUpdate(sheet, opts.install.index, opts.install.entry, target, opts.after);
+    return;
+  }
 
   if (demoFlash) {
     renderDemoFlash(sheet);
@@ -526,12 +542,48 @@ function renderNoDevice(
 
 // -- flashing --------------------------------------------------------------
 
+/** Over USB the lamp's settings can't be read, and older P4 firmware can't start with all
+ * of them (net/oldFirmware.ts): it only goes on together with clearing them. */
+function needsClear(entry: FirmwareEntry): boolean {
+  return isP4Entry(entry) && isOldP4Version(versionNumber(entry.version ?? ""));
+}
+
+/** Thrown before anything is written. */
+class ClearFirstError extends Error {
+  constructor(readonly entry: FirmwareEntry) {
+    super("This firmware needs the lamp's settings cleared.");
+  }
+}
+
+function renderClearFirst(sheet: SheetHandle, index: FirmwareIndex, entry: FirmwareEntry, filters: SerialPortFilter[]): void {
+  sheet.body.replaceChildren(
+    note(
+      `Firmware ${entry.version} can't start with every setting a lamp may have, so installing it over USB ` +
+        "clears the lamp: its Wi-Fi, name, map and effects. Firmware 1.19.6 and newer keeps them.",
+    ),
+    buttonStack(
+      Button({
+        label: "Clear the lamp and install",
+        icon: "chip",
+        block: true,
+        onClick: () => void startFlash(sheet, index, entry, filters, true),
+      }),
+      Button({ label: "Back", variant: "quiet", block: true, onClick: () => renderIdle(sheet, index, entry) }),
+    ),
+  );
+}
+
 async function startFlash(
   sheet: SheetHandle,
   index: FirmwareIndex,
   entry: FirmwareEntry,
   filters: SerialPortFilter[] = KNOWN_SERIAL_FILTERS,
+  clear = false,
 ): Promise<void> {
+  if (needsClear(entry) && !clear) {
+    renderClearFirst(sheet, index, entry, filters);
+    return;
+  }
   let port: SerialPort | null;
   try {
     port = await requestSerialPort(filters);
@@ -600,6 +652,11 @@ async function startFlash(
         }
         problem = fitProblem(r, board);
         if (problem) continue;
+        if (needsClear(cand)) {
+          // Chosen for another board, so the user hasn't been told yet.
+          if (!clear) throw new ClearFirstError(cand);
+          r = { ...r, eraseAll: true };
+        }
         if (cand.id !== entry.id) {
           appendLog(`The selected firmware (${entry.label}) is for the ${chipLabel(entry.chip)}; this board is an ${detectedBoardLabel(board)}.`);
           appendLog(`Flashing the matching image instead: ${cand.label} (${fmtKB(totalBytes(r))}).`);
@@ -615,6 +672,10 @@ async function startFlash(
     renderDone(sheet, index, result.entry, result.chipDescription, result.mac, log.textContent ?? "");
     toast("Firmware flashed");
   } catch (err) {
+    if (err instanceof ClearFirstError) {
+      renderClearFirst(sheet, index, err.entry, filters);
+      return;
+    }
     appendLog(`\nError: ${errText(err)}`);
     const unsupported = err instanceof BoardUnsupportedError;
     status.textContent = unsupported ? "This board isn't supported: nothing was written." : "Flashing failed.";
@@ -690,6 +751,7 @@ async function startOtaUpdate(
   index: FirmwareIndex,
   entry: FirmwareEntry,
   client: LedMapperClient,
+  after?: () => Promise<string>,
 ): Promise<void> {
   sheet.body.innerHTML = "";
   const status = document.createElement("div");
@@ -709,6 +771,10 @@ async function startOtaUpdate(
   let lastPhase = "";
   let lastKey = "";
   try {
+    // Before the download; updateFirmware checks again, on the package's own version.
+    const version = versionNumber(entry.version ?? "");
+    const unsafe = version && updatesInApp(client.welcome) ? await installProblem(client, version) : null;
+    if (unsafe) throw new OtaError(unsafe.code, unsafe.message);
     status.textContent = "Downloading firmware…";
     const { pkg, keyEpoch } = pullsImage(client.welcome)
       ? await maxPackage(client, entry)
@@ -748,9 +814,17 @@ async function startOtaUpdate(
     status.textContent = "✓ Updated";
     status.classList.add("flash-status--ok");
     appendLog(`Running version ${result.version} (sent in ${(result.transferMs / 1000).toFixed(0)} s, ${result.resumes} resume(s)).`);
+    if (after) {
+      const did = await after().catch((e) => `The lamp is updated, but the change you were making failed: ${errText(e)}`);
+      sheet.body.append(intro(did));
+    }
     sheet.body.append(Button({ label: "Done", block: true, onClick: () => sheet.close() }));
     toast("Firmware updated");
   } catch (err) {
+    if (err instanceof OtaError && (err.code === "unsafe_settings" || err.code === "safe_start")) {
+      renderUnsafeInstall(sheet, index, entry, client, err);
+      return;
+    }
     const msg = errText(err);
     appendLog(`\nError: ${msg}`);
     status.textContent = "Update failed.";
@@ -760,6 +834,49 @@ async function startOtaUpdate(
     sheet.body.append(Button({ label: "Back", block: true, onClick: () => renderIdle(sheet, index, entry) }));
     toast(msg, { error: true });
   }
+}
+
+/** This version can't be installed with the lamp's settings (net/oldFirmware.ts): why, and
+ * the way to install it anyway. */
+function renderUnsafeInstall(
+  sheet: SheetHandle,
+  index: FirmwareIndex,
+  entry: FirmwareEntry,
+  client: LedMapperClient,
+  why: OtaError,
+): void {
+  const go = Button({
+    label: "Turn Ethernet off and install",
+    variant: "primary",
+    block: true,
+    onClick: () => {
+      go.disabled = true;
+      ethernetOff(client).then(
+        () => startOtaUpdate(sheet, index, entry, client),
+        () => {
+          go.disabled = false;
+          toast("Couldn't turn Ethernet off, so nothing was installed", { error: true });
+        },
+      );
+    },
+  });
+  sheet.body.replaceChildren(
+    note(why.message),
+    buttonStack(
+      why.code === "unsafe_settings"
+        ? go
+        : Button({
+            label: "Check hardware settings",
+            variant: "primary",
+            block: true,
+            onClick: () => {
+              sheet.close();
+              location.hash = "#/settings/hardware";
+            },
+          }),
+      Button({ label: "Back", variant: "quiet", block: true, onClick: () => renderIdle(sheet, index, entry) }),
+    ),
+  );
 }
 
 const isP4Entry = (entry: FirmwareEntry): boolean => entry.chip.toLowerCase() === "esp32p4";

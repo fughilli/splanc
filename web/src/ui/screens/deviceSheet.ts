@@ -40,6 +40,7 @@ import type { Screen } from "../app/router";
 import { setTabMenuItems } from "../app/tabMenu";
 import { appendGrouped, openFolderPicker } from "./folders";
 import { deviceImuAvailability, deviceSupportsImuCalibration, knownImuAvailability } from "../../store/deviceMap";
+import { connectedLamp, restartRiskCard } from "./updateFirst";
 import { inLoader } from "../../net/otaUpdate";
 import { WifiPolicySection } from "./wifiPolicySection";
 import { KioskSection } from "./kioskSection";
@@ -388,6 +389,8 @@ function appendConnectionNotices(wrap: HTMLElement): void {
   wrap.append(...lampNoteCards((hash) => {
     location.hash = hash;
   }, active?.label));
+  const lamp = connectedLamp();
+  if (lamp) wrap.append(restartRiskCard(lamp, active ? { name: active.label } : {}));
   if (status.error) {
     const e = document.createElement("div");
     e.className = "k-card";
@@ -961,7 +964,7 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
     logSlot.replaceChildren();
     if (!client) return;
     const w = client.welcome;
-    live.append(...lampNoteCards(navigate));
+    live.append(...lampNoteCards(navigate), restartRiskCard(client));
     logSlot.append(SheetRow({
       label: "Device log",
       icon: "docs",

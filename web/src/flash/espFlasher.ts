@@ -189,7 +189,7 @@ export function createEspFlasher(): Flasher {
             flashMode: req.manifest.flashMode as FlashModeValues,
             flashFreq: req.manifest.flashFreq as FlashFreqValues,
             flashSize: req.manifest.flashSize as FlashSizeValues,
-            eraseAll: false,
+            eraseAll: req.eraseAll === true,
             compress: true,
             reportProgress: overallProgress({ ...req, images }, hooks),
           });
@@ -202,7 +202,7 @@ export function createEspFlasher(): Flasher {
         // new home, check it did, and only then write the app.
         const ota = req.manifest.ota;
         let legacy = false;
-        if (ota) {
+        if (ota && !req.eraseAll) {
           try {
             const table = await loader.readFlash(PARTITION_TABLE_OFFSET, PARTITION_TABLE_LEN);
             legacy = !hasOtaLayout(parsePartitionTable(table));

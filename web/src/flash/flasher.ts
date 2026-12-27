@@ -24,6 +24,8 @@ export interface FlashRequest {
   manifest: FlashManifest;
   /** Images with resolved byte offsets and bytes, in flash order. */
   images: { offset: number; data: Uint8Array }[];
+  /** Erase the whole flash first: settings, maps, effects. */
+  eraseAll?: boolean;
   /** The signed over-the-air package (manifest ‖ app) when the bundle carries one:
    * "Update over Wi-Fi" streams it to a connected device (net/otaUpdate.ts). */
   otaPackage?: Uint8Array;

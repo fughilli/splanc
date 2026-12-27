@@ -58,6 +58,9 @@ class FakeDevice implements OtaDevice {
   /** An ESP32-P4 player: it takes the image in the app (welcome feature "ota_inapp")
    * and a bad image rolls back to the previous app, not a loader. */
   inApp = false;
+  /** What the check for older P4 firmware asks (net/oldFirmware.ts): Ethernet is off. */
+  getHardwareConfig = async () => ({ channels: [{ channel: 0, ledCount: 300 }] });
+  getEthernetState = async () => ({ config: { enabled: false } }) as never;
 
   makeWelcome(): WelcomeMessage {
     const w = { type: "welcome", fwVersion: "1.0" } as unknown as WelcomeMessage & {

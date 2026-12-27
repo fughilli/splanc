@@ -19,6 +19,7 @@
  * there; the flow is offered once per device either way.
  */
 
+import { offerUpdateFirst } from "./updateFirst";
 import { Button, toast } from "../kit";
 import { isImeComposing } from "../kit/keyboard";
 import type { Router, Screen } from "../app/router";
@@ -265,6 +266,7 @@ export function NewFixtureScreen(router: Router): Screen {
           } catch (e) {
             busy = false;
             go.disabled = false;
+            if (offerUpdateFirst(e, async () => (go.click(), "Now carry on with the setup."))) return;
             showError(`Couldn't save the LED count: ${msg(e)}`);
             return;
           }

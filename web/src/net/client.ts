@@ -157,6 +157,8 @@ import {
   type EthernetState,
   type NetworkOutput,
 } from "./ethernet";
+import { changeLocksOut, isOldP4Version, LampNeedsUpdateError, readSetup, withLeds, type LampSetup } from "./oldFirmware";
+import { deviceBoard, versionNumber } from "./otaUpdate";
 import {
   peerCause,
   RECENT_SENDS,
@@ -1670,6 +1672,8 @@ export class LedMapperClient {
     ledCount?: number;
     commit?: boolean;
   }): Promise<HardwareConfigStateMessage> {
+    const { ledCount } = cfg;
+    if (ledCount) await this.refuseLockout((s) => withLeds(s, cfg.channel ?? 0, ledCount));
     const msg: Record<string, unknown> = { type: "set_hardware_config" };
     if (cfg.channel !== undefined) msg.channel = cfg.channel;
     if (cfg.gpio !== undefined) msg.gpio = cfg.gpio;
@@ -1898,6 +1902,16 @@ export class LedMapperClient {
 
   // -- Ethernet + network LED outputs (docs/design/p4-ethernet-ddp.md; net/ethernet.ts) --
 
+  /** Throws LampNeedsUpdateError instead of sending a change after which an old P4 firmware
+   * couldn't be reached any more (net/oldFirmware.ts). Reads the lamp's settings, so a
+   * change made in several steps, or by another phone, counts too. */
+  private async refuseLockout(change: (s: LampSetup) => LampSetup): Promise<void> {
+    const version = versionNumber(this.welcome?.fwVersion ?? "");
+    if (deviceBoard(this.welcome) !== "esp32p4" || !isOldP4Version(version)) return;
+    const now = await readSetup(this);
+    if (changeLocksOut(version, now, change(now))) throw new LampNeedsUpdateError();
+  }
+
   /** The P4's Ethernet config, link state and network outputs. Older firmware
    * (and non-P4 players) never reply: this times out with RequestTimeoutError. */
   async getEthernetState(): Promise<EthernetState> {
@@ -1912,6 +1926,7 @@ export class LedMapperClient {
   /** Replace the Ethernet config (the player restarts Ethernet if it changed).
    * Reply: the resulting state; `error` says why a config was refused. */
   async setEthernetConfig(config: EthernetConfig, commit = true): Promise<EthernetState> {
+    if (config.enabled) await this.refuseLockout((s) => ({ ...s, ethernet: true }));
     const r = await this.request(
       { type: "set_ethernet_config", config: ethConfigToWire(config), commit } as unknown as ClientMessage,
       "ethernet_state",

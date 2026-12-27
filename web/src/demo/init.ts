@@ -55,6 +55,10 @@
  *   safestart  — (with `device`) a lamp that kept crashing with its saved settings and started
  *                with safe ones (Welcome.safe_start): why, what is off, the way to the setting.
  *   trackeroff — (with `device`) a P4 lamp without memory for its tracker (feature "tracker_off").
+ *   oldp4 / oldp4-risk / newp4 — (with `device`) a P4 lamp of 1024 + 1024 LEDs
+ *                (net/oldFirmware.ts): on 1.19.5 with Ethernet off, on 1.19.5 with it on (and
+ *                not restarted since), on 1.19.6 with it on
+ *                (the release list then holds only 1.19.5, so that is what Firmware offers).
  *   meshlow    — (with `device`) a mesh-variant lamp of 1024 LEDs that was in a mesh before an
  *                update: it rejoined, short of memory (MeshState.listen state 7), so the Mesh
  *                section and Device information say so and what to do.
@@ -157,6 +161,9 @@ export function initDemoMode(scenarios: Set<string>): void {
   if (scenarios.has("meshleds")) setupMeshTooManyLeds();
   if (scenarios.has("safestart")) setupSafeStart();
   if (scenarios.has("trackeroff")) setupTrackerOff();
+  if (scenarios.has("oldp4")) setupP4Firmware("1.19.5", false);
+  if (scenarios.has("oldp4-risk")) setupP4Firmware("1.19.5", true);
+  if (scenarios.has("newp4")) setupP4Firmware("1.19.6", true);
   if (scenarios.has("meshlow")) setupMeshMemberLowMemory();
   if (scenarios.has("discovered")) void setupDiscovered();
   if (scenarios.has("stale")) void setupStale();
@@ -388,6 +395,40 @@ function setupSafeStart(): void {
     safeStart: { reason: "CRASH_LOOP", off: ["leds", "led_pins", "effect"], failedStarts: 3 },
   };
   Object.defineProperty(client, "welcome", { configurable: true, get: () => welcome });
+}
+
+/** `oldp4`, `oldp4-risk`, `newp4`: the lamp's answers, under the client's own checks. */
+function setupP4Firmware(fwVersion: string, enabled: boolean): void {
+  const client = appState.client;
+  if (!client) return;
+  const welcome = { ...client.welcome, fwVersion, features: [...(client.welcome?.features ?? []), "ota", "ota_inapp"] };
+  Object.defineProperty(client, "welcome", { configurable: true, get: () => welcome });
+  const eth = {
+    enabled, phy: "ip101", phyAddr: 1, mdcGpio: 31, mdioGpio: 52, phyResetGpio: 51, clock: "RMII_CLOCK_EXT_IN",
+    clockGpio: 0, ipMode: "IP_MODE_DHCP_CLIENT", ip: 0, netmask: 0, gateway: 0,
+  };
+  const channels = [20, 21].map((gpio, channel) => ({ channel, gpio, ledType: "ws281x", colorOrder: "GRB", ledCount: 1024 }));
+  const board = {
+    maxLeds: 2048, maxLedsPerChannel: 1024, gpioPins: [], ledModes: [], netChannels: 8,
+    ethernet: { phys: ["ip101"], defaults: eth, rmiiGpios: [28, 29, 30, 34, 35, 49, 50] },
+  };
+  (client as unknown as Record<string, unknown>)["request"] = async (m: { type: string; channel?: number; ledCount?: number; config?: object }) => {
+    if (m.type === "set_ethernet_config") Object.assign(eth, m.config);
+    if (m.type === "set_hardware_config" && m.ledCount !== undefined) channels[m.channel ?? 0]!.ledCount = m.ledCount;
+    if (m.type.includes("ethernet")) return { type: "ethernet_state", config: eth, linkUp: eth.enabled, speedMbps: 100, fullDuplex: true };
+    if (m.type.includes("hardware")) return { type: "hardware_config_state", channels: channels.map((x) => ({ ...x })), board, ledCapacity: 2048 };
+    throw new Error("not in this demo");
+  };
+  (client as unknown as Record<string, unknown>)["getOtaStatus"] = async () => ({ state: "STATE_IDLE", mode: "MODE_APP", error: "" });
+  const release = (v: string): object => ({
+    tag_name: `firmware-v${v}`,
+    assets: [{ name: `esp32p4-player-${v}.tar`, browser_download_url: `https://example.invalid/esp32p4-player-${v}.tar` }],
+  });
+  const real = globalThis.fetch.bind(globalThis);
+  globalThis.fetch = (input, init) =>
+    String(input).startsWith("https://api.github.com/")
+      ? Promise.resolve(new Response(JSON.stringify([fwVersion === "1.19.6" ? "1.19.5" : "1.19.6"].map(release))))
+      : real(input, init);
 }
 
 /** `trackeroff`: a P4 lamp that left its tracker off (net/trackerOff.ts). */

@@ -33,12 +33,13 @@
  */
 
 import type { WelcomeMessage } from "@ledmapper/protocol";
+import { installProblem, type SetupReader } from "./oldFirmware";
 import type { OtaStatusFlat } from "./proto";
 
 export const MANIFEST_LEN = 108;
 
 /** What the updater needs from a connection (LedMapperClient has all of it). */
-export interface OtaDevice {
+export interface OtaDevice extends SetupReader {
   readonly welcome: WelcomeMessage | null;
   getOtaStatus(): Promise<OtaStatusFlat>;
   otaBegin(manifest: Uint8Array, allowDowngrade?: boolean, keyEpoch?: Uint8Array, sourceUrl?: string): Promise<OtaStatusFlat>;
@@ -301,6 +302,11 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
   if (pkg.length >= MANIFEST_LEN) {
     const wrong = packageBoardMismatch(parseManifest(pkg.slice(0, MANIFEST_LEN)).flags, deviceBoard(dev.welcome));
     if (wrong) throw new OtaError("wrong_board", wrong);
+    // Older P4 firmware that these settings would leave unreachable (net/oldFirmware.ts).
+    if (deviceBoard(dev.welcome) === "esp32p4") {
+      const unsafe = await installProblem(dev, parseManifest(pkg.slice(0, MANIFEST_LEN)).version);
+      if (unsafe) throw new OtaError(unsafe.code, unsafe.message);
+    }
   }
   if (pullsImage(dev.welcome)) {
     if (pkg.length < MANIFEST_LEN) throw new OtaError("bad_package", "package too short");
