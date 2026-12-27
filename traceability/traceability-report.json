@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 5827,
+    "test_cases": 5839,
     "test_cases_owned": 1035,
-    "test_cases_unowned": 4792,
+    "test_cases_unowned": 4804,
     "test_cases_quarantined": 0,
     "gaps": 76
   },
@@ -3765,7 +3765,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1646,
+        "cases": 1653,
         "owned": 192,
         "quarantined": 0,
         "owners": [
@@ -4081,7 +4081,7 @@
         "ran": true
       },
       "//tools/ci_policy:workflow_secrets_test": {
-        "cases": 9,
+        "cases": 14,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -21063,6 +21063,26 @@
       "file": "pi/hitl/tests/test_bridge_mesh_join_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_mesh_join_core::test_reservation_plan_holds_both_together_when_the_daemon_can",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_bridge_mesh_join_core::test_reservation_plan_holds_both_together_when_the_daemon_can",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_bridge_mesh_join_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_mesh_join_core::test_reservation_plan_takes_the_c6_first_otherwise",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_bridge_mesh_join_core::test_reservation_plan_takes_the_c6_first_otherwise",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_bridge_mesh_join_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_recovery::test_health",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_bridge_recovery::test_health",
@@ -21123,9 +21143,29 @@
       "file": "pi/hitl/tests/test_bridge_recovery.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_recovery::test_recovered_bridge_that_refuses_the_key_names_the_rung",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_bridge_recovery::test_recovered_bridge_that_refuses_the_key_names_the_rung",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_bridge_recovery.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_recovery::test_recovered_by",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_bridge_recovery::test_recovered_by",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_bridge_recovery.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_recovery::test_refused_key_fails_clearly_without_recovery",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_bridge_recovery::test_refused_key_fails_clearly_without_recovery",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -25925,9 +25965,39 @@
       "file": "pi/hitl/tests/test_hitl_select.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_select::test_scheduled_only_tests_are_skipped_and_say_why",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_select::test_scheduled_only_tests_are_skipped_and_say_why",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_select.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_select::test_the_bridge_mesh_join_test_is_scheduled_only_not_quarantined",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_select::test_the_bridge_mesh_join_test_is_scheduled_only_not_quarantined",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_select.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_select::test_the_cli_skips_quarantined_tests",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_hitl_select::test_the_cli_skips_quarantined_tests",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_select.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_select::test_the_cli_skips_scheduled_only_tests",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_select::test_the_cli_skips_scheduled_only_tests",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -40309,6 +40379,16 @@
       "file": "tools/ci_policy/test_workflow_secrets.py"
     },
     {
+      "case": "//tools/ci_policy:workflow_secrets_test#tools.ci_policy.test_workflow_secrets::test_step_scoped_secrets_reach_only_the_named_runs",
+      "target": "//tools/ci_policy:workflow_secrets_test",
+      "path": "tools.ci_policy.test_workflow_secrets::test_step_scoped_secrets_reach_only_the_named_runs",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "tools/ci_policy/test_workflow_secrets.py"
+    },
+    {
       "case": "//tools/ci_policy:workflow_secrets_test#tools.ci_policy.test_workflow_secrets::test_the_guard_reader[None-False]",
       "target": "//tools/ci_policy:workflow_secrets_test",
       "path": "tools.ci_policy.test_workflow_secrets::test_the_guard_reader[None-False]",
@@ -40362,6 +40442,46 @@
       "case": "//tools/ci_policy:workflow_secrets_test#tools.ci_policy.test_workflow_secrets::test_the_guard_reader[github.ref == 'refs/heads/main'-True]",
       "target": "//tools/ci_policy:workflow_secrets_test",
       "path": "tools.ci_policy.test_workflow_secrets::test_the_guard_reader[github.ref == 'refs/heads/main'-True]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "tools/ci_policy/test_workflow_secrets.py"
+    },
+    {
+      "case": "//tools/ci_policy:workflow_secrets_test#tools.ci_policy.test_workflow_secrets::test_the_step_condition_reader[None-False]",
+      "target": "//tools/ci_policy:workflow_secrets_test",
+      "path": "tools.ci_policy.test_workflow_secrets::test_the_step_condition_reader[None-False]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "tools/ci_policy/test_workflow_secrets.py"
+    },
+    {
+      "case": "//tools/ci_policy:workflow_secrets_test#tools.ci_policy.test_workflow_secrets::test_the_step_condition_reader[github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' || github.event_name == 'pull_request'-False]",
+      "target": "//tools/ci_policy:workflow_secrets_test",
+      "path": "tools.ci_policy.test_workflow_secrets::test_the_step_condition_reader[github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' || github.event_name == 'pull_request'-False]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "tools/ci_policy/test_workflow_secrets.py"
+    },
+    {
+      "case": "//tools/ci_policy:workflow_secrets_test#tools.ci_policy.test_workflow_secrets::test_the_step_condition_reader[github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'-True]",
+      "target": "//tools/ci_policy:workflow_secrets_test",
+      "path": "tools.ci_policy.test_workflow_secrets::test_the_step_condition_reader[github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'-True]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "tools/ci_policy/test_workflow_secrets.py"
+    },
+    {
+      "case": "//tools/ci_policy:workflow_secrets_test#tools.ci_policy.test_workflow_secrets::test_the_step_condition_reader[github.event_name == 'workflow_dispatch'-False]",
+      "target": "//tools/ci_policy:workflow_secrets_test",
+      "path": "tools.ci_policy.test_workflow_secrets::test_the_step_condition_reader[github.event_name == 'workflow_dispatch'-False]",
       "owner": null,
       "via": null,
       "status": "passed",
