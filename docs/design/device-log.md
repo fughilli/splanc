@@ -322,9 +322,9 @@ and the `rtc-first:` rule in `firmware/player_app/ld/esp32c6_iram_to_flash.txt`:
 |---|---|
 | 0 | boot mark (24 B) |
 | 24 | incident ring (976 B) |
-| 1000 | crash counter (8 B) |
-| 1008 | clock carry (28 B) |
-| 1036 | close store (176 B) |
+| 1000 | safe start count (12 B) |
+| 1012 | clock carry (28 B) |
+| 1040 | close store (176 B) |
 | 1216 .. 4312 | retained device log (3096 B): not kept across a loader stay |
 
 The retained device log is too big for the kept prefix, so it comes back cold after a

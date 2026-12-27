@@ -25,7 +25,7 @@ import unittest
 # random start (lm_join::carry_unpack), WIFI DEAF (a bench fault injection) is not armed.
 ALLOW_PAST = ("g_keep_store", "s_seq_carryE", "s_deaf_next_bootE")
 # Objects the C6 player must keep (mangled-name substrings).
-MUST_KEEP = ("g_boot_mark", "N12_GLOBAL__N_17g_storeE", "s_crash_count", "s_crash_magic")
+MUST_KEEP = ("g_boot_mark", "N12_GLOBAL__N_17g_storeE", "N12_GLOBAL__N_16g_keptE")
 
 
 def runfile(rel):

@@ -38,10 +38,6 @@ impl Reset {
     pub fn is_power_loss(self) -> bool {
         matches!(self, Reset::PowerOn | Reset::Brownout)
     }
-
-    pub fn is_crash(self) -> bool {
-        matches!(self, Reset::Panic | Reset::Watchdog)
-    }
 }
 
 /// What the app asked for when it restarted into the loader (NVS, one-shot).
@@ -154,29 +150,6 @@ pub fn loader_decide(i: &LoaderInputs) -> LoaderAction {
         AppState::Aborted => LoaderAction::Recover(Reason::RolledBack),
         AppState::Bootable => LoaderAction::BootApp,
     }
-}
-
-// -- app side: crash-loop guard ------------------------------------------------
-
-/// Consecutive crash resets (each within [`STABLE_UPTIME_MS`] of boot) after
-/// which a validated app hands itself to the loader. Rollback only covers an
-/// app that fails *before* it proves healthy; this covers one that fails after.
-pub const CRASH_LOOP_LIMIT: u32 = 3;
-/// Uptime after which a boot counts as stable (the counter clears).
-pub const STABLE_UPTIME_MS: u32 = 60_000;
-
-/// The crash counter for this boot, from the RTC no-init copy (`prev`, valid
-/// only when `magic_ok`) and the reset reason. The firmware clears it to 0
-/// once the boot has been up [`STABLE_UPTIME_MS`].
-pub fn crash_count(prev: u32, magic_ok: bool, reset: Reset) -> u32 {
-    if !magic_ok || !reset.is_crash() {
-        return 0;
-    }
-    prev.saturating_add(1)
-}
-
-pub fn crash_loop(count: u32) -> bool {
-    count >= CRASH_LOOP_LIMIT
 }
 
 // -- app side: health ------------------------------------------------------------
