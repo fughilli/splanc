@@ -219,6 +219,24 @@ const REQUEST_TIMEOUT_MS = 8000;
 export const MESH_DIRECT_BACKOFF_MS = 15_000;
 /** Whole-mesh sends remembered for that fallback (they are answered in order, at once). */
 const MESH_SENT_KEEP = 32;
+/** A fire-and-forget whole-mesh change the gateway refused as busy (MESH_SEND_BUSY: its
+ * queue was full for a moment) is sent again after these waits (the last one repeats), with
+ * only what no newer change has sent since: the newest value goes out, an older one never
+ * overwrites it. The user hears of it only when the mesh still refuses it this long after
+ * the first refusal. */
+export const MESH_BUSY_RETRY_MS = [200, 400, 800, 1000];
+export const MESH_BUSY_GIVE_UP_MS = 5000;
+
+/** What a relayed change sets, one key per setting (a uniform slot per deck; any other
+ * message type is one setting), for "has a newer change sent this setting since?". */
+export function meshSettingKeys(msg: ClientMessage): string[] {
+  const m = msg as unknown as Record<string, unknown>;
+  if (m.type === "set_uniforms" && Array.isArray(m.values)) {
+    const deck = Number(m.deck ?? 0);
+    return (m.values as { slot?: number }[]).map((v) => `set_uniforms:${deck}:${v.slot ?? 0}`);
+  }
+  return [String(m.type)];
+}
 /** A P4 lamp's C6 front end answers `hello` with error{player_unavailable} while its P4 is
  * starting (a reboot, an update, reflashing the C6's image). The session is up and the front
  * end is answering, so ask again on it this often instead of dropping it at the connect
@@ -649,6 +667,10 @@ export class LedMapperClient {
    * answers that one. */
   private directMeshAwaits: string | null = null;
   private meshOp = 0;
+  /** The op that last sent each setting (meshSettingKeys), and when a busy refusal's chain of
+   * re-sends began, by the op of its latest send (MESH_BUSY_RETRY_MS). */
+  private meshSettingOp = new Map<string, number>();
+  private meshBusySince = new Map<number, { first: number; tries: number }>();
   /** After such a refusal, live control goes to this fixture alone until then (this.now()),
    * then tries the mesh again (a member may be back). */
   private meshDirectUntil = 0;
@@ -2879,7 +2901,40 @@ export class LedMapperClient {
     this.meshOp = (this.meshOp % 0x3fff_ffff) + 1; // below the gateway's own ids (0x4000_0000+)
     this.meshSent.set(this.meshOp, { msg, awaits: this.sendingFor });
     if (this.meshSent.size > MESH_SENT_KEEP) this.meshSent.delete(this.meshSent.keys().next().value!);
+    for (const k of meshSettingKeys(msg)) this.meshSettingOp.set(k, this.meshOp);
     return { ...(wire as unknown as Record<string, unknown>), opId: this.meshOp } as unknown as ClientMessage;
+  }
+
+  /** A fire-and-forget whole-mesh change `op` the gateway refused as busy: send it again
+   * after a moment, with only the settings no newer change has sent since (none left: the
+   * newer one carries the newest value; nothing to do). false: give up and let the user
+   * know (MESH_BUSY_GIVE_UP_MS of refusals), or a scheduled change (its moment has passed). */
+  private resendBusy(op: number, msg: ClientMessage): boolean {
+    const m = msg as unknown as Record<string, unknown>;
+    if (m.applyAtMs !== undefined) return false;
+    const now = this.now();
+    const chain = this.meshBusySince.get(op) ?? { first: now, tries: 0 };
+    this.meshBusySince.delete(op);
+    if (now - chain.first >= MESH_BUSY_GIVE_UP_MS) return false;
+    const wait = MESH_BUSY_RETRY_MS[Math.min(chain.tries, MESH_BUSY_RETRY_MS.length - 1)]!;
+    this.schedule(() => {
+      if (!this.isConnected) return; // a reconnect sends the current state anyway
+      let again: ClientMessage | null = msg;
+      if (m.type === "set_uniforms" && Array.isArray(m.values)) {
+        const deck = Number(m.deck ?? 0);
+        const left = (m.values as { slot?: number }[]).filter((v) => this.meshSettingOp.get(`set_uniforms:${deck}:${v.slot ?? 0}`) === op);
+        again = left.length > 0 ? ({ ...m, values: left } as unknown as ClientMessage) : null;
+      } else if (this.meshSettingOp.get(String(m.type)) !== op) {
+        again = null;
+      }
+      if (again === null) return;
+      const before = this.meshOp;
+      if (this.send(again) && this.meshOp !== before) {
+        this.meshBusySince.set(this.meshOp, { first: chain.first, tries: chain.tries + 1 });
+        while (this.meshBusySince.size > MESH_SENT_KEEP) this.meshBusySince.delete(this.meshBusySince.keys().next().value!);
+      }
+    }, wait);
+    return true;
   }
 
   private flushBatches(): void {
@@ -2954,6 +3009,10 @@ export class LedMapperClient {
         // poll, a uniforms read): that used to reject whichever waiter came first, and a
         // refused slider move then failed, e.g., the update's get_ota_status, whose failure
         // drops the socket. Unknown ops (sent before a reconnect) fail nothing either.
+        if (code === "MESH_SEND_BUSY" && sent && tagged?.awaits === null && this.resendBusy(op, sent)) {
+          for (const fn of this.meshSubs) fn(info.result);
+          return;
+        }
         if (err !== null && code !== null) {
           const awaits = tagged ? tagged.awaits : this.directMeshAwaits;
           const pending = awaits !== null ? this.waiters.get(awaits) : undefined;
