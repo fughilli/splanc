@@ -611,16 +611,72 @@ new wiring. Switching the lamp off and on can start it normally if the strip doe
 pin low every time.</p></li>
 </ul>
 </section>
-<section id="open-two-owner-decisions">
-<h2>Open: two owner decisions<a class="headerlink" href="#open-two-owner-decisions" title="Link to this heading">¶</a></h2>
-<ol class="arabic simple">
-<li><p><strong>The loader has no way in without the old Wi-Fi (row 6).</strong> Proposal: after 5 minutes without an
-address it also looks for one fixed rescue network, which any phone’s hotspot can provide. It
-accepts only signed updates there, as today. Bluetooth in the loader would cost about 250 KB of
-flash instead.</p></li>
-<li><p><strong>A forgotten kiosk password (row 7).</strong> Proposal: switching the lamp off and on in a set rhythm
-turns the kiosk off. Anyone who can reach the plug could do that too.</p></li>
-</ol>
+<section id="a-way-into-the-update-loader-the-rescue-network">
+<h2>A way into the update loader: the rescue network<a class="headerlink" href="#a-way-into-the-update-loader-the-rescue-network" title="Link to this heading">¶</a></h2>
+<p>For row 6. Owner decision D-978 (2026-12-27): a rescue network, signed firmware only.</p>
+<ul class="simple">
+<li><p><strong>When:</strong> only in the loader, and only after 5 minutes without an address. The loader then takes
+turns: 2 minutes looking for the stored network, 1 minute for the rescue network.</p></li>
+<li><p><strong>What:</strong> a WPA2 network with one fixed, published name and password on 2.4 GHz. Any phone’s
+hotspot or spare router can provide it. It is never stored: once the lamp is updated, it goes back
+to its own settings.</p></li>
+<li><p><strong>What it opens:</strong> what the loader offers on the home network, and no more. It installs only
+signed firmware, and not an older one unless the update allows it. It never gives out the
+stored Wi-Fi details. Someone nearby could offer the network to a lamp that is already stuck in
+its loader, and could then only install genuine firmware or keep it busy.</p></li>
+<li><p><strong>To check on real phones:</strong> an iPhone’s hotspot is named after the phone, so it has to be renamed
+for this, and needs “Maximize Compatibility” for 2.4 GHz. The app must also reach the lamp from
+the phone that provides the hotspot. If it can’t, the instructions need a second device.</p></li>
+</ul>
+</section>
+<section id="a-forgotten-kiosk-password-the-power-rhythm">
+<h2>A forgotten kiosk password: the power rhythm<a class="headerlink" href="#a-forgotten-kiosk-password-the-power-rhythm" title="Link to this heading">¶</a></h2>
+<p>For row 7. Owner decision D-979 (2026-12-27): on by default, with a switch in the kiosk settings
+for public places. When it is switched off, the app warns that a forgotten password then needs a
+USB cable.</p>
+<p><strong>The rhythm:</strong> the lamp has been on for at least a minute. Then switch it on for a <strong>short</strong> time
+twice, a <strong>long</strong> time twice, short twice, long twice, and leave it on. Short is about 4 seconds
+(2 to 5 count), long about 15 (10 to 20 count). It takes about two minutes. The lamp blinks three
+times, and the kiosk lock is off. Nothing else changes: password, visitors’ list, show and settings
+stay, and the kiosk can be locked again in the app.</p>
+<p><strong>How it is counted:</strong> by the lamp’s own running time. The step reached is stored in flash, because a
+power cut clears everything else. Only a lamp with a locked kiosk and the switch on writes it: at
+most three small writes per power-up.</p>
+<p><strong>What cancels it:</strong> any other length, a restart that wasn’t a power-up, and a restart that the chip
+reports as a voltage drop. It can then only start again after the lamp has run for a minute.</p>
+<p><strong>It doesn’t count as a failed start.</strong> Safe start sets its count to 0 at every power-up, so the
+rhythm, or any quick switching, can never cause a safe start.</p>
+<p><strong>The odds of a flaky supply doing it by accident</strong>, per time that the power starts to flap after a
+good minute:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Supply</p></th>
+<th class="head"><p>Eight steps right by accident</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Restarts at a steady interval, give or take 10 %</p></td>
+<td><p>practically never: no single interval is both short and long</p></td>
+</tr>
+<tr class="row-odd"><td><p>Steady, give or take 30 %</p></td>
+<td><p>1 in 3.6 million at the worst interval</p></td>
+</tr>
+<tr class="row-even"><td><p>Steady, give or take 50 %</p></td>
+<td><p>1 in 140,000 at the worst interval</p></td>
+</tr>
+<tr class="row-odd"><td><p>Fully random on-times, with the worst average (8.7 s)</p></td>
+<td><p>1 in 158,000</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>At the worst average, with one flapping spell every hour, day and night, that is once in about 18
+years. The numbers assume that each on-time is independent. For comparison, five equal short steps
+would be 1 in 273 at the worst average, and a supply that restarts every 3 seconds would do it
+every time. That is why the rhythm has two lengths.</p>
+<p>Anyone who can reach the plug and knows the rhythm can unlock the lamp. That is the price of
+rescue without USB, and the reason for the switch.</p>
 </section>
 <section id="proof-on-boards">
 <h2>Proof on boards<a class="headerlink" href="#proof-on-boards" title="Link to this heading">¶</a></h2>
@@ -675,7 +731,8 @@ start nobody asked for.</p>
 <li><p>P4: safe start, the refused pins and the memory check (firmware 1.19.6).</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">main</span></code>: the same module on the C6 and C3, ahead of the loader; the app’s banner; the gate.</p></li>
 <li><p>The weak supply and the C6’s pins.</p></li>
-<li><p>The two owner decisions.</p></li>
+<li><p>The rescue network in the loader, as its own PR after safe start on <code class="docutils literal notranslate"><span class="pre">main</span></code>.</p></li>
+<li><p>The power rhythm, as its own PR after that.</p></li>
 </ol>
 </section>
 </section>
@@ -729,7 +786,8 @@ start nobody asked for.</p>
 </li>
 <li><a class="reference internal" href="#refuse-at-the-source">Refuse at the source</a></li>
 <li><a class="reference internal" href="#depends-on-the-hardware">Depends on the hardware</a></li>
-<li><a class="reference internal" href="#open-two-owner-decisions">Open: two owner decisions</a></li>
+<li><a class="reference internal" href="#a-way-into-the-update-loader-the-rescue-network">A way into the update loader: the rescue network</a></li>
+<li><a class="reference internal" href="#a-forgotten-kiosk-password-the-power-rhythm">A forgotten kiosk password: the power rhythm</a></li>
 <li><a class="reference internal" href="#proof-on-boards">Proof on boards</a></li>
 <li><a class="reference internal" href="#order-of-work">Order of work</a></li>
 </ul>
