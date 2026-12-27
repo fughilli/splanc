@@ -468,9 +468,10 @@ pub extern "C" fn ns_mesh_size() -> u32 {
 /// - (limit) 40,852: the whole allocation sized to a heap class start, with the tick's mutex in
 ///   it (mesh_block_class.h; the 96 B lock was its own allocation). Room under it: 92 B, 76 B
 ///   after #1200 (40,776, +16 B, under the 64 B rule).
-/// - main 45952ee9: the tick scratch sized to its need (`SCRATCH_NEED`, 715 B; 720 B, was
-///   1,024 B): -304 B, room for member updates (#1221, ~120 B), invite retries (~40 B) and
-///   mesh-only members (#1217) on this block.
+/// - 40,504: main 45952ee9 with the tick scratch sized to its need (`SCRATCH_NEED`, 715 B;
+///   720 B, was 1,024 B), -304 B of scratch (ns_mesh_size on the meshdev image). Room under
+///   the limit: 348 B, for mesh-only members (#1217, +32 B), invite retries (~40 B) and member
+///   updates (#1221, ~120 B).
 #[cfg(target_arch = "riscv32")]
 const BLOCK_HOLE: usize = 56_308;
 /// Kept free in that hole: the largest block moves by a few hundred bytes between runs. One
