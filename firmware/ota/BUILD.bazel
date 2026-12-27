@@ -33,6 +33,15 @@ cc_library(
     include_prefix = "firmware/ota",
 )
 
+# The member-update tunnel (docs/design/mesh-discovery-invite.md §19.2).
+rust_test(
+    name = "tunnel_test",
+    size = "small",
+    srcs = ["tests/tunnel.rs"],
+    edition = "2021",
+    deps = [":ota"],
+)
+
 rr_rust_test(
     name = "ota_test",
     srcs = ["tests/ota.rs"],

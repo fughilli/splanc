@@ -51,6 +51,7 @@ uint32_t g_app_version = 0;      // manifest version of this image (0 unknown)
 bool g_version_checked = false;
 char g_last[24] = "";
 uint32_t g_loader_version = 0;
+uint32_t g_loader_feat = 0;     // the loader's OTA_LDR_FEAT_* (NVS ldr_feat; 0 = an older loader)
 uint32_t g_key_epoch = 0, g_revoked = 0, g_floor = 0;  // the loader's key state (NVS)
 
 uint8_t reset_class() {
@@ -207,6 +208,7 @@ void ota_app_boot() {
   if (p.begin(kOtaNs, true)) {
     p.getString("last", g_last, sizeof g_last);
     g_loader_version = p.getUInt("ldr_ver", 0);
+    g_loader_feat = p.getUInt("ldr_feat", 0);
     g_network_required = p.getUChar("net", 0) != 0;
     g_key_epoch = p.getUInt("kepoch", 0);
     g_revoked = p.getUInt("krevoked", 0);
@@ -284,6 +286,35 @@ void ota_app_poll(bool render_alive, bool tls_ready, bool leased) {
     planned_restart_prep();
     esp_ota_mark_app_invalid_rollback_and_reboot();  // -> factory (the loader)
   }
+}
+
+// A mesh member's update (docs/design/mesh-discovery-invite.md §19.1): the admin's handoff
+// over the mesh. The offer checks of ota_begin; the loader's tunnel record (ota_ffi.h
+// OTA_MESH_HO_LEN) next to the handoff note; the loader takes it from the proxy. A camped
+// member wants no network, so its health after the install is judged on rendering.
+// This loader takes an update over the mesh (the mesh-handoff mode): mesh_glue.h says so in
+// its capability broadcast, and the gateway hands an update only to a member that does.
+extern "C" bool lm_ota_mesh_capable() {
+  return ota_layout() && (g_loader_feat & OTA_LDR_FEAT_MESH_HANDOFF) != 0;
+}
+
+extern "C" const char *lm_mesh_ota_handoff(const uint8_t *manifest, uint32_t len, const uint8_t *record,
+                                           uint32_t rlen) {
+  if (!ota_layout()) return "legacy_layout";
+  // An older loader would ignore the tunnel record and wait for a wss update (loaders update
+  // only over USB): refuse rather than go dark for the handoff's deadline.
+  if (!lm_ota_mesh_capable()) return "loader_too_old";
+  if (rlen != OTA_MESH_HO_LEN) return "bad_record";
+  const char *err = ota_check_offer(manifest, len, true, g_slot->size, app_version(), false);
+  if (err != nullptr) return err;
+  Preferences p;
+  if (!p.begin(kOtaNs, false)) return "nvs";
+  const bool ok = p.putBytes("mesh_ho", record, rlen) == rlen;
+  p.end();
+  if (!ok) return "nvs";
+  Log().printf("[ota] mesh update offered: handing over to the loader (tunnel)\n");
+  schedule_handoff(OTA_HANDOFF_UPDATE);
+  return nullptr;
 }
 
 int ota_app_dispatch(const uint8_t *msg, size_t len, uint8_t *out, size_t cap) {

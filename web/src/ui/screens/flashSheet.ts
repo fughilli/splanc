@@ -66,6 +66,7 @@ import {
   updatesInApp,
   type OtaProgress,
 } from "../../net/otaUpdate";
+import { updateMeshMember } from "../../net/meshMemberOta";
 
 let openHandle: SheetHandle | null = null;
 
@@ -655,6 +656,44 @@ function otaReadiness(client: LedMapperClient): Promise<"ready" | "legacy"> {
   return p;
 }
 
+/** Update mesh member `node` through the connected fixture (its gateway, design §19): the
+ * newest ESP32-C6 firmware, over the mesh. The member needs no Wi-Fi network of its own,
+ * and the rest of the mesh stays under control while it updates. */
+export async function openMemberUpdateSheet(client: LedMapperClient, node: number, name: string): Promise<void> {
+  if (openHandle) return;
+  const sheet = Sheet(`Update ${name}`, { onClose: () => (openHandle = null) });
+  openHandle = sheet;
+  sheet.body.append(intro("Loading firmware releases…"));
+  const index = await loadIndexForSource(currentSource).catch(() => null);
+  sheet.body.innerHTML = "";
+  const entry = index ? otaEntryFor(index.entries, null, "esp32c6") : null;
+  if (!index || !entry) {
+    sheet.body.append(
+      note("Couldn't load the firmware releases. Check the phone's internet connection and try again."),
+      Button({ label: "Close", block: true, onClick: () => sheet.close() }),
+    );
+    return;
+  }
+  const via = client.welcome?.deviceName || "the connected fixture";
+  const card = document.createElement("div");
+  card.className = "k-card flash-summary";
+  card.append(kv("Firmware", entry.label), kv("Version", entry.version || "dev (unversioned build)"), kv("Through", via));
+  sheet.body.append(
+    card,
+    intro(
+      `${name} gets the update from ${via} over the mesh, so it needs no Wi-Fi network of its own. ` +
+        "It restarts into its updater and is dark for a few minutes; the other fixtures keep playing and stay under control.",
+    ),
+    Button({
+      label: `Update ${name}`,
+      icon: "chip",
+      variant: "primary",
+      block: true,
+      onClick: () => void startOtaUpdate(sheet, index, entry, client, { node, name }),
+    }),
+  );
+}
+
 export function legacyLayoutText(name: string): string {
   return (
     `${name} needs a one-time USB update before it can update over Wi-Fi (its firmware predates ` +
@@ -685,11 +724,18 @@ const OTA_PHASE_TEXT: Record<OtaProgress["phase"], string> = {
   rolled_back: "Rolled back",
 };
 
+/** A mesh member updated through `client`, its gateway (design §19). */
+interface MemberTarget {
+  node: number;
+  name: string;
+}
+
 async function startOtaUpdate(
   sheet: SheetHandle,
   index: FirmwareIndex,
   entry: FirmwareEntry,
   client: LedMapperClient,
+  member?: MemberTarget,
 ): Promise<void> {
   sheet.body.innerHTML = "";
   const status = document.createElement("div");
@@ -710,17 +756,24 @@ async function startOtaUpdate(
   let lastKey = "";
   try {
     status.textContent = "Downloading firmware…";
-    const { pkg, keyEpoch } = pullsImage(client.welcome)
-      ? await maxPackage(client, entry)
-      : updatesInApp(client.welcome)
-        ? await p4Package(entry)
-        : await c6Package(entry);
+    // A mesh member is an ESP32-C6 (v1: the gateway proxies only C6 members).
+    const { pkg, keyEpoch } = member
+      ? await c6Package(entry)
+      : pullsImage(client.welcome)
+        ? await maxPackage(client, entry)
+        : updatesInApp(client.welcome)
+          ? await p4Package(entry)
+          : await c6Package(entry);
     appendLog(
-      pullsImage(client.welcome)
+      !member && pullsImage(client.welcome)
         ? `Signed manifest for ${entry.label}: the device fetches the image itself.`
         : `Package: ${fmtKB(pkg.length)} (${entry.label}).`,
     );
-    const result = await updateFirmware(client, pkg, {
+    if (member) appendLog(`Through ${client.welcome?.deviceName || "the connected fixture"}, over the mesh; it keeps controlling the others.`);
+    const run = member
+      ? (o: Parameters<typeof updateFirmware>[2]) => updateMeshMember(client, member.node, pkg, o)
+      : (o: Parameters<typeof updateFirmware>[2]) => updateFirmware(client, pkg, o);
+    const result = await run({
       ...(keyEpoch ? { keyEpoch } : {}),
       onProgress: (p) => {
         const pct = p.total > 0 ? Math.min(100, Math.round((p.sent / p.total) * 100)) : 0;
@@ -749,7 +802,7 @@ async function startOtaUpdate(
     status.classList.add("flash-status--ok");
     appendLog(`Running version ${result.version} (sent in ${(result.transferMs / 1000).toFixed(0)} s, ${result.resumes} resume(s)).`);
     sheet.body.append(Button({ label: "Done", block: true, onClick: () => sheet.close() }));
-    toast("Firmware updated");
+    toast(member ? `${member.name} updated` : "Firmware updated");
   } catch (err) {
     const msg = errText(err);
     appendLog(`\nError: ${msg}`);
@@ -757,7 +810,9 @@ async function startOtaUpdate(
     status.classList.add("flash-status--err");
     fill.classList.add("flash-bar-fill--err");
     sheet.body.append(note(err instanceof OtaError && err.code === "legacy_layout" ? legacyLayoutText("This device") : msg));
-    sheet.body.append(Button({ label: "Back", block: true, onClick: () => renderIdle(sheet, index, entry) }));
+    sheet.body.append(
+      Button({ label: "Back", block: true, onClick: () => (member ? sheet.close() : renderIdle(sheet, index, entry)) }),
+    );
     toast(msg, { error: true });
   }
 }
