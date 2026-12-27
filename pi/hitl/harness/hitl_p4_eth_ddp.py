@@ -67,11 +67,13 @@ async def _gateway(sock) -> int:
     raise RuntimeError(f"Ethernet never got an address: {state}")
 
 
-async def _configure(url: str, shape: Shape) -> None:
+async def _configure(url: str, shape: Shape, ethernet: bool = True) -> None:
+    """`ethernet=False`: left off, for a board without the PHY."""
     sock = await _session(url, hitl_ws.CONNECT_SETTLE)
     try:
-        msg = {"type": "set_ethernet_config", "config": ETH_DHCP, "commit": True}
-        await _rpc(sock, msg, "ethernet_state", timeout=15)
+        if ethernet:
+            msg = {"type": "set_ethernet_config", "config": ETH_DHCP, "commit": True}
+            await _rpc(sock, msg, "ethernet_state", timeout=15)
         if shape.net:
             # The gateway: the one address on the cable that surely answers ARP (sends to one
             # that doesn't fail with ENOMEM). DDP is UDP to a closed port there.
