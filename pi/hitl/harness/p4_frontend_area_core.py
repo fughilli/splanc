@@ -175,7 +175,9 @@ class Frames:
         )
 
 
-CYCLES_PER_MS = 400_000  # the P4 (eco6) CPU at 400 MHz
+CYCLES_PER_MS = (
+    400_000  # CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ 400 (arduino_esp32 sdkconfig_esp32p4, rev min 3.01)
+)
 
 
 def frames(samples: list[PerfSample]) -> Frames:
