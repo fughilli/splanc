@@ -400,7 +400,7 @@ def build() -> dict:
             ],
             description="Image headroom − its levels in tools/image_size/image_size_budget.json. "
             "'above fail' below 0: the image size gate fails the PR. 'above warn' below 0: it passes and "
-            "warns (P4: fail under 8 KiB of headroom, warn under 16 KiB).",
+            "warns (each image's levels and their reasons are in that file).",
         ),
         6,
         4,
