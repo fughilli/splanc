@@ -10,6 +10,7 @@ import type { DetectionRecord, ServerMessage } from "@ledmapper/protocol";
 import {
   certApprovalUrl,
   ConnectFailedError,
+  DRIVER_SETUP_TIMEOUT_MS,
   GAVE_UP_RETRY_MS,
   HELLO_RETRY_MS,
   LedMapperClient,
@@ -1444,4 +1445,56 @@ test("a queued mesh request still goes out after the one before it times out", a
   assert.equal(s.allSent().filter((m) => m.type === "mesh_admin").length, 1);
   s.receive({ type: "mesh", admin: { value: 6 } });
   assert.equal((await eject).value, 6);
+});
+
+test("a sensor setup tapped while a driver_state poll waits goes out after it, never refused", async () => {
+  // Regression (Sensors page): it polls get_driver_state every 0.8 s, and a driver_state
+  // reply carries no request id, so a submit_driver sent while a poll waited for its answer
+  // failed with "request already pending for driver_state" and never reached the lamp.
+  const { client, sockets } = makeClient();
+  void client.connect();
+  const s = sockets[0]!;
+  s.open();
+  s.receive({ type: "welcome", sessionId: "s-1", codeParams: CODE_PARAMS, solverBenchMs: null });
+  const sentOf = (type: string) => s.allSent().filter((m) => m.type === type);
+  const flush = () => new Promise((r) => setImmediate(r));
+
+  const poll = client.getDriverState();
+  await flush();
+  assert.equal(client.driverBusy, true);
+  const setup = client.submitDriver(new Uint8Array([1, 2, 3]), 10);
+  await flush();
+  assert.equal(sentOf("submit_driver").length, 0, "waits for the poll's answer");
+
+  s.receive({ type: "driver_state", running: false });
+  assert.equal((await poll).running, false);
+  await flush();
+  assert.equal(sentOf("submit_driver").length, 1, "the setup reaches the lamp");
+  s.receive({ type: "driver_state", running: true });
+  assert.equal((await setup).running, true);
+  await flush();
+  assert.equal(client.driverBusy, false);
+});
+
+test("a sensor setup the lamp never answers fails after DRIVER_SETUP_TIMEOUT_MS", async () => {
+  // Regression: submit_driver waited with no deadline, so "Setting up…" stayed until the
+  // connection dropped when the lamp stayed silent.
+  const { client, sockets, scheduled } = makeClient();
+  void client.connect();
+  const s = sockets[0]!;
+  s.open();
+  s.receive({ type: "welcome", sessionId: "s-1", codeParams: CODE_PARAMS, solverBenchMs: null });
+  scheduled.length = 0;
+  const setup = client.submitDriver(new Uint8Array([1]), 10);
+  await new Promise((r) => setImmediate(r));
+  assert.ok(scheduled.length > 0, "the setup has a deadline");
+  for (const fn of scheduled.splice(0)) fn();
+  await assert.rejects(
+    setup,
+    (e: unknown) => e instanceof RequestTimeoutError && e.timeoutMs === DRIVER_SETUP_TIMEOUT_MS,
+  );
+  // The lane is free again: the next request goes out at once.
+  void client.getDriverState().catch(() => {});
+  await new Promise((r) => setImmediate(r));
+  assert.equal(s.allSent().filter((m) => m.type === "get_driver_state").length, 1);
 });
