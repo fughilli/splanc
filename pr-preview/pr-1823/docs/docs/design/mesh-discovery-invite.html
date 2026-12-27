@@ -507,6 +507,10 @@ instead of being dropped and asked for again.</p></li>
 <li><p><strong>Once per link.</strong> Each mesh packet (origin, id, attempt) crosses a link at most once: a
 copy that came over the link is never relayed back over it, and one already sent is not
 sent again (the last 24 per link).</p></li>
+<li><p><strong>The link’s copy is owed.</strong> The flood lets a member drop its own relay when it hears another
+member relay the packet first. While a member is linked to a lamp it does not hear on Wi-Fi,
+it keeps its relays (<code class="docutils literal notranslate"><span class="pre">relays_owed</span></code>): that lamp hears nobody else. It costs one more short
+broadcast per packet, from that member. (<code class="docutils literal notranslate"><span class="pre">//pi/hitl/harness:mesh_ble_relay</span></code>)</p></li>
 <li><p><strong>Blobs from the parent.</strong> A member that reaches the scene’s origin only through its BLE
 link asks its link peer for the blob (one hop) rather than pulling every chunk across the
 mesh; the peer serves it once it holds it.</p></li>
