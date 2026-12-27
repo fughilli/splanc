@@ -80,6 +80,7 @@ import { appState } from "../app/state";
 import { aiFixtureTurnOpts, deviceConnected, type AiFixtureView } from "./aiFixture";
 import { deviceStore } from "../../store/deviceStore";
 import { shouldPushOnConnect } from "../../effects/editor/autoPush";
+import { UploadUnansweredError } from "../../net/client";
 import { StatusPill, confirmDialog, icon, toast, type PillState } from "../kit";
 import { aiSummary, appFileBugHook, confirmFilingText } from "../../bugs/appBugReport";
 import { TurnHistory, TurnRecorder } from "../../feedback/agentTrace";
@@ -106,6 +107,9 @@ const ACID_EFFECT_NAME = "Acid Mode";
 function msg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
+
+/** What an upload the lamp never answered returns (it may have arrived). */
+const UNANSWERED = "unanswered";
 
 export interface AcidModeOptions {
   /** `#/acid?play=1`: a visitor at a kiosk install — minimal chrome, a Halloween
@@ -515,6 +519,7 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
     freeNote.hidden = provider === undefined;
     busyCard.hidden = true;
     clearContinue();
+    notSent = null;
     appendMsg("you", text);
 
     // Ground the turn in the current effect (if any) so refinements build on it.
@@ -645,7 +650,8 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
         setState("idle", "Stopped before finishing");
       } else {
         replyEl = appendMsg("agent", finalText || "Done.");
-        setState("done");
+        if (notSent !== null) setState("idle", notSent);
+        else setState("done");
       }
     } catch (e) {
       clearThinking();
@@ -760,7 +766,11 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
     if (c?.isConnected) {
       const up = await uploadToDevice(c, r.bytecode, r.uniforms);
       deviceNote =
-        up === null ? "SENT: uploaded and now playing on your device" : `NOT SENT: the upload failed (${up}) — it is NOT on the lights`;
+        up === null
+          ? "SENT: uploaded and now playing on your device"
+          : up === UNANSWERED
+            ? "NOT CONFIRMED: the device didn't answer, so it may or may not be on the lights (don't say it's playing). The user was told how to try again"
+            : `NOT SENT: the upload failed (${up}) — it is NOT on the lights`;
     } else {
       appendMsg("think", "💡 Wrote it — it'll go to your lights when one connects");
     }
@@ -794,20 +804,41 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
     });
   }
 
+  let uploadSeq = 0;
+  /** The last upload didn't make it (or wasn't confirmed): the turn doesn't end in "Done". */
+  let notSent: string | null = null;
   /** Upload a compiled program + its default uniforms; null on success, else the
    * error. Shared by set_script and the push-on-connect path. */
   async function uploadToDevice(c: NonNullable<typeof appState.client>, bytecode: Uint8Array, uniforms: FxUniform[]): Promise<string | null> {
-    try {
-      await withDeviceLock(() => c.submitEffect(ACID_EFFECT_ID, bytecode, true));
+    const upload = ++uploadSeq;
+    notSent = null;
+    const sent = (): void => {
+      if (notSent !== null && !busy && el.dataset["state"] === "idle") setState("done");
+      notSent = null;
       uploadedFxb = bytecode;
       uploadedTo = deviceStore.activeId();
       // Defaults, except colours the user has picked live since (same program).
       const defaults = uniforms.map((u) => ({ slot: u.slot, value: liveVals.get(u.slot) ?? u.default }));
       if (defaults.length > 0) c.setUniforms(defaults);
       appendMsg("think", "📤 Sent it to your lights");
+    };
+    try {
+      await withDeviceLock(() => c.submitEffect(ACID_EFFECT_ID, bytecode, true));
+      sent();
       return null;
     } catch (e) {
-      appendMsg("think", "⚠️ Couldn't reach your device");
+      notSent = e instanceof UploadUnansweredError ? "No answer from your lights" : "Not sent to your lights";
+      if (e instanceof UploadUnansweredError) {
+        const note = appendMsg("think", `⚠️ ${e.message}`);
+        // The lamp loaded it after all: say so, unless a newer upload reports for itself.
+        void e.late.then(() => {
+          note.remove();
+          if (upload === uploadSeq && appState.client === c && c.isConnected) sent();
+        });
+        return UNANSWERED;
+      } else {
+        appendMsg("think", "⚠️ Couldn't reach your device");
+      }
       return msg(e);
     }
   }

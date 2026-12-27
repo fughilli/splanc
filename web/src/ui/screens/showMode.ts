@@ -79,7 +79,7 @@ import type { UniformValueFlat } from "../../net/proto";
 import type { FixtureLayout } from "./effectFixturePreview";
 import { meshSectionModel, nodeLabel, type MeshSectionModel } from "./meshModel";
 import { deviceCanGateway, deviceHasMesh, isBridgeFirmware, MESH_TARGET_NODES_MAX } from "../../net/mesh";
-import { ServerErrorReply, type LedMapperClient } from "../../net/client";
+import { ServerErrorReply, UPLOAD_HELP_TOAST_MS, UploadUnansweredError, type LedMapperClient } from "../../net/client";
 import { ensureUnlocked, isMemberOf, type MeshAdminClient } from "../../net/meshAdmin";
 import { meshAllPref, meshSignerLookup } from "../../store/meshSession";
 import { meshStore } from "../../store/meshStore";
@@ -482,6 +482,7 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
     KeypointStrip({ deck: d as 0 | 1, client: () => appState.client }),
   ) as [ReturnType<typeof KeypointStrip>, ReturnType<typeof KeypointStrip>];
 
+  const cueSeq: [number, number] = [0, 0];
   async function cueDeck(deck: 0 | 1, e: StoredEffect): Promise<boolean> {
     const r = await compiler.compile(e.source);
     if (!r.ok) {
@@ -493,17 +494,28 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
       setDeck(deck, { effectId: e.id, name: e.name, playing: true, source: e.source }, true, r.uniforms);
       return true;
     }
-    try {
-      const groupWarns = await linkGroupsBeforeSend(c, r.bytecode);
-      await c.submitEffect(e.id, r.bytecode, true, deck);
-      toastGroupWarnings(groupWarns);
+    const cue = ++cueSeq[deck];
+    let groupWarns: Awaited<ReturnType<typeof linkGroupsBeforeSend>> | undefined;
+    const cued = (): void => {
+      if (groupWarns) toastGroupWarnings(groupWarns);
       deviceEffects.markSent(deviceStore.activeId(), e.id);
       setDeck(deck, { effectId: e.id, name: e.name, playing: true, source: e.source }, true, r.uniforms);
       toast(`Cued "${e.name}" → Deck ${deck === 0 ? "A" : "B"}`);
       void strips[deck].refresh(); // this effect's keypoints, off the device
+    };
+    try {
+      groupWarns = await linkGroupsBeforeSend(c, r.bytecode);
+      await c.submitEffect(e.id, r.bytecode, true, deck);
+      cued();
       return true;
     } catch (err) {
-      toast(`Cue failed: ${String(err)}`, { error: true });
+      if (err instanceof UploadUnansweredError) {
+        toast(err.message, { error: true, ms: UPLOAD_HELP_TOAST_MS, until: err.late });
+        // The lamp loaded it after all: say so, unless a newer cue reports for itself.
+        void err.late.then(() => {
+          if (cue === cueSeq[deck] && appState.client === c && c.isConnected) cued();
+        });
+      } else toast(`Cue failed: ${String(err)}`, { error: true });
       return false;
     }
   }
