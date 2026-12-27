@@ -30,6 +30,7 @@ py_test(
         "test_ap_lock.py",
         "test_big_record_core.py",
         "test_ble_connect.py",
+        "test_ble_join_floor.py",
         "test_ble_lock_core.py",
         "test_ble_player.py",
         "test_ble_rename_core.py",
