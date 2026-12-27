@@ -1803,6 +1803,7 @@ cc_library(
         # with the OTA loader.)
         "led_config.h",
         "board_id.h",
+        "never_pins.h",
         "clock_watch.h",
         "systimer_guard.h",
         "cache_lock.h",
@@ -2505,6 +2506,7 @@ P4_PLAYER_MODULES = select({
         "netout_app.cpp",
         "netout_app.h",
         "netstack_transport.h",
+        "never_pins.h",
         "ota_app.h",
         "ota_p4.cpp",
         "p4_health.h",
@@ -2722,6 +2724,7 @@ cc_binary(
         "improv_ble.h",
         "led_config.h",
         "main.cpp",
+        "never_pins.h",
         "pdm.h",
         "player_ffi.h",
         "player_module.h",
@@ -2816,6 +2819,7 @@ cc_binary(
         "improv_ble.h",
         "led_config.h",
         "main.cpp",
+        "never_pins.h",
         "pdm.h",
         "player_ffi.h",
         "player_module.h",
@@ -3182,6 +3186,18 @@ cc_test(
         ":board_id",
         "@rules_requirements//cc:case",
     ],
+)
+
+py_test(
+    name = "never_pins_test",
+    srcs = ["tests/test_never_pins.py"],
+    data = [
+        "board_caps.textproto",
+        "board_caps_p4.textproto",
+        "never_pins.h",
+        "//firmware/netout:src/config.rs",
+    ],
+    main = "tests/test_never_pins.py",
 )
 
 cc_library(

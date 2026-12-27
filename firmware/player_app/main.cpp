@@ -119,6 +119,7 @@
 #endif
 #include "firmware/player_app/ws2812.h"
 #include "firmware/player_app/ws_codec.h"
+#include "firmware/player_app/never_pins.h"
 #include "firmware/player_app/player_module.h"  // optional hardware modules (e.g. the P4 tracker)
 #if defined(LM_NETOUT)
 // Ethernet + network LED outputs on the P4 (docs/design/p4-ethernet-ddp.md).
@@ -1726,6 +1727,16 @@ static void hardware_config_begin() {
                    lm_board::kXiaoRfSwitchPowerGpio, lm_board::kXiaoAntennaSelectGpio, g0, g1, b0, b1);
       g0 = b0;
       g1 = b1;
+    }
+  }
+  // A stored pin that carries the radio link (firmware before 1.19.6 took it): never driven,
+  // or this start would cut the lamp off. The stored value is left; the app shows the pin used.
+  {
+    const int s0 = lm_pins::usable(g0, LED_DATA_PIN), s1 = lm_pins::usable(g1, LED_DATA_PIN_2);
+    if (s0 != g0 || s1 != g1) {
+      Log().printf("[hw] stored gpio %d/%d carries the radio link: using %d/%d\n", g0, g1, s0, s1);
+      g0 = s0;
+      g1 = s1;
     }
   }
   String o0 = prefs.getString("hw_ord0", "GRB");
@@ -7397,6 +7408,7 @@ void setup() {
   // ws2812_init's max_leds / 2; 0 = no such limit): two channels past it ask for a
   // restart to resize.
   lm_set_led_parallel(ws2812_parallel_leds());
+  lm_set_never_gpios(lm_pins::kNever, sizeof lm_pins::kNever / sizeof *lm_pins::kNever);
   // Install this board's static capability descriptor (GPIO safety catalog + LED
   // modes), compiled from board_caps.textproto and embedded in the image, so the
   // app's Hardware Setup pin picker reflects THIS board. Ignored if it can't
@@ -7539,8 +7551,9 @@ void setup() {
     // The hardware RTC's config and last write-back (rtc_ffi.rs), probed in sensor_begin.
     lm_rtc_configure(prefs.getUShort("rtc_cfg", 0), prefs.getLong64("rtc_wb", 0));
     sensor_begin(prefs.getInt("sens_en", LM_SENSOR_ENABLED) != 0,
-                 prefs.getInt("sens_sda", LM_SENSOR_SDA), prefs.getInt("sens_scl", LM_SENSOR_SCL),
-                 prefs.getInt("sens_int", LM_SENSOR_INT), g_hw_gpio0, g_hw_gpio1,
+                 lm_pins::usable(prefs.getInt("sens_sda", LM_SENSOR_SDA), LM_SENSOR_SDA),
+                 lm_pins::usable(prefs.getInt("sens_scl", LM_SENSOR_SCL), LM_SENSOR_SCL),
+                 lm_pins::usable(prefs.getInt("sens_int", LM_SENSOR_INT), LM_SENSOR_INT), g_hw_gpio0, g_hw_gpio1,
                  cal_len ? cal : nullptr, cal_len);
     // The driver that was running (kDriverPath), now that the driver host is installed.
     // Under the player mutex like a live submit_driver (render may already run).

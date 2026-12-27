@@ -282,6 +282,8 @@ void lm_set_board_caps(const uint8_t *data, size_t len);
 // GPIOs another output owns (the enabled Ethernet's pins, netout_busy_pins):
 // set_hardware_config refuses them as LED data pins. Replaces the previous set.
 void lm_set_reserved_gpios(const int32_t *pins, size_t n);
+// GPIOs no LED strip may ever have on this chip (never_pins.h). `pins` is kept, not copied.
+void lm_set_never_gpios(const int32_t *pins, size_t n);
 uint32_t lm_hw_config_gen(void);
 int32_t lm_hw_config_commit(void);
 int32_t lm_hw_gpio(uint32_t channel);
