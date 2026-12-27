@@ -66,6 +66,7 @@ def _phases(**over):
         "form": {"formed": True},
         "nearby": {"listed": True, "invitable": True},
         "invite": {
+            "stale_error": "MESH_ADMIN_STALE_NONCE",
             "error": "MESH_ADMIN_OK",
             "joined": True,
             "c_mesh_id": 5,
@@ -116,6 +117,7 @@ def _ble_phases(**over) -> dict:
             "entry": {"key_hash": "ab" * 8, "nonce": 5, "via": VIA_BLE, "heard_by": 0x0B0B},
         },
         "invite": {
+            "stale_error": "MESH_ADMIN_STALE_NONCE",
             "error": "MESH_ADMIN_OK",
             "joined": True,
             "mesh_id": 7,
@@ -150,6 +152,9 @@ def test_verdict_ble():
     # The gateway delivered it, b did not (T6).
     ok, why = verdict_ble(_ble_phases(invite={"delivered_by": {"a": 1, "b": 0}}), {}, {})
     assert not ok and sum("T6" in w for w in why) == 2
+    # The gateway took an invite with an old nonce (the lamp would drop it without a word).
+    ok, why = verdict_ble(_ble_phases(invite={"stale_error": "MESH_ADMIN_OK"}), {}, {})
+    assert not ok and any("old nonce" in w for w in why)
     # The gateway lists c (it hears c's beacon itself): fine; a stranger listing it is not.
     ok, why = verdict_ble(_ble_phases(invite={"heard_by": "0a0a"}), {}, {})
     assert ok, why

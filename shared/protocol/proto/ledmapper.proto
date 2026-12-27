@@ -2002,7 +2002,7 @@ message MeshNearbyWatch {
 message MeshNearby {
   uint32 node = 1;
   // Its device-key hash and a nonce it gave out (what an invite names); empty until a hello
-  // (Wi-Fi) or a link (BLE) gave them.
+  // (Wi-Fi) or a link (BLE) gave them, and again while the nonce is too old to invite with.
   bytes key_hash = 2;
   uint32 nonce = 3;
   uint32 firmware = 4;
@@ -2029,8 +2029,8 @@ enum MeshInviteState {
   MESH_INVITE_JOINED = 2;
   // It did not join in time (or the app that invited it is gone): invite it again.
   MESH_INVITE_GAVE_UP = 3;
-  // It named an older nonce than the fixture gives out now, which the fixture may refuse:
-  // read MeshState.nearby and invite it again.
+  // It did not join before the nonce the invite names got too old, so the fixture may refuse
+  // it: read MeshState.nearby and invite it again.
   MESH_INVITE_EXPIRED = 4;
 }
 
@@ -2081,6 +2081,10 @@ enum MeshAdminError {
   MESH_ADMIN_NO_MEMORY = 10;
   // Only the mesh's owner (the admin key's own grant) may do this; a delegate may not.
   MESH_ADMIN_ADMIN_ONLY = 11;
+  // invite: the fixture has given out a newer nonce, or gave this one out minutes ago, and
+  // may no longer honour it. Nothing was sent; the members listen for the fixture again
+  // now. Read MeshState.nearby and invite it with the nonce there.
+  MESH_ADMIN_STALE_NONCE = 12;
 }
 
 message MeshAdminResult {
