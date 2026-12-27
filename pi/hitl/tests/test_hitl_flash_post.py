@@ -86,6 +86,28 @@ def test_loader_layout_from_the_manifest():
     assert not ll({"images": [{"offset": "0x10000", "file": "esp32c6_netstack.bin"}]})
 
 
+def test_an_app_only_bundle_is_not_a_loader_layout():
+    # Every bundle carries the second-stage bootloader at 0x0; that is not the update
+    # loader (the netstack bundles of CI: no ota block, app at 0x10000).
+    ll = _toolbox()["loader_layout"]
+    app_only = {
+        "chip": "esp32c6",
+        "images": [
+            {"offset": "0x0", "file": "esp32c6_bootloader.bin"},
+            {"offset": "0x8000", "file": "partitions_huge_app.bin"},
+            {"offset": "0xe000", "file": "boot_app0.bin"},
+            {"offset": "0x10000", "file": "esp32c6_netstack.bin"},
+        ],
+    }
+    assert not ll(app_only)
+    with_loader = dict(app_only)
+    with_loader["images"] = app_only["images"][:3] + [
+        {"offset": "0x10000", "file": "esp32c6_loader.bin"},
+        {"offset": "0x110000", "file": "esp32c6_netstack.bin"},
+    ]
+    assert ll(with_loader)
+
+
 class _Clock:
     def __init__(self):
         self.t = 1000.0

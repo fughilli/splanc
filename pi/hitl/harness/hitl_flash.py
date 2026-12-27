@@ -128,9 +128,17 @@ def loader_layout(manifest):
     # loader image at the factory slot).
     if str((manifest.get("ota") or {}).get("layout", "")).startswith("loader"):
         return True
+    # By image name: the loader image (esp32c6_loader*.bin). Not the ROM's second-stage
+    # "bootloader" every bundle carries at 0x0: matching that sent every app-only
+    # bundle into the valid-install wait (90 s, then a warning) on each flash.
     return any(
-        "loader" in os.path.basename(str(img.get("file", ""))) for img in manifest.get("images", [])
+        _is_loader_image(os.path.basename(str(img.get("file", ""))))
+        for img in manifest.get("images", [])
     )
+
+
+def _is_loader_image(name):
+    return "loader" in name.replace("bootloader", "")
 
 
 def bundle_has_app(manifest):
