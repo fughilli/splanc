@@ -158,6 +158,8 @@ fn player_tx_chunk() -> usize {
 }
 
 extern "C" {
+    // The C6 player takes them from low-power RAM first (player_app/phone_buffer.h).
+    #[cfg_attr(feature = "phone_buffers_lp", link_name = "lm_phone_buffer_alloc")]
     fn malloc(size: usize) -> *mut u8;
     fn free(ptr: *mut u8);
 }

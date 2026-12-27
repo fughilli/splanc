@@ -32,6 +32,18 @@ rust_static_library(
     deps = ["//firmware/netstack"],
 )
 
+# The C6 player's: a phone link's buffers come from low-power RAM first
+# (//firmware/player_app:phone_buffer.h). The P4's radio chip and the C3 keep :ble_ffi.
+rust_static_library(
+    name = "ble_ffi_phone_lp",
+    srcs = ["ble_ffi.rs"],
+    crate_features = ["phone_buffers_lp"],
+    crate_name = "ble_ffi_phone_lp",  # names the output file: both are built in one image build
+    edition = "2021",
+    target_compatible_with = _C6,
+    deps = ["//firmware/netstack"],
+)
+
 cc_binary(
     name = "blehost",
     srcs = ["blehost.cpp"],

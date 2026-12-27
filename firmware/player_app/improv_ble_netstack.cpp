@@ -25,6 +25,9 @@
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "firmware/player_app/serial_log.h"
+#ifdef LM_PHONE_BUFFERS_LP
+#include "firmware/player_app/phone_buffer.h"
+#endif
 
 extern "C" {
 // Heapless BLE host FFI (firmware/blehost/ble_ffi.rs).
@@ -585,6 +588,12 @@ bool player_ble_notify_hold(uint32_t now_ms, uint32_t cap_ms) {
 
 bool improv_ble_player_used() { return g_player_used; }
 
+#ifdef LM_PHONE_BUFFERS_LP
+extern "C" uint8_t *lm_phone_buffer_alloc(size_t bytes) {  // ble_ffi.rs HeapBuf
+  return static_cast<uint8_t *>(lm_phone_buffer::alloc(bytes));
+}
+#endif
+
 void player_ble_poll() {
   player_notify_track();
   // The 1536-B reassembly scratch is heap-backed and held ONLY while a central is
@@ -600,7 +609,11 @@ void player_ble_poll() {
     return;
   }
   if (!frame) {
+#ifdef LM_PHONE_BUFFERS_LP
+    frame = static_cast<uint8_t *>(lm_phone_buffer::alloc(1536));  // >= PLAYER_FRAME_MAX (ble_ffi.rs)
+#else
     frame = static_cast<uint8_t *>(malloc(1536));  // >= PLAYER_FRAME_MAX (ble_ffi.rs)
+#endif
     if (!frame) return;
   }
   uint8_t out[256];
