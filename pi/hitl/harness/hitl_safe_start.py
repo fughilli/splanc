@@ -56,16 +56,23 @@ def _runfile(path: str) -> str | None:
 
 class Console:
     """The DUT's console, across its restarts: the bridge ends when the port re-enumerates, so
-    the rig starts it again until our end closes."""
+    the rig starts it again until our end closes. Closing must end that rig-side loop too:
+    killing only our ssh left it restarting the bridge ~400 times, each one reopening the
+    port (and toggling DTR/RTS) under the restore flash that followed, which then ran out
+    its 300 s (train 1227-503, rig-1)."""
 
     def __init__(self, res, out: str | None) -> None:
         self.res = res
         self.lines: list[tuple[float, str]] = []
         self.lock = threading.Lock()
         self.log = open(os.path.join(out, "safe-start-serial.log"), "w") if out else None
+        # A bridge exits 0 at --seconds and when the port goes away, 2 if it never came back:
+        # restart on those. Anything else (3: our end closed, 1: stdout gone) ends the loop.
+        self.pidfile = f"{res.tmp}/safe-start-console.pid"
         loop = (
-            f"for i in $(seq 400); do python3 -u {res.tmp}/mesh_serial_bridge.py --seconds 7200; "
-            "sleep 0.3; done"
+            f"echo $$ > {self.pidfile}; for i in $(seq 400); do "
+            f"python3 -u {res.tmp}/mesh_serial_bridge.py --seconds 7200 --eof-rc 3; rc=$?; "
+            '[ "$rc" -eq 0 ] || [ "$rc" -eq 2 ] || break; sleep 0.3; done'
         )
         argv = res._ssh_base() + [f"{res.user}@{res.host}", "sh", "-c", shlex.quote(loop)]
         self.proc = subprocess.Popen(
@@ -107,9 +114,26 @@ class Console:
         return None
 
     def close(self) -> None:
-        self.proc.kill()
+        """End the bridge and its rig-side loop, so nothing holds the port after us."""
+        if self.proc.poll() is None:
+            try:
+                self.proc.stdin.close()  # the bridge sees EOF and exits 3: the loop stops
+            except OSError:
+                pass
+            try:
+                self.proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait()
+        # Whatever our ssh's end did, the loop must not outlive it. (A rig gone by now is the
+        # restore flash's to report, not this.)
+        try:
+            self.res.ssh(f"kill $(cat {self.pidfile}) 2>/dev/null; true", capture=True, timeout=30)
+        except Exception as e:  # noqa: BLE001
+            _log(f"[console] could not stop the rig-side bridge loop: {e!r}")
         if self.log:
             self.log.close()
+            self.log = None
 
 
 class Gate:
@@ -335,9 +359,29 @@ def run(args) -> int:
         finally:
             con.close()
             # The next user of this board gets a lamp without the fault.
-            r.ssh_serialized(flash.replace("25", "5"), capture=True, timeout=300)
+            restored = restore(r, flash.replace("25", "5"))
         _log(f"RESULT {'FAIL ' + '; '.join(g.fails) if g.fails else 'PASS'}")
+        if restored:
+            # After RESULT, so a passed gate still reads as one, but never a green run: the
+            # board is left with a fault image (verdict_core: a rig fault, rig down).
+            print(f"rig could not restore DUT {r._unit} after the test: {restored}", flush=True)
+            return 1
         return 1 if g.fails else 0
+
+
+def restore(r, cmd: str) -> str:
+    """Flash the board back to a plain image: "" if that worked, else why not (the flash's
+    output tail is logged either way it fails)."""
+    try:
+        fp = r.ssh_serialized(cmd, capture=True, timeout=300)
+    except subprocess.TimeoutExpired as e:
+        out = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+        _log(f"[restore] flash still running after 300 s; its output so far:\n{out[-3000:]}")
+        return "the restore flash ran out of time (300 s)"
+    if fp.returncode != 0:
+        _log(f"[restore] flash rc={fp.returncode}:\n{(fp.stdout or '')[-3000:]}")
+        return f"the restore flash failed (rc={fp.returncode})"
+    return ""
 
 
 def main() -> int:
