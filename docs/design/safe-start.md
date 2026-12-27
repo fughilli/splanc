@@ -136,14 +136,62 @@ yet. What the lamp can do about them:
   new wiring. Switching the lamp off and on can start it normally if the strip doesn't pull the
   pin low every time.
 
-## Open: two owner decisions
+## A way into the update loader: the rescue network
 
-1. **The loader has no way in without the old Wi-Fi (row 6).** Proposal: after 5 minutes without an
-   address it also looks for one fixed rescue network, which any phone's hotspot can provide. It
-   accepts only signed updates there, as today. Bluetooth in the loader would cost about 250 KB of
-   flash instead.
-2. **A forgotten kiosk password (row 7).** Proposal: switching the lamp off and on in a set rhythm
-   turns the kiosk off. Anyone who can reach the plug could do that too.
+For row 6. Owner decision D-978 (2026-12-27): a rescue network, signed firmware only.
+
+- **When:** only in the loader, and only after 5 minutes without an address. The loader then takes
+  turns: 2 minutes looking for the stored network, 1 minute for the rescue network.
+- **What:** a WPA2 network with one fixed, published name and password on 2.4 GHz. Any phone's
+  hotspot or spare router can provide it. It is never stored: once the lamp is updated, it goes back
+  to its own settings.
+- **What it opens:** what the loader offers on the home network, and no more. It installs only
+  signed firmware, and not an older one unless the update allows it. It never gives out the
+  stored Wi-Fi details. Someone nearby could offer the network to a lamp that is already stuck in
+  its loader, and could then only install genuine firmware or keep it busy.
+- **To check on real phones:** an iPhone's hotspot is named after the phone, so it has to be renamed
+  for this, and needs "Maximize Compatibility" for 2.4 GHz. The app must also reach the lamp from
+  the phone that provides the hotspot. If it can't, the instructions need a second device.
+
+## A forgotten kiosk password: the power rhythm
+
+For row 7. Owner decision D-979 (2026-12-27): on by default, with a switch in the kiosk settings
+for public places. When it is switched off, the app warns that a forgotten password then needs a
+USB cable.
+
+**The rhythm:** the lamp has been on for at least a minute. Then switch it on for a **short** time
+twice, a **long** time twice, short twice, long twice, and leave it on. Short is about 4 seconds
+(2 to 5 count), long about 15 (10 to 20 count). It takes about two minutes. The lamp blinks three
+times, and the kiosk lock is off. Nothing else changes: password, visitors' list, show and settings
+stay, and the kiosk can be locked again in the app.
+
+**How it is counted:** by the lamp's own running time. The step reached is stored in flash, because a
+power cut clears everything else. Only a lamp with a locked kiosk and the switch on writes it: at
+most three small writes per power-up.
+
+**What cancels it:** any other length, a restart that wasn't a power-up, and a restart that the chip
+reports as a voltage drop. It can then only start again after the lamp has run for a minute.
+
+**It doesn't count as a failed start.** Safe start sets its count to 0 at every power-up, so the
+rhythm, or any quick switching, can never cause a safe start.
+
+**The odds of a flaky supply doing it by accident**, per time that the power starts to flap after a
+good minute:
+
+| Supply | Eight steps right by accident |
+| --- | --- |
+| Restarts at a steady interval, give or take 10 % | practically never: no single interval is both short and long |
+| Steady, give or take 30 % | 1 in 3.6 million at the worst interval |
+| Steady, give or take 50 % | 1 in 140,000 at the worst interval |
+| Fully random on-times, with the worst average (8.7 s) | 1 in 158,000 |
+
+At the worst average, with one flapping spell every hour, day and night, that is once in about 18
+years. The numbers assume that each on-time is independent. For comparison, five equal short steps
+would be 1 in 273 at the worst average, and a supply that restarts every 3 seconds would do it
+every time. That is why the rhythm has two lengths.
+
+Anyone who can reach the plug and knows the rhythm can unlock the lamp. That is the price of
+rescue without USB, and the reason for the switch.
 
 ## Proof on boards
 
@@ -175,4 +223,5 @@ start nobody asked for.
 1. P4: safe start, the refused pins and the memory check (firmware 1.19.6).
 2. `main`: the same module on the C6 and C3, ahead of the loader; the app's banner; the gate.
 3. The weak supply and the C6's pins.
-4. The two owner decisions.
+4. The rescue network in the loader, as its own PR after safe start on `main`.
+5. The power rhythm, as its own PR after that.
