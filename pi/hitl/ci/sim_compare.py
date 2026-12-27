@@ -23,7 +23,6 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sim_plan  # noqa: E402
 
-
 # Reuse the results of the full run. Never reserve extra runners for these checks.
 SMOKE = ("clock_sntp_netstack", "map_upload_netstack", "schedule_fire_netstack")
 
@@ -68,9 +67,7 @@ def _name(row: dict) -> str:
 
 def first_pass(row: dict) -> bool:
     return (
-        row["sim"] == "PASS"
-        and row.get("first_attempt") == "PASSED"
-        and row["attempt_count"] == 1
+        row["sim"] == "PASS" and row.get("first_attempt") == "PASSED" and row["attempt_count"] == 1
     )
 
 
@@ -80,8 +77,12 @@ def smoke_failures(rows: list[dict]) -> list[str]:
 
 
 def markdown(
-    rows: list[dict], rig_url: str = "", rig_label: str = "real rig", *,
-    context_only: bool = False, require_smoke: bool = False,
+    rows: list[dict],
+    rig_url: str = "",
+    rig_label: str = "real rig",
+    *,
+    context_only: bool = False,
+    require_smoke: bool = False,
 ) -> str:
     both = [r for r in rows if r["agree"]]
     differ = [r for r in rows if r["agree"] == "NO"]
@@ -93,10 +94,11 @@ def markdown(
     missing = sum(r["sim"] == "NOT_RUN" for r in selected)
     unverified = sum(r["sim"] == "PASS" and not r.get("first_attempt") for r in selected)
     mode = "smoke checks required" if require_smoke else "informational"
+    revision = "a different revision" if context_only else "the same revision"
     comparison = (
-        "Hardware results without a matching revision are shown for context only."
-        if context_only
-        else f"{len(both)} comparable hardware verdicts, {len(differ)} disagreements."
+        f"{len(differ)} of {len(both)} disagree with {rig} ({revision})."
+        if both
+        else "No hardware verdicts to compare."
     )
     lines = [
         f"## HITL on the simulator ({mode})",
@@ -141,7 +143,8 @@ def main(argv=None) -> int:
         sim_plan.only(tests, names)  # validate the selection without changing known-fail marks
         tests = [
             sim_plan.Test(t.label, t.seconds) if t.mark == sim_plan.NOT_RUN else t
-            for t in tests if t.label.rsplit(":", 1)[-1] in names
+            for t in tests
+            if t.label.rsplit(":", 1)[-1] in names
         ]
     sim: dict[str, str] = {}
     attempts = {}
@@ -170,11 +173,13 @@ def main(argv=None) -> int:
         row["attempt_count"] = len(tries)
         row["sim_sha"] = a.sim_sha
         row["rig_sha"] = a.rig_sha if rig is not None else ""
-        if context:
-            row["agree"] = ""
+        row["same_revision"] = rig is not None and not context
     md = markdown(
-        rows, a.rig_url if rig is not None else "", a.rig_label or "real rig",
-        context_only=context, require_smoke=a.require_smoke,
+        rows,
+        a.rig_url if rig is not None else "",
+        a.rig_label or "real rig",
+        context_only=context,
+        require_smoke=a.require_smoke,
     )
     print(md)
     for name in unexpected_passes(rows):

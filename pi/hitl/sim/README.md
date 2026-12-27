@@ -132,8 +132,9 @@ needs one recorded passing attempt. The second count includes passes recovered b
 A named run counts only the requested tests. The comparison artifact records both commit
 SHAs, the first attempt status and the number of attempts for each test.
 
-Hardware results from a different revision appear for context. The agreement column stays
-blank unless the revisions match and both sides have a test verdict. A rig outage does
+The agreement column compares every test with a verdict on both sides. The headline says
+whether the rig ran the same revision or a different one, and the comparison artifact records
+it as `same_revision`. A disagreement across revisions is a weaker signal. A rig outage does
 not establish a firmware failure. If the matching rig run finishes later, rerun just the
 report job on the same commit to pick up its verdict.
 

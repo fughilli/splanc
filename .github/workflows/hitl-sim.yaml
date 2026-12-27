@@ -276,7 +276,7 @@ jobs:
             fi
           done
           if [ -z "$found" ]; then
-            for row in $(gh run list -R "$GITHUB_REPOSITORY" -w hitl.yaml -b main -s completed -L 30 \
+            for row in $(gh run list -R "$GITHUB_REPOSITORY" -w hitl.yaml -b main -s completed -L 100 \
                            --json databaseId,headSha,event -q '.[] | select(.event == "push" or .event == "workflow_dispatch") | "\(.databaseId):\(.headSha)"' 2>/dev/null); do
               if get "${row%%:*}"; then
                 found="${row%%:*}"; rig_sha="${row#*:}"; label="real rig (main @ $(echo "${row#*:}" | cut -c1-7))"; break

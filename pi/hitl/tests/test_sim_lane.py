@@ -160,27 +160,42 @@ def test_rig_column_names_where_the_verdict_came_from():
 def test_first_attempts_and_hardware_revision(tmp_path, capsys):
     tests, sim, rig, report = (tmp_path / f for f in ("tests", "sim", "rig", "report"))
     tests.write_text("//a:x 1\n//a:y 2\n//a:z 3\n//a:rig 4 not-run: rig only\n")
-    sim.write_text(json.dumps([
-        {"label": "//a:x", "verdict": "PASS", "attempts": [{"status": "PASSED"}]},
-        {"label": "//a:y", "verdict": "FLAKY",
-         "attempts": [{"status": "FAILED"}, {"status": "PASSED"}]},
-    ]))
-    rig.write_text(json.dumps([
-        {"label": "//a:x", "verdict": "FAIL"},
-        {"label": "//a:y", "verdict": "RIG_DOWN"},
-    ]))
+    sim.write_text(
+        json.dumps(
+            [
+                {"label": "//a:x", "verdict": "PASS", "attempts": [{"status": "PASSED"}]},
+                {
+                    "label": "//a:y",
+                    "verdict": "FLAKY",
+                    "attempts": [{"status": "FAILED"}, {"status": "PASSED"}],
+                },
+            ]
+        )
+    )
+    rig.write_text(
+        json.dumps(
+            [
+                {"label": "//a:x", "verdict": "FAIL"},
+                {"label": "//a:y", "verdict": "RIG_DOWN"},
+            ]
+        )
+    )
     args = ["--tests", str(tests), "--sim", str(sim), "--rig", str(rig), "--json-out", str(report)]
     for flags in ([], ["--sim-sha", "a", "--rig-sha", "b"]):
         assert sim_compare.main(args + flags) == 0
-        assert all(not r["agree"] for r in json.loads(report.read_text()))
+        x, y = json.loads(report.read_text())[:2]
+        assert x["agree"] == "NO" and y["agree"] == ""
+        assert not x["same_revision"] and not y["same_revision"]
         md = capsys.readouterr().out
         assert "1 of 3 selected" in md and "2 passed including retries" in md
-        assert "1 missing, 1 excluded" in md and "context only" in md
+        assert "1 missing, 1 excluded" in md
+        assert "1 of 1 disagree with real rig (a different revision)" in md
     assert sim_compare.main(args + ["--sim-sha", "a", "--rig-sha", "a", "--only", "x y"]) == 0
     x, y = json.loads(report.read_text())
-    assert x["agree"] == "NO" and x["first_attempt"] == "PASSED"
+    assert x["same_revision"] and x["agree"] == "NO" and x["first_attempt"] == "PASSED"
     assert y["agree"] == "" and y["attempt_count"] == 2 and y["first_attempt"] == "FAILED"
-    assert "1 of 2 selected" in capsys.readouterr().out
+    md = capsys.readouterr().out
+    assert "1 of 2 selected" in md and "1 of 1 disagree with real rig (the same revision)" in md
     assert sim_compare.main(args + ["--only", "rig"]) == 0
     assert "0 of 1 selected" in capsys.readouterr().out
 
@@ -190,13 +205,20 @@ def test_opt_in_smoke_requires_complete_first_attempts(tmp_path):
     tests.write_text(_ci_tests())
     args = ["--tests", str(tests), "--sim", str(sim), "--json-out", str(report)]
     smoke = [
-        {"label": "//pi/hitl/harness:" + name, "verdict": "PASS", "attempts": [{"status": "PASSED"}]}
+        {
+            "label": "//pi/hitl/harness:" + name,
+            "verdict": "PASS",
+            "attempts": [{"status": "PASSED"}],
+        }
         for name in sim_compare.SMOKE
     ]
     sim.write_text(json.dumps(smoke))
     assert sim_compare.main(args + ["--require-smoke"]) == 0
-    for incomplete in (smoke[:-1], [*smoke[:-1], dict(smoke[-1], attempts=[])],
-                       [*smoke[:-1], dict(smoke[-1], verdict="FLAKY")]):
+    for incomplete in (
+        smoke[:-1],
+        [*smoke[:-1], dict(smoke[-1], attempts=[])],
+        [*smoke[:-1], dict(smoke[-1], verdict="FLAKY")],
+    ):
         sim.write_text(json.dumps(incomplete))
         assert sim_compare.main(args) == 0
         assert sim_compare.main(args + ["--require-smoke"]) == 1
