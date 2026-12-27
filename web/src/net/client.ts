@@ -214,6 +214,16 @@ const CHUNK_ACK_TIMEOUT_MS = 20_000;
  * a heap-tight C6's worst-case post-welcome round trip. */
 const REQUEST_TIMEOUT_MS = 8000;
 
+/** Deadline for a sensor driver setup or removal (submit_driver / remove_driver ->
+ * driver_state), after which the app says the lamp didn't answer and offers "Try again".
+ * Measured on a C6 over wss (HITL lamp_power, 8 setups): 79-200 ms per submit_driver,
+ * 13-24 ms per get_driver_state. Budget: 0.2 s measured worst + ~1 s through a P4's
+ * front-end relay + 2 s for two 1 s TCP retransmits on a weak link + up to 3 s more if
+ * the lamp starts checking the driver before it answers (a firmware change being
+ * considered) = 6.2 s; 10 s leaves margin without leaving the user waiting long on a
+ * lamp that is gone. */
+export const DRIVER_SETUP_TIMEOUT_MS = 10_000;
+
 /** After the gateway refused a whole-mesh change and the app sent it to the connected
  * fixture alone, live control stays local this long before trying the mesh again. */
 export const MESH_DIRECT_BACKOFF_MS = 15_000;
@@ -671,6 +681,9 @@ export class LedMapperClient {
   /** The mesh requests' turn (meshRequest): settles when the last one queued does. */
   private meshLane: Promise<unknown> = Promise.resolve();
   private meshQueued = 0;
+  /** The driver_state requests' turn (driverRequest), like meshLane. */
+  private driverLane: Promise<unknown> = Promise.resolve();
+  private driverQueued = 0;
   // Lamp power: power_state replies AND the device's unsolicited pushes.
   private powerSubs = new Set<(s: PowerState) => void>();
 
@@ -2523,26 +2536,54 @@ export class LedMapperClient {
 
   /** Load a compiled sensor driver (a program with `void poll()` + `export`s);
    * its exports reach effect uniforms of the same name. `feedImu` routes an
-   * MPU-6050 driver's imu_raw_* exports into the native fusion instead. */
-  async submitDriver(fxb: Uint8Array, pollIntervalMs = 10, feedImu = false): Promise<DriverStateMessage> {
+   * MPU-6050 driver's imu_raw_* exports into the native fusion instead. Rejects with a
+   * {@link RequestTimeoutError} after `timeoutMs` without an answer. */
+  async submitDriver(
+    fxb: Uint8Array,
+    pollIntervalMs = 10,
+    feedImu = false,
+    timeoutMs = DRIVER_SETUP_TIMEOUT_MS,
+  ): Promise<DriverStateMessage> {
     return normalizeDriverState(
-      (await this.request(
+      (await this.driverRequest(
         { type: "submit_driver", fxb, pollIntervalMs, feedImu } as unknown as ClientMessage,
-        "driver_state",
+        timeoutMs,
       )) as unknown as Partial<DriverStateMessage>,
     );
   }
 
-  async removeDriver(): Promise<DriverStateMessage> {
+  async removeDriver(timeoutMs = DRIVER_SETUP_TIMEOUT_MS): Promise<DriverStateMessage> {
     return normalizeDriverState(
-      (await this.request({ type: "remove_driver" } as unknown as ClientMessage, "driver_state")) as unknown as Partial<DriverStateMessage>,
+      (await this.driverRequest({ type: "remove_driver" } as unknown as ClientMessage, timeoutMs)) as unknown as Partial<DriverStateMessage>,
     );
   }
 
-  async getDriverState(): Promise<DriverStateMessage> {
+  async getDriverState(timeoutMs = this.requestTimeoutMs): Promise<DriverStateMessage> {
     return normalizeDriverState(
-      (await this.request({ type: "get_driver_state" } as unknown as ClientMessage, "driver_state")) as unknown as Partial<DriverStateMessage>,
+      (await this.driverRequest({ type: "get_driver_state" } as unknown as ClientMessage, timeoutMs)) as unknown as Partial<DriverStateMessage>,
     );
+  }
+
+  /** Requests answered by a `driver_state` reply (submit, remove, get): it carries no
+   * request id, so one is in flight at a time and these take turns, as meshRequest's do.
+   * The Sensors page polls get_driver_state every 0.8 s; a setup tapped while a poll waited
+   * for its answer used to fail with "request already pending for driver_state" and was
+   * never sent. Each request's own timeout starts when it is sent. */
+  private driverRequest(msg: ClientMessage, timeoutMs: number): Promise<ServerMessage> {
+    const go = () => this.request(msg, "driver_state", timeoutMs);
+    const run = this.driverQueued === 0 ? go() : this.driverLane.then(go);
+    this.driverQueued++;
+    const settled = (): void => {
+      this.driverQueued--;
+    };
+    this.driverLane = run.then(settled, settled);
+    return run;
+  }
+
+  /** Whether a driver_state request is in flight or waiting its turn (a poller skips its
+   * tick then, so polls don't queue up behind a setup). */
+  get driverBusy(): boolean {
+    return this.driverQueued > 0;
   }
 
   /** Place this fixture in a shared room frame (or clear it); resolves with the
