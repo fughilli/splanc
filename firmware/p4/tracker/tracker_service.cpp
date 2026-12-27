@@ -391,7 +391,8 @@ void task(void*) {
 
 }  // namespace
 
-bool tracker_service_start(int prio, int tracking_prio, int usb_prio, int core) {
+bool tracker_service_start(int prio, int tracking_prio, int usb_prio, int core, bool *refused) {
+  *refused = false;
   g_prio = prio;
   g_tracking_prio = tracking_prio;
   // All four in PSRAM (only tasks use them, never an ISR or a flash operation): the
@@ -426,6 +427,7 @@ bool tracker_service_start(int prio, int tracking_prio, int usb_prio, int core) 
            (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     for (void *h : q) vQueueDeleteWithCaps(static_cast<QueueHandle_t>(h));
+    *refused = true;
     return false;
   }
   g_reports = static_cast<QueueHandle_t>(q[0]);

@@ -350,6 +350,8 @@ void start_when_wanted() {
                        since ? esp_timer_get_time() - since : 0)) {
     return;
   }
+  static trk::Retry retry;
+  if (!retry.due(esp_timer_get_time())) return;
   lm_module_log("[tracker] starting: Vive tracker on the USB OTG port\n");
   // Until the tracker is configured: below render (10) and the loop (9). Configured (tracking
   // or not): above render and the transmit task (11), so light goes into the kernel at once
@@ -357,7 +359,8 @@ void start_when_wanted() {
   // a bootstrap may take a while, but the light it needs keeps coming in meanwhile. The
   // USB host tasks above render too: they stamp each report's arrival, which the tracker's
   // clock mapping and latency figures rest on.
-  if (tracker_service_start(7, 12, 13, 1)) {
+  bool refused = false;
+  if (tracker_service_start(7, 12, 13, 1, &refused)) {
     g_started = true;
     nvs_handle_t h;
     if (nvs_open(kNvsNs, NVS_READWRITE, &h) == ESP_OK) {
@@ -368,6 +371,8 @@ void start_when_wanted() {
       }
       nvs_close(h);
     }
+  } else if (refused && retry.again(esp_timer_get_time())) {
+    lm_module_log("[tracker] trying again in %d ms (%d of %d refused)\n", (int)(trk::kRetryUs / 1000), retry.refused, trk::kTries);
   } else {
     g_start_failed = true;  // logged by the service; off until the next boot
   }

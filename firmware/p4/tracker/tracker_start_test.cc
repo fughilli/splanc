@@ -89,4 +89,21 @@ RR_CASE(waits_for_ethernet_but_not_forever) {
   RR_CHECK(!trk::want_start(false, false, false, true, false, trk::kEthWaitUs));
 }
 
+// A refusal for memory is asked again, at a fixed interval and a fixed number of times.
+RR_CASE(memory_refusal_is_asked_again_a_few_times) {
+  trk::Retry r;
+  RR_CHECK(r.due(0));
+  int64_t now = 5000;
+  int looks = 0;
+  for (bool on = true; on; now += 1000) {
+    if (!r.due(now)) continue;
+    looks++;
+    on = r.again(now);
+    RR_CHECK(!r.due(now + trk::kRetryUs - 1));
+    RR_CHECK(r.due(now + trk::kRetryUs));
+  }
+  RR_CHECK(looks == trk::kTries);
+  RR_CHECK(now < 5000 + trk::kTries * (trk::kRetryUs + 1000));
+}
+
 int main(int argc, char **argv) { return rr::RunCases(argc, argv, "tracker_start"); }
