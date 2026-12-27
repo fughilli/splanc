@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <deque>
 #include <map>
+#include <set>
 #include <string>
 
 #include "fake_idf.h"
@@ -19,6 +20,8 @@
 #include "frontend_link.h"
 #include "netstack_transport.h"
 #include "player_ffi.h"
+
+bool g_no_dma_heap = false;  // fake_idf.h
 
 namespace {
 
@@ -229,7 +232,21 @@ esp_err_t sdio_slave_send_get_finished(void **arg, TickType_t) {
 esp_err_t sdmmc_host_init(void) { return ESP_OK; }
 esp_err_t sdmmc_host_init_slot(int, const sdmmc_slot_config_t *) { return ESP_OK; }
 esp_err_t sdmmc_host_deinit(void) { return ESP_OK; }
-esp_err_t sdmmc_card_init(const sdmmc_host_t *, sdmmc_card_t *) { return g_c6_started ? ESP_OK : ESP_FAIL; }
+// Like IDF: the card keeps a copy of the host config and, with ALLOC_ALIGNED_BUF, gets a
+// freshly allocated aligned DMA buffer before anything is asked of the card; the caller frees it.
+std::set<void *> g_card_bufs;
+esp_err_t sdmmc_card_init(const sdmmc_host_t *host, sdmmc_card_t *card) {
+  card->host = *host;
+  if (host->flags & SDMMC_HOST_FLAG_ALLOC_ALIGNED_BUF) {
+    card->host.dma_aligned_buffer = malloc(512);
+    g_card_bufs.insert(card->host.dma_aligned_buffer);
+  }
+  return g_c6_started ? ESP_OK : ESP_FAIL;
+}
+void heap_caps_free(void *p) {
+  g_card_bufs.erase(p);
+  free(p);
+}
 // Function 1 reads ready once the C6 "runs" (its slave started).
 esp_err_t sdmmc_io_read_byte(sdmmc_card_t *, uint32_t, uint32_t reg, uint8_t *out) {
   *out = reg == SD_IO_CCCR_FN_READY && g_c6_started ? 0x02 : 0x00;
@@ -475,6 +492,15 @@ bool boot() {
   return up && frontend_p4_up();
 }
 
+bool boot_p4_out_of_dma() {
+  if (!frontend_link_begin()) return false;
+  g_no_dma_heap = true;
+  netstack_setup();
+  g_p4_up = true;
+  run_ms(50);
+  return true;
+}
+
 void run_ms(int ms) {
   for (int i = 0; i < ms; i++) {
     g_now += 1000;
@@ -483,6 +509,7 @@ void run_ms(int ms) {
   }
 }
 
+void set_p4_out_of_dma(bool out) { g_no_dma_heap = out; }
 void set_c6_runs_other_image(bool other) { g_c6_other = other; }
 void set_c6_board(const C6Board &b) { g_board = b; }
 void cut_power_in_next_rom_write() { g_cut_next_rom_write = true; }
@@ -525,6 +552,7 @@ void inject_to_p4(const lk_header &h, const uint8_t *payload) {
 void c6_stall_ms(int ms) { g_c6_stall_until = g_now + ms * 1000LL; }
 void c6_restart_ms(int ms) { restart_c6(ms); }
 int c6_resets() { return g_c6_resets; }
+int card_buffers() { return (int)g_card_bufs.size(); }
 uint32_t lost_to_c6() { return g_lost_to_c6; }
 
 int c6_slots_busy() { return c6_slots_queued(); }

@@ -22,8 +22,12 @@
 
 #include "esp_bt.h"
 #include "esp_mac.h"
+#include "esp_random.h"
 #include "esp_timer.h"
 #include "firmware/player_app/serial_log.h"
+#ifdef LM_PHONE_BUFFERS_LP
+#include "firmware/player_app/phone_buffer.h"
+#endif
 
 extern "C" {
 // Heapless BLE host FFI (firmware/blehost/ble_ffi.rs).
@@ -58,6 +62,7 @@ void ns_ble_set_addr(const uint8_t *mac);
 // advert, controller-duty-cycled scanning, and the beacon of an advertising report.
 void ns_ble_set_beacon(const uint8_t *b);
 void ns_ble_scan(uint32_t permille);
+void ns_ble_scan_tick(uint32_t now_ms, uint32_t rnd);
 uint32_t ns_ble_scanning();
 uint32_t ns_ble_beacon_of_report(const uint8_t *params, uint32_t len, uint8_t *out);
 
@@ -495,6 +500,7 @@ void improv_ble_poll() {
   // A host-initiated command the state machine has queued: a live rename's scan-response
   // refresh that had to wait for the previous one to complete (ns_ble_poll_cmd is idle
   // otherwise — it never emits mid-bring-up or while a central is connected).
+  ns_ble_scan_tick(millis(), esp_random());
   uint32_t c = ns_ble_poll_cmd(out, sizeof out);
   if (c) hci_send(out, c);
   // Flush queued characteristic notifications on EVERY poll, not only when an HCI packet
@@ -582,6 +588,12 @@ bool player_ble_notify_hold(uint32_t now_ms, uint32_t cap_ms) {
 
 bool improv_ble_player_used() { return g_player_used; }
 
+#ifdef LM_PHONE_BUFFERS_LP
+extern "C" uint8_t *lm_phone_buffer_alloc(size_t bytes) {  // ble_ffi.rs HeapBuf
+  return static_cast<uint8_t *>(lm_phone_buffer::alloc(bytes));
+}
+#endif
+
 void player_ble_poll() {
   player_notify_track();
   // The 1536-B reassembly scratch is heap-backed and held ONLY while a central is
@@ -597,7 +609,11 @@ void player_ble_poll() {
     return;
   }
   if (!frame) {
+#ifdef LM_PHONE_BUFFERS_LP
+    frame = static_cast<uint8_t *>(lm_phone_buffer::alloc(1536));  // >= PLAYER_FRAME_MAX (ble_ffi.rs)
+#else
     frame = static_cast<uint8_t *>(malloc(1536));  // >= PLAYER_FRAME_MAX (ble_ffi.rs)
+#endif
     if (!frame) return;
   }
   uint8_t out[256];

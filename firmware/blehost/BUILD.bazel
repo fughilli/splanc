@@ -13,6 +13,8 @@ load("//tools:flash_bundle.bzl", "flash_bundle")
 
 package(default_visibility = ["//visibility:public"])
 
+exports_files(["ble_ffi.rs"])  # its buffer sizes, for //firmware/player_app:mesh_phone_net_test
+
 # Both ESP RISC-V SKUs: the C6 (rv32imac) and the build-only C3 (rv32imc), so
 # CI build-gates c3 firmware work. Named _C6 for history; covers c3 too now.
 _C6 = select({
@@ -25,6 +27,18 @@ rust_static_library(
     name = "ble_ffi",
     srcs = ["ble_ffi.rs"],
     crate_name = "ble_ffi",
+    edition = "2021",
+    target_compatible_with = _C6,
+    deps = ["//firmware/netstack"],
+)
+
+# The C6 player's: a phone link's buffers come from low-power RAM first
+# (//firmware/player_app:phone_buffer.h). The P4's radio chip and the C3 keep :ble_ffi.
+rust_static_library(
+    name = "ble_ffi_phone_lp",
+    srcs = ["ble_ffi.rs"],
+    crate_features = ["phone_buffers_lp"],
+    crate_name = "ble_ffi_phone_lp",  # names the output file: both are built in one image build
     edition = "2021",
     target_compatible_with = _C6,
     deps = ["//firmware/netstack"],

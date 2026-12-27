@@ -191,6 +191,161 @@ int main() {
     assert(fs_wq::drain(q, nolock, nolock, [&](const Op &o) { f.apply(o); }, release, [] {}, 0));
     assert(f.files["/lfs/y"] == "2");
   }
+  {  // put_next: at the head when neither path is queued, else right after the last of them;
+     // the others keep their order, and the same path is displaced (latest wins).
+    Queue<8> q;
+    put(q, w("/lfs/kp_1", "k"));
+    put(q, w("/lfs/fxs", "s"));
+    Op *gone = nullptr;
+    assert(q.put_next(w("/lfs/look", "L1"), &gone, "/lfs/fx.pb", "/lfs/fx_sel.pb") && gone == nullptr);
+    put(q, rm("/lfs/fx_sel.pb"));
+    put(q, w("/lfs/fx.pb", "A"));
+    put(q, w("/lfs/map", "m"));
+    assert(q.put_next(w("/lfs/look", "L2"), &gone, "/lfs/fx.pb", "/lfs/fx_sel.pb"));
+    assert(gone != nullptr && val(gone) == "L1");
+    release(gone);
+    Flash f;
+    while (fs_wq::step(q, nolock, nolock, [&](const Op &o) { f.apply(o); }, release) == 1) {
+    }
+    assert(f.log.size() == 6 && f.log[0] == "wr /lfs/kp_1=k" && f.log[1] == "wr /lfs/fxs=s" &&
+           f.log[2] == "rm /lfs/fx_sel.pb" && f.log[3] == "wr /lfs/fx.pb=A" && f.log[4] == "wr /lfs/look=L2" &&
+           f.log[5] == "wr /lfs/map=m");
+    // A full queue takes nothing (the caller writes it in place) and loses nothing queued.
+    Queue<2> full;
+    put(full, w("/lfs/a", "1"));
+    put(full, w("/lfs/b", "2"));
+    Op *x = w("/lfs/c", "3");
+    assert(!full.put_next(x, &gone, "/lfs/a", nullptr) && gone == nullptr && full.queued() == 2);
+    release(x);
+    assert(full.find("/lfs/a") && full.find("/lfs/b"));
+    while (fs_wq::step(full, nolock, nolock, [](const Op &) {}, release) == 1) {
+    }
+  }
+  {  // step_path: one op out of order, the rest keep theirs; not queued / busy.
+    Queue<4> q;
+    put(q, w("/lfs/kp_1", "k"));
+    put(q, rm("/lfs/fx_sel.pb"));
+    put(q, w("/lfs/fx.pb", "A"));
+    Flash f;
+    auto ap = [&](const Op &o) { f.apply(o); };
+    assert(fs_wq::step_path(q, "/lfs/fx.pb", nolock, nolock, ap, release) == 1);
+    assert(fs_wq::step_path(q, "/lfs/fx.pb", nolock, nolock, ap, release) == 0);
+    Op *fl = q.begin();
+    assert(fs_wq::step_path(q, "/lfs/fx_sel.pb", nolock, nolock, ap, release) == -1);
+    q.end();
+    release(fl);
+    assert(fs_wq::step(q, nolock, nolock, ap, release) == 1 && q.idle());
+    assert(f.log.size() == 2 && f.log[0] == "wr /lfs/fx.pb=A" && f.log[1] == "rm /lfs/fx_sel.pb");
+  }
+  {  // The C6 effect save with no writer task (main.cpp fs_persist_effect, lm_mesh_look_store,
+     // fs_wq_loop_pass): a power cut after every flash op. The lamp comes back with the old
+     // effect and its own selection, the new effect with the old selection for exactly one
+     // step (the removal, written right after it), or the new effect with no selection: never
+     // the old effect without its selection. mesh_look.bin is the very next file after the
+     // save's two ops, ahead of what was queued before.
+    const char *FX = "/lfs/fx.pb", *SEL = "/lfs/fx_sel.pb", *LOOK = "/lfs/mesh_look.bin";
+    Queue<8> q;
+    Flash f;
+    f.files[FX] = "O";
+    f.files[SEL] = "sO";
+    f.files[LOOK] = "LO";
+    std::vector<std::map<std::string, std::string>> cuts{f.files};
+    auto ap = [&](const Op &o) {
+      f.apply(o);
+      cuts.push_back(f.files);
+    };
+    put(q, w("/lfs/kp_1", "k"));  // older work queued before the save (a keypoint)
+    put(q, w(FX, "A"));           // fs_persist_effect: the frame,
+    put(q, rm(SEL));              // then the old selection's removal,
+    assert(fs_wq::step_path(q, FX, nolock, nolock, ap, release) == 1);   // both on the flash
+    assert(fs_wq::step_path(q, SEL, nolock, nolock, ap, release) == 1);  // before the answer
+    Op *gone = nullptr;
+    assert(q.put_next(w(LOOK, "LA"), &gone, FX, SEL) && gone == nullptr);  // the mesh's record
+    while (fs_wq::step(q, nolock, nolock, ap, release) == 1) {  // one per loop pass
+    }
+    assert(f.log.size() == 4 && f.log[0] == "wr /lfs/fx.pb=A" && f.log[1] == "rm /lfs/fx_sel.pb" &&
+           f.log[2] == "wr /lfs/mesh_look.bin=LA" && f.log[3] == "wr /lfs/kp_1=k");
+    int mixed = 0;
+    for (const auto &c : cuts) {
+      const std::string fx = c.at(FX), sel = c.count(SEL) ? c.at(SEL) : "", look = c.at(LOOK);
+      const bool old_own = fx == "O" && sel == "sO" && look == "LO";
+      const bool new_old_sel = fx == "A" && sel == "sO" && look == "LO";  // one removal long
+      // (the new effect before its record: the boot rule's known gap, one file long)
+      const bool new_effect = fx == "A" && sel.empty() && (look == "LA" || look == "LO");
+      assert(old_own || new_old_sel || new_effect);
+      assert(!(fx == "O" && sel.empty()));
+      mixed += new_old_sel;
+    }
+    assert(cuts.size() == 5 && mixed == 1);
+  }
+  {  // Latest wins with no writer task: a second save before the passes wrote the first one's
+     // record: only the newest record lands, after the newest frame; nothing of the old record.
+    const char *FX = "/lfs/fx.pb", *SEL = "/lfs/fx_sel.pb", *LOOK = "/lfs/mesh_look.bin";
+    Queue<8> q;
+    Flash f;
+    auto ap = [&](const Op &o) { f.apply(o); };
+    Op *gone = nullptr;
+    for (const char *e : {"A", "B"}) {
+      put(q, w(FX, e));
+      put(q, rm(SEL));
+      fs_wq::step_path(q, FX, nolock, nolock, ap, release);
+      fs_wq::step_path(q, SEL, nolock, nolock, ap, release);
+      assert(q.put_next(w(LOOK, std::string("L") + e), &gone, FX, SEL));
+      release(gone);
+    }
+    while (fs_wq::step(q, nolock, nolock, ap, release) == 1) {
+    }
+    assert(f.files[FX] == "B" && f.files[LOOK] == "LB" && f.files.count(SEL) == 0);
+    assert(f.log.back() == "wr /lfs/mesh_look.bin=LB");
+    for (const auto &l : f.log) assert(l != "wr /lfs/mesh_look.bin=LA");
+  }
+  {  // The phone net's hold (main.cpp lm_fs_hold): while held nothing is written, puts are
+     // taken; a second effect during the hold: only the newest lands, in save order; a restart
+     // during the hold writes everything (the drain ignores it); a refused allocation is
+     // written in place by the caller and supersedes the queued op of its path.
+    const char *FX = "/lfs/fx.pb", *SEL = "/lfs/fx_sel.pb", *LOOK = "/lfs/mesh_look.bin";
+    Op *gone = nullptr;
+    auto save = [&](Queue<8> &q, const char *e) {  // hold on: no step_path, no pass
+      put(q, w(FX, e));
+      put(q, rm(SEL));
+      assert(q.put_next(w(LOOK, std::string("L") + e), &gone, FX, SEL));
+      release(gone);
+    };
+    {  // hold, second effect, release: one file per pass afterwards, in order
+      Queue<8> q;
+      Flash f;
+      put(q, w("/lfs/kp_1", "k"));
+      save(q, "A");
+      save(q, "B");
+      assert(f.log.empty() && q.queued() == 4);
+      while (fs_wq::step(q, nolock, nolock, [&](const Op &o) { f.apply(o); }, release) == 1) {
+      }
+      assert(f.log.size() == 4 && f.log[0] == "wr /lfs/kp_1=k" && f.log[1] == "wr /lfs/fx.pb=B" &&
+             f.log[2] == "rm /lfs/fx_sel.pb" && f.log[3] == "wr /lfs/mesh_look.bin=LB");
+    }
+    {  // a restart during the hold
+      Queue<8> q;
+      Flash f;
+      save(q, "A");
+      assert(fs_wq::drain(q, nolock, nolock, [&](const Op &o) { f.apply(o); }, release, [] {}, 0));
+      assert(f.log.size() == 3 && f.log[0] == "wr /lfs/fx.pb=A" && f.log[1] == "rm /lfs/fx_sel.pb" &&
+             f.log[2] == "wr /lfs/mesh_look.bin=LA");
+    }
+    {  // a refused allocation during the hold: the caller writes in place, superseding the queued op
+      Queue<8> q;
+      Flash f;
+      save(q, "A");
+      assert(fs_wq::make([](size_t) -> void * { return nullptr; }, FX, nullptr, 0, nullptr, 0, false) == nullptr);
+      release(q.drop(FX));  // fs_write_file -> fs_wq_supersede
+      Op *inplace = w(FX, "B");  // (in place)
+      f.apply(*inplace);
+      release(inplace);
+      while (fs_wq::step(q, nolock, nolock, [&](const Op &o) { f.apply(o); }, release) == 1) {
+      }
+      assert(f.files[FX] == "B");
+      for (const auto &l : f.log) assert(l != "wr /lfs/fx.pb=A");
+    }
+  }
   assert(g_live == 0);
   printf("fs_write_queue_test: PASS\n");
   return 0;

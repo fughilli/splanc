@@ -204,6 +204,8 @@ jobs:
       # train that can merge next, never queues behind its own followers (D-933). The
       # daemon lets merge-queue overtake pr-ci arriving within 20 min, and followers are
       # built seconds after the head. Older rig daemons ignore it (FIFO).
+      # The suite's mesh gangs record their rig picks here (mesh_gang.ledger_backlog).
+      HITL_PICK_LEDGER: ${{ github.workspace }}/hitl-picks.ledger
       HITL_PRIORITY: ${{ (github.event_name == 'merge_group' || github.event_name == 'push' || (startsWith(github.head_ref, 'mergetrain/') && !contains(github.event.pull_request.labels.*.name, 'hitl-speculative'))) && 'merge-queue' || 'pr-ci' }}
       # Max time ONE test may HOLD a unit once active (the harness SIGTERMs itself and
       # releases). Replaces the old per-test 3600 s Bazel bound on the hold, now that
@@ -335,6 +337,7 @@ jobs:
           t="$RUNNER_TEMP"
           # Discover the on-hardware pool exactly as before: the `hitl` tag over tests(//...).
           bazel query 'attr(tags, "\bhitl\b", tests(//...))' > "$t/hitl-pool.txt"
+          sed -i '/:p4_/d' "$t/hitl-pool.txt"  # candidate suite: the P4 tests run by hand on rig-4
           echo "collected HITL tests:"; cat "$t/hitl-pool.txt"
           if [ ! -s "$t/hitl-pool.txt" ]; then echo "no HITL-tagged tests found"; exit 1; fi
           # Target Determinator analyses this universe (every pool test lives under the
@@ -602,6 +605,7 @@ jobs:
               --flaky_test_attempts=3 \
               --test_timeout=-1,-1,-1,18000 \
               --test_env=HITL_PRIORITY \
+              --test_env=HITL_PICK_LEDGER \
               --test_env=HITL_DEADLINE \
               --test_env=HITL_HOLD_MAX \
               --test_env=HITL_SERVERS \
@@ -723,6 +727,7 @@ jobs:
                 --test_env=HITL_EXTRA_SERVERS \
                 --test_env=HITL_ANDROID_PIN \
                 --test_env=HITL_PRIORITY \
+                --test_env=HITL_PICK_LEDGER \
                 --test_env=HITL_OWNER \
                 --test_env=HITL_SERIAL_LOG_DIR \
                 --test_env=GITHUB_SHA || prc=1
@@ -755,6 +760,7 @@ jobs:
                 --test_env=HITL_IOS_BLE_MODE \
                 --test_env=HITL_IOS_FLASH_C6 \
                 --test_env=HITL_PRIORITY \
+                --test_env=HITL_PICK_LEDGER \
                 --test_env=HITL_OWNER \
                 --test_env=HITL_SERIAL_LOG_DIR \
                 --test_env=GITHUB_SHA || prc=1

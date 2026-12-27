@@ -543,6 +543,8 @@ pub struct Player {
     /// One feature set at run time after the static ones (the firmware's flash: its JEDEC id
     /// and whether erase auto-suspend is on, PR-41), empty for none.
     extra_feature: micropb::heapless::String<64>,
+    /// An encoded SafeStart ([`Player::set_safe_start`]); empty on a normal start.
+    safe_start: &'static [u8],
     /// The .fxb format version the effects VM accepts (welcome.fxb_format).
     fxb_format: u32,
     /// Why the device last restarted (welcome.last_reset, proto LastReset), set at boot
@@ -575,12 +577,18 @@ pub struct Player {
     /// GPIOs another output owns (the enabled Ethernet's RMII / MDIO pins),
     /// refused as LED data pins; -1 = unused slot. Set by the firmware.
     reserved_gpios: [i32; MAX_RESERVED_GPIOS],
+    /// GPIOs that are never an LED data pin on this chip ([`Player::set_never_gpios`]).
+    never_gpios: &'static [i32],
     /// LEDs (summed) this boot's per-LED buffers hold (0 = unbounded / not
     /// reported): a count change past it is accepted, persisted, and asks the
     /// firmware to reboot into the bigger size ([`Player::take_reboot_request`]).
     led_capacity: u32,
     /// Latched by a count change past `led_capacity`; drained by the firmware.
     reboot_request: bool,
+    /// The longest channel this boot's transmit buffer sends in parallel with the other
+    /// (0 = no such limit): two channels configured past it also ask for the reboot, so
+    /// they go out together instead of one after the other.
+    led_parallel: u32,
 }
 
 impl Player {
@@ -616,6 +624,7 @@ impl Player {
             board_caps_sets: (false, false, false),
             features: &[],
             extra_feature: micropb::heapless::String::new(),
+            safe_start: &[],
             fxb_format: 0,
             last_reset: 0,
             now_ms: 0,
@@ -628,8 +637,10 @@ impl Player {
             out_max_per_channel: 0,
             net_channels: 0,
             reserved_gpios: [-1; MAX_RESERVED_GPIOS],
+            never_gpios: &[],
             led_capacity: 0,
             reboot_request: false,
+            led_parallel: 0,
         }
     }
 
@@ -1239,6 +1250,10 @@ impl Player {
             if !ok {
                 return error("bad_message", "gpio out of range");
             }
+            // Listed or not: driving one of these can cut the lamp off for good.
+            if self.never_gpios.contains(&gpio) {
+                return error("bad_message", "gpio carries the lamp's radio, USB or flash");
+            }
             if self.reserved_gpios.contains(&gpio) {
                 return error("bad_message", "gpio in use by Ethernet");
             }
@@ -1557,7 +1572,7 @@ impl Player {
         let cap = out.len();
         let mut w: &mut [u8] = out;
         if let Some(SMsg::Welcome(wl)) = &reply.r#msg {
-            if !self.features.is_empty() || self.pose.is_some() {
+            if !self.features.is_empty() || self.pose.is_some() || !self.safe_start.is_empty() {
                 return self.encode_welcome(wl, out);
             }
         }
@@ -1599,7 +1614,11 @@ impl Player {
             .sum();
         let pose_len = self.pose.as_ref().map(|p| p.compute_size());
         let pose = pose_len.map_or(0, |n| 1 + sizeof_varint32(n as u32) + n);
-        let inner = wl.compute_size() + feats + pose;
+        let safe = match self.safe_start.len() {
+            0 => 0,
+            n => 2 + sizeof_varint32(n as u32) + n,
+        };
+        let inner = wl.compute_size() + feats + pose + safe;
         {
             let mut enc = PbEncoder::new(&mut w);
             // ServerMessage.welcome = 1; Welcome.features = 10, Welcome.pose = 12.
@@ -1614,6 +1633,11 @@ impl Player {
                 enc.encode_tag(Tag::from_parts(12, WIRE_TYPE_LEN)).ok()?;
                 enc.encode_varint32(n as u32).ok()?;
                 p.encode(&mut enc).ok()?;
+            }
+            if !self.safe_start.is_empty() {
+                // Welcome.safe_start = 19 (a two-byte tag).
+                enc.encode_tag(Tag::from_parts(19, WIRE_TYPE_LEN)).ok()?;
+                enc.encode_bytes(self.safe_start).ok()?;
             }
         }
         Some(cap - w.len())
@@ -1674,6 +1698,11 @@ impl Player {
     pub fn set_features(&mut self, features: &'static [&'static str], fxb_format: u32) {
         self.features = features;
         self.fxb_format = fxb_format;
+    }
+
+    /// This start left saved settings off: an encoded SafeStart, served in every welcome.
+    pub fn set_safe_start(&mut self, msg: &'static [u8]) {
+        self.safe_start = msg;
     }
 
     /// Features known only at run time, served after the static ones: comma-separated
@@ -1816,7 +1845,10 @@ impl Player {
         if ch < HW_CHANNELS && self.out_max_per_channel > 0 && n > self.out_max_per_channel {
             return Some("led_count exceeds the board's max_leds_per_channel");
         }
-        if self.out_max_leds > 0 && self.total_with(ch, n) > self.out_max_leds {
+        // Not for a count that doesn't grow: a stored configuration this firmware no longer
+        // has room for must stay editable, one channel at a time.
+        let grows = n > self.led_counts[ch].unwrap_or(0);
+        if grows && self.out_max_leds > 0 && self.total_with(ch, n) > self.out_max_leds {
             // The channels share one set of per-LED buffers: the SUM must fit
             // what this board's heap can buffer (board.max_leds).
             return Some(
@@ -1834,6 +1866,12 @@ impl Player {
         for (d, s) in self.reserved_gpios.iter_mut().zip(pins.iter().filter(|p| **p >= 0)) {
             *d = *s;
         }
+    }
+
+    /// The GPIOs that carry this lamp's radio link, USB or flash: refused as LED data pins
+    /// whatever the board descriptor lists. Call once at boot.
+    pub fn set_never_gpios(&mut self, pins: &'static [i32]) {
+        self.never_gpios = pins;
     }
 
     /// LED channels that carry LEDs: the GPIO channels, then the network ones.
@@ -1863,6 +1901,14 @@ impl Player {
         self.led_capacity
     }
 
+    /// Record the longest channel this boot's transmit buffer sends in parallel with
+    /// the other (0 = no limit). A single-channel lamp's buffer holds just its LEDs, so a
+    /// second channel added later may not fit the parallel layout: like outgrowing
+    /// `led_capacity`, that is persisted and answered `reboot_required`. Call once at boot.
+    pub fn set_led_parallel(&mut self, leds: u32) {
+        self.led_parallel = leds;
+    }
+
     /// Read + clear the reboot latch: a count change outgrew this boot's LED
     /// buffers; the firmware restarts (after the reply goes out) to resize.
     pub fn take_reboot_request(&mut self) -> bool {
@@ -1870,10 +1916,15 @@ impl Player {
     }
 
     /// After a count change: true (and the config forced to persist, the latch
-    /// set) when the hardware total outgrew this boot's buffers.
+    /// set) when the hardware total outgrew this boot's buffers, or two channels
+    /// outgrew the transmit buffer's parallel layout (`led_parallel`).
     fn outgrew_capacity(&mut self) -> bool {
         let total = self.total_with(0, self.led_counts[0].unwrap_or(0));
-        if self.led_capacity == 0 || total <= self.led_capacity {
+        // Already as many as the heap can hold: a restart wouldn't make room.
+        let full = self.out_max_leds > 0 && self.led_capacity >= self.out_max_leds;
+        let (c0, c1) = (self.led_counts[0].unwrap_or(0), self.led_counts.get(1).copied().flatten().unwrap_or(0));
+        let parallel_short = self.led_parallel > 0 && c0 > 0 && c1 > 0 && c0.max(c1) > self.led_parallel;
+        if self.led_capacity == 0 || full || (total <= self.led_capacity && !parallel_short) {
             return false;
         }
         self.reboot_request = true;

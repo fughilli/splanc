@@ -1539,6 +1539,13 @@ pub unsafe extern "C" fn lm_set_led_limits(capacity: u32, max_leds: u32) {
     p.set_led_capacity(capacity);
 }
 
+/// The longest channel this boot's transmit buffer sends in parallel with the other
+/// (main.cpp, ws2812_parallel_leds; 0 = no limit): two channels past it ask for a reboot.
+#[no_mangle]
+pub unsafe extern "C" fn lm_set_led_parallel(leds: u32) {
+    player().set_led_parallel(leds);
+}
+
 /// Read + clear the player's reboot request: a count change outgrew this boot's
 /// LED buffers (its config is persisted); restart once the reply is out.
 ///
@@ -1624,6 +1631,16 @@ pub unsafe extern "C" fn lm_player_set_last_reset(reason: u32) {
 pub unsafe extern "C" fn lm_player_set_extra_feature(f: *const u8, len: usize) {
     let s = core::str::from_utf8(core::slice::from_raw_parts(f, len)).unwrap_or("");
     player().set_extra_feature(s);
+}
+
+/// This start left saved settings off (safe_start.cpp): `msg` is an encoded SafeStart, served
+/// in every welcome.
+///
+/// # Safety
+/// `msg` must point to `len` bytes that stay readable for good; after `lm_player_init`.
+#[no_mangle]
+pub unsafe extern "C" fn lm_player_set_safe_start(msg: *const u8, len: usize) {
+    player().set_safe_start(core::slice::from_raw_parts(msg, len));
 }
 
 /// The per-device TLS identity as the firmware last published it (lm_set_tls_info):
@@ -1971,6 +1988,15 @@ pub unsafe extern "C" fn lm_led_count_seed(channel: u32, led_count: u32) {
 pub unsafe extern "C" fn lm_set_reserved_gpios(pins: *const i32, n: usize) {
     let pins: &[i32] = if pins.is_null() || n == 0 { &[] } else { core::slice::from_raw_parts(pins, n) };
     player().set_reserved_gpios(pins);
+}
+
+/// GPIOs that carry the radio link, USB or the flash (never_pins.h): `set_hardware_config`
+/// refuses them as LED data pins, whatever the board descriptor lists. `pins` must live as
+/// long as the program.
+#[no_mangle]
+pub unsafe extern "C" fn lm_set_never_gpios(pins: *const i32, n: usize) {
+    let pins: &'static [i32] = if pins.is_null() || n == 0 { &[] } else { core::slice::from_raw_parts(pins, n) };
+    player().set_never_gpios(pins);
 }
 
 /// Install this board's static capability descriptor: `data` is a serialized

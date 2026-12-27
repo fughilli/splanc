@@ -756,6 +756,60 @@ fn mesh_time_and_apply_at_skew() {
     assert!(after < 200, "after the reboot {after} µs");
 }
 
+/// A lamp whose phone gets no answer turns its mesh off without a restart (mesh_phone_net.h).
+/// Here it is the hardest one to lose: the phone's gateway, and the member every other one took
+/// its mesh time from. It says it is leaving and is gone 400 ms later; the others' mesh time
+/// (what their lights run on) must not step, a phone at another lamp controls them, and the
+/// lamp joins the running time again when it comes back.
+#[test]
+fn the_gateway_and_time_source_goes_off_and_comes_back() {
+    use splanc_mesh::meshtime::SyncState;
+    let mut worst_step = 0;
+    let mut worst_spread = 0;
+    for seed in [41, 42, 43, 44, 45] {
+        let mut w = room(6, seed);
+        let c = creds(&w);
+        // Lamp 0 founds the mesh alone, so the time is its own; the others join it.
+        w.power_on(GW, Some((&c, ProvisionSource::App)));
+        w.run_ms(10_000);
+        for i in 1..6 {
+            w.power_on(i, Some((&c, ProvisionSource::App)));
+        }
+        w.run_ms(40_000);
+        assert_eq!(w.nodes[GW].stack.time.stats.founded, 1);
+        assert!((1..6).all(|i| w.nodes[i].stack.time.stats.founded == 0 && w.nodes[i].stack.time.state == SyncState::Synced));
+        w.unlock_and_sync(GW, SESSION, &[1, 2, 3, 4, 5], 15_000).expect("the phone at lamp 0");
+        // Mesh time less true time: it drifts slowly, and a step is a jump of the lights.
+        let off = |w: &World, i: usize| w.nodes[i].stack.time.mesh_us(w.local(i)) - w.now();
+        let watch = |w: &mut World, ms: i64, nodes: std::ops::Range<usize>| {
+            let mut last: Vec<i64> = nodes.clone().map(|i| off(w, i)).collect();
+            let (mut step, mut spread) = (0, 0);
+            for _ in 0..ms / 100 {
+                w.run_ms(100);
+                let now: Vec<i64> = nodes.clone().map(|i| off(w, i)).collect();
+                step = step.max(now.iter().zip(&last).map(|(a, b)| (a - b).abs()).max().unwrap());
+                spread = spread.max(now.iter().max().unwrap() - now.iter().min().unwrap());
+                last = now;
+            }
+            (step, spread)
+        };
+        assert!(w.nodes[GW].stack.announce_leaving());
+        w.run_ms(400);
+        w.power_off(GW);
+        let (a, b) = watch(&mut w, 180_000, 1..6);
+        w.unlock_and_sync(1, SESSION + 1, &[2, 3, 4, 5], 15_000).expect("the phone at lamp 1");
+        w.reboot(GW); // the mesh is built afresh from the stored membership, as in a restart
+        let (c2, d) = watch(&mut w, 30_000, 1..6);
+        let t = &w.nodes[GW].stack.time;
+        assert!(t.stats.joined >= 1 && t.stats.founded == 0 && t.state == SyncState::Synced, "{:?}", t.stats);
+        let (_, all) = watch(&mut w, 10_000, 0..6);
+        worst_step = worst_step.max(a).max(c2);
+        worst_spread = worst_spread.max(b).max(d).max(all);
+    }
+    eprintln!("gateway and time source gone and back: largest step {worst_step} us in 100 ms, spread {worst_spread} us");
+    assert!(worst_step < 200 && worst_spread < 200, "step {worst_step} us, spread {worst_spread} us");
+}
+
 /// #1424 M1: the error a member reports (`StatusMsg.time_err_us`, the app's `timeErrUs`)
 /// tracks how far its mesh time really is from its peers', instead of reading the 40 µs
 /// floor forever. Six members synced; one is pushed off by a skew each second for 8 s (more
@@ -2763,4 +2817,130 @@ fn a_drag_with_interleaved_commits_over_a_lossy_link_loses_no_commit() {
         }
     }
     assert!(w.nodes[2].stack.sessions.stats.late > 0, "the scenario must deliver some controls late");
+}
+
+/// A gateway and one member (the Pi bridge of `bridge_mesh_join`), session synced and the
+/// member listed: what #955 measured.
+fn pair_mesh(seed: u64) -> World {
+    let mut w = World::new(RadioModel::default(), seed);
+    for i in 0..2 {
+        w.add(id(i), Placement::at(i as f64 * 3.0, 0.0));
+    }
+    let all: Vec<usize> = (0..2).collect();
+    let c = creds(&w);
+    form(&mut w, &all, &c, 300, 15_000);
+    w.unlock_and_sync(GW, SESSION, &all, 10_000).expect("synced");
+    report_status(&mut w, 1);
+    w.run_until(5_000, |w| w.nodes[GW].stack.fanout.live(w.local(GW)).any(|m| m.node == id(1))).expect("listed");
+    w
+}
+
+/// One awaited commit (op 9_000+), the member answering what it gets; `lose(w, ms)` runs every
+/// 10 ms from the send. The result, and how many copies of the commit the member applied.
+fn awaited(w: &mut World, op: u32, mut lose: impl FnMut(&mut World, i64)) -> (splanc_mesh::gateway::OpResult<64>, usize) {
+    let mut upto = [0, w.nodes[1].controls().len()];
+    let t = w.local(GW);
+    w.nodes[GW].stack.send_control_collect(t, CONN, op, Targets::All, &set_uniforms_msg(&[(3, 0.5)], true, 0), 23, 3_000_000).expect("sent");
+    let mut ms = 0;
+    loop {
+        lose(w, ms);
+        w.run_ms(10);
+        ms += 10;
+        answer_commits(w, &mut upto, 0);
+        if let Some(r) = w.nodes[GW].stack.fanout.take_done() {
+            let copies = w.nodes[1].controls().iter().filter(|c| c.2 == op).count();
+            return (r, copies);
+        }
+        assert!(ms < 5_000, "no result");
+    }
+}
+
+/// #955: a member deaf to the gateway for longer than the link's retries (a Pi bridge misses
+/// every attempt of 1 to 9 % of controls) never got the control, and the operation timed out
+/// with it missing: relayed controls had no end-to-end retry, the replies did. The gateway now
+/// sends the same sealed command again while the operation waits, and the member answers.
+#[test]
+fn a_control_lost_to_a_deaf_member_is_sent_again() {
+    use splanc_mesh::gateway::Status;
+    let mut w = pair_mesh(81);
+    // Deaf for 300 ms from the send: every link attempt of the first copy is lost.
+    let (r, copies) = awaited(&mut w, 9_001, |w, ms| w.air.link_loss_oneway(GW, 1, if ms < 300 { 1.0 } else { 0.0 }));
+    let st = w.nodes[GW].stack.fanout.stats;
+    eprintln!("deaf 300 ms: complete {} status {:?} latency {:?} ms, resent {}", r.complete, &r.status[..r.n], &r.latency_ms[..r.n], st.resent);
+    assert!(r.complete && r.status[0] == Status::Ok, "{r:?}");
+    assert_eq!(copies, 1);
+    assert_eq!(st.resent, 1, "one copy, at RESEND_US");
+    assert!(r.latency_ms[0] >= 400 && r.latency_ms[0] < 1_000, "{:?}", r.latency_ms);
+    // Deaf past the second copy (0.4 s and 1.2 s): still missing at the deadline, two copies.
+    let (r, copies) = awaited(&mut w, 9_002, |w, ms| w.air.link_loss_oneway(GW, 1, if ms < 1_500 { 1.0 } else { 0.0 }));
+    assert!(!r.complete && r.status[0] == Status::Missing && copies == 0, "{r:?}");
+    assert_eq!(w.nodes[GW].stack.fanout.stats.resent, 3);
+    // A healthy link: answered at once, nothing sent again.
+    let (r, copies) = awaited(&mut w, 9_003, |_, _| {});
+    assert!(r.complete && copies == 1 && w.nodes[GW].stack.fanout.stats.resent == 3, "{r:?}");
+}
+
+/// The copy never applies a command twice: the member took the first copy but its answer was
+/// lost (the reply's own retry comes 1 s later), so the gateway sends the command again; the
+/// member refuses it as not new and the operation completes on the retried answer.
+#[test]
+fn a_resent_control_is_not_applied_twice() {
+    let mut w = pair_mesh(82);
+    let stale0 = w.nodes[1].stack.sessions.stats.stale;
+    let (r, copies) = awaited(&mut w, 9_011, |w, ms| w.air.link_loss_oneway(1, GW, if ms < 700 { 1.0 } else { 0.0 }));
+    let st = w.nodes[GW].stack.fanout.stats;
+    eprintln!("answer lost 700 ms: complete {} latency {:?} ms, resent {}, member refused {}", r.complete, &r.latency_ms[..r.n], st.resent, w.nodes[1].stack.sessions.stats.stale - stale0);
+    assert!(r.complete, "{r:?}");
+    assert_eq!(copies, 1, "applied once");
+    assert!(st.resent >= 1 && w.nodes[1].stack.sessions.stats.stale > stale0, "the copy was sent and refused");
+}
+
+/// 1225-424 mesh_invite (`control to c: 7/8`): a member the gateway lists (its status was
+/// heard) but whose session handshake has not run yet, because the gateway broadcasts its grant
+/// every GRANT_EVERY_US, so up to 5 s after a join. The gateway waits for that member's answer, but
+/// the sealed command carried no entry for it (only roster members get one), so the member
+/// dropped it as not for it (`not_targeted`) and the operation timed out with it missing. Sending
+/// the same bytes again cannot reach it. The gateway now offers its grant at once to a member
+/// it waits for that is not in its roster, and the copy it sends at RESEND_US is sealed anew for
+/// such members (a fresh sequence: they never had the first).
+#[test]
+fn a_control_reaches_a_member_listed_before_its_session_handshake() {
+    use splanc_mesh::gateway::Status;
+    let mut w = World::new(RadioModel::default(), 83);
+    for i in 0..3 {
+        w.add(id(i), Placement::at(i as f64 * 3.0, 0.0));
+    }
+    let all: Vec<usize> = (0..3).collect();
+    let c = creds(&w);
+    form(&mut w, &all, &c, 300, 15_000);
+    // c is away while the gateway unlocks: it holds no session and is not in the roster.
+    w.set_online(2, false);
+    w.unlock_and_sync(GW, SESSION, &[0, 1], 10_000).expect("b synced");
+    report_status(&mut w, 1);
+    w.run_until(5_000, |w| w.nodes[GW].stack.fanout.live(w.local(GW)).any(|m| m.node == id(1))).expect("b listed");
+    w.set_online(2, true);
+    report_status(&mut w, 2);
+    w.run_until(3_000, |w| w.nodes[GW].stack.fanout.live(w.local(GW)).any(|m| m.node == id(2))).expect("c listed");
+    assert!(!w.nodes[2].synced(SESSION), "c has no session yet");
+    let op = 9_021;
+    let mut upto = [0, w.nodes[1].controls().len(), w.nodes[2].controls().len()];
+    let t = w.local(GW);
+    w.nodes[GW].stack.send_control_collect(t, CONN, op, Targets::All, &set_uniforms_msg(&[(3, 0.5)], true, 0), 23, 3_000_000).expect("sent");
+    let mut ms = 0;
+    let r = loop {
+        w.run_ms(10);
+        ms += 10;
+        answer_commits(&mut w, &mut upto, 0);
+        if let Some(r) = w.nodes[GW].stack.fanout.take_done() {
+            break r;
+        }
+        assert!(ms < 5_000, "no result");
+    };
+    let copies = |w: &World, i: usize| w.nodes[i].controls().iter().filter(|c| c.2 == op).count();
+    let st = w.nodes[GW].stack.fanout.stats;
+    eprintln!("late roster: complete {} nodes {:?} status {:?} latency {:?} ms, resent {}", r.complete, &r.nodes[..r.n], &r.status[..r.n], &r.latency_ms[..r.n], st.resent);
+    assert!(r.complete && r.status[..r.n].iter().all(|s| *s == Status::Ok), "{r:?}");
+    assert_eq!((copies(&w, 1), copies(&w, 2)), (1, 1), "each member applied it once");
+    assert_eq!(st.resealed, 1, "sealed anew for c once");
+    assert!(r.latency_ms[1] < 1_000, "c answered the copy at RESEND_US: {:?}", r.latency_ms);
 }

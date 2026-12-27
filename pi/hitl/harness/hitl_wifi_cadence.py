@@ -36,13 +36,13 @@ import asyncio
 import base64
 import json
 import os
-import shlex
 import sys
 import threading
 import time
 import uuid
 from urllib.parse import urlparse
 
+import dut_console
 import la_timing
 import wifi_cadence_core as core
 from phase_timer import phase
@@ -82,17 +82,7 @@ def _console_window(res, seconds: float, line: str | None) -> str:
     attached (the same tty recipe as provision.wire_provision_dut). The lead keeps the
     console attach itself (USB CDC line-state change + the buffered log flush) out of the
     analyzer window, which starts 1 s after the attach."""
-    write = (
-        "printf '%s\\n' {} > /dev/ttyACM0".format(shlex.quote(line))
-        if line
-        else "printf '\\n' > /dev/ttyACM0"
-    )
-    cmd = (
-        "stty -F /dev/ttyACM0 raw -echo 115200 2>/dev/null; "
-        + f"timeout {seconds + LEAD_S:g} cat /dev/ttyACM0 & sleep {LEAD_S:g}; "
-        + write
-        + "; wait"
-    )
+    cmd = dut_console.window_cmd(seconds + LEAD_S, line, LEAD_S)
     proc = res.ssh_serialized(cmd, capture=True, timeout=seconds + 60)
     return (proc.stdout or "") + (proc.stderr or "")
 
@@ -214,7 +204,7 @@ def run(args) -> int:
             with res.forward(urlparse(url).hostname, 443) as port:
                 asyncio.run(_load_effect(f"wss://localhost:{port}/ws", fxb, args.leds))
             with phase(f"{name}/settle"):
-                time.sleep(args.settle)
+                time.sleep(args.heavy_settle if name == "heavy" else args.settle)
             bogus = f"hitl-no-such-ap-{uuid.uuid4().hex[:6]}"
             lines = {
                 "steady": None,
@@ -314,6 +304,13 @@ def main() -> None:
     # ordinary tail as an excursion (desk D-425). The limits themselves are unchanged.
     ap.add_argument("--steady-seconds", type=float, default=22.0)
     ap.add_argument("--settle", type=float, default=4.0, help="after loading an effect (s)")
+    # The cache-lock prober settles in frames: kProbe unlocked + up to kTries x (relock +
+    # kProbe locked) = 44, 8.1 s of 183 ms heavy frames. Within 4 s its last relocks (a
+    # disturbed one locks fewer lines: 195 ms frames) ran into the steady capture, past the
+    # analyzer warm-up in train 1225-433's second attempt, and loosened the baseline.
+    ap.add_argument(
+        "--heavy-settle", type=float, default=10.0, help="after loading the heavy effect (s)"
+    )
     ap.add_argument("--lease-timeout", type=float, default=90.0)
     ap.add_argument("--gate", action="store_true", help="exit 1 on FAIL")
     ap.add_argument(

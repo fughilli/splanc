@@ -334,6 +334,30 @@ take about 500 KB. That is too much for L2MEM next to the PARLIO frame, so:
 Measure before tuning this. `board.max_leds` on the P4 comes from the same
 headroom-at-boot rule as on the C6.
 
+**Who gets internal RAM first.** The link to the C6, the LED buffers and the Ethernet driver
+all need internal, DMA-capable RAM; the PSRAM can't stand in for it. The link is the only way
+to reach the lamp, so its buffers are taken before anything else (`link_reserve_buffers`). The
+LED buffers come next: `board.max_leds` is what fits in the DMA heap less `kP4DmaReserve` (the
+16,772 B the rest of the boot and the link's driver were measured to take, plus 8 KB). The
+per-LED store (positions, topology, 19 B per LED) doesn't need DMA and is in PSRAM. Ethernet
+starts last, after the link, if `kDmaNeed` is free.
+
+Measured at 343 LEDs on the strip and 1,277 over DDP: Ethernet takes 31 KB at its peak and
+29 KB for good. It started with 32,768 B free; at 30,664 B it failed and gave everything back,
+with the link up and every request answered. With 1024 + 1024 LEDs and Ethernet on, 31 KB
+stays free. When there isn't room, Ethernet reports `no_memory` and tries again every
+10 s: a C6 update holds some of this memory for the first minute after a P4 update.
+
+Up to firmware 1.19.4 the order was LEDs, Ethernet, link, and `max_leds` counted PSRAM: a lamp
+with 1024 + 1024 LEDs and Ethernet on came back from its next restart without a link, and only
+an install over USB recovered it. HITL: `//pi/hitl/harness:p4_big_lamp` (stays reachable) and `:p4_eth_ddp`
+(Ethernet stays on and frames keep going out, at the LED counts lamps use).
+
+**When the stored LED counts don't fit**, the lamp starts with as many as do, keeps the counts,
+reports both (`hardware_config_state.led_capacity`; Hardware Setup shows a notice) and takes
+an incident record. If the C6 hasn't heard from the P4 for 60 s, it answers
+`error{player_failed}` instead of "retry in a moment".
+
 ### 3.3 Temporary control path (no C6)
 
 Phase A needs the existing protocol and the existing HITL harnesses (`fx_bench`, `led_timing`,

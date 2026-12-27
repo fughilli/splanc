@@ -65,6 +65,7 @@ from typing import Dict, List, Tuple
 import hitl_ws
 from hardware_config_pattern import expected_decoded_pixels
 from hitl_client import Reservation, ReserveError, daemon_call
+from led_capture_core import acquisition_aborted
 from led_pattern import (
     best_structural_capture,
     counting_message,
@@ -343,9 +344,17 @@ def capture(res: Reservation, device: str, samples: int) -> List[Tuple[int, int,
         argv += ["--dut", device]
     if samples:
         argv += ["--samples", str(samples)]
-    proc = res.ssh(argv, capture=True, timeout=120)
-    out = (proc.stdout or "") + (proc.stderr or "")
-    if proc.returncode != 0:
+    for attempt in (1, 2):
+        proc = res.ssh(argv, capture=True, timeout=120)
+        out = (proc.stdout or "") + (proc.stderr or "")
+        if proc.returncode == 0:
+            break
+        # An empty acquisition (led_capture_core.acquisition_aborted) is the analyzer's
+        # fault, not the DUT's: acquire once more. A trigger that never fired "after Ns"
+        # is a wire finding and fails at once, as does a second abort.
+        if attempt == 1 and acquisition_aborted(out):
+            print("[capture] analyzer acquisition aborted (empty capture); again", flush=True)
+            continue
         raise SystemExit(f"[capture] hitl-capture failed (rc={proc.returncode})\n{out[-2000:]}")
     # The tool prints one JSON object (pixels live under "pixels").
     line = next((ln for ln in out.splitlines() if ln.strip().startswith("{")), "")

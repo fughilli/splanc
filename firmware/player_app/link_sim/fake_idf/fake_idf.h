@@ -30,7 +30,11 @@ int64_t esp_timer_get_time(void);
 #define MALLOC_CAP_8BIT (1 << 2)
 #define MALLOC_CAP_INTERNAL (1 << 11)
 #define MALLOC_CAP_SPIRAM (1 << 10)
-inline void *heap_caps_malloc(size_t n, uint32_t) { return malloc(n); }
+extern bool g_no_dma_heap;  // sim.cc: internal DMA allocations fail
+inline void *heap_caps_malloc(size_t n, uint32_t caps) {
+  return (caps & MALLOC_CAP_DMA) && g_no_dma_heap ? nullptr : malloc(n);
+}
+void heap_caps_free(void *p);  // sim.cc: counts the card's aligned buffers
 inline size_t heap_caps_get_free_size(uint32_t) { return 0; }
 inline size_t heap_caps_get_largest_free_block(uint32_t) { return 0; }
 
@@ -92,8 +96,9 @@ struct sdmmc_host_t {
   int slot;
   int max_freq_khz;
   uint32_t flags;
+  void *dma_aligned_buffer;  // sdmmc_card_init allocates it (ALLOC_ALIGNED_BUF); IDF never frees it
 };
-#define SDMMC_HOST_DEFAULT() (sdmmc_host_t{0, SDMMC_FREQ_DEFAULT, 0})
+#define SDMMC_HOST_DEFAULT() (sdmmc_host_t{0, SDMMC_FREQ_DEFAULT, 0, nullptr})
 struct sdmmc_slot_config_t {
   gpio_num_t clk, cmd, d0, d1, d2, d3, d4, d5, d6, d7;
   int width;
@@ -101,7 +106,7 @@ struct sdmmc_slot_config_t {
 };
 #define SDMMC_SLOT_CONFIG_DEFAULT() (sdmmc_slot_config_t{})
 struct sdmmc_card_t {
-  int unused;
+  sdmmc_host_t host;  // a copy of the host config, as in IDF
 };
 esp_err_t sdmmc_host_init(void);
 esp_err_t sdmmc_host_init_slot(int slot, const sdmmc_slot_config_t *cfg);

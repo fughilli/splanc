@@ -409,7 +409,11 @@ bool tracker_service_start(int prio, int tracking_prio, int usb_prio, int core) 
   }
   // The tracker task's 32 KB stack stays internal (it may reach flash: NVS); check there
   // is room for it and the USB host's tasks and endpoints before anything starts.
-  if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < 40 * 1024) {
+  // Started, it holds 46,600 B (measured); kKeep is for the C6 link, which allocates about 2 KB
+  // again on every reconnect: with Ethernet on too, the tracker must not take the last of it.
+  constexpr size_t kTakes = 47 * 1024, kKeep = 9 * 1024;
+  if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < 40 * 1024 ||
+      heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) < kTakes + kKeep) {
     printf("[tracker] internal RAM short (largest block %u, free %u): tracker off\n",
            (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));

@@ -158,6 +158,8 @@ fn player_tx_chunk() -> usize {
 }
 
 extern "C" {
+    // The C6 player takes them from low-power RAM first (player_app/phone_buffer.h).
+    #[cfg_attr(feature = "phone_buffers_lp", link_name = "lm_phone_buffer_alloc")]
     fn malloc(size: usize) -> *mut u8;
     fn free(ptr: *mut u8);
 }
@@ -866,6 +868,13 @@ pub extern "C" fn ns_ble_set_beacon(b: *const u8) {
 #[no_mangle]
 pub extern "C" fn ns_ble_scan(permille: u32) {
     unsafe { HOST.set_scan(permille.min(1000) as u16) };
+}
+
+/// Open the next scan window when it is due (hci.rs `scan_tick`): before `ns_ble_poll_cmd`,
+/// every BLE poll.
+#[no_mangle]
+pub extern "C" fn ns_ble_scan_tick(now_ms: u32, rnd: u32) {
+    unsafe { HOST.scan_tick(now_ms, rnd) };
 }
 
 /// Whether the controller is scanning (as last commanded).

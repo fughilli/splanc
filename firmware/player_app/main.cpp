@@ -97,7 +97,7 @@
 #if defined(LM_FLASH_SUSPEND)
 #include "firmware/player_app/flash_suspend/lm_flash_suspend.h"
 #endif
-#include "firmware/player_app/fs_write_queue.h"  // littlefs writes off loopTask (C13)
+#include "firmware/player_app/driver_again.h"  // + fs_write_queue.h: littlefs writes off loopTask (C13)
 #include "firmware/player_app/restart_quiesce.h"  // planned restart: DMA users stop first
 #if defined(LM_SENSORS)
 #include "firmware/player_app/sensor_bus.h"  // sensor core: I2C IMU probe + task
@@ -108,6 +108,10 @@
 #endif
 #include "firmware/player_app/ws2812.h"
 #include "firmware/player_app/ws_codec.h"
+#if CONFIG_IDF_TARGET_ESP32P4
+#include "firmware/player_app/safe_start.h"
+#endif
+#include "firmware/player_app/never_pins.h"
 #include "firmware/player_app/player_module.h"  // optional hardware modules (e.g. the P4 tracker)
 #if defined(LM_NETOUT)
 // Ethernet + network LED outputs on the P4 (docs/design/p4-ethernet-ddp.md).
@@ -348,6 +352,11 @@ static const uint32_t kRuntimeHeapReserve = 59 * 1024;
 // Never size the LED buffers so big that the boot-time floor would dip under
 // this much free heap: refuse the config instead (board.max_leds).
 static const uint32_t kHeapFloor = 24 * 1024;
+// The P4's LED buffers come out of its internal DMA heap, after the link's (link_reserve_buffers).
+// This much of it stays free for the rest of the boot and the link's driver (16,772 B measured,
+// docs/design/p4-c6-split.md §3.2) plus 8 KB. Ethernet is not in it: it starts last and says
+// no_memory when it doesn't fit (eth_p4.cpp).
+static const uint32_t kP4DmaReserve = 25 * 1024;
 static uint32_t g_led_cap = 0;      // LEDs `leds` + the store hold this boot
 static uint32_t g_led_dma = 0;      // LEDs the transmit buffer holds (>= g_led_cap)
 static uint32_t g_led_max_heap = 0;  // largest total the heap could size at boot
@@ -356,6 +365,12 @@ static Rgb *leds = nullptr;
 // config is persisted; restart this long after, once the reply has gone out.
 static const uint32_t kResizeRebootDelayMs = 1500;
 static uint32_t g_reboot_at_ms = 0;
+#if CONFIG_IDF_TARGET_ESP32P4
+void safe_start_request_restart(void) {
+  g_reboot_at_ms = millis() + kResizeRebootDelayMs;
+  if (g_reboot_at_ms == 0) g_reboot_at_ms = 1;
+}
+#endif
 
 // --- async LED transmit (FUG-122 hill-climb) --------------------------------
 // The WS2812 strip write is ~30 µs/LED (256 LEDs ≈ 7.7 ms), and the transmit
@@ -845,6 +860,17 @@ static void ws_drop(uint16_t close_code) {
 static int fs_wq_open(const char *path, FILE **out);
 static void fs_wq_drain_here();
 static bool g_fs_writer_on = false;  // a writer task exists (or is being made)
+// With no heap for the writer task, the C6 writes the queue one file per loop pass (the loop
+// answers the phone in between) instead of all of it at once: one save held loopTask for up
+// to 1.7 s measured, over 2 s from its measured parts (fx.pb 1.26 s + mesh_look.bin 1.0 s).
+// The P4 keeps writing it all at once.
+#if !CONFIG_IDF_TARGET_ESP32P4
+#define LM_FS_ONE_PER_PASS 1
+static void fs_wq_loop_pass();
+// lm_fs_hold: while the phone net switches the mesh off (mesh_glue.h phone_net), nothing is
+// written: no writer task starts, a running one takes no new op, the loop writes nothing.
+static bool g_fs_hold = false;
+#endif
 
 // Open a littlefs file with stdio buffering OFF. Every access here is a whole buffer
 // or a block-sized chunk and littlefs caches internally, so newlib's per-FILE 4 KB
@@ -899,6 +925,9 @@ static bool fs_write_parts_(const char *path, const uint8_t *data, size_t len, c
 static void fs_wq_supersede(const char *path);
 static void fs_changed(const char *path) {
   if (strcmp(path, kEffectPath) == 0) g_fx_gen++;
+#if CONFIG_IDF_TARGET_ESP32P4
+  safe_start_file_written(path);
+#endif
 }
 static bool fs_write_parts(const char *path, const uint8_t *data, size_t len, const uint8_t *more,
                            size_t more_len) {
@@ -971,8 +1000,13 @@ static void fs_remove(const char *path);
 static void fs_write_async(const char *path, const uint8_t *data, size_t len);
 static void fs_remove_async(const char *path);
 static void fs_persist_effect(const uint8_t *frame, size_t len);
+#if LM_FS_ONE_PER_PASS
+static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_len,
+                      bool remove_op, bool next = false);
+#else
 static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_len,
                       bool remove_op);
+#endif
 
 #if defined(LM_NETSTACK)
 // The per-device TLS identity (device_cert.h): one blob, persisted through the same
@@ -1060,11 +1094,24 @@ extern "C" uint32_t lm_mesh_look_load(uint8_t *buf, uint32_t cap) {
 }
 
 extern "C" uint32_t lm_mesh_look_store(const uint8_t *buf, uint32_t len) {
+#if LM_FS_ONE_PER_PASS
+  // Queued, the removal too (an older queued record must not land after it), and written
+  // next after its fx.pb: ahead of anything queued before it (fs_wq::Queue::put_next).
+  // No heap for the op: in place, as before.
+  const bool gone = buf == nullptr || len == 0;
+  if (fs_wq_put(kMeshLookPath, buf, gone ? 0 : len, nullptr, 0, gone, true)) return 1;
+  if (gone) {
+    fs_remove(kMeshLookPath);
+    return 1;
+  }
+  return fs_write_file(kMeshLookPath, buf, len) ? 1 : 0;
+#else
   if (buf == nullptr || len == 0) {
     remove(kMeshLookPath);
     return 1;
   }
   return fs_write_file(kMeshLookPath, buf, len) ? 1 : 0;
+#endif
 }
 
 // Effect sharing (mesh M6, mesh_blob.rs): the persisted deck-A frame is a blob a member may
@@ -1105,6 +1152,21 @@ extern "C" int32_t lm_mesh_stage(const uint8_t *frame, uint32_t len, uint32_t ap
 
 static void keep_deckb_frame(const uint8_t *req, size_t len);  // deck B for a catch-up (below)
 
+#if !defined(LM_LINK)
+// The phone net is about to turn the mesh off (mesh_glue.h phone_net): an effect loaded now is
+// handed to it, and saved once the mesh's memory is free.
+static bool g_mesh_going = false;
+static uint8_t *g_mesh_unsaved = nullptr;
+extern "C" uint8_t *lm_mesh_unsaved(bool on) {
+  g_mesh_going = on;
+  if (!on) g_mesh_unsaved = nullptr;
+  return g_mesh_unsaved;
+}
+extern "C" void lm_mesh_save_effect(const uint8_t *frame, uint32_t len) {
+  if (fs_ok && !lm_kiosk_msg_locked()) fs_persist_effect(frame, len);
+}
+#endif
+
 // The staged frame the render task applied (try-lock: the mesh asks again next pass).
 extern "C" uint32_t lm_mesh_staged_take(const uint8_t **frame) {
   *frame = nullptr;
@@ -1113,6 +1175,12 @@ extern "C" uint32_t lm_mesh_staged_take(const uint8_t **frame) {
   uint32_t deck = 0;
   uint32_t r = lm_fx_staged_take(frame, &len, &deck);
   xSemaphoreGive(player_mutex);
+#if !defined(LM_LINK)
+  if (r == 1 && deck == 0 && g_mesh_going) {
+    g_mesh_unsaved = const_cast<uint8_t *>(*frame);
+    return r;
+  }
+#endif
   if (r == 1 && deck == 0 && fs_ok && !lm_kiosk_msg_locked()) {
     // As a deck-A upload (persist_if_upload): it resumes at boot; the old selection goes.
     // (Queued for the writer task, C13: us= is loopTask's share; the write logs its own [fs].)
@@ -1507,7 +1575,11 @@ static void poll_hardware_config() {
   int g0 = lm_hw_gpio(0), g1 = lm_hw_gpio(1);
   if (g0 < 0) g0 = g_hw_gpio0;
   if (g1 < 0) g1 = g_hw_gpio1;
-  if (g0 != g_hw_gpio0 || g1 != g_hw_gpio1) {
+  bool drive = true;
+#if CONFIG_IDF_TARGET_ESP32P4
+  if (safe_start_active()) drive = false;  // saved below; tried at the restart that follows
+#endif
+  if (drive && (g0 != g_hw_gpio0 || g1 != g_hw_gpio1)) {
     g_hw_req_gpio0 = g0;
     g_hw_req_gpio1 = g1;
     g_hw_reconfig_req = true;  // written last — see the globals' note
@@ -1541,6 +1613,9 @@ static void poll_hardware_config() {
     }
     Log().printf("[hw] committed gpio=%d/%d order=%s/%s leds=%d/%d (gen=%u)\n", g0, g1, ord0,
                  ord1, (int)lm_led_count(0), (int)lm_led_count(1), gen);
+#if CONFIG_IDF_TARGET_ESP32P4
+    safe_start_settings_changed();
+#endif
     if (lm_take_reboot_request()) {
       // Persisted above (each put commits); the reply (reboot_required) goes out
       // before the restart.
@@ -1579,6 +1654,16 @@ static void poll_capture_profile() {
 static void hardware_config_begin() {
   int g0 = prefs.getInt("hw_gpio0", LED_DATA_PIN);
   int g1 = prefs.getInt("hw_gpio1", LED_DATA_PIN_2);
+  // A stored pin that carries the radio link (firmware before 1.19.6 took it): never driven,
+  // or this start would cut the lamp off. The stored value is left; the app shows the pin used.
+  {
+    const int s0 = lm_pins::usable(g0, LED_DATA_PIN), s1 = lm_pins::usable(g1, LED_DATA_PIN_2);
+    if (s0 != g0 || s1 != g1) {
+      Log().printf("[hw] stored gpio %d/%d carries the radio link: using %d/%d\n", g0, g1, s0, s1);
+      g0 = s0;
+      g1 = s1;
+    }
+  }
   String o0 = prefs.getString("hw_ord0", "GRB");
   String o1 = prefs.getString("hw_ord1", "GRB");
   int n0 = prefs.getInt("hw_len0", 0);
@@ -1612,6 +1697,13 @@ static void hardware_config_begin() {
   }
   // The strip was init'd on the led_config.h defaults; if NVS pins differ,
   // reconfigure the RMT channels now (synchronous — transmit task still idle).
+#if CONFIG_IDF_TARGET_ESP32P4
+  if (safe_start_active()) {  // the core keeps (and saves) the stored pins; the strips run on the defaults
+    if (g0 != g_hw_gpio0 || g1 != g_hw_gpio1) safe_start_left_off("led_pins");
+    g0 = g_hw_gpio0;
+    g1 = g_hw_gpio1;
+  }
+#endif
   if (g0 != g_hw_gpio0 || g1 != g_hw_gpio1) {
     if (ws2812_reconfigure(g0, g1)) {
       g_hw_gpio0 = g0;
@@ -2026,6 +2118,7 @@ static void persist_if_upload(const uint8_t *req, size_t req_len,
     }
   } else if (reply_arm == kArmDriverState && req_arm == kArmRemoveDriver) {
     remove(kDriverPath);
+    fs_changed(kDriverPath);
   } else if (reply_arm == kArmWelcome && req_arm == kArmSetFixturePose) {
     // A validated room pose (or a clear): persist the frame unless commit=false.
     if (lm_fixture_pose_commit()) fs_write_file(kPosePath, req, req_len);
@@ -2171,6 +2264,11 @@ static void fs_begin_and_restore() {
   // live uniforms (set_effect / set_uniforms). The render task picks it up via
   // lm_fx_active once these replay through the same decode path.
   // A kiosk boots into its attract snapshot (never a visitor's effect).
+#if CONFIG_IDF_TARGET_ESP32P4
+  if (safe_start_active()) {
+    safe_start_left_off("effect");
+  } else
+#endif
   if (kiosk_boot_attract()) {
     fs_replay(kKioskFxPath);
     fs_replay(kKioskUnPath);
@@ -2496,7 +2594,7 @@ static int dispatch_plain(const uint8_t *msg, size_t len) {
     if (lm_last_was_live_control()) g_tr_cur->flags |= 1;
   }
 #endif
-  if (n > 0) persist_if_upload(msg, len, tx, (size_t)n);
+  if ((n = LM_DRIVER_AGAIN(msg, len, n)) > 0) persist_if_upload(msg, len, tx, (size_t)n);
   const uint32_t t3 = (uint32_t)micros();
   poll_after_message();
   {
@@ -5137,6 +5235,9 @@ static void schedule_begin() {
 // needs flash (the rules file for a trigger's name, a stored effect's record) here on the
 // loop task with the mutex released, and log. A busy render frame defers it (try-lock).
 static void poll_schedule() {
+#if CONFIG_IDF_TARGET_ESP32P4
+  if (safe_start_active()) return;  // the rules are loaded (an edit keeps them) and don't fire
+#endif
   if (xSemaphoreTake(player_mutex, 0) != pdTRUE) return;
   const int64_t now = (int64_t)millis();
   uint32_t bits = lm_sched_tick(now);
@@ -5251,6 +5352,9 @@ static void loop_push_all(int32_t n) {
 // released (below render), loading it onto the hidden deck; the crossfade starts on the
 // boundary's frame. A busy render frame defers it (try-lock).
 __attribute__((noinline)) static void poll_loop() {
+#if CONFIG_IDF_TARGET_ESP32P4
+  if (safe_start_active()) return;
+#endif
   if (xSemaphoreTake(player_mutex, 0) != pdTRUE) return;
   const int64_t now = (int64_t)millis();
 #if defined(LM_NETSTACK)
@@ -5376,7 +5480,11 @@ static void poll_power() {
   const uint32_t load = lm_power_take_load();
   if (load != 0) {
     lm_power_set_loading(true);
-    fs_replay(load == 1 ? kPowerOnFxPath : kPowerOffFxPath);
+    bool load_it = true;
+#if CONFIG_IDF_TARGET_ESP32P4
+    if (safe_start_active()) load_it = false;
+#endif
+    if (load_it) fs_replay(load == 1 ? kPowerOnFxPath : kPowerOffFxPath);
     lm_power_set_loading(false);
     lm_power_effect_loaded(millis());
   }
@@ -6127,17 +6235,52 @@ static void run_fx_jit_bench() {
 }
 #endif  // LM_FX_JIT_BENCH
 
+// The per-LED store (positions, topology). On the P4 in PSRAM: 19 B per LED, read in order as
+// the frame is shaded, so the caches hide it, and internal RAM goes to what needs it.
+static uint8_t *led_store_alloc(size_t bytes) {
+#if CONFIG_IDF_TARGET_ESP32P4
+  if (void *p = heap_caps_aligned_alloc(4, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)) return static_cast<uint8_t *>(p);
+#endif
+  return static_cast<uint8_t *>(heap_caps_aligned_alloc(4, bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+}
+
 // Size + allocate the per-LED buffers ONCE, for the persisted channel counts
 // (hw_len0/1; kDefaultLedCapacity when none), before anything else takes heap:
 // the render buffer `leds`, the player's per-LED store (bound to the Rust core),
-// and — sized here, allocated by ws2812_init — the transmit buffer (room for
-// twice the longest channel, so both channels always go out in parallel). Also
+// and — sized here, allocated by ws2812_init — the PARLIO transmit buffer. Two channels
+// go out in parallel, bit-interleaved (ws2812_parlio encode_two: 18 B per LED of the
+// longer channel), so with both configured it holds twice the longest. One channel goes
+// out on one lane (Layout::kSingle, 9 B per LED) whatever the buffer's size, so it holds
+// just the LEDs: #335's 2x sizing left half of it unused on every single-channel lamp
+// (9 B per LED). A second channel added later that the parallel layout can't fit asks
+// for the restart a count past g_led_cap already does (lm_set_led_parallel). Also
 // derives board.max_leds: the largest total whose buffers still leave
 // kHeapFloor free after the running board's kRuntimeHeapReserve.
 static uint32_t led_buffer_bytes(uint32_t leds_n, uint32_t dma_n) {
   const uint32_t kBlock = 16;  // TLSF block header + alignment, per allocation
+#if CONFIG_IDF_TARGET_ESP32P4
+  return leds_n * sizeof(Rgb) + (uint32_t)ws2812_buffer_bytes(dma_n) + 2 * kBlock;  // the store: led_store_alloc
+#else
   return leds_n * sizeof(Rgb) + (uint32_t)ws2812_buffer_bytes(dma_n) +
          (uint32_t)lm_led_store_bytes(leds_n) + 3 * kBlock;
+#endif
+}
+
+// ...and the dithering buffers with them (g_hp, g_pdm_err): what `leds_n` LEDs take in all.
+static uint32_t led_need_bytes(uint32_t leds_n, uint32_t dma_n) {
+#if defined(LM_PDM)
+  return led_buffer_bytes(leds_n, dma_n) + leds_n * 9 + 2 * 16;
+#else
+  return led_buffer_bytes(leds_n, dma_n);
+#endif
+}
+
+// The transmit buffer (LEDs) for `cap` LEDs with `c0` and `c1` of them on the two strips: both
+// leave in one parallel frame, as long as the longer one.
+static uint32_t led_dma_leds(uint32_t cap, uint32_t c0, uint32_t c1) {
+  const uint32_t two = 2 * (c0 > c1 ? c0 : c1);
+  const uint32_t dma = two > cap ? two : cap;
+  return dma > kMaxLeds ? kMaxLeds : dma;
 }
 
 static void led_store_begin() {
@@ -6159,26 +6302,55 @@ static void led_store_begin() {
   const uint32_t kPerCh = LM_MAX_LEDS_PER_CHANNEL;
   uint32_t c0 = n0 > 0 ? ((uint32_t)n0 < kPerCh ? (uint32_t)n0 : kPerCh) : 0;
   uint32_t c1 = n1 > 0 ? ((uint32_t)n1 < kPerCh ? (uint32_t)n1 : kPerCh) : 0;
+#if CONFIG_IDF_TARGET_ESP32P4
+  // The link to the C6 first: it is the only way to reach this lamp. The LED buffers get
+  // what is left of the internal DMA heap (esp_get_free_heap_size counts the PSRAM too).
+  if (!link_reserve_buffers()) Log().printf("[led] no room for the C6 link's buffers\n");
+  const uint32_t heap = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+  const uint32_t reserve = kP4DmaReserve;
+#else
   const uint32_t heap = (uint32_t)esp_get_free_heap_size();
-  const uint32_t spare = heap > kRuntimeHeapReserve + kHeapFloor
-                             ? heap - kRuntimeHeapReserve - kHeapFloor
-                             : 0;
+  const uint32_t reserve = kRuntimeHeapReserve + kHeapFloor;
+#endif
+  const uint32_t spare = heap > reserve ? heap - reserve : 0;
   // board.max_leds: the largest total (both channels balanced) the heap can size.
   uint32_t lo = 0, hi = kMaxLeds;
   while (lo < hi) {
     uint32_t mid = (lo + hi + 1) / 2;
-    if (led_buffer_bytes(mid, mid) <= spare) lo = mid; else hi = mid - 1;
+    if (led_need_bytes(mid, mid) <= spare) lo = mid; else hi = mid - 1;
   }
   g_led_max_heap = lo < kDefaultLedCapacity ? kDefaultLedCapacity : lo;
   uint32_t cap = c0 + c1 + cnet > 0 ? c0 + c1 + cnet : kDefaultLedCapacity;
   if (cap > g_led_max_heap) cap = g_led_max_heap;  // a persisted config the heap outgrew
+#if CONFIG_IDF_TARGET_ESP32P4
+  if (safe_start_active() && cap > kSafeStartLeds) {
+    cap = kSafeStartLeds;
+    safe_start_left_off("leds");
+  }
+#endif
+  const uint32_t configured = c0 + c1 + cnet;
+  for (;;) {
+    // The strips' share of `cap`, channel 0 first.
+    if (c0 > cap) c0 = cap;
+    if (c1 > cap - c0) c1 = cap - c0;
+    // Unbalanced channels need a longer transmit buffer than max_leds assumes.
+    if (cap <= kDefaultLedCapacity || led_need_bytes(cap, led_dma_leds(cap, c0, c1)) <= spare) break;
+    cap = cap > kDefaultLedCapacity + 16 ? cap - 16 : kDefaultLedCapacity;
+  }
+  if (configured > cap) {
+    // The configuration stays stored (the app reports led_capacity next to the counts, and
+    // the user lowers them there); this boot drives the first `cap` LEDs.
+    Log().printf("[led] %u LEDs configured, room for %u: the rest stay dark\n", (unsigned)configured, (unsigned)cap);
+    if (lm_incident_capture)
+      lm_incident_capture(lm_incident::kAllocFail, "leds_short", (int32_t)(configured - cap), 0);
+  }
   uint32_t longest = c0 > c1 ? c0 : c1;
-  uint32_t dma = 2 * longest > cap ? 2 * longest : cap;
+  uint32_t dma = cap;  // one channel (or none): one lane
+  if (c0 > 0 && c1 > 0 && 2 * longest > dma) dma = 2 * longest;  // two: parallel
   if (dma > kMaxLeds) dma = kMaxLeds;
   leds = static_cast<Rgb *>(heap_caps_malloc(cap * sizeof(Rgb), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
   size_t store_bytes = lm_led_store_bytes(cap);
-  uint8_t *store = static_cast<uint8_t *>(
-      heap_caps_aligned_alloc(4, store_bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+  uint8_t *store = led_store_alloc(store_bytes);
   if (!leds || !store || !lm_led_store_bind(store, store_bytes, cap)) {
     // Can't happen at boot with the floor above; never run without a buffer.
     Log().printf("[led] LED buffers for %u LEDs FAILED; falling back to 64\n", (unsigned)cap);
@@ -6187,7 +6359,7 @@ static void led_store_begin() {
     cap = dma = 64;
     leds = static_cast<Rgb *>(heap_caps_malloc(cap * sizeof(Rgb), MALLOC_CAP_INTERNAL));
     store_bytes = lm_led_store_bytes(cap);
-    store = static_cast<uint8_t *>(heap_caps_aligned_alloc(4, store_bytes, MALLOC_CAP_INTERNAL));
+    store = led_store_alloc(store_bytes);
     lm_led_store_bind(store, store_bytes, cap);
   }
   g_led_cap = cap;
@@ -6400,6 +6572,9 @@ void netstack_console_hook(const char *line, size_t len) {
       xSemaphoreGive(player_mutex);
       Serial.printf("[clock] restarting (soft reset)\n");
       Serial.flush();
+#if CONFIG_IDF_TARGET_ESP32P4
+      lm_quiesce_for_restart();  // render, LED, DDP and Ethernet DMA stopped first
+#endif
       netstack_prepare_restart();  // a planned restart: leave the AP first (join_guard.h)
       esp_restart();
     }
@@ -6631,6 +6806,13 @@ void setup() {
   // Frames are staged into its own buffer (the transmit snapshot), so the async
   // transmit task never reads `leds` while the render task fills it.
   boot_step(lm_bootmark::kLedStore);
+#if CONFIG_IDF_TARGET_ESP32P4
+  safe_start_boot(link_had_front_end(), /*has_loader=*/false);
+  if (safe_start_active() && g_n_modules > 0) {
+    g_n_modules = 0;
+    safe_start_left_off("tracker");
+  }
+#endif
   led_store_begin();
   // FX debugger (fxdbg.rs): the output stage its snapshots read back.
   lm_fxdbg_bind_output(reinterpret_cast<const uint8_t *>(leds), g_led_cap,
@@ -6674,8 +6856,16 @@ void setup() {
   player_mutex = xSemaphoreCreateMutex();
   tex_mutex = xSemaphoreCreateMutex();
   lm_player_init(g_led_cap);
+#if CONFIG_IDF_TARGET_ESP32P4
+  safe_start_publish();
+#endif
   lm_kiosk_set_rng(kiosk_rng);  // the kiosk's guest pass (D-715)
   lm_set_led_limits(g_led_cap, g_led_max_heap);
+  // The longest channel the transmit buffer sends in parallel with the other (PARLIO:
+  // ws2812_init's max_leds / 2; 0 = no such limit): two channels past it ask for a
+  // restart to resize.
+  lm_set_led_parallel(ws2812_parallel_leds());
+  lm_set_never_gpios(lm_pins::kNever, sizeof lm_pins::kNever / sizeof *lm_pins::kNever);
   // Install this board's static capability descriptor (GPIO safety catalog + LED
   // modes), compiled from board_caps.textproto and embedded in the image, so the
   // app's Hardware Setup pin picker reflects THIS board. Ignored if it can't
@@ -6813,12 +7003,20 @@ void setup() {
     // The hardware RTC's config and last write-back (rtc_ffi.rs), probed in sensor_begin.
     lm_rtc_configure(prefs.getUShort("rtc_cfg", 0), prefs.getLong64("rtc_wb", 0));
     sensor_begin(prefs.getInt("sens_en", LM_SENSOR_ENABLED) != 0,
-                 prefs.getInt("sens_sda", LM_SENSOR_SDA), prefs.getInt("sens_scl", LM_SENSOR_SCL),
-                 prefs.getInt("sens_int", LM_SENSOR_INT), g_hw_gpio0, g_hw_gpio1,
+                 lm_pins::usable(prefs.getInt("sens_sda", LM_SENSOR_SDA), LM_SENSOR_SDA),
+                 lm_pins::usable(prefs.getInt("sens_scl", LM_SENSOR_SCL), LM_SENSOR_SCL),
+                 lm_pins::usable(prefs.getInt("sens_int", LM_SENSOR_INT), LM_SENSOR_INT), g_hw_gpio0, g_hw_gpio1,
                  cal_len ? cal : nullptr, cal_len);
     // The driver that was running (kDriverPath), now that the driver host is installed.
     // Under the player mutex like a live submit_driver (render may already run).
-    if (fs_ok) {
+    bool run_driver = fs_ok;
+#if CONFIG_IDF_TARGET_ESP32P4
+    if (safe_start_active()) {
+      run_driver = false;
+      safe_start_left_off("driver");
+    }
+#endif
+    if (run_driver) {
       xSemaphoreTake(player_mutex, portMAX_DELAY);
       fs_replay(kDriverPath);
       xSemaphoreGive(player_mutex);
@@ -6869,6 +7067,9 @@ void setup() {
   tx_atten_begin();  // the TX power cap (a HITL rig's close-range DUT), before the radio starts
   // Heapless transport: our own MAC/WPA2/CCMP/DHCP/TCP + the per-device TLS server on :443.
   netstack_setup();
+#if defined(LM_NETOUT)
+  netout_app_start_ethernet();  // after the link, whose driver it must not starve
+#endif
 #endif
 
   // Drive the LEDs from a dedicated high-priority task so the pattern cadence
@@ -7177,6 +7378,9 @@ void loop() {
   }
   if (g_reboot_at_ms && (int32_t)(millis() - g_reboot_at_ms) >= 0) {
     Log().printf("[led] restarting to resize the LED buffers\n");
+#if CONFIG_IDF_TARGET_ESP32P4
+    lm_quiesce_for_restart();  // render, LED, DDP and Ethernet DMA stopped first
+#endif
     netstack_prepare_restart();  // a planned restart: leave the AP first (join_guard.h)
     delay(50);  // let the log drain
     esp_restart();
@@ -7270,6 +7474,9 @@ void loop() {
       seen_at = now_ms;
     }
     bool render_alive = seen_at != 0 && now_ms - seen_at < 2000;
+#if CONFIG_IDF_TARGET_ESP32P4
+    safe_start_poll(link_front_end_up(), render_alive);
+#endif
 #if defined(LM_NETSTACK)
     // Offline / manual (outside a join window): the board isn't supposed to reach a
     // network, so a fresh update's health is judged on rendering alone — it must never
@@ -7283,6 +7490,9 @@ void loop() {
   }
   if (fs_ok) {
     LOOP_TIMED("fx_sel_save", flush_fx_sel_save());
+#if LM_FS_ONE_PER_PASS
+    LOOP_TIMED("fs_wq", fs_wq_loop_pass());
+#endif
   }
   LOOP_TIMED("perf_report", emit_perf_report_if_due());
   emit_fps_lag_if_changed();
@@ -7456,6 +7666,9 @@ static constexpr UBaseType_t kFsWriterPrio = tskIDLE_PRIORITY + 2;
 static uint32_t g_fs_writer_free_min = UINT32_MAX;  // its least free stack seen (bytes)
 static uint32_t g_fs_async_n = 0;                    // ops queued / done in place (no room)
 static uint32_t g_fs_async_inplace = 0;
+#if LM_FS_ONE_PER_PASS
+static uint32_t g_fs_writer_refused = 0;  // writer tasks refused (no heap for the stack)
+#endif
 
 static void fs_wq_lock() { xSemaphoreTake(g_fs_wq_mtx, portMAX_DELAY); }
 static void fs_wq_unlock() { xSemaphoreGive(g_fs_wq_mtx); }
@@ -7553,6 +7766,13 @@ static void fs_wq_apply(const fs_wq::Op &op) {
 
 static void fs_writer_task(void *) {
   for (;;) {
+#if LM_FS_ONE_PER_PASS
+    fs_wq_lock();
+    const bool held = g_fs_hold;
+    if (held) g_fs_writer_on = false;  // (the release starts the writing again)
+    fs_wq_unlock();
+    if (held) break;
+#endif
     const int r = fs_wq::step(g_fs_wq, fs_wq_lock, fs_wq_unlock, fs_wq_apply, fs_wq_free);
     if (r < 0) {
       vTaskDelay(1);  // a drain on another task has an op in flight
@@ -7611,8 +7831,13 @@ static void fs_remove(const char *path) {
 
 // Queue a write of `a ++ b` (or a removal) of `path` for the writer task. false: not queued
 // (no heap, queue full): the caller does it in place, as before.
+#if LM_FS_ONE_PER_PASS
+static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_len,
+                      bool remove_op, bool next) {
+#else
 static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_len,
                       bool remove_op) {
+#endif
   if (!fs_ok) return false;
   if (g_fs_wq_mtx == nullptr) {
     g_fs_wq_mtx = xSemaphoreCreateMutex();  // (loopTask: the only task that queues)
@@ -7623,8 +7848,16 @@ static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const ui
   if (op == nullptr) return false;
   fs_wq::Op *gone = nullptr;
   fs_wq_lock();
+#if LM_FS_ONE_PER_PASS
+  const bool ok = next ? g_fs_wq.put_next(op, &gone, kEffectPath, kEffectSelPath) : g_fs_wq.put(op, &gone);
+#else
   const bool ok = g_fs_wq.put(op, &gone);
+#endif
+#if LM_FS_ONE_PER_PASS
+  const bool spawn = ok && !g_fs_writer_on && !g_fs_hold;
+#else
   const bool spawn = ok && !g_fs_writer_on;
+#endif
   if (spawn) g_fs_writer_on = true;
   fs_wq_unlock();
   free(gone);
@@ -7638,11 +7871,73 @@ static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const ui
     fs_wq_lock();
     g_fs_writer_on = false;
     fs_wq_unlock();
+#if LM_FS_ONE_PER_PASS
+    g_fs_writer_refused++;  // no heap for the task: the loop writes it, one file per pass
+#else
     g_fs_async_inplace++;
     fs_wq_drain_here();  // no heap for the task: write it here, as before
+#endif
   }
   return true;
 }
+
+#if LM_FS_ONE_PER_PASS
+// The phone net's hold (mesh_glue.h phone_net, each loop pass with its state): on from telling
+// the mesh until the phone's link has ended. Off starts the writing at once. A planned restart
+// or an update writes everything anyway (fs_wq_on_restart ignores the hold).
+extern "C" void lm_fs_hold(bool on) {
+  if (g_fs_wq_mtx == nullptr) {
+    g_fs_hold = on;
+    return;
+  }
+  fs_wq_lock();
+  const bool was = g_fs_hold;
+  g_fs_hold = on;
+  fs_wq_unlock();
+  if (was && !on) fs_wq_loop_pass();
+}
+
+// No writer task: the queued op of `path` onto the flash now, on loopTask (an effect save's
+// answer waits for its fx.pb, as when the whole queue was written here).
+static void fs_wq_write_now(const char *path) {
+  fs_wq_lock();
+  const bool task = g_fs_writer_on || g_fs_hold;  // (held: it stays queued)
+  fs_wq_unlock();
+  if (task) return;
+  const uint32_t prio = lm_prio_below_render();
+  if (fs_wq::step_path(g_fs_wq, path, fs_wq_lock, fs_wq_unlock, fs_wq_apply, fs_wq_free) > 0) g_fs_async_inplace++;
+  lm_prio_restore(prio);
+}
+
+// Each loop pass: queued ops and no writer task: try the task again (the heap may be back),
+// else write ONE op here, the oldest. The phone is answered between two of them.
+static void fs_wq_loop_pass() {
+  if (g_fs_wq_mtx == nullptr) return;
+  fs_wq_lock();
+  const bool work = !g_fs_wq.idle() && !g_fs_writer_on && !g_fs_hold;
+  if (work) g_fs_writer_on = true;
+  fs_wq_unlock();
+  if (!work) return;
+  if (xTaskCreate(fs_writer_task, "fsw", kFsWriterStack, nullptr, kFsWriterPrio, nullptr) == pdPASS) return;
+  fs_wq_lock();
+  g_fs_writer_on = false;
+  fs_wq_unlock();
+  g_fs_writer_refused++;
+  const uint32_t prio = lm_prio_below_render();
+  const int r = fs_wq::step(g_fs_wq, fs_wq_lock, fs_wq_unlock, fs_wq_apply, fs_wq_free);
+  lm_prio_restore(prio);
+  if (r <= 0) return;
+  g_fs_async_inplace++;
+  fs_wq_lock();
+  const int left = g_fs_wq.queued();
+  fs_wq_unlock();
+  if (left == 0) {
+    Log().printf("[fs] loop wrote the queue: %lu queued, %lu in place, task refused %lu\n",
+                 (unsigned long)g_fs_async_n, (unsigned long)g_fs_async_inplace,
+                 (unsigned long)g_fs_writer_refused);
+  }
+}
+#endif
 
 // The control link's writes (an effect change's fx.pb, the coalesced fx_sel.pb, keypoints,
 // the effect store), off loopTask. In place when the queue can't take them.
@@ -7658,8 +7953,20 @@ static void fs_remove_async(const char *path) {
 // A new deck-A effect (an upload, a store load, a mesh share): its frame resumes at boot, and
 // the old effect's selection / uniforms go, in that order.
 static void fs_persist_effect(const uint8_t *frame, size_t len) {
+#if LM_FS_ONE_PER_PASS
+  g_mesh_unsaved = nullptr;  // this one is newer
+  // As before: the frame, then the old selection's removal. With no writer task both are on
+  // the flash before the answer, in the same pass: a power cut between them (one removal, ~3 ms)
+  // leaves the new effect with the old selection. (Through the writer task that gap is the
+  // task's wait between two ops.) mesh_look.bin follows next (lm_mesh_look_store).
   fs_write_async(kEffectPath, frame, len);
   fs_remove_async(kEffectSelPath);
+  fs_wq_write_now(kEffectPath);
+  fs_wq_write_now(kEffectSelPath);
+#else
+  fs_write_async(kEffectPath, frame, len);
+  fs_remove_async(kEffectSelPath);
+#endif
 }
 
 // Uniform keypoint store hooks (ffi.rs lm_kp_set_store): one small file per
@@ -8056,3 +8363,97 @@ static int32_t fxs_fs_write(const uint8_t *name, size_t len, const uint8_t *a, s
   if (fs_defer(path, a, a_len, b, b_len, false)) return 0;
   return fs_write_parts(path, a, a_len, b, b_len) ? 0 : -1;
 }
+
+#if defined(LM_NETSTACK) && CONFIG_IDF_TARGET_ESP32C6
+#include "firmware/player_app/mesh_led_limit.h"
+#include "firmware/player_app/mesh_phone_net.h"
+// May this LED setup turn the mesh on (mesh_glue.h on())? The stored counts, as led_store_begin
+// reads them at the next boot, so a join is never granted that a restart would take back. (At
+// the end of the file: the P4's program, which has no use for it, keeps its line numbers.)
+extern "C" uint32_t lm_mesh_leds_ok() {
+  Preferences p;
+  p.begin("ledmapper", true);
+  const int n0 = p.getInt("hw_len0", 0), n1 = p.getInt("hw_len1", 0);
+  p.end();
+  const uint32_t most = LM_MAX_LEDS_PER_CHANNEL;
+  const uint32_t c0 = n0 > 0 ? ((uint32_t)n0 < most ? (uint32_t)n0 : most) : 0;
+  const uint32_t c1 = n1 > 0 ? ((uint32_t)n1 < most ? (uint32_t)n1 : most) : 0;
+  const uint32_t cap = c0 + c1 > kDefaultLedCapacity ? c0 + c1 : kDefaultLedCapacity;
+  return lm_mesh_led_limit::fits(cap, led_dma_leds(cap, c0, c1)) ? 1 : 0;
+}
+
+// Refusals of the memory Bluetooth asks for since the first call (mesh_glue.h phone_net). Any
+// task or an interrupt may be refused.
+static uint32_t g_bt_refused = 0;
+static void on_heap_refused(size_t size, uint32_t caps, const char *fn) {
+  if (lm_mesh_phone_net::counts(size, caps & MALLOC_CAP_DMA, caps & MALLOC_CAP_INTERNAL, improv_ble_central_connected()))
+    __atomic_fetch_add(&g_bt_refused, 1, __ATOMIC_RELAXED);
+  on_heap_alloc_failed(size, caps, fn);
+}
+extern "C" uint32_t lm_heap_refused() {
+  static bool watching = false;
+  if (!watching) {
+    watching = true;
+    heap_caps_register_failed_alloc_callback(on_heap_refused);
+  }
+  return __atomic_load_n(&g_bt_refused, __ATOMIC_RELAXED);
+}
+
+// dispatch_plain's answer to a driver refused for want of memory (driver_again.h): the same
+// frame once more after the pending writes. Without the player mutex while it waits, so the
+// lights run on.
+__attribute__((noinline)) static int32_t driver_again(const uint8_t *msg, size_t len, int32_t n) {
+  if (n <= 0 || lm_envelope_arm(msg, len) != kArmSubmitDriver || memmem(tx, (size_t)n, "no_memory", 9) == nullptr)
+    return n;
+  const uint32_t ms = lm_driver_again::settle(
+      [] {
+        if (g_fs_wq_mtx == nullptr) return true;
+#if LM_FS_ONE_PER_PASS
+        if (g_fs_hold) return true;  // held writes: not now
+        fs_wq_loop_pass();  // no writer task: this wait is on the loop that writes them
+#endif
+        fs_wq_lock();
+        const bool done = !g_fs_writer_on && g_fs_wq.idle();
+        fs_wq_unlock();
+        return done;
+      },
+      [] { return heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >= lm_driver_again::kRoom; },
+      [](uint32_t t) { vTaskDelay(pdMS_TO_TICKS(t)); });
+  const lm_driver_again::Out out = lm_driver_again::second_try(
+      [&] {
+        const int64_t now = (int64_t)millis();
+        xSemaphoreTake(player_mutex, portMAX_DELAY);
+        g_fs_defer = true;
+        n = lm_player_handle(msg, len, now, now, tx, sizeof tx);
+        g_fs_defer = false;
+        xSemaphoreGive(player_mutex);
+        return n > 0 && lm_envelope_arm(tx, (size_t)n) == kArmDriverState;
+      },
+      [&] {
+        // Its answer goes behind the refusal in tx, which is what the client gets.
+        FILE *f = n > 0 && (size_t)n < sizeof tx / 2 ? fs_open(kDriverPath, "rb") : nullptr;
+        if (f == nullptr) return false;
+        fseek(f, 0, SEEK_END);
+        const long size = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        uint8_t *buf = size > 0 && (size_t)size <= kRxCap ? rx_stage_get((size_t)size) : nullptr;
+        const bool got = buf != nullptr && fread(buf, 1, (size_t)size, f) == (size_t)size;
+        fclose(f);
+        int32_t r = 0;
+        uint8_t *re = tx + sizeof tx / 2;
+        if (got) {
+          xSemaphoreTake(player_mutex, portMAX_DELAY);
+          r = lm_player_replay(buf, (size_t)size, (int64_t)millis(), re, sizeof tx / 2);
+          xSemaphoreGive(player_mutex);
+        }
+        rx_stage_put(buf);
+        return r > 0 && lm_envelope_arm(re, (size_t)r) == kArmDriverState;
+      });
+  Log().printf("[drv] no memory for the driver: waited %lu ms for the pending writes, second try %s\n",
+               (unsigned long)ms,
+               out == lm_driver_again::Out::kLoaded    ? "ok"
+               : out == lm_driver_again::Out::kOldBack ? "refused, the stored driver is back"
+                                                       : "refused, no driver runs");
+  return n;
+}
+#endif
