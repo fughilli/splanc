@@ -6876,7 +6876,7 @@ static void led_store_begin() {
   // is left of the internal DMA heap (esp_get_free_heap_size counts the PSRAM too).
   if (!link_reserve_buffers()) Log().printf("[led] no room for the C6 link's buffers\n");
 #if defined(LM_NETOUT)
-  if (netout_app_stored_ethernet() && !net_arena_take_eth())
+  if (!safe_start_active() && netout_app_stored_ethernet() && !net_arena_take_eth())
     Log().printf("[led] no room for Ethernet's reserve (%u B)\n", (unsigned)kNetArenaEthBytes);
 #endif
   const uint32_t heap = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
@@ -7475,9 +7475,16 @@ void setup() {
   // OTA (docs/design/ota.md): crash-loop guard + the health deadline of a fresh install.
   boot_step(lm_bootmark::kOtaBoot);
   ota_app_boot();
-#if !defined(LM_LINK)
   // Safe start (docs/design/safe-start.md): after failed starts in a row, one without the
   // saved settings that can cause them; then the loader.
+#if defined(LM_LINK)
+  // A P4's way out is its C6, once that has run our front end. No loader to hand over to.
+  safe_start_boot(link_had_front_end(), /*has_loader=*/false);
+  if (safe_start_active() && g_n_modules > 0) {
+    g_n_modules = 0;
+    safe_start_left_off("tracker");
+  }
+#else
   if (safe_start_boot(true, ota_app_has_loader()) == lm_safestart::Start::kLoader) ota_app_to_loader();
 #endif
 #if defined(LM_MESH_DEVKEY)
@@ -8179,7 +8186,9 @@ void loop() {
       seen_at = now_ms;
     }
     bool render_alive = seen_at != 0 && now_ms - seen_at < 2000;
-#if !defined(LM_LINK)
+#if defined(LM_LINK)
+    safe_start_poll(link_front_end_up(), render_alive);
+#else
     // A healthy lamp's Bluetooth is up whatever the router does.
 #if defined(LM_NETSTACK)
     safe_start_poll(improv_ble_up() || netstack_leased(), render_alive);

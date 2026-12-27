@@ -443,6 +443,8 @@ bool eth_p4_phy_power(bool on) {
   return esp_eth_ioctl(s_eth, ETH_CMD_WRITE_PHY_REG, &rw) == ESP_OK;
 }
 
+void eth_p4_hold(const char *why) { s_error = why; }
+
 void eth_p4_status(NetoutLinkStatus *st) {
   if (!st) return;
   memset(st, 0, sizeof *st);
