@@ -527,19 +527,38 @@ link picks the first reason that applies:
    holds the key: while it searches, and while it joins a mesh it heard on the air, the
    parent scan waits, for up to 20 s (`WIFI_JOIN_US`). The scan would take the shared radio
    and the BLE controller's heap from the join (HITL touch-r1). A search that heard no mesh
-   on Wi-Fi has already failed, so a BLE-only lamp looks for a parent at once.
+   on Wi-Fi has already failed, so a BLE-only lamp looks for a parent soon: 3 s after it
+   joined (`JOIN_LISTEN_US`), which is time enough to hear a member that is on Wi-Fi (they send
+   a beacon every 0.5 s).
 3. **Discover.** The app's Nearby list is open, and a linkable lamp in no mesh is heard
    only by its beacon, so its key hash is unknown. The link reads its hello, then closes.
 
 For Deliver and Discover several members may hear the same lamp. Each waits a delay that
 grows as its RSSI weakens (0 at −40 dBm, 4 s at −80 dBm), so the strongest links first. The
 peripheral takes one connection, and a loser's attempt times out. These attempts back off for
-2 minutes per (device, reason). An orphan tries the same parent again after 10 s, and a
+2 minutes per device (Discover) or 20 s (Deliver), and after a Discover attempt that found
+nobody no other starts for 30 s. An orphan tries the same parent again after 10 s, and a
 stronger one at once. A Deliver or Parent link stays while its peer has no other
 path (only the air or IP counts: the peer's own frames over the link make it a neighbour
-too). It closes after 5 minutes with no traffic once the peer is reachable elsewhere. A
+too). It closes once the peer is reachable elsewhere, 3 s after it came up at the earliest:
+until then neither lamp takes a phone's Bluetooth connection. A
 discovery link closes once the hello is in, or after 12 s. A lamp that joined (its beacon
 names this mesh) leaves the nearby table and any pending delivery.
+
+**What an attempt costs Wi-Fi.** The lamp hears no Wi-Fi while it listens for the peer's
+advert. A change the app sends has 150 ms to arrive, and mesh repeats come after 400 ms, so what
+counts is that a frame's quick radio retries reach past one window. Measured on six C6s (two
+rigs, 2026-12-26), the first copy of a change was lost 26 times in 35 with 30 ms windows back
+to back (19 changes never arrived), 7 times in 110 with 30 ms of every 60, and never in 431 with
+windows of 2.5 to 5 ms (12 to 33 % of the time). Short windows find the peer later: a link is up
+in 0.14 s (median) and 0.54 s at most with the whole radio, 0.5 s and 3.2 s with 3.75 ms of every
+15 (about 60 attempts each, −24 to −73 dBm). So each reason gets its own shape:
+
+- **Discover: 3.75 ms of every 15** (`CONNECT_GENTLE`), for up to 4 s. Nobody waits for it.
+- **Deliver: the whole radio, for 1 s at most** (`CONNECT_FULL`, `DELIVER_CONNECT_US`). Somebody
+  has just pressed Add. A change's copies go out 0, 400 and 1,200 ms after it is sent, so one of
+  them always falls outside.
+- **Parent: the whole radio**, for up to 4 s. Wi-Fi carries nothing for an orphan.
 
 Invites are delivered only to a target heard on Wi-Fi or over a live link. Previously, a
 beacon alone counted as "heard", which spent the delivery's tries on the air before a link
@@ -928,11 +947,12 @@ Owner rule: a mesh member never needs the router. The backhaul is raw 802.11 fra
 
 - **Where a camped member sits:** `MeshState.channel`. It is persisted (`/lfs/mesh.bin`, flags bit 4 = camp), so a reboot comes back camped on it with no join attempt.
 - **Following the mesh.** When our mesh's adverts announce another channel (`ChannelRule`'s `Camp{to}`, which until now was only reported), the member retunes and persists the new channel.
-- **Lost.** If no frame of our mesh is heard for `CAMP_LOST_US` = 8 s (an advert, or a sealed frame that opens), the member sweeps for it:
-  - order 1, 6, 11, then 2–5, 7–10, 12–13, dwelling 1.1 s on each (adverts are 1 s);
+- **Lost.** If no frame of our mesh is heard for `CAMP_LOST_US` = 8 s of listening (an advert, or a sealed frame that opens), the member sweeps for it. Time the radio spends in the lamp's own Bluetooth connect does not count: in train 1227-485 two such connects kept a camped member deaf for about 7 s, it swept, and it lost every control for the rest of the phase. The sweep:
+  - first stays 2.2 s more on home (two advert periods), so one missed advert costs no channel change;
+  - then 1, 6, 11, then 2–5, 7–10, 12–13 with home skipped, dwelling 1.1 s on each (adverts are 1 s); a dwell the lamp's own connect interrupts starts again;
   - it stops at the first advert of its mesh, adopts that channel and persists it;
   - this is the straggler recovery of §17.3, so `ChannelMove` and the BLE-link shortcut, once built, only make it faster.
-- **AP-anchored meshes.** When the router changes channel, the gateway follows it (`Followed`) and its adverts announce the new channel. Members that heard the announcement retune at once; the others find it by sweeping (worst case about 8 + 13 × 1.1 ≈ 23 s).
+- **AP-anchored meshes.** When the router changes channel, the gateway follows it (`Followed`) and its adverts announce the new channel. Members that heard the announcement retune at once; the others find it by sweeping (worst case about 8 + 2.2 + 12 × 1.1 ≈ 23.4 s, plus the deaf time of its own Bluetooth connects).
 
 ### 18.3 Firmware
 

@@ -1,0 +1,1 @@
+import{c as e}from"./espFlasher-BFDJ9iEO.js";export{e as ESP32C2ROM};
