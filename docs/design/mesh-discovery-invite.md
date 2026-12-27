@@ -928,11 +928,12 @@ Owner rule: a mesh member never needs the router. The backhaul is raw 802.11 fra
 
 - **Where a camped member sits:** `MeshState.channel`. It is persisted (`/lfs/mesh.bin`, flags bit 4 = camp), so a reboot comes back camped on it with no join attempt.
 - **Following the mesh.** When our mesh's adverts announce another channel (`ChannelRule`'s `Camp{to}`, which until now was only reported), the member retunes and persists the new channel.
-- **Lost.** If no frame of our mesh is heard for `CAMP_LOST_US` = 8 s (an advert, or a sealed frame that opens), the member sweeps for it:
-  - order 1, 6, 11, then 2–5, 7–10, 12–13, dwelling 1.1 s on each (adverts are 1 s);
+- **Lost.** If no frame of our mesh is heard for `CAMP_LOST_US` = 8 s of listening (an advert, or a sealed frame that opens), the member sweeps for it. Time the radio spends in the lamp's own Bluetooth connect does not count: in train 1227-485 two such connects kept a camped member deaf for about 7 s, it swept, and it lost every control for the rest of the phase. The sweep:
+  - first stays 2.2 s more on home (two advert periods), so one missed advert costs no channel change;
+  - then 1, 6, 11, then 2–5, 7–10, 12–13 with home skipped, dwelling 1.1 s on each (adverts are 1 s); a dwell the lamp's own connect interrupts starts again;
   - it stops at the first advert of its mesh, adopts that channel and persists it;
   - this is the straggler recovery of §17.3, so `ChannelMove` and the BLE-link shortcut, once built, only make it faster.
-- **AP-anchored meshes.** When the router changes channel, the gateway follows it (`Followed`) and its adverts announce the new channel. Members that heard the announcement retune at once; the others find it by sweeping (worst case about 8 + 13 × 1.1 ≈ 23 s).
+- **AP-anchored meshes.** When the router changes channel, the gateway follows it (`Followed`) and its adverts announce the new channel. Members that heard the announcement retune at once; the others find it by sweeping (worst case about 8 + 2.2 + 12 × 1.1 ≈ 23.4 s, plus the deaf time of its own Bluetooth connects).
 
 ### 18.3 Firmware
 

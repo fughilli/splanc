@@ -2576,8 +2576,15 @@ mod tests {
                 ns_mesh_tick(m, t, 6, 0);
             }
             assert_eq!(ns_mesh_get(m, 16), 6);
-            // Nothing of the mesh heard for 8 s: the sweep starts on 1 (1/6/11 first, not home).
+            // Nothing of the mesh heard for 8 s: the sweep stays on home two advert periods
+            // more, then starts on 1 (1/6/11 first, home skipped).
             while t < splanc_mesh::camp::CAMP_LOST_US + 10_000 {
+                t += 5_000;
+                ns_mesh_tick(m, t, 6, 0);
+            }
+            assert!((*m).stack.camp.sweeping());
+            assert_eq!(ns_mesh_get(m, 16), 6, "sweeping: home first");
+            while t < splanc_mesh::camp::CAMP_LOST_US + splanc_mesh::camp::HOME_DWELL_US + 20_000 {
                 t += 5_000;
                 ns_mesh_tick(m, t, 6, 0);
             }
@@ -2591,12 +2598,12 @@ mod tests {
             assert_eq!(ns_mesh_set(m, 31, 13), 1);
             assert_eq!((*m).stack.membership.state.unwrap().channel, 13);
             // (Camp was just turned back on: its lost clock starts now.)
-            let t2 = t + 10_000 + splanc_mesh::camp::CAMP_LOST_US;
+            let t2 = t + 10_000 + splanc_mesh::camp::CAMP_LOST_US + splanc_mesh::camp::HOME_DWELL_US + 10_000;
             while t < t2 {
                 t += 5_000;
                 ns_mesh_tick(m, t, 13, 0);
             }
-            assert_eq!(ns_mesh_get(m, 16), 1, "lost on 13: sweeping from 1");
+            assert_eq!(ns_mesh_get(m, 16), 1, "lost on 13: sweeping from 1 after the home dwell");
         }
     }
 
