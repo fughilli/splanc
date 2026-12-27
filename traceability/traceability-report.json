@@ -20,9 +20,9 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 5874,
+    "test_cases": 5887,
     "test_cases_owned": 1039,
-    "test_cases_unowned": 4835,
+    "test_cases_unowned": 4848,
     "test_cases_quarantined": 0,
     "gaps": 74
   },
@@ -4692,7 +4692,7 @@
         "ran": true
       },
       "//web:client_test": {
-        "cases": 48,
+        "cases": 59,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -5118,7 +5118,7 @@
         "ran": true
       },
       "//web:effectTune_test": {
-        "cases": 1,
+        "cases": 3,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -45657,6 +45657,16 @@
       "file": "web/dist-test/tests/client.test.js"
     },
     {
+      "case": "//web:client_test#client::a map upload keeps waiting for its answer",
+      "target": "//web:client_test",
+      "path": "client::a map upload keeps waiting for its answer",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/client.test.js"
+    },
+    {
       "case": "//web:client_test#client::a mesh_admin sent while a get_mesh waits for its answer is queued and sent, not refused",
       "target": "//web:client_test",
       "path": "client::a mesh_admin sent while a get_mesh waits for its answer is queued and sent, not refused",
@@ -45717,6 +45727,36 @@
       "file": "web/dist-test/tests/client.test.js"
     },
     {
+      "case": "//web:client_test#client::a second try after an upload the lamp dropped is sent as usual",
+      "target": "//web:client_test",
+      "path": "client::a second try after an upload the lamp dropped is sent as usual",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/client.test.js"
+    },
+    {
+      "case": "//web:client_test#client::a second try of the same effect takes the first one's late answer and sends nothing",
+      "target": "//web:client_test",
+      "path": "client::a second try of the same effect takes the first one's late answer and sends nothing",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/client.test.js"
+    },
+    {
+      "case": "//web:client_test#client::a second try waits until the lamp is done with the first, then sends",
+      "target": "//web:client_test",
+      "path": "client::a second try waits until the lamp is done with the first, then sends",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/client.test.js"
+    },
+    {
       "case": "//web:client_test#client::a sensor setup tapped while a driver_state poll waits goes out after it, never refused",
       "target": "//web:client_test",
       "path": "client::a sensor setup tapped while a driver_state poll waits goes out after it, never refused",
@@ -45750,6 +45790,16 @@
       "case": "//web:client_test#client::a session the device hands to another client (close 4001) is not reconnected (#444)",
       "target": "//web:client_test",
       "path": "client::a session the device hands to another client (close 4001) is not reconnected (#444)",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/client.test.js"
+    },
+    {
+      "case": "//web:client_test#client::a sharded effect fails when a window gets no answer",
+      "target": "//web:client_test",
+      "path": "client::a sharded effect fails when a window gets no answer",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -45797,9 +45847,39 @@
       "file": "web/dist-test/tests/client.test.js"
     },
     {
+      "case": "//web:client_test#client::a whole-mesh effect that gets no answer says it may not have reached the fixtures",
+      "target": "//web:client_test",
+      "path": "client::a whole-mesh effect that gets no answer says it may not have reached the fixtures",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/client.test.js"
+    },
+    {
+      "case": "//web:client_test#client::an answer after the deadline takes the failure back, and no other request gets it",
+      "target": "//web:client_test",
+      "path": "client::an answer after the deadline takes the failure back, and no other request gets it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/client.test.js"
+    },
+    {
       "case": "//web:client_test#client::an attempt nothing answers is never taken for an untrusted cert: it reports a timeout and retries (#444)",
       "target": "//web:client_test",
       "path": "client::an attempt nothing answers is never taken for an untrusted cert: it reports a timeout and retries (#444)",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/client.test.js"
+    },
+    {
+      "case": "//web:client_test#client::an effect the lamp never answers fails with what to do, and the link stays",
+      "target": "//web:client_test",
+      "path": "client::an effect the lamp never answers fails with what to do, and the link stays",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -45830,6 +45910,16 @@
       "case": "//web:client_test#client::an unacknowledged stop is bounded, recycles the wedged link, and is re-delivered on reconnect",
       "target": "//web:client_test",
       "path": "client::an unacknowledged stop is bounded, recycles the wedged link, and is re-delivered on reconnect",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/client.test.js"
+    },
+    {
+      "case": "//web:client_test#client::an upload that still moves is never given up on, however long it takes",
+      "target": "//web:client_test",
+      "path": "client::an upload that still moves is never given up on, however long it takes",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -45947,6 +46037,16 @@
       "file": "web/dist-test/tests/client.test.js"
     },
     {
+      "case": "//web:client_test#client::pipelined windows on a weak link: slow is fine, standing still is not",
+      "target": "//web:client_test",
+      "path": "client::pipelined windows on a weak link: slow is fine, standing still is not",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/client.test.js"
+    },
+    {
       "case": "//web:client_test#client::rapid setUniforms are all sent (fire-and-forget, not dropped by single-flight)",
       "target": "//web:client_test",
       "path": "client::rapid setUniforms are all sent (fire-and-forget, not dropped by single-flight)",
@@ -45970,6 +46070,16 @@
       "case": "//web:client_test#client::setCountingPattern refuses more than 32 blocks before sending; a device refusal rejects",
       "target": "//web:client_test",
       "path": "client::setCountingPattern refuses more than 32 blocks before sending; a device refusal rejects",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/client.test.js"
+    },
+    {
+      "case": "//web:client_test#client::sliders moved during an unanswered upload don't put its end off",
+      "target": "//web:client_test",
+      "path": "client::sliders moved during an unanswered upload don't put its end off",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -50917,6 +51027,26 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/effectTopology.test.js"
+    },
+    {
+      "case": "//web:effectTune_test#effectTune::a lamp that answers late: the sheet takes the failure back by itself",
+      "target": "//web:effectTune_test",
+      "path": "effectTune::a lamp that answers late: the sheet takes the failure back by itself",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectTune.test.js"
+    },
+    {
+      "case": "//web:effectTune_test#effectTune::a lamp that never answers: the sheet says what to do and offers another try",
+      "target": "//web:effectTune_test",
+      "path": "effectTune::a lamp that never answers: the sheet says what to do and offers another try",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectTune.test.js"
     },
     {
       "case": "//web:effectTune_test#effectTune::a new fixture gets the open effect even while the old fixture is finishing a send",
