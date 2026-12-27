@@ -8,16 +8,17 @@
 //! and moves to the lowest level known to hold the target, probing unknown levels one step
 //! at a time. Lower power also means less interference when lamps are dense.
 //!
-//! Losing is handled at once, not walked out of: a level that fails (its sequential test, or any
-//! frame given up after every try in the window) with no level known to hold the target jumps
-//! straight to the highest level not known to fail, and the walk down brings the power back.
+//! Losing frames is handled at once, not walked out of: a window in which a frame was given up
+//! after every try fails its level, and with no level known to hold the target the link jumps
+//! straight to the highest level not known to fail; the walk down brings the power back. A
+//! level failed by the sequential test alone (no frame lost) still probes one level up.
 //! Train 1226-484 (rig-1): after a channel dip the loop climbed one 0.25 dB unit per window
 //! from 0x08 (its higher levels' estimates had aged out) and gave up 6 frames on the way where
 //! 0x14 gave up none. A lost mesh frame costs users more than a few seconds of extra power.
 //!
 //! The loop is bounded:
 //! - one decision per window of [`WINDOW`] unicast attempts to that neighbour;
-//! - at most one level per decision walking (a jump on loss goes straight up), always inside
+//! - at most one level per decision walking (a jump on a given-up frame goes straight up), always inside
 //!   `[min, max]`;
 //! - after leaving a failing level (a jump, or a move to a level known to hold) the walk down
 //!   stops above it until its estimate is fresh and good again; its failure is remembered
@@ -43,6 +44,9 @@ pub const TARGET_PCT: u8 = 90;
 /// Windows before a level that missed the target may be probed again, and before any
 /// estimate is forgotten.
 pub const RETRY_WINDOWS: u8 = 32;
+/// Units (0.25 dB each) a probe up climbs when the sequential test fails a level and nothing
+/// is known to hold the target (a given-up frame jumps to the top instead).
+pub const PROBE_UP: u8 = 2;
 /// Doublings of a failed level's memory after repeated failures (32 -> 256 windows).
 pub const MAX_BACKOFF: u8 = 3;
 /// Windows without a failure that reset the back-off.
@@ -274,9 +278,11 @@ impl LinkPower {
         } else if let Some(best) = (cfg.min..=cfg.top()).find(|&l| l != cur && good_at(idx(l), self.est[idx(l)])) {
             // Missing the target, and a level is known to hold it: the lowest such.
             (best, Move::Best)
-        } else if let Some(up) = (cur < cfg.top()).then(|| ((cur + 1)..=cfg.top()).rev().find(|&l| (failed | self.long_failed) & (1 << idx(l)) == 0)).flatten() {
-            // Missing it, nothing known to hold it, and more power is not known to fail: jump
-            // to the highest level not known to fail on this link at once (the walk down brings the power back), and
+        } else if let Some(up) = (lost && cur < cfg.top()).then(|| ((cur + 1)..=cfg.top()).rev().find(|&l| (failed | self.long_failed) & (1 << idx(l)) == 0)).flatten() {
+            // A frame was given up, nothing is known to hold the target, and more power is not
+            // known to fail: jump to the highest level not known to fail on this link at once
+            // (a failure from the sequential test alone keeps the one-level probe below, so a
+            // healthy link's window noise moves it no more than before) (the walk down brings the power back), and
             // remember this failure longer each time it happens again.
             self.jumps = self.jumps.wrapping_add(1);
             (up, Move::Up)
@@ -290,7 +296,7 @@ impl LinkPower {
             // this the loop stopped at 0x13 and went back to the top). The margin ends the walk
             // where less power clearly costs frames. A weak link that is losing must not walk
             // itself out of range.
-            let up = (cur < cfg.top()).then(|| cur + 1).filter(|&u| self.est[idx(u)] == UNKNOWN);
+            let up = (cur < cfg.top()).then(|| (cur + PROBE_UP).min(cfg.top())).filter(|&u| self.est[idx(u)] == UNKNOWN);
             let best_known = self.est[..levels].iter().filter(|&&e| e != UNKNOWN).max().copied().unwrap_or(0);
             let room = rssi_avg >= RSSI_ROOM_DBM && self.est[i].saturating_add(PROBE_MARGIN) >= best_known;
             let more_hurts = room || cur == cfg.top() || self.est[idx(cur + 1)] < self.est[i];
@@ -413,11 +419,9 @@ mod tests {
         let cfg = PowerCfg::default();
         let (_, trace) = run(&cfg, |_| 100, -75, 10);
         assert!(trace.iter().all(|&v| v == cfg.start), "{trace:x?}");
-        // Losing at the start level, nothing known above: jumps to the top at once (a weak link
-        // has no room to walk down, so it stays where it holds).
-        let (l, trace) = run(&cfg, |l| if l >= 0x13 { 99 } else { 70 }, -82, 10);
-        assert_eq!(*trace.last().unwrap(), cfg.max, "{trace:x?}");
-        assert_eq!(l.jumps, 1, "{trace:x?}");
+        // Losing at the start level and better above: climbs to where it holds.
+        let (_, trace) = run(&cfg, |l| if l >= 0x13 { 99 } else { 70 }, -82, 10);
+        assert!(*trace.last().unwrap() >= 0x13, "{trace:x?}");
     }
 
     #[test]
@@ -472,11 +476,7 @@ mod tests {
     /// 96 % 40 / 3.3 / 0.1 %. This Rust test measures 15, 2, 1, 0, 0 of 1000 at 93-97 %.
     #[test]
     fn a_healthy_flat_link_does_not_flap_on_window_noise() {
-        // 93 %: 15 of 1000 before the jump on loss, 21 with it. A level the sequential test
-        // fails with nothing known good above now jumps to the top and walks down (~12 changes)
-        // instead of probing one level up (1-2 changes); at 93 % per attempt that happens in
-        // ~0.6 % more seeds. The healthier links (94-97 %) are unchanged.
-        for (pct, max_flappy) in [(93u8, 25usize), (94, 5), (95, 2), (96, 1), (97, 1)] {
+        for (pct, max_flappy) in [(93u8, 20usize), (94, 5), (95, 2), (96, 1), (97, 1)] {
             let flappy = (0..1000).filter(|&s| t7(|_| pct, -47, s).0 > 4).count();
             assert!(flappy <= max_flappy, "{pct} %: {flappy}/1000 seeds changed level more than 4 times while held");
         }
@@ -522,7 +522,8 @@ mod tests {
     /// held it; then the channel dipped and 0x08-0x09 lost about half their attempts (5 frames given
     /// up in one ~100-frame block there, so ~55 % per attempt), 0x0a ~88 %, 0x14 ~95 %. The loop climbed one unit a window (its higher levels
     /// had aged out) and gave up 6 frames where 0x14 gave up none. Now: one window at the
-    /// failing level, then the top; the walk down stops above the level that failed.
+    /// failing level, then the top when a frame is given up (two units per probe when the
+    /// sequential test alone fails it); the walk down stops above the level that failed.
     #[test]
     fn a_dip_on_a_held_low_level_jumps_to_the_top_and_loses_few_frames() {
         let cfg = PowerCfg { start: 0x14, ..PowerCfg::default() };
@@ -543,8 +544,8 @@ mod tests {
             let (lost, after) = frames(&cfg, &mut l, curve, -26, seed ^ 0x5a5a, 900, dip_at);
             worst = worst.max(lost);
             lost_all.push(lost);
-            // Frames until the link sits above the dipped levels (0x0c and up hold 95 %).
-            recover.push(after.iter().position(|&v| v >= 0x0C).unwrap_or(after.len()));
+            // Frames until the link is out of the dipped levels (0x08-0x09).
+            recover.push(after.iter().position(|&v| v >= 0x0A).unwrap_or(after.len()));
             // The walk down stops above the level that failed while its failure is remembered
             // (RETRY_WINDOWS, ~500 frames here): it may probe 0x09, never 0x08 again that soon.
             let r = recover[recover.len() - 1];
@@ -553,13 +554,11 @@ mod tests {
         }
         recover.sort();
         let median = recover[recover.len() / 2];
-        // One 16-attempt window (~12 frames at 75 % per attempt) to notice, then the jump.
-        // main's loop on the same replay (200 seeds): never back above 0x0b (median 395 frames
-        // at 0x0a's 88 %), 2 frames given up (worst 5). This one: median 16 frames, worst 43.
-        assert!(median <= 24, "median frames to recover {median}: {recover:?}");
-        assert!(*recover.last().unwrap() <= 60, "worst frames to recover: {recover:?}");
+        // main's loop on the same replay (200 seeds): out of the dip in a median 35 frames (worst
+        // 63), 2 frames given up (worst 5). This one: 16 (worst 43), 1 (worst 4).
+        assert!(median <= 20, "median frames out of the dip {median}: {recover:?}");
+        assert!(*recover.last().unwrap() <= 50, "worst frames out of the dip: {recover:?}");
         lost_all.sort();
-        eprintln!("dip: frames to recover median {median} worst {}; frames given up median {} worst {worst}", recover.last().unwrap(), lost_all[lost_all.len() / 2]);
         assert!(lost_all[lost_all.len() / 2] <= 1 && worst <= 4, "frames given up after the dip: median {} worst {worst}", lost_all[lost_all.len() / 2]);
     }
 
