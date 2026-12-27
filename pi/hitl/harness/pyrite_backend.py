@@ -588,6 +588,8 @@ class PyriteReservation(Reservation):
             pattern, grace, arm = argv[4], float(argv[5]), (argv[6:] or [""])[0]
             stop = lambda log: _seen(log, pattern, arm), grace  # noqa: E731
             argv = shlex.split(argv[3])
+        while re.match(r"HITL_FLASH_\w+=", argv[0]):  # a setting of the rig's hitl-flash
+            argv = argv[1:]
         tool = os.path.basename(argv[0])
         if tool == "hitl-flash":
             out = self._hitl_flash(argv[1:])

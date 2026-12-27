@@ -203,6 +203,7 @@ def post_flash(
     att_timeout=30.0,
     valid_timeout=90.0,
     out=None,
+    watch_boot=False,
 ):
     # Send "BOARD <name>" once a second until the app answers "[board] <name>" (the
     # app applies it live), then "WIFI TXATTEN <dB>" once a second until "[wifi]
@@ -210,6 +211,8 @@ def post_flash(
     # then, when wait_valid, keep reading until the app is marked valid. Stops early
     # once the update loader is serving. Echoes what it reads, so a --monitor caller
     # still sees the boot log. Returns boot_state() of everything read.
+    # watch_boot: with the steps done, keep the port open until the boot on it is
+    # complete (complete_boot) plus BOOT_GRACE_S, at most BOOT_TIMEOUT_S.
     import time
 
     import serial
@@ -236,6 +239,7 @@ def post_flash(
     ser, buf, seen = None, b"", 0
     t0 = time.time()
     step, step_end, last = 0, t0 + (steps[0][3] if steps else 0), 0.0
+    boot_end, whole_at = None, None
     try:
         while True:
             now = time.time()
@@ -246,7 +250,16 @@ def post_flash(
                 return state
             if step >= len(steps):
                 if not wait_valid or state[0] == "valid" or now - t0 > valid_timeout:
-                    return state
+                    if not watch_boot:
+                        return state
+                    if boot_end is None:
+                        boot_end = now + BOOT_TIMEOUT_S
+                    if not complete_boot(buf):
+                        whole_at = None
+                    elif whole_at is None:
+                        whole_at = now
+                    if now > boot_end or (whole_at is not None and now - whole_at >= BOOT_GRACE_S):
+                        return state
             elif now > step_end:
                 sys.stderr.write("hitl-flash: WARNING: DUT did not confirm %s\n" % steps[step][0])
                 step += 1
@@ -312,6 +325,46 @@ def post_flash(
     finally:
         if ser is not None:
             ser.close()
+
+
+# What one complete boot of a C6 player shows on its console: the ROM started the app
+# from flash, Bluetooth (Improv) is up, and setup() ran to its end. The same markers
+# provision.ensure_booted / ble_advertising look for, plus the firmware's last boot line.
+BOOT_ROM = "SPI_FAST_FLASH_BOOT"
+BOOT_BLE = "[ble] advertising"
+BOOT_DONE = "[heap] boot done:"
+# How long post_flash may keep its port open for the rest of that boot, and how long it
+# reads on after the last line (the settings just sent are written to flash by then).
+BOOT_TIMEOUT_S = 10.0
+BOOT_GRACE_S = 1.0
+
+
+def complete_boot(buf):
+    """Whether the LATEST boot on the console `buf` is a complete one (pure). A reset
+    after the evidence starts over: only what follows the last ROM banner counts, and
+    a panic or the update loader in it is never a complete boot."""
+    text = buf.decode("utf-8", "replace")
+    at = text.rfind(BOOT_ROM)
+    if at < 0:
+        return False
+    boot = text[at:]
+    if "Guru Meditation" in boot or "Backtrace" in boot or "[loader] recovery:" in boot:
+        return False
+    return BOOT_BLE in boot and BOOT_DONE in boot
+
+
+def one_boot_enough(chip, erase_fs, monitor, env):
+    """Whether --monitor may end on the boot post_flash itself watched, instead of opening
+    the port again (which resets the board) to watch a second one (pure). Only after a
+    full erase: such a board has no credentials, so nothing follows its boot; without the
+    erase the caller wants what comes after (the rejoin). A test about the flash or the
+    boot itself asks for the second boot with HITL_FLASH_MONITOR=full."""
+    return (
+        monitor
+        and erase_fs
+        and chip == "esp32c6"
+        and env.get("HITL_FLASH_MONITOR", "").strip() != "full"
+    )
 
 
 TXATTEN_FILE = "/run/hitl/dut/txatten-db"
@@ -402,7 +455,8 @@ def main():
     has_app = bundle_has_app(m) if a.expect == "auto" else a.expect == "app"
     wait_valid = loader_layout(m) and has_app
     seen = [b""]
-    state, reason = post_flash(a.port, board, att, wait_valid, out=seen)
+    one_boot = one_boot_enough(m["chip"], a.erase_fs, a.monitor, os.environ)
+    state, reason = post_flash(a.port, board, att, wait_valid, out=seen, watch_boot=one_boot)
     kind, why = loader_verdict(state, reason, seen[0], has_app)
     unit = os.environ.get("HITL_UNIT" + ("" if str(a.dut) == "0" else "_" + str(a.dut)), "") or "?"
     if state == "loader" and kind == "ok":
@@ -434,6 +488,10 @@ def main():
         )
     if not a.monitor:
         sys.exit(0)
+    if one_boot and complete_boot(seen[0]):
+        sys.stderr.write("hitl-flash: watched one complete boot; no second reset\n")
+        sys.exit(0)
+    # Otherwise the full window, on a second boot.
     # No monitor-side reset: the flash already reset into the app (and this open's
     # reset, after the install is valid, only reboots it).
     os.execv(
