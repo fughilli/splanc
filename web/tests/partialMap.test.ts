@@ -22,6 +22,7 @@ import { decodeMappingBundle, encodeMappingBundle } from "../src/net/proto";
 import {
   isPartialMap,
   listedLeds,
+  PARTIAL_MAP_GROUPS_TEXT,
   PARTIAL_MAP_SEND_TEXT,
   PARTIAL_MAP_TEXT,
   PartialMapError,
@@ -67,7 +68,7 @@ test("a lamp's partial copy: full ledCount, the first LEDs listed", () => {
 });
 
 test("the texts are plain: no memory or capacity talk", () => {
-  for (const t of [PARTIAL_MAP_TEXT, PARTIAL_MAP_SEND_TEXT, new PartialMapError().message]) {
+  for (const t of [PARTIAL_MAP_TEXT, PARTIAL_MAP_SEND_TEXT, PARTIAL_MAP_GROUPS_TEXT, new PartialMapError().message]) {
     assert.doesNotMatch(t, /memory|RAM|capacity|limit|heap|firmware/i);
   }
 });

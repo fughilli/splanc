@@ -44,6 +44,9 @@ export const PARTIAL_MAP_SAVE_TEXT = `${PARTIAL_MAP_TEXT} It isn't saved to your
 /** Why a partial map isn't sent to a lamp. */
 export const PARTIAL_MAP_SEND_TEXT = "Part of this map is missing, so it isn't sent: it would replace the full map on the lamp.";
 
+/** Why groups made on a partial map aren't sent to a lamp. */
+export const PARTIAL_MAP_GROUPS_TEXT = "Part of this map is missing, so its groups aren't sent: they would replace the lamp's groups.";
+
 /** Thrown by the library import for a partial map. */
 export class PartialMapError extends Error {
   constructor() {
