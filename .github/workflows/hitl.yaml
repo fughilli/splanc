@@ -337,6 +337,7 @@ jobs:
           t="$RUNNER_TEMP"
           # Discover the on-hardware pool exactly as before: the `hitl` tag over tests(//...).
           bazel query 'attr(tags, "\bhitl\b", tests(//...))' > "$t/hitl-pool.txt"
+          sed -i '/:p4_/d' "$t/hitl-pool.txt"  # candidate suite: the P4 tests run by hand on rig-4
           echo "collected HITL tests:"; cat "$t/hitl-pool.txt"
           if [ ! -s "$t/hitl-pool.txt" ]; then echo "no HITL-tagged tests found"; exit 1; fi
           # Target Determinator analyses this universe (every pool test lives under the

@@ -180,7 +180,8 @@ def test_gang_pick_of_named_units_rides_out_a_restart(pool, monkeypatch):
         }
     )
     assert mesh_gang._pick(2, None, "esp32c6", ["c6-003f08", "c6-fa0324"]) == (
-        "http://hitl-rig-2:8087"
+        "http://hitl-rig-2:8087",
+        False,  # this daemon lists no "shape" feature: the gather protocol
     )
     assert len(pool.sleeps) == 4
 
