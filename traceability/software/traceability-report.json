@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 5688,
+    "test_cases": 5699,
     "test_cases_owned": 1035,
-    "test_cases_unowned": 4653,
+    "test_cases_unowned": 4664,
     "test_cases_quarantined": 0,
     "gaps": 75
   },
@@ -2599,6 +2599,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//fx_compiler:watch_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
       "//fx_compiler:wide_test": {
         "cases": 1,
         "owned": 0,
@@ -4437,6 +4446,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//tools/image_size:image_size_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
       "//tools/jinja:expand_test": {
         "cases": 1,
         "owned": 0,
@@ -5829,6 +5847,15 @@
         "owners": [
           "PR-17"
         ],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
+      "//web:fxWatch_test": {
+        "cases": 9,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
         "synthetic": false,
         "ran": true,
         "in_lane": true
@@ -13337,6 +13364,16 @@
     {
       "case": "//fx_compiler:warnings_test#[target]",
       "target": "//fx_compiler:warnings_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//fx_compiler:watch_test#[target]",
+      "target": "//fx_compiler:watch_test",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -39875,6 +39912,16 @@
       "synthetic": true
     },
     {
+      "case": "//tools/image_size:image_size_test#[target]",
+      "target": "//tools/image_size:image_size_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//tools/jinja:expand_test#[target]",
       "target": "//tools/jinja:expand_test",
       "path": "[target]",
@@ -52738,6 +52785,96 @@
       "level": "simulation",
       "declared": [],
       "file": "web/dist-test/tests/fxTopology.test.js"
+    },
+    {
+      "case": "//web:fxWatch_test#fxWatch::a watch is re-found after an edit, or dropped when its text is gone",
+      "target": "//web:fxWatch_test",
+      "path": "fxWatch::a watch is re-found after an edit, or dropped when its text is gone",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/fxWatch.test.js"
+    },
+    {
+      "case": "//web:fxWatch_test#fxWatch::per-frame and per-LED values read back from state and buffers",
+      "target": "//web:fxWatch_test",
+      "path": "fxWatch::per-frame and per-LED values read back from state and buffers",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/fxWatch.test.js"
+    },
+    {
+      "case": "//web:fxWatch_test#fxWatch::raw VM words decode per type",
+      "target": "//web:fxWatch_test",
+      "path": "fxWatch::raw VM words decode per type",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/fxWatch.test.js"
+    },
+    {
+      "case": "//web:fxWatch_test#fxWatch::syncing from the live preview clears the watch slots",
+      "target": "//web:fxWatch_test",
+      "path": "fxWatch::syncing from the live preview clears the watch slots",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/fxWatch.test.js"
+    },
+    {
+      "case": "//web:fxWatch_test#fxWatch::the history ring keeps the newest frames in order",
+      "target": "//web:fxWatch_test",
+      "path": "fxWatch::the history ring keeps the newest frames in order",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/fxWatch.test.js"
+    },
+    {
+      "case": "//web:fxWatch_test#fxWatch::the pane adds expressions, rejects non-expressions, shows values",
+      "target": "//web:fxWatch_test",
+      "path": "fxWatch::the pane adds expressions, rejects non-expressions, shows values",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/fxWatch.test.js"
+    },
+    {
+      "case": "//web:fxWatch_test#fxWatch::the session log is bounded and keeps a keyframe at its start",
+      "target": "//web:fxWatch_test",
+      "path": "fxWatch::the session log is bounded and keeps a keyframe at its start",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/fxWatch.test.js"
+    },
+    {
+      "case": "//web:fxWatch_test#fxWatch::the session runs in lockstep and scrubs back exactly",
+      "target": "//web:fxWatch_test",
+      "path": "fxWatch::the session runs in lockstep and scrubs back exactly",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/fxWatch.test.js"
+    },
+    {
+      "case": "//web:fxWatch_test#fxWatch::values format for their type",
+      "target": "//web:fxWatch_test",
+      "path": "fxWatch::values format for their type",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/fxWatch.test.js"
     },
     {
       "case": "//web:fxbFormat6_test#fxbFormat6::format 6 on older firmware names LED groups",
