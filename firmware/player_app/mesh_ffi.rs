@@ -477,13 +477,13 @@ pub extern "C" fn ns_mesh_size() -> u32 {
 ///   720 B, was 1,024 B), -304 B of scratch (ns_mesh_size on the meshdev image). Room under
 ///   the limit: 348 B, for mesh-only members (#1217, +32 B), invite retries (~40 B) and member
 ///   updates (#1221, ~120 B).
-/// - 40,832: mesh-only members (camp, #1217) on #1200 (40,776: its BLE liveness, +16 B): the
-///   stack's camp state, +56 B. Room under the 40,852 limit: 20 B.
-/// - #1217 on main e39c15a7 (#1782's replay watch took those 20 B): camp's state packed from
-///   56 to 32 B (its two Option<i64> as sentinels, a u8 sweep index, u16 counters), -24 B,
-///   rather than moving the 1 KB event log to its own allocation: that took 1,040 B more free
-///   heap to listen (block + log + headroom), and a 480-LED lamp that resumes on main never
-///   resumed (rig-5, 12-26).
+/// - 40,552: mesh-only members (camp, #1217) on train 1227-501 (main with #1823, #1863's
+///   720 B scratch and #1898), ns_mesh_size on the meshdev image. Camp's state is packed to
+///   32 B (its two Option<i64> as sentinels, a u8 sweep index, u16 counters) rather than the
+///   1 KB event log moving to its own allocation: that took 1,040 B more free heap to listen,
+///   and a 480-LED lamp that resumes never resumed (rig-5, 12-26). Room under the limit: 300 B,
+///   for invite retries (~40 B), member updates (#1221, ~120 B) and the control resend's
+///   second slot (~136 B).
 #[cfg(target_arch = "riscv32")]
 const BLOCK_HOLE: usize = 56_308;
 /// Kept free in that hole: the largest block moves by a few hundred bytes between runs. One
