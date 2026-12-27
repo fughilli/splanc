@@ -85,14 +85,34 @@ pub const RX_BURST: u32 = 16;
 pub const AIR_RESERVE: usize = 2;
 /// A Create Connection that has not completed by then is cancelled.
 pub const CONNECT_TIMEOUT_US: i64 = 4_000_000;
+/// The same for an invite's link, which listens with the whole radio because somebody waits
+/// (rig-4: up within 0.54 s in 58 of 58 attempts, -24 to -73 dBm). This lamp hears no Wi-Fi meanwhile, so it
+/// must end before the last copy of a lamp change (400 + 800 ms after the first, stack.rs
+/// `RESEND_US`): whenever a change is sent, one copy falls outside.
+pub const DELIVER_CONNECT_US: i64 = 1_000_000;
 /// A discovery link (to read a device's hello) lasts at most this long.
 pub const DISCOVER_LINK_US: i64 = 12_000_000;
 /// A device is not linked for discovery again for this long.
 pub const RETRY_US: i64 = 120_000_000;
+/// An invite's target is asked for a link again after this, if the first attempt ran out: one
+/// must not cost the whole invite (rig-1: it waited [`RETRY_US`]).
+pub const DELIVER_RETRY_US: i64 = 20_000_000;
+/// After a discovery attempt that found nobody (a lamp heard once, now out of reach or taken),
+/// no other for this long, to any device: with more such lamps around than the attempts
+/// remembered here, they would otherwise follow each other without a pause.
+pub const DISCOVER_PAUSE_US: i64 = 30_000_000;
 /// A link that carried nothing for this long closes when its peer has another path.
 pub const IDLE_CLOSE_US: i64 = 300_000_000;
 /// A member that opened no mesh frame from the air for this long wants a BLE parent.
 pub const ORPHAN_US: i64 = 30_000_000;
+/// A lamp that just joined, or whose mesh just started, listens to the air for this long
+/// before it can want a BLE parent. Members send a time beacon every 0.5 s, so one it can hear
+/// is heard well inside this; without it a lamp up for longer than [`ORPHAN_US`] was an orphan
+/// the moment it joined, and linked a member it was about to hear on Wi-Fi.
+pub const JOIN_LISTEN_US: i64 = 3_000_000;
+/// A link whose peer is heard on Wi-Fi closes after this: it carries nothing the air doesn't,
+/// and while it is up neither lamp takes a phone's Bluetooth connection.
+pub const SPARE_LINK_US: i64 = 3_000_000;
 /// The longest a parent candidate waits before linking (the weakest RSSI waits most, so
 /// the strongest eligible member links first; the peripheral takes only one).
 pub const PARENT_DELAY_MAX_US: i64 = 4_000_000;
@@ -184,8 +204,9 @@ pub enum Why {
 /// What the firmware should do with the radio.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Order {
-    /// Connect as central to this advertiser.
-    Connect { addr: [u8; 6], node: NodeId },
+    /// Connect as central to this advertiser. `gentle`: nobody waits for it, and this lamp serves
+    /// its mesh over Wi-Fi meanwhile, so the attempt must leave Wi-Fi most of the radio.
+    Connect { addr: [u8; 6], node: NodeId, gentle: bool },
     /// Close the link, or cancel the connection attempt.
     Disconnect,
 }
@@ -352,6 +373,8 @@ pub struct BleLeg {
     /// The last time this lamp opened a mesh frame that came from the air (the stack).
     pub last_air_us: i64,
     tried: [(NodeId, Why, i64); 4],
+    /// Until when (s) no discovery link is asked for ([`DISCOVER_PAUSE_US`]).
+    pause_until_s: u32,
     seq: u16,
     next_order: u32,
     /// The link's TX ring and carried packets, while lent ([`BleLeg::lend`]).
@@ -383,6 +406,7 @@ impl BleLeg {
             now_us: 0,
             last_air_us: 0,
             tried: [(0, Why::Discover, i64::MIN / 2); 4],
+            pause_until_s: 0,
             seq: 0,
             next_order: 0,
             mem: None,
@@ -464,6 +488,15 @@ impl BleLeg {
         self.enabled && !self.busy()
     }
 
+    /// Keep the orphan timer at least [`JOIN_LISTEN_US`] away while this lamp cannot be an orphan
+    /// (`may`: in no mesh, still joining, or controlled), and for a mesh that has just started.
+    /// Call every pass, before [`BleLeg::orphan`].
+    pub fn listen_first(&mut self, now_us: i64, may: bool) {
+        if !may || self.last_air_us == 0 {
+            self.last_air_us = self.last_air_us.max(now_us - ORPHAN_US + JOIN_LISTEN_US);
+        }
+    }
+
     /// The member hears no mesh on the air and has no link: it wants a BLE parent.
     pub fn orphan(&self, now_us: i64, member: bool) -> bool {
         self.enabled && member && self.link.is_none() && now_us - self.last_air_us > ORPHAN_US
@@ -471,10 +504,10 @@ impl BleLeg {
 
     /// Ask for a link as central (ignored if one is up or being made, or the leg is off).
     pub fn request(&mut self, now_us: i64, addr: [u8; 6], node: NodeId, why: Why) -> bool {
-        if !self.enabled || self.busy() {
+        if !self.enabled || self.busy() || (why == Why::Discover && now_us < self.pause_until_s as i64 * 1_000_000) {
             return false;
         }
-        let o = Order::Connect { addr, node };
+        let o = Order::Connect { addr, node, gentle: why == Why::Discover };
         self.connecting = Some((o, why, now_us));
         self.order = Some(o);
         self.stats.connects += 1;
@@ -573,8 +606,11 @@ impl BleLeg {
     /// `peer_elsewhere`: the peer is reachable without the link.
     pub fn poll(&mut self, now_us: i64, peer_elsewhere: bool, discovered: bool) {
         self.now_us = self.now_us.max(now_us);
-        if let Some((_, _, since)) = self.connecting {
-            if now_us - since > CONNECT_TIMEOUT_US {
+        if let Some((_, why, since)) = self.connecting {
+            if now_us - since > if why == Why::Deliver { DELIVER_CONNECT_US } else { CONNECT_TIMEOUT_US } {
+                if why == Why::Discover {
+                    self.pause_until_s = ((now_us + DISCOVER_PAUSE_US) / 1_000_000) as u32;
+                }
                 self.connecting = None;
                 self.order = Some(Order::Disconnect);
                 self.stats.connect_timeouts += 1;
@@ -613,7 +649,7 @@ impl BleLeg {
         let idle = now_us - l.last_rx_us.max(l.last_tx_us) > IDLE_CLOSE_US;
         let done = match l.why {
             Why::Discover => discovered || now_us - l.up_us > DISCOVER_LINK_US,
-            _ => peer_elsewhere && (idle || now_us - l.up_us > ORPHAN_US),
+            _ => peer_elsewhere && (idle || now_us - l.up_us > SPARE_LINK_US),
         };
         if done || (idle && peer_elsewhere) {
             self.order_close();
@@ -1145,7 +1181,7 @@ mod tests {
     fn frames_cross_a_link_both_ways_like_the_air() {
         let (mut a, mut b) = (lamp(A), lamp(B));
         assert!(a.ble.request(0, [9; 6], 0x2002, Why::Parent));
-        assert_eq!(a.ble.take_order(), Some(Order::Connect { addr: [9; 6], node: 0x2002 }));
+        assert_eq!(a.ble.take_order(), Some(Order::Connect { addr: [9; 6], node: 0x2002, gentle: false }));
         assert!(!a.ble.linkable());
         a.ble.link_up(1_000, LinkRole::Central, [9; 6], -60);
         b.ble.link_up(1_000, LinkRole::Peripheral, [8; 6], -61);
@@ -1316,13 +1352,26 @@ mod tests {
         let mut a = lamp(A);
         assert!(a.ble.request(0, [9; 6], 0x2002, Why::Discover));
         assert!(!a.ble.request(0, [7; 6], 0x3003, Why::Parent), "one at a time");
-        a.ble.take_order();
+        assert!(matches!(a.ble.take_order(), Some(Order::Connect { gentle: true, .. })));
         a.ble.poll(CONNECT_TIMEOUT_US + 1, false, false);
         assert_eq!(a.ble.take_order(), Some(Order::Disconnect));
         assert!(!a.ble.busy());
         assert!(a.ble.tried_recently(0x2002, Why::Discover, CONNECT_TIMEOUT_US + 1));
         assert!(!a.ble.tried_recently(0x2002, Why::Deliver, CONNECT_TIMEOUT_US + 1), "per reason");
         assert!(!a.ble.tried_recently(0x2002, Why::Discover, RETRY_US + 1));
+        // An invite's attempt that ran out: the next one soon.
+        // It takes the whole radio, so it ends before a change's last copy is sent.
+        let t = CONNECT_TIMEOUT_US + 2;
+        a.ble.request(t, [9; 6], 0x2002, Why::Deliver);
+        assert!(matches!(a.ble.take_order(), Some(Order::Connect { gentle: false, .. })));
+        a.ble.poll(t + DELIVER_CONNECT_US, false, false);
+        assert_eq!(a.ble.take_order(), None);
+        a.ble.poll(t + DELIVER_CONNECT_US + 1, false, false);
+        assert_eq!(a.ble.take_order(), Some(Order::Disconnect));
+        let copies: i64 = (0..crate::stack::RESEND_TRIES as u32).map(|k| crate::stack::RESEND_US << k).sum();
+        assert!(DELIVER_CONNECT_US + 100_000 < copies);
+        assert!(a.ble.tried_within(0x2002, Why::Deliver, t + DELIVER_CONNECT_US + 1, DELIVER_RETRY_US));
+        assert!(!a.ble.tried_within(0x2002, Why::Deliver, t + 1 + DELIVER_RETRY_US, DELIVER_RETRY_US));
         // A discovery link closes once the hello arrived.
         a.ble.request(RETRY_US + 2, [9; 6], 0x2002, Why::Discover);
         a.ble.link_up(RETRY_US + 3, LinkRole::Central, [9; 6], -60);
@@ -1345,6 +1394,80 @@ mod tests {
         assert!(!a.ble.orphan(t + ORPHAN_US, true));
         assert!(a.ble.orphan(t + ORPHAN_US + 1, true));
         assert!(!a.ble.orphan(t + ORPHAN_US + 1, false));
+    }
+
+    /// mesh_ble_proof in trains 1226-455 and -456: a lamp up for 50.6 s joined and asked a
+    /// fellow member for a link 0.1 s later, before that member's first beacon.
+    #[test]
+    fn a_lamp_that_just_joined_listens_before_it_wants_a_parent() {
+        const S: i64 = 1_000_000;
+        let wants = |up: i64, joined: i64, heard: Option<i64>| {
+            // The first instant (0.1 s passes) at which the lamp is an orphan.
+            let mut a = lamp(A);
+            (0..1200).map(|k| up + k * S / 10).find(|&now| {
+                if heard.is_some_and(|h| now >= h && now - S / 10 < h) {
+                    a.ble.last_air_us = now;
+                }
+                let member = now >= joined;
+                a.ble.listen_first(now, member);
+                a.ble.orphan(now, member)
+            })
+        };
+        // Listening for a mesh since boot, joined at 50.6 s; the other member's beacon at 51.1 s.
+        let joined = 50_600_000;
+        assert_eq!(wants(S, joined, Some(joined + S / 2)), Some(joined + S / 2 + ORPHAN_US + S / 10));
+        // Nobody on the air (a Bluetooth-only lamp): its parent 3 s after joining.
+        let w = wants(S, joined, None).unwrap();
+        assert!((joined + JOIN_LISTEN_US..=joined + JOIN_LISTEN_US + S / 5).contains(&w), "{w}");
+        // A member whose mesh starts late (MESH ON long after boot) listens first too.
+        let w = wants(joined, 0, None).unwrap();
+        assert!((joined + JOIN_LISTEN_US..=joined + JOIN_LISTEN_US + S / 5).contains(&w), "{w}");
+        // One that restarts keeps the longer wait: its Wi-Fi is still coming up.
+        assert!(wants(2 * S, 0, None).unwrap() >= ORPHAN_US);
+    }
+
+    /// Ten lamps heard once and out of reach since: more than the attempts remembered. The
+    /// Nearby list open for 10 minutes, the member asks one at a time, with a pause between.
+    #[test]
+    fn unreachable_lamps_cost_a_bounded_share_of_the_radio() {
+        const S: i64 = 1_000_000;
+        let (mut a, mut attempts, mut trying) = (lamp(A), 0, 0);
+        for k in 0..6_000 {
+            let now = 60 * S + k * S / 10;
+            a.ble.poll(now, false, false);
+            if let Some(n) = (1..=10).find(|&n| !a.ble.tried_recently(n, Why::Discover, now)) {
+                attempts += a.ble.request(now, [n as u8; 6], n, Why::Discover) as u32;
+            }
+            trying += a.ble.connecting.is_some() as u32;
+            a.ble.take_order();
+        }
+        assert!((12..=20).contains(&attempts), "{attempts} attempts in 10 min");
+        assert!(trying <= 6_000 * 13 / 100, "trying for {trying} of 6000 passes");
+        // An orphan still asks for its parent, and an invite its target, at once.
+        let now = 700 * S;
+        a.ble.link_down(now);
+        a.ble.request(now, [9; 6], 9, Why::Discover);
+        a.ble.poll(now + CONNECT_TIMEOUT_US + 1, false, false);
+        a.ble.link_down(now + CONNECT_TIMEOUT_US + 1);
+        assert!(!a.ble.request(now + 5 * S, [8; 6], 8, Why::Discover));
+        assert!(a.ble.request(now + 5 * S, [7; 6], 7, Why::Parent));
+    }
+
+    /// A member link to a lamp that turns out to be on Wi-Fi goes soon: each lamp has one
+    /// Bluetooth connection, and a phone may want it.
+    #[test]
+    fn a_link_to_a_member_heard_on_wifi_is_short() {
+        let mut a = lamp(A);
+        let t = 60_000_000;
+        assert!(a.ble.request(t, [9; 6], 0x2002, Why::Parent));
+        a.ble.take_order();
+        a.ble.link_up(t, LinkRole::Central, [9; 6], -60);
+        a.ble.poll(t + SPARE_LINK_US, true, false);
+        assert_eq!(a.ble.take_order(), None);
+        a.ble.poll(t + SPARE_LINK_US + 1, false, false);
+        assert_eq!(a.ble.take_order(), None, "its only path to the mesh: kept");
+        a.ble.poll(t + SPARE_LINK_US + 2, true, false);
+        assert_eq!(a.ble.take_order(), Some(Order::Disconnect));
     }
 
     /// A frame of mesh `mesh`, sealed (epoch 1) unless `plain`, from `sa` over the link.

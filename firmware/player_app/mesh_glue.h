@@ -183,7 +183,7 @@ uint32_t ns_mesh_ble_flush(void *m, int64_t now_us, int64_t anchor_us, int64_t i
     __attribute__((weak));
 uint32_t ns_ble_mesh_event(uint8_t *addr) __attribute__((weak));
 uint32_t ns_ble_mesh_take_frame(uint8_t *out, uint32_t cap) __attribute__((weak));
-uint32_t ns_ble_mesh_connect(const uint8_t *addr) __attribute__((weak));
+uint32_t ns_ble_mesh_connect(const uint8_t *addr, uint32_t gentle) __attribute__((weak));
 void ns_ble_mesh_disconnect() __attribute__((weak));
 uint32_t ns_ble_mesh_send(const uint8_t *frame, uint32_t len) __attribute__((weak));
 uint32_t ns_ble_mesh_ready() __attribute__((weak));
@@ -712,9 +712,10 @@ void ble_pass_out() {
   if (!ns_mesh_ble_order || !ns_mesh_ble_flush || !ns_ble_mesh_connect || !ns_ble_mesh_send || !ns_ble_mesh_ready) return;
   const int64_t now = esp_timer_get_time();
   uint8_t a[6];
-  switch (ns_mesh_ble_order(g_mesh, a)) {
+  switch (const uint32_t order = ns_mesh_ble_order(g_mesh, a)) {
     case 1:
-      if (!ns_ble_mesh_connect(a)) ns_mesh_ble_event(g_mesh, 3, a, now);  // not advertising: fails now
+    case 3:
+      if (!ns_ble_mesh_connect(a, order == 3)) ns_mesh_ble_event(g_mesh, 3, a, now);  // not advertising: fails now
       break;
     case 2:
       ns_ble_mesh_disconnect();

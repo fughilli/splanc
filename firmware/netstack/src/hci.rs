@@ -87,6 +87,14 @@ const fn scan_gap_ms(rnd: u32) -> u32 {
 const GAP_SPAN: u32 = 231;
 /// Between the two bands (ms): no window opens this long after the last one.
 const GAP_BAR: (u32, u32) = (900, 1120);
+/// How a connection attempt listens for the peer's advert, (window, interval) in 0.625 ms
+/// units. The lamp hears no Wi-Fi in a window. Full: all the time. The link is up soonest
+/// (0.54 s at most in 58 attempts on rig-4, -24 to -73 dBm), for a lamp that hears no mesh on Wi-Fi
+/// and wants a parent, or, for a second at most, to deliver an invite.
+pub const CONNECT_FULL: (u16, u16) = (SCAN_WINDOW, SCAN_WINDOW);
+/// Gentle: a frame's quick radio retries reach past the window, so no Wi-Fi is lost, but the link
+/// takes longer (3.2 s at most in 60). For reading a nearby lamp's hello, where nobody waits.
+pub const CONNECT_GENTLE: (u16, u16) = (6, 24);
 const LE_DATA_LEN_CHANGE: u8 = 0x07;
 const LE_PHY_UPDATE_COMPLETE: u8 = 0x0C;
 
@@ -183,8 +191,10 @@ pub struct BleHost {
     link_cmd_inflight: bool,
     /// The last link-upgrade command's outcome: (LINK_* bit << 8) | HCI status. Telemetry.
     link_status: u16,
-    /// A mesh link to make as central (the advertiser's address), not yet commanded.
+    /// A mesh link to make as central (the advertiser's address), not yet commanded, and how
+    /// the attempt listens: (window, interval) in 0.625 ms units.
     connect_to: Option<[u8; 6]>,
+    connect_scan: (u16, u16),
     /// Cancel the outstanding LE Create Connection.
     cancel: bool,
     /// This lamp is the central of the current (or attempted) connection.
@@ -226,6 +236,7 @@ impl BleHost {
             link_cmd_inflight: false,
             link_status: 0,
             connect_to: None,
+            connect_scan: CONNECT_FULL,
             cancel: false,
             central: false,
             peer: [0; 6],
@@ -336,12 +347,13 @@ impl BleHost {
 
     /// Connect to `addr` (an advertiser's static random address, as its reports carry it) as
     /// central, for a mesh link. Advertising stops first (one connection per lamp). Ignored
-    /// unless advertising.
-    pub fn connect(&mut self, addr: [u8; 6]) -> bool {
+    /// unless advertising. `scan`: [`CONNECT_FULL`] or [`CONNECT_GENTLE`].
+    pub fn connect(&mut self, addr: [u8; 6], scan: (u16, u16)) -> bool {
         if self.state != HostState::Advertising || self.connect_to.is_some() {
             return false;
         }
         self.connect_to = Some(addr);
+        self.connect_scan = scan;
         true
     }
 
@@ -470,12 +482,12 @@ impl BleHost {
         }
     }
 
-    /// LE Create Connection to `addr`: the initiator scans 30 ms of every 30 ms, random peer
-    /// and own addresses, the mesh link's interval and supervision timeout.
-    fn create_conn(addr: [u8; 6], out: &mut Buf<64>) -> usize {
+    /// LE Create Connection to `addr`: the initiator listens `scan` = (window, interval),
+    /// random peer and own addresses, the mesh link's interval and supervision timeout.
+    fn create_conn(addr: [u8; 6], scan: (u16, u16), out: &mut Buf<64>) -> usize {
         let mut p = [0u8; 25];
-        p[0..2].copy_from_slice(&SCAN_WINDOW.to_le_bytes());
-        p[2..4].copy_from_slice(&SCAN_WINDOW.to_le_bytes());
+        p[0..2].copy_from_slice(&scan.1.to_le_bytes());
+        p[2..4].copy_from_slice(&scan.0.to_le_bytes());
         p[4] = 0x00; // no filter accept list
         p[5] = 0x01; // peer: random address
         p[6..12].copy_from_slice(&addr);
@@ -743,7 +755,7 @@ impl BleHost {
                 Some(addr) => {
                     self.state = HostState::Connecting;
                     self.central = true;
-                    Self::create_conn(addr, out)
+                    Self::create_conn(addr, self.connect_scan, out)
                 }
                 None => {
                     // Cancelled before it was sent: advertise again.
@@ -1124,8 +1136,8 @@ mod tests {
         bring_up(&mut h);
         let mut out: Buf<64> = Buf::new();
         let peer = [1, 2, 3, 4, 5, 0xc6];
-        assert!(h.connect(peer));
-        assert!(!h.connect(peer), "one attempt at a time");
+        assert!(h.connect(peer, CONNECT_GENTLE));
+        assert!(!h.connect(peer, CONNECT_GENTLE), "one attempt at a time");
         // Advertising stops first (one connection per lamp), then the create goes.
         assert_eq!(opcode_of(&mut h, &mut out), Some(OP_LE_SET_ADV_ENABLE));
         assert_eq!(out.as_slice()[4], 0x00);
@@ -1155,7 +1167,7 @@ mod tests {
         let mut h = BleHost::new();
         bring_up(&mut h);
         let mut out: Buf<64> = Buf::new();
-        h.connect([9; 6]);
+        h.connect([9; 6], CONNECT_FULL);
         h.poll_cmd(&mut out);
         h.on_event(&complete_ok(OP_LE_SET_ADV_ENABLE), &mut out);
         h.cancel_connect();
@@ -1167,7 +1179,7 @@ mod tests {
         assert_eq!((h.connect_failed, h.connecting()), (1, false));
         // Refused outright (a command status error): the same.
         h.on_event(&complete_ok(OP_LE_SET_ADV_ENABLE), &mut out);
-        h.connect([9; 6]);
+        h.connect([9; 6], CONNECT_FULL);
         h.poll_cmd(&mut out);
         h.on_event(&complete_ok(OP_LE_SET_ADV_ENABLE), &mut out);
         assert!(h.on_event(&[H4_EVT, EV_CMD_STATUS, 0x04, 0x0c, 0x01, 0x0d, 0x20], &mut out) > 0);
