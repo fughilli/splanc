@@ -33,12 +33,24 @@
       "provided_level": "simulation"
     },
     {
-      "kind": "under-verified",
+      "kind": "incomplete",
       "entity": "PR-36",
-      "message": "demands hitl, best passing evidence is simulation",
-      "route": "human-gate",
+      "message": "63/65 passed; 2 missing (//pi/hitl/tests:hitl_test)",
+      "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "simulation"
+    },
+    {
+      "kind": "missing-case",
+      "entity": "PR-36",
+      "message": "lock entry 'pi.hitl.tests.test_ci_orchestration::test_ci_reserves_with_a_priority_class_from_the_event' of //pi/hitl/tests:hitl_test matched no case (//pi/hitl/tests:hitl_test ran without it); nearest existing case: 'pi.hitl.tests.test_ci_orchestration::test_ci_reserves_with_one_rule_who_waits_for_the_run'",
+      "route": "autonomous"
+    },
+    {
+      "kind": "missing-case",
+      "entity": "PR-36",
+      "message": "lock entry 'pi.hitl.tests.test_ci_orchestration::test_only_mains_run_after_a_nohitl_train_leaves_the_top_rig_class' of //pi/hitl/tests:hitl_test matched no case (//pi/hitl/tests:hitl_test ran without it); nearest existing case: 'pi.hitl.tests.test_ci_orchestration::test_mains_own_run_still_gates_main'",
+      "route": "autonomous"
     },
     {
       "kind": "incomplete",
@@ -212,6 +224,18 @@
       "kind": "unlocked-member",
       "entity": "PR-36",
       "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_merge_train_keeps_its_class_current_while_it_runs is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_ci_reserves_with_one_rule_who_waits_for_the_run is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_mains_own_run_still_gates_main is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {

@@ -10,21 +10,21 @@
     "user_needs_validated": 1,
     "requirements": 53,
     "requirements_verified": 35,
-    "requirements_under_verified": 10,
+    "requirements_under_verified": 9,
     "requirements_partial": 0,
     "requirements_failed": 1,
     "requirements_unverified": 4,
-    "requirements_incomplete": 3,
+    "requirements_incomplete": 4,
     "requirements_invalid": 0,
     "risks": 16,
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 5843,
+    "test_cases": 5865,
     "test_cases_owned": 1095,
-    "test_cases_unowned": 4748,
+    "test_cases_unowned": 4770,
     "test_cases_quarantined": 0,
-    "gaps": 133
+    "gaps": 137
   },
   "attribution": {
     "mode": "model",
@@ -3094,6 +3094,14 @@
         "synthetic": true,
         "ran": true
       },
+      "//pi/hitl/harness:mesh_ble_relay_imports": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
       "//pi/hitl/harness:mesh_clock_schedule": {
         "cases": 1,
         "owned": 1,
@@ -4001,7 +4009,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1531,
+        "cases": 1552,
         "owned": 192,
         "quarantined": 0,
         "owners": [
@@ -8120,6 +8128,24 @@
         "severity": "warning",
         "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_merge_train_keeps_its_class_current_while_it_runs is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
         "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_merge_train_keeps_its_class_current_while_it_runs",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_ci_reserves_with_one_rule_who_waits_for_the_run is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_ci_reserves_with_one_rule_who_waits_for_the_run",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_mains_own_run_still_gates_main is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_mains_own_run_still_gates_main",
         "entities": [
           "PR-36"
         ]
@@ -21053,6 +21079,16 @@
       "synthetic": true
     },
     {
+      "case": "//pi/hitl/harness:mesh_ble_relay_imports#[target]",
+      "target": "//pi/hitl/harness:mesh_ble_relay_imports",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//pi/hitl/harness:mesh_clock_schedule#[target]",
       "target": "//pi/hitl/harness:mesh_clock_schedule",
       "path": "[target]",
@@ -23914,6 +23950,86 @@
       "file": "pi/hitl/tests/test_board_caps.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_app_e2e_core::test_ai_send_needs_every_member",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_bridge_app_e2e_core::test_ai_send_needs_every_member",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_bridge_app_e2e_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_app_e2e_core::test_failed_stage_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_bridge_app_e2e_core::test_failed_stage_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_bridge_app_e2e_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_app_e2e_core::test_good_run_passes",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_bridge_app_e2e_core::test_good_run_passes",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_bridge_app_e2e_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_app_e2e_core::test_mcp_reply_parsing",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_bridge_app_e2e_core::test_mcp_reply_parsing",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_bridge_app_e2e_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_app_e2e_core::test_mesh_ids_and_route",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_bridge_app_e2e_core::test_mesh_ids_and_route",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_bridge_app_e2e_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_app_e2e_core::test_missing_evidence_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_bridge_app_e2e_core::test_missing_evidence_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_bridge_app_e2e_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_app_e2e_core::test_restore_is_gated",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_bridge_app_e2e_core::test_restore_is_gated",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_bridge_app_e2e_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_app_e2e_core::test_stages_out_of_order_fail",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_bridge_app_e2e_core::test_stages_out_of_order_fail",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_bridge_app_e2e_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_mesh_join_core::test_bridge_neighbour",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_bridge_mesh_join_core::test_bridge_neighbour",
@@ -24204,6 +24320,46 @@
       "file": "pi/hitl/tests/test_bridge_recovery_freshness.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_update_core::test_commit_verdict",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_bridge_update_core::test_commit_verdict",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_bridge_update_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_update_core::test_rollback_verdict",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_bridge_update_core::test_rollback_verdict",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_bridge_update_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_update_core::test_settled_ignores_older_and_other_results",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_bridge_update_core::test_settled_ignores_older_and_other_results",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_bridge_update_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_update_core::test_settled_waits_for_the_trial",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_bridge_update_core::test_settled_waits_for_the_trial",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_bridge_update_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_c3_boot_core::test_crash_loop_at_bluetooth",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_c3_boot_core::test_crash_loop_at_bluetooth",
@@ -24450,9 +24606,9 @@
       "file": "pi/hitl/tests/test_ci_orchestration.py"
     },
     {
-      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_ci_reserves_with_a_priority_class_from_the_event",
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_ci_reserves_with_one_rule_who_waits_for_the_run",
       "target": "//pi/hitl/tests:hitl_test",
-      "path": "pi.hitl.tests.test_ci_orchestration::test_ci_reserves_with_a_priority_class_from_the_event",
+      "path": "pi.hitl.tests.test_ci_orchestration::test_ci_reserves_with_one_rule_who_waits_for_the_run",
       "owner": "PR-36",
       "via": "model",
       "status": "passed",
@@ -24476,9 +24632,9 @@
       "file": "pi/hitl/tests/test_ci_orchestration.py"
     },
     {
-      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_merge_train_prs_reserve_in_the_merge_queue_class",
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_mains_own_run_still_gates_main",
       "target": "//pi/hitl/tests:hitl_test",
-      "path": "pi.hitl.tests.test_ci_orchestration::test_merge_train_prs_reserve_in_the_merge_queue_class",
+      "path": "pi.hitl.tests.test_ci_orchestration::test_mains_own_run_still_gates_main",
       "owner": "PR-36",
       "via": "model",
       "status": "passed",
@@ -24489,9 +24645,9 @@
       "file": "pi/hitl/tests/test_ci_orchestration.py"
     },
     {
-      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_only_mains_run_after_a_nohitl_train_leaves_the_top_rig_class",
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_merge_train_prs_reserve_in_the_merge_queue_class",
       "target": "//pi/hitl/tests:hitl_test",
-      "path": "pi.hitl.tests.test_ci_orchestration::test_only_mains_run_after_a_nohitl_train_leaves_the_top_rig_class",
+      "path": "pi.hitl.tests.test_ci_orchestration::test_merge_train_prs_reserve_in_the_merge_queue_class",
       "owner": "PR-36",
       "via": "model",
       "status": "passed",
@@ -31948,6 +32104,46 @@
       "file": "pi/hitl/tests/test_mesh_ble_proof_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_ble_relay_core::test_a_bench_that_lost_too_much_and_a_counter_not_read",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_ble_relay_core::test_a_bench_that_lost_too_much_and_a_counter_not_read",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_ble_relay_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_ble_relay_core::test_a_change_the_parent_missed_on_the_air_is_not_the_links_fault",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_ble_relay_core::test_a_change_the_parent_missed_on_the_air_is_not_the_links_fault",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_ble_relay_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_ble_relay_core::test_every_change_arrived",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_ble_relay_core::test_every_change_arrived",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_ble_relay_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_ble_relay_core::test_the_fault_a_cancelled_repeat_costs_the_link_its_copy",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_ble_relay_core::test_the_fault_a_cancelled_repeat_costs_the_link_its_copy",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_ble_relay_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_clock_schedule_core::test_different_grid_frames_fail",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_clock_schedule_core::test_different_grid_frames_fail",
@@ -36236,6 +36432,76 @@
       "file": "pi/hitl/tests/test_rig_lost.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_lost::test_heartbeat_ignores_a_reservation_that_moved",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_lost::test_heartbeat_ignores_a_reservation_that_moved",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_lost.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_lost::test_heartbeat_reports_a_held_reservation_the_rig_ended",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_lost::test_heartbeat_reports_a_held_reservation_the_rig_ended",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_lost.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_lost::test_heartbeat_says_nothing_otherwise[<lambda>-True-False0]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_lost::test_heartbeat_says_nothing_otherwise[<lambda>-True-False0]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_lost.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_lost::test_heartbeat_says_nothing_otherwise[<lambda>-True-False1]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_lost::test_heartbeat_says_nothing_otherwise[<lambda>-True-False1]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_lost.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_lost::test_heartbeat_says_nothing_otherwise[get-False-False]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_lost::test_heartbeat_says_nothing_otherwise[get-False-False]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_lost.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_lost::test_heartbeat_says_nothing_otherwise[get-True-False]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_lost::test_heartbeat_says_nothing_otherwise[get-True-False]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_lost.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_lost::test_heartbeat_says_nothing_otherwise[get-True-True]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_lost::test_heartbeat_says_nothing_otherwise[get-True-True]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_lost.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_lost::test_ssh_failure_with_the_reservation_gone_is_rig_lost",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_rig_lost::test_ssh_failure_with_the_reservation_gone_is_rig_lost",
@@ -38079,26 +38345,6 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_every_error_runs_the_suite_and_says_so",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_train_gate::test_every_error_runs_the_suite_and_says_so",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "file": "pi/hitl/tests/test_train_gate.py"
-    },
-    {
-      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_every_other_run_on_main_keeps_the_top_class",
-      "target": "//pi/hitl/tests:hitl_test",
-      "path": "pi.hitl.tests.test_train_gate::test_every_other_run_on_main_keeps_the_top_class",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "file": "pi/hitl/tests/test_train_gate.py"
-    },
-    {
-      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_train_gate::test_main_after_a_nohitl_train_runs_in_the_spare_class",
-      "target": "//pi/hitl/tests:hitl_test",
-      "path": "pi.hitl.tests.test_train_gate::test_main_after_a_nohitl_train_runs_in_the_spare_class",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -81244,18 +81490,18 @@
     {
       "id": "PR-36",
       "title": "Readiness-aware HITL/CI orchestration with contention control",
-      "status": "UNDER-VERIFIED",
+      "status": "INCOMPLETE",
       "description": "Replace timing assumptions with readiness-aware orchestration, control shared-resource contention, manage runner storage, and enforce cleaner quality gates so HITL/CI flakiness does not erode trust in results.",
       "category": "risk-control",
       "basis": "own",
       "set": {
-        "complete": true,
-        "members": 63,
+        "complete": false,
+        "members": 65,
         "passed": 63,
         "failed": 0,
         "error": 0,
         "skipped": 0,
-        "missing": 0,
+        "missing": 2,
         "not_run": 0,
         "moved": 0,
         "quarantined": 0
@@ -81300,6 +81546,16 @@
         {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_ci_reserves_with_a_priority_class_from_the_event",
           "target": "//pi/hitl/tests:hitl_test",
+          "selector": "lock",
+          "via": "lock",
+          "state": "missing",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/tests:hitl_test ran without it"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_ci_reserves_with_one_rule_who_waits_for_the_run",
+          "target": "//pi/hitl/tests:hitl_test",
           "selector": "pi.hitl.tests.test_ci_orchestration::*",
           "via": "model",
           "state": "passed",
@@ -81308,6 +81564,15 @@
         },
         {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_concurrency_group_is_scoped_per_ref_not_global",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_ci_orchestration::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_mains_own_run_still_gates_main",
           "target": "//pi/hitl/tests:hitl_test",
           "selector": "pi.hitl.tests.test_ci_orchestration::*",
           "via": "model",
@@ -81327,11 +81592,12 @@
         {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_only_mains_run_after_a_nohitl_train_leaves_the_top_rig_class",
           "target": "//pi/hitl/tests:hitl_test",
-          "selector": "pi.hitl.tests.test_ci_orchestration::*",
-          "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "simulation"
+          "selector": "lock",
+          "via": "lock",
+          "state": "missing",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/tests:hitl_test ran without it"
         },
         {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_poe_switch_login_reaches_the_tests_by_name_only",
@@ -84825,12 +85091,24 @@
       "provided_level": "hitl"
     },
     {
-      "kind": "under-verified",
+      "kind": "incomplete",
       "entity": "PR-36",
-      "message": "demands hitl, best passing evidence is simulation",
-      "route": "human-gate",
+      "message": "63/65 passed; 2 missing (//pi/hitl/tests:hitl_test)",
+      "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "simulation"
+    },
+    {
+      "kind": "missing-case",
+      "entity": "PR-36",
+      "message": "lock entry 'pi.hitl.tests.test_ci_orchestration::test_ci_reserves_with_a_priority_class_from_the_event' of //pi/hitl/tests:hitl_test matched no case (//pi/hitl/tests:hitl_test ran without it); nearest existing case: 'pi.hitl.tests.test_ci_orchestration::test_ci_reserves_with_one_rule_who_waits_for_the_run'",
+      "route": "autonomous"
+    },
+    {
+      "kind": "missing-case",
+      "entity": "PR-36",
+      "message": "lock entry 'pi.hitl.tests.test_ci_orchestration::test_only_mains_run_after_a_nohitl_train_leaves_the_top_rig_class' of //pi/hitl/tests:hitl_test matched no case (//pi/hitl/tests:hitl_test ran without it); nearest existing case: 'pi.hitl.tests.test_ci_orchestration::test_mains_own_run_still_gates_main'",
+      "route": "autonomous"
     },
     {
       "kind": "incomplete",
@@ -85527,6 +85805,18 @@
       "kind": "unlocked-member",
       "entity": "PR-36",
       "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_merge_train_keeps_its_class_current_while_it_runs is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_ci_reserves_with_one_rule_who_waits_for_the_run is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_mains_own_run_still_gates_main is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
