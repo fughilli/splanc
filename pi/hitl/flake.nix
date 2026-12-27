@@ -119,6 +119,9 @@
             ./nix/attic-substituter.nix
             # hitl-rig-1 only (inert elsewhere): recovery netboot for the bridge DUT.
             ./nix/hitl-bridge-netboot.nix
+            # Crash evidence on every Pi rig: panic-on-freeze sysctls + netconsole
+            # broadcast, collected on rig-1 and rig-2 (hitl-rig-4 02:26Z 12-27 reset).
+            ./nix/hitl-crashlog.nix
             # The Pi rigs run one daemon on :8087 — the default (empty) extra list
             # yields the alloy.alloy config verbatim.
             (import ./observability/alloy.nix { })
