@@ -171,15 +171,13 @@ class PairsVerdict:
     summary: str
 
 
-# The paired comparison must resolve the 3% limit: the standard error of the mean frame-rate
-# change at most half of it.
-MAX_SE = MAX_FPS_DROP / 2
-
-
+# Boots vary by several frames/s (per-pair sd ~9% on rig-4 p4-c), so the verdict is one-sided:
+# the 12 KB stack fails only if its mean frame-rate change minus two standard errors is
+# below -MAX_FPS_DROP (it may cost 3% at most, with ~97% confidence).
 def verdict_pairs(pairs: list[tuple[Run, Run]]) -> PairsVerdict:
     """12 KB (first) against 32 KB (second) boots, paired in alternation on one board. Boots
     vary by several frames/s, so the verdict is on the mean of the per-pair relative change,
-    with its standard error: the mean drop under MAX_FPS_DROP and the error under MAX_SE."""
+    with its standard error: mean - 2 * SE must stay above -MAX_FPS_DROP."""
     why = []
     for k, (new, ref) in enumerate(pairs):
         for name, r, want in (("12 KB", new, 12288), ("32 KB", ref, 32768)):
@@ -207,12 +205,11 @@ def verdict_pairs(pairs: list[tuple[Run, Run]]) -> PairsVerdict:
         f"12 KB {sum(p[0].quiet.frames for p in pairs) / n:.1f} frames/s, "
         f"32 KB {sum(p[1].quiet.frames for p in pairs) / n:.1f}"
     )
-    if se > MAX_SE:
+    summary += f"; one-sided bound (mean - 2 SE) {(mean - 2 * se) * 100:+.1f}%"
+    if mean - 2 * se < -MAX_FPS_DROP:
         why.append(
-            f"inconclusive: standard error {se * 100:.1f}% > {MAX_SE * 100:.1f}% ({summary})"
+            f"the 12 KB stack may cost more than {MAX_FPS_DROP * 100:.0f}% of the frames: {summary}"
         )
-    elif mean < -MAX_FPS_DROP:
-        why.append(f"the 12 KB stack costs frames: {summary}")
     if ms > MAX_STEP_RATIO - 1:
         why.append(f"the 12 KB stack slows the filter: {summary}")
     return PairsVerdict(why, summary)

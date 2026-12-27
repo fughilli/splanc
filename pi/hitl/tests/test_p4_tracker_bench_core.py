@@ -103,6 +103,6 @@ def test_pairs_verdict():
     v = verdict_pairs(same)
     assert v.why == [] and "4 pairs" in v.summary
     worse = [(run(12288, f - 3), run(32768, f)) for f in (39, 36, 35, 38)]
-    assert any("costs frames" in w for w in verdict_pairs(worse).why)
+    assert any("may cost" in w for w in verdict_pairs(worse).why)
     noisy = [(run(12288, 30), run(32768, 39)), (run(12288, 39), run(32768, 30))]
-    assert any("inconclusive" in w for w in verdict_pairs(noisy).why)
+    assert any("may cost" in w for w in verdict_pairs(noisy).why)

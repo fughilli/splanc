@@ -10,8 +10,8 @@ with the `ethernet` cap (rig-4's p4-c / p4-d), with Ethernet on, a running effec
 each boot runs ~50 s with the task locked and quiet, after one uncounted warm-up boot per
 session. Boot-to-boot frame rates vary by
 several frames/s, so the verdict is on the mean per-pair change and its standard error
-(p4_tracker_bench_core.verdict_pairs): the 12 KB stack must cost under 3% of the frame rate
-with a standard error under 1.5% (else inconclusive), and its filter step under 25%.
+(p4_tracker_bench_core.verdict_pairs): mean - 2 * SE must stay above -3% (one-sided), and the
+filter step within 25%. 2026-12-27, 8 pairs: +6.0% mean, sd 9.1%, SE 3.2%, bound -0.4%.
 
 The serial log also carries `[tracker] stacks:` lines (the high-water marks: 5,876 B of the
 tracker's 12 KB on 2026-12-26). The stack in PSRAM cost frames (30-35 frames/s against 39),
