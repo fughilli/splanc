@@ -795,20 +795,34 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
     });
   }
 
+  let uploadSeq = 0;
   /** Upload a compiled program + its default uniforms; null on success, else the
    * error. Shared by set_script and the push-on-connect path. */
   async function uploadToDevice(c: NonNullable<typeof appState.client>, bytecode: Uint8Array, uniforms: FxUniform[]): Promise<string | null> {
-    try {
-      await withDeviceLock(() => c.submitEffect(ACID_EFFECT_ID, bytecode, true));
+    const upload = ++uploadSeq;
+    const sent = (): void => {
       uploadedFxb = bytecode;
       uploadedTo = deviceStore.activeId();
       // Defaults, except colours the user has picked live since (same program).
       const defaults = uniforms.map((u) => ({ slot: u.slot, value: liveVals.get(u.slot) ?? u.default }));
       if (defaults.length > 0) c.setUniforms(defaults);
       appendMsg("think", "📤 Sent it to your lights");
+    };
+    try {
+      await withDeviceLock(() => c.submitEffect(ACID_EFFECT_ID, bytecode, true));
+      sent();
       return null;
     } catch (e) {
-      appendMsg("think", e instanceof UploadUnansweredError ? `⚠️ ${e.message}` : "⚠️ Couldn't reach your device");
+      if (e instanceof UploadUnansweredError) {
+        const note = appendMsg("think", `⚠️ ${e.message}`);
+        // The lamp loaded it after all: say so, unless a newer upload reports for itself.
+        void e.late.then(() => {
+          note.remove();
+          if (upload === uploadSeq && appState.client === c && c.isConnected) sent();
+        });
+      } else {
+        appendMsg("think", "⚠️ Couldn't reach your device");
+      }
       return msg(e);
     }
   }

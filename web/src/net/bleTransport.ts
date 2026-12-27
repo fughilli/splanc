@@ -216,6 +216,9 @@ export class BleSocket implements SocketLike {
     return this.credit ? { bytes: BLE_FAST_UPLOAD_BYTES, depth: BLE_FAST_UPLOAD_DEPTH } : undefined;
   }
 
+  /** SocketLike.unsentBytes: accepted by send(), not yet written to the lamp. */
+  unsentBytes = 0;
+
   // Flow control state (null: the legacy write-with-response path). `sent` counts RX
   // writes like the device's `consumed` (both wrap at 2^32).
   private credit: { consumed: number; window: number; mtu: number } | null = null;
@@ -326,6 +329,7 @@ export class BleSocket implements SocketLike {
     if (typeof data === "string" || !this.rx || this.readyState !== SOCK_OPEN) return;
     const rx = this.rx;
     const framed = frameWithLength(data);
+    this.unsentBytes += framed.length;
     this.writeChain = this.writeChain.then(async () => {
       if (this.readyState !== SOCK_OPEN) return;
       try {
@@ -351,6 +355,7 @@ export class BleSocket implements SocketLike {
           this.stats.writeMs += performance.now() - t0;
           this.stats.writes++;
           this.stats.bytesOut += buf.length;
+          this.unsentBytes -= buf.length;
         }
       } catch (e) {
         this.lastError ??= `write: ${e instanceof Error ? e.message : String(e)}`;

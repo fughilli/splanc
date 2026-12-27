@@ -210,6 +210,8 @@ export function openEffectTune(router: Router, e: StoredEffect, onChange: () => 
     attempt.pending = true;
     actionSlot.replaceChildren();
     setStatus("connecting", `Starting on ${fixtureName()}…`);
+    let playing: (() => void) | undefined;
+    let lateAnswer: (() => void) | undefined;
     try {
       const r = await compile();
       if (!current()) return;
@@ -221,21 +223,33 @@ export function openEffectTune(router: Router, e: StoredEffect, onChange: () => 
       // LED groups: the fixture's group module goes first, so the load links frame 1.
       const groupWarns = await linkGroupsBeforeSend(c, r.bytecode);
       if (!current()) return;
-      await withDeviceLock(async () => {
-        if (!current()) return;
-        await c.submitEffect(e.id, r.bytecode, true);
-        if (!current()) return;
+      const loaded = (): void => {
         const values = panel.values();
         if (values.length > 0) c.setUniforms(values);
         deviceEffects.markSent(devId, e.id);
         nowPlaying.set(devId, e.id);
+      };
+      playing = (): void => {
+        toastGroupWarnings(groupWarns);
+        adjust.hidden = false;
+        // Whole-mesh control (mesh M6): every member switched with it.
+        const peers = c.meshRelays ? meshPeers(c.meshState).length : 0;
+        setStatus("connected", peers ? `Playing on ${fixtureName()} + ${peers} fixture${peers === 1 ? "" : "s"}` : `Playing on ${fixtureName()}`);
+      };
+      lateAnswer = (): void => {
+        // The lamp loaded it after all. A second try under way reports for itself.
+        if (!current() || attempt.pending) return;
+        actionSlot.replaceChildren();
+        loaded();
+        playing?.();
+      };
+      await withDeviceLock(async () => {
+        if (!current()) return;
+        await c.submitEffect(e.id, r.bytecode, true);
+        if (current()) loaded();
       });
       if (!current()) return;
-      toastGroupWarnings(groupWarns);
-      adjust.hidden = false;
-      // Whole-mesh control (mesh M6): every member switched with it.
-      const peers = c.meshRelays ? meshPeers(c.meshState).length : 0;
-      setStatus("connected", peers ? `Playing on ${fixtureName()} + ${peers} fixture${peers === 1 ? "" : "s"}` : `Playing on ${fixtureName()}`);
+      playing();
     } catch (err) {
       if (!current()) return;
       const help: HTMLElement[] = [];
@@ -246,6 +260,7 @@ export function openEffectTune(router: Router, e: StoredEffect, onChange: () => 
         p.className = "fxtune-help";
         p.textContent = err.message;
         help.push(p);
+        void err.late.then(() => lateAnswer?.());
       } else {
         setStatus("error", `Couldn't start it on ${fixtureName()}: ${msg(err)}`);
       }
