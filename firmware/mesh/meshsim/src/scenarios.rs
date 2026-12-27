@@ -3015,6 +3015,131 @@ fn ble_world_of(n: usize, seed: u64) -> World {
     w
 }
 
+/// The Bluetooth link of a lamp that just joined goes down 3 s after its first estimate of
+/// mesh time (HITL, 2026-12-27: 32 ms off for a minute and "synced" to its neighbours). The
+/// first packets left later than their stamps say. While the link is away the lamp claims no
+/// more than it knows; back on a link it steps in at once instead of slewing for a minute.
+#[test]
+fn a_link_lost_right_after_joining_leaves_no_wrong_clock() {
+    use splanc_mesh::meshtime::SyncState;
+    let mut coarse = 0;
+    for seed in 61..69 {
+        let mut w = ble_world(seed);
+        let t = w.local(GW);
+        w.nodes[GW].stack.watch_nearby(t, true);
+        w.run_until(15_000, |w| w.nodes[GW].stack.gw_nearby.get(id(3)).is_some_and(|l| l.e.has_key)).expect("listed");
+        let l = *w.nodes[GW].stack.gw_nearby.get(id(3)).unwrap();
+        w.ble.late = 0.5;
+        let cmd = sign_invite(&w, &w.admin, id(3), l.e.key_hash, l.e.nonce);
+        let t = w.local(GW);
+        w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+        w.run_until(30_000, |w| is_member(w, 3)).expect("joined");
+        w.run_until(20_000, |w| w.nodes[3].stack.time.peers.iter().flatten().any(|p| p.fit.len() >= 3)).expect("a first estimate");
+        w.run_ms(3_000);
+        w.ble_drop(3);
+        w.ble.range.retain(|&r, _| r != (2, 3) && r != (1, 3));
+        w.ble.late = 0.0;
+        w.run_ms(1_000);
+        for s in 0..45 {
+            w.run_ms(1_000);
+            let time = &w.nodes[3].stack.time;
+            let off = skew_us(&w, 3).abs();
+            assert!(off <= time.report_err_us(), "seed {seed}, {s} s without a link: {off} us off, claims {} us", time.report_err_us());
+            if off > 5_000 {
+                assert_ne!(time.state, SyncState::Synced, "seed {seed}, {s} s without a link: synced, {off} us off");
+            }
+        }
+        let off = skew_us(&w, 3).abs();
+        coarse += (off > 5_000) as u32;
+        w.ble_range(2, 3, -58);
+        w.run_until(20_000, |w| w.ble_linked(2, 3)).expect("a link again");
+        w.run_ms(10_000);
+        let after = skew_us(&w, 3).abs();
+        eprintln!("seed {seed}: {off} us off without a link, {after} us 10 s after the next");
+        assert!(after < 5_000, "seed {seed}: {after} us off 10 s after the link is back");
+        w.run_until(20_000, |w| w.nodes[3].stack.time.state == SyncState::Synced).expect("synced, confirmed");
+        assert!(skew_us(&w, 3).abs() < 5_000);
+    }
+    assert!(coarse >= 2, "the scenario must leave some first estimates coarse: {coarse} of 8");
+}
+
+/// Two halves of one mesh ran apart for so long that their times differ by seconds, and meet:
+/// all lamps end up on one time, those that move do so once, and nobody's clock on the wall
+/// (what schedules run by) moves along, not even until the gateway's next record.
+#[test]
+fn halves_that_meet_share_one_time_and_no_wall_clock_jumps() {
+    use splanc_mesh::stack::EpochSource;
+    const UTC0: i64 = 1_795_600_000_000_000;
+    const N: usize = 4;
+    for ahead_s in [20i64, -20] {
+        let mut w = room(N, 91);
+        let c = creds(&w);
+        form(&mut w, &[0, 1, 2, 3], &c, 150, 20_000);
+        w.run_ms(15_000);
+        w.unlock_and_sync(GW, SESSION, &[1, 2, 3], 15_000).expect("session");
+        let epoch = w.nodes[GW].stack.time.mesh_us(w.local(GW)) + 1_000_000;
+        w.nodes[GW].stack.originate_epoch(EpochSource::Console, Some(epoch)).expect("epoch");
+        for _ in 0..50 {
+            feed_wall(&mut w, GW, &[1, 2, 3], UTC0);
+            w.run_ms(200);
+        }
+        let across = [(0, 2), (0, 3), (1, 2), (1, 3)];
+        for (i, j) in across {
+            w.air.link(i, j, None);
+        }
+        w.run_ms(5_000); // past PEER_STALE_US
+        for i in [2, 3] {
+            let t = w.local(i);
+            assert!(w.nodes[i].stack.time.inject_step(t, ahead_s * 1_000_000));
+        }
+        w.run_ms(20_000);
+        assert!((skew_us(&w, 2) - ahead_s * 1_000_000).abs() < 5_000, "two times: {}", skew_us(&w, 2));
+        for (i, j) in across {
+            w.air.link(i, j, Some(0.0));
+        }
+        let steps: Vec<u32> = (0..N).map(|i| w.nodes[i].stack.time.stats.steps).collect();
+        let mut worst = 0;
+        for _ in 0..600 {
+            feed_wall(&mut w, GW, &[1, 2, 3], UTC0);
+            w.run_ms(50);
+            for i in 0..N {
+                let t = w.local(i);
+                let wall = t + w.nodes[i].stack.wall_map(t).expect("a record").0;
+                worst = worst.max((wall - (UTC0 + w.now() + 3_000)).abs());
+            }
+        }
+        let moved: Vec<u32> = (0..N).map(|i| w.nodes[i].stack.time.stats.steps - steps[i]).collect();
+        eprintln!("halves {ahead_s} s apart: steps {moved:?}, wall clocks at most {worst} us off");
+        for i in 1..N {
+            assert!(skew_us(&w, i).abs() < 1_000, "{i}: {} us", skew_us(&w, i));
+        }
+        assert_eq!(moved, if ahead_s > 0 { [1, 1, 0, 0] } else { [0, 0, 1, 1] });
+        assert!(worst < 20_000, "a wall clock went along: {worst} us");
+    }
+}
+
+/// A member that ran alone for longer than forming takes, then finds the mesh over Bluetooth.
+#[test]
+fn a_member_that_ran_alone_takes_the_mesh_time() {
+    let mut w = ble_world(83);
+    let c = creds(&w);
+    w.ble.range.clear();
+    let t = w.local(3);
+    w.nodes[3].stack.provision(t, &c, ProvisionSource::Invited);
+    w.run_ms(25_000);
+    let before = skew_us(&w, 3);
+    w.ble_range(2, 3, -58);
+    w.run_until(30_000, |w| w.ble_linked(2, 3)).expect("a link");
+    for s in 0..60 {
+        w.run_ms(1_000);
+        if s % 5 == 4 {
+            let time = &w.nodes[3].stack.time;
+            eprintln!("alone: before {before} us, {} s linked: {} us, {:?} claims {}", s + 1, skew_us(&w, 3), time.state, time.report_err_us());
+        }
+    }
+    assert!(skew_us(&w, 3).abs() < 5_000);
+}
+
 /// Lamps that have been on for a while get their mesh and join, all in each other's Bluetooth
 /// and Wi-Fi range: none asks another for a link (mesh_ble_proof in trains 1226-455 and -456, and
 /// with a grace that ran from the key instead of the join, on rig-1).

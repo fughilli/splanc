@@ -891,6 +891,36 @@ timestamp), two-way over the beacons, RX stamps on the MAC's µs counter (`0x600
 three C6s agree within 47 µs; a scheduled change lands within 0.76 ms (2 ms under BLE coex),
 always on the same frame. The show epoch rides in the time beacon (outside the admin port).
 
+#### When a lamp may call itself synced, and who gives way
+
+A time taken from peers stays *forming* until it is confirmed: it agrees with them to 5 ms, from
+at least 6 samples that measured the delay in both directions (or a full fit), with few outliers.
+Until then the lamp reports at least 50 ms of error and may still step to a better estimate, also
+after the link was away. Without a peer its error grows by 100 ppm. The first samples over a
+Bluetooth link can be tens of ms late, and a link lost right then used to leave the lamp 30 ms and
+more off, calling itself synced.
+
+Lamps that ran apart have their own times. When they hear each other, one side gives way:
+
+| Who gives way | After |
+|---|---|
+| A lamp alone on its time, to one in company | 2 s |
+| Between equals, the one whose time is behind | 2 s alone, 8 s in a group |
+| Anyone, if the other should but doesn't (firmware 1.19.x) | 30 s, 60 s with one companion |
+
+"Behind" is a fixed rule, so two sides never both give way. A lamp steps if it is more than 50 ms
+off and slews (at most 500 ppm) below that. So a confirmed lamp jumps only when it leaves its time
+for another's, once.
+
+What such a jump does to what the lamp plays:
+
+- The running effect isn't loaded again. Its `time` jumps to the show's; `dt` stays one frame.
+- Queued `apply_at` changes and glides move with the show epoch. Nothing is applied twice, and a
+  change whose time has passed is applied with the next frame.
+- The wall clock, and with it the schedules, doesn't jump: the record in force is moved along, and
+  a member takes a record that moves its clock by more than 1 s only when a second one confirms it.
+  The gateway sends that one after 2 s.
+
 ### 6.3 Mapping the show clock
 
 1. The app syncs with the gateway as today (`TimeSyncPing`/`Pong`, `web/src/net/clocksync.ts`)

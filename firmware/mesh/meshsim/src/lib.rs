@@ -1047,6 +1047,9 @@ pub struct BleSim {
     /// Until this sim time no frame crosses any link, the connections staying up (a lamp's
     /// loop stalled on a flash write or an update).
     pub mute_until: i64,
+    /// Share of link frames that leave a connection event later than their time stamp says
+    /// (Wi-Fi held the radio): the first estimates over a link are this coarse on the C6.
+    pub late: f64,
     pub stats: BleSimStats,
 }
 
@@ -1086,6 +1089,8 @@ struct Frames {
     busy_until: i64,
     out: Vec<(i64, Vec<u8>)>,
     depart: Option<i64>,
+    /// This flush's frames miss their connection event ([`BleSim::late`]).
+    late: bool,
 }
 impl BleTx for Frames {
     fn ready(&self) -> bool {
@@ -1093,7 +1098,7 @@ impl BleTx for Frames {
     }
     fn send(&mut self, f: &[u8]) -> bool {
         let start = if self.busy_until >= self.now { self.busy_until } else { self.now + (self.phase - self.now).rem_euclid(BLE_INTERVAL_US) };
-        let done = start + f.len() as i64 * 1_000_000 / BLE_RAW_BPS;
+        let done = start + f.len() as i64 * 1_000_000 / BLE_RAW_BPS + if self.late { BLE_INTERVAL_US } else { 0 };
         self.busy_until = done;
         self.depart = Some(self.air.0.borrow().local(self.index, start));
         self.out.push((done, f.to_vec()));
@@ -1228,7 +1233,8 @@ impl World {
         for k in 0..n {
             let Some(peer) = self.ble.peer_of(k) else { continue };
             let local = self.local(k);
-            let mut out = Frames { air: self.air.clone(), index: self.nodes[k].index, now, phase: self.ble.phase_of(k), busy_until: self.ble.busy_until[k], out: Vec::new(), depart: None };
+            let late = self.ble.late > 0.0 && (self.ble.rand() % 1_000_000) as f64 / 1e6 < self.ble.late;
+            let mut out = Frames { late, air: self.air.clone(), index: self.nodes[k].index, now, phase: self.ble.phase_of(k), busy_until: self.ble.busy_until[k], out: Vec::new(), depart: None };
             self.nodes[k].stack.node.backhaul.flush_ble(local, &mut out);
             self.ble.busy_until[k] = out.busy_until;
             for (done, f) in out.out {

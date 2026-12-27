@@ -1357,6 +1357,14 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             let jitter = (self.rng.u32() as i64).rem_euclid((period / 4).max(1));
             self.next_time_us = OptUs::some(now_us + period - jitter);
             let b = self.time.beacon(now_us);
+            let jump = self.time.take_yielded();
+            if jump != 0 {
+                // The rest that is kept in mesh time was made in the old one.
+                self.wall.rebase(jump);
+                if self.scene_s != 0 {
+                    self.scene_s = (i64::from(self.scene_s) + jump / 1_000_000).clamp(1, i64::from(u32::MAX)) as u32;
+                }
+            }
             let mut body = [0u8; BEACON_MAX];
             let sent = match b.encode(&mut body) {
                 Some(n) => self.node.send_time(now_us, &body[..n], &mut self.plain_tx, &mut self.plain_sealed),
@@ -2014,7 +2022,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             // (the router refuses envelope framing on a mesh that holds an admin key).
             Port::Clock => match WallRecord::decode(body) {
                 Some(r) => {
-                    if self.wall.take(now_us, self.me(), r) {
+                    if self.wall.holds_off(now_us, &r, self.time.disagrees()) {
+                        self.wall.stats.ignored += 1;
+                    } else if self.wall.take(now_us, self.me(), r) {
                         on(Event::WallClock { gen: r.gen, origin: r.origin });
                     }
                 }

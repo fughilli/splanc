@@ -42,6 +42,8 @@ pub const MOVE_US: i64 = 500;
 pub const MIN_GAP_US: i64 = 2_000_000;
 /// Re-send this often regardless (members that joined or rebooted since).
 pub const REFRESH_US: i64 = 30_000_000;
+/// A member's clock moves further than this only on a second record ([`WallMesh::holds_off`]).
+pub const JUMP_US: i64 = 1_000_000;
 /// The device's own wall-clock report older than this is not used to originate.
 pub const LOCAL_STALE_US: i64 = 1_000_000;
 /// How fast a held record's error grows, ppm (the sender's crystal against mesh time).
@@ -240,6 +242,10 @@ pub struct WallMesh {
     pub reported: bool,
     pub zone: Zone,
     sent: Option<Sent>,
+    /// The record sent last moved the clock by more than [`JUMP_US`]: once more, soon.
+    again: bool,
+    /// A record that would do that was held off at this time.
+    jump_us: Option<i64>,
     /// The clock status last broadcast, and when.
     status_sent: Option<(ClockStatus, i64)>,
     pub stats: WallStats,
@@ -247,7 +253,7 @@ pub struct WallMesh {
 
 impl WallMesh {
     pub const fn new() -> WallMesh {
-        WallMesh { rec: None, rec_us: 0, own: false, local: None, reported: false, zone: Zone::UTC, sent: None, status_sent: None, stats: WallStats { sent: 0, taken: 0, ignored: 0, bad: 0 } }
+        WallMesh { rec: None, rec_us: 0, own: false, local: None, reported: false, zone: Zone::UTC, sent: None, again: false, jump_us: None, status_sent: None, stats: WallStats { sent: 0, taken: 0, ignored: 0, bad: 0 } }
     }
 
     /// Forget everything (left the mesh).
@@ -284,7 +290,16 @@ impl WallMesh {
             return true;
         }
         let changed = s.source != c.source || s.zone != c.zone.hash() || (c.wall_minus_mesh_us - s.wmm).abs() > MOVE_US;
-        changed && since >= MIN_GAP_US
+        (changed || self.again) && since >= MIN_GAP_US
+    }
+
+    /// Mesh time jumped here by `d_us` ([`crate::meshtime::MeshTime::take_yielded`]): the
+    /// record in force was made in the old one. It keeps its instant, so the lamp's clock (and
+    /// its schedules) don't jump along until the next record.
+    pub fn rebase(&mut self, d_us: i64) {
+        if let Some(r) = self.rec.as_mut() {
+            r.wall_minus_mesh_us = r.wall_minus_mesh_us.saturating_sub(d_us);
+        }
     }
 
     /// `c` went out (or there was nobody to send it to) at `now_us`: it is the record in
@@ -292,12 +307,39 @@ impl WallMesh {
     pub fn sent(&mut self, now_us: i64, me: NodeId, mut c: WallRecord) -> WallRecord {
         c.gen = self.rec.map_or(0, |r| r.gen).wrapping_add(1);
         c.origin = me;
+        self.again = self.sent.is_some_and(|s| (c.wall_minus_mesh_us - s.wmm).abs() > JUMP_US);
         self.sent = Some(Sent { at_us: now_us, wmm: c.wall_minus_mesh_us, source: c.source, zone: c.zone.hash() });
         self.rec = Some(c);
         self.rec_us = now_us;
         self.own = true;
         self.stats.sent += 1;
         c
+    }
+
+    /// A member that has a record keeps it for now rather than take `r`: `r` may be made in a
+    /// mesh time that is not ours (two halves of a mesh that just met, `disputed` as soon as
+    /// that is seen). One that moves the clock by more than [`JUMP_US`] can come before the
+    /// first time beacon, so it takes a second one to confirm it (a gateway whose clock was set
+    /// sends that after [`MIN_GAP_US`]).
+    pub fn holds_off(&mut self, now_us: i64, r: &WallRecord, disputed: bool) -> bool {
+        let Some(have) = self.rec.filter(|_| !self.own) else { return false };
+        if disputed {
+            return true;
+        }
+        if (r.wall_minus_mesh_us - have.wall_minus_mesh_us).abs() <= JUMP_US {
+            self.jump_us = None;
+            return false;
+        }
+        match self.jump_us {
+            Some(t) if now_us - t >= MIN_GAP_US => {
+                self.jump_us = None;
+                false
+            }
+            t => {
+                self.jump_us = t.or(Some(now_us));
+                true
+            }
+        }
     }
 
     /// A signed record from the admin session (members). True if it is now in force.
