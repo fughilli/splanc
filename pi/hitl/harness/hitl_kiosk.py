@@ -44,6 +44,7 @@ import tempfile
 import time
 from typing import Callable
 
+import dut_console
 import hitl_ws
 import kiosk_core as core
 from ble_lock_core import PROVISION_LOCK_WAIT_S
@@ -625,11 +626,7 @@ def run(args) -> int:
             return ir
 
         def console(line: str) -> str:
-            cmd = (
-                "stty -F /dev/ttyACM0 raw -echo 115200 2>/dev/null; "
-                "timeout 6 cat /dev/ttyACM0 & sleep 2; "
-                f"printf '%s\\n' {shlex.quote(line)} > /dev/ttyACM0; wait"
-            )
+            cmd = dut_console.window_cmd(6, line, lead=2)
             p = r.ssh_serialized(cmd, capture=True, timeout=60)
             out = (p.stdout or "") + (p.stderr or "")
             _log("[kiosk] console:\n" + out[-800:])

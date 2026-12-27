@@ -121,7 +121,7 @@ s.rts = False
 s.dtr = False
 time.sleep(0.2)
 s.reset_input_buffer()
-s.write((line + "\n").encode())
+s.write(("\n" + line + "\n").encode())  # the line end first: dut_console.py
 t0, buf = time.monotonic(), b""
 while time.monotonic() - t0 < secs:
     buf += s.read(4096)

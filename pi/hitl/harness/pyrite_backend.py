@@ -793,7 +793,7 @@ class PyriteReservation(Reservation):
         with self._lock:
             mark, vt0 = len(self._serial), self._vt
         end_at = time.monotonic() + window * _PATIENCE
-        prov = data.startswith(b"PROV ")
+        prov = data.lstrip().startswith(b"PROV ")
         lease = re.compile(
             r"DHCP LEASE ACQUIRED|TCP LISTEN on|PROV re-received|\[wire\] PROV.*(fail|reject)", re.I
         )

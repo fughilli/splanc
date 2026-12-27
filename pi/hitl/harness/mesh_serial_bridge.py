@@ -70,8 +70,10 @@ def main() -> int:
     print("0 #bridge up", flush=True)
 
     def writer() -> None:
+        first = b"\n"  # finishes characters already waiting there (dut_console.py)
         for line in sys.stdin:
-            s.write(line.rstrip("\n").encode() + b"\n")
+            s.write(first + line.rstrip("\n").encode() + b"\n")
+            first = b""
             s.flush()
         stop.set()
 
