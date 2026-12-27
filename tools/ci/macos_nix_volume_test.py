@@ -45,6 +45,8 @@ class MacosNixVolumeTest(unittest.TestCase):
             SKIP_CREATE="1",
             MDUTIL_TRIES=str(tries),
             USER=os.environ.get("USER") or str(os.getuid()),
+            # macOS keeps chown in /usr/sbin, which bazel's test PATH leaves out.
+            PATH=os.environ.get("PATH", "/usr/bin:/bin") + ":/usr/sbin:/sbin",
         )
         p = subprocess.run(["bash", _script()], env=env, capture_output=True, text=True)
         calls = int(open(counter).read())

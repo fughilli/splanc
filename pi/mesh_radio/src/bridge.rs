@@ -722,8 +722,8 @@ impl<B: Backhaul> Bridge<B> {
             js.pop();
             js.push_str(&format!(
                 ",\"mac\":\"{}\",\"id_mac\":\"{}\",\"mac_moves\":{}}}",
-                crate::sys::fmt_mac(&m),
-                crate::sys::fmt_mac(&self.id_mac),
+                crate::fmt_mac(&m),
+                crate::fmt_mac(&self.id_mac),
                 self.host.mac_moves
             ));
         }
@@ -1022,7 +1022,7 @@ mod tests {
         b.br.host.link_mac = Some([0x02, 1, 2, 3, 4, 5]);
         b.br.host.mac_moves = 1;
         let js = b.br.status_json(b.t);
-        assert!(js.ends_with(&format!(",\"mac\":\"02:01:02:03:04:05\",\"id_mac\":\"{}\",\"mac_moves\":1}}", crate::sys::fmt_mac(&BR_MAC))), "{js}");
+        assert!(js.ends_with(&format!(",\"mac\":\"02:01:02:03:04:05\",\"id_mac\":\"{}\",\"mac_moves\":1}}", crate::fmt_mac(&BR_MAC))), "{js}");
         assert_eq!(js.matches('{').count(), js.matches('}').count(), "{js}");
         // The backhaul and envelope counters, for telling where a frame was lost.
         b.br.host.link = Some(crate::wifi::WifiStats { rx: 7, ..Default::default() });

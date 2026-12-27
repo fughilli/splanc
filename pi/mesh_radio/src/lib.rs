@@ -36,6 +36,11 @@ pub mod wifi;
 pub use raw::{RawRadio, RawRx};
 pub use wifi::{WifiBackhaul, WifiConfig, WifiStats};
 
+/// `aa:bb:cc:dd:ee:ff`. Here, not in `sys`: the bridge prints addresses on any host.
+pub fn fmt_mac(m: &[u8; 6]) -> String {
+    m.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(":")
+}
+
 #[cfg(test)]
 mod host_gateway_tests;
 pub mod sim_gateway;

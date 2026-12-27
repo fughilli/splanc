@@ -67,11 +67,20 @@ class WrapTests(unittest.TestCase):
 
 
 def _holds_open(d: str, tty: str, timeout: float) -> bool:
-    """The capture daemon (pid in d/pid) has `tty` open, read from /proc/<pid>/fd."""
+    """The capture daemon (pid in d/pid) has `tty` open: from /proc/<pid>/fd, or lsof on
+    macOS."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
             pid = int(open(os.path.join(d, "pid")).read().strip())
+            if sys.platform == "darwin":
+                out = subprocess.run(
+                    ["/usr/sbin/lsof", "-p", str(pid), "-Fn"], capture_output=True, text=True
+                ).stdout
+                if f"n{tty}" in out.splitlines():
+                    return True
+                time.sleep(0.05)
+                continue
             fds = os.listdir(f"/proc/{pid}/fd")
             if any(os.path.realpath(f"/proc/{pid}/fd/{fd}") == tty for fd in fds):
                 return True

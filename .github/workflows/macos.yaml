@@ -39,6 +39,10 @@ on:
         description: "CFBundleShortVersionString for this build (e.g. 1.13.0); empty keeps the plist's"
         required: false
         default: ''
+      tests_only:
+        description: 'Only test-macos: no iOS build, no TestFlight upload. To check a branch: gh workflow run macos.yaml --ref BRANCH -f tests_only=true'
+        type: boolean
+        default: false
 
 # macOS runner minutes are ~10× Linux — cancel superseded runs on the same ref.
 concurrency:
@@ -116,8 +120,11 @@ jobs:
         # ("database … is busy"). `=off` + one loading thread realize them one at
         # a time (the compile/execution phase still parallelizes). Same fix the
         # firmware + HITL lanes use.
+        # --keep_going: one target that doesn't build must not skip every other test (12-18 to
+        # 12-27: one link error skipped 772 of 773, hiding whatever else had broken).
         run: |
           bazel test //... \
+            --keep_going \
             --experimental_worker_for_repo_fetching=off \
             --loading_phase_threads=1 \
             --disk_cache="$HOME/.cache/bazel-disk" \
@@ -126,7 +133,7 @@ jobs:
   ios-build:
     needs: app-changes
     # PRs: only when the iOS app's inputs changed. Schedule/tags/dispatch: always.
-    if: always() && (github.event_name != 'pull_request' || needs.app-changes.outputs.app == 'true')
+    if: always() && !inputs.tests_only && (github.event_name != 'pull_request' || needs.app-changes.outputs.app == 'true')
     runs-on: macos-latest
     # WKWebView wrapper build. Compiles the web bundle + WASM, generates the
     # native project (cap add ios), applies our native config, and xcodebuilds
@@ -297,7 +304,7 @@ jobs:
   testflight-check:
     # Ship to TestFlight only on an app-v* release tag (or a manual dev build) —
     # never on a plain push to main.
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/app-v')
+    if: github.event_name != 'pull_request' && !inputs.tests_only && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/app-v'))
     runs-on: ubuntu-latest
     environment: iOS distribution
     outputs:

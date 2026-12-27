@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "frontend_link.h"
+#include "incident_ring.h"
 #include "link_sim.h"
 #include "firmware/player_app/p4_health.h"
 #include "rr_case.h"
@@ -69,6 +70,20 @@ RR_CASE(boots) {
   const p4h::LinkView v = link_c6_view();
   RR_CHECK(v.up && v.heard && v.compatible && v.current);
   RR_CHECK(linksim::p4_stats().find("c6=current") != std::string::npos);
+}
+
+// The P4's telemetry record rides its HEARTBEAT: the front end holds the same bytes.
+RR_CASE(p4_telemetry_reaches_the_front_end) {
+  RR_CHECK(linksim::boot());
+  linksim::run_ms(2500);
+  uint8_t out[LK_TM_MAX];
+  uint32_t layout = 0;
+  int64_t at_us = 0, off_us = 0;
+  int32_t rtt_us = 0;
+  const uint32_t n = frontend_p4_telemetry(out, &layout, &at_us, &off_us, &rtt_us);
+  RR_CHECK(Bytes(out, out + n) == linksim::p4_telemetry());
+  RR_CHECK(layout == 1);
+  RR_CHECK(linksim::now_us() - at_us <= 1500 * 1000);  // sent once a second
 }
 
 RR_CASE(small_message_round_trip) {
@@ -648,11 +663,16 @@ RR_CASE(p4_out_of_dma_memory_still_brings_the_link_up) {
 RR_CASE(p4_that_does_not_come_back_is_reported) {
   RR_CHECK(boot_dfu_front_end());
   RR_CHECK(!frontend_p4_failed());
+  RR_CHECK(linksim::incidents().empty());
   linksim::p4_stall_ms(90000);
   linksim::run_ms(20000);
   RR_CHECK(!frontend_p4_up() && !frontend_p4_failed());
+  RR_CHECK(linksim::incidents().size() == 1);
+  RR_CHECK(linksim::incidents()[0].kind == lm_incident::kP4LinkLost && linksim::incidents()[0].tag == "p4_lost");
   linksim::run_ms(45000);
   RR_CHECK(frontend_p4_failed());
+  RR_CHECK(linksim::incidents().size() == 2);
+  RR_CHECK(linksim::incidents()[1].kind == lm_incident::kP4LinkLost && linksim::incidents()[1].tag == "p4_no_start");
 }
 
 int main(int argc, char **argv) { return rr::RunCases(argc, argv, "link_sim"); }
