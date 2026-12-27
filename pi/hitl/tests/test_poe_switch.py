@@ -8,10 +8,11 @@ import poe_switch as ps
 import pytest
 
 PAGE = (
-    "<script>var poe_port_num = 24;var portConfig ={state:[1,1,1,1],"
-    "priority:[2,2,2,2],powerlimit:[300,300,300,300],power:[37,0,55,0],"
-    "current:[69,0,102,0],voltage:[546,0,546,0],pdclass:[300,331,300,331],"
-    'powerstatus:[2,0,2,0]};var tip = "";'
+    "<script>var poe_port_num = 24;var portConfig ={state:[1,1,1,1,1,1,1,1,1,1],"
+    "priority:[2,2,2,2,2,2,2,2,2,2],powerlimit:[300,300,300,300,300,300,300,300,300,300],"
+    "power:[0,0,55,0,0,83,0,0,37,99],current:[0,0,102,0,0,150,0,0,69,180],"
+    "voltage:[0,0,546,0,0,546,0,0,546,546],pdclass:[331,331,300,331,331,300,331,331,300,300],"
+    'powerstatus:[0,0,2,0,0,2,0,0,2,2]};var tip = "";'
 )
 
 
@@ -27,13 +28,14 @@ def test_form_selects_only_the_bridge_port_and_only_its_state() -> None:
 
 
 def test_form_refuses_any_other_port() -> None:
-    for port in (0, 2, 10, 24, 25):
+    for port in (0, 1, 2, 8, 10, 13, 24, 25):
         with pytest.raises(ps.SwitchError):
             ps.port_state_form(False, port)
 
 
-def test_bridge_port_is_port_1() -> None:
-    assert ps.BRIDGE_PORT == 1
+def test_bridge_port_is_port_9() -> None:
+    # Moved from port 1 on 2026-12-27 (found from the port counters; see poe_switch).
+    assert ps.BRIDGE_PORT == 9
 
 
 def test_parses_the_poe_page() -> None:
@@ -77,6 +79,14 @@ def test_cycle_turns_off_then_on() -> None:
 
 def test_cycle_refuses_a_port_that_powers_nothing() -> None:
     sw = FakeSwitch({"state": 1, "powerstatus": 0, "power": 0})
+    with pytest.raises(ps.SwitchError):
+        ps.cycle(sw, off_s=0, log=lambda *_: None)
+    assert sw.writes == []
+
+
+def test_cycle_refuses_a_port_that_draws_like_something_else() -> None:
+    # A rig's Pi 5 (~10 W) on the bridge's port after a recabling: never cycle it.
+    sw = FakeSwitch({"state": 1, "powerstatus": 2, "power": 99})
     with pytest.raises(ps.SwitchError):
         ps.cycle(sw, off_s=0, log=lambda *_: None)
     assert sw.writes == []
