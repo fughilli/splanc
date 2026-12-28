@@ -362,3 +362,86 @@ test("findDevice dials one candidate at a time and stops at the first match", as
   assert.equal(peak, 1);
   assert.deepEqual(dialed, [`wss://${OLD}/ws`, `wss://${NEW}/ws`]);
 });
+
+// -- whether a phone finds the lamp's name must never matter to a known address ----------
+
+test("a name that isn't found never delays the saved address, even just after it was confirmed there", async () => {
+  const name = mdnsHostName(MAC_A);
+  savedLamp();
+  const lamp = lan.add(OLD, { mac: MAC_A, deviceName: "Desk Lamp" });
+  lan.add(name, { mac: MAC_A, deviceName: "" }).mode = "silent"; // the phone's lookup hangs
+  appState.redialDevice(deviceStore.list()[0]!.id, true);
+  await advance(2_000, 100);
+  assert.equal(appState.status.state, "connected", appState.status.text);
+  assert.equal(deviceStore.active()?.wssUrl, `wss://${OLD}/ws`);
+  assert.equal(lan.socketsTo(name).length, 0, "the address answered first");
+  assert.ok(lamp.count("hello") >= 1);
+});
+
+test("while the name's lookup hangs, the saved address is tried again and wins as soon as it answers", async () => {
+  const name = mdnsHostName(MAC_A);
+  savedLamp();
+  const lamp = lan.add(OLD, { mac: MAC_A, deviceName: "Desk Lamp" });
+  lamp.mode = "refuse"; // its one connection is still held by the page
+  lan.add(name, { mac: MAC_A, deviceName: "" }).mode = "silent";
+  appState.redialDevice(deviceStore.list()[0]!.id, true);
+  await advance(6_000, 100);
+  assert.equal(lan.liveTo(name), 1, "the name is being looked for");
+  lamp.mode = "answer";
+  await advance(7_000, 100);
+  assert.equal(appState.status.state, "connected", appState.status.text);
+  assert.equal(deviceStore.active()?.wssUrl, `wss://${OLD}/ws`);
+  assert.equal(lan.liveTo(name), 0, "the lookup was dropped");
+  assert.ok(lan.peakLiveTo(OLD) <= 1);
+});
+
+/** Lamp A, reached under its name after its address had stopped answering. */
+async function namedLamp(): Promise<string> {
+  const name = mdnsHostName(MAC_A);
+  savedLamp();
+  lan.add(name, { mac: MAC_A, deviceName: "Desk Lamp" });
+  appState.redialDevice(deviceStore.list()[0]!.id, true);
+  await advance(20_000, 100);
+  assert.equal(deviceStore.active()?.wssUrl, `wss://${name}/ws`);
+  assert.equal(deviceStore.active()?.lastAddr, `wss://${OLD}/ws`, "the last address is kept");
+  appState.disconnect();
+  await advance(REDIAL_COOLDOWN_MS, 1000);
+  return name;
+}
+
+for (const [how, mode] of [["hangs", "silent"], ["fails at once", "refuse"]] as const) {
+  test(`a lamp saved under its name is reached at its last address when the name's lookup ${how}`, async () => {
+    const name = await namedLamp();
+    lan.players.get(name)!.mode = mode;
+    lan.add(OLD, { mac: MAC_A, deviceName: "Desk Lamp" });
+    appState.connect(`wss://${name}/ws`, undefined, { coldRetryLimit: 6 });
+    await advance(5_000, 100);
+    assert.equal(appState.status.state, "connected", appState.status.text);
+    assert.equal(deviceStore.active()?.wssUrl, `wss://${OLD}/ws`);
+    assert.equal(deviceStore.active()?.lastAddr, undefined);
+    assert.equal(deviceStore.list().length, 1);
+  });
+}
+
+test("a lamp saved under its name connects there without its last address being dialed", async () => {
+  const name = await namedLamp();
+  lan.add(OLD, { mac: MAC_B, deviceName: "Hall Strip" }); // another lamp has that address now
+  const before = lan.socketsTo(OLD).length;
+  appState.connect(`wss://${name}/ws`, undefined, { coldRetryLimit: 6 });
+  await advance(30_000, 100);
+  assert.equal(appState.status.state, "connected", appState.status.text);
+  assert.equal(deviceStore.active()?.wssUrl, `wss://${name}/ws`);
+  assert.equal(lan.socketsTo(OLD).length, before);
+});
+
+test("another lamp at the last address is not adopted while the name isn't found; both pages can be opened", async () => {
+  const name = await namedLamp();
+  lan.players.get(name)!.mode = "refuse";
+  lan.add(OLD, { mac: MAC_B, deviceName: "Hall Strip" });
+  appState.connect(`wss://${name}/ws`, undefined, { coldRetryLimit: 6 });
+  await advance(60_000, 100);
+  assert.notEqual(appState.status.state, "connected");
+  assert.equal(deviceStore.list().find((d) => d.bleMac === MAC_A)?.wssUrl, `wss://${name}/ws`);
+  assert.equal(appState.status.certUrl, `https://${name}/`);
+  assert.equal(appState.trustAlternative(), `https://${OLD}/`);
+});

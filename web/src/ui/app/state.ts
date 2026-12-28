@@ -333,6 +333,9 @@ class AppState {
     // reachable" (reset on welcome), not "trust needed": most often it is just off.
     let unreachable = false;
     const redialable = !opts?.socketFactory && !path && !isBleUrl(wssUrl);
+    // Saved under its own name: whether that is found is up to this phone and network, so its
+    // last address is tried beside the name, not after it.
+    const lastAddr = redialable ? deviceStore.get(dev.id)?.lastAddr : undefined;
     const expectMac = opts?.expectMac;
     const otherLamp = (w: WelcomeMessage | null | undefined): boolean =>
       !!expectMac && !!w?.mac && normMac(w.mac) !== normMac(expectMac);
@@ -384,7 +387,8 @@ class AppState {
       onAttemptFailed: (kind) => {
         if (kind === "failed") this.savedRefused.add(dev.id);
         else if (kind === "timeout") this.savedRefused.delete(dev.id);
-        if (kind === "timeout" && this.client === client && redialable && ++timeouts >= REDIAL_AFTER_TIMEOUTS) {
+        if (lastAddr) this.maybeRedial(dev.id, client, "not reached by its name", true);
+        else if (kind === "timeout" && this.client === client && redialable && ++timeouts >= REDIAL_AFTER_TIMEOUTS) {
           if (this.maybeRedial(dev.id, client, `${timeouts} attempts not answered`, false)) return;
         }
         if (kind === "failed" && gaveUp && redialable) this.maybeRedial(dev.id, client, "still refused", true);
@@ -533,6 +537,7 @@ class AppState {
         }
       },
     };
+    if (lastAddr) setTimeout(() => this.maybeRedial(dev.id, client, "its name hasn't answered yet", true), NAME_FALLBACK_AFTER_MS);
     void (async () => {
       try {
         await client.connect();
@@ -762,7 +767,8 @@ class AppState {
     const dev = deviceStore.get(devId);
     if (!dev?.bleMac || isBleUrl(dev.wssUrl)) return false;
     const now = Date.now();
-    if (now - (this.redialAt.get(devId) ?? -Infinity) < REDIAL_COOLDOWN_MS) return false;
+    const every = dev.lastAddr ? NAME_FALLBACK_EVERY_MS : REDIAL_COOLDOWN_MS;
+    if (now - (this.redialAt.get(devId) ?? -Infinity) < every) return false;
     this.redialAt.set(devId, now);
     void this.redial(devId, client, why, beside);
     return true;
@@ -786,9 +792,10 @@ class AppState {
     const factory = nativeSocketFactory();
     let result: RedialResult = { kind: "not_found", tried: [], nameUntrusted: null, certChanged: null };
     try {
-      const found = await discoverySnapshot();
+      // Not waited for before the saved address is dialed.
+      const found = discoverySnapshot();
       result = await findDevice(dev, {
-        probe: (url) => probeIdentity(url, factory ? { socketFactory: factory } : {}),
+        probe: (url, signal) => probeIdentity(url, { ...(factory ? { socketFactory: factory } : {}), ...(signal ? { signal } : {}) }),
         found: () => found,
         pinFor: (mac) => certPins.get(mac),
         skipSaved: beside,
@@ -806,6 +813,7 @@ class AppState {
     }
     // The user connected elsewhere or disconnected meanwhile.
     if (this.client !== client || deviceStore.activeId() !== devId) return;
+    if (beside && client?.isConnected) return; // its own retries got there first
     if (result.kind === "found") {
       this.redialTrust.delete(devId);
       let url = dev.wssUrl;
@@ -877,7 +885,7 @@ class AppState {
   trustAlternative(): string | null {
     const dev = deviceStore.active();
     const shown = this.status.certUrl;
-    const named = dev && this.redialTrust.get(dev.id);
+    const named = dev && (this.redialTrust.get(dev.id) ?? (dev.lastAddr ? certApprovalUrl(dev.lastAddr) : null));
     if (!dev || !shown || !named) return null;
     const other = shown === named ? certApprovalUrl(dev.wssUrl) : named;
     return other === shown ? null : other;
@@ -1168,6 +1176,10 @@ function hostOf(url: string): string {
 export const REDIAL_AFTER_TIMEOUTS = 2;
 /** A lamp is looked for at most this often (ms) while it stays unreachable. */
 export const REDIAL_COOLDOWN_MS = 60_000;
+/** For a lamp saved under its name: what the name gets before its last address is tried
+ * beside it, and how often (ms) that is tried again while the name doesn't answer. */
+const NAME_FALLBACK_AFTER_MS = 3_000;
+const NAME_FALLBACK_EVERY_MS = 15_000;
 /** How long discovery (a paired bridge, the iOS app's Bonjour browse) gets to report. */
 const DISCOVERY_SETTLE_MS = 3_000;
 
