@@ -80,4 +80,20 @@ RR_CASE(starts_only_confirmed_configured_once) {
   RR_CHECK(!trk::want_start(false, true, true, true));    // failed: stays off until reboot
 }
 
+// A refusal for memory is asked again for as long as the lamp runs: a few times quickly, then
+// slowly, and the user hears of it once the quick ones are used up.
+RR_CASE(memory_refusal_is_asked_again_for_good) {
+  trk::Retry r;
+  RR_CHECK(r.due(0));
+  int64_t now = 5000;
+  for (int i = 1; i <= 100; i++) {
+    RR_CHECK(r.due(now));
+    RR_CHECK(r.tell() == (i > trk::kQuick));
+    r.again(now);
+    const int64_t wait = i < trk::kQuick ? trk::kRetryUs : trk::kSlowUs;
+    RR_CHECK(!r.due(now + wait - 1));
+    now += wait;
+  }
+}
+
 int main(int argc, char **argv) { return rr::RunCases(argc, argv, "tracker_start"); }

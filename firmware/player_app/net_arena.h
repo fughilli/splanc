@@ -52,9 +52,18 @@ int net_arena_routes_used(void);
 
 // Set up reserve `id` over `bytes` at `mem` (internal, DMA-capable, kLine aligned). Once.
 bool net_arena_init(lm_arena::Id id, void *mem, size_t bytes);
+// What a feature switched on while the lamp runs leaves of the shared heap: the file writer's
+// task (3.5 KB) twice, for fragmentation. Ethernet's reserve used to take all but 120 B of it
+// in some setups (tests/test_p4_reachable.py).
+constexpr size_t kSharedHeapFloor = 8 * 1024;
+// What Ethernet's first start takes outside its reserve: lwIP's task, the event loop and the
+// handlers (p4_internal_ram_budget.json "eth_shared", 4,804 B).
+constexpr size_t kEthSharedBytes = 5 * 1024;
 // Ethernet's reserve, taken from the shared internal DMA heap if it isn't there yet. False
-// when no block that big is free.
-bool net_arena_take_eth(void);
+// when no block that big is free, or when it would leave less than `leave` (at boot 0: it
+// comes before the LED buffers, which then get what is left).
+bool net_arena_take_eth(size_t leave);
+bool net_arena_eth_fits(size_t leave);
 bool net_arena_ready(lm_arena::Id id);
 void net_arena_stats(lm_arena::Id id, NetArenaStats *out);
 // Routes the calling task's allocations to `id` until net_arena_end (nests).

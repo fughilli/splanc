@@ -57,6 +57,10 @@ inline SemaphoreHandle_t xSemaphoreCreateMutexStatic(StaticSemaphore_t *m) {
 }
 inline BaseType_t xSemaphoreTake(SemaphoreHandle_t, TickType_t) { return pdTRUE; }
 inline BaseType_t xSemaphoreGive(SemaphoreHandle_t) { return pdTRUE; }
+typedef int portMUX_TYPE;
+#define portMUX_INITIALIZER_UNLOCKED 0
+#define taskENTER_CRITICAL(mux) ((void)(mux))
+#define taskEXIT_CRITICAL(mux) ((void)(mux))
 void vTaskDelay(TickType_t ticks);  // P4 side only (sdio_open, netstack_setup)
 
 // -- app description (the C6's HELLO carries its ELF SHA-256) ------------------------
