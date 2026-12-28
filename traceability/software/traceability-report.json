@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 5902,
+    "test_cases": 5910,
     "test_cases_owned": 1034,
-    "test_cases_unowned": 4868,
+    "test_cases_unowned": 4876,
     "test_cases_quarantined": 0,
     "gaps": 76
   },
@@ -4195,7 +4195,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1697,
+        "cases": 1700,
         "owned": 192,
         "quarantined": 0,
         "owners": [
@@ -6584,8 +6584,17 @@
         "ran": true,
         "in_lane": true
       },
+      "//web:meshInviteTap_test": {
+        "cases": 4,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
       "//web:meshInvite_test": {
-        "cases": 3,
+        "cases": 4,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -29932,6 +29941,36 @@
       "status": "passed",
       "declared": [],
       "file": "pi/hitl/tests/test_loaded_tls.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_local_tunnel_port::test_a_port_taken_on_ipv6_only_is_not_picked",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_local_tunnel_port::test_a_port_taken_on_ipv6_only_is_not_picked",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_local_tunnel_port.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_local_tunnel_port::test_each_loopback_address_is_its_own_forward",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_local_tunnel_port::test_each_loopback_address_is_its_own_forward",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_local_tunnel_port.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_local_tunnel_port::test_without_ipv6_only_ipv4_is_forwarded",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_local_tunnel_port::test_without_ipv6_only_ipv4_is_forwarded",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_local_tunnel_port.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_loop_core::test_crossfade_is_held_to_a_frame",
@@ -59716,6 +59755,56 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/meshGateway.test.js"
+    },
+    {
+      "case": "//web:meshInviteTap_test#meshInviteTap::Join signs the fixture's entry of now, not the one on the screen",
+      "target": "//web:meshInviteTap_test",
+      "path": "meshInviteTap::Join signs the fixture's entry of now, not the one on the screen",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshInviteTap.test.js"
+    },
+    {
+      "case": "//web:meshInviteTap_test#meshInviteTap::a fixture that can't be invited yet waits calmly, and older firmware works as before",
+      "target": "//web:meshInviteTap_test",
+      "path": "meshInviteTap::a fixture that can't be invited yet waits calmly, and older firmware works as before",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshInviteTap.test.js"
+    },
+    {
+      "case": "//web:meshInviteTap_test#meshInviteTap::an invite refused for its old nonce: the lamp is checked again and asked once more",
+      "target": "//web:meshInviteTap_test",
+      "path": "meshInviteTap::an invite refused for its old nonce: the lamp is checked again and asked once more",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshInviteTap.test.js"
+    },
+    {
+      "case": "//web:meshInviteTap_test#meshInviteTap::refused again, or not heard in time: it says so, and does not go on by itself",
+      "target": "//web:meshInviteTap_test",
+      "path": "meshInviteTap::refused again, or not heard in time: it says so, and does not go on by itself",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshInviteTap.test.js"
+    },
+    {
+      "case": "//web:meshInvite_test#meshInvite::an invited fixture's row says how it goes, until it joined or gave up",
+      "target": "//web:meshInvite_test",
+      "path": "meshInvite::an invited fixture's row says how it goes, until it joined or gave up",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshInvite.test.js"
     },
     {
       "case": "//web:meshInvite_test#meshInvite::invite a nearby fixture: signed with the admin key, sent through the gateway",
