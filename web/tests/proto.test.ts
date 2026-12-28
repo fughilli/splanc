@@ -114,8 +114,11 @@ test("MappingBundle round-trips map + topology (incl. trajectory/polyline)", () 
 });
 
 test("get_stored_map / stored_map_chunk round-trip (incl. bytes as base64)", () => {
-  const req = { type: "get_stored_map", offset: 40, maxLen: 1024 } as const;
+  // generation: the stored state the pull is tied to (0 on a first pull, echoed after).
+  const req = { type: "get_stored_map", offset: 40, maxLen: 1024, generation: 7 } as const;
   assert.deepEqual(decodeClient(encodeClient(req)), req);
+  const first = { type: "get_stored_map", offset: 0, maxLen: 1024 } as const;
+  assert.deepEqual(decodeClient(encodeClient(first)), { ...first, generation: 0 });
 
   // stored_map_chunk carries a `bytes` field, base64 over the JSON boundary.
   const data = btoa(String.fromCharCode(1, 2, 3, 250, 0, 128));
@@ -125,8 +128,10 @@ test("get_stored_map / stored_map_chunk round-trip (incl. bytes as base64)", () 
     offset: 40,
     data,
     hasTopology: true,
+    generation: 3,
   } as const;
   const back = decodeServer(encodeServer(chunk)) as typeof chunk;
+  assert.equal(back.generation, 3);
   assert.equal(back.totalLen, 128);
   assert.equal(back.offset, 40);
   assert.equal(back.data, data);

@@ -88,6 +88,7 @@ fn dump() -> pb::OutputMap {
         let g = pb::GetStoredMap {
             r#offset: assembled.len() as i32,
             r#max_len: 64,
+            ..Default::default()
         };
         let Some(SMsg::StoredMapChunk(c)) = handle(&encode(CMsg::GetStoredMap(g)), 9000.0) else {
             panic!("stored_map_chunk expected");
