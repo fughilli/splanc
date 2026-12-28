@@ -3,8 +3,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { BRIDGE_FIRMWARE } from "../src/net/mesh";
 import { BLACK, blendPixels, type Pixels } from "../src/fx/deckMix";
-import { BLACK_ID, EmptyDecks, startsWithoutBlack } from "../src/ui/screens/showEmptyDeck";
+import { BLACK_ID, EmptyDecks, startsWithoutBlack, versionHash } from "../src/ui/screens/showEmptyDeck";
 
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 
@@ -79,6 +80,11 @@ test("an effect fades in from a black deck", () => {
 });
 
 test("only firmware that won't start with the black gets it on deck A", () => {
-  for (const fw of ["1.20.0", "1.21.3", "0.0.0-dev", 1_020_000, 0]) assert.equal(startsWithoutBlack(fw), true, String(fw));
-  for (const fw of ["1.19.5", "1.19.5-12-gabc1234", 1_019_005, undefined, null]) assert.equal(startsWithoutBlack(fw), false, String(fw));
+  for (const fw of ["1.20.0", "1.21.3", "0.0.0-dev"]) assert.equal(startsWithoutBlack(fw), true, String(fw));
+  for (const fw of ["1.19.5", "1.19.5-12-gabc1234", undefined, null]) assert.equal(startsWithoutBlack(fw), false, String(fw));
+  // A mesh member tells the FNV-1a of its version.
+  assert.equal(versionHash("splanc-bridge"), BRIDGE_FIRMWARE);
+  assert.equal(startsWithoutBlack("1.20.0", [versionHash("1.20.0")]), true);
+  assert.equal(startsWithoutBlack("1.20.0", [versionHash("1.20.0"), versionHash("1.19.5")]), false);
+  assert.equal(startsWithoutBlack("1.20.0", [undefined]), false, "not heard yet");
 });

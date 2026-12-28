@@ -338,6 +338,9 @@ fn decks_crossfade_and_keypoints() {
     assert!(unsafe { lm_fx_a_is_black() }, "nor that it was taken off again");
     assert!(matches!(submit(0, "solid", SOLID), Some(SMsg::ResultReady(_))));
     assert!(!unsafe { lm_fx_a_is_black() });
+    assert!(handle(CMsg::SetEffect(pb::SetEffect::default())).is_some());
+    assert!(!unsafe { lm_fx_a_is_black() }, "an effect of one's own turned off is saved");
+    assert!(matches!(submit(0, "solid", SOLID), Some(SMsg::ResultReady(_))));
     blend(0, &[("blue", 1.0)], 0.0, 0, false);
     assert!(matches!(submit(1, "green", GREEN), Some(SMsg::ResultReady(_))));
 

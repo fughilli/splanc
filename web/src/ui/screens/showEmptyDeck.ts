@@ -5,6 +5,7 @@
  * the other one, and when the fader moves. On screen that deck still reads as empty.
  */
 
+import { fnv1a32 } from "../../net/ledGroupsWire";
 import { versionNumber } from "../../net/otaUpdate";
 
 /** The black effect's id on the lamp; its firmware knows it (player_app lm_fx_a_is_black). */
@@ -15,12 +16,16 @@ export const BLACK_SOURCE = "vec3 shade(Led led) {\n  return vec3(0.0);\n}\n";
  * such a lamp would stay dark after a power cut. */
 const FW_SKIPS_BLACK = 1_020_000;
 
-/** Whether this firmware (its version string, or a mesh member's version number) keeps the
- * black out of what it starts with. A build without a version is a recent one. */
-export function startsWithoutBlack(fw: string | number | null | undefined): boolean {
-  const n = typeof fw === "string" ? versionNumber(fw) : fw;
-  return n === 0 || (n ?? -1) >= FW_SKIPS_BLACK;
+/** Whether a lamp with this firmware, and the mesh members it passes the black on to, keep
+ * it out of what they start with. A build without a version ("0.0.0-dev") is a recent one.
+ * A member only tells the FNV-1a of its version, so it has to run the lamp's own. */
+export function startsWithoutBlack(fw: string | null | undefined, members: readonly (number | undefined)[] = []): boolean {
+  const n = fw ? versionNumber(fw) : null;
+  if (n === null || (n !== 0 && n < FW_SKIPS_BLACK)) return false;
+  return members.every((m) => m !== undefined && m >>> 0 === versionHash(fw!));
 }
+
+export const versionHash = (fw: string): number => fnv1a32(new TextEncoder().encode(fw));
 
 export interface EmptyDeckLink {
   /** Load the black effect on `deck`; rejects if the lamp didn't take it. */

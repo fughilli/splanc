@@ -181,7 +181,7 @@ export function ShowModeScreen(_router: Router): Screen {
    * with it (every member's: they get the black too). */
   function canBlack(deck: 0 | 1): boolean {
     return deck === 1 || !connected() ||
-      startsWithoutBlack(appState.client?.welcome?.fwVersion) && others.every((o) => startsWithoutBlack(o.firmware));
+      startsWithoutBlack(appState.client?.welcome?.fwVersion, others.map((o) => o.firmware));
   }
   /** `deck` reaches the lights: by the fader, or alone beside a deck that can't be black. */
   function isLive(deck: 0 | 1): boolean {
