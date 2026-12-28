@@ -20,9 +20,9 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 6196,
+    "test_cases": 6219,
     "test_cases_owned": 1108,
-    "test_cases_unowned": 5088,
+    "test_cases_unowned": 5111,
     "test_cases_quarantined": 0,
     "gaps": 170
   },
@@ -4259,6 +4259,14 @@
         "synthetic": false,
         "ran": true
       },
+      "//pi/hitl/tests:rig_keys_test": {
+        "cases": 3,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
       "//pi/hitl/tests:test_flake_srcs": {
         "cases": 1,
         "owned": 0,
@@ -4553,6 +4561,14 @@
         "quarantined": 0,
         "owners": [],
         "synthetic": true,
+        "ran": true
+      },
+      "//tools/ci_policy:pr_need_test": {
+        "cases": 20,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
         "ran": true
       },
       "//tools/ci_policy:rig_deploy_keys_test": {
@@ -41926,6 +41942,36 @@
       "file": "pi/hitl/tests/test_wifi_stations.py"
     },
     {
+      "case": "//pi/hitl/tests:rig_keys_test#pi.hitl.tests.test_rig_keys::test_a_host_that_lets_anyone_in_proves_nothing",
+      "target": "//pi/hitl/tests:rig_keys_test",
+      "path": "pi.hitl.tests.test_rig_keys::test_a_host_that_lets_anyone_in_proves_nothing",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_keys.py"
+    },
+    {
+      "case": "//pi/hitl/tests:rig_keys_test#pi.hitl.tests.test_rig_keys::test_drop_shared_and_undo",
+      "target": "//pi/hitl/tests:rig_keys_test",
+      "path": "pi.hitl.tests.test_rig_keys::test_drop_shared_and_undo",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_keys.py"
+    },
+    {
+      "case": "//pi/hitl/tests:rig_keys_test#pi.hitl.tests.test_rig_keys::test_the_whole_move",
+      "target": "//pi/hitl/tests:rig_keys_test",
+      "path": "pi.hitl.tests.test_rig_keys::test_the_whole_move",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_keys.py"
+    },
+    {
       "case": "//pi/hitl/tests:test_flake_srcs#[target]",
       "target": "//pi/hitl/tests:test_flake_srcs",
       "path": "[target]",
@@ -45185,6 +45231,206 @@
       "status": "passed",
       "declared": [],
       "synthetic": true
+    },
+    {
+      "case": "//tools/ci_policy:pr_need_test#tools.ci_policy.test_pr_need::test_a_fork_cannot_call_itself_a_merge_train[None]",
+      "target": "//tools/ci_policy:pr_need_test",
+      "path": "tools.ci_policy.test_pr_need::test_a_fork_cannot_call_itself_a_merge_train[None]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "tools/ci_policy/test_pr_need.py"
+    },
+    {
+      "case": "//tools/ci_policy:pr_need_test#tools.ci_policy.test_pr_need::test_a_fork_cannot_call_itself_a_merge_train[someone/r]",
+      "target": "//tools/ci_policy:pr_need_test",
+      "path": "tools.ci_policy.test_pr_need::test_a_fork_cannot_call_itself_a_merge_train[someone/r]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "tools/ci_policy/test_pr_need.py"
+    },
+    {
+      "case": "//tools/ci_policy:pr_need_test#tools.ci_policy.test_pr_need::test_accepted[**Need:** RISK-14]",
+      "target": "//tools/ci_policy:pr_need_test",
+      "path": "tools.ci_policy.test_pr_need::test_accepted[**Need:** RISK-14]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "tools/ci_policy/test_pr_need.py"
+    },
+    {
+      "case": "//tools/ci_policy:pr_need_test#tools.ci_policy.test_pr_need::test_accepted[- need: #1437]",
+      "target": "//tools/ci_policy:pr_need_test",
+      "path": "tools.ci_policy.test_pr_need::test_accepted[- need: #1437]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "tools/ci_policy/test_pr_need.py"
+    },
+    {
+      "case": "//tools/ci_policy:pr_need_test#tools.ci_policy.test_pr_need::test_accepted[Fixes a thing.\\r\\n\\r\\nNeed: **UN-10**. Claims PR-47.\\r\\n]",
+      "target": "//tools/ci_policy:pr_need_test",
+      "path": "tools.ci_policy.test_pr_need::test_accepted[Fixes a thing.\\r\\n\\r\\nNeed: **UN-10**. Claims PR-47.\\r\\n]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "tools/ci_policy/test_pr_need.py"
+    },
+    {
+      "case": "//tools/ci_policy:pr_need_test#tools.ci_policy.test_pr_need::test_accepted[Need: UN-7 (stable under memory pressure)]",
+      "target": "//tools/ci_policy:pr_need_test",
+      "path": "tools.ci_policy.test_pr_need::test_accepted[Need: UN-7 (stable under memory pressure)]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "tools/ci_policy/test_pr_need.py"
+    },
+    {
+      "case": "//tools/ci_policy:pr_need_test#tools.ci_policy.test_pr_need::test_accepted[Need: https://github.com/o/r/issues/12]",
+      "target": "//tools/ci_policy:pr_need_test",
+      "path": "tools.ci_policy.test_pr_need::test_accepted[Need: https://github.com/o/r/issues/12]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "tools/ci_policy/test_pr_need.py"
+    },
+    {
+      "case": "//tools/ci_policy:pr_need_test#tools.ci_policy.test_pr_need::test_accepted[Need: something\\n\\nNeed: PR-3]",
+      "target": "//tools/ci_policy:pr_need_test",
+      "path": "tools.ci_policy.test_pr_need::test_accepted[Need: something\\n\\nNeed: PR-3]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "tools/ci_policy/test_pr_need.py"
+    },
+    {
+      "case": "//tools/ci_policy:pr_need_test#tools.ci_policy.test_pr_need::test_exempt[p0]",
+      "target": "//tools/ci_policy:pr_need_test",
+      "path": "tools.ci_policy.test_pr_need::test_exempt[p0]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "tools/ci_policy/test_pr_need.py"
+    },
+    {
+      "case": "//tools/ci_policy:pr_need_test#tools.ci_policy.test_pr_need::test_exempt[p1]",
+      "target": "//tools/ci_policy:pr_need_test",
+      "path": "tools.ci_policy.test_pr_need::test_exempt[p1]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "tools/ci_policy/test_pr_need.py"
+    },
+    {
+      "case": "//tools/ci_policy:pr_need_test#tools.ci_policy.test_pr_need::test_exempt[p2]",
+      "target": "//tools/ci_policy:pr_need_test",
+      "path": "tools.ci_policy.test_pr_need::test_exempt[p2]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "tools/ci_policy/test_pr_need.py"
+    },
+    {
+      "case": "//tools/ci_policy:pr_need_test#tools.ci_policy.test_pr_need::test_refused_with_help[<!-- Need: UN-7 -->]",
+      "target": "//tools/ci_policy:pr_need_test",
+      "path": "tools.ci_policy.test_pr_need::test_refused_with_help[<!-- Need: UN-7 -->]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "tools/ci_policy/test_pr_need.py"
+    },
+    {
+      "case": "//tools/ci_policy:pr_need_test#tools.ci_policy.test_pr_need::test_refused_with_help[<!-- Need: UN-7]",
+      "target": "//tools/ci_policy:pr_need_test",
+      "path": "tools.ci_policy.test_pr_need::test_refused_with_help[<!-- Need: UN-7]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "tools/ci_policy/test_pr_need.py"
+    },
+    {
+      "case": "//tools/ci_policy:pr_need_test#tools.ci_policy.test_pr_need::test_refused_with_help[Closes #12]",
+      "target": "//tools/ci_policy:pr_need_test",
+      "path": "tools.ci_policy.test_pr_need::test_refused_with_help[Closes #12]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "tools/ci_policy/test_pr_need.py"
+    },
+    {
+      "case": "//tools/ci_policy:pr_need_test#tools.ci_policy.test_pr_need::test_refused_with_help[Need: it is nicer]",
+      "target": "//tools/ci_policy:pr_need_test",
+      "path": "tools.ci_policy.test_pr_need::test_refused_with_help[Need: it is nicer]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "tools/ci_policy/test_pr_need.py"
+    },
+    {
+      "case": "//tools/ci_policy:pr_need_test#tools.ci_policy.test_pr_need::test_refused_with_help[Need:]",
+      "target": "//tools/ci_policy:pr_need_test",
+      "path": "tools.ci_policy.test_pr_need::test_refused_with_help[Need:]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "tools/ci_policy/test_pr_need.py"
+    },
+    {
+      "case": "//tools/ci_policy:pr_need_test#tools.ci_policy.test_pr_need::test_refused_with_help[None]",
+      "target": "//tools/ci_policy:pr_need_test",
+      "path": "tools.ci_policy.test_pr_need::test_refused_with_help[None]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "tools/ci_policy/test_pr_need.py"
+    },
+    {
+      "case": "//tools/ci_policy:pr_need_test#tools.ci_policy.test_pr_need::test_refused_with_help[We need: this UN-7]",
+      "target": "//tools/ci_policy:pr_need_test",
+      "path": "tools.ci_policy.test_pr_need::test_refused_with_help[We need: this UN-7]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "tools/ci_policy/test_pr_need.py"
+    },
+    {
+      "case": "//tools/ci_policy:pr_need_test#tools.ci_policy.test_pr_need::test_refused_with_help[]",
+      "target": "//tools/ci_policy:pr_need_test",
+      "path": "tools.ci_policy.test_pr_need::test_refused_with_help[]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "tools/ci_policy/test_pr_need.py"
+    },
+    {
+      "case": "//tools/ci_policy:pr_need_test#tools.ci_policy.test_pr_need::test_the_unfilled_template_is_refused_and_a_filled_one_passes",
+      "target": "//tools/ci_policy:pr_need_test",
+      "path": "tools.ci_policy.test_pr_need::test_the_unfilled_template_is_refused_and_a_filled_one_passes",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "tools/ci_policy/test_pr_need.py"
     },
     {
       "case": "//tools/ci_policy:rig_deploy_keys_test#tools.ci_policy.test_rig_deploy_keys::test_every_rig_host_has_a_deploy_key",
