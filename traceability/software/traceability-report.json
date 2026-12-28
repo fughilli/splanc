@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 5946,
+    "test_cases": 5947,
     "test_cases_owned": 1042,
-    "test_cases_unowned": 4904,
+    "test_cases_unowned": 4905,
     "test_cases_quarantined": 0,
     "gaps": 86
   },
@@ -5252,7 +5252,7 @@
         "in_lane": true
       },
       "//web:client_test": {
-        "cases": 61,
+        "cases": 62,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -47120,6 +47120,16 @@
       "case": "//web:client_test#client::a server error rejects the pending request",
       "target": "//web:client_test",
       "path": "client::a server error rejects the pending request",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/client.test.js"
+    },
+    {
+      "case": "//web:client_test#client::a server message this app has no arm for is dropped, not an error",
+      "target": "//web:client_test",
+      "path": "client::a server message this app has no arm for is dropped, not an error",
       "owner": null,
       "via": null,
       "status": "passed",
