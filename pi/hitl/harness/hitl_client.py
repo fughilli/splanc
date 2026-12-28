@@ -1692,16 +1692,21 @@ class Reservation:
         if not _raw and self._serial_on and serial_capture.needs_port(remote_cmd):
             remote_cmd = serial_capture.wrap_port_cmd(remote_cmd, self._serial_dir())
         argv = self._ssh_base() + [f"{self.user}@{self.host}", "sh", "-c", shlex.quote(remote_cmd)]
+        writes_flash = is_flash_write(remote_cmd)
         try:
-            res = subprocess.run(
-                argv,
-                check=False,
-                timeout=timeout,
-                capture_output=capture,
-                text=capture or None,
-                encoding="utf-8" if capture else None,
-                errors="replace" if capture else None,
-            )
+            with flash_guard(writes_flash, getattr(self, "_unit", None)):
+                res = subprocess.run(
+                    argv,
+                    check=False,
+                    timeout=timeout,
+                    capture_output=capture,
+                    text=capture or None,
+                    encoding="utf-8" if capture else None,
+                    errors="replace" if capture else None,
+                    # Not in our process group: a group-wide SIGTERM (bazel's test timeout, a
+                    # cancelled CI job) would kill the ssh, and the flash with it.
+                    start_new_session=writes_flash,
+                )
         except subprocess.TimeoutExpired as e:
             e.cmd = f"ssh {self.user}@{self.host}"  # not the whole script in the test log
             raise
@@ -2383,6 +2388,85 @@ def quote(base: str, body: dict, timeout: float = 10.0) -> float | None:
 # HITL_HOLD_MAX watchdog): release() then reports outcome=cancelled.
 _TERMINATING = False
 
+# --- a stop never cuts a flash off -------------------------------------------------
+# A P4's bundle flash erases the whole chip, then writes the bootloader, the partition
+# table and app0 only (app1 stays blank). Stopped part way, the board is left with no
+# bootable app, rebooting forever (#1925 p4-c, 12-28 13:29Z: a SIGTERM 32 s into the
+# flash). So a SIGTERM that arrives while a flash runs waits for it to finish, up to
+# FLASH_STOP_LIMIT_S, and only then stops the test. Past the limit it stops anyway and
+# says the board needs flashing (FLASH_NEEDED_MARK), so the next holder knows.
+FLASH_STOP_LIMIT_S = float(os.environ.get("HITL_FLASH_STOP_LIMIT_S", "420"))
+FLASH_NEEDED_MARK = "[flash] NEEDS-FLASHING"
+_FLASH_WRITE = re.compile(
+    r"(?:^|[\s'\"(;])hitl-flash\b"
+    r"|(?:^|[\s'\"(;/])esptool(?:\.py|5)?\b[^;|&]*\b(?:write[-_]flash|erase[-_]flash|erase[-_]region)\b"
+)
+_FLASHING: list[str] = []  # the unit of each flash running now
+_TERM_AT: float | None = None  # when a SIGTERM arrived during a flash
+_FLASH_TIMER: threading.Timer | None = None
+
+
+def is_flash_write(cmd: str) -> bool:
+    """A rig command that erases or writes a DUT's flash (a stop must not cut it off)."""
+    return bool(_FLASH_WRITE.search(cmd))
+
+
+def _flash_stop_expired() -> None:
+    # Re-deliver the stop: the handler sees the limit passed and ends the test.
+    os.kill(os.getpid(), signal.SIGTERM)
+
+
+def _term_during_flash() -> bool:
+    """For the SIGTERM handler: True = deferred (a flash runs, inside the limit)."""
+    global _TERM_AT, _FLASH_TIMER
+    if not _FLASHING:
+        return False
+    now = time.monotonic()
+    if _TERM_AT is None:
+        _TERM_AT = now
+        print(
+            f"[flash] SIGTERM during a flash of {', '.join(_FLASHING)}: finishing it first"
+            f" (up to {FLASH_STOP_LIMIT_S:g} s), then stopping",
+            flush=True,
+        )
+        _FLASH_TIMER = threading.Timer(FLASH_STOP_LIMIT_S, _flash_stop_expired)
+        _FLASH_TIMER.daemon = True
+        _FLASH_TIMER.start()
+        return True
+    if now - _TERM_AT < FLASH_STOP_LIMIT_S:
+        return True  # a repeated stop inside the limit changes nothing
+    print(
+        f"{FLASH_NEEDED_MARK} {', '.join(_FLASHING)}: the flash was still running"
+        f" {FLASH_STOP_LIMIT_S:g} s after the stop; it was cut off and the board may not boot",
+        flush=True,
+    )
+    return False
+
+
+@contextmanager
+def flash_guard(active: bool = True, unit: str | None = None):
+    """Around a command that writes a DUT's flash: a SIGTERM inside it is deferred until
+    it ends (see FLASH_STOP_LIMIT_S), then stops the test as SystemExit(143)."""
+    global _TERM_AT, _FLASH_TIMER
+    if not active:
+        yield
+        return
+    _FLASHING.append(unit or "the DUT")
+    try:
+        yield
+    finally:
+        _FLASHING.pop()
+        if not _FLASHING and _TERM_AT is not None:
+            if _FLASH_TIMER is not None:
+                _FLASH_TIMER.cancel()
+                _FLASH_TIMER = None
+            _TERM_AT = None
+            print("[flash] the flash finished; stopping now (SIGTERM during the flash)", flush=True)
+            global _TERMINATING
+            _TERMINATING = True
+            raise SystemExit(128 + signal.SIGTERM)
+
+
 # --- failure hooks: print the DUT serial tail when the test is failing ------------
 # [label, text, dumped] for every log fetched in this process.
 _SERIAL_LOGS: list[list] = []
@@ -2435,6 +2519,8 @@ def _install_failure_hooks() -> None:
 
                 def _term(signum, _frame):
                     global _TERMINATING
+                    if _term_during_flash():
+                        return
                     _TERMINATING = True
                     print("[serial] SIGTERM (test timeout?) — releasing", flush=True)
                     raise SystemExit(128 + signum)
