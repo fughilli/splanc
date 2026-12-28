@@ -119,6 +119,8 @@ button or a temperature sensor needs far less: poll every 20 ms or every second.
 
 - One driver at a time. To use two modules, write one driver that reads both
   ([an example](https://github.com/fughilli/splanc/blob/main/peripherals/splanc.touch/examples/two_touch.fx)).
+- I2C writes send one byte. Parts whose registers are 16 bits wide, such as the VCNL4040, can't
+  be configured yet ([#2027](https://github.com/fughilli/splanc/issues/2027)).
 - 8 exports, 4 KB of compiled code, and an interval of at least 5 ms.
 - Input only on pins: a driver can't switch a relay or drive a motor directly. It can write to
   an I2C chip that does.
