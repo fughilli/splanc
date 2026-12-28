@@ -16,6 +16,9 @@
 
 #include "firmware/player_app/build_info.h"
 #include "firmware/ota/ota_ffi.h"
+#if defined(LM_OTA_CRASH_GUARD)
+#include "firmware/player_app/crash_handoff.h"
+#endif
 #include "firmware/player_app/serial_log.h"
 
 // netstack_transport.h (weak: the vendor-stack bench images have no netstack): leave the
@@ -226,7 +229,31 @@ void ota_app_boot() {
   Log().printf("[ota] layout=%s slot=%s pending=%d net_required=%d crash_count=%lu last=%s\n",
                ota_layout() ? "loader+app" : "legacy", g_slot ? g_slot->label : "-", g_pending,
                g_network_required, (unsigned long)s_crash_count, g_last);
+#if defined(LM_OTA_CRASH_GUARD)  // the C6 players (:ota_app_guarded); the P4's front end keeps the old rule
+  (void)tripped;  // crash_handoff.h decides from the count (its loop limit is the same 3)
+  bool has_creds = false;
+  if (s_crash_count >= lm_crash_handoff::kLoopAt) {
+    Preferences w;  // the credentials the loader would join with (loader_main.cpp)
+    if (w.begin("ledmapper", true)) {
+      has_creds = w.getString("ssid", "").length() > 0;
+      w.end();
+    }
+  }
+  const uint8_t decision = lm_crash_handoff::decide(s_crash_count, ota_layout(), g_pending, has_creds);
+  if (decision == lm_crash_handoff::kStayInApp) {
+    // The loader has no Bluetooth and stays until an update: never without Wi-Fi stored,
+    // and with it only after kHandoffAt crashes in a row. Bluetooth answers meanwhile.
+    if (has_creds)
+      Log().printf("[ota] crash loop (%lu crash resets in a row): staying in the app, the loader at %lu\n",
+                   (unsigned long)s_crash_count, (unsigned long)lm_crash_handoff::kHandoffAt);
+    else
+      Log().printf("[ota] crash loop (%lu crash resets in a row): staying in the app (no Wi-Fi stored)\n",
+                   (unsigned long)s_crash_count);
+  }
+  if (decision == lm_crash_handoff::kHandoff) {
+#else
   if (tripped && ota_layout() && !g_pending) {
+#endif
     // Valid, but it keeps dying soon after boot: rollback no longer covers it, so hand
     // the fixture to the loader (recovery, reason crash_loop) instead of looping.
     Log().printf("[ota] crash loop (%lu crash resets in a row): handing over to the loader\n",

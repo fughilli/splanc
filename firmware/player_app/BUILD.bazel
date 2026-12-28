@@ -1764,7 +1764,7 @@ cc_library(
         ":improv_codec",
         # The LM_CTRL_TRACE / LM_MESH_SPIKE images link their transport twin (see below).
         ":netstack_transport" + (sfx if sfx in _TRANSPORT_TWINS else ""),
-        ":ota_app",  # OTA handoff + health (docs/design/ota.md)
+        ":ota_app_guarded",  # OTA handoff + health (docs/design/ota.md), crash-loop guard
         ":player_ffi",
         ":ws_codec",
         "//firmware/landing:landing_page",
@@ -1968,6 +1968,40 @@ cc_library(
     # linked from-source mbedtls's config now reaches every consumer as a propagated
     # define (@embedded nix/mbedtls_src.BUILD, #468), so no -D here.
     copts = ["-fno-rtti"],
+    target_compatible_with = select({
+        "@embedded//platforms:is_esp32c6": [],
+        "@embedded//platforms:is_esp32c3": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = [
+        "//firmware/ota:ota_ffi_hdr",
+        "@embedded//libs/board:arduino_core",
+        "@embedded//libs/vendor:preferences",
+    ],
+)
+
+# :ota_app for the C6 players: the crash-loop handoff's guard (crash_handoff.h: never to the
+# loader without Wi-Fi stored, with it at the 9th crash in a row). The P4's C6 front end
+# (:player_app_frontend) keeps :ota_app, byte for byte.
+cc_library(
+    name = "ota_app_guarded",
+    srcs = [
+        "console_watch.h",
+        "crash_handoff.h",
+        "devlog.h",
+        "devlog_keep.h",
+        "devlog_wire.h",
+        "ota_app.cpp",
+        "serial_log.h",
+        ":build_info_h",
+    ],
+    hdrs = ["ota_app.h"],
+    # mbedtls_sha256_context's layout depends on the mbedtls config (a mismatch once
+    # made the app's slot re-hash come out wrong: app_version 0 on hardware). The
+    # linked from-source mbedtls's config now reaches every consumer as a propagated
+    # define (@embedded nix/mbedtls_src.BUILD, #468), so no -D here.
+    copts = ["-fno-rtti"],
+    local_defines = ["LM_OTA_CRASH_GUARD"],
     target_compatible_with = select({
         "@embedded//platforms:is_esp32c6": [],
         "@embedded//platforms:is_esp32c3": [],
@@ -2994,6 +3028,18 @@ cc_library(
 cc_library(
     name = "heap_fail_log",
     hdrs = ["heap_fail_log.h"],
+)
+
+cc_library(
+    name = "crash_handoff",
+    hdrs = ["crash_handoff.h"],
+)
+
+cc_test(
+    name = "crash_handoff_test",
+    srcs = ["crash_handoff_test.cc"],
+    copts = ["-UNDEBUG"],  # its asserts are the test, -c opt too
+    deps = [":crash_handoff"],
 )
 
 cc_test(
