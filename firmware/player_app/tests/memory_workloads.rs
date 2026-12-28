@@ -164,7 +164,7 @@ fn upload_sharded(frame: &[u8], kind: pb::UploadChunk_::Kind, arm: i32) -> SMsg 
     for (seq, payload) in windows.iter().enumerate() {
         let last = seq + 1 == windows.len();
         let wire = upload_chunk(9, seq as u32, last, kind, payload);
-        let mut ch = LmUploadChunk { upload_id: 0, seq: 0, payload_off: 0, payload_len: 0, kind: 0, last: 0 };
+        let mut ch = LmUploadChunk { upload_id: 0, seq: 0, payload_off: 0, payload_len: 0, kind: 0, last: 0, total: 0 };
         assert_eq!(unsafe { lm_parse_upload_chunk(wire.as_ptr(), wire.len(), &mut ch) }, 1);
         assert_eq!((ch.upload_id, ch.seq, ch.last != 0), (9, seq as u32, last));
         let off = ch.payload_off as usize;
@@ -402,7 +402,7 @@ fn an_effect_upload_without_room_is_answered_upload_busy() {
     match decode_reply(&tx[..n as usize]) {
         SMsg::Error(e) => {
             assert_eq!(e.r#code.as_str(), "upload_busy");
-            assert!(e.r#message.as_str().contains("try again"), "{}", e.r#message.as_str());
+            assert!(e.r#message.as_str().contains("keeps the one it plays"), "{}", e.r#message.as_str());
         }
         other => panic!("error expected, got {other:?}"),
     }
