@@ -49,7 +49,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-36",
-      "message": "63/65 passed; 2 missing (//pi/hitl/tests:hitl_test)",
+      "message": "70/72 passed; 2 missing (//pi/hitl/tests:hitl_test)",
       "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "simulation"
@@ -378,6 +378,48 @@
       "kind": "unlocked-member",
       "entity": "PR-36",
       "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_priority_from_file_rules is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_an_unusable_file_is_an_error[-1] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_an_unusable_file_is_an_error[[]-0] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_an_unusable_file_is_an_error[half a pass-0] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_an_unusable_file_is_an_error[{\"ssid\": \"n\"}-0] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_no_rig_network_is_none is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_wifi_from_status_needs_no_login is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_wifi_reads_the_containers_file is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {

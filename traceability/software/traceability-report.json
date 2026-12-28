@@ -20,11 +20,11 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6114,
-    "test_cases_owned": 1052,
+    "test_cases": 6121,
+    "test_cases_owned": 1059,
     "test_cases_unowned": 5062,
     "test_cases_quarantined": 0,
-    "gaps": 106
+    "gaps": 113
   },
   "attribution": {
     "mode": "model",
@@ -4312,8 +4312,8 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1781,
-        "owned": 200,
+        "cases": 1788,
+        "owned": 207,
         "quarantined": 0,
         "owners": [
           "PR-10",
@@ -8199,6 +8199,69 @@
       {
         "code": "unlocked-member",
         "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_an_unusable_file_is_an_error[-1] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_an_unusable_file_is_an_error[-1]",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_an_unusable_file_is_an_error[[]-0] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_an_unusable_file_is_an_error[[]-0]",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_an_unusable_file_is_an_error[half a pass-0] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_an_unusable_file_is_an_error[half a pass-0]",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_an_unusable_file_is_an_error[{\"ssid\": \"n\"}-0] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_an_unusable_file_is_an_error[{\"ssid\": \"n\"}-0]",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_no_rig_network_is_none is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_no_rig_network_is_none",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_wifi_from_status_needs_no_login is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_wifi_from_status_needs_no_login",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_wifi_reads_the_containers_file is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_wifi_reads_the_containers_file",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
         "message": "//web:appearance_test#appearance::cueing to a live deck asks unless turned off is a member of PR-37's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
         "case": "//web:appearance_test#appearance::cueing to a live deck asks unless turned off",
         "entities": [
@@ -8343,7 +8406,7 @@
     ],
     "granularity": {
       "owned_by_literal": 251,
-      "owned_by_pattern": 794,
+      "owned_by_pattern": 801,
       "owned_by_whole": 7,
       "owned_by_tag": 0,
       "coarse_claims": 0
@@ -39687,9 +39750,74 @@
       "file": "pi/hitl/tests/test_wifi_cadence_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_an_unusable_file_is_an_error[-1]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_wifi_stations::test_an_unusable_file_is_an_error[-1]",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_wifi_stations.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_an_unusable_file_is_an_error[[]-0]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_wifi_stations::test_an_unusable_file_is_an_error[[]-0]",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_wifi_stations.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_an_unusable_file_is_an_error[half a pass-0]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_wifi_stations::test_an_unusable_file_is_an_error[half a pass-0]",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_wifi_stations.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_an_unusable_file_is_an_error[{\"ssid\": \"n\"}-0]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_wifi_stations::test_an_unusable_file_is_an_error[{\"ssid\": \"n\"}-0]",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_wifi_stations.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_claims_the_dut_ip_then_reads_its_station",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_wifi_stations::test_claims_the_dut_ip_then_reads_its_station",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_wifi_stations.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_no_rig_network_is_none",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_wifi_stations::test_no_rig_network_is_none",
       "owner": "PR-36",
       "via": "model",
       "status": "passed",
@@ -39742,6 +39870,32 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_station_absent_is_none",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_wifi_stations::test_station_absent_is_none",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_wifi_stations.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_wifi_from_status_needs_no_login",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_wifi_stations::test_wifi_from_status_needs_no_login",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_wifi_stations.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_wifi_reads_the_containers_file",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_wifi_stations::test_wifi_reads_the_containers_file",
       "owner": "PR-36",
       "via": "model",
       "status": "passed",
@@ -84229,8 +84383,8 @@
       "basis": "own",
       "set": {
         "complete": false,
-        "members": 65,
-        "passed": 63,
+        "members": 72,
+        "passed": 70,
         "failed": 0,
         "error": 0,
         "skipped": 0,
@@ -84783,7 +84937,52 @@
           "level": "simulation"
         },
         {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_an_unusable_file_is_an_error[-1]",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_wifi_stations::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_an_unusable_file_is_an_error[[]-0]",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_wifi_stations::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_an_unusable_file_is_an_error[half a pass-0]",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_wifi_stations::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_an_unusable_file_is_an_error[{\"ssid\": \"n\"}-0]",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_wifi_stations::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_claims_the_dut_ip_then_reads_its_station",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_wifi_stations::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_no_rig_network_is_none",
           "target": "//pi/hitl/tests:hitl_test",
           "selector": "pi.hitl.tests.test_wifi_stations::*",
           "via": "model",
@@ -84820,6 +85019,24 @@
         },
         {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_station_absent_is_none",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_wifi_stations::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_wifi_from_status_needs_no_login",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_wifi_stations::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_wifi_reads_the_containers_file",
           "target": "//pi/hitl/tests:hitl_test",
           "selector": "pi.hitl.tests.test_wifi_stations::*",
           "via": "model",
@@ -84935,7 +85152,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_wifi_stations.py",
-          "line": 12
+          "line": 14
         }
       ]
     },
@@ -88389,7 +88606,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-36",
-      "message": "63/65 passed; 2 missing (//pi/hitl/tests:hitl_test)",
+      "message": "70/72 passed; 2 missing (//pi/hitl/tests:hitl_test)",
       "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "simulation"
@@ -88795,6 +89012,48 @@
       "kind": "unlocked-member",
       "entity": "PR-36",
       "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_priority_from_file_rules is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_an_unusable_file_is_an_error[-1] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_an_unusable_file_is_an_error[[]-0] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_an_unusable_file_is_an_error[half a pass-0] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_an_unusable_file_is_an_error[{\"ssid\": \"n\"}-0] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_no_rig_network_is_none is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_wifi_from_status_needs_no_login is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_wifi_reads_the_containers_file is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
