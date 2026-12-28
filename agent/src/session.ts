@@ -54,6 +54,9 @@ import {
 } from "../../web/src/power/touchDriver";
 import { bootWire, durationMs, MAX_TRANSITION_UNIFORMS, powerView, wireTransition, type PowerBoot, type TransitionSpec } from "./power";
 import { TextureStreamer, type TextureFormat } from "../../web/src/net/textureCodec";
+import { buildKey, decodeLogRecords } from "../../web/src/net/logRecords";
+import { stringsFor } from "./logStrings";
+import { normalizeDeviceLog } from "../../web/src/net/deviceLog";
 import { PcmAssembler, encodeWav } from "./wav";
 import { chunkUniformValues, reassembleUniformValues } from "../../web/src/net/uniformWire";
 import {
@@ -1018,6 +1021,38 @@ export class DeviceSession {
   // -- Board power (splanc.mini: the LED supply rail, port switches, PD input) ------
   // The board's ELECTRICAL power, not lamp power. 12 V on the rail destroys 5 V strips:
   // the tool layer demands the user's confirmation before asking for it.
+
+  /** The device's retained log (feature "device_log"), the last `maxBytes` of it: as
+   * deferred records formatted here when the player keeps them ("device_log_records";
+   * strings from a local table, the release, or the player: logStrings.ts), else its text. */
+  async readDeviceLog(maxBytes: number): Promise<Record<string, unknown>> {
+    const records = ((this.client.welcome?.features as string[] | undefined) ?? []).includes("device_log_records");
+    const part = records ? "DEVICE_LOG_RECORDS" : "DEVICE_LOG_TEXT";
+    const get = async (offset: number) =>
+      normalizeDeviceLog(
+        await this.run(() => this.client.getDeviceLog({ part, offset: String(offset), maxBytes: 0, source: 0, node: 0 })),
+      );
+    const first = await get(0);
+    if (first.error) throw new ToolError(`device log: ${first.error}`);
+    let off = Math.max(first.start, first.end - maxBytes);
+    const chunks: Uint8Array[] = [];
+    let build = first.build;
+    for (let i = 0; i < 128 && off < first.end; i++) {
+      const page = await get(off);
+      chunks.push(page.data);
+      if (page.build.length) build = page.build;
+      if (page.next <= off) break;
+      off = page.next;
+    }
+    const data = new Uint8Array(Buffer.concat(chunks.map((c) => Buffer.from(c))));
+    if (!records) return { start: first.start, end: first.end, text: new TextDecoder().decode(data) };
+    const key = buildKey(build);
+    const { client, source } = await stringsFor(key, this.fwVersion, {
+      getLogStrings: (offs: number[], t?: number) => this.run(() => this.client.getLogStrings(offs, t)),
+    });
+    const text = await decodeLogRecords(data, build, client);
+    return { start: first.start, end: first.end, format: "records", build: key, strings_from: source, text };
+  }
 
   async getBoardPower(): Promise<Record<string, unknown>> {
     if (!BOARD_POWER_IN_PROTO) throw new ToolError("this agent bundle predates board power; update it");

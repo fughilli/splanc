@@ -24,6 +24,7 @@ load("//firmware/loader:ota_flash.bzl", "ota_flash", "ota_package")
 load("//firmware/p4:flash_baud.bzl", "P4_FLASH_BAUD")
 load("//tools:flash_bundle.bzl", "flash_bundle")
 load("//tools:ram_chart.bzl", "ram_chart")
+load("//tools:log_strings.bzl", "log_strings")
 load("//tools/build_info:build_info.bzl", "build_info_file")
 load(":agent_bundle.bzl", "agent_bundle_info")
 load(":led_caps.bzl", "host_player_rustc_env", "led_cap_defines", "led_cap_rustc_env")
@@ -2300,6 +2301,18 @@ ram_chart(
     name = "esp32c6_netstack.ram_chart",
     binary = ":esp32c6_netstack",
 )
+
+# The images' log string tables (tools/log_strings.bzl): release CI publishes the shipping
+# image's; a development host decodes with them (SPLANC_LOG_STRINGS, tools/logstrings.py -t).
+log_strings(
+    name = "esp32c6_netstack.logstrings",
+    binary = ":esp32c6_netstack",
+)
+
+[log_strings(
+    name = "esp32c6_netstack" + sfx + ".logstrings",
+    binary = ":esp32c6_netstack" + sfx,
+) for sfx, _ in NETSTACK_VARIANTS if sfx]
 
 # -- esp32c3 netstack player (BUILD-ONLY) -------------------------------------
 # The SAME player_app_netstack binary retargeted to the ESP32-C3 (RISC-V

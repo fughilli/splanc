@@ -48,6 +48,7 @@ import {
   type BeatDebugMessage,
   type BoardPowerStateMessage,
   type DeviceLogMessage,
+  type LogStringsMessage,
   type GetDeviceLogMessage,
   type SetBoardPowerMessage,
   type ColorCorrectionStateMessage,
@@ -1769,6 +1770,15 @@ export class LedMapperClient {
 
   /** One page of the device's retained log, close records or incidents (feature
    * "device_log"; docs/design/device-log.md). Page with net/deviceLog.ts fetchDeviceLog. */
+  /** Strings of the device's image by offset, to decode its log records (net/logRecords.ts). */
+  async getLogStrings(offsets: number[], timeoutMs = 8000): Promise<LogStringsMessage> {
+    return (await this.request(
+      { type: "get_log_strings", offsets } as unknown as ClientMessage,
+      "log_strings",
+      timeoutMs,
+    )) as unknown as LogStringsMessage;
+  }
+
   async getDeviceLog(req: Omit<GetDeviceLogMessage, "type">, timeoutMs = 8000): Promise<DeviceLogMessage> {
     return (await this.request(
       { type: "get_device_log", ...req } as unknown as ClientMessage,

@@ -138,6 +138,23 @@ py_test(
     deps = [":p4_link"],
 )
 
+# Deferred log records (firmware/player_app/deflog.h) on the host: string tables and the
+# serial decoder. A library for the HITL rig readers (//pi/hitl/harness ships its source
+# into the reservation); `python3 tools/logstrings.py` is the CLI.
+py_library(
+    name = "logstrings_lib",
+    srcs = ["logstrings.py"],
+    imports = ["."],
+    visibility = ["//visibility:public"],
+)
+
+py_test(
+    name = "logstrings_test",
+    size = "small",
+    srcs = ["logstrings_test.py"],
+    deps = [":logstrings_lib"],
+)
+
 # CI's image-size gate (test.yaml firmware job): every shipped image against its slot.
 py_binary(
     name = "image_slot_check",
@@ -177,4 +194,13 @@ py_test(
         "browser_server_test.py",
     ],
     imports = ["."],
+)
+
+# Deferred-log string tables and decoding (firmware/player_app/deflog.h): build a table from
+# an image's ELF, decode a serial capture or a live port. Stdlib only. //tools:log_strings.bzl
+# runs it as a build action (each image's `.logstrings`).
+py_binary(
+    name = "logstrings",
+    srcs = ["logstrings.py"],
+    visibility = ["//visibility:public"],
 )
