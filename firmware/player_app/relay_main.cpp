@@ -44,6 +44,7 @@
 #include <unistd.h>
 
 #include "device_cert.h"
+#include "firmware/player_app/fs_mount_idf.h"
 #include "firmware/ota/ota_ffi.h"
 #include "firmware/player_app/agent_bundle.h"  // generated: LM_AGENT_BUNDLE_URL / _SHA256
 #include "firmware/player_app/build_info.h"    // generated: LM_GIT_COMMIT / LM_VERSION
@@ -922,11 +923,9 @@ extern "C" uint32_t lm_mesh_look_store(const uint8_t *buf, uint32_t len) {
 namespace {
 
 bool fs_mount() {
-  esp_vfs_littlefs_conf_t conf = {};
-  conf.base_path = kFsBase;
-  conf.partition_label = kFsPartition;
-  conf.format_if_mount_failed = true;
-  return esp_vfs_littlefs_register(&conf) == ESP_OK;
+  // Never formats a storage that holds something (fs_mount.h, #2041).
+  lm_fs::IdfOps ops = {kFsBase, kFsPartition};
+  return lm_fs::mount_keep_data(ops) != lm_fs::State::kFailed;
 }
 
 // -- the Wi-Fi rejoin policy (wifi_ffi.rs <-> netstack_transport), as the player -----
