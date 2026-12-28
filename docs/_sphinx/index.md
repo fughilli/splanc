@@ -192,6 +192,7 @@ hardware/usb
 Build a Vive-tracked lamp <docs/guides/vive-tracker-lamp>
 drivers/engine
 drivers/line-by-line
+drivers/agent
 The peripheral registry <peripherals/README>
 Add a module to the registry <peripherals/CONTRIBUTING>
 splanc.touch registers <peripherals/splanc.touch/REGISTERS>

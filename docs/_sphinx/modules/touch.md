@@ -42,7 +42,7 @@ recorded a measurement with a cover yet, so try yours before you glue it in.
 3. Say what a tap should do: _"Let a tap turn the lamp on and off."_
 
 A module without firmware must be programmed first. The lamp can do that:
-{ref}`flash-from-a-driver`.
+{ref}`follow this example <agent-touch>`.
 
 ## What effects get
 
