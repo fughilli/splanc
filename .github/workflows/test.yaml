@@ -791,10 +791,20 @@ jobs:
           name: site
           path: _site
 
+      # A PR can close while its site is still building: cleanup-preview has then already
+      # run, and a deploy now would leave the preview behind for good (#2066).
+      - name: Check that the PR is still open
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "state=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}" -q .state)" >> "$GITHUB_OUTPUT"
+
       - name: Deploy PR preview
+        if: steps.pr.outputs.state == 'open'
         run: python3 tools/ci/gh_pages_preview.py deploy --pr "${{ github.event.pull_request.number }}" --site _site
 
       - name: Comment with the preview link
+        if: steps.pr.outputs.state == 'open'
         uses: marocchino/sticky-pull-request-comment@v2
         with:
           # Same header as the earlier pr-preview-action comment: it updates in place.

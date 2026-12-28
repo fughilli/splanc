@@ -1,0 +1,36 @@
+# Keeps the gh-pages branch publishable (tools/ci/gh_pages_upkeep.py):
+#
+#   sweep  removes the previews of closed PRs. test.yaml's cleanup-preview does it when a PR
+#          closes; this catches the ones it misses (#2066: 610 were left over and GitHub's
+#          Pages build ran out of disk).
+#   check  opens an issue, and fails this run, when a commit on gh-pages has been waiting to
+#          be published for more than 4 hours. The issue closes itself.
+name: GitHub Pages upkeep
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write # the sweep's commit on gh-pages
+  actions: read # the Pages build runs
+  pull-requests: read # which PRs are closed
+  issues: write # the alert
+
+concurrency:
+  group: gh-pages-upkeep
+  cancel-in-progress: false
+
+jobs:
+  upkeep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Remove previews of closed PRs
+        run: python3 tools/ci/gh_pages_upkeep.py sweep
+      - name: Raise the alert when nothing is published
+        if: always()
+        run: python3 tools/ci/gh_pages_upkeep.py check

@@ -31,6 +31,21 @@ py_test(
     deps = [":gh_pages_preview"],
 )
 
+# Hourly gh-pages upkeep (gh-pages-upkeep.yaml): removes closed PRs' previews and raises an
+# issue when Pages stops publishing. The test uses a fake GitHub API.
+py_library(
+    name = "gh_pages_upkeep",
+    srcs = ["gh_pages_upkeep.py"],
+    imports = ["."],
+)
+
+py_test(
+    name = "gh_pages_upkeep_test",
+    size = "small",
+    srcs = ["gh_pages_upkeep_test.py"],
+    deps = [":gh_pages_upkeep"],
+)
+
 # The macOS /nix volume setup of .github/actions/install-nix: Spotlight (mdutil) is
 # retried a bounded number of times and never fails the job. The test runs the script
 # against a fake mdutil.
