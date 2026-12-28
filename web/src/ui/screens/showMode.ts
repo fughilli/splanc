@@ -32,7 +32,7 @@
  */
 
 import { linkGroupsBeforeSend, toastGroupWarnings } from "../../fx/groupSend";
-import { Button, Chip, IconButton, Sheet, EmptyState, toast, icon } from "../kit";
+import { Button, Chip, IconButton, Sheet, EmptyState, confirmDialog, toast, icon } from "../kit";
 import { effectStore, type StoredEffect } from "../../store/effectStore";
 import { deviceEffects } from "../../store/deviceEffects";
 import { deviceStore } from "../../store/deviceStore";
@@ -62,18 +62,25 @@ import {
 } from "../../midi/showRouter";
 import { FxCompilerWorker } from "../../effects/editor/compiler";
 import { KeypointStrip } from "./keypointStrip";
-import { attachCrossfaderDrag } from "./crossfaderDrag";
+import { attachCrossfaderDrag, deckIsLive } from "./crossfaderDrag";
+import { libraryViewControl } from "./libraryView";
+import { installTileDrag } from "./showTileDrag";
 import { EffectThumbnailLoops } from "./effectThumbnailLoops";
 import { openFolderPicker } from "./folders";
 import { folderTabs, inFolder, saveFolderView, savedFolderView, validView, type FolderTab, type FolderView } from "./showFolders";
 import { createThumbnailWorker } from "../../fx/thumbnailStartup";
 import { getAppearance, subscribeAppearance } from "../../store/appearance";
 import {
+  roomPlace,
+  type ReportedPose,
   connectedFixtures, meshTargets, previewFixtures, savedMeshPick, savedPreviewPick, saveMeshPick, savePreviewPick, togglePick,
   type MeshPick, type ShowFixture, type ShowMember,
 } from "./showFixtures";
 import { DeckControls } from "./showDeckControls";
+import { BLACK_ID, BLACK_SOURCE, EmptyDecks, startsWithoutBlack } from "./showEmptyDeck";
 import { MAX_PREVIEWED, ShowPreviews } from "./showPreviews";
+import { setShowDark } from "../../store/showDark";
+import { LAMP_CLOCK_FEATURE, LampShowClock } from "./lampShowClock";
 import type { FxUniform } from "../../fx/preview";
 import type { UniformValueFlat } from "../../net/proto";
 import type { FixtureLayout } from "./effectFixturePreview";
@@ -105,11 +112,16 @@ const EMPTY_DECK: DeckState = { effectId: null, name: "", playing: false, source
 
 /** How often the decks and the mesh are read back from the lamp while the screen is open. */
 const POLL_MS = 2500;
+/** Read where the mesh's members are every this many polls. */
+const PLACE_POLLS = 8;
+
+const ownPose = (c: LedMapperClient): ReportedPose | undefined =>
+  (c.welcome as unknown as { pose?: ReportedPose } | null)?.pose;
 /** After a cue or a pause, how long the lamp may still answer with what it played before (a
  * mesh switches once every member has the effect). */
 const SETTLE_MS = 15_000;
 
-export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement } {
+export function ShowModeScreen(_router: Router): Screen {
   installSceneStyles();
   const el = document.createElement("div");
   el.className = "screen show-screen";
@@ -144,6 +156,71 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
   function pushCrossfade(): void {
     previews.setFader(crossfade, mode);
     if (connected()) appState.client?.sendCrossfade(crossfade, mode);
+  }
+
+  /** Black on the decks nothing plays on, so the other fades from and to the dark. */
+  const empties = new EmptyDecks({
+    load: async (deck) => {
+      const c = appState.client;
+      const r = await compiler.compile(BLACK_SOURCE);
+      if (!r.ok || !c?.isConnected) throw new Error("no lamp to black out");
+      // Something may play there that this screen hasn't read yet.
+      const id = await lampEffect(c, deck);
+      if (id === BLACK_ID) return;
+      if (id !== null) throw new Error("the deck isn't empty");
+      // The position on screen may not have been sent yet (see restFader).
+      c.sendCrossfade(crossfade, mode);
+      await c.submitEffect(BLACK_ID, r.bytecode, true, deck);
+    },
+    onChange: () => {
+      showBlack();
+      noteDark();
+    },
+  });
+  /** Whether an empty `deck` can be black: always B, and A on firmware that won't start
+   * with it (every member's: they get the black too). */
+  function canBlack(deck: 0 | 1): boolean {
+    return deck === 1 || !connected() ||
+      startsWithoutBlack(appState.client?.welcome?.fwVersion, others.map((o) => o.firmware));
+  }
+  /** `deck` reaches the lights: by the fader, or alone beside a deck that can't be black. */
+  function isLive(deck: 0 | 1): boolean {
+    const other = deck === 0 ? 1 : 0;
+    return deckIsLive(deck, crossfade) || (isEmpty(other) && !canBlack(other));
+  }
+  /** Remember that the lights are faded down to an empty deck: outside Show Mode the app
+   * then says why they are dark (ui/app/showDarkNotice.ts). */
+  function noteDark(): void {
+    const c = appState.client;
+    if (!c?.isConnected || unread[0] || unread[1]) return;
+    const deck = ([0, 1] as const).find((d) => empties.isBlack(d) && deckIsLive(d, crossfade) && decks[d === 0 ? 1 : 0].playing);
+    const members = c.meshTargetNodes.length > 0 ? c.meshTargetNodes : others.length > 0 && pick === "all" ? "all" : null;
+    setShowDark(deviceStore.activeId(), deck === undefined ? null : { deck, members });
+  }
+  /** What plays on a deck of the lamp now. */
+  async function lampEffect(c: LedMapperClient, deck: 0 | 1): Promise<string | null> {
+    for (let tries = 0; ; tries++) {
+      try {
+        return (await c.getEffectUniforms(undefined, deck, 1500)).effectId || null;
+      } catch (err) {
+        if (err instanceof ServerErrorReply && err.code === "no_effect") return null;
+        if (tries >= 20 || !c.isConnected) throw err;
+        await new Promise((r) => setTimeout(r, 50)); // the poll is asking the same thing
+      }
+    }
+  }
+  function showBlack(): void {
+    for (const deck of [0, 1] as const) previews.setBlack(deck, !connected() || empties.isBlack(deck));
+  }
+  const isEmpty = (deck: 0 | 1): boolean => decks[deck].effectId === null;
+
+  /** A lamp shows a lone deck at full wherever its fader is: put ours on that deck, or
+   * the first touch would jump. Not sent, since nothing changes on the lamp. */
+  function restFader(): void {
+    const lone = ([0, 1] as const).find((d) => decks[d].playing && isEmpty(d === 0 ? 1 : 0) && !empties.isBlack(d === 0 ? 1 : 0));
+    if (lone === undefined || crossfade === lone) return;
+    showFader(lone);
+    previews.setFader(crossfade, mode);
   }
 
   // -- fixtures and previews --------------------------------------------------
@@ -212,6 +289,7 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
     onCommit: () => {
       if (connected()) appState.client?.live.commit(deck);
     },
+    onToggle: (open) => adjust[deck === 0 ? 1 : 0].setOpen(open),
   })) as [DeckControls, DeckControls];
   /** The program each deck's adjustments are for. */
   const adjusting: [string | null, string | null] = [null, null];
@@ -231,7 +309,7 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
       previews.setValues(deck, adjust[deck].values());
       return;
     }
-    adjust[deck].clear();
+    adjust[deck].clear(effectId !== null);
     if (source === null || program === null) return;
     const r = await compiler.compile(source).catch(() => null);
     if (!r?.ok || !mounted || adjusting[deck] !== program) return;
@@ -272,7 +350,7 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
         releaseTargets();
       }
       fixtures = connectedFixtures(
-        { key: `lamp:${pickKey()}`, name: c.welcome?.deviceName || deviceStore.active()?.label || "This fixture", deviceId: deviceStore.activeId() },
+        { key: `lamp:${pickKey()}`, name: c.welcome?.deviceName || deviceStore.active()?.label || "This fixture", deviceId: deviceStore.activeId(), room: roomPlace(ownPose(c)) },
         others, pick, cannot,
       );
     } else {
@@ -322,8 +400,9 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
     if (!c?.isConnected) return;
     try {
       for (const deck of [0, 1] as const) {
-        const { effectId, source, playing } = decks[deck];
-        if (!effectId || source === null || !playing) continue;
+        const on = decks[deck];
+        const { effectId, source } = empties.isBlack(deck) ? { effectId: BLACK_ID, source: BLACK_SOURCE } : on;
+        if (!effectId || source === null || (!on.playing && effectId !== BLACK_ID)) continue;
         const r = await compiler.compile(source);
         if (!r.ok) continue;
         await c.meshShareEffect(effectId, r.bytecode, { deck, nodes: [node], skipGateway: true });
@@ -338,9 +417,7 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
   const fixtureEls = new Map<string, HTMLButtonElement>();
   function renderFixtures(): void {
     const on = fixtures.filter((f) => f.on).length;
-    fixturesTitle.textContent = connected() ? "Fixtures in the show" : "Preview on";
-    const hidden = on - MAX_PREVIEWED;
-    fixturesCount.textContent = `${on} of ${fixtures.length}${hidden > 0 ? ` · previewing ${MAX_PREVIEWED}` : ""}`;
+    fixturesRow.setAttribute("aria-label", `${connected() ? "Fixtures in the show" : "Preview on"}: ${on} of ${fixtures.length}`);
     for (const key of [...fixtureEls.keys()]) if (!fixtures.some((f) => f.key === key)) fixtureEls.delete(key);
     const els = fixtures.map((f) => {
       let btn = fixtureEls.get(f.key);
@@ -357,7 +434,10 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
         nm.className = "show-preview-name";
         const sub = document.createElement("span");
         sub.className = "show-fixture-sub";
-        btn.append(out, tick, nm, sub);
+        const text = document.createElement("span");
+        text.className = "show-fixture-text";
+        text.append(nm, sub);
+        btn.append(out, tick, text);
         const key = f.key;
         btn.addEventListener("click", () => {
           const now = fixtures.find((x) => x.key === key);
@@ -365,11 +445,12 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
         });
         fixtureEls.set(f.key, btn);
       }
-      const [out, , nm, sub] = [...btn.children] as HTMLElement[];
+      const [out, , text] = [...btn.children] as HTMLElement[];
+      const [nm, sub] = [...text!.children] as HTMLElement[];
       const canvas = f.on ? previews.output(f.key) : null;
       if (out!.firstChild !== canvas) out!.replaceChildren(...(canvas ? [canvas] : []));
       nm!.textContent = f.name;
-      sub!.textContent = f.on && previews.sampleShape(f.key) ? "No map" : f.connected ? "Connected" : f.on ? "On" : "Off";
+      sub!.textContent = f.on && previews.sampleShape(f.key) ? "No map" : f.connected ? "Connected" : !f.on ? "Off" : canvas ? "On" : "On, not previewed";
       btn.setAttribute("aria-pressed", String(f.on));
       btn.setAttribute("aria-disabled", String(f.fixed !== null));
       btn.title = f.fixed ?? (sub!.textContent === "No map" ? "No saved map for this fixture, so it is drawn as a sample shape" : "");
@@ -387,6 +468,9 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
   /** Not read yet on this connection: the lamp's answer wins over what was cued offline. */
   const unread: [boolean, boolean] = [false, false];
   let polling = false;
+  let polls = 0;
+  /** Where each mesh member is in the room, as last read. */
+  let places = new Map<number, ReportedPose | undefined>();
   let pollTimer: ReturnType<typeof setInterval> | undefined;
 
   /** Follow the lamp: what its decks play (cued here, from another phone or by an agent),
@@ -398,7 +482,10 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
     const gone = (): boolean => !mounted || appState.client !== c || !c.isConnected;
     try {
       if (deviceHasMesh(c.welcome)) {
-        let state = await c.getMesh();
+        // Where the members are in the room comes with the topology, which is more to read.
+        const placing = polls++ % PLACE_POLLS === 0;
+        let state = placing ? await c.getMeshTopology() : await c.getMesh();
+        if (placing) places = new Map((state.members ?? []).map((m) => [m.node, m.pose]));
         await meshStore.load().catch(() => undefined);
         const rec = state.on ? meshStore.peek(state.meshId) : undefined;
         // Unlock the mesh with the stored key, as the device sheet does (once per connection).
@@ -408,8 +495,11 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
         if (gone()) return;
         mesh = meshSectionModel(state, rec, c.welcome?.deviceName ?? "");
         const bridges = new Set((state.members ?? []).filter((m) => isBridgeFirmware(m.firmware)).map((m) => m.node));
+        const firmware = new Map((state.members ?? []).map((m) => [m.node, m.firmware]));
         others = mesh.members.filter((m) => !m.self && !bridges.has(m.node)).map((m) => ({
           node: m.node, name: m.name, deviceId: rec?.members.find((x) => x.node === m.node)?.deviceId || null,
+          firmware: firmware.get(m.node),
+          room: roomPlace(places.get(m.node), ownPose(c)),
         }));
       } else {
         mesh = null;
@@ -418,6 +508,7 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
       syncFixtures();
       // A member's map may be saved or learned meanwhile (not the connected one: that asks it).
       previews.retryLayouts(fixtures.filter((f) => f.on && !f.connected).map((f) => f.key));
+      const first = unread[0];
       for (const deck of [0, 1] as const) {
         const asked = performance.now();
         const r = await c.getEffectUniforms(undefined, deck, 1500).catch((err: unknown) => {
@@ -425,13 +516,32 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
           throw err;
         });
         if (gone()) return;
-        followDeck(deck, r?.effectId || null, r?.current ?? [], asked, unread[deck]);
+        const id = r?.effectId || null;
+        empties.read(deck, id, asked);
+        followDeck(deck, id === BLACK_ID ? null : id, id === BLACK_ID ? [] : r?.current ?? [], asked, unread[deck]);
         unread[deck] = false;
       }
+      if (first) restFader();
+      noteDark();
+      await followClock(c);
     } catch {
       // A missed read keeps what is shown; the next one catches up.
     } finally {
       polling = false;
+    }
+  }
+
+  let lampClock: { client: LedMapperClient; clock: LampShowClock } | null = null;
+  /** Keep the previews on the lamp's clock, in the same phase. */
+  async function followClock(c: LedMapperClient): Promise<void> {
+    if (!c.welcome?.features?.includes(LAMP_CLOCK_FEATURE)) return;
+    if (lampClock?.client !== c) lampClock = { client: c, clock: new LampShowClock(c) };
+    const asked = performance.now();
+    const read = await lampClock.clock.read(decks.map((d) => (d.playing ? d.effectId : null)));
+    if (!mounted || appState.client !== c) return;
+    for (const sync of read) {
+      // Not the state from before a cue or a pause made here meanwhile.
+      if (!sync.lamp || asked > changedAt[sync.lamp.deck as 0 | 1]) previews.follow(sync);
     }
   }
 
@@ -474,6 +584,8 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
       showBlend();
       previews.setFader(crossfade, mode);
     }
+    empties.reset();
+    showBlack();
     unread.fill(true);
     void poll();
   }
@@ -483,7 +595,35 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
   ) as [ReturnType<typeof KeypointStrip>, ReturnType<typeof KeypointStrip>];
 
   const cueSeq: [number, number] = [0, 0];
+  /** The open question about cueing to a deck that is on the lights. */
+  let asking: { deck: 0 | 1; id: string; answer: (ok: boolean) => void } | null = null;
+  async function sureToCue(deck: 0 | 1, e: StoredEffect): Promise<boolean> {
+    if (!getAppearance().confirmLiveCue || !isLive(deck)) return true;
+    if (asking?.deck === deck && asking.id === e.id) {
+      asking.answer(true); // the same MIDI button again: the first cue goes ahead
+      return false;
+    }
+    asking?.answer(false);
+    const letter = deck === 0 ? "A" : "B";
+    const alone = !deckIsLive(deck === 0 ? 1 : 0, crossfade);
+    const lone = !deckIsLive(deck, crossfade);
+    let mine: typeof asking = null;
+    const ok = await confirmDialog({
+      title: `Cue “${e.name}” to Deck ${letter}?`,
+      message: lone
+        ? `Nothing plays on Deck ${deck === 0 ? "B" : "A"}, so this changes the lights right away.`
+        : alone
+        ? `The crossfader is on Deck ${letter}, so this changes the lights right away.`
+        : `The crossfader is between the decks (${crossfadeLabel()}), so this changes the lights right away.`,
+      confirmLabel: `Cue to ${letter}`,
+      onOpen: (answer) => { asking = mine = { deck, id: e.id, answer }; },
+    });
+    if (asking === mine) asking = null;
+    return ok && mounted;
+  }
+
   async function cueDeck(deck: 0 | 1, e: StoredEffect): Promise<boolean> {
+    if (!(await sureToCue(deck, e))) return false;
     const r = await compiler.compile(e.source);
     if (!r.ok) {
       toast(`"${e.name}" has compile errors`, { error: true });
@@ -505,7 +645,9 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
     };
     try {
       groupWarns = await linkGroupsBeforeSend(c, r.bytecode);
-      await c.submitEffect(e.id, r.bytecode, true, deck);
+      const other = deck === 0 ? 1 : 0;
+      if (isEmpty(other) && canBlack(other)) await empties.fill(other); // or this deck shows at full until then
+      await empties.cue(deck, () => c.submitEffect(e.id, r.bytecode, true, deck));
       cued();
       return true;
     } catch (err) {
@@ -567,10 +709,19 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
 
   function setCrossfade(v: number, fromUser = false): void {
     if (fromUser) cancelAnimationFrame(fadeRaf);
+    showFader(v);
+    pushCrossfade();
+    if (!connected()) return;
+    for (const deck of [0, 1] as const) {
+      if (isEmpty(deck) && canBlack(deck) && !unread[deck] && decks[deck === 0 ? 1 : 0].playing) void empties.fill(deck);
+    }
+  }
+
+  function showFader(v: number): void {
     crossfade = Math.min(1, Math.max(0, v));
     fader.value = String(crossfade);
     xfReadout.textContent = crossfadeLabel();
-    pushCrossfade();
+    noteDark();
   }
 
   function toggleMode(): void {
@@ -713,30 +864,15 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
 
   // -- DOM ------------------------------------------------------------------
 
-  // In the app bar, beside the screen's title.
-  const midiBtn = Button({ label: "MIDI map", icon: "midi", variant: "quiet", onClick: openMidiSheet });
-  midiBtn.classList.add("show-midi-btn");
-  midiBtn.setAttribute("aria-label", "MIDI map");
-
-  const offlineHint = document.createElement("div");
-  offlineHint.className = "show-offline";
-  offlineHint.textContent = "Nothing connected, so this plays in the previews only. Connect a fixture to run it on your lights.";
+  const midiBtn = IconButton("midi", { title: "MIDI map", className: "show-midi-btn", onClick: openMidiSheet });
 
   // Fixtures in the show, each with what it shows now.
-  const fixturesWrap = document.createElement("div");
-  fixturesWrap.className = "show-fixtures";
-  const fixturesHead = document.createElement("div");
-  fixturesHead.className = "show-list-head";
-  const fixturesTitle = document.createElement("span");
-  fixturesTitle.id = "show-fixtures-title";
-  const fixturesCount = document.createElement("span");
-  fixturesCount.className = "show-list-count metric";
-  fixturesHead.append(fixturesTitle, fixturesCount);
   const fixturesRow = document.createElement("div");
   fixturesRow.className = "show-fixtures-row";
   fixturesRow.setAttribute("role", "group");
-  fixturesRow.setAttribute("aria-labelledby", fixturesTitle.id);
-  fixturesWrap.append(fixturesHead, fixturesRow);
+  const topLine = document.createElement("div");
+  topLine.className = "show-top";
+  topLine.append(fixturesRow, midiBtn);
 
   // Deck cards: built once and updated in place, so a render can't interrupt a drag in one.
   function deckCard(deck: 0 | 1): { card: HTMLElement; update: () => void } {
@@ -745,53 +881,32 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
     card.dataset["deck"] = String(deck);
     const label = document.createElement("div");
     label.className = "show-deck-label";
-    label.textContent = `Deck ${deck === 0 ? "A" : "B"}`;
+    label.textContent = deck === 0 ? "A" : "B";
+    label.title = `Deck ${label.textContent}`;
     const name = document.createElement("div");
     name.className = "show-deck-name";
-    const controls = document.createElement("div");
-    controls.className = "show-deck-controls";
-    const pp = IconButton("play", { title: "Play deck" });
-    pp.addEventListener("click", () => playPauseDeck(deck));
-    const cue = Button({
-      label: "Cue selected",
-      icon: "cue",
-      variant: "quiet",
-      onClick: () => {
-        if (library[focusIndex]) void cueDeck(deck, library[focusIndex]!);
-      },
-    });
-    controls.append(pp, cue);
     const title = document.createElement("div");
     title.className = "show-deck-title";
     title.append(label, name, adjust[deck].toggle);
-    const body = document.createElement("div");
-    body.className = "show-deck-body";
-    body.append(previews.decks[deck], controls);
-    card.append(title, body, adjust[deck].el, strips[deck].el);
-    let playing: boolean | undefined;
+    card.append(title, previews.decks[deck]);
     const update = (): void => {
       const d = decks[deck];
-      name.textContent = d.effectId ? d.name : "— empty —";
+      name.textContent = d.effectId ? d.name : "Empty";
+      name.title = d.effectId ? d.name : "";
       name.classList.toggle("show-deck-name--empty", !d.effectId);
-      pp.disabled = !d.effectId;
-      if (playing === d.playing) return;
-      playing = d.playing;
-      pp.replaceChildren(icon(playing ? "pause" : "play"));
-      pp.title = playing ? "Pause deck" : "Play deck";
-      pp.setAttribute("aria-label", pp.title);
     };
     return { card, update };
   }
   const deckCards = [deckCard(0), deckCard(1)];
+  // Each deck's adjustments and keypoints scroll in a pane of their own below its card.
+  for (const deck of [0, 1] as const) adjust[deck].el.append(strips[deck].el);
   const decksRow = document.createElement("div");
   decksRow.className = "show-decks";
-  decksRow.append(...deckCards.map((d) => d.card));
+  decksRow.append(...deckCards.map((d) => d.card), ...adjust.map((a) => a.el));
 
   // Crossfader
   const xfWrap = document.createElement("div");
   xfWrap.className = "show-xfader";
-  const xfLabels = document.createElement("div");
-  xfLabels.className = "show-xfader-labels";
   const aLbl = document.createElement("span");
   aLbl.textContent = "A";
   const xfReadout = document.createElement("span");
@@ -799,7 +914,6 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
   xfReadout.textContent = crossfadeLabel();
   const bLbl = document.createElement("span");
   bLbl.textContent = "B";
-  xfLabels.append(aLbl, xfReadout, bLbl);
   const fader = document.createElement("input");
   fader.type = "range";
   fader.min = "0";
@@ -810,10 +924,10 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
   fader.className = "show-xfader-input";
   fader.setAttribute("aria-label", "Crossfade A to B");
   fader.addEventListener("input", () => setCrossfade(Number(fader.value), true));
-  // The labels and the fader are one drag target.
+  // The ends and the fader are one drag target.
   const grab = document.createElement("div");
   grab.className = "show-xfader-grab";
-  grab.append(xfLabels, fader);
+  grab.append(aLbl, fader, bLbl, xfReadout);
   attachCrossfaderDrag(grab, fader, {
     value: () => crossfade,
     onGrab: () => cancelAnimationFrame(fadeRaf),
@@ -830,9 +944,6 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
   const listHead = document.createElement("div");
   listHead.className = "show-list-head";
   listHead.id = "show-list-head";
-  const listTitle = document.createElement("span");
-  listTitle.textContent = "Effects";
-  listTitle.className = "show-list-title";
   // Effects (cue a deck) or Scenes (cue the whole mesh).
   const listTabs = document.createElement("div");
   listTabs.className = "show-list-tabs";
@@ -849,34 +960,42 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
     return b;
   });
   listTabs.append(...listTabBtns);
-  const listCount = document.createElement("span");
-  listCount.className = "show-list-count metric";
-  const moveBtn = Button({ label: "Move to folder", icon: "folder", variant: "quiet", onClick: () => void moveHighlighted() });
-  moveBtn.classList.add("show-move-btn");
-  moveBtn.title = "Put the highlighted effect in a folder";
-  listHead.append(listTabs, listCount, moveBtn);
+  const moveBtn = IconButton("folder", {
+    title: "Move the highlighted effect to a folder", className: "show-move-btn", onClick: () => void moveHighlighted(),
+  });
   const folderRow = document.createElement("div");
   folderRow.className = "show-folders";
   folderRow.setAttribute("role", "group");
   folderRow.setAttribute("aria-label", "Folders");
+  const listTools = document.createElement("div");
+  listTools.className = "show-list-tools";
+  listHead.append(listTabs, folderRow, listTools);
   const listEl = document.createElement("div");
   listEl.className = "show-list";
   // A listbox: focusable, arrow keys move the highlight; aria-activedescendant
   // keeps keyboard focus on the list itself while the highlight moves.
   listEl.tabIndex = 0;
   listEl.setAttribute("role", "listbox");
-  listEl.setAttribute("aria-labelledby", "show-list-head");
+  listEl.setAttribute("aria-label", "Effects");
   listEl.addEventListener("keydown", (ev) => {
     if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
     const rowH = rowEls[0]?.offsetHeight || 40;
-    const a = listKeyAction(ev.key, library.length, listEl.clientHeight / rowH - 1);
+    const across = tileView() ? getComputedStyle(listEl).gridTemplateColumns.split(" ").length : 1;
+    const sideways = across === 1 ? 0 : ev.key === "ArrowRight" ? 1 : ev.key === "ArrowLeft" ? -1 : 0;
+    const a = sideways ? { kind: "move" as const, steps: sideways }
+      : listKeyAction(ev.key, library.length, listEl.clientHeight / rowH - 1);
     if (!a) return;
     ev.preventDefault();
-    if (a.kind === "move") moveFocus(a.steps, false);
+    if (a.kind === "move") {
+      const steps = sideways || a.steps * across;
+      // Up from the first line, or down from the last, stays put.
+      if (across === 1 || (focusIndex + steps >= 0 && focusIndex + steps < library.length)) moveFocus(steps, false);
+    }
     else if (a.kind === "jump") setFocus(a.index);
     else void loadHighlighted(a.deck === "browse" ? browseDeck : a.deck);
   });
   let rowEls: HTMLElement[] = [];
+  const tileView = (): boolean => listView.view() === "tiles";
 
   const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   const animateTiles = (): boolean => getAppearance().animateEffectThumbnails && !reduceMotion?.matches;
@@ -940,19 +1059,33 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
     });
   }
 
+  function cueButton(deck: 0 | 1, e: StoredEffect): HTMLButtonElement {
+    const letter = deck === 0 ? "A" : "B";
+    const b = IconButton("cue", { title: `Cue → Deck ${letter}` });
+    b.classList.add("show-cue", `show-cue-${letter.toLowerCase()}`);
+    b.append(letter);
+    b.tabIndex = -1;
+    b.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      void cueDeck(deck, e);
+    });
+    return b;
+  }
+
   function renderList(): void {
-    tiles.reset();
+    // One set of previews serves the effects or the scenes, whichever is listed.
+    const showing = listKind === "effects";
+    if (showing) tiles.reset();
     listEl.replaceChildren();
     moveBtn.disabled = library.length === 0;
     rowEls = [];
-    if (listKind === "effects") listCount.textContent = library.length ? String(library.length) : "";
     if (library.length === 0) {
       listEl.append(EmptyState({ icon: "sparkles", title: "No effects in your library yet" }));
       return;
     }
     library.forEach((e, i) => {
       const r = document.createElement("div");
-      r.className = "show-row";
+      r.className = tileView() ? "show-tile" : "show-row";
       r.id = `show-row-${i}`;
       r.setAttribute("role", "option");
       r.setAttribute("aria-selected", String(i === focusIndex));
@@ -960,29 +1093,24 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
       const thumb = document.createElement("span");
       thumb.className = "map-thumb show-thumb";
       thumb.setAttribute("aria-hidden", "true");
-      const nm = document.createElement("span");
-      nm.className = "show-row-name";
-      nm.textContent = e.name;
-      const cueA = IconButton("cue", { title: "Cue → Deck A" });
-      cueA.classList.add("show-cue", "show-cue-a");
-      cueA.append("A");
-      cueA.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        void cueDeck(0, e);
-      });
-      const cueB = IconButton("cue", { title: "Cue → Deck B" });
-      cueB.classList.add("show-cue", "show-cue-b");
-      cueB.append("B");
-      cueB.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        void cueDeck(1, e);
-      });
-      cueA.tabIndex = -1;
-      cueB.tabIndex = -1;
+      const cues = [cueButton(0, e), cueButton(1, e)];
       r.addEventListener("click", () => setFocus(i));
-      r.append(thumb, nm, cueA, cueB);
+      if (tileView()) {
+        // Previews only, as in the library; the highlighted one can also be cued by tapping.
+        r.title = e.name;
+        r.setAttribute("aria-label", e.name);
+        const over = document.createElement("div");
+        over.className = "show-tile-cues";
+        over.append(...cues);
+        r.append(thumb, over);
+      } else {
+        const nm = document.createElement("span");
+        nm.className = "show-row-name";
+        nm.textContent = e.name;
+        r.append(thumb, nm, ...cues);
+      }
       listEl.append(r);
-      tiles.observe(thumb, e.id, e.source, e.scene);
+      if (showing) tiles.observe(thumb, e.id, e.source, e.scene);
       rowEls.push(r);
     });
     listEl.dataset["browse"] = String(browseDeck);
@@ -1002,16 +1130,46 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
   sceneEl.className = "show-scenes";
   sceneEl.hidden = true;
 
+  const listView = libraryViewControl("show", [listEl, sceneEl], () => {
+    renderList();
+    renderScenes();
+    setFocus(focusIndex);
+  }, () => tiles.resize(), true);
+  listTools.append(moveBtn, listView.button);
+  const stopDrags = [
+    installTileDrag(listEl, {
+      decks: decksRow,
+      onDrop: (tile, deck) => {
+        const e = library[rowEls.indexOf(tile)];
+        if (e) void cueDeck(deck, e);
+      },
+    }),
+    installTileDrag(sceneEl, {
+      decks: decksRow,
+      whole: true, // a scene is for every lamp, not for one deck
+      onDrop: (tile) => {
+        const sc = scenes.find((s) => s.id === tile.dataset["scene"]);
+        if (!sc) return;
+        const why = sceneBlocked(sc);
+        if (why) toast(why, { error: true });
+        else void cueScene(sc);
+      },
+    }),
+  ];
+
   function setListKind(k: "effects" | "scenes"): void {
+    const changed = listKind !== k;
     listKind = k;
+    if (changed) {
+      tiles.reset();
+      if (k === "effects") renderList();
+    }
     for (const b of listTabBtns) b.setAttribute("aria-selected", String(b.dataset["kind"] === k));
     // .show-list sets its own display, which would beat the hidden attribute.
     listEl.style.display = k === "effects" ? "" : "none";
     sceneEl.hidden = k !== "scenes";
     folderRow.hidden = tabs.length === 0 || k !== "effects";
     moveBtn.hidden = k !== "effects";
-    listTitle.textContent = k === "effects" ? "Effects" : "Scenes";
-    listCount.textContent = k === "effects" ? (library.length ? String(library.length) : "") : scenes.length ? String(scenes.length) : "";
     if (k === "scenes") void loadScenes();
   }
 
@@ -1043,7 +1201,6 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
     sceneBook = await sceneStore.book(meshId);
     if (c && lampHasScenes()) sceneState = await c.getScenes().catch(() => sceneState);
     if (sceneFocus >= scenes.length) sceneFocus = 0;
-    if (listKind === "scenes") listCount.textContent = scenes.length ? String(scenes.length) : "";
     renderScenes();
   }
 
@@ -1083,10 +1240,65 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
     return box;
   }
 
+  /** Why `sc` can't be cued right now; "" if it can. */
+  function sceneBlocked(sc: SceneRecord): string {
+    if (!sceneClient()) return "Connect a lamp to cue scenes.";
+    if (!lampHasScenes()) return "This lamp's firmware doesn't keep scenes yet. Update it to cue scenes.";
+    if (!sc.saved) return "Not on the lamps yet: save it from the library";
+    if (sceneState && !sceneState.ids.includes(sc.id)) return "Not on this lamp: save it again from the library";
+    return cueing ? "Another scene is still being cued." : "";
+  }
+
+  /** A scene as a tile: what its lamps will show, its name, and (highlighted) its cue button. */
+  function sceneTile(sc: SceneRecord, i: number): HTMLElement {
+    const t = document.createElement("div");
+    t.className = "show-tile show-scene-tile";
+    t.dataset["scene"] = sc.id;
+    t.dataset["current"] = String(sceneState?.current === sc.id);
+    t.classList.toggle("show-row--focus", i === sceneFocus);
+    const label = sc.name || sc.id;
+    t.title = label;
+    const art = document.createElement("div");
+    art.className = "show-scene-art";
+    art.setAttribute("aria-hidden", "true");
+    const effects = [...new Set(sc.entries.map((e) => e.effect))]
+      .flatMap((id) => allEffects.filter((e) => e.id === id)).slice(0, 4);
+    art.dataset["count"] = String(effects.length);
+    for (const e of effects) {
+      const thumb = document.createElement("span");
+      thumb.className = "map-thumb show-thumb";
+      art.append(thumb);
+      if (listKind === "scenes") tiles.observe(thumb, e.id, e.source, e.scene);
+    }
+    const name = document.createElement("span");
+    name.className = "show-tile-name";
+    name.textContent = label;
+    const over = document.createElement("div");
+    over.className = "show-tile-cues";
+    const cue = IconButton("cue", { title: `Cue ${label}`, className: "show-cue" });
+    cue.disabled = sceneBlocked(sc) !== "";
+    cue.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      void cueScene(sc);
+    });
+    over.append(cue);
+    t.append(art, name, over);
+    t.addEventListener("click", () => {
+      sceneFocus = i;
+      for (const other of sceneEl.querySelectorAll(".show-tile")) other.classList.toggle("show-row--focus", other === t);
+    });
+    return t;
+  }
+
   function renderScenes(): void {
+    if (listKind === "scenes") tiles.reset();
     sceneEl.replaceChildren(nowLine());
     if (scenes.length === 0) {
       sceneEl.append(EmptyState({ icon: "sparkles", title: "No scenes yet. Make one in the library (Effects ▸ Scenes)." }));
+      return;
+    }
+    if (tileView()) {
+      sceneEl.append(...scenes.map(sceneTile));
       return;
     }
     const ok = !!sceneClient() && lampHasScenes() && !cueing;
@@ -1158,15 +1370,14 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
     }
   }
 
-  listWrap.append(listHead, folderRow, listEl, sceneEl);
+  listWrap.append(listHead, listEl, sceneEl);
 
   function render(): void {
-    offlineHint.style.display = connected() ? "none" : "";
     for (const d of deckCards) d.update();
     renderFixtures();
   }
 
-  el.append(offlineHint, fixturesWrap, decksRow, xfWrap, listWrap);
+  el.append(topLine, decksRow, xfWrap, listWrap);
 
   // -- MIDI mapping sheet ---------------------------------------------------
 
@@ -1404,7 +1615,6 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
 
   return {
     el,
-    action: midiBtn,
     onMount: () => {
       mounted = true;
       reduceMotion?.addEventListener("change", syncTileMotion);
@@ -1438,6 +1648,7 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
           others = [];
           syncFixtures();
           if (wasConnected) onConnected();
+          else showBlack();
           void loadScenes();
           void strips[0].refresh();
           void strips[1].refresh();
@@ -1449,11 +1660,20 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
     },
     onUnmount: () => {
       mounted = false;
+      asking?.answer(false);
+      for (const stop of stopDrags) stop();
       reduceMotion?.removeEventListener("change", syncTileMotion);
       appearanceUnsub?.();
       appearanceUnsub = null;
       tiles.dispose();
       clearInterval(pollTimer);
+      // Off the lamp again where that shows no change; else the app says why it is dark.
+      noteDark();
+      for (const deck of [0, 1] as const) {
+        if (connected() && empties.isBlack(deck) && !deckIsLive(deck, crossfade)) {
+          void appState.client?.setEffect("", deck).catch(() => undefined);
+        }
+      }
       releaseTargets();
       previews.dispose();
       for (const a of adjust) a.dispose();

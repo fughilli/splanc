@@ -225,6 +225,7 @@ py_library(
         "mesh_join_admin_core.py",
         "mesh_lone_gateway_core.py",
         "mesh_loop_sync_core.py",
+        "mesh_meet_core.py",
         "mesh_range_core.py",
         "mesh_reform_core.py",
         "mesh_scene_core.py",
@@ -3241,6 +3242,44 @@ py_test(
         "hitl",
         "manual",
     ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# Lamps that ran apart meet again (mesh time, effects, schedules): four C6s, by hand.
+# Pure logic: mesh_meet_core.
+#   bazel run -c opt //pi/hitl/harness:mesh_meet -- --server http://<rig>:8087 --units A B C D
+py_binary(
+    name = "mesh_meet",
+    srcs = [
+        "hitl_led_capture.py",
+        "hitl_led_timing.py",
+        "hitl_mesh_apply_at_skew.py",
+        "hitl_mesh_clock_schedule.py",
+        "hitl_mesh_meet.py",
+        "hitl_mesh_smoke.py",
+        "hitl_mesh_spike.py",
+    ],
+    data = [
+        "hitl_improv.py",
+        "improv.py",
+        "mesh_ble_hold.py",
+        "mesh_serial_bridge.py",
+        ":plasma_hue_fixed_fxb",
+        "//firmware/player_app:esp32c6_netstack_meshdev_flashbundle",
+    ],
+    env = {
+        "HITL_CHUNK_BYTES": "1024",
+        "MESH_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_meshdev_flashbundle.tar",
+        "MESH_FXB_RUNFILE": "_main/pi/hitl/harness/plasmaHueFixed.fxb",
+    },
+    imports = ["."],
+    main = "hitl_mesh_meet.py",
+    tags = ["manual"],
     deps = [
         ":harness",
         "//pi/server",

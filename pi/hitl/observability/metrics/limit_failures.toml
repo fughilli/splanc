@@ -66,3 +66,15 @@ limit = "flash-write-late-frames"
 cause = "main"
 runs = [50480424800, 50746003045, 51506688830, 51561689387, 51894246158]
 why = "Single frames of 18.76-19.5 ms against 18.75 ms while an effect or a look was stored. Last seen 12-26 04:04, before #1754 and #1789. Cause not established."
+
+[[failure]]
+limit = "flash-write-late-frames"
+cause = "main"
+runs = [52028301111, 52114905983, 52134734622, 52245092742]
+why = "With #1789 in. One frame of 19.0-20.0 ms against 18.75 ms in the map phase, right after the 4.5 KB map.pb write. The map was decoded under the lock the render task needs, so frames waited 4-11 ms (measured on a board, #2071); the cache lock, suspected first, took no time. Fix: #2073, 0 late in 50 map writes against 25 before."
+
+[[failure]]
+limit = "mesh-invite-joined"
+cause = "bad PR"
+runs = [51966085902]
+why = "The train carried only #1814, which runs T3 with 900 pings per condition instead of 300. T3 took 232-236 s, longer than the 150 s an invite may name a nonce after c's hello gave it (nearby::NONCE_OLD_US). So c dropped all six copies as stale (heard=4 stale=4) in all three tries, on rigs 1 and 4. The merge queue skipped #1814; it has not merged."

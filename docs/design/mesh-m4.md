@@ -1,5 +1,7 @@
 # Mesh M4: mesh time and apply_at across the mesh
 
+> Background for developers. To use this feature, start with [Time sync](https://fughilli.github.io/splanc/docs/network/time.html).
+
 M4 of [mesh.md](mesh.md) §15: mesh time from time beacons (§6.2), the show epoch mapped onto
 each member's existing time base (§6.3), so a change scheduled with `apply_at_ms` lands on
 every member at the same instant. Stacked on [M3](mesh-m3.md) (#565). Gate: **skew < 10 ms**.

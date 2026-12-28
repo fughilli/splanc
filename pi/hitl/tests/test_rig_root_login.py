@@ -1,0 +1,35 @@
+"""rig_root_login: only a host that is up AND says no counts as refused."""
+
+import rig_root_login as rl
+
+TS = "tailscale: tailnet policy does not permit you to SSH to this node\n"
+
+
+def test_verdicts():
+    assert rl.verdict(True, 255, "", TS) == "refused"
+    assert rl.verdict(True, 255, "", "root@rig: Permission denied (publickey).") == "refused"
+    assert rl.verdict(True, 0, rl.MARK + "\n", "") == "OPEN"
+    # Logged in, then cut off: still a login.
+    assert rl.verdict(False, None, rl.MARK + "\n", "timeout") == "OPEN"
+
+
+def test_silence_proves_nothing():
+    assert rl.verdict(True, 255, "", "ssh: connect to host rig port 22: timed out") == "unclear"
+    assert rl.verdict(True, 255, "", "ssh: Could not resolve hostname rig") == "unclear"
+    assert rl.verdict(True, None, "", "timeout") == "unclear"
+    assert rl.verdict(False, 255, "", TS) == "unclear"
+    assert rl.verdict(True, 1, "", "sh: cannot run") == "unclear"
+
+
+def _run(monkeypatch, by_host):
+    monkeypatch.setattr(rl, "reachable", lambda h: True)
+    monkeypatch.setattr(rl, "login", lambda h: by_host[h])
+    return rl.main(list(by_host))
+
+
+def test_exit_codes(monkeypatch):
+    no, yes, hm = (255, "", TS), (0, rl.MARK, ""), (None, "", "timeout")
+    assert _run(monkeypatch, {"a": no, "b": no}) == 0
+    assert _run(monkeypatch, {"a": no, "b": yes, "c": hm}) == 1
+    assert _run(monkeypatch, {"a": no, "b": hm}) == 2
+    assert rl.main([]) == 2

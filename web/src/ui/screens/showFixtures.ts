@@ -6,6 +6,7 @@
  * the rest of its mesh, and its answer is what the app waits for. The others can be picked.
  */
 
+import type { RoomPlace } from "../../fx/preview";
 import { MESH_TARGET_NODES_MAX } from "../../net/mesh";
 
 /** The other mesh members the show controls: every one, or these nodes. */
@@ -26,18 +27,47 @@ export interface ShowFixture {
   node?: number;
   /** The lamp the app is connected to. */
   connected?: boolean;
+  /** Where it is in the room, once it has been placed. */
+  room?: RoomPlace | undefined;
 }
 
 export interface ShowMember {
   node: number;
   name: string;
   deviceId: string | null;
+  /** The FNV-1a of its firmware's version (absent: not heard yet). */
+  firmware?: number | undefined;
+  room?: RoomPlace | undefined;
+}
+
+/** A fixture's pose as the lamp reports it: its own (with the room's box, if it was given
+ * one) or a mesh member's. */
+export interface ReportedPose {
+  room?: string;
+  translation?: number[] | undefined;
+  rotation?: number[] | undefined;
+  scale?: number;
+  roomMin?: number[] | undefined;
+  roomMax?: number[] | undefined;
+}
+
+/** Where the previews put a fixture. The mesh doesn't pass the room's box on, so a member
+ * in the same room (`self`) takes the connected fixture's. */
+export function roomPlace(pose: ReportedPose | null | undefined, self?: ReportedPose | null): RoomPlace | undefined {
+  if (!pose) return undefined;
+  const vec = (v: number[] | undefined, none: number[]): number[] => (v?.length === none.length ? v : none);
+  const box = pose.roomMin ? pose : self && (self.room ?? "") === (pose.room ?? "") ? self : undefined;
+  const bounds = [...(box?.roomMin ?? []), ...(box?.roomMax ?? [])];
+  return {
+    pose: [...vec(pose.translation, [0, 0, 0]), ...vec(pose.rotation, [0, 0, 0, 1]), pose.scale ?? 0],
+    ...(bounds.length === 6 ? { bounds } : {}),
+  };
 }
 
 /** The fixtures with a lamp connected. `cannot`: why the others can't be controlled from
  * here (null: they can). */
 export function connectedFixtures(
-  self: { key: string; name: string; deviceId: string | null },
+  self: { key: string; name: string; deviceId: string | null; room?: RoomPlace | undefined },
   others: readonly ShowMember[],
   pick: MeshPick,
   cannot: string | null,
@@ -49,6 +79,7 @@ export function connectedFixtures(
       name: m.name,
       deviceId: m.deviceId,
       node: m.node,
+      room: m.room,
       on: cannot === null && (pick === "all" || pick.includes(m.node)),
       fixed: cannot,
     })),

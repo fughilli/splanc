@@ -1,11 +1,13 @@
 # The splanc peripheral registry
 
-Known add-on modules (Qwiic/I2C today; USB next), each with a **reference driver**: a
-driver-VM program (`void poll()` + `export`s, `docs/design/sensor-core.md` §8) that a lamp
-runs to turn the module into uniforms and triggers. Before writing a driver for someone's
-module, the agent checks here (`find_peripheral`). When it writes a new one that works, it
-proposes it upstream as a new entry (CONTRIBUTING.md). A later social-hub version of this
-registry will take submissions the same way.
+Known add-on modules, each with a **reference driver**: a driver-VM program (`void poll()` +
+`export`s, `docs/design/sensor-core.md` §8) that a lamp runs to turn the module into uniforms and
+triggers. Today that means Qwiic / I2C modules; drivers can't reach USB devices yet
+([#1998](https://github.com/fughilli/splanc/issues/1998)).
+
+Before writing a driver for someone's module, the agent checks here (`find_peripheral`). When it
+writes a new one that works, it proposes it upstream as a new entry (CONTRIBUTING.md). A later
+social-hub version of this registry will take submissions the same way.
 
 ```text
 peripherals/

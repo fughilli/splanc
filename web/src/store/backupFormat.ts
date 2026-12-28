@@ -87,6 +87,10 @@ export const SECRET_KEYS = new Set([
   "splanc.kioskSecrets.v1", // kiosk owner secrets
 ]);
 
+/** Never exported or imported, with or without secrets: they say "this phone"
+ * (store/lampRecovery.ts INSTALL_ID_KEY). */
+export const LOCAL_ONLY_KEYS = new Set(["ledmapper.installId"]);
+
 /** localStorage keys whose JSON value carries API keys in `key` fields. */
 export const KEYED_CONFIGS = new Set(["ledmapper.ai.config"]);
 
@@ -138,6 +142,7 @@ function lookup(v: unknown, path: string[]): string | undefined {
 export function exportLocalStorage(entries: Iterable<[string, string]>, secrets: boolean): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of entries) {
+    if (LOCAL_ONLY_KEYS.has(k)) continue;
     if (!secrets && SECRET_KEYS.has(k)) continue;
     out[k] = !secrets && KEYED_CONFIGS.has(k) ? stripKeys(v) : v;
   }
@@ -151,7 +156,7 @@ export function importLocalStorage(
 ): [string, string][] {
   const out: [string, string][] = [];
   for (const [k, v] of Object.entries(imported)) {
-    if (typeof v !== "string") continue;
+    if (typeof v !== "string" || LOCAL_ONLY_KEYS.has(k)) continue;
     out.push([k, KEYED_CONFIGS.has(k) ? mergeKeyed(v, current(k)) : v]);
   }
   return out;

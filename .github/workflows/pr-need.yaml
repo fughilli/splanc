@@ -1,0 +1,24 @@
+# Every pull request says which need it moves: a "Need:" line in its description
+# (docs/CONSTITUTION.md section 2, tools/ci_policy/pr_need.py). Merge trains, bots and
+# pull requests from before the rule are exempt. Editing the description re-runs it.
+name: PR need
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-need-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  pr-need:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools/ci_policy
+      - run: python3 tools/ci_policy/pr_need.py

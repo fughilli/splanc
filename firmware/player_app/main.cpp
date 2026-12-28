@@ -110,6 +110,7 @@
 #include "firmware/player_app/flash_suspend/lm_flash_suspend.h"
 #endif
 #include "firmware/player_app/fs_write_queue.h"  // littlefs writes off loopTask (C13)
+#include "firmware/player_app/fx_sel_tag.h"  // fx_sel.pb names the fx.pb it belongs to
 #include "firmware/player_app/planned_restart.h"
 #include "firmware/player_app/restart_quiesce.h"  // planned restart: DMA users stop first
 #if defined(LM_SENSORS)
@@ -869,8 +870,13 @@ static void ws_drop(uint16_t close_code) {
 // are at the end of this file (out of the code ahead of render_task, whose flash-cache
 // layout is load-bearing: docs/design/flash-auto-suspend.md "Code layout").
 static int fs_wq_open(const char *path, FILE **out);
+static int32_t fs_wq_len(const char *path);
 static void fs_wq_drain_here();
 static bool g_fs_writer_on = false;  // a writer task exists (or is being made)
+// With no heap for the writer task, the loop writes the queue one file per pass (answering
+// the phone in between) instead of all of it at once: one save held a C6's loopTask for up
+// to 1.7 s measured, over 2 s from its measured parts (fx.pb 1.26 s + mesh_look.bin 1.0 s).
+static void fs_wq_loop_pass();
 
 // Open a littlefs file with stdio buffering OFF. Every access here is a whole buffer
 // or a block-sized chunk and littlefs caches internally, so newlib's per-FILE 4 KB
@@ -909,6 +915,9 @@ static bool g_fs_usage_stale = true;
 // end, whose mesh holds a copy of the frame (link_transport.cpp, lm_link_fx_gen); a C6
 // player's mesh reads it (lm_mesh_fx_gen) to notice a new deck-A effect.
 static uint32_t g_fx_gen = 0;
+// CRC-32 of the persisted deck-A effect's frame (fx.pb; 0: none), what a stored selection is
+// tagged with (fx_sel_tag.h): set at boot from the file, and by every effect save.
+static uint32_t g_fx_crc = 0;
 // Render health and the member telemetry record (telemetry.h, telemetry_record.h; #1424).
 static lm_tm::Telemetry g_tm;
 // Who is dispatching now (telemetry_record.h LoadSource): this fixture's client unless a
@@ -1010,7 +1019,7 @@ static void fs_write_async(const char *path, const uint8_t *data, size_t len);
 static void fs_remove_async(const char *path);
 static void fs_persist_effect(const uint8_t *frame, size_t len);
 static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_len,
-                      bool remove_op);
+                      bool remove_op, bool next = false);
 
 #if defined(LM_NETSTACK)
 // The per-device TLS identity (device_cert.h): one blob, persisted through the same
@@ -1098,8 +1107,13 @@ extern "C" uint32_t lm_mesh_look_load(uint8_t *buf, uint32_t cap) {
 }
 
 extern "C" uint32_t lm_mesh_look_store(const uint8_t *buf, uint32_t len) {
-  if (buf == nullptr || len == 0) {
-    remove(kMeshLookPath);
+  // Queued, the removal too (an older queued record must not land after it), and written
+  // next after its fx.pb: ahead of anything queued before it (fs_wq::Queue::put_next).
+  // No heap for the op: in place, as before.
+  const bool gone = buf == nullptr || len == 0;
+  if (fs_wq_put(kMeshLookPath, buf, gone ? 0 : len, nullptr, 0, gone, true)) return 1;
+  if (gone) {
+    fs_remove(kMeshLookPath);
     return 1;
   }
   return fs_write_file(kMeshLookPath, buf, len) ? 1 : 0;
@@ -1108,10 +1122,23 @@ extern "C" uint32_t lm_mesh_look_store(const uint8_t *buf, uint32_t len) {
 // Effect sharing (mesh M6, mesh_blob.rs): the persisted deck-A frame is a blob a member may
 // already hold (and what a gateway's catch-up sends), a shared effect is staged for the
 // render task, and the loaded one is persisted here (loopTask) like a deck-A upload.
+// Set when the last lm_mesh_effect_file found fx.pb but couldn't read it (no heap for the
+// read of a queued write): its 0 then means "not now", never "no effect" (which would drop
+// the LocalLook record, mesh_blob.rs observe_look).
+static bool g_fx_file_unread = false;
+extern "C" uint32_t lm_mesh_effect_unread() { return g_fx_file_unread ? 1 : 0; }
 extern "C" uint32_t lm_mesh_effect_file(uint8_t *buf, uint32_t cap) {
+  g_fx_file_unread = false;
   if (!fs_ok) return 0;
+  if (buf == nullptr) {  // its size: a queued write's length, without copying it (fs_wq_open)
+    int32_t q = fs_wq_len(kEffectPath);
+    if (q >= 0) return (uint32_t)q;
+  }
   FILE *f = fs_open(kEffectPath, "rb");
-  if (f == nullptr) return 0;
+  if (f == nullptr) {
+    g_fx_file_unread = errno != ENOENT;
+    return 0;
+  }
   uint32_t n = 0;
   if (buf == nullptr) {
     if (fseek(f, 0, SEEK_END) == 0) {
@@ -2031,7 +2058,11 @@ static void queue_fx_sel_save(const uint8_t *data, size_t len) {
 static void flush_fx_sel_save() {
   if (!fx_sel_dirty || millis() - fx_sel_dirty_at < kFxSelSaveQuietMs) return;
   if (millis() - fx_live_at < kFxSelSaveQuietMs) return;  // controls still moving
-  fs_write_async(kEffectSelPath, pending_fx_sel, pending_fx_sel_len);
+  uint8_t tag[fx_sel_tag::kLen];
+  fx_sel_tag::encode(g_fx_crc, tag);  // the effect it belongs to
+  if (!fs_wq_put(kEffectSelPath, tag, sizeof tag, pending_fx_sel, pending_fx_sel_len, false)) {
+    fs_write_parts(kEffectSelPath, tag, sizeof tag, pending_fx_sel, pending_fx_sel_len);  // (in place)
+  }
   fx_sel_dirty = false;
   free(pending_fx_sel);
   pending_fx_sel = nullptr;
@@ -2201,7 +2232,7 @@ static void persist_if_upload(const uint8_t *req, size_t req_len,
     if (lm_fixture_pose_commit()) fs_write_file(kPosePath, req, req_len);
   } else if (reply_arm == kArmPlaybackState &&
              (req_arm == kArmSetEffect || req_arm == kArmSetUniforms) &&
-             lm_fx_last_deck() == 0) {
+             lm_fx_last_deck() == 0 && !lm_fx_a_is_black()) {
     // Deck-A effect selection / live uniforms — coalesced (live tuning fires
     // rapidly). A set_uniforms with commit=false is a live preview: not saved.
     if (req_arm == kArmSetUniforms && !lm_set_uniforms_commit()) return;
@@ -2284,7 +2315,9 @@ static void upload_rewind(void *ctx) { fs_rewind(static_cast<FILE *>(ctx)); }
 // live upload takes. map/topology can be big, so they stream off flash block by
 // block (no whole-frame buffer); everything else (effect, selection, uniforms)
 // is control-sized and decodes in one pass through a staged copy (rx_stage_get).
-static void fs_replay(const char *path) {
+// `crc`: the CRC-32 of the file (for fx.pb). `sel`: the file is a stored selection: replayed
+// only when its tag matches fx.pb (fx_sel_tag.h).
+static void fs_replay(const char *path, uint32_t *crc = nullptr, bool sel = false) {
   FILE *f = fs_open(path, "rb");
   if (f == nullptr) return;
   fseek(f, 0, SEEK_END);
@@ -2305,9 +2338,17 @@ static void fs_replay(const char *path) {
   } else if ((size_t)n <= kRxCap) {
     uint8_t *buf = rx_stage_get((size_t)n);
     size_t got = buf ? fread(buf, 1, (size_t)n, f) : 0;
-    if (got == (size_t)n) {
-      lm_player_replay(buf, got, now, tx, sizeof tx);  // reply discarded (a stored hold loads)
-      Log().printf("littlefs: restored %s (%ld B)\n", path, n);
+    size_t off = 0;
+    const fx_sel_tag::Replay how =
+        sel && got == (size_t)n ? fx_sel_tag::check(buf, got, g_fx_crc, &off) : fx_sel_tag::Replay::kLegacy;
+    if (crc != nullptr && got == (size_t)n) *crc = esp_rom_crc32_le(0, buf, got);
+    if (how == fx_sel_tag::Replay::kStale) {
+      // Made for another effect (a power cut between an effect save's two writes): its
+      // values mean nothing to this one.
+      Log().printf("littlefs: %s belongs to another effect: not restored\n", path);
+    } else if (got == (size_t)n) {
+      lm_player_replay(buf + off, got - off, now, tx, sizeof tx);  // reply discarded (a stored hold loads)
+      Log().printf("littlefs: restored %s (%ld B%s)\n", path, n, how == fx_sel_tag::Replay::kMatch ? ", tagged" : "");
     } else if (buf == nullptr) {
       Log().printf("littlefs: no heap to restore %s (%ld B)\n", path, n);
     }
@@ -2410,8 +2451,8 @@ static void fs_begin_and_restore() {
     poll_brightness();
     Log().printf("[kiosk] enabled: booted into the attract show\n");
   } else {
-    fs_replay(kEffectPath);
-    fs_replay(kEffectSelPath);
+    fs_replay(kEffectPath, &g_fx_crc);
+    fs_replay(kEffectSelPath, nullptr, true);
   }
   fs_replay(kPosePath);
 }
@@ -3209,21 +3250,32 @@ static void loop_path(char *path, size_t cap, int slot) {
   else snprintf(path, cap, "%s/loop.%d", kFsBase, slot);
 }
 
-// The loop file of slot (a LM_LOOP_FILE_CAP heap buffer, *len 0 when absent); null = no heap.
+// The loop file of slot (a heap buffer of its size, *len 0 when absent); null = no heap.
 static uint8_t *loop_read_file(int slot, size_t *len) {
   *len = 0;
-  uint8_t *buf = static_cast<uint8_t *>(malloc(LM_LOOP_FILE_CAP));
-  if (buf == nullptr || slot < 0) return buf;
+  if (slot < 0) return static_cast<uint8_t *>(malloc(1));
   char path[48];
   loop_path(path, sizeof path, slot);
   const uint32_t prio = lm_prio_below_render();
   FILE *f = fs_open(path, "rb");
-  if (f != nullptr) {
-    *len = fread(buf, 1, LM_LOOP_FILE_CAP, f);
-    fclose(f);
-  }
+  long size = f != nullptr && fseek(f, 0, SEEK_END) == 0 ? ftell(f) : 0;
+  if (size < 0) size = 0;
+  if (size > LM_LOOP_FILE_CAP) size = LM_LOOP_FILE_CAP;
+  uint8_t *buf = static_cast<uint8_t *>(malloc(size > 0 ? size : 1));
+  if (buf != nullptr && size > 0 && fseek(f, 0, SEEK_SET) == 0) *len = fread(buf, 1, size, f);
+  if (f != nullptr) fclose(f);
   lm_prio_restore(prio);
   return buf;
+}
+
+// Said to the app as an error of its own: it has words for it, and nothing was changed.
+static int loop_no_memory(size_t want) {
+  Log().printf("[loop] no memory for a loop message (%u B, largest block %u B)\n", (unsigned)want,
+               (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+  xSemaphoreTake(player_mutex, portMAX_DELAY);
+  const int32_t n = lm_loop_no_memory(tx, sizeof tx);
+  xSemaphoreGive(player_mutex);
+  return (int)n;
 }
 
 // set_loop / delete_loop / get_loops / loop_control: the loop's file read here, the change
@@ -3232,26 +3284,31 @@ __attribute__((noinline)) static int loop_message(const uint8_t *in, size_t len)
   if (!fs_ok) return kNotStaged;
   if (len > 2048) return kNotStaged;
   uint8_t *msg = static_cast<uint8_t *>(malloc(len ? len : 1));
-  if (msg == nullptr) return kNotStaged;
+  if (msg == nullptr) return loop_no_memory(len);
   memcpy(msg, in, len);
   xSemaphoreTake(player_mutex, portMAX_DELAY);
   const int32_t slot = lm_loop_file_for(msg, len);
   xSemaphoreGive(player_mutex);
   size_t flen = 0;
   uint8_t *file = loop_read_file(slot, &flen);
-  uint8_t *next = static_cast<uint8_t *>(malloc(LM_LOOP_FILE_CAP));
+  // What the handler can write: the message's page after the file's earlier ones. Two 4 KB
+  // buffers whatever the loop's size were more than a lamp near its LED limit, in a mesh and
+  // with the app connected, has left: it answered "unsupported" to every loop.
+  size_t ncap = flen + len;
+  if (ncap > LM_LOOP_FILE_CAP) ncap = LM_LOOP_FILE_CAP;
+  uint8_t *next = static_cast<uint8_t *>(malloc(ncap ? ncap : 1));
   if (file == nullptr || next == nullptr) {
     free(msg);
     free(file);
     free(next);
-    return kNotStaged;
+    return loop_no_memory(ncap);
   }
   fs_prefetch_fxs();  // the store's record headers (which entries are missing)
   size_t nlen = SIZE_MAX;
   int32_t wslot = -1;
   uint32_t rm = 0;
   xSemaphoreTake(player_mutex, portMAX_DELAY);
-  int32_t n = lm_loop_handle(msg, len, file, flen, next, LM_LOOP_FILE_CAP, &nlen, &wslot, &rm,
+  int32_t n = lm_loop_handle(msg, len, file, flen, next, ncap, &nlen, &wslot, &rm,
                              (int64_t)millis(), tx, sizeof tx);
   xSemaphoreGive(player_mutex);
   fs_prefetch_drop();
@@ -8283,6 +8340,7 @@ void loop() {
   }
   if (fs_ok) {
     LOOP_TIMED("fx_sel_save", flush_fx_sel_save());
+    LOOP_TIMED("fs_wq", fs_wq_loop_pass());
   }
   LOOP_TIMED("perf_report", emit_perf_report_if_due());
   emit_fps_lag_if_changed();
@@ -8489,6 +8547,18 @@ static constexpr UBaseType_t kFsWriterPrio = tskIDLE_PRIORITY + 2;
 static uint32_t g_fs_writer_free_min = UINT32_MAX;  // its least free stack seen (bytes)
 static uint32_t g_fs_async_n = 0;                    // ops queued / done in place (no room)
 static uint32_t g_fs_async_inplace = 0;
+static uint32_t g_fs_writer_refused = 0;  // writer tasks refused (no heap for the stack)
+// Aging: below everything that serves the network, the writer starved for seconds under load
+// (fx.pb 0.7-6.4 s from queued to written at 910 LEDs, 15-230 ms of it the write itself), and
+// for that long a power cut lost a change the app was told was done. When the queue hasn't
+// moved for kFsAgeMs, loopTask lifts the writer to its own priority (never render's) until
+// its next op is done; the writer then drops back. Under the writer's lock (the task handle
+// lives only while g_fs_writer_on).
+static constexpr uint32_t kFsAgeMs = 300;
+static TaskHandle_t g_fs_writer = nullptr;
+static uint32_t g_fs_wq_moved_ms = 0;  // the queue last moved (an op done, or work arrived)
+static bool g_fs_writer_lifted = false;
+static uint32_t g_fs_writer_lifts = 0;  // times aging lifted it
 
 static void fs_wq_lock() { xSemaphoreTake(g_fs_wq_mtx, portMAX_DELAY); }
 static void fs_wq_unlock() { xSemaphoreGive(g_fs_wq_mtx); }
@@ -8524,6 +8594,16 @@ static int fsmem_close(void *c) {
 
 // 1: `path` is pending: *out is a FILE over its data, or nullptr for a pending removal.
 // 0: not pending (read the flash). -1: pending but no heap for the copy.
+// The length of `path`'s pending write (0: a pending removal), or -1 when nothing is pending.
+static int32_t fs_wq_len(const char *path) {
+  if (g_fs_wq_mtx == nullptr) return -1;
+  fs_wq_lock();
+  const fs_wq::Op *op = g_fs_wq.find(path);
+  const int32_t n = op == nullptr ? -1 : op->remove ? 0 : (int32_t)op->len;
+  fs_wq_unlock();
+  return n;
+}
+
 static int fs_wq_open(const char *path, FILE **out) {
   *out = nullptr;
   if (g_fs_wq_mtx == nullptr) return 0;
@@ -8538,7 +8618,14 @@ static int fs_wq_open(const char *path, FILE **out) {
       errno = ENOENT;
       return 1;
     }
-    FsMem *m = static_cast<FsMem *>(malloc(offsetof(FsMem, d) + (len ? len : 1)));
+    // Short of memory, a read of a pending file fails without trying: a failed malloc logs
+    // its backtrace (the heap-failure hook), and the mesh asks again every tick. At 570+570
+    // with the phone net about to fire that was 96 failed 932 B copies of a queued fx.pb in
+    // 4 s, 26,206 log lines dropped, and the writer task starved of CPU behind them (fx.pb
+    // took 6.56 s to write).
+    const size_t need = offsetof(FsMem, d) + (len ? len : 1);
+    if (heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) < need) return -1;
+    FsMem *m = static_cast<FsMem *>(malloc(need));
     if (m == nullptr) return -1;
     fs_wq_lock();
     op = g_fs_wq.find(path);  // (the writer may have finished it meanwhile)
@@ -8587,22 +8674,46 @@ static void fs_wq_apply(const fs_wq::Op &op) {
 static void fs_writer_task(void *) {
   for (;;) {
     const int r = fs_wq::step(g_fs_wq, fs_wq_lock, fs_wq_unlock, fs_wq_apply, fs_wq_free);
+    if (r > 0) {
+      fs_wq_lock();
+      g_fs_wq_moved_ms = millis();
+      const bool lifted = g_fs_writer_lifted;
+      g_fs_writer_lifted = false;
+      fs_wq_unlock();
+      if (lifted) vTaskPrioritySet(nullptr, kFsWriterPrio);  // its op is done: back below
+    }
     if (r < 0) {
       vTaskDelay(1);  // a drain on another task has an op in flight
     } else if (r == 0) {
       fs_usage_refresh();  // (the effect store's space check reads it: off loopTask too)
       fs_wq_lock();
       const bool done = g_fs_wq.idle();
-      if (done) g_fs_writer_on = false;  // (a put after this starts a new writer)
+      if (done) {
+        g_fs_writer_on = false;  // (a put after this starts a new writer)
+        g_fs_writer = nullptr;
+      }
       fs_wq_unlock();
       if (done) break;
     }
   }
   const uint32_t free_min = (uint32_t)uxTaskGetStackHighWaterMark(nullptr);
   if (free_min < g_fs_writer_free_min) g_fs_writer_free_min = free_min;
-  Log().printf("[fs] writer idle: %lu queued, %lu in place, stack free min %lu B\n", (unsigned long)g_fs_async_n,
-               (unsigned long)g_fs_async_inplace, (unsigned long)g_fs_writer_free_min);
+  Log().printf("[fs] writer idle: %lu queued, %lu in place, stack free min %lu B, lifted %lu\n",
+               (unsigned long)g_fs_async_n, (unsigned long)g_fs_async_inplace, (unsigned long)g_fs_writer_free_min,
+               (unsigned long)g_fs_writer_lifts);
   vTaskDelete(nullptr);
+}
+
+// A writer task (g_fs_writer_on already set by the caller): false when there is no heap for it.
+static bool fs_writer_spawn() {
+  TaskHandle_t h = nullptr;
+  fs_wq_lock();  // (held across the create: the task's first step waits for it, so the
+                 // handle is set before the task can finish and clear it)
+  const bool ok = xTaskCreate(fs_writer_task, "fsw", kFsWriterStack, nullptr, kFsWriterPrio, &h) == pdPASS;
+  g_fs_writer = ok ? h : nullptr;
+  g_fs_writer_lifted = false;
+  fs_wq_unlock();
+  return ok;
 }
 
 // Everything queued onto the flash on the calling task (a planned reboot, no heap for a
@@ -8645,7 +8756,7 @@ static void fs_remove(const char *path) {
 // Queue a write of `a ++ b` (or a removal) of `path` for the writer task. false: not queued
 // (no heap, queue full): the caller does it in place, as before.
 static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_len,
-                      bool remove_op) {
+                      bool remove_op, bool next) {
   if (!fs_ok) return false;
   if (g_fs_wq_mtx == nullptr) {
     g_fs_wq_mtx = xSemaphoreCreateMutex();  // (loopTask: the only task that queues)
@@ -8656,9 +8767,10 @@ static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const ui
   if (op == nullptr) return false;
   fs_wq::Op *gone = nullptr;
   fs_wq_lock();
-  const bool ok = g_fs_wq.put(op, &gone);
+  const bool ok = next ? g_fs_wq.put_next(op, &gone, kEffectPath, kEffectSelPath) : g_fs_wq.put(op, &gone);
   const bool spawn = ok && !g_fs_writer_on;
   if (spawn) g_fs_writer_on = true;
+  if (ok && g_fs_wq.queued() == 1) g_fs_wq_moved_ms = millis();  // (work arrived: its wait starts)
   fs_wq_unlock();
   free(gone);
   if (!ok) {
@@ -8667,14 +8779,63 @@ static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const ui
   }
   g_fs_async_n++;
   fs_changed(path);
-  if (spawn && xTaskCreate(fs_writer_task, "fsw", kFsWriterStack, nullptr, kFsWriterPrio, nullptr) != pdPASS) {
+  if (spawn && !fs_writer_spawn()) {
     fs_wq_lock();
     g_fs_writer_on = false;
     fs_wq_unlock();
-    g_fs_async_inplace++;
-    fs_wq_drain_here();  // no heap for the task: write it here, as before
+    g_fs_writer_refused++;  // no heap for the task: the loop writes it, one file per pass
   }
   return true;
+}
+
+// No writer task: the queued op of `path` onto the flash now, on loopTask (an effect save's
+// answer waits for its fx.pb, as when the whole queue was written here).
+static void fs_wq_write_now(const char *path) {
+  fs_wq_lock();
+  const bool task = g_fs_writer_on;
+  fs_wq_unlock();
+  if (task) return;
+  const uint32_t prio = lm_prio_below_render();
+  if (fs_wq::step_path(g_fs_wq, path, fs_wq_lock, fs_wq_unlock, fs_wq_apply, fs_wq_free) > 0) g_fs_async_inplace++;
+  lm_prio_restore(prio);
+}
+
+// Each loop pass: queued ops and no writer task: try the task again (the heap may be back),
+// else write ONE op here, the oldest. The phone is answered between two of them.
+static void fs_wq_loop_pass() {
+  if (g_fs_wq_mtx == nullptr) return;
+  fs_wq_lock();
+  if (g_fs_writer != nullptr && !g_fs_writer_lifted && !g_fs_wq.idle() && millis() - g_fs_wq_moved_ms > kFsAgeMs) {
+    // loopTask's (render - 1, or render during a wss session): never render's (fs_wq::lift_prio)
+    const UBaseType_t p = fs_wq::lift_prio(uxTaskPriorityGet(nullptr), kRenderTaskPrio, kFsWriterPrio);
+    if (p != 0) {
+      vTaskPrioritySet(g_fs_writer, p);
+      g_fs_writer_lifted = true;
+      g_fs_writer_lifts++;
+    }
+  }
+  const bool work = !g_fs_wq.idle() && !g_fs_writer_on;
+  if (work) g_fs_writer_on = true;
+  fs_wq_unlock();
+  if (!work) return;
+  if (fs_writer_spawn()) return;
+  fs_wq_lock();
+  g_fs_writer_on = false;
+  fs_wq_unlock();
+  g_fs_writer_refused++;
+  const uint32_t prio = lm_prio_below_render();
+  const int r = fs_wq::step(g_fs_wq, fs_wq_lock, fs_wq_unlock, fs_wq_apply, fs_wq_free);
+  lm_prio_restore(prio);
+  if (r <= 0) return;
+  g_fs_async_inplace++;
+  fs_wq_lock();
+  const int left = g_fs_wq.queued();
+  fs_wq_unlock();
+  if (left == 0) {
+    Log().printf("[fs] loop wrote the queue: %lu queued, %lu in place, task refused %lu\n",
+                 (unsigned long)g_fs_async_n, (unsigned long)g_fs_async_inplace,
+                 (unsigned long)g_fs_writer_refused);
+  }
 }
 
 // The control link's writes (an effect change's fx.pb, the coalesced fx_sel.pb, keypoints,
@@ -8691,8 +8852,16 @@ static void fs_remove_async(const char *path) {
 // A new deck-A effect (an upload, a store load, a mesh share): its frame resumes at boot, and
 // the old effect's selection / uniforms go, in that order.
 static void fs_persist_effect(const uint8_t *frame, size_t len) {
+  if (lm_fx_a_is_black()) return;  // Show mode's: the boot effect stays what it was
+  g_fx_crc = esp_rom_crc32_le(0, frame, len);  // (a later selection is tagged with it)
+  // The frame, then the old selection's removal. With no writer task both are on the flash
+  // before the answer, in the same pass. A power cut between them can't put the old selection
+  // on the new effect: a selection names the effect it was made for (fx_sel_tag.h).
+  // mesh_look.bin follows next (lm_mesh_look_store).
   fs_write_async(kEffectPath, frame, len);
   fs_remove_async(kEffectSelPath);
+  fs_wq_write_now(kEffectPath);
+  fs_wq_write_now(kEffectSelPath);
 }
 
 // Uniform keypoint store hooks (ffi.rs lm_kp_set_store): one small file per

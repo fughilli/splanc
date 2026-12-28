@@ -152,7 +152,7 @@ def stage_site(web_dist: str, bundle: str, pkg: bytes, out: str) -> str:
         "entries": [
             {
                 "id": eid,
-                "label": "Netstack + OTA loader (HITL test key)",
+                "label": "HITL test key",
                 "chip": man.get("chip", "esp32c6"),
                 "family": "esp",
                 "manifest": "flash.json",

@@ -1,24 +1,24 @@
 #!/usr/bin/env python3
-"""Publish or remove a PR's staging preview on the gh-pages branch, safely in parallel.
+"""Put a PR's staging preview on the gh-pages-next branch or remove it, safely in parallel.
 
     gh_pages_preview.py deploy --pr N --site _site [--repo .]
     gh_pages_preview.py remove --pr N [--repo .]
 
-Each PR's preview lives in pr-preview/pr-N/ on gh-pages and is the only thing a
-run touches. PR previews deploy concurrently (each PR has its own concurrency
-group in test.yaml), so the push must not lose anyone else's work:
+gh_pages_publish.py publishes what collects there, one Pages build at a time.
+
+Each PR's preview lives in pr-preview/pr-N/ and is the only thing a run touches. PR
+previews deploy concurrently (each PR has its own concurrency group in test.yaml), so the
+push must not lose anyone else's work:
 
 - fetch the branch tip, put our directory in place on top of it (a sparse
   worktree: only pr-preview/pr-N/ is ever on disk), commit, push WITHOUT force;
 - a rejected push means someone else pushed first: fetch the new tip, re-apply
   our directory on top of it (a re-apply, not a rebase: the change is "this
   directory is exactly these files", so it never conflicts) and push again,
-  backing off exponentially with jitter;
-- after a successful push, check (after 20 s, then 40 s more) that our directory
-  is still what we pushed. The main-site, release and traceability deploys
-  (JamesIves/github-pages-deploy-action, force-push by default) still share their
-  own gh-pages-deploy group and no longer queue with previews; if one raced us
-  and dropped our commit, the directory is re-applied.
+  backing off exponentially with jitter.
+
+What is published later differs from what is pushed here: gh_pages_slim.py moves what the
+previews have in common out of the directory. The next deploy replaces it as a whole.
 
 Auth comes from the repository at --repo (actions/checkout's credentials), shared
 by the temporary worktree. Stdlib only. Tested by gh_pages_preview_test.py
@@ -48,13 +48,11 @@ class PublishError(RuntimeError):
 @dataclass
 class Options:
     remote: str = "origin"
-    branch: str = "gh-pages"
+    branch: str = "gh-pages-next"
     umbrella: str = "pr-preview"
     attempts: int = 8
     base_delay: float = 2.0
     max_delay: float = 30.0
-    verify_delay: float = 20.0
-    verify_rounds: int = 2
     message: str = ""
     sleep: Callable[[float], None] = time.sleep
     log: Callable[[str], None] = field(default=lambda s: print(s, flush=True))
@@ -75,7 +73,7 @@ def backoff(attempt: int, opts: Options) -> float:
 
 
 class _Tree:
-    """A detached, sparse worktree of the gh-pages tip holding only our directory."""
+    """A detached, sparse worktree of the gh-pages-next tip holding only our directory."""
 
     def __init__(self, repo: str, path: str, opts: Options):
         self.repo, self.opts = repo, opts
@@ -148,7 +146,6 @@ def publish(repo: str, pr: int, site: str | None, opts: Options | None = None) -
     message = opts.message or f"{what} preview for PR #{pr}"
     t = _Tree(repo, path, opts)
     try:
-        verified = 0
         attempt = 0
         while True:
             exists = t.fetch()
@@ -186,19 +183,7 @@ def publish(repo: str, pr: int, site: str | None, opts: Options | None = None) -
                     opts.sleep(delay)
                     continue
                 opts.log(f"{path}: pushed {opts.branch} (attempt {attempt + 1})")
-            if verified >= opts.verify_rounds:
-                return want
-            # A force-pushing deploy (main site, release) may have raced us: check
-            # our directory survived, and re-apply it if not.
-            verified += 1
-            opts.sleep(opts.verify_delay * verified)  # 20 s, then 40 s more
-            now = t.tree_at(t.ref) if t.fetch() else MISSING
-            if now == want:
-                return want
-            opts.log(
-                f"{path}: changed on {opts.branch} after our push (a force-push raced it); re-applying"
-            )
-            attempt = 0
+            return want
     finally:
         t.close()
 
@@ -209,7 +194,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--pr", type=int, required=True)
     ap.add_argument("--site", help="the built site (deploy)")
     ap.add_argument("--repo", default=".", help="a checkout with push access (default: .)")
-    ap.add_argument("--branch", default="gh-pages")
+    ap.add_argument("--branch", default="gh-pages-next")
     ap.add_argument("--umbrella", default="pr-preview")
     ap.add_argument("--remote", default="origin")
     a = ap.parse_args(argv)

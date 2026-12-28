@@ -60,7 +60,7 @@ test("nothing connected: the last used fixture, or an example, is ready to play 
 
 type Sent = { type: string } & Record<string, unknown>;
 
-async function connect(): Promise<{ client: LedMapperClient; last: () => Sent }> {
+async function connect(features: string[] = []): Promise<{ client: LedMapperClient; last: () => Sent; receive: (m: object) => void }> {
   const sent: Uint8Array[] = [];
   const s: SocketLike = {
     readyState: 0, onopen: null, onclose: null, onerror: null, onmessage: null,
@@ -72,11 +72,13 @@ async function connect(): Promise<{ client: LedMapperClient; last: () => Sent }>
   (s as { readyState: number }).readyState = 1;
   (s.onopen as () => void)();
   const codeParams = { ledCount: 64, bits: 6, encoding: "hue", symbols: 2, bitPeriodMs: 100, syncPattern: "on_off", cycleFrames: 8 };
+  const receive = (m: object): void =>
+    (s.onmessage as (ev: { data: unknown }) => void)({ data: encodeServer(m as unknown as ServerMessage) });
   (s.onmessage as (ev: { data: unknown }) => void)({
-    data: encodeServer({ type: "welcome", sessionId: "s", codeParams, solverBenchMs: null } as unknown as ServerMessage),
+    data: encodeServer({ type: "welcome", sessionId: "s", codeParams, solverBenchMs: null, features } as unknown as ServerMessage),
   });
   await p;
-  return { client, last: () => decodeClient(sent.at(-1)!) as unknown as Sent };
+  return { client, last: () => decodeClient(sent.at(-1)!) as unknown as Sent, receive };
 }
 
 test("a screen's targets override the whole-mesh switch, and give it back", async () => {
@@ -115,6 +117,26 @@ test("an effect cued to picked members names them in the share", async () => {
   assert.deepEqual((last()["targets"] as { nodes: number[] }).nodes, [7]);
 });
 
+test("playing an effect brings the crossfader to it; cueing a deck leaves it", async () => {
+  const cued = await connect(["crossfade"]);
+  const fxb = new Uint8Array([0x46, 0x58, 0x42, 1, 0, 0, 0, 0]);
+  let played = 0;
+  cued.client.onPlayed(() => played++);
+  const answer = (c: typeof cued, id: string): void => c.receive({ type: "result_ready", mapId: id });
+  const cue = cued.client.submitEffect("rain", fxb, true, 0);
+  await Promise.resolve();
+  answer(cued, "rain");
+  await cue;
+  assert.equal(cued.last().type, "submit_effect");
+  assert.equal(played, 0);
+  const play = cued.client.submitEffect("sun", fxb);
+  await Promise.resolve();
+  answer(cued, "sun");
+  await play;
+  assert.deepEqual([cued.last().type, cued.last()["position"] ?? 0], ["set_crossfade", 0]);
+  assert.equal(played, 1);
+});
+
 // -- the crossfade -------------------------------------------------------------------------
 
 const px = (...rgb: number[]): Pixels => ({ data: new Uint8ClampedArray([...rgb, 255]), width: 1, height: 1 });
@@ -145,4 +167,17 @@ test("HSV hits every hue sector, and sources of other sizes are sampled", () => 
   const out: Pixels = { data: new Uint8ClampedArray(16), width: 4, height: 1 };
   blendPixels(wide, null, 0, 0, out);
   assert.deepEqual([...out.data].filter((_, i) => i % 4 === 0), [255, 255, 0, 0]);
+});
+
+test("in HSV a dark deck keeps the other one's colours saturated, as on the lamp", () => {
+  const px = (...rgb: number[]): Pixels => ({ data: Uint8ClampedArray.from([...rgb, 255]), width: 1, height: 1 });
+  const at = (a: Pixels, b: Pixels, t: number): number[] => {
+    const out = px(0, 0, 0);
+    blendPixels(a, b, t, 1, out);
+    return [...out.data.slice(0, 3)];
+  };
+  assert.deepEqual(at(px(0, 0, 0), px(255, 0, 0), 0.5), [128, 0, 0]);
+  const [r, g, b] = at(px(20, 20, 20), px(0, 255, 0), 0.5) as [number, number, number];
+  assert.ok(g > 130 && r === b && r < 5, `${r},${g},${b}`);
+  assert.ok(at(px(255, 255, 255), px(0, 255, 0), 0.5)[0]! > 100, "white still fades");
 });

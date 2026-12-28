@@ -61,6 +61,8 @@ export interface AppearanceSettings {
   animateEffectThumbnails: boolean;
   /** Sharpness and frame rate of effect previews. */
   effectPreviewQuality: PreviewQuality;
+  /** Show mode: ask before cueing to a deck that is on the lights. */
+  confirmLiveCue: boolean;
 
   // -- 3D renderer knobs (honored by MapView) --
   /** LED point radius multiplier, 0.5–2.5 (1 = today's sizes). */
@@ -89,6 +91,7 @@ export const DEFAULTS: Readonly<AppearanceSettings> = {
   splash: true,
   animateEffectThumbnails: true,
   effectPreviewQuality: "high",
+  confirmLiveCue: true,
   ledSize: 1,
   viewBg: "",
   glow: 0.1,
@@ -202,6 +205,8 @@ export function normalizeSettings(raw: unknown): AppearanceSettings {
     splash: o["splash"] !== false,
     animateEffectThumbnails: o["animateEffectThumbnails"] !== false,
     effectPreviewQuality: oneOf<PreviewQuality>(o["effectPreviewQuality"], ["high", "low"], DEFAULTS.effectPreviewQuality),
+    // Default on: only an explicit `false` stops the question.
+    confirmLiveCue: o["confirmLiveCue"] !== false,
     ledSize: clampNum(o["ledSize"], 0.5, 2.5, DEFAULTS.ledSize),
     viewBg: typeof o["viewBg"] === "string" && (o["viewBg"] === "" || HEX_RE.test(o["viewBg"])) ? o["viewBg"] : DEFAULTS.viewBg,
     glow: clampNum(o["glow"], 0, 2, DEFAULTS.glow),

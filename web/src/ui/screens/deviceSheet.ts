@@ -26,6 +26,7 @@ import { deviceHasLoops } from "../../net/loop";
 import { LoopCard } from "./loopCard";
 import { appState } from "../app/state";
 import { deviceProber } from "../../net/deviceProber";
+import { LAN_PROMPT_TEXT, lanDeniedText, localNetwork } from "../../net/localNetwork";
 import { deviceHostKey } from "../../net/connectionRegistry";
 import {
   deviceStore,
@@ -33,6 +34,7 @@ import {
   deviceDisambiguator,
   type KnownDevice,
 } from "../../store/deviceStore";
+import type { UnfinishedUpdate } from "../../store/lampRecovery";
 import { bleRediscover, connectOverBle, openAddDevice } from "./addDevice";
 import { discovery, normalizeMac, type FoundFixture } from "../../net/discovery";
 import { ConnectActions, FoundList, openFlashEntry } from "./connectPicker";
@@ -328,8 +330,40 @@ function lampNoteCards(go: (hash: string) => void, name?: string): HTMLElement[]
   ];
 }
 
+/** A card's buttons: side by side, or below each other with room between them on a phone. */
+function buttonRow(...buttons: HTMLElement[]): HTMLElement {
+  const row = document.createElement("div");
+  row.style.display = "flex";
+  row.style.flexWrap = "wrap";
+  row.style.gap = "var(--sp-2)";
+  row.append(...buttons);
+  return row;
+}
+
 function appendConnectionNotices(wrap: HTMLElement): void {
   const status = appState.status;
+  // -- the browser blocks the local network (net/localNetwork.ts): neither the certificate nor
+  // another client is in the way then, so this replaces both of their texts.
+  const failing = status.certUrl !== null || (status.error !== null && status.state !== "connected");
+  const lanUrl = appState.client?.url ?? deviceStore.active()?.wssUrl;
+  const lan = failing ? localNetwork.for(lanUrl) : "unknown";
+  if (lan === "denied") {
+    const card = document.createElement("div");
+    card.className = "k-card";
+    card.style.borderColor = "var(--warn)";
+    card.style.marginBottom = "var(--sp-3)";
+    const p = document.createElement("div");
+    p.className = "device-lan-text";
+    p.textContent = lanDeniedText(deviceStore.active()?.label);
+    p.style.marginBottom = "var(--sp-2)";
+    const retry = Button({
+      label: "Try again",
+      onClick: () => appState.connect(lanUrl!, undefined, { coldRetryLimit: 6 }),
+    });
+    card.append(p, buttonRow(retry, Button({ label: "Connect over Bluetooth", onClick: () => connectOverBle() })));
+    wrap.append(card);
+    return;
+  }
   // -- inline cert-trust (design doc §6.2): when the active device needs its
   // self-signed cert trusted, show the trust action here (mirrored in the pill).
   if (status.certUrl) {
@@ -339,16 +373,42 @@ function appendConnectionNotices(wrap: HTMLElement): void {
     card.style.marginBottom = "var(--sp-3)";
     const p = document.createElement("div");
     p.className = "device-trust-text";
-    p.textContent = trustText(status.trustKind ?? "first", deviceStore.active()?.label, status.certUrl);
+    p.textContent = trustText(status.trustKind ?? "first", deviceStore.active()?.label);
+    // The browser's own question, which may be on screen already: before the rest.
+    if (lan === "prompt") p.textContent = `${LAN_PROMPT_TEXT} ${p.textContent}`;
     p.style.marginBottom = "var(--sp-2)";
-    const again = status.trustKind === "again";
+    const again = status.trustKind === "again" || status.trustKind === "renewed";
+    if (status.trustKind === "again" || status.trustKind === "moved") {
+      const second = document.createElement("div");
+      second.textContent = status.trustKind === "again" ? TRUST_AGAIN_TEXT : movedText(status.certUrl);
+      second.style.marginTop = "var(--sp-2)";
+      p.append(second);
+    }
+    const other = appState.trustAlternative();
+    if (other) {
+      const alt = document.createElement("div");
+      alt.className = "device-trust-other";
+      alt.style.marginTop = "var(--sp-2)";
+      const link = document.createElement("a");
+      link.href = other;
+      link.textContent = new URL(other).host;
+      // As tall as a button: a line of text alone is easy to miss with a finger.
+      link.style.display = "inline-block";
+      link.style.padding = "12px 0";
+      link.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        trustCert(other);
+      });
+      alt.append("If that page doesn't open, try this one:", document.createElement("br"), link);
+      p.append(alt);
+    }
     const btn = Button({
       label: again ? "Trust again & connect" : "Trust & connect",
       onClick: () => trustCert(status.certUrl!),
     });
     // The way out that needs neither the cert nor the device's one Wi-Fi session.
     const ble = Button({ label: "Connect over Bluetooth", onClick: () => connectOverBle() });
-    card.append(p, btn, ble);
+    card.append(p, buttonRow(btn, ble));
     wrap.append(card);
   }
   // -- per-device certificate changed (TOFU): a known device now reports a different
@@ -369,7 +429,7 @@ function appendConnectionNotices(wrap: HTMLElement): void {
       },
     });
     const off = Button({ label: "Disconnect", onClick: () => appState.disconnect() });
-    card.append(p, btn, off);
+    card.append(p, buttonRow(btn, off));
     wrap.append(card);
   }
   // -- an ESP32-P4 lamp whose Wi-Fi chip (its C6 front end) runs older firmware the lamp
@@ -388,13 +448,14 @@ function appendConnectionNotices(wrap: HTMLElement): void {
   wrap.append(...lampNoteCards((hash) => {
     location.hash = hash;
   }, active?.label));
-  if (status.error) {
+  // The trust card of a lamp that worked here before already says that it isn't reachable.
+  if (status.error && !(status.certUrl && status.trustKind !== "first")) {
     const e = document.createElement("div");
     e.className = "k-card";
     e.style.borderColor = "var(--err)";
     e.style.color = "var(--err)";
     e.style.marginBottom = "var(--sp-3)";
-    e.textContent = status.error;
+    e.textContent = lan === "prompt" ? `${LAN_PROMPT_TEXT} ${status.error}` : status.error;
     wrap.append(e);
   }
 }
@@ -454,9 +515,10 @@ function render(meshes: readonly MeshRecord[], actions: DeviceListActions, query
       found.matched.get(dev.id),
       deviceProber.hasProbed(dev.id),
     );
-  // Looked for and not found (not the connected one, not a Bluetooth-only one).
+  // Looked for and not found (not the connected one, not a Bluetooth-only one). A lamp whose
+  // update was interrupted stays in view: its row leads to the way back.
   const inactive = (dev: KnownDevice): boolean =>
-    dev.id !== activeId && !reachable(dev.id) && !isBleUrl(dev.wssUrl) && deviceProber.hasProbed(dev.id);
+    dev.id !== activeId && !dev.unfinishedUpdate && !reachable(dev.id) && !isBleUrl(dev.wssUrl) && deviceProber.hasProbed(dev.id);
 
   // Mesh members sit under their gateway's row, shown (each connects on its own; the field
   // missed them folded away); a group whose gateway is inactive is inactive as a whole.
@@ -600,6 +662,7 @@ function savedDeviceStatus(
   }
   if (reachable) return { state: "reachable", text: "on this network" };
   if (isBleUrl(dev.wssUrl)) return { state: "offline", text: "Bluetooth" };
+  if (dev.unfinishedUpdate) return { state: "offline", text: "Update not finished" };
   return { state: "offline", text: probed ? "Can't reach it" : "Looking for it…" };
 }
 
@@ -616,6 +679,13 @@ function connectionSubtitle(sheet: SheetHandle): (state: string, text: string) =
     const sentence = text.charAt(0).toUpperCase() + text.slice(1);
     if (label.textContent !== sentence) label.textContent = sentence;
   };
+}
+
+function unfinishedUpdateNote(u: UnfinishedUpdate): HTMLElement {
+  const d = document.createElement("div");
+  d.className = "k-card";
+  d.textContent = `The update to ${u.version || "new firmware"} didn't finish. The lamp may be waiting to continue it.`;
+  return d;
 }
 
 function appendDisconnect(host: HTMLElement): void {
@@ -807,10 +877,33 @@ function openDeviceSummary(dev: KnownDevice, actions: DeviceListActions): void {
               location.hash = "#/effects";
             },
           }));
+        } else {
+          // Waiting in its updater: the one thing to do with it is to finish the update.
+          connectionActions.append(Button({
+            label: "Finish the update",
+            icon: "chip",
+            variant: "primary",
+            block: true,
+            onClick: () => {
+              closeSummary();
+              void import("./flashSheet").then((m) => m.openFlashSheet());
+            },
+          }));
         }
       }
       appendDisconnect(connectionActions);
       return;
+    }
+    if (record.unfinishedUpdate) {
+      notices.append(unfinishedUpdateNote(record.unfinishedUpdate));
+      connectionActions.append(Button({
+        label: "How to bring it back",
+        block: true,
+        onClick: () => {
+          closeSummary();
+          void import("./recoverLamp").then((m) => m.openRecoverLamp(record.id));
+        },
+      }));
     }
     const bluetooth = isBleUrl(record.wssUrl);
     // A Wi-Fi fixture not heard lately still gets a way in: the background probe can miss a
@@ -1116,27 +1209,38 @@ function deviceFact(label: string, value: string, fw?: FirmwareCardFields): HTML
   return row;
 }
 
+/** Under the "not reachable" text of the trust card, for a device that worked here before. */
+export const TRUST_AGAIN_TEXT =
+  "If it is on and still can't be reached, its certificate may need confirming again: after the " +
+  "lamp was reset, or if this browser forgot it.";
+
+/** The same for a lamp its own name may still find ("moved"). */
+export function movedText(certUrl: string): string {
+  return (
+    "If it is on, it may have a new address (after a power cut or a router restart) or a new " +
+    "certificate (after its storage was reset or couldn't be read). Trust it once " +
+    `under its own name, ${new URL(certUrl).host}, and it stays reachable when its address changes.`
+  );
+}
+
 /** The trust card's explanation (#444). A browser WebSocket can't tell an untrusted
  * certificate from a device refusing a second client — the netstack player serves
  * ONE Wi-Fi session and refuses others while it is live — so the card names both
- * causes and what to do about each, leading with the likelier one. */
-export function trustText(kind: "first" | "again" | "moved", name?: string, certUrl?: string): string {
+ * causes and what to do about each, leading with the likelier one. A device that worked
+ * here before is most often just off: its certificate comes second ({@link TRUST_AGAIN_TEXT}, {@link movedText}). */
+export function trustText(kind: "first" | "again" | "moved" | "renewed", name?: string): string {
   const who = name || "This device";
-  if (kind === "moved") {
-    const host = certUrl ? new URL(certUrl).host : "its own name";
+  if (kind === "renewed") {
     return (
-      `${who} isn't answering at its saved address: it may have a new one (after a power cut ` +
-      `or a router restart). Trust it once under its own name, ${host}, and it stays reachable ` +
-      "when its address changes. If another client (the Splanc agent, another phone or browser " +
-      "tab) is using it, close that and this reconnects by itself."
+      `${who} has a new certificate, because its storage couldn't be read or was reset. Confirm it ` +
+      "once more to connect. If its page doesn't open, the lamp is off or still starting."
     );
   }
-  if (kind === "again") {
+  if (kind !== "first") {
     return (
-      `Couldn't connect to ${who} over Wi-Fi. It serves one Wi-Fi connection at a time: if the ` +
-      "Splanc agent, another phone or another browser tab is connected to it, close that and " +
-      "this reconnects by itself. If this browser forgot its certificate (or the device was " +
-      "reset), trust it again."
+      `${who} isn't reachable over Wi-Fi. It may be switched off, restarting or on another ` +
+      "network. It serves one Wi-Fi connection at a time, so close the Splanc agent, another " +
+      "phone or browser tab that may be using it. Once it answers, this reconnects by itself."
     );
   }
   return (
@@ -1197,7 +1301,7 @@ function trustCert(certUrl: string): void {
     window.setTimeout(
       () =>
         movedId
-          ? appState.redialDevice(movedId)
+          ? appState.redialDevice(movedId, true)
           : appState.connect(wssUrl, undefined, { coldRetryLimit: 6, ...(confirmed ? { trustedBefore: true } : {}) }),
       800,
     );

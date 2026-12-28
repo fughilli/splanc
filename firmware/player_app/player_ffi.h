@@ -168,6 +168,7 @@ int32_t lm_take_control_ack(uint8_t *out, size_t out_cap);
 // FX decks (docs/design/uniform-keypoints.md): the deck the effect arm just
 // handled targeted (0 = A, 1 = B). Only deck A's frames are persisted.
 uint32_t lm_fx_last_deck(void);
+bool lm_fx_a_is_black(void);
 // Uniform keypoints. The fx layer owns the record format; the app hands it a
 // littlefs store at boot. `name` is a short file name ("kp_<effect>.<n>"), not
 // NUL-terminated. read: bytes read into buf (cap), -1 when missing. write: an
@@ -944,6 +945,8 @@ int32_t lm_loop_file_for(const uint8_t *frame, size_t len);
 int32_t lm_loop_handle(const uint8_t *frame, size_t len, const uint8_t *file, size_t flen, uint8_t *new_file,
                        size_t new_cap, size_t *new_len, int32_t *write_slot, uint32_t *remove_mask,
                        int64_t now_ms, uint8_t *out, size_t cap);
+// The answer instead when there is no heap for either buffer (error "no_memory").
+int32_t lm_loop_no_memory(uint8_t *out, size_t cap);
 // TICK_PUSH: the loop_state push (0 = none) for the subscribed connections.
 int32_t lm_loop_build_push(int64_t now_ms, uint8_t *out, size_t cap);
 bool lm_loop_subscribed(uint32_t src);

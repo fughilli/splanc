@@ -26,3 +26,14 @@ COLD_CRATE_RUSTC_FLAGS = select({
     "@embedded//platforms:is_esp32p4": ["-Copt-level=s", "-Ccodegen-units=1"],
     "//conditions:default": [],
 })
+
+# As COLD_CRATE_RUSTC_FLAGS, but -Copt-level=z on the C6, whose image is the one short of flash
+# (#2017). Only for crates that stay off the per-frame path. At z, core's sort_unstable is a
+# recursive quicksort, which stack_bound_test refuses: use an insertion sort for short lists
+# (firmware/mesh/src/sort.rs).
+TINY_CRATE_RUSTC_FLAGS = select({
+    "@embedded//platforms:is_esp32c3": ["-Copt-level=s"],
+    "@embedded//platforms:is_esp32c6": ["-Copt-level=z", "-Ccodegen-units=1"],
+    "@embedded//platforms:is_esp32p4": ["-Copt-level=s", "-Ccodegen-units=1"],
+    "//conditions:default": [],
+})

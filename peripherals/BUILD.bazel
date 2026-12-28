@@ -27,7 +27,7 @@ py_test(
         "gen_registry.py",
         "registry_test.py",
     ],
-    data = ENTRY_FILES + [
+    data = ENTRY_FILES + glob(["*/examples/*.fx"]) + [
         "//firmware/sensor:drivers/i2c_dfu.fx",
         "//firmware/sensor:drivers/updi_flash.fx",
         "//fx_compiler:fx_compile",

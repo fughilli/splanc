@@ -14,14 +14,14 @@ import { Button } from "../kit";
 
 /** How long after a move here the lamp may still report the value before it. */
 export const FOLLOW_AFTER_MS = 1500;
-/** Below this width the decks are stacked, and their adjustments start folded away. */
+/** Below this width the adjustments start folded away. */
 const ROOMY_PX = 700;
 
-const openKey = (deck: number): string => `splanc.show-adjust.${deck}`;
+const OPEN_KEY = "splanc.show-adjust";
 
-function startsOpen(deck: number): boolean {
+function startsOpen(): boolean {
   try {
-    const saved = localStorage.getItem(openKey(deck));
+    const saved = localStorage.getItem(OPEN_KEY);
     if (saved !== null) return saved === "true";
   } catch { /* Storage can be unavailable in a private context. */ }
   return globalThis.innerWidth >= ROOMY_PX;
@@ -31,6 +31,8 @@ export interface DeckControlsOpts {
   onChange: (slot: number, value: number[]) => void;
   /** The end of a gesture. */
   onCommit: () => void;
+  /** The adjustments were opened or closed here: both decks' go together. */
+  onToggle?: (open: boolean) => void;
 }
 
 export class DeckControls {
@@ -41,20 +43,23 @@ export class DeckControls {
   private uniforms: FxUniform[] = [];
   private open: boolean;
   private loaded = false;
+  /** Something plays on the deck, so it may have keypoints even with nothing to adjust. */
+  private playing = false;
+  private readonly host = document.createElement("div");
   private held = false;
   private movedAt = -Infinity;
   private readonly release = (): void => { this.held = false; };
 
   constructor(deck: 0 | 1, opts: DeckControlsOpts) {
     const name = `Adjust Deck ${deck === 0 ? "A" : "B"}`;
-    this.open = startsOpen(deck);
+    this.open = startsOpen();
     this.el.className = "show-adjust";
     this.el.id = `show-adjust-${deck}`;
+    this.el.dataset["deck"] = String(deck);
     this.el.setAttribute("role", "group");
     this.el.setAttribute("aria-label", name);
-    const host = document.createElement("div");
-    this.el.append(host);
-    this.panel = new UniformPanel(host, (slot, value) => {
+    this.el.append(this.host);
+    this.panel = new UniformPanel(this.host, (slot, value) => {
       this.movedAt = performance.now();
       opts.onChange(slot, value);
     }, { label: friendlyUniformName, empty: "This effect has nothing to adjust.", onCommit: () => opts.onCommit() });
@@ -66,11 +71,11 @@ export class DeckControls {
       icon: "show-mode",
       variant: "quiet",
       onClick: () => {
-        this.open = !this.open;
+        this.setOpen(!this.open);
         try {
-          localStorage.setItem(openKey(deck), String(this.open));
+          localStorage.setItem(OPEN_KEY, String(this.open));
         } catch { /* Storage can be unavailable in a private context. */ }
-        this.sync();
+        opts.onToggle?.(this.open);
       },
     });
     this.toggle.classList.add("show-adjust-toggle");
@@ -89,8 +94,14 @@ export class DeckControls {
     this.sync();
   }
 
-  /** Nothing to adjust: no effect, or one whose program isn't here. */
-  clear(): void {
+  setOpen(open: boolean): void {
+    this.open = open;
+    this.sync();
+  }
+
+  /** Nothing to adjust: no effect, or (`playing`) one whose program isn't here. */
+  clear(playing = false): void {
+    this.playing = playing;
     this.uniforms = [];
     this.loaded = false;
     this.panel.setManifest([]);
@@ -121,8 +132,10 @@ export class DeckControls {
   }
 
   private sync(): void {
-    this.toggle.hidden = !this.loaded;
+    const any = this.loaded || this.playing;
+    this.host.hidden = !this.loaded;
+    this.toggle.hidden = !any;
     this.toggle.setAttribute("aria-expanded", String(this.open));
-    this.el.hidden = !this.loaded || !this.open;
+    this.el.hidden = !any || !this.open;
   }
 }

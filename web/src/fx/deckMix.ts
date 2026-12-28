@@ -1,7 +1,8 @@
 /**
  * The device's deck crossfade on preview pixels: firmware keypoint::blend_rgb8 (mode 0 =
- * linear RGB, 1 = HSV along the shorter hue arc). A deck that plays nothing doesn't take
- * part: the other one shows at full wherever the fader is (player_app fx_shade_decks).
+ * linear RGB, 1 = HSV along the shorter hue arc). A deck that plays nothing (null) doesn't
+ * take part: the other one shows at full wherever the fader is (player_app fx_shade_decks).
+ * Show Mode puts black on an empty deck ({@link BLACK}) to fade from and to the dark.
  */
 
 export interface Pixels {
@@ -9,6 +10,9 @@ export interface Pixels {
   readonly width: number;
   readonly height: number;
 }
+
+/** A deck with the black effect. */
+export const BLACK: Pixels = { data: Uint8ClampedArray.of(0, 0, 0, 255), width: 1, height: 1 };
 
 const HSV = 1;
 const fract = (v: number): number => v - Math.floor(v);
@@ -34,7 +38,9 @@ function blendHsv(a: Uint8ClampedArray, i: number, b: Uint8ClampedArray, j: numb
   if (d > 0.5) d -= 1;
   else if (d < -0.5) d += 1;
   const h6 = fract(ha + t * d) * 6;
-  const s = sa + t * (sb - sa), v = va + t * (vb - va);
+  // By brightness too: a dark deck has no saturation of its own to wash the other out with.
+  const wa = (1 - t) * va * va, wb = t * vb * vb;
+  const s = wa + wb > 0 ? (wa * sa + wb * sb) / (wa + wb) : 0, v = va + t * (vb - va);
   const sector = Math.floor(h6), f = h6 - sector;
   const p = v * (1 - s), q = v * (1 - s * f), u = v * (1 - s * (1 - f));
   out[o] = sector === 1 ? q : sector === 2 || sector === 3 ? p : sector === 4 ? u : v;

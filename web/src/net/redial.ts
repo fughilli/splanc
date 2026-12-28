@@ -82,6 +82,9 @@ export type RedialResult =
        * certificate not yet trusted under that name looks like, so the trust prompt
        * should point there (https://<name>/). */
       nameUntrusted: string | null;
+      /** The lamp answered (its MAC) with a certificate other than the pinned one: only the
+       * user can say whether it was reset, so the caller asks. */
+      certChanged: { url: string; reported: string } | null;
     };
 
 export interface RedialDeps {
@@ -95,7 +98,14 @@ export interface RedialDeps {
   onAttempt?(a: RedialAttempt): void;
   /** Don't dial the saved address (the app's own client keeps retrying it). */
   skipSaved?: boolean;
+  /** The user just confirmed the certificate under the lamp's own name: try that first, and
+   * a few times. The browser keeps spare connections to the page they confirmed it on, and
+   * each holds the lamp's one connection for seconds: a try is refused or not answered. */
+  nameConfirmed?: boolean;
 }
+
+const NAME_TRIES = 4;
+const NAME_RETRY_MS = 1_500;
 
 /** The lamp's mDNS host name, from its MAC ("splanc-ddeeff.local"), "" without one.
  * Matches firmware/mdns host_label and the certificate's DNS SAN. */
@@ -136,10 +146,18 @@ export async function findDevice(dev: Pick<KnownDevice, "wssUrl" | "bleMac">, de
   const mac = normalizeMac(dev.bleMac);
   const tried: RedialAttempt[] = [];
   let nameUntrusted: string | null = null;
-  if (!mac) return { kind: "not_found", tried, nameUntrusted };
-  for (const c of redialCandidates(dev, deps.found())) {
+  let certChanged: { url: string; reported: string } | null = null;
+  if (!mac) return { kind: "not_found", tried, nameUntrusted, certChanged };
+  const list = redialCandidates(dev, deps.found());
+  if (deps.nameConfirmed) list.sort((a, b) => Number(b.source === "mdns_name") - Number(a.source === "mdns_name"));
+  const look = (url: string): Promise<ProbeOutcome> => deps.probe(url).catch((): ProbeOutcome => ({ kind: "failed" }));
+  for (const c of list) {
     if (deps.skipSaved && c.source === "saved") continue;
-    const o = await deps.probe(c.url).catch((): ProbeOutcome => ({ kind: "failed" }));
+    let o = await look(c.url);
+    for (let i = 1; deps.nameConfirmed && c.source === "mdns_name" && (o.kind === "failed" || o.kind === "timeout") && i < NAME_TRIES; i++) {
+      await new Promise((done) => setTimeout(done, NAME_RETRY_MS));
+      o = await look(c.url);
+    }
     const a: RedialAttempt = { ...c, outcome: o.kind };
     if (o.kind === "welcome") {
       if (normalizeMac(o.mac) !== mac) {
@@ -147,6 +165,7 @@ export async function findDevice(dev: Pick<KnownDevice, "wssUrl" | "bleMac">, de
         a.mac = o.mac;
       } else if (decideCert(deps.pinFor(mac), o.certSha256 ? { certSha256: o.certSha256 } : null).kind === "changed") {
         a.rejected = "cert_changed";
+        certChanged ??= { url: c.url, reported: o.certSha256! };
       }
     }
     tried.push(a);
@@ -156,7 +175,7 @@ export async function findDevice(dev: Pick<KnownDevice, "wssUrl" | "bleMac">, de
     }
     if (c.source === "mdns_name" && o.kind === "failed") nameUntrusted = deviceHostKey(c.url);
   }
-  return { kind: "not_found", tried, nameUntrusted };
+  return { kind: "not_found", tried, nameUntrusted, certChanged };
 }
 
 /** Bound on reading the certificate report after the welcome (ms). */

@@ -1222,9 +1222,9 @@ GROUPS = (
                     capture(
                         "live-show-offline",
                         "No fixture",
-                        "The workspace explains that a connected fixture is needed to perform.",
+                        "With no fixture connected, the decks play on your saved fixtures or on examples.",
                         "/show",
-                        ".show-offline:visible",
+                        ".show-fixture:visible",
                         kind="Caveat",
                     ),
                     capture(

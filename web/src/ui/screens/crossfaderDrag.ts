@@ -5,6 +5,12 @@
  * jumping to where it landed. A mouse press off the thumb still jumps there.
  */
 
+/** Whether `deck` reaches the lights with the fader at `crossfade` (0 = A, 1 = B). Within
+ * half a percent of the other end it doesn't: the readout says A or B there too. */
+export function deckIsLive(deck: 0 | 1, crossfade: number): boolean {
+  return deck === 0 ? crossfade < 0.995 : crossfade > 0.005;
+}
+
 export interface DragStart {
   /** Fader position (0..1) when the drag began. */
   value: number;

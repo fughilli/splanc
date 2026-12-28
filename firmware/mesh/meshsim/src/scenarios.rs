@@ -3204,6 +3204,423 @@ fn ble_world_of(n: usize, seed: u64) -> World {
     w
 }
 
+/// The Bluetooth link of a lamp that just joined goes down 3 s after its first estimate of
+/// mesh time (HITL, 2026-12-27: 32 ms off for a minute and "synced" to its neighbours). The
+/// first packets left later than their stamps say. While the link is away the lamp claims no
+/// more than it knows; back on a link it steps in at once instead of slewing for a minute.
+#[test]
+fn a_link_lost_right_after_joining_leaves_no_wrong_clock() {
+    use splanc_mesh::meshtime::SyncState;
+    let mut coarse = 0;
+    for seed in 61..125 {
+        let mut w = ble_world(seed);
+        let t = w.local(GW);
+        w.nodes[GW].stack.watch_nearby(t, true);
+        w.run_until(15_000, |w| w.nodes[GW].stack.gw_nearby.get(id(3)).is_some_and(|l| l.e.has_key)).expect("listed");
+        let l = *w.nodes[GW].stack.gw_nearby.get(id(3)).unwrap();
+        w.ble.late = 0.7;
+        let cmd = sign_invite(&w, &w.admin, id(3), l.e.key_hash, l.e.nonce);
+        let t = w.local(GW);
+        w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+        w.run_until(30_000, |w| is_member(w, 3)).expect("joined");
+        w.run_until(20_000, |w| w.nodes[3].stack.time.peers.iter().flatten().any(|p| p.fit.len() >= 3)).expect("a first estimate");
+        w.run_ms(3_000);
+        w.ble_drop(3);
+        w.ble.range.retain(|&r, _| r != (2, 3) && r != (1, 3));
+        w.ble.late = 0.0;
+        w.run_ms(1_000);
+        for s in 0..45 {
+            w.run_ms(1_000);
+            let time = &w.nodes[3].stack.time;
+            let off = skew_us(&w, 3).abs();
+            assert!(off <= time.report_err_us(), "seed {seed}, {s} s without a link: {off} us off, claims {} us", time.report_err_us());
+            if off > 5_000 {
+                assert_ne!(time.state, SyncState::Synced, "seed {seed}, {s} s without a link: synced, {off} us off");
+            }
+        }
+        let off = skew_us(&w, 3).abs();
+        coarse += (off > 5_000) as u32;
+        w.ble_range(2, 3, -58);
+        w.run_until(20_000, |w| w.ble_linked(2, 3)).expect("a link again");
+        w.run_ms(10_000);
+        let after = skew_us(&w, 3).abs();
+        eprintln!("seed {seed}: {off} us off without a link, {after} us 10 s after the next");
+        assert!(after < 5_000, "seed {seed}: {after} us off 10 s after the link is back");
+        w.run_until(20_000, |w| w.nodes[3].stack.time.state == SyncState::Synced).expect("synced, confirmed");
+        assert!(skew_us(&w, 3).abs() < 5_000);
+    }
+    assert!(coarse >= 8, "the scenario must leave some first estimates coarse: {coarse} of 64");
+}
+
+/// However many connection events in a row a packet misses, and at a longer interval too, what a
+/// lamp states once it has heard another holds: while its link is up and after.
+#[test]
+fn what_a_lamp_states_holds_however_late_the_packets_are() {
+    use splanc_mesh::meshtime::SyncReport;
+    let mut bad = Vec::new();
+    for (interval_us, most, late) in [(50_000, 1, 0.5), (50_000, 2, 0.5), (50_000, 4, 0.5), (50_000, 8, 0.7), (100_000, 1, 0.5), (100_000, 4, 0.3)] {
+        let (mut worst, mut kept, mut dropped) = (0, 0, 0);
+        for seed in 0..24 {
+            let mut w = ble_world(seed);
+            (w.ble.interval_us, w.ble.late_most) = (interval_us, most);
+            let t = w.local(GW);
+            w.nodes[GW].stack.watch_nearby(t, true);
+            w.run_until(30_000, |w| w.nodes[GW].stack.gw_nearby.get(id(3)).is_some_and(|l| l.e.has_key)).expect("listed");
+            let l = *w.nodes[GW].stack.gw_nearby.get(id(3)).unwrap();
+            w.ble.late = late;
+            let cmd = sign_invite(&w, &w.admin, id(3), l.e.key_hash, l.e.nonce);
+            let t = w.local(GW);
+            w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+            w.run_until(60_000, |w| is_member(w, 3)).expect("joined");
+            let mut heard = false;
+            for k in 0..500 {
+                if k == 150 {
+                    w.ble_drop(3);
+                    w.ble.range.retain(|&r, _| r != (2, 3) && r != (1, 3));
+                }
+                w.run_ms(100);
+                let time = &w.nodes[3].stack.time;
+                heard |= time.peers.iter().any(|p| p.is_some());
+                if !heard {
+                    continue;
+                }
+                let (off, says) = (skew_us(&w, 3).abs(), time.report_err_us());
+                worst = worst.max(off);
+                assert!(off < 5_000 || time.report_last() != SyncReport::Synced, "{interval_us} {most} seed {seed}, {k}: synced, {off} us off");
+                if off > says {
+                    bad.push((interval_us / 1000, most, seed, k, off, says));
+                    break;
+                }
+            }
+            for n in &w.nodes {
+                let c = n.stack.node.backhaul.ble.stats.confirmed;
+                (kept, dropped) = (kept + c[0] + c[1], dropped + c[2]);
+            }
+        }
+        eprintln!("{} ms, up to {most} events missed: at most {worst} us off, {kept} beacons confirmed within an interval, {dropped} later", interval_us / 1000);
+    }
+    assert!(bad.is_empty(), "{} runs (interval ms, events, seed, tenth, off, states): {:?}", bad.len(), &bad[..bad.len().min(12)]);
+}
+
+/// A synced lamp that is off and slewing back loses all its neighbours: it still says how far off
+/// it is, instead of the small error it had among them.
+#[test]
+fn a_lamp_that_is_off_says_so_when_it_loses_the_others() {
+    const UTC0: i64 = 1_795_600_000_000_000;
+    for off_us in [45_000i64, -45_000, 20_000] {
+        let mut w = clock_room(97, UTC0);
+        let t = w.local(3);
+        assert!(w.nodes[3].stack.time.inject_step(t, off_us));
+        w.run_ms(3_000);
+        for i in 0..3 {
+            w.air.link(i, 3, None);
+        }
+        for s in 0..60 {
+            w.run_ms(1_000);
+            let off = skew_us(&w, 3).abs();
+            let says = w.nodes[3].stack.time.report_err_us();
+            assert!(off > 10_000, "still off: {off} us");
+            assert!(off <= says && says < 100_000, "{s} s alone: {off} us off, says {says} us");
+        }
+    }
+}
+
+/// Two halves of one mesh ran apart for so long that their times differ by seconds, and meet:
+/// all lamps end up on one time, those that move do so once, and nobody's clock on the wall
+/// (what schedules run by) moves along, not even until the gateway's next record.
+#[test]
+fn halves_that_meet_share_one_time_and_no_wall_clock_jumps() {
+    use splanc_mesh::stack::EpochSource;
+    const UTC0: i64 = 1_795_600_000_000_000;
+    const N: usize = 4;
+    for ahead_s in [20i64, -20] {
+        let mut w = room(N, 91);
+        let c = creds(&w);
+        form(&mut w, &[0, 1, 2, 3], &c, 150, 20_000);
+        w.run_ms(15_000);
+        w.unlock_and_sync(GW, SESSION, &[1, 2, 3], 15_000).expect("session");
+        let epoch = w.nodes[GW].stack.time.mesh_us(w.local(GW)) + 1_000_000;
+        w.nodes[GW].stack.originate_epoch(EpochSource::Console, Some(epoch)).expect("epoch");
+        for _ in 0..50 {
+            feed_wall(&mut w, GW, &[1, 2, 3], UTC0);
+            w.run_ms(200);
+        }
+        let across = [(0, 2), (0, 3), (1, 2), (1, 3)];
+        for (i, j) in across {
+            w.air.link(i, j, None);
+        }
+        w.run_ms(5_000); // past PEER_STALE_US
+        for i in [2, 3] {
+            let t = w.local(i);
+            assert!(w.nodes[i].stack.time.inject_step(t, ahead_s * 1_000_000));
+        }
+        w.run_ms(20_000);
+        assert!((skew_us(&w, 2) - ahead_s * 1_000_000).abs() < 5_000, "two times: {}", skew_us(&w, 2));
+        for (i, j) in across {
+            w.air.link(i, j, Some(0.0));
+        }
+        let steps: Vec<u32> = (0..N).map(|i| w.nodes[i].stack.time.stats.steps).collect();
+        let mut worst = 0;
+        for _ in 0..600 {
+            feed_wall(&mut w, GW, &[1, 2, 3], UTC0);
+            w.run_ms(50);
+            for i in 0..N {
+                let t = w.local(i);
+                let wall = t + w.nodes[i].stack.wall_map(t).expect("a record").0;
+                worst = worst.max((wall - (UTC0 + w.now() + 3_000)).abs());
+            }
+        }
+        let moved: Vec<u32> = (0..N).map(|i| w.nodes[i].stack.time.stats.steps - steps[i]).collect();
+        eprintln!("halves {ahead_s} s apart: steps {moved:?}, wall clocks at most {worst} us off");
+        for i in 1..N {
+            assert!(skew_us(&w, i).abs() < 1_000, "{i}: {} us", skew_us(&w, i));
+        }
+        assert_eq!(moved, if ahead_s > 0 { [1, 1, 0, 0] } else { [0, 0, 1, 1] });
+        assert!(worst < 20_000, "a wall clock went along: {worst} us");
+    }
+}
+
+/// Four lamps, an admin's session on [`GW`], a show epoch, and a clock all of them have.
+fn clock_room(seed: u64, utc0: i64) -> World {
+    use splanc_mesh::stack::EpochSource;
+    let mut w = room(4, seed);
+    let c = creds(&w);
+    form(&mut w, &[0, 1, 2, 3], &c, 150, 20_000);
+    w.run_ms(15_000);
+    w.unlock_and_sync(GW, SESSION, &[1, 2, 3], 15_000).expect("session");
+    let epoch = w.nodes[GW].stack.time.mesh_us(w.local(GW)) + 1_000_000;
+    w.nodes[GW].stack.originate_epoch(EpochSource::Console, Some(epoch)).expect("epoch");
+    for _ in 0..50 {
+        feed_wall(&mut w, GW, &[1, 2, 3], utc0);
+        w.run_ms(200);
+    }
+    w
+}
+
+/// The user sets the clock `set_us` on and another time zone, on the gateway's app. Every lamp
+/// has both within 3 s ([`splanc_mesh::wallclock::MIN_GAP_US`] and the way there), and keeps them
+/// for the next `ms`; at no moment does one show a time that is neither the old nor the new one.
+/// Returns the slowest lamp's, ms.
+fn set_clock_reaches_all(w: &mut World, utc0: i64, set_us: i64, ms: i64) -> i64 {
+    use splanc_mesh::wallclock::{LocalWall, Zone};
+    let zone = Zone::new(b"JST-9", b"Asia/Tokyo").unwrap();
+    let t0 = w.now();
+    let mut slowest = 0;
+    while w.now() - t0 < ms * 1_000 {
+        feed_wall(w, GW, &[1, 2, 3], utc0 + set_us);
+        let t = w.local(GW);
+        let unix = utc0 + set_us + w.now() + 3_000;
+        w.nodes[GW].stack.set_local_wall(Some(LocalWall { unix_us: unix, at_us: t, err_us: 5_000, source: 3 }), zone);
+        w.run_ms(20);
+        let since = (w.now() - t0) / 1_000;
+        for i in 0..4 {
+            let t = w.local(i);
+            let off = t + w.nodes[i].stack.wall_map(t).expect("a record").0 - (utc0 + w.now() + 3_000);
+            let (new, old) = ((off - set_us).abs() < 60_000, off.abs() < 60_000);
+            assert!(new || old, "{i}, {since} ms on: {off} us, neither the old clock nor the new one");
+            if !new || w.nodes[i].stack.wall.rec.unwrap().zone != zone {
+                assert!(since < 3_000, "{i}: {since} ms on not the clock or the zone that was set ({off} us)");
+                slowest = slowest.max(since);
+            }
+        }
+    }
+    slowest
+}
+
+/// One lamp is 45 ms off and slews back, which takes a minute and a half. A clock and a zone the
+/// user sets meanwhile reach every lamp all the same (on boards the members kept the old ones
+/// for 70 s).
+#[test]
+fn a_clock_set_while_one_lamp_is_off_reaches_all() {
+    const UTC0: i64 = 1_795_600_000_000_000;
+    for set_us in [400_000, 3_600_000_000, -7_200_000_000] {
+        let mut w = clock_room(92, UTC0);
+        let t = w.local(3);
+        assert!(w.nodes[3].stack.time.inject_step(t, 45_000));
+        w.run_ms(3_000);
+        let ms = set_clock_reaches_all(&mut w, UTC0, set_us, 10_000);
+        assert!(skew_us(&w, 3) > 20_000, "still slewing: {} us", skew_us(&w, 3));
+        assert!(w.nodes[1].stack.time.gap_us() > 20_000, "and the others see it");
+        eprintln!("clock set by {set_us} us with one lamp 45 ms off: {ms} ms");
+    }
+}
+
+/// The same while two halves whose times are 20 s apart meet: before a lamp of the other half is
+/// heard at all, before it is settled who gives way, and after.
+#[test]
+fn a_clock_set_while_two_groups_meet_reaches_all() {
+    const UTC0: i64 = 1_795_600_000_000_000;
+    let across = [(0, 2), (0, 3), (1, 2), (1, 3)];
+    for (k, ahead_s) in [20i64, -20].into_iter().enumerate() {
+        for (n, wait_ms) in [0i64, 300, 1_000, 3_000, 7_000, 12_000].into_iter().enumerate() {
+            let mut w = clock_room(120 + (10 * k + n) as u64, UTC0);
+            for (i, j) in across {
+                w.air.link(i, j, None);
+            }
+            w.run_ms(5_000);
+            for i in [2, 3] {
+                let t = w.local(i);
+                assert!(w.nodes[i].stack.time.inject_step(t, ahead_s * 1_000_000));
+            }
+            for _ in 0..50 {
+                feed_wall(&mut w, GW, &[1, 2, 3], UTC0);
+                w.run_ms(200);
+            }
+            for (i, j) in across {
+                w.air.link(i, j, Some(0.0));
+            }
+            for _ in 0..wait_ms / 20 {
+                feed_wall(&mut w, GW, &[1, 2, 3], UTC0);
+                w.run_ms(20);
+            }
+            let set_us = if n % 2 == 0 { 3_600_000_000 } else { -600_000_000 };
+            let ms = set_clock_reaches_all(&mut w, UTC0, set_us, 25_000);
+            eprintln!("clock set {wait_ms} ms after halves {ahead_s} s apart met: {ms} ms");
+            for i in 1..4 {
+                assert!(skew_us(&w, i).abs() < 1_000, "{i}: {} us", skew_us(&w, i));
+            }
+        }
+    }
+}
+
+/// Lamps with firmware up to 1.19 among new ones, on either end of the clock record: the time
+/// and the zone the user sets reach all of them, and the longest record still fits a packet.
+#[test]
+fn a_clock_set_reaches_old_and_new_firmware() {
+    use splanc_mesh::{admin, wallclock::RECORD_MAX};
+    const UTC0: i64 = 1_795_600_000_000_000;
+    for old in [&[0usize][..], &[1, 3], &[1, 2, 3], &[0, 2]] {
+        let mut w = clock_room(140, UTC0);
+        assert!(admin::recipients_per_packet(w.nodes[GW].stack.node.max_payload(), RECORD_MAX) >= 1);
+        for &i in old {
+            w.nodes[i].stack.wall.v1 = true;
+        }
+        w.run_ms(2_000);
+        for (k, set_us) in [3_600_000_000i64, -86_400_000_000].into_iter().enumerate() {
+            let ms = set_clock_reaches_all(&mut w, UTC0, set_us, 10_000);
+            eprintln!("1.19 on {old:?}, set {k}: {ms} ms");
+            for _ in 0..40 {
+                feed_wall(&mut w, GW, &[1, 2, 3], UTC0);
+                w.run_ms(200);
+            }
+        }
+    }
+}
+
+/// The user opens the app and sets the clock at once, while the lamps are still coming into its
+/// session: each has it within 3 s of that, not with the refresh half a minute later.
+#[test]
+fn a_clock_set_right_after_opening_the_app_reaches_all() {
+    const UTC0: i64 = 1_795_600_000_000_000;
+    let mut w = clock_room(141, UTC0);
+    w.nodes[GW].stack.connection_changed(0);
+    for i in 0..4 {
+        w.nodes[i].stack.wall.clear();
+    }
+    w.run_ms(5_000);
+    let g = w.grant(GW, SESSION + 1);
+    let t = w.local(GW);
+    w.nodes[GW].stack.unlock(t, 0, &g, None).expect("grant");
+    let mut since = [None; 4];
+    let mut slowest = 0;
+    for _ in 0..1_000 {
+        feed_wall(&mut w, GW, &[1, 2, 3], UTC0);
+        w.run_ms(20);
+        for i in 1..4 {
+            if since[i].is_none() && w.nodes[i].synced(SESSION + 1) {
+                since[i] = Some(w.now());
+            }
+            if let (Some(t), None) = (since[i], w.nodes[i].stack.wall.rec) {
+                let ms = (w.now() - t) / 1_000;
+                assert!(ms < 3_000, "{i}: in the session for {ms} ms without a clock");
+                slowest = slowest.max(ms);
+            }
+        }
+    }
+    assert!((1..4).all(|i| w.nodes[i].stack.wall.rec.is_some()));
+    eprintln!("the clock came at most {slowest} ms after a lamp joined the session");
+}
+
+/// The longest zone a lamp takes, 64 bytes and a 64-byte name, reaches every lamp in one packet:
+/// over Wi-Fi, over the Bluetooth link between two lamps, and with 1.19 lamps on Wi-Fi (they have
+/// no such link; their frames, 250 bytes, and what a packet carries, 192, are ours).
+#[test]
+fn the_longest_zone_reaches_all_over_both_paths() {
+    use splanc_mesh::wallclock::{LocalWall, Zone, RECORD_MAX};
+    use splanc_mesh::{admin, wallclock};
+    let zone = Zone::new(b"<ABCDEF>-11:59:59<GHIJKL>-12:59:59,M10.1.0/02:59:59,M4.1.0/03:59", &[b'N'; 64]).unwrap();
+    for old in [false, true] {
+        let mut w = ble_world(142);
+        let c = creds(&w);
+        w.ble.range.clear();
+        let t = w.local(3);
+        w.nodes[3].stack.provision(t, &c, ProvisionSource::Invited);
+        w.ble_range(2, 3, -58);
+        w.run_until(30_000, |w| w.ble_linked(2, 3)).expect("a link");
+        w.nodes[1].stack.wall.v1 = old;
+        w.run_until(30_000, |w| w.nodes[3].synced(SESSION)).expect("lamp 3 in the session");
+        let room = w.nodes[GW].stack.node.max_payload();
+        assert_eq!(room, 192, "as in 1.19.5 and 1.19.6: their framing is the same");
+        assert!(admin::COMMAND_HEADER + admin::ENTRY_LEN + RECORD_MAX <= room && RECORD_MAX - wallclock::LATER == 150);
+        for _ in 0..250 {
+            let t = w.local(GW);
+            let unix = 1_795_600_000_000_000 + w.now();
+            w.nodes[GW].stack.set_local_wall(Some(LocalWall { unix_us: unix, at_us: t, err_us: 5_000, source: 3 }), zone);
+            w.run_ms(20);
+        }
+        assert!(w.ble_linked(2, 3), "lamp 3 hears the others over Bluetooth only");
+        for i in 0..4 {
+            assert_eq!(w.nodes[i].stack.wall.rec.map(|r| r.zone), Some(zone), "{i}");
+        }
+    }
+}
+
+/// A lamp founds its time on what it hears just then, and the others move on by less than a step
+/// right after. It is on their time when it counts as synced, not slewed to it for the next
+/// minute and a half (on boards one was 44 ms off that long).
+#[test]
+fn a_starting_lamp_the_others_moved_away_from_is_in_step_once_synced() {
+    use splanc_mesh::meshtime::SyncState;
+    // (Started so close together that all become synced within one beacon, as on the boards.)
+    for behind in [&[0usize][..], &[1], &[2], &[3], &[0, 1], &[2, 3]] {
+        let mut w = room(4, 300);
+        let c = creds(&w);
+        form(&mut w, &[0, 1, 2, 3], &c, 5, 20_000);
+        let state = |w: &World, s: SyncState| (0..4).all(|i| w.nodes[i].stack.time.state == s);
+        w.run_until(30_000, |w| state(w, SyncState::Forming)).expect("all forming");
+        for i in (0..4).filter(|i| !behind.contains(i)) {
+            let t = w.local(i);
+            assert!(w.nodes[i].stack.time.inject_step(t, 44_000));
+        }
+        w.run_until(30_000, |w| state(w, SyncState::Synced)).expect("all synced");
+        for i in 0..4 {
+            assert!(skew_us(&w, i).abs() < 1_000, "{i}: {} us, behind: {behind:?}", skew_us(&w, i));
+        }
+    }
+}
+
+/// A member that ran alone for longer than forming takes, then finds the mesh over Bluetooth.
+#[test]
+fn a_member_that_ran_alone_takes_the_mesh_time() {
+    let mut w = ble_world(83);
+    let c = creds(&w);
+    w.ble.range.clear();
+    let t = w.local(3);
+    w.nodes[3].stack.provision(t, &c, ProvisionSource::Invited);
+    w.run_ms(25_000);
+    let before = skew_us(&w, 3);
+    w.ble_range(2, 3, -58);
+    w.run_until(30_000, |w| w.ble_linked(2, 3)).expect("a link");
+    for s in 0..60 {
+        w.run_ms(1_000);
+        if s % 5 == 4 {
+            let time = &w.nodes[3].stack.time;
+            eprintln!("alone: before {before} us, {} s linked: {} us, {:?} claims {}", s + 1, skew_us(&w, 3), time.state, time.report_err_us());
+        }
+    }
+    assert!(skew_us(&w, 3).abs() < 5_000);
+}
+
 /// Lamps that have been on for a while get their mesh and join, all in each other's Bluetooth
 /// and Wi-Fi range: none asks another for a link (mesh_ble_proof in trains 1226-455 and -456, and
 /// with a grace that ran from the key instead of the join, on rig-1).

@@ -306,6 +306,19 @@ export function SettingsScreen(router: Router, initialTab: SettingsTab = "appear
           (v) => set({ effectPreviewQuality: v }),
         ),
       ),
+      row(
+        "Ask before cueing live",
+        "In Show mode, check with you before an effect goes to a deck while the crossfader isn't all the way " +
+          "over to the other one, since the lights would change right away.",
+        segmented<"on" | "off">(
+          [
+            ["off", "Off"],
+            ["on", "On"],
+          ],
+          s.confirmLiveCue ? "on" : "off",
+          (v) => set({ confirmLiveCue: v === "on" }),
+        ),
+      ),
     );
     return g;
   }

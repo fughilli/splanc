@@ -65,6 +65,16 @@ pub const PEERS: usize = 8;
 pub const FIT_N: usize = 12;
 /// Fits with fewer samples are not used.
 pub const FIT_MIN: u8 = 3;
+/// The most two lamps' clocks drift apart, and so the steepest line a [`Fit`] may draw. A 40 MHz
+/// crystal is within 10 ppm when new (what Espressif asks for), typical parts move 20 ppm over
+/// -40..85 °C and 3 ppm a year (10 ppm is allowed for here): 40 ppm a lamp, 80 for two, and a
+/// quarter in reserve. It is also twice the 50 ppm Bluetooth allows a radio. A steeper line comes
+/// from late packets: one connection event (50 ms) over the first three readings (1 s) looks like
+/// tens of thousands of ppm, and lamps stepped to where such a line pointed.
+pub const MAX_DRIFT_PPM: i64 = 100;
+/// A reading this far from the last one is another clock: the neighbour restarted. (No packet is
+/// that late.) From four readings on, [`RESET_AFTER`] tells a restart too.
+const OTHER_CLOCK_US: i64 = 1_000_000;
 /// A neighbour not heard for this long is not a source.
 pub const PEER_STALE_US: i64 = 3_000_000;
 /// A completion stamp coarser than this (half-width) is not used: the poll that saw the
@@ -76,12 +86,41 @@ pub const OUTLIER_US: i64 = 2_000;
 pub const RESET_AFTER: u8 = 3;
 /// How long a node that founded (or joined) mesh time stays *forming*.
 pub const FORM_US: i64 = 10_000_000;
+/// A time taken from peers is *confirmed* once it agrees with them to this, from a source with
+/// [`CONFIRM_FIT`] samples, at most a quarter of them outliers (packets late by exactly one
+/// connection event can outnumber the good ones, and then the fit looks perfect), and a
+/// plausible link delay from both directions (or a full fit of a peer that never reported us
+/// back). Until then the node
+/// stays *forming* however long that takes: the first few stamps over a BLE link can be tens
+/// of ms late (each packet waits for a connection event, and Wi-Fi may hold the radio). It
+/// tells its neighbours so, reports at least [`UNCONFIRMED_ERR_US`], and may still step to a
+/// better estimate, also after the link was away. Once confirmed it only slews, except for
+/// the aggregate's own step (a quorum, more than [`STEP_US`] off).
+pub const CONFIRM_US: i64 = 5_000;
+pub const CONFIRM_FIT: u8 = 6;
+/// One BLE connection interval (50 ms: `MESH_CONN_INTERVAL` in hci.rs) for a packet that missed
+/// its event, and [`crate::ble_leg::LINK_US`]. A link with a longer interval: that one
+/// ([`MeshTime::unconfirmed_err_us`]). Later packets are not used (`BleLeg::delivered`).
+pub const UNCONFIRMED_ERR_US: i64 = 50_000 + crate::ble_leg::LINK_US;
+/// What a time taken from peers may drift from theirs while none is heard: two ±50 ppm
+/// crystals apart.
+pub const HOLDOVER_PPM: i64 = MAX_DRIFT_PPM;
+/// How long another time in the mesh is heard before this node yields to it, alone on its time
+/// or with others; and how long before it yields to one that should have but does not.
+pub const YIELD_ALONE_US: i64 = 2_000_000;
+pub const YIELD_GROUP_US: i64 = 8_000_000;
+pub const YIELD_ANYWAY_US: i64 = 30_000_000;
 /// How long an unsynced node listens for a synced neighbour before it founds mesh time.
 pub const LISTEN_US: i64 = 1_500_000;
 /// `L` assumed for a neighbour that never reported us back (one-way link), and the extra
 /// error its samples carry.
 pub const DEFAULT_LATENCY_US: i64 = 0;
 pub const ONE_WAY_ERR_US: i64 = 1_000;
+/// The largest `L` taken for a link with no late packets (measured over Bluetooth: 0.06 to 0.3 ms;
+/// not measured over Wi-Fi). More than that and one direction is late.
+pub const LAT_CLEAN_US: i64 = 1_000;
+/// An `L` beyond this is not a link's delay.
+pub const LAT_MAX_US: i64 = 20_000;
 /// Reverse samples a beacon carries.
 pub const REV: usize = 7;
 /// The largest encoded beacon.
@@ -324,6 +363,12 @@ impl Fit {
         self.head = 0;
     }
     pub fn push(&mut self, t: i64, y: i64) {
+        if self.n > 0 {
+            let last = (self.head as usize + self.n as usize - 1) % FIT_N;
+            if (y - self.y[last]).abs() > OTHER_CLOCK_US {
+                self.clear();
+            }
+        }
         let i = (self.head as usize + self.n as usize) % FIT_N;
         self.t[i] = t;
         self.y[i] = y;
@@ -360,7 +405,8 @@ impl Fit {
                 sxy += dx * (self.y[i] - my);
             }
         }
-        Some((n, sxx, sxy, mx, my))
+        let steepest = sxx * MAX_DRIFT_PPM / 1000; // (sxy / sxx is in µs per ms)
+        Some((n, sxx, sxy.clamp(-steepest, steepest), mx, my))
     }
 
     /// The line's value at `at` (our clock), after dropping outliers (more than 5 MADs and
@@ -396,7 +442,7 @@ impl Fit {
             for k in 0..m {
                 a[k] = r[k].abs();
             }
-            a[..m].sort_unstable();
+            crate::sort::by_key(&mut a[..m], |x| *x);
             let lim = (5 * a[m / 2]).max(60);
             for k in 0..m {
                 if r[k].abs() > lim {
@@ -434,7 +480,8 @@ pub struct Peer {
     pub id: NodeId,
     /// (seq, RX time on our clock) of its last two beacons: the next beacon's stamp pairs
     /// with one of them.
-    last_rx: [(u16, i64); 2],
+    last_seq: [u16; 2],
+    last_rx: [i64; 2],
     have_rx: [bool; 2],
     pub fit: Fit,
     /// Its mesh offset and state, from its newest beacon.
@@ -443,7 +490,11 @@ pub struct Peer {
     pub state: SyncState,
     pub heard_us: i64,
     /// `L` for this link (µs), from both directions; None until it reports us back.
-    pub lat_us: Option<i64>,
+    pub lat_us: Option<i32>,
+    /// The newest `L` from both directions was implausible: one of them is late.
+    lat_odd: bool,
+    /// It hears others of the mesh besides us.
+    company: bool,
     outlier_run: u8,
     pub samples: u32,
     pub outliers: u32,
@@ -470,7 +521,10 @@ impl Peer {
         }
         let p = self.fit.predict(now_us)?;
         let (lat, lat_err) = match self.lat_us {
-            Some(l) => (l, 0),
+            // `L` is the mean of two delays, neither below 0: if they differ, the clock is off by
+            // up to `L` ([`LAT_CLEAN_US`]).
+            Some(l) if i64::from(l).abs() > LAT_CLEAN_US => (i64::from(l), i64::from(l).abs()),
+            Some(l) => (i64::from(l), 0),
             None => (DEFAULT_LATENCY_US, ONE_WAY_ERR_US),
         };
         Some((p.y + lat, MIN_ERR_US + 2 * p.rms + lat_err))
@@ -510,6 +564,8 @@ pub struct MeshTime {
     started_us: Option<i64>,
     pub err_us: i64,
     pub seq: u16,
+    /// The BLE link's connection interval (µs, 0: there was no link).
+    pub slot_us: u32,
     /// The beacon awaiting its completion stamp, and the newest stamp not yet sent.
     pending: Option<u16>,
     stamp: Option<Stamp>,
@@ -536,6 +592,28 @@ pub struct MeshTime {
     quorum_us: i64,
     /// The last step: (mesh time just after it, its size in µs). None: never stepped.
     pub last_step: Option<(i64, i64)>,
+    /// This time came from peers (a lone founder's own is the mesh's by definition), and it
+    /// was confirmed against them ([`CONFIRM_US`]).
+    followed: bool,
+    confirmed: bool,
+    /// It has agreed with a peer: its time is no longer a lone founder's.
+    met: bool,
+    /// Peers on another time ([`MeshTime::yields_to`]).
+    dissent: Option<Dissent>,
+    /// A group yielded its running time to another's: the jump (µs), for what else is kept in
+    /// mesh time ([`MeshTime::take_yielded`]).
+    yielded_us: i64,
+    /// Tests: 1.19's rule, never yield.
+    #[cfg(test)]
+    old: bool,
+}
+
+/// Since when another time is heard, how far ahead of ours, and when that last shrank.
+#[derive(Clone, Copy, Debug)]
+struct Dissent {
+    since_us: i64,
+    gap_us: i64,
+    shrunk_us: i64,
 }
 
 impl MeshTime {
@@ -548,6 +626,7 @@ impl MeshTime {
             started_us: None,
             err_us: i64::from(u32::MAX),
             seq: 0,
+            slot_us: 0,
             pending: None,
             stamp: None,
             link_pending: None,
@@ -564,6 +643,13 @@ impl MeshTime {
             quality: TimeQuality { sources: 0, agree: 0, quorum: false, offset_us: 0, err_us: 0, spread_us: 0 },
             quorum_us: 0,
             last_step: None,
+            followed: false,
+            confirmed: false,
+            met: false,
+            dissent: None,
+            yielded_us: 0,
+            #[cfg(test)]
+            old: false,
         }
     }
 
@@ -597,6 +683,13 @@ impl MeshTime {
         f!((*dst).quality).write(TimeQuality::default());
         f!((*dst).quorum_us).write(0);
         f!((*dst).last_step).write(None);
+        f!((*dst).followed).write(false);
+        f!((*dst).confirmed).write(false);
+        f!((*dst).met).write(false);
+        f!((*dst).dissent).write(None);
+        f!((*dst).yielded_us).write(0);
+        #[cfg(test)]
+        f!((*dst).old).write(false);
     }
 
     /// The beacon built last was not queued: no stamp will come for it.
@@ -681,7 +774,7 @@ impl MeshTime {
         p.heard_us = now_us;
         // 1. Two-step: the stamp of an earlier beacon, paired with its RX time.
         if let Some(st) = b.prev {
-            let rx = (0..2).find(|&k| p.have_rx[k] && p.last_rx[k].0 == st.seq).map(|k| p.last_rx[k].1);
+            let rx = (0..2).find(|&k| p.have_rx[k] && p.last_seq[k] == st.seq).map(|k| p.last_rx[k]);
             match rx {
                 None => p.unpaired += 1,
                 Some(_) if st.err_us as i64 > MAX_STAMP_ERR_US => p.coarse += 1,
@@ -711,19 +804,22 @@ impl MeshTime {
             }
         }
         // 2. Keep this beacon's RX time for its stamp (in the next beacon).
-        let k = if !p.have_rx[0] || (p.have_rx[1] && p.last_rx[0].1 <= p.last_rx[1].1) { 0 } else { 1 };
-        p.last_rx[k] = (b.seq, rx_us);
+        let k = if !p.have_rx[0] || (p.have_rx[1] && p.last_rx[0] <= p.last_rx[1]) { 0 } else { 1 };
+        (p.last_seq[k], p.last_rx[k]) = (b.seq, rx_us);
         p.have_rx[k] = true;
         p.off_us = b.offset_us;
         p.err_us = b.err_us;
         p.state = b.state;
+        p.company = b.rev[..(b.n_rev as usize).min(REV)].iter().any(|(id, _)| *id != me);
         // 3. Its fit of us: the two directions give L.
         if let Some(&(_, back)) = b.rev[..(b.n_rev as usize).min(REV)].iter().find(|(id, _)| *id == me) {
             if p.fit.len() >= FIT_MIN {
                 if let Some(q) = p.fit.predict(rx_us) {
                     // q.y = θ - L, back = -θ - L (θ: its clock - ours).
                     let l = -(q.y + back) / 2;
-                    if l.abs() < 20_000 {
+                    p.lat_odd = l.abs() >= LAT_MAX_US;
+                    if !p.lat_odd {
+                        let l = l as i32; // under LAT_MAX_US
                         p.lat_us = Some(match p.lat_us {
                             None => l,
                             Some(old) => old + (l - old) / 8,
@@ -817,6 +913,7 @@ impl MeshTime {
             return false;
         }
         let _ = self.step_to(now_us, self.clock.offset_us + delta_us, self.state);
+        self.yielded_us += delta_us;
         true
     }
 
@@ -826,6 +923,7 @@ impl MeshTime {
         match self.state {
             SyncState::Unsynced => SyncReport::Unsynced,
             SyncState::Forming => SyncReport::Forming,
+            SyncState::Synced if self.uncompared(now_us) => SyncReport::Forming,
             SyncState::Synced if self.peers.iter().any(|p| p.is_some()) && now_us - self.quorum_us > DEGRADE_US => SyncReport::Degraded,
             SyncState::Synced => SyncReport::Synced,
         }
@@ -842,13 +940,120 @@ impl MeshTime {
     }
 
     /// The error to report (µs): [`TimeQuality::err_us`] when there were peers to measure
-    /// against, else the algorithm's own (a lone or unsynced node has nothing better).
+    /// against, else the algorithm's own (a lone or unsynced node has nothing better). `L` is
+    /// added: the two directions of a link may differ by that much. Unknown (`u32::MAX`, as while
+    /// unsynced) for a lamp that hears others but could not compare its time with theirs yet.
     pub fn report_err_us(&self) -> i64 {
-        if self.quality.sources > 0 {
-            i64::from(self.quality.err_us)
-        } else {
-            self.err_us
+        if self.uncompared(self.last_update_us.unwrap_or(0)) {
+            return i64::from(u32::MAX);
         }
+        let l = self.peers.iter().flatten().filter_map(|p| p.lat_us).map(|l| i64::from(l).abs()).filter(|&l| l <= LAT_CLEAN_US).max();
+        let e = if self.quality.sources > 0 { i64::from(self.quality.err_us) } else { self.err_us } + l.unwrap_or(0);
+        if self.unconfirmed() {
+            e.max(self.unconfirmed_err_us())
+        } else {
+            e
+        }
+    }
+
+    /// Two times in one mesh (it formed in parts, or a lamp ran alone) and no majority to settle
+    /// it: each side would keep its own for good. The same rule on both sides picks one: a node
+    /// that hears no one on its time yields to one that hears others; otherwise the time that is
+    /// behind yields (the lamps that have run for longer keep their effects in place). Only
+    /// times measurably apart count, so the two sides never both see themselves behind; nearly
+    /// equal ones agree and are averaged. A lone lamp yields first ([`YIELD_ALONE_US`]), a
+    /// group after [`YIELD_GROUP_US`], so what one fault or one lone lamp causes is over by then.
+    ///
+    /// Firmware up to 1.19 does not know the rule: a dissent that does not shrink by a tenth in
+    /// [`YIELD_ANYWAY_US`] (twice that with one companion) is ended by this side.
+    ///
+    /// `s`: the peers' samples. Returns the time to take, if this node yields now.
+    fn yields_to(&mut self, now_us: i64, s: &[Sample]) -> Option<Estimate> {
+        #[cfg(test)]
+        if self.old {
+            return None;
+        }
+        let mine = self.clock.offset_us;
+        let my_err = self.err_us.clamp(MIN_ERR_US, 5_000);
+        let apart = |x: &Sample| (x.offset_us - mine).abs() > x.err_us + my_err;
+        let friends = s.iter().filter(|x| !apart(x)).count();
+        let company = |x: &Sample| self.peers.iter().flatten().any(|p| p.id == x.peer && p.company);
+        // The other time that wins against the most: one with company first, then the latest.
+        let Some(other) = s.iter().filter(|x| apart(x)).max_by_key(|x| (company(x), x.offset_us)) else {
+            self.dissent = None;
+            return None;
+        };
+        let gap = other.offset_us - mine;
+        let d = self.dissent.get_or_insert(Dissent { since_us: now_us, gap_us: gap, shrunk_us: now_us });
+        if gap.abs() < d.gap_us.abs() / 10 * 9 || (gap < 0) != (d.gap_us < 0) {
+            (d.gap_us, d.shrunk_us) = (gap, now_us);
+        }
+        let d = *d;
+        let loses = match (friends > 0, company(other)) {
+            (false, true) => true,
+            (true, false) => false,
+            _ => other.offset_us > mine,
+        };
+        let hold = match friends {
+            _ if !self.met && !self.followed => 0,
+            0 => YIELD_ALONE_US,
+            _ => YIELD_GROUP_US,
+        };
+        let anyway = friends <= 1 && now_us - d.shrunk_us >= YIELD_ANYWAY_US * (1 + friends as i64);
+        (loses && now_us - d.since_us >= hold || anyway).then_some(Estimate { offset_us: other.offset_us, err_us: other.err_us, agree: 1, confidence: Confidence::Low })
+    }
+
+    /// Another time is heard in the mesh and which one it will be is not settled: about how far
+    /// it is ahead of ours (0: none).
+    pub fn gap_us(&self) -> i64 {
+        self.dissent.map_or(0, |d| d.gap_us)
+    }
+
+    /// Ours is a time shared with others, not one still forming or a lone lamp's own (which gives
+    /// way at once).
+    pub fn shared(&self) -> bool {
+        self.state == SyncState::Synced && (self.met || self.followed)
+    }
+
+    /// How far this node's mesh time jumped when it left the time it shared with others (once
+    /// each; 0: not). A lone lamp's first step is not one: what it holds in mesh time came from
+    /// the mesh it steps to.
+    pub fn take_yielded(&mut self) -> i64 {
+        core::mem::take(&mut self.yielded_us)
+    }
+
+    /// It runs on a time of its own and hears another lamp, but has too few usable readings of its
+    /// clock to compare: how far apart they are is not known.
+    fn uncompared(&self, now_us: i64) -> bool {
+        !self.met
+            && !self.followed
+            && self.quality.sources == 0
+            && self.peers.iter().flatten().any(|p| now_us - p.heard_us <= PEER_STALE_US)
+    }
+
+    /// The least error a time not confirmed yet has: a packet over the link may be one connection
+    /// event late.
+    fn unconfirmed_err_us(&self) -> i64 {
+        UNCONFIRMED_ERR_US.max(i64::from(self.slot_us) + crate::ble_leg::LINK_US)
+    }
+
+    /// Its time came from peers and is not confirmed yet ([`CONFIRM_US`]).
+    pub fn unconfirmed(&self) -> bool {
+        self.followed && !self.confirmed
+    }
+
+    /// Confirm a time taken from peers, once, by the last measurement against them.
+    fn confirm(&mut self, now_us: i64) {
+        if !self.unconfirmed() || self.quality.sources == 0 || i64::from(self.quality.err_us) > CONFIRM_US {
+            return;
+        }
+        self.confirmed = self.peers.iter().flatten().any(|p| {
+            let n = p.fit.len();
+            now_us - p.heard_us <= PEER_STALE_US
+                && !p.lat_odd
+                && (n as usize == FIT_N || (n >= CONFIRM_FIT && p.lat_us.is_some()))
+                && p.fit.predict(now_us).is_some_and(|q| 4 * q.used >= 3 * n)
+        });
     }
 
     /// Measure against the peers only ([`TimeQuality`]); `before_us` is our mesh offset
@@ -887,6 +1092,7 @@ impl MeshTime {
         let adj = self.estimate(now_us);
         if self.state != SyncState::Unsynced {
             self.measure(now_us, before_us);
+            self.confirm(now_us);
         }
         adj
     }
@@ -898,12 +1104,16 @@ impl MeshTime {
         let mut s = [Sample { peer: 0, offset_us: 0, err_us: 0 }; PEERS + 1];
         let adj = match self.state {
             SyncState::Unsynced => {
-                let n = self.sources(now_us, SyncState::Forming, &mut s);
+                let mut n = self.sources(now_us, SyncState::Synced, &mut s);
+                if n == 0 {
+                    n = self.sources(now_us, SyncState::Forming, &mut s);
+                }
                 if n > 0 {
-                    // Join: the synced neighbourhood's time (no vote of ours).
+                    // Join: the synced neighbourhood's time (no vote of ours), else a forming one's.
                     let e = combine(&s[..n], (n - 1) / 2);
                     self.last_est = Some(e);
                     self.err_us = e.err_us;
+                    self.followed = true;
                     self.stats.joined += 1;
                     self.step_to(now_us, e.offset_us, SyncState::Forming)
                 } else if now_us - started >= LISTEN_US {
@@ -919,7 +1129,7 @@ impl MeshTime {
                 }
             }
             SyncState::Forming | SyncState::Synced => {
-                if self.state == SyncState::Forming && now_us - self.since_us >= FORM_US {
+                if self.state == SyncState::Forming && now_us - self.since_us >= FORM_US && !self.unconfirmed() {
                     self.state = SyncState::Synced;
                 }
                 let mut adj = None;
@@ -931,15 +1141,23 @@ impl MeshTime {
                     let n = self.sources(now_us, SyncState::Synced, &mut s);
                     if n > 0 {
                         let e = combine(&s[..n], (n - 1) / 2);
+                        // Its time is theirs from now on, stepped to or close already.
+                        self.followed = true;
                         if (e.offset_us - self.clock.offset_us).abs() > (2 * e.err_us).max(1_000) {
                             self.last_est = Some(e);
+                            self.err_us = e.err_us.max(MIN_ERR_US);
                             adj = Some(self.step_to(now_us, e.offset_us, SyncState::Forming));
                         }
                     } else {
                         let n = self.sources(now_us, SyncState::Forming, &mut s);
-                        let best = s[..n].iter().map(|x| x.offset_us).fold(i64::MIN, i64::max);
-                        if best > self.clock.offset_us + STEP_US {
-                            adj = Some(self.step_to(now_us, best, SyncState::Forming));
+                        // (Stepped to, not slewed: at 0.5 ms/s a lamp would be out of step with
+                        // the others for up to 100 s, and count as synced for most of it.)
+                        if let Some(x) = s[..n].iter().max_by_key(|x| x.offset_us) {
+                            if x.offset_us - self.clock.offset_us > (2 * x.err_us).max(1_000) {
+                                self.err_us = x.err_us.max(MIN_ERR_US);
+                                self.followed = true;
+                                adj = Some(self.step_to(now_us, x.offset_us, SyncState::Forming));
+                            }
                         }
                     }
                 }
@@ -950,19 +1168,54 @@ impl MeshTime {
                         s[n] = Sample { peer: self.me, offset_us: self.clock.offset_us, err_us: self.err_us.clamp(MIN_ERR_US, 5_000) };
                         let total = n + 1;
                         let f = (total - 1) / 2;
-                        let e = combine(&s[..total], f);
-                        self.last_est = Some(e);
+                        let mut e = combine(&s[..total], f);
+                        let shared = self.met || self.followed;
                         if n > 0 && e.confidence == Confidence::High {
                             self.quorum_us = now_us;
+                            self.met = true;
                         }
+                        if self.state == SyncState::Synced {
+                            if let Some(y) = self.yields_to(now_us, &s[..n]) {
+                                e = y; // slewed to below, if it is close
+                                let lone = !self.met && !self.followed;
+                                if lone || (y.offset_us - self.clock.offset_us).abs() > STEP_US {
+                                    self.last_est = Some(y);
+                                    self.err_us = y.err_us;
+                                    self.dissent = None;
+                                    self.followed = true;
+                                    // It ran alone until now: it joins the mesh it found.
+                                    if !lone {
+                                        self.yielded_us += y.offset_us - self.clock.offset_us;
+                                    }
+                                    let state = if lone { SyncState::Forming } else { SyncState::Synced };
+                                    self.last_adjust = self.step_to(now_us, y.offset_us, state);
+                                    return self.last_adjust;
+                                }
+                            }
+                        }
+                        self.last_est = Some(e);
                         if n == 0 {
-                            // Alone: keep running on our own clock.
+                            // Alone: keep running on our own clock (away from the peers it
+                            // came from, ever less sure of theirs).
+                            if self.followed {
+                                self.err_us += dt.max(0) * HOLDOVER_PPM / 1_000_000;
+                            }
+                            // The last thing measured against them stays true (`quality` is
+                            // the last update's): it was that far off when it lost them. A
+                            // confirmed time further off than a step is another mesh time's.
+                            let q = self.quality;
+                            if q.sources > 0 && shared && (self.unconfirmed() || i64::from(q.offset_us).abs() <= STEP_US) {
+                                self.err_us = self.err_us.max(i64::from(q.err_us));
+                            }
                             Adjust::Hold
                         } else {
                             self.err_us = e.err_us.max(MIN_ERR_US);
                             let a = self.clock.update(&e, f, dt);
                             match a {
                                 Adjust::Step(d) => {
+                                    if shared {
+                                        self.yielded_us += d;
+                                    }
                                     self.stats.steps += 1;
                                     self.last_step = Some((self.clock.mesh_us(now_us), d));
                                 }
@@ -1003,7 +1256,7 @@ impl MeshTime {
             state: self.state,
             prev: self.stamp.take(),
             offset_us: self.clock.offset_us,
-            err_us: self.err_us.clamp(0, u32::MAX as i64) as u32,
+            err_us: if self.unconfirmed() { self.err_us.max(self.unconfirmed_err_us()) } else { self.err_us }.clamp(0, u32::MAX as i64) as u32,
             epoch: self.epoch,
             rev,
             n_rev: n as u8,
@@ -1093,6 +1346,111 @@ mod tests {
         assert!(p.rms <= 10, "{p:?}");
     }
 
+    /// Three or four readings with a late packet among them: the line may not point further than
+    /// the readings themselves (it pointed 109 ms away, and the lamp stepped there).
+    /// The two directions of a link differ (late packets one way): the clock taken from them says
+    /// how far off it may be.
+    #[test]
+    fn a_late_direction_counts_as_error() {
+        for (there, back) in [(100i64, 100), (0, 36_000), (12_000, 0), (3_000, 9_000)] {
+            let mut p = Peer::new(2);
+            for k in 0..12 {
+                p.fit.push(k * 500_000, 7_000 - there); // its clock is 7 ms ahead
+            }
+            p.lat_us = Some(((there + back) / 2) as i32);
+            let (theta, err) = p.theta(6_000_000).unwrap();
+            assert!((theta - 7_000).abs() <= err, "{there}/{back}: {theta} +- {err}");
+            assert!(there + back > 2_000 || err <= 2 * MIN_ERR_US, "a clean link stays precise: {err}");
+        }
+    }
+
+    /// A time not confirmed yet may be one connection event late, however long the link's
+    /// interval is: the lamp's report and both its beacons say so.
+    #[test]
+    fn an_unconfirmed_time_allows_for_the_links_own_interval() {
+        for (slot_us, least) in [(0, 60_000), (50_000, 60_000), (100_000, 110_000), (200_000, 210_000)] {
+            let mut t = MeshTime::new(1);
+            (t.state, t.err_us, t.slot_us) = (SyncState::Forming, 40, slot_us);
+            assert!(t.report_err_us() < 1_000, "its own time");
+            t.followed = true;
+            assert_eq!(t.report_err_us(), least);
+            assert!(t.beacon(1_000).err_us as i64 >= least && t.link_beacon(2_000).err_us as i64 >= least);
+        }
+    }
+
+    /// A lamp on its own time that hears another it can't compare with yet doesn't say it is
+    /// synced, nor how far off it is. Nobody there: its own time is all there is.
+    #[test]
+    fn a_lamp_that_could_not_compare_yet_is_not_synced() {
+        let mut t = MeshTime::new(1);
+        (t.state, t.err_us) = (SyncState::Synced, 40);
+        t.update(20_000_000);
+        assert_eq!((t.report_last(), t.report_err_us()), (SyncReport::Synced, 40), "alone");
+        let p = t.peer_mut(20_000_000, 2);
+        p.fit.push(19_000_000, 37_000);
+        t.update(20_500_000);
+        assert_eq!((t.report_last(), t.report_err_us()), (SyncReport::Forming, i64::from(u32::MAX)));
+        t.update(24_000_000);
+        assert_eq!((t.report_last(), t.report_err_us()), (SyncReport::Degraded, 40), "gone again");
+    }
+
+    /// The link's own delay is part of the stated error: its two directions may differ by it.
+    #[test]
+    fn the_links_delay_is_part_of_the_stated_error() {
+        let mut t = MeshTime::new(1);
+        (t.state, t.err_us, t.met) = (SyncState::Synced, 40, true);
+        t.peer_mut(0, 2).lat_us = Some(700);
+        assert_eq!(t.report_err_us(), 740, "the others are gone");
+        t.quality = TimeQuality { sources: 1, err_us: 90, ..Default::default() };
+        assert_eq!(t.report_err_us(), 790);
+    }
+
+    #[test]
+    fn late_packets_do_not_tilt_the_line() {
+        for late in 1u32..8 {
+            let mut f = Fit::default();
+            for k in 0..3i64 {
+                f.push(k * 500_000, 1_000_000 - if late >> k & 1 == 1 { 50_000 } else { 0 });
+            }
+            for ahead in [0, 1_000_000, 3_000_000] {
+                let p = f.predict(1_000_000 + ahead).unwrap();
+                assert!((949_000..=1_001_000).contains(&p.y), "late {late:03b}, {ahead} us ahead: {p:?}");
+                assert!(p.drift_ppb.abs() <= MAX_DRIFT_PPM * 1_000, "{p:?}");
+            }
+        }
+    }
+
+    /// Two crystals at their worst, hot and cold and years old, stay inside the limit.
+    #[test]
+    fn the_worst_crystals_are_followed() {
+        for ppm in [-80i64, 80] {
+            let mut f = Fit::default();
+            for k in 0..FIT_N as i64 {
+                f.push(k * 500_000, 5_000 + k * 500_000 * ppm / 1_000_000);
+            }
+            let at = 8_000_000;
+            let p = f.predict(at).unwrap();
+            assert!((p.y - 5_000 - at * ppm / 1_000_000).abs() <= 2, "{ppm} ppm: {p:?}");
+        }
+    }
+
+    /// A neighbour that restarts after one or two readings starts over: readings of its old and
+    /// its new clock on one line pointed minutes away (HITL, power cuts, 2026-12-27).
+    #[test]
+    fn a_neighbour_that_restarts_early_starts_over() {
+        for before in 1..=3i64 {
+            let mut f = Fit::default();
+            for k in 0..before {
+                f.push(k * 500_000, 60_000_000);
+            }
+            for k in 0..3i64 {
+                f.push(3_000_000 + k * 500_000, 2_000_000);
+                let p = f.predict(3_500_000 + k * 500_000).unwrap();
+                assert_eq!((p.y, f.len()), (2_000_000, k as u8 + 1), "{before} readings before");
+            }
+        }
+    }
+
     /// Two nodes with clocks a second apart and 30 ppm apart, beacons crossing with a
     /// constant 700 µs from "done" to the RX stamp: the two-way estimate removes it.
     #[test]
@@ -1115,7 +1473,7 @@ mod tests {
         let (theta, _) = pa.theta(la(g)).unwrap();
         let truth = lb(g) - la(g);
         assert!((theta - truth).abs() < 20, "θ {theta} vs {truth} (lat {:?})", pa.lat_us);
-        assert!((pa.lat_us.unwrap() - lat).abs() < 20, "{:?}", pa.lat_us);
+        assert!((i64::from(pa.lat_us.unwrap()) - lat).abs() < 20, "{:?}", pa.lat_us);
     }
 
     /// Three nodes founding at once agree within a few beacons and stay in step; a node that
@@ -1286,6 +1644,147 @@ mod tests {
             lone.beacon(k * 500_000);
         }
         assert_eq!((lone.state, lone.report(30_000_000)), (SyncState::Synced, SyncReport::Synced));
+    }
+
+    /// A lamp on the router (or any leaf) that loses its peers right after its first estimate
+    /// does not call that estimate synced, says so to its neighbours, and steps to a better one
+    /// when they are back; the founders themselves are not held up.
+    #[test]
+    fn a_first_estimate_is_not_synced_until_confirmed() {
+        let mut b = Bench::new(&[0, 37_000_000, -5_000_000], &[0, 25, -15]);
+        b.next[2] = 20_000_000; // c starts late
+        b.run(0, 20_000_000, &|_, i, j| i != 2 && j != 2);
+        assert!((0..2).all(|i| b.t[i].state == SyncState::Synced && !b.t[i].unconfirmed()));
+        // It hears a few beacons, joins, and loses them.
+        let mut g = 20_000_000;
+        while b.t[2].state == SyncState::Unsynced {
+            b.run(g, g + 100_000, &|_, _, _| true);
+            g += 100_000;
+        }
+        b.t[2].clock.offset_us += 32_000; // what late stamps on a BLE link do
+        b.run(g, g + 45_000_000, &|_, _, j| j != 2);
+        g += 45_000_000;
+        assert_eq!((b.t[2].state, b.t[2].report(b.local(2, g))), (SyncState::Forming, SyncReport::Forming));
+        assert!(b.t[2].report_err_us() >= UNCONFIRMED_ERR_US, "{}", b.t[2].report_err_us());
+        let now = b.local(2, g);
+        let bc = b.t[2].beacon(now);
+        assert!(bc.state == SyncState::Forming && bc.err_us >= UNCONFIRMED_ERR_US as u32, "{bc:?}");
+        b.run(g, g + 4_000_000, &|_, _, _| true);
+        g += 4_000_000;
+        assert!(b.skew(2, 0, g).abs() < 200, "stepped to its peers: {} us", b.skew(2, 0, g));
+        b.run(g, g + 3_000_000, &|_, _, _| true);
+        g += 3_000_000;
+        assert_eq!((b.t[2].state, b.t[2].unconfirmed()), (SyncState::Synced, false));
+        assert!(b.t[2].report_err_us() < 1_000);
+        // Confirmed: from now on 32 ms are slewed, not stepped.
+        let steps = b.t[2].stats.steps;
+        b.t[2].clock.offset_us += 32_000;
+        b.run(g, g + 5_000_000, &|_, _, _| true);
+        assert_eq!(b.t[2].stats.steps, steps, "no jump in a running effect");
+        assert!(b.skew(2, 0, g + 5_000_000) > 28_000);
+        // Alone again while it is still off, it goes on saying how far.
+        let mut g = g + 5_000_000;
+        b.run(g, g + 10_000_000, &|_, _, j| j != 2);
+        g += 10_000_000;
+        let (off, says) = (b.skew(2, 0, g).abs(), b.t[2].report_err_us());
+        assert!(off > 25_000 && (off..40_000).contains(&says), "{off} us off, says {says} us");
+        // Slewed back to the others and alone, its error grows at the crystals' worst rate.
+        b.run(g, g + 90_000_000, &|_, _, _| true);
+        g += 90_000_000;
+        assert!(b.skew(2, 0, g).abs() < 200 && b.t[2].report_err_us() < 1_000);
+        b.run(g, g + 60_000_000, &|_, _, j| j != 2);
+        assert!((5_000..9_000).contains(&b.t[2].report_err_us()), "{}", b.t[2].report_err_us());
+        assert_eq!(b.t[2].state, SyncState::Synced);
+    }
+
+    /// Two lamps that each ran alone meet: the one behind steps, once; the one that has run for
+    /// longer keeps its time. After a long absence, a lamp that knew the mesh slews back.
+    #[test]
+    fn of_two_lone_lamps_one_yields() {
+        for (offs, moves) in [([0i64, 9_000_000], 0usize), ([9_000_000, 0], 1)] {
+            let mut b = Bench::new(&offs, &[0, 25]);
+            b.run(0, 30_000_000, &|_, _, _| false);
+            assert!((0..2).all(|i| b.t[i].state == SyncState::Synced));
+            let steps = [b.t[0].stats.steps, b.t[1].stats.steps];
+            b.run(30_000_000, 50_000_000, &|_, _, _| true);
+            assert!(b.skew(0, 1, 50_000_000).abs() < 200, "{} us", b.skew(0, 1, 50_000_000));
+            assert_eq!(b.t[1 - moves].stats.steps, steps[1 - moves], "{offs:?}: the longer-running lamp stays");
+            assert_eq!(b.t[moves].stats.steps, steps[moves] + 1, "{offs:?}: one step");
+            // Apart for long enough to drift 20 ms (25 ppm).
+            b.run(50_000_000, 850_000_000, &|_, _, _| false);
+            assert!(b.skew(0, 1, 850_000_000).abs() > 15_000);
+            let steps = b.t[0].stats.steps + b.t[1].stats.steps;
+            b.run(850_000_000, 920_000_000, &|_, _, _| true);
+            assert!(b.skew(0, 1, 920_000_000).abs() < 1_000, "{} us", b.skew(0, 1, 920_000_000));
+            assert_eq!(b.t[0].stats.steps + b.t[1].stats.steps, steps, "slewed, no jump in a running effect");
+        }
+    }
+
+    /// Total steps of all nodes.
+    fn steps(b: &Bench) -> Vec<u32> {
+        b.t.iter().map(|t| t.stats.steps).collect()
+    }
+
+    /// Two pairs that ran apart meet, all in earshot or only one of each: everybody ends up on
+    /// the pair's time that is ahead; its lamps never step, the others once each.
+    #[test]
+    fn two_pairs_that_ran_apart_become_one() {
+        type Hears = fn(usize, usize) -> bool;
+        let shapes: [(&str, Hears); 2] = [("all in earshot", |_, _| true), ("a chain", |i, j| i.abs_diff(j) == 1)];
+        for (what, hears) in shapes {
+            for (off, ahead) in [(9_000_000i64, [2usize, 3]), (-9_000_000, [0, 1]), (200_000, [2, 3])] {
+                let mut b = Bench::new(&[0, 0, off, off], &[0, 25, -15, 10]);
+                b.run(0, 40_000_000, &|_, i, j| i / 2 == j / 2);
+                let before = steps(&b);
+                b.run(40_000_000, 90_000_000, &|_, i, j| hears(i, j));
+                for i in 1..4 {
+                    assert!(b.skew(i, 0, 90_000_000).abs() < 500, "{what}, {off}: node {i} {} us off", b.skew(i, 0, 90_000_000));
+                }
+                let d: Vec<u32> = steps(&b).iter().zip(&before).map(|(a, b)| a - b).collect();
+                for i in 0..4 {
+                    assert_eq!(d[i], !ahead.contains(&i) as u32, "{what}, {off}: steps {d:?}");
+                }
+            }
+        }
+    }
+
+    /// Lamps on one switch that hear each other only later: whatever the last few ms between
+    /// their starts, they end up together, at most one of a pair steps, once.
+    #[test]
+    fn lamps_that_started_together_never_both_yield() {
+        for off in [0i64, 20, 100, 300, 1_000, 3_000, 9_000, 11_000, 40_000, 60_000] {
+            for sign in [1, -1] {
+                let mut b = Bench::new(&[0, off * sign], &[0, 0]);
+                b.run(0, 30_000_000, &|_, _, _| false);
+                let before = steps(&b);
+                b.run(30_000_000, 60_000_000, &|_, _, _| true);
+                assert!(b.skew(0, 1, 60_000_000).abs() < 200, "{off}: {} us", b.skew(0, 1, 60_000_000));
+                let d: u32 = steps(&b).iter().zip(&before).map(|(a, b)| a - b).sum();
+                assert!(d <= 1, "{off}: {d} steps");
+                assert!(b.t.iter().all(|t| t.state == SyncState::Synced));
+            }
+        }
+    }
+
+    /// A lamp on 1.19 does not know the rule and keeps its time. If it is the one that should
+    /// yield, this firmware does, once, after a while; a third lamp comes along.
+    #[test]
+    fn a_1_19_lamp_that_never_yields_is_joined() {
+        for new in [1usize, 2] {
+            for off in [-20_000_000i64, 20_000_000] {
+                let mut offs = vec![0; new];
+                offs.push(off);
+                let mut b = Bench::new(&offs, &vec![0; new + 1]);
+                b.t[new].old = true;
+                b.run(0, 40_000_000, &|_, i, j| i != new && j != new);
+                let before = steps(&b);
+                b.run(40_000_000, 130_000_000, &|_, _, _| true);
+                for i in 0..new {
+                    assert!(b.skew(i, new, 130_000_000).abs() < 500, "{new} new, {off}: {} us", b.skew(i, new, 130_000_000));
+                    assert!(b.t[i].stats.steps - before[i] <= 1, "{new} new, {off}: {:?} -> {:?}", before, steps(&b));
+                }
+            }
+        }
     }
 
     /// A step is kept for the report: when (mesh time) and how big.
