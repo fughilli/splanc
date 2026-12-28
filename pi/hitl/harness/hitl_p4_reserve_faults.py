@@ -75,9 +75,7 @@ def run(args) -> int:
         with res.forward(host, port) as local:
             url = f"wss://localhost:{local}/ws"
             asyncio.run(_configure(url, SHAPE))
-            cmd = "python3 - <<'PYEOF'\n" + _SCRIPT.format(pulls=PULLS) + "PYEOF"
-            proc = res.ssh_serialized(cmd, capture=True, timeout=_SECONDS + 120)
-            console = (proc.stdout or "") + (proc.stderr or "")
+            console = res.run_python(_SCRIPT.format(pulls=PULLS), _SECONDS + 120)
             sys.stdout.write(console)
             seen = asyncio.run(_look(url))
             print(f"[faults] after: {seen}", flush=True)
