@@ -772,6 +772,15 @@ size_t lm_audio_block_size(void);
 size_t lm_audio_block_align(void);
 bool lm_audio_begin(uint8_t *mem, size_t len, uint32_t capture_hz, int32_t mic_delay_us, const char *mic,
                     uint32_t (*cycles)(void));
+// The capture runs only while the sound is used: lm_audio_present at boot (the board has a
+// microphone), lm_audio_wanted each pass (loop task; also what the beat needs besides,
+// lm_beat_block_size), lm_audio_end once the capture task is gone (player mutex held; returns
+// lm_audio_begin's block for the caller to free).
+void lm_audio_present(const char *mic);
+void lm_audio_note_use(void);
+bool lm_audio_wanted(uint32_t now_ms);
+uint8_t *lm_audio_end(void);
+size_t lm_beat_block_size(void);
 uint32_t lm_audio_feed(const int32_t *slots, size_t n, int64_t t_read_us);
 void lm_audio_overflow(void);
 void lm_audio_drain(int64_t now_us);

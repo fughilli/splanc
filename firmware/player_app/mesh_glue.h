@@ -1156,6 +1156,36 @@ void discovery_central(bool central, bool setup) {
   }
 }
 
+// Discovery gives its block up for the microphone (splanc.mini, audio_i2s.h): an effect that
+// reads the sound has no room beside a mesh that only listens for one to join. The retry above
+// brings it back a minute after the capture has ended, not at once: a playlist with a sound
+// effect now and then would turn the block off and on. A member keeps its mesh, and the effect
+// runs without sound. `need`: the capture wants room; `holds`: it has it.
+bool g_disc_sound = false;
+void discovery_sound(bool need, bool holds) {
+  DiscWait &w = g_disc_wait;
+  if (g_disc_sound && !need && !holds) {
+    g_disc_sound = false;
+    if (w.pending) w.at_us = esp_timer_get_time() + (int64_t)lm_mesh_disc_pause::kRetryMaxMs * 1000;
+    return;
+  }
+  if (!need || g_mesh == nullptr || ns_mesh_get(g_mesh, 10) == 0) return;
+  off();
+  if (g_spare) {
+    free(g_spare);
+    g_spare = nullptr;
+  }
+  g_disc_sound = true;
+  w = DiscWait{};
+  w.pending = true;
+  w.tries = 5;  // a minute (retry_delay_ms)
+  w.at_us = esp_timer_get_time() + (int64_t)lm_mesh_disc_pause::kRetryMaxMs * 1000;
+  w.block = alloc_len();
+  w.need_free = w.block + kDiscoverHeadroom;
+  w.free_now = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+  Console().printf("[mesh] discovery: off while an effect listens to the microphone\n");
+}
+
 // The device key is installed (boot, or a regenerated identity): a fixture that is in a mesh
 // (its state persisted) turns the mesh back on; one in no mesh listens for an open mesh
 // (discovery, above).

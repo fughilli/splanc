@@ -9,6 +9,7 @@
 #include "esp_private/esp_clk.h"  // esp_clk_rtc_time: us since power-on
 #include <driver/gpio.h>
 #include <esp_attr.h>
+#include <esp_log.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -93,7 +94,8 @@ void nvs_put(const char *key, uint8_t v) {
 // The on-board bus (PD controller, INA226 x4, expander, thermometer, and the compass / baro /
 // IMU) on the LP I2C controller: its pins are fixed at IO6 SDA / IO7 SCL, which is where the
 // board routes it, leaving the HP controller to the sensor bus on the Qwiic port. Pull-ups
-// are on the board (3V3A).
+// are on the board (3V3A); the chip's weak ones too, so a bench C6 without the board's parts
+// has an idle bus and quick NACKs instead of 50 ms timeouts.
 constexpr uint32_t kBusHz = 400000;
 constexpr int kXferMs = 20;
 i2c_master_bus_handle_t g_bus = nullptr;
@@ -112,7 +114,10 @@ bool bus_up() {
   bc.scl_io_num = GPIO_NUM_7;
   bc.lp_source_clk = LP_I2C_SCLK_DEFAULT;
   bc.glitch_ignore_cnt = 7;
-  bc.flags.enable_internal_pullup = false;
+  bc.flags.enable_internal_pullup = true;
+  // The driver prints several lines for each failed transfer (rev 1 loses ~15 % of its reads
+  // at full LED power); the status line counts them (i2c_err).
+  esp_log_level_set("i2c.master", ESP_LOG_NONE);
   const esp_err_t e = i2c_new_master_bus(&bc, &g_bus);
   if (e != ESP_OK) {
     g_bus = nullptr;
@@ -555,11 +560,15 @@ constexpr uint8_t kImuRegSignalPathReset = 0x02, kImuRegTemp1 = 0x09, kImuRegAcc
                   kImuRegWhoAmI = 0x75, kImuRegDriveConfig2 = 0x04, kImuRegIntfConfig1 = 0x36;
 constexpr uint8_t kImuOdr200 = 0x08;  // ODR code 8 = 200 Hz
 constexpr uint32_t kImuPeriodMs = 5;
-constexpr int kImuRing = 256;  // 1.3 s at 200 Hz: the loop task drains it between renders
+// 0.48 s at 200 Hz: the loop task drains it between renders (its passes take up to ~90 ms).
+// Memory is short here (the mesh needs one 54 KB piece), so 16 bytes a sample: the time is the
+// low 32 bits of esp_timer, which imu_feed widens again.
+constexpr int kImuRing = 96;
 struct ImuSample {
   int16_t a[3], g[3];
-  uint64_t t_us;
+  uint32_t t_us;
 };
+static_assert(sizeof(ImuSample) == 16, "the IMU ring is static RAM");
 ImuSample g_imu_ring[kImuRing];
 volatile uint32_t g_imu_head = 0, g_imu_tail = 0;
 volatile bool g_imu_up = false;
@@ -767,7 +776,7 @@ void imu_task(void *) {
       g_imu_last[3 + i] = s.g[i];
     }
     g_imu_last[6] = be(0);
-    s.t_us = (uint64_t)esp_timer_get_time();
+    s.t_us = (uint32_t)esp_timer_get_time();
     const uint32_t h = g_imu_head;
     if (h - g_imu_tail >= (uint32_t)kImuRing) {
       g_imu_drops++;  // the loop task fell behind: drop the newest
@@ -820,26 +829,38 @@ void pd_early_task(void *) {
 }
 // If the power task stops cycling for 1.5 s (starved or stuck), nothing enforces the port limits: hold the
 // expander in reset, which drops both eFuse enables to their pull-downs (ports off), until it
-// runs again; it then re-initializes the expander.
-void power_watchdog_task(void *) {
-  bool held = false;
-  for (;;) {
-    vTaskDelay(pdMS_TO_TICKS(100));
-    const uint32_t alive = g_task_alive_ms;
-    if (!alive) continue;  // not started yet
-    const bool stale = (int32_t)(millis() - alive) > 1500;  // > the 12 V switch trace (600 ms) + ramp
-    if (stale && !held) {
-      gpio_set_level((gpio_num_t)kGpioExpReset, 0);
-      g_limit_q8 = 0;
-      held = true;
-      Log().printf("[mini] WATCHDOG: power task silent %lu ms: ports off (expander held in reset)\n",
-                   (unsigned long)(millis() - alive));
-    } else if (!stale && held) {
-      g_exp_up = false;  // the power task re-initializes it on its next cycle
-      gpio_set_level((gpio_num_t)kGpioExpReset, 1);
-      held = false;
-      Log().printf("[mini] WATCHDOG: power task back: expander released\n");
-    }
+// runs again; it then re-initializes the expander. On the esp_timer task (priority 22, above
+// everything the power task can wait for), not a task of its own, for that task's 3 KB. The
+// callback only switches a pin and sets flags: the loop task says so in the log (imu_feed).
+volatile bool g_wdog_held = false;
+volatile uint32_t g_wdog_silent_ms = 0;
+void power_watchdog(void *) {
+  const uint32_t alive = g_task_alive_ms;
+  if (!alive) return;  // not started yet
+  const uint32_t silent = millis() - alive;
+  const bool stale = (int32_t)silent > 1500;  // > the 12 V switch trace (600 ms) + ramp
+  if (stale && !g_wdog_held) {
+    gpio_set_level((gpio_num_t)kGpioExpReset, 0);
+    g_limit_q8 = 0;
+    g_wdog_silent_ms = silent;
+    g_wdog_held = true;
+  } else if (!stale && g_wdog_held) {
+    g_exp_up = false;  // the power task re-initializes it on its next cycle
+    gpio_set_level((gpio_num_t)kGpioExpReset, 1);
+    g_wdog_held = false;
+  }
+}
+// The watchdog's changes, in the log. Loop task.
+void watchdog_log() {
+  static bool logged = false;
+  const bool held = g_wdog_held;
+  if (held == logged) return;
+  logged = held;
+  if (held) {
+    Log().printf("[mini] WATCHDOG: power task silent %lu ms: ports off (expander held in reset)\n",
+                 (unsigned long)g_wdog_silent_ms);
+  } else {
+    Log().printf("[mini] WATCHDOG: power task back: expander released\n");
   }
 }
 void early() {
@@ -893,8 +914,13 @@ void begin() {
     g_task = nullptr;
     Log().printf("[mini] task create FAILED\n");
   }
-  if (xTaskCreate(power_watchdog_task, "mini_wdog", 2560, nullptr, configMAX_PRIORITIES - 3, nullptr) != pdPASS) {
-    Log().printf("[mini] watchdog task create FAILED\n");
+  esp_timer_handle_t wdog = nullptr;
+  esp_timer_create_args_t wa = {};
+  wa.callback = power_watchdog;
+  wa.name = "mini_wdog";
+  wa.skip_unhandled_events = true;
+  if (esp_timer_create(&wa, &wdog) != ESP_OK || esp_timer_start_periodic(wdog, 100 * 1000) != ESP_OK) {
+    Log().printf("[mini] watchdog timer FAILED\n");
   }
 }
 
@@ -930,6 +956,7 @@ void set_port(int port, bool on) {
 void clear_faults() { g_clear = true; }
 
 void imu_feed() {
+  watchdog_log();
   uint32_t t = g_imu_tail, mt = g_mag_tail;
   const uint32_t h = g_imu_head, mh = g_mag_head;
   if (t == h && mt == mh) return;
@@ -945,17 +972,20 @@ void imu_feed() {
     g_magcal_reset = false;
     lm_sensor_board_mag_cal_load(nullptr, 0);
   }
+  // Every sample waiting is at most the ring's length old, so far under 2^31 us.
+  const uint64_t now = (uint64_t)esp_timer_get_time();
+  const auto wide = [now](uint32_t t_us) { return now - (uint32_t)((uint32_t)now - t_us); };
   // In time order: each magnetometer reading after the gyro samples up to its timestamp, so
   // the sensor core pairs it with the rotation since the previous one.
   while (t != h || mt != mh) {
-    const bool take_mag = mt != mh && (t == h || g_mag_ring[mt % kMagRing].t_us <= g_imu_ring[t % kImuRing].t_us);
+    const bool take_mag = mt != mh && (t == h || g_mag_ring[mt % kMagRing].t_us <= wide(g_imu_ring[t % kImuRing].t_us));
     if (take_mag) {
       const MagSample &m = g_mag_ring[mt % kMagRing];
       lm_sensor_board_mag_ingest(m.ut, m.t_us);
       mt++;
     } else {
       const ImuSample &s = g_imu_ring[t % kImuRing];
-      lm_sensor_board_imu_ingest(s.a, s.g, s.t_us);
+      lm_sensor_board_imu_ingest(s.a, s.g, wide(s.t_us));
       t++;
     }
   }
@@ -998,6 +1028,12 @@ void log_status() {
       contract_str(s.contract, c, sizeof c), (long)(s.temp_mdeg / 1000),
       (long)(labs(s.temp_mdeg) % 1000 / 100), (unsigned long)s.budget.port_ma[0],
       (unsigned long)s.budget.total_ma, (unsigned)s.limit_q8, s.exp_in0, (unsigned long)s.i2c_errors);
+  // Each task's fewest stack bytes ever left (main.cpp [stack]; 0 = not running): their sizes.
+  const auto left = [](const char *name) -> unsigned {
+    TaskHandle_t h = xTaskGetHandle(name);
+    return h ? (unsigned)uxTaskGetStackHighWaterMark(h) : 0u;
+  };
+  Log().printf("[mini] stack free mini=%u mini_imu=%u mic=%u\n", left("mini"), left("mini_imu"), left("mic"));
 }
 
 bool console(const char *line, size_t len) {

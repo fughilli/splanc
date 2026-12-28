@@ -67,6 +67,8 @@ enum Kind : uint8_t {
   kLoopStall = 9,     // one loopTask pass took longer than kLoopStallMs (arg = ms)
   kBootDied = 10,     // the previous boot died mid-boot (boot_mark.h: tag "boot@<step>",
                       // arg = PC, code = esp_reset_reason_t)
+  kSoundNoRoom = 11,  // an effect wants the microphone, no memory for it: it runs without
+                      // sound (arg = bytes needed)
   kTest = 15,         // the console's INCIDENT TEST (bench / HITL)
   kKinds = 16,        // the rate limiter's table size (room to grow)
 };

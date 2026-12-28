@@ -121,6 +121,8 @@ export const INCIDENT_KINDS: readonly string[] = [
   "gateway_busy",
   "wifi_lost",
   "loop_stall",
+  "boot_died",
+  "sound_no_room",
 ];
 
 export const MESH_ROLES = ["off", "listening", "member", "gateway"] as const;
@@ -300,6 +302,8 @@ export function incidentTitle(r: IncidentRecord): string {
       return `lost Wi-Fi (reason ${r.code})`;
     case 9:
       return `main loop stalled ${msLabel(r.arg)}`;
+    case 11:
+      return "an effect ran without the microphone";
     default:
       return r.kindName.replace(/_/g, " ");
   }

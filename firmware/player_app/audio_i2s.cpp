@@ -4,12 +4,14 @@
 // mono left slot, 32-bit slots), a task that reads one DMA buffer (5 ms) at a time and
 // hands the raw slots, with the esp_timer µs the read returned, to the audio core
 // (audio_ffi.rs lm_audio_feed: decimation, features, the capture clock, the hop ring). The
-// loop task drains the hops in sensor_loop. All of it is UNVERIFIED on hardware until the
+// loop task drains the hops in sensor_loop, which also starts the capture when an effect or
+// an app uses the sound and ends it after: it takes ~25 KB, which the mesh needs otherwise. All of it is UNVERIFIED on hardware until the
 // bench checklist in the design doc has been run.
 #include <utility>
 #include "audio_i2s.h"
 
 #include "firmware/player_app/player_ffi.h"
+#include "firmware/player_app/incident.h"
 #include "firmware/player_app/serial_log.h"
 
 #include <Arduino.h>
@@ -28,6 +30,8 @@
 #include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+
+extern "C" bool lm_heap_spare(uint32_t n, bool app_open);  // main.cpp
 
 namespace audio_i2s {
 namespace {
@@ -68,27 +72,59 @@ constexpr uint32_t kTaskStack = 4096;
 // 32 kHz), level with render (10), below xmit (11).
 constexpr UBaseType_t kTaskPrio = 10;
 
+// What a capture takes from the heap besides the audio core's block and the beat's
+// (lm_beat_block_size): its task's stack, the DMA buffers, one read's buffer, and the I2S
+// driver's objects with the task's control block (a round figure).
+constexpr uint32_t kDmaBytes = kDmaBufs * kBufFrames * sizeof(int32_t);
+constexpr uint32_t kDriverBytes = 1536;
+// No room for a capture an effect wants: asked again this long after.
+constexpr uint32_t kRetryMs = 5000;
+
+// Loop task: off, capturing, or waiting for the capture task to end.
+enum class Mic : uint8_t { kAbsent, kOff, kOn, kStopping };
+Mic g_mic = Mic::kAbsent;
+void *g_core = nullptr;         // the audio core's block (lm_audio_begin's)
+uint32_t g_retry_at = 0;        // ms; 0 = now
+bool g_short = false;           // wanted, and the heap has no room (lm_mic_room)
+bool g_told = false;            // said so, for this use of the sound
+volatile bool g_stop = false;   // the capture task: end
+volatile bool g_ended = false;  // it has, and the I2S channel with it
+
 i2s_chan_handle_t g_rx = nullptr;
-int32_t g_buf[kBufFrames];
+int32_t *g_buf = nullptr;  // one read (kBufFrames)
 volatile int32_t g_raw[4];
 volatile uint32_t g_reads = 0, g_read_errors = 0;
 // Frames received, and the first read's time: the measured capture rate (MIC RATE).
 volatile uint64_t g_frames = 0;
 volatile int64_t g_first_us = 0, g_last_us = 0;
-volatile bool g_up = false;
+volatile uint32_t g_overflows = 0;  // DMA queue overflows (the driver's interrupt)
 
 uint32_t cycles() { return (uint32_t)esp_cpu_get_cycle_count(); }
 
-bool on_overflow(i2s_chan_handle_t, i2s_event_data_t *, void *) {
-  lm_audio_overflow();
+// In RAM and touching only RAM: the driver's interrupt runs with the flash cache off
+// (CONFIG_I2S_ISR_IRAM_SAFE), and it refuses a callback that is not. The task tells the core.
+bool IRAM_ATTR on_overflow(i2s_chan_handle_t, i2s_event_data_t *, void *) {
+  g_overflows = g_overflows + 1;
   return false;
 }
 
+void end_i2s() {
+  if (!g_rx) return;
+  i2s_channel_disable(g_rx);  // (an error if it never got that far: nothing to undo then)
+  i2s_del_channel(g_rx);
+  g_rx = nullptr;
+}
+
 void task(void *) {
-  for (;;) {
+  uint32_t seen = g_overflows;
+  while (!g_stop) {
     size_t got = 0;
-    const esp_err_t e = i2s_channel_read(g_rx, g_buf, sizeof g_buf, &got, pdMS_TO_TICKS(100));
+    const esp_err_t e = i2s_channel_read(g_rx, g_buf, kBufFrames * sizeof g_buf[0], &got, pdMS_TO_TICKS(100));
     const int64_t t = esp_timer_get_time();
+    if (g_overflows != seen) {
+      seen = g_overflows;
+      lm_audio_overflow();
+    }
     if (e != ESP_OK || got == 0) {
       g_read_errors++;
       continue;
@@ -101,6 +137,9 @@ void task(void *) {
     lm_audio_feed(g_buf, n, t);
     g_reads++;
   }
+  end_i2s();
+  g_ended = true;
+  vTaskDelete(nullptr);
 }
 
 bool start_i2s() {
@@ -122,35 +161,104 @@ bool start_i2s() {
   if (i2s_channel_init_std_mode(g_rx, &cfg) != ESP_OK) return false;
   i2s_event_callbacks_t cbs = {};
   cbs.on_recv_q_ovf = on_overflow;
-  i2s_channel_register_event_callback(g_rx, &cbs, nullptr);
+  if (i2s_channel_register_event_callback(g_rx, &cbs, nullptr) != ESP_OK) return false;
   return i2s_channel_enable(g_rx) == ESP_OK;
+}
+
+// The blocks of a capture that has ended (or never started) go back. Player mutex held.
+void free_blocks() {
+  lm_audio_end();  // the same pointer as g_core, once the core has it
+  heap_caps_free(g_core);
+  heap_caps_free(g_buf);
+  g_core = nullptr;
+  g_buf = nullptr;
+}
+
+uint32_t bytes_needed() {
+  return lm_audio_block_size() + lm_beat_block_size() + kTaskStack + kDmaBytes + kBufFrames * sizeof(int32_t) +
+         kDriverBytes;
+}
+
+bool start() {
+  constexpr uint32_t kCaps = MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT;  // not the low-power RAM
+  const size_t size = lm_audio_block_size(), align = lm_audio_block_align();
+  g_stop = g_ended = false;
+  g_frames = 0;
+  g_core = heap_caps_aligned_alloc(align < 4 ? 4 : align, size, kCaps);
+  g_buf = (int32_t *)heap_caps_malloc(kBufFrames * sizeof g_buf[0], kCaps);
+  const char *what = nullptr;
+  if (!g_core || !g_buf ||
+      !lm_audio_begin((uint8_t *)g_core, size, kMic.capture_hz, kMic.mic_delay_us, kMic.part, cycles)) {
+    what = "audio core";
+  } else if (!start_i2s()) {
+    what = "I2S";
+  } else if (xTaskCreate(task, "mic", kTaskStack, nullptr, kTaskPrio, nullptr) != pdPASS) {
+    what = "task";
+  }
+  if (what) {
+    end_i2s();
+    free_blocks();
+    Log().printf("[mic] %s start FAILED (SCK %d WS %d SD %d)\n", what, kMic.sck, kMic.ws, kMic.sd);
+    return false;
+  }
+  return true;
 }
 
 }  // namespace
 
 void begin() {
-  const size_t size = lm_audio_block_size(), align = lm_audio_block_align();
-  void *mem = heap_caps_aligned_alloc(align < 4 ? 4 : align, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-  if (!mem || !lm_audio_begin((uint8_t *)mem, size, kMic.capture_hz, kMic.mic_delay_us, kMic.part, cycles)) {
-    Log().printf("[mic] audio core init FAILED (%u B)\n", (unsigned)size);
-    if (mem) heap_caps_free(mem);
-    return;
-  }
-  if (!start_i2s()) {
-    Log().printf("[mic] I2S init FAILED (SCK %d WS %d SD %d)\n", kMic.sck, kMic.ws, kMic.sd);
-    return;
-  }
-  if (xTaskCreate(task, "mic", kTaskStack, nullptr, kTaskPrio, nullptr) != pdPASS) {
-    Log().printf("[mic] task create FAILED\n");
-    return;
-  }
-  g_up = true;
-  Log().printf("[mic] %s on SCK %d WS %d SD %d: %lu Hz capture, %lu B core + %lu B DMA\n", kMic.part, kMic.sck,
-               kMic.ws, kMic.sd, (unsigned long)kMic.capture_hz, (unsigned long)size,
-               (unsigned long)(kDmaBufs * kBufFrames * sizeof(int32_t)));
+  g_mic = Mic::kOff;
+  lm_audio_present(kMic.part);
+  Log().printf("[mic] %s on SCK %d WS %d SD %d: %lu Hz, %lu B while it listens (%lu core, %lu beat)\n", kMic.part,
+               kMic.sck, kMic.ws, kMic.sd, (unsigned long)kMic.capture_hz, (unsigned long)bytes_needed(),
+               (unsigned long)lm_audio_block_size(), (unsigned long)lm_beat_block_size());
 }
 
-void drain() { lm_audio_drain(esp_timer_get_time()); }
+void drain() {
+  if (g_mic == Mic::kAbsent) return;
+  const uint32_t now = millis();
+  const bool wanted = lm_audio_wanted(now);
+  if (g_mic == Mic::kStopping) {
+    if (!g_ended) return;
+    free_blocks();
+    g_mic = Mic::kOff;
+    Log().printf("[mic] off (nothing uses the sound); %lu B free\n", (unsigned long)esp_get_free_heap_size());
+  }
+  if (g_mic == Mic::kOn) {
+    if (!wanted) {
+      g_stop = true;
+      g_mic = Mic::kStopping;
+      return;
+    }
+    lm_audio_drain(esp_timer_get_time());
+    return;
+  }
+  if (!wanted) {
+    g_short = g_told = false;
+    g_retry_at = 0;
+    return;
+  }
+  if (g_retry_at != 0 && (int32_t)(now - g_retry_at) < 0) return;
+  // A mesh this lamp is a member of, a phone and an app keep their room: without it the effect
+  // runs on with no sound, as on a lamp with no microphone.
+  const uint32_t need = bytes_needed();
+  if (lm_heap_spare(need, false) && start()) {
+    g_mic = Mic::kOn;
+    g_short = g_told = false;
+    g_retry_at = 0;
+    Log().printf("[mic] on; %lu B free\n", (unsigned long)esp_get_free_heap_size());
+    return;
+  }
+  // The first retry comes soon: a mesh that was only listening gives its memory up (lm_mic_room).
+  g_retry_at = (now + (g_short ? kRetryMs : 200)) | 1;
+  if (g_short && !g_told) {
+    g_told = true;
+    Log().printf("[mic] no room to listen (needs %lu B, %lu free): the effect runs without sound\n",
+                 (unsigned long)need, (unsigned long)esp_get_free_heap_size());
+    if (lm_incident_capture) lm_incident_capture(lm_incident::kSoundNoRoom, "sound", (int32_t)need, 0);
+  }
+  g_short = true;
+}
 
 bool console(const char *line, size_t len) {
   if (len < 3 || strncasecmp(line, "MIC", 3) != 0) return false;
@@ -159,19 +267,27 @@ bool console(const char *line, size_t len) {
   if (!strncasecmp(rest, "TASKS", 5)) {
     // CPU share per task since the previous MIC TASKS (FreeRTOS run-time stats): who
     // starves the mic task. One line, busiest first.
-    static TaskStatus_t prev[32];
-    static UBaseType_t prev_n = 0;
-    static uint32_t prev_total = 0;
-    static TaskStatus_t cur[32];
+    // The last counts stay on the heap once it was asked for; the snapshot goes back.
+    constexpr UBaseType_t kTasks = 32;
+    struct Count { TaskHandle_t task; uint32_t ran; };
+    struct Last { Count at[kTasks]; UBaseType_t n; uint32_t total; };
+    static Last *last = nullptr;
+    if (!last) last = (Last *)calloc(1, sizeof(Last));
+    TaskStatus_t *cur = (TaskStatus_t *)malloc(sizeof(TaskStatus_t) * kTasks);
+    if (!last || !cur) {
+      free(cur);
+      Serial.printf("[mic] tasks: no memory\n");
+      return true;
+    }
     uint32_t total = 0;
-    const UBaseType_t n = uxTaskGetSystemState(cur, 32, &total);
-    const uint32_t dt = total - prev_total;
+    const UBaseType_t n = uxTaskGetSystemState(cur, kTasks, &total);
+    const uint32_t dt = total - last->total;
     struct Row { const char *name; uint32_t d; UBaseType_t prio; };
-    Row rows[32];
+    Row rows[kTasks];
     for (UBaseType_t i = 0; i < n; i++) {
       uint32_t before = 0;
-      for (UBaseType_t j = 0; j < prev_n; j++)
-        if (prev[j].xHandle == cur[i].xHandle) before = prev[j].ulRunTimeCounter;
+      for (UBaseType_t j = 0; j < last->n; j++)
+        if (last->at[j].task == cur[i].xHandle) before = last->at[j].ran;
       rows[i] = {cur[i].pcTaskName, cur[i].ulRunTimeCounter - before, cur[i].uxCurrentPriority};
     }
     for (UBaseType_t i = 1; i < n; i++)
@@ -182,9 +298,10 @@ bool console(const char *line, size_t len) {
       at += snprintf(line + at, sizeof line - at, " %s/%u %.0f%%", rows[i].name, (unsigned)rows[i].prio,
                      dt ? 100.0 * rows[i].d / dt : 0.0);
     Serial.printf("%s\n", line);  // direct: the log ring drops under load
-    memcpy(prev, cur, sizeof(TaskStatus_t) * n);
-    prev_n = n;
-    prev_total = total;
+    for (UBaseType_t i = 0; i < n; i++) last->at[i] = {cur[i].xHandle, cur[i].ulRunTimeCounter};
+    last->n = n;
+    last->total = total;
+    free(cur);
     return true;
   }
   if (!strncasecmp(rest, "RATE", 4)) {
@@ -205,8 +322,9 @@ bool console(const char *line, size_t len) {
   }
   uint32_t u[8];
   float f[7];
+  lm_audio_note_use();  // asking keeps it on for a few seconds, or turns it on
   if (!lm_audio_status(u, f, esp_timer_get_time())) {
-    Log().printf("[mic] not running (%s)\n", g_up ? "no core" : "init failed");
+    Log().printf("[mic] %s\n", g_short ? "off (no room to listen)" : "off (starting; ask again)");
     return true;
   }
   Log().printf(
@@ -228,6 +346,12 @@ bool console(const char *line, size_t len) {
 }
 
 }  // namespace audio_i2s
+
+extern "C" uint32_t lm_mic_room(void) {
+  using audio_i2s::Mic;
+  return (audio_i2s::g_short ? 1 : 0) |
+         (audio_i2s::g_mic == Mic::kOn || audio_i2s::g_mic == Mic::kStopping ? 2 : 0);
+}
 
 #else  // no mic on this board
 

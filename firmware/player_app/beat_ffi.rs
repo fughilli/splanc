@@ -13,7 +13,7 @@
 //!
 //! **No RAM until there is a beat to use.** Everything here (the node, the rings, the
 //! snapshots) is one heap block, [`Beat`]; the statics are a pointer and a few flags.
-//! - A microphone allocates it with its first hop, for good.
+//! - A microphone allocates it with its first hop, until its capture stops ([`mic_stopped`]).
 //! - Without one, a fixture allocates it only while an effect reads the beat's uniforms
 //!   ([`frame_out`]) and a neighbour sends one, and only if the heap can spare it
 //!   ([`heap_spare`]): else the effect runs on without a beat and the mesh asks again every
@@ -81,7 +81,7 @@ static mut MIC_MESH: Mesh = Mesh { off: 0, ok: false, me: 0 };
 /// and `snap_last` (the render task's).
 struct Beat {
     node: BeatNode,
-    /// A microphone feeds it: never freed.
+    /// A microphone feeds it: kept until its capture stops ([`mic_stopped`]).
     fed: bool,
     mesh: Mesh,
     /// The mesh offset the node runs on.
@@ -249,6 +249,25 @@ pub fn feed_onset(t_mesh_us: i64, onset: f32, low_flux: f32, level: f32) {
     }
 }
 
+/// The microphone's capture has stopped: free the block it fed. (An effect that still reads
+/// the beat gets one again from a neighbour's packets, [`keep_or_free`].)
+///
+/// # Safety
+/// Loop task, player mutex held (so [`frame_out`] is not running).
+pub(crate) unsafe fn mic_stopped() {
+    let p = BEAT.load(Ordering::Relaxed);
+    if !p.is_null() && (*p).fed {
+        (*p).fed = false;
+        release(p);
+    }
+}
+
+/// Bytes the beat allocates for a microphone's hops (its capture's memory check).
+#[no_mangle]
+pub extern "C" fn lm_beat_block_size() -> usize {
+    if STREAMS > 0 { core::mem::size_of::<Beat>() } else { 0 }
+}
+
 /// C ABI over [`feed_onset`].
 #[no_mangle]
 pub extern "C" fn lm_beat_feed_onset(t_mesh_us: i64, onset: f32, low_flux: f32, level: f32) {
@@ -388,6 +407,7 @@ unsafe fn run(p: *mut Beat, now_local: i64, hop: Option<(i64, f32, f32, f32)>) {
 /// The node's debug view now, and the mesh offset (mesh - local µs) it is taken under. Loop
 /// task; None without a node.
 pub fn debug_peek() -> Option<(splanc_beat::node::DebugView, i64)> {
+    crate::audio_ffi::note_use();
     let p = BEAT.load(Ordering::Relaxed);
     if p.is_null() {
         return None;
@@ -404,6 +424,7 @@ pub fn debug_peek() -> Option<(splanc_beat::node::DebugView, i64)> {
 /// Render task only (it owns the last-good copy).
 pub(crate) unsafe fn frame_out() -> Option<BeatOut> {
     WANTED.store(true, Ordering::Relaxed);
+    crate::audio_ffi::note_use();
     IN_RENDER.store(true, Ordering::SeqCst);
     let p = BEAT.load(Ordering::SeqCst);
     let out = if p.is_null() {

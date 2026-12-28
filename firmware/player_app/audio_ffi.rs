@@ -2,10 +2,12 @@
 //! (audio_i2s.cpp) drives, the hop handoff to the loop task, the `audio_*`
 //! uniform-pool values, the onset feed for the mesh beat tracker, and get_audio.
 //!
-//! **RAM only where there is a mic.** Every byte lives in one block the capture
-//! side allocates ([`lm_audio_block_size`]) and hands over in [`lm_audio_begin`];
-//! boards without a mic never call it, and this module's statics are a pointer
-//! and a few words.
+//! **RAM only while something listens.** Every byte lives in one block the capture
+//! side allocates ([`lm_audio_block_size`]), hands over in [`lm_audio_begin`] and takes
+//! back with [`lm_audio_end`]; boards without a mic never call them, and this module's
+//! statics are a pointer and a few words. The capture runs only while an effect reads the
+//! sound or the beat, or an app asks for it ([`note_use`], [`lm_audio_wanted`]): the mesh
+//! needs the memory otherwise.
 //!
 //! **Threads.**
 //! - The capture task owns [`Block::pipe`] and the producer end of the hop ring
@@ -115,6 +117,67 @@ const BLOCK_INIT: Block = Block {
     },
 };
 
+/// The capture stops this long after the last use (an effect change, an app's next poll).
+const IDLE_MS: u32 = 5_000;
+/// The board has a microphone: its name (NUL-terminated), null without one.
+static PRESENT: AtomicPtr<c_char> = AtomicPtr::new(core::ptr::null_mut());
+/// Something used the sound since the last [`lm_audio_wanted`].
+static USED: AtomicBool = AtomicBool::new(false);
+/// Loop task: when that was (ms, wrapping; 0 = not lately).
+static USED_MS: AtomicU32 = AtomicU32::new(0);
+
+/// An effect reads the sound or the beat, or an app asked for them: any task.
+#[inline]
+pub(crate) fn note_use() {
+    if MIC {
+        USED.store(true, Ordering::Relaxed);
+    }
+}
+
+/// C ABI over [`note_use`] (the MIC console).
+#[no_mangle]
+pub extern "C" fn lm_audio_note_use() {
+    note_use()
+}
+
+/// This board has a microphone called `mic` (NUL-terminated, never freed): apps are told so
+/// whether or not it is capturing.
+#[no_mangle]
+pub extern "C" fn lm_audio_present(mic: *const c_char) {
+    PRESENT.store(mic as *mut c_char, Ordering::Release);
+}
+
+/// Whether the capture should run now: used within the last [`IDLE_MS`]. Loop task.
+#[no_mangle]
+pub extern "C" fn lm_audio_wanted(now_ms: u32) -> bool {
+    if USED.load(Ordering::Relaxed) {
+        USED.store(false, Ordering::Relaxed);
+        USED_MS.store(now_ms.max(1), Ordering::Relaxed);
+    }
+    let at = USED_MS.load(Ordering::Relaxed);
+    let wanted = at != 0 && now_ms.wrapping_sub(at) < IDLE_MS;
+    if !wanted {
+        USED_MS.store(0, Ordering::Relaxed);
+    }
+    wanted
+}
+
+/// The capture has ended: forget the block and return it for the caller to free (null
+/// without one), and free the beat's.
+///
+/// # Safety
+/// Loop task, player mutex held (the render task reads the block under it), the capture task
+/// gone.
+#[no_mangle]
+pub unsafe extern "C" fn lm_audio_end() -> *mut u8 {
+    AUDIO_LIVE.store(false, Ordering::Release);
+    let p = BLOCK.load(Ordering::Acquire);
+    BLOCK.store(core::ptr::null_mut(), Ordering::Release);
+    OVERFLOW.store(false, Ordering::Relaxed);
+    super::beat_ffi::mic_stopped();
+    p as *mut u8
+}
+
 static BLOCK: AtomicPtr<Block> = AtomicPtr::new(core::ptr::null_mut());
 /// The driver reported a DMA overflow: the capture task re-anchors its clock.
 static OVERFLOW: AtomicBool = AtomicBool::new(false);
@@ -136,8 +199,9 @@ fn block() -> Option<&'static mut Block> {
         return None;
     }
     let p = BLOCK.load(Ordering::Acquire);
-    // SAFETY: set once by lm_audio_begin to a block that lives forever; each field
-    // has one writer context (see the module doc).
+    // SAFETY: lm_audio_begin's block. lm_audio_end takes it back on the loop task, with the
+    // capture task gone and the player mutex held, so no reader is inside; each field has
+    // one writer context (see the module doc).
     (!p.is_null()).then(|| unsafe { &mut *p })
 }
 
@@ -156,10 +220,11 @@ pub extern "C" fn lm_audio_block_align() -> usize {
 /// Take the block and start. `capture_hz`: 32000 (decimated) or 16000;
 /// `mic_delay_us`: the part's own latency; `mic`: its name (NUL-terminated);
 /// `cycles`: a free-running CPU cycle counter (optional, for hop_cycles).
-/// False (block untouched) on a bad size, alignment or rate, or a second call.
+/// False (block untouched) on a bad size, alignment or rate, or while it has one.
 ///
 /// # Safety
-/// Before the capture task exists; `mem` is `len` writable bytes that are never freed.
+/// Loop task (or boot), player mutex held, no capture task; `mem` is `len` writable bytes,
+/// not freed before [`lm_audio_end`] returns them.
 #[no_mangle]
 pub unsafe extern "C" fn lm_audio_begin(
     mem: *mut u8,
@@ -350,6 +415,7 @@ pub unsafe extern "C" fn lm_audio_drain(now_us: i64) {
 /// # Safety
 /// Under the player mutex.
 pub(crate) unsafe fn live_hop() -> Option<Hop> {
+    note_use();
     if !AUDIO_LIVE.load(Ordering::Acquire) {
         return None;
     }
@@ -410,8 +476,33 @@ impl PbExt for PbOut<'_> {
     }
 }
 
+/// The microphone's name, up to the `mic` field's 16 bytes (empty without one).
+fn mic_name<'a>() -> &'a [u8] {
+    let p = PRESENT.load(Ordering::Acquire);
+    if p.is_null() {
+        return &[];
+    }
+    // SAFETY: NUL-terminated and never freed (lm_audio_present).
+    unsafe {
+        let mut n = 0;
+        while n < 16 && *p.add(n) != 0 {
+            n += 1;
+        }
+        core::slice::from_raw_parts(p as *const u8, n)
+    }
+}
+
 fn write_state(w: &mut PbOut, b: Option<&Block>, since: u32, now_us: i64) {
-    let Some(b) = b else { return };
+    let Some(b) = b else {
+        // A microphone that isn't capturing: present, not running.
+        let name = mic_name();
+        if !name.is_empty() {
+            w.uint(1, 1);
+            w.bytes(3, name);
+            w.uint(4, FS as u64);
+        }
+        return;
+    };
     let lp = &b.lp;
     w.uint(1, 1);
     let running = lp.have && now_us.saturating_sub(lp.last_ingest_us) <= STALE_US;
@@ -486,6 +577,7 @@ fn write_state(w: &mut PbOut, b: Option<&Block>, since: u32, now_us: i64) {
 /// # Safety
 /// Loop task, player mutex held.
 pub(crate) unsafe fn push_audio(since: u32, now_us: i64, out: *mut u8, out_cap: usize) -> (i32, u32) {
+    note_use();
     let Some(b) = block() else { return (0, since) };
     let seq = b.lp.seq;
     if since != 0 && seq == since {
@@ -638,6 +730,7 @@ pub(crate) fn pcm_reap() {
 /// # Safety
 /// Loop task; `out` writable for `out_cap`.
 pub(crate) unsafe fn push_pcm(out: *mut u8, out_cap: usize) -> (i32, u32) {
+    note_use();
     const MAX: u32 = 1600; // 100 ms, 1.6 KB: inside the 2 KB reply buffer and TCP window
     let Some(ring) = PCM.load(Ordering::Relaxed).as_ref() else { return (0, 0) };
     let mut tmp = [0u8; MAX as usize];
@@ -686,9 +779,9 @@ pub(crate) fn pcm_commit(end: u32) {
     }
 }
 
-/// Whether this board has a microphone (the audio core was started).
+/// Whether this board has a microphone (capturing or not).
 pub(crate) fn has_mic() -> bool {
-    block().is_some()
+    MIC && (!PRESENT.load(Ordering::Acquire).is_null() || block().is_some())
 }
 
 /// get_audio -> audio_state, zero-copy into `out`. `now_us`: local µs.
@@ -700,6 +793,7 @@ pub(crate) unsafe fn handle_get_audio(frame: &[u8], now_us: i64, out: *mut u8, o
         Some(CArm::GetAudio(m)) => m.since_seq(),
         _ => 0,
     };
+    note_use();
     let b = block().map(|b| &*b);
     write_arm(out, out_cap, ARM_AUDIO_STATE, |w| write_state(w, b, since, now_us))
 }

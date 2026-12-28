@@ -9,8 +9,9 @@
 use ledmapper_pb::ledmapper_::v1_ as pb;
 use ledmapper_player_ffi::audio_ffi::{
     lm_audio_begin, lm_audio_block_align, lm_audio_block_size, lm_audio_drain, lm_audio_feed, lm_audio_overflow,
-    lm_mesh_time_offset, AUDIO_LIVE, BEAT_FEED_LOG, FRAME_BYTES,
+    lm_audio_end, lm_audio_present, lm_audio_wanted, lm_mesh_time_offset, AUDIO_LIVE, BEAT_FEED_LOG, FRAME_BYTES,
 };
+use ledmapper_player_ffi::beat_mesh::status as beat_status;
 use ledmapper_player_ffi::clock_ffi::lm_clock_test_set_mono_us;
 use ledmapper_player_ffi::{lm_fx_load, lm_fx_set_active, lm_fx_shade, lm_fx_update, lm_player_handle, lm_player_init};
 use micropb::{MessageDecode, MessageEncode, PbEncoder};
@@ -192,4 +193,31 @@ fn audio_uniforms_beat_feed_and_get_audio() {
     unsafe { lm_audio_drain(t + 600_000) };
     assert!(!AUDIO_LIVE.load(Ordering::Relaxed));
     assert!(!get_audio(0, t + 600_000).running);
+
+    // On demand. A lamp that has the microphone says so whether it captures or not.
+    lm_audio_present(c"T5848".as_ptr());
+    assert!(lm_audio_wanted(1_000), "used above");
+    assert!(lm_audio_wanted(5_900), "for a few seconds after the last use");
+    assert!(!lm_audio_wanted(6_100), "then not");
+    assert!(beat_status().0, "the hops made the beat's block");
+    // The capture has ended: the block comes back, the beat's is freed, readers see no sound.
+    assert_eq!(unsafe { lm_audio_end() }, p);
+    assert!(!beat_status().0 && !AUDIO_LIVE.load(Ordering::Relaxed));
+    unsafe { lm_audio_drain(t + 700_000) };
+    let s = get_audio(0, t + 700_000);
+    assert!(s.supported && !s.running && s.mic.as_str() == "T5848", "{s:?}");
+    // An app that asks, or a frame of an effect that reads the sound, wants it again.
+    assert!(lm_audio_wanted(7_000), "get_audio");
+    assert!(!lm_audio_wanted(13_000));
+    read();
+    assert!(lm_audio_wanted(14_000), "a frame");
+    // And it can start again.
+    unsafe {
+        assert!(lm_audio_begin(p, words * 8, 32_000, 0, c"T5848".as_ptr(), None));
+        let t = feed(0.1, t + 4_000_000, false);
+        lm_audio_drain(t + 300);
+        assert!(get_audio(0, t + 400).running && beat_status().0);
+        assert_eq!(lm_audio_end(), p);
+        assert!(lm_audio_end().is_null());
+    }
 }

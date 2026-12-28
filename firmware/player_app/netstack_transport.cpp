@@ -2241,6 +2241,9 @@ constexpr uint32_t kRxStallUs = 50000;
 // the RX vector and offers every frame to the mesh before the STA path. (The M3a spike
 // image, LM_MESH_SPIKE, keeps its own path there while the mainline mesh is off.)
 #include "mesh_glue.h"
+// The microphone's memory (audio_i2s.cpp; absent from the loader): bit 0 = an effect wants it
+// and there is no room, bit 1 = it has it.
+extern "C" uint32_t lm_mic_room(void) __attribute__((weak));
 
 // [loop] slow ns: where a netstack pass over 50 ms went (ctrldrop loopstall). Each mark
 // closes a fixed segment (a skipped mark's time falls into the next one); the destructor
@@ -4192,6 +4195,10 @@ void netstack_loop() {
   // Discovery steps aside while a BLE central sets the lamp up (#1360; mesh_disc_pause.h):
   // before the pass, so a paused mesh isn't serviced.
   lm_mesh::discovery_central(improv_ble_central_connected(), improv_ble_phone_used() || any_client());
+  if (lm_mic_room) {
+    const uint32_t mic = lm_mic_room();
+    lm_mesh::discovery_sound(mic & 1, mic & 2);
+  }
   lm_mesh::discovery_retry();  // a discovery that found no room tries again (bounded backoff)
   if (g_mesh) lm_mesh::service(st == DONE);
   probe.mark(kSegMesh);
