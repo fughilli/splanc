@@ -26,7 +26,8 @@ import { deviceHasLoops } from "../../net/loop";
 import { LoopCard } from "./loopCard";
 import { appState } from "../app/state";
 import { deviceProber } from "../../net/deviceProber";
-import { bridgeHub, lampUrl } from "../../net/bridgeHub";
+import { bridgeHub } from "../../net/bridgeHub";
+import { bridgeDevices, isReachable } from "../app/lampList";
 import { bridgeStatus, openBridgeSheet } from "./bridgeSheet";
 import { deviceHostKey } from "../../net/connectionRegistry";
 import {
@@ -298,23 +299,6 @@ function collapsible(key: string, label: string, count: number, body: HTMLElemen
   });
   wrap.append(header, body);
   return wrap;
-}
-
-/** A fixture of the paired bridge: its saved record, or one made up from what the bridge
- * says until it has been connected once. */
-function bridgeDevices(devices: readonly KnownDevice[]): KnownDevice[] {
-  if (!bridgeHub.paired) return [];
-  const saved = new Map<string, KnownDevice>();
-  for (const d of devices) {
-    const p = bridgeHub.lamp({ mac: d.bleMac, url: d.wssUrl });
-    if (p && !saved.has(p.id)) saved.set(p.id, d);
-  }
-  return bridgeHub.players
-    .map((p): KnownDevice => {
-      const url = lampUrl(p);
-      return saved.get(p.id) ?? { id: deviceIdForUrl(url), wssUrl: url, label: p.name, bleMac: normalizeMac(p.id), named: true, lastSeen: "", ...(p.fw ? { fwVersion: p.fw } : {}) };
-    })
-    .sort((a, b) => a.label.localeCompare(b.label));
 }
 
 /** The bridge's own row; tapping it opens its sheet. */
@@ -663,12 +647,6 @@ function deviceRow(
 }
 
 /** Heard on the network, by this browser or by the bridge. */
-function isReachable(dev: KnownDevice, found = discovery.view()): boolean {
-  if (deviceProber.isReachable(dev.id) || found.matched.has(dev.id)) return true;
-  const lamp = bridgeHub.lamp({ mac: dev.bleMac, url: dev.wssUrl });
-  return lamp !== undefined && bridgeHub.reach(lamp) === "reachable";
-}
-
 /** Not reachable is a finding by now, not just "not asked yet". */
 function hasLooked(dev: KnownDevice): boolean {
   const lamp = bridgeHub.lamp({ mac: dev.bleMac, url: dev.wssUrl });

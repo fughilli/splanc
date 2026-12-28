@@ -21,7 +21,7 @@ import { nativeSocketFactory } from "../../net/nativeSocket";
 import { isBleUrl } from "../../net/bleTransport";
 import { bridgeHub } from "../../net/bridgeHub";
 import { LampPath, type LampPathName } from "../../net/lampPath";
-import { deviceStore } from "../../store/deviceStore";
+import { deviceStore, type KnownDevice } from "../../store/deviceStore";
 import { currentSelection, loadSelection } from "../../store/activeSelection";
 import { logEvent, setAppLogRedaction } from "../../store/appLogStore";
 import { connTransition, opaqueDeviceId } from "../../store/appLog";
@@ -842,6 +842,28 @@ class AppState {
       // Not when the bridge has the lamp in use, or when it was just looked for in vain.
       directFirst: () => !bridgeHub.holds(ref) && (!deviceProber.hasProbed(devId) || deviceProber.isReachable(devId)),
     });
+  }
+
+  /** Another lamp beside the current one (Show Mode's others), its best way first; it
+   * reconnects by itself. Null: nothing here can reach it without asking the user. */
+  openPeer(dev: Pick<KnownDevice, "id" | "wssUrl">, changed: () => void): { client: LedMapperClient; close: () => void } | null {
+    const trusted = deviceStore.wssTrusted(dev.wssUrl);
+    const factory = this.lampPath(dev.id, dev.wssUrl, trusted)?.factory ?? nativeSocketFactory();
+    if ((!factory && !trusted) || isBleUrl(dev.wssUrl)) return null;
+    const client = new LedMapperClient(dev.wssUrl, factory ? { socketFactory: factory, certTrustPossible: false } : { trustedBefore: true });
+    client.events = { onConnected: changed, onDisconnected: changed };
+    // This lamp alone, not its mesh.
+    client.setMeshTargets([]);
+    connectionRegistry.register(client);
+    void client.connect().catch(() => undefined);
+    return {
+      client,
+      close: () => {
+        client.events = {};
+        connectionRegistry.unregister(client);
+        client.close();
+      },
+    };
   }
 
   /** The bridge can't be reached and this browser hasn't used the lamp's own address yet:

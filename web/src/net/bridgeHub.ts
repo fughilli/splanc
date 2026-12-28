@@ -251,6 +251,13 @@ class BridgeHub {
     return this.client?.welcome?.lan?.page ?? loadCreds()?.lan?.page ?? null;
   }
 
+  /** Lock fixtures to this app, or free them: others at the bridge can't change them then. */
+  async lock(on: boolean, ids: readonly string[]): Promise<void> {
+    if (!this.client || ids.length === 0) return;
+    const r = await this.client.query("lock", { on }, [...ids]);
+    if (!r.ok) throw new Error(r.error ?? "the bridge refused");
+  }
+
   // -- pairing ---------------------------------------------------------------------------
 
   async pair(code: string, name: string, relay = DEFAULT_RELAY): Promise<void> {

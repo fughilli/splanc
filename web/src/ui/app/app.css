@@ -5909,3 +5909,60 @@ body.is-locked {
   font: 12px var(--font-mono);
   color: var(--text-dim);
 }
+/* Show Mode's Fixtures sheet. */
+.show-lamps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.show-lamp {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.show-lamp-line {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 44px;
+}
+.show-lamp-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.show-lamp-name,
+.show-lamp-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.show-lamp-sub {
+  color: var(--text-dim);
+  font-size: var(--f-caption);
+}
+.show-lamp-room {
+  padding-inline: var(--sp-3);
+}
+.show-lamp-room h3,
+.show-lamp-lock span {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--f-body);
+}
+.show-lamp-lock {
+  padding-inline: var(--sp-3);
+}
+.show-lamp [hidden],
+.show-lamp-line [hidden] {
+  display: none;
+}
+.show-lamp .k-slider {
+  margin: 0;
+}

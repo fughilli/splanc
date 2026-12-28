@@ -69,6 +69,7 @@ export function KeypointStrip(opts: KeypointStripOpts): KeypointStrip {
       const c = live();
       if (!c || !fromKp || !toKp) return;
       c.blendKeypoints(morphWeights(pos, fromKp, toKp), { deck });
+      opts.onApplied?.();
     },
   };
 

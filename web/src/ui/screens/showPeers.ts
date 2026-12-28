@@ -86,9 +86,14 @@ class Peer {
     if (on) void this.sync();
   }
 
-  forget(): void {
-    this.given = [null, null];
-    this.running = [false, false];
+  forgetDeck(deck: 0 | 1): void {
+    this.given[deck] = null;
+    this.running[deck] = false;
+  }
+
+  private forget(): void {
+    this.forgetDeck(0);
+    this.forgetDeck(1);
     this.epoch = null;
     this.clockAt = -Infinity;
   }
@@ -177,9 +182,13 @@ class Peer {
     this.clockAt = -Infinity;
   }
 
-  close(): void {
+  /** `clear`: take the effects of these decks off the lamp first. */
+  close(clear: readonly (0 | 1)[] = []): void {
+    const c = this.up;
     this.closed = true;
-    this.link?.close();
+    const done = (): void => this.link?.close();
+    if (!c || clear.length === 0) done();
+    else void Promise.allSettled(clear.map((d) => c.setEffect("", d))).then(done);
   }
 }
 
@@ -247,7 +256,7 @@ export class ShowPeers {
   /** The same effect cued again: it starts over from its defaults. */
   restart(deck: 0 | 1): void {
     this.values[deck] = [];
-    for (const p of this.peers.values()) p.forget();
+    for (const p of this.peers.values()) p.forgetDeck(deck);
     this.sync();
   }
 
@@ -289,7 +298,9 @@ export class ShowPeers {
     if (!this.held) this.each((_c, p) => void p.sync());
   }
 
-  dispose(): void {
-    this.setLamps([]);
+  /** The show is over. `clear`: decks whose effect comes off the lamps. */
+  dispose(clear: readonly (0 | 1)[] = []): void {
+    for (const p of this.peers.values()) p.close(clear);
+    this.peers.clear();
   }
 }
