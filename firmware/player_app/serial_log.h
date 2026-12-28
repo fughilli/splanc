@@ -126,6 +126,15 @@ class RingLog : public Print {
     if (n == 0) n = put_formatted(fmt, ap);
     return n;
   }
+  // printf for a task with a small stack: only ever a record. Formatting takes ~2 KB of the
+  // caller's stack; a line that can't be a record keeps its format string, without its values.
+  size_t recordf(const char *fmt, ...) __attribute__((format(printf, 2, 3))) {
+    va_list ap;
+    va_start(ap, fmt);
+    const size_t n = put_record(fmt, ap);
+    va_end(ap);
+    return n ? n : write(reinterpret_cast<const uint8_t *>(fmt), strlen(fmt));
+  }
   // Always text (formatted now): what a decoder must read before it has the strings (the
   // build line, LOGSTR answers).
   size_t textf(const char *fmt, ...) __attribute__((format(printf, 2, 3))) {

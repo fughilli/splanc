@@ -4171,6 +4171,65 @@ py_test(
     ],
 )
 
+filegroup(
+    name = "esp32c6_netstack_splancmini_elf",
+    srcs = [":esp32c6_netstack_splancmini"],
+    output_group = "elf",
+)
+
+# splanc.mini's own tasks (board power, motion sensors, microphone) on top of the player's:
+# their stacks are sized to the byte, so the mesh fits next to them (#2110).
+py_test(
+    name = "splancmini_stack_bound_test",
+    srcs = ["tests/test_stack_bound.py"],
+    data = [
+        "audio_i2s.cpp",
+        "audio_i2s.h",
+        "boot_mark.h",
+        "clock_watch.h",
+        "console_watch.h",
+        "deflog.h",
+        "devlog.h",
+        "devlog_keep.h",
+        "devlog_wire.h",
+        "fs_write_queue.h",
+        "fx_sel_tag.h",
+        "main.cpp",
+        "mesh_disc_pause.h",
+        "mini_board.cpp",
+        "mini_board.h",
+        "mini_power.h",
+        "pdm.h",
+        "planned_restart.h",
+        "player_module.h",
+        "restart_quiesce.h",
+        "safe_start.cpp",
+        "safe_start.h",
+        "safe_start_core.h",
+        "sensor_bus.cpp",
+        "serial_log.h",
+        "stack_bound.json",
+        "stack_bound_splancmini.json",
+        "systimer_guard.h",
+        "telemetry.h",  # render health (#1424)
+        "telemetry_record.h",
+        "unmapped_layout.h",
+        ":esp32c6_netstack_splancmini_elf",
+        "@embedded//tools:riscv_objdump",
+    ],
+    env = {
+        "ELF": "$(rlocationpath :esp32c6_netstack_splancmini_elf)",
+        "OBJDUMP": "$(rlocationpath @embedded//tools:riscv_objdump)",
+        "ROOTS": "$(rlocationpath stack_bound_splancmini.json)",
+    },
+    main = "tests/test_stack_bound.py",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        "//tools/stack_bound:stack_bound_lib",
+        "@rules_python//python/runfiles",
+    ],
+)
+
 # A crossfade glide advanced every frame (set_crossfade{duration_ms}, "xf_ramp") and
 # start values for a staged effect load (set_uniforms{effect_id}, "fx_values_for").
 # Own binary: fresh process-global FFI state.

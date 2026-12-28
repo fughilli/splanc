@@ -65,6 +65,7 @@ struct RailTrace {
   int16_t ma[kTraceN];
 };
 RTC_NOINIT_ATTR RailTrace g_trace;
+volatile bool g_trace_ready = false;
 
 void trace_print(const char *why) {
   if (g_trace.magic != kTraceMagic || g_trace.n == 0 || g_trace.n > kTraceN) return;
@@ -121,7 +122,7 @@ bool bus_up() {
   const esp_err_t e = i2c_new_master_bus(&bc, &g_bus);
   if (e != ESP_OK) {
     g_bus = nullptr;
-    Log().printf("[mini] LP I2C bus create failed: %d\n", e);
+    Log().recordf("[mini] LP I2C bus create failed: %d\n", e);
     return false;
   }
   return true;
@@ -230,7 +231,7 @@ bool pd_identity_fix() {
   if (xfer(kAddrPd, w, sizeof w, nullptr, 0) != 0) return false;
   uint8_t r[25];
   const bool ok = pd_read(kPdRegTxIdentity, r, sizeof r) == (int)sizeof r && memcmp(r, v, sizeof r) == 0;
-  Log().printf("[mini] pd identity: id header %08lx -> %08lx, ufp vdo %08lx: %s\n", (unsigned long)hdr,
+  Log().recordf("[mini] pd identity: id header %08lx -> %08lx, ufp vdo %08lx: %s\n", (unsigned long)hdr,
                (unsigned long)want, (unsigned long)rd_le32(r + 13), ok ? "ok" : "readback differs");
   return true;  // written (a part that ignores the write is logged, not retried forever)
 }
@@ -241,7 +242,7 @@ bool ina_setup(int i) {
   const uint8_t a = kInas[i].addr;
   if (!rd16be(a, kInaRegMfr, &mfr) || !rd16be(a, kInaRegDie, &die) || mfr != kInaMfrId ||
       die != kInaDieId) {
-    Log().printf("[mini] INA226 0x%02x: id %04x/%04x (want %04x/%04x)\n", a, mfr, die, kInaMfrId,
+    Log().recordf("[mini] INA226 0x%02x: id %04x/%04x (want %04x/%04x)\n", a, mfr, die, kInaMfrId,
                  kInaDieId);
     return false;
   }
@@ -259,7 +260,7 @@ bool g_exp_up = false;
 bool exp_setup() {
   uint8_t id = 0;
   if (!rd8(kAddrExpander, kExpRegId, &id) || id != kExpId) {
-    Log().printf("[mini] AW9523B: id %02x (want %02x)\n", id, kExpId);
+    Log().recordf("[mini] AW9523B: id %02x (want %02x)\n", id, kExpId);
     return false;
   }
   for (const RegWrite &w : kExpInit) {
@@ -315,7 +316,7 @@ void rail_soft_ramp(uint32_t t0) {
   // 8-bit: the C6's LEDC runs from the 40 MHz XTAL here, so 40 kHz leaves 1000 counts (10-bit
   // attach fails); 256 steps is plenty for a 60-step ramp.
   if (!ledcAttach(kGpioRail12V, kRampHz, 8)) {
-    Log().printf("[mini] rail ramp: PWM attach failed, stepping\n");
+    Log().recordf("[mini] rail ramp: PWM attach failed, stepping\n");
     gpio_set_level((gpio_num_t)kGpioRail12V, 1);
     return;
   }
@@ -357,7 +358,7 @@ void task(void *) {
       if (first) {
         uint16_t id = 0;
         const bool tmp = rd16be(kAddrTemp, kTmpRegId, &id) && tmp117_id_ok(id);
-        Log().printf("[mini] up: ina %d%d%d%d expander %d tmp117 %d (id %04x)\n", g_ina_up[0],
+        Log().recordf("[mini] up: ina %d%d%d%d expander %d tmp117 %d (id %04x)\n", g_ina_up[0],
                      g_ina_up[1], g_ina_up[2], g_ina_up[3], g_exp_up, tmp, id);
       }
     }
@@ -400,13 +401,13 @@ void task(void *) {
       memcpy(raw + 6, rdo, 4);
       if (s.pd_ok && memcmp(raw, last_raw, sizeof raw) != 0) {
         memcpy(last_raw, raw, sizeof raw);
-        Log().printf("[mini] pd raw: 0x34[%d]=%02x%02x%02x%02x%02x%02x 0x35[%d]=%02x%02x%02x%02x\n", np,
+        Log().recordf("[mini] pd raw: 0x34[%d]=%02x%02x%02x%02x%02x%02x 0x35[%d]=%02x%02x%02x%02x\n", np,
                      pdo[0], pdo[1], pdo[2], pdo[3], pdo[4], pdo[5], nr, rdo[0], rdo[1], rdo[2], rdo[3]);
       }
       const Contract c = s.pd_ok ? contract_from(pdo, rdo) : Contract{};
       if (s.pd_ok && (first || c.pd != s.contract.pd || c.mv != s.contract.mv ||
                       c.ma != s.contract.ma)) {
-        Log().printf("[mini] pd contract: %s %lu mV %lu mA%s\n", c.pd ? "PD" : "none (USB default)",
+        Log().recordf("[mini] pd contract: %s %lu mV %lu mA%s\n", c.pd ? "PD" : "none (USB default)",
                      (unsigned long)c.mv, (unsigned long)c.ma, c.mismatch ? " MISMATCH" : "");
       }
       s.contract = c;
@@ -442,12 +443,12 @@ void task(void *) {
         gpio_set_level((gpio_num_t)kGpioRail12V, 0);
       }
       sel_out = ro.sel_12v;
-      Log().printf("[mini] rail switch -> %s (GPIO15=%d)\n", sel_out ? "12 V" : "5 V", sel_out);
+      Log().recordf("[mini] rail switch -> %s (GPIO15=%d)\n", sel_out ? "12 V" : "5 V", sel_out);
     }
     if (r12_since && sel_out && rail.state() == Rail::kReady && now - r12_since > 5000) {
       nvs_put("mini_r12try", 0);
       r12_since = 0;
-      Log().printf("[mini] 12 V rail held 5 s: confirmed\n");
+      Log().recordf("[mini] 12 V rail held 5 s: confirmed\n");
     }
     if (!sel_out) r12_since = 0;
     while (tracing) {
@@ -463,7 +464,7 @@ void task(void *) {
       if (t - trace_t0 >= 600 || g_trace.n >= kTraceN) {
         g_trace.done = 1;
         tracing = false;
-        trace_print("live");
+        g_trace_ready = true;  // the loop task prints it (board_log)
         break;
       }
       vTaskDelay(pdMS_TO_TICKS(5));
@@ -560,10 +561,10 @@ constexpr uint8_t kImuRegSignalPathReset = 0x02, kImuRegTemp1 = 0x09, kImuRegAcc
                   kImuRegWhoAmI = 0x75, kImuRegDriveConfig2 = 0x04, kImuRegIntfConfig1 = 0x36;
 constexpr uint8_t kImuOdr200 = 0x08;  // ODR code 8 = 200 Hz
 constexpr uint32_t kImuPeriodMs = 5;
-// 0.48 s at 200 Hz: the loop task drains it between renders (its passes take up to ~90 ms).
+// 0.32 s at 200 Hz: the loop task drains it between renders (its passes take up to ~90 ms).
 // Memory is short here (the mesh needs one 54 KB piece), so 16 bytes a sample: the time is the
 // low 32 bits of esp_timer, which imu_feed widens again.
-constexpr int kImuRing = 96;
+constexpr int kImuRing = 64;
 struct ImuSample {
   int16_t a[3], g[3];
   uint32_t t_us;
@@ -579,7 +580,7 @@ volatile uint32_t g_imu_samples = 0, g_imu_errors = 0, g_imu_drops = 0;
 bool imu_setup() {
   uint8_t who = 0;
   if (!rd8(kImuAddr, kImuRegWhoAmI, &who) || who != kImuWho) {
-    Log().printf("[mini] ICM-42670: WHO_AM_I %02x (want %02x)\n", who, kImuWho);
+    Log().recordf("[mini] ICM-42670: WHO_AM_I %02x (want %02x)\n", who, kImuWho);
     return false;
   }
   wr8(kImuAddr, kImuRegSignalPathReset, 0x10);  // SOFT_RESET_DEVICE_CONFIG
@@ -592,12 +593,12 @@ bool imu_setup() {
   if (rd8(kImuAddr, kImuRegDriveConfig2, &drv)) wr8(kImuAddr, kImuRegDriveConfig2, drv & ~0x3Fu);
   rd8(kImuAddr, kImuRegIntfConfig1, &intf2);
   rd8(kImuAddr, kImuRegDriveConfig2, &drv2);
-  Log().printf("[mini] ICM-42670 intf_config1 %02x->%02x drive_config2 %02x->%02x\n", intf, intf2, drv, drv2);
+  Log().recordf("[mini] ICM-42670 intf_config1 %02x->%02x drive_config2 %02x->%02x\n", intf, intf2, drv, drv2);
   bool ok = wr8(kImuAddr, kImuRegGyroConfig0, (1u << 5) | kImuOdr200) &&  // ±1000 dps
             wr8(kImuAddr, kImuRegAccelConfig0, (1u << 5) | kImuOdr200) &&  // ±8 g
             wr8(kImuAddr, kImuRegPwrMgmt0, 0x0F);  // gyro + accel low-noise
   vTaskDelay(pdMS_TO_TICKS(50));  // gyro start-up
-  Log().printf("[mini] ICM-42670 up (who %02x): ±8 g, ±1000 dps, 200 Hz%s\n", who, ok ? "" : " CONFIG FAILED");
+  Log().recordf("[mini] ICM-42670 up (who %02x): ±8 g, ±1000 dps, 200 Hz%s\n", who, ok ? "" : " CONFIG FAILED");
   return ok;
 }
 
@@ -625,7 +626,7 @@ struct MagSample {
   float ut[3];
   uint64_t t_us;
 };
-constexpr int kMagRing = 16;
+constexpr int kMagRing = 8;  // 0.4 s
 MagSample g_mag_ring[kMagRing];
 volatile uint32_t g_mag_head = 0, g_mag_tail = 0;
 volatile bool g_mag_up = false, g_baro_up = false;
@@ -637,7 +638,7 @@ bool mag_setup() {
   wr8(kMagAddr, kMagRegCtrl1, kMagCtrl1SwReset);
   vTaskDelay(pdMS_TO_TICKS(20));
   if (!rd8(kMagAddr, kMagRegProductId, &id) || id != kMagProductId) {
-    Log().printf("[mini] MMC5603: product id %02x (want %02x)\n", id, kMagProductId);
+    Log().recordf("[mini] MMC5603: product id %02x (want %02x)\n", id, kMagProductId);
     return false;
   }
   // One SET then RESET pulse re-magnetizes the bridge; Auto_SR on every measurement then
@@ -647,7 +648,7 @@ bool mag_setup() {
   ok = ok && wr8(kMagAddr, kMagRegCtrl0, kMagCtrl0DoReset);
   vTaskDelay(pdMS_TO_TICKS(1));
   ok = ok && wr8(kMagAddr, kMagRegCtrl0, kMagCtrl0TakeMeasM | kMagCtrl0AutoSr);
-  Log().printf("[mini] MMC5603 up: 20 Hz, auto set/reset%s\n", ok ? "" : " CONFIG FAILED");
+  Log().recordf("[mini] MMC5603 up: 20 Hz, auto set/reset%s\n", ok ? "" : " CONFIG FAILED");
   return ok;
 }
 
@@ -681,13 +682,13 @@ bool baro_setup() {
   vTaskDelay(pdMS_TO_TICKS(3));
   // 0x50 / 0x51: the BMP580/581 family's chip ids.
   if (!rd8(kBaroAddr, kBaroRegChipId, &id) || (id != 0x50 && id != 0x51)) {
-    Log().printf("[mini] BMP580: chip id %02x (want 50/51)\n", id);
+    Log().recordf("[mini] BMP580: chip id %02x (want 50/51)\n", id);
     return false;
   }
   uint8_t por;
   rd8(kBaroAddr, kBaroRegIntStatus, &por);  // clears the power-on-reset flag
   const bool ok = wr8(kBaroAddr, kBaroRegOsr, kBaroOsr) && wr8(kBaroAddr, kBaroRegOdr, kBaroForced);
-  Log().printf("[mini] BMP580 up (id %02x): forced mode, 10 Hz, osr_p x4%s\n", id, ok ? "" : " CONFIG FAILED");
+  Log().recordf("[mini] BMP580 up (id %02x): forced mode, 10 Hz, osr_p x4%s\n", id, ok ? "" : " CONFIG FAILED");
   return ok;
 }
 
@@ -850,8 +851,13 @@ void power_watchdog(void *) {
     g_wdog_held = false;
   }
 }
-// The watchdog's changes, in the log. Loop task.
-void watchdog_log() {
+// What the board's small tasks leave for the log: the rail trace and the watchdog's changes.
+// Loop task.
+void board_log() {
+  if (g_trace_ready) {
+    g_trace_ready = false;
+    trace_print("live");
+  }
   static bool logged = false;
   const bool held = g_wdog_held;
   if (held == logged) return;
@@ -863,9 +869,14 @@ void watchdog_log() {
     Log().printf("[mini] WATCHDOG: power task back: expander released\n");
   }
 }
+// Stack bytes, held to each task's worst case by splancmini_stack_bound_test. These tasks and
+// what they call log with recordf only: formatting a line would take 2 KB more.
+constexpr uint32_t kPdEarlyStack = 1920;
+constexpr uint32_t kImuStack = 1792;
+constexpr uint32_t kPowerStack = 2432;
 void early() {
   if (!g_bus_mtx) g_bus_mtx = xSemaphoreCreateMutex();
-  if (xTaskCreate(pd_early_task, "mini_pdid", 3072, nullptr, configMAX_PRIORITIES - 2, nullptr) != pdPASS) {
+  if (xTaskCreate(pd_early_task, "mini_pdid", kPdEarlyStack, nullptr, configMAX_PRIORITIES - 2, nullptr) != pdPASS) {
     Log().printf("[mini] pd task create FAILED\n");
   }
 }
@@ -907,10 +918,10 @@ void begin() {
   gpio_set_level((gpio_num_t)kGpioQwiicEnN, g_qwiic_on ? 0 : 1);
   if (g_qwiic_on) delay(5);  // the switch's soft start + a module's power-on
   if (!g_bus_mtx) g_bus_mtx = xSemaphoreCreateMutex();
-  if (xTaskCreate(imu_task, "mini_imu", 3072, nullptr, 5, nullptr) != pdPASS) {
+  if (xTaskCreate(imu_task, "mini_imu", kImuStack, nullptr, 5, nullptr) != pdPASS) {
     Log().printf("[mini] imu task create FAILED\n");
   }
-  if (xTaskCreate(task, "mini", 4096, nullptr, 6, &g_task) != pdPASS) {
+  if (xTaskCreate(task, "mini", kPowerStack, nullptr, 6, &g_task) != pdPASS) {
     g_task = nullptr;
     Log().printf("[mini] task create FAILED\n");
   }
@@ -956,7 +967,7 @@ void set_port(int port, bool on) {
 void clear_faults() { g_clear = true; }
 
 void imu_feed() {
-  watchdog_log();
+  board_log();
   uint32_t t = g_imu_tail, mt = g_mag_tail;
   const uint32_t h = g_imu_head, mh = g_mag_head;
   if (t == h && mt == mh) return;

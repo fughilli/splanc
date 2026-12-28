@@ -64,7 +64,7 @@ constexpr MicConfig kMic = {18, 19, 20, 32000, 0, "T5848"};
 // One DMA buffer = 5 ms of frames; 4 of them = 20 ms of slack before the queue overflows.
 constexpr uint32_t kBufFrames = kMic.capture_hz / 200;
 constexpr uint32_t kDmaBufs = 4;
-constexpr uint32_t kTaskStack = 4096;
+constexpr uint32_t kTaskStack = 1792;  // splancmini_stack_bound_test
 // Above loopTask (9), which runs 50-90 ms passes (TLS, netstack, effect updates): below it
 // the mic task waited those out and the 20 ms of DMA buffers were overwritten, silently
 // (no queue overflow is reported for it), losing 40-75 % of the audio (MIC TASKS / MIC RATE
