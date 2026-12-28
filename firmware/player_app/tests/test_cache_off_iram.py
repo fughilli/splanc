@@ -194,19 +194,28 @@ def callees(insns):
     return out
 
 
+def base(n):
+    """A function's source name: without GCC's clone suffixes (read_status_iram.constprop.0,
+    foo.isra.0, foo.part.1) and without the " @addr" a duplicate name gets here."""
+    return re.split(r"[. ]", n, maxsplit=1)[0]
+
+
 def check(funcs, syms):
     """List of problems (empty = pass) and the set of functions checked."""
     problems = []
     by_addr = {a: n for n, (a, _) in funcs.items()}
     # Every function that opens a window must be a declared root (or the stock lock).
     for n, (_a, insns) in funcs.items():
-        if n in ROOTS or n in STOCK_CALLERS:
+        if base(n) in ROOTS or base(n) in STOCK_CALLERS:
             continue
         if any(t == "spi1_start" for _x, t in callees(insns)):
             problems.append(
                 f"{n} calls spi1_start but is not in ROOTS: add it (and keep it in IRAM)"
             )
-    start = [r for r in ROOTS]
+    # A root may be in the image only as a GCC clone (read_status_iram.constprop.0): check
+    # every function whose source name is a root.
+    start = [n for n in funcs if base(n) in ROOTS]
+    start += [r for r in ROOTS if not any(base(n) == r for n in funcs)]  # reported missing
     for pat in INDIRECT:
         hits = [n for n in funcs if (pat.match(n) if hasattr(pat, "match") else n == pat)]
         if not hits:
@@ -265,8 +274,10 @@ class CacheOffIram(unittest.TestCase):
     def test_nothing_in_flash_while_the_cache_is_off(self):
         funcs, syms = disassemble(runfile(os.environ["OBJDUMP"]), runfile(os.environ["ELF"]))
         problems, seen = check(funcs, syms)
+        names = {base(n) for n in funcs}
         for r in ROOTS:
-            self.assertIn(r, funcs, f"window function {r} not in the image (renamed? inlined?)")
+            # (Not assertIn on funcs: its failure message would print every function.)
+            self.assertTrue(r in names, f"window function {r} not in the image (renamed? inlined?)")
         self.assertGreater(len(seen), len(ROOTS), "followed no calls: the parser is broken")
         self.assertEqual(problems, [], "\n".join(problems))
 
