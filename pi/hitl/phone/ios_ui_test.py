@@ -172,5 +172,180 @@ class RunnerViaServerTest(unittest.TestCase):
             ios_ui.runner_url_via_server(url, "U")
 
 
+class FakeClock:
+    """ios_ui's `time` for the Settings fakes: sleep advances a counter, so the UI
+    waits run instantly and a timeout still expires."""
+
+    def __init__(self):
+        self.t = 0.0
+
+    def monotonic(self) -> float:
+        return self.t
+
+    def sleep(self, s: float) -> None:
+        self.t += s
+
+
+class FakeSettings:
+    """Settings > Wi-Fi as WDA sees it: the network list (cells, each with a More Info
+    button), a network's info page (Forget This Network, Private Wi-Fi Address as an
+    iOS 17 switch or an iOS 18+ Off/Fixed/Rotating page) and the confirmation alerts."""
+
+    def __init__(self, networks, joined="", saved=(), private_style="page", private="Rotating"):
+        self.networks = list(networks)  # in range, listed
+        self.joined = joined
+        self.saved = set(saved) | ({joined} if joined else set())
+        self.private_style = private_style
+        self.private = {n: private for n in self.saved}
+        self.screen = "home"
+        self.info_for = ""
+        self.alert_ = None  # (text, buttons, on_press)
+        self.pressed = []
+
+    # app lifecycle
+    def terminate(self, bundle):
+        self.screen = "home"
+        return True
+
+    def launch(self, bundle):
+        self.screen = "root"
+
+    # elements: ids are strings naming what they are
+    def _labels(self):
+        if self.screen == "root":
+            return ["Wi-Fi"]
+        if self.screen == "wifi":
+            return ["Wi-Fi"] + self.networks
+        if self.screen == "info":
+            out = [self.info_for]
+            if self.info_for in self.saved:
+                out.append("Forget This Network")
+            if self.private_style == "page" and self.info_for in self.saved:
+                out.append("Private Wi-Fi Address")
+            return out
+        if self.screen == "private":
+            return ["Off", "Fixed", "Rotating"]
+        return []
+
+    def find_label(self, label, exact=True):
+        return ["label:" + x for x in self._labels() if (x == label if exact else label in x)]
+
+    def wait_label(self, label, timeout=10.0, exact=True):
+        els = self.find_label(label, exact)
+        return els[0] if els else None
+
+    def find(self, using, value):
+        if self.screen == "wifi" and value == "**/XCUIElementTypeCell":
+            return ["cell:" + n for n in self.networks]
+        if self.screen == "wifi" and "More Info" in value and "BEGINSWITH" in value:
+            name = value.split('BEGINSWITH "', 1)[1].split('"', 1)[0]
+            return ["more:" + n for n in self.networks if n.startswith(name)]
+        if self.screen == "info" and "XCUIElementTypeSwitch" in value:
+            if self.private_style == "switch" and self.info_for in self.saved:
+                return ["switch:private"]
+        return []
+
+    def attr(self, el, name):
+        kind, _, what = el.partition(":")
+        if kind == "cell":
+            if name == "label":
+                return what + (", Secure network" if what != self.joined else "")
+            return "Connected" if what == self.joined else ""
+        if kind == "switch":
+            return "0" if self.private[self.info_for] == "Off" else "1"
+        if el == "label:Private Wi-Fi Address" and name == "value":
+            return self.private[self.info_for]
+        return ""
+
+    def click(self, el):
+        kind, _, what = el.partition(":")
+        if self.screen == "root" and what == "Wi-Fi":
+            self.screen = "wifi"
+        elif kind == "more":
+            self.screen, self.info_for = "info", what
+        elif what == "Forget This Network":
+            n = self.info_for
+
+            def forget():
+                self.saved.discard(n)
+                if self.joined == n:
+                    self.joined = ""
+                self.screen = "wifi"
+
+            self.alert_ = (f"Forget Wi-Fi Network “{n}”?", ["Cancel", "Forget"], forget)
+        elif kind == "switch":
+            n = self.info_for
+
+            def off():
+                self.private[n] = "Off"
+
+            self.alert_ = ("Turning off private address", ["Cancel", "Continue"], off)
+        elif what == "Private Wi-Fi Address":
+            self.screen = "private"
+        elif self.screen == "private" and what == "Off":
+            self.private[self.info_for] = "Off"
+            self.screen = "info"
+
+    def alert(self):
+        return Alert(self.alert_[0], self.alert_[1]) if self.alert_ else None
+
+    def press_alert(self, button):
+        self.pressed.append(button)
+        _, buttons, action = self.alert_
+        self.alert_ = None
+        if button != "Cancel":
+            action()
+
+
+class WifiSettingsTest(unittest.TestCase):
+    def setUp(self):
+        self._time = ios_ui.time
+        ios_ui.time = FakeClock()
+
+    def tearDown(self):
+        ios_ui.time = self._time
+
+    def test_forget_the_joined_bench_network(self):
+        s = FakeSettings(["BenchAP", "Home"], joined="BenchAP")
+        self.assertEqual(ios_ui.wifi_forget(s, "BenchAP"), "forgot")
+        self.assertEqual(s.joined, "")
+        self.assertNotIn("BenchAP", s.saved)
+        self.assertEqual(s.pressed, ["Forget"])
+
+    def test_forget_picks_the_named_network_among_several(self):
+        s = FakeSettings(["Home", "BenchAP"], joined="Home", saved=["BenchAP"])
+        self.assertEqual(ios_ui.wifi_forget(s, "BenchAP"), "forgot")
+        self.assertEqual(s.joined, "Home")
+        self.assertEqual(s.saved, {"Home"})
+
+    def test_forget_an_unsaved_or_absent_network_is_a_no_op(self):
+        s = FakeSettings(["BenchAP"])  # listed, never joined
+        self.assertEqual(ios_ui.wifi_forget(s, "BenchAP"), "not saved")
+        s = FakeSettings(["Home"], joined="Home")  # out of range
+        self.assertEqual(ios_ui.wifi_forget(s, "BenchAP"), "not saved")
+        self.assertEqual(s.pressed, [])
+
+    def test_private_address_off_ios18_page(self):
+        s = FakeSettings(["BenchAP"], joined="BenchAP")
+        self.assertEqual(ios_ui.wifi_private_address_off(s, "BenchAP"), "off")
+        self.assertEqual(s.private["BenchAP"], "Off")
+        self.assertEqual(ios_ui.wifi_private_address_off(s, "BenchAP"), "already off")
+
+    def test_private_address_off_ios17_switch_confirms(self):
+        s = FakeSettings(["BenchAP"], joined="BenchAP", private_style="switch", private="On")
+        self.assertEqual(ios_ui.wifi_private_address_off(s, "BenchAP"), "off")
+        self.assertEqual(s.private["BenchAP"], "Off")
+        self.assertEqual(s.pressed, ["Continue"])
+
+    def test_private_address_unavailable_when_not_listed(self):
+        s = FakeSettings([], private_style="none")
+        self.assertEqual(ios_ui.wifi_private_address_off(s, "BenchAP"), "unavailable")
+
+    def test_join_leaves_an_already_joined_phone_alone(self):
+        s = FakeSettings(["BenchAP"], joined="BenchAP")
+        self.assertEqual(ios_ui.wifi_join(s, "BenchAP", "unused"), "BenchAP")
+        self.assertEqual(s.pressed, [])
+
+
 if __name__ == "__main__":
     unittest.main()

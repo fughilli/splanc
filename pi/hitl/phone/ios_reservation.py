@@ -368,6 +368,26 @@ def txatten_cmd(port: str, file: str = TXATTEN_FILE) -> str:
     )
 
 
+def wifi_join_cmd(root: str, build_port: int = 8099, ssid: str = "") -> str:
+    """Shell line: join the bench network on the reserved iPhone ($HITL_IOS_UDID) through
+    the bench's UI-automation runner, and turn its Private Wi-Fi Address off. The network
+    is `ssid` or the session's $HITL_WIFI_SSID (its PSK: $HITL_WIFI_PASS, never printed).
+    The phone holds the bench network only while a test holds it: Reservation.release()
+    forgets it again (harness/ios_wifi_release), so idle iPhones don't fill the Mac's
+    host-AP station slots."""
+    ssid_arg = f"--ssid {shlex.quote(ssid)} " if ssid else ""
+    return (
+        "export PATH=/run/current-system/sw/bin:$PATH; "
+        + (
+            ""
+            if ssid
+            else 'if [ -z "$HITL_WIFI_SSID" ]; then echo "[ui] wifi-join: no network"; exit 0; fi; '
+        )
+        + f"IOS_BUILD_SERVER=http://127.0.0.1:{build_port} python3 {root}/ios_ui.py "
+        f"wifi-join {ssid_arg}--private-address-off"
+    )
+
+
 def needs_wifi(ble_mode: str, journeys: str, wifi_ssid: str) -> bool:
     """Whether the run needs the reserved rig to name a Wi-Fi network: real BLE
     provisions the real C6 (smoke included), so it needs one unless the caller
@@ -405,6 +425,18 @@ def _run(args: argparse.Namespace) -> int:
                 f"cd {root} && tar xf hitl-ios-payload.tar && "
                 f"rm -f hitl-ios-payload.tar && chmod -R u+w {root}"
             )
+
+        # 1b. Join the bench network on the iPhone for this test only (release forgets
+        #     it). Not fatal: a phone without UI automation keeps whatever network it
+        #     has, and the journeys report the outcome.
+        wj = res.ssh(
+            wifi_join_cmd(root, args.build_port, args.wifi_ssid), capture=True, timeout=300
+        )
+        for line in ((wj.stdout or "") + (wj.stderr or "")).splitlines():
+            if line.startswith("[ui] wifi") or line.startswith("[ui] private"):
+                print(f"[ios-res] {line}", flush=True)
+        if wj.returncode != 0:
+            print(f"[ios-res] WARN: wifi-join rc={wj.returncode}; continuing", flush=True)
 
         # 2. Confirm the C6 is discoverable dynamically (informational for smoke;
         #    required for connect+). Never fatal for the device-free smoke lane.
