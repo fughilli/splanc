@@ -258,7 +258,7 @@ enum CloseReason : uint8_t {
   kCloseAppDrop = 17,         // the app (player / relay) asked to drop the session
   kCloseLinkLost = 18,        // the Wi-Fi link went away (deauth, a re-join, new network)
   kCloseServed = 19,          // a one-shot GET (cert page, manifest) served and closed
-  kCloseReclaim = 20,         // a served-and-closing slot whose FIN never came (8 s)
+  kCloseReclaim = 20,         // a closing slot whose FIN never came (GET 8 s, WS goodbye 2.5 s)
   kCloseIpChanged = 21,       // the lease's IP changed under the session
   kCloseReasons = 32,         // counters[] length (codes 22..31 free)
 };

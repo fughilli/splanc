@@ -85,14 +85,14 @@ append-only):
 | 10 | handshake fail | `mbedtls_ssl_handshake` error (err = the code) |
 | 11 | alloc fail | MBEDTLS_ERR_SSL_ALLOC_FAILED in the handshake or a read |
 | 12 | idle | reserved (no idle timeout closes a session today; takeover is 13) |
-| 13 | takeover | an idle session handed to a newcomer (WS 4001) |
+| 13 | takeover | an idle session, or one whose client is gone, handed to a newcomer (WS 4001) |
 | 14 | tcp rst | the peer's RST, no other reason named |
 | 15 | tcp fin | the peer's FIN, no TLS / WS close first |
 | 16 | record too big | an inbound frame or request larger than the reassembly buffer |
 | 17 | app drop | `lm_ws_dispatch` < 0: the app or the relay asks to drop the session |
 | 18 | link lost | deauth / disassoc (err = the 802.11 reason), a re-join, new credentials |
 | 19 | served | a one-shot GET (cert page, `/.well-known/splanc.json`) served |
-| 20 | reclaim | a served-and-closing slot whose FIN never came (8 s) |
+| 20 | reclaim | a closing slot whose FIN never came: a served one-shot GET (8 s), a WS goodbye (2.5 s) |
 | 21 | ip changed | the lease's IP changed under the session |
 
 - Codes 14, 15 and 8 (from the RTO give-up) come from the TCP layer

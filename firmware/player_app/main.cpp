@@ -3798,13 +3798,21 @@ extern "C" int32_t lm_mesh_pose_fill(float *t, float *q, uint8_t *room, uint32_t
 // edge state lives in the mesh's block (no statics while the mesh is off).
 static void poll_mesh_sessions() { lm_mesh_sessions(netstack_ws_open(), improv_ble_central_connected()); }
 
-bool lm_ws_session_busy() {
-  if (upload_active) return true;
+lm_takeover::Busy lm_ws_session_busy() {
+  using lm_takeover::Busy;
+  if (upload_active) return Busy::kHold;  // an abandoned one ends by itself after 15 s
   // Bounded: render holds the mutex for a frame; a takeover can wait for the next ask.
-  if (xSemaphoreTake(player_mutex, pdMS_TO_TICKS(50)) != pdTRUE) return true;
+  if (xSemaphoreTake(player_mutex, pdMS_TO_TICKS(50)) != pdTRUE) return Busy::kHold;
   bool busy = lm_session_busy((int64_t)millis());
   xSemaphoreGive(player_mutex);
-  return busy;
+  return busy ? Busy::kBusy : Busy::kIdle;
+}
+
+void lm_ws_session_handover() {
+  xSemaphoreTake(player_mutex, portMAX_DELAY);
+  const bool ended = lm_session_handover();
+  xSemaphoreGive(player_mutex);
+  if (ended) Log().printf("[mode] handed over: the old client's pattern or pause ended\n");
 }
 
 // Player-protocol BLE transport bridge (improv_ble_netstack.cpp's player_ble_poll

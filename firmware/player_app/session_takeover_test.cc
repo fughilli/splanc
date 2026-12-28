@@ -11,10 +11,11 @@ namespace {
 
 struct Ask {
   bool busy = false;
+  bool hold = false;  // an upload, an update: never cut
   int calls = 0;
-  bool operator()() {
+  Busy operator()() {
     calls++;
-    return busy;
+    return hold ? Busy::kHold : busy ? Busy::kBusy : Busy::kIdle;
   }
 };
 
@@ -52,6 +53,83 @@ void a_busy_app_keeps_its_session_and_is_asked_at_a_bounded_rate() {
   assert(p.idle(true, t, [&] { return ask(); }));
 }
 
+// A lamp's scans every 100 ms from `from` to `to` with a test pattern lit and a newcomer
+// waiting: the transport's keepalive (a ping per kPingEveryMs of quiet), answered or not.
+// Returns when the session counted as idle (0 = never).
+uint32_t scan(Policy &p, Ask &ask, uint32_t from, uint32_t to, bool answers) {
+  uint32_t quiet = from;
+  for (uint32_t t = from; t != to; t += 100) {
+    if (t - quiet > kPingEveryMs) {
+      p.on_ping();
+      quiet = t;
+      if (answers) p.on_heard(t + 20);
+    }
+    if (p.idle(true, t, [&] { return ask(); })) return t;
+  }
+  return 0;
+}
+
+void a_frozen_client_loses_a_lit_pattern_after_three_unanswered_pings() {
+  Policy p;
+  Ask ask;
+  ask.busy = true;
+  p.on_session_start(1000);
+  const uint32_t at = scan(p, ask, 1000, 1000 + 120000, false);
+  assert(at >= 1000 + 45000 && "never before three pings went unanswered");
+  assert(at <= 1000 + 50000);
+}
+
+void a_client_that_answers_keeps_a_lit_pattern_for_30_minutes() {
+  Policy p;
+  Ask ask;
+  ask.busy = true;
+  p.on_session_start(0);
+  const uint32_t at = scan(p, ask, 0, kBusyMaxMs + 60000, true);
+  assert(at >= kBusyMaxMs && at <= kBusyMaxMs + 1000);
+}
+
+void a_message_now_and_then_keeps_it_for_good() {
+  Policy p;
+  Ask ask;
+  ask.busy = true;
+  p.on_session_start(0);
+  // Three hours of capture, the app's own request once a minute, across the 30 min limit.
+  for (uint32_t t = 0; t < 3 * 60 * 60000u; t += 60000) {
+    assert(scan(p, ask, t, t + 60000, true) == 0);
+    p.on_client_message(t + 60000);
+    p.on_heard(t + 60000);
+  }
+}
+
+void one_answer_after_two_missed_pings_starts_over() {
+  Policy p;
+  Ask ask;
+  ask.busy = true;
+  p.on_session_start(0);
+  assert(scan(p, ask, 0, 44000, false) == 0);  // two pings missed: a phone briefly in the background
+  p.on_heard(44000);
+  assert(scan(p, ask, 44000, 44000 + 45000, false) == 0 && "three more pings to go");
+}
+
+void silence_without_pings_is_not_gone() {
+  // The send window was never free, so nothing was asked: silence alone proves nothing.
+  Policy p;
+  p.on_session_start(0);
+  p.on_ping();
+  p.on_ping();
+  assert(!p.gone(kGoneMs * 4));
+  p.on_ping();
+  assert(p.gone(kGoneMs * 4));
+}
+
+void an_upload_or_update_is_never_taken_over() {
+  Policy p;
+  Ask ask;
+  ask.hold = true;
+  p.on_session_start(0);
+  assert(scan(p, ask, 0, 2 * kBusyMaxMs, false) == 0);
+}
+
 void not_live_or_closing_is_never_idle() {
   Policy p;
   Ask ask;
@@ -74,6 +152,27 @@ void the_close_relistens_once_acked_or_after_the_linger() {
   assert(!p.closing());
   p.on_session_start(2000);
   assert(!p.closing());
+}
+
+void a_goodbye_without_a_fin_is_overdue_after_the_linger() {
+  uint32_t since = 0;
+  assert(!goodbye_overdue(since, false, 5000) && since == 0 && "not closing");
+  assert(!goodbye_overdue(since, true, 5000) && "the close starts the clock");
+  assert(!goodbye_overdue(since, true, 5000 + kGoodbyeLingerMs - 1));
+  assert(goodbye_overdue(since, true, 5000 + kGoodbyeLingerMs));
+  // The FIN came (or the slot was cleared): the next close gets the whole linger again.
+  assert(!goodbye_overdue(since, false, 9000) && since == 0);
+  assert(!goodbye_overdue(since, true, 9001));
+  assert(!goodbye_overdue(since, true, 9001 + kGoodbyeLingerMs - 1));
+}
+
+void a_goodbye_is_timed_across_the_clock_wrap() {
+  uint32_t since = 0;
+  assert(!goodbye_overdue(since, true, 0xfffffff0u));
+  assert(!goodbye_overdue(since, true, 0xfffffff0u + kGoodbyeLingerMs - 1));
+  assert(goodbye_overdue(since, true, 0xfffffff0u + kGoodbyeLingerMs));
+  since = 0;
+  assert(!goodbye_overdue(since, true, 0) && since != 0 && "millis() == 0 still starts it");
 }
 
 // ClientMessage frames as the clients encode them: the oneof arm's tag first.
@@ -129,8 +228,16 @@ int main() {
   a_fresh_session_is_not_idle();
   a_client_message_restarts_the_idle_clock();
   a_busy_app_keeps_its_session_and_is_asked_at_a_bounded_rate();
+  a_frozen_client_loses_a_lit_pattern_after_three_unanswered_pings();
+  a_client_that_answers_keeps_a_lit_pattern_for_30_minutes();
+  a_message_now_and_then_keeps_it_for_good();
+  one_answer_after_two_missed_pings_starts_over();
+  silence_without_pings_is_not_gone();
+  an_upload_or_update_is_never_taken_over();
   not_live_or_closing_is_never_idle();
   the_close_relistens_once_acked_or_after_the_linger();
+  a_goodbye_without_a_fin_is_overdue_after_the_linger();
+  a_goodbye_is_timed_across_the_clock_wrap();
   the_close_payload_is_code_4001_and_the_reason();
   a_time_sync_ping_is_not_activity_and_control_is();
   a_holder_that_only_pings_goes_idle();

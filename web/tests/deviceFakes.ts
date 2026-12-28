@@ -204,6 +204,16 @@ export class FakePlayer {
           reply({ type: "sensor_state", status: this.sensorStatus, part: "MPU-6050" } as unknown as ServerMessage);
         }
         return;
+      case "set_counting_pattern":
+        reply({ type: "counting_state", epochMs: 0 } as unknown as ServerMessage);
+        return;
+      case "start_mapping":
+        reply({
+          type: "mapping_started",
+          codeParams: (this.welcome() as unknown as { codeParams: unknown }).codeParams,
+          patternClockEpoch: 0,
+        } as unknown as ServerMessage);
+        return;
       case "submit_map":
       case "submit_effect":
         reply({ type: "result_ready", mapId: "uploaded" } as ServerMessage);

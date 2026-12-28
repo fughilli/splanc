@@ -12,6 +12,9 @@ This gate reproduces it on a rig C6 inside ONE reservation:
   1. flash this tree's netstack bundle --erase-fs, wire-provision onto the rig AP,
      open one tunnel to :443 and prove a baseline connection (a failed flash or
      provisioning FAILS; so does no baseline connection on a provisioned DUT: D-648);
+     then the slot phase (wifi_slot_probe.py on the rig): the next client gets in after a
+     goodbye without a hang-up and after a phone froze mid-capture, and a silent live
+     capture keeps the lamp;
   2. calibrate: load a Swirl-like effect (swirlHeavy.fx: branchy atan2 + sqrt + sin +
      hsv2rgb per LED) on a probe map, read its frame cost (perf BASIC), and resize
      the map so one frame costs ~93 % of the 25 fps floor's 40 ms period;
@@ -40,6 +43,7 @@ import base64
 import json
 import os
 import ssl
+import subprocess
 import sys
 import threading
 import time
@@ -508,6 +512,33 @@ def _rig_ok(res) -> bool:
         return False
 
 
+def _slot_phase(res, ip: str, args, phases: dict, logs: dict) -> None:
+    """wifi_slot_probe.py on the rig, straight to the lamp (a tunnel would hang up for the
+    client): one run per case."""
+    _log("[1b/6] slot: the next client after a goodbye, a frozen and a silent client")
+    probe = res.put(os.path.join(os.path.dirname(os.path.abspath(__file__)), "wifi_slot_probe.py"))
+    spans = {k: s if k == "silent" else s + core.SLOT_OVER_S for k, s in core.SLOT_CASES.items()}
+    window = sum(spans.values()) + 60.0 * len(spans)
+    res.ssh(f"mkdir -p {REMOTE_DIR}; rm -f {_pidfile('slot')}", timeout=30)
+    bg = _Bg(lambda: _console(res, window, tag="slot"))
+    if not _await_console(res, "slot"):
+        _log("  slot console window did not attach; continuing without it")
+    cases: dict[str, dict] = {}
+    for case, span in spans.items():
+        try:
+            p = res.ssh(f"python3 {probe} {ip} {case} {span:g}", capture=True, timeout=span + 60)
+            lines = (p.stdout or "").strip().splitlines()
+            cases[case] = json.loads(lines[-1]) if lines else {"error": (p.stderr or "")[-300:]}
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
+            cases[case] = {"error": repr(e)[:300]}
+        _log(f"  slot {case}: {json.dumps(cases[case])}")
+    _end_console(res, "slot")
+    logs["slot"] = bg.join(window + 120)
+    _save_log(args.log_dir, "slot", logs["slot"])
+    phases["slot"] = core.grade_slot(cases, rig_ok=_rig_ok(res))
+    _log(f"  slot: {json.dumps(phases['slot'])}")
+
+
 def _session_phase(res, ws_url: str, args, phases: dict, logs: dict, consoles: dict) -> None:
     """[6/6] an effect past the floor (SESSION_DUTY) + one agent-style live session with
     heartbeat pings for SESSION_S, then a silent hold at the same effect."""
@@ -613,6 +644,8 @@ def run(args) -> int:
                     baseline_ok = (
                         _attempt(ws_url, time.monotonic(), hitl_ws.OPEN_TIMEOUT)["cat"] == core.OK
                     )
+                if baseline_ok and "slot" in args.phases:
+                    _slot_phase(res, ip, args, phases, logs)
                 if baseline_ok:
                     _log("[2/6] calibrate the heavy effect to the 25 fps floor")
                     try:
@@ -775,7 +808,7 @@ def main() -> None:
         help="first hold one silent session this long; it must still answer (0 = skip)",
     )
     ap.add_argument("--gap", type=float, default=2.0, help="pause between connection attempts (s)")
-    ap.add_argument("--phases", default="idle,rejoin,boot,session")
+    ap.add_argument("--phases", default="slot,idle,rejoin,boot,session")
     ap.add_argument(
         "--session-fxb",
         default=_runfile(os.environ.get("SESSION_FXB_RUNFILE")),

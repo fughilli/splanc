@@ -767,6 +767,9 @@ bool lm_fxdbg_paused(void);
 // Whether the open session is doing something a takeover must not cut (#444): mapping,
 // an FX-debugger pause, or a video stream in the last 2 s. Under the player mutex.
 bool lm_session_busy(int64_t now_ms);
+// The session was handed to another client: end its mapping / test pattern and debugger
+// pause, so the effect plays again. True if there was one. Under the player mutex.
+bool lm_session_handover(void);
 // Loop task: lapse a pause whose client went away (no session open).
 void lm_fxdbg_poll(uint32_t now_ms, bool session_open);
 

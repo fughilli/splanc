@@ -9,6 +9,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "session_takeover.h"  // lm_takeover::Busy
+
 // Before a PLANNED restart (an OTA handoff / install, a resize or console restart): leave
 // the AP cleanly (disassoc + deauth, ACKed) and carry the 802.11 sequence counter into the
 // next boot, so the factory MAC comes straight back with the same DHCP lease.
@@ -115,10 +117,14 @@ int lm_ws_dispatch(const uint8_t *in, size_t len, const uint8_t **reply);
 bool lm_ws_reply_droppable(void);
 
 // Whether the app's open session must not be taken over by a new client right now (#444):
-// an upload, mapping, an FX-debugger pause or a video stream in progress. Asked only after
-// the client has been quiet for kTakeoverIdleMs. Takes the player mutex (bounded wait; a
-// busy mutex answers true). The OTA loader answers true (never take over an update).
-bool lm_ws_session_busy(void);
+// lm_takeover::Busy (session_takeover.h). kHold = never (an upload, an update in the OTA
+// loader); kBusy = not while its client is there (mapping, a test pattern, an FX-debugger
+// pause, a video stream). Asked only after the client has been quiet for kIdleMs. Takes the
+// player mutex (bounded wait; a busy mutex answers kHold: ask again).
+lm_takeover::Busy lm_ws_session_busy(void);
+// The session was handed to a newcomer: end what its client left running (a mapping or test
+// pattern, an FX-debugger pause), so the lamp goes back to its effect.
+void lm_ws_session_handover(void);
 
 // A UDP datagram for the native OSC port (udp/9000): stash it for the next frame
 // (latest value per address). Called on the network task; must not block.
