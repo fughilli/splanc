@@ -80,7 +80,7 @@ ERASE_AT = re.compile(r"\[ota\] erase at (\d+) (\d+) B us=(\d+) suspends=(\d+)")
 SUSPEND_LINE = re.compile(
     r"\[flash\] auto-suspend (.*?) jedec=([0-9a-f]+)(?: sfdp=(-?\d+) trs_us=(\d+))?"
 )
-REBOOT = re.compile(r"ESP-ROM:|rst:0x")
+REBOOT = re.compile(r"ESP-ROM:")  # once per boot (its rst:0x line follows)
 # The app's first line about its slots after a boot (the bootloader prints no "Loaded app"
 # line on these images).
 BOOTED = re.compile(r"\[ota\] layout=\S+ running=(\w+)")
@@ -555,22 +555,46 @@ def run_image(res: Reservation, args, hold: Hold, bundle: str, pkg: bytes) -> di
     return out
 
 
-def erase_chunks(lat: dict[int, float]) -> tuple[list[int], float]:
+def erase_chunks(lat: dict[int, float], split: int) -> tuple[list[int], float]:
+    """The chunks that start a 64 KB block of the slot (the payload lands in the slot at its
+    own offset, so the receiver erases that block before writing the chunk), and the median
+    reply. Not the reply times: on a slot erase-all left blank the erases are short."""
     med = statistics.median(lat.values())
-    return sorted(o for o, ms in lat.items() if ms > med + 50), med
+    return sorted(o for o in lat if o and o % 0x10000 == 0 and o < split), med
+
+
+def classify(text: str, start: int, cuts: list[dict]) -> None:
+    """Marks each cut `in_erase`: the chunk starts a block, its reply never came, and the
+    last `[ota] erase at` line before the reboot (printed when an erase ends) is not that
+    block's while the first one after the reboot is: the reset stopped that block's erase,
+    and the resumed update erased it again. The i-th reboot after `start` is the i-th cut's
+    (the update's own restart comes after them)."""
+    erases = [(m.start(), int(m.group(1))) for m in ERASE_AT.finditer(text)]
+    boots = [m.start() for m in REBOOT.finditer(text, start)]
+    for c, b in zip(cuts, boots):
+        block = c["offset"] // 0x10000 * 0x10000
+        before = [a for at, a in erases if at < b]
+        after = [a for at, a in erases if at > b]
+        c["last_erase_before"] = before[-1] if before else None
+        c["first_erase_after"] = after[0] if after else None
+        c["in_erase"] = bool(
+            c["offset"] % 0x10000 == 0
+            and c["acked"] is None
+            and c["last_erase_before"] != block
+            and c["first_erase_after"] == block
+        )
 
 
 def cut_run(
     res: Reservation, url: str, pkg: bytes, lat: dict[int, float], want: int, args, hold: Hold
 ) -> dict:
-    """Updates with resets inside erasing chunks until `want` landed inside an erase (at
-    most 3 updates). A reset landed inside the erase when the chunk was never acknowledged
-    and the block it erases has no `[ota] erase at` line before the reboot (the line is
-    printed when the erase ends), but has one after the resume."""
-    chunks, med = erase_chunks(lat)
-    log(f"[cut] {len(chunks)} erasing chunks (reply > median {med:.0f} ms + 50)")
+    """Updates with resets inside a block erase until `want` landed inside one (at most 3
+    updates; `classify` says which did)."""
+    split = core.bundle_at(oc.split_package(pkg)[1]) or 0
+    chunks, med = erase_chunks(lat, split)
+    log(f"[cut] {len(chunks)} chunks start a slot block (median reply {med:.0f} ms)")
     if len(chunks) < want:
-        raise HarnessError(f"only {len(chunks)} erasing chunks found")
+        raise HarnessError(f"only {len(chunks)} block-starting chunks")
     rst = Resetter(res)
     landed: list[dict] = []
     tries: list[dict] = []
@@ -584,49 +608,33 @@ def cut_run(
             if hold.left_s() < args.cut_s + (args.checksum_s if args.checksums else 0):
                 log(f"[cut] hold: {hold.left_s():.0f} s left, no further cut update")
                 break
-            step = max(1, len(chunks) // (want + 2))
+            n = want + 2
+            step = max(1, len(chunks) // n)
             picks = {}
-            for o in chunks[1 + attempt % step :: step][: want + 2]:
-                # The chunk reaches the P4 about half a normal reply after it is sent and the
-                # reset about half the helper's round trip after it is fired; land it 20-60%
-                # into this chunk's extra (erase) time.
-                extra = (lat[o] - med) / 1000
-                picks[o] = max(0.0, (med - rtt_ms) / 2000) + random.uniform(0.2, 0.6) * extra
-            _, mark = since(res, 0)
-            marks: list[int] = []
+            for o in chunks[1 + attempt % step :: step][:n]:
+                # The chunk reaches the P4 about half a normal reply after it is sent, and the
+                # reset about half the helper's round trip after it is fired; a block erase
+                # takes 105-125 ms with auto-suspend on (12-28 visits): land 20-60% into it.
+                picks[o] = max(0.0, (med - rtt_ms) / 2000) + random.uniform(0.2, 0.6) * 0.110
+            _, start = since(res, 0)
+            mark = start
 
             def on_reset(_offset: int) -> None:
                 nonlocal mark
-                text, new = wait_booted(res, mark, 120)
-                marks.append(mark)
-                mark = new
+                _, mark = wait_booted(res, mark, 120)
 
             u = asyncio.run(stream(url, pkg, cuts=picks, resetter=rst, on_reset=on_reset))
             booted, _ = wait_booted(res, mark)
             text, _ = since(res, 0)
-            for i, c in enumerate(u["cuts"]):
-                at = marks[i] if i < len(marks) else len(text)
-                r = REBOOT.search(text, at)
-                at = r.start() if r else len(text)
-                seg_before, seg_after = text[:at], text[at:]
-                before = [int(x.group(1)) for x in ERASE_AT.finditer(seg_before[-20000:])]
-                after = [int(x.group(1)) for x in ERASE_AT.finditer(seg_after[:20000])]
-                first_after = after[0] if after else None
-                c["last_erase_before"] = before[-1] if before else None
-                c["first_erase_after"] = first_after
-                c["in_erase"] = (
-                    c["acked"] is None
-                    and first_after is not None
-                    and first_after not in before[-3:]
-                )
+            classify(text, start, u["cuts"])
+            for c in u["cuts"]:
                 c.pop("t_send", None)
                 tries.append(c)
                 if c["in_erase"]:
                     landed.append(c)
             log(
                 f"[cut] update {attempt + 1}: {sum(1 for c in u['cuts'] if c['in_erase'])} of "
-                f"{len(u['cuts'])} resets inside an erase; installed after {u['sessions']} sessions,"
-                f" booted {BOOTED.search(booted).group(1) if BOOTED.search(booted) else '?'}"
+                f"{len(u['cuts'])} resets inside an erase; installed after {u['sessions']} sessions"
             )
             time.sleep(20)  # waitfor-exempt: the boot's own work
     finally:
