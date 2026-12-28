@@ -48,6 +48,7 @@ import { MeshSection, meshListenNoteEl } from "./meshSection";
 import { deviceHasMesh, meshPeers } from "../../net/mesh";
 import { StoredEffectsSection } from "./storedEffectsSection";
 import { deviceHasEffectStore } from "../../net/effectStore";
+import type { StorageInfoMessage } from "../../net/proto";
 import { deviceHasStorage, storageSummary, type StorageSummary } from "../../net/storage";
 import { PowerSection } from "./powerSection";
 import { deviceHasPower } from "../../power/power";
@@ -59,6 +60,7 @@ import { openShareSheet } from "./shareSheet";
 import { uptimeRows } from "../../net/lastReset";
 import { FRONT_END_STALE_NOTICE, frontEndLabel, frontEndOf } from "../../net/frontEnd";
 import { safeStartNote, type LampNote, type SafeStartFields } from "../../net/safeStart";
+import { deviceHasStorageReset, storageLost, storageResetFailed } from "../../net/storageLost";
 import { trackerOffNote } from "../../net/trackerOff";
 import { librarySearchBar } from "./librarySearch";
 import { libraryCard } from "./libraryCard";
@@ -329,6 +331,65 @@ function lampNoteCards(go: (hash: string) => void, name?: string): HTMLElement[]
   ];
 }
 
+/** One answer per start of the lamp: its storage can't come back without a restart, and the
+ * panel redraws on every state change. */
+const storageAsked = new WeakMap<object, Promise<StorageInfoMessage | null>>();
+
+/** The connected lamp couldn't read its storage at the start (net/storageLost.ts): what that
+ * means and the reset, after a question. Empty (and quiet) on every other lamp. */
+function storageLostSlot(name: string): HTMLElement {
+  const slot = document.createElement("div");
+  const client = appState.client?.isConnected ? appState.client : null;
+  const w = client?.welcome;
+  if (!client || !w || !deviceHasStorageReset(w)) return slot;
+  let asked = storageAsked.get(w);
+  if (!asked) {
+    asked = client.getStorage().catch(() => {
+      storageAsked.delete(w); // busy or just gone: the next drawing asks again
+      return null;
+    });
+    storageAsked.set(w, asked);
+  }
+  void asked.then((m) => {
+    const lost = storageLost(m, frontEndOf(w) !== null);
+    if (!lost) return;
+    const el = document.createElement("div");
+    el.className = "k-card storage-lost-card";
+    el.setAttribute("role", "alert");
+    el.style.borderColor = "var(--warn)";
+    el.style.marginBottom = "var(--sp-3)";
+    const head = document.createElement("strong");
+    head.textContent = lost.title;
+    const p = document.createElement("div");
+    p.textContent = lost.body;
+    p.style.margin = "var(--sp-1) 0 var(--sp-2)";
+    const reset = Button({
+      label: "Reset storage",
+      onClick: () => void (async () => {
+        const ok = await confirmDialog({
+          title: `Reset the storage of “${name}”?`,
+          message: lost.confirm,
+          confirmLabel: "Reset storage",
+          danger: true,
+        });
+        if (!ok) return;
+        reset.disabled = true;
+        try {
+          await client.resetStorage();
+          p.textContent = "The storage is being reset. The lamp restarts now.";
+          reset.remove();
+        } catch (e) {
+          reset.disabled = false;
+          p.textContent = storageResetFailed(e);
+        }
+      })(),
+    });
+    el.append(head, p, reset);
+    slot.replaceChildren(el);
+  });
+  return slot;
+}
+
 function appendConnectionNotices(wrap: HTMLElement): void {
   const status = appState.status;
   // -- inline cert-trust (design doc §6.2): when the active device needs its
@@ -389,6 +450,7 @@ function appendConnectionNotices(wrap: HTMLElement): void {
   wrap.append(...lampNoteCards((hash) => {
     location.hash = hash;
   }, active?.label));
+  wrap.append(storageLostSlot(active?.label ?? "the lamp"));
   if (status.error) {
     const e = document.createElement("div");
     e.className = "k-card";
@@ -994,7 +1056,7 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
     logSlot.replaceChildren();
     if (!client) return;
     const w = client.welcome;
-    live.append(...lampNoteCards(navigate));
+    live.append(...lampNoteCards(navigate), storageLostSlot(cur.label));
     logSlot.append(SheetRow({
       label: "Device log",
       icon: "docs",

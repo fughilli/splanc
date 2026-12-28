@@ -1874,7 +1874,15 @@ export class LedMapperClient {
       usedBytes: r.usedBytes ?? 0,
       totalBytes: r.totalBytes ?? 0,
       reserveBytes: r.reserveBytes ?? 0,
+      ...(r.unavailable ? { unavailable: true, linkOnly: r.linkOnly ?? false } : {}),
     };
+  }
+
+  /** Clear a storage the lamp couldn't read (feature "storage_reset"): the lamp answers, then
+   * restarts. It refuses with "storage_ok" when the storage works. Ask the user first
+   * (net/storageLost.ts). */
+  async resetStorage(timeoutMs = 8000): Promise<void> {
+    await this.request({ type: "reset_storage" } as unknown as ClientMessage, "storage_info", timeoutMs);
   }
 
   /** One page of the device's retained log, close records or incidents (feature
