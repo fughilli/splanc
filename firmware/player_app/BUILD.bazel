@@ -1242,6 +1242,17 @@ cc_test(
     copts = ["-UNDEBUG"],
 )
 
+# A stored selection is replayed only onto the effect it was made for (fx_sel_tag.h): every
+# power-cut point of an effect save, in either write order.
+cc_test(
+    name = "fx_sel_tag_test",
+    srcs = [
+        "fx_sel_tag.h",
+        "fx_sel_tag_test.cc",
+    ],
+    copts = ["-UNDEBUG"],
+)
+
 cc_test(
     name = "pdm_test",
     srcs = ["pdm_test.cc"],
@@ -1865,6 +1876,7 @@ cc_library(
         "pdm.h",
         "unmapped_layout.h",
         "fs_write_queue.h",
+        "fx_sel_tag.h",
         "planned_restart.h",
         "restart_quiesce.h",
         "player_module.h",
@@ -2553,6 +2565,7 @@ P4_PLAYER_MODULES = select({
         "eth_p4.cpp",
         "eth_p4.h",
         "fs_write_queue.h",
+        "fx_sel_tag.h",
         "improv_ble.h",
         "led_config.h",
         "link_stubs.cpp",
@@ -2803,6 +2816,7 @@ cc_binary(
         "devlog_keep.h",
         "devlog_wire.h",
         "fs_write_queue.h",
+        "fx_sel_tag.h",
         "improv_ble.cpp",
         "improv_ble.h",
         "led_config.h",
@@ -2902,6 +2916,7 @@ cc_binary(
         "devlog_keep.h",
         "devlog_wire.h",
         "fs_write_queue.h",
+        "fx_sel_tag.h",
         "improv_ble.cpp",
         "improv_ble.h",
         "led_config.h",
@@ -3744,6 +3759,7 @@ py_test(
         "devlog_wire.h",
         "eth_p4.cpp",
         "fs_write_queue.h",
+        "fx_sel_tag.h",
         "link_transport.cpp",
         "main.cpp",
         "net_output.cpp",
@@ -3788,6 +3804,7 @@ py_test(
         "devlog_keep.h",
         "devlog_wire.h",
         "fs_write_queue.h",
+        "fx_sel_tag.h",
         "main.cpp",
         "pdm.h",
         "planned_restart.h",
