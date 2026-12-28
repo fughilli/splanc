@@ -878,12 +878,13 @@ def summary(out: str, bpm: float = 0) -> int:
 # A fresh install is marked valid from 20 s on and given up at 120 s (firmware/ota/src/boot.rs
 # HEALTHY_AFTER_MS, HEALTH_DEADLINE_MS): after that long without a restart it is settled.
 SETTLE_S = 125.0
+LOADER_S = 60.0  # the loader's last line this long ago and no app: it stays (recovery)
 
 
 def settle(p, limit: float = SETTLE_S, clock=time.monotonic) -> str:
     """Waits until a restart can't end an unproven install: "valid" (the board said so), "old"
     (it ran for `limit` seconds without a restart) or "recovery" (the recovery program runs)."""
-    tail, t0, end = b"", clock(), clock() + 3 * limit
+    tail, loader, t0, end = b"", False, clock(), clock() + 3 * limit
     while clock() < end:
         b = p.read()
         if b is None:
@@ -893,12 +894,12 @@ def settle(p, limit: float = SETTLE_S, clock=time.monotonic) -> str:
         for x in lines:
             if b"marked valid" in x:
                 return "valid"
-            if b"[loader] " in x:
-                return "recovery"
+            if b"[loader] " in x:  # also runs for a moment after a flash, then starts the app
+                loader, t0 = True, clock()
             if b"[boot] reset_reason=" in x:
-                t0 = clock()
-        if clock() - t0 >= limit:
-            return "old"
+                loader, t0 = False, clock()
+        if clock() - t0 >= (LOADER_S if loader else limit):
+            return "recovery" if loader else "old"
     raise OSError("the board keeps restarting")
 
 

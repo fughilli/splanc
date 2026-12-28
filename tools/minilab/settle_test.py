@@ -37,7 +37,10 @@ def test_settle():
     # A restart starts the wait again.
     how, t = run((100, b"[boot] reset_reason=USB (11)\n"))
     assert how == "old" and t >= 220
-    assert run((3, b"[loader] boot 1.19.4\n"))[0] == "recovery"
+    # The loader starts the app after a flash; without the app it is the recovery program.
+    boot = b"[loader] booting the app\n"
+    assert run((3, boot), (9, b"[boot] reset_reason=SW (3)\n"), (29, valid)) == ("valid", 29.0)
+    assert run((3, boot))[0] == "recovery"
     assert "restarting" in run(*((60 * i, b"[boot] reset_reason=PANIC\n") for i in range(1, 20)))[0]
 
 
