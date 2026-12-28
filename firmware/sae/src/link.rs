@@ -533,4 +533,4 @@ fn mgmt_nonce_aad(f: &[u8], pn: u64) -> ([u8; 13], [u8; 22]) {
 
 #[cfg(test)]
 #[path = "link_tests.rs"]
-mod tests;
+pub(crate) mod tests;

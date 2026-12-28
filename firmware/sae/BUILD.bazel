@@ -13,6 +13,7 @@ package(default_visibility = ["//visibility:public"])
 rust_library(
     name = "sae",
     srcs = [
+        "src/join.rs",
         "src/lib.rs",
         "src/link.rs",
         "src/p256.rs",
