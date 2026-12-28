@@ -251,7 +251,7 @@ export const STORAGE_RESET_RESTART_MS = 5000;
 /** A P4 lamp's C6 front end answers `hello` with error{player_unavailable} while its P4 is
  * starting (a reboot, an update, reflashing the C6's image). The session is up and the front
  * end is answering, so ask again on it this often instead of dropping it at the connect
- * timeout and handshaking again. */
+ * timeout and handshaking again. The same for a C6 lamp short of memory (error{busy}). */
 export const HELLO_RETRY_MS = 1000;
 /** ...for at most this long (a P4 that never comes up falls back to the normal timeout). */
 export const HELLO_RETRY_MAX_MS = 180_000;
@@ -304,6 +304,17 @@ export const REPLY_WATCHDOG_FRAMES = 16;
 export const REPLY_WATCHDOG_MIN_SILENCE_MS = 1000;
 /** The confirming ping's deadline (see above). */
 export const REPLY_WATCHDOG_PING_MS = 1500;
+/**
+ * The idle check. An open app that nobody touches sends nothing, so neither the reply watchdog
+ * nor checkAlive runs, and a lamp that restarted or lost power stayed "connected" on screen for
+ * minutes. While the page is visible and nothing has come in for IDLE_CHECK_SILENCE_MS, send one
+ * ping and give it IDLE_CHECK_PING_MS: together the loss shows within 9 s. The lamp doesn't
+ * count a ping as use (firmware session_takeover.h), so an idle app still makes room for others.
+ * The deadline is longer than the reply watchdog's: nobody is waiting, and weak Wi-Fi may need
+ * a few TCP retransmissions. Not on Bluetooth, which reports a lost link itself.
+ */
+export const IDLE_CHECK_SILENCE_MS = 4000;
+export const IDLE_CHECK_PING_MS = 5000;
 /** Long work with no deadline of its own suspends the watchdog at most this long (1.5x a
  * P4's slowest effect load). Not much longer: a dead socket under a pending long request
  * (an effect switch, say) stays unnoticed this long. */
@@ -467,6 +478,8 @@ export interface ClientOptions {
   pageHidden?: () => boolean;
   /** The in-use reply watchdog (see {@link REPLY_WATCHDOG_SILENCE_MS}). Default true. */
   replyWatchdog?: boolean;
+  /** The idle check (see {@link IDLE_CHECK_SILENCE_MS}). Default: on, except over ble://. */
+  idleCheck?: boolean;
 }
 
 /** A pattern a client leaves lit on the lamp: a capture's code, or the LED test. */
@@ -666,6 +679,7 @@ export class LedMapperClient {
   private welcomeListeners = new Set<(w: WelcomeMessage) => void>();
   /** Messages received on the current socket (checkAlive: any answer proves the link). */
   private rxCount = 0;
+  private readonly idleCheckOn: boolean;
   /** Why the app is closing a socket (set just before it closes it; absent: the peer did). */
   private closeIntent = new WeakMap<SocketLike, { cause: CloseCause; detail?: string }>();
   /** Per socket: report its close now (close() reports at once; the browser's onclose
@@ -799,6 +813,7 @@ export class LedMapperClient {
     this.clientName = opts.clientName ?? "android-web";
     this.pageHidden = opts.pageHidden ?? (() => typeof document !== "undefined" && document.visibilityState === "hidden");
     this.watchdogOn = opts.replyWatchdog ?? true;
+    this.idleCheckOn = opts.idleCheck ?? !url.startsWith("ble:");
     this.clock = new ServerClock({ offsetMs: 0, rttMs: Infinity }, this.now);
     this.live = new LiveControl(
       {
@@ -1010,6 +1025,7 @@ export class LedMapperClient {
           welcomed = true;
           welcomedAt = this.now();
           this.resetWatchdog();
+          this.armIdleCheck(sock, IDLE_CHECK_SILENCE_MS);
           this.redeliverOwedStop();
           this.flushBatches();
           this.events.onConnected?.(msg);
@@ -1020,9 +1036,10 @@ export class LedMapperClient {
           }
           return;
         }
-        if (!welcomed && msg.type === "error" && (msg.code === "player_unavailable" || msg.code === "player_failed")) {
+        if (!welcomed && msg.type === "error" && ["player_unavailable", "player_failed", "busy"].includes(msg.code)) {
           // A P4 lamp's front end, its P4 not up yet: keep this session, ask again. (Also when
-          // it says the P4 failed to start: a power cycle of the P4 alone may bring it back.)
+          // it says the P4 failed to start: a power cycle of the P4 alone may bring it back; and
+          // when a lamp is "busy", short of memory for a moment.)
           if (msg.code === "player_failed" && !failedSeen) {
             failedSeen = true;
             this.events.onPlayerFailed?.(msg.message ?? "");
@@ -1320,7 +1337,7 @@ export class LedMapperClient {
 
   /** Close a socket that stopped answering so the reconnect path replaces it
    * (onclose fails the remaining waiters and schedules the backoff retry). */
-  private recycleStalledSocket(cause: "request_timeout" | "liveness_check" | "reply_watchdog", detail?: string): void {
+  private recycleStalledSocket(cause: "request_timeout" | "liveness_check" | "idle_check" | "reply_watchdog", detail?: string): void {
     const sock = this.sock;
     if (sock === null || sock.readyState !== SOCKET_OPEN) return;
     this.closeIntent.set(sock, detail ? { cause, detail } : { cause });
@@ -3354,6 +3371,24 @@ export class LedMapperClient {
     this.recycleStalledSocket("reply_watchdog", `${detail}, ping unanswered in ${(REPLY_WATCHDOG_PING_MS / 1000).toFixed(1)} s`);
   }
 
+  /** The idle check of one session (see IDLE_CHECK_SILENCE_MS); it ends with its socket. */
+  private armIdleCheck(sock: SocketLike, delay: number): void {
+    if (!this.idleCheckOn) return;
+    this.schedule(() => {
+      if (this.sock !== sock || !this.isConnected) return;
+      const quiet = this.now() - this.lastRxAt;
+      // Hidden: timers and sockets may be suspended; the foreground check covers the return.
+      // Long work, or the reply watchdog's own ping: each has its own deadline.
+      if (this.pageHidden() || [...this.longWork].some((w) => w.until > this.now()) || this.watchdogPinging) {
+        this.armIdleCheck(sock, IDLE_CHECK_SILENCE_MS);
+      } else if (quiet < IDLE_CHECK_SILENCE_MS) {
+        this.armIdleCheck(sock, IDLE_CHECK_SILENCE_MS - quiet);
+      } else {
+        void this.checkAlive(IDLE_CHECK_PING_MS, "idle_check").then(() => this.armIdleCheck(sock, IDLE_CHECK_SILENCE_MS));
+      }
+    }, delay);
+  }
+
   /**
    * Is the link still carrying anything? For when the app comes back to the foreground or
    * the network changes: a phone that slept, or roamed, can hold a socket that looks open
@@ -3365,7 +3400,10 @@ export class LedMapperClient {
    * request in flight, whose own deadline governs. Only silence recycles the socket (the
    * normal reconnect follows). Resolves true while the link is alive.
    */
-  async checkAlive(timeoutMs = ALIVE_CHECK_TIMEOUT_MS): Promise<boolean> {
+  async checkAlive(
+    timeoutMs = ALIVE_CHECK_TIMEOUT_MS,
+    cause: "liveness_check" | "idle_check" = "liveness_check",
+  ): Promise<boolean> {
     if (!this.isConnected) return false;
     if (this.waiters.size > 0 || this.otaFifo.length > 0 || this.ackFifo.length > 0) return true;
     const sock = this.sock;
@@ -3376,8 +3414,10 @@ export class LedMapperClient {
     } catch (e) {
       if (this.sock !== sock || !this.isConnected) return false;
       if (this.rxCount !== rx) return true;
+      // Backgrounded, or a request went out, while the ping waited: no verdict from this one.
+      if (cause === "idle_check" && (this.pageHidden() || this.waiters.size > 0 || this.otaFifo.length > 0)) return true;
       if (e instanceof RequestTimeoutError) {
-        this.recycleStalledSocket("liveness_check");
+        this.recycleStalledSocket(cause);
         return false;
       }
       return true;
