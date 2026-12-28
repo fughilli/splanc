@@ -3,7 +3,7 @@
   <head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
-<link rel="index" title="Index" href="../genindex.html"><link rel="search" title="Search" href="../search.html"><link rel="next" title="Set up a Splanc bridge on a Raspberry Pi" href="pi-bridge.html"><link rel="prev" title="Build a Vive-tracked lamp (the flashlight demo)" href="guides/vive-tracker-lamp.html">
+<link rel="index" title="Index" href="../genindex.html"><link rel="search" title="Search" href="../search.html"><link rel="next" title="Set up a Splanc bridge on a Raspberry Pi" href="pi-bridge.html"><link rel="prev" title="Recipes for interactive pieces" href="../modules/recipes.html">
         <link rel="prefetch" href="../static/splanc-icon.svg" as="image">
 
     <link rel="shortcut icon" href="../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
@@ -219,15 +219,24 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">Connect hardware</span></p>
 <ul>
+<li class="toctree-l1"><a class="reference internal" href="../hardware/overview.html">Connecting hardware</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../hardware/qwiic.html">Sensors over Qwiic and I2C</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../hardware/usb.html">USB devices</a></li>
+<li class="toctree-l1"><a class="reference internal" href="guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../drivers/engine.html">How the driver engine works</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../drivers/line-by-line.html">A driver, line by line</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../drivers/agent.html">Write a driver with an AI agent</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../peripherals/README.html">The peripheral registry</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../peripherals/CONTRIBUTING.html">Add a module to the registry</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../peripherals/splanc.touch/REGISTERS.html">splanc.touch registers</a></li>
 </ul>
+<p class="caption" role="heading"><span class="caption-text">Interactive pieces</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../modules/touch.html">splanc.touch</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../modules/recipes.html">Recipes for interactive pieces</a></li>
+</ul>
 <p class="caption" role="heading"><span class="caption-text">Guides</span></p>
 <ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1 current current-page"><a class="current reference internal" href="#">User guide</a></li>
 <li class="toctree-l1"><a class="reference internal" href="pi-bridge.html">Raspberry Pi bridge</a></li>
 <li class="toctree-l1"><a class="reference internal" href="host-player.html">Host player: WLED / DDP / Art-Net</a></li>
@@ -723,22 +732,30 @@ fixture, not just estimate it.</p></li>
 <p>Open <strong>Show mode</strong> from the sidebar or from the Effects menu on phones. Cue an effect onto Deck A or
 Deck B and crossfade between them on the device, which runs both at once and blends their output per
 LED. Each deck carries its effect’s keypoint pads and morph fader.</p>
-<p><strong>Adjust</strong> on a deck opens the sliders and colors of the effect on it. Both decks can be adjusted at
-any time: the one you are about to fade to changes in its preview, and on the lights only as far as
-the crossfader shows it.</p>
-<p><strong>Fixtures in the show</strong> lists the lamps in the connected fixture’s mesh. Tap one to add it to the
-show or take it out; the connected fixture is always in, because it passes changes on. A lamp you
-add gets both decks right away, and one you take out keeps its last look. You can pick up to 8
-others, or all of them. Leaving Show mode goes back to the Mesh section’s <strong>Control the whole mesh</strong>
-setting.</p>
+<p><strong>Adjust</strong> on a deck opens the sliders and colors of the effect on it, and its keypoints, in a panel
+that scrolls, so the effect list stays in view. It opens for both decks together. Both decks can be
+adjusted at any time: the one you are about to fade to changes in its preview, and on the lights
+only as far as the crossfader shows it.</p>
+<p>The row at the top lists the lamps in the connected fixture’s mesh. Tap one to add it to the show or
+take it out; the connected fixture is always in, because it passes changes on. A lamp you add gets
+both decks right away, and one you take out keeps its last look. You can pick up to 8 others, or all
+of them. Leaving Show mode goes back to the Mesh section’s <strong>Control the whole mesh</strong> setting.</p>
 <p>Each deck previews its effect on every fixture in the show, on that fixture’s own map (a sample
-shape when it has none saved). The tiles in the fixtures list show the result of the crossfade.</p>
-<p>With nothing connected, you can still cue, pause and crossfade: it all plays in the previews, on
+shape when it has none saved). The tiles in the top row show the result of the crossfade. The
+previews run in step with each other and with the connected lamp.</p>
+<p>With nothing connected, you can still cue, adjust and crossfade: it all plays in the previews, on
 your saved fixtures or on examples. When you connect, the decks switch to what the lamp is playing.</p>
 <p>Drag anywhere on the crossfader strip: it moves with your finger and never jumps.</p>
-<p>Each effect in the list shows its preview. To build a set, highlight an effect and tap <strong>Move to
-folder</strong>. The folder tabs above the list then show one folder at a time. These are the same folders
-as in the Effects library, and an effect is in one folder at a time.</p>
+<p>Each effect in the list shows its preview. To build a set, highlight an effect and tap the folder
+button. The folder tabs above the list then show one folder at a time. These are the same folders as
+in the Effects library, and an effect is in one folder at a time.</p>
+<p>The tiles button switches effects and scenes to a grid of previews. Drag a tile onto the deck you
+want: on a touch screen, hold it for a moment or pull it sideways first, so that the grid can still
+scroll. Tapping a tile highlights it and shows its cue buttons. A scene is for every lamp, so it
+goes to both decks wherever you drop it. Pinch the grid to change the size of the tiles.</p>
+<p>Cueing to a deck that is on the lights asks first, because the lights change right away: that is any
+deck unless the crossfader is all the way over to the other one. On a MIDI controller, press the
+same button again to go ahead. <strong>Settings ▸ Ask before cueing live</strong> turns the question off.</p>
 <p>The effects list is its own scroll area: it scrolls inside the panel (touch, wheel or keys) without
 moving the rest of the page. Tap it, then use ↑/↓, Page Up/Down and Home/End to move the highlight;
 <strong>Enter</strong> loads the highlighted effect onto the deck that was browsing, <strong>A</strong>/<strong>B</strong> load it onto
@@ -746,9 +763,9 @@ that deck.</p>
 <section id="midi-browse-with-a-knob">
 <h4>MIDI: browse with a knob<a class="headerlink" href="#midi-browse-with-a-knob" title="Link to this heading">¶</a></h4>
 <ul class="simple">
-<li><p><strong>MIDI map</strong> binds every Show Mode control: crossfader, play/pause, blend mode, keypoints, and per
-deck a <strong>browse</strong> encoder and a <strong>load</strong> button (an encoder’s push switch). <strong>Previous folder</strong>
-and <strong>Next folder</strong> switch folders.</p></li>
+<li><p><strong>MIDI map</strong> (the button at the top right) binds every Show Mode control: crossfader, deck
+play/pause, blend mode, keypoints, and per deck a <strong>browse</strong> encoder and a <strong>load</strong> button (an
+encoder’s push switch). <strong>Previous folder</strong> and <strong>Next folder</strong> switch folders.</p></li>
 <li><p>Turning a deck’s browse encoder moves the highlight (tinted in that deck’s colour); a faster turn
 jumps further. Pushing its load button loads the highlighted effect onto that deck.</p></li>
 <li><p><strong>Encoder push</strong> picks what load does: <strong>Cue</strong> loads the effect onto the deck; <strong>Take</strong> loads it
@@ -1138,14 +1155,14 @@ links to the source, and lists the open-source components the app ships.</p>
               </div>
               <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
             </a>
-          <a class="prev-page" href="guides/vive-tracker-lamp.html">
+          <a class="prev-page" href="../modules/recipes.html">
               <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
               <div class="page-info">
                 <div class="context">
                   <span>Previous</span>
                 </div>
                 
-                <div class="title">Build a Vive-tracked lamp (the flashlight demo)</div>
+                <div class="title">Recipes for interactive pieces</div>
                 
               </div>
             </a>

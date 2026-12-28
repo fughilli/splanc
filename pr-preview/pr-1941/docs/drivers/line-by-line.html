@@ -3,7 +3,7 @@
   <head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
-<link rel="index" title="Index" href="../genindex.html"><link rel="search" title="Search" href="../search.html"><link rel="next" title="The splanc peripheral registry" href="../peripherals/README.html"><link rel="prev" title="How the driver engine works" href="engine.html">
+<link rel="index" title="Index" href="../genindex.html"><link rel="search" title="Search" href="../search.html"><link rel="next" title="Write a driver with an AI agent" href="agent.html"><link rel="prev" title="How the driver engine works" href="engine.html">
         <link rel="prefetch" href="../static/splanc-icon.svg" as="image">
 
     <link rel="shortcut icon" href="../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
@@ -219,15 +219,24 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">Connect hardware</span></p>
 <ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="../hardware/overview.html">Connecting hardware</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../hardware/qwiic.html">Sensors over Qwiic and I2C</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../hardware/usb.html">USB devices</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../docs/guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1"><a class="reference internal" href="engine.html">How the driver engine works</a></li>
 <li class="toctree-l1 current current-page"><a class="current reference internal" href="#">A driver, line by line</a></li>
+<li class="toctree-l1"><a class="reference internal" href="agent.html">Write a driver with an AI agent</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../peripherals/README.html">The peripheral registry</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../peripherals/CONTRIBUTING.html">Add a module to the registry</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../peripherals/splanc.touch/REGISTERS.html">splanc.touch registers</a></li>
 </ul>
+<p class="caption" role="heading"><span class="caption-text">Interactive pieces</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../modules/touch.html">splanc.touch</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../modules/recipes.html">Recipes for interactive pieces</a></li>
+</ul>
 <p class="caption" role="heading"><span class="caption-text">Guides</span></p>
 <ul>
-<li class="toctree-l1"><a class="reference internal" href="../docs/guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../docs/user-guide.html">User guide</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../docs/pi-bridge.html">Raspberry Pi bridge</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../docs/host-player.html">Host player: WLED / DDP / Art-Net</a></li>
@@ -432,11 +441,9 @@ Every driver should have a value like this.</p>
 </div>
 <p><code class="docutils literal notranslate"><span class="pre">cfg_addr</span></code> is a setting. The module can use any address from 48 to 63 (<code class="docutils literal notranslate"><span class="pre">0x30</span></code> to <code class="docutils literal notranslate"><span class="pre">0x3F</span></code>), so
 the agent fills in the right one. Numbers are decimal in this language, so the comment gives
-the
-hexadecimal form from the datasheet.</p>
-<p>The <code class="docutils literal notranslate"><span class="pre">state</span></code> values survive from one poll to the next. The driver needs the previous tap
-count to see
-how many taps are new.</p>
+the hexadecimal form from the datasheet.</p>
+<p>The <code class="docutils literal notranslate"><span class="pre">state</span></code> values survive from one poll to the next. The driver needs the previous tap count
+to see how many taps are new.</p>
 </section>
 <section id="first-question-is-it-there">
 <h2>First question: is it there?<a class="headerlink" href="#first-question-is-it-there" title="Link to this heading">¶</a></h2>
@@ -453,8 +460,7 @@ how many taps are new.</p>
 </div>
 <p><code class="docutils literal notranslate"><span class="pre">i2c_present</span></code> only asks whether anything answers. If the cable is out, the driver says so and
 returns. Without this check, the next read would fail and the engine would drop the poll.
-Effects
-would keep the last values, and the pad could seem to be touched forever.</p>
+Effects would keep the last values, and the pad could seem to be touched forever.</p>
 </section>
 <section id="second-question-is-it-the-right-part">
 <h2>Second question: is it the right part?<a class="headerlink" href="#second-question-is-it-the-right-part" title="Link to this heading">¶</a></h2>
@@ -486,8 +492,7 @@ current tap count. Taps from before this moment don’t count.</p>
 </pre></div>
 </div>
 <p>A failed read returns -1. That happens when someone pulls the cable in the middle of a poll.
-The
-driver then starts over with the first question.</p>
+The driver then starts over with the first question.</p>
 </section>
 <section id="did-the-module-restart">
 <h2>Did the module restart?<a class="headerlink" href="#did-the-module-restart" title="Link to this heading">¶</a></h2>
@@ -498,8 +503,7 @@ driver then starts over with the first question.</p>
 </pre></div>
 </div>
 <p>If the uptime went backward, the module restarted and its tap counter is 0 again. The second
-half of the
-condition covers the normal wrap from 255 to 0.</p>
+half of the condition covers the normal wrap from 255 to 0.</p>
 </section>
 <section id="turn-counts-into-events">
 <h2>Turn counts into events<a class="headerlink" href="#turn-counts-into-events" title="Link to this heading">¶</a></h2>
@@ -513,9 +517,8 @@ condition covers the normal wrap from 255 to 0.</p>
 <span class="w">  </span><span class="n">touch_ok</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">1.0</span><span class="p">;</span>
 </pre></div>
 </div>
-<p><code class="docutils literal notranslate"><span class="pre">n</span></code> is the number of new taps, also across the wrap at 255. The driver fires once for each.
-So a
-quick double tap between two polls still counts as two.</p>
+<p><code class="docutils literal notranslate"><span class="pre">n</span></code> is the number of new taps, also across the wrap at 255. The driver fires once for each. So
+a quick double tap between two polls still counts as two.</p>
 <p>Loops need a fixed upper limit, so this one runs 8 times and fires only for the first <code class="docutils literal notranslate"><span class="pre">n</span></code>.
 There are no bit operators either: <code class="docutils literal notranslate"><span class="pre">(events</span> <span class="pre">/</span> <span class="pre">4)</span> <span class="pre">%</span> <span class="pre">2</span></code> reads bit 2.</p>
 </section>
@@ -545,12 +548,12 @@ There are no bit operators either: <code class="docutils literal notranslate"><s
       <footer>
         
         <div class="related-pages">
-          <a class="next-page" href="../peripherals/README.html">
+          <a class="next-page" href="agent.html">
               <div class="page-info">
                 <div class="context">
                   <span>Next</span>
                 </div>
-                <div class="title">The splanc peripheral registry</div>
+                <div class="title">Write a driver with an AI agent</div>
               </div>
               <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
             </a>

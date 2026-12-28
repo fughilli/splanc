@@ -219,15 +219,24 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">Connect hardware</span></p>
 <ul>
+<li class="toctree-l1"><a class="reference internal" href="../../hardware/overview.html">Connecting hardware</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../hardware/qwiic.html">Sensors over Qwiic and I2C</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../hardware/usb.html">USB devices</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../drivers/engine.html">How the driver engine works</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../drivers/line-by-line.html">A driver, line by line</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../drivers/agent.html">Write a driver with an AI agent</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../peripherals/README.html">The peripheral registry</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../peripherals/CONTRIBUTING.html">Add a module to the registry</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../peripherals/splanc.touch/REGISTERS.html">splanc.touch registers</a></li>
 </ul>
+<p class="caption" role="heading"><span class="caption-text">Interactive pieces</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../modules/touch.html">splanc.touch</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../modules/recipes.html">Recipes for interactive pieces</a></li>
+</ul>
 <p class="caption" role="heading"><span class="caption-text">Guides</span></p>
 <ul>
-<li class="toctree-l1"><a class="reference internal" href="../guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../user-guide.html">User guide</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../pi-bridge.html">Raspberry Pi bridge</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../host-player.html">Host player: WLED / DDP / Art-Net</a></li>
@@ -372,7 +381,7 @@
 <ul class="simple">
 <li><p><strong>Two decks.</strong> The player runs two effects at once, deck A (0) and deck B (1).
 An output <strong>crossfader</strong> blends their per-LED colours, in linear RGB or HSV
-(shortest hue path). Show Mode (<code class="docutils literal notranslate"><span class="pre">/show</span></code> in the app) drives both, and every
+(shortest hue path; a dark pixel doesn’t wash out the other deck’s colour). Show Mode (<code class="docutils literal notranslate"><span class="pre">/show</span></code> in the app) drives both, and every
 control can be MIDI-mapped.</p></li>
 <li><p><strong>Keypoints.</strong> A keypoint is a named set of uniform values for one effect: a
 known-good position in that effect’s parameter space (“dawn”, “storm”). Keypoints

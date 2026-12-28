@@ -219,15 +219,24 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">Connect hardware</span></p>
 <ul>
+<li class="toctree-l1"><a class="reference internal" href="hardware/overview.html">Connecting hardware</a></li>
+<li class="toctree-l1"><a class="reference internal" href="hardware/qwiic.html">Sensors over Qwiic and I2C</a></li>
+<li class="toctree-l1"><a class="reference internal" href="hardware/usb.html">USB devices</a></li>
+<li class="toctree-l1"><a class="reference internal" href="docs/guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1"><a class="reference internal" href="drivers/engine.html">How the driver engine works</a></li>
 <li class="toctree-l1"><a class="reference internal" href="drivers/line-by-line.html">A driver, line by line</a></li>
+<li class="toctree-l1"><a class="reference internal" href="drivers/agent.html">Write a driver with an AI agent</a></li>
 <li class="toctree-l1"><a class="reference internal" href="peripherals/README.html">The peripheral registry</a></li>
 <li class="toctree-l1"><a class="reference internal" href="peripherals/CONTRIBUTING.html">Add a module to the registry</a></li>
 <li class="toctree-l1"><a class="reference internal" href="peripherals/splanc.touch/REGISTERS.html">splanc.touch registers</a></li>
 </ul>
+<p class="caption" role="heading"><span class="caption-text">Interactive pieces</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="modules/touch.html">splanc.touch</a></li>
+<li class="toctree-l1"><a class="reference internal" href="modules/recipes.html">Recipes for interactive pieces</a></li>
+</ul>
 <p class="caption" role="heading"><span class="caption-text">Guides</span></p>
 <ul>
-<li class="toctree-l1"><a class="reference internal" href="docs/guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1"><a class="reference internal" href="docs/user-guide.html">User guide</a></li>
 <li class="toctree-l1"><a class="reference internal" href="docs/pi-bridge.html">Raspberry Pi bridge</a></li>
 <li class="toctree-l1"><a class="reference internal" href="docs/host-player.html">Host player: WLED / DDP / Art-Net</a></li>
@@ -396,9 +405,10 @@ piece and lands on the same frame.</p>
 sculpture, a ceiling, a sign, a tree) and walk around it with your phone.
 Splanc finds the 3D position of every LED using only the camera and motion
 sensors. You write effects in the browser, and they run across the real shape.</p>
-<p><strong>In development:</strong> pieces that measure how far apart they are and keep track
-of where they are as they move. Today you place several pieces in one room with
-a single phone capture.</p>
+<p><strong>Pieces know where they are.</strong> Use your phone to locate fixed installations in
+a room. For pieces that move, real-time localization can come from Vive
+trackers, or from our own ranging over 2.4 GHz or UWB combined with IMUs (in
+development).</p>
 <p align="center">
   <a href="https://youtu.be/JQkMB3vFYJg">
     <img src="https://img.youtube.com/vi/JQkMB3vFYJg/maxresdefault.jpg"

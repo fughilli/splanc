@@ -219,15 +219,24 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">Connect hardware</span></p>
 <ul>
+<li class="toctree-l1"><a class="reference internal" href="../hardware/overview.html">Connecting hardware</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../hardware/qwiic.html">Sensors over Qwiic and I2C</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../hardware/usb.html">USB devices</a></li>
+<li class="toctree-l1"><a class="reference internal" href="guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../drivers/engine.html">How the driver engine works</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../drivers/line-by-line.html">A driver, line by line</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../drivers/agent.html">Write a driver with an AI agent</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../peripherals/README.html">The peripheral registry</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../peripherals/CONTRIBUTING.html">Add a module to the registry</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../peripherals/splanc.touch/REGISTERS.html">splanc.touch registers</a></li>
 </ul>
+<p class="caption" role="heading"><span class="caption-text">Interactive pieces</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../modules/touch.html">splanc.touch</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../modules/recipes.html">Recipes for interactive pieces</a></li>
+</ul>
 <p class="caption" role="heading"><span class="caption-text">Guides</span></p>
 <ul>
-<li class="toctree-l1"><a class="reference internal" href="guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1"><a class="reference internal" href="user-guide.html">User guide</a></li>
 <li class="toctree-l1"><a class="reference internal" href="pi-bridge.html">Raspberry Pi bridge</a></li>
 <li class="toctree-l1"><a class="reference internal" href="host-player.html">Host player: WLED / DDP / Art-Net</a></li>
@@ -373,8 +382,8 @@ only a browser. No toolchain and no command line are needed until you add an AI
 agent. Each step below links to the full docs, and <a class="reference internal" href="#go-deeper">Go deeper</a> at
 the end points into the technical documentation. The same guide is on the
 website at <a class="reference external" href="https://splanc.io/quickstart">https://splanc.io/quickstart</a>.</p>
-<p>Current releases: firmware <code class="docutils literal notranslate"><span class="pre">firmware-v1.10.0</span></code>, app <code class="docutils literal notranslate"><span class="pre">app-v1.10.0</span></code>, Pi bridge
-<code class="docutils literal notranslate"><span class="pre">pi-bridge-v1.0.1</span></code> (<a class="reference external" href="https://github.com/fughilli/splanc/releases">releases</a>).</p>
+<p>This guide is for the <a class="reference external" href="https://github.com/fughilli/splanc/releases">latest releases</a> of the
+firmware, the app and the Pi bridge.</p>
 <section id="what-you-need">
 <h2>1. What you need<a class="headerlink" href="#what-you-need" title="Link to this heading">¶</a></h2>
 <div class="table-wrapper colwidths-auto docutils container">
@@ -441,7 +450,7 @@ and iPad can’t flash, and the iPhone app can’t set up new hardware.</p></li>
 <li><p>On the <strong>Set up your device</strong> screen tap the chip icon, <strong>Flash new device
 (USB)</strong>. Later, it’s in the device sheet as <strong>Flash firmware (USB)</strong>.</p></li>
 <li><p>Leave <strong>Firmware source</strong> on <strong>GitHub releases</strong>. The newest release is
-picked for you (<strong>Heapless netstack — firmware-v1.10.0</strong>).</p></li>
+picked for you.</p></li>
 <li><p>Tap <strong>Connect a board &amp; flash</strong>, pick the board in the browser’s port
 chooser, and keep it plugged in until <strong>✓ Flashed successfully</strong>.</p></li>
 </ol>

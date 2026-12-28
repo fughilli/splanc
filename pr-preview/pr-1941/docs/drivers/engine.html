@@ -3,7 +3,7 @@
   <head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
-<link rel="index" title="Index" href="../genindex.html"><link rel="search" title="Search" href="../search.html"><link rel="next" title="A driver, line by line" href="line-by-line.html"><link rel="prev" title="One wave across the room" href="../network/example.html">
+<link rel="index" title="Index" href="../genindex.html"><link rel="search" title="Search" href="../search.html"><link rel="next" title="A driver, line by line" href="line-by-line.html"><link rel="prev" title="Build a Vive-tracked lamp (the flashlight demo)" href="../docs/guides/vive-tracker-lamp.html">
         <link rel="prefetch" href="../static/splanc-icon.svg" as="image">
 
     <link rel="shortcut icon" href="../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
@@ -219,15 +219,24 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">Connect hardware</span></p>
 <ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="../hardware/overview.html">Connecting hardware</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../hardware/qwiic.html">Sensors over Qwiic and I2C</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../hardware/usb.html">USB devices</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../docs/guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1 current current-page"><a class="current reference internal" href="#">How the driver engine works</a></li>
 <li class="toctree-l1"><a class="reference internal" href="line-by-line.html">A driver, line by line</a></li>
+<li class="toctree-l1"><a class="reference internal" href="agent.html">Write a driver with an AI agent</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../peripherals/README.html">The peripheral registry</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../peripherals/CONTRIBUTING.html">Add a module to the registry</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../peripherals/splanc.touch/REGISTERS.html">splanc.touch registers</a></li>
 </ul>
+<p class="caption" role="heading"><span class="caption-text">Interactive pieces</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../modules/touch.html">splanc.touch</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../modules/recipes.html">Recipes for interactive pieces</a></li>
+</ul>
 <p class="caption" role="heading"><span class="caption-text">Guides</span></p>
 <ul>
-<li class="toctree-l1"><a class="reference internal" href="../docs/guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../docs/user-guide.html">User guide</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../docs/pi-bridge.html">Raspberry Pi bridge</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../docs/host-player.html">Host player: WLED / DDP / Art-Net</a></li>
@@ -365,11 +374,11 @@
         <article role="main" id="furo-main-content">
           <section id="how-the-driver-engine-works">
 <h1>How the driver engine works<a class="headerlink" href="#how-the-driver-engine-works" title="Link to this heading">¶</a></h1>
-<p>A <strong>driver</strong> is a small program that runs on the controller and talks to hardware you plug
-in: a touch pad, a light sensor, a clock chip. It reads the hardware and publishes values.
-Any effect can use those values by name.</p>
-<p>You don’t build firmware for this. You send the driver to a running piece, and it starts
-right away. An AI agent can write one from a datasheet.</p>
+<p>A <strong>driver</strong> is a small program that runs on the controller and talks to hardware you plug in:
+a touch pad, a light sensor, a clock chip. It reads the hardware and publishes values. Any
+effect can use those values by name.</p>
+<p>You don’t build firmware for this. You send the driver to a running piece, and it starts right
+away. An AI agent can write one from a datasheet.</p>
 <pre  class="mermaid">
         flowchart LR
     hw[&quot;Module&lt;br/&gt;on the sensor connector&quot;]
@@ -474,8 +483,8 @@ you can test the effect without the hardware.</p>
 </table>
 </div>
 <p>A driver has no uniforms and no <code class="docutils literal notranslate"><span class="pre">update()</span></code>. A program is either a driver or an effect.</p>
-<p>A trigger can also switch the lamp on and off, without any effect code. The app’s
-<strong>Sensors</strong> page and the agent tool <code class="docutils literal notranslate"><span class="pre">wire_trigger</span></code> set this up.</p>
+<p>A trigger can also switch the lamp on and off, without any effect code. The app’s <strong>Sensors</strong>
+page and the agent tool <code class="docutils literal notranslate"><span class="pre">wire_trigger</span></code> set this up.</p>
 </section>
 <section id="talking-to-hardware">
 <h2>Talking to hardware<a class="headerlink" href="#talking-to-hardware" title="Link to this heading">¶</a></h2>
@@ -515,8 +524,8 @@ you can test the effect without the hardware.</p>
 </table>
 </div>
 <p>The serial calls use a fixed format (8 data bits, even parity, 2 stop bits) and read back every
-byte they send. They were made for programming chips, so they don’t fit most serial
-modules, which expect 8N1.</p>
+byte they send. They were made for programming chips, so they don’t fit most serial modules,
+which expect 8N1.</p>
 <p>The engine refuses pins that are already in use: LED outputs, the I2C bus, USB and flash
 memory. <a class="reference internal" href="../docs/design/sensor-core.html"><span class="doc">Sensor core: on-board IMU, fusion, and sensor values in effects</span></a> lists the details of every call.</p>
 </section>
@@ -525,16 +534,15 @@ memory. <a class="reference internal" href="../docs/design/sensor-core.html"><sp
 <p>A driver can’t stop the light:</p>
 <ul class="simple">
 <li><p><strong>Its own task.</strong> The driver doesn’t run inside a frame. After each poll it rests for at
-least
-as long as the poll took, so even a bad driver leaves half the processor free.</p></li>
+least as long as the poll took, so even a bad driver leaves half the processor free.</p></li>
 <li><p><strong>A work limit.</strong> One poll can run 20,000 instructions. Then it is cut off.</p></li>
 <li><p><strong>Whole results only.</strong> Effects get the values of a finished poll, at the start of a frame.
 They never see half of an update.</p></li>
 <li><p><strong>Its own memory.</strong> A driver uses about 10 KB plus a small task, and only while it is loaded.</p></li>
 </ul>
 <p>It isn’t free, though. A motion sensor driver that polled every 10 ms used 2.7 % of an ESP32-C6
-and made each frame 6 to 7 % slower (measured with a 300-LED effect and a simulated sensor).
-A button or a temperature sensor needs far less: poll every 20 ms or every second.</p>
+and made each frame 6 to 7 % slower (measured with a 300-LED effect and a simulated sensor). A
+button or a temperature sensor needs far less: poll every 20 ms or every second.</p>
 <section id="when-something-goes-wrong">
 <h3>When something goes wrong<a class="headerlink" href="#when-something-goes-wrong" title="Link to this heading">¶</a></h3>
 <div class="table-wrapper colwidths-auto docutils container">
@@ -566,21 +574,21 @@ A button or a temperature sensor needs far less: poll every 20 ms or every secon
 <h2>Limits<a class="headerlink" href="#limits" title="Link to this heading">¶</a></h2>
 <ul class="simple">
 <li><p>One driver at a time. To use two modules, write one driver that reads both
-(<a class="reference external" href="https://github.com/fughilli/splanc/blob/main/peripherals/splanc.touch/examples/two_touch.fx">an
-example</a>).</p></li>
+(<a class="reference external" href="https://github.com/fughilli/splanc/blob/main/peripherals/splanc.touch/examples/two_touch.fx">an example</a>).</p></li>
+<li><p>I2C writes send one byte. Parts whose registers are 16 bits wide, such as the VCNL4040, can’t
+be configured yet (<a class="reference external" href="https://github.com/fughilli/splanc/issues/2027">#2027</a>).</p></li>
 <li><p>8 exports, 4 KB of compiled code, and an interval of at least 5 ms.</p></li>
 <li><p>Input only on pins: a driver can’t switch a relay or drive a motor directly. It can write to
 an I2C chip that does.</p></li>
 <li><p>For motion, use a supported sensor (the MPU-6050 family) instead of a driver. The firmware
-reads
-it itself, at a lower cost.</p></li>
+reads it itself, at a lower cost.</p></li>
 </ul>
 </section>
 <section id="flashing-a-module-from-a-driver">
 <span id="flash-from-a-driver"></span><h2>Flashing a module from a driver<a class="headerlink" href="#flashing-a-module-from-a-driver" title="Link to this heading">¶</a></h2>
-<p>This shows how far a driver can go. Some modules have their own small processor.
-splanc.touch has an ATtiny1616. A lamp can program that chip with nothing but a driver: no
-programmer, no computer connected to the module.</p>
+<p>This shows how far a driver can go. Some modules have their own small processor. splanc.touch
+has an ATtiny1616. A lamp can program that chip with nothing but a driver: no programmer, no
+computer connected to the module.</p>
 <pre  class="mermaid">
         sequenceDiagram
     participant A as Agent
@@ -619,20 +627,20 @@ programmer, no computer connected to the module.</p>
 <ul class="simple">
 <li><p><strong>One step per poll.</strong> Each driver is a state machine: open the link, erase, write one page,
 and so on. No poll takes long, so the lamp keeps drawing.</p></li>
-<li><p><strong>The file comes in through <code class="docutils literal notranslate"><span class="pre">blob_*</span></code>.</strong> The agent uploads the image first. The driver
-then reads it byte by byte.</p></li>
-<li><p><strong>Progress is an export.</strong> <code class="docutils literal notranslate"><span class="pre">updi_phase</span></code>, <code class="docutils literal notranslate"><span class="pre">updi_progress</span></code> and <code class="docutils literal notranslate"><span class="pre">updi_error</span></code> are ordinary
-values that the agent watches.</p></li>
+<li><p><strong>The file comes in through <code class="docutils literal notranslate"><span class="pre">blob_*</span></code>.</strong> The agent uploads the image first. The driver then
+reads it byte by byte.</p></li>
+<li><p><strong>Progress is an export.</strong> <code class="docutils literal notranslate"><span class="pre">updi_phase</span></code>, <code class="docutils literal notranslate"><span class="pre">updi_progress</span></code> and <code class="docutils literal notranslate"><span class="pre">updi_error</span></code> are ordinary values
+that the agent watches.</p></li>
 <li><p><strong>It checks before it erases.</strong> The flasher compares the chip’s signature and stops if it is
 a different chip.</p></li>
-<li><p><strong>An interrupted I2C update can be repeated.</strong> The module stays in its bootloader at the
-same address.</p></li>
+<li><p><strong>An interrupted I2C update can be repeated.</strong> The module stays in its bootloader at the same
+address.</p></li>
 </ul>
 <p><strong>Tested on hardware</strong> in December 2026: an ESP32-P4 dev kit flashed two splanc.touch modules
 over UPDI, then updated both over I2C (<a class="reference external" href="https://github.com/fughilli/splanc/pull/978">#978</a>).
 Automated tests also run both drivers against simulated chips.</p>
-<p><strong>Limit:</strong> if a module’s own program hangs, it can’t be asked to enter the bootloader. You
-then need the UPDI wire again (<a class="reference external" href="https://github.com/fughilli/splanc/issues/984">#984</a>).</p>
+<p><strong>Limit:</strong> if a module’s own program hangs, it can’t be asked to enter the bootloader. You then
+need the UPDI wire again (<a class="reference external" href="https://github.com/fughilli/splanc/issues/984">#984</a>).</p>
 </section>
 <section id="testing-a-driver">
 <h2>Testing a driver<a class="headerlink" href="#testing-a-driver" title="Link to this heading">¶</a></h2>
@@ -642,8 +650,7 @@ then need the UPDI wire again (<a class="reference external" href="https://githu
 <li><p><strong>Try it without the module.</strong> Deploy it to a piece with nothing plugged in. It should
 publish its “not there” value and count no bus errors.</p></li>
 <li><p><strong>Simulate the module.</strong> For a driver that goes into the repository, write a test with a
-fake
-module. <code class="docutils literal notranslate"><span class="pre">splanc_touch_driver_survives_hotplug</span></code> in
+fake module. <code class="docutils literal notranslate"><span class="pre">splanc_touch_driver_survives_hotplug</span></code> in
 <a class="reference external" href="https://github.com/fughilli/splanc/blob/main/fx_compiler/tests/driver.rs"><code class="docutils literal notranslate"><span class="pre">fx_compiler/tests/driver.rs</span></code></a>
 is a short example. It unplugs the module, plugs it back in and checks that no tap appears.</p></li>
 <li><p><strong>Try it with the module.</strong> Watch <code class="docutils literal notranslate"><span class="pre">driver_state</span></code> while you use it. It shows the exports, the
@@ -654,6 +661,7 @@ number of polls and bus errors, and the cost of a poll.</p></li>
 <h2>Going deeper<a class="headerlink" href="#going-deeper" title="Link to this heading">¶</a></h2>
 <ul class="simple">
 <li><p><a class="reference internal" href="line-by-line.html"><span class="doc">A driver, line by line</span></a>: the splanc.touch driver, explained.</p></li>
+<li><p><a class="reference internal" href="agent.html"><span class="doc">Write a driver with an AI agent</span></a>: let an AI agent find a module and write its driver.</p></li>
 <li><p><a class="reference internal" href="../peripherals/README.html"><span class="doc">The splanc peripheral registry</span></a>: modules with a ready-made driver.</p></li>
 <li><p><a class="reference internal" href="../docs/design/sensor-core.html"><span class="doc">Sensor design</span></a>: how the engine is built, with
 measurements.</p></li>
@@ -675,14 +683,14 @@ measurements.</p></li>
               </div>
               <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
             </a>
-          <a class="prev-page" href="../network/example.html">
+          <a class="prev-page" href="../docs/guides/vive-tracker-lamp.html">
               <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
               <div class="page-info">
                 <div class="context">
                   <span>Previous</span>
                 </div>
                 
-                <div class="title">One wave across the room</div>
+                <div class="title">Build a Vive-tracked lamp (the flashlight demo)</div>
                 
               </div>
             </a>
