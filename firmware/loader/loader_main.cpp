@@ -563,7 +563,13 @@ bool legacy_mount() {
   conf.partition = &g_legacy_part;
   conf.read_only = 1;
   conf.format_if_mount_failed = 0;
-  return esp_vfs_littlefs_register(&conf) == ESP_OK;
+  // Retried too: one failed read here would pass for "nothing to move", and the app that is
+  // installed next overwrites this area.
+  for (int n = 0; n < lm_fs::kMountTries; n++) {
+    if (n > 0) g_fs_ops.wait_ms(lm_fs::retry_wait_ms(n));
+    if (esp_vfs_littlefs_register(&conf) == ESP_OK) return true;
+  }
+  return false;
 }
 
 // Copy every regular file in the legacy root across (the app keeps a flat namespace:
@@ -629,6 +635,7 @@ bool fs_prepare() {
   if (legacy) esp_vfs_littlefs_unregister_partition(&g_legacy_part);
   FILE *m = fopen(kMigratedMarker, "wb");
   if (m) {
+    // The USB installer finds this text in the raw storage (web/src/flash): keep its format.
     fprintf(m, "legacy=%d copied=%d failed=%d\n", legacy, copied, failed);
     fflush(m);
     fsync(fileno(m));

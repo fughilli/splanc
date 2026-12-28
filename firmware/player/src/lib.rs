@@ -821,6 +821,7 @@ impl Player {
             CMsg::GetTlsInfo(_)
             // Storage usage: measured by main.cpp, answered by the player_app ffi.
             | CMsg::GetStorage(_)
+            | CMsg::ResetStorage(_)
             | CMsg::OtaBegin(_)
             | CMsg::OtaChunk(_)
             | CMsg::OtaFinish(_)
