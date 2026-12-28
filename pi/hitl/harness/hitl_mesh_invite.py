@@ -13,13 +13,18 @@ Three C6s on one rig (`:esp32c6_netstack_meshdev`; the dev console's `MESH FORGE
              hash and nonce an invite names
   t3         control RTT on a's wss (time_sync_ping at 20 Hz), quiet (BLE scans capped to 0,
              Nearby off) vs busy (members scanning, Nearby watched, an invite in flight), in
-             interleaved blocks so the shared AP's own hiccups (a TCP retransmission timeout)
-             land on both: p50 within 2 ms, the median block p99 within 10 ms, no drops.
+             alternating 100-ping windows (ABBA, 3,000 pings each) so the shared AP's own
+             hiccups (a TCP retransmission timeout) land on both; window i of quiet is paired
+             with window i of busy. Fails on late pings (quiet median + 20 ms, capped 2 per
+             window; sign-flip p < 0.01), a shift (median pair difference > 1.5 ms, sign test
+             p < 0.01), a stall (>= 3 busy windows over quiet median + 250 ms and >= quiet's
+             + 3) or a drop (mesh_invite_core.t3_v2; the daily pooled check finds what one run
+             can't: pi/hitl/observability/t3pool). c's pairing window is re-opened after it.
              Timed at the rig: a's wss runs through rig_record_relay.py in a's reservation
              container, which stamps each ping and pong record on the rig's clock, so the
              runner's ssh tunnel (+100..+210 ms tails on a hosted runner, quiet and busy
              alike) is not in the comparison; the runner's own timings are kept as `tunnel`.
-             --t3-inject-stall-ms N holds a's loopTask N ms every second in busy blocks only
+             --t3-inject-stall-ms N holds a's loopTask N ms every second in busy windows only
              (fault injection: the gate must fail)
   invite    (T1b) an invite that names an old nonce is refused as one (#1814); then the owner
              signs an invite for c; the members that hear c deliver it; c joins by itself, then
@@ -77,6 +82,8 @@ from mesh_apply_at_skew_core import agreement, ap_pairs
 from mesh_gang import acquire_gang
 from mesh_invite_core import (
     CAMP_RE,
+    V2_PINGS,
+    V2_W,
     VIA_BLE,
     ble_links,
     camp_channel,
@@ -90,8 +97,10 @@ from mesh_invite_core import (
     near_rtts,
     nearby_entry,
     rtt_summary,
+    split_windows,
     stat_delta,
-    t3_summary,
+    t3_v2,
+    uplink_writes,
     verdict,
     verdict_ble,
     verdict_camp,
@@ -412,47 +421,6 @@ def run(args: argparse.Namespace) -> int:
                 a.send(f"STALL {ms}")
                 await asyncio.sleep(every)
 
-        async def rtt_block(n: int, cond: str) -> dict:
-            gw: Gw = st["gw"]
-            samples, drops, busy = [], 0, 0
-            r0 = gw_rto()
-            rl = relay["a"]
-            k0 = rl.mark()
-            inj = None
-            if cond == "busy" and args.t3_inject_stall_ms > 0:
-                inj = asyncio.create_task(
-                    stall_injector(args.t3_inject_stall_ms, args.t3_inject_every_s)
-                )
-            for _ in range(n):
-                t0 = time.monotonic()
-                try:
-                    dt, rep = await gw.request(
-                        {"type": "time_sync_ping", "t0": time.time() * 1000.0}, 2.0
-                    )
-                    samples.append(dt * 1000.0)
-                    busy += "BUSY" in json.dumps(rep)
-                except asyncio.TimeoutError:
-                    drops += 1
-                await asyncio.sleep(max(0.0, 0.05 - (time.monotonic() - t0)))
-            if inj is not None:
-                inj.cancel()
-            await asyncio.sleep(1.0)  # the last records' lines are on their way from the rig
-            near = near_rtts(rl.since(k0))
-            await asyncio.sleep(4.5)  # the next [net] line (every 5 s) covers the block
-            ns = near["samples_ms"]
-            return {
-                **rtt_summary(ns, drops, busy),
-                "samples": [round(x, 2) for x in ns],
-                "at_us": near["at_us"],
-                "unpaired": near["unpaired"],
-                "rec_len": [near["up_len"], near["down_len"]],
-                "tunnel": {
-                    **rtt_summary(samples, drops, busy),
-                    "samples": [round(x, 2) for x in samples],
-                },
-                "rto": gw_rto() - r0,
-            }
-
         # ---- Nearby: c (no mesh, window open) listed by the gateway -----------------------
         async def wait_listed(p: dict, timeout: float, via: int | None = None) -> dict | None:
             gw: Gw = st["gw"]
@@ -500,55 +468,109 @@ def run(args: argparse.Namespace) -> int:
             p["invitable"] = invitable(e) and bool(e and e["invitable"])
             st["c_entry"] = e
 
-        async def t3(p: dict) -> None:
+        async def t3_cond(cond: str, i: int, p: dict) -> None:
+            """Switch to `cond`: quiet = BLE scans capped to 0 and Nearby unwatched; busy =
+            scans auto, Nearby watched and an invite in flight (to a node nobody hears:
+            flooded, carried, never delivered)."""
             gw: Gw = st["gw"]
             mode, ch = _mode_name(st["state"].get("mode")), int(st["state"].get("channel", 0))
-            blocks: dict[str, list[dict]] = {"quiet": [], "busy": []}
-            n = max(10, args.rtt_n // args.t3_blocks)
-            for i in range(args.t3_blocks):
+            if cond == "quiet":
+                await gw.request(admin_msg("nearby", on=False))
+                for d in duts:
+                    d.cmd("MESH SCAN 0", "ok", 5.0)
+                return
+            for d in duts:
+                d.cmd("MESH SCAN auto", "ok", 5.0)
+            await gw.request(admin_msg("nearby", on=True))
+            kh = secrets.token_hex(8)
+            sig = tool.invite(ch, mode, 0x7A7A, kh, 1234 + i)["sig"]
+            _, rep = await gw.request(
+                admin_msg(
+                    "invite",
+                    node=0x7A7A,
+                    key_hash=_b64(kh),
+                    nonce=1234 + i,
+                    not_after=0,
+                    sig=_b64(sig),
+                )
+            )
+            p["decoy_error"] = admin_error(rep)
+
+        async def t3(p: dict) -> None:
+            """Gate v2 (mesh_invite_core.t3_v2): args.t3_pings per condition in windows of
+            args.t3_window, quiet and busy alternating (ABBA), window i of each paired. The
+            round trips are timed at the rig (rig_record_relay.py) over the whole phase and
+            assigned to windows by ping order; pings near a gateway uplink write are left out."""
+            gw: Gw = st["gw"]
+            rl = relay["a"]
+            k0, a0, r0 = rl.mark(), len(a.stamped), gw_rto()
+            t_start = time.monotonic()
+            sent: list[tuple[str, int]] = []
+            tunnel: dict[str, list[float]] = {"quiet": [], "busy": []}
+            drops = {"quiet": 0, "busy": 0}
+            busy_replies = {"quiet": 0, "busy": 0}
+            pairs = max(1, args.t3_pings // args.t3_window)
+            for i in range(pairs):
                 for cond in ("quiet", "busy") if i % 2 == 0 else ("busy", "quiet"):
-                    if cond == "quiet":
-                        await gw.request(admin_msg("nearby", on=False))
-                        for d in duts:
-                            d.cmd("MESH SCAN 0", "ok", 5.0)
-                    else:
-                        for d in duts:
-                            d.cmd("MESH SCAN auto", "ok", 5.0)
-                        # Nearby watched (members at the boosted scan), and an invite in flight
-                        # (to a node nobody hears: flooded, carried, never delivered).
-                        await gw.request(admin_msg("nearby", on=True))
-                        kh = secrets.token_hex(8)
-                        sig = tool.invite(ch, mode, 0x7A7A, kh, 1234 + i)["sig"]
-                        _, rep = await gw.request(
-                            admin_msg(
-                                "invite",
-                                node=0x7A7A,
-                                key_hash=_b64(kh),
-                                nonce=1234 + i,
-                                not_after=0,
-                                sig=_b64(sig),
-                            )
+                    await t3_cond(cond, i, p)
+                    await asyncio.sleep(0.3)
+                    inj = None
+                    if cond == "busy" and args.t3_inject_stall_ms > 0:
+                        inj = asyncio.create_task(
+                            stall_injector(args.t3_inject_stall_ms, args.t3_inject_every_s)
                         )
-                        p["decoy_error"] = admin_error(rep)
-                    await asyncio.sleep(2.0)
-                    blocks[cond].append(await rtt_block(n, cond))
-            # quiet/busy: the round trips timed at the rig (what the gate compares); tunnel:
-            # the same pings timed on the runner, across its ssh tunnel (context only: its
-            # jitter is the tunnel's, in quiet and busy blocks alike).
-            p["tunnel"] = {}
-            for cond, bl in blocks.items():
-                p[cond] = t3_summary(bl)
-                p[cond].pop("samples", None)
-                p["tunnel"][cond] = t3_summary([{**b["tunnel"], "rto": 0} for b in bl])
-                p["tunnel"][cond].pop("samples", None)
-                p["tunnel"][cond].pop("rto", None)
-            # The blocks keep their samples (results.json): a p99 is a block's second-worst
-            # ping, so a failing T3 needs them to tell one air stall from a shift.
-            p["blocks"] = blocks
+                    for _ in range(args.t3_window):
+                        t0 = time.monotonic()
+                        try:
+                            dt, rep = await gw.request(
+                                {"type": "time_sync_ping", "t0": time.time() * 1000.0}, 2.0
+                            )
+                            tunnel[cond].append(round(dt * 1000.0, 2))
+                            busy_replies[cond] += "BUSY" in json.dumps(rep)
+                        except asyncio.TimeoutError:
+                            drops[cond] += 1
+                        await asyncio.sleep(max(0.0, 0.05 - (time.monotonic() - t0)))
+                    if inj is not None:
+                        inj.cancel()
+                    sent.append((cond, args.t3_window))
+            await asyncio.sleep(1.5)  # the last records' lines are on their way from the rig
+            near = near_rtts(rl.since(k0))
+            writes = uplink_writes([(x.host_us, x.text) for x in a.stamped[a0:]])
+            q, b, left = split_windows(near["samples_ms"], near["at_us"], near["idx"], sent, writes)
+            v2 = t3_v2(q, b)
+            v2.update(
+                {
+                    "rig": a.res.host,
+                    "pings_sent": sum(n for _, n in sent),
+                    "rig_samples": len(near["samples_ms"]),
+                    "unpaired": near["unpaired"],
+                    "excluded_uplink": left,
+                    "seconds": round(time.monotonic() - t_start, 1),
+                    "rto": gw_rto() - r0,
+                }
+            )
+            p["v2"] = v2
+            for cond, ws in (("quiet", q), ("busy", b)):
+                xs = [x for w in ws for x in w]
+                p[cond] = rtt_summary(xs, drops[cond], busy_replies[cond])
+                p["tunnel"] = p.get("tunnel", {})
+                p["tunnel"][cond] = rtt_summary(tunnel[cond], drops[cond], busy_replies[cond])
+            # The windows keep their samples (results.json): the daily pooled check and any
+            # failure's diagnosis need them.
+            p["windows"] = {"quiet": q, "busy": b, "order": [c for c, _ in sent]}
+            st["t3_done"] = True
 
         # ---- T1b: the invite ------------------------------------------------------------
         async def invite(p: dict) -> None:
             gw: Gw = st["gw"]
+            if st.get("t3_done"):
+                # T3 runs longer than c's pairing window (args.window_ms): by now the window
+                # has closed, so c would HOLD the invite for a touch, not join ("c did not
+                # join": diag 12-27, every long-T3 run had window_ms=0 held=1 at the invite).
+                # Re-open it, as the user does; ask() below reads c's entry of now (#1914).
+                c.cmd(f"MESH FORGE WINDOW {args.window_ms}", "ok", 5.0)
+                await asyncio.sleep(2.0)  # c's next hello carries the open window
+                p["window_reopened"] = True
             s = st["state"]
             mode, ch = _mode_name(s.get("mode")), int(s.get("channel", 0))
             p["mesh_id"] = tool.mesh_id
@@ -1027,8 +1049,10 @@ def main() -> int:
     ap.add_argument("--join-timeout", type=float, default=30.0)
     ap.add_argument("--window-ms", type=int, default=600_000)
     ap.add_argument("--held-wait", type=float, default=8.0)
-    ap.add_argument("--rtt-n", type=int, default=300, help="T3 pings per condition")
-    ap.add_argument("--t3-blocks", type=int, default=3, help="T3 blocks per condition")
+    ap.add_argument(
+        "--t3-pings", type=int, default=V2_PINGS, help="T3 pings per condition (gate v2)"
+    )
+    ap.add_argument("--t3-window", type=int, default=V2_W, help="T3 pings per window")
     ap.add_argument(
         "--t3-inject-stall-ms",
         type=int,
