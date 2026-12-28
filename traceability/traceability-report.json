@@ -20,9 +20,9 @@
     "risks_mitigated": 7,
     "mitigations": 16,
     "mitigations_verified": 7,
-    "test_cases": 6266,
+    "test_cases": 6297,
     "test_cases_owned": 1112,
-    "test_cases_unowned": 5154,
+    "test_cases_unowned": 5185,
     "test_cases_quarantined": 0,
     "gaps": 176
   },
@@ -4273,7 +4273,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1750,
+        "cases": 1781,
         "owned": 200,
         "quarantined": 0,
         "owners": [
@@ -37849,6 +37849,316 @@
       "status": "passed",
       "declared": [],
       "file": "pi/hitl/tests/test_power_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_private_target::test_a_byte_swapped_lamp_address_is_refused",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_private_target::test_a_byte_swapped_lamp_address_is_refused",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_private_target.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_private_target::test_every_network_output_checks_its_target",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_private_target::test_every_network_output_checks_its_target",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_private_target.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_private_target::test_every_udp_sender_checks_its_target",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_private_target::test_every_udp_sender_checks_its_target",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_private_target.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_private_target::test_everything_else_is_refused[0.0.0.0]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_private_target::test_everything_else_is_refused[0.0.0.0]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_private_target.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_private_target::test_everything_else_is_refused[0]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_private_target::test_everything_else_is_refused[0]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_private_target.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_private_target::test_everything_else_is_refused[8.8.8.8]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_private_target::test_everything_else_is_refused[8.8.8.8]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_private_target.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_private_target::test_everything_else_is_refused[10.0.0.1 -x]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_private_target::test_everything_else_is_refused[10.0.0.1 -x]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_private_target.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_private_target::test_everything_else_is_refused[10.1]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_private_target::test_everything_else_is_refused[10.1]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_private_target.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_private_target::test_everything_else_is_refused[100.64.0.9]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_private_target::test_everything_else_is_refused[100.64.0.9]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_private_target.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_private_target::test_everything_else_is_refused[172.15.0.1]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_private_target::test_everything_else_is_refused[172.15.0.1]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_private_target.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_private_target::test_everything_else_is_refused[172.32.0.1]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_private_target::test_everything_else_is_refused[172.32.0.1]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_private_target.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_private_target::test_everything_else_is_refused[192.0.2.1]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_private_target::test_everything_else_is_refused[192.0.2.1]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_private_target.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_private_target::test_everything_else_is_refused[224.0.0.251]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_private_target::test_everything_else_is_refused[224.0.0.251]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_private_target.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_private_target::test_everything_else_is_refused[255.255.255.255]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_private_target::test_everything_else_is_refused[255.255.255.255]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_private_target.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_private_target::test_everything_else_is_refused[4294967296]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_private_target::test_everything_else_is_refused[4294967296]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_private_target.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_private_target::test_everything_else_is_refused[-1]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_private_target::test_everything_else_is_refused[-1]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_private_target.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_private_target::test_everything_else_is_refused[.local]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_private_target::test_everything_else_is_refused[.local]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_private_target.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_private_target::test_everything_else_is_refused[::1]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_private_target::test_everything_else_is_refused[::1]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_private_target.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_private_target::test_everything_else_is_refused[]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_private_target::test_everything_else_is_refused[]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_private_target.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_private_target::test_everything_else_is_refused[a.local\\n]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_private_target::test_everything_else_is_refused[a.local\\n]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_private_target.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_private_target::test_everything_else_is_refused[example.com]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_private_target::test_everything_else_is_refused[example.com]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_private_target.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_private_target::test_everything_else_is_refused[x;reboot .local]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_private_target::test_everything_else_is_refused[x;reboot .local]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_private_target.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_private_target::test_local_addresses_pass_as_text_and_as_the_lamps_number[10.42.0.9]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_private_target::test_local_addresses_pass_as_text_and_as_the_lamps_number[10.42.0.9]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_private_target.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_private_target::test_local_addresses_pass_as_text_and_as_the_lamps_number[127.0.0.1]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_private_target::test_local_addresses_pass_as_text_and_as_the_lamps_number[127.0.0.1]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_private_target.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_private_target::test_local_addresses_pass_as_text_and_as_the_lamps_number[169.254.3.4]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_private_target::test_local_addresses_pass_as_text_and_as_the_lamps_number[169.254.3.4]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_private_target.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_private_target::test_local_addresses_pass_as_text_and_as_the_lamps_number[172.16.0.1]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_private_target::test_local_addresses_pass_as_text_and_as_the_lamps_number[172.16.0.1]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_private_target.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_private_target::test_local_addresses_pass_as_text_and_as_the_lamps_number[172.31.255.1]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_private_target::test_local_addresses_pass_as_text_and_as_the_lamps_number[172.31.255.1]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_private_target.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_private_target::test_local_addresses_pass_as_text_and_as_the_lamps_number[192.168.68.57]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_private_target::test_local_addresses_pass_as_text_and_as_the_lamps_number[192.168.68.57]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_private_target.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_private_target::test_names_that_stay_on_the_link_pass[Lamp.local.]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_private_target::test_names_that_stay_on_the_link_pass[Lamp.local.]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_private_target.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_private_target::test_names_that_stay_on_the_link_pass[localhost]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_private_target::test_names_that_stay_on_the_link_pass[localhost]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_private_target.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_private_target::test_names_that_stay_on_the_link_pass[pi-player.local]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_private_target::test_names_that_stay_on_the_link_pass[pi-player.local]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_private_target.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_provision::test_already_booted_makes_no_reset",
