@@ -63,7 +63,13 @@ from mesh_spike_core import (
     timestamp_found,
     verdict,
 )
-from provision import DutInLoaderError, FlashError, ble_advertising, check_not_in_loader
+from provision import (
+    SILENT_RESET,
+    DutInLoaderError,
+    FlashError,
+    ble_advertising,
+    check_not_in_loader,
+)
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 GHOST = "0a:5c:4d:f3:00:99"  # locally administered unicast nobody answers
@@ -483,7 +489,7 @@ def run(args: argparse.Namespace) -> int:
                     {"dut": d.label, "unit": d.res._unit, "log": path}
                 )
                 p = d.res.ssh(
-                    "ls -la /dev/ttyACM*; hitl-monitor --reset --seconds 12",
+                    SILENT_RESET,
                     capture=True,
                     timeout=90,
                 )
