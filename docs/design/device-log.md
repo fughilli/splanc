@@ -132,6 +132,22 @@ The web app asks the lamp and caches the answers per build id in `localStorage`
 (`agent/src/logStrings.ts`). If the app can't decode (no strings, another image's
 strings), the device sheet reads TEXT instead.
 
+### One decoder
+
+Every reader runs the same decoder, `shared/deflog` (Rust; a `no_std` core with a `std`
+layer for tables and the streaming serial decoder). It prints exactly what C's `printf`
+prints: floats come from their exact decimal expansion, ties round half-even, `%a` follows
+glibc. `shared/deflog/testdata/vectors.txt` (from the C library's `snprintf` and real
+captures) is the conformance set every binding is tested against.
+
+| reader | binding |
+| --- | --- |
+| firmware (`lm_deflog::render`: LOG TEXT, the drain, LOG BENCH) | the `no_std` core, linked through `firmware/player_app/deflog_ffi.rs` |
+| `tools/logstrings.py`, `pi/hitl/harness/deflog_live.py`, flash_server, hitl-monitor | ctypes over the C ABI library (`//shared/deflog:deflog_abi`; on rigs the image builds it, `$SPLANC_DEFLOG_LIB`) |
+| web app, agent (`web/src/net/logRecords.ts`) | wasm (`//shared/deflog:deflog_wasm`), loaded lazily |
+| Go | cgo (`//shared/deflog:deflog_go`) |
+| table files (`tools/log_strings.bzl`) | `//shared/deflog:deflog_cli table` |
+
 ### Serial console
 
 - Default: records, each framed as `0x02, record, crc8` (poly 0x07). Everything else on

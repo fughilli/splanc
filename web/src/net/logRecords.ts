@@ -5,14 +5,11 @@
  * come from the lamp (get_log_strings), cached per image build (the build id the records
  * came with) so a lamp's strings are asked for once.
  *
- * Record layout (all varints LEB128):
- *   u8 len (the whole record) | u8 kind (0 fmt, 1 text) | uvarint t_ms |
- *   fmt:  uvarint fmt offset, then per conversion: '*' zigzag; d i zigzag; u x X o c p
- *         uvarint; s uvarint h (h&1: offset h>>1, else h>>1 inline bytes); floats 8-byte LE
- *   text: raw bytes
- *
- * Formatting follows C's printf; one known difference: an exactly-representable tie
- * (0.125 as %.2f) rounds up here, to even in C.
+ * Rendering is the ONE decoder, //shared/deflog (Rust, the same code the device and the
+ * rigs run), compiled to wasm (../gen/deflog_wasm.ts; the C ABI of
+ * shared/deflog/include/deflog_abi.h): text exactly as C's printf prints it. The module is
+ * imported lazily, the first time records are decoded ({@link deflogReady});
+ * {@link decodeLogRecords} awaits it.
  */
 
 export const KIND_FMT = 0;
@@ -26,38 +23,6 @@ export function buildKey(build: Uint8Array): string {
   return `${hex(dv.getUint32(0, true))}:${dv.getUint32(4, true)}:${hex(dv.getUint32(8, true))}`;
 }
 
-class In {
-  i: number;
-  constructor(
-    readonly b: Uint8Array,
-    at: number,
-    readonly end: number,
-  ) {
-    this.i = at;
-  }
-  uv(): bigint {
-    let v = 0n;
-    let s = 0n;
-    for (;;) {
-      if (this.i >= this.end) throw new Error("truncated");
-      const x = this.b[this.i++]!;
-      v |= BigInt(x & 0x7f) << s;
-      if (!(x & 0x80)) return v;
-      s += 7n;
-    }
-  }
-  sv(): bigint {
-    const u = this.uv();
-    return (u >> 1n) ^ -(u & 1n);
-  }
-  f64(): number {
-    if (this.i + 8 > this.end) throw new Error("truncated");
-    const v = new DataView(this.b.buffer, this.b.byteOffset + this.i, 8).getFloat64(0, true);
-    this.i += 8;
-    return v;
-  }
-}
-
 /** A string the lookup doesn't have yet. */
 export class MissingString extends Error {
   constructor(readonly offset: number) {
@@ -65,70 +30,40 @@ export class MissingString extends Error {
   }
 }
 
-const SPEC = /%([-+ #0]*)(\*|\d+)?(?:\.(\*|\d*))?(hh|h|ll|l|z|j|t|L)?([diouxXcspfFeEgGaA%])/g;
-
-function pad(pre: string, body: string, width: number | null, flags: string, zeroOk: boolean): string {
-  const n = (width ?? 0) - pre.length - body.length;
-  if (n <= 0) return pre + body;
-  if (flags.includes("-")) return pre + body + " ".repeat(n);
-  if (flags.includes("0") && zeroOk) return pre + "0".repeat(n) + body;
-  return " ".repeat(n) + pre + body;
+/** The wasm module's exports (shared/deflog/abi/deflog_abi.rs, the renderer part). */
+interface DeflogExports {
+  memory: WebAssembly.Memory;
+  deflog_alloc(n: number): number;
+  deflog_free(p: number, n: number): void;
+  deflog_renderer_new(): number;
+  deflog_renderer_clear(r: number): void;
+  deflog_renderer_put(r: number, off: bigint, s: number, n: number): void;
+  deflog_renderer_render(r: number, rec: number, n: number): number;
+  deflog_renderer_text(r: number, n: number): number;
+  deflog_renderer_t_ms(r: number): bigint;
+  deflog_renderer_missing(r: number): bigint;
 }
 
-function fmtInt(conv: string, flags: string, width: number | null, prec: number | null, v: bigint): string {
-  const neg = v < 0n;
-  const mag = neg ? -v : v;
-  const base = conv === "x" || conv === "X" || conv === "p" ? 16 : conv === "o" ? 8 : 10;
-  let digits = mag === 0n && prec === 0 ? "" : mag.toString(base);
-  if (conv === "X") digits = digits.toUpperCase();
-  if (prec !== null && digits.length < prec) digits = "0".repeat(prec - digits.length) + digits;
-  if (conv === "o" && flags.includes("#") && !digits.startsWith("0")) digits = "0" + digits;
-  let pre = "";
-  if (conv === "d" || conv === "i") pre = neg ? "-" : flags.includes("+") ? "+" : flags.includes(" ") ? " " : "";
-  else if (conv === "p" || (flags.includes("#") && mag !== 0n && (conv === "x" || conv === "X"))) pre = conv === "X" ? "0X" : "0x";
-  return pad(pre, digits, width, flags, prec === null);
-}
+let deflog: { x: DeflogExports; r: number; np: number } | null = null;
+let loading: Promise<void> | null = null;
 
-/** C's %e body ("1.50e+03"), from JS's ("1.50e+3"). */
-function expC(x: number, p: number): string {
-  const s = x.toExponential(Math.min(p, 100));
-  const m = /^(.*)e([+-])(\d+)$/.exec(s)!;
-  return `${m[1]}e${m[2]}${m[3]!.padStart(2, "0")}`;
-}
-
-function fmtFloat(conv: string, flags: string, width: number | null, prec: number | null, x: number): string {
-  if (conv === "a" || conv === "A") conv = conv === "A" ? "E" : "e";
-  const upper = conv === conv.toUpperCase();
-  const neg = x < 0 || Object.is(x, -0);
-  const sign = neg ? "-" : flags.includes("+") ? "+" : flags.includes(" ") ? " " : "";
-  x = Math.abs(x);
-  if (!Number.isFinite(x)) {
-    const t = Number.isNaN(x) ? "nan" : "inf";
-    return pad(sign, upper ? t.toUpperCase() : t, width, flags, false);
-  }
-  const p = prec ?? 6;
-  const lc = conv.toLowerCase();
-  const hash = flags.includes("#");
-  let body: string;
-  if (lc === "f") {
-    body = x < 1e21 ? x.toFixed(Math.min(p, 100)) : expC(x, p);
-    if (hash && p === 0) body += ".";
-  } else if (lc === "e") {
-    body = expC(x, p);
-    if (hash && p === 0) body = body.replace("e", ".e");
-  } else {
-    const P = p === 0 ? 1 : p;
-    const X = x === 0 ? 0 : Number(/e([+-]\d+)$/.exec(x.toExponential(P - 1))![1]);
-    body = P > X && X >= -4 ? x.toFixed(P - 1 - X) : expC(x, P - 1);
-    if (!hash) {
-      // Strip trailing zeros of the fraction (and a bare point).
-      body = body.replace(/(\.\d*?)0+(e|$)/, "$1$2").replace(/\.(e|$)/, "$1");
-    } else if (!body.includes(".")) {
-      body = body.replace(/(e|$)/, ".$1");
-    }
-  }
-  if (upper) body = body.toUpperCase();
-  return pad(sign, body, width, flags, true);
+/** Resolves once records can be rendered (loads the decoder's wasm chunk, once). */
+export function deflogReady(): Promise<void> {
+  if (deflog) return Promise.resolve();
+  loading ??= import("../gen/deflog_wasm")
+    .then(async ({ DEFLOG_WASM_BASE64 }) => {
+      const bin = atob(DEFLOG_WASM_BASE64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const { instance } = await WebAssembly.instantiate(bytes as BufferSource, {});
+      const x = instance.exports as unknown as DeflogExports;
+      deflog = { x, r: x.deflog_renderer_new(), np: x.deflog_alloc(4) };
+    })
+    .catch((e: unknown) => {
+      loading = null; // a failed chunk load: try again next time
+      throw e;
+    });
+  return loading;
 }
 
 export interface Rendered {
@@ -137,69 +72,49 @@ export interface Rendered {
 }
 
 const utf8 = new TextDecoder();
+const utf8enc = new TextEncoder();
+
+/** Bytes into the module's memory (the caller frees them). */
+function copyIn(x: DeflogExports, b: Uint8Array): number {
+  const p = x.deflog_alloc(b.length);
+  new Uint8Array(x.memory.buffer, p, b.length).set(b);
+  return p;
+}
+
+const RENDER_ERRORS: Record<number, string> = { 2: "bad record", 3: "truncated", 4: "bad conversion" };
 
 /**
  * Render one record (rec[at..at+rec[at])). `lookup`: a string of the image by offset, or
- * undefined (then it throws {@link MissingString}).
+ * undefined (then it throws {@link MissingString}). Needs {@link deflogReady}.
  */
 export function renderRecord(b: Uint8Array, at: number, lookup: (off: number) => string | undefined): Rendered {
+  if (!deflog) throw new Error("the log decoder isn't loaded: await deflogReady() first");
+  const { x, r, np } = deflog;
   const n = b[at]!;
-  const end = at + n;
-  if (n < 3 || end > b.length) throw new Error("bad record");
-  const kind = b[at + 1]!;
-  const r = new In(b, at + 2, end);
-  const tMs = Number(r.uv());
-  if (kind === KIND_TEXT) return { tMs, text: utf8.decode(b.subarray(r.i, end)) };
-  if (kind !== KIND_FMT) throw new Error("bad record kind");
-  const fo = Number(r.uv());
-  const fmt = lookup(fo);
-  if (fmt === undefined) throw new MissingString(fo);
-  let out = "";
-  let pos = 0;
-  for (const m of fmt.matchAll(SPEC)) {
-    out += fmt.slice(pos, m.index);
-    pos = m.index! + m[0].length;
-    let flags = m[1] ?? "";
-    const conv = m[5]!;
-    if (conv === "%") {
-      out += "%";
-      continue;
+  if (n < 3 || at + n > b.length) throw new Error("bad record");
+  x.deflog_renderer_clear(r);
+  const rec = copyIn(x, b.subarray(at, at + n));
+  try {
+    for (let tries = 0; tries < 256; tries++) {
+      const st = x.deflog_renderer_render(r, rec, n);
+      if (st === 0) {
+        const tp = x.deflog_renderer_text(r, np);
+        const len = new DataView(x.memory.buffer).getUint32(np, true);
+        return { tMs: Number(x.deflog_renderer_t_ms(r)), text: utf8.decode(new Uint8Array(x.memory.buffer, tp, len).slice()) };
+      }
+      if (st !== 1) throw new Error(RENDER_ERRORS[st] ?? "bad record");
+      const off = Number(x.deflog_renderer_missing(r));
+      const s = lookup(off);
+      if (s === undefined) throw new MissingString(off);
+      const sb = utf8enc.encode(s);
+      const sp = copyIn(x, sb);
+      x.deflog_renderer_put(r, BigInt(off), sp, sb.length);
+      x.deflog_free(sp, sb.length);
     }
-    let width: number | null = null;
-    let prec: number | null = null;
-    if (m[2] === "*") {
-      width = Number(r.sv());
-      if (width < 0) {
-        flags += "-";
-        width = -width;
-      }
-    } else if (m[2]) width = Number(m[2]);
-    if (m[3] === "*") {
-      prec = Number(r.sv());
-      if (prec < 0) prec = null;
-    } else if (m[3] !== undefined) prec = Number(m[3] || "0");
-    if (conv === "d" || conv === "i") out += fmtInt(conv, flags, width, prec, r.sv());
-    else if ("uxXop".includes(conv)) out += fmtInt(conv, flags, width, prec, r.uv());
-    else if (conv === "c") out += pad("", String.fromCharCode(Number(r.uv())), width, flags, false);
-    else if (conv === "s") {
-      const h = r.uv();
-      let s: string;
-      if (h & 1n) {
-        const off = Number(h >> 1n);
-        const t = lookup(off);
-        if (t === undefined) throw new MissingString(off);
-        s = t;
-      } else {
-        const k = Number(h >> 1n);
-        if (r.i + k > end) throw new Error("truncated");
-        s = utf8.decode(b.subarray(r.i, r.i + k));
-        r.i += k;
-      }
-      if (prec !== null) s = s.slice(0, prec);
-      out += pad("", s, width, flags, false);
-    } else out += fmtFloat(conv, flags, width, prec, r.f64());
+    throw new Error("bad record");
+  } finally {
+    x.deflog_free(rec, n);
   }
-  return { tMs, text: out + fmt.slice(pos) };
 }
 
 /** Every record in `data` (whole records, as a DEVICE_LOG_RECORDS page gives them). */
@@ -268,6 +183,7 @@ export async function decodeLogRecords(
 ): Promise<string> {
   const key = buildKey(build);
   if (!key) throw new LogDecodeError("no build id with the records");
+  await deflogReady();
   const cache = cacheFor(key);
   const lookup = (off: number): string | undefined => cache.get(off);
   let asks = 0;

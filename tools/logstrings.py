@@ -23,29 +23,120 @@ on the port is text (the ROM, direct Serial writes, a panic dump), passed throug
                                                      up on the board when no table matches;
                                                      --text switches the board to LOG TEXT)
 
-Pure Python (struct, zlib); pyserial only for `monitor`.
+The decoding is the ONE decoder, shared/deflog (Rust), loaded with ctypes from its C ABI
+library (//shared/deflog:deflog_abi, libsplanc_deflog_abi.so / .dylib): this module only
+binds it. The library is found at $SPLANC_DEFLOG_LIB, beside this file (the rig image's
+hitl-monitor), in Bazel runfiles (a target depending on //tools:logstrings_lib), or in a
+checkout's bazel-bin (after `bazel build //shared/deflog:deflog_abi`). Without it, importing
+this module raises ImportError (rig readers then pass the console through undecoded).
+Stdlib only otherwise; pyserial only for `monitor`.
 """
 
 from __future__ import annotations
 
 import argparse
-import math
+import ctypes
 import os
-import re
 import struct
 import sys
-import zlib
-from typing import Callable, Iterable, Iterator
+import threading
+import time
+from typing import Callable, Iterable
 
 MAGIC = b"LMLS1\0\0\0"
-# The app descriptor heading the read-only data: not in the CRC (deflog.h kAppDescBytes;
-# the image tool patches the ELF's SHA-256 into it after the link).
+# The app descriptor heading the read-only data: not in the CRC (deflog.h kAppDescBytes).
 APP_DESC_BYTES = 256
 FRAME_START = 0x02
 KIND_FMT = 0
 KIND_TEXT = 1
-BUILD_RE = re.compile(rb"\[log\] build=([0-9a-f]{8}):(\d+):([0-9a-f]{8})")
-LOGSTR_RE = re.compile(rb"\[logstr\] (\d+) ([0-9a-f]*|\?)\s*$")
+# A live reader's timing (shared/deflog/src/decoder.rs): re-ask after RETRY_S, show held
+# records undecoded after GIVE_UP_S.
+RETRY_S = 1.0
+GIVE_UP_S = 4.0
+
+# -- the library -----------------------------------------------------------------------------
+
+LIB_NAME = "libsplanc_deflog_abi" + (".dylib" if sys.platform == "darwin" else ".so")
+
+
+def library_path() -> str:
+    """Where the decoder library is (see the module doc), or ImportError."""
+    env = os.environ.get("SPLANC_DEFLOG_LIB")
+    if env:
+        return env
+    here = os.path.dirname(os.path.abspath(__file__))
+    cands = [os.path.join(here, LIB_NAME), os.path.join(here, "..", "shared", "deflog", LIB_NAME)]
+    for root in (os.environ.get("RUNFILES_DIR"), os.environ.get("TEST_SRCDIR"), sys.argv[0] + ".runfiles"):
+        if root:
+            cands.append(os.path.join(root, "_main", "shared", "deflog", LIB_NAME))
+    cands.append(os.path.join(here, "..", "bazel-bin", "shared", "deflog", LIB_NAME))
+    for c in cands:
+        if os.path.exists(c):
+            return c
+    raise ImportError(
+        f"the deferred-log decoder library {LIB_NAME} isn't here: set SPLANC_DEFLOG_LIB, depend on "
+        "//tools:logstrings_lib, or `bazel build //shared/deflog:deflog_abi`"
+    )
+
+
+_P = ctypes.c_void_p
+_B = ctypes.POINTER(ctypes.c_uint8)
+_SZ = ctypes.c_size_t
+_SIGS = {
+    "deflog_crc8": ([_B, _SZ], ctypes.c_uint8),
+    "deflog_crc32": ([_B, _SZ, ctypes.c_uint32], ctypes.c_uint32),
+    "deflog_renderer_new": ([], _P),
+    "deflog_renderer_free": ([_P], None),
+    "deflog_renderer_put": ([_P, ctypes.c_uint64, _B, _SZ], None),
+    "deflog_renderer_render": ([_P, _B, _SZ], ctypes.c_int),
+    "deflog_renderer_text": ([_P, ctypes.POINTER(_SZ)], _B),
+    "deflog_renderer_t_ms": ([_P], ctypes.c_uint64),
+    "deflog_renderer_missing": ([_P], ctypes.c_uint64),
+    "deflog_bytes": ([_P, ctypes.POINTER(_SZ)], _B),
+    "deflog_bytes_free": ([_P], None),
+    "deflog_table_parse": ([_B, _SZ, _B, ctypes.POINTER(_P)], ctypes.c_int),
+    "deflog_table_file": ([_B, _B, _SZ], _P),
+    "deflog_decoder_new": ([ctypes.c_int, ctypes.c_int, ctypes.c_double, ctypes.c_double, ctypes.c_char_p], _P),
+    "deflog_decoder_free": ([_P], None),
+    "deflog_decoder_set_ask": ([_P, ctypes.c_int, ctypes.c_int], None),
+    "deflog_decoder_add_table": ([_P, _B, _B, _SZ], None),
+    "deflog_decoder_feed": ([_P, _B, _SZ, ctypes.c_double], None),
+    "deflog_decoder_poll": ([_P, ctypes.c_double], None),
+    "deflog_decoder_give_up": ([_P], None),
+    "deflog_decoder_port_lost": ([_P, ctypes.c_double], None),
+    "deflog_decoder_save_cache": ([_P], None),
+    "deflog_decoder_next_text": ([_P, ctypes.POINTER(ctypes.c_double), ctypes.POINTER(_B), ctypes.POINTER(_SZ)], ctypes.c_int),
+    "deflog_decoder_next_request": ([_P, ctypes.POINTER(ctypes.POINTER(ctypes.c_uint64)), ctypes.POINTER(_SZ)], ctypes.c_int),
+    "deflog_decoder_stat": ([_P, ctypes.c_uint32], ctypes.c_uint64),
+    "deflog_decoder_build": ([_P, _B], ctypes.c_int),
+    "deflog_decoder_held": ([_P, _SZ, ctypes.POINTER(ctypes.c_double), ctypes.POINTER(_B), ctypes.POINTER(_SZ)], ctypes.c_int),
+    "deflog_decoder_pending": ([_P, ctypes.POINTER(_SZ)], _B),
+    "deflog_decoder_put_string": ([_P, _B, ctypes.c_uint64, _B, _SZ, ctypes.c_int], None),
+}
+
+
+def _load() -> ctypes.CDLL:
+    path = library_path()
+    try:
+        lib = ctypes.CDLL(path)
+    except OSError as e:
+        raise ImportError(f"{path}: {e}") from e
+    for name, (args, res) in _SIGS.items():
+        f = getattr(lib, name)
+        f.argtypes, f.restype = args, res
+    return lib
+
+
+_L = _load()
+
+
+def _in(b: bytes):
+    """bytes -> a pointer the call may read (kept alive by the caller's reference)."""
+    return ctypes.cast(ctypes.c_char_p(b), _B) if b else None
+
+
+def _out(p, n: int) -> bytes:
+    return ctypes.string_at(p, n) if n else b""
 
 
 # -- build ids and tables ------------------------------------------------------------------
@@ -64,6 +155,9 @@ class BuildId(tuple):
     def __str__(self) -> str:
         return f"{self[0]:08x}:{self[1]}:{self[2]:08x}"
 
+    def to_bytes(self) -> bytes:
+        return struct.pack("<III", *self)
+
     @classmethod
     def parse(cls, s: str | bytes) -> "BuildId":
         if isinstance(s, (bytes, bytearray)) and len(s) == 12:
@@ -74,85 +168,54 @@ class BuildId(tuple):
         return cls(int(b, 16), int(n), int(c, 16))
 
 
-def _elf_sections(data: bytes):
-    if data[:4] != b"\x7fELF" or data[4] != 1 or data[5] != 1:
-        raise ValueError("not a little-endian ELF32")
-    shoff, = struct.unpack_from("<I", data, 0x20)
-    shentsize, shnum, shstrndx = struct.unpack_from("<HHH", data, 0x2E)
-    secs = []
-    for i in range(shnum):
-        name, typ, flags, addr, off, size, link, info, align, entsize = struct.unpack_from(
-            "<IIIIIIIIII", data, shoff + i * shentsize
-        )
-        secs.append(dict(name=name, type=typ, flags=flags, addr=addr, off=off, size=size, link=link, entsize=entsize))
-    strtab = secs[shstrndx]
-    for s in secs:
-        end = data.index(b"\0", strtab["off"] + s["name"])
-        s["name"] = data[strtab["off"] + s["name"] : end].decode()
-    return secs
+_TABLE_ERRORS = {1: "not a string table", 2: "not a little-endian ELF32", 3: "no _rodata_start/_rodata_end symbols", 4: "corrupt"}
 
 
-def _elf_symbols(data: bytes, secs, wanted: set[str]) -> dict[str, int]:
-    out = {}
-    for s in secs:
-        if s["type"] != 2:  # SHT_SYMTAB
-            continue
-        strs = secs[s["link"]]
-        for k in range(s["size"] // 16):
-            name, value, size, info, other, shndx = struct.unpack_from("<IIIBBH", data, s["off"] + 16 * k)
-            end = data.index(b"\0", strs["off"] + name)
-            n = data[strs["off"] + name : end].decode(errors="replace")
-            if n in wanted:
-                out[n] = value
-    return out
+def _parse_table(raw: bytes, what: str = "table") -> tuple[BuildId, bytes]:
+    build = (ctypes.c_uint8 * 12)()
+    data = _P()
+    st = _L.deflog_table_parse(_in(raw), len(raw), build, ctypes.byref(data))
+    if st:
+        raise ValueError(f"{what}: {_TABLE_ERRORS.get(st, st)}")
+    try:
+        n = _SZ()
+        p = _L.deflog_bytes(data, ctypes.byref(n))
+        return BuildId.parse(bytes(build)), _out(p, n.value)
+    finally:
+        _L.deflog_bytes_free(data)
 
 
 def table_from_elf(elf: bytes) -> tuple[BuildId, bytes]:
     """The image's read-only data [_rodata_start, _rodata_end) as the device sees it."""
-    secs = _elf_sections(elf)
-    sym = _elf_symbols(elf, secs, {"_rodata_start", "_rodata_end"})
-    if "_rodata_start" not in sym or "_rodata_end" not in sym:
-        raise ValueError("no _rodata_start/_rodata_end symbols")
-    lo, hi = sym["_rodata_start"], sym["_rodata_end"]
-    img = bytearray(hi - lo)
-    for s in secs:
-        if not (s["flags"] & 2) or s["size"] == 0:  # SHF_ALLOC
-            continue
-        a, b = max(lo, s["addr"]), min(hi, s["addr"] + s["size"])
-        if a >= b:
-            continue
-        if s["type"] == 8:  # NOBITS
-            continue
-        img[a - lo : b - lo] = elf[s["off"] + (a - s["addr"]) : s["off"] + (b - s["addr"])]
-    data = bytes(img)
-    return BuildId(lo, len(data), zlib.crc32(data[APP_DESC_BYTES:])), data
+    if elf[:4] != b"\x7fELF":
+        raise ValueError("not a little-endian ELF32")
+    return _parse_table(elf, "ELF")
 
 
 class Table:
-    """Strings by offset into one image's read-only data."""
+    """Strings by offset into one image's read-only data (`data`; None: a build known only
+    by its id, whose strings come from the board)."""
 
     def __init__(self, build: BuildId, data: bytes | None = None):
-        self.build = build
+        self.build = BuildId(*build)
         self.data = data
-        self.extra: dict[int, bytes | None] = {}  # looked up on the board
+        self.extra: dict[int, bytes | None] = {}  # strings from elsewhere (a cache)
 
     @classmethod
     def load(cls, path: str) -> "Table":
-        raw = open(path, "rb").read()
-        if raw[:4] == b"\x7fELF":
-            return cls(*table_from_elf(raw))
-        if raw[: len(MAGIC)] != MAGIC:
-            raise ValueError(f"{path}: not a string table")
-        b = BuildId(*struct.unpack_from("<III", raw, len(MAGIC)))
-        data = raw[len(MAGIC) + 12 :]
-        if len(data) != b[1] or zlib.crc32(data[APP_DESC_BYTES:]) != b[2]:
-            raise ValueError(f"{path}: corrupt")
-        return cls(b, data)
+        with open(path, "rb") as f:
+            return cls(*_parse_table(f.read(), path))
 
     def save(self, path: str) -> None:
         assert self.data is not None
+        h = _L.deflog_table_file(_in(self.build.to_bytes()), _in(self.data), len(self.data))
+        try:
+            n = _SZ()
+            raw = _out(_L.deflog_bytes(h, ctypes.byref(n)), n.value)
+        finally:
+            _L.deflog_bytes_free(h)
         with open(path, "wb") as f:
-            f.write(MAGIC + struct.pack("<III", *self.build) + self.data)
+            f.write(raw)
 
     def string(self, off: int) -> bytes | None:
         if self.data is not None:
@@ -180,43 +243,8 @@ def find_tables(paths: Iterable[str]) -> list[Table]:
 
 
 def crc8(b: bytes) -> int:
-    c = 0
-    for x in b:
-        c ^= x
-        for _ in range(8):
-            c = ((c << 1) ^ 0x07) & 0xFF if c & 0x80 else (c << 1) & 0xFF
-    return c
-
-
-class _In:
-    def __init__(self, b: bytes, i: int):
-        self.b, self.i = b, i
-
-    def uv(self) -> int:
-        v = s = 0
-        while True:
-            if self.i >= len(self.b):
-                raise ValueError("truncated")
-            x = self.b[self.i]
-            self.i += 1
-            v |= (x & 0x7F) << s
-            if not x & 0x80:
-                return v
-            s += 7
-
-    def sv(self) -> int:
-        u = self.uv()
-        return (u >> 1) ^ -(u & 1)
-
-    def f64(self) -> float:
-        if self.i + 8 > len(self.b):
-            raise ValueError("truncated")
-        v, = struct.unpack_from("<d", self.b, self.i)
-        self.i += 8
-        return v
-
-
-SPEC_RE = re.compile(rb"%([-+ #0]*)(\*|\d+)?(?:\.(\*|\d*))?(hh|h|ll|l|z|j|t|L)?([diouxXcspfFeEgGaA%])")
+    b = bytes(b)
+    return _L.deflog_crc8(_in(b), len(b))
 
 
 class Unknown(Exception):
@@ -227,249 +255,212 @@ class Unknown(Exception):
         self.off = off
 
 
-def _fmt_int(conv: str, flags: str, width: int | None, prec: int | None, v: int) -> str:
-    neg = v < 0
-    mag = -v if neg else v
-    base = {"x": 16, "X": 16, "p": 16, "o": 8}.get(conv, 10)
-    digits = "" if mag == 0 and prec == 0 else (format(mag, {16: "x", 8: "o", 10: "d"}[base]))
-    if conv == "X":
-        digits = digits.upper()
-    if prec is not None and len(digits) < prec:
-        digits = "0" * (prec - len(digits)) + digits
-    if conv == "o" and "#" in flags and not digits.startswith("0"):
-        digits = "0" + digits
-    pre = ""
-    if conv in "di":
-        pre = "-" if neg else "+" if "+" in flags else " " if " " in flags else ""
-    elif conv == "p" or ("#" in flags and mag and conv in "xX"):
-        pre = "0X" if conv == "X" else "0x"
-    return _pad(pre, digits, width, flags, prec is None)
-
-
-def _pad(pre: str, body: str, width: int | None, flags: str, zero_ok: bool) -> str:
-    n = (width or 0) - len(pre) - len(body)
-    if n <= 0:
-        return pre + body
-    if "-" in flags:
-        return pre + body + " " * n
-    if "0" in flags and zero_ok:
-        return pre + "0" * n + body
-    return " " * n + pre + body
-
-
-def _fmt_float(conv: str, flags: str, width: int | None, prec: int | None, x: float) -> str:
-    if conv in "aA":
-        conv = "E" if conv == "A" else "e"
-    pyflags = "".join(f for f in flags if f in "+ #")
-    if math.isnan(x) or math.isinf(x):
-        s = ("-" if math.copysign(1, x) < 0 else "+" if "+" in flags else " " if " " in flags else "") + (
-            "nan" if math.isnan(x) else "inf"
-        )
-        if conv.isupper():
-            s = s.upper()
-        return _pad("", s, width, flags, False)
-    p = 6 if prec is None else prec
-    body = ("%" + pyflags + "." + str(p) + conv) % x  # Python's %-format is C's for these
-    sign = ""
-    if body[:1] in "+- ":
-        sign, body = body[0], body[1:]
-    return _pad(sign, body, width, flags, True)
+_RENDER_ERRORS = {2: "bad record", 3: "truncated", 4: "a conversion records don't carry"}
+_tls = threading.local()
 
 
 def render(rec: bytes, lookup: Callable[[int], bytes | None]) -> tuple[int, str]:
-    """(t_ms, text) of one record. Raises Unknown for a string the lookup lacks."""
-    if len(rec) < 3 or rec[0] != len(rec):
-        raise ValueError("bad record")
-    kind = rec[1]
-    i = _In(rec, 2)
-    t_ms = i.uv()
-    if kind == KIND_TEXT:
-        return t_ms, rec[i.i :].decode("utf-8", "replace")
-    if kind != KIND_FMT:
-        raise ValueError("bad kind")
-    fo = i.uv()
-    fmt = lookup(fo)
-    if fmt is None:
-        raise Unknown(fo)
-    out = []
-    pos = 0
-    for m in SPEC_RE.finditer(fmt):
-        out.append(fmt[pos : m.start()].decode("utf-8", "replace"))
-        pos = m.end()
-        flags, w, p, ln, conv = m.group(1).decode(), m.group(2), m.group(3), m.group(4), m.group(5).decode()
-        if conv == "%":
-            out.append("%")
-            continue
-        width = prec = None
-        if w == b"*":
-            width = i.sv()
-            if width < 0:
-                flags += "-"
-                width = -width
-        elif w:
-            width = int(w)
-        if p == b"*":
-            prec = i.sv()
-            if prec < 0:
-                prec = None
-        elif p is not None:
-            prec = int(p or b"0")
-        if conv in "di":
-            out.append(_fmt_int(conv, flags, width, prec, i.sv()))
-        elif conv in "uxXop":
-            out.append(_fmt_int(conv, flags, width, prec, i.uv()))
-        elif conv == "c":
-            out.append(_pad("", chr(i.uv()), width, flags, False))
-        elif conv == "s":
-            h = i.uv()
-            if h & 1:
-                s = lookup(h >> 1)
-                if s is None:
-                    raise Unknown(h >> 1)
-            else:
-                n = h >> 1
-                s = rec[i.i : i.i + n]
-                i.i += n
-            if prec is not None:
-                s = s[:prec]
-            out.append(_pad("", s.decode("utf-8", "replace"), width, flags, False))
-        else:
-            out.append(_fmt_float(conv, flags, width, prec, i.f64()))
-    out.append(fmt[pos:].decode("utf-8", "replace"))
-    return t_ms, "".join(out)
+    """(t_ms, text) of one record. Raises Unknown for a string the lookup lacks, ValueError
+    for a record that doesn't render."""
+    rec = bytes(rec)
+    r = getattr(_tls, "renderer", None)
+    if r is None:
+        r = _tls.renderer = _Handle(_L.deflog_renderer_new(), _L.deflog_renderer_free)
+    _L.deflog_renderer_free(r.h)
+    r.h = _L.deflog_renderer_new()  # forget the last record's strings
+    for _ in range(256):
+        st = _L.deflog_renderer_render(r.h, _in(rec), len(rec))
+        if st == 0:
+            n = _SZ()
+            text = _out(_L.deflog_renderer_text(r.h, ctypes.byref(n)), n.value)
+            return _L.deflog_renderer_t_ms(r.h), text.decode("utf-8", "replace")
+        if st != 1:
+            raise ValueError(_RENDER_ERRORS.get(st, st))
+        off = _L.deflog_renderer_missing(r.h)
+        s = lookup(off)
+        if s is None:
+            raise Unknown(off)
+        s = bytes(s)
+        _L.deflog_renderer_put(r.h, off, _in(s), len(s))
+    raise ValueError("bad record")
+
+
+class _Handle:
+    def __init__(self, h, free):
+        self.h, self._free = h, free
+
+    def __del__(self):
+        if self.h and self._free:
+            self._free(self.h)
+            self.h = None
 
 
 # -- the serial stream ---------------------------------------------------------------------
 
 
 class Decoder:
-    """Bytes from a console in, text out: frames decoded, other bytes passed through.
+    """Bytes from a console in, text out: frames decoded, other bytes passed through
+    (shared/deflog/src/decoder.rs).
 
-    `tables`: candidate string tables (the one matching the board's build line is used).
+    `tables`: candidate string tables (the one matching the board's build line is used; the
+    only one given is used from the first record).
     `ask(offsets)`: optional, sends LOGSTR for strings no table has (a live port); until the
-    answer comes, records waiting on it are held (in order).
+    answer comes, records waiting on it are held (in order). `ask_build()`: optional, sends
+    LOG ID, asked first while the build is unknown.
+    `cache_dir`: keep the board's answers there per build (the next reader asks nothing).
+
+    feed(data) -> [text]. A reader that owns a live port also uses the timed calls, which
+    return [(arrival time, text)]: feed_timed(data, now), poll(now) while the port is quiet
+    (stale frame starts, re-asks, giving up), give_up(), port_lost(now) / close(now).
     """
 
-    def __init__(self, tables: Iterable[Table] = (), ask: Callable[[list[int]], None] | None = None):
+    def __init__(
+        self,
+        tables: Iterable[Table] = (),
+        ask: Callable[[list[int]], None] | None = None,
+        *,
+        ask_build: Callable[[], None] | None = None,
+        cache_dir: str | None = None,
+        retry_s: float = RETRY_S,
+        give_up_s: float = GIVE_UP_S,
+    ):
+        tables = list(tables)
         self.tables = {t.build: t for t in tables}
-        # One table given: use it from the first record (a capture that starts mid-run has no
-        # build line yet); a build line naming another image switches away from it.
-        self.table: Table | None = next(iter(self.tables.values())) if len(self.tables) == 1 else None
-        self.ask = ask
-        self.buf = bytearray()
-        self.held: list[bytes | str] = []  # records waiting on a lookup, and text after them
-        self.asked: set[int] = set()
-        self.bad_frames = 0
-        self.records = 0
-        self.line = bytearray()  # the current text line (build / LOGSTR lines)
+        self._h = _Handle(
+            _L.deflog_decoder_new(
+                ask is not None, ask_build is not None, retry_s, give_up_s, cache_dir.encode() if cache_dir else None
+            ),
+            _L.deflog_decoder_free,
+        )
+        self._ask, self._ask_build = ask, ask_build
+        for t in tables:
+            b = t.build.to_bytes()
+            if t.data is not None:
+                _L.deflog_decoder_add_table(self._h.h, _in(b), _in(t.data), len(t.data))
+            for off, s in t.extra.items():
+                s = b"" if s is None else bytes(s)
+                _L.deflog_decoder_put_string(self._h.h, _in(b), off, _in(s), len(s), 1)
 
-    def _use(self, b: BuildId) -> None:
-        t = self.tables.get(b)
-        if t is None:
-            t = self.tables[b] = Table(b)  # strings come from the board
-        self.table = t
+    # -- asking the board (settable after construction) -------------------------------------
 
-    def _lookup(self, off: int) -> bytes | None:
-        return self.table.string(off) if self.table else None
+    @property
+    def ask(self):
+        return self._ask
 
-    def _text(self, raw: bytes) -> str:
-        # The build line and LOGSTR answers may come in pieces (several text records, or
-        # reads): look at whole lines.
-        self.line += raw
-        while b"\n" in self.line:
-            line, _, rest = bytes(self.line).partition(b"\n")
-            self.line = bytearray(rest)
-            m = BUILD_RE.search(line)
-            if m:
-                self._use(BuildId(int(m.group(1), 16), int(m.group(2)), int(m.group(3), 16)))
-            m = LOGSTR_RE.search(line)
-            if m and self.table is not None and self.table.data is None:
-                off = int(m.group(1))
-                self.table.extra[off] = b"" if m.group(2) == b"?" else bytes.fromhex(m.group(2).decode())
-        if len(self.line) > 4096:
-            del self.line[:-4096]
-        return raw.decode("utf-8", "replace")
+    @ask.setter
+    def ask(self, fn) -> None:
+        self._ask = fn
+        _L.deflog_decoder_set_ask(self._h.h, fn is not None, self._ask_build is not None)
 
-    def _record(self, rec: bytes) -> Iterator[str]:
-        self.records += 1
-        if rec[1] == KIND_TEXT:
-            text = self._text(rec[2 + len(_uv_bytes(rec, 2)) :])  # header: len, kind, t_ms
-            yield from self._emit(text)
-            return
-        self.held.append(rec)
-        yield from self._flush()
+    @property
+    def ask_build(self):
+        return self._ask_build
 
-    def _emit(self, text: str) -> Iterator[str]:
-        """Text in order: after any records held before it (an answer it carried may let
-        them go now)."""
-        self.held.append(text)
-        yield from self._flush()
+    @ask_build.setter
+    def ask_build(self, fn) -> None:
+        self._ask_build = fn
+        _L.deflog_decoder_set_ask(self._h.h, self._ask is not None, fn is not None)
 
-    def _flush(self) -> Iterator[str]:
-        while self.held:
-            if isinstance(self.held[0], str):
-                yield self.held.pop(0)
-                continue
-            try:
-                _, text = render(self.held[0], self._lookup)
-            except Unknown as u:
-                if self.ask is None or (self.table and self.table.data is not None):
-                    yield f"<?fmt @{u.off:#x}> "
-                    self.held.pop(0)
-                    continue
-                if u.off not in self.asked:
-                    self.asked.add(u.off)
-                    self.ask([u.off])
-                return
-            except ValueError:
-                text = "<?record>\n"
-            self.held.pop(0)
-            yield text
+    # -- what the decoder says ----------------------------------------------------------------
 
-    def feed(self, data: bytes) -> Iterator[str]:
-        self.buf += data
-        while self.buf:
-            i = self.buf.find(FRAME_START)
-            if i != 0:
-                text = bytes(self.buf if i < 0 else self.buf[:i])
-                # Hold a partial last line back only while it could still be a build/logstr line.
-                if i < 0:
-                    del self.buf[:]
-                else:
-                    del self.buf[:i]
-                yield from self._emit(self._text(text))
-                continue
-            if len(self.buf) < 2:
-                return
-            n = self.buf[1]
-            if n < 3:
-                self.bad_frames += 1
-                del self.buf[:1]
-                continue
-            if len(self.buf) < n + 2:
-                return
-            rec = bytes(self.buf[1 : 1 + n])
-            if crc8(rec) != self.buf[1 + n]:
-                self.bad_frames += 1
-                del self.buf[:1]  # not a frame (or a split one): the byte is text
-                yield "\x02"
-                continue
-            del self.buf[: n + 2]
-            yield from self._record(rec)
+    def _drain(self) -> list:
+        d = self._h.h
+        out = []
+        t, p, n = ctypes.c_double(), _B(), _SZ()
+        while _L.deflog_decoder_next_text(d, ctypes.byref(t), ctypes.byref(p), ctypes.byref(n)):
+            out.append((t.value, _out(p, n.value).decode("utf-8", "replace")))
+        offs = ctypes.POINTER(ctypes.c_uint64)()
+        while True:
+            k = _L.deflog_decoder_next_request(d, ctypes.byref(offs), ctypes.byref(n))
+            if k < 0:
+                break
+            if k == 0:
+                if self.ask_build is not None:
+                    self.ask_build()
+            elif self.ask is not None:
+                self.ask([offs[i] for i in range(n.value)])
+        return out
 
+    def _stat(self, i: int) -> int:
+        return _L.deflog_decoder_stat(self._h.h, i)
 
-def _uv_bytes(rec: bytes, at: int) -> bytes:
-    j = at
-    while rec[j] & 0x80:
-        j += 1
-    return rec[at : j + 1]
+    @property
+    def bad_frames(self) -> int:
+        return self._stat(0)
+
+    @property
+    def records(self) -> int:
+        return self._stat(1)
+
+    @property
+    def gave_up(self) -> int:
+        """Records shown undecoded (`<?fmt @off rec=<hex>>`)."""
+        return self._stat(2)
+
+    @property
+    def held(self) -> list:
+        """What waits for a string answer, oldest first: record bytes, or text after them."""
+        out = []
+        t, p, n = ctypes.c_double(), _B(), _SZ()
+        i = 0
+        while True:
+            k = _L.deflog_decoder_held(self._h.h, i, ctypes.byref(t), ctypes.byref(p), ctypes.byref(n))
+            if k < 0:
+                return out
+            b = _out(p, n.value)
+            out.append(b if k == 1 else b.decode("utf-8", "replace"))
+            i += 1
+
+    @property
+    def buf(self) -> bytes:
+        """The bytes of a frame still being received."""
+        n = _SZ()
+        return _out(_L.deflog_decoder_pending(self._h.h, ctypes.byref(n)), n.value)
+
+    @property
+    def table(self) -> Table | None:
+        """The table in use (the build the board named, or the only one given)."""
+        b = (ctypes.c_uint8 * 12)()
+        if not _L.deflog_decoder_build(self._h.h, b):
+            return None
+        build = BuildId.parse(bytes(b))
+        return self.tables.get(build) or Table(build)
+
+    # -- the stream -----------------------------------------------------------------------------
+
+    def feed_timed(self, data: bytes, now: float = 0.0) -> list:
+        data = bytes(data)
+        _L.deflog_decoder_feed(self._h.h, _in(data), len(data), now)
+        return self._drain()
+
+    def feed(self, data: bytes) -> list:
+        return [s for _, s in self.feed_timed(data)]
+
+    def poll(self, now: float) -> list:
+        _L.deflog_decoder_poll(self._h.h, now)
+        return self._drain()
+
+    def give_up(self) -> list:
+        _L.deflog_decoder_give_up(self._h.h)
+        return self._drain()
+
+    def port_lost(self, now: float = 0.0) -> list:
+        _L.deflog_decoder_port_lost(self._h.h, now)
+        return self._drain()
+
+    def close(self, now: float = 0.0) -> list:
+        return self.port_lost(now)
+
+    def save_cache(self) -> None:
+        _L.deflog_decoder_save_cache(self._h.h)
 
 
 # -- CLI -----------------------------------------------------------------------------------
 
 
 def _cmd_table(a) -> None:
-    b, data = table_from_elf(open(a.elf, "rb").read())
+    with open(a.elf, "rb") as f:
+        b, data = table_from_elf(f.read())
     out = a.o or os.path.splitext(a.elf)[0] + ".logstrings"
     Table(b, data).save(out)
     print(f"{out}: build {b}, {len(data)} bytes")
@@ -488,19 +479,32 @@ def _cmd_decode(a) -> None:
             break
         for s in d.feed(chunk):
             sys.stdout.write(s)
+    for _, s in d.close():
+        sys.stdout.write(s)
     sys.stdout.flush()
 
 
 def _cmd_monitor(a) -> None:
     import serial  # pyserial
 
-    port = serial.Serial(a.port, 115200, timeout=0.1)
-    port.dtr = False  # don't reset a native-USB C6 on open (RTS low first)
-    d = Decoder(find_tables(a.t), ask=lambda offs: port.write(("LOGSTR " + " ".join(map(str, offs)) + "\n").encode()))
+    # Open without resetting the board: pyserial raises DTR and RTS on open, and DTR low
+    # with RTS high drives a C6's EN low. RTS off first, then DTR, then open.
+    port = serial.Serial()
+    port.port, port.baudrate, port.timeout = a.port, 115200, 0.1
+    port.rts = False
+    port.dtr = False
+    port.open()
+    d = Decoder(
+        find_tables(a.t),
+        ask=lambda offs: port.write(("LOGSTR " + " ".join(map(str, offs)) + "\n").encode()),
+        ask_build=lambda: port.write(b"LOG ID\n"),
+    )
     port.write(b"LOG TEXT\n" if a.text else b"LOG ID\n")
     try:
         while True:
-            for s in d.feed(port.read(4096)):
+            chunk = port.read(4096)
+            now = time.monotonic()
+            for _, s in d.feed_timed(chunk, now) if chunk else d.poll(now):
                 sys.stdout.write(s)
             sys.stdout.flush()
     except KeyboardInterrupt:

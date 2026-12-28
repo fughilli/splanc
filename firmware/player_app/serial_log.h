@@ -438,7 +438,7 @@ inline int idf_log_vprintf(const char *fmt, va_list ap) {
 }
 
 inline void log_drain_start() {
-  static StackType_t stack[2048 / sizeof(StackType_t)];
+  static StackType_t stack[2176 / sizeof(StackType_t)];  // (stack_bound_test.py: the renderer's bound)
   static StaticTask_t tcb;
   log_drain_handle() = xTaskCreateStatic(log_drain_task, "logdrain", sizeof stack, nullptr,
                                          tskIDLE_PRIORITY + 1, stack, &tcb);

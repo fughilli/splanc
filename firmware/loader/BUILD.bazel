@@ -32,13 +32,18 @@ build_info_file(
 
 rust_static_library(
     name = "loader_ffi",
-    srcs = ["loader_ffi.rs"],
+    srcs = [
+        "loader_ffi.rs",
+        "//firmware/player_app:deflog_ffi.rs",
+    ],
     crate_name = "splanc_loader_ffi",
+    crate_root = "loader_ffi.rs",
     edition = "2021",
     target_compatible_with = _ESP,
     deps = [
         "//firmware/mdns",
         "//firmware/ota",
+        "//shared/deflog",
     ],
 )
 

@@ -1,5 +1,12 @@
 // Deferred log records (deflog.h): what render(encode(fmt, args)) prints is what
-// snprintf(fmt, args) prints, for the conversions the firmware's log lines use and more.
+// snprintf(fmt, args) prints, for the conversions the firmware's log lines use and more;
+// and with a path argument, every record of the shared conformance vectors renders to its
+// text. render() is //shared/deflog's (Rust), so this links its C ABI:
+//
+//   bazel build //shared/deflog:deflog_abi_static
+//   c++ -std=c++17 -o /tmp/deflog_test firmware/player_app/deflog_test.cc \
+//       bazel-bin/shared/deflog/libsplanc_deflog_abi_static.a
+//   /tmp/deflog_test shared/deflog/testdata/vectors.txt
 #include "deflog.h"
 
 #include <assert.h>
@@ -8,6 +15,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <fstream>
+#include <map>
+#include <sstream>
 #include <string>
 
 using namespace lm_deflog;
@@ -69,9 +79,50 @@ size_t enc(uint8_t *rec, size_t cap, const char *fmt, ...) {
   return n;
 }
 
+// testdata/vectors.txt: group / str <off> <hex> / rec <hex> <hex text>.
+std::map<uint64_t, std::string> g_vec;
+const char *vec_lookup(void *, uint32_t off) {
+  auto it = g_vec.find(off);
+  return it == g_vec.end() ? nullptr : it->second.c_str();
+}
+std::string unhex(const std::string &h) {
+  std::string o;
+  for (size_t i = 0; i + 1 < h.size(); i += 2) o += (char)strtol(h.substr(i, 2).c_str(), nullptr, 16);
+  return o;
+}
+void vectors(const char *path) {
+  std::ifstream f(path);
+  assert(f);
+  std::string line;
+  int n = 0;
+  while (std::getline(f, line)) {
+    std::istringstream ss(line);
+    std::string k, a, b;
+    ss >> k >> a >> b;
+    if (k == "group") {
+      g_vec.clear();
+    } else if (k == "str") {
+      g_vec[strtoull(a.c_str(), nullptr, 10)] = unhex(b);
+    } else if (k == "rec") {
+      const std::string rec = unhex(a), want = unhex(b);
+      char out[4096];
+      const size_t m = render((const uint8_t *)rec.data(), rec.size(), vec_lookup, nullptr, out, sizeof out);
+      const std::string got(out, m < sizeof out ? m : sizeof out);
+      n++;
+      if (got != want) {
+        if (g_fail < 10) fprintf(stderr, "vector %s\n  want [%s]\n  got  [%s]\n", a.c_str(), want.c_str(), got.c_str());
+        g_fail++;
+      }
+    }
+  }
+  printf("%d vectors\n", n);
+  assert(n > 3000);
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char **argv) {
+  if (argc > 1) vectors(argv[1]);
   // Integers, at every C type the logs pass.
   CHECK(ro("plain text, no args\n"));
   CHECK(ro("%d %i %u %x %X %o"), -42, 17, 4000000000u, 0xbeefu, 0xbeefu, 8u);

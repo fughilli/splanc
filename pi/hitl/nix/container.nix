@@ -198,25 +198,41 @@ let
       (builtins.readFile ../harness/hitl_flash.py);
   };
 
-  # The deferred-log decoder hitl-monitor imports: tools/logstrings.py (the one decoder;
-  # //pi/hitl:nix_logstrings copies it into the staged flake tree as nix/gen/, since the
-  # flake sees only pi/hitl) and harness/deflog_live.py (the live-port layer the harness's
-  # serial readers use too). Both come from the Bazel-staged flake (flake_srcs); a flake
-  # evaluated straight from the workspace has no nix/gen/, and hitl-monitor then prints
-  # the console undecoded (and says so on stderr).
+  # The deferred-log decoder hitl-monitor imports: tools/logstrings.py (the ctypes binding
+  # of the one decoder; //pi/hitl:nix_logstrings copies it into the staged flake tree as
+  # nix/gen/, since the flake sees only pi/hitl), harness/deflog_live.py (the live-port
+  # layer the harness's serial readers use too) and the decoder library itself, built
+  # here by rustc from //shared/deflog's sources (//pi/hitl:nix_deflog, nix/gen/deflog.tar;
+  # no_std core + std, zero deps; the cdylib links std, so runCommandCC). The harness's
+  # shipped readers (serial_capture, dut_console) find the library through
+  # $SPLANC_DEFLOG_LIB (image Env + sshd SetEnv below). All from the Bazel-staged flake
+  # (flake_srcs); a flake evaluated straight from the workspace has no nix/gen/, and the
+  # readers then print the console undecoded (and say so on stderr).
   deflogPy =
     let
       ls = ./gen/logstrings.py;
       live = ../harness/deflog_live.py;
+      crate = ./gen/deflog.tar;
     in
-    if builtins.pathExists ls && builtins.pathExists live then
-      p.runCommand "hitl-deflog-py" { } ''
-        mkdir -p $out
+    if builtins.pathExists ls && builtins.pathExists live && builtins.pathExists crate then
+      p.runCommandCC "hitl-deflog-py" { nativeBuildInputs = [ p.rustc ]; } ''
+        mkdir -p $out src
+        tar -xf ${crate}
+        rustc --edition 2021 --crate-type rlib --crate-name splanc_deflog \
+          --cfg 'feature="std"' -C opt-level=3 -o libsplanc_deflog.rlib src/lib.rs
+        rustc --edition 2021 --crate-type cdylib --crate-name splanc_deflog_abi \
+          --cfg 'feature="decoder"' -C opt-level=3 \
+          --extern splanc_deflog=libsplanc_deflog.rlib -L . \
+          -o $out/libsplanc_deflog_abi.so abi/deflog_abi.rs
         cp ${ls} $out/logstrings.py
         cp ${live} $out/deflog_live.py
+        # Smoke: the binding loads the library and renders (fails the build, not the rig).
+        SPLANC_DEFLOG_LIB=$out/libsplanc_deflog_abi.so ${pyEnv}/bin/python3 -c \
+          "import sys; sys.path.insert(0, '$out'); import logstrings as l; assert l.crc8(b'123456789') == 0xF4"
       ''
     else
       null;
+  deflogLib = if deflogPy == null then "" else "${deflogPy}/libsplanc_deflog_abi.so";
   deflogDir = if deflogPy == null then "" else "${deflogPy}";
 
   # hitl-monitor: robust serial reader for the ESP32-C6's native USB-Serial-JTAG.
@@ -475,7 +491,7 @@ let
     AuthorizedKeysFile /home/${sshUser}/.ssh/authorized_keys
     Subsystem sftp ${p.openssh}/libexec/sftp-server
     PidFile /run/sshd.pid
-    SetEnv PATH=${toolPath}:/bin:/usr/bin DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket
+    SetEnv PATH=${toolPath}:/bin:/usr/bin DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket SPLANC_DEFLOG_LIB=${deflogLib}
     # The daemon injects per-reservation HITL_* env (HITL_UNIT, HITL_BROKER_URL,
     # HITL_ADAPTER_SERIAL, …) via `podman -e`; that reaches sshd's process but not the
     # session it spawns. Read them from ~/.ssh/environment (written by the entrypoint)
@@ -569,6 +585,8 @@ p.dockerTools.buildLayeredImage {
       # bleak/dbus-fast default to /var/run/dbus/... which the container lacks;
       # point them at the mounted host socket so BLE reaches the host bluetoothd.
       "DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket"
+      # The deferred-log decoder library (deflogPy) for the harness's shipped readers.
+      "SPLANC_DEFLOG_LIB=${deflogLib}"
     ] ++ p.lib.optionals withAndroid [
       # adb/avdmanager/emulator + the harness resolve the SDK from here (launcher.py
       # _sdk_tool reads $ANDROID_SDK_ROOT).

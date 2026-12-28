@@ -1,9 +1,12 @@
-"""tools/logstrings.py: records built here (a tiny encoder after deflog.h's layout) round
-trip through Decoder/render to the text C's printf would print."""
+"""tools/logstrings.py (the Python binding of shared/deflog): records built here (a tiny
+encoder after deflog.h's layout) round trip through Decoder/render to the text C's printf
+would print, and so does every record of the shared conformance vectors."""
 
 from __future__ import annotations
 
+import os
 import struct
+import tempfile
 import unittest
 
 import logstrings as ls
@@ -124,6 +127,63 @@ class RenderTests(unittest.TestCase):
             ls.render(rec, img.table().string)
 
 
+def _vectors_path() -> str:
+    here = os.path.dirname(os.path.abspath(__file__))
+    for root in (os.environ.get("TEST_SRCDIR", ""), os.path.join(here, "..")):
+        for p in (os.path.join(root, "_main", "shared", "deflog", "testdata", "vectors.txt"),
+                  os.path.join(root, "shared", "deflog", "testdata", "vectors.txt")):
+            if os.path.exists(p):
+                return p
+    raise FileNotFoundError("shared/deflog/testdata/vectors.txt")
+
+
+class VectorTests(unittest.TestCase):
+    def test_conformance_vectors(self) -> None:
+        strings: dict[int, bytes] = {}
+        n = bad = 0
+        with open(_vectors_path()) as f:
+            for line in f:
+                p = line.split()
+                if not p or p[0].startswith("#"):
+                    continue
+                if p[0] == "group":
+                    strings = {}
+                elif p[0] == "str":
+                    strings[int(p[1])] = bytes.fromhex(p[2]) if len(p) > 2 else b""
+                elif p[0] == "rec":
+                    want = bytes.fromhex(p[2]).decode("utf-8", "replace") if len(p) > 2 else ""
+                    _, got = ls.render(bytes.fromhex(p[1]), strings.get)
+                    n += 1
+                    if got != want:
+                        bad += 1
+                        if bad < 10:
+                            print(f"{p[1]}\n  want {want!r}\n  got  {got!r}")
+        self.assertGreater(n, 3000)
+        self.assertEqual(bad, 0, f"{bad} of {n} vectors differ")
+
+
+class TableTests(unittest.TestCase):
+    def test_save_load_round_trip(self) -> None:
+        img = Image()
+        img.put(b"hello %d\n")
+        t = img.table()
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "x.logstrings")
+            t.save(p)
+            u = ls.Table.load(p)
+            self.assertEqual(u.build, t.build)
+            self.assertEqual(u.data, t.data)
+            with open(p, "rb") as f:
+                raw = f.read()
+            self.assertEqual(raw, ls.MAGIC + struct.pack("<III", *t.build) + t.data)
+            with open(p, "r+b") as f:
+                f.seek(len(raw) - 2)
+                f.write(b"X")
+            with self.assertRaises(ValueError):
+                ls.Table.load(p)
+        self.assertEqual(ls.crc8(b"123456789"), 0xF4)
+
+
 class DecoderTests(unittest.TestCase):
     def test_frames_text_and_partial_reads_with_one_table(self) -> None:
         img = Image()
@@ -166,6 +226,15 @@ class DecoderTests(unittest.TestCase):
         out += "".join(d.feed(frame(text_record(answer(asked[1][0])))))
         self.assertIn("[a] key=9\nafter\n", out)
         self.assertLess(out.index("[a] key=9"), out.index("after"))
+
+    def test_without_ask_an_unknown_string_shows_the_record(self) -> None:
+        img = Image()
+        rec = record(img, b"[a] %d\n", ("i", 4))
+        d = ls.Decoder([ls.Table(ls.BuildId(1, 2, 3), b"\0" * 10)])  # another image's strings
+        out = "".join(d.feed(frame(rec)))
+        off = img.at[b"[a] %d\n"]
+        self.assertEqual(out, "<?fmt @%#x rec=%s>\n" % (off, rec.hex()))
+        self.assertEqual(d.gave_up, 1)
 
 
 if __name__ == "__main__":

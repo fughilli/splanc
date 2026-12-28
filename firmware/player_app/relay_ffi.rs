@@ -27,6 +27,9 @@ mod wifi_ffi;
 pub use wifi_ffi::*;
 // Live moves: replies the transport may drop on a full send window (live_move.rs, C8).
 pub mod live_move;
+
+/// The log renderer (deflog.h `lm_deflog::render`).
+pub mod deflog_ffi;
 pub use live_move::lm_live_move;
 
 /// The frame's `ClientMessage` arm, read in place.

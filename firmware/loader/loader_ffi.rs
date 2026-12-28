@@ -6,6 +6,10 @@
 
 pub use splanc_ota::capi;
 
+/// `lm_deflog_render`, which the shared transport's log code (serial_log.h) links against.
+#[path = "../player_app/deflog_ffi.rs"]
+pub mod deflog_ffi;
+
 use core::ffi::{c_char, CStr};
 
 #[cfg(all(not(test), target_os = "none"))]
