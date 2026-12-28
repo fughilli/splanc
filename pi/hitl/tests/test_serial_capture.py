@@ -276,7 +276,10 @@ class ConsoleTests(unittest.TestCase):
         self.master, self.slave = pty.openpty()
         self.dir = tempfile.mkdtemp()
         tty = os.ttyname(self.slave)
-        self.env = dict(os.environ, HITL_TTY=tty)
+        self.env = dict(os.environ, HITL_TTY=tty, PYTHONPATH=os.pathsep.join(sys.path))
+        py = mock.patch.object(sc, "PY_SELECT", PY)  # the python with pyserial, as on a rig
+        py.start()
+        self.addCleanup(py.stop)
         self.sh(sc.install_cmd(self.dir))
         self.addCleanup(self.sh, sc.fetch_cmd(self.dir))
         r = self.res = hitl_client.Reservation(server="http://rig:8087")
@@ -284,7 +287,7 @@ class ConsoleTests(unittest.TestCase):
         r.ssh = lambda cmd, capture=False, timeout=None, _raw=False: self.sh(cmd)
 
     def sh(self, cmd: str) -> subprocess.CompletedProcess:
-        return subprocess.run(["sh", "-c", PY + cmd], env=self.env, capture_output=True, text=True)
+        return subprocess.run(["sh", "-c", cmd], env=self.env, capture_output=True, text=True)
 
     def lamp(self, answer: bytes, before: bytes = b"") -> list[bytes]:
         """Print `before`, then answer the first command line with `answer`."""
