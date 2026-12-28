@@ -22,6 +22,7 @@ Endpoints (GET or POST — netcat-friendly, e.g.
     /logs        open the serial port and stream what the board prints
                    ?seconds=N  stop after N seconds (default 0 = until you ^C)
                    ?reset=1    pulse the auto-reset line first (see boot logs)
+                   ?raw=1      the port's bytes as they come: no deferred-log decoding
     /ports, /flash, /logs all accept ?port=/dev/ttyACM0 and ?baud=115200
 
 Flashing and log-reading share the one serial port: a /flash request preempts
@@ -29,6 +30,11 @@ any in-progress /logs stream, then holds the port until the flash finishes.
 
 Serial reads use pyserial when importable, else a stdlib termios fallback (so
 the base feature works with nothing installed; `reset` needs either path).
+
+/logs decodes the player's deferred-log records (binary frames on the console, one per
+`Log().printf` line) with tools/logstrings.py: strings come from the tables given with
+--tables (the image's .logstrings / .elf, or dirs of them) or, failing a match, from the
+board itself (it writes `LOG ID` / `LOGSTR` on the console). ?raw=1 skips that.
 """
 
 from __future__ import annotations
@@ -172,6 +178,13 @@ class _Serial:
         except OSError:
             pass
 
+    def write(self, data: bytes) -> None:
+        if self._impl is not None:
+            self._impl.write(data)
+            self._impl.flush()
+        else:
+            os.write(self._fd, data)
+
     def read_some(self, timeout: float = 0.2) -> bytes:
         if self._impl is not None:
             n = self._impl.in_waiting or 1
@@ -290,6 +303,7 @@ class Handler(BaseHTTPRequestHandler):
                     int(get("baud", CFG["baud"])),
                     float(get("seconds", "0")),
                     get("reset", "0") not in ("0", "", "false"),
+                    raw=get("raw", "0") not in ("0", "", "false"),
                 )
             else:
                 self._text(f"no such endpoint: {route}\n", 404)
@@ -354,7 +368,9 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             _PORT_LOCK.release()
 
-    def _logs(self, port: str | None, baud: int, seconds: float, reset: bool) -> None:
+    def _logs(
+        self, port: str | None, baud: int, seconds: float, reset: bool, raw: bool = False
+    ) -> None:
         dev = resolve_port(port)
         got = _PORT_LOCK.acquire(timeout=5)
         if not got:
@@ -363,10 +379,12 @@ class Handler(BaseHTTPRequestHandler):
         _PREEMPT.clear()
         self._begin_stream()
         which = "pyserial" if "serial" in sys.modules or _has_pyserial() else "termios"
+        dec, why = (None, "raw") if raw else _decoder(CFG.get("tables", []))
         self._write(
             f"[flash-server] reading {dev} @ {baud} ({which})"
             f"{' +reset' if reset else ''}"
-            f"{f', {seconds:g}s' if seconds else ', until you disconnect'}\n\n"
+            f"{f', {seconds:g}s' if seconds else ', until you disconnect'}"
+            f"{', records decoded' if dec else f', records NOT decoded ({why})'}\n\n"
         )
         ser = None
         try:
@@ -375,11 +393,16 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:  # noqa: BLE001 — into the body, not a 2nd response
                 self._write(f"[flash-server] cannot open {dev}: {e}\n")
                 return
+            if dec is not None:
+                dec.ask = lambda offs: _ask(ser, "LOGSTR " + " ".join(map(str, offs)))
+                _ask(ser, "LOG ID")  # the board's build: whose strings its records use
             deadline = time.monotonic() + seconds if seconds > 0 else None
             while not _PREEMPT.is_set():
                 if deadline is not None and time.monotonic() >= deadline:
                     break
                 chunk = ser.read_some(0.2)
+                if chunk and dec is not None:
+                    chunk = "".join(dec.feed(chunk)).encode("utf-8")
                 if chunk and not self._write(chunk):
                     break  # client disconnected
         finally:
@@ -388,6 +411,23 @@ class Handler(BaseHTTPRequestHandler):
             _PORT_LOCK.release()
         if _PREEMPT.is_set():
             self._write("\n[flash-server] preempted by a flash request\n")
+
+
+def _decoder(tables: list[str]):
+    """(a logstrings.Decoder with `tables`, "") or (None, why not)."""
+    try:
+        import logstrings  # tools/logstrings.py (beside this file; //tools:logstrings_lib)
+    except ImportError as e:
+        return None, f"no logstrings module: {e}"
+    return logstrings.Decoder(logstrings.find_tables(tables)), ""
+
+
+def _ask(ser: "_Serial", line: str) -> None:
+    """A console line to the board for the decoder (best effort: reading goes on)."""
+    try:
+        ser.write((line + "\n").encode())
+    except Exception as e:  # noqa: BLE001
+        _log(f"[logs] could not write {line.split()[0]!r} to the board: {e}")
 
 
 def _has_pyserial() -> bool:
@@ -438,6 +478,13 @@ def main() -> int:
         "--bazel", default=os.environ.get("BAZEL", "bazel"), help="bazel/bazelisk binary"
     )
     ap.add_argument(
+        "--tables",
+        action="append",
+        default=[],
+        help="string table(s) for /logs' deferred-log records: .logstrings / .elf files or "
+        "dirs of them (repeatable; default none: the board is asked for its strings)",
+    )
+    ap.add_argument(
         "--bazel-arg",
         action="append",
         default=None,
@@ -452,6 +499,7 @@ def main() -> int:
         target=args.target,
         bazel=args.bazel,
         bazel_args=args.bazel_arg if args.bazel_arg is not None else ["-c", "opt"],
+        tables=args.tables,
     )
 
     httpd = ThreadingHTTPServer((args.host, args.port), Handler)

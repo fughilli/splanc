@@ -69,6 +69,16 @@ SHIP = (
 SHIP_HARNESS = ("serial_discovery.py",)
 
 
+def decoder_paths() -> dict[str, str]:
+    """{file name: local path} of the deferred-log decoder (deflog_live + logstrings)
+    the in-session console readers (ctrl_soak_dut, mac_dut) import from their dir."""
+    if HARNESS not in sys.path:
+        sys.path.append(HARNESS)
+    import serial_capture
+
+    return {f: p for f, p in serial_capture.decoder_paths().items() if os.path.exists(p)}
+
+
 def log(msg: str) -> None:
     print(f"[ctrl-soak] {time.strftime('%H:%M:%S')} {msg}", flush=True)
 
@@ -138,6 +148,8 @@ def stage(web: str, bundle: str) -> str:
             shutil.copy(p, os.path.join(d, "phone", f))
     for f in SHIP_HARNESS:
         shutil.copy(os.path.join(HARNESS, f), os.path.join(d, "phone", f))
+    for f, p in decoder_paths().items():  # ctrl_soak_dut decodes the lamps' consoles
+        shutil.copy(p, os.path.join(d, "phone", f))
     shutil.copytree(web, os.path.join(d, "web"))
     if bundle:
         os.makedirs(os.path.join(d, "fw"))

@@ -28,18 +28,17 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import base64
 import hashlib
 import json
 import os
 import re
-import shlex
 import ssl
 import sys
 import time
 from typing import Any
 
 import device_cert_core as core
+import dut_console
 
 
 def _log(msg: str) -> None:
@@ -59,39 +58,60 @@ def default_flashbundle() -> str | None:
 
 
 # Runs INSIDE the reservation container (python3 there has ssl). Opens the DUT console,
-# writes PROV, watches for the lease, then hammers TLS handshakes at <ip>:443.
+# writes PROV, watches for the lease, then hammers TLS handshakes at <ip>:443. The
+# console's records are decoded (dut_console.python_cmd ships deflog_live).
 RACE_SCRIPT = r"""
-import hashlib, json, os, re, socket, ssl, subprocess, sys, threading, time
+import hashlib, json, os, re, select, socket, ssl, subprocess, sys, threading, time
+try:
+    from deflog_live import Reader
+except ImportError:
+    Reader = None
 tty, ssid, pw, window, lease_timeout = sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4]), float(sys.argv[5])
-subprocess.call(["stty", "-F", tty, "raw", "-echo", "115200"])
-fd = os.open(tty, os.O_RDWR | os.O_NOCTTY)
+if tty.startswith("fd:"):  # an inherited descriptor (the offline tests' fake console)
+    fd = int(tty[3:])
+else:
+    subprocess.call(["stty", "-F", tty, "raw", "-echo", "115200"])
+    fd = os.open(tty, os.O_RDWR | os.O_NOCTTY)
 lines, ip, done = [], [None], [False]
 lease = re.compile(
     r"(?:DHCP LEASE ACQUIRED.*?IP\s+|TCP LISTEN on\s+|PROV re-received.*?IP\s+)"
     r"(\d{1,3}(?:\.\d{1,3}){3})"
 )
 t_start = time.time()
+wlock = threading.Lock()
+def send(b):
+    with wlock:
+        os.write(fd, b)
+dec = Reader(send) if Reader is not None else None
+def keep(got):
+    for t, s in got:
+        lines.append("%7.3f %s" % (t - t_start, s))
+        m = lease.search(s)
+        if m and ip[0] is None:
+            ip[0] = m.group(1)
 def reader():
     buf = b""
     while not done[0]:
         try:
-            chunk = os.read(fd, 4096)
+            # A quiet port still ticks the decoder (its re-asks and give-ups).
+            ready = select.select([fd], [], [], 0.1)[0]
+            chunk = os.read(fd, 4096) if ready else b""
         except OSError:
             time.sleep(0.05)
             continue
-        if not chunk:
+        if ready and not chunk:
             time.sleep(0.01)
+        if dec is not None:
+            keep(dec.feed(chunk, time.time()))
+        if not chunk or dec is not None:
             continue
         buf += chunk
         while b"\n" in buf:
             ln, buf = buf.split(b"\n", 1)
-            s = ln.decode("utf-8", "replace").rstrip("\r")
-            lines.append("%7.3f %s" % (time.time() - t_start, s))
-            m = lease.search(s)
-            if m and ip[0] is None:
-                ip[0] = m.group(1)
-threading.Thread(target=reader, daemon=True).start()
-os.write(fd, ("PROV %s %s\n" % (ssid, pw)).encode())
+            keep([(time.time(), ln.decode("utf-8", "replace").rstrip("\r"))])
+th = threading.Thread(target=reader, daemon=True)
+th.start()
+send(("PROV %s %s\n" % (ssid, pw)).encode())
 deadline = time.time() + lease_timeout
 while ip[0] is None and time.time() < deadline:
     time.sleep(0.02)
@@ -133,6 +153,9 @@ if ip[0]:
         time.sleep(0.05)
 time.sleep(0.5)
 done[0] = True
+th.join(timeout=1.0)
+if dec is not None:
+    keep(dec.close(time.time()))
 out["serial"] = lines[-400:]
 print("RACE_JSON " + json.dumps(out))
 """
@@ -156,10 +179,8 @@ def _flash_first_boot(res, bundle: str, monitor_seconds: float) -> str:
 
 
 def _race(res, ssid: str, password: str, window: float, lease_timeout: float) -> dict:
-    b64 = base64.b64encode(RACE_SCRIPT.encode()).decode()
-    py = f"import base64,sys;exec(base64.b64decode({b64!r}))"
-    cmd = "python3 -c {} /dev/ttyACM0 {} {} {:g} {:g}".format(
-        shlex.quote(py), shlex.quote(ssid), shlex.quote(password), window, lease_timeout
+    cmd = dut_console.python_cmd(
+        RACE_SCRIPT, ["/dev/ttyACM0", ssid, password, f"{window:g}", f"{lease_timeout:g}"]
     )
     proc = res.ssh_serialized(cmd, capture=True, timeout=window + lease_timeout + 90)
     out = (proc.stdout or "") + (proc.stderr or "")

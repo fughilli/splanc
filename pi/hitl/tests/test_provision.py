@@ -247,7 +247,20 @@ def test_wire_provision_accepts_re_received_on_a_board_already_joined():
     url = wire_provision_dut(res, "amd-rig-ap", "pw", timeout=5)
     assert url == "http://169.254.100.23/"
     cmd = res.calls[0]
-    assert cmd.index("cat /dev/ttyACM0") < cmd.index("PROV")
+    # dut_console's reader writes the PROV itself, `lead` s after it attached (and the
+    # no-pyserial fallback starts its cat before the printf).
+    assert "'=PROV amd-rig-ap pw'" in cmd
+    assert cmd.index("cat /dev/ttyACM0") < cmd.index("printf")
+
+
+def test_wire_provision_reads_the_console_decoded():
+    # The joined lines are Console() text, but everything else the capture shows (the
+    # wifi state machine's Log() lines) is deferred-log records: the capture decodes.
+    res = WireRes(LEASE_NO_ACK)
+    wire_provision_dut(res, "amd-rig-ap", "amd-rig-provision", timeout=5)
+    cmd = res.calls[0]
+    assert "'deflog_live'" in cmd  # dut_console's runner installs the decoder
+    assert " 30 0 " in cmd  # wait_tty 30 s, decoded (raw=0)
 
 
 def test_wire_provision_no_ack_no_lease_reports_prov_not_received():

@@ -154,6 +154,12 @@ def _stage_bundle(include_flash: bool) -> str:
     disc = _runfile("_main/pi/hitl/harness/serial_discovery.py")
     if disc:
         shutil.copy(disc, os.path.join(stage, "phone", "serial_discovery.py"))
+    # ...and decodes the console's deferred-log records with deflog_live + logstrings.
+    import serial_capture
+
+    for name, path in serial_capture.decoder_paths().items():
+        if os.path.exists(path):
+            shutil.copy(path, os.path.join(stage, "phone", name))
     # web app + solver bundle (served to the phone's Chrome). The *_SRC env overrides
     # let the test run outside `bazel test` (point them at bazel-bin/… dirs) for a
     # local verification loop without building every data dep.
@@ -338,13 +344,25 @@ def capture_start(sess: Session) -> str:
             f"--seconds {DUT_CAPTURE_S}) &\n"
             "serial_pid=$!\n"
         )
-    # Read the existing USB serial stream without toggling DTR/RTS (pyserial would
-    # reset the DUT).
+    # dut_console reads the stream without resetting the board (RTS dropped before
+    # DTR) and decodes its deferred-log records; its reader's pid lands in
+    # <dut_log>.pid, which capture_stop() signals (the decoded tail still comes out).
+    import dut_console
+
+    reader = dut_console.exchange_cmd(
+        None, DUT_CAPTURE_S, lead=0, port="/dev/ttyACM0", pidfile=f"{sess.dut_log}.pid"
+    )
     return (
-        "stty -F /dev/ttyACM0 115200 raw -echo\n"
-        f"(timeout {DUT_CAPTURE_S} cat /dev/ttyACM0 > {sess.dut_log}) &\n"
+        f"rm -f {sess.dut_log} {sess.dut_log}.pid\n"
+        f"( {reader} ) > {sess.dut_log} 2>&1 &\n"
         "serial_pid=$!\n"
     )
+
+
+def capture_stop(sess: Session) -> str:
+    """Shell that ends capture_start's capture: the background job, and on a Linux
+    rig the dut_console reader inside it (its pid file)."""
+    return f'kill "$serial_pid" $(cat {sess.dut_log}.pid 2>/dev/null) 2>/dev/null || true\n'
 
 
 def _run_journeys(
@@ -386,8 +404,7 @@ def _run_journeys(
     cmd = f"""
 {capture_start(sess)}{cmd}
 journey_status=$?
-kill "$serial_pid" 2>/dev/null || true
-exit "$journey_status"
+{capture_stop(sess)}exit "$journey_status"
 """
     proc: subprocess.CompletedProcess | None = None
     try:

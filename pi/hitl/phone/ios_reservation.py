@@ -79,6 +79,9 @@ def payload_manifest() -> list[tuple[str, str]]:
         # C6 console reader: the Improv-name readback (pins the phone to THIS board)
         # and the optional wired capture during a phone BLE provision.
         ("pi/hitl/phone/ios_serial_diag.py", "ios_serial_diag.py"),
+        # ...which decodes the console's deferred-log records (without them: raw).
+        ("pi/hitl/harness/deflog_live.py", "deflog_live.py"),
+        ("tools/logstrings.py", "logstrings.py"),
         # UI automation (WebDriverAgent client): the allowlist watcher phone_target
         # runs during the journeys answers the app's permission prompts.
         ("pi/hitl/phone/ios_ui.py", "ios_ui.py"),

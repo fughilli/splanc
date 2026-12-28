@@ -1,13 +1,21 @@
 #!/usr/bin/env python3
 """On rig-5: stream the P4 boards' consoles (epoch-stamped, label-prefixed) to stdout,
 and write any line appended to /tmp/ctrlsoak-p4/cmd-<label> to that board's console.
-usage: p4con.py label=/dev/serial/by-id/...  [...]   (stops when stdin closes / SIGTERM)"""
+usage: p4con.py label=/dev/serial/by-id/...  [...]   (stops when stdin closes / SIGTERM)
+
+The P4 console is text by default; deferred-log records, if a board sends them, are
+decoded by deflog_live when it sits beside this file (with tools/logstrings.py)."""
 import os
 import sys
 import threading
 import time
 
 import serial
+
+try:
+    from deflog_live import Reader
+except ImportError:  # read raw
+    Reader = None
 
 boards = dict(a.split("=", 1) for a in sys.argv[1:])
 lock = threading.Lock()
@@ -29,9 +37,19 @@ def run(label, path):
     open(cmdf, "a").close()
     off = os.path.getsize(cmdf)
     buf = b""
+    wlock = threading.Lock()
+
+    def send(b):
+        with wlock:
+            s.write(b)
+
+    rd = Reader(send) if Reader is not None else None
     while True:
         d = s.read(4096)
-        if d:
+        if rd is not None:
+            for _t, ln in rd.feed(d):
+                out(label, ln)
+        elif d:
             buf += d
             *lines, buf = buf.split(b"\n")
             for ln in lines:
@@ -46,7 +64,7 @@ def run(label, path):
                 if c.strip():
                     # A leading newline: the first byte after the port opens arrives garbled
                     # (the CH343's reset on open), and a "\xffMESH LEAVE" is not a command.
-                    s.write(b"\n" + c.strip() + b"\n")
+                    send(b"\n" + c.strip() + b"\n")
                     out(label, "[soak] > " + c.decode())
 
 
