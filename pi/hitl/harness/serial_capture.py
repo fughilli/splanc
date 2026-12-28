@@ -49,6 +49,11 @@ PORT_USER = re.compile(
     r"|/dev/tty(ACM|USB)\d|/dev/cu\.|\$\{?HITL_(TTY|ESP_PORT)"
 )
 
+# A Python script that takes the port from its environment and READS it. (One that only
+# writes leaves the recorder running: it reads the answer, e.g. hitl_p4_reserve_faults.)
+_ENV_PORT = re.compile(r"\b(environ|getenv)\b[^\n]{0,8}[\[(]\s*[\"']HITL_(TTY|ESP_PORT)")
+_READS = re.compile(r"\.(read|readline|readlines|read_until|read_all|readinto)\(")
+
 # A command that leaves a port user running in the background after it returns (e.g.
 # `( nohup hitl-monitor ... & )`): resuming right away would put two readers on the
 # tty, so the capture stays paused (and says so in the log).
@@ -65,7 +70,7 @@ TAIL_LINES = 80
 
 
 def needs_port(cmd: str) -> bool:
-    return bool(PORT_USER.search(cmd))
+    return bool(PORT_USER.search(cmd) or (_ENV_PORT.search(cmd) and _READS.search(cmd)))
 
 
 def _logger(action: str, remote_dir: str, *extra: str) -> str:
