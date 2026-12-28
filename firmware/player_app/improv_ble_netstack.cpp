@@ -57,6 +57,9 @@ uint32_t ns_ble_poll_notify(uint8_t *out, uint32_t cap);
 // Player-protocol transport (the second GATT service): take a reassembled
 // inbound frame, notify a reply back (chunked), flush queued TX chunks.
 uint32_t ns_ble_player_take_frame(uint8_t *out, uint32_t cap);
+uint32_t ns_ble_player_rx_room(void);
+uint32_t ns_ble_player_frame_peek(const uint8_t **out);
+void ns_ble_player_frame_done(uint32_t len);
 void ns_ble_player_notify(const uint8_t *data, uint32_t len);
 uint32_t ns_ble_player_poll_notify(uint8_t *out, uint32_t cap);
 void ns_ble_player_notify_end();  // the reply is no longer referenced (sent from it, no copy)
@@ -582,6 +585,11 @@ void improv_ble_poll() {
       s_tail = 0;
       continue;
     }
+    // The reassembler is set aside at its fixed size (ble_ffi.rs PLAYER_RX_CAP): a packet
+    // that wouldn't fit waits in the ring until the player loop has taken a frame. The
+    // ring is what the write credits size, so nothing is lost.
+    // Only ACL data (H4 0x02) waits: controller events always go through.
+    if (len > 1 && s_rbuf[t + 2] == 0x02 && len > ns_ble_player_rx_room()) break;
     uint32_t n = ns_ble_on_hci(s_rbuf + t + 2, len, out, sizeof out);
     if (n) hci_send(out, n);
     __atomic_signal_fence(__ATOMIC_SEQ_CST);
@@ -688,38 +696,49 @@ bool improv_ble_phone_used() {
   return improv_ble_central_connected() && (g_player_used || ns_ble_improv_used() != 0);
 }
 
+// A request that can't be served gets this, never silence (D-962): ServerMessage{error:
+// Error{code}}, field 9 / field 1, pre-encoded so it needs no memory at all.
+// Error{code "busy", message "busy, try again"} / Error{"too_large", "request too large for
+// Bluetooth"}; web/tests/bleBusyReply.test.ts decodes these exact bytes.
+static const uint8_t kBleBusy[] = {0x4A, 0x17, 0x0A, 0x04, 0x62, 0x75, 0x73, 0x79, 0x12, 0x0F, 0x62, 0x75, 0x73, 0x79, 0x2C, 0x20, 0x74, 0x72, 0x79, 0x20, 0x61, 0x67, 0x61, 0x69, 0x6E};
+static const uint8_t kBleTooLarge[] = {0x4A, 0x2C, 0x0A, 0x09, 0x74, 0x6F, 0x6F, 0x5F, 0x6C, 0x61, 0x72, 0x67, 0x65, 0x12, 0x1F, 0x72, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x20, 0x74, 0x6F, 0x6F, 0x20, 0x6C, 0x61, 0x72, 0x67, 0x65, 0x20, 0x66, 0x6F, 0x72, 0x20, 0x42, 0x6C, 0x75, 0x65, 0x74, 0x6F, 0x6F, 0x74, 0x68};
+static volatile bool g_ble_force_busy = false;  // the console's BLE BUSY: the next request
+
+extern "C" void lm_ble_force_busy_once(void) { g_ble_force_busy = true; }
+
+static void player_reply(const uint8_t *reply, uint32_t len) {
+  uint8_t out[256];
+  ns_ble_player_notify(reply, len);
+  uint32_t m;
+  while ((m = ns_ble_player_poll_notify(out, sizeof out)) > 0) hci_send(out, m);
+  ns_ble_player_notify_end();  // `reply` may be the player's buffer: drained before it changes
+  player_notify_sent();
+}
+
 void player_ble_poll() {
   player_notify_track();
-  // The 1536-B reassembly scratch is heap-backed and held ONLY while a central is
-  // connected — mirroring the Rust-side player buffers (ble_ffi.rs HeapBuf). During
-  // a heavy wss streaming session no central is connected, so this frees ~1.5 KB of
-  // DMA-capable SRAM back to the TLS server (see the "board unreachable" root cause).
-  static uint8_t *frame = nullptr;
-  if (!improv_ble_central_connected()) {
-    if (frame) {
-      free(frame);
-      frame = nullptr;
-    }
-    return;
-  }
-  if (!frame) {
-    frame = static_cast<uint8_t *>(malloc(1536));  // >= PLAYER_FRAME_MAX (ble_ffi.rs)
-    if (!frame) return;
-  }
-  uint8_t out[256];
+  if (!improv_ble_central_connected()) return;
+  // Frames are handled in place in the reassembler (ble_ffi.rs), whose memory is set aside
+  // at build time: no per-session buffer to be refused.
+  const uint8_t *frame = nullptr;
   uint32_t n;
-  while ((n = ns_ble_player_take_frame(frame, 1536)) > 0) {
-    const uint8_t *reply = nullptr;
+  while ((n = ns_ble_player_frame_peek(&frame)) > 0) {
     g_player_used = true;
-    int r = lm_player_ble_reply(frame, (size_t)n, &reply);
-    if (r > 0 && reply) {
-      ns_ble_player_notify(reply, (uint32_t)r);
-      uint32_t m;
-      while ((m = ns_ble_player_poll_notify(out, sizeof out)) > 0) hci_send(out, m);
-      ns_ble_player_notify_end();  // `reply` is the player's buffer: drained before it changes
-      player_notify_sent();
+    if (n == UINT32_MAX) {  // longer than any request: already dropped, say so
+      player_reply(kBleTooLarge, sizeof kBleTooLarge);
+      continue;
     }
-    // r == 0: fire-and-forget (no reply). r < 0: bad frame — already consumed.
+    if (g_ble_force_busy) {
+      g_ble_force_busy = false;
+      ns_ble_player_frame_done(n);
+      player_reply(kBleBusy, sizeof kBleBusy);
+      continue;
+    }
+    const uint8_t *reply = nullptr;
+    int r = lm_player_ble_reply(frame, (size_t)n, &reply);
+    ns_ble_player_frame_done(n);  // the reply is in the shared tx, the frame isn't needed
+    if (r > 0 && reply) player_reply(reply, (uint32_t)r);
+    // r == 0: fire-and-forget (no reply). r < 0: bad frame.
   }
 }
 

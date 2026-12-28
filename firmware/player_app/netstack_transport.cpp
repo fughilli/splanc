@@ -30,6 +30,7 @@
 #include "improv_ble.h"      // BLE Improv onboarding (advertise + creds)
 #include "improv_codec.h"    // IMPROV_STATE_* constants
 #include "netstack_transport.h"
+extern "C" void lm_ble_force_busy_once(void) __attribute__((weak));  // improv_ble_netstack.cpp: BLE BUSY
 #if defined(CONFIG_IDF_TARGET_ESP32C6)
 #include "clock_watch.h"
 #endif  // our public API + the shared lm_ws_dispatch seam
@@ -4277,6 +4278,9 @@ void netstack_loop() {
           while (esp_timer_get_time() - t0 < (int64_t)ms * 1000) {
           }
           Console().printf("[stall] released\n");
+        } else if (plen >= 8 && strncasecmp(pbuf, "BLE BUSY", 8) == 0 && lm_ble_force_busy_once) {
+          lm_ble_force_busy_once();  // the next Bluetooth request gets the fixed busy answer
+          Console().printf("[ble] next request answered busy\n");
         } else if (plen >= 8 && strncasecmp(pbuf, "INCIDENT", 8) == 0 && lm_incident_console) {
           lm_incident_console(pbuf + 8);  // the incident ring (incident.h): LIST | TEST | PANIC
         } else if (plen >= 4 && strncasecmp(pbuf, "MINI", 4) == 0) {
