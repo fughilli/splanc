@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6036,
+    "test_cases": 6042,
     "test_cases_owned": 1050,
-    "test_cases_unowned": 4986,
+    "test_cases_unowned": 4992,
     "test_cases_quarantined": 0,
     "gaps": 104
   },
@@ -4267,7 +4267,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1735,
+        "cases": 1737,
         "owned": 200,
         "quarantined": 0,
         "owners": [
@@ -6553,6 +6553,15 @@
         "in_lane": true
       },
       "//web:liveUnion_test": {
+        "cases": 4,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
+      "//web:localNetwork_test": {
         "cases": 4,
         "owned": 0,
         "quarantined": 0,
@@ -26693,6 +26702,16 @@
       "file": "pi/hitl/tests/test_hitl_flash_post.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_only_another_firmwares_storage_is_erased",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_flash_post::test_only_another_firmwares_storage_is_erased",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_flash_post.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_tests_about_the_flash_or_the_boot_keep_the_second_boot",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_hitl_flash_post::test_tests_about_the_flash_or_the_boot_keep_the_second_boot",
@@ -26736,6 +26755,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_the_old_one_open_per_step_sequence_rolls_back",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_hitl_flash_post::test_the_old_one_open_per_step_sequence_rolls_back",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_flash_post.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_the_storage_rule_keeps_every_lamps_data",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_flash_post::test_the_storage_rule_keeps_every_lamps_data",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -59894,6 +59923,46 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/liveUnion.test.js"
+    },
+    {
+      "case": "//web:localNetwork_test#localNetwork::blocked by the browser: says so and how to allow it, not 'another client' or 'trust again'; connects once allowed",
+      "target": "//web:localNetwork_test",
+      "path": "localNetwork::blocked by the browser: says so and how to allow it, not 'another client' or 'trust again'; connects once allowed",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/localNetwork.test.js"
+    },
+    {
+      "case": "//web:localNetwork_test#localNetwork::not decided yet: the usual texts stay, with a hint to choose Allow",
+      "target": "//web:localNetwork_test",
+      "path": "localNetwork::not decided yet: the usual texts stay, with a hint to choose Allow",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/localNetwork.test.js"
+    },
+    {
+      "case": "//web:localNetwork_test#localNetwork::only a lamp on the local network, seen from a page on the internet, needs the permission",
+      "target": "//web:localNetwork_test",
+      "path": "localNetwork::only a lamp on the local network, seen from a page on the internet, needs the permission",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/localNetwork.test.js"
+    },
+    {
+      "case": "//web:localNetwork_test#localNetwork::the old combined name is never queried, and a browser without the permission stays 'unknown'",
+      "target": "//web:localNetwork_test",
+      "path": "localNetwork::the old combined name is never queried, and a browser without the permission stays 'unknown'",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/localNetwork.test.js"
     },
     {
       "case": "//web:localServerModels_test#localServerModels::a model on a local OpenAI-compatible server drives the editor's tool loop with no cloud account",
