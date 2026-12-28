@@ -3317,6 +3317,16 @@ __attribute__((noinline)) static bool devlog_reply(const uint8_t *msg, size_t le
 
 static bool ws_reply_pre(const uint8_t *msg, size_t len, int *out) {
   if (devlog_reply(msg, len, out)) return true;
+  // get_log_strings (devlog.h): this image's strings for a client decoding log records.
+  {
+    const uint8_t *b = nullptr;
+    size_t bl = 0;
+    if (lm_devlog::envelope_arm(msg, len, &b, &bl) == lm_devlog::kArmGetLogStrings) {
+      const int n = lm_devlog::serve_strings(msg, len, tx, sizeof tx);
+      *out = n > 0 ? n : -1;
+      return true;
+    }
+  }
   // Firmware update arms (ota_app.cpp): answered here, never by the player core.
   int ota = ota_app_dispatch(msg, len, tx, sizeof tx);
   if (ota != 0) return *out = ota, true;
@@ -8452,7 +8462,7 @@ void loop() {
       return h ? (unsigned)uxTaskGetStackHighWaterMark(h) : 0u;
     };
     // The log ring's fill high-water and the bytes it dropped unsent (ram-refactor.md C4).
-    Log().printf("[log] ring hwm=%u/%u drops=%u\n", (unsigned)Log().fill_hwm(),
+    Log().printf("[log] ring hwm=%u/%u drops=%u records\n", (unsigned)Log().fill_hwm(),
                  (unsigned)Log().capacity(), (unsigned)Log().dropped());
     // Internal RAM too: the USB host, SDIO and the caches' DMA buffers need it, and
     // when it ran out the tracker's IMU endpoint silently failed to open.

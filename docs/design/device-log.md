@@ -15,7 +15,10 @@ C6 front end and the P4. L2 adds the incident ring (below). Mesh members (L3) co
 - `part`:
   - `DEVICE_LOG_TEXT`: the retained log text;
   - `DEVICE_LOG_CLOSES`: session-close records and counters;
-  - `DEVICE_LOG_INCIDENTS`: the incident ring ("Incident ring (L2)" below).
+  - `DEVICE_LOG_INCIDENTS`: the incident ring ("Incident ring (L2)" below);
+  - `DEVICE_LOG_RECORDS`: the kept log as deferred records, with the image's build id in
+    `build` ("Deferred records" below). Feature `device_log_records`. `TEXT` still works
+    on such a lamp: it renders the records itself.
 - Paging:
   - `offset` is a byte position (TEXT) or an absolute record index (CLOSES, INCIDENTS).
   - The reply's `next` is the offset to ask for next. The client is done when
@@ -41,16 +44,18 @@ C6 front end and the P4. L2 adds the incident ring (below). Mesh members (L3) co
 
 ## Retained log text (keep ring)
 
-- Every byte written to `Log()` also goes to a keep ring (`devlog_keep.h` `KeepRing`,
+- Every record written to `Log()` also goes to a keep ring (`devlog_keep.h` `KeepRing`,
   tapped in `serial_log.h` under the log's mutex).
-  - The ring keeps plain `\n` (no CR).
+  - It keeps whole records ("Deferred records" below). TEXT renders them on the device;
+    RECORDS serves them as they are. Text records keep plain `\n` (no CR).
 - Storage:
   - `RTC_NOINIT_ATTR`: survives a software reset, a panic and a watchdog.
   - C6 images: 3072 B. P4: 8192 B.
-  - Header `{magic, boot_count, head (u64 absolute position), crc32}`.
+  - Header (32 B): `{magic "DGLR", boot_count, head (u64 absolute position), start (the
+    oldest whole record), build (the image's build-id CRC), crc32}`.
 - At boot (`lm_devlog::boot()`, the first line of `setup()`):
   - With a valid magic and CRC the content is kept and `boot_count` goes up.
-  - Otherwise (a power-on, another image's layout) the ring is cleared.
+  - Otherwise (a power-on, another image, another layout) the ring is cleared.
   - Then the marker `--- boot N (reset: <reason>) ---` is written. Its position is
     `boot_start` in the reply.
 - Noisy status lines are sampled: at most one line per 60 s per prefix (`kNoisyPrefixes`:
@@ -63,6 +68,95 @@ C6 front end and the P4. L2 adds the incident ring (below). Mesh members (L3) co
   change moved its last three direct `Serial.printf` lines too, among them the close line.
   Lines printed before the drain task starts, and panic output (ROM printf), don't reach
   it.
+
+## Deferred records
+
+The C6 player logs records instead of text (`firmware/player_app/deflog.h`). A
+`Log().printf` stores the format string's offset into the image's read-only data and the
+raw arguments. Formatting happens later: on the host, or on the device only when someone
+asks for text.
+
+- Why: the logging task's cost. It used to run newlib's `vsnprintf` and push the text
+  byte by byte under the log's mutex. `LOG BENCH 500` on a splanc.mini (C6, 160 MHz), per
+  line, over five lines shaped like the firmware's:
+  - encode a record: 29 µs;
+  - `vsnprintf` (the old path, before the copy): 90 µs;
+  - the device's own renderer (`LOG TEXT`, `get_device_log` TEXT): 125 µs;
+  - size: 158 B as records vs 370 B as text.
+- Flash isn't the reason: the strings stay in the image (they are what `LOGSTR` and
+  `get_log_strings` serve).
+
+### Record layout
+
+All varints are LEB128.
+
+- `u8 len` (the whole record, ≤ 192) | `u8 kind` (0 fmt, 1 text) | `uvarint t_ms`.
+- fmt: `uvarint` format offset, then one value per conversion:
+  - `*` width or precision: zigzag;
+  - `d i`: zigzag; `u x X o c p`: uvarint;
+  - `s`: uvarint `h`. `h & 1`: a string in read-only data at offset `h >> 1`. Otherwise
+    `h >> 1` inline bytes follow (a string from RAM).
+  - floats: 8-byte little-endian double.
+- text: raw bytes (`Log().write`, `textf`, the boot marker, lines from the netstack's
+  print path).
+
+### Build id
+
+Records only mean something with the strings of the image that wrote them. The build id
+is `(base, size, crc)` of the read-only data (`_rodata_start` … `_rodata_end`):
+
+- `crc` is CRC-32 of those bytes after the first 256. Those 256 hold the app
+  descriptor, whose ELF hash the image tool writes into the `.bin` after linking.
+- The device prints it at boot and on `LOG ID`:
+  `[log] build=421f0020:252788:94fa5cee (records; LOG TEXT for text)`.
+- `DeviceLog.build` and `LogStrings.build` carry it as 12 little-endian bytes.
+- The keep ring records it too: a ring from another image is cleared at boot.
+
+### Where the strings come from
+
+In order, for every reader:
+
+1. A table on the host. `bazel build -c opt //firmware/player_app:<image>.logstrings`
+   (`tools/log_strings.bzl`), or `tools/logstrings.py table <elf> -o x.logstrings`.
+2. The release. Release CI publishes the shipping image's table as
+   `logstrings-<base>-<size>-<crc>.bin`. The agent fetches it for a release build and
+   caches it (`$SPLANC_CONFIG_DIR/logstrings/`).
+3. The device:
+   - over the control link, `get_log_strings = 176` → `log_strings = 90`, up to 32
+     offsets a request;
+   - on the serial console, `LOGSTR <off>...` → `[logstr] <off> <hex>` text lines.
+
+The web app asks the lamp and caches the answers per build id in `localStorage`
+(`web/src/net/logRecords.ts`). The agent's `read_device_log` takes
+`$SPLANC_LOG_STRINGS` (files or directories), then the release, then the player
+(`agent/src/logStrings.ts`). If the app can't decode (no strings, another image's
+strings), the device sheet reads TEXT instead.
+
+### Serial console
+
+- Default: records, each framed as `0x02, record, crc8` (poly 0x07). Everything else on
+  the port stays plain text: ROM and loader output, direct `Serial.printf`, panic dumps.
+- `tools/logstrings.py decode -t <table> capture.raw` decodes a capture.
+  `tools/logstrings.py monitor <port>` decodes a live port, asking the board for strings
+  it has no table for.
+- Console commands:
+  - `LOG TEXT` / `LOG BIN`: device-rendered text / records. The P4 defaults to text.
+  - `LOG ID`: the build line, the ring's high-water mark and its drops.
+  - `LOGSTR <off>...`: strings by offset.
+  - `LOG BENCH [iters]`: the costs above, plus a check that the device renderer prints
+    what `vsnprintf` prints (`mismatches=`). HITL's single text-formatting smoke test
+    reads it.
+- The log ring holds 4096 B of records. When nobody reads the console the drain waits,
+  and the ring drops its oldest records. Where that happened the console shows
+  `[log] <n> records lost here (log ring full)`. Measured: 30 s unread lost 211 records,
+  the board's normal ~7 lines/s. A reader keeps up with no drops.
+
+### Formatting caveats
+
+The device renderer and the host decoders (Python, TypeScript) follow C's printf for
+`diouxXcsp%`, flags, width, precision, `*` and `f e g`. Differences from newlib:
+- an exactly representable tie (`0.125` as `%.2f`) may round up instead of to even;
+- `%a` prints as `%e`.
 
 ## Session close reasons
 

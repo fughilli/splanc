@@ -4279,6 +4279,8 @@ void netstack_loop() {
         } else if (plen >= 4 && strncasecmp(pbuf, "MINI", 4) == 0) {
           // The splanc.mini board driver (mini_board.cpp): MINI STATUS / RAIL / PORT / PD ...
           netstack_console_hook(pbuf, plen);
+        } else if (plen >= 3 && log_console(pbuf, plen)) {
+          // The log (serial_log.h): LOG TEXT | LOG BIN | LOG ID | LOGSTR <offset>...
         } else if (plen >= 3 && strncasecmp(pbuf, "MIC", 3) == 0) {
           // The on-board microphone and the beat (audio_i2s.cpp): MIC / MIC RAW.
           netstack_console_hook(pbuf, plen);

@@ -1428,6 +1428,7 @@ cc_library(
     name = "incident",
     srcs = [
         "console_watch.h",
+        "deflog.h",
         "devlog_keep.h",
         "incident.cpp",
         "serial_log.h",
@@ -1477,6 +1478,7 @@ cc_library(
         "console_watch.h",
         "device_cert.cpp",
         "devlog.h",
+        "deflog.h",
         "devlog_keep.h",
         "devlog_wire.h",
         "serial_log.h",
@@ -1591,6 +1593,7 @@ cc_library(
     hdrs = [
         "console_watch.h",
         "devlog.h",
+        "deflog.h",
         "devlog_keep.h",
         "devlog_wire.h",
         "improv_ble.h",
@@ -1986,6 +1989,7 @@ cc_library(
         "sensor_bus.h",
         "console_watch.h",
         "devlog.h",
+        "deflog.h",
         "devlog_keep.h",
         "devlog_wire.h",
         "serial_log.h",
@@ -2160,6 +2164,7 @@ cc_binary(
     srcs = [
         "console_watch.h",
         "devlog.h",
+        "deflog.h",
         "devlog_keep.h",
         "devlog_wire.h",
         "frontend_link.cpp",
@@ -2239,6 +2244,7 @@ cc_library(
     srcs = [
         "console_watch.h",
         "devlog.h",
+        "deflog.h",
         "devlog_keep.h",
         "devlog_wire.h",
         "ota_app.cpp",
@@ -2278,6 +2284,7 @@ cc_library(
         "ble_address.h",
         "console_watch.h",
         "devlog.h",
+        "deflog.h",
         "devlog_keep.h",
         "devlog_wire.h",
         "dhcp_reply.h",
@@ -2369,6 +2376,7 @@ cc_library(
         "ble_retire.h",
         "console_watch.h",
         "devlog.h",
+        "deflog.h",
         "devlog_keep.h",
         "devlog_wire.h",
         "improv_ble_netstack.cpp",
@@ -2708,6 +2716,7 @@ P4_PLAYER_MODULES = select({
         "console_watch.h",
         "device_cert.h",
         "devlog.h",
+        "deflog.h",
         "devlog_keep.h",
         "devlog_wire.h",
         "eth_p4.cpp",
@@ -2963,6 +2972,7 @@ cc_binary(
         "clock_watch.h",
         "console_watch.h",
         "devlog.h",
+        "deflog.h",
         "devlog_keep.h",
         "devlog_wire.h",
         "fs_write_queue.h",
@@ -3062,6 +3072,7 @@ cc_binary(
         "clock_watch.h",
         "console_watch.h",
         "devlog.h",
+        "deflog.h",
         "devlog_keep.h",
         "devlog_wire.h",
         "fs_write_queue.h",
@@ -3808,6 +3819,7 @@ py_test(
     data = [
         "console_watch.h",
         "devlog.h",
+        "deflog.h",
         "devlog_keep.h",
         "devlog_wire.h",
         "mesh_block_class.h",
@@ -3903,6 +3915,7 @@ py_test(
         "clock_watch.h",
         "console_watch.h",
         "devlog.h",
+        "deflog.h",
         "devlog_keep.h",
         "devlog_wire.h",
         "eth_p4.cpp",
@@ -3950,6 +3963,7 @@ py_test(
         "clock_watch.h",
         "console_watch.h",
         "devlog.h",
+        "deflog.h",
         "devlog_keep.h",
         "devlog_wire.h",
         "fs_write_queue.h",
@@ -4050,11 +4064,26 @@ cc_test(
     ],
 )
 
+# Deferred log records (deflog.h, docs/design/device-log.md "Deferred records"): the
+# record codec, renderer (against the C library's snprintf), ring and CRCs.
+cc_test(
+    name = "deflog_test",
+    srcs = [
+        "deflog.h",
+        "deflog_test.cc",
+    ],
+    copts = [
+        "-UNDEBUG",
+        "-Wno-format-security",
+    ],
+)
+
 # The device log's retained stores (docs/design/device-log.md): the keep ring (RTC no-init
 # log text) and the session-close records, host-tested.
 cc_test(
     name = "devlog_keep_test",
     srcs = [
+        "deflog.h",
         "devlog_keep.h",
         "devlog_keep_test.cc",
     ],

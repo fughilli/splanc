@@ -18,9 +18,18 @@ namespace lm_devlog {
 // shared/protocol/proto/ledmapper.proto.
 constexpr uint32_t kArmGetDeviceLog = 161;  // ClientMessage.get_device_log
 constexpr uint32_t kArmDeviceLog = 77;      // ServerMessage.device_log
+constexpr uint32_t kArmGetLogStrings = 176;  // ClientMessage.get_log_strings
+constexpr uint32_t kArmLogStrings = 90;      // ServerMessage.log_strings
 
 // kPartTelemetry (#1424): one fixed-size binary record (telemetry_record.h).
-enum Part : uint32_t { kPartText = 0, kPartCloses = 1, kPartIncidents = 2, kPartTelemetry = 3, kPartMember = 4 };
+// kPartRecords: deferred log records (deflog.h), whole records from an offset.
+enum Part : uint32_t {
+  kPartText = 0, kPartCloses = 1, kPartIncidents = 2, kPartTelemetry = 3, kPartMember = 4, kPartRecords = 5
+};
+
+// The most offsets one get_log_strings asks for, and the longest string it returns.
+constexpr size_t kMaxStrings = 32;
+constexpr size_t kMaxStringLen = 512;
 
 // The largest data a wss reply carries (the device caps GetDeviceLog.max_bytes to it).
 constexpr uint32_t kMaxBytesWss = 1024;
@@ -121,6 +130,39 @@ inline bool parse_request(const uint8_t *msg, size_t len, Request *out) {
   return true;
 }
 
+// Parse a ClientMessage carrying get_log_strings: up to kMaxStrings offsets (more are
+// ignored). False if it is another arm or malformed.
+inline bool parse_strings_request(const uint8_t *msg, size_t len, uint32_t *offs, size_t *n_offs) {
+  const uint8_t *b = nullptr;
+  size_t n = 0;
+  if (envelope_arm(msg, len, &b, &n) != kArmGetLogStrings) return false;
+  *n_offs = 0;
+  size_t i = 0;
+  auto add = [&](uint64_t v) {
+    if (*n_offs < kMaxStrings) offs[(*n_offs)++] = (uint32_t)v;
+  };
+  while (i < n) {
+    uint64_t key = 0, v = 0;
+    if (!read_varint(b, n, &i, &key)) return false;
+    const uint32_t field = (uint32_t)(key >> 3), wt = (uint32_t)(key & 7);
+    if (field == 1 && wt == 0) {  // unpacked
+      if (!read_varint(b, n, &i, &v)) return false;
+      add(v);
+    } else if (field == 1 && wt == 2) {  // packed (proto3's default)
+      uint64_t l = 0;
+      if (!read_varint(b, n, &i, &l) || l > n - i) return false;
+      const size_t end = i + (size_t)l;
+      while (i < end) {
+        if (!read_varint(b, end, &i, &v)) return false;
+        add(v);
+      }
+    } else if (!skip_field(b, n, &i, wt)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // Where a request is answered (GetDeviceLog.source): 0 = the chip the client talks to, 1 =
 // the P4 behind a C6 front end. A front end forwards source 1 over the link; the P4 answers
 // both from its own stores (source 1 is what reaches it); a plain player has no source 1.
@@ -152,6 +194,8 @@ struct Reply {
   const uint8_t *counters = nullptr;
   size_t counters_len = 0;
   const char *error = nullptr;  // nullptr / "" = served
+  const uint8_t *build = nullptr;  // RECORDS: deflog BuildId, 12 bytes
+  size_t build_len = 0;
 };
 
 inline size_t varint_len(uint64_t v) {
@@ -210,6 +254,7 @@ inline void body(Sink &s, const Reply &r) {
   s.lenp(13, r.counters, r.counters_len);
   const size_t el = r.error ? strlen(r.error) : 0;
   s.lenp(14, reinterpret_cast<const uint8_t *>(r.error), el);
+  s.lenp(15, r.build, r.build_len);
 }
 }  // namespace detail
 
@@ -230,6 +275,41 @@ inline int encode_reply(const Reply &r, uint8_t *out, size_t cap) {
   s.key(kArmDeviceLog, 2);
   s.varint(b.n);
   detail::body(s, r);
+  return (int)s.n;
+}
+
+// ServerMessage{log_strings}: `build` (12 bytes), then per offset its string (nullptr: not
+// in the read-only data -> unknown), at most kMaxStringLen bytes of it. The length, or -1.
+inline int encode_strings(const uint8_t *build, const uint32_t *offs, const char *const *strs, size_t n,
+                          const char *error, uint8_t *out, size_t cap) {
+  auto body = [&](detail::Sink &s) {
+    s.lenp(1, build, build ? 12 : 0);
+    for (size_t k = 0; k < n; k++) {
+      const char *t = strs[k];
+      size_t tl = 0;
+      if (t)
+        while (tl < kMaxStringLen && t[tl]) tl++;
+      detail::Sink c{nullptr, 0};
+      c.u(1, offs[k]);
+      c.lenp(2, reinterpret_cast<const uint8_t *>(t), tl);
+      c.u(3, t ? 0 : 1);
+      s.key(2, 2);
+      s.varint(c.n);
+      s.u(1, offs[k]);
+      s.lenp(2, reinterpret_cast<const uint8_t *>(t), tl);
+      s.u(3, t ? 0 : 1);
+    }
+    const size_t el = error ? strlen(error) : 0;
+    s.lenp(3, reinterpret_cast<const uint8_t *>(error), el);
+  };
+  detail::Sink b{nullptr, 0};
+  body(b);
+  const size_t total = varint_len(((uint64_t)kArmLogStrings << 3) | 2) + varint_len(b.n) + b.n;
+  if (total > cap) return -1;
+  detail::Sink s{out, 0};
+  s.key(kArmLogStrings, 2);
+  s.varint(b.n);
+  body(s);
   return (int)s.n;
 }
 
