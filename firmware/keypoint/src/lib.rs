@@ -640,9 +640,11 @@ pub fn hue_lerp(a: f32, b: f32, t: f32) -> f32 {
 
 /// Blend two 8-bit RGB colours by `t` (0 = all `a`, 1 = all `b`) — the FX deck
 /// crossfader (docs/design/uniform-keypoints.md). `mode` [`COLOR_RGB`] =
-/// per-channel lerp; [`COLOR_HSV`] = hue along the SHORTEST arc, saturation and
-/// value lerped (a grey end borrows the other end's hue, so a fade from white
-/// doesn't sweep through red). Exact at `t <= 0` / `t >= 1`, so a parked
+/// per-channel lerp; [`COLOR_HSV`] = hue along the SHORTEST arc, value lerped (a
+/// grey end borrows the other end's hue, so a fade from white doesn't sweep
+/// through red), and saturation averaged by each end's share of the mix times its
+/// value squared: black has no saturation of its own, so a dark deck never washes
+/// out the colours of the other one. Exact at `t <= 0` / `t >= 1`, so a parked
 /// crossfader never perturbs a deck. (Here, not in fx_vm: the VM crate's code
 /// layout is what fx_bench measures.)
 pub fn blend_rgb8(a: (u8, u8, u8), b: (u8, u8, u8), t: f32, mode: u32) -> (u8, u8, u8) {
@@ -662,7 +664,9 @@ pub fn blend_rgb8(a: (u8, u8, u8), b: (u8, u8, u8), t: f32, mode: u32) -> (u8, u
         } else if sb <= 1e-4 {
             hb = ha;
         }
-        let (r, g, bl) = hsv_to_rgb(hue_lerp(ha, hb, t), sa + t * (sb - sa), va + t * (vb - va));
+        let (wa, wb) = ((1.0 - t) * va * va, t * vb * vb);
+        let s = if wa + wb > 0.0 { (wa * sa + wb * sb) / (wa + wb) } else { 0.0 };
+        let (r, g, bl) = hsv_to_rgb(hue_lerp(ha, hb, t), s, va + t * (vb - va));
         (q(r), q(g), q(bl))
     } else {
         let l = |x: u8, y: u8| (x as f32 + t * (y as f32 - x as f32) + 0.5) as u8;

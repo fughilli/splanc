@@ -146,3 +146,16 @@ test("HSV hits every hue sector, and sources of other sizes are sampled", () => 
   blendPixels(wide, null, 0, 0, out);
   assert.deepEqual([...out.data].filter((_, i) => i % 4 === 0), [255, 255, 0, 0]);
 });
+
+test("in HSV a dark deck keeps the other one's colours saturated, as on the lamp", () => {
+  const px = (...rgb: number[]): Pixels => ({ data: Uint8ClampedArray.from([...rgb, 255]), width: 1, height: 1 });
+  const at = (a: Pixels, b: Pixels, t: number): number[] => {
+    const out = px(0, 0, 0);
+    blendPixels(a, b, t, 1, out);
+    return [...out.data.slice(0, 3)];
+  };
+  assert.deepEqual(at(px(0, 0, 0), px(255, 0, 0), 0.5), [128, 0, 0]);
+  const [r, g, b] = at(px(20, 20, 20), px(0, 255, 0), 0.5) as [number, number, number];
+  assert.ok(g > 130 && r === b && r < 5, `${r},${g},${b}`);
+  assert.ok(at(px(255, 255, 255), px(0, 255, 0), 0.5)[0]! > 100, "white still fades");
+});
