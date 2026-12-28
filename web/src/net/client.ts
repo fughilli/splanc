@@ -248,7 +248,7 @@ const MESH_SENT_KEEP = 32;
 /** A P4 lamp's C6 front end answers `hello` with error{player_unavailable} while its P4 is
  * starting (a reboot, an update, reflashing the C6's image). The session is up and the front
  * end is answering, so ask again on it this often instead of dropping it at the connect
- * timeout and handshaking again. */
+ * timeout and handshaking again. The same for a C6 lamp short of memory (error{busy}). */
 export const HELLO_RETRY_MS = 1000;
 /** ...for at most this long (a P4 that never comes up falls back to the normal timeout). */
 export const HELLO_RETRY_MAX_MS = 180_000;
@@ -1033,9 +1033,10 @@ export class LedMapperClient {
           }
           return;
         }
-        if (!welcomed && msg.type === "error" && (msg.code === "player_unavailable" || msg.code === "player_failed")) {
+        if (!welcomed && msg.type === "error" && ["player_unavailable", "player_failed", "busy"].includes(msg.code)) {
           // A P4 lamp's front end, its P4 not up yet: keep this session, ask again. (Also when
-          // it says the P4 failed to start: a power cycle of the P4 alone may bring it back.)
+          // it says the P4 failed to start: a power cycle of the P4 alone may bring it back; and
+          // when a lamp is "busy", short of memory for a moment.)
           if (msg.code === "player_failed" && !failedSeen) {
             failedSeen = true;
             this.events.onPlayerFailed?.(msg.message ?? "");

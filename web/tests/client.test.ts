@@ -1736,6 +1736,29 @@ test("a P4 lamp whose player failed to start: said once, and asked again until i
   assert.equal(sockets.length, 1);
 });
 
+test("a lamp too busy for hello is asked again on the same connection", async () => {
+  const sockets: FakeSocket[] = [];
+  const scheduled: Array<{ fn: () => void; ms: number }> = [];
+  const c = new LedMapperClient("ble:lamp", {
+    socketFactory: () => {
+      const s = new FakeSocket();
+      sockets.push(s);
+      return s;
+    },
+    now: () => 1000,
+    schedule: (fn, ms) => void scheduled.push({ fn, ms }),
+  });
+  const up = c.connect();
+  const s = sockets[0]!;
+  s.open();
+  s.receive({ type: "error", code: "busy", message: "busy, try again" } as ServerMessage);
+  scheduled.find((x) => x.ms === HELLO_RETRY_MS)!.fn();
+  assert.equal(s.allSent().filter((m) => m.type === "hello").length, 2);
+  s.receive({ type: "welcome", sessionId: "s-1", codeParams: CODE_PARAMS, solverBenchMs: null });
+  await up;
+  assert.equal(sockets.length, 1, "no new connection");
+});
+
 test("a mesh_admin sent while a get_mesh waits for its answer is queued and sent, not refused", async () => {
   // Regression (mesh_app_e2e eject, train 1225-409): the Mesh section polls get_mesh every
   // 3 s, and a `mesh` reply carries no request id, so the client allowed one such request
