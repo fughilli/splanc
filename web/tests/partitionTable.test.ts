@@ -6,10 +6,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  hasLittlefsSuperblock,
   hasOtaLayout,
   littlefsPartition,
   parsePartitionTable,
+  storageBeforeInstall,
 } from "../src/flash/partitionTable";
 import { parseFlashManifest } from "../src/flash/manifest";
 
@@ -64,11 +64,30 @@ test("the legacy huge_app table is told apart from the OTA layout", () => {
   assert.deepEqual(parsePartitionTable(new Uint8Array(0xc00).fill(0xff)), []);
 });
 
-test("a formatted littlefs is recognised by its superblock name", () => {
-  const head = new Uint8Array(8192).fill(0xff);
-  assert.equal(hasLittlefsSuperblock(head), false);
-  head.set(new TextEncoder().encode("littlefs"), 4096 + 20);
-  assert.equal(hasLittlefsSuperblock(head), true);
+test("an install clears a storage area without a file system and keeps one that has it", () => {
+  const name = new TextEncoder().encode("littlefs");
+  const area = (fill: number, ...at: number[]): Uint8Array => {
+    const b = new Uint8Array(8192).fill(fill);
+    for (const o of at) b.set(name, o);
+    return b;
+  };
+  const same = (b: Uint8Array): string => storageBeforeInstall(b, b.slice());
+  // Either superblock copy is enough: a lamp cut off while rewriting one still has the other.
+  assert.equal(same(area(0xff, 8, 4096 + 8)), "keep");
+  assert.equal(same(area(0xff, 8)), "keep");
+  assert.equal(same(area(0x00, 4096 + 8)), "keep");
+  // Blank, other firmware's bytes, or code that merely contains the word.
+  assert.equal(same(area(0xff)), "erase");
+  assert.equal(same(area(0x5a)), "erase");
+  assert.equal(same(area(0x5a, 9, 2000, 4096 + 20)), "erase");
+  // A read that failed, came back short, or differs from the other proves nothing.
+  assert.equal(storageBeforeInstall(null, area(0x5a)), "keep");
+  assert.equal(storageBeforeInstall(area(0x5a), null), "keep");
+  assert.equal(same(area(0x5a).subarray(0, 4096)), "keep");
+  assert.equal(same(new Uint8Array(0)), "keep");
+  const other = area(0x5a);
+  other[8191] = 0;
+  assert.equal(storageBeforeInstall(area(0x5a), other), "keep");
 });
 
 test("flash.json's ota block parses into the migration plan", () => {
