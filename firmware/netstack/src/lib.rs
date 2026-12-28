@@ -43,6 +43,8 @@ pub mod coex;
 pub mod http;
 pub mod pb;
 pub mod wpa;
+pub mod p256;
+pub mod sae;
 pub mod ccmp;
 pub mod tcp;
 pub mod tcp_slots;
