@@ -3,10 +3,132 @@
  "product": "app",
  "releases": [
   {
+   "version": "1.22.1",
+   "tag": "app-v1.22.1",
+   "name": "app-v1.22.1",
+   "date": "2026-12-28T05:02:17Z",
+   "url": "https://github.com/fughilli/splanc/releases/tag/app-v1.22.1",
+   "prerelease": false,
+   "body": [
+    {
+     "t": "p",
+     "c": [
+      "A small update that protects the map on your lamp."
+     ]
+    },
+    {
+     "t": "h2",
+     "c": [
+      "Fixed"
+     ]
+    },
+    {
+     "t": "ul",
+     "c": [
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "A cut-off map can no longer replace the full one on a lamp."
+         ]
+        },
+        " A lamp gives out only part of its map after you lower its LED count. If another phone saved that part and pushed it back, the",
+        {
+         "t": "br"
+        },
+        "\nrest of the map was lost. The app now recognises such a copy. You can still look at it, but it isn't saved to your",
+        {
+         "t": "br"
+        },
+        "\nlibrary, and \"Push\" and \"Send to device\" for groups refuse to send it."
+       ]
+      }
+     ]
+    },
+    {
+     "t": "h2",
+     "c": [
+      "Good to know"
+     ]
+    },
+    {
+     "t": "ul",
+     "c": [
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "If an older version of the app already saved a cut-off copy,"
+         ]
+        },
+        " set the lamp to its full LED count and restart it. Then delete the",
+        {
+         "t": "br"
+        },
+        "\ncopy in the app and save the map from the lamp again."
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "If a cut-off copy was already pushed to the lamp,"
+         ]
+        },
+        " the missing part can't be recovered from the lamp. If another phone still has the full map,",
+        {
+         "t": "br"
+        },
+        "\npush it from there. Otherwise, map the lamp again."
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "If a large effect gets stuck at \"Starting on…\" or \"Uploading…\","
+         ]
+        },
+        " the lamp keeps its current effect, but the app can't send another one",
+        {
+         "t": "br"
+        },
+        "\nyet. Under Devices, disconnect the lamp and connect it again (in a browser, you can also reload the page). Then try a simpler effect.",
+        {
+         "t": "br"
+        },
+        "\nA clear message for this comes with the next app version."
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "Tested with lamps on firmware 1.19.5."
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "media": []
+  },
+  {
    "version": "1.22.0",
    "tag": "app-v1.22.0",
    "name": "app-v1.22.0",
-   "date": "2026-12-21T05:19:31Z",
+   "date": "2026-12-21T17:58:51Z",
    "url": "https://github.com/fughilli/splanc/releases/tag/app-v1.22.0",
    "prerelease": false,
    "body": [
