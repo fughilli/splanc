@@ -20,9 +20,9 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 6135,
+    "test_cases": 6146,
     "test_cases_owned": 1101,
-    "test_cases_unowned": 5034,
+    "test_cases_unowned": 5045,
     "test_cases_quarantined": 0,
     "gaps": 157
   },
@@ -835,6 +835,14 @@
         "ran": true
       },
       "//firmware/mesh/swarm:swarm_net_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//firmware/mesh:clock_chain_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -4201,7 +4209,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1720,
+        "cases": 1730,
         "owned": 200,
         "quarantined": 0,
         "owners": [
@@ -9744,6 +9752,16 @@
     {
       "case": "//firmware/mesh/swarm:swarm_net_test#[target]",
       "target": "//firmware/mesh/swarm:swarm_net_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/mesh:clock_chain_test#[target]",
+      "target": "//firmware/mesh:clock_chain_test",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -35037,6 +35055,106 @@
       "status": "passed",
       "declared": [],
       "file": "pi/hitl/tests/test_mesh_loop_sync_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_meet_core::test_a_clean_meeting_passes",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_meet_core::test_a_clean_meeting_passes",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_meet_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_meet_core::test_a_clock_the_user_sets",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_meet_core::test_a_clock_the_user_sets",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_meet_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_meet_core::test_a_meeting_that_came_too_soon_is_told_apart",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_meet_core::test_a_meeting_that_came_too_soon_is_told_apart",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_meet_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_meet_core::test_jumps_are_counted_on_every_lamp",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_meet_core::test_jumps_are_counted_on_every_lamp",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_meet_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_meet_core::test_mesh_times_afterwards",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_meet_core::test_mesh_times_afterwards",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_meet_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_meet_core::test_schedule_problems",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_meet_core::test_schedule_problems",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_meet_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_meet_core::test_the_brightness_step_ties_capture_and_log",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_meet_core::test_the_brightness_step_ties_capture_and_log",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_meet_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_meet_core::test_the_effect_through_the_jump",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_meet_core::test_the_effect_through_the_jump",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_meet_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_meet_core::test_the_error_a_lamp_states_for_its_clock_counts",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_meet_core::test_the_error_a_lamp_states_for_its_clock_counts",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_meet_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_meet_core::test_what_the_analyzer_missed_is_not_a_pass",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_meet_core::test_what_the_analyzer_missed_is_not_a_pass",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_meet_core.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_range_core::test_coax_equivalent",
