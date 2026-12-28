@@ -4678,6 +4678,9 @@ macro_rules! features {
         // effect_saved pushes: a deck-A effect is on the flash (main.cpp, once its fx.pb
         // write is done; the load's reply means "loaded").
         "effect_saved",
+        // map_stored pushes: a map / topology upload's flash commit is done, or failed
+        // (main.cpp; result_ready means "live", the commit follows on the writer task).
+        "map_stored",
         // Rolling stride (docs/design/rolling-stride.md): start_mapping
         // strideMode "rolling" masks with stride_lit_rolling at the ABSOLUTE
         // pattern frame, which main.cpp passes to lm_pattern_color.
@@ -9037,6 +9040,106 @@ pub unsafe extern "C" fn lm_effect_saved_build(id: *const u8, len: usize, out: *
         let _ = e.r#effect_id.push_str(s);
     }
     encode_reply(&pb::ServerMessage { r#msg: Some(pb::ServerMessage_::Msg::EffectSaved(e)) }, out, cap)
+}
+
+/// The map_id of a `result_ready` reply (`reply[..len]`, an encoded ServerMessage) into `out`:
+/// its length; 0 when the reply is not a result_ready or names no map (the id is cut at `cap`).
+/// Walks the two field headers in place (no ServerMessage on the stack).
+///
+/// # Safety
+/// `reply` readable for `len`, `out` writable for `cap`.
+#[no_mangle]
+pub unsafe extern "C" fn lm_reply_map_id(reply: *const u8, len: usize, out: *mut u8, cap: usize) -> usize {
+    if reply.is_null() || out.is_null() {
+        return 0;
+    }
+    let b = core::slice::from_raw_parts(reply, len);
+    // ServerMessage.result_ready = 8 (length-delimited), then ResultReady.map_id = 1.
+    let mut o = 0usize;
+    let Some(tag) = rd_varint(b, &mut o) else { return 0 };
+    if tag != (8 << 3) | 2 {
+        return 0;
+    }
+    let Some(n) = rd_varint(b, &mut o) else { return 0 };
+    let end = o.saturating_add(n as usize).min(b.len());
+    while o < end {
+        let Some(t) = rd_varint(b, &mut o) else { return 0 };
+        match t & 7 {
+            0 => {
+                if rd_varint(b, &mut o).is_none() {
+                    return 0;
+                }
+            }
+            2 => {
+                let Some(l) = rd_varint(b, &mut o) else { return 0 };
+                let l = l as usize;
+                if o + l > end {
+                    return 0;
+                }
+                if t >> 3 == 1 {
+                    let k = l.min(cap);
+                    core::ptr::copy_nonoverlapping(b.as_ptr().add(o), out, k);
+                    return k;
+                }
+                o += l;
+            }
+            5 => o += 4,
+            1 => o += 8,
+            _ => return 0,
+        }
+    }
+    0
+}
+
+/// Encode the map_stored push into `out`: a map (`kind` 0) or topology (1) upload answered
+/// with result_ready for `map_id` (`id_len` bytes) is on the flash (`stored`), or its commit
+/// failed with `error` (`err_len` bytes: "storage_full", "write_failed"). Its length, -1 bad
+/// args, -2 `cap` too small.
+///
+/// # Safety
+/// `map_id` readable for `id_len`, `error` for `err_len`, `out` writable for `cap`.
+#[no_mangle]
+pub unsafe extern "C" fn lm_map_stored_build(
+    kind: u32,
+    map_id: *const u8,
+    id_len: usize,
+    stored: bool,
+    error: *const u8,
+    err_len: usize,
+    out: *mut u8,
+    cap: usize,
+) -> i32 {
+    if out.is_null() || (map_id.is_null() && id_len > 0) || (error.is_null() && err_len > 0) {
+        return -1;
+    }
+    let mut m = pb::MapStored { r#kind: kind, r#stored: stored, ..Default::default() };
+    if id_len > 0 {
+        let s = core::str::from_utf8(core::slice::from_raw_parts(map_id, id_len)).unwrap_or("");
+        let _ = m.r#map_id.push_str(s);
+    }
+    if err_len > 0 {
+        let s = core::str::from_utf8(core::slice::from_raw_parts(error, err_len)).unwrap_or("");
+        let _ = m.r#error.push_str(s);
+    }
+    encode_reply(&pb::ServerMessage { r#msg: Some(pb::ServerMessage_::Msg::MapStored(m)) }, out, cap)
+}
+
+/// Encode the `error{storage_full}` reply to a map / topology window the device could not
+/// write (its littlefs is full): the upload ends there and the stored map is unchanged.
+/// Its length, -1 bad args, -2 `out_cap` too small.
+///
+/// # Safety
+/// `out` writable for `out_cap`.
+#[no_mangle]
+pub unsafe extern "C" fn lm_encode_storage_full(out: *mut u8, out_cap: usize) -> i32 {
+    if out.is_null() {
+        return -1;
+    }
+    encode_reply(
+        &fx_error("storage_full", "The lamp's storage is full: this upload was not saved and the stored map is unchanged"),
+        out,
+        out_cap,
+    )
 }
 
 /// Encode the live FpsState into `out` (the unsolicited lag-change push).

@@ -700,6 +700,23 @@ message EffectSaved {
   string effect_id = 1;
 }
 
+// Pushed (feature "map_stored") once a map or topology the device answered with result_ready
+// has reached its flash, or failed to. result_ready means the new map is LIVE (the lamp plays
+// it); the flash commit follows on a background writer, from a few ms to a few seconds later.
+// stored = false: the commit failed (flash full, a write error). The previous stored map (or
+// topology) is kept whole on the flash and comes back at the next restart; the live one is
+// lost then. Sent to the open wss and Bluetooth sessions, for single-frame and windowed
+// uploads alike.
+message MapStored {
+  // As UploadChunk.kind: 0 = map (submit_map), 1 = topology (submit_topology).
+  uint32 kind = 1;
+  // The map_id the upload's result_ready named.
+  string map_id = 2;
+  bool stored = 3;
+  // Why not, when stored is false: "storage_full", or "write_failed".
+  string error = 4;
+}
+
 // How full the device's own storage (its littlefs: the map, saved effects, keypoints,
 // groups, settings) is (feature "storage"). Reply: storage_info.
 message GetStorage {}
@@ -4102,6 +4119,9 @@ message ServerMessage {
     StorageInfo storage_info = 86;
     // A deck-A effect is on the flash (feature "effect_saved"; pushed, never a reply).
     EffectSaved effect_saved = 91;
+    // A map / topology upload reached the flash, or failed to (feature "map_stored"; pushed,
+    // never a reply).
+    MapStored map_stored = 92;
   }
 }
 

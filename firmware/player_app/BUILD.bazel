@@ -1320,6 +1320,16 @@ cc_test(
     copts = ["-UNDEBUG"],
 )
 
+# A map upload's flash commit (main.cpp upload_fixture_last / fs_commit_apply) leaves the old
+# map or the new one at every power-cut point, never none; a full flash keeps the old map. Its
+# littlefs op sequence on host littlefs over a RAM block device.
+cc_test(
+    name = "map_commit_powerloss_test",
+    srcs = ["map_commit_powerloss_test.cc"],
+    copts = ["-UNDEBUG"],
+    deps = ["@littlefs_host//:littlefs"],
+)
+
 # A stored selection is replayed only onto the effect it was made for (fx_sel_tag.h): every
 # power-cut point of an effect save, in either write order.
 cc_test(

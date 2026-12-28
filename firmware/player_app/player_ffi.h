@@ -657,6 +657,14 @@ int32_t lm_fps_build_state(uint8_t *out, size_t out_cap);
 size_t lm_deck_a_effect_id(uint8_t *out, size_t cap);
 // The effect_saved push for effect id[0..len) into out: its length, < 0 on error.
 int32_t lm_effect_saved_build(const uint8_t *id, size_t len, uint8_t *out, size_t cap);
+// The map_id of a result_ready reply into out (its length; 0: not a result_ready / none).
+size_t lm_reply_map_id(const uint8_t *reply, size_t len, uint8_t *out, size_t cap);
+// The map_stored push (kind 0 map / 1 topology; error "storage_full" / "write_failed" when
+// !stored) into out: its length, < 0 on error.
+int32_t lm_map_stored_build(uint32_t kind, const uint8_t *map_id, size_t id_len, bool stored, const uint8_t *error,
+                            size_t err_len, uint8_t *out, size_t cap);
+// The error{storage_full} reply (a map / topology window littlefs had no room for).
+int32_t lm_encode_storage_full(uint8_t *out, size_t out_cap);
 // -- Wi-Fi rejoin policy (wifi_ffi.rs, docs/design/wifi-rejoin-policy.md) ------
 // The config + protocol side (set_wifi_policy / get_wifi_policy / console "WIFI ...");
 // main.cpp applies it to the transport and persists it. Loop task only.

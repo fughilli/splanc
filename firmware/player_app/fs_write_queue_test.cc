@@ -309,6 +309,41 @@ int main() {
     assert(f.log.back() == "wr /lfs/mesh_look.bin=LB");
     for (const auto &l : f.log) assert(l != "wr /lfs/mesh_look.bin=LA");
   }
+  {  // a map save (kCommit) and the old topology's removal after it (kIfCommitted)
+    Queue<8> q;
+    const char *MAP = "/lfs/map.pb", *TOPO = "/lfs/topo.pb";
+    Op *plain = w(MAP, "m0");
+    assert(plain->flags == 0);  // make(): a plain write
+    Op *save = w(MAP, "rec");
+    save->flags = fs_wq::kCommit;
+    Op *gone = nullptr;
+    assert(q.put(plain, &gone) && gone == nullptr);
+    assert(q.put(save, &gone) && gone == plain);  // displaced: handed back to the caller,
+    release(gone);                                // who closes a commit's open file (fs_wq_discard)
+    Op *drop_topo = rm(TOPO);
+    drop_topo->flags = fs_wq::kIfCommitted;
+    assert(q.put(drop_topo, &gone) && gone == nullptr);
+    // A read sees the save (main.cpp serves its frame, or waits for a windowed one).
+    assert(q.find(MAP) == save && (q.find(MAP)->flags & fs_wq::kCommit));
+    // Order: the map's commit first, then the removal (applied only if the commit took).
+    std::vector<std::string> order;
+    bool committed = false;
+    auto ap = [&](const Op &op) {
+      if (op.flags & fs_wq::kCommit) {
+        committed = false;  // (this one fails: the flash is full)
+        order.push_back(std::string("commit ") + op.path);
+      } else if ((op.flags & fs_wq::kIfCommitted) && !committed) {
+        order.push_back(std::string("kept ") + op.path);
+      } else {
+        order.push_back(std::string("rm ") + op.path);
+      }
+    };
+    auto nolock = [] {};
+    while (fs_wq::step(q, nolock, nolock, ap, release) == 1) {
+    }
+    assert(order.size() == 2 && order[0] == "commit /lfs/map.pb" && order[1] == "kept /lfs/topo.pb");
+    assert(q.idle());
+  }
   assert(g_live == 0);
   printf("fs_write_queue_test: PASS\n");
   return 0;
