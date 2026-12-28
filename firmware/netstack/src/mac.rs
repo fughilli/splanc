@@ -368,7 +368,29 @@ pub const RX_VECTOR_HDR: usize = 92;
 /// The 802.11 MAC frame inside a reaped RX buffer (skips [`RX_VECTOR_HDR`]).
 /// Returns an empty slice if the buffer is shorter than the header.
 pub fn rx_frame(buf: &[u8]) -> &[u8] {
-    buf.get(RX_VECTOR_HDR..).unwrap_or(&[])
+    buf.get(RX_VECTOR_HDR + csi_room(buf)..).unwrap_or(&[])
+}
+
+/// TEST ONLY: set once the channel response has been switched on; until then `rx_frame` is
+/// exactly the fixed offset.
+pub static CSI_USED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Bytes of the RX vector ahead of the channel response.
+pub const CSI_AT: usize = 84;
+
+/// TEST ONLY: the length of the channel response in a reaped buffer. The MAC writes it between
+/// the RX vector's first 84 bytes and its last 8; its length is in bytes 33-34, 10 bits (read
+/// from the vendor library's machine code: `wdev_csi_len_align`, `get_sublen_offset`).
+pub fn csi_len(buf: &[u8]) -> usize {
+    match buf.get(33..35) {
+        Some(b) => b[0] as usize | (b[1] as usize & 3) << 8,
+        None => 0,
+    }
+}
+
+/// TEST ONLY: how far the channel response moves the rest of the buffer (4-byte steps).
+pub fn csi_room(buf: &[u8]) -> usize {
+    if CSI_USED.load(core::sync::atomic::Ordering::Relaxed) { (csi_len(buf) + 3) & !3 } else { 0 }
 }
 
 /// A FIFO of whole frames in `CAP` bytes (each record: 2-byte little-endian length + the
@@ -559,6 +581,16 @@ mod tests {
         f[10..16].copy_from_slice(&a2);
         f[16..22].copy_from_slice(&a3);
         f
+    }
+
+    #[test]
+    fn csi_length_is_ten_bits_and_no_room_until_used() {
+        let mut b = [0u8; 200];
+        b[33] = 0x80;
+        assert_eq!((csi_len(&b), csi_len(&b[..34])), (128, 0));
+        b[34] = 0xfd; // only bits 0-1 belong to the length
+        assert_eq!(csi_len(&b), 0x180);
+        assert_eq!((csi_room(&b), rx_frame(&b).len()), (0, 200 - RX_VECTOR_HDR));
     }
 
     #[test]

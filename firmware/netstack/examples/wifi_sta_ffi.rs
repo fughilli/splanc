@@ -10,7 +10,7 @@
 
 use ledmapper_bss::BssOption;
 use ledmapper_netstack::lmac;
-use ledmapper_netstack::mac::{rx_frame, RxRing, SideQueue};
+use ledmapper_netstack::mac::{csi_len, csi_room, rx_frame, RxRing, SideQueue, CSI_AT, CSI_USED};
 use ledmapper_netstack::{ftm, p2p, tx};
 use ledmapper_netstack::sta::{Out, Sta};
 use ledmapper_netstack::tx::TxRing;
@@ -969,6 +969,95 @@ pub extern "C" fn ns_mac_rxv_settle(out: *mut u32, spins: u32) {
     }
 }
 
+/// TEST ONLY: the last channel response taken for the log, and what has been seen since it was
+/// switched on: [frames, of those with a response, the last length, the longest].
+struct CsiKeep {
+    full: bool,
+    head: [u8; 16], // rssi, format, bytes 33 and 34, time (4), frame control (2), sender (6)
+    len: u16,
+    data: [u8; 256],
+}
+static mut CSI: CsiKeep = CsiKeep { full: false, head: [0; 16], len: 0, data: [0; 256] };
+static mut CSI_SEEN: [u32; 4] = [0; 4];
+
+/// The RX vector without the channel response between its two parts. `buf`: a whole reaped
+/// buffer; `rxv`: [`p2p::RXV_LEN`] bytes.
+unsafe fn rxv_copy(buf: &[u8], rxv: *mut u8) {
+    let room = csi_room(buf);
+    if room == 0 || buf.len() < p2p::RXV_LEN + room {
+        core::ptr::copy_nonoverlapping(buf.as_ptr(), rxv, buf.len().min(p2p::RXV_LEN));
+    } else {
+        core::ptr::copy_nonoverlapping(buf.as_ptr(), rxv, CSI_AT);
+        core::ptr::copy_nonoverlapping(buf.as_ptr().add(CSI_AT + room), rxv.add(CSI_AT), p2p::RXV_LEN - CSI_AT);
+    }
+    if !CSI_USED.load(core::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let len = csi_len(buf);
+    let seen = &mut *core::ptr::addr_of_mut!(CSI_SEEN);
+    seen[0] = seen[0].wrapping_add(1);
+    seen[1] = seen[1].wrapping_add((len > 0) as u32);
+    seen[2] = len as u32;
+    seen[3] = seen[3].max(len as u32);
+    let k = &mut *core::ptr::addr_of_mut!(CSI);
+    let f = rx_frame(buf);
+    // Ranging and the other mesh frames to one lamp are action frames (0xd0).
+    if k.full || len == 0 || f.len() < 24 || f[0] != 0xd0 || f[4] & 1 != 0 || buf.len() < CSI_AT + len {
+        return;
+    }
+    k.head[0] = buf[0];
+    k.head[1] = buf[39];
+    k.head[2..4].copy_from_slice(&buf[33..35]);
+    k.head[4..8].copy_from_slice(&buf[12..16]);
+    k.head[8..10].copy_from_slice(&f[..2]);
+    k.head[10..16].copy_from_slice(&f[10..16]);
+    k.len = len as u16;
+    let n = len.min(k.data.len());
+    k.data[..n].copy_from_slice(&buf[CSI_AT..CSI_AT + n]);
+    k.full = true;
+}
+
+/// TEST ONLY: the channel response of received frames, on or off. Our own register writes; the
+/// bits are the ones the vendor library's `hal_mac_set_csi_filter` sets (read from its machine
+/// code): bit 23 of 0x600A4098 switches it on, in 0x600A4118 bit 2 selects frames with a
+/// legacy preamble and bit 3 HT20; the others stay off.
+#[no_mangle]
+pub extern "C" fn ns_mac_csi(on: bool) {
+    use ledmapper_netstack::regs::mmio;
+    const CTRL: usize = 0x600A_4098;
+    const FILTER: usize = 0x600A_4118;
+    unsafe {
+        if on {
+            CSI_USED.store(true, core::sync::atomic::Ordering::SeqCst);
+            CSI_SEEN = [0; 4];
+            mmio::write32(FILTER, mmio::read32(FILTER) & !0x7f | 0x0c);
+            mmio::write32(CTRL, mmio::read32(CTRL) | 1 << 23);
+        } else {
+            // CSI_USED stays: buffers already received still carry one.
+            mmio::write32(CTRL, mmio::read32(CTRL) & !(1 << 23));
+        }
+    }
+}
+
+/// TEST ONLY: hand out the kept response: `head` 16 bytes, `out` 256, `seen` 4 words. Returns
+/// its length (0: none waiting). The loop task's, like the receive calls.
+#[no_mangle]
+pub extern "C" fn ns_mac_csi_take(head: *mut u8, out: *mut u8, seen: *mut u32) -> u32 {
+    unsafe {
+        let k = &mut *core::ptr::addr_of_mut!(CSI);
+        for i in 0..4 {
+            *seen.add(i) = (*core::ptr::addr_of!(CSI_SEEN))[i];
+        }
+        if !k.full {
+            return 0;
+        }
+        core::ptr::copy_nonoverlapping(k.head.as_ptr(), head, k.head.len());
+        core::ptr::copy_nonoverlapping(k.data.as_ptr(), out, k.data.len());
+        k.full = false;
+        k.len as u32
+    }
+}
+
 /// [`ns_mac_recv`] that also copies the frame's 92-byte hardware RX vector into `rxv`
 /// (`p2p::RXV_LEN` bytes; skipped if null). Returns the frame length, or 0.
 #[no_mangle]
@@ -980,8 +1069,7 @@ pub extern "C" fn ns_mac_recv_rxv(out: *mut u8, cap: u32, rxv: *mut u8) -> u32 {
             let n = frame.len().min(cap as usize);
             core::ptr::copy_nonoverlapping(frame.as_ptr(), out, n);
             if !rxv.is_null() {
-                let v = buf.len().min(p2p::RXV_LEN);
-                core::ptr::copy_nonoverlapping(buf.as_ptr(), rxv, v);
+                rxv_copy(buf, rxv);
             }
             n as u32
         }) {
@@ -993,8 +1081,7 @@ pub extern "C" fn ns_mac_recv_rxv(out: *mut u8, cap: u32, rxv: *mut u8) -> u32 {
             let n = frame.len().min(cap as usize);
             core::ptr::copy_nonoverlapping(frame.as_ptr(), out, n);
             if !rxv.is_null() {
-                let v = buf.len().min(p2p::RXV_LEN);
-                core::ptr::copy_nonoverlapping(buf.as_ptr(), rxv, v);
+                rxv_copy(buf, rxv);
                 rxv_settle(buf, rxv);
             }
             RX.recycle(idx);

@@ -6,6 +6,8 @@
 //   LAB LED on|off the beat on the LEDs (default on)
 //   LAB SYNTH <bpm>|off   a click track made from mesh time in place of the microphone
 //   LAB PCM <seconds>     raw microphone samples, at most 20 s
+//   LAB CSI on|off        four channel responses a second, of frames from other lamps:
+//                         @I t sender rssi format flags rx-time length offset hex
 #pragma once
 
 extern "C" {
@@ -20,6 +22,35 @@ bool lm_lab_frame(uint32_t *out, int64_t *off);
 bool lm_lab_pcm(int32_t on);
 void lm_lab_set(uint32_t what, uint32_t v);
 uint32_t lm_lab_synth(void);
+void ns_mac_csi(bool on);
+uint32_t ns_mac_csi_take(uint8_t *head, uint8_t *out, uint32_t *seen);
+}
+
+static bool g_lab_csi = false;
+
+// Loop task, under the player mutex, like the receive calls.
+static void lab_csi() {
+  static uint32_t next = 0, sum = 0;
+  const uint32_t now = millis();
+  if (!g_lab_csi || (int32_t)(now - next) < 0) return;
+  next = now + 250;
+  uint8_t h[16], d[256];
+  uint32_t seen[4];
+  const uint32_t len = ns_mac_csi_take(h, d, seen);
+  const long long t = esp_timer_get_time();
+  if ((int32_t)(now - sum) >= 0) {
+    sum = now + 5000;
+    Log().textf("@J %lld %lu %lu %lu %lu\n", t, (unsigned long)seen[0], (unsigned long)seen[1],
+                (unsigned long)seen[2], (unsigned long)seen[3]);
+  }
+  for (uint32_t o = 0; o < len && o < sizeof(d); o += 64) {
+    char x[129];
+    uint32_t n = 0;
+    for (; n < 64 && o + n < len && o + n < sizeof(d); n++) sprintf(x + 2 * n, "%02x", d[o + n]);
+    Log().textf("@I %lld %02x%02x %d %u %u %lu %lu %lu %s\n", t, h[14], h[15], (int)(int8_t)h[0],
+                h[1] & 15u, h[3] >> 2, (unsigned long)(h[4] | h[5] << 8 | h[6] << 16 | (uint32_t)h[7] << 24),
+                (unsigned long)len, (unsigned long)o, x);
+  }
 }
 
 // ota_app.cpp's ota_reboot{target: APP}: a restart in a moment, after the reply is out.
@@ -57,6 +88,7 @@ static void lab_loop() {
       Log().printf("[lab] pcm done\n");
     }
   }
+  lab_csi();
   static uint32_t next = 0;
   if (!g_lab_log || (int32_t)(now - next) < 0) return;
   next = now + 1000;
@@ -88,6 +120,9 @@ static bool lab_console(const char *line, size_t len) {
     lm_lab_set(2, bpm >= 40 && bpm <= 240 ? (uint32_t)(bpm * 100 + 0.5f) : 0);
   } else if (!strncasecmp(a, "PCM", 3)) {
     g_lab_pcm_req = atoi(v);
+  } else if (!strncasecmp(a, "CSI", 3)) {
+    ns_mac_csi(on);
+    g_lab_csi = on;
   }
   Log().printf("[lab] ok log=%d mic=%d led=%d synth=%lu\n", (int)g_lab_log, (int)g_lab_mic,
                (int)g_lab_led, (unsigned long)lm_lab_synth());
